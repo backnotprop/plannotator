@@ -270,6 +270,27 @@ describe("decision mode on a linked computer's thread", () => {
         // Decide's queue index (summary=1, built bare): the queue's cards in its order, the other computer's included.
         expect(await indexMatchesQueue(port)).toBe(6);
       }
+      // The key that says when to read them again is on the row on both computers, stays through the agent's progress and
+      // moves with an answer picked.
+      const keyOn = async (port: number, thread: string) => {
+        const { sections } = await get(port, "/api/inbox/threads?machines=1");
+        const row = (sections as Json[]).flatMap((s) => s.threads as Json[]).find((r) => r.thread_id === thread);
+        return { key: row?.decide_key as string | undefined, last: row?.last_at as string };
+      };
+      for (const [here, there, asks] of [[laptop, studio, onLaptop], [studio, laptop, onStudio]] as const) {
+        const was = await keyOn(here.port, asks.thread_id);
+        expect(was.key).toBeTruthy();
+        await waitFor("the key on the other computer", async () => (await keyOn(there.port, asks.thread_id)).key === was.key, 15_000);
+        const asked = here.store.message(asks.message_id)!;
+        here.store.sendMessage({ project_id: asked.project_id, reply_to: asks.message_id, author: asked.author, body: "Still indexing the harbor files." } as never);
+        await waitFor("the progress heard there", async () => (await keyOn(there.port, asks.thread_id)).last !== was.last, 15_000);
+        expect((await keyOn(there.port, asks.thread_id)).key).toBe(was.key);
+        const [, second] = here.store.questionsOf(asks.message_id);
+        const save = (revision: number, value: Json | null) => here.store.savePicks(asks.message_id, [{ key: second!.key, revision, answer: value as never }]);
+        save(second!.revision, answer(second!.key, second!.prompt, second!.choices[0]!.label));
+        await waitFor("the pick heard there", async () => (await keyOn(there.port, asks.thread_id)).key !== was.key, 15_000);
+        save(second!.revision + 1, null);
+      }
       // After an answer sent on Laptop, and a thread deleted on Studio: each index still the queue's, on both computers,
       // the answered question gone from both once the other computer has heard.
       const [first] = laptop.store.questionsOf(onLaptop.message_id);

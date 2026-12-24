@@ -1026,7 +1026,7 @@ export function ThreadPane({ coordinatorChat = false, showSubagents, fileHost, f
   // Read again when a message's files change; a real read that did not change them says so (App's filesSignal).
   const filesRevision = useRef(thread);
   if (!sameThreadFiles(filesRevision.current, thread)) filesRevision.current = thread;
-  const { model: files, failed: filesFailed, load: reloadFiles, saveRecord, dropRecord, removeComment } = useThreadAttachments(thread.thread_id, filesRevision.current, filesChanged, filesSignal);
+  const { model: files, failed: filesFailed, load: reloadFiles, loadSent: reloadSentFiles, saveRecord, dropRecord, removeComment } = useThreadAttachments(thread.thread_id, filesRevision.current, filesChanged, filesSignal);
   const attachments: InboxAttachmentState[] = useMemo(() => files?.attachments ?? [], [files]);
   // The images the messages' text shows, captured as files (approval "inbox-image-viewer"): opened, stepped and commented like attachments.
   const inlineImages: InboxAttachmentState[] = useMemo(() => files?.inline_images ?? [], [files]);
@@ -3297,7 +3297,7 @@ export function ThreadPane({ coordinatorChat = false, showSubagents, fileHost, f
       if (!(sentRead && onSentRead && (await onSentRead(sentRead)))) await onChanged();
       if (handedReply && phone) requestAnimationFrame(() => here() && revealMoveLine(bodyRef.current));
       await swarmAdd.sent(sendMode); // the add line's Make this a swarm: the thread becomes one now that the agents are in
-      await reloadFiles();
+      await reloadSentFiles();
       requestAnimationFrame(() => {
         if (!here()) return;
         if (!focusSent.current) return;

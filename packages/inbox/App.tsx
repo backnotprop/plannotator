@@ -33,7 +33,7 @@ import { applyListRecord } from './data/apply/list';
 import { createRecordPause } from './data/apply/recordPause';
 import { createLookPoster } from './data/actions/seen';
 import { applyStreamRecord, staleMachineRecord } from './data/apply/stream';
-import { rereadFilesSentElsewhere } from './data/queries/files';
+import { rereadFilesSentElsewhere, threadFilesCanMove } from './data/queries/files';
 import { hearMachines } from './data/machineStates';
 import { useRowWrites, type RowDrawing } from './data/actions/rows';
 import { keepSavedQuestions } from './data/actions/picks';
@@ -334,6 +334,8 @@ function Inbox() {
   const latest = useListModel(queryClient);
   // Linked machines: a read that began before the latest `machines` frame keeps the frame's state (data/machineViews.ts).
   const [machineViews, machineViewsGate] = useMachineViews();
+  /** Linked computers come back so far: what was read of one while it was away was its last (decisions). */
+  const [machinesBack, setMachinesBack] = useState(0);
   const machines = useMemo(() => machinesModel(machineViews), [machineViews]);
   const machinesRef = useRef(machines);
   machinesRef.current = machines;
@@ -1008,6 +1010,8 @@ function Inbox() {
    * The list read of the records that come after a look (its own record among them), started at once (null: it
    * failed), or undefined when none came within `ms` (data/apply/recordPause.ts). Set by the stream's effect below.
    */
+  /** The list that has the person's send in a thread up to `seq`: the stream's, else read. Set by the stream's effect below. */
+  const listOfSend = useRef<(threadId: string, seq: number) => Promise<ListModel | null>>(() => Promise.resolve(null));
   const recordRead = useRef<(ms: number) => Promise<ListModel | null | undefined>>(() => Promise.resolve(undefined));
   const lookPoster = useMemo(
     () =>
@@ -1403,10 +1407,13 @@ function Inbox() {
     /** The list the stream carried last: the one shown, and the next records' comes the same way. */
     let streamed: string | null = null;
     let streamWaits: (() => void)[] = [];
+    let lateRead: { at: number; list: Promise<ListModel | null> } | null = null;
     /** The list that has the records up to `seq`, from the stream; null: it does not carry this window's. One that does not come is read. */
     const listOnStream = (seq: number): Promise<ListModel | null> | null => {
+      if (seq > 0 && seq < Infinity && listHasRecord(listCursor.current, seq)) return Promise.resolve(latestRef.current);
       if (streamed !== shownList() || !(seq > 0 && seq < Infinity)) return null;
       return new Promise((resolve) => {
+        const asked = performance.now();
         const here = () => listHasRecord(listCursor.current, seq);
         const look = () => {
           if (!here()) return void streamWaits.push(look);
@@ -1417,7 +1424,13 @@ function Inbox() {
           streamWaits = streamWaits.filter((one) => one !== look);
           if (here()) return resolve(latestRef.current);
           streamed = null;
-          resolve(cancelled ? null : refreshList(false));
+          if (cancelled) return resolve(null);
+          // A send and its record wait side by side: one read for both, when it went out after both began.
+          if (!lateRead || lateRead.at < asked) {
+            const mine = { at: performance.now(), list: refreshList(false).finally(() => { if (lateRead === mine) lateRead = null; }) };
+            lateRead = mine;
+          }
+          resolve(lateRead.list);
         }, RECORD_LIST_WAIT_MS);
         look();
       });
@@ -1462,6 +1475,8 @@ function Inbox() {
       heard = perfRecordHeard(); recordCauses.add(event && !how.own ? 'record' : 'own-save');
       pause.ask(how.now === true);
     };
+    // A linked computer counts its own records: its cursor says nothing of this list.
+    listOfSend.current = (threadId, seq) => (machineOf(threadId) ? null : listOnStream(seq)) ?? (because('own-act'), refreshList(false));
     /** One read for the records of a pause (data/apply/recordPause.ts); a look of this window joins it. */
     const pause = createRecordPause((): Promise<ListModel | null> => {
         const records = batch;
@@ -1635,7 +1650,7 @@ function Inbox() {
             emitFloaterEvent('record', null);
             return;
           }
-          readAfterRecord(event, own ? { own } : { applied, files: stream.kind !== 'any' && stream.files === true });
+          readAfterRecord(event, own ? { own } : { applied, files: stream.kind !== 'any' && stream.files === true && (event?.kind !== 'message' || threadFilesCanMove(event.message.thread_id)) });
           // A floating draft's window reads its thread again (a new message, a hand-off).
           emitFloaterEvent('record', null);
         },
@@ -1798,7 +1813,9 @@ function Inbox() {
         },
         onMachines: (next, list) => {
           machineViewsGate.frame(next);
-          for (const machine of hearMachines(queryClient, next)) paneReads.machineBack(machine);
+          const back = hearMachines(queryClient, next);
+          for (const machine of back) paneReads.machineBack(machine);
+          if (back.length > 0) setMachinesBack((n) => n + 1);
           // A machine's state or its list moved: read the merged list, only while a machine is (or just was) linked (an Inbox that never links reads no more).
           const linked = next.some((m) => !m.self);
           if (linked) {
@@ -3556,9 +3573,9 @@ function Inbox() {
   });
   priorityShown.current = !!listSortShown?.priority;
   useInboxBadges(mainSections, route.thread ?? null, latest);
-  const { openQueue, decisionModeOn, decideInThread, decideQuestion, sittingDecisions, sittingRead, closeDecide, decisionsTouched } = useDecideSitting({ settings, decisions, setDecisions, decide, setDecide, decideOpener, decisionWatch, refreshDecisions, refreshList, route });
+  const { openQueue, decisionModeOn, decideInThread, decideQuestion, sittingDecisions, sittingRead, closeDecide, decisionsTouched } = useDecideSitting({ settings, decisions, setDecisions, decide, setDecide, decideOpener, decisionWatch, refreshDecisions, refreshList, route, rows: latestRows, back: machinesBack });
   const waitingAgents = usePlanRecovery(latestRows, machines.self, readAccounts, (lead) => showToast({ lead, icon: 'check', wrap: true, hidden: !!toastNow.current?.onUndo }, 6000));
-  const { decisionQueue, cards: queueCards, refresh: refreshQueue, failed: queueFailed } = useDecisionQueue(decisionModeOn, !!decide?.globalQueue, latestRows, openQueue);
+  const { decisionQueue, cards: queueCards, refresh: refreshQueue, failed: queueFailed } = useDecisionQueue(decisionModeOn, !!decide?.globalQueue, latestRows, openQueue, machinesBack);
   // Decide starts only inside a thread. The notification index has no place in the first list frame.
   useFirstRows(settings !== null || settingsReadFailed);
   useEffect(() => {
@@ -5543,10 +5560,10 @@ function Inbox() {
           {!listPage && main}
           {(listPage || keepList) && <ListReturn list={listPage ? main : null} />}
           {(drawPanes || windowPanes.coordinator) && <ThreadPanes windowPanes={windowPanes} held={openHeld} host={{
-            route, routeRef, chatPage, review: { rows: latestRows, subscribeQuestions, summary: decisionQueue?.items }, rowsPending: reviewRowsPending, paneReads, outbox, dismissOutbox,
+            route, routeRef, chatPage, review: { rows: latestRows, subscribeQuestions, summary: decisionQueue?.items, back: machinesBack }, rowsPending: reviewRowsPending, paneReads, outbox, dismissOutbox,
             phone, stack, full, fromCard, fileOpen, staleNotice, reconnectLine, notifyAgainIn: notifyAgain ? notifyAgainThread : null, notifications,
             soundOn: sound.settings.enabled, settings, saveTour, go, leave, close, openCompose, pullReviewOf, reviewView, pullsShown, stepsBus,
-            boardEnabled, cards, backToCard, openThreadRow, rowOf: (id) => latestRows.get(id) ?? null, snoozeBack, refreshThread, refreshList, shown,
+            boardEnabled, cards, backToCard, openThreadRow, rowOf: (id) => latestRows.get(id) ?? null, snoozeBack, refreshThread, refreshList, listOfSend, shown,
             markRead, markUnread, acknowledge, markAction, archive, pinnedIds, pinsOn, machines, setPin, setPriority, snoozeOn, snooze, unsnooze,
             setMachineUpdateOpen, threadAgentContext, replyFor, setReplyFor, draftSignals, filesSignals, ask, askReply, setAskReply,
             patchQuestions, onPickSaves, afterWrite, rowPatches, decideInThread, decideQuestion, searchLanding, decideLanding, landed, canvasReply, setCanvasReply,

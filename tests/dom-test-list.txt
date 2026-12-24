@@ -201,6 +201,7 @@ packages/inbox/questionEnlarge.test.tsx
 packages/inbox/questionLooksViewer.test.tsx
 packages/inbox/decisionCardFiles.test.tsx
 packages/inbox/decisionModeSettings.test.tsx
+packages/inbox/decisionReads.test.tsx
 packages/inbox/decisionSittingWait.test.tsx
 packages/inbox/usageEarlierMessages.test.tsx
 packages/inbox/threadFolding.test.tsx
@@ -1149,6 +1150,7 @@ packages/ui/components/settings/SemanticDiffsTab.test.tsx
 packages/ui/components/settings/ReviewSettingsPage.test.tsx
 packages/inbox/data/queries/heldThreadOpen.test.tsx
 packages/inbox/data/queries/threadFilesOrder.test.tsx
+packages/inbox/data/queries/threadFilesReads.test.tsx
 packages/inbox/inlineReuseMark.test.tsx
 packages/ui/components/Viewer.blockRedraws.test.tsx
 packages/editor/hooks/useCheckboxOverrides.viewer.test.tsx

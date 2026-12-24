@@ -1110,7 +1110,7 @@ interface RowsMemo {
  * A thread's row as `threadFacts` works it out from the thread alone: what `decoratedRow` adds at read time is null in
  * its place (`super` too, when the thread has one), so the row keeps its keys' order.
  */
-export type InboxRowFacts = Omit<InboxListRow, "unsent" | "delivery" | "project" | "super" | "section" | "unread" | "session_ended"> & {
+export type InboxRowFacts = Omit<InboxListRow, "unsent" | "delivery" | "project" | "super" | "section" | "unread" | "session_ended" | "decide_key"> & {
   unsent: null;
   delivery: null;
   project: null;
@@ -5065,7 +5065,7 @@ export class InboxStore {
   }
 
   /** A thread's row from its facts and what is read at read time: the live sessions, the clock, the reply draft, the project, unsent comments, routines. */
-  private decoratedRow(threadId: string, f: InboxThreadFacts): InboxListRow | null {
+  private decoratedRow(threadId: string, f: InboxThreadFacts, keyed = true): InboxListRow | null {
     const { root, lastReal, reached } = f;
     // A combined project's rows read the project it went into.
     const project = this.projectsById.get(this.canonicalProjectId(root.project_id));
@@ -5114,7 +5114,14 @@ export class InboxStore {
     const section = inboxSectionOf({ ...(sentNotLook && unseen > 0 ? { ...facts, sent: null } : facts), ...(unplaced ? { unplaced } : {}) });
     // In New only for the person's own unsent words or comments, or a guided review not answered: not bold.
     const shownOnly = inboxRowShownOnly(section, unseen, facts.answered_not_sent, unsent, f.guideUnanswered);
-    return { ...facts, ...(sessionEnded && section !== "quiet" ? { session_ended: true } : {}), section, unread: inboxRowUnread(section, unseen, shownOnly) };
+    const row: InboxListRow = { ...facts, ...(sessionEnded && section !== "quiet" ? { session_ended: true } : {}), section, unread: inboxRowUnread(section, unseen, shownOnly) };
+    if (keyed && (f.decide || row.questions.open || row.questions.picked || row.questions.staged)) row.decide_key = this.decideKey(row, f);
+    return row;
+  }
+
+  private decideKey(row: InboxListRow, f: InboxThreadFacts): string {
+    const waiting = f.decide ? this.decideWaiting(f) : [];
+    return waiting.length > 0 ? Bun.hash(JSON.stringify(this.decisionCards(row, waiting, false))).toString(36) : "";
   }
 
   /**
@@ -5606,13 +5613,14 @@ export class InboxStore {
    * With `only`: whole decisions for those threads alone, and for every thread with any (those too) how many wait in
    * `counts`, the number its decisions would be: a window that draws a few threads' cards and the rest's counts reads
    * kilobytes, not every card in the store. `bare`: no excerpt and no pictures (Decide's queue index, `summary=1`, reads
-   * ids, threads and the order alone, and building every card's excerpt was most of its time).
+   * ids, threads and the order alone, and building every card's excerpt was most of its time). `without`: threads left
+   * out (snoozed) before the order is made, so one the window cannot see never moves the others.
    */
-  openDecisions(filter: { projectId?: string | null; only?: ReadonlySet<string>; counts?: Map<string, number>; bare?: boolean } = {}): InboxDecision[] {
+  openDecisions(filter: { projectId?: string | null; only?: ReadonlySet<string>; counts?: Map<string, number>; bare?: boolean; without?: ReadonlySet<string> } = {}): InboxDecision[] {
     const candidates: InboxDecisionCandidate[] = [];
     const asking = this.everyThreadOrNull() ?? this.threadsOfLiveQuestions(this.questionsWaiting);
     for (const threadId of this.records.threadsWithMessages()) {
-      if (!asking.has(threadId)) continue;
+      if (!asking.has(threadId) || filter.without?.has(threadId)) continue;
       let facts: InboxThreadFacts | null = null;
       let waiting: { message: InboxAskHead; question: InboxQuestion }[] | null;
       if (this.scanEveryThread) {
@@ -5622,74 +5630,82 @@ export class InboxStore {
         waiting = facts?.decide && !(filter.projectId && !this.sameProject(facts.root.project_id, filter.projectId)) ? this.decideWaiting(facts) : null;
       }
       if (!waiting || waiting.length === 0) continue;
-      const row = facts ? this.decoratedRow(threadId, facts) : this.listRow(threadId);
+      const row = facts ? this.decoratedRow(threadId, facts, false) : this.listRow(threadId);
       if (!row) continue;
       filter.counts?.set(threadId, waiting.length);
       if (filter.only && !filter.only.has(threadId)) continue;
-      for (const { message, question } of waiting) {
-        const author = message.author;
-        const session = {
-          key: author.session ? `s:${author.host ?? ""}\u0000${author.session}` : `m:${message.id}`,
-          host: author.host,
-          session: author.session,
-          name: author.name,
-          wakes: message.wakes === true,
-        };
-        const thread = { id: threadId, subject: row.subject, thread_name: row.thread_name, project: row.project, section: row.section };
-        const permission = isInboxPermissionSession(author.session);
-        const command = permission ? inboxPermissionCommandLine(message.body ?? "", question.prompt) : null;
-        if (filter.bare) {
-          // The queue index keeps a permission's command line: the browser notification shows it (notify.ts).
-          candidates.push({
-            seq: this.messageSeq.get(message.id) ?? 0,
-            decision: { id: `${message.id}/${question.key}`, question, ...(command ? { command_preview: command } : {}), message: { id: message.id, created_at: message.created_at, author: message.author, excerpt: null }, pictures: { inline: [], attachments: [] }, thread, session },
-          });
-          continue;
-        }
-        const ownChoices = new Set(question.choices.flatMap((c) => (c.image ? [c.image.src] : [])));
-        const inBlock = (ref: string) =>
-          ownChoices.has(ref) ||
-          [question.context ?? "", ...question.choices.flatMap((c) => [c.label, c.description ?? ""])].some((text) => text.includes(ref));
-        // Another question's picture choices are that question's options, not this one's context: left out, unless
-        // this question shows the same picture too.
-        const otherChoices = new Set((message.choicePictures ?? []).filter((other) => other.key !== question.key).flatMap((other) => other.srcs));
-        const images = (message.inline_images ?? [])
-          // Pictures only: a sound or video the text plays is a file of the thread too, never a card's picture.
-          .filter((image) => image.kind === "image")
-          .filter((image) => !otherChoices.has(image.ref) || inBlock(image.ref))
-          .sort((a, b) => Number(inBlock(b.ref)) - Number(inBlock(a.ref)));
-        candidates.push({
-          seq: this.messageSeq.get(message.id) ?? 0,
-          decision: {
-            id: `${message.id}/${question.key}`,
-            question,
-            ...(command ? { command_preview: command } : {}),
-            message: { id: message.id, created_at: message.created_at, author: message.author, excerpt: permission ? null : (message.excerpt ?? null) },
-            pictures: {
-              inline: images.map((image) => ({
-                attachment_id: image.id,
-                ref: image.ref,
-                name: image.name,
-                media_type: image.media_type ?? null,
-                width: image.width ?? null,
-                height: image.height ?? null,
-              })),
-              attachments: (message.attachments ?? []).map((file) => ({
-                attachment_id: file.id,
-                name: file.name,
-                kind: file.kind,
-                size: file.size,
-                media_type: file.media_type ?? null,
-                paths: [file.path, ...(file.named_path ? [file.named_path] : [])],
-              })),
-            },
-            thread,
-            session,
-          },
-        });
-      }
+      candidates.push(...this.decisionCards(row, waiting, filter.bare === true));
     }
     return orderInboxDecisions(candidates);
+  }
+
+  /** A thread's decisions as `openDecisions` answers them. A row's `decide_key` is made of these, so all a card shows is in it. */
+  private decisionCards(row: Pick<InboxListRow, "thread_id" | "subject" | "thread_name" | "project" | "section">, waiting: readonly { message: InboxAskHead; question: InboxQuestion }[], bare: boolean): InboxDecisionCandidate[] {
+    const candidates: InboxDecisionCandidate[] = [];
+    const threadId = row.thread_id;
+    for (const { message, question } of waiting) {
+      const author = message.author;
+      const session = {
+        key: author.session ? `s:${author.host ?? ""}\u0000${author.session}` : `m:${message.id}`,
+        host: author.host,
+        session: author.session,
+        name: author.name,
+        wakes: message.wakes === true,
+      };
+      const thread = { id: threadId, subject: row.subject, thread_name: row.thread_name, project: row.project, section: row.section };
+      const permission = isInboxPermissionSession(author.session);
+      const command = permission ? inboxPermissionCommandLine(message.body ?? "", question.prompt) : null;
+      if (bare) {
+        // The queue index keeps a permission's command line: the browser notification shows it (notify.ts).
+        candidates.push({
+          seq: this.messageSeq.get(message.id) ?? 0,
+          decision: { id: `${message.id}/${question.key}`, question, ...(command ? { command_preview: command } : {}), message: { id: message.id, created_at: message.created_at, author: message.author, excerpt: null }, pictures: { inline: [], attachments: [] }, thread, session },
+        });
+        continue;
+      }
+      const ownChoices = new Set(question.choices.flatMap((c) => (c.image ? [c.image.src] : [])));
+      const inBlock = (ref: string) =>
+        ownChoices.has(ref) ||
+        [question.context ?? "", ...question.choices.flatMap((c) => [c.label, c.description ?? ""])].some((text) => text.includes(ref));
+      // Another question's picture choices are that question's options, not this one's context: left out, unless
+      // this question shows the same picture too.
+      const otherChoices = new Set((message.choicePictures ?? []).filter((other) => other.key !== question.key).flatMap((other) => other.srcs));
+      const images = (message.inline_images ?? [])
+        // Pictures only: a sound or video the text plays is a file of the thread too, never a card's picture.
+        .filter((image) => image.kind === "image")
+        .filter((image) => !otherChoices.has(image.ref) || inBlock(image.ref))
+        .sort((a, b) => Number(inBlock(b.ref)) - Number(inBlock(a.ref)));
+      candidates.push({
+        seq: this.messageSeq.get(message.id) ?? 0,
+        decision: {
+          id: `${message.id}/${question.key}`,
+          question,
+          ...(command ? { command_preview: command } : {}),
+          message: { id: message.id, created_at: message.created_at, author: message.author, excerpt: permission ? null : (message.excerpt ?? null) },
+          pictures: {
+            inline: images.map((image) => ({
+              attachment_id: image.id,
+              ref: image.ref,
+              name: image.name,
+              media_type: image.media_type ?? null,
+              width: image.width ?? null,
+              height: image.height ?? null,
+            })),
+            attachments: (message.attachments ?? []).map((file) => ({
+              attachment_id: file.id,
+              name: file.name,
+              kind: file.kind,
+              size: file.size,
+              media_type: file.media_type ?? null,
+              paths: [file.path, ...(file.named_path ? [file.named_path] : [])],
+            })),
+          },
+          thread,
+          session,
+        },
+      });
+    }
+    return candidates;
   }
 
   /** A thread's questions that wait on the person, from its summary alone. */
