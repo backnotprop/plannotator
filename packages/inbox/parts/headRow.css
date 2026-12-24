@@ -45,7 +45,7 @@
   .pn-inbox .ib-pane:not([data-co-chat]) > .ib-pbody[data-session-labels] .ib-fline.ib-is-open > .ib-fl-nm { max-width: none; }
   .pn-inbox .ib-pane:not([data-co-chat]) > .ib-pbody .ib-fline.ib-is-open > .ib-fl-nm:has(> .ib-who-field) { flex-basis: 200px; }
   .pn-inbox .ib-pane:not([data-co-chat]) > .ib-pbody .ib-fline.ib-is-open > .ib-fl-tm > .ib-mmore { flex: none; width: 36px; height: 28px; margin: 0; }
-  .pn-inbox .ib-pane:not([data-co-chat]) > .ib-pbody .ib-fline.ib-is-open > .ib-fl-tm > .ib-mmore::after { content: ''; position: absolute; inset: -14px -4px -2px; }
+  .pn-inbox .ib-pane:not([data-co-chat]) > .ib-pbody .ib-fline.ib-is-open > .ib-fl-tm > .ib-mmore::after { content: ''; position: absolute; inset: -16px -4px 0; }
   .pn-inbox .ib-pane:not([data-co-chat]) > .ib-pbody .ib-fline.ib-is-open > .ib-fl-tm > [data-full-when] { order: 1; flex: 0 1 auto; margin-inline-start: auto; white-space: normal; text-align: end; }
   .pn-inbox .ib-pane:not([data-co-chat]) > .ib-pbody .ib-fline.ib-is-open > .ib-fl-meta { order: 2; flex: 0 0 calc(100% - var(--ib-mark-24) - 10px); margin-inline: calc(var(--ib-mark-24) + 10px) 0; }
   .pn-inbox .ib-pane:not([data-co-chat]) > .ib-pbody .ib-fline.ib-is-open > .ib-fl-meta:not(:has(> :not([data-quiet]))) { position: absolute; }
