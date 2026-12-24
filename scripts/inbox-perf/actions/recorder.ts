@@ -130,11 +130,21 @@ export function recorder() {
     if (hit) run.attr = `${hit.attributeName} on ${name(hit.target as Element)}`;
   });
 
+  // A frame's own end: resize observers run after its layout, right before its paint. A message sent from it can wait 80 ms in WebKit.
+  const mark = document.createElement("i");
+  const framed = new ResizeObserver(() => {
+    if (!run) return;
+    const t = performance.now() - run.start;
+    if (!run.content && run.done()) run.content = t;
+    if (!run.first && (run.attr || run.content)) { run.first = t; run.firstWhat = run.attr || "content"; }
+  });
   const channel = new MessageChannel();
   function frame() {
     requestAnimationFrame((at) => {
       if (!run) return;
       run.frames.push(at);
+      if (!mark.isConnected && document.body) { mark.style.cssText = "position:fixed;left:-20px;top:0;height:1px"; document.body.append(mark); framed.observe(mark); }
+      mark.style.width = mark.style.width === "1px" ? "2px" : "1px";
       channel.port2.postMessage(0);
       frame();
     });
