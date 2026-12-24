@@ -3115,6 +3115,7 @@ p.ib-acct-line { margin: 0 0 6px 28px; font-size: var(--ib-fs-13, 13px); }
 .ib-mini { font-size: var(--ib-fs-9, 9px); padding: 2px 6px; border-radius: 4px; background: var(--muted); color: var(--muted-foreground); font-weight: 500; }
 .pn-inbox .ib-arow .ib-aa { font-size: var(--ib-fs-12, 12px); color: var(--muted-foreground); padding: 2px 6px; }
 .ib-arow .ib-aq { margin: 0 0 4px; font-family: var(--font-mono); font-size: var(--ib-fs-11-5, 11.5px); line-height: 1.55; color: var(--muted-foreground); }
+.ib-arow .ib-aq[data-picture-mark] { font-family: inherit; }
 .ib-arow .ib-ac { margin: 0; font-size: var(--ib-fs-13-5, 13.5px); line-height: 1.55; }
 .ib-aed { display: block; width: 100%; border: 1px solid color-mix(in oklch, var(--primary) 60%, transparent); box-shadow: 0 0 0 3px color-mix(in oklch, var(--primary) 14%, transparent); border-radius: 7px; padding: 8px 10px; font: inherit; font-size: var(--ib-fs-13-5, 13.5px); line-height: 1.5; background: var(--card); color: var(--foreground); resize: vertical; outline: none; field-sizing: content; }
 .ib-abt { display: flex; align-items: center; gap: 6px; margin-top: 8px; }
@@ -3672,7 +3673,7 @@ button.ib-vtime:hover { background: color-mix(in oklch, var(--primary) 22%, tran
    row's own buttons (the count, Reply) sit above it; the body fades in below. A one-message thread draws the
    same open row, with no fold button. */
 .pn-inbox .ib-fline { position: relative; display: grid; grid-template-columns: 24px 118px minmax(0, 1fr) auto minmax(66px, auto); align-items: center; gap: 0 10px; width: calc(100% + 16px); height: 44px; margin: 0 -8px; padding: 0 8px; border-radius: 8px; text-align: left; font-size: var(--ib-fs-13-5, 13.5px); }
-.pn-inbox :is(button.ib-fline, .ib-fline:has(> .ib-fl-hit)):hover { background: color-mix(in oklch, var(--muted) 40%, transparent); }
+@media (hover: hover) { .pn-inbox :is(button.ib-fline, .ib-fline:has(> .ib-fl-hit)):hover { background: color-mix(in oklch, var(--muted) 40%, transparent); } }
 .pn-inbox .ib-fl-hit { position: absolute; inset: 0; border-radius: inherit; }
 /* Everything after the fold button (always the row's first child): no `:has(…) > :not(…)`, see .ib-pfoot's route form. */
 .ib-fline > .ib-fl-hit ~ :not(.ib-fl-hit) { position: relative; pointer-events: none; }
@@ -4324,6 +4325,9 @@ button.ib-vtime:hover { background: color-mix(in oklch, var(--primary) 22%, tran
   .ib-hatts { margin-bottom: 14px; }
   .ib-fline.ib-is-open + .ib-msg { padding-top: 6px; }
   .pn-inbox .ib-fl-tm > button.ib-mut { width: 44px; height: 44px; margin: -12px -10px -12px -6px; }
+  /* The 44 px target reaches over what is beside it, so a press colours the icon and fills nothing. */
+  .pn-inbox .ib-fl-tm > button.ib-mut:is(:hover, [data-open]) { background: none; }
+  .pn-inbox .ib-fl-tm > button.ib-mut:active { color: var(--foreground); }
   .pn-inbox .ib-mfold-b { height: 44px; }
   .pn-inbox .ib-mfold-all { height: 44px; }
   .ib-tmeta { margin-top: -6px; }
@@ -6221,7 +6225,7 @@ svg.ib-ic.ib-openin-check { width: 14px; height: 14px; stroke: currentColor; fil
 .ib-subject { letter-spacing: var(--ib-subj-track-s, -0.01em); }
 .ib-tmeta b { color: var(--ib-calm-s, var(--primary)); }
 .ib-message + .ib-message, .ib-pbody.ib-folding .ib-message, .ib-mfold-b::before { border-color: var(--ib-sep-s, var(--ib-hair)); }
-.pn-inbox :is(button.ib-fline, .ib-fline:has(> .ib-fl-hit)):hover { background: var(--ib-hover-s, color-mix(in oklch, var(--muted) 40%, transparent)); }
+@media (hover: hover) { .pn-inbox :is(button.ib-fline, .ib-fline:has(> .ib-fl-hit)):hover { background: var(--ib-hover-s, color-mix(in oklch, var(--muted) 40%, transparent)); } }
 .pn-inbox .ib-fline { border-radius: var(--ib-rl-sm-s, 8px); }
 .ib-readline { border-radius: var(--ib-sf-r12-s, 8px); background: var(--ib-sf-bg-s, var(--ib-band)); }
 .ib-waitfoot { border-color: var(--ib-sep-s, color-mix(in oklch, var(--border) 60%, transparent)); }

@@ -1,7 +1,7 @@
 import { PaneCanMarkRead } from '../panes/paneReadMenu';
 import { useContext, cloneElement, useEffect, useLayoutEffect, useRef, useState, type KeyboardEvent as ReactKeyboardEvent, type ReactElement } from 'react';
 import { Menu } from '@base-ui/react/menu';
-import type { InboxMessageWire, InboxThread } from '@plannotator/core/inbox-types';
+import { isInboxNote, type InboxMessageWire, type InboxThread } from '@plannotator/core/inbox-types';
 import { copyTextToClipboard } from '@plannotator/ui/utils/clipboard';
 import { focusAfterSwap, SnoozeTimes, type SnoozeView } from '@plannotator/ui/components/inbox-thread/SnoozeMenu';
 import { matchesShortcutBinding } from '@plannotator/ui/shortcuts';
@@ -100,7 +100,8 @@ export function MessageMenuItems({ message, newest, takeBack, live, phone }: { m
   const react = newest.current.react;
   const saved = useSavedReactions();
   const reacts = !!react && live && react.offered(message) && offeredCells(saved, react.plain()).length > 0;
-  const replies = !!react && live && message.author.kind === 'agent';
+  // A phone's message head has no Reply arrow (parts/headRow.css), so the person's own message offers it here too.
+  const replies = !!react && live && (message.author.kind === 'agent' || (phone && !isInboxNote(message) && !message.ack_of));
   const newThread = live && newThreadFromMessageOffered(message);
   return (
     <>
@@ -114,16 +115,6 @@ export function MessageMenuItems({ message, newest, takeBack, live, phone }: { m
           <Menu.Separator className="ib-pm-sep" />
         </>
       )}
-      {takeBack && (
-        <>
-          <Menu.Item className="ib-pmi" label={TAKE_BACK_LABEL} onClick={takeBack} data-take-back-item="">
-            <Icon name="reply" size={15} />
-            {TAKE_BACK_LABEL}
-          </Menu.Item>
-          <Menu.Separator className="ib-pm-sep" />
-        </>
-      )}
-      {/* Take back's place: an act on this message leads (Take back is the person's, these an agent's). */}
       {(replies || newThread) && (
         <>
           {replies && (
@@ -138,6 +129,15 @@ export function MessageMenuItems({ message, newest, takeBack, live, phone }: { m
               {NEW_THREAD_FROM_MESSAGE_LABEL}
             </Menu.Item>
           )}
+          <Menu.Separator className="ib-pm-sep" />
+        </>
+      )}
+      {takeBack && (
+        <>
+          <Menu.Item className="ib-pmi" label={TAKE_BACK_LABEL} onClick={takeBack} data-take-back-item="">
+            <Icon name="reply" size={15} />
+            {TAKE_BACK_LABEL}
+          </Menu.Item>
           <Menu.Separator className="ib-pm-sep" />
         </>
       )}
@@ -352,6 +352,8 @@ export function ThreadMore(
     launch?: ThreadMoreLaunch | null;
     /** Details (parts/ThreadDetails.tsx): what the thread's top no longer says, one press away above Archive. */
     details?: ThreadDetailsProps;
+    /** Search this thread, where the bar has no room for its button. */
+    find?: () => void;
     /** The coordinator keeps space for the active tab and its neighbors. */
     chatActions?: {
       steps?: WorkerSteps;
@@ -647,6 +649,12 @@ export function ThreadMore(
                 {phone && <QuestionsOnlyMenuItem trigger={ref} />}
                 {lead}
                 {leads && <Menu.Separator className="ib-pm-sep" />}
+                {props.find && (
+                  <Menu.Item className="ib-pmi" label="Search this thread" onClick={() => { toField.current = true; props.find?.(); }} data-thread-find-item="">
+                    <Icon name="search" size={15} />
+                    Search this thread
+                  </Menu.Item>
+                )}
                 {canRenameThread(thread.thread_id) && (
                   <Menu.Item className="ib-pmi" label={renameLabel} onClick={rename} data-thread-rename-item="">
                     <Icon name="pen" size={15} />

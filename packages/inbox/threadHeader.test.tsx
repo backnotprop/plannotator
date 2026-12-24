@@ -266,7 +266,7 @@ test.skipIf(!hasDom)("a coordinator's chat: Artifacts counts the chat's and its 
 test.skipIf(!hasDom)('the bar has no read button and no Snooze clock (desktop and phone): the subject comes first, then Artifacts, Expand, ⋯ (and × off a phone)', async () => {
   for (const state of [OPENED, WAITING, MARKED]) {
     await render(state);
-    expect(bar()).toEqual(['subject', 'Artifacts', 'Expand', 'More', '|', 'Close the thread']);
+    expect(bar()).toEqual(['subject', 'Artifacts', 'Expand', 'Search this thread', 'More', '|', 'Close the thread']);
     act(() => root!.unmount());
     host!.remove();
   }
@@ -279,7 +279,7 @@ test.skipIf(!hasDom)('a plain thread (no file, no PR, nothing open): the bar is 
   attachments = [];
   for (const phone of [false, true]) {
     await render(OPENED, phone);
-    expect(bar()).toEqual(phone ? ['‹ Inbox', 'subject', 'Expand', 'More'] : ['subject', 'Expand', 'More', '|', 'Close the thread']);
+    expect(bar()).toEqual(phone ? ['‹ Inbox', 'subject', 'Expand', 'More'] : ['subject', 'Expand', 'Search this thread', 'More', '|', 'Close the thread']);
     act(() => root!.unmount());
     host!.remove();
   }
@@ -328,7 +328,7 @@ for (const phone of [false, true]) {
 
   test.skipIf(!hasDom)(`${where} leads with the read action, then Snooze, a divider, Pin, and the rest`, async () => {
     await render(OPENED, phone);
-    expect(menuItems(await openMore())).toEqual(['Mark unread', 'Snooze', '—', 'Star thread', '—', 'Rename thread…', 'Copy thread', '—', 'Copy link', 'Copy thread ID', '—', 'Add a pull request…', '—', 'Request guided review', '—', 'Details', '—', 'Archive thread']);
+    expect(menuItems(await openMore())).toEqual(['Mark unread', 'Snooze', '—', 'Star thread', '—', ...(phone ? ['Search this thread'] : []), 'Rename thread…', 'Copy thread', '—', 'Copy link', 'Copy thread ID', '—', 'Add a pull request…', '—', 'Request guided review', '—', 'Details', '—', 'Archive thread']);
     await press(threadMenu()!.querySelector('[data-thread-unread-item]')!);
     expect(calls).toEqual(['mark unread']);
     act(() => root!.unmount());
