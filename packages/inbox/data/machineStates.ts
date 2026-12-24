@@ -36,6 +36,7 @@ export function hearMachines(client: QueryClient, next: readonly MachineView[]):
       // forward still sends) is not drawn until a read after this frame (`machineBack` reads the ones on screen).
       staleMachineThreads(client, machine.id);
       runStepsMachineBack(machine.id);
+      void client.invalidateQueries({ queryKey: ['coordinator-artifacts'], predicate: (query) => query.state.status === 'error' });
       back.push(machine.id);
     }
   }
