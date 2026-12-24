@@ -716,7 +716,7 @@ export function FilmStrip({ videoRef, src, frameKey, span, ratio, name, comments
       data-open={open ? '' : undefined}
     >
       <div
-        className="invisible absolute inset-x-0 bottom-full origin-bottom translate-y-1.5 scale-y-90 rounded-t-xl bg-(--film-bar) pl-(--line-start) pr-(--line-end) pt-1 opacity-0 transition-[opacity,transform,visibility] duration-150 ease-[cubic-bezier(0.23,1,0.32,1)] motion-reduce:translate-y-0 motion-reduce:scale-y-100 group-has-[[data-film-rail]:focus-visible]/line:visible group-has-[[data-film-rail]:focus-visible]/line:translate-y-0 group-has-[[data-film-rail]:focus-visible]/line:scale-y-100 group-has-[[data-film-rail]:focus-visible]/line:opacity-100 group-data-near/line:visible group-data-near/line:translate-y-0 group-data-near/line:scale-y-100 group-data-near/line:opacity-100 group-data-near/line:duration-200 group-data-open/line:visible group-data-open/line:translate-y-0 group-data-open/line:scale-y-100 group-data-open/line:opacity-100"
+        className="invisible absolute inset-x-0 bottom-full origin-bottom translate-y-1.5 scale-y-90 rounded-t-xl bg-(--film-bar) pl-(--line-start) pr-(--line-end) pt-1 opacity-0 transition-[opacity,transform,visibility] duration-150 ease-[cubic-bezier(0.23,1,0.32,1)] motion-reduce:translate-y-0 motion-reduce:scale-y-100 group-has-[[data-film-rail]:focus-visible:not([data-pressed])]/line:visible group-has-[[data-film-rail]:focus-visible:not([data-pressed])]/line:translate-y-0 group-has-[[data-film-rail]:focus-visible:not([data-pressed])]/line:scale-y-100 group-has-[[data-film-rail]:focus-visible:not([data-pressed])]/line:opacity-100 group-data-near/line:visible group-data-near/line:translate-y-0 group-data-near/line:scale-y-100 group-data-near/line:opacity-100 group-data-near/line:duration-200 group-data-open/line:visible group-data-open/line:translate-y-0 group-data-open/line:scale-y-100 group-data-open/line:opacity-100"
         data-film-grown=""
       >
         {frameStrip}
@@ -731,8 +731,16 @@ export function FilmStrip({ videoRef, src, frameKey, span, ratio, name, comments
         aria-valuemax={span ?? 0}
         aria-valuenow={0}
         aria-disabled={span === null || undefined}
-        className="absolute inset-0 cursor-pointer touch-none rounded-full outline-none focus-visible:ring-2 focus-visible:ring-white/70"
-        onPointerDown={(event) => down(event, undefined, true)}
+        className="absolute inset-0 cursor-pointer touch-none rounded-full outline-none"
+        // A line the pointer took is not one the keyboard is on: Space after a scrub leaves the strip folded.
+        onPointerDown={(event) => {
+          event.currentTarget.dataset.pressed = '';
+          down(event, undefined, true);
+        }}
+        onKeyDown={(event) => {
+          if (event.key.startsWith('Arrow') || event.key === 'Home' || event.key === 'End') delete event.currentTarget.dataset.pressed;
+        }}
+        onBlur={(event) => void delete event.currentTarget.dataset.pressed}
         onPointerMove={(event) => move(event, true)}
         onPointerUp={up}
         onPointerCancel={up}
@@ -744,7 +752,7 @@ export function FilmStrip({ videoRef, src, frameKey, span, ratio, name, comments
           {sorted.map((one) => one.end ? <span key={one.id} ref={attach(`${one.id}:part`)} className="absolute inset-y-0 left-0 bg-primary" /> : null)}
         </span>
         <span ref={knob} className="pointer-events-none absolute left-0 top-1/2 size-0" style={{ visibility: span === null ? 'hidden' : undefined }}>
-          <span className="absolute -left-1.5 -top-1.5 size-3 rounded-full bg-white shadow-[0_0_0_0.5px_rgb(0_0_0/0.4),0_1px_3px_rgb(0_0_0/0.5)]" />
+          <span className="absolute -left-1.5 -top-1.5 size-3 rounded-full bg-white shadow-[0_0_0_0.5px_rgb(0_0_0/0.4),0_1px_3px_rgb(0_0_0/0.5)] [[data-film-rail]:focus-visible:not([data-pressed])_&]:ring-4 [[data-film-rail]:focus-visible:not([data-pressed])_&]:ring-white/40" />
         </span>
       </div>
       {span !== null && sorted.map((one) => (

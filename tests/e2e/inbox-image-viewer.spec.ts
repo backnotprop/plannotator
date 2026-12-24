@@ -653,7 +653,8 @@ test('the lightbox zooms: Ctrl + wheel about the pointer, drag pans, a double cl
     await expect.poll(async () => (await rect()).naturalWidth).toBe(2400);
     await expect.poll(async () => Math.round((await rect()).width)).toBeLessThan(2400);
     // Grown in from the small picture first.
-    await box.evaluate((el) => Promise.all(el.getAnimations({ subtree: true }).map((a) => a.finished.catch(() => undefined))));
+    let last = 0;
+    await expect.poll(async () => { const now = (await rect()).width; const still = now > 0 && now === last; last = now; return still; }).toBe(true);
     const fit = await rect();
     await expect(zoom).toHaveCount(0);
     // Ctrl + wheel near the image's top-left corner: the image pixel under the pointer stays under it.

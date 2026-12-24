@@ -832,6 +832,7 @@ export const ImageLightbox: React.FC<{
           readOnly={!regions!.onDelete}
           renderCardHeader={film ? filmed.cardHeader(pickComment) : undefined}
           cardParts={film ? filmed.cardParts : undefined}
+          compareAnnotations={film ? filmed.inOrder : undefined}
           imageRegionSrc={thumbFor}
           mentionSource={regions!.mentionSource}
           emptyHint={canDraw ? 'Choose Comment, then click a spot or drag over an area' : 'No comments yet'}

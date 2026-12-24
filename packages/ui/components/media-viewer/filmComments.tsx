@@ -71,6 +71,7 @@ export function useFilmComments(all: readonly Annotation[], selectedId: string |
       clock: formatInboxVideoTime,
       timeOf: (id: string) => timed.find((one) => one.annotation.id === id)?.time ?? null,
       cardParts: CARD_PARTS,
+      inOrder: (a: Annotation, b: Annotation) => (timed.findIndex((one) => one.annotation.id === a.id) - timed.findIndex((one) => one.annotation.id === b.id)),
       cardHeader: (go: (id: string) => void) => (annotation: Annotation) => {
         const when = inboxVideoWhen(annotation);
         if (when === null) return null;

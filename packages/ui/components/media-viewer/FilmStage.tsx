@@ -118,7 +118,7 @@ export function FilmStage({ ref, film, name, touch, comments, marks, draft, mark
     let timer: ReturnType<typeof setTimeout> | undefined;
     const busy = () => {
       const now = quietly.current;
-      return !now.playing || now.commenting || now.draft !== null || viewer.querySelector('[data-film-bar]:hover, [data-lightbox-top]:hover, [aria-expanded="true"], :focus-visible:not([data-image-lightbox])') !== null;
+      return !now.playing || now.commenting || now.draft !== null || viewer.querySelector('[data-film-bar]:hover, [data-lightbox-top]:hover, [aria-expanded="true"]') !== null;
     };
     const look = () => {
       const still = performance.now() - last;

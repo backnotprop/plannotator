@@ -449,6 +449,8 @@ test('a named thread shows choices below its picture and opens from the title', 
   await page.setViewportSize({ width: 390, height: 844 });
   await expect(last).toBeInViewport({ ratio: 1 });
   await picture.click();
+  await page.locator('[data-lightbox-more] > button').click();
+  await page.locator('[data-lightbox-open-viewer]').click();
   await expect(page.locator('[data-attachment-pane].ib-full')).toBeVisible();
   await page.keyboard.press('Escape');
   await expect(dialog).toBeVisible();

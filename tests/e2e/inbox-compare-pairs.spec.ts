@@ -179,7 +179,7 @@ for (const one of [
       await expect(label(page)).toHaveAccessibleName(/^1 of 4/);
 
       // The next pair keeps the view; its two sizes stand at one scale, from the same corner.
-      await viewer(page).getByRole('button', { name: 'Next image' }).last().click();
+      await viewer(page).locator('[data-lightbox-next]').click();
       await expect(label(page)).toHaveAccessibleName(/^2 of 4, Homepage, the footer\./);
       await expect(stage(page, 'swipe')).toBeVisible();
       await page.waitForTimeout(300);
@@ -196,14 +196,14 @@ for (const one of [
       await expect(label(page)).toHaveAccessibleName(/^2 of 4/);
 
       // Nothing there before: one picture, with no view to pick. Then the choice's own.
-      await viewer(page).getByRole('button', { name: 'Next image' }).last().click();
+      await viewer(page).locator('[data-lightbox-next]').click();
       await expect(label(page)).toHaveAccessibleName(/^3 of 4, Homepage, the banner\./);
       await expect(menu(page)).toHaveCount(0);
-      await viewer(page).getByRole('button', { name: 'Next image' }).last().click();
+      await viewer(page).locator('[data-lightbox-next]').click();
       await expect(label(page)).toHaveAccessibleName(/^4 of 4, A · Use both\./);
 
       // Escape closes the menu, then the lightbox, back on the picture pressed; opened again, the view is the last one.
-      for (let i = 0; i < 2; i++) await viewer(page).getByRole('button', { name: 'Previous image' }).last().click();
+      for (let i = 0; i < 2; i++) await viewer(page).locator('[data-lightbox-prev]').click();
       await press(menu(page));
       await expect(page.locator('[data-image-view-popup]')).toBeVisible();
       await page.keyboard.press('Escape');
