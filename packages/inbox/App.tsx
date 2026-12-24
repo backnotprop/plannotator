@@ -94,6 +94,8 @@ import { useHeldRead } from './app/useHeldRead';
 import { ListFilterEmpty, PriorityViewEmpty, RecentViewEmpty, clearedFrom } from './components/ListFilter';
 import { useLateLook } from './lateLook';
 import { addOwnThreads, drawnSection, foldedBand, listGroups, putReadRowBack, refreshHeldDraft, refreshHeldRows, replaceHeldRow, goneRows, hasRows, settleOwn, settlesOnBack, settleThread, showBroughtIn, snoozeChangedRows, shownAfter, waitingCount, type OpenThread, priorityChangedRows } from './held';
+import { listAsked as shownList } from './listAsked';
+import { inboxEventsServedBy } from './sharedEvents';
 import { deliveriesReadList } from './rowDelivery';
 import { inboxAgentsWatched, setInboxAgentsRead, inboxAgentsNow } from './agentsList';
 import {
@@ -1692,10 +1694,12 @@ function Inbox() {
             // It may be the very list a read is bringing: looked at once more as that one lands.
             const again = () => takeList(null);
             if (change?.list && out) return void out.then(again, again);
-            // A session's label changed (issue #2450), or one ended or came back: the list carries both, so it is read again.
-            if (!deliveriesReadList(change, latestSectionsRef.current, inboxAgentsWatched(change?.agents === true, () => listAfterEvents(80, 'agents')))) return;
+            // A frame whose list was not taken always reads. Without one: a session's label changed (issue #2450), or one ended or came back: the list carries both, so it is read again.
+            if (!change?.list && !deliveriesReadList(change, latestSectionsRef.current, inboxAgentsWatched(change?.agents === true, () => listAfterEvents(80, 'agents')))) return;
             listAfterEvents(80, 'deliveries');
           };
+          // The stream still carries another list: the report that named this window's was late or lost.
+          if (change?.list && change.list.asked !== shownList() && !inboxEventsServedBy()) reportWindow();
           takeList(inboxApi.listOut());
         },
         // Every (re)connect: the permission now, since a reconnect's URL may be stale.

@@ -78,7 +78,7 @@ function loopback(path: string, method = 'GET', body?: string): Promise<{ status
 
 const frame = (name: string, data: object) => frames.get(name)?.(new MessageEvent(name, { data: JSON.stringify(data) }));
 
-const TESTS = 13;
+const TESTS = 14;
 
 beforeAll(async () => {
   if (!hasDom) return;
@@ -485,4 +485,19 @@ test.skipIf(!hasDom)("a frame's list is drawn, with no read", async () => {
   });
   await until(() => (host!.textContent ?? '').includes('Brought by the frame'), 'the row as the frame has it');
   expect(count('/api/inbox/threads')).toBe(0);
+});
+
+test.skipIf(!hasDom)('the report that names the list never reached the Inbox: a frame of the other list is dropped, read for once, and the report is sent again', async () => {
+  await open();
+  await wait(500);
+  reads = [];
+  answered = [];
+  const { list_version } = JSON.parse(lastList) as { list_version: string };
+  // Nothing else in the frame asks for a read, and its version alone would say that this window has it.
+  frame('deliveries', { runs: [], steps: {}, list: { asked: listQuery(true), list_version } });
+  await until(() => count('/api/inbox/threads') === 1, 'the read');
+  await until(() => answered.includes('POST /api/inbox/window'), 'the report');
+  await wait(300);
+  expect(count('/api/inbox/threads')).toBe(1);
+  expect(answered.filter((one) => one === 'POST /api/inbox/window')).toHaveLength(1);
 });
