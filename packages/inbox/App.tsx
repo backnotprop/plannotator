@@ -83,7 +83,7 @@ import { createKeyedSignal } from './signal';
 import { newDecisionWatch } from './decisions/model';
 import { readKeptDecisions } from './decisions/keptRead';
 import { draftsReadOwed, replyDraftsDiffer, unsentThreads } from './draftsReads';
-import { machinesModel, outboxRead as wholeOutbox, rowSnoozes, snoozeBlockedBy, threadAwayLine } from './machines';
+import { machinesModel, outboxAfterRead, outboxPending, outboxRead as wholeOutbox, rowSnoozes, snoozeBlockedBy, threadAwayLine } from './machines';
 import { ASK_AGENT_TO_UPDATE, ASK_AGENT_TO_UPDATE_THREAD, MachineUpdateDialog } from './components/MachineUpdate';
 import { discardPreparedInboxEvents, prepareInboxEvents } from './sharedEvents';
 import { useRefreshInbox, useRefreshLanding } from './app/useRefreshInbox';
@@ -346,43 +346,42 @@ function Inbox() {
   // them again whole, so a frame lost in a reconnect never leaves "Will send when … is back" beside a delivered reply.
   const anyMachineLinked = machines.linked.length > 0;
   const outboxRead = useRef(0);
+  /** A whole read is owed: none yet, the stream was away since, or the last one failed. The next `machines` frame makes it. */
+  const outboxOwed = useRef(true);
   const outboxRef = useRef(outbox);
-  outboxRef.current = outbox;
+  const putOutbox = useCallback((next: ReadonlyMap<string, OutboxView>) => {
+    outboxRef.current = next;
+    setOutbox(next);
+  }, []);
   useEffect(() => typedSettled(outbox.values()), [outbox]);
-  /** Read the held writes again; answers the machines whose pending writes settled meanwhile, null when the read failed. */
-  const reloadOutbox = useCallback(async (): Promise<Set<string> | null> => {
-    const mine = ++outboxRead.current, asked = performance.now();
+  /** Read the held writes again, when owed; answers the machines whose pending writes settled meanwhile. */
+  const reloadOutbox = useCallback(async (): Promise<Set<string>> => {
+    const settled = new Set<string>();
+    if (!outboxOwed.current) return settled;
+    outboxOwed.current = false;
+    const mine = ++outboxRead.current, asked = performance.now(), before = outboxRef.current;
     try {
       const { waiting, notices } = await inboxApi.outbox();
-      if (mine !== outboxRead.current) return new Set();
-      const next = wholeOutbox(new Map([...waiting, ...notices].map((entry) => [entry.key, entry] as const)), asked);
-      // A frame that landed while this read was out may be newer: an entry settled here never goes back to waiting.
-      const pendingState = (entry: OutboxView) => entry.state === 'queued' || entry.state === 'sending';
-      for (const [key, entry] of next) {
-        const current = outboxRef.current.get(key);
-        if (current && !pendingState(current) && pendingState(entry)) next.set(key, current);
-      }
-      const settled = new Set<string>();
+      if (mine !== outboxRead.current) return settled;
+      const next = wholeOutbox(outboxAfterRead(before, outboxRef.current, [...waiting, ...notices]), asked);
       for (const entry of outboxRef.current.values()) {
         const now = next.get(entry.key);
-        if ((entry.state === 'queued' || entry.state === 'sending') && (!now || (now.state !== 'queued' && now.state !== 'sending'))) settled.add(entry.machine);
+        if (outboxPending(entry) && (!now || !outboxPending(now))) settled.add(entry.machine);
       }
-      setOutbox(next);
-      return settled;
+      putOutbox(next);
     } catch {
-      return null;
+      if (mine === outboxRead.current) outboxOwed.current = true;
     }
-  }, []);
+    return settled;
+  }, [putOutbox]);
   useEffect(() => {
     if (anyMachineLinked) void reloadOutbox();
   }, [anyMachineLinked, reloadOutbox]);
   const dismissOutbox = useCallback((key: string) => {
-    setOutbox((current) => {
-      const entry = current.get(key);
-      return entry ? new Map(current).set(key, { ...entry, dismissed: true }) : current;
-    });
+    const entry = outboxRef.current.get(key);
+    if (entry) putOutbox(new Map(outboxRef.current).set(key, { ...entry, dismissed: true }));
     void inboxApi.dismissOutbox(key).catch(() => {});
-  }, []);
+  }, [putOutbox]);
   // Thread decisions are watched separately from the Inbox queue.
   const [decisions, setDecisions] = useState<InboxDecision[] | null>(null);
   const [decide, setDecide] = useState<DecideSitting | null>(null);
@@ -1426,7 +1425,6 @@ function Inbox() {
       streamed = asked;
       for (const look of streamWaits.splice(0)) look();
     };
-    let outboxOwed = true;
     let snoozesTimer: ReturnType<typeof setTimeout> | null = null;
     let priorityTimer: ReturnType<typeof setTimeout> | null = null;
     let cardsTimer: ReturnType<typeof setTimeout> | null = null;
@@ -1750,7 +1748,7 @@ function Inbox() {
         onConnect: (hello) => {
           // A (re)connect: what happened while the stream was away is not known here; no held thread is drawn from as current.
           staleThreads(queryClient);
-          outboxOwed = true;
+          outboxOwed.current = true;
           // A restarted Inbox, provably the same one: writes go on without a reload; then unsaved reply drafts save again.
           void (hello ? adoptAfterRestart(hello) : Promise.resolve()).finally(inboxReconnected);
           if (connected) draftsAfterGap();
@@ -1767,7 +1765,7 @@ function Inbox() {
         // The stream went silent past its window (or the tab came back after it): read what a record would make the
         // page read, once, so a message that arrived meanwhile is on screen. Never while the stream is heard.
         onCatchUp: () => {
-          outboxOwed = true;
+          outboxOwed.current = true;
           staleThreads(queryClient);
           emitAskChange(null);
           because('catch-up'); void refreshList(false).then((next) => {
@@ -1802,11 +1800,10 @@ function Inbox() {
           for (const machine of hearMachines(queryClient, next)) paneReads.machineBack(machine);
           // A machine's state or its list moved: read the merged list, only while a machine is (or just was) linked (an Inbox that never links reads no more).
           const linked = next.some((m) => !m.self);
-          if (linked && outboxOwed) {
-            outboxOwed = false;
+          if (linked) {
             // The held writes, whole: a snapshot follows every reconnect, and an `outbox` frame may have been missed. One
             // that settled meanwhile is in its thread now: the open thread of that machine is read again.
-            void reloadOutbox().then((settled) => (settled ? void shownReads.onMachines(settled) : (outboxOwed = true)));
+            void reloadOutbox().then((settled) => shownReads.onMachines(settled));
           }
           const signature = next.map((m) => `${m.id}:${m.state}:${m.list_cursor ?? ''}`).join('|');
           if ((!linked && !machinesLinked) || signature === machinesSignature) return;
@@ -1823,7 +1820,7 @@ function Inbox() {
           else takeFrameList(list, inboxApi.listOut(), () => machinesPause.ask(false), flushNotifications);
         },
         onOutbox: (entry) => {
-          setOutbox((current) => new Map(current).set(entry.key, entry));
+          putOutbox(new Map(outboxRef.current).set(entry.key, entry));
           // Delivered: the reply is in that machine's thread now (its held copies go stale); the open thread shows it there.
           if (entry.state === 'delivered') void (staleMachineThreads(queryClient, entry.machine), shownReads.onMachines(new Set([entry.machine])));
           // Its link went (here, or there): what waited was not sent. One toast for all one Unlink dropped; Settings → Machines keeps the words.

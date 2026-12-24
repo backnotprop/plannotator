@@ -244,6 +244,22 @@ export function threadOutbox(entries: ReadonlyMap<string, OutboxView>, thread: {
     .sort((a, b) => a.queued_at.localeCompare(b.queued_at));
 }
 
+/**
+ * The held writes after a whole read of them (`read`), asked for when the window had `before` and landing on `now`.
+ * What moved here meanwhile (held, settled, dismissed, gone) is newer than the answer and stands. A delivered one stays
+ * too, though no read has it: who waits for it (heldWrite.tsx) may look only later.
+ */
+export function outboxAfterRead(before: ReadonlyMap<string, OutboxView>, now: ReadonlyMap<string, OutboxView>, read: readonly OutboxView[]): Map<string, OutboxView> {
+  const next = new Map(read.map((entry) => [entry.key, entry]));
+  for (const key of new Set([...before.keys(), ...now.keys()])) {
+    const entry = now.get(key);
+    if (entry === before.get(key) && entry?.state !== 'delivered') continue;
+    if (entry) next.set(key, entry);
+    else next.delete(key);
+  }
+  return next;
+}
+
 /** When each whole read of the outbox (the window's re-read: every waiting entry and every notice) was asked for. */
 const outboxReads = new WeakMap<ReadonlyMap<string, OutboxView>, number>();
 /** Marks `read` as the whole outbox, as asked for at `asked` (performance.now()); returns it. */
