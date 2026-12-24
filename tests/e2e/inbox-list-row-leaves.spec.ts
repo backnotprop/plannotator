@@ -156,6 +156,22 @@ const ways: Way[] = [
     await page.locator('[data-snooze-choice="tomorrow"]').click();
   } },
 ];
+ways.push(
+  { at: 'archived in another tab', places: [3], act: async ([id]) => {
+    const other = await context.newPage();
+    try {
+      await other.goto(`${url}/#thread=${id}`);
+      await other.locator('section.ib-pane[data-thread-id] h2.ib-subject').first().waitFor({ timeout: 30_000 });
+      await other.evaluate(() => (document.activeElement as HTMLElement | null)?.blur());
+      await other.keyboard.press('Shift+E');
+      await expect.poll(() => archived([id!]), { timeout: 15_000 }).toEqual([id]);
+    } finally {
+      await other.close();
+    }
+  } },
+  { at: 'archived by its agent', places: [3], act: ([id]) => agent.resolve(id!) },
+  { at: 'archived elsewhere, the first in view', places: [0], act: ([id]) => agent.resolve(id!) },
+);
 for (const { at, places, act, from = plain } of ways)
   test(`${at}: the rows above stay and the next one comes up`, async () => {
     await from();
@@ -179,4 +195,21 @@ test('the Agents view: an agent’s whole group archived, its heading with it: t
   await pick(gone);
   await page.locator('[data-pick-bar] [aria-label="Archive"]').click();
   await closedUp(before, gone, 'a whole group');
+});
+
+test('a thread in view that gets news and jumps to the top pulls nothing along; new ones above move nothing', async () => {
+  for (const place of [3, 0]) {
+    await plain();
+    const before = await seen();
+    const { id } = before[place]!;
+    await news();
+    await expect.poll(async () => (await seen()).map((row) => [row.id, Math.round(row.top)]), { timeout: 10_000 }).toEqual(before.map((row) => [row.id, Math.round(row.top)]));
+    await agent.send({ project_path: project, reply_to: id, body: `More on it.\n\n${QUESTION}` } as Parameters<SimAgent['send']>[0]);
+    await expect.poll(async () => (await seen()).some((row) => row.id === id), { timeout: 15_000 }).toBe(false);
+    await page.waitForTimeout(400);
+    const now = new Map((await seen()).map((row) => [row.id, row.top]));
+    // The rows above it stay; for the first in view, the ones under it do.
+    const stay = place ? before.slice(0, place) : before.slice(1, 6);
+    for (const row of stay) expect(Math.abs((now.get(row.id) ?? NaN) - row.top)).toBeLessThanOrEqual(1);
+  }
 });

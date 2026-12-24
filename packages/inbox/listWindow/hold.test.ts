@@ -1,8 +1,8 @@
 import { expect, test } from 'bun:test';
-import { holdOf, sharedShift, type HoldAsk } from './hold';
+import { holdOf, rowToHold, sharedShift, type HoldAsk } from './hold';
 
 const row = { id: 'a', y: 170 };
-const ask = (said: Partial<HoldAsk>) => holdOf({ had: null, otherView: false, covered: false, turned: false, opened: null, atTop: false, drawsEnd: false, above: null, keepsRows: false, ...said });
+const ask = (said: Partial<HoldAsk>) => holdOf({ had: null, otherView: false, covered: false, turned: false, opened: null, atTop: false, drawsEnd: false, keepsRows: false, ...said });
 const opened = { ...row, stays: true };
 
 test('what a change holds: the first that applies', () => {
@@ -21,16 +21,40 @@ test('what a change holds: the first that applies', () => {
   expect(ask({ drawsEnd: true })).toBe('end');
   expect(ask({ turned: true, drawsEnd: true })).toBe('rows');
   expect(ask({})).toBe('rows');
-  // The person took a row out: the rows above stay, with news coming in too; the very top and the opened row stay first.
-  expect(ask({ above: [row] })).toEqual({ above: [row] });
-  expect(ask({ above: [row], atTop: true, keepsRows: true })).toEqual({ above: [row] });
-  expect(ask({ above: [row], atTop: true })).toBe('top');
-  expect(ask({ above: [row], turned: true, opened })).toEqual(row);
 });
 
 test('a change that joins one still waiting takes over what that one holds', () => {
   expect(ask({ had: row, drawsEnd: true })).toEqual(row);
   expect(ask({ had: row, atTop: true, keepsRows: true })).toEqual(row);
+});
+
+test('the rows in view stay by the topmost that kept its order over the whole list', () => {
+  const before = [...'abcdefghij'];
+  // In view: d to h.
+  const held = (after: string) => {
+    const row = rowToHold(before, new Map([...after].map((id, i) => [id, i])), 3, 8);
+    return row && before[row.index] + (row.above ? ' above' : '');
+  };
+  expect(held('abcdefghij')).toBe('d');
+  // News above, in and below the view; rows gone in the view, above it and below.
+  expect(held('xyabcdxefghijx')).toBe('d');
+  expect(held('bcdghij')).toBe('d');
+  // One in view jumps to the top or the bottom; the first one jumps up: nothing else moves for it.
+  expect(held('fabcdeghij')).toBe('d');
+  expect(held('abcdeghijf')).toBe('d');
+  expect(held('dabcefghij')).toBe('e');
+  expect(held('dcabefghij')).toBe('e');
+  // The first in view is taken out, for good or to a place below; the one above it too; every one in view.
+  expect(held('abcefghij')).toBe('c above');
+  expect(held('abcefghijd')).toBe('c above');
+  expect(held('abefghij')).toBe('b above');
+  expect(held('xabcij')).toBe('c above');
+  expect(held('efghij')).toBe('e');
+  expect(held('')).toBe(null);
+  // It comes back (Undo): into view, unless the row the view was left by went elsewhere itself.
+  const back = (after: string) => rowToHold([...'abcefghij'], new Map([...after].map((id, i) => [id, i])), 3, 8, 2);
+  expect(back('abcdefghij')).toEqual({ index: 2, above: true });
+  expect(back('cabdefghij')).toEqual({ index: 3, above: false });
 });
 
 test('the rows in view move by what most of them share; with few, by the topmost that stayed', () => {

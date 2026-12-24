@@ -16,7 +16,6 @@
  */
 import type { Dispatch, SetStateAction } from 'react';
 import type { InboxListSection } from '@plannotator/core/inbox-types';
-import { actOn } from './data/ownThreads';
 import { adoptKeepingOpen, drawnSection, withoutRows } from './held';
 
 /** The list on screen without the rows still leaving. */
@@ -74,8 +73,6 @@ export function archiveLeave({ shownRef, setShown, armSlide, leaving, routeRef, 
   /** The rows leave now; the list as drawn before, for Undo and a refused write (null: nothing on screen). */
   const leave = (threadIds: readonly string[]): InboxListSection[] | null => {
     const drawn = shownRef.current;
-    // All at once: their writes go a few at a time, and a project's names no thread.
-    actOn(threadIds)();
     for (const id of threadIds) leaving.add(id);
     if (!drawn || !threadIds.some((id) => drawnSection(drawn, id) !== null)) return drawn;
     armSlide();
