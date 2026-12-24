@@ -148,6 +148,32 @@ export function landingBlock(body: HTMLElement, el: HTMLElement): ScrollLogicalP
   return el.getBoundingClientRect().height > body.getBoundingClientRect().height ? 'start' : 'center';
 }
 
+/**
+ * Bring a landing's element in, and again each time the layout moves (a held draft opens the reply bar and a card's
+ * lines after the scroll has its aim), until PLACE_HOLD_MS of quiet or the person's next input. Returns its stop.
+ */
+export function landOn(body: HTMLElement, el: HTMLElement, behavior: ScrollBehavior, inputRoot: HTMLElement = body): () => void {
+  const aim = () => el.scrollIntoView?.({ block: landingBlock(body, el), behavior });
+  aim();
+  if (typeof ResizeObserver !== 'function') return () => {};
+  const inputs = ['wheel', 'touchstart', 'keydown', 'pointerdown'] as const;
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const stop = () => {
+    observer.disconnect();
+    clearTimeout(timer);
+    for (const type of inputs) inputRoot.removeEventListener(type, stop, true);
+  };
+  const observer = new ResizeObserver(() => {
+    aim();
+    clearTimeout(timer);
+    timer = setTimeout(stop, PLACE_HOLD_MS);
+  });
+  observer.observe(body);
+  for (const child of body.children) observer.observe(child);
+  for (const type of inputs) inputRoot.addEventListener(type, stop, { capture: true, passive: true });
+  return stop;
+}
+
 /** The scrollTop that puts the place back: its element at the same distance from the top of the view. */
 export function placeTop(body: HTMLElement, place: ThreadPlace): number {
   let el: HTMLElement | null = place.el !== body && place.el.isConnected && body.contains(place.el) ? place.el : null;
