@@ -96,7 +96,8 @@ test.beforeAll(async ({ browser }: { browser: Browser }) => {
   const context = await browser.newContext({ viewport: { width: 1440, height: 900 } });
   const page = await context.newPage();
   const errors: string[] = [];
-  page.on('pageerror', (error) => errors.push(error.message));
+  // WebKit calls a load its own reload cut off this.
+  page.on('pageerror', (error) => void (error.message.endsWith('due to access control checks.') || errors.push(error.message)));
   const url = started.stdout.trim();
   await page.goto(url);
   world = { url, agents: [claude, codex], context, page, errors, ids };
