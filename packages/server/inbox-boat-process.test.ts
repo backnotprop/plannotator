@@ -584,7 +584,7 @@ describe("what an earlier start left never blocks the next, and never costs anot
         if (orphan && !linux) continue;
         const { calls, machine, proc, running, folder } = await machineWith();
         const { h, on } = heard();
-        const p = await startBoatProcess(calls, machine, { argv: ["bash", "-c", `${linux ? "trap '' TERM; " : ""}echo $$; while :; do sleep 1; done`] }, on);
+        const p = await startBoatProcess(calls, machine, { argv: ["bash", "-c", `${linux ? "trap '' TERM; " : ""}echo $$; for _ in $(seq 300); do sleep 1; done`] }, on);
         const dir = join(proc, p.ref.name);
         await until(() => h.out !== "" && existsSync(join(dir, "pid")));
         const runner = Number(readFileSync(join(dir, "pid"), "utf8").trim().split(" ")[1]);
@@ -605,7 +605,7 @@ describe("what an earlier start left never blocks the next, and never costs anot
     const { boat, calls, machine, proc } = await machineWith();
     const agents = await Promise.all([0, 1].map(async () => {
       const { h, on } = heard();
-      const p = await startBoatProcess(calls, machine, { argv: ["bash", "-c", "echo $$; while :; do sleep 1; done"] }, on);
+      const p = await startBoatProcess(calls, machine, { argv: ["bash", "-c", "echo $$; for _ in $(seq 300); do sleep 1; done"] }, on);
       await until(() => h.out !== "" && existsSync(join(proc, p.ref.name, "pid")));
       return { name: p.ref.name, pid: Number(h.out), runner: Number(readFileSync(join(proc, p.ref.name, "pid"), "utf8").split(" ")[1]) };
     }));
