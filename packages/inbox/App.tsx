@@ -1699,11 +1699,16 @@ function Inbox() {
           // So does each steps list's presence (the in-progress mark turns only while its session works): read
           // again only where a list shows.
           stepsBus.emit(carried ?? 'presence');
-          // The stream still carries another list: the report that named this window's was late or lost.
-          if (change?.list && change.list.asked !== shownList() && !inboxEventsServedBy()) reportWindow();
-          if (change?.list) return takeFrameList(change.list, inboxApi.listOut(), () => listAfterEvents(80, 'deliveries'));
+          const own = !inboxEventsServedBy();
+          // The stream still carries another list, or none for agents drawn here: the report that said so was late or lost.
+          if (own && (change?.list ? change.list.asked !== shownList() : carried && change?.agents && inboxAgentsWatched())) reportWindow();
           // A session's label changed (issue #2450), or one ended or came back: the list carries both, so it is read again.
-          if (deliveriesReadList(change, latestSectionsRef.current, inboxAgentsWatched(change?.agents === true, () => listAfterEvents(80, 'agents')))) listAfterEvents(80, 'deliveries');
+          const readIfOwed = () => {
+            if (deliveriesReadList(change, latestSectionsRef.current, inboxAgentsWatched(change?.agents === true, () => listAfterEvents(80, 'agents')))) listAfterEvents(80, 'deliveries');
+          };
+          if (!change?.list) return readIfOwed();
+          // This window's own stream has a list only for what it would read: one not taken always reads. Another tab's has what that tab would.
+          takeFrameList(change.list, inboxApi.listOut(), () => (own ? listAfterEvents(80, 'deliveries') : readIfOwed()));
         },
         // Every (re)connect: the permission now, since a reconnect's URL may be stale.
         // "Over your tailnet" published by itself once Tailscale came back: Settings' row shows the address at once.

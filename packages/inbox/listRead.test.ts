@@ -179,4 +179,22 @@ describe('the list reader', () => {
     expect((await slow).sections[0]!.threads[0]!.subject).toBe('A7');
     expect(s.asked).toEqual(['', 'a.1.1']);
   });
+
+  test('a read of the list the window just left lands after the new one: the new one stays', async () => {
+    const s = scripted();
+    let shows = 'plain';
+    const reader = createListReader<Model>(s.fetchList, () => shows);
+    const left = reader.read();
+    await tick();
+    shows = 'grid';
+    const now = reader.read();
+    await tick();
+    s.pending[1]!.answer(whole('a.2.2', 1, row('a', 'Grid')));
+    await now;
+    s.pending[0]!.answer(whole('a.1.3', 1, row('a', 'Plain')));
+    expect((await left).sections[0]!.threads[0]!.subject).toBe('Grid');
+    void reader.read();
+    await tick();
+    expect(s.asked).toEqual(['', '', 'a.2.2']);
+  });
 });

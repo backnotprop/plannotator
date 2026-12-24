@@ -14,7 +14,7 @@
  *
  * DOM-gated: runs under DOM_TESTS=1 (happy-dom), from tests/dom-test-list.txt.
  */
-import { afterAll, afterEach, beforeAll, beforeEach, expect, test } from 'bun:test';
+import { afterAll, afterEach, beforeAll, beforeEach, expect, mock, test } from 'bun:test';
 import { act, Profiler } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { chmodSync, mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
@@ -25,6 +25,13 @@ import { listPath, listQuery } from './earlyList';
 import { SERVER_SCRIPT } from '../../tests/helpers/inbox-dom-server-script';
 
 const hasDom = typeof document !== 'undefined';
+/** The window whose stream this one listens to; null: its own. */
+let servedBy: string | null = null;
+if (hasDom) {
+  const shared = await import('./sharedEvents');
+  mock.module('./sharedEvents', () => ({ ...shared, inboxEventsServedBy: () => servedBy }));
+}
+const { inboxAgentsWatched, subscribeInboxAgents } = (hasDom ? await import('./agentsList') : {}) as typeof import('./agentsList');
 const { InboxApp } = (hasDom ? await import('./App') : {}) as typeof import('./App');
 
 /** Past the window's 80 ms pause after a record, so nothing but the hold can spare a read. */
@@ -78,7 +85,7 @@ function loopback(path: string, method = 'GET', body?: string): Promise<{ status
 
 const frame = (name: string, data: object) => frames.get(name)?.(new MessageEvent(name, { data: JSON.stringify(data) }));
 
-const TESTS = 14;
+const TESTS = 16;
 
 beforeAll(async () => {
   if (!hasDom) return;
@@ -133,6 +140,7 @@ beforeEach(() => {
   gated = false;
   land = () => {};
   commits = 0;
+  servedBy = null;
   lastPicked = null;
   frames = new Map();
   savedFetch = globalThis.fetch;
@@ -514,4 +522,37 @@ test.skipIf(!hasDom)('the report that names the list never reached the Inbox: a 
   await wait(300);
   expect(count('/api/inbox/threads')).toBe(1);
   expect(answered.filter((one) => one === 'POST /api/inbox/window')).toHaveLength(1);
+});
+
+test.skipIf(!hasDom)("another tab's stream has a list this one cannot use: the agents alone read nothing where none is drawn, a session's end reads once", async () => {
+  await open();
+  await wait(500);
+  expect(inboxAgentsWatched()).toBe(false);
+  servedBy = 'win_other0000000';
+  reads = [];
+  answered = [];
+  const { list_version } = JSON.parse(lastList) as { list_version: string };
+  const theirs = { runs: [], steps: {}, list: { asked: listQuery(true), list_version } };
+  frame('deliveries', { agents: true, ...theirs });
+  await wait(300);
+  expect(count('/api/inbox/threads')).toBe(0);
+  frame('deliveries', { sessions: true, ...theirs });
+  await until(() => count('/api/inbox/threads') === 1, 'the read');
+  // Its stream is the other tab's to steer.
+  expect(answered).not.toContain('POST /api/inbox/window');
+});
+
+test.skipIf(!hasDom)('the report that the agents are drawn never reached the Inbox: a change of them with no list reads once, and the report is sent again', async () => {
+  await open();
+  const stop = subscribeInboxAgents(() => {});
+  try {
+    await wait(500);
+    reads = [];
+    answered = [];
+    frame('deliveries', { agents: true, runs: [], steps: {} });
+    await until(() => count('/api/inbox/threads') === 1, 'the read');
+    await until(() => answered.includes('POST /api/inbox/window'), 'the report');
+  } finally {
+    stop();
+  }
 });
