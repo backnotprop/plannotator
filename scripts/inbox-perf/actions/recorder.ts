@@ -203,7 +203,7 @@ export function recorder() {
         what ||= `came: ${name(el)}`;
         continue;
       }
-      if (was.text !== box.text) what ||= `words: ${name(el)}`;
+      if (was.text !== box.text) what ||= `words: ${name(el)} "${was.text}" to "${box.text}"`;
       const dx = Math.round(box.x - was.x);
       const dy = Math.round(box.y - was.y);
       // Only what of a box is in the window: a list growing far below is not seen.
