@@ -90,6 +90,40 @@ test("annotations ride a Send without picks; a sent annotation is closed; the re
   expect(stray.status).toBe(404);
 });
 
+test("a sent comment names the file it was on when the Send took it; a missing file leaves that out and the Send goes", async () => {
+  const { project, dataDir } = world();
+  const server = await start(dataDir);
+  const client = await agent(server);
+  const sent = await send(client, { project_path: project, body: "The plan.", attachments: ["docs/plan.md"], agent_session: "ses_A" });
+  const plan = join(project, "docs", "plan.md");
+  const sha = (text: string) => new Bun.CryptoHasher("sha256").update(text).digest("hex");
+  const model = async () => (await (await fetch(`http://127.0.0.1:${server.port}/api/inbox/threads/${sent.thread_id}/attachments`)).json()) as Record<"annotations" | "earlier_annotations", { id: string; current_sha256?: string }[]>;
+  const attachment = { id: sent.attachments[0].id as string, sent_sha256: sha("# Plan\n\nRetry three times.\n") };
+  const comment = async (id: string, version = "current") =>
+    expect((await post(server, "/api/inbox/annotations", { attachment_id: attachment.id, version, annotation: { id, type: "COMMENT", text: "Why three?", originalText: "Retry", blockId: "block-1", startOffset: 0, endOffset: 0, createdA: 1 } })).status).toBe(200);
+  const reply = async (id: string) =>
+    expect((await post(server, `/api/inbox/messages/${sent.message_id}/reply`, { idempotency_key: `k-${id}`, feedback: "Why three?", annotation_ids: [id] })).status).toBe(200);
+
+  await comment("same");
+  expect((await model()).annotations[0]!.current_sha256).toBeUndefined();
+  await reply("same");
+  await comment("changed");
+  writeFileSync(plan, "# Plan\n\nRetry five times.\n");
+  await reply("changed");
+  await comment("on-sent", attachment.sent_sha256);
+  await reply("on-sent");
+  await comment("gone");
+  rmSync(plan);
+  await reply("gone");
+
+  const files = new Map((await model()).earlier_annotations.map((one) => [one.id, one.current_sha256]));
+  expect([...files.keys()].sort()).toEqual(["changed", "gone", "on-sent", "same"]);
+  expect(files.get("same")).toBe(attachment.sent_sha256);
+  expect(files.get("changed")).toBe(sha("# Plan\n\nRetry five times.\n"));
+  expect(files.get("on-sent")).toBeUndefined();
+  expect(files.get("gone")).toBeUndefined();
+});
+
 test("the annotation and delete routes refuse another site and a stale tab", async () => {
   const { project, dataDir } = world();
   const server = await start(dataDir);
