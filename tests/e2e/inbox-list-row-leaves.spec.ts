@@ -33,12 +33,7 @@ test.beforeAll(async ({ browser }) => {
   let clock = Date.parse('2026-11-20T09:00:00Z');
   const store = InboxStore.open(dataDir, { now: () => new Date((clock += 7_000)) });
   const home = store.ensureProject({ name: 'harbor', root: '/src/harbor' });
-  for (let n = 0; n < 300; n++) store.sendMessage({ project_id: home.id, author: { kind: 'agent', host: 'claude-code', session: `ses_${n}`, name: null }, subject: `Waiting ${String(n).padStart(3, '0')}: pick a berth`, body: `Ready.\n\n${QUESTION}`, reply_to: null, thread: null });
-  // Two groups under Waiting on you: four New, then Quiet.
-  for (let n = 0; n < 124; n++) {
-    const sent = store.sendMessage({ project_id: home.id, author: { kind: 'agent', host: 'claude-code', session: `ses_done_${n}`, name: null }, subject: `Settled ${String(n).padStart(3, '0')}: tide tables`, body: 'Done.', reply_to: null, thread: null });
-    if (n < 120) store.markSeen(sent.message.id);
-  }
+  for (let n = 0; n < 300; n++) store.sendMessage({ project_id: home.id, author: { kind: 'agent', host: 'claude-code', session: `ses_${n >> 2}`, name: null }, subject: `Waiting ${String(n).padStart(3, '0')}: pick a berth`, body: `Ready.\n\n${QUESTION}`, reply_to: null, thread: null });
   const config = join(dataDir, 'config.json');
   writeFileSync(config, JSON.stringify({ ...JSON.parse(readFileSync(config, 'utf8')), inboxStraightIn: true }));
   const env = { ...scratch, PATH: process.env.PATH ?? '', PLANNOTATOR_BROWSER: NO_BROWSER, PLANNOTATOR_INBOX_CONNECT: '0', PLANNOTATOR_UPDATE_CHECK: '0', PLANNOTATOR_INBOX_NOTES: '0', PLANNOTATOR_TEST_SANDBOX: root };
@@ -69,23 +64,9 @@ const load = async (hash = '') => {
   await page.goto(url + hash);
   await expect(body().locator('[data-row]').first()).toBeVisible({ timeout: 30_000 });
 };
-/** Half way down Waiting on you, or with the first row of a group in the middle of the view. */
-const middle = async (group?: string) => {
+const middle = async () => {
   await body().evaluate((el) => void (el.scrollTop = 6_000));
   await page.waitForTimeout(600);
-  if (group === undefined) return;
-  for (let n = 0; n < 60; n++) {
-    const off = await body().evaluate((el, group) => {
-      const view = el.getBoundingClientRect();
-      const row = el.querySelector(`[data-section-id="${group}"] [data-row]`)!.getBoundingClientRect();
-      const by = row.top - view.top - view.height / 2;
-      el.scrollTop += by;
-      return Math.abs(by);
-    }, group);
-    await page.waitForTimeout(300);
-    if (off < 2) return;
-  }
-  throw new Error(`${group} never came to the middle`);
 };
 const archived = (ids: string[]) => page.evaluate(async (ids) => {
   const { threads } = await (await fetch('/api/inbox/threads/archived?limit=100')).json();
@@ -184,12 +165,17 @@ for (const { at, places, act, from = plain } of ways)
     await closedUp(before, gone, at);
   });
 
-test('a whole group archived, its heading with it: the rows above stay and the next group comes up', async () => {
+test('the Agents view: an agent’s whole group archived, its heading with it: the rows above stay and the next group comes up', async () => {
   await load();
-  await middle('new');
+  await page.locator('[data-view-switch-to="agents"]').click();
+  await expect(body().locator('.ib-agh').first()).toBeVisible();
+  await middle();
   const before = await seen();
-  const gone = await body().locator('[data-section-id="new"] [data-row]').evaluateAll((rows) => rows.map((row) => row.getAttribute('data-row')!));
-  expect(gone.length).toBeLessThan(10);
+  const agentOf = (id: string) => rowOf(id).evaluate((el) => Number(/Waiting (\d+)/.exec(el.textContent!)![1]) >> 2);
+  const agents = await Promise.all(before.map((row) => agentOf(row.id)));
+  const third = [...new Set(agents)][2]!;
+  const gone = before.filter((_, i) => agents[i] === third).map((row) => row.id);
+  expect(gone).toHaveLength(4);
   await pick(gone);
   await page.locator('[data-pick-bar] [aria-label="Archive"]').click();
   await closedUp(before, gone, 'a whole group');
