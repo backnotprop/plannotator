@@ -1,5 +1,5 @@
-import { useMemo } from 'react';
-import { keepPreviousData, useQuery } from '@tanstack/react-query';
+import { useEffect, useMemo } from 'react';
+import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { INBOX_ARTIFACTS_THREADS_MAX, type InboxArtifactRow } from '@plannotator/core/inbox-artifact-pins';
 import type { InboxCoordinator } from '../../shared/inbox/coordinator-types';
 import { inboxApi } from '../api';
@@ -18,6 +18,27 @@ import type { CoordinatorLines } from './useCoordinatorLines';
 const STRIP_MAX = 12;
 
 export type StripOpen = (at: { thread_id: string; message_id: string; name: string; file?: CoordinatorFile }) => void;
+
+/** The coordinators whose strip showed when last read here. Theirs keeps its place from the first draw, so the rows under it never move down. */
+const SHOWN_KEY = 'plannotator-inbox-coordinator-strips';
+const shownBefore = (): string[] => {
+  try {
+    const ids: unknown = JSON.parse(localStorage.getItem(SHOWN_KEY) ?? '[]');
+    return Array.isArray(ids) ? ids.filter((id) => typeof id === 'string') : [];
+  } catch {
+    return [];
+  }
+};
+function rememberShown(id: string, shown: boolean): void {
+  const ids = shownBefore();
+  if (ids[0] === id ? shown : !shown && !ids.includes(id)) return;
+  const rest = ids.filter((other) => other !== id);
+  try {
+    localStorage.setItem(SHOWN_KEY, JSON.stringify(shown ? [id, ...rest].slice(0, 50) : rest));
+  } catch {
+    // No storage: the strip comes in with its answer.
+  }
+}
 
 /** What a press on one of the coordinator's artifacts opens: a file beside the chat, an html block big in its thread, a guided review. */
 export function pressArtifact(row: InboxArtifactRow, open: StripOpen): void {
@@ -46,6 +67,16 @@ function Tile({ row, open }: { row: InboxArtifactRow; open: StripOpen }) {
     </li>
   );
 }
+
+/** A tile's room, for the strip's height until its rows are here. */
+const HeldTile = () => (
+  <li aria-hidden="true" style={{ visibility: 'hidden' }}>
+    <span className="ib-co-strip-tile">
+      <span className="ib-wall-stage ib-co-strip-stage" />
+      <span className="ib-co-strip-name">&nbsp;</span>
+    </span>
+  </li>
+);
 
 /**
  * A swipe that is mostly up or down moves the Threads list, never the strip: a trackpad's swipe always carries a little
@@ -81,12 +112,15 @@ export function ArtifactStrip({ coordinator, lines, chatAt, visible, open }: {
     const ids = [coordinator.thread_id, ...newest.map((l) => l.id).filter((id) => id !== coordinator.thread_id)].slice(0, INBOX_ARTIFACTS_THREADS_MAX);
     return { threads: ids, stamp: [chatAt ?? '', newest[0] ? rowTimeIso(newest[0].row) : '', ids.length].join('|') };
   }, [lines.lines, coordinator.thread_id, chatAt]);
-  const { data } = useQuery({
+  const cache = useQueryClient();
+  const { data, isPending, isPlaceholderData } = useQuery({
     queryKey: ['coordinator-artifacts', coordinator.id, stamp],
     enabled: visible,
     staleTime: Infinity,
     gcTime: 10 * 60_000,
-    placeholderData: keepPreviousData,
+    // The chat's last answer, also when it was closed since: its key moves with every message.
+    placeholderData: () => cache.getQueryCache().findAll({ queryKey: ['coordinator-artifacts', coordinator.id] })
+      .filter((q) => q.state.data !== undefined).sort((a, b) => b.state.dataUpdatedAt - a.state.dataUpdatedAt)[0]?.state.data as InboxArtifactRow[] | undefined,
     queryFn: async ({ signal }) => {
       const ask = (view: 'key' | 'all') => inboxApi.artifacts({ view, threads, archived: true, limit: STRIP_MAX }, signal);
       const [key, all] = await Promise.all([ask('key'), ask('all')]);
@@ -97,11 +131,14 @@ export function ArtifactStrip({ coordinator, lines, chatAt, visible, open }: {
     },
   });
   const hide = useHide(coordinator.id);
-  if (!data?.length) return null;
+  const answered = data !== undefined && !isPlaceholderData ? data.length > 0 : null;
+  useEffect(() => { if (answered !== null) rememberShown(coordinator.id, answered); }, [coordinator.id, answered]);
+  const held = useMemo(() => shownBefore().includes(coordinator.id), [coordinator.id]) && isPending;
+  if (!data?.length && !held) return null;
   // Folded is kept with the coordinator, on the computer it lives on; an Inbox too old to keep it sends no `hidden`.
   const canFold = !!coordinator.hidden;
   const folded = !!coordinator.hidden?.some((h) => h.kind === 'part' && h.id === 'artifacts');
-  const title = <>Artifacts <span className="ib-co-n">{data.length}</span></>;
+  const title = <>Artifacts <span className="ib-co-n">{data?.length}</span></>;
   return (
     <section className="ib-co-strip" aria-label="Artifacts" data-co-strip="" data-co-strip-folded={folded || undefined}>
       {canFold ? (
@@ -110,7 +147,7 @@ export function ArtifactStrip({ coordinator, lines, chatAt, visible, open }: {
           <span className="ib-co-fold-ic" aria-hidden="true"><Icon name={folded ? 'chevR' : 'chevD'} size={12} /></span>
         </button></h3>
       ) : <h3 className="ib-co-gh">{title}</h3>}
-      {!folded && <ul ref={sidewaysOnly}>{data.map((row) => <Tile key={`${row.machine ?? ''}:${row.key}`} row={row} open={open} />)}</ul>}
+      {!folded && <ul ref={sidewaysOnly}>{!data ? <HeldTile /> : data.map((row) => <Tile key={`${row.machine ?? ''}:${row.key}`} row={row} open={open} />)}</ul>}
     </section>
   );
 }
