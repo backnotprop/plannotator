@@ -383,6 +383,7 @@ test("1b. a thread opened again draws at once with the news that came meanwhile,
   test.setTimeout(150_000);
   const words = 'Hold the tide sync until noon';
   const ownProject = join(studio.root, 'code', 'fern-api');
+  const gate = String((await own.send({ project_path: ownProject, subject: 'Gateway limits', body: 'The gateway has a limit.' })).thread_id);
   const others: string[] = [];
   for (let i = 0; i < 5; i++) others.push(String((await own.send({ project_path: ownProject, subject: `Gateway check ${i}`, body: 'Nothing to do.' })).thread_id));
   // New threads wait behind one line until the person asks for them.
@@ -393,7 +394,7 @@ test("1b. a thread opened again draws at once with the news that came meanwhile,
     await page.evaluate(() => void document.dispatchEvent(new Event('resume')));
     await page.waitForTimeout(2_000);
   };
-  for (const [thread, on, agent, project, news] of [[ownThread, studio, own, ownProject, 'The gateway limit is now 200.'], [far.crane, laptop, far.agent, far.harbor.project, 'The north berth is booked.']] as const) {
+  for (const [thread, on, agent, project, news] of [[gate, studio, own, ownProject, 'The gateway limit is now 200.'], [far.crane, laptop, far.agent, far.harbor.project, 'The north berth is booked.']] as const) {
     writeFileSync(join(project, 'plan.md'), '# The plan for noon\n');
     await agent.send({ project_path: project, reply_to: thread, body: ':::question\nWhen should it run?\n\n- [ ] Now\n- [ ] At noon\n:::', attachments: ['plan.md'] });
     await openFromList(page, thread, `thread=${thread}`);
