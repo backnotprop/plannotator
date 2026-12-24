@@ -160,6 +160,7 @@ export function createMessageArms(): MessageArms {
         }
         if (before === element) return;
         if (!started) start(element);
+        refs.set(id, ref!); // a message drawn anew in one commit (unfolded): the old article's leaving took it out
         elements.set(id, element);
         ids.set(element, id);
         near?.observe(element);

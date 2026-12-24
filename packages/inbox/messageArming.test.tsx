@@ -16,7 +16,7 @@ import { afterEach, beforeEach, expect, test } from 'bun:test';
 import { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import type { InboxAuthor, InboxMessageWire, InboxProject, InboxThread } from '@plannotator/core/inbox-types';
-import { ARM_MARGIN, DISARM_MARGIN } from './messageArming';
+import { ARM_MARGIN, createMessageArms, DISARM_MARGIN } from './messageArming';
 import { expectFocusOn, expectFocusWithin } from '../../tests/helpers/focus';
 import { threadLink } from './rowMenu';
 
@@ -266,4 +266,19 @@ test.skipIf(!hasDom)('focus that lands in a far message stays on the same contro
   expect(armed(id)).toBe(true);
   // A new ⋯ was mounted for the real menu; focus is on it, not lost to the page.
   expectFocusOn(more(id), 'the message ⋯ button');
+});
+
+test.skipIf(!hasDom)('a message that was unfolded is measured once, not again on every later draw', async () => {
+  const arms = createMessageArms();
+  const Message = ({ open }: { open: boolean }) => <article key={open ? 'open' : 'folded'} ref={arms.ref(IDS[0]!)} />;
+  host = document.body.appendChild(document.createElement('div'));
+  root = createRoot(host);
+  await act(async () => root!.render(<Message open={false} />));
+  await act(async () => root!.render(<Message open />));
+  const placed = Element.prototype.getBoundingClientRect;
+  let measured = 0;
+  Element.prototype.getBoundingClientRect = function (this: Element) { measured++; return placed.call(this); };
+  for (let i = 0; i < 3; i++) await act(async () => root!.render(<Message open />));
+  expect(measured).toBe(0);
+  expect(arms.element(IDS[0]!)).toBe(host.querySelector('article'));
 });
