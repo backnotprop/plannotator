@@ -267,6 +267,51 @@ async function closePane() {
   await until(() => host!.querySelector('textarea[aria-label^="Other answer"]') === null, 'the pane closed');
 }
 
+for (const streams of [true, false]) {
+  test.skipIf(!hasDom)(`a Send whose list ${streams ? 'comes on the stream reads no list' : 'never comes reads it once'}, and with no file in the thread none of its files`, async () => {
+    await open();
+    await wait(500);
+    const named = JSON.parse(lastList) as { list_version: string };
+    frame('deliveries', { runs: [], steps: {}, list: { asked: listQuery(false), list_version: named.list_version } });
+    const button = (name: string) => [...host!.querySelectorAll('button')].filter((b) => b.textContent?.trim() === name).at(-1);
+    act(() => button('Reply')!.click());
+    const reply = () => host!.querySelector<HTMLTextAreaElement>('textarea[aria-label^="Reply to"]');
+    await until(() => reply() !== null, 'the reply box');
+    type(reply()!, 'Go on with the harbor index.');
+    await wait(300);
+    const send = [...host!.querySelectorAll('button')].find((b) => /^Send/.test(b.getAttribute('aria-label') ?? b.textContent ?? ''));
+    reads = [];
+    answered = [];
+    act(() => send!.click());
+    await until(() => answered.some((one) => one.startsWith('POST') && one.endsWith('/reply')), 'the Send');
+    const { sections, snoozed, pins, coordinator_rows, serverSession, cursor, list_version, order_at, ...fields } = JSON.parse((await loopback(listPath('', false))).text) as Record<string, unknown> & { cursor: number };
+    const { thread } = JSON.parse((await loopback(threadRoute())).text) as { thread: { messages: { id: string }[] } };
+    const message = thread.messages.at(-1)!;
+    frame('record', { seq: cursor, kind: 'message', id: message.id, thread_id: world.waiting, message });
+    if (streams) {
+      const lists = Object.entries({ snoozed, pins, coordinator_rows }).filter(([, rows]) => rows).map(([name]) => name);
+      frame('deliveries', { runs: [], steps: {}, list: { asked: listQuery(false), serverSession, order_at, cursor, list_version, delta: { since: named.list_version, rows: [], lists: {}, same: Object.keys(fields), order_same: ['sections', ...lists] } } });
+    }
+    if (!streams) {
+      // On a slow connection the record's wait ends with the Send's read still out.
+      let letList = () => {};
+      holdList = new Promise((done) => (letList = done));
+      await wait(900);
+      letList();
+      holdList = null;
+    }
+    await wait(1_000);
+    expect([count('/api/inbox/threads'), count(`${threadRoute()}/attachments`)]).toEqual([streams ? 0 : 1, 0]);
+    if (streams) return;
+    // Nor does an agent's message that brings none.
+    reads = [];
+    const asks = thread.messages[0]!;
+    frame('record', { seq: cursor + 1, kind: 'message', id: asks.id, thread_id: world.waiting, first: true, message: asks });
+    await wait(1_000);
+    expect([count(threadRoute()), count(`${threadRoute()}/attachments`)]).toEqual([0, 0]);
+  });
+}
+
 test.skipIf(!hasDom)('a run of saves reads nothing until the last one lands, then the list and the drafts once, never the thread or its files', async () => {
   const field = await open();
   slow = true;
@@ -627,36 +672,6 @@ test.skipIf(!hasDom)("a record whose list comes on the stream reads no list; one
   await wait(700);
   expect(count('/api/inbox/threads')).toBe(1);
 });
-
-for (const streams of [true, false]) {
-  test.skipIf(!hasDom)(`a Send whose list ${streams ? 'comes on the stream reads no list' : 'never comes reads it once'}, and with no file in the thread none of its files`, async () => {
-    await open();
-    await wait(500);
-    const named = JSON.parse(lastList) as { list_version: string };
-    frame('deliveries', { runs: [], steps: {}, list: { asked: listQuery(false), list_version: named.list_version } });
-    const button = (name: string) => [...host!.querySelectorAll('button')].filter((b) => b.textContent?.trim() === name).at(-1);
-    act(() => button('Reply')!.click());
-    const reply = () => host!.querySelector<HTMLTextAreaElement>('textarea[aria-label^="Reply to"]');
-    await until(() => reply() !== null, 'the reply box');
-    type(reply()!, 'Go on with the harbor index.');
-    await wait(300);
-    const send = [...host!.querySelectorAll('button')].find((b) => /^Send/.test(b.getAttribute('aria-label') ?? b.textContent ?? ''));
-    reads = [];
-    answered = [];
-    act(() => send!.click());
-    await until(() => answered.some((one) => one.startsWith('POST') && one.endsWith('/reply')), 'the Send');
-    const { sections, snoozed, pins, coordinator_rows, serverSession, cursor, list_version, order_at, ...fields } = JSON.parse((await loopback(listPath('', false))).text) as Record<string, unknown> & { cursor: number };
-    const { thread } = JSON.parse((await loopback(threadRoute())).text) as { thread: { messages: { id: string }[] } };
-    const message = thread.messages.at(-1)!;
-    frame('record', { seq: cursor, kind: 'message', id: message.id, thread_id: world.waiting, message });
-    if (streams) {
-      const lists = Object.entries({ snoozed, pins, coordinator_rows }).filter(([, rows]) => rows).map(([name]) => name);
-      frame('deliveries', { runs: [], steps: {}, list: { asked: listQuery(false), serverSession, order_at, cursor, list_version, delta: { since: named.list_version, rows: [], lists: {}, same: Object.keys(fields), order_same: ['sections', ...lists] } } });
-    }
-    await wait(1_000);
-    expect([count('/api/inbox/threads'), count(`${threadRoute()}/attachments`)]).toEqual([streams ? 0 : 1, 0]);
-  });
-}
 
 const FAR = `ibx_01K${'0'.repeat(22)}M`;
 const farMachines = (at: number) => ({
