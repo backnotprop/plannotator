@@ -118,7 +118,7 @@ export const VideoAttachmentView = forwardRef<VideoAttachmentViewHandle, {
   onMark?: (id: string) => void;
   readOnly: boolean;
   /** `row`: a press of the row's own box (its comment may wait for another computer: heldRowComment.ts). */
-  onSave: (annotation: Annotation, row?: RowSave) => Promise<boolean>;
+  onSave: (annotation: Annotation, row?: RowSave) => Promise<boolean | 'not-saved'>;
   onError: (message: string) => void;
   phone?: boolean;
   /** A still to show before it plays; absent: the film's first frame. */

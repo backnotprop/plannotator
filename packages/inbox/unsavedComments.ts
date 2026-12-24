@@ -1,12 +1,13 @@
 /**
- * A picture's comments between their press and the thread's record of them: saving, held for the linked computer, or not
- * saved. No box holds their words any more, so they are kept here whatever is open (heldComments.ts, under the thread:
- * a reload in this tab keeps them), and every place that shows the thread's comments shows them among the saved ones
- * (`useThreadComments`). Each keeps one annotation id for its life: the store there keeps one comment per id, so trying
- * again after a save that did land changes nothing. An edit or a removal made meanwhile goes once the save has ended.
+ * Comments between their press and the thread's record of them. A picture's: saving, held for the linked computer or not
+ * saved. The file viewer's: not saved, or held and taken along by the file's verdict. No box holds their words any
+ * more, so they are kept here whatever is open (heldComments.ts, under the thread: a reload in this tab keeps them),
+ * and every place that shows the thread's comments shows them among the saved ones (`useThreadComments`). Each keeps
+ * one annotation id for its life: the store there keeps one comment per id, so trying again after a save that did land
+ * changes nothing. An edit or a removal made meanwhile goes once the save has ended.
  * One not saved holds back only the Send it belongs to (`saveFirst`), where the person sees it and can remove it.
  */
-import { useEffect, useMemo, useSyncExternalStore } from 'react';
+import { useEffect, useMemo, useRef, useSyncExternalStore, type Dispatch, type SetStateAction } from 'react';
 import type { Annotation } from '@plannotator/ui/types';
 import type { InboxAnnotationRecord } from '@plannotator/core/inbox-types';
 import { idsIn, inboxApi, InboxApiError, InboxHeldError, type OutboxView } from './api';
@@ -14,6 +15,7 @@ import type { CommentWrite } from './commentSaves';
 import { annotationOf } from './attachments';
 import { dropShownRecord, saveShownRecord, shownThreadFiles, threadFilesStale } from './data/queries/files';
 import { farMachine } from './decisions/farThread';
+import { fileDraftKey } from './fileCommentDrafts';
 import { heldCommentFiles, heldComments, heldCommentsVersion, keepHeldComment, onHeldCommentsChange, settleHeldComment, type CommentWay, type HeldComment } from './heldComments';
 import { newKey } from './heldRowComment';
 import { machineOf, rememberMachine } from './inboxUrl';
@@ -54,8 +56,8 @@ const answer = (id: string, gone: boolean) => {
   for (const tell of removals.get(id) ?? []) tell(gone);
   removals.delete(id);
 };
-const isClosed = (cause: unknown) => cause instanceof InboxApiError && cause.code === 'annotation_closed';
-const closedThere = (entry: OutboxView | undefined) => (entry?.answer as { code?: unknown } | null | undefined)?.code === 'annotation_closed';
+/** Of a refusal, as it was thrown or as the outbox keeps it. */
+const isClosed = (cause: unknown) => (cause as { code?: unknown } | null | undefined)?.code === 'annotation_closed';
 const whyOf = (cause: unknown) => (cause instanceof InboxApiError ? cause.message : NOT_SAVED);
 
 /** What the person did while the write that just ended was on its way. True when there was something. */
@@ -127,9 +129,40 @@ export function saveComment(place: CommentPlace, annotation: Annotation, edited 
   void send({ annotation, key: annotation.id, row: { text: annotation.text ?? '', markup: null, files: [] }, at: Date.now(), boxed: false, way: { ...place, state: 'saving', edited } });
 }
 
-/** Keep a comment whose save failed after its box had closed. */
-export function keepNotSaved(place: CommentPlace, annotation: Annotation, cause: unknown): void {
-  keepHeldComment(nameOf(place.thread), { annotation, key: annotation.id, row: { text: annotation.text ?? '', markup: null, files: [] }, at: Date.now(), boxed: false, way: { ...place, state: 'failed', why: whyOf(cause) } });
+const follow = (annotation: Annotation, way: CommentWay): void =>
+  keepHeldComment(nameOf(way.thread), { annotation, key: annotation.id, row: { text: annotation.text ?? '', markup: null, files: [] }, at: Date.now(), boxed: false, way });
+
+/** Keep a comment whose save, made by the file viewer, failed. `edited`: it was saved before. */
+export function keepNotSaved(place: CommentPlace, annotation: Annotation, cause: unknown, edited = false): void {
+  const closed = edited && isClosed(cause);
+  const file = fileDraftKey(place.attachment, place.version);
+  for (const one of heldComments(file)) if (one.annotation.id === annotation.id) settleHeldComment(file, one.key, false);
+  follow(annotation, { ...place, state: 'failed', edited, closed, why: closed ? ALREADY_SENT : whyOf(cause) });
+}
+
+const boxedIn = (place: CommentPlace) => heldComments(fileDraftKey(place.attachment, place.version)).filter((one) => !one.way);
+/** The file's comments held for its linked computer whose boxes still show them. */
+export const boxedOf = (place: CommentPlace): ShownComment[] => boxedIn(place).map((one) => shownAs({ ...one, way: { ...place, state: 'held' } }, undefined));
+/** A verdict takes them along: they are kept here from now on, and their boxes empty. */
+export function takeFromBoxes(place: CommentPlace): void {
+  for (const one of boxedIn(place)) {
+    rememberMachine([one.annotation.id], machineOf(place.thread));
+    follow(one.annotation, { ...place, state: 'held', write: one.key, edited: one.row.on?.startsWith('edit:') });
+    settleHeldComment(fileDraftKey(place.attachment, place.version), one.key, true);
+  }
+}
+
+/** The file viewer's red line for a comment not saved: it goes once none is. */
+export function useNotSavedLine(records: readonly ShownComment[], setLine: Dispatch<SetStateAction<string | null>>): (text: string) => void {
+  const said = useRef<string | null>(null);
+  const failed = records.some((record) => record.unsaved === 'failed');
+  useEffect(() => {
+    if (!failed && said.current !== null) setLine((line) => (line === said.current ? null : line));
+  }, [failed, setLine]);
+  return (text) => {
+    said.current = text;
+    setLine(text);
+  };
 }
 
 /** Edit a comment that is on its way or not saved. False when it is neither. */
@@ -213,7 +246,7 @@ function settleHeld(thread: string, entries: ReadonlyMap<string, OutboxView>): v
     if (one.way.gone) {
       if (landed) dropShownRecord(thread, one.key);
       forget(one, landed);
-    } else if (!landed && closedThere(entry)) {
+    } else if (!landed && isClosed(entry?.answer)) {
       closedBefore(one);
     } else if (!landed) {
       keep(one, { state: 'failed', write: undefined, why: outboxLine(entry, farMachine(machineOf(thread) ?? ''))?.text ?? NOT_SAVED });

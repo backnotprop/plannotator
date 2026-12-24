@@ -49,7 +49,7 @@ export interface HtmlPageCommentOptions {
   viewer: RefObject<ViewerHandle | null>;
   /** The agents a comment can tag: the reply's. */
   tags?: InboxComposerTags;
-  onSave: (annotation: Annotation) => Promise<boolean>;
+  onSave: (annotation: Annotation) => Promise<boolean | 'not-saved'>;
   /** How much of the frame the card covers, for the pin to clear it. */
   covered: () => number;
   /** The comment was saved or dropped from the card: focus goes back to the pane, with what to say. */
@@ -343,7 +343,7 @@ export function HtmlPageCommentRow({
   parking: PageCommentParking;
   /** A pin's or a selection's card is in the tab (a phone's): the row stays drawn, hidden, its words kept. */
   hidden?: boolean;
-  onSave: (annotation: Annotation) => Promise<boolean>;
+  onSave: (annotation: Annotation) => Promise<boolean | 'not-saved'>;
 }) {
   const enterSavesComment = useConfigValue('enterSavesComment');
   /** The words as a save took them: the file closing before the save answers keeps no draft of them. */

@@ -4,14 +4,17 @@
  * going to another one, never asks; the words (and what they were on) wait
  * here, and are back in the comment box when that same file opens again.
  *
- * Kept in this window's memory, as Plannotator's own comment drafts are
- * (CommentPopover's `draftKey` store): a reload starts clean, but for a film's
- * row, whose words, moment and files a reload in this tab keeps (`keepRowWords`). A file is one
- * attachment at one version (`fileDraftKey`); attachment ids are unique, so
- * the thread needs no part of the key.
+ * Kept in this window's memory and in sessionStorage, as the held comments are
+ * (heldComments.ts): a reload in this tab closes the file the same way
+ * (AttachmentPane's `pagehide`), so it keeps all but an upload still on its way
+ * and a film's frame, which is read again. A film's row is also kept as it is
+ * typed (`keepRowWords`). A file is one attachment at one version
+ * (`fileDraftKey`); attachment ids are unique, so the thread needs no part of
+ * the key.
  */
 import { createContext, useContext, useLayoutEffect, useRef, useState } from 'react';
 import type { Annotation, ImageAttachment } from '@plannotator/ui/types';
+import type { NaturalBox } from '@plannotator/ui/components/ImageZoomStage';
 import { readInboxVideoMark, type InboxUpload, type InboxVideoMark } from '@plannotator/core/inbox-types';
 
 export type FileCommentDraft =
@@ -19,22 +22,51 @@ export type FileCommentDraft =
   | { kind: 'comment'; annotation: Annotation; files?: readonly InboxUpload[]; late?: readonly Promise<InboxUpload | null>[] }
   /** A saved comment's edit box, its words changed and not saved. */
   | { kind: 'edit'; id: string; text: string }
-  /** The file's own comment row (an image's, a film's): its words, a drawing not yet added, a film's pinned moment, its mark and frame, the files added to it (`late`: still uploading as it closed). */
-  | { kind: 'row'; text: string; markup: ImageAttachment | null; time?: number | null; end?: number | null; mark?: InboxVideoMark | null; frame?: Blob | null; files?: readonly InboxUpload[]; late?: readonly Promise<InboxUpload | null>[] };
+  /** The file's own comment row (an image's, a film's): its words, a drawing not yet added, the image's spot or area it is on (`box`), a film's pinned moment, its mark and frame, the files added to it (`late`: still uploading as it closed). */
+  | { kind: 'row'; text: string; markup: ImageAttachment | null; box?: NaturalBox | null; time?: number | null; end?: number | null; mark?: InboxVideoMark | null; frame?: Blob | null; files?: readonly InboxUpload[]; late?: readonly Promise<InboxUpload | null>[] };
 
 const drafts = new Map<string, FileCommentDraft[]>();
+const STORED = 'plannotator-inbox-file-drafts:';
+
+function isDraft(one: unknown): one is FileCommentDraft {
+  if (typeof one !== 'object' || one === null) return false;
+  const { kind, id, text, annotation, files } = one as Record<string, unknown>;
+  if (files !== undefined && !Array.isArray(files)) return false;
+  if (kind === 'comment') return typeof annotation === 'object' && annotation !== null && typeof (annotation as Annotation).id === 'string';
+  return typeof text === 'string' && (kind === 'row' || (kind === 'edit' && typeof id === 'string'));
+}
+
+function stored(key: string): FileCommentDraft[] {
+  try {
+    const kept: unknown = JSON.parse(window.sessionStorage.getItem(STORED + key) ?? '[]');
+    return Array.isArray(kept) ? kept.filter(isDraft).map((one) => (one.kind === 'row' ? { ...one, markup: one.markup ?? null, mark: readInboxVideoMark(one.mark) } : one)) : [];
+  } catch {
+    return [];
+  }
+}
+
+function store(key: string, kept: readonly FileCommentDraft[]): void {
+  try {
+    const plain = kept.map((one) => ({ ...one, late: undefined, frame: undefined })).filter((one) => draftHasWords(one as FileCommentDraft));
+    if (plain.length > 0) window.sessionStorage.setItem(STORED + key, JSON.stringify(plain));
+    else window.sessionStorage.removeItem(STORED + key);
+  } catch {
+    // No storage here, or it is full: this window's memory has them.
+  }
+}
 
 export const fileDraftKey = (attachmentId: string, version: string) => `${attachmentId}\u0000${version}`;
 
 /** What waits for this file now (nothing removed). */
 export function peekFileDrafts(key: string): readonly FileCommentDraft[] {
-  return drafts.get(key) ?? [];
+  return drafts.get(key) ?? stored(key);
 }
 
 /** Take what waits for this file: it is the open file's again until it closes. */
 export function takeFileDrafts(key: string): FileCommentDraft[] {
-  const kept = drafts.get(key) ?? [];
+  const kept = drafts.get(key) ?? stored(key);
   drafts.delete(key);
+  store(key, []);
   return kept;
 }
 
@@ -42,6 +74,7 @@ export function takeFileDrafts(key: string): FileCommentDraft[] {
 export function keepFileDrafts(key: string, kept: readonly FileCommentDraft[]): void {
   if (kept.length === 0) drafts.delete(key);
   else drafts.set(key, [...kept]);
+  store(key, kept);
 }
 
 /** Whether a comment written in a file waits here for it (a reload would lose it: this window's memory only). */
@@ -103,8 +136,14 @@ export function readRowWords(key: string): (RowDraft & { files: readonly InboxUp
   }
 }
 
+/** For tests: a reload (this window's memory starts clean; sessionStorage stays). */
+export function forgetFileDraftsInMemory(): void {
+  drafts.clear();
+}
+
 /** For tests: forget every kept draft. */
 export function clearFileDrafts(): void {
+  for (const key of drafts.keys()) store(key, []);
   drafts.clear();
 }
 

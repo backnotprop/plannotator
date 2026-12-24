@@ -24,8 +24,9 @@ export const newKey = (): string => (typeof crypto.randomUUID === 'function' ? c
  * or a replayed entry that ended otherwise (api.ts post: `not_delivered`, `outbox_cancelled`). Anything else (no
  * answer, a 5xx, this Inbox's own refusal before the outbox: the page out of date, not linked) says nothing of the
  * write still waiting there, so it stays remembered.
+ * `refused`: takes a held comment refused later (unsavedComments.ts); without it the words stay in their box.
  */
-export function rowWrote(save: RowSave | undefined, annotation: Annotation, cause: unknown, listed: (record: InboxAnnotationRecord) => void): HeldThen | undefined {
+export function rowWrote(save: RowSave | undefined, annotation: Annotation, cause: unknown, listed: (record: InboxAnnotationRecord) => void, refused?: (answer: unknown) => void): HeldThen | undefined {
   if (!save) return undefined;
   if (!(cause instanceof InboxHeldError)) {
     const ended = cause instanceof InboxApiError && (cause.outboxState === 'refused' || cause.code === 'not_delivered' || cause.code === 'outbox_cancelled');
@@ -39,7 +40,11 @@ export function rowWrote(save: RowSave | undefined, annotation: Annotation, caus
       if (record && typeof record === 'object' && record.id === annotation.id) listed(record);
       settleHeldComment(save.file, save.key, true);
     },
-    lost: () => settleHeldComment(save.file, save.key, false),
+    lost: (answer) => {
+      if (!heldComments(save.file).some((one) => one.key === save.key)) return;
+      settleHeldComment(save.file, save.key, refused !== undefined);
+      refused?.(answer);
+    },
   };
 }
 

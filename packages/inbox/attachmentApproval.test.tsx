@@ -70,7 +70,7 @@ const comment = (attachment: InboxAttachmentState): InboxAnnotationRecord =>
   ({ id: 'ann_1', thread_id: 'msg_01K7ZZZZZZZZZZZZZZZZZZZZZZ', message_id: attachment.message_id, attachment_id: attachment.id, path: attachment.path, version: 'current', annotation: { id: 'a1', type: 'COMMENT', originalText: 'Four tries', text: 'Make it five', blockId: 'b1', startOffset: 0, endOffset: 10, createdA: 0 }, created_at: '2026-12-09T18:01:00.000Z', removed_at: null, sent_reply_id: null }) as unknown as InboxAnnotationRecord;
 
 function header(attachment: InboxAttachmentState, records: InboxAnnotationRecord[] = [], readOnly = false) {
-  return <AttachmentApproval attachment={attachment} version="current" view={view(attachment)} records={records} projectRoot="/work/harbor" readOnly={readOnly} />;
+  return <AttachmentApproval thread="msg_01K7ZZZZZZZZZZZZZZZZZZZZZZ" attachment={attachment} version="current" view={view(attachment)} records={records} projectRoot="/work/harbor" readOnly={readOnly} />;
 }
 
 test.skipIf(!hasDom)("the tile's second line says where a gated file stands; any other file keeps its kind line", async () => {

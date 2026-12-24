@@ -29,7 +29,7 @@ import { annotationOwnsHighlight } from '@plannotator/ui/utils/annotationOwnsHig
 import { groupAnnotationsByDocument, type AnnotationScope } from '@plannotator/ui/utils/annotationScope';
 import { InboxApiError, InboxHeldError } from '../api';
 import { unsavedFoot } from '../pictureComments';
-import { editUnsaved, keepNotSaved, removeUnsaved, type ShownComment } from '../unsavedComments';
+import { editUnsaved, keepNotSaved, removeUnsaved, useNotSavedLine, type ShownComment } from '../unsavedComments';
 import { attachmentDrawReady } from '../threadDrawReady';
 import { useFileStage, useStageNeighbours, viewerImageUrl } from '../fileStage';
 import { pageFrameTooLarge, suggestionFor, useInboxFileSource } from '../fileSource';
@@ -1465,14 +1465,9 @@ export const AttachmentPane = forwardRef<AttachmentPaneHandle, AttachmentPanePro
     for (const id of listedIds.current) if (!ids.has(id)) viewerRef.current?.removeHighlight(id);
     listedIds.current = ids;
   }, [annotations]);
-  /** This opening of the file at this version: its comment row lives as long. */
-  const boxOpen = useRef({});
-  useEffect(() => {
-    boxOpen.current = {};
-    return () => void (boxOpen.current = {});
-  }, [attachment.id, annotationVersion]);
+  const sayNotSaved = useNotSavedLine(props.records, setError);
   const save = useCallback(
-    (annotation: Annotation, row?: RowSave): Promise<boolean> => {
+    (annotation: Annotation, row?: RowSave): Promise<boolean | 'not-saved'> => {
       // The file is closing (or Escape set a comment aside): the composer's words become its draft, not a comment.
       const caught = capturing.current;
       if (caught) {
@@ -1485,7 +1480,7 @@ export const AttachmentPane = forwardRef<AttachmentPaneHandle, AttachmentPanePro
       if (!nativePin) markSaved();
       // A row's press comes with its write; a text, markdown or code file's (not a diagram part's) is made here (heldFileComment.ts).
       const sent = row || !(isText || isCode) || annotation.diagramAnchor != null ? { annotation, save: row } : fileHeld.write(annotation);
-      const boxed = boxOpen.current;
+      if (editUnsaved(sent.annotation.id, sent.annotation)) return Promise.resolve(true);
       const answer = (async () => {
         try {
           const record = await source.saveAnnotation(attachment, annotationVersion, sent.annotation, sent.save?.key, sent.save?.row.on === undefined);
@@ -1493,15 +1488,19 @@ export const AttachmentPane = forwardRef<AttachmentPaneHandle, AttachmentPanePro
           props.onSaved(fileHeld.saved(sent, record));
           return true;
         } catch (cause) {
-          if (nativePin) throw cause; // Report inside its open editor.
-          // A comment held for another computer is remembered, back in its box (a file's), and listed once it lands.
           const thread = props.pin?.threadId;
-          // Its box closed before this answer: nothing else holds the words.
-          if (thread && row && row.row.on === undefined && boxOpen.current !== boxed && !(cause instanceof InboxHeldError)) {
-            keepNotSaved({ thread, attachment: attachment.id, version: annotationVersion, path: attachment.path, message: attachment.message_id }, sent.annotation, cause);
-            return false;
+          const isHeld = cause instanceof InboxHeldError;
+          // Reported inside its open editor: held, or a pin the other computer is too old to take.
+          if (nativePin && (!thread || isHeld || cause instanceof DOMException)) throw cause;
+          // Not saved: kept and shown with the thread's comments (unsavedComments.ts), which a Send and a verdict wait for.
+          const notSaved = thread ? (why: unknown) => keepNotSaved({ thread, attachment: attachment.id, version: annotationVersion, path: attachment.path, message: attachment.message_id }, sent.annotation, why, recordsRef.current.some((r) => r.id === sent.annotation.id)) : undefined;
+          if (notSaved && !isHeld) {
+            if (nativePin) markSaved();
+            notSaved(cause);
+            if (draftKeyRef.current === draftKey) sayNotSaved(cause instanceof InboxApiError ? cause.message : 'The annotation was not saved.');
+            return 'not-saved';
           }
-          held.say(cause, 'The annotation was not saved.', fileHeld.wrote(sent, cause, props.onSaved));
+          held.say(cause, 'The annotation was not saved.', fileHeld.wrote(sent, cause, props.onSaved, notSaved));
           return false;
         }
       })();
@@ -1514,7 +1513,7 @@ export const AttachmentPane = forwardRef<AttachmentPaneHandle, AttachmentPanePro
   // ── An HTML page on a phone (approval "inbox-html-attachments-phone") ──────
   const phoneHtml = full && phone && isHtml;
   // A file the agent asked to approve: its verdict control in the header and in full screen's bar (AttachmentApproval.tsx).
-  const approval = approvalParts({ attachment, version: effectiveVersion, view, records: props.records, projectRoot: props.projectRoot, readOnly: props.readOnly }, phone);
+  const approval = approvalParts({ thread: props.pin?.threadId ?? null, attachment, version: effectiveVersion, view, records: props.records, projectRoot: props.projectRoot, readOnly: props.readOnly }, phone);
   const threadId = props.composer?.threadId ?? null;
   // Part B, "Fit the page" (pageSize.ts): Desktop size lays the page out at a laptop's width and scales it to the
   // phone's. A press is remembered per file; until then a page wider than the phone opens on Desktop size by itself.
@@ -1927,8 +1926,9 @@ export const AttachmentPane = forwardRef<AttachmentPaneHandle, AttachmentPanePro
     kept.current = false;
     putBack(takeFileDrafts(draftKeyRef.current), true);
   };
-  // The browser's Back or Forward (a phone's back) moves the route, not `leave`: what the file holds is kept now, while
-  // its composers still answer (the route's own listener only asks React to draw). Still on the file: put back.
+  // The browser's Back or Forward (a phone's back) moves the route, not `leave`, and a reload takes the page: what the
+  // file holds is kept now, while its composers still answer (the route's own listener only asks React to draw). Still
+  // on the file (the page brought back whole too): put back.
   useEffect(() => {
     const onTraverse = () => {
       const key = draftKeyRef.current;
@@ -1938,8 +1938,8 @@ export const AttachmentPane = forwardRef<AttachmentPaneHandle, AttachmentPanePro
       });
     };
     // Capture: at the window, ahead of the route's own listener (App.tsx), whose draw may take the pane away first.
-    window.addEventListener('popstate', onTraverse, true);
-    return () => window.removeEventListener('popstate', onTraverse, true);
+    for (const type of ['popstate', 'pagehide']) window.addEventListener(type, onTraverse, true);
+    return () => ['popstate', 'pagehide'].forEach((type) => window.removeEventListener(type, onTraverse, true));
   }, []);
   // The pane goes any other way without `leave` (another thread picked): a composer answers no key while React
   // removes it, so its words are read from its box, still on the page here (`readComposers`), with the rows, a
