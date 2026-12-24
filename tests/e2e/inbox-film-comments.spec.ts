@@ -1,0 +1,115 @@
+/**
+ * A film in the media viewer takes comments at a spot and a moment, on the computer that has the thread and on one
+ * linked to it. What regresses: a comment lost, or told to the agent at another moment or spot than the one pressed;
+ * words lost by closing the viewer; the frame missing from the reply.
+ */
+import { expect, test, type Browser, type Page } from './inbox-test';
+import { mkdirSync, copyFileSync } from 'node:fs';
+import { join } from 'node:path';
+import { SimAgent, scratchProject } from '../../scripts/inbox-sim';
+import { base, binary, computer, link, stopComputers, type Computer } from './linked-computers';
+
+let laptop: Computer;
+let studio: Computer;
+let claude: SimAgent;
+let project = '';
+
+test.setTimeout(240_000);
+test.use({ actionTimeout: 20_000 });
+
+/** Six seconds, one colour a second, so a frame says its moment. */
+async function record(browser: Browser, to: string): Promise<void> {
+  const context = await browser.newContext({ viewport: { width: 640, height: 360 }, recordVideo: { dir: join(to, 'rec'), size: { width: 640, height: 360 } } });
+  const page = await context.newPage();
+  await page.setContent('<body style="margin:0;height:100vh;transition:none"></body>');
+  for (const color of ['#224', '#242', '#422', '#244', '#424', '#442']) {
+    await page.evaluate((c) => (document.body.style.background = c), color);
+    await page.waitForTimeout(1000);
+  }
+  const video = page.video()!;
+  await context.close();
+  copyFileSync(await video.path(), join(to, 'clip.webm'));
+}
+
+test.beforeAll(async ({ browser }: { browser: Browser }) => {
+  laptop = await computer('Laptop', { project: 'harbor', subject: 'Hello', body: 'Ready.' });
+  studio = await computer('Studio', { project: 'quill', subject: 'Hello', body: 'Ready.' });
+  await link(studio, laptop);
+  project = scratchProject(join(laptop.root, 'code'), 'harbor');
+  mkdirSync(project, { recursive: true });
+  await record(browser, project);
+  claude = await SimAgent.connect({ binary, env: laptop.env, name: 'Claude Code', host: 'claude-code' });
+});
+test.afterAll(async () => {
+  await claude?.close().catch(() => {});
+  await stopComputers();
+});
+
+const viewer = (page: Page) => page.locator('[data-image-lightbox]');
+const words = (page: Page) => page.locator('[data-comment-popover] textarea');
+
+for (const where of ['its own computer', 'a linked computer'] as const) {
+  test(`${where}: a spot and an area at their moments, words kept over a close, sent with their frames`, async ({ browser }) => {
+    const on = where === 'its own computer' ? laptop : studio;
+    const sent = (await claude.send({ project_path: project, subject: 'The clip', thread: where, body: 'Look at this.\n\n![Clip](clip.webm)' })) as { thread_id: string };
+    const context = await browser.newContext({ viewport: { width: 1600, height: 1000 }, colorScheme: 'dark', reducedMotion: 'reduce' });
+    await context.addCookies([{ name: 'plannotator-inbox-sidebar-open', value: 'false', url: base(on) }]);
+    const page = await context.newPage();
+    await page.goto(`${on.url.split('#')[0]}#thread=${sent.thread_id}`);
+    const openFilm = page.locator('[data-ib-media-open] button').first();
+    await openFilm.click({ timeout: 30_000 });
+    const film = viewer(page).locator('video');
+    await expect.poll(() => film.evaluate((v: HTMLVideoElement) => v.readyState)).toBeGreaterThan(1);
+    const seek = async (to: number) => {
+      await film.evaluate((v: HTMLVideoElement, t) => void (v.currentTime = t), to);
+      await expect.poll(() => film.evaluate((v: HTMLVideoElement) => !v.seeking)).toBe(true);
+    };
+    const at = async (x: number, y: number) => {
+      const box = (await viewer(page).locator('[data-video-film]').boundingBox())!;
+      return { x: box.x + box.width * x, y: box.y + box.height * y };
+    };
+    const tool = viewer(page).getByRole('button', { name: 'Comment', exact: true });
+
+    await seek(3.4);
+    await tool.click();
+    const spot = await at(0.25, 0.4);
+    await page.mouse.click(spot.x, spot.y);
+    await words(page).fill('Too dark here.');
+    // Closed with the words in the box: they come back at the same spot and moment.
+    await viewer(page).locator('[data-lightbox-close]').click();
+    await expect(viewer(page)).toHaveCount(0);
+    await openFilm.click();
+    await expect(words(page)).toHaveValue('Too dark here.');
+    await expect.poll(() => film.evaluate((v: HTMLVideoElement) => Math.round(v.currentTime * 10) / 10)).toBe(3.4);
+    await words(page).press('ControlOrMeta+Enter');
+    await expect(viewer(page).locator('[data-region-count]')).toHaveText('1');
+
+    await seek(1.2);
+    const [from, to] = [await at(0.5, 0.5), await at(0.8, 0.9)];
+    await page.mouse.move(from.x, from.y);
+    await page.mouse.down();
+    await page.mouse.move(to.x, to.y, { steps: 6 });
+    await page.mouse.up();
+    await words(page).fill('Crop this part.');
+    await words(page).press('ControlOrMeta+Enter');
+    await expect(viewer(page).locator('[data-film-dot]')).toHaveCount(2);
+
+    // The list goes to a comment's moment.
+    await viewer(page).locator('[data-region-count]').click();
+    const card = viewer(page).locator('[data-region-drawer] [data-annotation-id]').filter({ hasText: 'Too dark here.' });
+    await card.getByRole('button', { name: 'Go to 0:03' }).click();
+    await expect.poll(() => film.evaluate((v: HTMLVideoElement) => Math.round(v.currentTime * 10) / 10)).toBe(3.4);
+    await expect(card.locator('[data-film-card] img')).toHaveCount(1, { timeout: 20_000 });
+    for (let i = 0; i < 4 && (await viewer(page).count()); i++) await page.keyboard.press('Escape');
+    await expect(viewer(page)).toHaveCount(0);
+
+    await page.locator('section.ib-pane .ib-pfoot').getByRole('button', { name: 'Send' }).first().click();
+    const body = (await claude.nextReply(sent.thread_id, 40)).body as string;
+    expect(body).toMatch(/0:03[^\n]*pinned 25% from the left, 40% from the top/);
+    expect(body).toMatch(/0:01[^\n]*an area marked 50% to 80% from the left, 50% to 90% from the top/);
+    expect(body).toContain('Too dark here.');
+    expect(body).toContain('Crop this part.');
+    expect(body.match(/clip\.webm[^\n]*marked up/g)?.length ?? 0, body).toBeGreaterThanOrEqual(2);
+    await context.close();
+  });
+}
