@@ -354,7 +354,7 @@ import { startInboxCompaction } from "./inbox-compact";
 import { startInboxIndexSaves } from "./inbox-index";
 import { dropCoordinatorFiles, keepCoordinatorFiles } from "./inbox-coordinator-files";
 import { inboxBodyForAgent, inboxDiskFullError, readInboxUpload, removeInboxAttachmentFiles, removeInboxUploads } from "@plannotator/shared/inbox/uploads";
-import { replyAttachments } from "./inbox-reply-files";
+import { commentedFiles, replyAttachments } from "./inbox-reply-files";
 import { createInboxSessionsOff, inboxOffHold } from "./inbox-sessions-off";
 import { createInboxLiveSessions, takesOver, thereInThread } from "./inbox-sessions";
 import { inboxUndeliverableNotes } from "./inbox-undeliverable";
@@ -12885,6 +12885,7 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
             if (!(tagKey && store.replyByKey(messageId, tagKey))) scheduled.checkReply(messageId, body.to);
             // With the pictures pasted into the answers it sends, whichever window sent it (answer-files.ts).
             const { attachments, uploads } = await replyAttachments(store, messageId, body, new Date().toISOString());
+            const annotationFiles = await commentedFiles(store, body.annotation_ids);
             // Written to one subagent (inbox-subagents.md): it goes to its session, whose connection hands it over there.
             const oneOf = typeof body.subagent === "string" && subagentsOn() ? subagents.who(store.message(messageId)?.thread_id ?? "", body.subagent) : null;
             if (body.subagent !== undefined && !oneOf && !(tagKey && store.replyByKey(messageId, tagKey))) throw new InboxError("subagent_gone", "That subagent is not known here any more; nothing was sent. Write to its session instead.");
@@ -12913,6 +12914,7 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
                 idempotency_key: body.idempotency_key as string,
                 feedback: typeof body.feedback === "string" ? body.feedback : undefined,
                 annotation_ids: body.annotation_ids as never,
+                annotation_files: annotationFiles,
                 viewing: body.viewing,
                 sent_from: sentFromOf(req, via, body),
                 // Sent from the thread's canvas: what they drew or picked, read from the stored scene, or from the reply's
