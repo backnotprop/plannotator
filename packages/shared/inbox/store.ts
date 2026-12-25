@@ -12199,11 +12199,36 @@ export class InboxStore {
     return next;
   }
 
-  takeBack(messageId: string): InboxMessage {
+  /** A coordinator's own message back, by the person's rules but for a tell: no window ever offers one, so it has none to keep but this. */
+  takeBackAsCoordinator(messageId: string, coordinator: string): InboxMessage {
+    const message = this.messages.get(messageId);
+    const note = message?.coordinator_note;
+    if (!message || !note || note.coordinator !== coordinator || note.agent) throw new InboxError("message_not_found", `${messageId} is no message of yours.`);
+    return this.takeBack(messageId, note.kind === "tell" ? this.agentHasIt(message) : undefined);
+  }
+
+  /** A done thread's tells of this coordinator that no agent has are taken back; `going` are being handed over now. */
+  endCoordinatorTells(threadId: string, coordinator: string): { ended: string[]; going: string[] } {
+    const out = { ended: [] as string[], going: [] as string[] };
+    for (const m of this.threadMessages(threadId)) {
+      if (m.coordinator_note?.kind !== "tell" || m.coordinator_note.coordinator !== coordinator || m.coordinator_note.agent || m.delivery) continue;
+      const holder = this.heldBy(m) ?? this.handover.holder(m);
+      if (!holder) out.ended.push(this.takeBackAsCoordinator(m.id, coordinator).id);
+      else if (holder.by === "handing" || holder.by === "handed") out.going.push(m.id);
+    }
+    return out;
+  }
+
+  private agentHasIt(message: InboxMessage): InboxError | null {
+    const holder = this.heldBy(message) ?? this.handover.holder(message);
+    return holder ? new InboxError("agent_has_it", "The agent already has this message.", { ...holder }) : null;
+  }
+
+  takeBack(messageId: string, refused?: InboxError | null): InboxMessage {
     const message = this.messages.get(messageId);
     if (!message) throw new InboxError("message_not_found", `No message ${messageId}.`);
     if (message.taken_back_at) return message;
-    const blocked = this.takeBackBlock(message);
+    const blocked = refused === undefined ? this.takeBackBlock(message) : refused;
     if (blocked) throw blocked;
     // The same answers as they went to the workers' agents, first: the cards open again on both sides.
     for (const { reply, held } of this.passedOnBy(message.id)) {

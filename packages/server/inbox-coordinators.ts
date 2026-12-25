@@ -85,6 +85,8 @@ export interface InboxCoordinatorStore {
   /** Coordinator `id` lets go of `thread_id`, or marks it done; null when it did not hold it live. */
   release(id: string, threadId: string, now?: Date): InboxCoordinatorThread | null;
   done(id: string, threadId: string, now?: Date, activityText?: string): InboxCoordinatorThread | null;
+  /** Marks a done entry of a linked computer's (`InboxCoordinatorThread.tells_owed`), or clears it. */
+  oweTells(id: string, threadId: string, owed: boolean): void;
   /** What `run` writes is the coordinator's own, whoever's command set it going (a linked start found later). */
   asItself<T>(run: () => T): T;
   /** Runs a command on coordinator `id` for another agent: each activity line it writes there says `by`. `logged`: how many it wrote. */
@@ -651,6 +653,13 @@ export function createInboxCoordinators(dataDir: string): InboxCoordinatorStore 
     },
     release: (id, threadId, now = new Date()) => letGo(id, threadId, "released_at", now),
     done: (id, threadId, now = new Date(), activityText) => letGo(id, threadId, "done_at", now, activityText),
+    oweTells(id, threadId, owed) {
+      const entry = find(id)?.managed.find((m) => m.thread_id === threadId && m.done_at);
+      if (!entry || !!entry.tells_owed === owed) return;
+      if (owed) entry.tells_owed = true;
+      else delete entry.tells_owed;
+      save();
+    },
     end(id, now = new Date()) {
       const coordinator = find(id);
       if (!coordinator) return null;

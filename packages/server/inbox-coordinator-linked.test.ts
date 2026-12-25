@@ -780,6 +780,38 @@ describe("a coordinator's agents on a linked computer", () => {
     }
   }, 120_000);
 
+  test("words its agent there has not had: taken back, ended with a done thread, and said when an older computer cannot", async () => {
+    for (const [here, there] of pairs()) {
+      const line = lines.get(there.id)!;
+      const begin = async (name: string) => {
+        const { thread } = (await command(here, { verb: "start", agent: "claude-code", computer: there.name, project: there.project.id, name, body: "Check." })).json;
+        const message = (await command(here, { verb: "tell", thread, text: "Mind the cents." })).json.message as string;
+        return { thread: thread as string, message };
+      };
+      const one = await begin("Taken back");
+      expect((await command(here, { verb: "take-back", item: one.message })).json).toMatchObject({ taken_back: [one.message] });
+      const two = await begin("Ended");
+      expect((await command(here, { verb: "done", thread: two.thread })).json).toMatchObject({ state: "done", ended: [two.message] });
+      const three = await begin("Older");
+      line.older = true;
+      try {
+        expect((await command(here, { verb: "take-back", item: three.message })).code).toBe("machine_needs_update");
+        const done = await command(here, { verb: "done", thread: three.thread });
+        expect([done.status, done.json.state]).toEqual([200, "done"]);
+        expect(done.text).toContain("too old");
+      } finally {
+        line.older = false;
+      }
+      await waitFor("the last one's words", async () => there.fake.delivered().includes(three.message));
+      expect(there.fake.delivered()).not.toContain(one.message);
+      expect(there.fake.delivered()).not.toContain(two.message);
+      for (const { thread } of [one, two, three]) {
+        await command(here, { verb: "done", thread });
+        await waitFor("closed", async () => (await command(here, { verb: "close", thread })).status === 200);
+      }
+    }
+  }, 180_000);
+
   test("a finished thread stays readable when an older computer cannot send its steps", async () => {
     for (const [here, there] of pairs()) {
       const { thread } = (await command(here, { verb: "start", agent: "claude-code", computer: there.name, project: there.project.id, name: "Finished", body: "Check." })).json;

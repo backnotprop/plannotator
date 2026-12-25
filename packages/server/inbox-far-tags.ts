@@ -274,7 +274,7 @@ export function createInboxFarTags(deps: FarTagsDeps) {
         const key = change ? `${farWakeKey(record.id, session)}:${change}` : null;
         if (key && !deps.heldWrite(key)) {
           try {
-            const body = record.taken_back_at ? { withdrawn: true } : { replaces: true, command: deps.commandFor(record, session, true) };
+            const body = record.taken_back_at ? { withdrawn: true } : { replaces: true, written_at: record.created_at, command: deps.commandFor(record, session, true) };
             void deps.holdWrite(member.machine, FAR_WAKE_ROUTE, { idempotency_key: key, reply_id: record.id, thread_id: record.thread_id, session, host: member.host, ...body }, record.thread_id, 0);
           } catch {
             // The computer was unlinked: nothing waits there for it.
@@ -292,7 +292,7 @@ export function createInboxFarTags(deps: FarTagsDeps) {
         if (deps.heldWrite(key)) continue;
         try {
           const command = deps.commandFor(reply, session, false);
-          void deps.holdWrite(member.machine, FAR_WAKE_ROUTE, { idempotency_key: key, reply_id: reply.id, thread_id: reply.thread_id, session, host: member.host, command }, reply.thread_id, 0);
+          void deps.holdWrite(member.machine, FAR_WAKE_ROUTE, { idempotency_key: key, reply_id: reply.id, thread_id: reply.thread_id, session, host: member.host, written_at: reply.created_at, command }, reply.thread_id, 0);
         } catch {
           // Too big to hold, or the computer was unlinked: the wake waits for the next message here.
         }

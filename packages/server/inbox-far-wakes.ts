@@ -34,6 +34,8 @@ export interface FarWake {
   host: string | null;
   command: InboxReplyCommand;
   received_at: string;
+  /** When its words were written, by the thread's computer. Absent: from an older one. */
+  written_at?: string;
   delivered_at: string | null;
   /** Taken back on the thread's computer before the session took it. */
   withdrawn?: true;
@@ -195,7 +197,7 @@ export function createInboxFarWakes(options: { dataDir: string; now?: () => Date
     if (!command) throw new InboxError("validation_error", "command: a reply's wake.", { field: "command" });
     // The same wake again (a retried push) is kept once; a newer one before the session took it (Send now) replaces it.
     if (known && (known.delivered_at || body.replaces !== true)) return { kept: false };
-    save({ v: 1, machine, reply_id, thread_id, session, host, command, received_at: known?.received_at ?? now().toISOString(), delivered_at: null });
+    save({ v: 1, machine, reply_id, thread_id, session, host, command, received_at: known?.received_at ?? now().toISOString(), ...(typeof body.written_at === "string" && Number.isFinite(Date.parse(body.written_at)) ? { written_at: body.written_at } : {}), delivered_at: null });
     sessions.note(session, host);
     for (const listener of listeners) listener(session);
     return { kept: true };
