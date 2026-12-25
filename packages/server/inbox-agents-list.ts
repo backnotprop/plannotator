@@ -422,7 +422,7 @@ function sessionFactsChecked(agent: InboxAgent): InboxAgent {
   const machine = boat?.machine;
   const runs = inboxRunsInChecked(runs_in);
   const runsOn = runsOnOf(runs_on);
-  const checked = { model: modelIdOf(model), effort: effortLevelOf(effort), context: contextPercentOf(context) };
+  const checked = { model: modelIdOf(model), effort: effortLevelOf(effort, agent.host), context: contextPercentOf(context) };
   return {
     ...rest,
     ...(runs ? { runs_in: runs } : {}),
