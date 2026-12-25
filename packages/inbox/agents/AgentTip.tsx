@@ -7,7 +7,7 @@
  * card) stays quiet, asked of the page when the tooltip would open. An icon waits as a list's tooltips do (RowTip.tsx
  * `lazy`): the agents' list is read, and watched, only by a tooltip on screen.
  */
-import { createContext, useContext, useEffect, useState, useSyncExternalStore, type ReactNode } from 'react';
+import { createContext, useContext, useEffect, useRef, useState, useSyncExternalStore, type ReactNode } from 'react';
 import { Tooltip } from '@plannotator/ui/components/Tooltip';
 import { tooltipContainerOf } from '@plannotator/ui/components/HostTitle';
 import { noHover } from '@plannotator/ui/utils/textCut';
@@ -20,6 +20,7 @@ import { HostMark } from '../icons';
 import { machinesModel, type MachinesModel } from '../machines';
 import { sessionProjectOf } from '../projectPictures';
 import { labelOf, useSessionLabels } from '../sessionLabels';
+import { useAgentTurn } from './activity';
 import { givenName, useAgentNames } from './agentNames';
 import { agentCardFacts, agentFacts, contextRow, agentRowName, keptAgentFacts, listedAgent, listsEveryAgent, type AgentEntry, type AgentFacts } from './model';
 import { rexMarkWords, shownMarkOf } from './rexMark';
@@ -53,7 +54,7 @@ function markWords(agent: InboxAgent): string | null {
   return rexMarkWords(mark);
 }
 
-function useTipFacts(): (who: TipAgent) => { facts: AgentFacts; agent: InboxAgent | null } {
+function useTipFacts(): (who: TipAgent) => { facts: AgentFacts; agent: InboxAgent | null; machine: string | null } {
   const read = useSyncExternalStore(onInboxAgentsSet, inboxAgentsNow, inboxAgentsNow);
   const owed = useSyncExternalStore(onInboxAgentsRead, inboxAgentsOwed, inboxAgentsOwed);
   const names = useAgentNames();
@@ -64,7 +65,7 @@ function useTipFacts(): (who: TipAgent) => { facts: AgentFacts; agent: InboxAgen
     const found = listedAgent(groups, id ?? null);
     if (found) {
       const facts = agentFacts({ agent: found.agent, name: agentRowName(found.agent) }, machines.all.find((m) => m.id === found.machine) ?? null, undefined, markWords(found.agent));
-      return { facts: owed ? { ...facts, state: null } : facts, agent: found.agent };
+      return { facts: owed ? { ...facts, state: null, turn: undefined } : facts, agent: found.agent, machine: found.machine };
     }
     const kept = {
       host: host ?? null,
@@ -73,7 +74,7 @@ function useTipFacts(): (who: TipAgent) => { facts: AgentFacts; agent: InboxAgen
       machine: on ?? null,
       ended: !!id && !owed && !id.startsWith('launch:') && listsEveryAgent(groups, machines),
     };
-    return { facts: keptAgentFacts(kept), agent: null };
+    return { facts: keptAgentFacts(kept), agent: null, machine: null };
   };
 }
 
@@ -89,15 +90,29 @@ function Head({ facts, id, host }: { facts: AgentFacts; id: string | null | unde
   );
 }
 
-function Card({ facts, id, host, rows = [] }: { facts: AgentFacts; id: string | null | undefined; host: string | null | undefined; rows?: [string, string][] }) {
+interface CardProps {
+  facts: AgentFacts;
+  agent: InboxAgent | null;
+  machine: string | null;
+  id: string | null | undefined;
+  host: string | null | undefined;
+  rows?: [string, string][];
+}
+
+function Card({ facts, agent, machine, id, host, rows = [] }: CardProps) {
+  const turn = useAgentTurn(facts.turn ? agent : null, machine);
+  const working = facts.turn === 'working' || turn !== null;
+  // Kept while it is open, so the words of its work never change its size.
+  const wide = useRef(false);
+  wide.current ||= working;
   return (
-    <span className="ib-agtip" data-agent-tip-card="">
+    <span className="ib-agtip" data-agent-tip-card="" data-at-work={wide.current ? '' : undefined}>
       <Head facts={facts} id={id} host={host} />
-      {(facts.where || facts.runs || facts.state) && (
+      {(facts.where || facts.runs || facts.state || working) && (
         <span className="ib-agtip-b">
           {facts.where && <bdi className="ib-agtip-s">{facts.where}</bdi>}
           {facts.runs && <bdi className="ib-agtip-s">{facts.runs}</bdi>}
-          {facts.state && <span>{facts.state}</span>}
+          {working ? <span className="ib-agtip-now">{turn ? `Working · ${turn}` : 'Working'}</span> : facts.state && <span>{facts.state}</span>}
         </span>
       )}
       {rows.length > 0 && (
@@ -115,8 +130,8 @@ function Card({ facts, id, host, rows = [] }: { facts: AgentFacts; id: string | 
 }
 
 export function AgentTip(who: TipAgent) {
-  const { facts, agent } = useTipFacts()(who);
-  return <Card facts={facts} id={who.id} host={agent?.host ?? who.host} rows={agent ? contextRow(agent) : []} />;
+  const { facts, agent, machine } = useTipFacts()(who);
+  return <Card facts={facts} agent={agent} machine={machine} id={who.id} host={agent?.host ?? who.host} rows={agent ? contextRow(agent) : []} />;
 }
 
 /** The most agents a row's tooltip names; the rest are "+N more". */
@@ -135,7 +150,7 @@ export function RowAgentsTip({ agents }: { agents: readonly TipAgent[] }) {
     return true;
   });
   const only = each.length === 1 ? each[0]! : null;
-  if (only) return <Card facts={only.facts} id={only.who.id} host={only.agent?.host ?? only.who.host} rows={only.agent ? contextRow(only.agent) : []} />;
+  if (only) return <Card facts={only.facts} agent={only.agent} machine={only.machine} id={only.who.id} host={only.agent?.host ?? only.who.host} rows={only.agent ? contextRow(only.agent) : []} />;
   const shown = each.length > TIP_AGENTS ? each.slice(0, TIP_AGENTS - 1) : each;
   return (
     <span className="ib-agtip" data-agent-tip-card="" data-many="">
@@ -149,7 +164,7 @@ export function RowAgentsTip({ agents }: { agents: readonly TipAgent[] }) {
 
 export function SidebarAgentTip({ entry, machine }: { entry: AgentEntry; machine: MachineView | null }) {
   const facts = agentCardFacts(entry, machine, undefined, markWords(entry.agent));
-  return <Card facts={facts} id={entry.agent.id} host={entry.agent.host} rows={facts.rows} />;
+  return <Card facts={facts} agent={entry.agent} machine={entry.machine} id={entry.agent.id} host={entry.agent.host} rows={facts.rows} />;
 }
 
 /**

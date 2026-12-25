@@ -2,7 +2,7 @@
  * An agent's icon opens its tooltip by itself, so nothing at the icon's place says whether something else opens there
  * too. What would regress: two tooltips at once, over an icon inside a control that has its own; a tooltip on an icon
  * that stands for a kind of agent; "Idle" said of an agent whose host reports no turns, or of one the list has not
- * read since it moved.
+ * read since it moved; or what an agent did last, said once it no longer works.
  *
  * DOM-gated: runs under DOM_TESTS=1 (happy-dom), from tests/dom-test-list.txt.
  */
@@ -20,6 +20,7 @@ const { ListRows } = (hasDom ? await import('../components/rowParts') : {}) as t
 const { AgentTipScope } = (hasDom ? await import('./AgentTip') : {}) as typeof import('./AgentTip');
 const { inboxAgentsWatched, setInboxAgentsRead } = await import('../agentsList');
 const { machinesModel } = await import('../machines');
+const { runSteps } = await import('../data/runSteps');
 
 let root: Root | null = null;
 
@@ -28,6 +29,7 @@ afterEach(() => {
   act(() => root?.unmount());
   root = null;
   act(() => setInboxAgentsRead({ agents: null } as never));
+  act(() => runSteps.clear());
   document.body.innerHTML = '';
 });
 
@@ -107,4 +109,28 @@ test.skipIf(!hasDom)('what an agent is doing is said only when known: not for a 
   listed(agent('ses_a', { state: 'working' }), codex);
   await settle(50);
   expect(openTooltips()).toEqual(['Fix login redirectClaude Codebilling-svcWorking']);
+});
+
+test.skipIf(!hasDom)('what a working agent does is said from the steps the window holds, whoever started it, and goes the moment it no longer works', async () => {
+  const mine = agent('ses_a', { state: 'working', launch: { id: 'lch_a', thread_id: 'msg_a' } });
+  const outside = agent('ses_b', { state: 'working', label: 'Docs pass' });
+  listed(mine, outside);
+  const step = (label: string) => [{ n: 1, label, at: 2 }];
+  act(() => {
+    runSteps.take({ launch_id: 'lch_a', turn_at: 1, count: 1, heard_at: 3, steps: step('Ran cargo fmt') });
+    runSteps.take({ launch_id: 'msg_b', session: 'ses_b', turn_at: 1, count: 1, heard_at: 3, steps: step('Searched the web') });
+  });
+  const el = draw(<><span id="a"><HostMark host="claude-code" agent="ses_a" /></span><span id="b"><HostMark host="claude-code" agent="ses_b" /></span></>);
+  const b = hit(el.querySelector('#b')!)!;
+  expect(await tooltipOf(b)).toEndWith('Working · Searching the web');
+  // Its thread is not on screen, or its turn is over: a last step held is no news.
+  act(() => runSteps.take({ launch_id: 'msg_b', session: 'ses_b', turn_at: 1, count: 1, heard_at: 4, ended_at: 4, steps: [] }));
+  expect(openTooltips()[0]).toEndWith('billing-svcWorking');
+  unhover(b);
+  await settle();
+
+  expect(await tooltipOf(hit(el.querySelector('#a')!)!)).toEndWith('Working · Running a command');
+  listed({ ...mine, state: 'idle' }, outside);
+  await settle(50);
+  expect(openTooltips()[0]).toEndWith('Idle');
 });

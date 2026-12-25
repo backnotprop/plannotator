@@ -257,6 +257,8 @@ export interface AgentFacts {
   runs: string | null;
   /** Null: nothing really known of what it is doing. */
   state: string | null;
+  /** Its turn may say more than `state` does (agents/activity.ts): a turn runs, or its host reports none. */
+  turn?: 'working' | 'unknown';
 }
 
 /** The sidebar's card: every agent there has a state in words, and the rows only a list of agents needs. */
@@ -311,10 +313,11 @@ export function agentFacts(entry: Pick<AgentEntry, 'agent' | 'name'>, machine: M
   const host = agent.in_t3 || (inApp && agent.launch?.t3) ? 'T3 Code' : inApp && agent.launch?.orca ? 'Orca' : hostName;
   const runs = agent.live ? (agent.model ?? inner?.model) : null;
   const model = runs ? joined(modelName(runs), agent.effort) : null;
-  const away = machine && isAway(machine) ? awayLine(machine, now) : null;
+  const said = (machine && isAway(machine) ? awayLine(machine, now) : null) ?? rexStateWords(agent);
+  const off = agent.live && agent.inbox_off;
+  const plain = agent.live && !said && !marked && !off;
   const state =
-    away ??
-    rexStateWords(agent) ??
+    said ??
     (agent.state === 'waiting'
       ? agent.waiting > 1
         ? `${agent.waiting} threads waiting on you`
@@ -326,7 +329,8 @@ export function agentFacts(entry: Pick<AgentEntry, 'agent' | 'name'>, machine: M
     // A cloud agent does not run on the machine it is paired to: no machine name.
     where: joined(agent.project?.name === entry.name ? null : agent.project?.name, isCloudAgent(agent) ? null : machine?.name),
     runs: agentRunsWords(agent, host),
-    state: joined(state, agent.live && agent.inbox_off ? INBOX_OFF_LABEL : null),
+    state: joined(state, off ? INBOX_OFF_LABEL : null),
+    ...(plain && agent.state === 'working' ? { turn: 'working' as const } : plain && agent.state === 'idle' && agent.turns_unknown ? { turn: 'unknown' as const } : {}),
   };
 }
 
