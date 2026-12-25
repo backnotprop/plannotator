@@ -300,8 +300,10 @@ test("a send that holds up work in a thread nobody ranked says how to rank it, o
   const c = computer();
   const send = async (body: string, extra: Record<string, unknown> = {}) => {
     const { text, structured } = await c.call("send_message", { project_path: join(c.root, "api"), agent_host: "claude-code", body, ...extra });
-    expect(structured.not_ranked === true).toBe(text.includes("isn't ranked in Priority"));
-    return structured.not_ranked === true ? (expect(text).toContain(inboxNotRankedText(structured.thread_id)), true) : false;
+    const said = text.includes("isn't ranked in Priority");
+    expect(structured.not_ranked).toBe(said ? inboxNotRankedText(structured.thread_id) : undefined);
+    if (said) expect(text).toContain(structured.not_ranked);
+    return said;
   };
   const holds = question("Which cache?", "Holds up: the docs agent");
   expect(await send(holds, { subject: "one", idempotency_key: "k" })).toBe(true);

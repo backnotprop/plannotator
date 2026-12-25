@@ -56,7 +56,6 @@ import { isInboxSessionOffOnFile } from "@plannotator/shared/inbox/session-off-f
 import { inboxEnsureFailedWords, type InboxRegistryEntry } from "@plannotator/shared/inbox/registry";
 import { attachedImagesNotInBodyText } from "@plannotator/shared/inbox/attached-images";
 import { INBOX_LONG_MESSAGE_TEXT } from "@plannotator/shared/inbox/long-message";
-import { inboxNotRankedText } from "@plannotator/shared/inbox/priority";
 import { questionsToCheckText } from "@plannotator/shared/inbox/questions-to-check";
 import type { InboxQuestionToCheck } from "@plannotator/core/inbox-questions";
 import { questionOpenersWithTextText, type QuestionOpenerWithText } from "@plannotator/shared/inbox/question-openers";
@@ -585,9 +584,8 @@ async function printResult(result: CallResult | undefined, out: (text: string) =
     }
   }
   // Work held up in a thread nobody ranked (a send's `not_ranked`): the result text's line, on stderr too.
-  const threadId = result?.structuredContent?.thread_id;
-  if (result?.structuredContent?.not_ranked === true && typeof threadId === "string" && !text) err(`${inboxNotRankedText(threadId)}
-`);
+  const notRanked = result?.structuredContent?.not_ranked;
+  if (typeof notRanked === "string" && notRanked && !text) err(`${notRanked}\n`);
   // A long message (send_message's `long_message`): the result text's note, on stderr too.
   if (result?.structuredContent?.long_message === true) err(`${INBOX_LONG_MESSAGE_TEXT}\n`);
   // A quiet hint (send_message's `hint`): the result text's last line, on stderr too.
