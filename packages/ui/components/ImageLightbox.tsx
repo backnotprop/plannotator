@@ -1,4 +1,5 @@
 import React, { useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import { formatInboxVideoStretch, inboxVideoMarkWords } from '@plannotator/core/inbox-attachments';
 import { imageRegionFileName, imageRegionLocationLines, imageRegionTitle, isImagePin, parseImageRegion, type ImageRegion } from '@plannotator/core/image-region';
 import { AnnotationType, type Annotation, type ImageAttachment } from '../types';
 import type { MentionSource } from '../utils/mentions';
@@ -1160,6 +1161,8 @@ export const ImageLightbox: React.FC<{
           allowImages={false}
           draftKey={boxKey}
           mentionSource={regions!.mentionSource}
+          onAskAI={askAI}
+          askAIContext={askAI ? { kind: 'selection', label: name, text: `Video at ${formatInboxVideoStretch(moment.time, moment.end)}${moment.mark ? `, ${inboxVideoMarkWords(moment.mark)}` : ''}` } : undefined}
           onSubmit={(text, attachments, mentions) => saveMoment(text, attachments, mentions)}
           onQuickLookGood={() => saveMoment(`${THUMBS_UP_LABEL.emoji} ${THUMBS_UP_LABEL.text}`, undefined, undefined, true)}
           onClose={() => setMoment(null)}
