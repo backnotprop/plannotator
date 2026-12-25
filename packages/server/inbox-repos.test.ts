@@ -330,3 +330,31 @@ test("a folder that does not answer never holds up the decisions; its repo found
   }
   abort.abort();
 });
+
+test("macOS's question about a folder outlasts the lookup: the decision has its writer's repo once the person answers, with no read in between", async () => {
+  const root = tempRoot();
+  const home = join(root, "home");
+  const project = gitProject(root, "tide", "git@github.com:acme/tide.git");
+  const other = gitProject(join(home, "Documents"), "harbor", "git@github.com:acme/harbor.git");
+  let answer = () => {};
+  const folder = new Promise<void>((done) => (answer = done));
+  const server = await startInboxServer({ dataDir: join(root, "data"), folderGate: { home, timeoutMs: 50, probe: () => ({ answered: folder, kill: () => {} }) } });
+  servers.push(server);
+  const at = `http://127.0.0.1:${server.port}`;
+  const { message } = server.store.sendMessage({
+    project_id: server.store.ensureProject({ name: "tide", root: project }).id,
+    author: { kind: "agent", host: "claude-code", session: "ses-tide", name: null },
+    body: ["See #7.", "", ":::question", "Ship it?", "", "- [ ] Yes", "- [ ] No", ":::"].join("\n"),
+    from_project: { name: "harbor", root: other },
+  } as never);
+  const card = async () => ((await (await fetch(`${at}/api/inbox/decisions`)).json()) as { decisions: { message: { repo?: InboxProjectRepo | null } }[] }).decisions[0]!.message.repo;
+  const key = () => server.store.listRows().find((row) => row.thread_id === message.id)!.decide_key;
+  expect(await card()).toBeNull();
+  // The lookup has given up by now.
+  await Bun.sleep(300);
+  const before = key();
+  answer();
+  for (let i = 0; i < 100 && key() === before; i++) await Bun.sleep(30);
+  expect(key()).not.toBe(before);
+  expect(await card()).toEqual({ display: "acme/harbor", host: "github.com" });
+});

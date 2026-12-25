@@ -2568,7 +2568,8 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
           home: process.env.PLANNOTATOR_TEST_SANDBOX ? join(dataDir, "agents-home") : homedir(),
           ...options.folderGate,
           onAnswered: (root) => {
-            for (const project of store.allProjects()) if (project.root === root || project.root.startsWith(`${root}/`)) void repos.refresh(project.root).then(learnGitlabRemote);
+            const roots = store.allProjects().map((project) => project.root).filter((at) => at === root || at.startsWith(`${root}/`));
+            for (const at of new Set([...roots, ...repos.held()])) void repos.refresh(at).then(learnGitlabRemote);
             // The open threads read their files again: they were shown as sent meanwhile.
             for (const listener of artifactPinListeners) listener();
           },

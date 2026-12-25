@@ -97,6 +97,8 @@ export interface InboxRepoCache {
   known(root: string): boolean;
   /** Resolve a root now (deduplicated while one is running); resolves once the cache holds the answer. */
   refresh(root: string): Promise<InboxProjectRepo | null>;
+  /** The roots whose folder had not answered when last asked for: nothing asks again by itself. */
+  held(): string[];
   /** Whether a read is running or queued, so a `peek` may not hold the answer yet. Never runs git. */
   reading(): boolean;
   /** `origin`'s repository when gh's pick named another remote (a fork clone), as last read; else null. Never runs git. */
@@ -118,6 +120,7 @@ export function createInboxRepoCache(options: {
   const maxConcurrent = Math.max(1, options.maxConcurrent ?? INBOX_REPO_MAX_CONCURRENT);
   const entries = new Map<string, { repo: InboxProjectRepo | null; origin: InboxProjectRepo | null; at: number }>();
   const pending = new Map<string, Promise<InboxProjectRepo | null>>();
+  const held = new Set<string>();
   let running = 0;
   const waiting: (() => void)[] = [];
 
@@ -142,7 +145,11 @@ export function createInboxRepoCache(options: {
       .then((waits) => (waits ? undefined : limited(root).catch(() => null)))
       .then((read) => {
         // Its folder hasn't answered: what was known stays.
-        if (read === undefined) return entries.get(root)?.repo ?? null;
+        if (read === undefined) {
+          held.add(root);
+          return entries.get(root)?.repo ?? null;
+        }
+        held.delete(root);
         // `origin` stays here: the repository is what windows and links are given.
         const { origin = null, ...rest } = read ?? {};
         const repo = read ? (rest as InboxProjectRepo) : null;
@@ -165,6 +172,7 @@ export function createInboxRepoCache(options: {
     peek: (root) => entries.get(root)?.repo ?? null,
     known: (root) => entries.has(root),
     refresh,
+    held: () => [...held],
     reading: () => pending.size > 0,
     origin: (root) => entries.get(root)?.origin ?? null,
   };
