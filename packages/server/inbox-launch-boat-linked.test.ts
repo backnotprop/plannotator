@@ -38,7 +38,7 @@ async function until<T>(what: string, check: () => T | null | undefined | false 
   }
 }
 
-async function setup(options: { key?: () => string | null; full?: () => boolean; other?: string } = {}) {
+async function setup(options: { key?: () => string | null; full?: () => boolean; other?: string; isLinked?: () => boolean } = {}) {
   const root = realpathSync(mkdtempSync(join(tmpdir(), "launch-boat-linked-")));
   cleanup.push(() => rmSync(root, { recursive: true, force: true }));
   const [home, dataDir, folder] = ["home", "data", "project"].map((name) => join(root, name)) as [string, string, string];
@@ -92,7 +92,7 @@ async function setup(options: { key?: () => string | null; full?: () => boolean;
     selfCommand: ["plannotator"],
     now: () => Date.now() + clock.ahead,
     boat: linked.boat,
-    boatLinked: () => !options.key || options.key() !== null,
+    boatLinked: options.isLinked ?? (() => true),
     boatSeating: linked.seating,
     lookAgain: (started) => {
       if (started) wake.startedAgain(started);
@@ -136,8 +136,6 @@ async function setup(options: { key?: () => string | null; full?: () => boolean;
   return t;
 }
 
-const wakes = (t: { boat: { calls: { path: string }[] } }) => t.boat.calls.filter((c) => c.path.endsWith("/resume")).length;
-
 // Each try woke a paid machine about once an hour, for as long as the message waited.
 test("Codex is signed out there: the message is not tried by the clock again, also after a boat start's longest pause; the next message starts it", async () => {
   const t = await setup();
@@ -146,12 +144,13 @@ test("Codex is signed out there: the message is not tried by the clock again, al
   t.fake.set({ login: "none" });
   const line = await t.failsFor(first, "Still there WAITS1");
   expect(line.cause).toContain("isn't signed in");
-  const before = wakes(t);
+  await Bun.sleep(500);
+  const before = t.auths.length;
   for (let i = 0; i < 4; i++) {
     t.clock.ahead += 2 * 60 * 60_000;
     for (let j = 0; j < 10; j++) t.look(), await Bun.sleep(30);
   }
-  expect(wakes(t)).toBe(before);
+  expect(t.auths.length).toBe(before);
   t.fake.set({});
   t.store.sendReply(first.id, { words: "Again AGAIN1", idempotency_key: "again" });
   await t.said("AGAIN1");
@@ -160,7 +159,7 @@ test("Codex is signed out there: the message is not tried by the clock again, al
 
 test("boat unlinked: nothing uses the old key, no clock tries it, and linked again what waits goes in at once", async () => {
   let key: string | null = "boat_first_key";
-  const t = await setup({ key: () => key });
+  const t = await setup({ key: () => key, isLinked: () => key !== null });
   const first = await t.start("First FIRST3");
   await t.said(first.body);
   key = null;
