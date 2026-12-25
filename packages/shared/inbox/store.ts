@@ -290,7 +290,7 @@ import {
 } from "@plannotator/core/inbox-types";
 import { correctedSteps, correctionWords, keepCorrections, type StepCorrection } from "./step-corrections";
 import { askSourceOf, askWritesOf, markedAsk, writtenAsk } from "./thread-asks";
-import { inboxStepsAddress, inboxStepsLeftOpen, isInboxAskRecord, isInboxStepsRecord, normalizeInboxSteps, sameInboxSteps, type InboxAsk, type InboxSteps } from "@plannotator/core/inbox-types";
+import { inboxAskReader, inboxStepsAddress, inboxStepsLeftOpen, isInboxAskRecord, isInboxStepsRecord, normalizeInboxSteps, sameInboxSteps, type InboxAsk, type InboxSteps } from "@plannotator/core/inbox-types";
 import {
   INBOX_THREAD_PULLS_MAX,
   isInboxThreadPullRecord,
@@ -2221,6 +2221,7 @@ export class InboxStore {
     this.records.trim();
     if (full) {
       this.repairUnsentAnswers();
+      this.dropLeftAsks();
       this.loadPins();
       this.loadArtifactPins();
       this.loadSnoozes();
@@ -13920,25 +13921,31 @@ export class InboxStore {
 
   /**
    * An agent's asks for a thread: only the ones it names change. `reply_to` and `answer`: the message it replies to and
-   * the one it sent with this call. Refused whole (validation_error) with nothing written.
+   * the one it sent with this call. Refused whole (validation_error) with nothing written; `loose`: the ones that read
+   * are written, the rest named in `skipped`. `kept`: the ones the person marked otherwise, which this agent was not told.
    */
-  setThreadAsks(input: { thread_id: string; agent: InboxAuthor; asks: unknown; reply_to?: string | null; answer?: string | null }): InboxAsk[] {
+  setThreadAsks(input: { thread_id: string; agent: InboxAuthor; asks: unknown; reply_to?: string | null; answer?: string | null; loose?: boolean }): { skipped: string[]; kept: string[] } {
     const agent = input.agent;
     if (agent.kind !== "agent" || !agent.session?.trim()) throw new InboxError("validation_error", "agent_session: asks are written by an agent session (the connection fills it).", { field: "agent_session" });
     const root = this.messages.get(this.messageThread(input.thread_id) ?? "");
     if (!root) throw new InboxError("thread_not_found", `No thread or message ${input.thread_id}.`, { field: "thread_id" });
     const kept = new Map(this.threadAsks(root.id).map((ask) => [ask.key, ask]));
-    const writes = askWritesOf(input.asks, (key) => kept.has(key));
+    const { writes, skipped } = askWritesOf(input.asks, (key) => kept.has(key), input.loose);
     const added = writes.filter((write) => !kept.has(write.key)).length;
-    const source = added ? askSourceOf({ ...this.unloggedWords(root.id, agent.session, input.answer ?? undefined), replyTo: input.reply_to ?? null, added }) : null;
-    const by = { project_id: root.project_id, thread_id: root.id, agent: { kind: "agent" as const, host: agent.host, session: agent.session, name: agent.name }, at: this.now().toISOString(), source, answer: input.answer ?? null };
+    const source = added ? askSourceOf({ ...this.unloggedWords(root.id, agent.session, input.answer ?? undefined), replyTo: input.reply_to ?? null, added, first: kept.size === 0 }) : null;
+    const by = { project_id: root.project_id, thread_id: root.id, agent: { kind: "agent" as const, host: agent.host, session: agent.session, name: agent.name }, reader: inboxAskReader(agent.session.trim(), agent.subagent), at: this.now().toISOString(), source, answer: input.answer ?? null };
+    const held: string[] = [];
     for (const write of writes) {
       const before = kept.get(write.key) ?? null;
       const next = writtenAsk(before, write, { ...by, id: before?.id ?? inboxId("ask") });
+      if (!next) {
+        held.push(write.key);
+        continue;
+      }
       const same = before && JSON.stringify({ ...before, agent: 0, updated_at: 0 }) === JSON.stringify({ ...next, agent: 0, updated_at: 0 });
       if (!same) this.writeAsk(next);
     }
-    return this.threadAsks(root.id);
+    return { skipped, kept: held };
   }
 
   /** The person wrote words of their own in the thread. */
@@ -13947,18 +13954,31 @@ export class InboxStore {
   }
 
   /** The person's mark on an ask: done, or not done. */
-  markThreadAsk(threadId: string, key: string, done: boolean): InboxAsk {
+  markThreadAsk(threadId: string, key: string, done: boolean): InboxAsk | null {
     const ask = this.threadAsks(threadId).find((one) => one.key === key);
-    if (!ask) throw new InboxError("ask_not_found", `No ask ${key} in this thread.`, { field: "key" });
-    if ((ask.state === "complete") !== done) this.writeAsk(markedAsk(ask, done, this.now().toISOString()));
-    return this.threadAsks(threadId).find((one) => one.key === key)!;
+    if (!ask || (ask.state === "complete") === done) return ask ?? null;
+    const marked = markedAsk(ask, done, this.now().toISOString());
+    this.writeAsk(marked);
+    return marked;
   }
 
-  /** The person's marks no agent has heard of, told now: each is handed out once. */
-  takeAskMarks(threadId: string): InboxAsk[] {
-    const told = this.threadAsks(threadId).filter((ask) => ask.mark?.pending);
-    for (const ask of told) this.writeAsk({ ...ask, mark: { ...ask.mark!, pending: false } });
+  /** The person's marks `reader` (inboxAskReader) has not heard of, told now: each reader is handed each once. */
+  takeAskMarks(threadId: string, reader: string): InboxAsk[] {
+    const told = this.threadAsks(threadId).filter((ask) => ask.mark && !ask.mark.told.includes(reader));
+    for (const ask of told) this.writeAsk({ ...ask, mark: { ...ask.mark!, told: [...ask.mark!.told, reader] } });
     return told;
+  }
+
+  /** An older Inbox that deleted a thread left its asks behind, as it does not know the file: they go now. */
+  private dropLeftAsks(): void {
+    const left = new Map<InboxProject, Set<string>>();
+    for (const [threadId, asks] of this.asksByThread) {
+      if (this.records.find("message", threadId) >= 0) continue;
+      this.asksByThread.delete(threadId);
+      const project = this.projectsById.get([...asks.values()][0]!.project_id);
+      if (project) left.set(project, (left.get(project) ?? new Set()).add(threadId));
+    }
+    for (const [project, threads] of left) this.writeAfterLoad(() => this.log.deleteThreads(project, threads, new Set(), this.seq, (file, offsetOf) => this.records.relocateFile(file, offsetOf)));
   }
 
   // ─────────────────────────── a thread's PRs ───────────────────────────

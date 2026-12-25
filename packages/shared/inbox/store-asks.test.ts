@@ -1,10 +1,10 @@
 /**
  * A thread's asks in the store. The failures these guard: an agent's late write undoing the person's mark, an ask
- * linked to a message it did not come from, asks lost at a restart or when another session takes the thread, a message
+ * linked to a message it did not come from, a mark told to one agent and undone by another, asks lost at a restart or when another session takes the thread, a message
  * named as unlogged again after its ask was made, and a deleted thread whose asks survive it.
  */
 import { afterEach, expect, test } from "bun:test";
-import { existsSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { InboxAuthor } from "@plannotator/core/inbox-types";
@@ -33,19 +33,24 @@ function world() {
   return { dir, store, project, thread, open, person, agent };
 }
 
-test("the person's mark stands over an agent that has not heard of it, and is told once", () => {
+test("the person's mark stands over each agent until that one is told, line and all; one that was told moves it on", () => {
   const { store, thread, person } = world();
   person("Warn before two boats get the same berth.");
   store.setThreadAsks({ thread_id: thread, agent: AGENT, asks: [{ key: "berth", name: "Warn about a double berth", state: "complete", now: "Live" }] });
   store.markThreadAsk(thread, "berth", false);
   expect(store.threadAsks(thread)[0]).toMatchObject({ state: "open" });
   expect(store.threadAsks(thread)[0]!.now).toBeUndefined();
-  store.setThreadAsks({ thread_id: thread, agent: AGENT, asks: [{ key: "berth", state: "complete" }] });
-  expect(store.threadAsks(thread)[0]!.state).toBe("open");
-  expect(store.takeAskMarks(thread).map((ask) => ask.key)).toEqual(["berth"]);
-  expect(store.takeAskMarks(thread)).toEqual([]);
-  store.setThreadAsks({ thread_id: thread, agent: AGENT, asks: [{ key: "berth", state: "complete" }] });
-  expect(store.threadAsks(thread)[0]!.state).toBe("complete");
+  expect(store.takeAskMarks(thread, "ses_b").map((ask) => ask.key)).toEqual(["berth"]);
+  store.setThreadAsks({ thread_id: thread, agent: NEXT, asks: [{ key: "berth", state: "in-progress", now: "Looking again" }] });
+
+  const late = { thread_id: thread, agent: AGENT, asks: [{ key: "berth", state: "complete", now: "Fixed and live" }] };
+  expect(store.setThreadAsks(late).kept).toEqual(["berth"]);
+  expect(store.threadAsks(thread)[0]).toMatchObject({ state: "in-progress", now: "Looking again" });
+  expect(store.takeAskMarks(thread, "ses_a").map((ask) => ask.key)).toEqual(["berth"]);
+  expect(store.takeAskMarks(thread, "ses_a")).toEqual([]);
+  expect(store.setThreadAsks(late).kept).toEqual([]);
+  expect(store.threadAsks(thread)[0]).toMatchObject({ state: "complete", now: "Fixed and live" });
+  expect(store.threadAsks(thread)[0]!.mark).toBeUndefined();
 });
 
 test("an ask links to the person's message only when it can be no other", () => {
@@ -59,6 +64,12 @@ test("an ask links to the person's message only when it can be no other", () => 
   const later = person("And make the tide table bigger.");
   store.setThreadAsks({ thread_id: thread, agent: AGENT, asks: [{ key: "berths", name: "Hold two berths" }, { key: "tide", name: "Bigger tide table" }], reply_to: later });
   expect(store.threadAsks(thread).slice(1).map((ask) => ask.message_id)).toEqual([undefined, undefined]);
+
+  const two = person("Sort the boats, and add a print view.");
+  store.setThreadAsks({ thread_id: thread, agent: AGENT, asks: [{ key: "sort", name: "Sort the boats" }], reply_to: two });
+  person("Thanks, looks good so far.");
+  store.setThreadAsks({ thread_id: thread, agent: AGENT, asks: [{ key: "view", name: "A print view" }], reply_to: two });
+  expect(store.threadAsks(thread).slice(3).map((ask) => ask.message_id)).toEqual([two, undefined]);
 });
 
 test("a message is unlogged until an ask is made after it, whoever the agent is; asks outlive a restart and leave with their thread", () => {
@@ -74,7 +85,13 @@ test("a message is unlogged until an ask is made after it, whoever the agent is;
 
   const file = join(dir, "inbox", "projects", project.key, ASKS_FILE);
   expect(existsSync(file)).toBe(true);
+  const words = readFileSync(file, "utf8");
   next.deleteThread(thread);
   expect(next.threadAsks(thread)).toEqual([]);
+  expect(existsSync(file) ? readFileSync(file, "utf8") : "").not.toContain("tide");
+
+  // An older Inbox deletes the thread and leaves the file it does not know.
+  writeFileSync(file, words);
+  expect(open().threadAsks(thread)).toEqual([]);
   expect(existsSync(file) ? readFileSync(file, "utf8") : "").not.toContain("tide");
 });

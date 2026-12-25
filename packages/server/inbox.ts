@@ -2713,7 +2713,7 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
     // Thread steps: the steps tool and field are listed and served to every agent, whatever the person's Checklist
     // switch says (it only hides the checklist in the window); never while code review only.
     stepsOn: () => agentStepsOn(),
-    askHolder: (threadId) => (!coordinatorOn() ? null : coordinatorOfChat(coordinators.list(), threadId) ? "chat" : coordinatorHolding(coordinators.list(), threadId) ? "worker" : null),
+    askHolder: (threadId) => (!coordinatorOn() ? null : coordinatorOfChat(coordinators.list(), threadId) ? "chat" : coordinatorHolding(coordinators.list(), threadId) ? "worker" : null) ?? (machines?.farCoordinators.held().has(threadId) ? "worker" : null),
     looksOn: () => coordinatorOn() || (machines?.farCoordinators.held().size ?? 0) > 0,
     // Tidy's steps rule follows the person's switch: a Tidy wake hands no steps lines while the checklist is hidden.
     stepsShown: () => stepsOn(),
@@ -2761,6 +2761,7 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
     snoozeOnMachine: async (id, until) => (machines ? machines.snoozeThread(await farThreadIdOf(id), until) : null),
     renameOnMachine: async (id, input) => (machines ? machines.renameThread(await farThreadIdOf(id), input) : null),
     resolveOnMachine: async (id, resolved, agent) => (machines ? machines.resolveThread(await farThreadIdOf(id), resolved, agent) : null),
+    asksOnMachine: async (id, input) => (machines ? machines.threadAsks(await farThreadIdOf(id), input) : null),
     readOnMachine: async (ask) => (machines ? machines.readThread(ask) : null),
     filePieceOnMachine: async (args, offset) => (machines ? machines.filePiece(args, offset) : null),
     farThreadMachine: (threadId) => machines?.farThreadMachine(threadId) ?? null,
@@ -7537,7 +7538,7 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
       return FAR_WOKEN_HOSTS.has(host) || (cloud !== null && hasCloudWake(cloud));
     },
   });
-  const stepsRoute = createInboxStepsRoute({ store, serverSession, live, stepsOn, json, readBody: (req) => readBody(req) });
+  const stepsRoute = createInboxStepsRoute({ store, serverSession, live, stepsOn, json, readBody: (req) => readBody(req), agentsOn: () => agentStepsOn(), askHolder: mcpContext.askHolder, sessionMismatch: (body) => (checkServerSession(body, serverSession) === "mismatch" ? json(serverSessionMismatchBody(INBOX_SERVER_SESSION_MISMATCH_ERROR), 409) : null) });
   const subagents = createInboxSubagents({
     on: subagentsOn,
     threadOf: (session) => store.lastThreadOf(session),

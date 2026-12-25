@@ -106,6 +106,19 @@ function project(root: string, name: string, on: string): { dir: string; patch: 
   return { dir, patch: git(dir, "diff", "--no-renames", "HEAD~1", "HEAD") };
 }
 
+/** A tool call by an agent on `m`: the answer's words. */
+async function callTool(m: Machine, name: string, args: Json): Promise<string> {
+  const client = new Client({ name: "inbox-linked-reads-linked", version: "1.0.0" });
+  await client.connect(new StreamableHTTPClientTransport(new URL(`${at(m)}/mcp`)));
+  try {
+    const result = (await client.callTool({ name, arguments: args })) as { isError?: boolean; content: { text: string }[] };
+    if (result.isError) throw new Error(result.content[0]!.text);
+    return result.content.map((part) => part.text).join("\n");
+  } finally {
+    await client.close().catch(() => {});
+  }
+}
+
 async function sendReview(m: Machine, patch: string): Promise<{ message: string; thread: string }> {
   const client = new Client({ name: "inbox-linked-reads-linked", version: "1.0.0" });
   await client.connect(new StreamableHTTPClientTransport(new URL(`${at(m)}/mcp`)));
@@ -378,10 +391,34 @@ describe("a linked computer's reads of the other's threads, two real Inboxes lin
       expect(await read()).toMatchObject([{ key: "budget", state: "complete", now: "Five tries now" }]);
       const marked = await windowPost(here, `/api/inbox/m/${there.id}/threads/${there.review.thread}/asks`, { key: "budget", done: false });
       expect(marked.status).toBe(200);
-      expect(there.server.store.threadAsks(there.review.thread)[0]).toMatchObject({ state: "open", mark: { done: false, pending: true } });
+      expect(there.server.store.threadAsks(there.review.thread)[0]).toMatchObject({ state: "open", mark: { done: false, told: [] } });
       expect(await read()).toMatchObject([{ key: "budget", state: "open" }]);
     }
   });
+
+  test("an agent's asks for the other computer's thread are kept there, both ways, and a mark it read there no longer holds it back", async () => {
+    for (const [here, there] of [[studio, laptop], [laptop, studio]] as const) {
+      const agent = { agent_session: `ses_far_${here.name.toLowerCase()}`, agent_host: "claude-code", agent_name: "Claude Code" };
+      const thread = there.review.thread;
+      const asks = (state: string) => callTool(here, "steps", { ...agent, thread_id: thread, asks: [{ key: "chart", name: "A new chart", state }] });
+      expect(await asks("complete")).toContain("complete.");
+      const kept = () => there.server.store.threadAsks(thread).find((ask) => ask.key === "chart");
+      expect(kept()).toMatchObject({ state: "complete", agent: { session: agent.agent_session } });
+      there.server.store.markThreadAsk(thread, "chart", false);
+      expect(await callTool(here, "read_thread", { ...agent, thread_id: thread })).toContain("the person marked it not done");
+      await asks("complete");
+      expect(kept()!.state).toBe("complete");
+    }
+  });
+
+  test("a message held for a computer that is away arrives, whatever that computer makes of its asks", async () => {
+    const agent = { agent_session: "ses_far_held", agent_host: "claude-code", agent_name: "Claude Code" };
+    await whileAway(laptop, studio, async () => {
+      const said = await callTool(studio, "send_message", { ...agent, project_path: studio.project, reply_to: laptop.review.thread, body: "The budget is five now.", idempotency_key: "held-asks", asks: [{ key: "unheard-of", state: "blocked" }] });
+      expect(said).toContain("Waiting for Laptop");
+    });
+    await waitFor("the held message on Laptop", () => laptop.server.store.thread(laptop.review.thread)!.messages.some((m) => m.body === "The budget is five now."), 30_000);
+  }, 120_000);
 
   test("a thread's steps read under its own machine's Steps switch, whatever this computer's", async () => {
     // Laptop's switch on (Studio's off): Studio's window reads Laptop's checklist.

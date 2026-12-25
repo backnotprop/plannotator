@@ -195,6 +195,31 @@ describe("every agent, whatever the person's Checklist switch says", () => {
     }
   });
 
+  test("asks never stop a message: the good ones are saved, the rest named, and a new request beside them is still pointed out", async () => {
+    const w = await world();
+    await w.personReplies("Retry the failed charges, and tell me what they cost.");
+    const send = (args: Record<string, unknown>) => w.call("send_message", { ...w.agent, project_path: w.project, body: "On it.", reply_to: w.thread, ...args });
+    const text = (result: ToolResult) => result.content.map((part) => part.text ?? "").join("\n");
+
+    const mixed = text(await send({ thread: "retry-worker", asks: [{ key: "retry", name: "Retry the failed charges", state: "in-progress", now: null }, { key: "cost", name: "What they cost", state: "blocked" }, { key: "two words", name: "No key" }, { key: "unnamed" }] }));
+    expect(mixed).toContain("Asks saved: 0 of 1 complete.");
+    for (const key of ["cost", "two words", "unnamed"]) expect(mixed).toContain(`${key}`);
+    expect(w.server.store.threadAsks(w.thread).map((ask) => ask.key)).toEqual(["retry"]);
+    expect(text(await send({ asks: "retry is done" }))).toStartWith("Sent to");
+
+    await w.personReplies("Also export the list.");
+    const updated = text(await send({ reply_to: undefined, thread: "retry-worker", asks: [{ key: "retry", state: "complete" }] }));
+    expect(updated).toContain("Asks saved: 1 of 1 complete.");
+    expect(updated).toContain('Not logged yet: "Also export the list."');
+
+    const { agent_session: _session, ...nobody } = w.agent;
+    const before = w.server.store.thread(w.thread)!.messages.length;
+    const unsigned = await w.call("send_message", { ...nobody, project_path: w.project, body: "From a script.", reply_to: w.thread, asks: [{ key: "retry", state: "open" }] });
+    expect(unsigned.isError).not.toBe(true);
+    expect(text(unsigned)).toContain("Asks not saved");
+    expect(w.server.store.thread(w.thread)!.messages).toHaveLength(before + 1);
+  });
+
   test("code review only: no steps action or field, a steps call writes nothing, and a send that carries steps still goes", async () => {
     const w = await world(REVIEW_ONLY);
     const served = await w.tools();

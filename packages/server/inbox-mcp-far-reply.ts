@@ -94,6 +94,8 @@ export interface FarReplyDeps {
   /** Whether that computer's list says it takes an agent's answer (mark `tag-across`); null while this Inbox holds no list of it. */
   takes: (machine: string) => boolean | null;
   answersInReply?: (machine: string) => boolean;
+  /** Whether that computer keeps asks (mark `asks`). */
+  keepsAsks?: (machine: string) => boolean;
   /**
    * Whether that computer keeps items (mark `priority-items`); whether it
    * keeps what a re-rank leaves out and another agent's item from an `off` (`whole`, mark `ranking`); and its item now (null: not read).
@@ -162,6 +164,7 @@ export function farReplyDeps(machines: FarReplyMachines, wakes: { placeOf: (id: 
       return link.list ? link.list.marks.includes(TAG_ACROSS_MARK) : null;
     },
     answersInReply: (machine) => peer(machine)?.list?.marks.includes(ANSWERED_IN_REPLY_MARK) ?? false,
+    keepsAsks: (machine) => peer(machine)?.list?.marks.includes("asks") ?? false,
     ranks: {
       takes: (machine) => peer(machine)?.list?.marks.includes(PRIORITY_ITEMS_MARK) ?? false,
       whole: (machine) => peer(machine)?.list?.marks.includes(RANKING_MARK) ?? false,
@@ -184,6 +187,7 @@ export const FAR_REPLY_WORDS = {
   notRanked: (machine: string) => `Not in the Priority list: ${machine}, which holds this thread, does not keep one yet.`,
   rankNotRead: (machine: string) => `The Priority list is as it was: ${machine}, which holds this thread, runs an older Plannotator, and the item there could not be read.`,
   notYours: `Still in the Priority list: ${INBOX_PRIORITY_NOT_YOURS}`,
+  noAsks: (machine: string) => `Asks not saved: ${machine}, which holds this thread, runs an older Plannotator.`,
   notMarked: (machine: string) => `No question was marked answered: ${machine}, which holds this thread, runs an older Plannotator, so the card stays open there.`,
 };
 
@@ -350,7 +354,7 @@ export async function farAgentReply(
   );
   if (!held) return null;
   const entry = await held;
-  const notes = `${unmarked ? `${FAR_REPLY_WORDS.notMarked(name)}\n` : ""}${unranked ? `${unranked}\n` : ""}`;
+  const notes = `${input.asks !== undefined && deps.keepsAsks?.(place.machine) === false ? `${FAR_REPLY_WORDS.noAsks(name)}\n` : ""}${unmarked ? `${FAR_REPLY_WORDS.notMarked(name)}\n` : ""}${unranked ? `${unranked}\n` : ""}`;
   const machine = { id: place.machine, name };
   if (entry?.state === "delivered") {
     // That computer's own send_message answer: its words and its fields, as a local send's.

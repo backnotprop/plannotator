@@ -29,7 +29,7 @@ import type { InboxMoved } from "@plannotator/core/inbox-types";
 import { FAR_READ_MAX_BYTES } from "./inbox-far-read-cap";
 import type { AgentOwes, InboxAgentClosed } from "./inbox-agent-close";
 import { inboxPeerAgentsGroup } from "./inbox-agents-list";
-import { INBOX_LINKED_MARKS, INBOX_RUN_STEPS_MARK, inboxRunsInChecked, inboxPullUrlOfKey, inboxRowArchived, isInboxId, type InboxAgent, type InboxAgentsGroup, type InboxCardWire, type InboxInitiative, type InboxListRow, type InboxReplyDraftRow, type InboxMachineAccountsRead, type InboxMachineAntigravityUsage, type InboxMachineCodexAccountsRead, type InboxLimitReset, type InboxMachineOpenCodeUsage, type InboxSentFrom, type InboxTagColours } from "@plannotator/core/inbox-types";
+import { INBOX_LINKED_MARKS, INBOX_RUN_STEPS_MARK, inboxRunsInChecked, inboxPullUrlOfKey, inboxRowArchived, isInboxId, type InboxAgent, type InboxAgentsGroup, type InboxAuthor, type InboxCardWire, type InboxInitiative, type InboxListRow, type InboxReplyDraftRow, type InboxMachineAccountsRead, type InboxMachineAntigravityUsage, type InboxMachineCodexAccountsRead, type InboxLimitReset, type InboxMachineOpenCodeUsage, type InboxSentFrom, type InboxTagColours } from "@plannotator/core/inbox-types";
 import { checkServerSession, INBOX_SERVER_SESSION_MISMATCH_ERROR, serverSessionMismatchBody } from "@plannotator/core/server-session";
 import { InboxError, inboxDir } from "@plannotator/shared/inbox/schema";
 import { inboxSnoozeRefusal, inboxSnoozeRunning } from "@plannotator/core/inbox-snooze";
@@ -1671,6 +1671,16 @@ export function createInboxMachines(context: InboxMachinesContext) {
     return { machine, name, resolved_at: held ? null : typeof thread?.resolved_at === "string" ? thread.resolved_at : null, held };
   };
 
+  /** An agent's asks for a linked machine's thread, written there as that agent's (inbox-steps.ts). Null: no linked machine lists the thread. */
+  const threadAsks = async (threadId: string, input: { agent: InboxAuthor; asks: unknown }): Promise<{ machine: string; name: string; text: string; held: string | null } | null> => {
+    const owner = linkedThreadOwner(threadId);
+    if (!owner) return null;
+    const { peer, machine, name } = owner;
+    if (!peer.list!.marks.includes("asks")) throw new InboxError("machine_needs_update", `Update Plannotator on ${name}: it cannot keep asks yet. Nothing changed.`);
+    const { body, held } = await agentWriteThere(machine, name, threadId, `threads/${encodeURIComponent(threadId)}/asks`, { agent: input.agent, asks: input.asks });
+    return { machine, name, text: typeof body.text === "string" ? body.text : "", held };
+  };
+
   // ── A linked machine's accounts (Settings → Accounts, the Usage peek) ──
 
   /**
@@ -2332,6 +2342,7 @@ export function createInboxMachines(context: InboxMachinesContext) {
     snoozeThread,
     renameThread,
     resolveThread,
+    threadAsks,
     /**
      * A write this Inbox makes itself on a linked machine's thread (a Combine's archive there, and its Undo;
      * inbox-combine-far.ts): held in the outbox as the window's writes are, so one queue and one key per write, sent

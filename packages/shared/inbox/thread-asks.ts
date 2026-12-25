@@ -14,37 +14,46 @@ export interface AskWrite {
 
 const refused = (message: string) => new InboxError("validation_error", `asks: ${message}`, { field: "asks" });
 
-/** The asks a call carries, or a refusal. `known`: the keys the thread has, which need no name again. */
-export function askWritesOf(value: unknown, known: (key: string) => boolean): AskWrite[] {
-  if (!Array.isArray(value)) throw refused("an array of { key, name, state, now? }.");
+/** One ask as an agent sent it, or why it does not read. */
+function askWriteOf(entry: unknown, known: (key: string) => boolean): AskWrite | string {
+  const { key, name: named, state: stated, now } = (entry && typeof entry === "object" ? entry : {}) as Record<string, unknown>;
+  if (!isAskKey(key)) return `${typeof key === "string" ? `${cleanLine(key, 40) ?? "an empty key"}: ` : ""}${ASK_KEY_ERROR}`;
+  const state = stated === undefined || stated === null ? null : inboxAskStateOf(stated);
+  if (stated !== undefined && stated !== null && !state) return `${key}: state is open, in-progress or complete.`;
+  const name = cleanLine(named, INBOX_ASK_TEXT_MAX);
+  if (!name && !known(key)) return `${key} is new here: give it a name.`;
+  return { key, name, state, now: now === undefined ? undefined : cleanLine(now, INBOX_ASK_TEXT_MAX) };
+}
+
+/** The asks a call carries. `known`: the keys the thread has, which need no name again. `loose`: one that does not read is skipped with its reason, never refused. */
+export function askWritesOf(value: unknown, known: (key: string) => boolean, loose = false): { writes: AskWrite[]; skipped: string[] } {
   const writes = new Map<string, AskWrite>();
-  for (const entry of value as Record<string, unknown>[]) {
-    if (!entry || typeof entry !== "object" || !isAskKey(entry.key)) throw refused(ASK_KEY_ERROR);
-    const state = entry.state === undefined ? null : inboxAskStateOf(entry.state);
-    if (entry.state !== undefined && !state) throw refused(`${entry.key}: state is open, in-progress or complete.`);
-    const name = cleanLine(entry.name, INBOX_ASK_TEXT_MAX);
-    if (!name && !known(entry.key)) throw refused(`${entry.key} is new here: give it a name.`);
-    writes.set(entry.key, { key: entry.key, name, state, now: entry.now === undefined ? undefined : cleanLine(entry.now, INBOX_ASK_TEXT_MAX) });
+  const skipped: string[] = [];
+  const list = Array.isArray(value) ? value.map((entry) => askWriteOf(entry, known)) : ["an array of { key, name, state, now? }."];
+  for (const write of list) {
+    if (typeof write !== "string") writes.set(write.key, write);
+    else if (loose) skipped.push(write);
+    else throw refused(write);
   }
-  return [...writes.values()];
+  return { writes: [...writes.values()], skipped };
 }
 
 /**
- * The person's message a call's new asks came from, only when there is no doubt: the one message of theirs no ask has
- * followed yet, or the one the agent replies to when it adds a single ask and that message alone came since it last wrote.
+ * The person's message a call's new asks came from, only when it can be no other: it came since the agent last wrote, no
+ * ask followed it, and the call replies to it. With no reply named, it must be their only one and the thread's first ask.
  */
-export function askSourceOf(input: { unlogged: readonly string[]; fresh: readonly string[]; replyTo: string | null; added: number }): string | null {
+export function askSourceOf(input: { unlogged: readonly string[]; fresh: readonly string[]; replyTo: string | null; added: number; first: boolean }): string | null {
   const { unlogged, fresh, replyTo } = input;
-  if (unlogged.length === 1) return unlogged[0]!;
-  return input.added === 1 && fresh.length === 1 && fresh[0] === replyTo ? replyTo : null;
+  if (fresh.length !== 1 || (unlogged.length !== 1 && input.added !== 1)) return null;
+  return replyTo === fresh[0] || (replyTo === null && input.first && unlogged.length === 1) ? fresh[0]! : null;
 }
 
-export function writtenAsk(before: InboxAsk | null, write: AskWrite, by: { id: string; project_id: string; thread_id: string; agent: Extract<InboxAuthor, { kind: "agent" }>; at: string; source: string | null; answer: string | null }): InboxAsk {
-  const said = write.state ?? before?.state ?? "open";
-  // The person's mark stands until an agent has heard of it.
-  const mark = before?.mark?.pending ? before.mark : undefined;
-  const state = mark ? before!.state : said;
-  const now = write.now === undefined ? (before?.state === state || write.state === null ? before?.now : undefined) : (write.now ?? undefined);
+/** The ask after an agent's write, or null: the person marked it otherwise and this agent (`reader`) was not told. */
+export function writtenAsk(before: InboxAsk | null, write: AskWrite, by: { id: string; project_id: string; thread_id: string; agent: Extract<InboxAuthor, { kind: "agent" }>; reader: string; at: string; source: string | null; answer: string | null }): InboxAsk | null {
+  const state = write.state ?? before?.state ?? "open";
+  const stands = !!before?.mark && before.mark.done === (state === "complete");
+  if (before?.mark && !stands && !before.mark.told.includes(by.reader)) return null;
+  const now = write.now === undefined ? (before?.state === state ? before.now : undefined) : (write.now ?? undefined);
   const answer = state !== "complete" ? undefined : before?.state === "complete" ? before.answer_id : (by.answer ?? undefined);
   const source = before ? before.message_id : (by.source ?? undefined);
   return {
@@ -60,16 +69,16 @@ export function writtenAsk(before: InboxAsk | null, write: AskWrite, by: { id: s
     agent: by.agent,
     created_at: before?.created_at ?? by.at,
     updated_at: by.at,
-    ...(mark ? { mark } : before?.mark && state === before.state ? { mark: before.mark } : {}),
+    ...(stands ? { mark: before!.mark } : {}),
   };
 }
 
 /** The person's press on an ask. Not done takes the agent's line and its answer away: both said it was. */
 export function markedAsk(ask: InboxAsk, done: boolean, at: string): InboxAsk {
   const { now, answer_id, mark: _mark, ...rest } = ask;
-  return { ...rest, state: done ? "complete" : "open", ...(done && now ? { now } : {}), ...(done && answer_id ? { answer_id } : {}), updated_at: at, mark: { done, at, pending: true } };
+  return { ...rest, state: done ? "complete" : "open", ...(done && now ? { now } : {}), ...(done && answer_id ? { answer_id } : {}), updated_at: at, mark: { done, at, told: [] } };
 }
 
-/** What an agent hears of the person's marks, once. */
-export const askMarksText = (asks: readonly InboxAsk[]): string =>
-  asks.map((ask) => `The person marked the ask ${JSON.stringify(ask.name)} (${ask.key}) ${ask.mark!.done ? "done" : "not done"}.`).join(" ");
+/** What an agent hears of the person's marks, once. `kept`: the asks whose new state was not taken for it. */
+export const askMarksText = (asks: readonly InboxAsk[], kept: readonly string[]): string =>
+  asks.map((ask) => `The person marked the ask ${JSON.stringify(ask.name)} (${ask.key}) ${ask.mark!.done ? "done" : "not done"}${kept.includes(ask.key) ? ": kept as the person marked it, your update was not saved. Send it again only if it is true after that" : ""}.`).join(" ");

@@ -37,7 +37,8 @@ import { correctionWords, type StepCorrection } from "@plannotator/shared/inbox/
 import type { InboxStore } from "@plannotator/shared/inbox/store";
 import { sessionWho, shortTime, type SessionNameOf } from "./inbox-mcp-read";
 import { guarded, okComplete } from "./inbox-mcp-result";
-import { ASKS_FIELD, type AskThreadHolder, checkAsksInput, saveAsks } from "./inbox-mcp-asks";
+import { askWritesOf } from "@plannotator/shared/inbox/thread-asks";
+import { ASKS_FIELD, type AskThreadHolder, saveAsks } from "./inbox-mcp-asks";
 
 /** What a `steps` call gets while agents have no steps (code review only): nothing is written. */
 export const INBOX_STEPS_OFF_TEXT =
@@ -75,6 +76,8 @@ export interface InboxStepsMcpContext {
   stepsOn?: () => boolean;
   /** Whose thread it is, when a coordinator is in it (inbox-mcp-asks.ts). */
   askHolder?: AskThreadHolder;
+  /** An agent's asks for a thread a linked machine holds, written there (inbox-machines.ts); null: none holds it. */
+  asksOnMachine?: (id: string, input: { agent: InboxAuthor; asks: unknown }) => Promise<{ machine: string; name: string; text: string; held: string | null } | null>;
   /** The `subagents` switch, and the thread a session's subagent belongs to (inbox-mcp.ts). */
   subagentsOn?: () => boolean;
   subagentThread?: (session: string, id: string) => string | null;
@@ -182,9 +185,13 @@ export function registerInboxStepsTool(server: McpServer, context: InboxStepsMcp
         if (!named) throw new InboxError("validation_error", "thread_id: name the thread the steps belong to.", { field: "thread_id" });
         if (input.steps === undefined && input.asks === undefined) throw new InboxError("validation_error", "steps: pass steps (the whole list), asks (the ones that changed), or both.", { field: "steps" });
         const agent = stepsAgent(input, subagent);
-        if (input.asks) checkAsksInput(context.store, named, input.asks);
+        const root = context.store.message(named)?.thread_id;
+        const known = new Set(root ? context.store.threadAsks(root).map((ask) => ask.key) : []);
+        // A linked machine's thread: whether a key is new is that machine's to say.
+        if (input.asks) askWritesOf(input.asks, (key) => (root ? known.has(key) : true));
         if (input.steps === undefined) {
-          const root = context.store.message(named)?.thread_id;
+          const far = root ? null : await context.asksOnMachine?.(named, { agent, asks: input.asks });
+          if (far) return okComplete(far.held ?? `${far.text || "No asks given."} The thread is on ${far.name}. Nothing was sent to the person.`, { thread_id: named, machine: far.machine, ...(far.held ? { held: far.held } : {}) });
           if (!root) throw new InboxError("thread_not_found", `No thread or message ${named}.`, { field: "thread_id" });
           return okComplete(`${saveAsks(context.store, context.askHolder, { thread_id: root, agent, asks: input.asks }).trim() || "No asks given."} Nothing was sent to the person.`, { thread_id: root, asks: context.store.threadAsks(root) });
         }

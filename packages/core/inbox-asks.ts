@@ -28,8 +28,8 @@ export interface InboxAsk {
   agent: Extract<InboxAuthor, { kind: "agent" }>;
   created_at: string;
   updated_at: string;
-  /** The person's own mark, until an agent moves the ask on. `pending`: no agent has heard of it yet. */
-  mark?: { done: boolean; at: string; pending: boolean };
+  /** The person's own mark, until an agent that was told of it moves the ask on. `told`: the sessions that were (inboxAskReader). */
+  mark?: { done: boolean; at: string; told: string[] };
 }
 
 /** The states as agents also write them. */
@@ -40,6 +40,9 @@ const STATE_WORDS: Readonly<Record<string, InboxAskState>> = {
   // Taken back by the person: nothing is left to do, and a refusal would hold up the agent's message.
   dropped: "complete", cancelled: "complete", canceled: "complete", withdrawn: "complete",
 };
+
+/** Who is told of a mark: a session, or its subagent, which speaks for itself only. */
+export const inboxAskReader = (session: string, subagent?: { id: string } | null): string => (subagent ? `${session}.${subagent.id}` : session);
 
 export function inboxAskStateOf(value: unknown): InboxAskState | null {
   return typeof value === "string" ? (STATE_WORDS[value.trim().toLowerCase().replace(/_/g, "-")] ?? null) : null;
