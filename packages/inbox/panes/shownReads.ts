@@ -182,8 +182,8 @@ export function createShownReads({ reads, latest, filesSignals, split, open, own
      */
     launched: (runs?: ReadonlySet<string>) => {
       runsNamed ||= runs !== undefined;
-      // Named while its first read is out: that read may be from before the move.
-      const opening = (id: string) => !!runs?.has(id) && reads.readOf(id).loaded?.thread_id !== id;
+      // Its first read is out and the frame names it, or names none: that read may be from before the move.
+      const opening = (id: string) => (!runs || runs.has(id)) && reads.readOf(id).loaded?.thread_id !== id;
       const moved = (id: string) => opening(id) || (isLaunched(id) && (!runs || runs.has(id) || !!reads.readOf(id).loaded?.swarm || !!ownStart?.(id)));
       owe(moved);
       const launched = shown().filter(moved);

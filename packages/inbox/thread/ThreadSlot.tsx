@@ -34,7 +34,7 @@ import { withCoordinator } from '../coordinator/CoordinatorScreen';
 import { markedCoordinatorChat, useCoordinatorChatReady } from '../coordinator/chatReady';
 import type { ThreadSlotProps } from './slotHost';
 import { useThreadSpace } from '../spaces/ThreadSpaceLink';
-import { LaterSlot } from '../compose/LaterThread'; import { isInboxLaterId } from '@plannotator/core/inbox-later'; import { laterOnEditedReply } from '../data/later'; import { because } from '../readCauses'; import { useReposPending } from './useReposPending';
+import { LaterSlot } from '../compose/LaterThread'; import { isInboxLaterId } from '@plannotator/core/inbox-later'; import { laterOnEditedReply } from '../data/later'; import { useReposPending } from './useReposPending';
 
 /**
  * One thread pane: the "opening…" place until the thread's read lands, then the thread. Its keys, its seen-on-sight
@@ -226,7 +226,7 @@ function ThreadSlotOf({ paneId, threadId, active, shown: onPage = true, held: gi
             if (routeRef.current.thread !== model.thread.thread_id) return false;
             const drawn = await host.refreshThread(model.thread.thread_id, model);
             if (!drawn) return false;
-            because('own-act'); void host.refreshList(false);
+            void host.listOfSend(model.thread.thread_id, model.cursor);
             return true;
           }}
           onClose={onClose}

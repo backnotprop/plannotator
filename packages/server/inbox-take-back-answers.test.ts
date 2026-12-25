@@ -81,7 +81,8 @@ const pick = (store: InboxStore, messageId: string, key: string, answer: Partial
  * take-back puts them back there.
  */
 const seen = (store: InboxStore, threadId: string, messageId: string) => {
-  const row = store.listRow(threadId)!;
+  // The card is back at a later revision, which moves its key.
+  const { decide_key: _moved, ...row } = store.listRow(threadId)!;
   return { ...seenOf(store, threadId, messageId), row: { ...row, unsent: row.unsent ? { ...row.unsent, reply_at: null } : row.unsent } };
 };
 const seenOf = (store: InboxStore, threadId: string, messageId: string) => ({

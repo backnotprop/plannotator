@@ -214,8 +214,7 @@ export function CoordinatorWorker({ host, line, phone, target, active, visible, 
           onSentRead={async (model) => {
             if (model.thread.thread_id !== id) return false;
             putSentAnswer(client, id, model);
-            because('own-act');
-            void host.refreshList(false);
+            void host.listOfSend(id, model.cursor);
             return true;
           }}
           seenThrough={through} onSeen={(seq) => { if (visible && seq > (through ?? 0)) poster.post(id, seq); }}
