@@ -1081,7 +1081,13 @@ export function createInboxLiveSessions(options: {
     if (entry?.wakeOnly !== undefined) setInboxOff(entry, off);
     else deliveryChanges += 1;
   };
-  const wakeOnlyOff = (session: string) => (options.sessionOff?.(session) ? { inbox_off: true as const } : {});
+  const lastPollSaidOff = (session: string): boolean => {
+    const entry = sessions.get(session);
+    return !!entry && entry.wakeOnly === undefined && entry.inboxOff === true;
+  };
+  /** Whether the Inbox is off for a session that does not poll now: by `plannotator inbox off`, or as its last poll said. */
+  const offUnpolled = (session: string): boolean => options.sessionOff?.(session) === true || lastPollSaidOff(session);
+  const wakeOnlyOff = (session: string) => (offUnpolled(session) ? { inbox_off: true as const } : {});
 
   const pinCloud = (session: string, root: string | null, name: string, host = "cloud", unlisted = false): void => {
     if (root === null) {
@@ -1248,7 +1254,7 @@ export function createInboxLiveSessions(options: {
           if (!store.wroteInProject(session, project.id)) continue;
         }
       }
-      const inboxOff = liveNow ? entry.inboxOff === true : options.sessionOff?.(session) === true;
+      const inboxOff = liveNow ? entry.inboxOff === true : offUnpolled(session);
       out.push({
         session,
         host: entry.host,
@@ -1319,7 +1325,7 @@ export function createInboxLiveSessions(options: {
         idleSince: liveNow && entry.busy === false ? entry.idleSince : null,
         tags: liveNow ? entry.tags : true,
         sendNow: liveNow ? entry.sendNow : false,
-        inboxOff: liveNow ? entry.inboxOff === true : options.sessionOff?.(session) === true,
+        inboxOff: liveNow ? entry.inboxOff === true : offUnpolled(session),
         // Its name where it has one: the name given in its host, else the title its host generated.
         label: entry.label ?? entry.title ?? null,
         ...runtimeField(entry),
@@ -1355,7 +1361,7 @@ export function createInboxLiveSessions(options: {
       const heard = Math.max(entry.lastSeen, mcpSeen.get(session)?.lastSeen ?? 0);
       if ((!live && heard < since) || isInboxPermissionSession(session) || entry.unlisted) continue;
       const busy = live ? (liveNow ? busyNow : (options.wakeOnlyBusy?.(session, entry.host) ?? null)) : null;
-      const inboxOff = live && (liveNow ? entry.inboxOff === true : options.sessionOff?.(session) === true);
+      const inboxOff = live && (liveNow ? entry.inboxOff === true : offUnpolled(session));
       out.push({
         session,
         host: entry.host,
@@ -2025,10 +2031,7 @@ export function createInboxLiveSessions(options: {
     },
     /** Whether the session's own connection, at its last poll or `state` event, said the Inbox is off, live or not
      *  (Claude Code's `/plannotator-inbox off` lives only in its process: a chat that sleeps since says nothing). */
-    lastPollSaidOff: (session: string): boolean => {
-      const entry = sessions.get(session);
-      return !!entry && entry.wakeOnly === undefined && entry.inboxOff === true;
-    },
+    lastPollSaidOff,
     markOff,
     keepsOwnOff: (session: string): boolean => {
       const entry = sessions.get(session);

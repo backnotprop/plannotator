@@ -9,6 +9,7 @@ import { T3Credentials } from "@plannotator/t3-code/auth";
 import { recipientState, type TaggableModel } from "../inbox/replyRecipients";
 import { startFakeT3, t3ScopeOf, type FakeT3 } from "../../tests/helpers/fake-t3";
 import { startInboxServer, type InboxServer } from "./inbox";
+import { INBOX_BRIDGE_POLL_PATH, INBOX_OFF_POLL_FIELD, INBOX_SESSION_LIVE_MS } from "@plannotator/shared/inbox/connection";
 import { INBOX_WAKE_ONLY_LIVE_MS } from "./inbox-sessions";
 import { t3Reachable } from "./inbox-t3-reachable";
 import { createInboxT3Wake } from "./inbox-t3-wake";
@@ -371,5 +372,47 @@ describe("recipient picker stays live for an open T3 Code thread (#6142)", () =>
       return data.sessions.some((s) => s.session === T3_THREAD && s.kind === "live") ? null : data;
     });
     expect(recipientState(T3_THREAD, endedTaggable, new Set())).toBe("ended");
+  });
+
+  test("a Claude in T3 that turned its Inbox off stays off once T3 ends its idle process: its row says so, and no reply starts a turn", async () => {
+    const { project, dataDir } = makeTempProject("plannotator-t3-reach-off-");
+    const t3 = startFakeT3({ threads: [T3_THREAD] });
+    fakeT3s.push(t3);
+    new T3Credentials(dataDir, t3.endpoint).save({
+      endpoint: t3.endpoint.href,
+      epoch: "e1",
+      tokens: { access_token: "t3-test-access", token_type: "Bearer", scope: t3ScopeOf("full-access") },
+    });
+    let clock = Date.now();
+    const server = await startInboxServer({ dataDir, sessionsNow: () => clock, t3Wake: { now: () => clock, log: () => {} } });
+    servers.push(server);
+    const { store } = server;
+    const { id } = store.ensureProject({ name: "repo", root: project });
+    const poll = async (off: boolean) => {
+      const res = await fetch(`http://127.0.0.1:${server.port}${INBOX_BRIDGE_POLL_PATH}`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json", Authorization: `Bearer ${server.token}` },
+        body: JSON.stringify({ session: T3_THREAD, host: INBOX_T3_HOST, project_path: project, waitMs: 0, busy: false, tags: true, [INBOX_OFF_POLL_FIELD]: off }),
+      });
+      expect(res.status).toBe(200);
+    };
+    await poll(true);
+    const asked = store.sendMessage({ project_id: id, author: { kind: "agent", host: INBOX_T3_HOST, session: T3_THREAD, name: "Claude Code" }, body: "Ship it?", wakes: true }).message;
+    await server.t3Wake.wakes(INBOX_T3_HOST, T3_THREAD);
+    clock += INBOX_SESSION_LIVE_MS * 3;
+    const row = await until("its row, reached through T3", async () => {
+      const res = await fetch(`http://127.0.0.1:${server.port}/api/inbox/threads/${asked.thread_id}/sessions`);
+      return ((await res.json()) as { sessions: { session: string; inbox_off?: boolean }[] }).sessions.find((one) => one.session === T3_THREAD);
+    });
+    expect(row.inbox_off).toBe(true);
+    const reply = store.sendReply(asked.id, { words: "Yes.", idempotency_key: "k-off" }).reply!;
+    await server.t3Wake.sweep();
+    expect(t3.turns).toEqual([]);
+
+    await poll(false);
+    clock += INBOX_SESSION_LIVE_MS * 3;
+    await server.t3Wake.sweep();
+    expect(t3.turns).toHaveLength(1);
+    expect(store.message(reply.id)?.delivery?.state).toBe("delivered");
   });
 });
