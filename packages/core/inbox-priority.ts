@@ -9,11 +9,10 @@ export function compareRanked(a: InboxRankedThread, b: InboxRankedThread): numbe
 
 const rankedByAgent = (r: InboxRankedThread): boolean => r.urgency !== null || r.why !== null || r.by !== undefined;
 
-/** A ranking as another computer sent it: an older one lists marked threads too, sorted to the top (`pinned`). */
+/** A ranking as another computer sent it: one before 0.29.54 lists marked threads too, sorted to the top. */
 export function inboxRankingWithoutMarks(ranking: readonly InboxRankedThread[]): InboxRankedThread[] {
   return ranking
     .filter(rankedByAgent)
-    .map(({ by_person: _mark, ...entry }) => ({ ...entry, pinned: false }))
     .sort(compareRanked);
 }
 

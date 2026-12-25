@@ -6,7 +6,7 @@ import type { InboxListGroupId, InboxListRow } from '@plannotator/core/inbox-typ
 import { focusAfterSwap, SnoozeTimes, type SnoozeView } from '@plannotator/ui/components/inbox-thread/SnoozeMenu';
 import { Icon, type IconName } from '../icons';
 import { rowMenuActions, type RowMenuAction } from '../rowMenu';
-import { CLEAR_RANKING, clearsRanking } from '../priority';
+import { CLEAR_RANKING } from '../priority';
 import { useThreadTags } from '../threadTags';
 import { AddTagItem, AddTagList } from './AddTagMenu';
 import { useContextMenuTrigger } from './useContextMenuTrigger';
@@ -102,7 +102,6 @@ const bandOf = (id: string | null): string | null => (id?.startsWith(BAND) ? id.
 const LABELS: Record<RowMenuAction, { label: string; icon: IconName; iconClass?: string }> = {
   pin: { label: 'Star thread', icon: 'star' },
   unpin: { label: 'Unstar thread', icon: 'star', iconClass: 'ib-star-on' },
-  'priority-add': { label: 'Add to Priority', icon: 'toTop' },
   'priority-remove': { label: CLEAR_RANKING, icon: 'toBottom' },
   rename: { label: 'Rename thread…', icon: 'pen' },
   'copy-thread': { label: 'Copy thread', icon: 'stack' },
@@ -183,7 +182,7 @@ export const ThreadRowMenu = forwardRef<HTMLDivElement, ThreadRowMenuProps>(func
       const band = bandOf(id);
       if (band !== null) return bands?.stateOf(band) ?? '';
       const row = props.rowOf(id);
-      return row ? `${row.section}|${row.unread}|${row.read_at ?? ''}|${row.resolved_at ?? ''}|${row.snoozed?.until ?? ''}|${row.priority ? 'p' : row.ranked ? 'r' : ''}|${row.tags?.join(',') ?? ''}` : '';
+      return row ? `${row.section}|${row.unread}|${row.read_at ?? ''}|${row.resolved_at ?? ''}|${row.snoozed?.until ?? ''}|${row.ranked ? 'r' : ''}|${row.tags?.join(',') ?? ''}` : '';
     },
     disabled: props.disabled,
     held: props.held,
@@ -199,11 +198,11 @@ export const ThreadRowMenu = forwardRef<HTMLDivElement, ThreadRowMenuProps>(func
   const draggable = useRowsDraggable();
   const dragOff = props.disabled === true || props.phone === true || !draggable;
   const pressRow = useThreadRowDrag({ body, rowOf: props.rowOf, picks: props.picks, off: dragOff });
-  const actions = target ? rowMenuActions(target, props.canMarkRead, props.pinnedOf ? props.pinnedOf(target) : null, props.sectionOf?.(target.thread_id) ?? null, props.onSnooze !== undefined && ((props.snoozesOf?.(target) ?? true) || !!props.snoozeBlockedOf?.(target)), clearsRanking(target) && (props.prioritizesOf?.(target) ?? true)) : [];
+  const actions = target ? rowMenuActions(target, props.canMarkRead, props.pinnedOf ? props.pinnedOf(target) : null, props.sectionOf?.(target.thread_id) ?? null, props.onSnooze !== undefined && ((props.snoozesOf?.(target) ?? true) || !!props.snoozeBlockedOf?.(target)), props.prioritizesOf?.(target) ?? true) : [];
   const snoozeBlocked = target ? (props.snoozeBlockedOf?.(target) ?? null) : null;
   // A picked row: the menu is the picks' (acting on every picked row).
   const picked = target && props.picks?.has(target.thread_id) ? props.picks : null;
-  const pinning = actions.filter((a) => a === 'pin' || a === 'unpin' || a === 'priority-add' || a === 'priority-remove');
+  const pinning = actions.filter((a) => a === 'pin' || a === 'unpin' || a === 'priority-remove');
   const copies = actions.filter((a) => a === 'copy-thread' || a === 'copy-link' || a === 'copy-id');
   const writes = actions.filter((a) => a === 'snooze' || a === 'unsnooze' || a === 'read' || a === 'mark-unread' || a === 'hide-pulls' || a === 'archive' || a === 'unarchive');
   // Snooze swaps the menu in place for its times (approval "inbox-snooze"), and Add tag for its tags; the next menu
@@ -302,9 +301,9 @@ export const ThreadRowMenu = forwardRef<HTMLDivElement, ThreadRowMenuProps>(func
         data-row-action={action}
         onClick={() => {
           if (!target) return;
-          // With a thread open the row stays in place: nothing to follow (`held`). A pin never moves a row; Priority
-          // moves it even then, as a snooze does (App.tsx `movePriorityRow`).
-          if (action === 'priority-add' || action === 'priority-remove') menu.follow(target.thread_id, true);
+          // With a thread open the row stays in place: nothing to follow (`held`). A pin never moves a row; a
+          // cleared ranking can even then (Priority sorts again).
+          if (action === 'priority-remove') menu.follow(target.thread_id, true);
           // Rename…: the thread opens with its bar's title a field, which takes focus (thread/ThreadNameField.tsx);
           // the menu's close leaves that focus to the field (as the thread's ⋯ menu does), never back on the row.
           else if (action === 'rename') {

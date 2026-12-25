@@ -8,7 +8,6 @@ import type { InboxToastModel } from './components/Toast';
 
 interface ArchiveHost {
   rowOf: (threadId: string) => InboxListRow | undefined;
-  threadRow: () => InboxListRow | null;
   shownRef: { readonly current: InboxListSection[] | null };
   routeRef: { readonly current: { thread?: string | null } };
   rowWrites: RowWrites;
@@ -19,7 +18,6 @@ interface ArchiveHost {
   dismissToast: () => void;
   say: (text: string) => void;
   restoreSnooze: (threadId: string, snooze: InboxListRow['snoozed']) => Promise<unknown>;
-  restorePriority: (threadId: string, priority: InboxListRow['priority']) => Promise<unknown>;
 }
 
 /**
@@ -29,7 +27,7 @@ interface ArchiveHost {
  * whether the write was made.
  */
 export function archiveWrites(host: ArchiveHost) {
-  const { rowOf, threadRow, shownRef, routeRef, rowWrites, leave, afterWrite, showError, showToast, dismissToast, say } = host;
+  const { rowOf, shownRef, routeRef, rowWrites, leave, afterWrite, showError, showToast, dismissToast, say } = host;
   /** `placeBack`: an Unarchive that is an Undo puts the row back where it was once the write lands, before the list read (one move). */
   const archive = async (threadId: string, rootId: string, next: boolean, placeBack?: () => void): Promise<boolean> => {
     const before = rowOf(threadId);
@@ -65,17 +63,13 @@ export function archiveWrites(host: ArchiveHost) {
     // From a row's menu, a thread that is not the open one: the subject says which (as Mark read's toast).
     const detail = threadId !== open && before ? `“${before.subject ?? '(no subject)'}”` : undefined;
     const snoozed = before?.snoozed;
-    const priority = (before ?? (threadRow()?.thread_id === threadId ? threadRow() : null))?.priority;
     showToast({
       ...heldCopy({ icon: 'archive', lead: 'Archived', ...(detail ? { detail } : {}) }, held),
-      // Archive ended the snooze and the person's Priority: Undo unarchives first, since an archived thread takes
-      // neither, then puts the row back where it was. The thread it closed stays closed.
+      // Archive ended the snooze: Undo unarchives first, since an archived thread takes
+      // none, then puts the row back where it was. The thread it closed stays closed.
       onUndo: () => {
         leave.done([threadId]);
-        void archive(threadId, rootId, false, () => leave.back(drawnBefore, [threadId])).then(async () => {
-          await host.restoreSnooze(threadId, snoozed);
-          await host.restorePriority(threadId, priority);
-        });
+        void archive(threadId, rootId, false, () => leave.back(drawnBefore, [threadId])).then(() => host.restoreSnooze(threadId, snoozed));
       },
     });
     return true;

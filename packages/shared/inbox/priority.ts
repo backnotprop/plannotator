@@ -3,7 +3,8 @@
  *
  *   inbox/priority.json   { v: 1, threads: [{ thread_id, at, by?, by_person? }], off: [{ thread_id, at }], items?: [InboxPriorityItem] }, 0600, written whole (temp, then rename)
  *
- * `threads` are marks: kept as they are, and nothing reads them to list, order or show a thread. `by`: an agent made it
+ * `threads` are marks from before 0.29.54: kept as they are, never written, and read only for the thread's old line
+ * "X added this thread to Priority". `by`: an agent made it
  * by command; `by_person`: the person did; neither: not known.
  *
  * A file outside the store's JSONL, like pins and snoozes: it belongs to the
@@ -93,7 +94,7 @@ export function readRankedThread(value: unknown): InboxRankedThread | null {
   if (!r || typeof r !== "object" || !isInboxId("msg", r.thread_id) || !isText(r.name) || !isText(r.project) || !isText(r.since)) return null;
   if (!isTexts(r.blocks) || !isTexts(r.blocked_by)) return null;
   const { thread_id, name, project, since, blocks, blocked_by, by } = r;
-  return { thread_id, name, project, pinned: r.pinned === true, ...(r.pinned === true && r.by_person === true ? { by_person: true as const } : {}), since, why: isText(r.why) ? r.why : null, urgency: isUrgency(r.urgency) ? r.urgency : null, blocks, blocked_by, ...(by && typeof by === "object" ? { by } : {}) };
+  return { thread_id, name, project, since, why: isText(r.why) ? r.why : null, urgency: isUrgency(r.urgency) ? r.urgency : null, blocks, blocked_by, ...(by && typeof by === "object" ? { by } : {}) };
 }
 
 function fileOf(inboxDirPath: string): string {

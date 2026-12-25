@@ -62,10 +62,10 @@ describe('the list ⋮: every row the list shows that takes Mark read', () => {
     expect(ids(listMarkAllRows(filtered))).toEqual(['a1']);
   });
 
-  test('a thread drawn twice (Priority and its own group) is taken once; an archived row is not taken', () => {
-    const twice = waiting('p1', { priority: { at: '2026-11-20T06:00:00.000Z' } } as Partial<InboxListRow>);
+  test('a thread drawn twice (two groups) is taken once; an archived row is not taken', () => {
+    const twice = waiting('p1');
     const sections: InboxListSection[] = [
-      { id: 'priority', label: 'Priority', threads: [twice] },
+      { id: 'holding', label: 'Holding up work', threads: [twice] },
       { id: 'waiting', label: 'Waiting on you', threads: [twice, waiting('a1', { resolved_at: '2026-11-20T06:30:00.000Z' })] },
     ];
     expect(ids(listMarkAllRows(sections))).toEqual(['p1']);
