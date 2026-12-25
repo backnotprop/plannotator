@@ -68,7 +68,7 @@ import type { InboxStore } from "@plannotator/shared/inbox/store";
 import type { T3Credentials } from "@plannotator/t3-code/auth";
 import type { T3Rpc } from "@plannotator/t3-code/t3-client";
 import { codexQueueMessage } from "./inbox-codex-wake";
-import { createT3Claims, INBOX_T3_CODEX_CLAIMS, INBOX_T3_READ_BACK_AFTER_MS, type T3Local, type T3Route, type T3Try, t3WakesItem, tryThroughT3 } from "./inbox-t3-local";
+import { createT3Claims, INBOX_T3_CLAIMS, INBOX_T3_CODEX_CLAIMS, INBOX_T3_READ_BACK_AFTER_MS, type T3Local, type T3Route, type T3Try, t3WakesItem, tryThroughT3 } from "./inbox-t3-local";
 import { ghostTagUnsettled } from "./inbox-wake-claims";
 import { createWakeWaits, nextWakeRetry, sendInOrder, startNoLater, stillOwed, type WakeRetry } from "./inbox-wake-order";
 import { createWakeRetryClock } from "./inbox-wake-retry-clock";
@@ -378,7 +378,7 @@ export function createInboxT3Wake(options: {
   /** Threads T3 here said it does not have: the next ways are tried without asking it again, until the thread calls in. */
   const localGone = new Set<string>();
   /** The claim on each `t3 thread send`, on disk (inbox-t3-local.ts): the one record of a send that may have gone, across restarts. */
-  const claims = createT3Claims(join(store.dir, "t3-send"), now);
+  const claims = createT3Claims(join(store.dir, INBOX_T3_CLAIMS), now);
   /** The Codex wake's claims: an item it is putting into this thread, or may have. */
   const codexClaims = createT3Claims(join(store.dir, INBOX_T3_CODEX_CLAIMS), now);
   const codexSends = (item: InboxMessage, session: string): boolean => {

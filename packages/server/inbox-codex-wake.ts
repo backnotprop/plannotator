@@ -88,7 +88,7 @@ import { ASSISTANT_RELAY_FENCE_END_ROOM, closeAssistantRelayFence, hasAssistantR
 import { agentHomeAllowed, codexHome, type AgentEnvironment } from "./inbox-agents";
 import { codexAppClis } from "@plannotator/shared/codex-cli";
 import type { LaunchDelivery } from "./inbox-launch-host";
-import { createT3Claims, INBOX_T3_CODEX_CLAIMS, INBOX_T3_READ_BACK_AFTER_MS, type T3Local, type T3Route, tryThroughT3, t3WakesItem } from "./inbox-t3-local";
+import { createT3Claims, INBOX_T3_CLAIMS, INBOX_T3_CODEX_CLAIMS, INBOX_T3_READ_BACK_AFTER_MS, type T3Local, type T3Route, tryThroughT3, t3WakesItem } from "./inbox-t3-local";
 import { ghostTagUnsettled } from "./inbox-wake-claims";
 import { createWakeWaits, nextWakeRetry, sendInOrder, stillOwed, type WakeRetry } from "./inbox-wake-order";
 import { createWakeRetryClock } from "./inbox-wake-retry-clock";
@@ -789,6 +789,7 @@ export function createInboxCodexWake(options: {
   const itemOfKey = (key: string) => key.slice(0, key.indexOf("."));
   const sessionOfKey = (key: string) => key.slice(key.indexOf(".") + 1);
   const t3Claims = createT3Claims(join(store.dir, INBOX_T3_CODEX_CLAIMS), now);
+  const t3OwnClaims = createT3Claims(join(store.dir, INBOX_T3_CLAIMS), now);
   /** Items saved for the agent's next read while T3 cannot be reached here, or while a send that may have gone is read back. */
   const t3Saved = new Set<string>();
   /**
@@ -978,7 +979,12 @@ export function createInboxCodexWake(options: {
     for (const key of [...t3Saved]) if (!pendingKeys.has(key)) t3Saved.delete(key);
     for (const key of t3Claims.keys()) {
       if (pendingKeys.has(key) || ghostTagUnsettled(store, itemOfKey(key), sessionOfKey(key))) continue;
-      t3Claims.drop(itemOfKey(key), sessionOfKey(key));
+      const [id, session] = [itemOfKey(key), sessionOfKey(key)];
+      // Read by the Codex before its send was read back, and the thread's own row still owed: the T3 wake reads that send back.
+      const thread = t3Claims.threadOf(id, session);
+      const item = thread ? store.message(id) : null;
+      if (item && ["ours", "waits"].includes(sentToThreadItself(item, session, thread!) ?? "")) t3OwnClaims.make(id, thread!, thread!);
+      t3Claims.drop(id, session);
     }
     // A thread T3 Code runs goes into its T3 thread: T3 runs a turn it did not start out of sight.
     const t3Owned = new Set<string>();

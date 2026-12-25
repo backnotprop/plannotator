@@ -246,6 +246,28 @@ describe("a Codex thread T3 Code runs", () => {
       expect(delivered(w, first!)).toEqual(["delivered", "delivered"]);
     });
 
+    for (const took of [true, false]) {
+      test(`read by the Codex before its send is read back, ${took ? "which T3 took" : "which T3 did not take"}: one turn once the thread's row is on again`, async () => {
+        const w = world();
+        const asked = w.ask(IN_T3, "Codex from T3");
+        w.ask(T3_THREAD, "Claude in T3", "t3");
+        const reply = w.store.sendReply(asked.id, { words: "Go on.", idempotency_key: "k1", tags: [itself] }).reply!;
+        let off = true;
+        const t3 = w.startT3({ hold: (session) => off && session === T3_THREAD });
+        const codex = w.startCodex();
+        w.t3!.setState(took ? "taken-then-hang" : "hang");
+        await codex.sweep();
+        w.t3!.setState("up");
+        w.store.recordOwnRead(asked.thread_id, IN_T3);
+        expect(delivered(w, reply.id)).toEqual(["delivered", undefined]);
+        await codex.sweep();
+        off = false;
+        await look(w, [t3, codex], 4, 6_000);
+        expect(w.turnsOf(T3_THREAD)).toEqual([reply.id]);
+        expect(delivered(w, reply.id)).toEqual(["delivered", "delivered"]);
+      });
+    }
+
     test("gone from T3, then restored: the Codex's next call brings both replies, each once, also after the thread itself calls", async () => {
       const w = world();
       const ids = both(w);

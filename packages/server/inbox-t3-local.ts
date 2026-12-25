@@ -444,6 +444,8 @@ export interface T3Claims {
   keys(): string[];
 }
 
+/** The claim folder of the T3 wake's own sends. */
+export const INBOX_T3_CLAIMS = "t3-send";
 /** The claim folder of the Codex wake's sends into T3 threads; the T3 wake reads it, so one item starts one turn. */
 export const INBOX_T3_CODEX_CLAIMS = "t3-send-codex";
 
