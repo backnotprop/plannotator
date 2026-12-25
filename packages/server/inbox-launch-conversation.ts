@@ -1,9 +1,9 @@
 /**
  * Whether a started agent's conversation is gone from this computer. Only what was seen can be missed: the launch's own
- * folder keeps which store (Claude Code's `projects`, Codex's home) held it, and that folder's identity. Another store
+ * folder keeps which store (Claude Code's `projects`, Codex's `sessions`) held it, and that folder's identity. Another store
  * now (a changed CLAUDE_CONFIG_DIR or CODEX_HOME, a disk not mounted, a folder put back from a copy) says nothing of it.
  */
-import { readFileSync, realpathSync } from "node:fs";
+import { readdirSync, readFileSync, realpathSync } from "node:fs";
 import { join } from "node:path";
 import { writeAgentFileAtomic } from "./agent-files";
 import { folderIdentity } from "./inbox-home-folders";
@@ -47,3 +47,15 @@ export function sawConversation(launchDir: string, session: string, store: strin
 
 /** Whether `store`, as it is now, is the one `session`'s conversation was seen in. */
 export const sameConversationStore = (launchDir: string, session: string, store: string): boolean => same(seenIn(launchDir), session, store, identityOf(store));
+
+/**
+ * Whether a file that `is` one of the conversation's may be in `folder`, at most `deep` folders down. Only what could
+ * be read counts as empty: a link to nowhere, a folder that refuses, anything else that fails is a maybe.
+ */
+export function mayHold(folder: string, is: (name: string) => boolean, deep: number): boolean {
+  try {
+    return readdirSync(folder, { withFileTypes: true }).some((entry) => is(entry.name) || (deep > 0 && !entry.isFile() && mayHold(join(folder, entry.name), is, deep - 1)));
+  } catch (error) {
+    return (error as NodeJS.ErrnoException).code !== "ENOTDIR";
+  }
+}

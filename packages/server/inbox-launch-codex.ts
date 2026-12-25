@@ -33,7 +33,7 @@
  */
 
 import { randomBytes } from "node:crypto";
-import { existsSync, lstatSync, readdirSync, readFileSync, realpathSync, statSync } from "node:fs";
+import { existsSync, lstatSync, readFileSync, realpathSync, statSync } from "node:fs";
 import { basename, dirname, join, resolve } from "node:path";
 import { INBOX_CODEX_HOST, INBOX_CODEX_NAME, INBOX_CODEX_QUEUE_MIN_VERSION, parseCodexCliVersion, type InboxLaunchRecord, InboxMessage } from "@plannotator/core/inbox-types";
 import { codexThreadChoice, parseCodexModels } from "@plannotator/core/inbox-launch-choice";
@@ -53,7 +53,7 @@ import { acpTurnProcessGone, clearAcpTurn, markAcpTurn, takeAcpTurn, type AcpTur
 import { RESTART_WORDS } from "./inbox-coordinator-stop";
 import { postTurnWords } from "./inbox-turn-words";
 import { LAUNCH_TURN_ERROR_MAX, launchDataDirArg, launchNoteText, launchSettingStartOf, launchTurnErrorNote, writeLaunchNote, type LaunchAvailability, type LaunchChild, type LaunchHostDelivery, type LaunchHost, type LaunchHostContext, type LaunchHostResult, type LaunchLive, type LaunchPermissionContext, type LaunchTurnError, type LaunchTurnText } from "./inbox-launch-host";
-import { sameConversationStore, sawConversation } from "./inbox-launch-conversation";
+import { mayHold, sameConversationStore, sawConversation } from "./inbox-launch-conversation";
 
 /** The first Codex CLI a launch starts: the Codex wake's floor (`codex queue`), so every Codex reply path is there. */
 export const CODEX_LAUNCH_MIN_VERSION = INBOX_CODEX_QUEUE_MIN_VERSION;
@@ -64,15 +64,16 @@ export const CODEX_SIGNED_OUT_ON_BOAT = "Codex isn't signed in on boat. Sign in 
 /** Codex's refusal to resume a thread whose rollout it does not have. */
 type StartCode = "failed" | "lasting" | "lost" | "gone";
 const NO_THREAD = /no rollout found|thread not found/i;
-/** Whether a file of `thread` is anywhere in this Codex home, archived too. In doubt: true. */
+/** Whether a file of `thread` may be in this Codex home, archived too (`sessions/<year>/<month>/<day>/`). */
 function codexRolloutIn(home: string, thread: string): boolean {
-  return ["sessions", "archived_sessions"].some((folder) => {
-    try {
-      return readdirSync(join(home, folder), { recursive: true }).some((name) => String(name).includes(thread));
-    } catch (error) {
-      return (error as NodeJS.ErrnoException).code !== "ENOENT";
-    }
-  });
+  const has = (folder: string) => mayHold(join(home, folder), (name) => name.includes(thread), 4);
+  if (has("sessions")) return true;
+  try {
+    lstatSync(join(home, "archived_sessions"));
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === "ENOENT") return false;
+  }
+  return has("archived_sessions");
 }
 /** The run line's cause when another Codex holds the thread (Codex's "active writer" refusal). */
 export const CODEX_HELD_ELSEWHERE = "This Codex thread is open in another Codex. Quit it there, then try again.";
@@ -562,6 +563,8 @@ interface CodexProcess {
   ending: CodexEnding | null;
   /** The thread is loaded on this process (started or resumed): turns may go in. */
   ready: boolean;
+  /** Where this computer's Codex keeps its thread (`sawConversation`). */
+  store?: string;
   /** The turn running now, and since when (ms). */
   turn: { id: string; since: number } | null;
   /** A turn has ended on it (`LaunchLive.turned`). */
@@ -890,6 +893,7 @@ export function createCodexLaunchHost(
         const turn = params.turn ?? {};
         const since = p.turn?.since ?? 0;
         if (!p.turn || p.turn.id === turn.id) turnTo(p, null);
+        if (p.store) sawConversation(ctx.launchDir(p.launchId), p.thread, p.store);
         if (p.ending !== "close" || turn.status !== "interrupted") clearAcpTurn(ctx.launchDir(p.launchId));
         if (typeof turn.id === "string") turnOver(p, turn.id);
         permissions?.turnEnded(p.thread);
@@ -1144,7 +1148,10 @@ export function createCodexLaunchHost(
         });
       }
       p.ready = true;
-      if (!launch.boat && home) sawConversation(ctx.launchDir(launch.id), id, home);
+      if (!launch.boat && home) {
+        p.store = join(home, "sessions");
+        if (thread) sawConversation(ctx.launchDir(launch.id), id, p.store);
+      }
       if (launch.boat && !p.turn) ctx.boat?.turn(launch.id, false);
       ctx.startLog(launch.id, `codex app-server in ${launch.folder}\nready: thread ${id}${thread ? " (resumed)" : ""}${launch.full_permissions && refusedFull === undefined ? ", full permissions" : ""}`);
       // Said once per launch: a refused resume records the launch not full (`resume`), so later ones never ask again.
@@ -1158,7 +1165,7 @@ export function createCodexLaunchHost(
       if (/active writer/i.test(message)) return await fail(CODEX_HELD_ELSEWHERE);
       if (!NO_THREAD.test(message)) return await fail(p.exited ? "" : message);
       if (seat) return await fail(p.exited ? "" : message, seat.filled ? "gone" : "lost");
-      const gone = !!thread && !!home && !launch.adopted_session && sameConversationStore(ctx.launchDir(launch.id), thread, home) && !codexRolloutIn(home, thread);
+      const gone = !!thread && !!home && !launch.adopted_session && sameConversationStore(ctx.launchDir(launch.id), thread, join(home, "sessions")) && !codexRolloutIn(home, thread);
       return await fail(p.exited ? "" : message, gone ? "gone" : "failed");
     }
   };

@@ -325,7 +325,7 @@ describe("Claude Code as a launch host", () => {
         // `--version`: what the test wrote in version.out, else a Claude Code past both floors (the mod's and launch's).
         `  --version) cat ${JSON.stringify(join(root, "version.out"))} 2>/dev/null || echo "${NEW_ENOUGH} (Claude Code)" ;;`,
         '  --bg) echo "backgrounded · 844d238d · Inbox" ;;',
-        `  agents) echo '[{"id":"844d238d","sessionId":"844d238d-0000-4000-8000-000000000001"}]' ;;`,
+        `  agents) cat ${JSON.stringify(join(root, "agents.out"))} 2>/dev/null || echo '[{"id":"844d238d","sessionId":"844d238d-0000-4000-8000-000000000001"}]' ;;`,
         // `auth status`: what the test wrote in auth.out (nothing: an answer it can't read), its exit in auth.exit.
         `  auth) cat ${JSON.stringify(join(root, "auth.out"))} 2>/dev/null; exit $(cat ${JSON.stringify(join(root, "auth.exit"))} 2>/dev/null || echo 0) ;;`,
         "esac",
@@ -627,11 +627,15 @@ describe("Claude Code as a launch host", () => {
       writeFileSync(at(own), "{}\n");
       if (seen) w.host.turnError(launch, SESSION);
       rmSync(at(own));
+      const goesOnWith = (session: string) => writeFileSync(join(config, "jobs", "844d238d", "state.json"), JSON.stringify({ sessionId: SESSION, resumeSessionId: session }));
+      mkdirSync(join(config, "jobs", "844d238d"), { recursive: true });
+      goesOnWith(SESSION);
+      const lists = (out: string) => writeFileSync(join(w.root, "agents.out"), out);
       const resumed = async (over: Partial<InboxLaunchRecord> = {}) => {
         const { failure } = await w.host.resume({ ...launch, ...over });
         return [failure?.code ?? null, w.calls().filter((call) => call.startsWith("respawn")).length];
       };
-      return { w, config, at, resumed };
+      return { w, config, at, resumed, goesOnWith, lists };
     };
     expect(await setup().resumed()).toEqual(["gone", 0]);
     expect(await setup(false).resumed()).toEqual([null, 1]);
@@ -646,6 +650,24 @@ describe("Claude Code as a launch host", () => {
     const unmounted = setup();
     rmSync(join(unmounted.config, "projects"), { recursive: true });
     expect(await unmounted.resumed()).toEqual([null, 1]);
+    // One project's folder is a link to a disk that is not there now.
+    const partly = setup();
+    symlinkSync(join(partly.w.root, "no-such-disk"), join(partly.config, "projects", "-linked"));
+    expect(await partly.resumed()).toEqual([null, 1]);
+    // A later Claude Code may end the name another way.
+    const ending = setup();
+    writeFileSync(ending.at("-elsewhere").replace(/jsonl$/, "jsonl.zst"), "");
+    expect(await ending.resumed()).toEqual([null, 1]);
+    // After `/clear` the job goes on under another id: said by the list while it runs, by its own file once it stopped.
+    const cleared = setup();
+    cleared.goesOnWith("61edf3c9-0000-4000-8000-000000000002");
+    expect(await cleared.resumed()).toEqual([null, 1]);
+    for (const out of [`[{"id":"844d238d","sessionId":"61edf3c9-0000-4000-8000-000000000002"}]`, `[{"id":"844d238d","sessionId":"${SESSION}","pid":4242,"status":"idle"}]`, "not a list", "[]"]) {
+      const running = setup();
+      running.lists(out);
+      expect(await running.resumed()).toEqual([null, 1]);
+      expect(running.w.calls().some((call) => call.startsWith("stop"))).toBe(false);
+    }
   });
 
   test("a restart runs with the login env, as a start does: it may be the call that starts the supervisor its session inherits", async () => {
