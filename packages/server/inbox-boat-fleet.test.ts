@@ -1,4 +1,7 @@
 import { afterEach, expect, test } from "bun:test";
+import { mkdtempSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { FAKE_BOAT_KEY, fakeBoat } from "../../tests/helpers/fake-boat";
 import { boatFleet } from "./inbox-boat-fleet";
 import { realProcessTimeout } from "../../tests/helpers/real-process-timeout";
@@ -57,4 +60,27 @@ test("a machine that comes up after its wake gave up is left to sleep soon", asy
   machine.state = "ready";
   for (const end = Date.now() + 5_000; machine.ttlSeconds !== 600 && Date.now() < end; ) await Bun.sleep(5);
   expect(machine.ttlSeconds).toBe(600);
+});
+
+test("the Inbox restarts while a machine whose wake failed is still coming up: the next one lets it sleep soon", async () => {
+  const boat = await fakeBoat();
+  const dir = mkdtempSync(join(tmpdir(), "boat-rest-"));
+  stops.push(() => boat.stop(), () => rmSync(dir, { recursive: true, force: true }));
+  const wait = async () => void (await Bun.sleep(5));
+  let clock = Date.now();
+  const options = { journal: join(dir, "journal.json"), now: () => clock, wait: async (ms: number) => void ((clock += ms), await wait()) };
+  const first = boatFleet(FAKE_BOAT_KEY, boat.fetch, options);
+  const id = await first.up(null, "harbor");
+  const machine = boat.machines.get(id)!;
+  machine.state = "provisioning";
+  await expect(first.up(id, "harbor")).rejects.toThrow("too long to start");
+  first.close();
+  await Bun.sleep(50);
+  machine.state = "ready";
+  clock = Date.now();
+  const next = boatFleet(FAKE_BOAT_KEY, boat.fetch, options);
+  stops.push(() => next.close());
+  for (const end = Date.now() + 5_000; machine.ttlSeconds !== 600 && Date.now() < end; ) await Bun.sleep(5);
+  expect(machine.ttlSeconds).toBe(600);
+  expect(boat.machines.has(id)).toBe(true);
 });

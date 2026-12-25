@@ -7752,7 +7752,8 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
     rememberedPermissions: { lines: rememberedLines, remember: (line) => void dontAsk.addRule(line) },
     readBody: (req) => readBody(req),
     json,
-    lookAgain: () => {
+    lookAgain: (started) => {
+      if (started) for (const wake of [codexWake, claudeBoatWake]) wake.startedAgain(started);
       for (const wake of [codexWake, vibeWake, qwenWake, antigravityWake, antigravityStartedWake, museStartedWake, grokStartedWake, acpTableStartedWake, claudeBoatWake, t3Wake]) void wake.sweep();
     },
     onChange: () => {
@@ -7856,7 +7857,10 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
   // thread went while no account was linked: deleted now.
   const settleBoat = () => void launchBoat.settleLeft().then(() => launch.boatIsLinked());
   const cloudAccounts = createCloudAccounts({
-    onLinked: (provider) => (provider === "boat" ? settleBoat() : void launch.threadsGone()),
+    onLinked: (provider) => (provider === "boat" ? (launch.boatLinkedNow(), settleBoat()) : void launch.threadsGone()),
+    onUnlinked: (provider) => {
+      if (provider === "boat") launchBoat.unlinked();
+    },
     on: cloudAgentsOn,
     dataDir,
     vault: composioVault,

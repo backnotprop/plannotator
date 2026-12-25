@@ -458,8 +458,9 @@ export function createInboxLaunch(options: {
    * The wakes that deliver through `deliver` should look again now: a session starts again here (a respawn), or what an
    * Open in Terminal held goes on here after Terminal did not open. A delivery cut off by Stop or Open answered `hold`,
    * which drops the wake's claim with no retry of its own, and a respawn the engine began itself writes no line.
+   * `started`: this session is up again after a failed start, so what it did not take then waits no longer.
    */
-  lookAgain?: () => void;
+  lookAgain?: (started?: string) => void;
   /**
    * A thread's agent begins starting, by any path: a first start, Try again, Trust folder, a clone, a reply's (or a
    * note's) respawn. Called before the start is known to take (inbox.ts: a coordinator chat's "not running" goes, and
@@ -1868,7 +1869,7 @@ export function createInboxLaunch(options: {
     const session = launch.session_ref!;
     const resumed = await host.resume(launch);
     startLog(launch.id, `resume ${session}: exit ${resumed.exitCode}\n${resumed.text}`);
-    return resumed.failure ? { ok: false, code: resumed.failure.code, text: resumed.failure.text } : { ok: true, session, ref: session, ...(resumed.notFull ? { notFull: true as const } : {}) };
+    return resumed.failure ? { ok: false, code: resumed.failure.code === "lasting" ? "failed" : resumed.failure.code, text: resumed.failure.text } : { ok: true, session, ref: session, ...(resumed.notFull ? { notFull: true as const } : {}) };
   };
 
   /** The name a launch's agent starts under: its thread's (a reply's launch takes its thread's name). */
@@ -2306,7 +2307,7 @@ ${result.text}`);
       .catch((error: unknown) => ({ exitCode: 1, text: `error: ${error instanceof Error ? error.message : String(error)}`, failure: { code: "failed" as const, text: "It did not start again." } }))
       .then(async (result) => {
         if (!result) return;
-        const news = !result.failure || !launch.boat || startRetries.failed(launch.id, result.failure.text);
+        const news = !result.failure || !launch.boat || startRetries.failed(launch.id, result.failure.text, result.failure.code !== "failed");
         if (news) startLog(launch.id, `respawn ${launch.session_ref}: exit ${result.exitCode}\n${result.text}`);
         const movedTo = !result.failure && "session" in result && typeof result.session === "string" ? result.session : null;
         if (movedTo && movedTo !== launch.session_ref) moveLaunch(root, launch.session_ref, movedTo);
@@ -2315,7 +2316,7 @@ ${result.text}`);
           const now = store.message(root.id);
           if (now?.launch?.full_permissions && now.to && now.launch.session_ref && !now.launch.deleted_at) store.settleLaunch(root.id, { to: now.to, session_ref: now.launch.session_ref, not_full: true });
         }
-        if (!result.failure) return;
+        if (!result.failure) return void (launch.boat && options.lookAgain?.(root.to!.session));
         attempt.failed = result.failure.text;
         // Its host reads live while its machine wakes: that was no connection.
         if (launch.boat) attempt.connected = false;
@@ -2555,9 +2556,11 @@ ${result.text}`);
     // Once per reply: one that did not take waits for Try again or the person's next reply. On boat a start fails for
     // what passes (a machine slow to wake, a line that dropped), so there it is tried again for as long as one waits.
     if ((memo.respawn?.for ?? failed?.for) === newest.id) {
-      if (!launch.boat || (launch.limit_pause && launch.limit_pause.phase !== "cancelled")) return waiting();
+      if (!launch.boat || store.message(root.thread_id)?.resolved_at || options.boatLinked?.() === false) return waiting();
       if (failed && !startRetries.due(launch.id)) return waiting();
     }
+    // What waited before this Inbox started: not every machine at once, and none for an archived thread.
+    else if (launch.boat && !memo.respawn && Date.parse(newest.created_at) < bootAt && (store.message(root.thread_id)?.resolved_at || !startRetries.bootDue(launch.id))) return waiting();
     // Never a second process on the session. In Rex, not before its connection could have come back since this Inbox
     // started, and never while a process still runs it (its tab's). In the background, the same wait after a boot, as
     // a hand-resumed `claude --resume` has no id in `ps`. The reply waits, looked at every few seconds without
@@ -4218,6 +4221,11 @@ ${result.text}`);
     async boatIsLinked(): Promise<void> {
       for (const host of hostList) host.takeUpAgain?.();
       await this.threadsGone();
+    },
+
+    /** The person linked a boat account just now: what failed there is tried at once. */
+    boatLinkedNow(): void {
+      startRetries.linked(roots().flatMap((root) => (root.launch?.boat && !root.launch.deleted_at ? [root.launch.id] : [])));
     },
 
     /** Whether boat is linked on this computer now and runs launches here (`boatLinked`). */

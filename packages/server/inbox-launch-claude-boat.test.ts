@@ -1003,6 +1003,20 @@ test("one message alone goes in once its machine wakes, with no new message, and
   expect(timesTold(w, "Are you there?")).toBe(1);
 }, 90_000);
 
+test("an archived thread's agent is not tried by the clock; unarchived, it goes on", async () => {
+  const { w, first, failed, looks, resumes, later, wakes } = await lostAgent();
+  reply(w, first.id, "Are you there?");
+  await failed("the failure");
+  w.store.resolveThread(first.id, true);
+  wakes();
+  const before = resumes();
+  for (let i = 0; i < 3; i++) later(2 * 60 * 60_000), await looks();
+  expect(resumes()).toBe(before);
+  w.store.resolveThread(first.id, false);
+  await until("delivered", () => (w.look(), !!delivered(w, first.id, "Are you there?")));
+  expect(timesTold(w, "Are you there?")).toBe(1);
+}, 90_000);
+
 test("the person's Stop holds an agent whose start failed: it is not tried again", async () => {
   const { w, first, failed, looks, resumes, later, wakes } = await lostAgent();
   reply(w, first.id, "Are you there?");

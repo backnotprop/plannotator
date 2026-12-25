@@ -142,6 +142,9 @@ export interface LaunchBoat {
 /** Nothing can be done for a launch until the account that has its machine is linked. */
 export class BoatNotLinked extends Error {}
 
+/** A start on boat that fails the same way until the person does something: no account or another one, its key refused, its credit gone. */
+export const boatStartLasts = (error: unknown): boolean => error instanceof BoatNotLinked || (error instanceof BoatError && (error.status === 401 || error.status === 402));
+
 export function createLaunchBoat(options: {
   calls: BoatCalls;
   fleet: BoatFleet;

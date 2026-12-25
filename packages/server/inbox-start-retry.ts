@@ -3,6 +3,8 @@
  * tried next. One failed start used to leave every waiting message there until a newer one came or the Inbox restarted
  * (2026-12-25: 44 hours). The pauses double to an hour and stay there for as long as something waits.
  *
+ * One that failed for what no pause mends (signed out, no account linked) has no next try of its own: `lasting`.
+ *
  * Kept in the launch's own folder, so a restart goes on with it. After one each is tried soon, whatever pause it was
  * in, but one after the other (`BOOT_APART_MS`), and those that failed together drift apart (`random`).
  */
@@ -22,6 +24,8 @@ export interface StartRetry {
   at: number;
   /** Why the last try that failed did; "" when none has. */
   text: string;
+  /** Only Try again, a newer message or a boat account linked again starts it. */
+  lasting?: true;
 }
 
 export function createStartRetries(options: { launchDir: (id: string) => string; now: () => number; random?: () => number }) {
@@ -31,6 +35,8 @@ export function createStartRetries(options: { launchDir: (id: string) => string;
   const fileOf = (id: string) => join(options.launchDir(id), "start-retry.json");
   const bootAt = now();
   let fromBefore = 0;
+  const slot = () => bootAt + BOOT_APART_MS * fromBefore++;
+  const slots = new Map<string, number>();
 
   const of = (id: string): StartRetry | null => {
     let one = kept.get(id);
@@ -38,7 +44,7 @@ export function createStartRetries(options: { launchDir: (id: string) => string;
     one = null;
     try {
       const read = existsSync(fileOf(id)) ? (JSON.parse(readFileSync(fileOf(id), "utf8")) as StartRetry) : null;
-      if (read && typeof read.for === "string" && typeof read.tries === "number" && typeof read.at === "number") one = { ...read, at: Math.min(read.at, bootAt + BOOT_APART_MS * fromBefore++), text: String(read.text ?? "") };
+      if (read && typeof read.for === "string" && typeof read.tries === "number" && typeof read.at === "number") one = { ...read, at: read.lasting ? read.at : Math.min(read.at, slot()), text: String(read.text ?? "") };
     } catch {
       // Cut short: as if it had never failed.
     }
@@ -59,17 +65,39 @@ export function createStartRetries(options: { launchDir: (id: string) => string;
 
   return {
     of,
-    due: (id: string): boolean => now() >= (of(id)?.at ?? Number.POSITIVE_INFINITY),
+    due(id: string): boolean {
+      const one = of(id);
+      if (!one || one.lasting) return false;
+      // The clock was set back meanwhile.
+      one.at = Math.min(one.at, now() + START_RETRY_MAX_MS);
+      return now() >= one.at;
+    },
+    /** One this Inbox found waiting at its start and that never failed: whether its turn has come. */
+    bootDue(id: string): boolean {
+      let at = slots.get(id);
+      if (at === undefined) slots.set(id, (at = slot()));
+      return now() >= at || now() < bootAt;
+    },
     /** A try begins. Counted here, so one that starts and does not stay, or an Inbox that ends during it, has its pause too. */
     begins(id: string, reply: string): void {
       const before = of(id);
       keep(id, { for: reply, tries: (before?.tries ?? 0) + 1, text: before?.text ?? "" });
     },
     /** It failed; the pause runs from now. Answers whether the reason is another than the last one, so a log says each once. */
-    failed(id: string, text: string): boolean {
+    failed(id: string, text: string, lasting = false): boolean {
       const before = of(id);
-      if (before) keep(id, { ...before, text });
+      if (before) keep(id, { for: before.for, tries: before.tries, text, ...(lasting ? { lasting: true as const } : {}) });
       return before?.text !== text;
+    },
+    /** A boat account was linked: each is tried now, one after the other. */
+    linked(ids: readonly string[]): void {
+      let next = now();
+      for (const id of ids) {
+        const one = of(id);
+        if (!one) continue;
+        kept.set(id, { for: one.for, tries: one.tries, text: one.text, at: next });
+        next += BOOT_APART_MS;
+      }
     },
     /** Nothing waits for it any more. */
     clear(id: string): void {

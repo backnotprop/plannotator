@@ -51,10 +51,11 @@ export interface BoatFleet {
   close(): void;
 }
 
-/** A create not yet answered (`start`), or a machine to delete (`id`). */
+/** A create not yet answered (`start`), a machine to delete (`id`), or one being woken that must sleep again if that fails (`rest`). */
 interface Owed {
   start?: string;
   id?: string;
+  rest?: string;
   at: number;
 }
 
@@ -171,6 +172,7 @@ export function boatFleet(
     }
     settling = false;
   };
+  for (const o of owed) if (o.rest) inHand.add(o);
   if (owed.size > 0) void settleAll();
 
   // The machines that are starting, each until it takes commands.
@@ -299,16 +301,22 @@ export function boatFleet(
       return fresh;
     }
     const woke = now();
+    const o = await owe({ rest: id }, true);
     if (state === "archived") {
       await inTurn(() => call("POST", `/sandboxes/${id}/resume`, {})).catch((error) => {
         // It is waking already (an answer lost on the way, or someone on boat's site).
-        if (!(error instanceof BoatError) || error.status !== 409) throw error;
+        if (error instanceof BoatError && error.status === 409) return;
+        // boat's no: it sleeps on. No answer: it may be waking.
+        if (error instanceof BoatError && error.status < 500) paid(o);
+        else void restOnceUp(o);
+        throw error;
       });
     }
     await ready(id).catch((error) => {
-      void restOnceUp(id);
+      void restOnceUp(o);
       throw error;
     });
+    paid(o);
     await hydrated(id, woke);
     // Its agent was in the middle of a turn.
     if (busy.has(id)) live(id, WORKING_S);
@@ -317,15 +325,18 @@ export function boatFleet(
   /**
    * A wake that gave up on a machine still starting: it comes up later with nobody there, for as long as its last agent's
    * work would have kept it (`WORKING_S`), and boat takes no time for one that is not up. So its time is set once it is.
+   * In the journal until then: the next Inbox goes on with it.
    */
   const resting = new Set<string>();
-  const restOnceUp = async (id: string): Promise<void> => {
-    if (resting.has(id)) return;
+  const restOnceUp = async (o: Owed): Promise<void> => {
+    const id = o.rest!;
+    if (resting.has(id)) return paid(o);
     resting.add(id);
-    for (const since = now(); now() - since < WORKING_S * 1000; ) {
+    while (now() - o.at < WORKING_S * 1000) {
       await wait(15_000);
       // Woken again meanwhile: that one's to settle.
-      if (closed || busy.has(id) || waking.has(id)) break;
+      if (closed) return;
+      if (busy.has(id) || waking.has(id)) break;
       try {
         const state = (await call("GET", `/sandboxes/${id}`)).sandbox?.state ?? "";
         if (UP.has(state)) live(id, IDLE_S);
@@ -335,6 +346,7 @@ export function boatFleet(
       }
     }
     resting.delete(id);
+    paid(o);
   };
   /** One wake per machine: everyone who asks meanwhile gets the same one. */
   const waking = new Map<string, Promise<string>>();
@@ -348,6 +360,7 @@ export function boatFleet(
   };
 
   const busy = new Set<string>();
+  for (const o of owed) if (o.rest) void restOnceUp(o);
   // How long each may go on: the latest wanted, sent one at a time, so an earlier one never lands last.
   const wanted = new Map<string, number>();
   const telling = new Set<string>();

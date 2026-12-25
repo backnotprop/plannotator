@@ -54,3 +54,34 @@ test("the same reason is news once", () => {
   const said = ["no", "no", "late", "late"].map((text) => (retries.begins("a", "msg_1"), retries.failed("a", text)));
   expect(said).toEqual([true, false, true, false]);
 });
+
+test("a failure no pause mends is never due, also after a restart, until its account is linked", () => {
+  const { clock, inbox } = world();
+  const first = inbox();
+  for (const id of ["a", "b"]) first.begins(id, "msg_1"), first.failed(id, "Signed out.", true);
+  const retries = inbox();
+  clock.at += 100 * START_RETRY_MAX_MS;
+  expect([retries.due("a"), retries.of("a")!.text]).toEqual([false, "Signed out."]);
+  retries.linked(["a", "b"]);
+  expect([retries.due("a"), retries.due("b")]).toEqual([true, false]);
+});
+
+test("a clock set back never makes a pause longer than an hour", () => {
+  const { clock, inbox } = world();
+  clock.at += 1_000 * START_RETRY_MAX_MS;
+  const retries = inbox();
+  retries.begins("a", "msg_1");
+  clock.at -= 900 * START_RETRY_MAX_MS;
+  expect(retries.due("a")).toBe(false);
+  clock.at += START_RETRY_MAX_MS;
+  expect(retries.due("a")).toBe(true);
+});
+
+test("what waited when the Inbox started goes one after the other", () => {
+  const { clock, inbox } = world();
+  const retries = inbox();
+  const due = () => ["a", "b", "c"].map((id) => retries.bootDue(id));
+  expect(due()).toEqual([true, false, false]);
+  clock.at += 60_000;
+  expect(due()).toEqual([true, true, true]);
+});

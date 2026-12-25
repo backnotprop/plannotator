@@ -54,6 +54,8 @@ export interface InboxVibeWake {
   waits(session: string): InboxTurnWaits | null;
   /** Every few seconds: start the clocks of what waits (`waits`) and send what is marked to go now. The sessions Send now works on. */
   tick(): string[];
+  /** Its agent is up again: what a failed start made wait goes at the next look. */
+  startedAgain(session: string): void;
   sweep(): Promise<void>;
   stop(): void;
 }
@@ -413,6 +415,9 @@ export function createInboxVibeWake(options: {
       for (const session of ready) void steer(session);
       return ready;
     },
+    startedAgain: (session) => {
+      for (const key of [...retryAt.keys()]) if (key.endsWith(`.${session}`)) retryAt.delete(key);
+    },
     sweep,
     stop: () => {
       stopped = true;
@@ -431,6 +436,9 @@ export function combineInboxVibeWakes(wakes: readonly InboxVibeWake[]): InboxVib
     uncertainItems: (session) => wakes.flatMap((wake) => wake.uncertainItems(session)),
     waits: (session) => wakes.map((wake) => wake.waits(session)).find((waits) => waits !== null) ?? null,
     tick: () => wakes.flatMap((wake) => wake.tick()),
+    startedAgain: (session) => {
+      for (const wake of wakes) wake.startedAgain(session);
+    },
     sweep: async () => void (await Promise.all(wakes.map((wake) => wake.sweep()))),
     stop: () => {
       for (const wake of wakes) wake.stop();
