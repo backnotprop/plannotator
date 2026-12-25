@@ -152,8 +152,11 @@ export function SidebarAgentTip({ entry, machine }: { entry: AgentEntry; machine
   return <Card facts={facts} id={entry.agent.id} host={entry.agent.host} rows={facts.rows} />;
 }
 
-/** What opens something of its own over the icon, or is itself a card that says who. */
-const TAKEN = '[data-base-ui-tooltip-trigger], [data-tip-wrap], [role="option"], [role^="menuitem"], [data-pn-tooltip], [data-tag-peek]';
+/**
+ * What opens something of its own over the icon, or is itself a card that says who. Not the reply's "to" chip, whose
+ * tooltip is only its own name when cut: base-ui leaves that one shut while the icon's is open.
+ */
+const TAKEN = '[data-base-ui-tooltip-trigger]:not([data-recipient-chip]), button[aria-expanded="true"], [data-tip-wrap], [role="option"], [role^="menuitem"], [data-pn-tooltip], [data-tag-peek]';
 
 const opensHere = (hit: Element) => !hit.parentElement?.closest(TAKEN);
 

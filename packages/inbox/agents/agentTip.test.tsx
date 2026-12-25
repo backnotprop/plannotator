@@ -51,6 +51,7 @@ test.skipIf(!hasDom)('one thing opens over an agent\'s icon: its own tooltip whe
       <span id="alone"><HostMark host="claude-code" agent="ses_a" /></span>
       <Tip content="Open the thread"><button type="button" id="held"><HostMark host="claude-code" agent="ses_a" /></button></Tip>
       <div role="option" id="option" aria-selected="false"><HostMark host="claude-code" agent="ses_a" /></div>
+      <Tip content="Fix login redirect"><button type="button" id="to" data-recipient-chip=""><HostMark host="claude-code" agent="ses_a" /></button></Tip>
       <span id="kind"><HostMark host="claude-code" /></span>
     </>,
   );
@@ -68,6 +69,16 @@ test.skipIf(!hasDom)('one thing opens over an agent\'s icon: its own tooltip whe
   expect(openTooltips()).toEqual(['Open the thread']);
   unhover(hit(held)!);
   unhover(held);
+  await settle();
+
+  // The reply's "to" chip: its own tooltip says less than the agent's, and gives way to it.
+  const to = el.querySelector('#to')!;
+  hover(to);
+  hover(hit(to)!);
+  await settle();
+  expect(openTooltips()).toEqual(['Fix login redirectClaude Code · Opus 5.5 · highbilling-svcIn a terminal (Ghostty)Idle']);
+  unhover(hit(to)!);
+  unhover(to);
   await settle();
 
   expect(await tooltipOf(hit(el.querySelector('#option')!)!)).toBeNull();
