@@ -132,12 +132,14 @@ export function createPaneReads(deps: PaneReadsDeps) {
   };
   const shownIn = (threadId: string): PaneId | null => paneOf(deps.panes(), threadId);
   /**
-   * A linked machine's read that answers from before the copy on screen (that machine's cursor, same session): a slow
-   * read that started before a newer one landed. It is not drawn, so the newer copy is never replaced by an older one.
+   * Which of two answers is the newer: the one from further in its Inbox's records, whichever was asked for or landed
+   * first. From the same place, the read asked for last; a Send's own answer (`given`) is never newer than a read there,
+   * since a run line moves with no record and that answer was taken as the reply was written.
    */
-  const olderThanShown = (threadId: string, next: ThreadModel): boolean => {
-    const shown = machineOf(threadId) ? heldThread(client, threadId) : undefined;
-    return !!shown && shown.serverSession === next.serverSession && next.cursor < shown.cursor;
+  const newerThanShown = (threadId: string, next: ThreadModel, mine: number, applied: number, given: boolean): boolean => {
+    const shown = heldThread(client, threadId);
+    if (!shown || shown.serverSession !== next.serverSession) return mine > applied;
+    return next.cursor === shown.cursor ? !given && mine > applied : next.cursor > shown.cursor;
   };
   const stopLive = (paneId: PaneId) => {
     const r = record(paneId);
@@ -185,8 +187,8 @@ export function createPaneReads(deps: PaneReadsDeps) {
       }
       if (pane !== null && record(pane).unlisted?.threadId === threadId) record(pane).unlisted = null;
       const r = pane === null ? null : record(pane);
-      if (pane !== null && r && mine > r.applied && !olderThanShown(threadId, next)) {
-        r.applied = mine;
+      if (pane !== null && r && newerThanShown(threadId, next, mine, r.applied, !!given)) {
+        if (!given) r.applied = Math.max(r.applied, mine);
         const before = r.loaded;
         const reread = before?.thread_id === threadId;
         const read = putThread(client, threadId, next, sentAt).thread;
