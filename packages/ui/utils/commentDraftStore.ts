@@ -142,13 +142,26 @@ const diagramMemory = new Map<string, string>();
 /** `CommentPopover`'s drafts, by `draftKey`. */
 export const commentBoxDrafts: DraftBin<StoredCommentDraft> = draftBin('comment', popoverMemory, (draft) => draft, (draft) => draft);
 
-/** The words of two boxes in one, an empty line between. */
-export const joinWords = (first: string, then: string): string => (first === then ? first : [first, then].filter((text) => text.trim() !== '').join('\n\n'));
+/** Whether `all` has `part` as whole paragraphs. */
+const hasWords = (all: string, part: string): boolean => `\n\n${all.trim()}\n\n`.includes(`\n\n${part.trim()}\n\n`);
 
-const joinDrafts = (first: StoredCommentDraft | undefined, then: StoredCommentDraft | undefined): StoredCommentDraft => ({
-  text: joinWords(first?.text ?? '', then?.text ?? ''),
-  images: [...(first?.images ?? []), ...(then?.images ?? [])],
-});
+/** The words of two boxes in one, an empty line between; those one has already are not repeated. */
+export const joinWords = (first: string, then: string): string =>
+  then.trim() === '' || (first.trim() !== '' && hasWords(first, then)) ? first : first.trim() === '' || hasWords(then, first) ? then : `${first}\n\n${then}`;
+
+const joinDrafts = (first: StoredCommentDraft | undefined, then: StoredCommentDraft | undefined): StoredCommentDraft => {
+  const images = first?.images ?? [];
+  return {
+    text: joinWords(first?.text ?? '', then?.text ?? ''),
+    images: [...images, ...(then?.images ?? []).filter((one) => !images.some((own) => own.path === one.path))],
+  };
+};
+
+/** Words put back in a box, after any waiting there. */
+export function joinCommentBoxDraft(key: string, draft: StoredCommentDraft): void {
+  if (draft.text.trim() === '' && draft.images.length === 0) return;
+  commentBoxDrafts.set(key, joinDrafts(commentBoxDrafts.get(key), draft));
+}
 
 /** The words waiting in one box wait in another, after any there. */
 export function moveCommentBoxDraft(from: string, to: string): void {
@@ -156,6 +169,11 @@ export function moveCommentBoxDraft(from: string, to: string): void {
   if (!draft || from === to) return;
   commentBoxDrafts.set(to, joinDrafts(commentBoxDrafts.get(to), draft));
   commentBoxDrafts.delete(from);
+}
+
+/** As `moveCommentBoxDraft`, for every box in this window's memory whose key is one of `from`. */
+export function moveCommentBoxDrafts(from: (key: string) => boolean, to: string): void {
+  for (const key of [...popoverMemory.keys()]) if (from(key)) moveCommentBoxDraft(key, to);
 }
 
 /** A diagram part's comment card's drafts (words only), by the card's key. */

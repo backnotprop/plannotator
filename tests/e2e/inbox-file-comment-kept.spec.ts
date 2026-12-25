@@ -296,6 +296,71 @@ for (const where of ['its own computer', 'a linked computer'] as const) {
   }
 }
 
+for (const where of ['its own computer', 'a linked computer'] as const) {
+  test(`${where}: on a page, words closed with Escape are back at the next press, after a reload and from a closed tab, once each`, async ({ browser }) => {
+    const at = await thread(browser, where === 'its own computer' ? laptop : studio, { attachments: ['checkout.html'] });
+    const { page, url } = at;
+    const name = 'checkout.html';
+    const setAside = async (here: Page) => {
+      await box(here, name).press('Escape');
+      await expect(box(here, name)).toHaveCount(0);
+    };
+    const pressed = async (here: Page, on: string, words: string) => {
+      await openBox(here, name, on);
+      await expect(box(here, name)).toHaveValue(words);
+      await setAside(here);
+    };
+    const reloaded = async () => {
+      await page.reload();
+      await drawn(page, name);
+    };
+    await open(at, name);
+    await write(page, name, 'Half a thought');
+    await setAside(page);
+    await pressed(page, 'h1', '');
+    await pressed(page, '#pay', 'Half a thought');
+
+    // Open at the reload, it comes back open; closed, it waits on the same button, also after the next reload.
+    await openBox(page, name);
+    for (let i = 0; i < 2; i += 1) {
+      await reloaded();
+      await expect(box(page, name)).toHaveValue('Half a thought');
+    }
+    await setAside(page);
+    await pressed(page, '#pay', 'Half a thought');
+    await reloaded();
+    await pressed(page, 'h1', '');
+    await pressed(page, '#pay', 'Half a thought');
+
+    // Another tab's words on it, once that tab is closed.
+    const other = await page.context().newPage();
+    await other.goto(url(name));
+    await drawn(other, name);
+    await write(other, name, 'From the other tab');
+    await setAside(other);
+    await other.close({ runBeforeUnload: true });
+    await page.waitForTimeout(500);
+    await page.evaluate(() => window.dispatchEvent(new Event('focus')));
+    await page.waitForTimeout(1_500);
+    await openBox(page, name);
+    await expect(box(page, name)).toHaveValue('Half a thought\n\nFrom the other tab');
+    await reloaded();
+    await expect(box(page, name)).toHaveValue('Half a thought\n\nFrom the other tab');
+
+    await box(page, name).press('ControlOrMeta+Enter');
+    await expect(box(page, name)).toHaveCount(0);
+    await reloaded();
+    await page.waitForTimeout(1_000);
+    await expect(box(page, name)).toHaveCount(0);
+    await write(page, name, 'Thrown away', 'h1');
+    await box(page, name).fill('');
+    await setAside(page);
+    await reloaded();
+    await pressed(page, 'h1', '');
+    await page.context().close();
+  });
+}
+
 /** The tab hidden (a phone's app switch) or shown, as the page hears it. */
 const tab = (page: Page, state: 'hidden' | 'visible') =>
   page.evaluate((now) => {
