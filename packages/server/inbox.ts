@@ -9796,7 +9796,8 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
     if (thread) imageCapture.schedule(threadId);
     const cursor = store.cursor();
     if (!thread) return null;
-    await writerReposRead(thread.messages.map((message) => message.from_project));
+    // Links' repos as known now, never waiting for a folder: while one is not, the thread says so and the window reads it again.
+    const reposPending = [thread.project, ...thread.messages.map((message) => message.from_project)].some((from) => from && !repos.known(from.root));
     // `pull_theirs`: the person handed this thread only teammates' PRs, so its reviews take no verdict.
     // `pull_keys`: the PRs it owns, which its review may be posted to (Post to GitHub/GitLab). With `review_started`,
     // sent whatever the Code review switch says: a flip of it re-reads no thread, so the window applies the switch.
@@ -9806,6 +9807,7 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
       messages: thread.messages.map((message) => (message.from_project ? { ...message, from_project: { ...message.from_project, ...writerRepo(message.from_project) } } : message)),
       // `repo_known` (additive): resolved, so a null repo is "no origin" and the window need not read again for it.
       project: { ...thread.project, root_shown: displayPath(thread.project.root, agentEnvironment) ?? thread.project.root, repo: repos.get(thread.project.root), ...(repos.known(thread.project.root) ? { repo_known: true as const } : {}) },
+      ...(reposPending ? { repos_pending: true as const } : {}),
       ...(pullOwners.theirs(thread.thread_id) ? { pull_theirs: true as const } : {}),
       ...(pullKeys.length > 0 ? { pull_keys: pullKeys } : {}),
       // An agent's add to Priority (its command's `by`): the thread says who added it.

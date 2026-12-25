@@ -14,6 +14,7 @@ import { putThread, readThread, useHeldThread } from '../data/queries/thread';
 import { threadStepsRead } from '../linkedReads';
 import { threadOutbox } from '../machines';
 import { withReviewTies } from '../thread/reviewTies';
+import { useReposPending } from '../thread/useReposPending';
 import type { ThreadSlotHost } from '../thread/slotHost';
 import { OpenThread } from './CoordinatorPeek';
 import { reasonOf } from './rowReason';
@@ -173,6 +174,7 @@ interface WorkerProps {
 /** A worker owns its draft, attachments, answers and keys. Guides open in the full Inbox. */
 export function CoordinatorWorker({ host, line, phone, target, active, visible, onFocus, close, file, namedFile, openFile, openNamedFile }: WorkerProps) {
   const { client, held, retry, notice } = useWorker(line, visible);
+  useReposPending(visible ? line.id : null, held?.thread.repos_pending === true, retry);
   const [landed, setLanded] = useState<WorkerTarget | null>(null);
   const landing = useMemo(() => target?.messageId && target !== landed
     ? { messageId: target.messageId, questionKey: target.questionKey ?? null, terms: [], focus: 'prompt' as const } : null, [target, landed]);
