@@ -1717,8 +1717,8 @@ export const INBOX_TEXT_COMPLETE_META_KEY = 'ai.plannotator/text-complete'
 /**
  * An MCP `tools/call` result as the text the agent tool answers with: the
  * text, then any structured content as compact JSON (no indentation: it can
- * be most of the bytes the model reads; a `hint` the text already holds is
- * left out), unless the Inbox marked the text complete
+ * be most of the bytes the model reads; a `hint` or `not_ranked` line the text
+ * already holds is left out), unless the Inbox marked the text complete
  * (INBOX_TEXT_COMPLETE_META_KEY).
  */
 export function inboxToolResultText(result: unknown): { text: string; isError: boolean } {
@@ -1732,8 +1732,8 @@ export function inboxToolResultText(result: unknown): { text: string; isError: b
   const meta = value._meta && typeof value._meta === 'object' ? (value._meta as Record<string, unknown>) : {}
   const complete = meta[INBOX_TEXT_COMPLETE_META_KEY] === true
   const shown = value.structuredContent && typeof value.structuredContent === 'object' ? (value.structuredContent as Record<string, unknown>) : null
-  const { hint, ...rest } = shown ?? {}
-  const tail = typeof hint === 'string' && hint && text.includes(hint) ? rest : shown
+  const held = (key: string, said: unknown) => (key === 'hint' || key === 'not_ranked') && typeof said === 'string' && said !== '' && text.includes(said)
+  const tail = shown && Object.fromEntries(Object.entries(shown).filter(([key, said]) => !held(key, said)))
   const structured = !complete && tail ? `\n\n${JSON.stringify(tail)}` : ''
   return { text: `${text}${value.isError === true ? '' : structured}`.trim(), isError: value.isError === true }
 }
