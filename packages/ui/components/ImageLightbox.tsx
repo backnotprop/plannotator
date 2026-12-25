@@ -803,9 +803,9 @@ export const ImageLightbox: React.FC<{
         r.boxFromScreen();
         return;
       }
-      // The stage takes the browser's scroll keys, also before it was pressed;
-      // ← → stay stepping when there is more than one image.
-      const scrolls = e.target === stage?.element || e.target === overlayRef.current || e.target === document.body || /^(Page|Home$|End$)/.test(e.key);
+      // The focused stage takes the browser's scroll keys, as the scroller it
+      // replaced did, and Page, Home and End wherever focus is; ← → stay stepping when there is more than one image.
+      const scrolls = e.target === stage?.element || /^(Page|Home$|End$)/.test(e.key);
       if (stage?.element && scrolls && stage.scrollKey(e.key, e.shiftKey, !steppingRef.current)) {
         e.preventDefault();
         return;

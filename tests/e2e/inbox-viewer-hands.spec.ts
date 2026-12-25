@@ -26,7 +26,12 @@ test.beforeAll(async () => {
   laptop = await computer('Laptop', { project: 'harbor', subject: 'Hello', body: 'Ready.' });
   project = scratchProject(join(laptop.root, 'code'), 'harbor');
   copyFileSync(resolve(__dirname, '../../packages/inbox/tour/content/film-clip.mp4'), join(project, 'walkthrough.mp4'));
-  writeFileSync(join(project, 'broken.mp4'), 'not a film');
+  // A film by its first bytes, and nothing to play.
+  const broken = Buffer.alloc(4000);
+  broken.writeUInt32BE(24, 0);
+  broken.write('ftypisom', 4, 'latin1');
+  broken.write('isommp42', 16, 'latin1');
+  writeFileSync(join(project, 'broken.mp4'), broken);
   writeFileSync(join(project, 'orders.png'), png(1200, 800, [90, 120, 200]));
   writeFileSync(join(project, 'page.png'), png(1440, 5200, [120, 150, 110]));
   claude = await SimAgent.connect({ binary, env: laptop.env, name: 'Claude Code', host: 'claude-code' });
@@ -71,7 +76,7 @@ test('a phone: a swipe on the film steps, a finger on its line or with the Comme
   const film = (await viewer(page).locator('video').boundingBox())!;
   const middle = { x: film.x + film.width / 2, y: film.y + film.height / 2 };
 
-  const line = (await viewer(page).locator('[data-film-scrub]').first().boundingBox())!;
+  const line = (await viewer(page).locator('[data-film-rail]').boundingBox())!;
   await swipe(line.x + line.width * 0.8, line.y + line.height / 2, -line.width * 0.7, 0);
   await expect(count(page)).toHaveText('1 of 4');
 
@@ -103,6 +108,7 @@ test('Page Down reads a tall picture before it was pressed, and Tab goes round t
   const image = viewer(page).locator('[data-lightbox-image]').first();
   const top = async () => (await image.boundingBox())?.y ?? 0;
   await expect.poll(async () => (await image.boundingBox())?.height ?? 0).toBeGreaterThan(2000);
+  await expect.poll(top).toBeGreaterThan(50);
   const from = await top();
   await page.keyboard.press('PageDown');
   await expect.poll(top).toBeLessThan(from - 500);
@@ -150,7 +156,8 @@ test("a film that can't play has no Comment tool; the picture beside it has", as
 test('the file changes while a comment is written: once saved, the picture it is on stays, with its pin', async ({ browser }) => {
   const { page, message } = await open(browser, 'newer', 'orders.png');
   const image = viewer(page).locator('[data-lightbox-image]').first();
-  await expect(image).toBeVisible();
+  // The small one stands in until the whole picture is here.
+  await expect(image).toHaveAttribute('src', /^(?!.*[?&]w=)/);
   const src = await image.getAttribute('src');
   const tile = page.locator('.ib-att-t[data-attachment-name="orders.png"] img').first();
   const small = await tile.getAttribute('src');
