@@ -2314,7 +2314,7 @@ export function createInboxMachines(context: InboxMachinesContext) {
      * that machine is not linked. `own`: the write it undoes (`follows`), when it stops being worth sending (`send_by`), and
      * whether its refusal is a notice the window shows (`notify`).
      */
-    holdWrite: (machine: string, route: string, body: Record<string, unknown>, thread: string | null, waitMs: number, own: { follows?: string; send_by?: string; notify?: boolean; files?: readonly OutboxFile[] } = {}): Promise<OutboxEntry | null> | null => {
+    holdWrite: (machine: string, route: string, body: Record<string, unknown>, thread: string | null, waitMs: number, own: { follows?: string; send_by?: string; notify?: boolean; files?: readonly OutboxFile[]; asked?: OutboxEntry["asked"]; again?: boolean } = {}): Promise<OutboxEntry | null> | null => {
       const peer = peers.get(machine);
       if (!peer) return null;
       // Marked as this Inbox's own (`auto`): the window never lists it as the person's waiting write.
@@ -2325,11 +2325,12 @@ export function createInboxMachines(context: InboxMachinesContext) {
     },
     /** Every linked machine's line (a far tag's `@` list, inbox-far-tags.ts). */
     peerLinks: (): PeerLink[] => [...peers.values()],
+    agentAnswers: (): OutboxEntry[] => outbox.answers(),
     /** A held write of this Inbox's own, by its key: how it stands (null: never held). */
     heldWrite: (key: string): OutboxEntry | null => outbox.get(key),
     /** A held write's notice, dismissed: the one who made it was told already (inbox-mcp-far-reply.ts). */
     dismissHeld: (key: string): void => {
-      outbox.dismiss(key);
+      outbox.dismiss(key, true);
     },
     /** Take back a held write of this Inbox's own that never left (rule 10: one that left stays), or one past its `send_by`. */
     cancelHeld: (key: string): OutboxEntry | null => outbox.cancel(key),
