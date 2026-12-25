@@ -106,7 +106,7 @@ test('another thread sends the approved file changed: the open tile stops readin
 });
 
 for (const phone of [false, true]) {
-  test(`${phone ? 'a phone' : 'a computer'}: a newer version arrives while a picture is open: the viewer says so with no press, and opens it as the same screen`, async ({ browser }) => {
+  test(`${phone ? 'a phone' : 'a computer'}: newer versions arrive while a picture is open: the viewer says so each time with no press, and opens them as the same screen`, async ({ browser }) => {
     const paint = async (color: string) => {
       const drawn = await browser.newPage({ viewport: { width: 800, height: 600 } });
       await drawn.setContent(`<body style="margin:0;background:${color}">`);
@@ -127,12 +127,15 @@ for (const phone of [false, true]) {
       await viewer.locator('[data-lightbox-image]').click();
       await at.locator('[data-comment-popover] textarea').fill('Half a thought');
     }
-    await paint('#3a3');
-    await claude.send({ project_path: harbor, reply_to: asked.message_id, body: 'The final page again.', approval: 'final.png' });
-    await expect(viewer.getByRole('alert')).toContainText('A newer version arrived.');
-    await expect(verdict).toHaveCount(0);
-    await viewer.getByRole('button', { name: 'Open it' }).click();
-    await expect(verdict).toBeVisible();
+    // The one opened from the line is told of the next one too.
+    for (const color of ['#3a3', '#33a']) {
+      await paint(color);
+      await claude.send({ project_path: harbor, reply_to: asked.message_id, body: `The final page in ${color}.`, approval: 'final.png' });
+      await expect(viewer.getByRole('alert'), color).toContainText('A newer version arrived.');
+      await expect(verdict).toHaveCount(0);
+      await viewer.getByRole('button', { name: 'Open it' }).click();
+      await expect(verdict).toBeVisible();
+    }
     if (phone) {
       await at.goBack();
       await expect(viewer).toHaveCount(0);

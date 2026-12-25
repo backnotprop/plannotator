@@ -1,5 +1,5 @@
 /** A list's picture and film files in the large viewer: a message's files, the Artifacts view. The rest open as before. */
-import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
+import { useEffect, useMemo, useRef, useState, useSyncExternalStore, type ReactNode } from 'react';
 import { createPortal } from 'react-dom';
 import { readInboxAttachmentKind, type InboxAnnotationRecord, type InboxAttachmentState } from '@plannotator/core/inbox-types';
 import { useIsMobile } from '@plannotator/ui/hooks/useIsMobile';
@@ -7,7 +7,7 @@ import { readableVersion, shownSha } from './attachments';
 import { AttachmentApproval } from './components/AttachmentApproval';
 import { PicturesLightbox, pictureFile, pictureFilm, type LightboxPicture } from './choicePictures';
 import { fileAwayOf } from './data/artifactMarks';
-import { shownThreadFiles, useThreadAttachments } from './data/queries/files';
+import { shownFilesChanged, shownThreadFiles, useThreadAttachments } from './data/queries/files';
 import { createSignal, type Signal } from './signal';
 import { useInboxFileSource, type InboxFileSource } from './fileSource';
 import { useThreadComments } from './unsavedComments';
@@ -52,6 +52,9 @@ function pictureOf(file: InboxAttachmentState, host: MediaHost, source: InboxFil
   };
 }
 
+const standing = (file: InboxAttachmentState) => `${file.id} ${file.approval ?? ''} ${file.current?.sha256 ?? ''}`;
+const quiet = () => () => {};
+
 const isMedia = (file: InboxAttachmentState) => {
   const kind = readInboxAttachmentKind(file.kind);
   return kind === 'image' || kind === 'video';
@@ -72,7 +75,12 @@ export function useMediaLightbox(files: readonly InboxAttachmentState[], host: M
   for (const file of media) if (file.approval === 'waiting') waited.add(file.id);
   // The list hears of a message; the viewer holds its picture and the verdict on it while a comment is written.
   const [stale] = useState(createSignal);
-  const stands = media.map((file) => `${file.id} ${file.approval ?? ''} ${file.current?.sha256 ?? ''}`).join('\n');
+  // `newer` is as it was pressed: where it stands now is the thread's to say.
+  const newerNow = useSyncExternalStore(opened && opened === newer ? shownFilesChanged.subscribe : quiet, () => {
+    const live = opened && opened === newer && host ? shownThreadFiles(host.threadId)?.attachments.find((file) => file.id === newer.id) : undefined;
+    return live ? standing(live) : '';
+  });
+  const stands = [...media.map(standing), newerNow].join('\n').trim();
   const stood = useRef('');
   useEffect(() => {
     if (stood.current && stands) stale.emit();

@@ -26,6 +26,8 @@ const shown = new Set<ShownFiles>();
 const placesOf = (threadId: string) => [...shown].filter((place) => place.threadId === threadId);
 /** The thread's files and comments as this window has them, or null when nothing here shows them. */
 export const shownThreadFiles = (threadId: string): AttachmentsModel | null => placesOf(threadId).map((place) => place.model()).find((model) => model !== null) ?? null;
+/** A place here has new files or comments of its thread (`shownThreadFiles`). */
+export const shownFilesChanged: Signal = createSignal();
 /** Read them again wherever they show: a Send took its comments. */
 export const rereadThreadFiles = async (threadId: string): Promise<void> => void (await Promise.all(placesOf(threadId).map((place) => place.load())));
 
@@ -92,6 +94,7 @@ export function useThreadAttachments(threadId: string, revision: unknown, again:
   useEffect(() => threadFilesStale.subscribe(() => void load()), [load]);
   const latest = useRef(model);
   latest.current = model;
+  useEffect(() => shownFilesChanged.emit(), [model]);
   useEffect(() => {
     const place: ShownFiles = {
       threadId,
