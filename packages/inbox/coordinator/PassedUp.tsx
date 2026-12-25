@@ -19,7 +19,7 @@ import { agentName, whenTime } from '../format';
 import { HostMark } from '../icons';
 import { titleOf } from '../components/rowParts';
 import { useInboxQueryClient } from '../data/client';
-import { putThread, readThread } from '../data/queries/thread';
+import { putSentAnswer, putThread, readThread } from '../data/queries/thread';
 import { readWithRetries } from '../decisions/readRetry';
 import type { HeldThread } from '../data/apply/record';
 import { DecisionPrototype, useSittingThread } from '../decisions/sittingThread';
@@ -397,7 +397,7 @@ export function PassedUpView({ item, siblings = [], line, onOpen, decide, alone 
   };
   const onSent = (read: ThreadModel | null) => {
     noteFocus();
-    if (read) putThread(client, item.thread_id, read);
+    if (read) putSentAnswer(client, item.thread_id, read);
     else void readThread(item.thread_id, READ_MS).then((model) => putThread(client, item.thread_id, model), () => {});
   };
   switch (view.kind) {
