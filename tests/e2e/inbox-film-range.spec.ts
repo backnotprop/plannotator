@@ -128,6 +128,40 @@ for (const quick of [false, true]) {
   });
 }
 
+for (const wrote of [true, false]) {
+  test(`Send pressed while the film's frames are still being kept waits for the comment, ${wrote ? 'with words in the box' : 'with none'}`, async ({ browser }) => {
+    const sent = (await claude.send({ project_path: project, subject: 'The clip', thread: `early-${wrote}`, body: 'Look.', attachments: ['walkthrough.mp4'] })) as { thread_id: string };
+    const page = await open(browser, sent.thread_id);
+    let held = 0;
+    await page.route('**/api/inbox/markups**', async (route) => {
+      held++;
+      await new Promise((done) => setTimeout(done, 3_000));
+      await route.continue();
+    });
+    const box = page.locator('section.ib-pane .ib-pfoot');
+    if (wrote) {
+      await box.getByRole('button', { name: 'Reply', exact: true }).first().click();
+      await page.keyboard.type('Two things.');
+    }
+    await page.locator('.ib-att-t[data-attachment-name="walkthrough.mp4"]').first().click();
+    await expect.poll(() => viewer(page).locator('video').evaluate((v: HTMLVideoElement) => v.readyState)).toBeGreaterThan(1);
+    await viewer(page).getByRole('button', { name: 'Comment', exact: true }).click();
+    await page.waitForTimeout(600);
+    await draw(page);
+    await words(page).fill('Hold this part longer.');
+    await words(page).press('ControlOrMeta+Enter');
+    await expect(words(page)).toHaveCount(0);
+    for (let i = 0; i < 4 && (await viewer(page).count()); i++) await page.keyboard.press('Escape');
+    await box.getByRole('button', { name: 'Send' }).first().click();
+    const body = (await claude.nextReply(sent.thread_id, 40)).body as string;
+    expect(held, 'the frames were held').toBeGreaterThan(0);
+    expect(body).toContain('Hold this part longer.');
+    if (wrote) expect(body).toContain('Two things.');
+    await page.unrouteAll({ behavior: 'wait' });
+    await page.context().close();
+  });
+}
+
 test('the list shows a film by its type, and by its picture once there is one', async ({ browser, browserName }) => {
   const attached = (await claude.send({ project_path: project, subject: 'The orders page', thread: 'list', body: 'The films and the page.', attachments: ['walkthrough.mp4', 'checkout.mp4', 'orders.png'] })) as { thread_id: string };
   const cells = (page: Page) => viewer(page).locator('[data-peek-item]').evaluateAll((all) => all.map((cell) => {
