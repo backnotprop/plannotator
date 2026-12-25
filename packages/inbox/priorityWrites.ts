@@ -13,7 +13,7 @@ interface PriorityHost {
 }
 
 export function priorityWrites({ showError, showToast, dismissToast, afterWrite, say, sortPriority }: PriorityHost) {
-  const write = async (threadId: string, change: false | { restore: InboxPriorityBefore }): Promise<InboxPriorityBefore | null> => {
+  const write = async (threadId: string, change: boolean | { restore: InboxPriorityBefore }): Promise<InboxPriorityBefore | null> => {
     try {
       const { before } = await inboxApi.priority(threadId, change);
       await afterWrite([threadId]);
@@ -24,21 +24,23 @@ export function priorityWrites({ showError, showToast, dismissToast, afterWrite,
       return null;
     }
   };
-  const clearRanking = async (row: Pick<InboxListRow, 'thread_id' | 'subject'>) => {
+  /** Add to Priority (`on`) and Remove from Priority. */
+  const setPriority = async (row: Pick<InboxListRow, 'thread_id' | 'subject'>, on: boolean) => {
     const threadId = row.thread_id;
     const subject = row.subject ?? '(no subject)';
-    const before = await write(threadId, false);
+    const before = await write(threadId, on);
     if (!before) return;
+    const lead = on ? 'Added to Priority' : 'Removed from Priority';
     showToast({
       icon: 'check',
-      lead: 'Ranking cleared',
+      lead,
       detail: `“${subject}”`,
-      speech: `Ranking of “${subject}” cleared.`,
+      speech: `${lead}: “${subject}”.`,
       onUndo: () => {
         dismissToast();
-        void write(threadId, { restore: before }).then((undone) => undone && say('Back in Priority.'));
+        void write(threadId, { restore: before }).then((undone) => undone && say(on ? 'Removed from Priority.' : 'Back in Priority.'));
       },
     });
   };
-  return { clearRanking };
+  return { setPriority };
 }

@@ -17,12 +17,12 @@ import { drawnSection } from '../held';
 import { machineOf } from '../inboxUrl';
 import { threadStepsRead } from '../linkedReads';
 import { useFarStepsReread } from './useFarStepsReread';
-import { machineTakes, rowSnoozes, snoozeBlockedBy, threadAwayLine, threadOutbox } from '../machines';
+import { machineTakes, rowSnoozes, snoozeBlockedBy, takesPriority, threadAwayLine, threadOutbox } from '../machines';
 import { VISIT_PANE } from '../panes/coordinatorPane';
 import { MAIN_PANE } from '../panes/model';
 import type { PaneOnScreen } from '../panes/onScreen';
 import { DiagramThreadScope } from '../ask/DiagramThreadScope';
-import { CLEAR_RANKING, clearsRanking } from '../priority';
+import { PRIORITY_ITEMS, priorityAction } from '../priority';
 import { threadLink } from '../rowMenu';
 import { threadBoardCard } from '../steps/model';
 import { openTakenBack } from '../takenBackCompose';
@@ -190,7 +190,10 @@ function ThreadSlotOf({ paneId, threadId, active, shown: onPage = true, held: gi
           onArchive={(next) => void host.archive(thread.thread_id, thread.messages[0]!.id, next)}
           pinned={host.pinnedIds.has(thread.thread_id)}
           onPin={host.pinsOn && machineTakes({ machine: machineOf(thread.thread_id) ?? undefined }, machines, 'star') ? (next) => host.setPin(thread, next) : undefined}
-          priority={host.openThreadRow && clearsRanking(host.openThreadRow) && machineTakes(host.openThreadRow, machines, 'priority') ? { label: CLEAR_RANKING, onToggle: () => void host.clearRanking(thread) } : undefined}
+          priority={(() => {
+            const action = host.openThreadRow && takesPriority(host.openThreadRow, machines) ? priorityAction(host.openThreadRow) : null;
+            return action ? { ...PRIORITY_ITEMS[action], onToggle: () => void host.setPriority(thread, action === 'priority-add') } : undefined;
+          })()}
           onSnooze={host.snoozeOn && rowSnoozes({ machine: machineOf(thread.thread_id) ?? undefined }, machines) ? (until) => void host.snooze(thread, until) : undefined}
           onUnsnooze={host.snoozeOn && rowSnoozes({ machine: machineOf(thread.thread_id) ?? undefined }, machines) ? () => void host.unsnooze(thread) : undefined}
           snoozeBlocked={(() => {

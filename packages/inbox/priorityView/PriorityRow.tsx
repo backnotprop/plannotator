@@ -1,5 +1,5 @@
 /**
- * A row of the Priority view: its place, the agents and the project, the title, why it is there, and at the
+ * A row of the Priority view: its place, the agents and the project, the title, why an agent ranked it, and at the
  * right end the arrow that opens its details in the list. The rest is a list row's: a `data-thread-id` button in a
  * `.ib-rw[data-row]` (a click opens the thread; keys, the row menu, hover actions, a phone's swipe and long press find it).
  */
@@ -123,7 +123,8 @@ function WhyHere({ info }: { info: PriorityInfo }) {
   return (
     <p>
       Ranked <b>#{info.place}</b>.{' '}
-      {info.why ? sentence(upper(info.why)) : age === 'now' ? 'It asked just now.' : `It has waited since ${age.length > 3 ? age : `${age} ago`}.`}
+      {info.why ? sentence(upper(info.why)) : info.added ? '' : age === 'now' ? 'It asked just now.' : `It has waited since ${age.length > 3 ? age : `${age} ago`}.`}
+      {info.added && `${info.why ? ' ' : ''}You added this thread.`}
       {info.above && ` Just above it, “${info.above.title}”: ${sentence(lower(info.above.lead))}`}
     </p>
   );
@@ -201,7 +202,7 @@ export function PriorityRow({ row, info, phone, picking, picked, ...props }: Pri
       <div className="ib-l2">
         <RowTitle row={row} className="ib-title" pill={false} tip={!phone} />
       </div>
-      <Reason info={info} />
+      {!info.quiet && <Reason info={info} />}
     </button>
   );
   const after: ReactNode = (

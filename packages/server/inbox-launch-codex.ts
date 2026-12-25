@@ -53,6 +53,7 @@ import { acpTurnProcessGone, clearAcpTurn, markAcpTurn, takeAcpTurn, type AcpTur
 import { RESTART_WORDS } from "./inbox-coordinator-stop";
 import { postTurnWords } from "./inbox-turn-words";
 import { LAUNCH_TURN_ERROR_MAX, launchDataDirArg, launchNoteText, launchSettingStartOf, launchTurnErrorNote, writeLaunchNote, type LaunchAvailability, type LaunchChild, type LaunchHostDelivery, type LaunchHost, type LaunchHostContext, type LaunchHostResult, type LaunchLive, type LaunchPermissionContext, type LaunchTurnError, type LaunchTurnText } from "./inbox-launch-host";
+import { codexContextOf } from "./inbox-host-facts";
 import { mayHold, sameConversationStore, sawConversation } from "./inbox-launch-conversation";
 
 /** The first Codex CLI a launch starts: the Codex wake's floor (`codex queue`), so every Codex reply path is there. */
@@ -872,7 +873,14 @@ export function createCodexLaunchHost(
     switch (message.method) {
       case "thread/tokenUsage/updated": {
         const { last, modelContextWindow } = params.tokenUsage ?? {};
+        const context = codexContextOf(last?.totalTokens, modelContextWindow);
+        if (context !== undefined && p.thread) ctx.hostFacts?.(p.thread, { context });
         if (typeof last?.totalTokens === "number") ctx.facts?.conversation(p.launchId, { tokens: last.totalTokens, window: typeof modelContextWindow === "number" ? modelContextWindow : null }, false);
+        return;
+      }
+      case "thread/settings/updated": {
+        const settings = params.threadSettings;
+        if (p.thread && settings) ctx.hostFacts?.(p.thread, { model: settings.model, effort: settings.effort });
         return;
       }
       case "turn/started": {
@@ -1148,6 +1156,7 @@ export function createCodexLaunchHost(
         });
       }
       p.ready = true;
+      ctx.hostFacts?.(id, { model: opened?.model, effort: opened?.reasoningEffort });
       if (!launch.boat && home) {
         p.store = join(home, "sessions");
         if (thread) sawConversation(ctx.launchDir(launch.id), id, p.store);

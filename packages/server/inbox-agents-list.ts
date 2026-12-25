@@ -49,6 +49,7 @@ import { basename } from "node:path";
 import type { InboxFirstSeen } from "./inbox-first-seen";
 import { INBOX_AGENT_FACES_KEPT, INBOX_AGENTS_LISTED_MAX, inboxAgentBadge, inboxBadgeIdsChecked, inboxCardsEndedChecked, inboxAgentNamesChecked, inboxRunsInChecked, readInboxAgentFaces, type InboxAgent, type InboxLaunchInner, type InboxAgentsGroup, type InboxRunState } from "@plannotator/core/inbox-types";
 import type { T3ThreadFacts } from "./inbox-t3-turns";
+import type { HostFacts } from "./inbox-host-facts";
 import { contextPercentOf, effortLevelOf, modelIdOf, runsOnOf, type InboxAgentSession } from "./inbox-sessions";
 import { withAgentStatusMark } from "./inbox-agent-mark";
 import { inboxCloudFactsChecked } from "@plannotator/shared/inbox/cloud-facts";
@@ -114,6 +115,8 @@ export interface InboxAgentsEvidence {
   archived: ReadonlySet<string>;
   /** Whether a T3 Code thread is settled (settled, archived, or deleted in T3). */
   t3Settled?: (thread: string) => boolean;
+  /** What a session's own program said of it, for one whose connection does not poll (inbox-host-facts.ts). */
+  hostFactsOf?: (session: string) => HostFacts | null;
   /** What T3 Code says of the agent that runs `session` there; null for one not in T3 or when T3 does not say. */
   t3FactsOf?: (session: string, host: string | null) => T3ThreadFacts | null;
   /** A session's project from its root (`id` null for a folder with no project), or from where it last wrote; null when unknown. */
@@ -320,6 +323,14 @@ export function inboxAgentsGroup(evidence: InboxAgentsEvidence, cap = INBOX_AGEN
     agent.last_seen_at = later(agent.last_seen_at, t3.active_at);
     // The agent T3 runs now, not the one the Inbox started there.
     if (agent.launch?.inner && t3.model) agent.launch = { ...agent.launch, inner: { provider: t3.provider, model: t3.model, agent: t3.name } };
+  }
+
+  for (const agent of bySession.values()) {
+    const said = agent.live && agent.launch?.run !== "stopped" ? evidence.hostFactsOf?.(agent.session) : null;
+    if (said) {
+      if (agent.model === undefined && said.model !== null) Object.assign(agent, { model: said.model, ...(said.effort !== null ? { effort: said.effort } : {}) });
+      if (agent.context === undefined && said.context !== null) agent.context = said.context;
+    }
   }
 
   const firstSeen = new Map<InboxAgent, number>();

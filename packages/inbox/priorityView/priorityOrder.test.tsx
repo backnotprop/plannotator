@@ -101,7 +101,7 @@ describe.skipIf(!hasDom)('the Priority view', () => {
     act(() => writeListFilter({ ...NO_LIST_FILTER, priority: true, projects: ['prj_other'] }));
     draw({ latest: world, shown: world, sort: { epoch: 1, keep: null } });
     expect(rowIds()).toEqual([]);
-    expect(host!.textContent).not.toContain('Nothing ranked here.');
+    expect(host!.textContent).not.toContain('Nothing in Priority.');
     act(() => host!.querySelector<HTMLElement>('[data-list-filter-empty-clear]')!.click());
     expect(rowIds()).toEqual(['wait']);
     expect(host!.querySelector('[data-priority-list]')).not.toBeNull();
@@ -111,9 +111,9 @@ describe.skipIf(!hasDom)('the Priority view', () => {
     const world = model([row('wait', 9), row('holds', 8, 'waiting', { questions: { open: 1, picked: 0, stopped: true, holds_up: ['the deploy'] } })], []);
     draw({ latest: world, shown: world, sort: { epoch: 1, keep: null } });
     expect(rowIds()).toEqual([]);
-    expect(host!.textContent).toContain('Nothing ranked here.');
+    expect(host!.textContent).toContain('Nothing in Priority.');
     act(() => writeListFilter({ ...NO_LIST_FILTER, priority: true, projects: ['prj_other'] }));
-    expect(host!.textContent).toContain('Nothing ranked here.');
+    expect(host!.textContent).toContain('Nothing in Priority.');
     act(() => writeListFilter(NO_LIST_FILTER));
     expect(rowIds()).toEqual(['wait', 'holds']);
   });
@@ -123,6 +123,14 @@ describe.skipIf(!hasDom)('the Priority view', () => {
     draw({ latest: world, shown: world, sort: { epoch: 1, keep: null } });
     expect([...host!.querySelectorAll('[data-priority-place]')].map((n) => n.getAttribute('data-priority-place'))).toEqual(['1', '2', '3']);
     expect(rowIds()).toEqual(['a', 'ship', 'b']);
+  });
+
+  test('a thread the person added has no reason line, unless its agent is stopped', () => {
+    const added = (id: string): InboxRankedThread => ({ ...ranked(id), why: null, urgency: null, added: T(0) });
+    const world = model([row('stopped', 9, 'waiting', { questions: { open: 1, picked: 0, stopped: true, holds_up: [], prompt: 'Approve the key?' } }), row('asks', 8), row('news', 7, 'quiet')], [added('stopped'), added('asks'), added('news')]);
+    draw({ latest: world, shown: world, sort: { epoch: 1, keep: null } });
+    expect(rowIds()).toEqual(['stopped', 'asks', 'news']);
+    expect([...host!.querySelectorAll('[data-priority-reason]')].map((n) => n.textContent)).toEqual(['Stopped·Approve the key?']);
   });
 
   test('a thread opened here that an agent ranked since, already read elsewhere, is said to be new', () => {

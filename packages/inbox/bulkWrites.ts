@@ -90,7 +90,8 @@ const WORDS: Record<BulkAction, (n: string) => string> = {
   unread: (n) => `Marked ${n} unread`,
   star: (n) => `Starred ${n}`,
   unstar: (n) => `Unstarred ${n}`,
-  'priority-remove': (n) => `Cleared the ranking of ${n}`,
+  'priority-add': (n) => `Added ${n} to Priority`,
+  'priority-remove': (n) => `Removed ${n} from Priority`,
   'hide-pulls': (n) => `Hid the pull requests of ${n}`,
   nudge: (n) => `Nudged ${n}`,
 };
@@ -368,16 +369,19 @@ export function bulkWrites(host: BulkHost) {
     finish(on ? 'star' : 'unstar', outcomes, undoWith(outcomes, ({ row }) => inboxApi.pin(row.thread_id, !on)));
   };
 
-  const clearRanking = async (rows: readonly InboxListRow[]) => {
-    const outcomes = await eachRow(rows, (row) => inboxApi.priority(row.thread_id, false));
+  const setPriority = async (rows: readonly InboxListRow[], on: boolean) => {
+    const added = new Map(on ? [] : host.latestRef.current?.ranking?.map((entry) => [entry.thread_id, entry.added ?? null]));
+    const outcomes = await eachRow(rows, (row) => inboxApi.priority(row.thread_id, on));
     await afterWrite(ids(outcomes));
     host.sortPriority();
     finish(
-      'priority-remove',
+      on ? 'priority-add' : 'priority-remove',
       outcomes,
       undoWith(outcomes, (o) => {
         const before = (o.value as { before?: InboxPriorityBefore } | undefined)?.before;
-        return before ? inboxApi.priority(o.row.thread_id, { restore: before }) : inboxApi.priority(o.row.thread_id, true);
+        // Held for a computer that is away, it answered nothing: an Add goes back by a Remove, which keeps an earlier one there; a Remove by the add this list held.
+        if (!before && on) return inboxApi.priority(o.row.thread_id, false);
+        return inboxApi.priority(o.row.thread_id, { restore: before ?? { at: added.get(o.row.thread_id) ?? null, off_at: null } });
       }, host.sortPriority),
     );
   };
@@ -405,7 +409,7 @@ export function bulkWrites(host: BulkHost) {
   };
 
   // The window's toasts, live region and writes for the picks' other actions (Combine's tracker, useCombines.ts).
-  return { archive, archiveAll, snooze, markRead, markAllRead, reaskAll, markUnread, star, clearRanking, hidePulls, nudge, host };
+  return { archive, archiveAll, snooze, markRead, markAllRead, reaskAll, markUnread, star, setPriority, hidePulls, nudge, host };
 }
 
 /** With the Combines the window follows (useCombines.ts), which the picks' Combine… starts. */

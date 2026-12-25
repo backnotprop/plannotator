@@ -275,9 +275,9 @@ test('the link is the Inbox one address plus #thread=, and the items follow the 
   expect(rowMenuActions({ ...read, read_at: '2026-10-20T00:00:00Z', sent: { at: '2026-10-20T00:00:00Z' } } as typeof base, true)).toEqual(['copy-thread', 'copy-link', 'copy-id', 'mark-unread', 'archive']);
   expect(rowMenuActions({ ...read, resolved_at: '2026-10-20T00:00:00Z' }, true)).toEqual(['copy-thread', 'copy-link', 'copy-id']);
   expect(rowMenuActions(read, false)).toEqual(['copy-thread', 'copy-link', 'copy-id', 'archive']);
-  // Clear its ranking right after Star, on a ranked row only.
+  // The Priority item right after Star: Add, or Remove on a row in it; none on an archived row, nor from an Inbox that keeps no Priority.
   const out = { ...base, priority: null } as typeof base;
-  expect(rowMenuActions(out, true, false)).toEqual(['pin', 'copy-thread', 'copy-link', 'copy-id', 'read', 'archive']);
+  expect(rowMenuActions(out, true, false)).toEqual(['pin', 'priority-add', 'copy-thread', 'copy-link', 'copy-id', 'read', 'archive']);
   expect(rowMenuActions({ ...out, ranked: true as const }, true, true)).toEqual(['unpin', 'priority-remove', 'copy-thread', 'copy-link', 'copy-id', 'read', 'archive']);
 });
 
@@ -285,7 +285,7 @@ test.skipIf(!hasDom)('a right-click opens the menu on that row, without opening 
   await renderApp();
   await openMenu(ids.waiting);
   // No tag used yet in this Inbox: Add tag waits in the thread's ⋯ (tagsHiddenUntilUsed.test.tsx).
-  expect(items()).toEqual(['Open in its own tab', 'Select', 'Star thread', 'Rename thread…', 'Copy thread', 'Copy link', 'Copy thread ID', 'Snooze', 'Mark read', 'Archive']);
+  expect(items()).toEqual(['Open in its own tab', 'Select', 'Star thread', 'Add to Priority', 'Rename thread…', 'Copy thread', 'Copy link', 'Copy thread ID', 'Snooze', 'Mark read', 'Archive']);
   expect(menu()!.querySelector('[role="separator"]')).not.toBeNull();
   // The row keeps a muted background while its menu is open; nothing opened, nothing selected.
   expect(rowWrap(ids.waiting)!.hasAttribute('data-menu')).toBe(true);
@@ -348,7 +348,7 @@ test.skipIf(!hasDom)('Mark read leaves the row in place, read, with its toast; t
   await until(() => !!rowButton(ids.waiting), 'the row');
   await openMenu(ids.waiting);
   // No Move back (the owner, 2026-12-01): Mark unread is the way back to the top.
-  expect(items()).toEqual(['Open in its own tab', 'Select', 'Star thread', 'Rename thread…', 'Copy thread', 'Copy link', 'Copy thread ID', 'Snooze', 'Mark unread', 'Archive']);
+  expect(items()).toEqual(['Open in its own tab', 'Select', 'Star thread', 'Add to Priority', 'Rename thread…', 'Copy thread', 'Copy link', 'Copy thread ID', 'Snooze', 'Mark unread', 'Archive']);
   const before = JSON.parse((await loopback(`/api/inbox/threads/${ids.waiting}`)).text) as { thread: { messages: { questions?: { state: string }[] }[] } };
   await choose('mark-unread');
   expect(posted.some((p) => p.path === `/api/inbox/threads/${ids.waiting}/mark-unread`)).toBe(true);

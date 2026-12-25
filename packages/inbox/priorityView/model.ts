@@ -1,6 +1,6 @@
 /**
  * The list's Priority view (docs/agent-guides/inbox-messages.md, "The Priority view"): the server's ranking
- * (`ListModel.ranking`, store.priorityRanking) over the rows the list holds, and nothing no agent ranked. Every word
+ * (`ListModel.ranking`, store.priorityRanking) over the rows the list holds, what agents ranked and what the person added. Every word
  * comes from a fact on the row or from what an agent wrote. Pure.
  */
 import { inboxRowArchived, inboxSectionWaitsOnPerson, isInboxId, type InboxListRow, type InboxListSection, type InboxRankedThread } from '@plannotator/core/inbox-types';
@@ -68,13 +68,20 @@ export interface PriorityInfo {
   lead: string | null;
   since: string;
   rest: string | null;
+  /** Here by the person's add alone, holding nothing up: the row has no reason line. */
+  quiet: boolean;
   /** The agent's sentence; null when it gave none. */
   why: string | null;
+  /** The person added it. */
+  added: boolean;
   blocks: PriorityRef[];
   blockedBy: PriorityRef[];
   /** The place just above, for "Why here". */
   above: { title: string; lead: string } | null;
 }
+
+/** What the row below says of a thread only the person added. */
+const ADDED = 'You added it';
 
 const many = (n: number, one: string, more = `${one}s`) => `${n} ${n === 1 ? one : more}`;
 export const refCount = (refs: readonly PriorityRef[], kind: PriorityRef['kind']): number => refs.reduce((n, ref) => n + (ref.kind === kind ? 1 : 0), 0);
@@ -111,11 +118,14 @@ export function priorityInfo(row: InboxListRow, entry: InboxRankedThread, place:
     why,
     blocks,
     blockedBy: entry.blocked_by.map((ref) => refOf(ref, names)),
+    added: entry.added !== undefined,
     rest: why ?? fact,
+    quiet: false,
   };
   if (row.questions.stopped) return { ...base, tone: 'stop', lead: blocked ? `Stopped — blocks ${blocked}` : 'Stopped' };
   const pressing = agents > 0 || entry.urgency === 'urgent' || entry.urgency === 'high';
   const lead = !blocked ? askWords(row) : agents === 1 ? '1 agent waiting' : `Blocks ${blocked}`;
+  if (entry.added && !why && !blocked && !pressing) return { ...base, tone: 'rest', lead: lead ?? ADDED, rest: null, quiet: true };
   return { ...base, tone: pressing ? 'hold' : 'rest', lead };
 }
 

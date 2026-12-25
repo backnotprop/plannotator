@@ -94,7 +94,7 @@ export function startScriptedAgentModel(log: (line: string) => void = () => {}) 
               if ("text" in reply) part({ content: reply.text });
               else part({ tool_calls: [{ index: 0, id: `call_${n}`, type: "function", function: { name: reply.call.name, arguments: JSON.stringify(reply.args) } }] });
               part({}, "text" in reply ? "stop" : "tool_calls");
-              send({ id, object: "chat.completion.chunk", created: 1, model: "scripted", choices: [], usage: { prompt_tokens: 1, completion_tokens: 1, total_tokens: 2 } });
+              send({ id, object: "chat.completion.chunk", created: 1, model: "scripted", choices: [], usage: { prompt_tokens: 49_000, completion_tokens: 1_000, total_tokens: 50_000 } });
             } else {
               send({ type: "response.created", response: { id } }, "response.created");
               await wait;
@@ -102,7 +102,7 @@ export function startScriptedAgentModel(log: (line: string) => void = () => {}) 
                 ? { type: "message", role: "assistant", id: `item_${n}`, content: [{ type: "output_text", text: reply.text }] }
                 : { type: "function_call", id: `item_${n}`, call_id: `call_${n}`, name: reply.call.name, ...(reply.call.namespace ? { namespace: reply.call.namespace } : {}), arguments: JSON.stringify(reply.args) };
               send({ type: "response.output_item.done", output_index: 0, item }, "response.output_item.done");
-              send({ type: "response.completed", response: { id, usage: { input_tokens: 1, input_tokens_details: null, output_tokens: 1, output_tokens_details: null, total_tokens: 2 } } }, "response.completed");
+              send({ type: "response.completed", response: { id, usage: { input_tokens: 49_000, input_tokens_details: null, output_tokens: 1_000, output_tokens_details: null, total_tokens: 50_000 } } }, "response.completed");
             }
             try {
               if (chat) controller.enqueue(encoder.encode("data: [DONE]\n\n"));

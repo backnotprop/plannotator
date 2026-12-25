@@ -249,10 +249,10 @@ test.skipIf(!hasDom)("an agent started in T3 Code: Rex's words with T3 Code's na
   expect(host!.querySelector('[data-run-retry]')).toBeNull();
   expect(host!.querySelector('[data-run-open]')).toBeNull();
   expect(host!.querySelector('[data-run-stop]')).toBeNull();
-  // T3 Code not open, or it said no: in the background, with Stop, and the line says why.
+  // T3 Code not open, or it said no: in the background, and the line says why (Stop is in the ⋯).
   await redraw(threadOf(null), { ...RUN, state: 'working', t3: { unavailable: true } } as InboxRun);
   expect(host!.querySelector('[data-run-t3-away]')!.textContent).toBe("T3 Code isn't open on this computer, so it started in the background.");
-  expect(host!.querySelector('[data-run-stop]')).not.toBeNull();
+  expect(host!.querySelector('[data-run-stop]')).toBeNull();
   await redraw(threadOf(null), { ...RUN, state: 'working', t3: { refused: true } } as InboxRun);
   expect(host!.querySelector('[data-run-t3-refused]')!.textContent).toBe("T3 Code didn't start a thread for it, so it started in the background.");
   // What T3 refused, when it said.
