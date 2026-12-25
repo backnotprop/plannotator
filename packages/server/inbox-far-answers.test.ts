@@ -63,7 +63,7 @@ describe("an agent's answer in another computer's thread", () => {
     expect(new Set(keys).size).toBe(2);
     // The same session again with the same words: the first send's answer, nothing sent again.
     const again = await farAgentReply(deps, { body: "The order holds.", reply_to: THREAD, agent_session: "ses_one", idempotency_key: "reply-1" }, next, undefined);
-    expect(again!.text).toBe("Wrote: The order holds.");
+    expect(again!.text).toBe("Already sent.\nWrote: The order holds.");
     expect(sent).toHaveLength(2);
     await expect(farAgentReply(deps, { body: "Something else.", reply_to: THREAD, agent_session: "ses_one", idempotency_key: "reply-1" }, next, undefined)).rejects.toMatchObject({ code: "idempotency_key_reused" });
     expect(sent).toHaveLength(2);
@@ -114,7 +114,7 @@ describe("an agent's answer in another computer's thread", () => {
     expect(sentOld!.structured).toMatchObject({ answered_in_reply_not_marked: true });
     older.deps.answersInReply = () => true;
     const again = await farAgentReply(older.deps, { body: "Got it.", reply_to: THREAD, agent_session: "ses_one", idempotency_key: "a-1", answered_in_reply: answered }, next, undefined);
-    expect(again!.text).toBe(sentOld!.text);
+    expect(again!.text).toBe(`Already sent.\n${sentOld!.text}`);
     expect(older.sent).toHaveLength(1);
   });
 

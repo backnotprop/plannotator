@@ -8,7 +8,8 @@
  * refuse held for hours before it says so; the words-only path changed; an older computer's answer held.
  */
 import { describe, expect, test } from "bun:test";
-import { chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, truncateSync, writeFileSync } from "node:fs";
+import { INBOX_CALL_TIMEOUT_MS } from "@plannotator/shared/inbox/connection";
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, rmSync, truncateSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { INBOX_UPLOAD_MAX_BYTES, type InboxAttachment } from "@plannotator/core/inbox-types";
@@ -16,7 +17,7 @@ import { inboxBlobPath, inboxBlobsDir, recordInboxAttachments } from "@plannotat
 import { inboxDir } from "@plannotator/shared/inbox/schema";
 import { InboxStore } from "@plannotator/shared/inbox/store";
 import { listInboxUploads, sweepInboxUploads } from "@plannotator/shared/inbox/uploads";
-import { farAgentReply, FAR_REPLY_WORDS, readFarFiles, type FarReplyDeps } from "./inbox-mcp-far-reply";
+import { farAgentReply, FAR_REPLY_WORDS, heldFarReplies, readFarFiles, type FarReplyDeps } from "./inbox-mcp-far-reply";
 import { rawCommandKeyRefusal } from "./inbox-devices";
 import { InboxOutbox, OUTBOX_MAX_SERVER_ERRORS, outboxWaitsForFiles, type OutboxEntry } from "./inbox-outbox";
 import { holdOutboxFiles, outboxHeldUploadsOnDisk, sendWithFiles } from "./inbox-outbox-files";
@@ -233,7 +234,7 @@ describe("an answer with files for a computer that is away", () => {
     expect((entry.answer as { text: string }).text).toBe("Wrote: See ![shot](shot.png). [# Notes v1\n | png-bytes-v1]");
     // The agent's retry is the first send's answer: nothing goes again.
     const again = await farAgentReply(deps, { body: "See ![shot](shot.png).", reply_to: THREAD, agent_session: "ses_one", idempotency_key: "f1", attachments: ["notes.md"] }, next, folder);
-    expect(again!.text).toBe("Wrote: See ![shot](shot.png). [# Notes v1\n | png-bytes-v1]");
+    expect(again!.text).toBe("Already sent with its first files; to add other files, send a new message with only those files, without this key.\nWrote: See ![shot](shot.png). [# Notes v1\n | png-bytes-v1]");
     expect(await back()).toBe("empty");
     expect(door.uploadTries()).toBe(2);
     expect(door.replies).toHaveLength(2);
@@ -617,14 +618,160 @@ describe("its files at that computer's door", () => {
     const result = await farAgentReply(deps, sent, next, folder);
     expect(result!.text).toBe(`${FAR_REPLY_WORDS.held(THREAD, "Studio")} NEXT`);
     expect(door.replies).toEqual([]);
-    await drained();
+    const first = drained();
+    // An agent that heard nothing (Claude Code before 2.1.333 ends the call after 30 s) sends it again with its key meanwhile.
+    await farAgentReply(deps, sent, next, folder);
+    await Promise.all([first, drained()]);
     expect(door.replies).toHaveLength(1);
     expect(only(outbox).state).toBe("delivered");
-    // Codex's MCP tool limit is 60 s by default: the agent's wait with files stays well under it, with time to spare.
-    expect(waits[0]!).toBeLessThanOrEqual(60_000 - 15_000);
+    // The agent's wait with files stays well under what its call waits, with time to spare.
+    expect(waits[0]!).toBeLessThanOrEqual(INBOX_CALL_TIMEOUT_MS / 2);
     const again = await farAgentReply(deps, sent, next, folder);
-    expect(again!.text).toStartWith("Wrote: Later.");
+    expect(again!.text).toStartWith("Already sent with its first files; to add other files, send a new message with only those files, without this key.\nWrote: Later.");
     expect(door.replies).toHaveLength(1);
     expect(door.uploads.size).toBe(1);
   });
+});
+
+describe("an answer given up for good", () => {
+  const sent = { body: "See ![shot](shot.png).", reply_to: THREAD, agent_session: "ses_one", idempotency_key: "p1", attachments: ["notes.md"] };
+  const shown = (outbox: InboxOutbox, name: string | null = "Studio") => heldFarReplies(outbox.answers(), () => name, [THREAD], "ses_one");
+  const park = async (back: () => Promise<string>) => {
+    for (let i = 0; i < OUTBOX_MAX_SERVER_ERRORS; i++) await back();
+  };
+
+  test("five server errors: its agent hears it was not delivered, and the same key sends it again, its file gone from the folder meanwhile", async () => {
+    let broken = true;
+    const door = studioDoor({ reply: () => (broken ? Response.json({ error: "Internal error." }, { status: 500 }) : undefined) as never });
+    const { deps, outbox, state, back } = laptop(door);
+    const folder = workFolder();
+    await farAgentReply(deps, sent, next, folder);
+    for (let i = 1; i < OUTBOX_MAX_SERVER_ERRORS; i++) await back();
+    expect(shown(outbox)[0]!.failed).toBeUndefined();
+    await expect(farAgentReply(deps, sent, next, folder)).rejects.toMatchObject({ code: "not_delivered", message: expect.stringContaining("idempotency_key p1.") });
+    expect(shown(outbox)).toEqual([expect.objectContaining({ key: "p1", failed: expect.stringContaining("may have arrived") })]);
+    // Studio is well again, and the agent's folder is cleaned up.
+    broken = false;
+    rmSync(join(folder, "notes.md"));
+    state.online = true;
+    const again = await farAgentReply(deps, sent, next, folder);
+    expect(again!.text).toContain("Wrote: See ![shot](shot.png). [# Notes v1\n | png-bytes-v1]");
+    expect(door.replies).toHaveLength(1);
+    expect(shown(outbox)).toEqual([]);
+    expect(outbox.notices()).toEqual([]);
+  });
+
+  test("refused while its agent was away: shown with the reason, and the same key asks again instead of hearing the kept refusal", async () => {
+    // As that computer's door: what it refused under a request key, it answers under that key for good.
+    const kept = new Set<string>();
+    let full = true;
+    const door = studioDoor({
+      reply: ((body: { idempotency_key: string }) => {
+        if (full) kept.add(body.idempotency_key);
+        return kept.has(body.idempotency_key) ? Response.json({ code: "thread_full", error: "The thread\u001b[2J is full." }, { status: 409 }) : undefined;
+      }) as never,
+    });
+    const { deps, outbox, state, back } = laptop(door);
+    const words = { ...sent, body: "Words.", attachments: undefined };
+    await farAgentReply(deps, words, next, undefined);
+    await back();
+    expect(shown(outbox)).toEqual([{ machine: "Studio", body: "Words.", queued_at: expect.any(String), failed: "Studio refused it: The thread is full. Sent again as it is, it would be refused again: change what the reason names and send that as a new message, or start a new thread." }]);
+    full = false;
+    state.online = true;
+    expect((await farAgentReply(deps, words, next, undefined))!.text).toStartWith("Wrote: Words.");
+    expect(door.replies).toHaveLength(1);
+    // The message's own key stays: had it landed the first time, that computer would answer with the first one.
+    expect(door.replies[0]!.args.idempotency_key).toMatch(/^far:/);
+  });
+
+  test("only the picture its words show is gone: the first send's copies go; with those gone too, it is refused by the file's name", async () => {
+    let broken = true;
+    const door = studioDoor({ reply: () => (broken ? Response.json({ error: "Internal error." }, { status: 500 }) : undefined) as never });
+    const { deps, outbox, state, back } = laptop(door);
+    const folder = workFolder();
+    await farAgentReply(deps, sent, next, folder);
+    await park(back);
+    rmSync(join(folder, "shot.png"));
+    broken = false;
+    state.online = true;
+    const again = await farAgentReply(deps, sent, next, folder);
+    expect(again!.text).toBe("It carries the copies of its files kept from the first send.\nWrote: See ![shot](shot.png). [# Notes v1\n | png-bytes-v1]");
+
+    const other = { ...sent, idempotency_key: "p2" };
+    writeFileSync(join(folder, "shot.png"), "png-bytes-v1");
+    broken = true;
+    state.online = false;
+    await farAgentReply(deps, other, next, folder);
+    await park(back);
+    outbox.dismiss(outbox.list(STUDIO).find((e) => e.state === "parked")!.key);
+    rmSync(join(folder, "shot.png"));
+    broken = false;
+    state.online = true;
+    await expect(farAgentReply(deps, other, next, folder)).rejects.toMatchObject({ code: "validation_error", message: expect.stringContaining("shot.png: no such file any more") });
+    expect(door.replies).toHaveLength(1);
+    // Put back, with a changed file: it goes, and says so.
+    writeFileSync(join(folder, "shot.png"), "png-bytes-v2");
+    expect((await farAgentReply(deps, other, next, folder))!.text).toStartWith("It carries its files as they are now, not as first sent.\nWrote:");
+  });
+
+  test.each(["gone", "new"])("its computer stored it and then failed: sent again, with a picture %s since, it is there once", async (change) => {
+    // That computer's own store: one message per key, and other words under that key are refused.
+    const studio = InboxStore.open(temp("studio"));
+    const project = studio.ensureProject({ name: "shop", root: temp("shop") });
+    const author = { kind: "agent" as const, host: "codex", session: "ses_one", name: "Codex" };
+    const root = studio.sendMessage({ project_id: project.id, author, body: "Root." }).message;
+    let broken = true;
+    const door = studioDoor({
+      reply: ((body: { args: { body: string; idempotency_key: string } }) => {
+        try {
+          const { replayed } = studio.sendMessage({ project_id: project.id, author, body: body.args.body, reply_to: root.id, idempotency_key: body.args.idempotency_key });
+          return broken ? Response.json({ error: "Internal error." }, { status: 500 }) : Response.json({ text: replayed ? "Already sent there." : "Sent there.", structured: { replayed } });
+        } catch (error) {
+          return Response.json({ code: (error as { code?: string }).code, error: String(error) }, { status: 400 });
+        }
+      }) as never,
+    });
+    const { deps, state, back } = laptop(door);
+    const folder = workFolder();
+    // Its name here is not the one it goes under, so the words that go differ from the ones the agent wrote.
+    mkdirSync(join(folder, "a"));
+    mkdirSync(join(folder, "b"));
+    writeFileSync(join(folder, "a", "shot.png"), "one");
+    if (change === "gone") writeFileSync(join(folder, "b", "shot.png"), "two");
+    const two = { ...sent, body: "![one](a/shot.png) ![two](b/shot.png)", attachments: undefined };
+    await farAgentReply(deps, two, next, folder);
+    await park(back);
+    if (change === "gone") rmSync(join(folder, "b", "shot.png"));
+    else writeFileSync(join(folder, "b", "shot.png"), "two");
+    broken = false;
+    state.online = true;
+    expect((await farAgentReply(deps, two, next, folder))!.text).toBe("Already sent there.");
+    expect(studio.threadMessageIds(root.id)).toHaveLength(2);
+  });
+
+  test("its computer is no longer linked: still shown to its agent", async () => {
+    const { deps, outbox } = laptop(studioDoor());
+    await farAgentReply(deps, sent, next, workFolder());
+    outbox.dropMachine(STUDIO, "Studio");
+    const [lost] = shown(outbox, null);
+    expect(lost!.failed).toBe("Studio is no longer linked to this computer. It can't be sent there: tell the person, or write in a thread on this computer.");
+    expect(lost!.key).toBeUndefined();
+    // Linked again: now its key can send it.
+    expect(shown(outbox)).toEqual([expect.objectContaining({ key: "p1", failed: expect.stringContaining("send it unchanged with idempotency_key p1") })]);
+  });
+});
+
+test("sent again while it waits, with its files gone or others named: it hears that the first ones go", async () => {
+  const door = studioDoor();
+  const { deps, outbox, back } = laptop(door);
+  const folder = workFolder();
+  const sent = { body: "See ![shot](shot.png).", reply_to: THREAD, agent_session: "ses_one", idempotency_key: "o1", attachments: ["notes.md"] };
+  await farAgentReply(deps, sent, next, folder);
+  rmSync(join(folder, "notes.md"));
+  rmSync(join(folder, "shot.png"));
+  const again = await farAgentReply(deps, { ...sent, attachments: ["other.md"], steps: ["One"] }, next, folder);
+  expect(again!.text).toContain("It waits with its first files and steps; to add others, send a new message with only those, without this key.");
+  expect(only(outbox).files).toHaveLength(2);
+  await back();
+  expect(door.replies).toHaveLength(1);
 });
