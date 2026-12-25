@@ -845,7 +845,7 @@ export const INBOX_CARD_GUIDE = [
   "Why: a week less notice costs little; a dead link costs trust.",
   ":::",
   "",
-  "Pictures: `Shows: ![Today](path) <what to look at>`; in a choice, `- [ ] A · Label — ![Label](path) what changes`. When true: `Holds up: <work that waits>`, `Stopped: <why you can't go on>`. `:::question-multi` takes several picks, `:::question-text` free text. Never add an Other choice. More lines (Pros/Cons, Before/After, Details, tables, Replaces): `plannotator inbox --help questions` (MCP: `inbox_help`, topic `questions`).",
+  "Pictures: `Shows: ![Today](path) <what to look at>`; in a choice, `- [ ] A · Label — ![Label](path) what changes`. When true: `Holds up: <work that waits>`, `Stopped: <why you can't go on>`. `:::question-multi` takes several picks, `:::question-text` free text. Choices stay in their natural order, the recommended one never moved first; never add an Other choice. More lines (Pros/Cons, Before/After, Details, tables, Replaces): `plannotator inbox --help questions` (MCP: `inbox_help`, topic `questions`).",
 ].join('\n')
 
 /** Every block the person acts on besides a question, in short; the syntax is in `plannotator inbox --help`. */
