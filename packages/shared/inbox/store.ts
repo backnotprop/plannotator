@@ -289,7 +289,7 @@ import {
   type InboxCardWire,
 } from "@plannotator/core/inbox-types";
 import { correctedSteps, correctionWords, keepCorrections, type StepCorrection } from "./step-corrections";
-import { askSourceOf, askWritesOf, markedAsk, writtenAsk } from "./thread-asks";
+import { askMarkTold, askSourceOf, askWritesOf, markedAsk, writtenAsk } from "./thread-asks";
 import { inboxAskReader, inboxStepsAddress, inboxStepsLeftOpen, isInboxAskRecord, isInboxStepsRecord, normalizeInboxSteps, sameInboxSteps, type InboxAsk, type InboxSteps } from "@plannotator/core/inbox-types";
 import {
   INBOX_THREAD_PULLS_MAX,
@@ -2226,7 +2226,6 @@ export class InboxStore {
     this.records.trim();
     if (full) {
       this.repairUnsentAnswers();
-      this.dropLeftAsks();
       this.loadPins();
       this.loadArtifactPins();
       this.loadSnoozes();
@@ -13907,9 +13906,9 @@ export class InboxStore {
   //
   // Silent, as steps: nothing that routes, lists, counts unread or notifies reads them.
 
-  /** A thread's asks, in the order they were made. */
+  /** A thread's asks, in the order they were made. None when its thread is not there: the lines stay as they are. */
   threadAsks(threadId: string): InboxAsk[] {
-    return [...(this.asksByThread.get(this.messageThread(threadId) ?? threadId)?.values() ?? [])];
+    return [...(this.asksByThread.get(this.messageThread(threadId) ?? "")?.values() ?? [])];
   }
 
   private writeAsk(ask: InboxAsk): void {
@@ -13978,21 +13977,9 @@ export class InboxStore {
 
   /** The person's marks `reader` (inboxAskReader) has not heard of, told now: each reader is handed each once. */
   takeAskMarks(threadId: string, reader: string): InboxAsk[] {
-    const told = this.threadAsks(threadId).filter((ask) => ask.mark && !ask.mark.told.includes(reader));
-    for (const ask of told) this.writeAsk({ ...ask, mark: { ...ask.mark!, told: [...ask.mark!.told, reader] } });
+    const told = this.threadAsks(threadId).filter((ask) => ask.mark && !askMarkTold(ask.mark, reader));
+    for (const ask of told) this.writeAsk({ ...ask, mark: { ...ask.mark!, told: [...(ask.mark!.told ?? []), reader] } });
     return told;
-  }
-
-  /** An older Inbox that deleted a thread left its asks behind, as it does not know the file: they go now. */
-  private dropLeftAsks(): void {
-    const left = new Map<InboxProject, Set<string>>();
-    for (const [threadId, asks] of this.asksByThread) {
-      if (this.records.find("message", threadId) >= 0) continue;
-      this.asksByThread.delete(threadId);
-      const project = this.projectsById.get([...asks.values()][0]!.project_id);
-      if (project) left.set(project, (left.get(project) ?? new Set()).add(threadId));
-    }
-    for (const [project, threads] of left) this.writeAfterLoad(() => this.log.deleteThreads(project, threads, new Set(), this.seq, (file, offsetOf) => this.records.relocateFile(file, offsetOf)));
   }
 
   // ─────────────────────────── a thread's PRs ───────────────────────────

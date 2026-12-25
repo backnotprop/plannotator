@@ -70,7 +70,7 @@ import { repliesOfShownAnswers, repliesOfWindowAnswers } from "./inbox-mcp-read-
 import { registerInboxSearchTool } from "./inbox-mcp-search";
 import { registerInboxCardTool } from "./inbox-mcp-cards";
 export { INBOX_BOARD_OFF_TEXT } from "./inbox-mcp-cards";
-import { SENT_ASKS_FIELD, type AskThreadHolder, saveSentAsks, threadAsksText, unloggedAsksText } from "./inbox-mcp-asks";
+import { askMarksShown, SENT_ASKS_FIELD, type AskThreadHolder, saveSentAsks, threadAsksText, unloggedAsksText } from "./inbox-mcp-asks";
 import { checkStepsInput, INBOX_STEPS_OFF_TEXT, type InboxStepsMcpContext, registerInboxStepsTool, rowSteps, STEPS_FIELD, stepsAgent, stepsProgressText, threadStepsText, waitingAloneLine } from "./inbox-mcp-steps";
 export { INBOX_STEPS_OFF_TEXT } from "./inbox-mcp-steps";
 import { fail, guarded, ok, okComplete, PROJECT_PATH_DESCRIPTION, type ToolResult } from "./inbox-mcp-result";
@@ -383,6 +383,8 @@ export interface InboxMcpContext extends InboxSnoozeMcpContext, InboxRenameMcpCo
   stepsOn?: () => boolean;
   /** Whose thread it is, when a coordinator is in it (inbox-mcp-asks.ts). */
   askHolder?: AskThreadHolder;
+  /** A linked computer's send that went out after its agent stopped waiting (inbox-far-send.ts). */
+  unheard?: boolean;
   /** An agent's asks for a linked machine's thread (inbox-mcp-steps.ts). */
   asksOnMachine?: InboxStepsMcpContext["asksOnMachine"];
   /** A coordinator follows threads here, from this computer or a linked one: send_message takes `look` (inbox-looks.ts). */
@@ -1632,7 +1634,7 @@ export function createInboxMcpServer(context: InboxMcpContext): McpServer {
           : store.setThreadSteps({ thread_id: String(sent.structured.thread_id), agent: stepsAgent(input, subagent), steps: withSteps }).record;
         const stepsLine = checklist === undefined ? "" : checklist?.steps.length ? ` Steps saved: ${stepsProgressText(checklist)}.${waitingAloneLine(store, checklist.thread_id, checklist.steps)}` : " Steps cleared.";
         const askThread = String(sent.structured.thread_id);
-        const asksLine = sent.replayed || !context.stepsOn?.() ? "" : saveSentAsks(store, context.askHolder, { thread_id: askThread, agent: stepsAgent(input, subagent), asks: withAsks, reply_to: input.reply_to ? ownMessageId(store, input.reply_to) : null, answer: String(sent.structured.message_id) });
+        const asksLine = sent.replayed || !context.stepsOn?.() ? "" : saveSentAsks(store, context.askHolder, { thread_id: askThread, agent: stepsAgent(input, subagent), asks: withAsks, reply_to: input.reply_to ? ownMessageId(store, input.reply_to) : null, answer: String(sent.structured.message_id), unheard: context.unheard });
         // The PRs join the thread the message landed in; the sender is in it now. A refusal here (the thread's
         // 20) never undoes the send: the result says so. Not on a replay (the first answer stands).
         let pullsLine = "";
@@ -1800,7 +1802,7 @@ export function createInboxMcpServer(context: InboxMcpContext): McpServer {
           return answer;
         };
         const caller = input.agent_session?.trim();
-        const far = await farThreadRead(context, { ...input, ...(caller ? { reader: inboxAskReader(caller, subagentCaller(context, ctx, caller)) } : {}) }, wholeTo);
+        const far = await farThreadRead(context, { ...input, ...(caller && context.quietReaders?.().has(caller) !== true ? { reader: inboxAskReader(caller, subagentCaller(context, ctx, caller)) } : {}) }, wholeTo);
         if (far) return far;
         const threadId = threadOf(store, input);
         if (threadId) {
@@ -1857,7 +1859,7 @@ export function createInboxMcpServer(context: InboxMcpContext): McpServer {
           }
           // The thread's steps (approval "inbox-thread-steps"), the reader's own first: only while the person has steps on.
           const steps = context.stepsOn?.() ? threadStepsText(store, threadId, reader, context.sessionName, subagent ? `${reader}.${subagent.id}` : undefined).concat(threadAsksText(store, threadId)) : [];
-          if (reader && context.stepsOn?.() && context.quietReaders?.().has(reader) !== true) store.takeAskMarks(threadId, inboxAskReader(reader, subagent));
+          if (reader && context.stepsOn?.() && context.quietReaders?.().has(reader) !== true) askMarksShown(store, threadId, inboxAskReader(reader, subagent));
           const lists = steps.length > 0 ? { steps: store.threadSteps(threadId).map(({ agent, steps: list, updated_at }) => ({ agent, steps: list, updated_at })) } : {};
           // The thread's PRs (approval "inbox-pr-binding"), after its open questions: with who added each, and what was removed lately.
           const pulls = threadPullsText(context, threadId, reader);

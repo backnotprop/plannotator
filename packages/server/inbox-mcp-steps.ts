@@ -189,9 +189,12 @@ export function registerInboxStepsTool(server: McpServer, context: InboxStepsMcp
         const known = new Set(root ? context.store.threadAsks(root).map((ask) => ask.key) : []);
         // A linked machine's thread: whether a key is new is that machine's to say.
         if (input.asks) askWritesOf(input.asks, (key) => (root ? known.has(key) : true));
+        const far = root || input.asks === undefined ? null : await context.asksOnMachine?.(named, { agent, asks: input.asks });
+        if (far) {
+          const checklist = input.steps === undefined ? "" : ` Your steps were not saved: put them on your next send_message there, with reply_to ${named}.`;
+          return okComplete(`${far.held ?? `${far.text || "No asks given."} The thread is on ${far.name}.`}${checklist} Nothing was sent to the person.`, { thread_id: named, machine: far.machine, ...(far.held ? { held: far.held } : {}) });
+        }
         if (input.steps === undefined) {
-          const far = root ? null : await context.asksOnMachine?.(named, { agent, asks: input.asks });
-          if (far) return okComplete(far.held ?? `${far.text || "No asks given."} The thread is on ${far.name}. Nothing was sent to the person.`, { thread_id: named, machine: far.machine, ...(far.held ? { held: far.held } : {}) });
           if (!root) throw new InboxError("thread_not_found", `No thread or message ${named}.`, { field: "thread_id" });
           return okComplete(`${saveAsks(context.store, context.askHolder, { thread_id: root, agent, asks: input.asks }).trim() || "No asks given."} Nothing was sent to the person.`, { thread_id: root, asks: context.store.threadAsks(root) });
         }

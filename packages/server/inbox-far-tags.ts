@@ -75,6 +75,8 @@ export interface FarReplyInput {
   args: Record<string, unknown>;
   /** Its computer's pairing makes it the person's assistant (inbox-assistant-relay.ts): the pairing's name. */
   assistant?: { name: string };
+  /** It went out after its agent stopped waiting for the answer (inbox-outbox.ts `unheard`). */
+  unheard?: boolean;
 }
 
 /**
@@ -346,7 +348,7 @@ export function createInboxFarTags(deps: FarTagsDeps) {
     // Only from a paired cloud session of the assistant's kind: any other sender's claim is dropped, an ordinary send.
     const claimed = body.assistant && typeof body.assistant === "object" ? shortText((body.assistant as { name?: unknown }).name, 60) : null;
     const assistant = claimed && isInboxCloudSession(body.session) && sender === INBOX_CLOUD_HOSTS["chatgpt-dot"] ? claimed : null;
-    return deps.sendAs({ machine, machine_name: deps.nameOf(machine), session: body.session as string, host: sender, name: shortText(body.name, 80), args, ...(assistant ? { assistant: { name: assistant } } : {}) });
+    return deps.sendAs({ machine, machine_name: deps.nameOf(machine), session: body.session as string, host: sender, name: shortText(body.name, 80), args, ...(assistant ? { assistant: { name: assistant } } : {}), ...(body.unheard === true ? { unheard: true } : {}) });
   };
 
   /** `POST far-delivered` from `machine`: its session took the wake of `reply_id`, or the turn it asked `message_id` in ended (`turn_ended`). */

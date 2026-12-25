@@ -29,7 +29,7 @@ import { inboxAgentFetchCommand, inboxAgentFilesOf, openInboxAgentFile, type Age
 import { inboxFullReadLines, windowedThread, windowedThreadText, type ThreadWindowResult } from "./inbox-mcp-read";
 import { FAR_READ_SHOWN_AS, inboxMessageForReader, inboxSentFromReader } from "./inbox-sent-from-reader";
 import { threadPullsText, type InboxPullsMcpContext } from "./inbox-mcp-pulls";
-import { threadAsksText } from "./inbox-mcp-asks";
+import { askMarksShown, threadAsksText } from "./inbox-mcp-asks";
 import { threadStepsText } from "./inbox-mcp-steps";
 import { approvalReadLines } from "./inbox-attachment-approval";
 
@@ -170,7 +170,7 @@ export function agentReadDoorAnswer(host: AgentReadHost, url: URL, reader = ""):
     const steps = host.stepsOn?.() ? threadStepsText(store, threadId, null, host.sessionName).concat(threadAsksText(store, threadId)) : [];
     // The one thing a far read keeps: whom the person's marks on asks were told to.
     const session = url.searchParams.get("session");
-    if (session && session.length <= 200 && host.stepsOn?.()) store.takeAskMarks(threadId, session);
+    if (session && session.length <= 200 && host.stepsOn?.()) askMarksShown(store, threadId, session);
     const pulls = threadPullsText(host, threadId, null);
     // The files the person is asked to approve, read on this computer (it owns the bytes).
     const approvals = approvalReadLines(store, threadId);

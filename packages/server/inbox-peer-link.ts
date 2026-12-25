@@ -1076,12 +1076,15 @@ export class PeerLink {
 
 
   private post = async (entry: OutboxEntry, sendBody: Record<string, unknown>): Promise<OutboxAnswer> => {
+    // Whoever submitted it starts to wait right after `flush`, in the same tick.
+    await null;
+    const unheard = this.options.outbox.unheard(entry);
     try {
       const response = await this.options.transport.request(entry.route, "", {
         method: "POST",
         // A press in the person's window here: the other machine's door hands that on (inbox-devices.ts).
         headers: this.auth({ "Content-Type": "application/json", ...(entry.window ? { [MACHINE_WINDOW_HEADER]: "1" } : {}), ...(entry.sent_from ? { [INBOX_SENT_FROM_HEADER]: entry.sent_from } : {}) }),
-        body: JSON.stringify({ ...sendBody, ...newestAtOf(entry) }),
+        body: JSON.stringify({ ...sendBody, ...newestAtOf(entry), ...(unheard ? { unheard: true } : {}) }),
         signal: AbortSignal.timeout(this.t.sendMs),
       });
       const text = await response.text();

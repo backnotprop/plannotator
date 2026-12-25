@@ -8,7 +8,7 @@ import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "no
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { InboxAuthor } from "@plannotator/core/inbox-types";
-import { ASKS_FILE } from "./schema";
+import { ASKS_FILE, STEPS_FILE } from "./schema";
 import { InboxStore } from "./store";
 
 const roots: string[] = [];
@@ -45,6 +45,7 @@ test("the person's mark stands over each agent until that one is told, line and 
 
   const late = { thread_id: thread, agent: AGENT, asks: [{ key: "berth", state: "complete", now: "Fixed and live" }] };
   expect(store.setThreadAsks(late).kept).toEqual(["berth"]);
+  expect(store.setThreadAsks({ ...late, asks: [{ key: "berth", now: "Fixed and live" }] }).kept).toEqual(["berth"]);
   expect(store.threadAsks(thread)[0]).toMatchObject({ state: "in-progress", now: "Looking again" });
   expect(store.takeAskMarks(thread, "ses_a").map((ask) => ask.key)).toEqual(["berth"]);
   expect(store.takeAskMarks(thread, "ses_a")).toEqual([]);
@@ -53,7 +54,7 @@ test("the person's mark stands over each agent until that one is told, line and 
   expect(store.threadAsks(thread)[0]!.mark).toBeUndefined();
 });
 
-test("an ask links to the person's message only when it can be no other", () => {
+test("an ask links to a message of the person's only when the agent replied to it and it is the only new one", () => {
   const { store, thread, person, agent } = world();
   const first = person("Print the map on one page.");
   const answer = agent("It prints now.", first);
@@ -85,13 +86,22 @@ test("a message is unlogged until an ask is made after it, whoever the agent is;
 
   const file = join(dir, "inbox", "projects", project.key, ASKS_FILE);
   expect(existsSync(file)).toBe(true);
-  const words = readFileSync(file, "utf8");
   next.deleteThread(thread);
   expect(next.threadAsks(thread)).toEqual([]);
   expect(existsSync(file) ? readFileSync(file, "utf8") : "").not.toContain("tide");
+});
 
-  // An older Inbox deletes the thread and leaves the file it does not know.
-  writeFileSync(file, words);
+test("a start never writes for asks: with a thread's first line damaged, its replies, steps and asks stay on disk", () => {
+  const { dir, store, project, thread, open, person } = world();
+  person("Make the tide table readable.");
+  person("And sort the boats.");
+  store.setThreadSteps({ thread_id: thread, agent: AGENT, steps: [{ step: "Bigger type", status: "doing" }] });
+  store.setThreadAsks({ thread_id: thread, agent: AGENT, asks: [{ key: "tide", name: "Readable tide table" }] });
+  const folder = join(dir, "inbox", "projects", project.key);
+  const messages = join(folder, "messages.jsonl");
+  writeFileSync(messages, readFileSync(messages, "utf8").replace("{", "#"));
+  const files = [messages, join(folder, STEPS_FILE), join(folder, ASKS_FILE)];
+  const before = files.map((file) => readFileSync(file, "utf8"));
   expect(open().threadAsks(thread)).toEqual([]);
-  expect(existsSync(file) ? readFileSync(file, "utf8") : "").not.toContain("tide");
+  expect(files.map((file) => readFileSync(file, "utf8"))).toEqual(before);
 });

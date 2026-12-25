@@ -35,6 +35,8 @@ export interface AsksInput {
   asks?: unknown;
   reply_to?: string | null;
   answer?: string | null;
+  /** The agent no longer waits for the result: it hears nothing, so no mark counts as told to it. */
+  unheard?: boolean;
 }
 
 /** Writes a call's asks and says so, led by a space; "" when it carries none and the person marked nothing. Refuses a list that does not read, unless `loose`. */
@@ -54,7 +56,7 @@ export function saveAsks(store: InboxStore, holder: AskThreadHolder | undefined,
       if (wrote.skipped.length > 0) said += ` Asks not saved: ${wrote.skipped.join(" ")} Send them with the steps action.`;
     }
   }
-  const marks = session ? store.takeAskMarks(input.thread_id, inboxAskReader(session, input.agent.kind === "agent" ? input.agent.subagent : null)) : [];
+  const marks = session && !input.unheard ? store.takeAskMarks(input.thread_id, inboxAskReader(session, input.agent.kind === "agent" ? input.agent.subagent : null)) : [];
   return marks.length ? `${said} ${askMarksText(marks, kept)}` : said;
 }
 
@@ -64,6 +66,15 @@ export function saveSentAsks(store: InboxStore, holder: AskThreadHolder | undefi
     return saveAsks(store, holder, { ...input, loose: true });
   } catch (error) {
     return ` Asks not saved (${error instanceof Error ? error.message : String(error)})`;
+  }
+}
+
+/** A read showed the person's marks to `reader`. Never fails the read. */
+export function askMarksShown(store: InboxStore, threadId: string, reader: string): void {
+  try {
+    store.takeAskMarks(threadId, reader);
+  } catch {
+    // Told again with its next call.
   }
 }
 

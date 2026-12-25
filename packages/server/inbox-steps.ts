@@ -173,7 +173,7 @@ export function createInboxStepsRoute(options: {
     if (typeof session !== "string" || !INBOX_SESSION_ID_PATTERN.test(session)) return json({ error: "agent.session: a session id.", code: "validation_error" }, 422);
     const sub = subagent && typeof (subagent as { id?: unknown }).id === "string" ? { id: (subagent as { id: string }).id, name: "" } : null;
     const agent = stepsAgent({ agent_session: session, ...(typeof host === "string" ? { agent_host: host } : {}), ...(typeof name === "string" ? { agent_name: name } : {}) }, sub);
-    return json({ text: saveSentAsks(store, options.askHolder, { thread_id: threadId, agent, asks: body.asks }).trim() });
+    return json({ text: saveSentAsks(store, options.askHolder, { thread_id: threadId, agent, asks: body.asks, unheard: body.unheard === true }).trim() });
   };
 
   /** The person's mark on an ask: `{ key, done }`; or a linked machine's agent's asks: `{ agent, asks }`. */

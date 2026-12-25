@@ -982,6 +982,12 @@ export class InboxOutbox {
     });
   }
 
+  /** An agent's own write in a thread there that nobody here waits for any more: its computer is told the agent hears no answer. */
+  unheard(entry: OutboxEntry): boolean {
+    const agents = entry.route === "agent-reply" || (/^threads\/[^/]+\/asks$/.test(entry.route) && entry.body.agent !== undefined);
+    return agents && !this.waiters.get(entry.key)?.size;
+  }
+
   private settle(entry: OutboxEntry, answer: { status: number; body: unknown }, state: "delivered" | "refused"): OutboxEntry {
     const at = this.now().toISOString();
     return this.save({

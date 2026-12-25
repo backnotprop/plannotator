@@ -39,8 +39,8 @@ export function askWritesOf(value: unknown, known: (key: string) => boolean, loo
 }
 
 /**
- * The person's message a call's new asks came from, only when it can be no other: it came since the agent last wrote, no
- * ask followed it, and the call replies to it. With no reply named, it must be their only one and the thread's first ask.
+ * The person's message a call's new asks came from, as near as can be told: it came since the agent last wrote, no ask
+ * followed it, and the call replies to it (the ask may still be about an older one). With no reply named, it must be their only one and the thread's first ask.
  */
 export function askSourceOf(input: { unlogged: readonly string[]; fresh: readonly string[]; replyTo: string | null; added: number; first: boolean }): string | null {
   const { unlogged, fresh, replyTo } = input;
@@ -48,11 +48,15 @@ export function askSourceOf(input: { unlogged: readonly string[]; fresh: readonl
   return replyTo === fresh[0] || (replyTo === null && input.first && unlogged.length === 1) ? fresh[0]! : null;
 }
 
+/** Whether `reader` was told of the mark. A mark from this file's first version says nobody. */
+export const askMarkTold = (mark: NonNullable<InboxAsk["mark"]>, reader: string): boolean => (mark.told ?? []).includes(reader);
+
 /** The ask after an agent's write, or null: the person marked it otherwise and this agent (`reader`) was not told. */
 export function writtenAsk(before: InboxAsk | null, write: AskWrite, by: { id: string; project_id: string; thread_id: string; agent: Extract<InboxAuthor, { kind: "agent" }>; reader: string; at: string; source: string | null; answer: string | null }): InboxAsk | null {
   const state = write.state ?? before?.state ?? "open";
   const stands = !!before?.mark && before.mark.done === (state === "complete");
-  if (before?.mark && !stands && !before.mark.told.includes(by.reader)) return null;
+  // A line with no state may say it is done all the same.
+  if (before?.mark && (!stands || (write.state === null && write.now)) && !askMarkTold(before.mark, by.reader)) return null;
   const now = write.now === undefined ? (before?.state === state ? before.now : undefined) : (write.now ?? undefined);
   const answer = state !== "complete" ? undefined : before?.state === "complete" ? before.answer_id : (by.answer ?? undefined);
   const source = before ? before.message_id : (by.source ?? undefined);
