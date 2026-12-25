@@ -4,6 +4,7 @@
  * Try again). decisions/readRetry.ts.
  */
 import { expect, test } from 'bun:test';
+import { InboxApiError } from './api';
 import { readWithRetries } from './decisions/readRetry';
 
 function clock() {
@@ -43,4 +44,13 @@ test('every try failed: the card is told once, never left reading', async () => 
   await settle();
   expect(seen).toEqual(['failed']);
   expect(c.waiting).toHaveLength(0);
+});
+
+test('a thread that is gone is not read on and on', async () => {
+  for (const [code, goesOn] of [['thread_not_found', 0], ['machine_offline', 1]] as const) {
+    const c = clock();
+    readWithRetries(async () => Promise.reject(new InboxApiError(404, code, 'x')), { onRead: () => {}, onFailed: () => {} }, { tries: 1, waitMs: 100, again: () => 'read', timers: c.timers });
+    await settle();
+    expect(c.waiting).toHaveLength(goesOn);
+  }
 });

@@ -1150,6 +1150,8 @@ packages/review-editor/workspace/ReviewWorkspace.test.tsx
 packages/review-editor/workspace/JumpHistoryFloat.test.tsx
 packages/ui/components/settings/SemanticDiffsTab.test.tsx
 packages/ui/components/settings/ReviewSettingsPage.test.tsx
+packages/inbox/data/keptThreads.test.tsx
+packages/inbox/coordinator/staleCopyReaders.test.tsx
 packages/inbox/data/queries/heldThreadOpen.test.tsx
 packages/inbox/data/queries/threadFilesOrder.test.tsx
 packages/inbox/data/queries/threadFilesReads.test.tsx

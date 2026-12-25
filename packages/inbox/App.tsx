@@ -22,11 +22,11 @@ import { ThemeProvider, useTheme } from '@plannotator/ui/components/ThemeProvide
 import { WarmCodeHighlight } from './components/WarmCodeHighlight';
 import { threadDrawReady } from './threadDrawReady';
 import { QueryClientProvider, useQueryClient } from '@tanstack/react-query';
-import { probedInboxQueryClient } from './data/heldProbe';
+import { useInboxQueryClient } from './data/threadMemory';
 import { useHeldWrites } from './data/heldWrites';
 import { useMachineViews } from './data/machineViews'; import { onOwnLaterNew } from './data/later'; import { isInboxLaterId } from '@plannotator/core/inbox-later';
 import { useArchivedTotal } from './data/archivedTotal';
-import { pruneThreads, readThread, staleMachineThreads, staleThreads } from './data/queries/thread';
+import { pruneThreads, readThread, staleThreads } from './data/queries/thread';
 import { NO_STREAM, createStreamedList } from './data/streamedList';
 import { listCursorOf, listHasRecord, putList, readListTaking, useListModel, type ListCursor } from './data/queries/list';
 import { changeDrafts, heldReplyDrafts, readDrafts, useDrafts } from './data/queries/drafts';
@@ -34,7 +34,7 @@ import { applyDraftList, takeDraftRow } from './data/apply/draft';
 import { applyListRecord } from './data/apply/list';
 import { createRecordPause } from './data/apply/recordPause';
 import { createLookPoster } from './data/actions/seen';
-import { applyStreamRecord, staleMachineRecord } from './data/apply/stream';
+import { applyStreamRecord, outboxDelivered, staleMachineRecord } from './data/apply/stream';
 import { rereadFilesSentElsewhere, threadFilesCanMove } from './data/queries/files';
 import { hearMachines } from './data/machineStates';
 import { useRowWrites, type RowDrawing } from './data/actions/rows';
@@ -1742,8 +1742,8 @@ function Inbox() {
         },
         onOutbox: (entry) => {
           putOutbox(new Map(outboxRef.current).set(entry.key, entry));
-          // Delivered: the reply is in that machine's thread now (its held copies go stale); the open thread shows it there.
-          if (entry.state === 'delivered') void (staleMachineThreads(queryClient, entry.machine), shownReads.onMachines(new Set([entry.machine])));
+          // Delivered: the reply is in that machine's thread now (its record brings it to the held copy, else that copy goes stale); the open thread shows it there.
+          if (outboxDelivered(queryClient, entry)) void shownReads.onMachines(new Set([entry.machine]));
           // Its link went (here, or there): what waited was not sent. One toast for all one Unlink dropped; Settings → Machines keeps the words.
           const lead = `Not sent to ${entry.machine_name}: it is no longer linked.`;
           if (entry.state === 'dropped' && entry.machine_name && entry.notice && !entry.dismissed && toastNow.current?.lead !== lead) {
@@ -5971,7 +5971,7 @@ function Inbox() {
 
 export function InboxApp() {
   // The window's one cache (data/client.ts): threads by id, the writes on their way.
-  const [queryClient] = useState(probedInboxQueryClient);
+  const queryClient = useInboxQueryClient();
   return (
     <QueryClientProvider client={queryClient}>
       <ThemeProvider defaultTheme="system">
