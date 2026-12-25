@@ -162,6 +162,27 @@ for (const wrote of [true, false]) {
   });
 }
 
+for (const lost of [1, 2]) {
+  test(`a stretch goes with ${lost === 1 ? 'the frame that could be kept' : 'its words when no frame could be kept'}, and the viewer says so`, async ({ browser }) => {
+    const sent = (await claude.send({ project_path: project, subject: 'The clip', thread: `lost-${lost}`, body: 'Look.', attachments: ['walkthrough.mp4'] })) as { thread_id: string };
+    const page = await open(browser, sent.thread_id);
+    let asked = 0;
+    await page.route('**/markups**', (route) => (++asked <= lost ? route.abort() : route.continue()));
+    await page.locator('.ib-att-t[data-attachment-name="walkthrough.mp4"]').first().click();
+    await expect.poll(() => viewer(page).locator('video').evaluate((v: HTMLVideoElement) => v.readyState)).toBeGreaterThan(1);
+    await viewer(page).getByRole('button', { name: 'Comment', exact: true }).click();
+    await page.waitForTimeout(600);
+    await draw(page);
+    await words(page).fill('Hold this part longer.');
+    await words(page).press('ControlOrMeta+Enter');
+    await expect(viewer(page).locator('[data-picture-comment-line]')).toContainText('The frame was not kept');
+    if (shots) await page.screenshot({ path: join(shots, `lost-${lost}.png`) });
+    const { annotations } = await read<{ annotations?: { annotation: { text: string; images?: unknown[] } }[] }>(laptop, `/api/inbox/threads/${sent.thread_id}/attachments`);
+    expect(annotations?.map(({ annotation }) => [annotation.text, annotation.images?.length ?? 0])).toEqual([['Hold this part longer.', 2 - lost]]);
+    await page.context().close();
+  });
+}
+
 test('the list shows a film by its type, and by its picture once there is one', async ({ browser, browserName }) => {
   const attached = (await claude.send({ project_path: project, subject: 'The orders page', thread: 'list', body: 'The films and the page.', attachments: ['walkthrough.mp4', 'checkout.mp4', 'orders.png'] })) as { thread_id: string };
   const cells = (page: Page) => viewer(page).locator('[data-peek-item]').evaluateAll((all) => all.map((cell) => {

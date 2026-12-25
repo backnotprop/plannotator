@@ -13,7 +13,7 @@ import { heldWords } from './api';
 import { fileNowSha, useFilesNowVersion } from './data/artifactMarks';
 import { annotationOf, imageCommentAnnotation, videoCommentAnnotation, videoFrameName } from './attachments';
 import { replyWhen, sentOnVersion } from './earlierComments';
-import { INBOX_FILE_SOURCE } from './fileSource';
+import { frameNotKept, INBOX_FILE_SOURCE } from './fileSource';
 import { plural } from './format';
 import { HeldLine, useHeldWrite } from './components/heldWrite';
 import { shownThreadFiles, useThreadAttachments } from './data/queries/files';
@@ -60,6 +60,7 @@ export function usePictureComments(files: readonly PictureFile[]): LightboxRegio
   const model = read ?? before;
   const records = useThreadComments(threadId, model?.annotations ?? NONE);
   const [line, setLine] = useState<string | null>(null);
+  const [frameLost, setFrameLost] = useState<string | null>(null);
   const home = machineOf(threadId);
   const held = useHeldWrite(setLine, { machine: home ? farMachine(home) : null, thread: threadId, shown: [] });
 
@@ -107,11 +108,15 @@ export function usePictureComments(files: readonly PictureFile[]): LightboxRegio
 
   const placeOf = ({ file, state, version }: (typeof places)[number]) => ({ thread: threadId, attachment: file.id, version, path: state?.path ?? '', message: state?.message_id ?? '' });
 
+  const clearLines = () => {
+    setLine(null);
+    setFrameLost(null);
+  };
   const add = (drawn: Annotation) => {
     const place = places.find((one) => one.key === drawn.imageRegion?.src);
     if (!place || !drawn.imageRegion) return;
     const { file } = place;
-    setLine(null);
+    clearLines();
     saveComment(placeOf(place), {
       ...imageCommentAnnotation({ id: drawn.id, name: file.name, text: drawn.text ?? '', createdA: drawn.createdA }),
       ...(drawn.isQuickLabel ? { isQuickLabel: true } : {}),
@@ -124,7 +129,7 @@ export function usePictureComments(files: readonly PictureFile[]): LightboxRegio
     if (!place) return;
     const { file, state } = place;
     const { time, end, mark } = moment;
-    setLine(null);
+    clearLines();
     const endFrame = moment.endFrame();
     const color = getComputedStyle(document.documentElement).getPropertyValue('--primary').trim();
     const keep = async (blob: Blob, name: string) => ({ path: (await INBOX_FILE_SOURCE.keepMarkup(blob, state ?? ({ id: file.id } as InboxAttachmentState))).path, name });
@@ -137,13 +142,22 @@ export function usePictureComments(files: readonly PictureFile[]): LightboxRegio
       },
       false,
       async () => {
-        const first = await moment.frame;
-        const last = await endFrame;
-        const drawn = first && mark ? await (await import('@plannotator/ui/components/video-marks')).paintVideoMark(first, mark, color) : first;
-        return [
-          ...(drawn ? [await keep(drawn, `${videoFrameName(file.name, time)}${mark ? ', marked up' : ''}`)] : []),
-          ...(last ? [await keep(last, videoFrameName(file.name, end!))] : []),
-        ];
+        const start = async () => {
+          const first = await moment.frame;
+          const drawn = first && mark ? await (await import('@plannotator/ui/components/video-marks')).paintVideoMark(first, mark, color) : first;
+          return drawn && keep(drawn, `${videoFrameName(file.name, time)}${mark ? ', marked up' : ''}`);
+        };
+        const finish = async () => {
+          const last = await endFrame;
+          return last && keep(last, videoFrameName(file.name, end!));
+        };
+        const frames = await Promise.allSettled([start(), finish()]);
+        const kept = frames.flatMap((one) => (one.status === 'fulfilled' && one.value ? [one.value] : []));
+        const lost = frames.find((one) => one.status === 'rejected');
+        setFrameLost(lost ? frameNotKept(lost.reason) : null);
+        // With none kept, a Try again of the comment tries for them again.
+        if (lost && kept.length === 0) throw lost.reason;
+        return kept;
       },
     );
   };
@@ -152,12 +166,12 @@ export function usePictureComments(files: readonly PictureFile[]): LightboxRegio
     if (editUnsaved(id, updates)) return;
     const record = records.find((r) => r.id === id);
     if (!record) return;
-    setLine(null);
+    clearLines();
     saveComment({ thread: threadId, attachment: record.attachment_id, version: record.version, path: record.path, message: record.message_id }, { ...annotationOf(record), ...updates }, true);
   };
 
   const remove = async (id: string) => {
-    setLine(null);
+    clearLines();
     try {
       if ((await (removeUnsaved(id) ?? removeComment(id))) === false) setLine(NOT_REMOVED);
     } catch (cause) {
@@ -188,7 +202,8 @@ export function usePictureComments(files: readonly PictureFile[]): LightboxRegio
             {failed.some((record) => !record.closed) ? <TryAgain onClick={() => failed.forEach((record) => !record.closed && saveAgain(record.id))} /> : <SaveAsNew onClick={() => failed.forEach((record) => saveAsNew(record.id))} />}
           </span>
         )}
-        {!line && waiting.size === 0 && rides > 0 && (
+        {!line && waiting.size === 0 && frameLost && <span role="alert" className="rounded-md bg-popover px-3 py-1.5 text-[13px] text-destructive shadow-sm">{frameLost}</span>}
+        {!line && waiting.size === 0 && !frameLost && rides > 0 && (
           <span className="rounded-full bg-[rgb(38_38_42/0.92)] px-3 py-1 text-[12.5px] text-white/70 transition-opacity duration-200 in-[[data-idle]]:opacity-0" data-comments-ride="">{plural(rides, 'comment')} {rides === 1 ? 'goes' : 'go'} with your next reply</span>
         )}
         {!line && failed.length === 0 && [...waiting.values()].some((record) => record.unsaved === 'held') && (
