@@ -72,3 +72,22 @@ test.skipIf(!hasDom)("an earlier read of the thread answering after a newer one 
   await reads[0]!.answer(filesOf('A', 'before'));
   expect(drawn()).toEqual(['att-A-now']);
 });
+
+// The thread itself is drawn from its kept copy (threadMemory.ts); its files changed on disk or lost their "Approved" meanwhile.
+test.skipIf(!hasDom)('a thread opened again shows no file state from its last visit, only what the read of this opening says', async () => {
+  const { reads, drawn } = paneAThenBThenA();
+  await reads[2]!.answer(filesOf('A', 'approved'));
+  expect(drawn()).toEqual(['att-A-approved']);
+  act(() => root!.unmount());
+  const again = { shown: undefined as AttachmentsModel | null | undefined };
+  function Again() {
+    again.shown = useThreadAttachments('A', null, 0).model;
+    return null;
+  }
+  root = createRoot(document.createElement('div'));
+  act(() => root!.render(<Again />));
+  expect(again.shown).toBeNull();
+  expect(reads).toHaveLength(4);
+  await reads[3]!.answer(filesOf('A', 'changed'));
+  expect(again.shown!.attachments.map((a) => a.id)).toEqual(['att-A-changed']);
+});

@@ -19,7 +19,6 @@ import { TagStack } from './TagPicker';
 import { LazyRowTips, opensTips, RowTip } from './RowTip';
 import { RowSlotNames, useListSessionLabels } from './RowSlot';
 import { labelOf, type SessionLabels } from '../sessionLabels';
-import { ListRexMarksScope } from '../agents/rexMark';
 import { ListAgentFacesScope } from '../agents/listFaces';
 import { ListPlacesScope } from '../agents/placeMark';
 import { ListOhMyPiScope } from '../agents/ohMyPiMark';
@@ -113,8 +112,7 @@ export function useListPreview(row: InboxListRow): string | null {
  * Around a list's rows: their tooltips mounted on first use (`LazyRowTips`, RowTip.tsx), the time they show
  * (`RowTimeBy`) and their preview (`RowPreviewBy`), and what every row reads from a store, read once for the list: the session names their slots and
  * agent tiles show (`RowSlotNames`, RowSlot.tsx), their letter marks (`ListRowMarks`, letterMarks.tsx) and the
- * agents' Rex marks and faces on their icons (`ListRexMarksScope`, agents/rexMark.tsx; `ListAgentFacesScope`,
- * agents/listFaces.tsx), and which sessions run in Oh My Pi (`ListOhMyPiScope`, agents/ohMyPiMark.ts).
+ * agents' faces on their icons (`ListAgentFacesScope`, agents/listFaces.tsx), and which sessions run in Oh My Pi (`ListOhMyPiScope`, agents/ohMyPiMark.ts).
  */
 export function ListRows({ timeBy, children }: { timeBy?: ((row: InboxListRow) => string) | null; children: ReactNode }) {
   return (
@@ -123,11 +121,9 @@ export function ListRows({ timeBy, children }: { timeBy?: ((row: InboxListRow) =
         <RowPreviewBy.Provider value={previewForSort(timeBy)}>
           <RowSlotNames>
             <ListRowMarks>
-              <ListRexMarksScope>
-                <ListAgentFacesScope>
-                  <ListOhMyPiScope><ListPlacesScope>{children}</ListPlacesScope></ListOhMyPiScope>
-                </ListAgentFacesScope>
-              </ListRexMarksScope>
+              <ListAgentFacesScope>
+                <ListOhMyPiScope><ListPlacesScope>{children}</ListPlacesScope></ListOhMyPiScope>
+              </ListAgentFacesScope>
             </ListRowMarks>
           </RowSlotNames>
         </RowPreviewBy.Provider>

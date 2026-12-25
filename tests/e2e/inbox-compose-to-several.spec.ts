@@ -10,9 +10,8 @@
  * Proved in Chromium against the compiled binary, Swarm on (`PLANNOTATOR_EXPERIMENTAL=swarm`), with eight live
  * sessions (the bridge's real long-poll), each with its own label: four Claude Code sessions in one project, a Codex
  * session in another, and three more elsewhere. At 1440 × 900 and 1024 × 768 (the dialog is 680 px wide at both),
- * with four agents and with eight, the badge at rest and pressed and the draft's saved line showing: what each item of
- * the To row paints meets no other item's, the row is one line tall, and the Swarm badge and the saved line sit on
- * that line. With a new session in To, another agent and the model, more than one line holds: the row wraps, nothing
+ * with four agents and with eight, the badge at rest and pressed: what each item of the To row paints meets no other
+ * item's, the row is one line tall, and the Swarm badge sits on that line. With a new session in To, another agent and the model, more than one line holds: the row wraps, nothing
  * cut or drawn over anything.
  *
  * Nothing is mocked: `plannotator inbox --background` under a temp HOME and PLANNOTATOR_DATA_DIR. Build the binary
@@ -169,8 +168,6 @@ interface RowRead {
   lines: { name: string; top: number; bottom: number; middle: number }[];
   /** The stacked button's box: To's line. */
   stack: { top: number; bottom: number; middle: number };
-  /** The draft's saved line: its words all shown in its box, all clipped away (no room), or cut (neither). */
-  saved: 'whole' | 'hidden' | 'cut' | 'none';
   /** To's own buttons in the row (one, whatever the count), and the stacked button's marks and words. */
   toButtons: number;
   marks: number;
@@ -222,23 +219,11 @@ function readRow(page: Page): Promise<RowRead> {
     const sr = stack!.getBoundingClientRect();
     const rr = row.getBoundingClientRect();
     const dr = dialog.getBoundingClientRect();
-    let saved: RowRead['saved'] = 'none';
-    const savedEl = row.querySelector('.ib-cp-dsaved');
-    if (savedEl) {
-      const box = savedEl.getBoundingClientRect();
-      const range = document.createRange();
-      range.selectNodeContents(savedEl);
-      const words = range.getBoundingClientRect();
-      const inside = words.left >= box.left - 0.5 && words.right <= box.right + 0.5 && words.top >= box.top - 0.5 && words.bottom <= box.bottom + 0.5;
-      const away = getComputedStyle(savedEl).overflow !== 'visible' && (box.width < 0.5 || words.top >= box.bottom - 0.5 || words.right <= box.left + 0.5 || words.left >= box.right - 0.5);
-      saved = inside ? 'whole' : away ? 'hidden' : 'cut';
-    }
     return {
       overlaps,
       row: { left: rr.left, right: rr.right, top: rr.top, bottom: rr.bottom, height: rr.height },
       dialog: { left: dr.left, right: dr.right, width: dr.width },
       stack: { top: sr.top, bottom: sr.bottom, middle: (sr.top + sr.bottom) / 2 },
-      saved,
       lines: painted.map(({ el, box }) => ({ name: name(el), top: box.top, bottom: box.bottom, middle: (box.top + box.bottom) / 2 })),
       toButtons: row.querySelectorAll('[data-compose-to]').length,
       marks: stack ? stack.querySelectorAll('.ib-atile').length : 0,
@@ -252,7 +237,7 @@ function readRow(page: Page): Promise<RowRead> {
 
 /**
  * One line: To is the row's only line (as tall as with one agent), and every item sits on it, centred alike. The row's
- * items are compared with each other (the stack, the Swarm badge, "in <project>", the saved line); the marks inside the
+ * items are compared with each other (the stack, the Swarm badge, "in <project>"); the marks inside the
  * stack are one item, each meant to sit a little over the one before.
  */
 function expectOneLine(read: RowRead, what: string): void {
@@ -262,13 +247,9 @@ function expectOneLine(read: RowRead, what: string): void {
     expect(line.top, `${what}: ${line.name} inside the row`).toBeGreaterThanOrEqual(read.row.top - 0.5);
     expect(line.bottom, `${what}: ${line.name} inside the row`).toBeLessThanOrEqual(read.row.bottom + 0.5);
   }
-  expect(read.saved, `${what}: the saved line`).toBe('whole');
-  // The Swarm badge and the draft's saved line (where shown) are on To's line.
-  for (const end of ['ib-swarm-end', ...(read.saved === 'whole' ? ['ib-cp-dsaved'] : [])]) {
-    const line = read.lines.find((l) => l.name.split(' ').includes(end));
-    expect(line, `${what}: ${end} in the row`).toBeTruthy();
-    expect(Math.abs(line!.middle - read.stack.middle), `${what}: ${end} on To's line`).toBeLessThanOrEqual(4);
-  }
+  const badge = read.lines.find((l) => l.name.split(' ').includes('ib-swarm-end'));
+  expect(badge, `${what}: the Swarm badge in the row`).toBeTruthy();
+  expect(Math.abs(badge!.middle - read.stack.middle), `${what}: the Swarm badge on To's line`).toBeLessThanOrEqual(4);
   expect(read.row.left).toBeGreaterThanOrEqual(read.dialog.left - 0.5);
   expect(read.row.right).toBeLessThanOrEqual(read.dialog.right + 0.5);
 }
@@ -327,6 +308,50 @@ test.describe('four agents, then eight', () => {
     [1024, 768],
   ] as const)
     fourThenEight(width, height);
+
+  // The owner, 2026-12-25: "I don't like where the draft saved shows up". In the To row it pushed the Swarm badge aside, or
+  // made the row taller.
+  test('the first save landing moves nothing in New message, and the trash beside it still has its Undo', async ({ page }) => {
+    await page.setViewportSize({ width: 1440, height: 900 });
+    await page.emulateMedia({ colorScheme: 'dark', reducedMotion: 'reduce' });
+    await page.goto(live().url);
+    const drafted = () => page.evaluate(async () => ((await (await fetch('/api/inbox/drafts')).json()) as { drafts: { body: string }[] }).drafts.map((draft) => draft.body));
+    const words = 'Write down which berths the scheduler skips.';
+    await page.locator('.ib-side [data-open-compose]').first().click();
+    const dialog = page.locator('dialog[data-compose]');
+    const to = dialog.locator('.ib-cp-to [data-compose-to]').first();
+    await expect(to).not.toHaveAttribute('data-loading', /.*/, { timeout: 20_000 });
+    await to.click();
+    await dialog.locator(`[data-compose-session="${SESSIONS[0]}"]`).click();
+    let answer = () => {};
+    const held = new Promise<void>((done) => (answer = done));
+    await page.route('**/api/inbox/drafts/*', async (route) => {
+      await held;
+      await route.continue();
+    });
+    const saving = page.waitForRequest((request) => request.method() === 'POST' && request.url().includes('/api/inbox/drafts/'));
+    await dialog.getByRole('textbox', { name: 'Message' }).fill(words);
+    await saving;
+    await expect(dialog.locator('.ib-cp-tname-in')).not.toHaveValue('');
+    const places = () =>
+      dialog.evaluate((el) =>
+        ['.ib-cp-to', '.ib-cp-tobtn', '[data-swarm-badge]', '.ib-cp-thread', '.ib-cp-tname', '[data-compose-text]', '.ib-cp-foot', '.ib-cp-clip', '[data-compose-send]'].map((selector) => {
+          const { x, y, width, height } = el.querySelector(selector)!.getBoundingClientRect();
+          return [selector, x, y, width, height];
+        }),
+      );
+    const before = await places();
+    await expect(dialog.locator('.ib-cp-dsaved')).toHaveCount(0);
+    answer();
+    await expect(dialog.locator('.ib-cp-dsaved')).toBeVisible();
+    expect(await places()).toEqual(before);
+
+    await dialog.getByRole('button', { name: 'Delete draft' }).click();
+    await expect(dialog).toHaveCount(0);
+    await expect.poll(drafted).not.toContain(words);
+    await page.locator('[data-toast-undo]').click();
+    await expect.poll(drafted).toContain(words);
+  });
 });
 
 function fourThenEight(width: number, height: number): void {
@@ -354,8 +379,6 @@ function fourThenEight(width: number, height: number): void {
     await expect(stack.locator('[data-swarm-to-count]')).toHaveText('4 agents');
     const field = dialog.getByRole('textbox', { name: 'Message' });
     await field.fill('Split the berth scheduler work between you.');
-    // The quiet save's line is in the row too, at its end.
-    await expect(dialog.locator('.ib-cp-dsaved')).toBeVisible({ timeout: 10_000 });
     await field.blur();
     expect((await readRow(page)).dialog.width).toBeLessThanOrEqual(680.5);
 

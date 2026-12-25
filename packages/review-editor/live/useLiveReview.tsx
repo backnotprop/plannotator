@@ -37,7 +37,7 @@ export function useLiveReview(input: {
   restoreAnnotations?: (comments: CodeAnnotation[]) => void;
   revealLines: (filePath: string, start: number, end: number, side: 'old' | 'new') => void;
   openTab: (id: string) => void;
-  pr?: { forge: string; platform: ReviewPlatform; threads: readonly PRReviewThread[] | null; load: () => void } | null;
+  pr?: { forge: string; platform: ReviewPlatform; canPost: boolean; threads: readonly PRReviewThread[] | null; load: () => void } | null;
 }): { notes: readonly HostLineNote[]; tab: ReviewSidebarExtraTab | null; overlay: ReactNode } {
   const [state, setState] = useState<LiveState | null>(null);
   const [agents, setAgents] = useState<readonly LiveAgent[]>([]);
@@ -149,7 +149,7 @@ export function useLiveReview(input: {
     [failed, refresh, state?.messages, input.dropAnnotations, input.restoreAnnotations],
   );
   const [posted, setPosted] = useState<ReadonlySet<string>>(new Set());
-  const platform = input.pr?.platform ?? null;
+  const platform = input.pr?.canPost ? input.pr.platform : null;
   const postToPR = useCallback(
     async (ids: readonly string[]) => {
       if (!platform) return;

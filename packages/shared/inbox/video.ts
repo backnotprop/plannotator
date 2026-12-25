@@ -12,7 +12,7 @@
  *   `video/mp4`.
  * - WebM: the EBML magic `1A 45 DF A3` and a DocType of `webm` in the EBML
  *   header. Matroska (`matroska`, `.mkv`) stays a file: browsers do not
- *   promise to play it. WebM carries no metadata here (contract: MP4/MOV only).
+ *   promise to play it. Its frame size is read too (`readWebmVideoMetadata`), not its length.
  *
  * The header walk (`readMp4VideoMetadata`) seeks from box to box through a
  * reader that returns a few bytes at a position: the top-level boxes until
@@ -244,10 +244,13 @@ export async function readMp4VideoMetadata(read: InboxVideoReader, size: number)
           const b = await read(part.body, 96);
           const v1 = b[0] === 1;
           const at = v1 ? 88 : 76;
+          // A phone held upright: the track is stored on its side, and its matrix turns it a quarter.
+          const matrix = v1 ? 52 : 40;
           if (b.length >= at + 8) {
             const width = Math.round(u32(b, at) / 65536);
             const height = Math.round(u32(b, at + 4) / 65536);
-            if (width > 0 && height > 0) dims = { width, height };
+            const turned = u32(b, matrix) === 0 && u32(b, matrix + 16) === 0 && u32(b, matrix + 4) !== 0 && u32(b, matrix + 12) !== 0;
+            if (width > 0 && height > 0) dims = turned ? { width: height, height: width } : { width, height };
           }
         } else if (part.type === "mdia") {
           for await (const inner of children(part)) {
@@ -270,4 +273,56 @@ export async function readMp4VideoMetadata(read: InboxVideoReader, size: number)
   // A moov that listed no tracks at all says nothing either way.
   if (tracks === 0) out.hasVideoTrack = true;
   return out;
+}
+
+const WEBM = { segment: 0x18538067, cluster: 0x1f43b675, tracks: 0x1654ae6b, track: 0xae, video: 0xe0 } as const;
+const WEBM_VIDEO = { 0xb0: "width", 0xba: "height", 0x54aa: "bottom", 0x54bb: "top", 0x54cc: "left", 0x54dd: "right", 0x54b0: "shownWidth", 0x54ba: "shownHeight", 0x54b2: "unit" } as const;
+
+/**
+ * The first video track's frame size of a WebM as a browser draws it, by seeking from element to element up to the
+ * tracks, which stand before the film itself. Null when they say none.
+ */
+export async function readWebmVideoMetadata(read: InboxVideoReader, size: number): Promise<InboxVideoMetadata | null> {
+  let visited = 0;
+  const children = async function* (from: number, to: number) {
+    for (let at = from; at < to && ++visited <= MAX_BOXES; ) {
+      const head = await read(at, 12);
+      const id = vint(head, 0, true);
+      const length = id && vint(head, id.length, false);
+      if (!id || !length) return;
+      const body = at + id.length + length.length;
+      const end = length.unknown ? to : body + length.value;
+      yield { id: id.value, body, end };
+      at = end;
+    }
+  };
+  const number = async ({ body, end }: { body: number; end: number }) =>
+    end - body > 0 && end - body <= 8 ? [...(await read(body, end - body))].reduce((n, byte) => n * 256 + byte, 0) : 0;
+  for await (const top of children(0, size)) {
+    if (top.id !== WEBM.segment) continue;
+    for await (const part of children(top.body, Math.min(top.end, size))) {
+      if (part.id === WEBM.cluster) return null;
+      if (part.id !== WEBM.tracks) continue;
+      for await (const track of children(part.body, part.end)) {
+        if (track.id !== WEBM.track) continue;
+        for await (const field of children(track.body, track.end)) {
+          if (field.id !== WEBM.video) continue;
+          const v = { width: 0, height: 0, bottom: 0, top: 0, left: 0, right: 0, shownWidth: 0, shownHeight: 0, unit: 0 };
+          for await (const one of children(field.body, field.end)) {
+            const name = WEBM_VIDEO[one.id as keyof typeof WEBM_VIDEO];
+            if (name) v[name] = await number(one);
+          }
+          const width = v.width - v.left - v.right;
+          const height = v.height - v.top - v.bottom;
+          if (width <= 0 || height <= 0) return null;
+          if (!v.shownWidth || !v.shownHeight) return { hasVideoTrack: true, width, height };
+          // Unit 0 is pixels; any other gives the shape alone.
+          return v.unit === 0 ? { hasVideoTrack: true, width: v.shownWidth, height: v.shownHeight } : { hasVideoTrack: true, width: Math.round((height * v.shownWidth) / v.shownHeight), height };
+        }
+      }
+      return null;
+    }
+    return null;
+  }
+  return null;
 }

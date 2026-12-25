@@ -335,9 +335,10 @@ test.skipIf(!hasDom)("the header ⋯ menu's Star thread pins and Unstar thread u
   const first = await openThreadMenu();
   expect([...threadMenu()!.querySelectorAll('[role="menuitem"]')].slice(0, 8).map((el) => el.textContent?.trim())).toEqual(['Mark read', 'Mark unread', 'Snooze', 'Star thread', 'Add to Priority', 'Add tag', 'Rename thread…', 'Copy thread']);
   expect(first.previousElementSibling?.getAttribute('role')).toBe('separator');
-  expect(first.nextElementSibling?.hasAttribute('data-thread-priority-item')).toBe(true);
-  expect(first.nextElementSibling?.nextElementSibling?.hasAttribute('data-add-tag-item')).toBe(true);
-  expect(first.nextElementSibling?.nextElementSibling?.nextElementSibling?.getAttribute('role')).toBe('separator');
+  const [priority, tag, after] = [first.nextElementSibling, first.nextElementSibling?.nextElementSibling, first.nextElementSibling?.nextElementSibling?.nextElementSibling];
+  expect(priority?.hasAttribute('data-thread-priority-item')).toBe(true);
+  expect(tag?.hasAttribute('data-add-tag-item')).toBe(true);
+  expect(after?.getAttribute('role')).toBe('separator');
   await act(async () => first.click());
   await until(() => !threadMenu(), 'the menu to close');
   await until(() => pinnedOrder().includes(ids.waiting), 'the pinned row');

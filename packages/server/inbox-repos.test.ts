@@ -268,3 +268,135 @@ test("the cache answers without waiting, dedupes a running resolve, and refreshe
   await cache.refresh("/r");
   expect(cache.get("/r")).toEqual({ display: "acme/two", host: "github.com" });
 });
+
+test("a folder that does not answer never holds up a thread, nor the Send that brings it back; its repos come once the folder answers", async () => {
+  const root = tempRoot();
+  const home = join(root, "home");
+  const project = gitProject(root, "tide", "git@github.com:acme/tide.git");
+  const other = gitProject(join(home, "Documents"), "harbor", "git@github.com:acme/harbor.git");
+  let answer = () => {};
+  const folder = new Promise<void>((done) => (answer = done));
+  const server = await startInboxServer({ dataDir: join(root, "data"), folderGate: { home, probe: () => ({ answered: folder, kill: () => {} }) } });
+  servers.push(server);
+  const at = `http://127.0.0.1:${server.port}`;
+  const { message } = server.store.sendMessage({
+    project_id: server.store.ensureProject({ name: "tide", root: project }).id,
+    author: { kind: "agent", host: "claude-code", session: "ses-tide", name: null },
+    body: "Fixed in #7.",
+    from_project: { name: "harbor", root: other },
+  } as never);
+  type Read = { repos_pending?: true; project: { repo?: InboxProjectRepo | null }; messages: { from_project?: { repo?: InboxProjectRepo | null } | null }[] };
+  const quick = async <T>(ask: () => Promise<Response>): Promise<T> => {
+    const started = performance.now();
+    const body = (await (await ask()).json()) as T;
+    // A folder has 3 s to answer: the read must not wait for it.
+    expect(performance.now() - started).toBeLessThan(1_000);
+    return body;
+  };
+  const read = async () => {
+    const { thread } = await quick<{ thread: Read }>(() => fetch(`${at}/api/inbox/threads/${message.id}`));
+    return [thread.repos_pending, thread.project.repo, thread.messages[0]!.from_project?.repo];
+  };
+  expect((await read())[0]).toBe(true);
+  // Its own project is not in that folder: only the one the message was written from still waits.
+  const tide = { display: "acme/tide", host: "github.com" };
+  for (let i = 0; i < 100 && !(await read())[1]; i++) await Bun.sleep(30);
+  expect(await read()).toEqual([true, tide, undefined]);
+  const sent = await quick<{ thread_read?: { thread: Read } }>(() =>
+    fetch(`${at}/api/inbox/messages/${message.id}/reply`, { method: "POST", headers: { "Content-Type": "application/json", Origin: at }, body: JSON.stringify({ serverSession: server.serverSession, idempotency_key: "go-on", words: "Go on.", with_thread: true }) }));
+  expect(sent.thread_read?.thread.repos_pending).toBe(true);
+
+  answer();
+  for (let i = 0; i < 100 && (await read())[0]; i++) await Bun.sleep(30);
+  expect(await read()).toEqual([undefined, tide, { display: "acme/harbor", host: "github.com" }]);
+});
+
+test("a folder that does not answer never holds up the decisions; its repo found later moves the thread's key and a window hears of it", async () => {
+  const root = tempRoot();
+  const project = gitProject(root, "tide", null);
+  const other = gitProject(root, "harbor", null);
+  const answer = new Map<string, () => void>();
+  const folders = new Map([project, other].map((at) => [at, new Promise<void>((done) => answer.set(at, done))]));
+  const server = await startInboxServer({
+    dataDir: join(root, "data"),
+    readProjectRepo: async (at) => {
+      await folders.get(at);
+      return at === project ? { display: "acme/tide", host: "github.com" } : { display: "acme/harbor", host: "github.com" };
+    },
+  });
+  servers.push(server);
+  const at = `http://127.0.0.1:${server.port}`;
+  const author = { kind: "agent" as const, host: "claude-code", session: "ses-tide", name: null };
+  const { message } = server.store.sendMessage({
+    project_id: server.store.ensureProject({ name: "tide", root: project }).id,
+    author,
+    body: ["See #7.", "", ":::question", "Ship it?", "", "- [ ] Yes", "- [ ] No", ":::"].join("\n"),
+    from_project: { name: "harbor", root: other },
+  } as never);
+  type Card = { thread: { project: { repo?: InboxProjectRepo | null } }; message: { repo?: InboxProjectRepo | null } };
+  const card = async () => {
+    const [one] = ((await (await fetch(`${at}/api/inbox/decisions?machines=1&counts=1&thread=${message.id}`)).json()) as { decisions: Card[] }).decisions;
+    return [one!.thread.project.repo, one!.message.repo];
+  };
+  const key = async () =>
+    ((await (await fetch(`${at}/api/inbox/threads?machines=1`)).json()) as { sections: { threads: { thread_id: string; decide_key?: string }[] }[] }).sections.flatMap((s) => s.threads).find((row) => row.thread_id === message.id)!.decide_key;
+
+  const started = performance.now();
+  expect(await card()).toEqual([null, null]);
+  // The wait a slow git had was 3 s.
+  expect(performance.now() - started).toBeLessThan(1_000);
+  const before = await key();
+  expect(before).toBeTruthy();
+
+  const abort = new AbortController();
+  const stream = await fetch(`${at}/api/inbox/events?cursor=0&window=win-0123456789abcdef&permission=granted&origin=http%3A%2F%2Flocalhost&machines=1`, { signal: abort.signal });
+  let heard = "";
+  void (async () => {
+    for await (const chunk of stream.body as unknown as AsyncIterable<Uint8Array>) heard += new TextDecoder().decode(chunk);
+  })().catch(() => {});
+  await Bun.sleep(1_500);
+  const labels = () => heard.split("\n\n").some((event) => event.includes("event: deliveries") && /"labels":true/.test(event));
+  const tide = { display: "acme/tide", host: "github.com" };
+  const harbor = { display: "acme/harbor", host: "github.com" };
+  // The project the writer works in answers first, then the thread's own.
+  let last = before;
+  for (const [at, now] of [[other, [null, harbor]], [project, [tide, harbor]]] as const) {
+    heard = "";
+    answer.get(at)!();
+    for (let i = 0; i < 100 && !labels(); i++) await Bun.sleep(30);
+    expect(labels()).toBe(true);
+    const moved = await key();
+    expect(moved).not.toBe(last);
+    last = moved;
+    expect(await card()).toEqual([...now]);
+  }
+  abort.abort();
+});
+
+test("macOS's question about a folder outlasts the lookup: the decision has its writer's repo once the person answers, with no read in between", async () => {
+  const root = tempRoot();
+  const home = join(root, "home");
+  const project = gitProject(root, "tide", "git@github.com:acme/tide.git");
+  const other = gitProject(join(home, "Documents"), "harbor", "git@github.com:acme/harbor.git");
+  let answer = () => {};
+  const folder = new Promise<void>((done) => (answer = done));
+  const server = await startInboxServer({ dataDir: join(root, "data"), folderGate: { home, timeoutMs: 50, probe: () => ({ answered: folder, kill: () => {} }) } });
+  servers.push(server);
+  const at = `http://127.0.0.1:${server.port}`;
+  const { message } = server.store.sendMessage({
+    project_id: server.store.ensureProject({ name: "tide", root: project }).id,
+    author: { kind: "agent", host: "claude-code", session: "ses-tide", name: null },
+    body: ["See #7.", "", ":::question", "Ship it?", "", "- [ ] Yes", "- [ ] No", ":::"].join("\n"),
+    from_project: { name: "harbor", root: other },
+  } as never);
+  const card = async () => ((await (await fetch(`${at}/api/inbox/decisions`)).json()) as { decisions: { message: { repo?: InboxProjectRepo | null } }[] }).decisions[0]!.message.repo;
+  const key = () => server.store.listRows().find((row) => row.thread_id === message.id)!.decide_key;
+  expect(await card()).toBeNull();
+  // The lookup has given up by now.
+  await Bun.sleep(300);
+  const before = key();
+  answer();
+  for (let i = 0; i < 100 && key() === before; i++) await Bun.sleep(30);
+  expect(key()).not.toBe(before);
+  expect(await card()).toEqual({ display: "acme/harbor", host: "github.com" });
+});

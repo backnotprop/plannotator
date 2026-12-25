@@ -20,6 +20,7 @@ import { listedLaunchAgent } from "../../tests/helpers/launch-agents-listed";
 import { installFakeCodexLaunch, type FakeCodexLaunchState } from "../../tests/helpers/fake-codex-launch";
 import { createAgentEnvironmentFor } from "./inbox-agents";
 import { createInboxCodexWake } from "./inbox-codex-wake";
+import { createHostFacts } from "./inbox-host-facts";
 import { createInboxLaunch } from "./inbox-launch";
 import { CODEX_SIGNED_OUT, codexAlsoFolders, codexLoginStatusSignedOut, codexSpawnEnv, codexTrustOverride, codexTurnErrorNote, codexWritesTrust } from "./inbox-launch-codex";
 import { agentFailed, agentStopped } from "./inbox-coordinator-stop";
@@ -74,6 +75,7 @@ function setup(options: { state?: FakeCodexLaunchState; config?: string | null; 
   const clock = { ahead: 0 };
   const logs: string[] = [];
   const limits: unknown[] = [];
+  const facts = createHostFacts();
   const launch = createInboxLaunch({
     store,
     // Codex has no bridge poll: its host's own process is what is live.
@@ -91,6 +93,7 @@ function setup(options: { state?: FakeCodexLaunchState; config?: string | null; 
     json: (body, status = 200) => Response.json(body, { status }),
     onChange: () => {},
     codexLimits: (params) => void limits.push(params),
+    hostFacts: (session, said) => facts.note(session, "codex", said),
     // As the Inbox does: what Terminal did not take goes on here at once (wake is made just below).
     lookAgain: () => void wake.sweep(),
     log: (line) => void logs.push(line),
@@ -131,7 +134,7 @@ function setup(options: { state?: FakeCodexLaunchState; config?: string | null; 
     launch.sweep(true);
     void wake.sweep();
   };
-  return { limits, retryNow, store, project, folder, dataDir, codexHome, fake, launch, wake, clock, logs, send, stopRoute, retryRoute };
+  return { limits, facts, retryNow, store, project, folder, dataDir, codexHome, fake, launch, wake, clock, logs, send, stopRoute, retryRoute };
 }
 
 describe("Codex through the launch engine, against the fake codex", () => {
@@ -245,6 +248,14 @@ describe("Codex through the launch engine, against the fake codex", () => {
     expect(t.limits).toEqual([{ rateLimits: { limitId: "codex", primary } }]);
   });
 
+  test("the model, effort and context it runs on are the ones Codex says, from its thread's start and each turn", async () => {
+    const t = setup({ state: { runsOn: { model: "gpt-6.3-astra", reasoningEffort: "xhigh" } } });
+    await until("offered", () => t.launch.target({ launch: { agent: "codex", project_id: t.project.id } }));
+    const root = await t.send("Go.");
+    await until("its context", () => t.facts.of(t.store.message(root.id)?.delivery?.session ?? "")?.context);
+    expect(t.facts.of(t.store.message(root.id)!.delivery!.session!)).toEqual({ model: "gpt-6.3-astra", effort: "xhigh", context: 25 });
+  });
+
   test("a reply is a new turn on the same app-server; Stop interrupts the turn and ends it; the next reply resumes the thread", async () => {
     const t = setup();
     const root = await t.send("First SLOW job.");
@@ -294,7 +305,10 @@ describe("Codex through the launch engine, against the fake codex", () => {
     expect(t.fake.turnTexts().filter((text) => text.includes("Please start on"))).toEqual([]);
     expect([one, two].map((given) => t.store.cardPickedUp(given.card()))).toEqual([false, false]);
     await until("both picked up", () => [one, two].every((given) => t.store.cardPickedUp(given.card())), 20_000);
-    expect(t.fake.began().flatMap((turn) => /Please start on “([^”]*)/.exec(turn.text)?.[1] ?? [])).toEqual(["Cap the retries", "Name the endpoint"]);
+    // Picked up is said once the card is on its way to Codex, before its turn has begun.
+    const cardTurns = () => t.fake.began().flatMap((turn) => /Please start on “([^”]*)/.exec(turn.text)?.[1] ?? []);
+    await until("both cards' turns began", () => cardTurns().length >= 2);
+    expect(cardTurns()).toEqual(["Cap the retries", "Name the endpoint"]);
   }, 40_000);
 
   test("Stop while a card waits for the turn: the card is back at once saying so, and nothing of it reaches Codex when a reply starts it again", async () => {

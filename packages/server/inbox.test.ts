@@ -490,7 +490,6 @@ describe("send_message's body teaches the Inbox-only Stopped / Holds up lines", 
   });
 
   test("it states the bare-negative rule the parser applies", () => {
-    expect(SEND_BODY_DESCRIPTION).toContain("never `Stopped: no`");
     expect(INBOX_QUESTIONS_HELP).toContain("never write `Stopped: no`");
     for (const value of ["no", "none", "n/a", "-"]) {
       expect(INBOX_QUESTIONS_HELP).toContain(`\`${value}\``);
@@ -554,7 +553,7 @@ describe("questions end to end: MCP send, window picks and Send, agent reads", (
     const agentTool = inboxAgentTool(inboxToolsWithoutStyle(parseInboxToolList({ tools: tools.tools })))!;
     const agentBody = (agentTool.inputSchema.properties as Record<string, { description: string }>).body!.description;
     expect(agentBody).toContain(INBOX_AGENT_FIELD_DESCRIPTIONS.send_message!.body!);
-    for (const part of [":::question-multi", ":::question-text", "Never add an Other choice", "`Stopped: <why>`", "never `Stopped: no`", "`Holds up: <work that waits while you go on>`", "Recommended:"]) expect(agentBody).toContain(part);
+    for (const part of [":::question-multi", ":::question-text", "`Stopped: <", "`Holds up: <", "`Shows: ![", "Recommended:", "`Decided: <"]) expect(agentBody).toContain(part);
     const [example] = parseInboxQuestionBlocks(agentBody);
     expect(example).toMatchObject({ stopped: null, holds_up: [] });
     expect(example!.parsed.choices.map((choice) => choice.recommended)).toEqual([false, true]);

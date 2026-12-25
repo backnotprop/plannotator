@@ -4,6 +4,13 @@
  */
 import { useEffect, useRef } from 'react';
 
+/** The tab turning hidden (a phone may end it there without another word), and shown again. Returns the way to stop. */
+export function onTabHidden(hidden: () => void, shown: () => void): () => void {
+  const tell = () => (document.visibilityState === 'hidden' ? hidden() : shown());
+  document.addEventListener('visibilitychange', tell);
+  return () => document.removeEventListener('visibilitychange', tell);
+}
+
 /** Runs `onLeave` each time the page hides or goes (`pagehide`, or the tab turning hidden). */
 export function usePageLeave(onLeave: () => void): void {
   const latest = useRef(onLeave);

@@ -74,6 +74,9 @@ export function machineTakes(row: Pick<InboxListRow, 'machine'>, model: Machines
   return id === null || model.linked.some((machine) => machine.id === id && (machine.marks ?? []).includes(mark));
 }
 
+/** Whether the row's computer takes its Priority item (priority.ts) from this one: an older one would pin the thread, or do nothing. */
+export const takesPriority = (row: InboxListRow, machines: MachinesModel): boolean => machineTakes(row, machines, row.ranked === true ? 'priority' : 'priority-add');
+
 /**
  * The line for a machine that cannot show its threads now: "MacBook asleep since 10:42 AM", or what to do when it
  * runs an older Plannotator (rule 22: "update", never "reconnecting"). Null for a machine that is there.
@@ -242,6 +245,34 @@ export function threadOutbox(entries: ReadonlyMap<string, OutboxView>, thread: {
       return entry.notice !== null && !entry.dismissed;
     })
     .sort((a, b) => a.queued_at.localeCompare(b.queued_at));
+}
+
+/**
+ * The held writes after a whole read of them (`read`), asked for when the window had `before` and landing on `now`.
+ * What moved here meanwhile (held, settled, dismissed, gone) is newer than the answer and stands. A delivered one stays
+ * too, though no read has it: who waits for it (heldWrite.tsx) may look only later.
+ */
+export function outboxAfterRead(before: ReadonlyMap<string, OutboxView>, now: ReadonlyMap<string, OutboxView>, read: readonly OutboxView[]): Map<string, OutboxView> {
+  const next = new Map(read.map((entry) => [entry.key, entry]));
+  for (const key of new Set([...before.keys(), ...now.keys()])) {
+    const entry = now.get(key);
+    if (entry === before.get(key) && entry?.state !== 'delivered') continue;
+    if (entry) next.set(key, entry);
+    else next.delete(key);
+  }
+  return next;
+}
+
+const DELIVERED_KEPT = 300;
+/** Drops from `entries` the delivered writes past the newest: they carry their words, and no read ever lists them. */
+export function trimDelivered<M extends Map<string, OutboxView>>(entries: M): M {
+  if (entries.size <= DELIVERED_KEPT) return entries;
+  const delivered = [...entries.values()].filter((entry) => entry.state === 'delivered');
+  if (delivered.length <= DELIVERED_KEPT) return entries;
+  // By when they settled: one held for days and delivered just now is still waited for (heldWrite.tsx).
+  delivered.sort((a, b) => (b.settled_at ?? '').localeCompare(a.settled_at ?? ''));
+  for (const entry of delivered.slice(DELIVERED_KEPT)) entries.delete(entry.key);
+  return entries;
 }
 
 /** When each whole read of the outbox (the window's re-read: every waiting entry and every notice) was asked for. */

@@ -137,6 +137,33 @@ test("a Hermes session's message is signed as that session, and the person's rep
   expect(await done).toBe(0);
 });
 
+test("the model and context a Hermes session says it runs on are its own in the agents list, and one it stops saying goes", async () => {
+  const w = await world();
+  const pipe = new Pipe();
+  const done = run(w.dataDir, pipe);
+  await pipe.next("ready");
+  pipe.send({ type: "open", session: "ses_facts", cwd: w.project });
+  const agent = async () => {
+    const { agents } = (await (await fetch(`http://127.0.0.1:${w.server.port}/api/inbox/threads`)).json()) as { agents: { agents: { session: string; model?: string; context?: number }[] }[] };
+    return agents.flatMap((group) => group.agents).find((one) => one.session === "ses_facts");
+  };
+  const until = async (model: string, context?: number) => {
+    let last: Awaited<ReturnType<typeof agent>>;
+    for (let waited = 0; waited < 40_000; waited += 100) {
+      last = await agent();
+      if (last?.model === model && last.context === context) return;
+      await Bun.sleep(100);
+    }
+    throw new Error(`still ${JSON.stringify(last)}`);
+  };
+  pipe.send({ type: "facts", session: "ses_facts", model: "deepseek/deepseek-v4", context: 41 });
+  await until("deepseek/deepseek-v4", 41);
+  pipe.send({ type: "facts", session: "ses_facts", model: "kimi-k3" });
+  await until("kimi-k3");
+  pipe.close();
+  expect(await done).toBe(0);
+}, 90_000);
+
 test("the switch in Settings → Agents reaches a running connection, and while it is off no session is opened", async () => {
   const w = await world();
   const pipe = new Pipe();

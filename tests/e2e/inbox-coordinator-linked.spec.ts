@@ -1335,9 +1335,10 @@ for (const phone of [false, true]) {
       await expect(chat.locator('[data-review-caption="Redone with your words"]').first()).toBeVisible();
       // A picture Review also holds opens the lightbox on a computer, then the viewer, never Review: only its button does.
       await chat.locator('img[alt="Result"]').first().click();
-      if (!phone) {
+      {
         await expect(view.locator('[data-image-lightbox]')).toHaveAttribute('aria-label', 'Result');
         await expect(review).toHaveCount(0);
+        await view.locator('[data-lightbox-more] > button').click();
         await view.locator('[data-lightbox-open-viewer]').click();
       }
       await expect(view.locator('[data-attachment-pane].ib-full')).toBeVisible();
@@ -1552,15 +1553,18 @@ for (const direction of ['laptop', 'studio']) {
     try {
       await view.goto(reader.url);
       const requests: string[] = [];
+      // Read here: the browser drops an answer's body once the page took it.
+      const refreshed: number[] = [];
       await view.route(url => url.pathname.endsWith('/threads/' + lead), async route => {
         const query = new URL(route.request().url()).searchParams;
         const kind = query.get('newest') ?? (query.has('known_gap') ? 'refresh' : 'all');
         requests.push(kind);
         if (kind === 'all') await held;
-        await route.continue();
+        if (kind !== 'refresh') return route.continue();
+        const response = await route.fetch();
+        refreshed.push((await response.json()).thread.messages.length);
+        await route.fulfill({ response });
       });
-      // Delivery of the linked look refreshes the thread even with no arrivals.
-      const refreshed = view.waitForResponse(response => response.url().includes('/threads/' + lead + '?known_gap='));
       await view.locator(`[data-coordinator-nav="${made.coordinator.id}"]`).click();
       const chat = view.locator('[data-co-chat]');
       const rows = chat.locator('.ib-message:not([data-co-first])');
@@ -1570,7 +1574,8 @@ for (const direction of ['laptop', 'studio']) {
       await expect(rows.first()).toContainText('Update 1.');
       await expect(earlier).toContainText('44 hidden');
       await expect(chat.locator('[data-thread-meta-rest]')).toContainText('48 messages');
-      expect((await (await refreshed).json()).thread.messages).toHaveLength(25);
+      // Delivery of the linked look refreshes the thread even with no arrivals.
+      await expect.poll(() => refreshed[0]).toBe(25);
       expect(requests[0]).toBe('24');
       expect(requests.slice(1).every(kind => kind === 'refresh')).toBe(true);
       await box.fill('Draft during history');
@@ -1584,10 +1589,10 @@ for (const direction of ['laptop', 'studio']) {
       const early = direction === 'studio';
       if (early) await earlier.click();
       const before = (await next.boundingBox())!.y;
-      const history = view.waitForResponse(response => response.url().endsWith('/threads/' + lead));
       release();
-      await (await history).finished();
       if (!early) {
+        // Folded, the history changes nothing on screen: it is there once the page has read all of it.
+        await view.waitForFunction(end => performance.getEntriesByType('resource').some(entry => entry.name.endsWith(end)), '/threads/' + lead);
         await view.evaluate(() => new Promise<void>(resolve => requestAnimationFrame(() => requestAnimationFrame(() => resolve()))));
         await expect(earlier).toContainText('24 hidden');
         expect(Math.abs((await next.boundingBox())!.y - before)).toBeLessThan(2);

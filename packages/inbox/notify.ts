@@ -24,6 +24,7 @@
  * "Not now" and "on" must not depend on the origin.
  */
 
+import { onListAsked, tellListAsked } from './listAsked';
 import { setThisWindowId, windowStamp } from './thisWindow';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import type { InboxAuthor, InboxListRow, InboxMessage, InboxNotifyReach, InboxSectionId } from '@plannotator/core/inbox-types';
@@ -659,7 +660,7 @@ export function useInboxNotifications(options: {
     void inboxApi
       // A tab listening to another tab's stream names it, so the server counts this tab under it (sharedEvents.ts).
       // `thread_tab`: the thread this tab shows alone (threadTab.ts), so `--open` never moves it to another thread.
-      .reportWindow({ window: windowId.current, permission: permissionRef.current, origin: window.location.origin, served_by: inboxEventsServedBy(), used: document.hasFocus(), thread_tab: threadTabNow(), at: windowStamp() })
+      .reportWindow({ window: windowId.current, permission: permissionRef.current, origin: window.location.origin, served_by: inboxEventsServedBy(), used: document.hasFocus(), thread_tab: threadTabNow(), ...tellListAsked(), at: windowStamp() })
       .then((answer) => setReach(answer.notify_reach))
       .catch(() => {});
   }, []);
@@ -668,6 +669,8 @@ export function useInboxNotifications(options: {
   }, [permission, reportWindow]);
   // The person went back to the full Inbox in a thread's own tab: it is an Inbox tab now.
   useEffect(() => onThreadTabChange(reportWindow), [reportWindow]);
+  // The window shows another list: the stream carries that one from now on.
+  useEffect(() => onListAsked(reportWindow), [reportWindow]);
   // The window the person comes back to is the one they use: report it, so it is the one a thread is shown in.
   useEffect(() => {
     window.addEventListener('focus', reportWindow);

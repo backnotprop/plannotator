@@ -6,6 +6,7 @@
  * accessible name carries the state in words. Pure, for the tests.
  */
 import { inboxAgentName, inboxNotTakenYet, inboxT3WaitLine, type InboxListRow, type InboxListSection, type InboxRowDelivery, type InboxDeliveryState } from '@plannotator/core/inbox-types';
+import { hasMovingDelivery } from '@plannotator/core/inbox-list-delta';
 import { deliveryText, INBOX_OFF_REPLY_TEXT, INBOX_STOPPED_REPLY_TEXT, type DeliveryLine } from './deliveryLine';
 import { whenTime } from './format';
 import { deliveryAgentName } from './scriptAuthor';
@@ -108,16 +109,4 @@ export function rowTimeIso(row: InboxListRow): string {
  */
 export function deliveriesReadList(change: { labels: boolean; sessions: boolean; agents?: boolean } | undefined, sections: readonly InboxListSection[] | null, agentsShown = false): boolean {
   return !!change?.labels || !!change?.sessions || (!!change?.agents && agentsShown) || hasMovingDelivery(sections);
-}
-
-/**
- * Some row's delivery can still move with the live sessions, so
- * `event: deliveries` reads the list again: anything but delivered, and
- * saved for an agent that only reads the thread (`reads`), which only a store
- * line (its read) changes.
- */
-export function hasMovingDelivery(sections: readonly InboxListSection[] | null): boolean {
-  const moves = (d: InboxRowDelivery | null | undefined) => !!d && d.state !== 'delivered' && !(d.state === 'saved' && d.reason === 'reads');
-  // A launched thread's row (`run` present, launch only) moves with its agent: Starting, Working, Stopped on you.
-  return !!sections?.some((section) => section.threads.some((row) => moves(row.delivery) || row.run !== undefined));
 }

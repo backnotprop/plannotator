@@ -664,7 +664,7 @@ for (const [width, height] of [[1440, 900], [1280, 800], [1280, 600]] as const) 
       byBadge: Math.max(p.note.left - p.badge.right, p.badge.left - p.note.right, p.note.top - p.badge.bottom, p.badge.top - p.note.bottom) <= 12,
     });
     expect(check(await place())).toEqual({ offMessage: true, inWindow: true, byBadge: true });
-    // The draft saves while it is open: "Draft · saved" comes into the To row and the badge moves; still off the message.
+    // The draft saves while it is open: still off the message.
     await expect(dialog.locator('.ib-cp-dsaved')).toBeVisible({ timeout: 20_000 });
     await expect(note).toBeVisible();
     expect(check(await place())).toEqual({ offMessage: true, inWindow: true, byBadge: true });

@@ -35,7 +35,7 @@ import { TidyMenu, type TidyController } from './Tidy';
 import { useDesktopHeadFold } from '../shell/WindowStrip';
 import { ListHeadSearchCompose } from '../parts/ListHeadSearchCompose';
 import { ListFilterButton, ViewSwitchBar, ListViewSaid, useTitleFilterList, type ListFilterSource } from './ListFilter';
-import { machineTakes, type MachinesModel } from '../machines';
+import { machineTakes, takesPriority, type MachinesModel } from '../machines';
 import { listLookClasses, useListLook } from '../listLook';
 import { flatRows, useListSections, useListView, type ListPlaces, type ListSort } from '../listView';
 import { useStarredAbove } from '../starredPills';
@@ -259,7 +259,7 @@ function FromLine({ row, project, filtered }: { row: InboxListRow; project: stri
       <RowAvatar row={row} size={24} />
       {!filtered && <RowProjectMark row={row} />}
       {(!filtered || !!scheduledOf(row) || !!superOf(row)) && <RowSlot row={row} session={slotSession(row)} project={project} />}
-      {scheduledOf(row) ? <ScheduledTile /> : superOf(row) ? <><SuperTile row={row} /><SuperCount row={row} /></> : <RowAgents participants={row.participants} agent={rowAgent(row)} lastAgent={row.last_agent} script={rowScriptOf(row, rowAgent(row), project)} card={rowHasBadge(row)} />}
+      {scheduledOf(row) ? <ScheduledTile /> : superOf(row) ? <><SuperTile row={row} /><SuperCount row={row} /></> : <RowAgents participants={row.participants} agent={rowAgent(row)} lastAgent={row.last_agent} script={rowScriptOf(row, rowAgent(row), project)} />}
     </span>
   );
 }
@@ -1051,7 +1051,7 @@ export function InboxList(props: InboxListProps) {
           snoozeBlockedOf={props.snoozeBlockedOf}
           onSnoozeBlocked={props.onSnoozeBlocked}
           pinnedOf={props.pinned ? (row) => (!props.machines || machineTakes(row, props.machines, 'star') ? props.pinned!.has(row.thread_id) : null) : undefined}
-          prioritizesOf={props.machines ? (row) => machineTakes(row, props.machines!, 'priority') : undefined}
+          prioritizesOf={props.machines ? (row) => takesPriority(row, props.machines!) : undefined}
           onTarget={(id) => setMenuRow(id)}
           onAction={(row, action) => onRowAction?.(row, action)}
           disabled={!onRowAction}

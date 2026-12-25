@@ -3,6 +3,8 @@ import { imageRegionFileName, imageRegionNumbers, imageRegionSize, isImagePin, p
 import type { Annotation } from '../types';
 import type { NaturalBox, StageRect, ZoomSize, ZoomViewport } from './imageZoom';
 import { aroundPin, naturalBoxToStage } from './imageZoom';
+import { round } from './media-viewer/chrome';
+import { PlaceNote, SentDot } from './media-viewer/PlaceNote';
 import { CommentPinIcon } from './CommentPinIcon';
 import { getImageSrc } from './ImageThumbnail';
 
@@ -71,7 +73,7 @@ export const RegionThumb: React.FC<{
     >
       {pin && (
         <span
-          className="absolute h-2 w-2 -translate-x-1/2 -translate-y-1/2 rounded-full bg-annotation-comment ring-2 ring-background"
+          className="absolute h-2 w-2 -translate-x-1/2 -translate-y-1/2 rounded-full bg-primary ring-2 ring-background"
           style={{ left: (region.box.x - box.x + 0.5) * s, top: (region.box.y - box.y + 0.5) * s }}
         />
       )}
@@ -80,10 +82,10 @@ export const RegionThumb: React.FC<{
 };
 
 /** The number badge of a region (the same number the box on the image carries). */
-export const RegionNumber: React.FC<{ n: number; selected?: boolean; className?: string }> = ({ n, selected = false, className = '' }) => (
+export const RegionNumber: React.FC<{ n: number; className?: string }> = ({ n, className = '' }) => (
   <span
     aria-hidden="true"
-    className={`inline-flex h-4 min-w-4 items-center justify-center rounded-full px-1 text-[9.5px] font-bold tabular-nums text-white ${selected ? 'bg-primary' : 'bg-annotation-comment'} ${className}`}
+    className={`inline-flex h-4 min-w-4 items-center justify-center rounded-full px-1 text-[9.5px] font-bold tabular-nums bg-primary text-primary-foreground ${className}`}
   >
     {n}
   </span>
@@ -111,8 +113,10 @@ export interface RegionBoxItem {
   id: string;
   n: number;
   box: NaturalBox;
-  /** Its comment, for the box's accessible name. */
+  /** Its comment, for the note over its pin. */
   text?: string;
+  /** When it was sent: a small dot, its area drawn only when pointed at or picked. */
+  sent?: string;
 }
 
 const boxStyle = (rect: StageRect, eased: boolean): React.CSSProperties => ({
@@ -125,7 +129,7 @@ const boxStyle = (rect: StageRect, eased: boolean): React.CSSProperties => ({
 });
 
 /** The pin's size on the stage, the same at every zoom. */
-const PIN = 22;
+const PIN = 28;
 
 /**
  * Where a pin's marker stands: its square corner on the spot, its body up and
@@ -144,7 +148,7 @@ function pinPlace(view: ZoomViewport, box: NaturalBox, stage: ZoomSize, eased: b
     top: flipY ? y : y - PIN,
     width: PIN,
     height: PIN,
-    borderRadius: [0, 1, 2, 3].map((corner) => (corner === square ? '2px' : `${PIN / 2}px`)).join(' '),
+    borderRadius: [0, 1, 2, 3].map((corner) => (corner === square ? '0px' : `${PIN / 2}px`)).join(' '),
     transition: eased ? 'left 180ms cubic-bezier(0.2, 0, 0, 1), top 180ms cubic-bezier(0.2, 0, 0, 1)' : undefined,
   };
 }
@@ -167,7 +171,7 @@ export const RegionBoxLayer: React.FC<{
   draft: NaturalBox | null;
   /** The box waiting for its comment, and its number. */
   pending: { box: NaturalBox; n: number } | null;
-  /** Saved boxes take a click; with the Comment tool on, a press draws through them (a pin's marker always takes one). */
+  /** Saved boxes take a click (a drag that starts on one moves the image: the stage's); with the Comment tool on, a press draws through them (a pin's marker always takes one). */
   interactive: boolean;
   onPick: (id: string) => void;
   /** The pending box's element, the comment box's anchor. */
@@ -175,12 +179,35 @@ export const RegionBoxLayer: React.FC<{
 }> = ({ view, stage, eased, regions, selectedId, draft, pending, interactive, onPick, pendingRef }) => {
   if (!view || !stage) return null;
   const anySelected = selectedId !== null && regions.some((r) => r.id === selectedId && !isImagePin(r.box));
-  const badge = 'absolute -left-3 -top-3 flex h-[22px] min-w-[22px] items-center justify-center rounded-full px-1 text-[11.5px] font-bold tabular-nums text-white shadow-[0_0_0_2px_var(--background),0_2px_6px_-2px_rgb(0_0_0/0.4)]';
-  const marker = 'flex items-center justify-center text-[11.5px] font-bold leading-none tabular-nums text-white shadow-[0_0_0_1.5px_var(--background),0_2px_6px_-2px_rgb(0_0_0/0.5)]';
+  const badge = 'absolute -left-3 -top-3 flex h-[22px] min-w-[22px] items-center justify-center rounded-full px-1 text-[11.5px] font-bold tabular-nums text-primary-foreground bg-primary shadow-[0_0_0_2px_white,0_2px_6px_-2px_rgb(0_0_0/0.4)]';
+  const marker = 'flex items-center justify-center text-[11.5px] font-bold leading-none tabular-nums text-primary-foreground border-2 border-white bg-primary shadow-md';
   return (
     <div className="pointer-events-none absolute inset-0" data-region-layer="">
       {regions.map((r) => {
         const selected = r.id === selectedId;
+        if (r.sent !== undefined) {
+          const pin = isImagePin(r.box);
+          const rect = naturalBoxToStage(view, r.box);
+          const x = pin ? rect.left + rect.width / 2 : rect.left;
+          const y = pin ? rect.top + rect.height / 2 : rect.top;
+          return (
+            <div
+              key={r.id}
+              data-region-box={r.id}
+              data-region-sent=""
+              data-region-selected={selected ? '' : undefined}
+              aria-hidden="true"
+              onPointerDown={interactive ? undefined : (e) => e.stopPropagation()}
+              onClick={(e) => { e.stopPropagation(); onPick(r.id); }}
+              className={`group/pin absolute left-0 top-0 -ml-2 -mt-2 size-4 cursor-pointer hover:z-[3] ${interactive ? "pointer-events-auto [@media(pointer:coarse)]:before:absolute [@media(pointer:coarse)]:before:-inset-2 [@media(pointer:coarse)]:before:content-['']" : ''} ${selected ? 'z-[1]' : ''}`}
+              style={{ transform: `translate(${x}px, ${y}px)`, transition: eased ? 'transform 180ms cubic-bezier(0.2, 0, 0, 1)' : undefined }}
+            >
+              {!pin && <span className={`pointer-events-none absolute left-2 top-2 rounded-[3px] border-2 border-white/85 shadow-[0_0_0_1px_rgb(0_0_0/0.35)] transition-opacity duration-150 ${selected ? '' : 'opacity-0 group-hover/pin:opacity-100'}`} style={{ width: rect.width, height: rect.height }} />}
+              <SentDot selected={selected} />
+              {interactive && <PlaceNote text={r.text} sent={r.sent} left={x > stage.width - 280} below={y < 130} />}
+            </div>
+          );
+        }
         if (isImagePin(r.box)) {
           return (
             <div
@@ -189,12 +216,13 @@ export const RegionBoxLayer: React.FC<{
               data-region-pin=""
               data-region-selected={selected ? '' : undefined}
               aria-hidden="true"
-              onPointerDown={(e) => e.stopPropagation()}
+              onPointerDown={interactive ? undefined : (e) => e.stopPropagation()}
               onClick={(e) => { e.stopPropagation(); onPick(r.id); }}
-              className={`pointer-events-auto cursor-pointer ${marker} ${selected ? 'z-[1] bg-primary' : 'bg-annotation-comment'} ${interactive ? "[@media(pointer:coarse)]:before:absolute [@media(pointer:coarse)]:before:-inset-[11px] [@media(pointer:coarse)]:before:content-['']" : ''}`}
+              className={`group/pin pointer-events-auto cursor-pointer hover:z-[3] ${marker} ${selected ? 'z-[1] outline-2 outline-offset-1 outline-primary' : ''} ${interactive ? "[@media(pointer:coarse)]:before:absolute [@media(pointer:coarse)]:before:-inset-[11px] [@media(pointer:coarse)]:before:content-['']" : ''}`}
               style={pinPlace(view, r.box, stage, eased)}
             >
               {r.n}
+              {interactive && <PlaceNote text={r.text} left={view.x + r.box.x * view.scale > stage.width - 280} below={view.y + r.box.y * view.scale < 150} />}
             </div>
           );
         }
@@ -205,21 +233,23 @@ export const RegionBoxLayer: React.FC<{
             data-region-box={r.id}
             data-region-selected={selected ? '' : undefined}
             aria-hidden="true"
-            onPointerDown={interactive ? (e) => e.stopPropagation() : undefined}
             onClick={interactive ? (e) => { e.stopPropagation(); onPick(r.id); } : undefined}
             className={
               selected
-                ? 'rounded-[3px] border-[3px] border-primary shadow-[0_0_0_9999px_rgb(15_20_30/0.3),0_0_0_6px_color-mix(in_oklch,var(--primary)_30%,transparent)]'
-                : `rounded-[3px] border-2 border-annotation-comment bg-annotation-comment/10 ${anySelected ? 'opacity-35' : ''}`
+                ? 'group/pin rounded-[3px] border-[3px] border-primary shadow-[0_0_0_9999px_rgb(15_20_30/0.3),0_0_0_6px_color-mix(in_oklch,var(--primary)_30%,transparent)]'
+                : `group/pin rounded-[3px] border-2 border-primary bg-primary/10 ${anySelected ? 'opacity-35' : ''}`
             }
             style={{ ...boxStyle(rect, eased), pointerEvents: interactive ? 'auto' : 'none', cursor: interactive ? 'pointer' : undefined }}
           >
-            <span className={`${badge} ${selected ? 'bg-primary' : 'bg-annotation-comment'}`}>{r.n}</span>
+            <span className={badge}>
+              {r.n}
+              {interactive && <PlaceNote text={r.text} left={rect.left > stage.width - 280} below={rect.top < 130} />}
+            </span>
           </div>
         );
       })}
       {pending && isImagePin(pending.box) && (
-        <div ref={pendingRef} data-region-pending="" data-region-pin="" aria-hidden="true" className={`z-[2] bg-primary ${marker}`} style={pinPlace(view, pending.box, stage, eased)}>
+        <div ref={pendingRef} data-region-pending="" data-region-pin="" aria-hidden="true" className={`z-[2] ${marker}`} style={pinPlace(view, pending.box, stage, eased)}>
           {pending.n}
         </div>
       )}
@@ -227,7 +257,7 @@ export const RegionBoxLayer: React.FC<{
         const rect = naturalBoxToStage(view, pending.box);
         return (
           <div ref={pendingRef} data-region-pending="" aria-hidden="true" className="rounded-[3px] border-2 border-primary bg-primary/[0.07]" style={boxStyle(rect, eased)}>
-            <span className={`${badge} bg-primary`}>{pending.n}</span>
+            <span className={badge}>{pending.n}</span>
           </div>
         );
       })()}
@@ -258,8 +288,7 @@ export const RegionBoxLayer: React.FC<{
 
 /**
  * The Comment tool and, once the image has comments, their count, which opens
- * the drawer: among the header's buttons on a computer, a bar at the image's
- * foot on a phone (44 px targets).
+ * the drawer.
  */
 export const ImageCommentTools: React.FC<{
   on: boolean;
@@ -267,6 +296,8 @@ export const ImageCommentTools: React.FC<{
   /** False on a read-only document: only the count shows. */
   canDraw: boolean;
   count: number;
+  /** Those already sent, muted beside it. */
+  sent?: number;
   /** Another image of the viewer has comments: the count stays, as the way to all of them. */
   elsewhere: boolean;
   drawerOpen: boolean;
@@ -274,14 +305,9 @@ export const ImageCommentTools: React.FC<{
   drawerId: string;
   phone: boolean;
   countRef?: React.Ref<HTMLButtonElement>;
-}> = ({ on, onToggle, canDraw, count, elsewhere, drawerOpen, onToggleDrawer, drawerId, phone, countRef }) => {
-  const showCount = count > 0 || elsewhere || drawerOpen;
+}> = ({ on, onToggle, canDraw, count, sent = 0, elsewhere, drawerOpen, onToggleDrawer, drawerId, phone, countRef }) => {
+  const showCount = count > 0 || sent > 0 || elsewhere || drawerOpen;
   if (!canDraw && !showCount) return null;
-  const button = `inline-flex flex-none items-center justify-center gap-1.5 whitespace-nowrap transition-colors outline-none focus-visible:ring-2 focus-visible:ring-ring ${
-    phone ? 'h-11 min-w-11 rounded-[10px] px-3.5 text-[14px]' : 'h-9 rounded-md border px-3 text-[13.5px]'
-  }`;
-  const tone = (lit: boolean) =>
-    lit ? `bg-primary/12 text-primary ${phone ? '' : 'border-primary/40'}` : phone ? 'text-foreground active:bg-muted' : 'border-border bg-card hover:bg-muted';
   const size = phone ? 18 : 15;
   const parts = (
     <>
@@ -292,32 +318,25 @@ export const ImageCommentTools: React.FC<{
           data-region-count=""
           aria-expanded={drawerOpen}
           aria-controls={drawerId}
-          aria-label={`${count} ${count === 1 ? 'comment' : 'comments'} on this image`}
+          aria-label={`${count} ${count === 1 ? 'comment' : 'comments'}${sent > 0 ? `, ${sent} sent` : ''}`}
           onClick={onToggleDrawer}
-          className={`${button} tabular-nums ${tone(drawerOpen)}`}
+          className={`${round(drawerOpen)} px-3.5`}
         >
           <ChatIcon size={size} />
-          {count}
+          {(count > 0 || sent === 0) && count}
+          {sent > 0 && <span className="opacity-55">{count > 0 ? `· ${sent}` : sent}</span>}
         </button>
       )}
       {canDraw && (
-        <button type="button" data-region-tool="" aria-pressed={on} onClick={onToggle} className={`${button} ${tone(on)}`}>
+        <button type="button" data-region-tool="" aria-pressed={on} onClick={onToggle} className={`${round(on)} px-4`}>
           <CommentPinIcon size={size} />
           Comment
         </button>
       )}
     </>
   );
-  return phone ? (
-    <div
-      data-region-strip=""
-      className="pointer-events-auto flex items-center gap-1 rounded-[14px] border border-border/60 bg-popover p-1 text-popover-foreground shadow-[0_10px_30px_-16px_rgb(0_0_0/0.45)]"
-      onPointerDown={(e) => e.stopPropagation()}
-    >
-      {parts}
-    </div>
-  ) : (
-    <div data-region-strip="" className="flex flex-none items-center gap-2">
+  return (
+    <div data-region-strip="" className="flex flex-none items-center gap-2" onPointerDown={(e) => e.stopPropagation()}>
       {parts}
     </div>
   );

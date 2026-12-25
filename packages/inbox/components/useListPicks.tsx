@@ -11,13 +11,14 @@ import { inboxRowArchived, type InboxListGroupId, type InboxListRow, type InboxL
 import { useShortcutScope } from '@plannotator/ui/shortcuts';
 import { boxState, useRowPicks, type PickRules } from '../rowPicks';
 import type { BulkWrites } from '../bulkWrites';
-import { machineTakes, type MachinesModel } from '../machines';
+import { machineTakes, takesPriority, type MachinesModel } from '../machines';
 import { inboxListPickShortcuts } from '../shortcuts/listPick.shortcuts';
 import { inOverlay, isComposingKey, isEditableTarget, keyTarget, modalOpen } from '../shortcuts/guards';
 import { PickBar, PickBox, PickSheet, type PickActions } from './PickBar';
 import { PickTidy } from './PickTidy';
 import { CombineDialog } from './CombineDialog';
 import { GroupDialog, type GroupSelection } from './GroupDialog';
+import { priorityAction } from '../priority';
 import { listNudgeRule, type NudgeItem } from '../nudgeWrites';
 import { bringRow, inList, listRowOrder } from '../listRows';
 
@@ -103,7 +104,7 @@ export function useListPicks(input: ListPicksInput) {
     drawn: (row) => sectionOf(row.thread_id) ?? (archivedIds.has(row.thread_id) ? 'archived' : null),
     snoozes: (row) => snoozesOf?.(row) ?? true,
     starred: (row) => (pinned && (!machines || machineTakes(row, machines, 'star')) ? pinned.has(row.thread_id) : null),
-    prioritizes: (row) => !machines || machineTakes(row, machines, 'priority'),
+    priority: (row) => (!machines || takesPriority(row, machines) ? priorityAction(row) : null),
     ...(bulk?.nudge ? { nudge: (row: InboxListRow) => (nudgeRule ??= listNudgeRule(machines, bulk.host?.outbox))(row) } : {}),
   };
   const [tidyAt, setTidyAt] = useState<HTMLElement | null>(null);

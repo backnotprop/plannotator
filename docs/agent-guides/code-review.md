@@ -146,7 +146,7 @@ review. Every word a person reads here is in
   record is read as an old CLI's printed decision). A decision taken first
   always wins: the watch is stopped as soon as `waitForDecision` resolves, and
   `setAgentGone` answers false (no end) once the review was decided.
-- **PR reviews stay.** A review of a PR/MR URL (`isPRMode`, from the URL
+- **PR reviews stay, unless opened with `--agent-only`.** A review of a PR/MR URL (`isPRMode`, from the URL
   argument) is never ended, since it can still post to the platform; its page
   still hears `agent-gone`, and Send to the agent is still refused.
 - **Pi and OpenCode's own server** run inside the agent's process and die with
@@ -281,6 +281,18 @@ Feedback still goes to the invoking agent
 session, with `withReviewDirectory` naming the active directory at submission when feedback has content
 (a bare approval stays bare). File operations, AI jobs and persistence continue
 using the resulting `gitContext.cwd` / workspace root.
+
+### A PR review for the agent only (`review --agent-only`)
+
+`plannotator review --agent-only <PR_URL>` (also `/plannotator-review` on OpenCode and Pi) opens
+the PR view as usual, but the review can only go to the agent. Both review servers advertise
+`agentOnly: true` on `/api/diff` and answer `POST /api/pr-action` with
+`403 { error, code: "agent_only" }` (`AGENT_ONLY_REFUSAL` in `packages/shared/pr-types.ts`). The
+page then shows no destination choice (header menu, compact menu, double-tap Alt) and no Post on
+review threads. The saved `plannotator-review-dest` is neither used nor changed.
+`POST /api/pr-viewed` still works: GitHub's viewed marks are the reader's own progress, which
+nobody else sees. Once its agent is gone, such a review ends like a local one
+(see "When the agent that asked for a review is gone"), because nothing can take it any more. In a local or patch review the option changes nothing.
 
 ### Opening on a saved guide (`review --guide <id>`)
 
@@ -1094,7 +1106,7 @@ video link opens on a plain click, while Cmd/Ctrl/Shift/middle click still open 
 playing `<video>` stays the player's: the comments' `.mp4` player has an **Open in Artifacts** button
 under it (`OpenInArtifactsButton`), and a raw-HTML `<video>` in the description plays in place (open it
 from the list). The scope only adds attributes after render, never moves a node, so the highlighter and
-React keep their DOM. A screenshot GitHub wrote as an `<img>` tag inside a description's table cell or sentence renders through the same picture path (ui's `InlineImageTagsContext`, on for a github.com PR's description; comments already render such cells as sanitized HTML). Commit messages are not wrapped. The panel shows a video in ui's `VideoPlayer` (the Inbox's timeline: [Videos](inbox-files-and-guides.md)), with each note's number at its moment, "Comment at 0:42" under it (it leaves full screen first), and a stretch (Shift and a drag) kept as the anchor's optional `end` ("Video at 0:42 to 0:51"). Under 640 px the panel's list is icons only (names, group labels and the header's Add note / Source / Open words are `max-sm:sr-only`), so the item and its name keep the room. Test: `PRMediaScope.test.tsx` (DOM).
+React keep their DOM. A screenshot GitHub wrote as an `<img>` tag inside a description's table cell or sentence renders through the same picture path (ui's `InlineImageTagsContext`, on for a github.com PR's description; comments already render such cells as sanitized HTML). Commit messages are not wrapped. A video opens in the media viewer (`ImageLightbox`, [The media viewer](guides-and-shared-ui.md)) from the gallery, its row, a link in the PR's text or a comment picked in the sidebar; the panel under it shows its first frame with a play button. Only a pick opens it (`prArtifactFocus`; a picked comment carries `comment: true`), never undo or redo selecting a comment, and its row takes focus only once the viewer closes. A comment is the same artifact note as before, its anchor `{ kind: "video", timestamp, end?, mark? }`: `end` for a stretch ("Video at 0:42 to 0:51"), `mark` for a spot or an area on the frame (the shape of the Inbox's `inboxVideo.mark`). Both are optional: a note without `mark` reads as it always did, and an older version keeps the note and ignores the spot. The agent and a posted review read it in words (`artifactAnchorWords`: "Video at 0:42, pinned 25% from the left, 40% from the top"). No frame is stored. Tests: `tests/e2e/review-film-comments.spec.ts`, `exportFeedback.test.ts`. Under 640 px the panel's list is icons only (names, group labels and the header's Add note / Source / Open words are `max-sm:sr-only`), so the item and its name keep the room. Test: `PRMediaScope.test.tsx` (DOM).
 
 **The proxy's fetch is strict** (`fetchPRArtifactContent`, `packages/shared/pr-artifact-document.ts`, vendored to Pi, so both runtimes). Redirects are followed by hand, at most 4. For a PR on github.com each hop must land on `github.com`, `raw.githubusercontent.com`, `user-images` / `private-user-images.githubusercontent.com`, or GitHub's upload bucket (exactly `^github-production-user-asset-[0-9a-z]+\.s3\.amazonaws\.com$`) over https; `media.githubusercontent.com` only as the Git LFS hand-off from `raw.githubusercontent.com` for the PR's own repository (`/media/<owner>/<repo>/`), never with the token; GitLab and GitHub Enterprise keep the public-https rule, since their object storage hands off to a host each instance configures. The sign-in goes only to the first request's origin, never across a redirect: a private `github.com/user-attachments/assets/<id>` needs it there and then 302s to a signed S3 URL that needs none (checked live). A request without `source` (a picture or video) must answer PNG, JPEG, GIF, WebP, AVIF, MP4, QuickTime or WebM, else `415`; a resource an HTML or Markdown artifact pulls in (`source`) keeps its type (CSS, scripts, fonts).
 

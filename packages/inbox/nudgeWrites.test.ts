@@ -91,7 +91,7 @@ function host() {
 
 const rules = (): PickRules => {
   const nudge = listNudgeRule(machines, undefined, NOW);
-  return { drawn: () => 'sent', snoozes: () => true, starred: () => null, prioritizes: () => true, nudge };
+  return { drawn: () => 'sent', snoozes: () => true, starred: () => null, priority: () => null, nudge };
 };
 const flush = () => new Promise((done) => setTimeout(done, 10));
 

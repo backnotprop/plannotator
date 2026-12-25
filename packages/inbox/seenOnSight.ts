@@ -19,7 +19,7 @@
 import { useEffect, useRef } from 'react';
 import type { InboxMessageWire } from '@plannotator/core/inbox-types';
 import { shownFeed } from './coordinator/floatingFoot';
-import { isPersonLook } from './folding';
+import { personLookSeq } from './folding';
 import { pageInFront } from './sound';
 import { usePaneScope } from './panes/scope';
 /** The opening look says whether the person chose the thread (recentActs.ts, for Recent activity). */
@@ -112,8 +112,7 @@ export function latestAgentSeq(thread: { messages: readonly InboxMessageWire[] }
  */
 export function unseenArrivals(messages: readonly InboxMessageWire[], through: number | null): InboxMessageWire[] {
   if (through === null) return [];
-  let floor = through;
-  for (const message of messages) if (isPersonLook(message) && typeof message.seq === 'number') floor = Math.max(floor, message.seq);
+  const floor = Math.max(through, personLookSeq(messages));
   return messages.filter((m) => m.author.kind === 'agent' && typeof m.seq === 'number' && m.seq > floor);
 }
 
@@ -135,6 +134,26 @@ export function lookThrough(arrivals: readonly InboxMessageWire[], seen: Readonl
 /** Scrolled to within AT_END_PX of the bottom. */
 export function atEnd(body: Pick<HTMLElement, 'scrollTop' | 'scrollHeight' | 'clientHeight'>): boolean {
   return body.scrollHeight - body.scrollTop - body.clientHeight <= AT_END_PX;
+}
+
+/** Where the thread's messages end in its content, or null with none drawn. What stands under them (a working line) is not theirs. */
+function messagesEnd(body: HTMLElement): number | null {
+  const articles = body.querySelectorAll('[data-message-article]');
+  const last = articles[articles.length - 1];
+  return last ? last.getBoundingClientRect().bottom - body.getBoundingClientRect().top + body.scrollTop : null;
+}
+
+/** Where the messages end while the person is at the end, or null further up. Read on a scroll. */
+export const endHere = (body: HTMLElement): number | null => (atEnd(body) ? messagesEnd(body) : null);
+
+/**
+ * The person last scrolled to the end (`end`) and is still there. Messages that grew since with no scroll (Expand all,
+ * one opened, a picture, a narrower window) put the end out of view: the place they read stays. A shorter view (the
+ * reply box, a keyboard) moves no message. Read before an arrival is drawn, whose own drawing can move those above it.
+ */
+export function stillAtEnd(body: HTMLElement | null, end: number | null): boolean {
+  const now = body && end !== null ? messagesEnd(body) : null;
+  return now !== null && (now <= end! + AT_END_PX || now <= body!.scrollTop + body!.clientHeight + AT_END_PX);
 }
 
 /**

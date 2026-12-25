@@ -225,7 +225,7 @@ test('annotate: draw a box, comment, see it drawn and listed, zoom to it from th
       await shot(page, `desk-composer-${scheme}`);
       // The draft autosave is debounced: wait for it to land, so the next
       // session's Restore finds it (it is not flushed when the page closes).
-      const draftSaved = page.waitForResponse((r) => r.url().endsWith('/api/draft') && r.request().method() === 'POST' && r.ok() && (r.request().postData() ?? '').includes(text));
+      const draftSaved = page.waitForResponse((r) => new URL(r.url()).pathname === '/api/draft' && r.request().method() === 'POST' && r.ok() && (r.request().postData() ?? '').includes(text));
       await composer.getByRole('button', { name: 'Save' }).click();
       await draftSaved;
       await expect(composer).toBeHidden();
@@ -247,10 +247,10 @@ test('annotate: draw a box, comment, see it drawn and listed, zoom to it from th
       const card = drawer.locator('[data-annotation-id]').last();
       await expect(card).toContainText('status-colors.png');
       await expect(card).toContainText('line 8');
-      const zoomBefore = await viewer.locator('[data-lightbox-zoom]').textContent();
+      await expect(viewer.locator('[data-lightbox-zoom]')).toHaveCount(0);
       await card.click();
       await expect(viewer.locator('[data-region-selected]')).toHaveCount(1);
-      await expect.poll(() => viewer.locator('[data-lightbox-zoom]').textContent()).not.toBe(zoomBefore);
+      await expect(viewer.locator('[data-lightbox-zoom]')).toHaveText(/^\d+%$/);
       await shot(page, `desk-drawer-${scheme}`);
       // Escape from the drawer closes it, then the viewer.
       await card.focus();

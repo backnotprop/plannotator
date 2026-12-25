@@ -49,6 +49,9 @@ import {
   INBOX_PLACE_POLL_FIELD,
   INBOX_RULES_CHANGED_POLL_FIELD,
   INBOX_CONTEXT_SINCE_POLL_FIELD,
+  INBOX_CONTEXT_POLL_FIELD,
+  INBOX_EFFORT_POLL_FIELD,
+  INBOX_MODEL_POLL_FIELD,
   INBOX_RUNS_ON_POLL_FIELD,
   INBOX_SEND_NOW_POLL_FIELD,
   INBOX_STEER_POLLS_POLL_FIELD,
@@ -62,6 +65,9 @@ import {
   inboxToolCall,
   inboxResultWithNote,
   inboxToolCallParams,
+  INBOX_CALL_TIMEOUT_MS,
+  inboxKeyedCall,
+  inboxNoAnswerText,
   inboxToolResultText,
   inboxToolsWithStyle,
   inboxWritingStyleOfConfigText,
@@ -280,13 +286,14 @@ export class InboxAgentConnection {
     }
     const running = await this.ensureRunning();
     if ("error" in running) return { text: running.error, isError: true };
+    const keyed = inboxKeyedCall(call.name, call.arguments, randomUUID());
     let answer: Awaited<ReturnType<typeof mcpCall>>;
     try {
-      answer = await mcpCall(running.port, "tools/call", inboxToolCallParams(call, { wakes: at.wakes === true }));
-    } catch (error) {
-      return { text: `The Plannotator Inbox did not answer (${errorText(error)}).`, isError: true };
+      answer = await mcpCall(running.port, "tools/call", inboxToolCallParams({ name: call.name, arguments: keyed.args }, { wakes: at.wakes === true }), AbortSignal.timeout(INBOX_CALL_TIMEOUT_MS));
+    } catch {
+      return { text: inboxNoAnswerText(keyed.key), isError: true };
     }
-    if (!answer) return { text: "The Plannotator Inbox gave an answer this session could not read.", isError: true };
+    if (!answer) return { text: inboxNoAnswerText(keyed.key), isError: true };
     if (answer.error) {
       const message = answer.error.message ?? "unknown error";
       // An action this Inbox lost (a downgrade since session start).
@@ -532,6 +539,8 @@ export interface InboxWakeTarget {
    * Never a key. Null: no model, or it cannot tell. Optional: a host without it sends none.
    */
   runsOn?(): { provider: string; name: string; signed_in: boolean } | null;
+  /** Live session metadata, not launch choices. Leave out what the host cannot tell on this poll. */
+  sessionFacts?(): { model?: string; effort?: string; context?: number };
   /**
    * The session ids this conversation continues under a new id, nearest first
    * (Pi: a handed-off session's `parentSession` line), read by the host from
@@ -903,6 +912,12 @@ export class InboxWake {
     } catch {
       runsOn = null;
     }
+    let facts: ReturnType<NonNullable<typeof this.target.sessionFacts>> = {};
+    try {
+      facts = this.target.sessionFacts?.() ?? {};
+    } catch {
+      // A host unable to report metadata can still receive replies.
+    }
     let plugin: InboxLoadedPluginReport | { version: string } | null = null;
     try {
       plugin = this.target.plugin?.() ?? null;
@@ -925,6 +940,9 @@ export class InboxWake {
         // The host's title for the session (additive): the To picker's name for it; empty clears it.
         ...(this.target.label ? { label: this.lastLabel } : {}),
         ...(runsOn ? { [INBOX_RUNS_ON_POLL_FIELD]: runsOn } : {}),
+        ...(facts.model !== undefined ? { [INBOX_MODEL_POLL_FIELD]: facts.model } : {}),
+        ...(facts.effort !== undefined ? { [INBOX_EFFORT_POLL_FIELD]: facts.effort } : {}),
+        ...(facts.context !== undefined ? { [INBOX_CONTEXT_POLL_FIELD]: facts.context } : {}),
         // The sessions this one continues (a hand-off): their replies come here while they do not poll.
         ...(continues.length > 0 ? { [INBOX_CONTINUES_POLL_FIELD]: [...continues] } : {}),
         started_at: this.startedAt,

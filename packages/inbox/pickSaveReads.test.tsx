@@ -14,16 +14,29 @@
  *
  * DOM-gated: runs under DOM_TESTS=1 (happy-dom), from tests/dom-test-list.txt.
  */
-import { afterAll, afterEach, beforeAll, beforeEach, expect, test } from 'bun:test';
+import { afterAll, afterEach, beforeAll, beforeEach, expect, mock, test } from 'bun:test';
 import { act, Profiler } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { chmodSync, mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import { request } from 'node:http';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import type { OutboxView } from '@plannotator/core/inbox-wire-models';
+import { listPath, listQuery } from './earlyList';
 import { SERVER_SCRIPT } from '../../tests/helpers/inbox-dom-server-script';
 
 const hasDom = typeof document !== 'undefined';
+/** The window whose stream this one listens to; null: its own. */
+let servedBy: string | null = null;
+/** This window draws no agents (its sidebar always does here). */
+let agentsHidden = false;
+if (hasDom) {
+  const shared = await import('./sharedEvents');
+  mock.module('./sharedEvents', () => ({ ...shared, inboxEventsServedBy: () => servedBy }));
+  const agents = await import('./agentsList');
+  const watched = agents.inboxAgentsWatched;
+  mock.module('./agentsList', () => ({ ...agents, inboxAgentsWatched: (...how: Parameters<typeof watched>) => !agentsHidden && watched(...how) }));
+}
 const { InboxApp } = (hasDom ? await import('./App') : {}) as typeof import('./App');
 
 /** Past the window's 80 ms pause after a record, so nothing but the hold can spare a read. */
@@ -49,6 +62,13 @@ let answered: string[] = [];
 /** The agents reads since the window opened, never cleared by a test: the load reads them twice (App.tsx `refreshAgents`). */
 let agentsReads = 0;
 let slow = false;
+/** The next list read's answer waits for `letList()`. */
+let holdList: Promise<void> | null = null;
+let lastList = '';
+/** Each read of the held writes, answered by the test (`outboxAsks`); null: by the Inbox. */
+let outboxAsks: ((answer: OutboxView[] | null) => void)[] | null = null;
+/** The list answers come without a version. */
+let bareList = false;
 /** The next saves never answer, as on a connection that went away without a word. */
 let hang = false;
 /** The next saves land only on `land()`, and their record never comes. */
@@ -74,7 +94,7 @@ function loopback(path: string, method = 'GET', body?: string): Promise<{ status
 
 const frame = (name: string, data: object) => frames.get(name)?.(new MessageEvent(name, { data: JSON.stringify(data) }));
 
-const TESTS = 10;
+const TESTS = 25;
 
 beforeAll(async () => {
   if (!hasDom) return;
@@ -124,16 +144,27 @@ beforeEach(() => {
   answered = [];
   agentsReads = 0;
   slow = false;
+  holdList = null;
+  outboxAsks = null;
+  bareList = false;
   hang = false;
   gated = false;
   land = () => {};
   commits = 0;
+  servedBy = null;
+  agentsHidden = false;
   lastPicked = null;
   frames = new Map();
   savedFetch = globalThis.fetch;
   globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
     const path = String(input);
     const method = init?.method ?? 'GET';
+    if (outboxAsks && method === 'GET' && path === '/api/inbox/outbox') {
+      const asks = outboxAsks;
+      const entries = await new Promise<OutboxView[] | null>((answer) => asks.push(answer));
+      if (!entries) return new Response('{}', { status: 503 });
+      return new Response(JSON.stringify({ waiting: entries.filter((entry) => !entry.notice), notices: entries.filter((entry) => entry.notice) }), { status: 200, headers: { 'Content-Type': 'application/json' } });
+    }
     const answer = await loopback(path, method, init?.body ? String(init.body) : undefined);
     answered.push(`${method} ${path.split('?')[0]}`);
     if (method === 'POST' && path.endsWith('/picks') && answer.status === 200) {
@@ -151,6 +182,11 @@ beforeEach(() => {
       }
     }
     if (method === 'GET') reads.push(path.split('?')[0]!);
+    if (method === 'GET' && path.split('?')[0] === '/api/inbox/threads') {
+      if (bareList) answer.text = JSON.stringify({ ...JSON.parse(answer.text), list_version: undefined });
+      lastList = answer.text;
+      await holdList;
+    }
     if (method === 'GET' && path.split('?')[0] === '/api/inbox/agents') agentsReads += 1;
     return new Response(answer.text, { status: answer.status, headers: { 'Content-Type': 'application/json' } });
   }) as typeof fetch;
@@ -189,6 +225,8 @@ async function until(check: () => boolean, what: string) {
 }
 
 async function open() {
+  // A thread whose folder has not answered yet is read once more (thread/useReposPending.ts): that read is not a save's.
+  for (let i = 0; i < 200 && (await loopback(threadRoute())).text.includes('"repos_pending":true'); i += 1) await new Promise((r) => setTimeout(r, 25));
   window.location.hash = `#thread=${world.waiting}`;
   host = document.createElement('div');
   document.body.appendChild(host);
@@ -229,6 +267,51 @@ async function closePane() {
     window.dispatchEvent(new HashChangeEvent('hashchange'));
   });
   await until(() => host!.querySelector('textarea[aria-label^="Other answer"]') === null, 'the pane closed');
+}
+
+for (const streams of [true, false]) {
+  test.skipIf(!hasDom)(`a Send whose list ${streams ? 'comes on the stream reads no list' : 'never comes reads it once'}, and with no file in the thread none of its files`, async () => {
+    await open();
+    await wait(500);
+    const named = JSON.parse(lastList) as { list_version: string };
+    frame('deliveries', { runs: [], steps: {}, list: { asked: listQuery(false), list_version: named.list_version } });
+    const button = (name: string) => [...host!.querySelectorAll('button')].filter((b) => b.textContent?.trim() === name).at(-1);
+    act(() => button('Reply')!.click());
+    const reply = () => host!.querySelector<HTMLTextAreaElement>('textarea[aria-label^="Reply to"]');
+    await until(() => reply() !== null, 'the reply box');
+    type(reply()!, 'Go on with the harbor index.');
+    await wait(300);
+    const send = [...host!.querySelectorAll('button')].find((b) => /^Send/.test(b.getAttribute('aria-label') ?? b.textContent ?? ''));
+    reads = [];
+    answered = [];
+    act(() => send!.click());
+    await until(() => answered.some((one) => one.startsWith('POST') && one.endsWith('/reply')), 'the Send');
+    const { sections, snoozed, pins, coordinator_rows, serverSession, cursor, list_version, order_at, ...fields } = JSON.parse((await loopback(listPath('', false))).text) as Record<string, unknown> & { cursor: number };
+    const { thread } = JSON.parse((await loopback(threadRoute())).text) as { thread: { messages: { id: string }[] } };
+    const message = thread.messages.at(-1)!;
+    frame('record', { seq: cursor, kind: 'message', id: message.id, thread_id: world.waiting, message });
+    if (streams) {
+      const lists = Object.entries({ snoozed, pins, coordinator_rows }).filter(([, rows]) => rows).map(([name]) => name);
+      frame('deliveries', { runs: [], steps: {}, list: { asked: listQuery(false), serverSession, order_at, cursor, list_version, delta: { since: named.list_version, rows: [], lists: {}, same: Object.keys(fields), order_same: ['sections', ...lists] } } });
+    }
+    if (!streams) {
+      // On a slow connection the record's wait ends with the Send's read still out.
+      let letList = () => {};
+      holdList = new Promise((done) => (letList = done));
+      await wait(900);
+      letList();
+      holdList = null;
+    }
+    await wait(1_000);
+    expect([count('/api/inbox/threads'), count(`${threadRoute()}/attachments`)]).toEqual([streams ? 0 : 1, 0]);
+    if (streams) return;
+    // Nor does an agent's message that brings none.
+    reads = [];
+    const asks = thread.messages[0]!;
+    frame('record', { seq: cursor + 1, kind: 'message', id: asks.id, thread_id: world.waiting, first: true, message: asks });
+    await wait(1_000);
+    expect([count(threadRoute()), count(`${threadRoute()}/attachments`)]).toEqual([0, 0]);
+  });
 }
 
 test.skipIf(!hasDom)('a run of saves reads nothing until the last one lands, then the list and the drafts once, never the thread or its files', async () => {
@@ -401,4 +484,265 @@ test.skipIf(!hasDom)('no stream at all: the list still follows a saved answer', 
   expect(count(threadRoute())).toBe(0);
   const saved = JSON.parse((await loopback(threadRoute())).text) as { thread: { messages: { questions?: { answer: { other?: string } | null }[] }[] } };
   expect(saved.thread.messages[0]!.questions?.[0]?.answer?.other).toBe('a');
+});
+
+test.skipIf(!hasDom)('a record the list held already has reads no list; a newer one does, and so does a linked computer whose own count is behind', async () => {
+  await open();
+  const { cursor } = JSON.parse((await loopback('/api/inbox/threads?archived=exclude&snoozed=exclude&machines=1')).text) as { cursor: number };
+  const real = (JSON.parse((await loopback(threadRoute())).text) as { thread: { messages: { id: string }[] } }).thread.messages[0]!;
+  const message = (at: number) => ({ seq: at, kind: 'message', id: real.id, thread_id: world.waiting, message: real });
+  frame('record', message(cursor));
+  await wait(1_000);
+  expect([count('/api/inbox/threads'), count(threadRoute())]).toEqual([0, 0]);
+
+  const far = `ibx_01K${'0'.repeat(22)}M`;
+  const machines = (at: number) => ({
+    machines: [{ id: far, name: 'MacBook', self: false, state: 'online', since: '2026-10-30T10:42:00.000Z', reason: null, version: '0.29.52', address: null, both_ways: true, waiting: 0, list_cursor: at }],
+  });
+  frame('machines', machines(1));
+  await until(() => count('/api/inbox/threads') > 0, 'the list with the linked computer');
+  await wait(200);
+  reads = [];
+  frame('machine', { machine: far, live: true, seq: 2, record: message(2) });
+  frame('machines', machines(2));
+  await until(() => count('/api/inbox/threads') === 1, "the linked computer's news");
+
+  // The frame has the list's change: nothing is read. The held writes are read again only once the stream was away.
+  await wait(200);
+  reads = [];
+  const { list_version } = JSON.parse(lastList) as { list_version: string };
+  frame('machines', { ...machines(3), list: { asked: listQuery(false), list_version } });
+  await wait(300);
+  expect([count('/api/inbox/threads'), count('/api/inbox/outbox')]).toEqual([0, 0]);
+  const missed = list_version.replace(/\d+$/, (n) => String(Number(n) + 1_000));
+  frame('machines', { ...machines(4), list: { asked: listQuery(false), list_version: missed } });
+  await until(() => count('/api/inbox/threads') === 1, 'the read for a list it does not have');
+  frame('hello', {});
+  frame('machines', machines(4));
+  await until(() => count('/api/inbox/outbox') === 1, 'the held writes after a reconnect');
+
+  await wait(200);
+  reads = [];
+  seq += 1;
+  frame('record', message(seq));
+  await until(() => count('/api/inbox/threads') === 1, 'the list for a newer record');
+});
+
+test.skipIf(!hasDom)("a list without this server's version is read again for a record its cursor has passed", async () => {
+  bareList = true;
+  await open();
+  const { cursor } = JSON.parse(lastList) as { cursor: number };
+  const real = (JSON.parse((await loopback(threadRoute())).text) as { thread: { messages: { id: string }[] } }).thread.messages[0]!;
+  frame('record', { seq: cursor, kind: 'message', id: real.id, thread_id: world.waiting, message: real });
+  await until(() => count('/api/inbox/threads') > 0, 'the list again');
+  await wait(200);
+  expect(count('/api/inbox/threads')).toBe(1);
+});
+
+test.skipIf(!hasDom)("such a list is read again too when the stream carried the one before it", async () => {
+  await open();
+  await wait(500);
+  const { list_version, cursor } = JSON.parse(lastList) as { list_version: string; cursor: number };
+  frame('deliveries', { runs: [], steps: {}, list: { asked: listQuery(false), list_version } });
+  await wait(300);
+  bareList = true;
+  frame('deliveries', { runs: [], steps: {}, list: { asked: listQuery(false), list_version: '' } });
+  await until(() => count('/api/inbox/threads') === 1, 'the list without a version');
+  await wait(300);
+  const real = (JSON.parse((await loopback(threadRoute())).text) as { thread: { messages: { id: string }[] } }).thread.messages[0]!;
+  frame('record', { seq: cursor, kind: 'message', id: real.id, thread_id: world.waiting, message: real });
+  await until(() => count('/api/inbox/threads') === 2, 'the list again');
+  await wait(700);
+  expect(count('/api/inbox/threads')).toBe(2);
+});
+
+test.skipIf(!hasDom)('a frame that names the list a read is bringing waits for it, and reads nothing more; one that names a later list reads once', async () => {
+  await open();
+  let letList = () => {};
+  holdList = new Promise((done) => (letList = done));
+  frame('pins', { pins: [] });
+  await until(() => count('/api/inbox/threads') === 1, 'the read');
+  const named = (JSON.parse(lastList) as { list_version: string }).list_version;
+  frame('deliveries', { agents: true, runs: [], steps: {}, list: { asked: listQuery(false), list_version: named } });
+  await wait(200);
+  letList();
+  holdList = null;
+  await wait(300);
+  expect(count('/api/inbox/threads')).toBe(1);
+  const later = named.replace(/\d+$/, (n) => String(Number(n) + 1_000));
+  frame('deliveries', { sessions: true, runs: [], steps: {}, list: { asked: listQuery(false), list_version: later } });
+  await until(() => count('/api/inbox/threads') === 2, 'the read for a list it does not have');
+});
+
+test.skipIf(!hasDom)("a frame's list is drawn, with no read", async () => {
+  await open();
+  await wait(500);
+  frame('pins', { pins: [] });
+  await until(() => count('/api/inbox/threads') > 0, 'a read');
+  await wait(300);
+  reads = [];
+  const { list_version: since } = JSON.parse(lastList) as { list_version: string };
+  type Row = { thread_id: string; subject: string };
+  const { sections, snoozed, pins, coordinator_rows, serverSession, cursor, list_version, ...fields } = JSON.parse((await loopback(listPath('', false))).text) as { sections: { threads: Row[] }[] } & Record<string, unknown>;
+  const row = sections.flatMap((section) => section.threads).find((one) => one.thread_id === world.waiting)!;
+  const lists = Object.entries({ snoozed, pins, coordinator_rows }).filter(([, rows]) => rows).map(([name]) => name);
+  frame('deliveries', {
+    agents: true,
+    runs: [],
+    steps: {},
+    list: {
+      asked: listQuery(false),
+      serverSession,
+      cursor,
+      list_version: since.replace(/\d+$/, (n) => String(Number(n) + 1_000)),
+      delta: { since, rows: [{ ...row, subject: 'Brought by the frame' }], lists: {}, same: Object.keys(fields), order_same: ['sections', ...lists] },
+    },
+  });
+  await until(() => (host!.textContent ?? '').includes('Brought by the frame'), 'the row as the frame has it');
+  expect(count('/api/inbox/threads')).toBe(0);
+});
+
+test.skipIf(!hasDom)('the report that names the list never reached the Inbox: a frame of the other list is dropped, read for once, and the report is sent again', async () => {
+  await open();
+  await wait(500);
+  reads = [];
+  answered = [];
+  const { list_version } = JSON.parse(lastList) as { list_version: string };
+  // Nothing else in the frame asks for a read, and its version alone would say that this window has it.
+  frame('deliveries', { runs: [], steps: {}, list: { asked: listQuery(true), list_version } });
+  await until(() => count('/api/inbox/threads') === 1, 'the read');
+  await until(() => answered.includes('POST /api/inbox/window'), 'the report');
+  await wait(300);
+  expect(count('/api/inbox/threads')).toBe(1);
+  expect(answered.filter((one) => one === 'POST /api/inbox/window')).toHaveLength(1);
+});
+
+test.skipIf(!hasDom)("another tab's stream has a list this one cannot use: the agents alone read nothing where none is drawn, a session's end reads once", async () => {
+  await open();
+  await wait(500);
+  agentsHidden = true;
+  servedBy = 'win_other0000000';
+  reads = [];
+  answered = [];
+  const { list_version } = JSON.parse(lastList) as { list_version: string };
+  const theirs = { runs: [], steps: {}, list: { asked: listQuery(true), list_version } };
+  frame('deliveries', { agents: true, ...theirs });
+  await wait(300);
+  expect(count('/api/inbox/threads')).toBe(0);
+  frame('deliveries', { sessions: true, ...theirs });
+  await until(() => count('/api/inbox/threads') === 1, 'the read');
+  // Its stream is the other tab's to steer.
+  expect(answered).not.toContain('POST /api/inbox/window');
+});
+
+test.skipIf(!hasDom)('the report that the agents are drawn never reached the Inbox: a change of them with no list reads once, and the report is sent again', async () => {
+  await open();
+  await wait(500);
+  reads = [];
+  answered = [];
+  frame('deliveries', { agents: true, runs: [], steps: {} });
+  await until(() => count('/api/inbox/threads') === 1, 'the read');
+  await until(() => answered.includes('POST /api/inbox/window'), 'the report');
+});
+
+test.skipIf(!hasDom)("a record whose list comes on the stream reads no list; one whose list never comes reads it once", async () => {
+  await open();
+  await wait(500);
+  const named = JSON.parse(lastList) as { list_version: string; cursor: number };
+  frame('deliveries', { runs: [], steps: {}, list: { asked: listQuery(false), list_version: named.list_version } });
+  await wait(300);
+  reads = [];
+  const real = (JSON.parse((await loopback(threadRoute())).text) as { thread: { messages: { id: string }[] } }).thread.messages[0]!;
+  const heard = (at: number) => frame('record', { seq: at, kind: 'message', id: real.id, thread_id: world.waiting, message: real });
+  const { sections, snoozed, pins, coordinator_rows, serverSession, cursor, list_version, order_at, ...fields } = JSON.parse((await loopback(listPath('', false))).text) as Record<string, unknown> & { cursor: number };
+  const lists = Object.entries({ snoozed, pins, coordinator_rows }).filter(([, rows]) => rows).map(([name]) => name);
+  heard(cursor + 1_000);
+  await wait(100);
+  frame('deliveries', {
+    runs: [], steps: {},
+    list: {
+      asked: listQuery(false), serverSession, order_at, cursor: cursor + 1_000,
+      list_version: named.list_version.replace(/\d+$/, (n) => String(Number(n) + 1_000)),
+      delta: { since: named.list_version, rows: [], lists: {}, same: Object.keys(fields), order_same: ['sections', ...lists] },
+    },
+  });
+  await wait(700);
+  expect(count('/api/inbox/threads')).toBe(0);
+  heard(cursor + 2_000);
+  await until(() => count('/api/inbox/threads') === 1, 'the read for a list that never came');
+  await wait(700);
+  expect(count('/api/inbox/threads')).toBe(1);
+});
+
+const FAR = `ibx_01K${'0'.repeat(22)}M`;
+const farMachines = (at: number) => ({
+  machines: [{ id: FAR, name: 'MacBook', self: false, state: 'offline', since: '2026-10-30T10:42:00.000Z', reason: null, version: '0.29.52', address: null, both_ways: true, waiting: 0, list_cursor: at }],
+});
+const heldReply = (more: Partial<OutboxView> = {}): OutboxView => ({
+  key: 'held-1', machine: FAR, route: 'messages/msg_far/reply', state: 'queued', queued_at: '2026-12-23T10:00:00.000Z', settled_at: null, status: null, answer: null, notice: null, dismissed: false,
+  words: 'Ship it on Friday', thread: world.waiting, ...more,
+});
+const drawn = () => host!.querySelector('[data-outbox="held-1"]') !== null;
+/** A window whose stream just opened, its read of the held writes out. */
+async function openedStream(asks: ((answer: OutboxView[] | null) => void)[]) {
+  outboxAsks = asks;
+  await open();
+  frame('hello', {});
+  frame('machines', farMachines(1));
+  await until(() => asks.length > 0, 'the read of the held writes');
+  await wait(100);
+  return asks.at(-1)!;
+}
+
+test.skipIf(!hasDom)('a reply held for an away computer while the held writes are read stays: the older answer does not have it', async () => {
+  const answer = await openedStream([]);
+  frame('outbox', heldReply());
+  await until(() => drawn(), 'the held reply');
+  answer([]);
+  await wait(200);
+  expect(drawn()).toBe(true);
+});
+
+test.skipIf(!hasDom)('a held reply delivered while the held writes are read does not wait again', async () => {
+  const asks: ((answer: OutboxView[] | null) => void)[] = [];
+  (await openedStream(asks))([heldReply()]);
+  await until(() => drawn(), 'the held reply');
+  frame('hello', {});
+  frame('machines', farMachines(2));
+  await until(() => asks.length > 1, 'the read after a reconnect');
+  frame('outbox', heldReply({ state: 'delivered' }));
+  await until(() => !drawn(), 'the delivery');
+  asks.at(-1)!([heldReply()]);
+  await wait(200);
+  expect(drawn()).toBe(false);
+});
+
+test.skipIf(!hasDom)('a notice dismissed while the held writes are read stays dismissed', async () => {
+  const asks: ((answer: OutboxView[] | null) => void)[] = [];
+  const lost = () => heldReply({ state: 'dropped', notice: { kind: 'not_delivered', at: '2026-12-23T10:01:00.000Z' } });
+  (await openedStream(asks))([lost()]);
+  await until(() => drawn(), 'the notice');
+  frame('hello', {});
+  frame('machines', farMachines(2));
+  await until(() => asks.length > 1, 'the read after a reconnect');
+  act(() => host!.querySelector<HTMLElement>('[data-outbox-dismiss]')!.click());
+  await until(() => !drawn(), 'the notice to go');
+  asks.at(-1)!([lost()]);
+  await wait(200);
+  expect(drawn()).toBe(false);
+});
+
+test.skipIf(!hasDom)('a read of the held writes that fails is made again at the next news of a linked computer, and one that lands is not', async () => {
+  const asks: ((answer: OutboxView[] | null) => void)[] = [];
+  await openedStream(asks);
+  for (const answer of asks) answer(null);
+  await wait(200);
+  const failed = asks.length;
+  frame('machines', farMachines(2));
+  await until(() => asks.length === failed + 1, 'the read again');
+  asks.at(-1)!([heldReply()]);
+  await until(() => drawn(), 'the held reply');
+  frame('machines', farMachines(3));
+  await wait(200);
+  expect(asks.length).toBe(failed + 1);
 });

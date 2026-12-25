@@ -94,7 +94,7 @@ import { inboxEnsureFailedWords, inboxStatus, type InboxRegistryEntry } from "@p
 import { isInboxTurnedOn } from "@plannotator/shared/inbox/turned-on";
 import { qwenHome, qwenSessionOfProcess } from "@plannotator/shared/inbox/qwen-sessions";
 import { piSessionClaimFileOfPid, piSessionClaimOfPid } from "@plannotator/shared/inbox/pi-session-claim";
-import { INBOX_MAX_REQUEST_BYTES, INBOX_MCP_CLIENT_HEADER, INBOX_OFF_LINE, INBOX_OFF_TOOL_TEXT, inboxMcpClientHeaderValue, inboxOffRefuses, inboxRequestTooLargeMessage } from "@plannotator/shared/inbox/connection";
+import { INBOX_CALL_TIMEOUT_MS, INBOX_MAX_REQUEST_BYTES, INBOX_MCP_CLIENT_HEADER, INBOX_OFF_LINE, INBOX_OFF_TOOL_TEXT, inboxKeyedCall, inboxMcpClientHeaderValue, inboxNoAnswerText, inboxOffRefuses, inboxRequestTooLargeMessage } from "@plannotator/shared/inbox/connection";
 import { isInboxSessionOffOnFile } from "@plannotator/shared/inbox/session-off-file";
 import { AUTHOR_TOOLS } from "@plannotator/shared/inbox/author-tools";
 import { INBOX_SPACE_TOOLS } from "@plannotator/shared/inbox/spaces/tools";
@@ -492,6 +492,8 @@ export interface InboxMcpShimOptions {
   dataDir: string;
   cwd: string;
   ensureRunning: () => Promise<InboxRegistryEntry>;
+  /** Tests: shorter than INBOX_CALL_TIMEOUT_MS. */
+  callTimeoutMs?: number;
   /** The agent host session the shim runs inside (`inboxHostSessionFromEnv`); absent: one `ses_` id per process. */
   hostSession?: InboxHostSession | null;
   /** The shim serves an Antigravity session New message started (INBOX_ANTIGRAVITY_SESSION_ENV): `dropStartedAntigravityMeta`. */
@@ -782,10 +784,13 @@ export async function runInboxMcpShim(options: InboxMcpShimOptions): Promise<voi
       return;
     }
     const incoming = dropStartedAntigravityMeta(message, options.antigravityStarted === true);
-    const outgoing = markAgyPrintRun(
+    let outgoing = markAgyPrintRun(
       fillInboxToolArguments(incoming, options.cwd, own, callHost, clientName, options.sessionProject, options.t3Here ?? true),
       agyPrint,
     );
+    const tool = outgoing.method === "tools/call" ? outgoing.params?.name : undefined;
+    const keyed = typeof tool === "string" ? inboxKeyedCall(tool, (outgoing.params?.arguments as Record<string, unknown> | undefined) ?? {}, crypto.randomUUID()) : null;
+    if (keyed?.key) outgoing = { ...outgoing, params: { ...outgoing.params, arguments: keyed.args } };
     let target: InboxRegistryEntry;
     try {
       target = await entry();
@@ -810,18 +815,21 @@ export async function runInboxMcpShim(options: InboxMcpShimOptions): Promise<voi
     if (clientName !== null && outgoing.method !== "initialize") headers[INBOX_MCP_CLIENT_HEADER] = inboxMcpClientHeaderValue(clientName, clientVersion);
 
     let response: Response;
+    let text: string;
     try {
       response = await fetch(`http://127.0.0.1:${target.port}/mcp`, {
         method: "POST",
         headers,
         body,
+        signal: AbortSignal.timeout(options.callTimeoutMs ?? INBOX_CALL_TIMEOUT_MS),
       });
-    } catch (error) {
-      if (isRequest) write(rpcError(message.id, `Plannotator Inbox did not answer: ${error instanceof Error ? error.message : String(error)}`));
+      if (response.status === 202) return;
+      // An Inbox that closes after its headers breaks off here.
+      text = await response.text();
+    } catch {
+      if (isRequest) write(rpcError(message.id, inboxNoAnswerText(keyed?.key ?? null)));
       return;
     }
-    if (response.status === 202) return;
-    const text = await response.text();
     const type = response.headers.get("content-type") ?? "";
     const bodies = type.includes("text/event-stream") ? sseMessages(text) : text.trim() ? [text] : [];
     let wrote = false;
@@ -853,7 +861,7 @@ export async function runInboxMcpShim(options: InboxMcpShimOptions): Promise<voi
       write(
         response.status === 413
           ? rpcError(message.id, inboxRequestTooLargeMessage(bytes), -32600)
-          : rpcError(message.id, `Plannotator Inbox answered HTTP ${response.status}.`),
+          : rpcError(message.id, response.ok ? inboxNoAnswerText(keyed?.key ?? null) : `HTTP ${response.status}. ${inboxNoAnswerText(keyed?.key ?? null)}`),
       );
     }
   };

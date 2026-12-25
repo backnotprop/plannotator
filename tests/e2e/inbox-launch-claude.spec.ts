@@ -51,6 +51,7 @@
  * inbox.spec.ts), then `bunx playwright test -c tests/e2e/playwright.config.ts inbox-launch-claude.spec.ts`.
  */
 import { expect, test, type Browser, type BrowserContext, type Page } from './inbox-test';
+import { expectWorking } from './working-thread';
 import { spawnSync } from 'node:child_process';
 import { existsSync, mkdirSync, readdirSync, readFileSync, realpathSync, rmSync, utimesSync, writeFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
@@ -253,7 +254,8 @@ test.beforeAll(async ({ browser }: { browser: Browser }) => {
   const context = await browser.newContext({ viewport: WIDE, deviceScaleFactor: 2, colorScheme: 'light' });
   await context.grantPermissions(['clipboard-read', 'clipboard-write', 'notifications'], { origin: new URL(world.url).origin });
   const page = await context.newPage();
-  page.on('pageerror', (error) => world.errors.push(error.message));
+  // WebKit reports what a reload cuts off as these two: not an error of the page.
+  page.on('pageerror', (error) => void (/due to access control checks|^Importing a module script failed/.test(error.message) || world.errors.push(error.message)));
   world.context = context;
   world.page = page;
 });
@@ -406,9 +408,8 @@ test('the journey: To rows, the To sentence, the folder menu; Send writes the th
   expect(runNow.run?.state).toBe('starting');
   await expect(p.locator('[data-run="starting"]')).toBeVisible();
 
-  // 06: the session takes the turn. The first minute counts seconds beside the action.
-  await expect(p.locator('[data-work-strip] .ib-work-meta')).toHaveText(/^\d+ s$/, { timeout: 20_000 });
-  await expect(p.locator('[data-work-strip] [data-run-stop]')).toBeVisible();
+  // 06: the session takes the turn: the list says Working, the thread's foot nothing.
+  await expectWorking(page);
   await expect(page.locator(`[data-thread-id="${threadId}"] [data-count-words="Working"]`)).toBeVisible();
   await shot(page, '06-working');
   await shot(page, '06-working-dark', { scheme: 'dark' });
@@ -659,7 +660,7 @@ test('Claude Code uninstalled (15): the reply waits, the line says so; Send to a
   const threadId = await launchFrom(page, 'Add a changelog entry for the fuzzy search.');
   await openThread(page, threadId);
   const p = pane(page);
-  await expect(p.locator('[data-work-strip]')).toBeVisible({ timeout: 20_000 });
+  await expectWorking(page);
   await p.locator('[data-thread-more]').click();
   await page.locator('[data-launch-item="stop"]').click();
   await expect(p.locator('[data-run="stopped"]')).toBeVisible();
@@ -896,7 +897,7 @@ test('phone: the To picker, the To sentence, the working line, the permission pr
     await d.locator('[data-compose-send]').click();
     const { thread_id } = await answer();
     await page.goto(`${world.url}#thread=${thread_id}`);
-    await expect(page.locator('[data-work-strip]')).toBeVisible({ timeout: 20_000 });
+    await expectWorking(page);
     // The "Starting Claude Code" toast is not what this picture is about.
     for (const dismiss of await page.locator('[data-inbox-toast] [data-toast-dismiss]').all()) await dismiss.click();
     await expect(page.locator('[data-inbox-toast]')).toHaveCount(0);

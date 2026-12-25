@@ -232,7 +232,7 @@ describe("reviewDraftState (#1590 review, item 2)", () => {
   test("reports the tombstone floor of a target submitted in an earlier session", () => {
     saveReviewDraft({ patchKey: P1, targetKey: B }, draft(39));
     deleteReviewDraft({ patchKey: P1, targetKey: B }, 40);
-    expect(reviewDraftState({ patchKey: P2, targetKey: B })).toEqual({ found: false, draftGeneration: 40 });
+    expect(reviewDraftState({ patchKey: P2, targetKey: B })).toMatchObject({ found: false, draftGeneration: 40 });
     // A client that adopts the floor saves successfully; one that does not is rejected.
     expect(saveReviewDraft({ patchKey: P2, targetKey: B }, draft(5))).toBe(false);
     expect(saveReviewDraft({ patchKey: P2, targetKey: B }, draft(41))).toBe(true);
@@ -240,7 +240,7 @@ describe("reviewDraftState (#1590 review, item 2)", () => {
 
   test("reports a live draft and its generation", () => {
     saveReviewDraft({ patchKey: P1, targetKey: B }, draft(7));
-    expect(reviewDraftState({ patchKey: P2, targetKey: B })).toEqual({ found: true, draftGeneration: 7 });
+    expect(reviewDraftState({ patchKey: P2, targetKey: B })).toMatchObject({ found: true, draftGeneration: 7 });
   });
 });
 

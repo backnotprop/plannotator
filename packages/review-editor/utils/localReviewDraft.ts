@@ -1,6 +1,7 @@
 import type { CodeAnnotation } from '@plannotator/ui/types';
-import { missingDraftGeneration, type DraftTransport } from '@plannotator/ui/hooks/useAnnotationDraft';
+import { draftKeyOf, missingDraftGeneration, type DraftTransport } from '@plannotator/ui/hooks/useAnnotationDraft';
 import { DraftTargetChangedError } from '@plannotator/ui/hooks/useCodeAnnotationDraft';
+import { DraftRefusedError, keepingUnsaved } from '@plannotator/ui/utils/unsavedDraft';
 import type { DiffFile } from '../types';
 import { captureAnchor } from '@plannotator/ui/utils/codeAnnotationAnchor';
 
@@ -31,14 +32,17 @@ export function localReviewDraftTransport(target: string, clientId: string): Dra
       // Generation conflicts also use 409; those are not a target switch.
       if (conflict?.code === 'draft_target_changed') throw new DraftTargetChangedError();
     }
-    if (!response.ok) throw new Error('Could not persist review draft; the review target may have changed.');
+    if (!response.ok) {
+      const Failed = response.status < 500 ? DraftRefusedError : Error;
+      throw new Failed('Could not persist review draft; the review target may have changed.');
+    }
     return response;
   };
-  return {
+  return keepingUnsaved({
     async load() {
       const response = await request();
-      if (response.status === 204) return { data: null, generation: missingDraftGeneration(response) };
-      return { data: await response.json(), generation: null };
+      if (response.status === 204) return { data: null, generation: missingDraftGeneration(response), key: draftKeyOf(response) };
+      return { data: await response.json(), generation: null, key: draftKeyOf(response) };
     },
     async save(body, { keepalive }) {
       await request('', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body), keepalive });
@@ -46,5 +50,5 @@ export function localReviewDraftTransport(target: string, clientId: string): Dra
     async remove(generation, { keepalive }) {
       await request(`&generation=${generation}`, { method: 'DELETE', keepalive });
     },
-  };
+  }, `${target}/`);
 }

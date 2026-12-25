@@ -1,3 +1,4 @@
+import type { IconName } from '../icons';
 import type { ReactNode, Ref } from 'react';
 import type { InboxDraft, InboxListGroupId, InboxListRow, InboxQuestion, InboxReaction, InboxRun, InboxSentRecipient, InboxThread } from '@plannotator/core/inbox-types';
 import type { MachineView, OutboxView, ThreadModel } from '../api';
@@ -43,6 +44,8 @@ export interface ThreadPaneProps {
   sent: { at: string; checked_at: string | null; read_by?: string; recipients?: InboxSentRecipient[] } | null;
   onQuestions: (messageId: string, questions: InboxQuestion[], stateKept?: boolean) => void;
   onSentRead?: (model: ThreadModel) => Promise<boolean>;
+  /** A reply went to a linked machine's thread: the pane shows it once this resolves. Absent: `onChanged`. */
+  onSentThere?: (messageId: string) => Promise<void>;
   onPickSaves?: (ids: ReadonlySet<string>, paneClosed?: boolean) => void;
   onChanged: () => Promise<void>;
   onTakenBack?: (draft: InboxDraft) => void;
@@ -76,7 +79,7 @@ export interface ThreadPaneProps {
   onArchive?: (archived: boolean) => void;
   pinned?: boolean;
   onPin?: (pinned: boolean) => void | Promise<unknown>;
-  priority?: { on: boolean; label: string; onToggle: () => void };
+  priority?: { label: string; icon: IconName; onToggle: () => void };
   onSnooze?: (until: string) => void;
   snoozeBlocked?: { name: string; onPress: () => void };
   onUnsnooze?: () => void;

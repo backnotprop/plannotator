@@ -202,6 +202,7 @@ test.skipIf(!hasDom)("in an ordinary thread the zoom on a tile opens the lightbo
     await act(async () => zoom.click());
     expect(document.querySelector('[data-image-lightbox]')!.getAttribute('aria-label')).toEndWith(`image ${at + 1} of 3`);
     expect(opened).toHaveLength(at === 1 ? 0 : at === 0 ? 1 : 2);
+    await act(async () => document.querySelector<HTMLButtonElement>('[data-lightbox-more] > button')!.click());
     await act(async () => document.querySelector<HTMLButtonElement>('[data-lightbox-open-viewer]')!.click());
     expect(document.querySelector('[data-image-lightbox]')).toBeNull();
   }

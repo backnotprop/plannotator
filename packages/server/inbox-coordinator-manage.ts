@@ -246,7 +246,7 @@ export function createCoordinatorManage(deps: CoordinatorManageDeps) {
       return { text: `Cleared ${ask.lines.length === 1 ? "that line" : `${ask.lines.length} lines`} of its summary.`, did: `Cleared from its summary: ${ask.lines.join("; ")}` };
     }
     await deps.routes.press(c.id, "end", {});
-    return { text: "Ended: it starts and wakes nothing from now on. Its threads stay, each with its own agent, and so does its chat.", did: "Ended it" };
+    return { text: "Ended: it starts and wakes nothing from now on. Its finished threads are archived; the others are back in the Inbox, each with its own agent, and so is its chat.", did: "Ended it" };
   };
 
   return { make, on };

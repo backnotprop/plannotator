@@ -27,7 +27,7 @@
  *  - Compact/touch must offer a visible positive decision row at zero and it
  *    must post (E16-review: touch has no Mod+Enter).
  */
-import { afterAll, afterEach, describe, expect, mock, test } from "bun:test";
+import { afterAll, afterEach, beforeEach, describe, expect, mock, test } from "bun:test";
 import React, { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { expectFocusOn } from "../../tests/helpers/focus";
@@ -94,6 +94,10 @@ class StubEventSource {
 
   constructor(url: string | URL) {
     this.url = String(url);
+    // Refused, so the app reads /api/pr-context instead.
+    if (prContext && this.url.includes("/api/pr-context/stream")) {
+      setTimeout(() => this.onerror?.(new Event("error")), 0);
+    }
     if (this.url.includes("external-annotations")) {
       const payload = seededExternalAnnotations;
       if (payload.length > 0) {
@@ -130,6 +134,8 @@ interface SubmittedBody {
     lineEnd?: number;
     text?: string;
   }>;
+  descriptionAnnotations?: Array<Record<string, unknown>>;
+  commentAnnotations?: Array<Record<string, unknown>>;
 }
 
 let submissions: SubmittedBody[] = [];
@@ -148,8 +154,14 @@ let advertiseApprovalNotes = false;
 let prDiffExtras: Record<string, unknown> | null = null;
 /** Set: /api/pr-action answers with this error, as the server does when the forge refuses. */
 let prActionRefusal: string | null = null;
+/** What /api/live/state answers: the running Inbox's review threads. Null: no Inbox. */
+let liveState: Record<string, unknown> | null = null;
 /** What /api/ai/capabilities answers; Ask AI is off unless a test says so. */
 let aiCapabilities: Record<string, unknown> = { available: false, providers: [] };
+
+/** What /api/draft and /api/pr-context answer; null: no draft, no context. */
+let savedDraft: Record<string, unknown> | null = null;
+let prContext: Record<string, unknown> | null = null;
 
 /** GithubPRMetadata shape the diff payload carries in PR mode. */
 const PR_METADATA = {
@@ -245,7 +257,11 @@ function makeFetch(): typeof fetch {
       return Response.json({ ok: true, submission: { status: "complete" } });
     }
     if (url.pathname === "/api/diff/fresh") return Response.json({ fresh: true });
+    if (url.pathname === "/api/live/state" && liveState) return Response.json(liveState);
+    if (url.pathname === "/api/live/agents") return Response.json({ agents: [], launched_by: null });
     if (url.pathname === "/api/ai/capabilities") return Response.json(aiCapabilities);
+    if (url.pathname === "/api/pr-context" && prContext) return Response.json(prContext);
+    if (url.pathname === "/api/draft" && savedDraft && !init?.method) return Response.json(savedDraft);
     if (url.pathname === "/api/draft") return Response.json({ error: "Not found" }, { status: 404 });
     if (url.pathname === "/api/feedback") {
       submissions.push({
@@ -366,6 +382,9 @@ afterEach(async () => {
   advertiseApprovalNotes = false;
   prDiffExtras = null;
   prActionRefusal = null;
+  liveState = null;
+  savedDraft = null;
+  prContext = null;
   aiCapabilities = { available: false, providers: [] };
   seededExternalAnnotations = [];
   memory.clear();
@@ -785,6 +804,98 @@ describe.if(hasDom)("review decision control (agent mode)", () => {
   });
 });
 
+// `review --agent-only`: a saved "platform" choice, the destination menu, the
+// compact switch or double-tap Alt must never send this review to the forge.
+describe.if(hasDom)("review decision control (--agent-only PR session)", () => {
+  const seedAgentOnly = () => {
+    seedFirstRunSeen();
+    memory.set("plannotator-review-dest", "platform");
+  };
+  const doubleTapAlt = async () => {
+    for (let i = 0; i < 2; i += 1) {
+      await act(async () => {
+        window.dispatchEvent(new KeyboardEvent("keydown", { key: "Alt", altKey: true, bubbles: true }));
+        window.dispatchEvent(new KeyboardEvent("keyup", { key: "Alt", bubbles: true }));
+      });
+    }
+    await settle();
+  };
+  const destinationButton = () =>
+    document.querySelector('button[title="Sending to agent session"], button[title^="Posting to"]');
+
+  /** Whether the Threads tab, holding one thread, offers to post it to the pull request. */
+  const threadsOfferPost = async () => {
+    const tab = () => document.querySelector<HTMLElement>('[data-review-sidebar-tab="threads"]');
+    if (!tab()) await act(async () => document.querySelector<HTMLButtonElement>('[data-review-panel-toggle]')!.click());
+    await act(async () => tab()!.click());
+    await settle();
+    expect(document.querySelector('[data-live-row="c1"]')).not.toBeNull();
+    return document.querySelector("[data-live-post-all]") !== null;
+  };
+
+  beforeEach(() => {
+    liveState = {
+      inbox: true, review: null, launched_by: null, thread: null,
+      messages: [{
+        id: "c1", project_id: "p", thread_id: "root", reply_to: null, author: { kind: "person" }, subject: null, body: "Rename it.",
+        created_at: "2026-11-14T05:00:00.000Z", resolved_at: null, idempotency_key: null,
+        review_anchor: { file: "src/parse.ts", side: "new", line_start: 1, line_end: 1, code: ["b"], context_before: [], context_after: [] },
+      }],
+    };
+  });
+
+  test("no destination choice, the saved one is kept but unused, and Approve goes to the agent", async () => {
+    seedPlatformSession();
+    prDiffExtras = { ...prDiffExtras, agentOnly: true };
+    await mount(() => caretButton(), seedAgentOnly);
+    expect(destinationButton()).toBeNull();
+    expect(await threadsOfferPost()).toBe(false);
+    await doubleTapAlt();
+
+    await act(async () => primaryButton()!.click());
+    await settle();
+    expect(submissions).toHaveLength(1);
+    expect(submissions[0]).toMatchObject({ endpoint: "feedback", approved: true });
+    expect(submissions[0]!.platform).toBeUndefined();
+    expect(memory.get("plannotator-review-dest")).toBe("platform");
+  });
+
+  // The control: the same gesture and lookups find the choice without the option.
+  test("without it the menu shows and double-tap Alt switches the destination", async () => {
+    seedPlatformSession();
+    await mount(() => caretButton(), seedAgentOnly);
+    expect(destinationButton()?.getAttribute("title")).toBe("Posting to GitHub PR");
+    expect(await threadsOfferPost()).toBe(true);
+    await doubleTapAlt();
+    expect(destinationButton()?.getAttribute("title")).toBe("Sending to agent session");
+    expect(memory.get("plannotator-review-dest")).toBe("agent");
+  });
+
+  for (const agentOnly of [true, false]) {
+    test(`the compact menu ${agentOnly ? "hides" : "shows"} the destination switch ${agentOnly ? "with" : "without"} it`, async () => {
+      // SAFETY: implements the MediaQueryList surface the shell hooks consume;
+      // coarse-pointer matches put the app in its compact touch layout.
+      window.matchMedia = ((query: string) => ({
+        matches: query.includes("pointer: coarse"),
+        media: query,
+        onchange: null,
+        addListener: () => {},
+        removeListener: () => {},
+        addEventListener: () => {},
+        removeEventListener: () => {},
+        dispatchEvent: () => true,
+      })) as unknown as typeof window.matchMedia;
+      seedPlatformSession();
+      if (agentOnly) prDiffExtras = { ...prDiffExtras, agentOnly: true };
+      await mount(() => document.querySelector('button[aria-label="Options"]'), seedAgentOnly);
+      await act(async () => document.querySelector<HTMLButtonElement>('button[aria-label="Options"]')!.click());
+      await settle();
+      expect(Array.from(document.querySelectorAll("button")).some((el) => el.textContent?.trim() === "Exit review")).toBe(true);
+      expect(document.querySelector('[aria-label="Review destination"]') === null).toBe(agentOnly);
+    });
+  }
+});
+
 // PR6 (§3.4): platform mode adopts the control's SHAPE. Every action must
 // open the EXISTING ReviewSubmissionDialog (the only note field on this side)
 // and never post a decision by itself — the failures these guard are a menu
@@ -1113,6 +1224,143 @@ describe.if(hasDom)("review decision control (platform mode)", () => {
       await settle();
       expect(primaryButton()!.textContent).toContain("Post Comments");
     }
+  });
+});
+
+/**
+ * Notes on the PR description and on PR comments are not code annotations, so
+ * a receiver that wants them one by one reads `descriptionAnnotations` and
+ * `commentAnnotations`. Dropping either list leaves them in the text only.
+ */
+describe.if(hasDom)("PR description and PR comment notes in the posted body", () => {
+  const DESCRIPTION_NOTE = {
+    id: "desc-1", blockId: "", startOffset: 0, endOffset: 0, type: "COMMENT",
+    text: "Say which parser.", originalText: "a widget parser", createdA: 1, prUrl: PR_METADATA.url,
+  };
+  const COMMENT_NOTE = {
+    id: "note-1", commentId: "IC_1", commentAuthor: "ada-novak", commentBody: "Is null handled?",
+    text: "Answer this one.", createdAt: 2, prUrl: PR_METADATA.url,
+  };
+  const COMMENT_URL = `${PR_METADATA.url}#issuecomment-1`;
+  const THREAD_URL = `${PR_METADATA.url}#discussion_r1`;
+
+  const button = (label: string) =>
+    Array.from(document.querySelectorAll<HTMLButtonElement>("button")).find((el) => el.textContent?.trim() === label);
+  async function waitFor(check: () => unknown, what: string): Promise<void> {
+    for (let attempt = 0; attempt < 40 && !check(); attempt += 1) await settle();
+    if (!check()) throw new Error(`timed out waiting for ${what}`);
+  }
+
+  async function mountAgentPR(description = "Adds a widget parser."): Promise<void> {
+    seedPlatformSession();
+    memory.set("plannotator-review-dest", "agent");
+    prContext = {
+      body: description, state: "OPEN", isDraft: false, labels: [], reviewDecision: "",
+      mergeable: "MERGEABLE", mergeStateStatus: "CLEAN", reviews: [], checks: [], linkedIssues: [],
+      reviewThreads: [{
+        id: "PRRT_1", isResolved: false, isOutdated: false, path: "src/parse.ts", line: 1, startLine: null, diffSide: "RIGHT",
+        comments: [{ id: "PRRC_1", author: "sam-okafor", body: "Rename b.", createdAt: "2026-01-02T00:00:00Z", url: THREAD_URL }],
+      }],
+      comments: [{ id: "IC_1", author: "ada-novak", body: "Is null handled?", createdAt: "2026-01-01T00:00:00Z", url: COMMENT_URL }],
+    };
+    await mountReview();
+    await waitFor(() => button("Annotate"), "the PR's comment card");
+  }
+
+  async function restoreNotes(description?: string): Promise<void> {
+    const otherPR = "https://github.com/acme/widgets/pull/8";
+    savedDraft = {
+      codeAnnotations: [],
+      descriptionAnnotations: [DESCRIPTION_NOTE, { ...DESCRIPTION_NOTE, id: "desc-other", text: "Written on PR 8.", prUrl: otherPR }],
+      commentAnnotations: [COMMENT_NOTE, { ...COMMENT_NOTE, id: "note-other", text: "Written on PR 8.", prUrl: otherPR }],
+      draftGeneration: 1,
+      ts: Date.now(),
+    };
+    await mountAgentPR(description);
+    await waitFor(() => button("Restore"), "the draft banner");
+    await act(async () => button("Restore")!.click());
+    await settle();
+  }
+
+  test("Send Feedback posts restored notes of the PR on screen as items, beside the same text", async () => {
+    await restoreNotes();
+    await act(async () => primaryButton()!.click());
+    await settle();
+
+    const body = submissions[0]!;
+    expect(body.approved).toBe(false);
+    expect(body.descriptionAnnotations).toEqual([DESCRIPTION_NOTE]);
+    expect(body.commentAnnotations).toEqual([COMMENT_NOTE]);
+    expect(body.annotations).toEqual([]);
+    expect(body.feedback).toContain("Say which parser.");
+    expect(body.feedback).toContain("Answer this one.");
+    expect(body.feedback).not.toContain("Written on PR 8.");
+  });
+
+  test("a restored description note is posted as an item when the PR no longer has a description", async () => {
+    await restoreNotes("");
+    await act(async () => primaryButton()!.click());
+    await settle();
+
+    expect(submissions[0]!.descriptionAnnotations).toEqual([DESCRIPTION_NOTE]);
+    expect(submissions[0]!.feedback).not.toContain("Say which parser.");
+  });
+
+  test("Approve with notes posts the items; Discard & approve posts none", async () => {
+    advertiseApprovalNotes = true;
+    await restoreNotes();
+    failFeedbackPosts = 1; // keeps the review open for the second decision
+    await openMenu();
+    await act(async () => menuItem("Approve with notes")!.click());
+    await settle();
+    expect(submissions[0]!.approved).toBe(true);
+    expect(submissions[0]!.descriptionAnnotations).toEqual([DESCRIPTION_NOTE]);
+    expect(submissions[0]!.commentAnnotations).toEqual([COMMENT_NOTE]);
+
+    await openMenu();
+    await act(async () => menuItem("discard 2 annotations")!.click());
+    await settle();
+    await act(async () => button("Discard & approve")!.click());
+    await settle();
+    expect(submissions).toHaveLength(2);
+    expect("descriptionAnnotations" in submissions[1]!).toBe(false);
+    expect("commentAnnotations" in submissions[1]!).toBe(false);
+  });
+
+  test.each([
+    ["comment", "IC_1", COMMENT_URL, "ada-novak"],
+    ["thread", "PRRT_1", THREAD_URL, "sam-okafor"],
+  ])("a note made on a PR %s names what it is on, with its link", async (_kind, commentId, commentUrl, commentAuthor) => {
+    await mountAgentPR();
+    const card = document.querySelector(`[data-comment-id="${commentId}"]`)!;
+    const annotate = Array.from(card.querySelectorAll<HTMLButtonElement>("button")).find((el) => el.textContent?.trim() === "Annotate");
+    await act(async () => annotate!.click());
+    await settle();
+    const input = document.querySelector<HTMLTextAreaElement>("[data-comment-popover] textarea");
+    if (!input) throw new Error("the comment composer did not open");
+    await act(async () => {
+      Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, "value")!.set!.call(input, "Add a test for it.");
+      input.dispatchEvent(new Event("input", { bubbles: true }));
+    });
+    await act(async () => {
+      input.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", metaKey: true, bubbles: true, cancelable: true }));
+    });
+    await settle();
+    await act(async () => primaryButton()!.click());
+    await settle();
+
+    const body = submissions[0]!;
+    expect(body.commentAnnotations).toHaveLength(1);
+    expect(body.commentAnnotations![0]).toMatchObject({
+      text: "Add a test for it.",
+      commentId,
+      commentUrl,
+      commentAuthor,
+      prUrl: PR_METADATA.url,
+    });
+    expect(body.commentAnnotations![0]!.id).toBeTruthy();
+    // No note on the description: no key for it.
+    expect("descriptionAnnotations" in body).toBe(false);
   });
 });
 

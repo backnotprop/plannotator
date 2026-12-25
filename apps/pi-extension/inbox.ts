@@ -51,6 +51,7 @@ import {
 	inboxRegistryFileOf,
 	inboxStepInput,
 	InboxWake,
+	type InboxWakeTarget,
 } from "./generated/inbox/agent-link.ts";
 import { runPiInboxAsk } from "./inbox-ask.ts";
 import { getAssistantMessageText } from "./assistant-message.ts";
@@ -95,6 +96,7 @@ const DELIVERY_WATCHDOG_MS = 15_000;
 const NOT_ACTIVE_ON_REGISTRATION = { defaultActive: false } as const;
 
 type InboxPi = Pick<ExtensionAPI, "registerTool" | "sendUserMessage" | "getActiveTools" | "setActiveTools"> & {
+	getThinkingLevel?: ExtensionAPI["getThinkingLevel"];
 	on(event: string, handler: (event: any, ctx?: any) => unknown): unknown;
 };
 
@@ -651,7 +653,7 @@ export function registerPiInbox(
 			}
 		});
 
-	const target = {
+	const target: InboxWakeTarget = {
 		blocked: () => prompts.blocked(),
 		// Never steer into this session's own "Ask this session" question (its answer streams to
 		// Plannotator; the Claude Code mod's rule): the reply waits for idle, and the poll stops offering Send now.
@@ -727,6 +729,24 @@ export function registerPiInbox(
 						return { provider: model.provider, name: current.modelRegistry.getProviderDisplayName(model.provider), signed_in: current.modelRegistry.isUsingOAuth(model) };
 					},
 				}),
+		sessionFacts: () => {
+			const current = ctx;
+			if (!current || !isCtxAlive(current)) return {};
+			const model = current.model?.id;
+			const effort = pi.getThinkingLevel?.();
+			try {
+				const usage = current.getContextUsage?.();
+				// Oh My Pi answers 0% when its model's window is not known.
+				const percent = usage?.contextWindow ? usage.percent : null;
+				// After compaction Pi may not know the new usage yet. Don't invent a zero.
+				if (typeof percent === "number" && Number.isFinite(percent) && percent >= 0) {
+					return { model, effort, context: Math.min(100, Math.round(percent)) };
+				}
+			} catch {
+				// Pi may still have the model and thinking level when the estimate is unavailable.
+			}
+			return { model, effort };
+		},
 		// The session's name, only if someone named it. Asked on every poll, so a later name replaces it.
 		// "" says it has none; null says Pi cannot tell now (a stale ctx, a throw), and the last word stands.
 		label: () => {

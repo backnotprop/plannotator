@@ -28,7 +28,7 @@ export interface DraftAnswer {
 
 /** The answer's words as the reply box lists them: the card's "Your pick" words, then a note. */
 export function draftAnswerWords(answer: QuestionAnswer): string {
-  const words = pickWords(answer);
+  const words = pickWords(answer) || (answer.unread ? 'Answered' : '');
   const note = answer.note?.trim();
   if (!note) return words;
   return words ? `${words} · Note: ${note}` : `Note: ${note}`;

@@ -5,9 +5,8 @@ import { filmTime, playStretch, seekFilm, VideoPlayer, type FilmComment } from '
 import { useShortcutScope } from '@plannotator/ui/shortcuts';
 import { getIdentity } from '@plannotator/ui/utils/identity';
 import type { Annotation, ImageAttachment } from '@plannotator/ui/types';
-import { InboxApiError } from '../api';
-import { useInboxFileSource, type FileSuggestion } from '../fileSource';
-import { compareVideoTimes, videoCommentAnnotation, videoFrameName, videoTimeOf } from '../attachments';
+import { frameNotKept, useInboxFileSource, type FileSuggestion } from '../fileSource';
+import { compareVideoTimes, shownSha as bytesShown, videoCommentAnnotation, videoFrameName, videoTimeOf } from '../attachments';
 import { formatBytes } from '../format';
 import { Icon } from '../icons';
 import { FileName } from './FileName';
@@ -118,7 +117,7 @@ export const VideoAttachmentView = forwardRef<VideoAttachmentViewHandle, {
   onMark?: (id: string) => void;
   readOnly: boolean;
   /** `row`: a press of the row's own box (its comment may wait for another computer: heldRowComment.ts). */
-  onSave: (annotation: Annotation, row?: RowSave) => Promise<boolean>;
+  onSave: (annotation: Annotation, row?: RowSave) => Promise<boolean | 'not-saved'>;
   onError: (message: string) => void;
   phone?: boolean;
   /** A still to show before it plays; absent: the film's first frame. */
@@ -437,7 +436,7 @@ export const VideoAttachmentView = forwardRef<VideoAttachmentViewHandle, {
     if (keep) files.forget(sent.files);
   });
   useEffect(() => {
-    if (!readOnly && sentWords.current !== text) keepRowWords(file, { kind: 'row', text, markup: null, time: pinned, end, mark, files: files.kept() });
+    if (!readOnly && sentWords.current !== text) keepRowWords(file, { kind: 'row', sha: bytesShown(attachment, version), text, markup: null, time: pinned, end, mark, files: files.kept() });
     // `files.kept` reads what `files.ready` counts.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [file, readOnly, text, pinned, end, mark, files.ready]);
@@ -476,7 +475,7 @@ export const VideoAttachmentView = forwardRef<VideoAttachmentViewHandle, {
       if (last) endImage = { path: (await source.keepMarkup(last, attachment)).path, name: videoFrameName(attachment.name, end!) };
     } catch (cause) {
       // The comment still goes; only the frame is missing.
-      onError(cause instanceof InboxApiError ? `The frame was not kept: ${cause.message}` : 'The frame was not kept; the comment was saved without it.');
+      onError(frameNotKept(cause));
     }
     const made = videoCommentAnnotation({ id: newId(), name: attachment.name, time, end, text: text.trim(), frame: image, endFrame: endImage, mark });
     const added = files.images();

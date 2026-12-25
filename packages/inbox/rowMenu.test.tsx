@@ -275,12 +275,10 @@ test('the link is the Inbox one address plus #thread=, and the items follow the 
   expect(rowMenuActions({ ...read, read_at: '2026-10-20T00:00:00Z', sent: { at: '2026-10-20T00:00:00Z' } } as typeof base, true)).toEqual(['copy-thread', 'copy-link', 'copy-id', 'mark-unread', 'archive']);
   expect(rowMenuActions({ ...read, resolved_at: '2026-10-20T00:00:00Z' }, true)).toEqual(['copy-thread', 'copy-link', 'copy-id']);
   expect(rowMenuActions(read, false)).toEqual(['copy-thread', 'copy-link', 'copy-id', 'archive']);
-  // An Inbox that keeps Priority (a `priority` key on rows): Add or Remove right after Star; none on an archived row
-  // not in it, none from an older Inbox (no key).
+  // The Priority item right after Star: Add, or Remove on a row in it; none on an archived row, nor from an Inbox that keeps no Priority.
   const out = { ...base, priority: null } as typeof base;
   expect(rowMenuActions(out, true, false)).toEqual(['pin', 'priority-add', 'copy-thread', 'copy-link', 'copy-id', 'read', 'archive']);
-  expect(rowMenuActions({ ...out, priority: { person: true, at: '2026-10-20T00:00:00Z', ask: null } }, true, true)).toEqual(['unpin', 'priority-remove', 'copy-thread', 'copy-link', 'copy-id', 'read', 'archive']);
-  expect(rowMenuActions({ ...out, section: 'quiet', resolved_at: '2026-10-20T00:00:00Z' }, true, false)).toEqual(['pin', 'copy-thread', 'copy-link', 'copy-id']);
+  expect(rowMenuActions({ ...out, ranked: true as const }, true, true)).toEqual(['unpin', 'priority-remove', 'copy-thread', 'copy-link', 'copy-id', 'read', 'archive']);
 });
 
 test.skipIf(!hasDom)('a right-click opens the menu on that row, without opening the thread; Copy link writes its address', async () => {

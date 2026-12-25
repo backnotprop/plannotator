@@ -1,17 +1,18 @@
 /**
- * Plannotator Inbox: the threads the person put in the list's Priority group.
+ * Plannotator Inbox: the Priority ranking's file.
  *
- *   inbox/priority.json   { v: 1, threads: [{ thread_id, at, by?, by_person? }], off: [{ thread_id, at }], items?: [InboxPriorityItem] }, 0600, written whole (temp, then rename)
+ *   inbox/priority.json   { v: 1, threads: [{ thread_id, at, by?, by_person? }], off: [{ thread_id, at }], items?: [InboxPriorityItem], added?: [{ thread_id, at }] }, 0600, written whole (temp, then rename)
  *
- * `by`: an add an agent made by command, so the window can say who. `by_person`: the person's own; an entry with
- * neither (a file from before it) is a pin whose author is not known.
+ * `threads` are marks from before 0.29.54: kept as they are, never written, and read only for the thread's old line
+ * "X added this thread to Priority". `by`: an agent made it
+ * by command; `by_person`: the person did; neither: not known.
  *
  * A file outside the store's JSONL, like pins and snoozes: it belongs to the
  * person and the window, and must never enter the event log, which agents'
- * cursors, the phone relay and search read. `threads` are the person's adds;
- * `off` are the threads where the person took an agent's ask out, each with
- * when. A deleted thread leaves the file. `items` are the agents' (the Priority
- * ranking): never drawn as the person's, and ranked under the person's adds.
+ * cursors, the phone relay and search read. `off` are the
+ * threads whose ranking the person cleared, each with when. A deleted thread
+ * leaves the file. `items` are the agents' (the Priority ranking), and `added` the threads the person put in it: never
+ * `threads`, whose marks must not come back.
  */
 
 import { chmodSync, readFileSync, renameSync, unlinkSync, writeFileSync } from "node:fs";
@@ -25,19 +26,26 @@ export interface InboxPriorityState {
   threads: InboxPriorityEntry[];
   off: InboxPriorityEntry[];
   items: InboxPriorityItem[];
+  added: InboxPriorityEntry[];
 }
 
-/** send_message's `priority` while the ranking is on (experimental `priority-ranking`). */
+const EMPTY: InboxPriorityState = { threads: [], off: [], items: [], added: [] };
+
+/** send_message's `priority`. */
 export const INBOX_PRIORITY_ITEM_DESCRIPTION =
-  "Priority is one ranked list of what waits on the person, across every thread, and the agents keep it together. When what waits in this thread holds up other work, another agent's above all, read the list first (read_thread with `priority_list`): it shows every agent's reasons. Judge where yours sits beside the others from those reasons and what you know about the person, then write it: `why` it matters, how urgent you judge it, what it `blocks` (name each agent it holds up; threads and decisions too, by id or name) and what it is `blocked_by`. When another agent's item now sits wrong, re-rank it too: keep their reasons and add yours. Most messages need none. It leaves by itself once the person answers; send `false` if it stops holding anything up before that. What the person put there themselves comes first and stays theirs.";
+  "Priority is one ranked list of what waits on the person, across every thread, and the agents keep it together. When what waits in this thread holds up other work, another agent's above all, read the list first (read_thread with `priority_list`): it shows every agent's reasons. Judge where yours sits beside the others from those reasons and what you know about the person, then write it: `why` it matters, how urgent you judge it, what it `blocks` (name each agent it holds up; threads and decisions too, by id or name) and what it is `blocked_by`. When another agent's item now sits wrong, re-rank it too: keep their reasons and add yours. Most messages need none. It leaves by itself once the person answers; send `false` if it stops holding anything up before that.";
 
 /** read_thread's `priority_list`. */
 export const INBOX_PRIORITY_LIST_DESCRIPTION =
-  "`true` reads the Priority list instead, every project and linked computer, in order, each with its agent's reasons, what it blocks and what blocks it: what the person put there, then what agents did, by urgency, how much it blocks, and how long it has waited.";
+  "`true` reads the Priority list instead, every project and linked computer, in order, each with its agent's reasons, what it blocks and what blocks it: by urgency, how much it blocks, and how long it has waited. One the person added themselves says so: rank it when you know why it matters.";
 
 /** The guide's line on ranking a thread without a new message. */
 export const INBOX_PRIORITY_COMMAND_LINE =
   "`plannotator inbox threads priority <thread> on --why \"…\" --urgency high --blocks \"a; b\"` ranks a thread without a new message, another agent's too (what you leave out stays as they wrote it), and `off` takes it back; `plannotator inbox call read_thread '{\"priority_list\":true}'` reads the list.";
+
+/** On a send that holds up work in a thread nobody ranked. */
+export const inboxNotRankedText = (threadId: string): string =>
+  `This holds up work and isn't ranked in Priority. Read the list (read_thread with \`priority_list\`: true); if this belongs in it, rank this thread, no new message needed: \`plannotator inbox threads priority ${threadId} on --why "<why it matters>" --urgency "<${INBOX_PRIORITY_URGENCIES.join("|")}>"\`.`;
 
 /** Why an agent's `off` leaves another session's item where it is. */
 export const INBOX_PRIORITY_NOT_YOURS = "The item there is another agent's, not yours, so it stays. You can re-rank it instead.";
@@ -81,19 +89,11 @@ function items(value: unknown): InboxPriorityItem[] {
   const out = new Map<string, InboxPriorityItem>();
   for (const raw of value as (Partial<InboxPriorityItem> | null)[]) {
     if (!raw || !isInboxId("msg", raw.thread_id) || !isText(raw.at) || !isText(raw.why) || !isUrgency(raw.urgency)) continue;
-    if (!isTexts(raw.blocks) || !isTexts(raw.blocked_by) || !isTexts(raw.waits) || raw.waits.length === 0) continue;
+    if (!isTexts(raw.blocks) || !isTexts(raw.blocked_by) || !isTexts(raw.waits)) continue;
     const { thread_id, at, why, urgency, blocks, blocked_by, waits, by, owner } = raw;
     out.set(thread_id, { thread_id, at, why, urgency, blocks, blocked_by, waits, ...(by && typeof by === "object" ? { by } : {}), ...(isText(owner) ? { owner } : {}) });
   }
   return [...out.values()];
-}
-
-/** The ranking's order: the person's own first, then urgency, then how much it blocks, then the longest waiting. */
-export function compareRanked(a: InboxRankedThread, b: InboxRankedThread): number {
-  const urgency = (r: InboxRankedThread) => (r.urgency === null ? INBOX_PRIORITY_URGENCIES.length : INBOX_PRIORITY_URGENCIES.indexOf(r.urgency));
-  return (
-    Number(b.pinned) - Number(a.pinned) || urgency(a) - urgency(b) || b.blocks.length - a.blocks.length || a.since.localeCompare(b.since) || a.thread_id.localeCompare(b.thread_id)
-  );
 }
 
 /** A linked computer's ranked row, checked; null when it does not read as one. */
@@ -101,8 +101,8 @@ export function readRankedThread(value: unknown): InboxRankedThread | null {
   const r = value as Partial<InboxRankedThread> | null;
   if (!r || typeof r !== "object" || !isInboxId("msg", r.thread_id) || !isText(r.name) || !isText(r.project) || !isText(r.since)) return null;
   if (!isTexts(r.blocks) || !isTexts(r.blocked_by)) return null;
-  const { thread_id, name, project, since, blocks, blocked_by, by } = r;
-  return { thread_id, name, project, pinned: r.pinned === true, ...(r.pinned === true && r.by_person === true ? { by_person: true as const } : {}), since, why: isText(r.why) ? r.why : null, urgency: isUrgency(r.urgency) ? r.urgency : null, blocks, blocked_by, ...(by && typeof by === "object" ? { by } : {}) };
+  const { thread_id, name, project, since, blocks, blocked_by, by, added } = r;
+  return { thread_id, name, project, since, why: isText(r.why) ? r.why : null, urgency: isUrgency(r.urgency) ? r.urgency : null, blocks, blocked_by, ...(by && typeof by === "object" ? { by } : {}), ...(isText(added) ? { added } : {}) };
 }
 
 function fileOf(inboxDirPath: string): string {
@@ -130,11 +130,11 @@ export function readInboxPriority(inboxDirPath: string): InboxPriorityState {
   try {
     value = JSON.parse(readFileSync(fileOf(inboxDirPath), "utf8"));
   } catch {
-    return { threads: [], off: [], items: [] };
+    return EMPTY;
   }
-  const file = value as { v?: unknown; threads?: unknown; off?: unknown; items?: unknown } | null;
-  if (!file || typeof file !== "object" || file.v !== 1) return { threads: [], off: [], items: [] };
-  return { threads: entries(file.threads), off: entries(file.off), items: items(file.items) };
+  const file = value as { v?: unknown; threads?: unknown; off?: unknown; items?: unknown; added?: unknown } | null;
+  if (!file || typeof file !== "object" || file.v !== 1) return EMPTY;
+  return { threads: entries(file.threads), off: entries(file.off), items: items(file.items), added: entries(file.added) };
 }
 
 /**
@@ -176,7 +176,7 @@ export function writeInboxPriority(inboxDirPath: string, state: InboxPrioritySta
       // Gone already, or not movable: the write below says which.
     }
   }
-  if (state.threads.length === 0 && state.off.length === 0 && state.items.length === 0) {
+  if (state.threads.length === 0 && state.off.length === 0 && state.items.length === 0 && state.added.length === 0) {
     try {
       unlinkSync(path);
     } catch (e) {
@@ -186,7 +186,7 @@ export function writeInboxPriority(inboxDirPath: string, state: InboxPrioritySta
   }
   const wire = (list: readonly InboxPriorityEntry[]) => list.map(({ thread_id, at, by, by_person }) => ({ thread_id, at, ...(by ? { by } : by_person ? { by_person } : {}) }));
   const temp = `${path}.${process.pid}.tmp`;
-  writeFileSync(temp, `${JSON.stringify({ v: 1, threads: wire(state.threads), off: wire(state.off), ...(state.items.length > 0 ? { items: state.items } : {}) })}\n`, { mode: 0o600 });
+  writeFileSync(temp, `${JSON.stringify({ v: 1, threads: wire(state.threads), off: wire(state.off), ...(state.items.length > 0 ? { items: state.items } : {}), ...(state.added.length > 0 ? { added: wire(state.added) } : {}) })}\n`, { mode: 0o600 });
   // `mode` applies only when the file is created: a temp file a crash left keeps its old mode.
   chmodSync(temp, 0o600);
   renameSync(temp, path);

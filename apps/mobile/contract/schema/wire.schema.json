@@ -92,6 +92,9 @@
               },
               "archived": {
                 "type": "number"
+              },
+              "machine": {
+                "type": "string"
               }
             },
             "required": [
@@ -646,6 +649,12 @@
                     "type": "null"
                   }
                 ]
+              },
+              "keep": {
+                "type": "array",
+                "items": {
+                  "$ref": "#/$defs/QuestionAnswerField"
+                }
               }
             },
             "required": [
@@ -2164,6 +2173,29 @@
         "runs_on": {
           "$ref": "#/$defs/InboxRunsOn"
         },
+        "in_t3": {
+          "type": "object",
+          "properties": {
+            "agent": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "name": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "agent",
+            "name"
+          ],
+          "additionalProperties": true
+        },
         "place": {
           "$ref": "#/$defs/InboxAgentPlace"
         },
@@ -2620,6 +2652,9 @@
               "type": "null"
             }
           ]
+        },
+        "current_sha256": {
+          "type": "string"
         },
         "sent_reply_id": {
           "anyOf": [
@@ -4191,6 +4226,27 @@
       "additionalProperties": true,
       "x-source": "packages/core/inbox-types.ts"
     },
+    "InboxFilmSize": {
+      "type": "object",
+      "properties": {
+        "ref": {
+          "type": "string"
+        },
+        "width": {
+          "type": "number"
+        },
+        "height": {
+          "type": "number"
+        }
+      },
+      "required": [
+        "ref",
+        "width",
+        "height"
+      ],
+      "additionalProperties": true,
+      "x-source": "packages/core/inbox-types.ts"
+    },
     "InboxGridNudge": {
       "type": "object",
       "properties": {
@@ -4897,6 +4953,12 @@
         "session": {
           "type": "string"
         },
+        "lost_sessions": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
         "folder": {
           "type": "string"
         },
@@ -5338,7 +5400,6 @@
         "holding",
         "landed",
         "new",
-        "priority",
         "quiet",
         "sent",
         "shipping",
@@ -5416,6 +5477,9 @@
         },
         "session_stuck": {
           "$ref": "#/$defs/InboxSessionStuck"
+        },
+        "decide_key": {
+          "type": "string"
         },
         "unread": {
           "type": "boolean"
@@ -6565,6 +6629,12 @@
             "$ref": "#/$defs/InboxInlineImage"
           }
         },
+        "film_sizes": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/InboxFilmSize"
+          }
+        },
         "combine_left": {
           "$ref": "#/$defs/InboxCombineLeft"
         },
@@ -6702,6 +6772,9 @@
         "passed_on": {
           "type": "boolean",
           "const": true
+        },
+        "read_to": {
+          "type": "string"
         },
         "turn_error": {
           "type": "boolean",
@@ -8300,13 +8373,6 @@
         "project": {
           "type": "string"
         },
-        "pinned": {
-          "type": "boolean"
-        },
-        "by_person": {
-          "type": "boolean",
-          "const": true
-        },
         "since": {
           "type": "string"
         },
@@ -8351,13 +8417,15 @@
         },
         "by": {
           "$ref": "#/$defs/InboxLineBy"
+        },
+        "added": {
+          "type": "string"
         }
       },
       "required": [
         "thread_id",
         "name",
         "project",
-        "pinned",
         "since",
         "why",
         "urgency",
@@ -10834,6 +10902,10 @@
           ],
           "additionalProperties": true
         },
+        "repos_pending": {
+          "type": "boolean",
+          "const": true
+        },
         "subject": {
           "anyOf": [
             {
@@ -12197,6 +12269,24 @@
           "items": {
             "$ref": "#/$defs/QuestionAnswerFile"
           }
+        },
+        "unread": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "enum": [
+              "images",
+              "kind",
+              "note",
+              "other",
+              "prompt",
+              "revision",
+              "selected",
+              "skipped",
+              "text"
+            ],
+            "x-open": true
+          }
         }
       },
       "required": [
@@ -12207,6 +12297,21 @@
         "selected"
       ],
       "additionalProperties": true,
+      "x-source": "packages/core/question-block.ts"
+    },
+    "QuestionAnswerField": {
+      "type": "string",
+      "enum": [
+        "images",
+        "kind",
+        "note",
+        "other",
+        "prompt",
+        "selected",
+        "skipped",
+        "text"
+      ],
+      "x-open": true,
       "x-source": "packages/core/question-block.ts"
     },
     "QuestionAnswerFile": {

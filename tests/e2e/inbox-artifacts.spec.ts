@@ -411,9 +411,10 @@ test('a phone (iPhone 15, WebKit): a screen of its own, two columns, Back to the
     await shot(page, '06-artifacts-phone', { reload: true });
     // A tile opens the file full screen; Back returns to the grid, Back again to the thread.
     await tiles(page).nth(4).tap();
-    await expect(page.locator('[data-attachment-pane]')).toBeVisible();
+    const large = page.locator('[data-attachment-pane], [data-image-lightbox]');
+    await expect(large).toBeVisible();
     await page.goBack();
-    await expect(page.locator('[data-attachment-pane]')).toHaveCount(0);
+    await expect(large).toHaveCount(0);
     await expect(tiles(page)).toHaveCount(11);
     await page.locator('[data-artifacts-phone-back]').tap();
     await expect(page.locator('[data-artifacts-view]')).toHaveCount(0);
@@ -455,7 +456,9 @@ test('a long grid keeps the last card reachable by key, link and Back without mo
   await expect(last).toHaveAttribute('aria-current', 'true');
   await expect(last).toBeInViewport();
   await page.locator('[data-attachment-pane]').getByRole('button', { name: 'Close section-95.md' }).click();
-  await expect(last).toBeInViewport();
+  // The sidebar opens again as the pane closes: the grid goes from two columns to four, then to three.
+  await page.waitForTimeout(800);
+  await expect(last).toBeInViewport({ ratio: 0.99 });
   await last.focus();
   await page.keyboard.press('Home');
   await expect(first).toBeFocused();

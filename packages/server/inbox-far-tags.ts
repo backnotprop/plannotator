@@ -24,7 +24,7 @@ import { INBOX_CLOUD_HOSTS, isInboxCloudSession } from "@plannotator/core/inbox-
 import type { InboxReplyCommand } from "@plannotator/shared/inbox/connection";
 import { InboxError } from "@plannotator/shared/inbox/schema";
 import type { InboxStore } from "@plannotator/shared/inbox/store";
-import { INBOX_SESSION_ID_PATTERN, inboxHostName, isInboxId, type InboxTag, isPersonAuthor } from "@plannotator/core/inbox-types";
+import { INBOX_SESSION_ID_PATTERN, INBOX_T3_HOST, inboxHostName, isInboxId, type InboxTag, isPersonAuthor } from "@plannotator/core/inbox-types";
 import type { OutboxEntry } from "./inbox-outbox";
 import type { PeerLink } from "./inbox-peer-link";
 import type { InboxTaggableSession } from "./inbox-tags";
@@ -56,6 +56,8 @@ export interface FarTagsDeps {
   commandFor: (reply: InboxMessage, session: string, now: boolean) => InboxReplyCommand;
   /** An agent's send_message run here as a far session, the tool's own answer (inbox-far-send.ts). */
   sendAs: (input: FarReplyInput) => Promise<{ text: string; structured: Record<string, unknown> }>;
+  /** Its session had already taken a message that was taken back here meanwhile. */
+  arrived?: (message: InboxMessage) => void;
   /** Whether `session` is one of this computer's own (live here, or it wrote here with no other computer). */
   ownSession: (session: string) => boolean;
   /** Whether a tag naming no computer is for `session` here: live here, or an agent of this computer's that reads the Inbox. Absent: `ownSession`. */
@@ -259,11 +261,18 @@ export function createInboxFarTags(deps: FarTagsDeps) {
 
   const farWakeKey = (reply: string, session: string) => `far-wake:${reply}:${session}`;
 
+  /** Whether `session`'s computer answered that a message taken back here will not be handed to it, and was not. */
+  const withdrawn = (reply: string, session: string): boolean => {
+    const entry = deps.heldWrite(`${farWakeKey(reply, session)}:taken`);
+    return entry?.state === "delivered" && (entry.answer as { had?: boolean } | null)?.had !== true;
+  };
+
   /** A person's message was written here: every far session of its thread that it (or anything still owed) is for is sent its wake. */
   const onPersonMessage = (record: InboxMessage) => {
     // An agent's words in a ghost thread go to its far members as a person's do (Swarm, store.ts `isGhostSay`).
     if (!isPersonAuthor(record.author) && !store.isGhostSay(record)) return;
-    const members = store.farSessions(record.thread_id);
+    // A T3 Code thread before a Codex it may run: that computer then knows the words reach the thread itself, once.
+    const members = [...store.farSessions(record.thread_id)].sort(([, a], [, b]) => Number(b.host === INBOX_T3_HOST) - Number(a.host === INBOX_T3_HOST));
     for (const [session, member] of members) {
       // This reply's own change after its wake went: taken back (not handed there), or Send now (into the running turn).
       const first = deps.heldWrite(farWakeKey(record.id, session));
@@ -274,7 +283,7 @@ export function createInboxFarTags(deps: FarTagsDeps) {
         const key = change ? `${farWakeKey(record.id, session)}:${change}` : null;
         if (key && !deps.heldWrite(key)) {
           try {
-            const body = record.taken_back_at ? { withdrawn: true } : { replaces: true, command: deps.commandFor(record, session, true) };
+            const body = record.taken_back_at ? { withdrawn: true } : { replaces: true, ...(record.sent_again_to === session ? {} : { written_at: record.created_at }), command: deps.commandFor(record, session, true) };
             void deps.holdWrite(member.machine, FAR_WAKE_ROUTE, { idempotency_key: key, reply_id: record.id, thread_id: record.thread_id, session, host: member.host, ...body }, record.thread_id, 0);
           } catch {
             // The computer was unlinked: nothing waits there for it.
@@ -292,7 +301,7 @@ export function createInboxFarTags(deps: FarTagsDeps) {
         if (deps.heldWrite(key)) continue;
         try {
           const command = deps.commandFor(reply, session, false);
-          void deps.holdWrite(member.machine, FAR_WAKE_ROUTE, { idempotency_key: key, reply_id: reply.id, thread_id: reply.thread_id, session, host: member.host, command }, reply.thread_id, 0);
+          void deps.holdWrite(member.machine, FAR_WAKE_ROUTE, { idempotency_key: key, reply_id: reply.id, thread_id: reply.thread_id, session, host: member.host, ...(reply.sent_again_to === session ? {} : { written_at: reply.created_at }), command }, reply.thread_id, 0);
         } catch {
           // Too big to hold, or the computer was unlinked: the wake waits for the next message here.
         }
@@ -351,7 +360,9 @@ export function createInboxFarTags(deps: FarTagsDeps) {
     const { host } = asSession(machine, message, body.session);
     // A hand-off's notice to the former owner is delivered by its own id (`<reply>-stop`).
     const id = body.id === `${message.id}-stop` ? body.id : message.id;
+    const news = id === message.id && message.taken_back_at && !message.delivery;
     const reply = store.recordDelivery(id, { host: host ?? "agent", session: body.session as string });
+    if (news && reply.delivery) deps.arrived?.(reply);
     return { ok: true, delivered: true, reply_id: reply.id };
   };
 
@@ -393,7 +404,7 @@ export function createInboxFarTags(deps: FarTagsDeps) {
       .sort()
       .join(";");
 
-  return { rows, prepare, targets, onPersonMessage, agentReply, delivered, self, lists, connectionOf, hostOf, liveSignature };
+  return { rows, prepare, targets, onPersonMessage, withdrawn, agentReply, delivered, self, lists, connectionOf, hostOf, liveSignature };
 }
 
 export type InboxFarTags = ReturnType<typeof createInboxFarTags>;

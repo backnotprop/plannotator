@@ -25,6 +25,8 @@ export function usePublishWindowOutbox(outbox: ReadonlyMap<string, OutboxView> |
   useEffect(() => () => publishWindowOutbox(undefined), []);
 }
 
+export const windowOutbox = () => current;
+
 export function useWindowOutbox(): ReadonlyMap<string, OutboxView> | undefined {
   return useSyncExternalStore(subscribe, () => current, () => undefined);
 }

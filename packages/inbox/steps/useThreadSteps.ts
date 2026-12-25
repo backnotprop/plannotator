@@ -1,14 +1,15 @@
 /**
  * A thread's steps, kept current (approval "inbox-thread-steps"): read when the thread opens, again when a
- * steps line names it, when the live sessions move (a turn starts or ends, a session stops polling: presence),
+ * steps line names it, when the live sessions move (a turn starts or ends, a session stops polling: presence; an Inbox
+ * that sends the presence with it needs no read),
  * after a reconnect's catch-up, and once a minute while a list shows (an idle bar passing moves presence with
  * no event). Nothing while the switch is off: the server would answer none anyway.
  */
 
-import { useEffect } from 'react';
-import type { InboxStepsWire } from '@plannotator/core/inbox-types';
+import { useEffect, useMemo } from 'react';
+import type { InboxStepsPresence, InboxStepsWire } from '@plannotator/core/inbox-types';
 import { inboxApi } from '../api';
-import { shownStepLists } from './model';
+import { shownStepLists, stepsAfterStop } from './model';
 import { useKeptState } from '../data/keptState';
 import { tabShown } from '../data/shownPoll';
 import { noteDeliveriesReads } from '../readCauses';
@@ -18,8 +19,15 @@ import { noteDeliveriesReads } from '../readCauses';
  * meanwhile), or `presence` (the live sessions moved: only a list on screen can change, so a thread showing none
  * does not read again).
  */
-export type StepsChange = string | '*' | 'presence';
+export type StepsChange = string | '*' | 'presence' | StepsCarried;
+/** The live sessions moved, with what it changed: the presence of each thread's lists by id, and the threads whose run line moved. */
+export interface StepsCarried {
+  steps: Record<string, Record<string, InboxStepsPresence>>;
+  runs: ReadonlySet<string>;
+}
 export type StepsSubscribe = (listener: (change: StepsChange) => void) => () => void;
+
+const NO_LISTS: InboxStepsWire[] = [];
 
 /** How often a shown list is read again with no event (presence crosses its 10 min and 2 h bars by time alone). */
 export const STEPS_REFRESH_MS = 60_000;
@@ -53,6 +61,8 @@ export function useThreadSteps(threadId: string, on: boolean, subscribe: StepsSu
     if (parked) return;
     let live = true;
     let seq = 0;
+    let landed = 0;
+    let drawn: InboxStepsWire[] = [];
     let timer: ReturnType<typeof setTimeout> | null = null;
     /** Whether the last read showed a list: presence moving reads again only then. */
     let showing = false;
@@ -68,8 +78,10 @@ export function useThreadSteps(threadId: string, on: boolean, subscribe: StepsSu
         .then((answer) => {
           // Only the newest read lands: an older one answering late never puts back an old list.
           if (!live || mine !== seq) return;
+          landed = mine;
           const shown = answer.on ? shownStepLists(answer.steps) : [];
           showing = shown.length > 0;
+          drawn = shown;
           keepLists({ thread: threadId, lists: shown });
           if (timer) clearTimeout(timer);
           timer = shown.length > 0 ? setTimeout(load, STEPS_REFRESH_MS) : null;
@@ -83,6 +95,15 @@ export function useThreadSteps(threadId: string, on: boolean, subscribe: StepsSu
     };
     load();
     const unsubscribe = subscribe?.((change) => {
+      if (typeof change === 'object') {
+        const presence = Object.hasOwn(change.steps, threadId) ? change.steps[threadId]! : null;
+        if (!presence) return;
+        // A read on its way may have been answered before this: it is made again, and only the last one lands.
+        if (landed !== seq) return load();
+        drawn = drawn.map((list) => (presence[list.id] ? { ...list, presence: presence[list.id]! } : list));
+        keepLists({ thread: threadId, lists: drawn });
+        return;
+      }
       if (change === 'presence' && showing && tabShown()) noteDeliveriesReads('steps');
       if (change === 'presence' ? showing : change === '*' || change === threadId) load();
     });
@@ -100,5 +121,9 @@ export function useThreadSteps(threadId: string, on: boolean, subscribe: StepsSu
     };
   }, [threadId, on, subscribe, read, parked]);
   // Another thread's lists never show while the new one's first read is out.
-  return lists.thread === threadId ? lists.lists : [];
+  return lists.thread === threadId ? lists.lists : NO_LISTS;
+}
+
+export function useStepsAfterStop(lists: InboxStepsWire[], stopped: string | null): InboxStepsWire[] {
+  return useMemo(() => stepsAfterStop(lists, stopped), [lists, stopped]);
 }

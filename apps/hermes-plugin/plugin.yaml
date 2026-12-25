@@ -8,6 +8,7 @@ provides_tools:
   - plannotator_inbox
 provides_hooks:
   - pre_llm_call
+  - post_api_request
   - post_llm_call
   - on_session_end
   - on_session_finalize

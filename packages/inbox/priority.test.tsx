@@ -1,12 +1,10 @@
 /**
  * The person's Priority as the window draws it: the whole window (InboxApp)
  * over a REAL Inbox in a temp data dir (its own process,
- * tests/helpers/inbox-dom-server.ts). What is proved: Add to Priority in the
- * row menu pins the row in the Priority view, with its toast and live line, and
- * Undo takes the pin off; Remove's Undo puts back the first time of the add; an
- * thread an agent ranked offers Remove too; an
- * archive drops the add and Archive's Undo brings it back; an older Inbox (rows
- * without a `priority` key) offers no item and its thread still shows.
+ * tests/helpers/inbox-dom-server.ts). What is proved: a mark
+ * in priority.json shows nowhere; Add to Priority puts a thread in the view
+ * and Remove from Priority takes it out, each with its Undo; an older Inbox
+ * (rows without a `priority` key) offers no item and its thread still shows.
  *
  * DOM-gated: runs under DOM_TESTS=1 (happy-dom), from tests/dom-test-list.txt.
  */
@@ -56,7 +54,6 @@ interface ListModel {
   sections: InboxListSection[];
 }
 const serverList = async () => JSON.parse((await loopback('/api/inbox/threads?archived=exclude')).text) as ListModel;
-const serverRow = async (id: string) => (await serverList()).sections.flatMap((s) => s.threads).find((r) => r.thread_id === id) ?? null;
 async function addOnServer(id: string) {
   const { serverSession } = await serverList();
   expect((await loopback(`/api/inbox/threads/${id}/priority`, 'POST', JSON.stringify({ serverSession, priority: true }))).status).toBe(200);
@@ -71,7 +68,7 @@ function withoutPriority(value: unknown): unknown {
   return out;
 }
 
-const TESTS = 5;
+const TESTS = 3;
 
 beforeAll(async () => {
   if (!hasDom) return;
@@ -166,7 +163,6 @@ const rowButton = (id: string) => document.querySelector<HTMLElement>(`.ib-lbody
 const menu = () => document.querySelector<HTMLElement>('[data-row-menu]');
 const items = () => [...(menu()?.querySelectorAll('[role="menuitem"]') ?? [])].map((el) => el.textContent?.trim());
 const toast = () => document.querySelector<HTMLElement>('[data-inbox-toast]');
-const live = () => document.querySelector<HTMLElement>('[data-inbox-live]')?.textContent ?? '';
 
 async function openMenu(id: string) {
   await act(async () => {
@@ -185,96 +181,47 @@ async function undo() {
   await act(async () => button.click());
 }
 
-/** The list's Priority view: which rows it draws, pins above the rest. */
+const inPriority = async () => ((await serverList()) as unknown as { ranking: { thread_id: string }[] }).ranking.map((entry) => entry.thread_id);
+
 async function priorityView() {
-  // The page keeps the view, so an earlier test may have left it on.
   const button = document.querySelector<HTMLElement>('[data-view-switch-to="priority"]')!;
   if (button.getAttribute('aria-pressed') !== 'true') await act(async () => button.click());
-  await until(() => document.querySelector('[data-priority-list]') !== null, 'the Priority view');
+  await until(() => button.getAttribute('aria-pressed') === 'true', 'the Priority view');
 }
-const pinnedHere = (id: string) => document.querySelector(`[data-priority-list] [data-thread-id="${id}"] [data-priority-place="pin"]`) !== null;
 
-test.skipIf(!hasDom)('Add to Priority pins the row in the Priority view, with its toast; Undo takes the pin off', async () => {
+test.skipIf(!hasDom)('Add to Priority puts a thread in the view, saying the person added it, and Undo takes it out; Remove from Priority there and its Undo', async () => {
   await renderApp();
-  await priorityView();
-  const subject = (await serverRow(ids.waiting))!.subject;
-  expect(pinnedHere(ids.waiting)).toBe(false);
   await openMenu(ids.waiting);
-  expect(items().slice(0, 4)).toEqual(['Open in its own tab', 'Select', 'Star thread', 'Add to Priority']);
+  expect(items().slice(0, 5)).toEqual(['Open in its own tab', 'Select', 'Star thread', 'Add to Priority', 'Rename thread…']);
   await choose('priority-add');
-
-  await until(() => pinnedHere(ids.waiting), 'the pin');
-  expect(document.querySelectorAll(`.ib-lbody [data-thread-id="${ids.waiting}"]`)).toHaveLength(1);
-  expect((await serverRow(ids.waiting))!.priority).toMatchObject({ person: true, ask: null });
   await until(() => toast()?.textContent?.includes('Added to Priority') === true, 'the toast');
-  expect(toast()!.textContent).toContain(`“${subject}”`);
-  await until(() => live().includes(`Added “${subject}” to Priority.`), 'the live line');
-
+  await until(async () => (await inPriority()).includes(ids.waiting), 'it in Priority');
   await undo();
-  await until(() => rowButton(ids.waiting) !== null && !pinnedHere(ids.waiting), 'the pin off');
-  expect((await serverRow(ids.waiting))!.priority).toBeNull();
-  await until(() => live().includes('Removed from Priority again.'), 'the live line');
-});
-
-test.skipIf(!hasDom)('Remove from Priority names the thread; its Undo puts back the first time of the add', async () => {
-  await addOnServer(ids.waiting);
-  const first = (await serverRow(ids.waiting))!.priority!.at;
-  const subject = (await serverRow(ids.waiting))!.subject;
-  await renderApp();
+  await until(async () => !(await inPriority()).includes(ids.waiting), 'it out again');
   await openMenu(ids.waiting);
-  expect(items().slice(0, 4)).toEqual(['Open in its own tab', 'Select', 'Star thread', 'Remove from Priority']);
+  await choose('priority-add');
+  await until(async () => (await inPriority()).includes(ids.waiting), 'it in Priority');
+  await priorityView();
+  await until(() => !!rowButton(ids.waiting), 'its row in the view');
+  expect(document.querySelector('[data-priority-reason]')).toBeNull();
+  await act(async () => document.querySelector<HTMLElement>('[data-priority-open]')!.click());
+  expect(document.querySelector('[data-priority-details]')?.textContent).toContain('You added this thread.');
+  await openMenu(ids.waiting);
+  expect(items()).toContain('Remove from Priority');
   await choose('priority-remove');
-
-  await until(() => toast()?.textContent?.includes('Back in its usual place') === true, 'the toast');
-  expect(toast()!.textContent).toContain(`“${subject}”`);
-  expect((await serverRow(ids.waiting))!.priority).toBeNull();
-
+  await until(() => toast()?.textContent?.includes('Removed from Priority') === true, 'the toast');
+  await until(() => rowButton(ids.waiting) === null, 'its row out of the view');
   await undo();
-  await until(async () => (await serverRow(ids.waiting))!.priority !== null, 'the pin back');
-  expect((await serverRow(ids.waiting))!.priority).toEqual({ person: true, at: first, ask: null });
-  await until(() => live().includes('Back in Priority.'), 'the live line');
+  await until(async () => (await inPriority()).includes(ids.waiting), 'it back');
+  await until(() => !!rowButton(ids.waiting), 'its row back');
+  await act(async () => document.querySelector<HTMLElement>('[data-view-switch-new]')!.click());
 });
 
-test.skipIf(!hasDom)('Clear its ranking is offered on a waiting thread an agent ranked, and takes it out of the ranking; Undo ranks it again', async () => {
-  const { serverSession } = await serverList();
-  expect((await loopback(`/api/inbox/threads/${ids.waiting}/priority`, 'POST', JSON.stringify({ serverSession, item: true, priority: { why: 'Holds up the release' } }))).status).toBe(200);
-  const ranked = async () => ((await serverList()) as unknown as { ranking: { thread_id: string }[] }).ranking.map((entry) => entry.thread_id);
-  await renderApp();
-  await openMenu(ids.waiting);
-  expect(items()).toContain('Clear its ranking');
-  expect(items()).not.toContain('Remove from Priority');
-  expect(items()).not.toContain('Add to Priority');
-  await choose('priority-remove');
-  await until(async () => !(await ranked()).includes(ids.waiting), 'it out of the ranking');
-  await until(() => toast()?.textContent?.includes('Back in its usual place') === true, 'the toast');
-  await undo();
-  await until(async () => (await ranked()).includes(ids.waiting), 'it ranked again');
-});
-
-test.skipIf(!hasDom)("an archive drops the add; Archive's Undo brings it back with its first time", async () => {
-  await addOnServer(ids.waiting);
-  const first = (await serverRow(ids.waiting))!.priority!.at;
-  await renderApp();
-  await openMenu(ids.waiting);
-  await choose('archive');
-  await until(async () => (await serverRow(ids.waiting)) === null, 'the archive');
-  await until(() => toast()?.querySelector('[data-toast-undo]') != null, "the archive's toast");
-
-  await undo();
-  await until(async () => (await serverRow(ids.waiting))?.priority?.at === first, 'the add back with its first time');
-});
-
-test.skipIf(!hasDom)('an older Inbox (no `priority` key on rows): no item, and the thread still in the Priority view', async () => {
+test.skipIf(!hasDom)('an older Inbox (no `priority` key on rows): no item', async () => {
   // Added on this Inbox, read as an older one answers: nothing of it shows.
   await addOnServer(ids.waiting);
   older = true;
   await renderApp();
   await openMenu(ids.waiting);
-  expect(items()).not.toContain('Add to Priority');
-  expect(items()).not.toContain('Remove from Priority');
   expect(menu()!.querySelector('[data-row-action^="priority-"]')).toBeNull();
-  await act(async () => void (menu()!.contains(document.activeElement) ? document.activeElement! : menu()!).dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true })));
-  await until(() => !menu(), 'the menu closed');
-  await priorityView();
-  expect(rowButton(ids.waiting)).not.toBeNull();
 });

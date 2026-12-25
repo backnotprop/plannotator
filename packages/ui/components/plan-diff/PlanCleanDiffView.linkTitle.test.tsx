@@ -17,3 +17,12 @@ test("a link's or image's title stays out of its address in the plan diff", () =
   expect(html).toContain('title="Chart"');
   expect(html).not.toContain('javascript:');
 });
+
+test("parentheses in a link's or image's address nest in the plan diff, as in the plan", () => {
+  const { blocks } = computePlanDiff('Intro.\n\nOld.\n', 'Intro.\n\n[fn](https://a.com/Function_(math)) ![chart](https://a.com/chart_(1).png)\n');
+  const html = renderToStaticMarkup(<PlanCleanDiffView blocks={blocks} wordLevel={false} />);
+  expect(html).toContain('href="https://a.com/Function_(math)"');
+  expect(html).toContain('src="https://a.com/chart_(1).png"');
+  expect(html).not.toContain('</a>)');
+  expect(html).not.toContain('.png)');
+});

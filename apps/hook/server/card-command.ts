@@ -26,7 +26,7 @@
  */
 
 import { resolve } from "node:path";
-import { mcpAnswerOf } from "@plannotator/shared/inbox/connection";
+import { INBOX_CALL_TIMEOUT_MS, inboxKeyedCall, inboxNoAnswerText, mcpAnswerOf } from "@plannotator/shared/inbox/connection";
 import { inboxEnsureFailedWords, type InboxRegistryEntry } from "@plannotator/shared/inbox/registry";
 import { CARD_COMMAND_USAGE } from "./cli";
 import { inboxShellAgentOf, runInboxCallCommand, type CallCommandDeps } from "./inbox-call-command";
@@ -156,23 +156,25 @@ export async function runCardCommand(argv: readonly string[], deps: CardCommandD
     err(`${inboxEnsureFailedWords(error)}\n`);
     return 1;
   }
+  const keyed = inboxKeyedCall("card", args, crypto.randomUUID());
   let text: string;
   try {
     const response = await fetch(`http://127.0.0.1:${entry.port}/mcp`, {
       method: "POST",
       headers: { "Content-Type": "application/json", Accept: "application/json, text/event-stream" },
-      body: JSON.stringify({ jsonrpc: "2.0", id: 1, method: "tools/call", params: { name: "card", arguments: args } }),
+      body: JSON.stringify({ jsonrpc: "2.0", id: 1, method: "tools/call", params: { name: "card", arguments: keyed.args } }),
+      signal: AbortSignal.timeout(INBOX_CALL_TIMEOUT_MS),
     });
     text = await response.text();
-  } catch (error) {
-    err(`Plannotator Inbox did not answer: ${error instanceof Error ? error.message : String(error)}\n`);
+  } catch {
+    err(`${inboxNoAnswerText(keyed.key, "--key")}\n`);
     return 1;
   }
   const answer = mcpAnswerOf(text);
   // The card action held back (INBOX_CARD_ACTION_ON), or an Inbox older than the Board: no card tool.
   const noCards = (text: string) => /tool card not found|unknown tool/i.test(text);
   if (!answer || answer.error) {
-    const message = answer?.error?.message ?? "Plannotator Inbox gave no answer.";
+    const message = answer?.error?.message ?? inboxNoAnswerText(keyed.key, "--key");
     err(noCards(message) ? "This Plannotator Inbox does not offer cards yet.\n" : `${message}\n`);
     return 1;
   }

@@ -92,6 +92,9 @@ import {
   inboxToolCall,
   inboxResultWithNote,
   inboxToolCallParams,
+  INBOX_CALL_TIMEOUT_MS,
+  inboxKeyedCall,
+  inboxNoAnswerText,
   inboxToolResultText,
   inboxToolsWithStyle,
   inboxWritingStyleOfConfigText,
@@ -1457,11 +1460,12 @@ export function inboxReleaseArgv(dir: string, claimant: string): string[] {
   return shellArgv('inbox-release', INBOX_RELEASE_SCRIPT, 'plannotator-inbox-release', [dir, claimant])
 }
 
-async function mcpCall(host: Host, port: number, method: string, params: Record<string, unknown>): Promise<{ result?: unknown; error?: { message?: string } } | null> {
+async function mcpCall(host: Host, port: number, method: string, params: Record<string, unknown>, timeoutMs?: number): Promise<{ result?: unknown; error?: { message?: string } } | null> {
   const response = await host.fetch(`http://127.0.0.1:${port}/mcp`, {
     method: 'POST',
     headers: { 'content-type': 'application/json', accept: 'application/json, text/event-stream' },
     body: JSON.stringify({ jsonrpc: '2.0', id: 1, method, params }),
+    ...(timeoutMs !== undefined ? { timeoutMs } : {}),
   })
   return mcpAnswerOfResponse(response.status, response.text)
 }
@@ -2017,6 +2021,7 @@ export class InboxLink {
     }
     const running = await this.ensureRunning()
     if ('error' in running) return { deny: running.error }
+    const keyed = inboxKeyedCall(call.name, call.arguments, this.host.randomHex(16))
     let answer: Awaited<ReturnType<typeof mcpCall>>
     try {
       // This session's wake delivers the reply as a turn: the send tools say to end the turn. Without the wake
@@ -2024,11 +2029,12 @@ export class InboxLink {
       const wakes = this.options.wake !== false
       // Which subagent made the call: what is only for the session is not told to it, and while the Inbox shows them its words carry its name. Signed by the session as before.
       const subagent = subagentId ? await this.subagents.who(subagentId) : null
-      answer = await mcpCall(this.host, running.port, 'tools/call', inboxToolCallParams(call, { wakes, ...(workingFolder ? { workingFolder } : {}), ...(subagent ? { subagent } : {}) }))
-    } catch (error) {
-      return { deny: `The Plannotator Inbox did not answer (${error instanceof Error ? error.message : String(error)}).` }
+      const params = inboxToolCallParams({ name: call.name, arguments: keyed.args }, { wakes, ...(workingFolder ? { workingFolder } : {}), ...(subagent ? { subagent } : {}) })
+      answer = await mcpCall(this.host, running.port, 'tools/call', params, INBOX_CALL_TIMEOUT_MS)
+    } catch {
+      return { deny: inboxNoAnswerText(keyed.key) }
     }
-    if (!answer) return { deny: 'The Plannotator Inbox gave an answer this session could not read.' }
+    if (!answer) return { deny: inboxNoAnswerText(keyed.key) }
     if (answer.error) {
       const message = answer.error.message ?? 'unknown error'
       // An action this Inbox lost (a downgrade since session start).
@@ -2784,15 +2790,18 @@ export class InboxLink {
       this.retryAt = 0
       // What the Inbox stopped handing out is done with here: handed out again (the reply moved back), it is new.
       const handedOut = new Set(commands.map((command) => command.id))
-      for (const id of this.settled) if (!handedOut.has(id)) this.settled.delete(id)
+      // Not a taken reply: another session can stand in for this one a while, and only its claim says it is done with here.
+      const taken = new Set(this.taken.flatMap((wake) => wake.group.map((one) => one.command.id)))
+      for (const id of this.settled) if (!handedOut.has(id) && !taken.has(id)) this.settled.delete(id)
       // Still handed out with its claim gone: the Inbox sent it again (Try again) or moved it back, and that can come
       // while a poll is held, so no answer without it cleared it first. It is new here. (This process wins its own
       // claim again, so a claim that still stands keeps it settled.)
       for (const id of [...this.settled]) if (!(await this.host.exists(this.claimDir(id)))) this.settled.delete(id)
-      // A taken reply the Inbox no longer hands out, or whose claim it removed (Try again), is not waited for here.
+      // A taken reply whose claim the Inbox removed (Try again, moved back) is not waited for here; one whose claim was
+      // never seen on disk, once it is no longer handed out.
       for (const wake of [...this.taken]) {
         if (wake.submitting) continue
-        const kept = wake.group.filter(({ command: { id } }) => handedOut.has(id) && (this.settled.has(id) || !wake.claimed))
+        const kept = wake.group.filter(({ command: { id } }) => (wake.claimed ? this.settled.has(id) : handedOut.has(id)))
         for (const one of wake.group) if (!kept.includes(one) && !this.settled.has(one.command.id)) this.held.delete(one.command.id)
         this.keepTaken(wake, kept)
       }

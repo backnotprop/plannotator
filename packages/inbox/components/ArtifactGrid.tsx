@@ -8,6 +8,9 @@ interface Layout {
   height: number;
   previousEnd: number | null;
   scroll: number;
+  view: number;
+  /** Nothing but the scroller's padding below it. */
+  last: boolean;
 }
 
 /** Keep one extra row for arrows and for a scroll between paints. */
@@ -17,7 +20,7 @@ export function gridRange(count: number, columns: number, stride: number, offset
   return { start: Math.min(count, first * columns), end: Math.min(count, last * columns) };
 }
 
-/** Reflow around the first fully visible row. Leave the heading in place at the top. */
+/** Reflow around the first fully visible row; at the end, around the last. Leave the heading in place at the top. */
 export function gridPlace(old: Layout, next: Layout, count: number): number | null {
   const offset = old.scroll - old.top;
   if (offset >= old.height) return null;
@@ -25,6 +28,8 @@ export function gridPlace(old: Layout, next: Layout, count: number): number | nu
     // In the gap or heading between groups, keep the next file at the same inset.
     return old.previousEnd !== null && old.scroll >= old.previousEnd ? next.top + offset : null;
   }
+  const below = old.scroll + old.view - old.top - old.height;
+  if (old.last && below >= -0.5) return next.top + next.height + below - next.view;
   const row = Math.min(Math.ceil(count / old.columns) - 1, Math.ceil((offset - 0.5) / old.stride));
   // Preserve the inset in pixels. Scaling it by the change in row height can
   // move the anchor a whole viewport when going to a taller row.
@@ -140,7 +145,8 @@ export function ArtifactGrid<T>({ items, label, kind, render, keyOf, ref, curren
       const sibling = list.parentElement?.previousElementSibling;
       const previousEnd = sibling?.matches('.ib-wall-day, .ib-art-part') ? sibling.getBoundingClientRect().bottom - origin : null;
       const height = Math.ceil(count / columns) * stride - gap;
-      const next = { columns, stride, top, height, previousEnd, scroll: view.scrollTop };
+      const last = [...view.querySelectorAll('.ib-art-grid, .ib-wall-grid')].at(-1) === list;
+      const next = { columns, stride, top, height, previousEnd, scroll: view.scrollTop, view: view.clientHeight, last };
       const old = layout.current;
       layout.current = next;
       list.style.height = height + 'px';

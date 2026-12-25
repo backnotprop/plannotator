@@ -17,7 +17,7 @@
  * the person gave it, else its host's), else its host. On a machine whose agents the list names it has ended; on one
  * it names none of (an older Inbox), its state is not known.
  *
- * The order: agents with something for the person first (the list's urgency order: Priority, Stopped on you, Holding
+ * The order: agents with something for the person first (the list's urgency order: Stopped on you, Holding
  * up work, Waiting on you, New), then the others alike, each run by the latest activity; inside an agent, plain newest
  * first by the time its row prints (`rowTimeIso`: its last message, the person's or the agent's), whatever its group
  * (the owner, 2026-11-22: no urgency groups there, and Priority gets no special place).
@@ -29,7 +29,7 @@
  * that ends changes only its state words until the list settles. A row or an agent that is new takes its place by
  * the rule. The open thread (`ListSort.keep`) keeps its place through a sort, and so does the agent it is under.
  */
-import { INBOX_PRIORITY_GROUP, inboxEverySection, inboxGroupWaitsOnPerson, inboxRunsInWords } from '@plannotator/core/inbox-types';
+import { inboxEverySection, inboxGroupWaitsOnPerson, inboxRunsInWords } from '@plannotator/core/inbox-types';
 import type { InboxAgent, InboxAgentsGroup, InboxListGroupId, InboxListRow, InboxListSection, InboxParticipant } from '@plannotator/core/inbox-types';
 import { inboxMarkHost } from '@plannotator/core/agents';
 import { INBOX_SNOOZED_BAND } from '@plannotator/core/inbox-snooze';
@@ -42,7 +42,7 @@ import type { ListSort } from '../listView';
 import { rowTimeIso } from '../rowDelivery';
 
 /** The list's urgency order: a row's group, most urgent first; anything else after. It orders the agents, never the rows under one. */
-export const AGENT_ROW_ORDER: readonly InboxListGroupId[] = inboxEverySection(['priority', 'stopped', 'holding', 'waiting', 'tagged', 'new', 'sent', 'quiet']);
+export const AGENT_ROW_ORDER: readonly InboxListGroupId[] = inboxEverySection(['stopped', 'holding', 'waiting', 'tagged', 'new', 'sent', 'quiet']);
 /** Up to here a row is for the person: its agent comes first and starts open. */
 export const FOR_YOU = AGENT_ROW_ORDER.indexOf('new');
 const rankOf = (group: InboxListGroupId): number => {
@@ -50,10 +50,10 @@ const rankOf = (group: InboxListGroupId): number => {
   return at < 0 ? AGENT_ROW_ORDER.length : at;
 };
 /**
- * A row in this group waits on the person (Priority, and core's `inboxSectionWaitsOnPerson`: Stopped, Holding up work,
+ * A row in this group waits on the person (core's `inboxSectionWaitsOnPerson`: Stopped, Holding up work,
  * Waiting on you, Tagged you): it opens a folded agent.
  */
-export const rowWaits = (group: InboxListGroupId): boolean => group === INBOX_PRIORITY_GROUP.id || inboxGroupWaitsOnPerson(group);
+export const rowWaits = (group: InboxListGroupId): boolean => inboxGroupWaitsOnPerson(group);
 
 /** One agent as the view draws it. */
 export interface ViewAgent {

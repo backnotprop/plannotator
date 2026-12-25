@@ -66,10 +66,8 @@ export interface CommentPopoverState {
   /** `data-block-id`s of the blocks the pending selection covers, in
    *  document order (a host maps them to source lines for Ask AI). */
   blockIds?: string[];
-  /** Where the selection starts in its first block's text. Set only when
-   *  that block marks its text as its source (`data-content-start-line`, a
-   *  whole-file code document), so a repeated line names the copy that was
-   *  selected. */
+  /** Where the selection starts in its first block's text: of words the
+   *  block has twice, the copy that was selected. */
   startOffset?: number;
 }
 
@@ -402,13 +400,11 @@ const blockElementOf = (dom: Node | null | undefined): HTMLElement | null => {
   return parent;
 };
 
-/** Where a painted node starts in its block's text, measured from the DOM.
- *  Only a block that marks its text as its source (`data-content-start-line`,
- *  set by a whole-file code document) is measured, so its offset names the
- *  copy that was painted when the same line appears twice. `undefined` for
- *  every other block, which keeps the first-match offset it always stored. */
+/** Where a painted node starts in its block's text (a fence's or a code
+ *  document's: in its code), measured from the DOM, so the offset names the
+ *  copy that was painted when the block has the same words twice. */
 const sourceOffsetOf = (blockEl: HTMLElement | null, firstDom: Node | null | undefined): number | undefined => {
-  if (!blockEl || !firstDom || blockEl.dataset.contentStartLine === undefined) return undefined;
+  if (!blockEl || !firstDom) return undefined;
   if (!blockEl.contains(firstDom)) return undefined;
   const code = blockEl.querySelector('code');
   const base = code && code.contains(firstDom) ? code : blockEl;
@@ -1431,9 +1427,7 @@ export function useAnnotationHighlighter({
       }
       if (parent?.dataset.blockId) {
         blockId = parent.dataset.blockId;
-        const blockText = parent.textContent || '';
-        const beforeText = blockText.split(source.text)[0];
-        startOffset = sourceOffsetOf(parent, el) ?? (beforeText?.length || 0);
+        startOffset = sourceOffsetOf(parent, el) ?? quoteOffsetIn(parent.textContent ?? '', source.text);
       }
     }
 
@@ -1630,7 +1624,9 @@ export function useAnnotationHighlighter({
       moved.push({
         id: ann.id,
         blockId,
-        startOffset: sourceOffsetOf(blockEl, firstDom) ?? quoteOffsetIn(blockEl.textContent ?? '', ann.originalText),
+        // The text search hands over the text node its first match is in, not a mark that starts at the words.
+        startOffset: (firstDom instanceof Element ? sourceOffsetOf(blockEl, firstDom) : undefined)
+          ?? quoteOffsetIn(blockEl.textContent ?? '', ann.originalText),
         positionsStale,
       });
     };

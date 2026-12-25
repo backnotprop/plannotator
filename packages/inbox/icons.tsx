@@ -15,7 +15,7 @@ import { HostMark as UiHostMark, Icon } from '@plannotator/ui/components/inbox-t
 import { isScriptAuthor } from './scriptAuthor';
 import { type AgentPlace, AgentPlaceBadge, ListPlaces, useAgentPlace } from './agents/placeMark';
 import { useContext, memo, type CSSProperties, type ReactNode } from 'react';
-import { listedRexMark, RexMark, rexMarkWords, useListRexMarks, useRexMarkOf, type ShownMark } from './agents/rexMark';
+import { RexMark, rexMarkWords, useRexMarkOf, type ShownMark } from './agents/rexMark';
 import { RowTip } from './components/RowTip';
 import { ProjectFaceMark, shownAgentFace, useShownAgentFace } from './agents/projectFace';
 import { agentFaceOf, agentTakesTiles } from './agents/agentFaces';
@@ -34,44 +34,41 @@ export * from '@plannotator/ui/components/inbox-thread/icons';
  * icons "From the project name", its project's tile (agents/projectFace.tsx).
  */
 export function HostMark(asked: HostMarkProps) {
-  // In a list's rows: the agents' marks, their faces, the Oh My Pi sessions and the Rows look, heard once for every row
-  // (rowParts.tsx `ListRows`).
+  // In a list's rows: the agents' faces, the Oh My Pi sessions and the Rows look, heard once for every row (rowParts.tsx
+  // `ListRows`), and no status mark.
   const places = useContext(ListPlaces);
-  const marks = useListRexMarks();
   const given = useGivenRowMarks();
   const faces = useListAgentFaces();
   const omp = useListOhMyPi();
-  if (!places || !marks || !given || faces === null || !omp) return <OwnHostMark {...asked} />;
+  if (!places || !given || faces === null || !omp) return <OwnHostMark {...asked} />;
   // A `pi` session that runs in Oh My Pi draws Oh My Pi's mark (agents/ohMyPiMark.ts).
   const props = { ...asked, host: listedMarkHost(omp, asked.host, asked.agent) };
   // `useShownAgentFace`, read as the icon draws: the list draws its icons again when any face changes.
   const { agent } = props;
   const kept = agentFaceOf(agent);
   const face = agent ? shownAgentFace(kept, given.projectIcons && agentTakesTiles(agent)) : kept;
-  return <ListedHostMark {...props} place={asked.place ?? (agent ? places.get(agent) : undefined)} rex={asked.noStatus ? null : listedRexMark(marks, agent)} face={face} />;
+  return <ListedHostMark {...props} place={asked.place ?? (agent ? places.get(agent) : undefined)} face={face} />;
 }
 
 /**
- * `noStatus`: its agent's status mark is shown elsewhere (a thread's title face, thread/TitleFace.tsx; a coordinator chat's
- * top face), so this icon stays still: every mark inside an open thread.
- * `tip`: with a status mark, the whole icon, mark and all, is one target whose tooltip names the agent and its state;
- * false where what holds the icon says them already (a row's agent tiles, a thread's session pile).
+ * `status`: its agent's status mark on the icon's corner, only at the top of an open thread (thread/TitleFace.tsx); the
+ * sidebar's agents draw their own (agents/AgentMark.tsx). Off everywhere else (the owner, 2026-12-25).
+ * `tip`: with a status mark, the whole icon, mark and all, is one target whose tooltip names the agent and its state.
  */
-type HostMarkProps = { place?: AgentPlace | null; host: string | null | undefined; big?: boolean; agent?: string | null; script?: boolean; noStatus?: boolean; tip?: boolean };
+type HostMarkProps = { place?: AgentPlace | null; host: string | null | undefined; big?: boolean; agent?: string | null; script?: boolean; status?: boolean; tip?: boolean };
 
 /**
- * A list icon drawn from its own mark and face: when any agent's mark or face changes, every icon above reads the list's
- * values again, but only an icon whose own mark (one shared object per mark, agents/rexMark.tsx) or face changed draws.
+ * A list icon drawn from its own face: when any agent's face changes, every icon above reads the list's values again,
+ * but only an icon whose own face changed draws.
  */
-const ListedHostMark = memo(function ListedHostMark({ rex, face, ...props }: HostMarkProps & { rex: ShownMark | null; face: AgentFace }) {
-  return drawHostMark(props, rex, face);
+const ListedHostMark = memo(function ListedHostMark({ face, ...props }: HostMarkProps & { face: AgentFace }) {
+  return drawHostMark(props, null, face);
 });
 
-function OwnHostMark({ host: asked, big, agent, script, noStatus, tip, place }: HostMarkProps) {
+function OwnHostMark({ host: asked, big, agent, script, status, tip, place }: HostMarkProps) {
   // A `pi` session that runs in Oh My Pi draws Oh My Pi's mark (agents/ohMyPiMark.ts).
   const host = useMarkHost(asked, agent);
-  // An agent started in Rex carries its pane's status on the icon's corner (agents/rexMark.tsx); any other: today's icon.
-  const rex = useRexMarkOf(noStatus ? null : agent);
+  const rex = useRexMarkOf(status ? agent : null);
   const face = useShownAgentFace(agent);
   const found = useAgentPlace(agent);
   return drawHostMark({ host, big, agent, script, tip, place: place ?? found }, rex, face);
@@ -79,10 +76,10 @@ function OwnHostMark({ host: asked, big, agent, script, noStatus, tip, place }: 
 
 function drawHostMark({ host, big, agent, script, place, tip = true }: HostMarkProps, rex: ShownMark | null, face: AgentFace) {
   if (script) return <ScriptMark big={big} />;
-  const status = rex && agent ? <RexMark mark={rex} seed={agent} size={big ? 30 : 16} /> : null;
+  const mark = rex && agent ? <RexMark mark={rex} seed={agent} size={big ? 30 : 16} /> : null;
   return (
     <FaceOfMark host={host} big={big} face={face} agent={agent}>
-      <AgentPlaceBadge place={place}>{status}</AgentPlaceBadge>
+      <AgentPlaceBadge place={place}>{mark}</AgentPlaceBadge>
       {/* Mounted on first use (RowTip.tsx); a press on it is what holds the icon's. */}
       {rex && agent && tip ? (
         <RowTip content={`${host ? inboxHostName(host) : 'Agent'}, ${rexMarkWords(rex)}`} lazy>
@@ -209,10 +206,10 @@ export function ScriptMark({ big }: { big?: boolean }) {
 }
 
 /** An author's mark: an agent's is its session's face when it has one; a script's post's is the terminal. */
-export function AuthorMark({ author, big, noStatus, tip, place }: { author: InboxAuthor | null | undefined; big?: boolean; noStatus?: boolean; tip?: boolean; place?: AgentPlace }) {
+export function AuthorMark({ author, big, status, tip, place }: { author: InboxAuthor | null | undefined; big?: boolean; status?: boolean; tip?: boolean; place?: AgentPlace }) {
   const agent = author?.kind === 'agent' ? author : null;
   // An Oh My Pi session's messages are a `pi` author named "Oh My Pi": its own mark, after the session has gone too.
-  return <HostMark host={inboxMarkHost(agent?.host ?? null, undefined, agent?.name)} big={big} agent={agent?.session ?? null} script={isScriptAuthor(agent)} noStatus={noStatus} tip={tip} place={place} />;
+  return <HostMark host={inboxMarkHost(agent?.host ?? null, undefined, agent?.name)} big={big} agent={agent?.session ?? null} script={isScriptAuthor(agent)} status={status} tip={tip} place={place} />;
 }
 
 /**

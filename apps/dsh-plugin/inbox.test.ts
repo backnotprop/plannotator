@@ -319,6 +319,23 @@ async function deliveryOf(server: InboxServer, threadId: string, id: string) {
 }
 
 describe("DeepSeek Harness: the Inbox wake (fake DSH host)", () => {
+  test("after a compaction an agent shows what is left in its context, not what its last request held", async () => {
+    const w = await world();
+    const pressure = { contextWindow: 200_000, pressureTokens: 180_000, projectedTokens: 20_000 };
+    w.dsh.services.tokenMeter = { contextPressure: () => ({ contextWindow: pressure.contextWindow, pressureTokens: pressure.pressureTokens }) };
+    w.dsh.services.sessionProjections = { getProjections: (_: unknown, keys: string[]) => ({ values: keys.includes("contextPressure") ? { contextPressure: pressure } : {} }) };
+    const agent = w.dsh.create("session-a", w.project);
+    Object.assign(agent.session, { requestHeader: () => ({ config: { model: "deepseek-v4", reasoningEffort: "high" } }) });
+    await start(w);
+    await w.dsh.call(agent, { action: "send_message", body: "Started." });
+    const shown = await until(async () => {
+      const { agents } = (await (await fetch(`${base(w.server)}/api/inbox/threads`)).json()) as { agents: { agents: { session: string; model?: string; effort?: string; context?: number }[] }[] };
+      const row = agents.flatMap((group) => group.agents).find((one) => one.session === "session-a");
+      return row?.model === "deepseek-v4" && row.effort === "high" && row.context === 10;
+    }, 4000);
+    expect(shown).toBe(true);
+  });
+
   test("a reply wakes an idle session as a followup turn, once, and the thread says Delivered to DeepSeek Harness", async () => {
     const w = await world();
     const agent = w.dsh.create("session-a", w.project);
