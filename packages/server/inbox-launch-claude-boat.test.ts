@@ -354,6 +354,29 @@ test("a renewed sign-in that reaches the machine late: the turn waits, reads wor
   expect(saysSignIn(w, first.id)).toEqual([]);
 }, 60_000);
 
+for (const answers of [0, 1]) {
+  test(`a message refused for the sign-in and not kept in the conversation (${answers ? "a later" : "the first"} one): told again once signed in, then the one after it, each once`, async () => {
+    const w = await claudeWorld({ onBoat: true, cleanup: push, signInTries: triesFor(20_000) });
+    const refuse = () => w.set({ revokedBefore: Date.now() + 4_000, revokedKeeps: false });
+    if (!answers) refuse();
+    const first = w.begin("Fix the build.");
+    if (answers) {
+      await answered(w, first.id, 1);
+      await idle(w, first.id);
+      refuse();
+      reply(w, first.id, "And the docs.");
+    }
+    await waitsForSignIn(w);
+    reply(w, first.id, "And the lint.");
+    const words = [...(answers ? ["And the docs."] : ["Fix the build."]), "And the lint."];
+    await until("both in", () => (w.look(), words.every((one) => inConversation(w, first.id, one) === 1)), 40_000);
+    await idle(w, first.id);
+    expect(threadOf(w, first.id).filter((m) => m.body.startsWith("Done:")).map((m) => m.body.split(" (")[0]).slice(answers)).toEqual(words.map((one) => `Done: ${one}`));
+    expect(inConversation(w, first.id, "Go on where you left off.")).toBe(0);
+    expect(saysSignIn(w, first.id)).toEqual([]);
+  }, 60_000);
+}
+
 test("a sign-in refused to the end of the tries: said once, with nothing for the person to run, and Try again works", async () => {
   const w = await claudeWorld({ onBoat: true, cleanup: push, signInTries: [0, 100, 100] });
   w.set({ revokedBefore: Date.now() + 10 * 60_000 });
