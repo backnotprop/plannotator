@@ -137,7 +137,7 @@ Herdr (`packages/server/inbox-herdr.ts`) is asked over its socket (`HERDR_SOCKET
 
 ### The rolling lines
 
-An ordinary thread's foot says nothing of the work: no line and no Stop (the owner, 2026-12-25: "Just doesn't make sense, right? We don't know which thread it's even tied to."). Stop is in the thread's ⋯ menu, on a phone and for a linked computer's thread too, whenever the Inbox can stop the agent (`inboxLaunchStops`). A checklist under way stays beside Reply (`steps/StepsButton.tsx`).
+An ordinary thread's foot says nothing of the work: no line and no Stop (the owner, 2026-12-25: "Just doesn't make sense, right? We don't know which thread it's even tied to."). Stop is in the thread's ⋯ menu, on a phone and for a linked computer's thread too, whenever the Inbox can stop the agent (`inboxLaunchStops`). A checklist under way stays beside Reply (`steps/StepsButton.tsx`). It leaves once the thread's run says its agent stopped, and comes back when that agent starts again (`stepsAfterStop`; drawing only: the session's presence, waking and delivery are unchanged).
 
 In a coordinator's chat, the line above the box shows the action and elapsed time without an action count while a session works. With a checklist, its goal stays above the action, with the time on that step once it reaches a minute. A checklist with nothing started says “Next”. Parallel goals show how many are in progress. The chat shares the rightmost button between Stop and Send (see [Coordinator](inbox-coordinator.md)). Waiting, failed and stopped runs keep their own run lines.
 
