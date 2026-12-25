@@ -226,7 +226,7 @@ function ThreadSlotOf({ paneId, threadId, active, shown: onPage = true, held: gi
             if (routeRef.current.thread !== model.thread.thread_id) return false;
             const drawn = await host.refreshThread(model.thread.thread_id, model);
             if (!drawn) return false;
-            void host.listOfSend.current(model.thread.thread_id, model.cursor);
+            void host.listOfSend(model.thread.thread_id, model.cursor);
             return true;
           }}
           onClose={onClose}
