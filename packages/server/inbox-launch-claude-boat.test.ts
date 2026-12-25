@@ -371,7 +371,10 @@ for (const answers of [0, 1]) {
     const words = [...(answers ? ["And the docs."] : ["Fix the build."]), "And the lint."];
     await until("both in", () => (w.look(), words.every((one) => inConversation(w, first.id, one) === 1)), 40_000);
     await idle(w, first.id);
-    expect(threadOf(w, first.id).filter((m) => m.body.startsWith("Done:")).map((m) => m.body.split(" (")[0]).slice(answers)).toEqual(words.map((one) => `Done: ${one}`));
+    // Both wait then, and go in with one turn: the refused one first.
+    const told = w.stream.turns().map((t) => t.text).join("\n");
+    expect(told.lastIndexOf(words[0]!)).toBeLessThan(told.lastIndexOf(words[1]!));
+    expect(threadOf(w, first.id).some((m) => m.body.startsWith(`Done: ${words[0]}`))).toBe(true);
     expect(inConversation(w, first.id, "Go on where you left off.")).toBe(0);
     expect(saysSignIn(w, first.id)).toEqual([]);
   }, 60_000);
