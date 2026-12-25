@@ -107,7 +107,7 @@ export interface InboxAttachment {
   sent_mtime: string;
   /** The sniffed content type of the sent bytes (images: `image/png`, ...; PDF: `application/pdf`; video: `video/mp4`, `video/quicktime`, `video/webm`; audio: `audio/mpeg`, `audio/mp4`, `audio/wav`, `audio/ogg`, `audio/flac`, `audio/aac`, `audio/webm`). Added with the image and pdf kinds. */
   media_type?: string;
-  /** An image's size in pixels, from its header, when it parses; a video's first video track (MP4/MOV only). */
+  /** An image's size in pixels, from its header, when it parses; a video's first video track, as it is drawn. */
   width?: number;
   height?: number;
   /** A video's length in milliseconds, from `moov/mvhd` (MP4/MOV only, when it parses); a recording's from its header (M4A, WAV, FLAC, MP3, Ogg, when it parses). Additive. */

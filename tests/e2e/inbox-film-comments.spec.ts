@@ -3,7 +3,7 @@
  * linked to it. What regresses: a comment lost, or told to the agent at another moment or spot than the one pressed;
  * words lost by closing the viewer, by a reload, or by files that come and go in the list it was opened from; a comment
  * on a file that was sent again under it landing on the new one; the frame missing from the reply; a sent comment without its place, or standing on
- * a newer version of the film.
+ * a newer version of the film; the film's box growing in the text as it loads, under a press on "Open".
  */
 import { expect, test, type Browser, type Page } from './inbox-test';
 import { appendFileSync, copyFileSync, mkdirSync } from 'node:fs';
@@ -57,7 +57,22 @@ for (const where of ['its own computer', 'a linked computer'] as const) {
     const context = await browser.newContext({ viewport: { width: 1600, height: 1000 }, colorScheme: 'dark', reducedMotion: 'reduce' });
     await context.addCookies([{ name: 'plannotator-inbox-sidebar-open', value: 'false', url: base(on) }]);
     const page = await context.newPage();
+    await page.addInitScript(() => {
+      const boxes: string[] = ((window as unknown as { filmBoxes: string[] }).filmBoxes = []);
+      const look = () => {
+        const film = document.querySelector('video[data-inline-media]');
+        const under = film?.nextElementSibling;
+        if (film && under) {
+          const box = `${Math.round(film.getBoundingClientRect().height)}, open ${Math.round(under.getBoundingClientRect().top - film.getBoundingClientRect().top)}`;
+          if (boxes.at(-1) !== box) boxes.push(box);
+        }
+        requestAnimationFrame(look);
+      };
+      look();
+    });
     await page.goto(`${on.url.split('#')[0]}#thread=${sent.thread_id}`);
+    await expect.poll(() => page.locator('video[data-inline-media]').evaluate((v: HTMLVideoElement) => v.videoWidth), { timeout: 30_000 }).toBe(640);
+    expect(await page.evaluate(() => (window as unknown as { filmBoxes: string[] }).filmBoxes), 'one box from the first frame').toEqual(['360, open 366']);
     const openFilm = page.locator('[data-ib-media-open] button').first();
     await openFilm.click({ timeout: 30_000 });
     const film = viewer(page).locator('video');

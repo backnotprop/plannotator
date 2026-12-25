@@ -393,6 +393,7 @@ export interface InboxSendInput {
    * written); an empty list: it shows some but none could be read.
    */
   inline_images?: InboxInlineImage[];
+  film_sizes?: InboxMessage["film_sizes"];
   /** Running apps the body's question choices name as prototypes, already checked and probed by the server (`packages/server/inbox-live.ts`). */
   live_sites?: Omit<InboxLiveSiteRef, "opened_at">[];
   picture_it?: InboxPictureItPage | null;
@@ -8168,6 +8169,7 @@ export class InboxStore {
         ? { attachments: input.attachments.map((attachment) => ({ ...attachment, sent_at: at })) }
         : {}),
       ...(input.inline_images !== undefined ? { inline_images: input.inline_images.map((image) => ({ ...image, sent_at: at })) } : {}),
+      ...(input.film_sizes && input.film_sizes.length > 0 ? { film_sizes: input.film_sizes } : {}),
       ...(input.live_sites && input.live_sites.length > 0 ? { live_sites: input.live_sites.map((site) => ({ ...site, opened_at: at })) } : {}),
       ...(input.picture_it && input.attachments?.some((attachment) => attachment.id === input.picture_it!.attachment_id) ? { picture_it: input.picture_it } : {}),
       ...(input.look ? { look: input.look } : {}),

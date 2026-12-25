@@ -20,6 +20,7 @@ import type { Block } from '@plannotator/ui/types';
 import { useViewsOn } from '../../views/viewsOn';
 import { fileNowSha, useFilesNowVersion } from '../../data/artifactMarks';
 import type { OpenFileRefRef } from './useFileRefs';
+import { placeFilms } from './filmPlace';
 import { mediaOpenTarget, syncMediaOpen } from './mediaOpen';
 import { useChoicePictureOpeners } from './useChoicePictureOpeners';
 
@@ -177,7 +178,9 @@ export function useBodyImages({
   // A sound or video the text plays: "Open" under it, into the viewer, once the Inbox keeps its file (mediaOpen.ts).
   useLayoutEffect(() => {
     const body = bodyRef.current;
-    if (body) syncMediaOpen(body, (src) => (openImageRef.current ? imageOf(src) : null));
+    if (!body) return;
+    placeFilms(body, imageOf, (src) => (src ? (message.film_sizes?.find((film) => film.ref === refOf(src)) ?? null) : null));
+    if (openImageRef.current) syncMediaOpen(body, imageOf);
   });
   useEffect(() => {
     const body = bodyRef.current;
