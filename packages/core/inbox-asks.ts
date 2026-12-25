@@ -37,6 +37,8 @@ const STATE_WORDS: Readonly<Record<string, InboxAskState>> = {
   open: "open", todo: "open",
   "in-progress": "in-progress", "in progress": "in-progress", doing: "in-progress", working: "in-progress",
   complete: "complete", completed: "complete", done: "complete",
+  // Taken back by the person: nothing is left to do, and a refusal would hold up the agent's message.
+  dropped: "complete", cancelled: "complete", canceled: "complete", withdrawn: "complete",
 };
 
 export function inboxAskStateOf(value: unknown): InboxAskState | null {
