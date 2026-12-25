@@ -151,9 +151,10 @@ for (const scheme of ['light', 'dark'] as const)
       page.on('pageerror', (e) => {
         if (!(reloading && /due to access control checks/.test(e.message))) errors.push(String(e));
       });
-      await page.goto(world.url);
+      // Before the page opens: news for an open list waits behind "N new".
       const target = await world.send(`Phone plan, ${scheme}`, 'Please look it over.', `ses_phone_${scheme}`);
       const asked = await world.send(`Phone question, ${scheme}`, ASK, `ses_phone_ask_${scheme}`);
+      await page.goto(world.url);
       await expect(row(page, target)).toBeVisible();
       await hold(page, target);
       await expect(menu(page).locator('[data-row-action^="priority-"]')).toHaveCount(0);
