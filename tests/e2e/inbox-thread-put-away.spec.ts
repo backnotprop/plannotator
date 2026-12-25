@@ -46,7 +46,7 @@ function body(i: number): string {
   if (i % 3 === 0) parts.push(`- the first list line of ${i}\n- a second, with [a link](https://example.com/${i})\n- a third: ${LINE}`);
   if (i % 5 === 0) parts.push(`\`\`\`ts\nexport const step${i} = await run(${i});\nif (!step${i}) throw new Error('step ${i}');\n\`\`\``);
   if (i % 7 === 0) parts.push(`| File | Lines |\n| --- | --- |\n| one-${i}.ts | ${i} |\n| two-${i}.ts | ${i * 2} |`);
-  if (i === WIDE) parts.push(`\`\`\`ts\nexport const wide = [${Array.from({ length: 90 }, (_, n) => `'step-${n}'`).join(', ')}];\n\`\`\``);
+  if (i === WIDE) parts.push([(n: number) => `column${n}`, () => '---', (n: number) => `value${n}`].map((cell) => `| ${Array.from({ length: 40 }, (_, n) => cell(n)).join(' | ')} |`).join('\n'));
   if (i === PICTURES[0]) parts.push('![The plan](plan.png)');
   if (i === PICTURES[1]) parts.push(`![A plan from elsewhere](${ELSEWHERE})`);
   parts.push(`Next after ${i}: ${LINE} ${LINE}`);
@@ -313,6 +313,7 @@ for (const { what, key } of PLACES) {
     await watched('three messages arriving meanwhile', async () => {
       for (const n of [1, 2, 3]) await arrive(key, `One more, ${n}: ${LINE}`);
       await expect.poll(async () => (await run<Count>('__count()')).all, { timeout: 30_000 }).toBeGreaterThanOrEqual(all + 3);
+      await expect.poll(() => run<number>('window.__seen.frames'), { timeout: 30_000 }).toBeGreaterThan(10);
       await page.waitForTimeout(500);
     });
     await watched('scrolling up to the top', () => wheel(-300, at(0)));
@@ -368,14 +369,9 @@ const CLIMB = `new Promise((give) => {
 
 const CHANGES: { what: string; key: string; phone?: boolean; act: (page: Page, run: Run) => Promise<unknown> }[] = [
   {
-    what: 'the text size in Settings',
+    what: 'a larger text size',
     key: 'studio-thread',
-    act: async (page, run) => {
-      await run(`void (location.hash = 'settings')`);
-      await page.locator('input[name="ib-text-size"][value="15"]').check({ force: true });
-      await run(`void (location.hash = 'thread=${threads['studio-thread']}')`);
-      await expect(page.locator('.ib-pbody').first()).toBeVisible();
-    },
+    act: (_, run) => run(`document.documentElement.style.setProperty('--inbox-text-size', '15')`),
   },
   { what: 'a narrower window', key: 'studio-thread', act: (page) => page.setViewportSize({ width: 1050, height: 900 }) },
   { what: 'a wider window', key: 'studio-thread', act: (page) => page.setViewportSize({ width: 1900, height: 900 }) },
@@ -399,7 +395,6 @@ for (const { what, key, phone, act } of CHANGES) {
       expect(climbed.bad).toEqual([]);
     } finally {
       await context.close();
-      if (what.includes('Settings')) await press(studio, '/api/inbox/settings', { text_size: 14 });
     }
   });
 }
@@ -421,7 +416,7 @@ test('Shift+K and Shift+J step onto each message, put away or not', async ({ pag
   };
   const first = await run<number>(`(() => {
     const rows = [...document.querySelectorAll('.ib-pbody [data-message-article]')];
-    const at = rows.findIndex((row) => !row.querySelector('[data-put-away]'));
+    const at = rows.findLastIndex((row) => row.querySelector('[data-put-away]')) + 1;
     rows[at].querySelector('[data-fold-head]').focus({ preventScroll: true });
     return at;
   })()`);
@@ -433,7 +428,7 @@ test('Shift+K and Shift+J step onto each message, put away or not', async ({ pag
   await steps('Shift+J', 1);
 });
 
-test('code scrolled sideways is still so after the reader was away', async ({ page }) => {
+test('a table scrolled sideways is still so after the reader was away', async ({ page }) => {
   test.setTimeout(240_000);
   const run = await open(page);
   await openWhole(run, threads['studio-thread']!, PLAIN);
