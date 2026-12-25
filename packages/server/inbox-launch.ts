@@ -2274,7 +2274,7 @@ ${result.text}`);
     const code = resumed.failure?.code;
     if (!launch.boat) return resumed;
     if (!resumed.failure) startRetries.found(launch.id);
-    if (code !== "gone" && !(code === "lost" && startRetries.of(launch.id)?.lost)) return resumed;
+    if (code !== "gone" && !(code === "lost" && startRetries.lostLong(launch.id))) return resumed;
     if (calledOff()) return null;
     startLog(launch.id, `${launch.session_ref}: its conversation is gone from its machine (${resumed.failure!.text}); a new one starts`);
     const made = await host.start(launch, { name: launchNameOf(root), login: await readLogin() });

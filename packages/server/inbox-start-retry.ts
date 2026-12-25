@@ -15,6 +15,8 @@ import { writeAgentFileAtomic } from "./agent-files";
 export const START_RETRY_FIRST_MS = 2 * 60_000;
 export const START_RETRY_MAX_MS = 60 * 60_000;
 const BOOT_APART_MS = 5_000;
+/** Two tries can come seconds apart, while the home still fills: only one this long after the first is believed. */
+export const LOST_APART_MS = 2 * 60_000;
 
 export interface StartRetry {
   /** The newest message that waited at the last try. */
@@ -26,8 +28,8 @@ export interface StartRetry {
   text: string;
   /** Only Try again, a newer message or a boat account linked again starts it. */
   lasting?: true;
-  /** That try found no conversation on its machine, whose home may not have been filled yet: a second one in a row is believed. */
-  lost?: true;
+  /** Since when each try found no conversation on its machine, whose home may not have been filled yet (`lostLong`). */
+  lost?: number;
 }
 
 /** How a try failed: what passes, what surely lasts, or a conversation that was not there (yet). */
@@ -68,7 +70,7 @@ export function createStartRetries(options: { launchDir: (id: string) => string;
 
   const keep = (id: string, one: Omit<StartRetry, "at">) => {
     const pause = Math.min(START_RETRY_FIRST_MS * 2 ** Math.min(one.tries - 1, 10), START_RETRY_MAX_MS);
-    save(id, { ...one, at: now() + Math.round(pause * (0.8 + 0.2 * random())) });
+    save(id, { ...one, at: Math.max(now() + Math.round(pause * (0.8 + 0.2 * random())), (one.lost ?? Number.NEGATIVE_INFINITY) + LOST_APART_MS) });
   };
 
   return {
@@ -89,18 +91,24 @@ export function createStartRetries(options: { launchDir: (id: string) => string;
     /** A try begins. Counted here, so one that starts and does not stay, or an Inbox that ends during it, has its pause too. */
     begins(id: string, reply: string): void {
       const before = of(id);
-      keep(id, { for: reply, tries: (before?.tries ?? 0) + 1, text: before?.text ?? "", ...(before?.lost ? { lost: true as const } : {}) });
+      keep(id, { for: reply, tries: (before?.tries ?? 0) + 1, text: before?.text ?? "", ...(before?.lost !== undefined ? { lost: before.lost } : {}) });
     },
     /** It failed; the pause runs from now. Answers whether the reason is another than the last one, so a log says each once. */
     failed(id: string, text: string, how: StartFailure = "passes"): boolean {
       const before = of(id);
-      if (before) keep(id, { for: before.for, tries: before.tries, text, ...(how === "lasts" ? { lasting: true as const } : {}), ...(how === "lost" ? { lost: true as const } : {}) });
+      const lost = how === "lost" ? Math.min(before?.lost ?? now(), now()) : null;
+      if (before) keep(id, { for: before.for, tries: before.tries, text, ...(how === "lasts" ? { lasting: true as const } : {}), ...(lost !== null ? { lost } : {}) });
       return before?.text !== text;
+    },
+    /** A try that found no conversation now is believed: the first that found none was long enough ago. */
+    lostLong(id: string): boolean {
+      const since = of(id)?.lost;
+      return since !== undefined && now() - since >= LOST_APART_MS;
     },
     /** Its conversation was there after all. */
     found(id: string): void {
       const one = of(id);
-      if (!one?.lost) return;
+      if (one?.lost === undefined) return;
       const { lost: _lost, ...rest } = one;
       save(id, rest);
     },

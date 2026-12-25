@@ -4490,8 +4490,11 @@ export class InboxStore {
     if (!session) return null;
     const messages = this.threadMessages(message.thread_id);
     const launched = messages.find((m) => m.launch?.session === session && (m.launch.lost_sessions?.length ?? 0) > 0);
-    if (!launched?.delivery || launched.id === message.id || launched.delivery.session === session) return null;
-    return messages.some((m) => m.author.kind === "agent" && m.author.session === session) ? null : launched;
+    const wrote = (sessions: readonly string[]) => messages.some((m) => m.author.kind === "agent" && !!m.author.session && sessions.includes(m.author.session));
+    if (!launched || wrote([session])) return null;
+    // The launched message goes to the new one itself (it was refused and waited again): only what the old one wrote is news.
+    const first = !launched.delivery || launched.id === message.id || launched.delivery.session === session;
+    return first && !wrote(launched.launch!.lost_sessions!) ? null : launched;
   }
 
   /**
@@ -13042,13 +13045,15 @@ export class InboxStore {
     const to = { host: outcome.to.host, session: outcome.to.session };
     const delivered = outcome.delivered === true && !message.delivery;
     const { t3_wait: _t3Wait, ...kept } = delivered ? this.withSwitch(message, at, outcome.to.session) : message;
+    // A limit the lost one waited for is over: what it refused waits as any message does, and is told whole.
     // `not_full`: the agent refused full permissions and runs without them.
     const { full_permissions: _full, ...notFull } = message.launch!;
+    const { limit_pause: _paused, ...begun } = outcome.not_full ? notFull : message.launch!;
     const next: InboxMessage = {
       ...(delivered ? kept : message),
       to,
       // Started in T3 Code: what T3 runs it on (`inner`). Fell back to the background: why (`t3`).
-      launch: { ...(outcome.not_full ? notFull : message.launch!), session: outcome.to.session, session_ref: outcome.session_ref, error: null, ...(outcome.lost ? { lost_sessions: [...(message.launch!.lost_sessions ?? []), inboxLaunchedSession(message)!] } : {}), ...withPicks(message.launch!, outcome), ...(outcome.inner ? { inner: outcome.inner } : {}) },
+      launch: { ...(outcome.lost ? begun : outcome.not_full ? notFull : message.launch!), session: outcome.to.session, session_ref: outcome.session_ref, error: null, ...(outcome.lost ? { lost_sessions: [...(message.launch!.lost_sessions ?? []), inboxLaunchedSession(message)!] } : {}), ...withPicks(message.launch!, outcome), ...(outcome.inner ? { inner: outcome.inner } : {}) },
       ...(delivered ? { delivery: { state: "delivered" as const, host: outcome.to.host, session: outcome.to.session, at } } : {}),
     };
     this.appendMessage(next, at);
@@ -13086,7 +13091,7 @@ export class InboxStore {
     if (!root?.to || !lost || root.launch!.session !== root.to.session) return;
     const to = { host: root.to.host, session: root.to.session };
     for (const session of lost) {
-      const waiting = this.pendingReplies(session).filter((m) => m.id !== root.id && isPersonAuthor(m.author) && !this.ghostParents.has(m.thread_id) && !m.launch && !m.moved_note && m.ship_note?.kind !== "stop" && m.coordinator_note?.kind !== "switch" && !this.unsure(m.id, session));
+      const waiting = this.pendingReplies(session).filter((m) => m.id !== root.id && isPersonAuthor(m.author) && !this.ghostParents.has(m.thread_id) && !(m.launch && this.isOwner(m, session)) && !m.moved_note && m.ship_note?.kind !== "stop" && m.coordinator_note?.kind !== "switch" && !this.unsure(m.id, session));
       const byThread = new Map<string, InboxMessage[]>();
       for (const message of waiting) byThread.set(message.thread_id, [...(byThread.get(message.thread_id) ?? []), message]);
       for (const [thread, list] of byThread) {

@@ -128,3 +128,38 @@ test("the lost session was tagged in a thread of another agent and had not read 
   again.recordDelivery(tagged.id, NEW);
   expect(again.pendingReplies(NEW.session)).toEqual([]);
 });
+
+test("the lost session is tagged in its own thread, now another agent's: the tag goes to the new one, a later tag of the old id too, and the thread keeps its agent", () => {
+  const { store, root } = starting();
+  store.settleLaunch(root.id, { to: SESSION, session_ref: "ref" });
+  store.recordDelivery(root.id, SESSION);
+  const OTHER = { host: "codex", session: "ses_other" };
+  store.sendReply(root.id, { words: "Take this over.", idempotency_key: "over", to: OTHER, took_over: true } as never);
+  const ask = (words: string) => store.sendReply(root.id, { words, idempotency_key: words, to: OTHER, tags: [{ ...SESSION, wakes: true }] } as never).reply;
+  const tagged = ask("Both of you, look at this.");
+  expect(store.pendingReplies(SESSION.session).map((m) => m.id)).toEqual([tagged.id]);
+  const NEW = { host: "claude-code", session: "ses_new" };
+  store.settleLaunch(root.id, { to: NEW, session_ref: "new", lost: true });
+  const later = ask("And at this.");
+  store.moveFromLost(root.id);
+  store.moveFromLost(root.id);
+  expect(store.pendingReplies(SESSION.session)).toEqual([]);
+  expect(store.pendingReplies(NEW.session).map((m) => m.id)).toEqual([tagged.id, later.id]);
+  expect(store.message(later.id)!.tags!.map((t) => t.session)).toEqual([NEW.session]);
+  expect(store.threadOwner(root.id)?.session).toBe(OTHER.session);
+});
+
+test("a message its limit refused waits for the new session as any other, which is told that the thread began before it", () => {
+  const { store, root } = starting();
+  store.settleLaunch(root.id, { to: SESSION, session_ref: "ref" });
+  store.recordDelivery(root.id, SESSION);
+  const next = store.sendReply(root.id, { words: "And the lint.", idempotency_key: "lint" }).reply;
+  const at = store.recordDelivery(next.id, SESSION)!.delivery!.at;
+  const pause = { id: "wait", host: "claude-code" as const, session: SESSION.session, items: [{ id: next.id, at }], phase: "sending" as const, since: at, resets_at: null };
+  store.settleLaunch(root.id, { limit_pause: pause });
+  store.sendAgain(next.id, SESSION.session, "wait");
+  store.settleLaunch(root.id, { to: { host: "claude-code", session: "ses_new" }, session_ref: "new", lost: true });
+  expect(store.pendingReplies("ses_new").map((m) => m.id)).toEqual([next.id]);
+  expect(store.message(root.id)!.launch!.limit_pause).toBeUndefined();
+  expect(store.continuesThread(store.message(next.id)!)).toBe(true);
+});

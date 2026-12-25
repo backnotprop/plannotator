@@ -43,7 +43,7 @@ export interface BoatFleet {
    * new one's id as soon as there is one, to keep: from then on the machine is the caller's to remove.
    */
   up(id: string | null, name: string, known?: (id: string) => void): Promise<string>;
-  /** Whether boat said this machine's home was filled when `up` last gave it, or it was new. */
+  /** Whether this machine's home is known to have been filled since it last woke, or was new, when `up` last gave it. */
   filled(id: string): boolean;
   /** Its agent works: it stays up until `idle`. */
   working(id: string): void;
@@ -257,10 +257,13 @@ export function boatFleet(
       throw error;
     }
     whole.add(id);
+    awakeUntil.set(id, now() + WORKING_S * 1000);
     return id;
   };
 
   const whole = new Set<string>();
+  /** Until when a machine up now cannot have slept again: the time this Inbox last gave it. */
+  const awakeUntil = new Map<string, number>();
   /**
    * Until boat has filled its home again (`HYDRATING_MAX_MS` at most). `since`: when this Inbox woke it; a `hydratedAt`
    * from before then is the sleep before's, for `HYDRATED_STALE_MS`. A boat that says nothing of it is not waited for.
@@ -286,6 +289,8 @@ export function boatFleet(
   const wake = async (id: string, name: string, known?: (id: string) => void): Promise<string> => {
     let state = "";
     let filled: unknown;
+    // Up already, boat's `hydrated` may still be the sleep before's: believed only of a wake seen filled that still lasts.
+    const lasts = whole.has(id) && now() < (awakeUntil.get(id) ?? 0);
     whole.delete(id);
     // One that is falling asleep wakes only once it is.
     for (const since = now(); ; await wait(1_000)) {
@@ -303,7 +308,7 @@ export function boatFleet(
     // Woken by another just now, its home still being filled.
     if (UP.has(state)) {
       if (filled === false) await hydrated(id, null);
-      else if (filled === true) whole.add(id);
+      else if (filled === true && lasts) whole.add(id);
       return id;
     }
     if (state === "error" || state === "cancelled") {
@@ -396,6 +401,7 @@ export function boatFleet(
   };
   const live = (id: string, ttlSeconds: number) => {
     wanted.set(id, ttlSeconds);
+    awakeUntil.set(id, now() + ttlSeconds * 1000);
     void tell(id);
   };
   let renew: ReturnType<typeof setInterval> | null = null;

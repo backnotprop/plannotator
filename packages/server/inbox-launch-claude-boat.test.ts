@@ -620,9 +620,12 @@ for (const back of [true, false]) {
     await pressTryAgain(w, first.launch!.id).catch(() => {});
     await until("the answer", () => (w.look(), threadOf(w, first.id).filter((m) => m.body.startsWith("Done:")).length >= 2), 40_000);
     await idle(w, first.id);
-    expect(startsOn(w, "--session-id")).toEqual(back ? [session] : [session, session]);
+    const now = sessionOf(w, first.id);
+    expect(startsOn(w, "--session-id")).toEqual(back ? [session] : [session, now]);
+    expect(w.store.message(first.id)!.launch!.lost_sessions).toEqual(back ? undefined : [session]);
     expect(timesTold(w, "And the lint.")).toBe(back ? 1 : 2);
-    expect(sessionOf(w, first.id)).toBe(session);
+    if (back) expect(now).toBe(session);
+    else expect(w.stream.turns().filter((t) => t.session === now)[0]!.text).toContain("This continues a thread");
   }, 90_000);
 }
 
@@ -1111,6 +1114,25 @@ test("a conversation not found once and there at the next try is kept: the same 
   expect(startsOn(w, "--session-id")).toEqual([old]);
   expect(timesTold(w, "Are you there?")).toBe(1);
 }, 90_000);
+
+test("two messages within a minute while the home still fills: the conversation is kept, and both go in once", async () => {
+  const { w, first, old, back, later } = await goneConversation(false);
+  const failed = (text: string) => until(text, async () => (w.look(), (await runOf(w, first.id))?.state === "failed"), 40_000);
+  reply(w, first.id, "First words.");
+  await failed("the first failure");
+  const tries = startsOn(w, "--resume").length;
+  later(20_000);
+  w.store.sendReply(first.id, { idempotency_key: `reply-${++replies}`, words: "Second words." });
+  await until("the second try", () => (w.look(), startsOn(w, "--resume").length > tries), 40_000);
+  await failed("the second failure");
+  expect(startsOn(w, "--session-id")).toEqual([old]);
+  back();
+  later(10 * 60_000);
+  await until("both", () => (w.look(), !!delivered(w, first.id, "First words.") && !!delivered(w, first.id, "Second words.")), 40_000);
+  expect(sessionOf(w, first.id)).toBe(old);
+  expect(startsOn(w, "--session-id")).toEqual([old]);
+  expect([timesTold(w, "First words."), timesTold(w, "Second words.")]).toEqual([1, 1]);
+}, 150_000);
 
 test("the person's Stop holds an agent whose start failed: it is not tried again", async () => {
   const { w, first, failed, looks, resumes, later, wakes } = await lostAgent();

@@ -72,12 +72,27 @@ test("a conversation not found is remembered over a restart until another failur
   first.begins("a", "msg_1");
   first.failed("a", "none", "lost");
   first.begins("a", "msg_1");
-  expect(inbox().of("a")!.lost).toBe(true);
+  expect(inbox().of("a")!.lost).toBeNumber();
   first.found("a");
   expect(inbox().of("a")!.lost).toBeUndefined();
   first.failed("a", "none", "lost");
   first.failed("a", "late", "passes");
   expect(inbox().of("a")!.lost).toBeUndefined();
+});
+
+test("a conversation not found twice within two minutes is not believed lost: the first time counts, over a restart too", () => {
+  const { clock, inbox } = world();
+  const retries = inbox();
+  const none = () => (retries.begins("a", "msg_1"), retries.failed("a", "none", "lost"));
+  none();
+  clock.at += 30_000;
+  expect(retries.lostLong("a")).toBe(false);
+  none();
+  clock.at += 60_000;
+  expect(retries.lostLong("a")).toBe(false);
+  expect(retries.due("a")).toBe(false);
+  clock.at += 30_000;
+  expect([retries.lostLong("a"), inbox().lostLong("a")]).toEqual([true, true]);
 });
 
 test("a clock set back never makes a pause longer than an hour", () => {
