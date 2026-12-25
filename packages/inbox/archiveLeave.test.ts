@@ -165,7 +165,7 @@ describe('"N new · Show" while the rows leave (app/useListView.ts reads the lat
       say: () => {},
       warnSetAside: async () => true,
       restoreSnooze: async () => {},
-      restorePriority: async () => {},
+      sortPriority: () => {},
       leave: s.leave,
       closeThread: () => {},
       openThread: () => {},
@@ -206,7 +206,6 @@ function single(route: { thread?: string | null }) {
   const said: string[] = [];
   const { archive } = archiveWrites({
     rowOf: (id) => list().flatMap((sec) => sec.threads).find((r) => r.thread_id === id),
-    threadRow: () => null,
     shownRef: s.ref,
     routeRef: s.routeRef,
     rowWrites: { draw: () => ({ failed: () => {}, done: () => {}, settled: Promise.resolve() }) } as never,
@@ -220,7 +219,6 @@ function single(route: { thread?: string | null }) {
     dismissToast: () => {},
     say: (text) => void said.push(text),
     restoreSnooze: async () => {},
-    restorePriority: async () => {},
   });
   return { s, archive, toasts, errors, written, atRead, said };
 }
@@ -301,7 +299,7 @@ describe('Archive on the picks (and a band’s Archive all, a drop on the Archiv
       say: () => {},
       warnSetAside: async () => true,
       restoreSnooze: async () => {},
-      restorePriority: async () => {},
+      sortPriority: () => {},
       leave: s.leave,
       closeThread: () => {},
       openThread: () => {},

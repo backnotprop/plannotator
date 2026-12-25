@@ -81,7 +81,6 @@ const bulk = {
     say: (words: string) => void said.push(words),
     afterWrite: async () => {},
     restoreSnooze: async (id: string, until: unknown) => void restored.push(`snooze ${id} ${String(until)}`),
-    restorePriority: async (id: string, priority: unknown) => void restored.push(`priority ${id} ${String(priority)}`),
     openThread: (id: string) => void opened.push(id),
   },
 } as unknown as BulkWrites;
@@ -179,8 +178,8 @@ const LINKED_ASLEEP = { ...LINKED, linked: [{ ...(LINKED.linked[0] as object), s
 const ASKED: InboxCombineRecord = { ...base, id: 'cmb_two', state: 'asked', name: 'Codex' };
 const pickedRows = (machine: string | null) =>
   [
-    { thread_id: 'a', snoozed: '2026-12-01T09:00:00.000Z', priority: 'high' },
-    { thread_id: 'b', snoozed: null, priority: 'low', ...(machine ? { machine } : {}) },
+    { thread_id: 'a', snoozed: '2026-12-01T09:00:00.000Z' },
+    { thread_id: 'b', snoozed: null, ...(machine ? { machine } : {}) },
   ] as unknown as InboxListRow[];
 const reset = () => {
   toasts.length = 0;
@@ -225,7 +224,7 @@ test.skipIf(!hasDom)('an Undo held for the computer that runs the Combine restor
   lists = { [MINI]: [{ ...ASKED, state: 'undone', thread: { id: 'n', subject: 'Billing' }, settled_at: AT }] };
   await tick();
   expect(said).toEqual(['Combine undone.']);
-  expect(restored).toEqual(['snooze a 2026-12-01T09:00:00.000Z', 'priority a high', 'snooze b null', 'priority b low']);
+  expect(restored).toEqual(['snooze a 2026-12-01T09:00:00.000Z', 'snooze b null']);
   await tick();
   expect(said).toEqual(['Combine undone.']);
 });
@@ -251,14 +250,14 @@ test.skipIf(!hasDom)('an Undo that still waits for the other computer gives back
   expect(toasts.at(-1)).toMatchObject({ icon: 'clock', lead: 'Sending to Mac mini: this applies once Mac mini confirms.' });
   expect(said).toEqual([]);
   // This computer's row is back now; Mac mini's when Mac mini is.
-  expect(restored).toEqual(['snooze a 2026-12-01T09:00:00.000Z', 'priority a high']);
+  expect(restored).toEqual(['snooze a 2026-12-01T09:00:00.000Z']);
   lists = { here: [waitingOn] };
   await tick();
   expect(said).toEqual([]);
   lists = { here: [{ ...waitingOn, waiting_on: undefined }] };
   await tick();
   expect(said).toEqual(['Combine undone.']);
-  expect(restored).toEqual(['snooze a 2026-12-01T09:00:00.000Z', 'priority a high', 'snooze b null', 'priority b low']);
+  expect(restored).toEqual(['snooze a 2026-12-01T09:00:00.000Z', 'snooze b null']);
   await tick();
   expect(said).toEqual(['Combine undone.']);
 });

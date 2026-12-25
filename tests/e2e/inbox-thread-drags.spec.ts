@@ -3,10 +3,10 @@
  * EmptyThreadPanel.tsx), in a real browser against the compiled binary, at 1440 by 900, with an agent writing through
  * `plannotator inbox mcp` (scripts/inbox-sim.ts). A real pointer: pressed on a row, moved in steps, let go.
  *
- * - The list's edges: nothing shows until a row is carried; then Priority docks over the list's top and Archive and
- *   Mark read over its bottom. A drop on Priority adds the row to Priority with the menu's toast, whose Undo takes it out;
+ * - The list's edges: nothing shows until a row is carried; then Archive and
+ *   Mark read dock over its bottom.
  *   Archive takes it out of the list, and its Undo brings it back; Mark read marks it read. A place that takes the row is
- *   its name alone. A row already in Priority: Priority greyed, "Already in Priority", and a drop changes nothing. Two ⌘-picked rows go to the archive together, one toast.
+ *   its name alone. Two ⌘-picked rows go to the archive together, one toast.
  * - Combine: a row held on another for a moment opens the Combine dialog with both, Cancel focused; nothing combines.
  * - The empty thread panel (the ⋮'s Keep thread panel open), with the free layout's switch off and on: "Open here"
  *   while a row is carried, and the drop opens that thread.
