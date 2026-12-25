@@ -10,6 +10,7 @@ import type { SentComment } from '@plannotator/ui/components/media-viewer/SentCo
 import type { LightboxMoment } from '@plannotator/ui/components/media-viewer/filmComments';
 import type { InboxAnnotationRecord, InboxAttachmentState } from '@plannotator/core/inbox-types';
 import { heldWords } from './api';
+import { fileNowSha, useFilesNowVersion } from './data/artifactMarks';
 import { annotationOf, imageCommentAnnotation, videoCommentAnnotation, videoFrameName } from './attachments';
 import { replyWhen, sentOnVersion } from './earlierComments';
 import { INBOX_FILE_SOURCE } from './fileSource';
@@ -41,7 +42,7 @@ export const pictureKey = (file: PictureFile): string => `${file.id}/${file.sha 
 const NONE: readonly InboxAnnotationRecord[] = [];
 
 /** The version sent is on screen, and the file on disk is another by now. */
-const movedOn = (file: PictureFile, now: InboxAttachmentState): boolean => now.changed_since_sent && file.sha === now.sent_sha256;
+const movedOn = (file: PictureFile, now: InboxAttachmentState): boolean => file.sha === now.sent_sha256 && fileNowSha(file.id, now.sent_sha256) !== file.sha;
 
 /** The version a comment is kept under, as the file viewer opens the file. */
 function versionOf(file: PictureFile, now: InboxAttachmentState | undefined): string {
@@ -60,13 +61,15 @@ export function usePictureComments(files: readonly PictureFile[]): LightboxRegio
   const home = machineOf(threadId);
   const held = useHeldWrite(setLine, { machine: home ? farMachine(home) : null, thread: threadId, shown: [] });
 
+  // Any read of the thread's files tells, this one's own or not.
+  const filesNow = useFilesNowVersion();
   const places = useMemo(() => {
     const now = [...(model?.attachments ?? []), ...(model?.inline_images ?? [])];
     return files.map((file) => {
       const state = now.find((one) => one.id === file.id);
       return { file, key: pictureKey(file), state, version: versionOf(file, state) };
     });
-  }, [files, model?.attachments, model?.inline_images]);
+  }, [files, model?.attachments, model?.inline_images, filesNow]); // eslint-disable-line react-hooks/exhaustive-deps
 
   const { annotations, wholes, waiting } = useMemo(() => {
     const annotations: Annotation[] = [];
