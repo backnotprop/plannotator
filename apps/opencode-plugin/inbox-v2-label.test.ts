@@ -82,7 +82,7 @@ async function world(options: { events?: boolean; title?: string; failing?: bool
   const dataDir = join(root, "data");
   mkdirSync(join(dataDir, "inbox"), { recursive: true });
   const labels: unknown[] = [];
-  const polls: { session?: unknown; label?: unknown }[] = [];
+  const polls: { session?: unknown; label?: unknown; model?: unknown; effort?: unknown; context?: unknown }[] = [];
   /** Whether the Inbox asks for its steps (a window shows its thread), and the steps it sent. */
   const steps = { wanted: false, sent: [] as Record<string, unknown>[] };
   const server = Bun.serve({
@@ -109,6 +109,7 @@ async function world(options: { events?: boolean; title?: string; failing?: bool
   const v2 = {
     location: { directory: root },
     ...(options.events === false ? {} : { event: { subscribe: events.subscribe } }),
+    model: { list: async () => ({ data: [{ id: "kimi-k3", providerID: "zen", limit: { context: 200_000 } }] }) },
     session: {
       get: async () => {
         host.gets += 1;
@@ -228,4 +229,20 @@ describe.skipIf(process.platform === "win32")("a session opened by hand: its ste
       { type: "session.execution.succeeded" },
     ]);
   });
+});
+
+test("the polls carry the model, variant and context OpenCode says; after a compaction the context is not known until the next step", async () => {
+  const { polls, events } = await world();
+  const facts = () => (({ model, effort, context }) => ({ model, effort, context }))(polls.at(-1) ?? {});
+  const said = (expected: object) => until(JSON.stringify(expected), () => Bun.deepEquals(facts(), expected));
+  const step = (input: number) => events.emit({ type: "session.step.ended", data: { sessionID: "ses_root", tokens: { input, output: 1_000, reasoning: 500, cache: { read: 38_000, write: 500 } } } });
+  events.emit({ type: "session.step.started", data: { sessionID: "ses_root", model: { id: "kimi-k3", providerID: "zen", variant: "high" } } });
+  step(60_000);
+  await said({ model: "kimi-k3", effort: "high", context: 50 });
+  events.emit({ type: "session.compaction.ended", data: { sessionID: "ses_root" } });
+  await said({ model: "kimi-k3", effort: "high", context: undefined });
+  step(10_000);
+  await said({ model: "kimi-k3", effort: "high", context: 25 });
+  events.emit({ type: "session.model.selected", data: { sessionID: "ses_root", model: { id: "unlisted", providerID: "zen" } } });
+  await said({ model: "unlisted", effort: undefined, context: undefined });
 });
