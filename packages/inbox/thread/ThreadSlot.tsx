@@ -61,7 +61,7 @@ function ThreadSlotOf({ paneId, threadId, active, shown: onPage = true, held: gi
   useEffect(() => void (ready && (shown.current = threadId)));
   useEffect(() => laterOnEditedReply((id) => (host.setReplyFor(id), setTimeout(() => host.draftSignals.emit(id), 100))), [host]);
   // The skill list adds this thread's project skills while its pane is the active one (data/skillScope.ts).
-  useSkillScope(active ? threadId : null); useReposPending(threadId, thread?.thread_id === threadId && thread.repos_pending === true, host.refreshThread);
+  useSkillScope(active ? threadId : null); useReposPending(threadId, thread?.thread_id === threadId && thread.repos_pending === true && !load?.gone, host.refreshThread);
   const scope = useMemo(() => ({ paneId, active }), [paneId, active]);
   const activeRef = useRef(active);
   activeRef.current = active;
