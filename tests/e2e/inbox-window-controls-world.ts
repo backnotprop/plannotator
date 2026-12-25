@@ -127,6 +127,9 @@ export async function openRoute(page: Page, world: ControlsWorld, hash: string, 
 export async function openFullScreenFile(page: Page, world: ControlsWorld, threadId: string): Promise<void> {
   await openRoute(page, world, `#thread=${threadId}`);
   await page.locator('.ib-att-t').first().click();
+  // A picture opens large first; the file viewer is in its ⋯.
+  await page.locator('[data-lightbox-more] > button').click();
+  await page.locator('[data-lightbox-open-viewer]').click();
   await page.locator('[data-attachment-pane]').waitFor();
   if ((await page.locator('.ib-view.ib-full').count()) === 0) await page.locator('[data-attachment-pane] [data-full-screen-toggle]').click();
   await page.locator('.ib-view.ib-full').waitFor();

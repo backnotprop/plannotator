@@ -1076,6 +1076,22 @@ test('J8: Settings, both shortcut settings, and the keys honour them', async () 
   expect(hash(), 'no single key acted in the thread').toBe(inside);
   await tabTo(page.locator('section.ib-pane [data-attachment-id]').first());
   await press('Enter');
+  // A picture opens large first: there too the single keys are off and the arrows step.
+  const large = page.locator('[data-image-lightbox]');
+  await expect(large).toBeFocused();
+  const largeName = () => large.getAttribute('aria-label');
+  const shownLarge = await largeName();
+  await page.keyboard.press(']');
+  await page.waitForTimeout(300);
+  expect(await largeName(), '] is a single key: off in the large view').toBe(shownLarge);
+  await page.keyboard.press('ArrowRight');
+  await expect.poll(largeName, { message: 'the arrows step the large view' }).not.toBe(shownLarge);
+  await page.keyboard.press('ArrowLeft');
+  await expect.poll(largeName).toBe(shownLarge);
+  await tabTo(large.locator('[data-lightbox-more] > button'));
+  await page.keyboard.press('Enter');
+  await tabTo(page.locator('[data-lightbox-open-viewer]'));
+  await page.keyboard.press('Enter');
   await expect(pane()).toBeFocused();
   const opened = await fileName();
   await press(']');

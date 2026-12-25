@@ -17,6 +17,7 @@ import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import { LONG_TITLE, SESSION_NAMES, seedSessionNamesWorld, type SessionNamesWorld } from '../helpers/inbox-session-names-world';
 import { NO_BROWSER } from '../helpers/no-browser';
+import { listByReads } from './list-by-reads';
 import { E2E_LAUNCH_OFF, inboxScratch, rememberInboxOf, removeInboxScratch } from './inbox-scratch';
 
 const binary = resolve(process.env.PLANNOTATOR_E2E_BINARY ?? join(resolve(__dirname, '../..'), '.local/plannotator'));
@@ -120,6 +121,7 @@ test("an agent with a status mark: the title's face, mark included, names the ag
     for (const group of Array.isArray(body.agents) ? body.agents : []) for (const a of group.agents ?? []) if (a.session === SESSION_NAMES.billing) a.rex_mark = { state: 'blocked', kind: 'permission' };
     return route.fulfill({ response, json: body });
   });
+  await listByReads(page);
   await open(page, world!.three);
   const pane = page.locator('section.ib-pane');
   const article = pane.locator('[data-message-article]').filter({ has: page.locator('[data-open-head] [data-fold-head]') }).last();
