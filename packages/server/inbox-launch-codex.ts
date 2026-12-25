@@ -47,7 +47,7 @@ import { shellQuote, versionAtLeast } from "./inbox-launch-claude";
 import { codexFullParams, codexFullRefusedNote, codexInboxToolElicitation, codexInboxToolsConfig, CODEX_ELICITATION_ACCEPT } from "./inbox-launch-codex-full";
 import { createCodexPermissions, CODEX_APPROVALS } from "./inbox-launch-codex-permission";
 import { createInboxCodexAccount } from "./inbox-codex-account";
-import { boatStartLasts, type BoatSeat } from "./inbox-launch-boat";
+import { boatStartLasts, boatStartWords, type BoatSeat } from "./inbox-launch-boat";
 import { launchSpawnEnv, type LaunchEnv } from "./inbox-launch-env";
 import { acpTurnProcessGone, clearAcpTurn, markAcpTurn, takeAcpTurn, type AcpTurnRecord } from "./inbox-launch-acp-cut";
 import { RESTART_WORDS } from "./inbox-coordinator-stop";
@@ -58,6 +58,8 @@ import { LAUNCH_TURN_ERROR_MAX, launchDataDirArg, launchNoteText, launchSettingS
 export const CODEX_LAUNCH_MIN_VERSION = INBOX_CODEX_QUEUE_MIN_VERSION;
 /** The run line's cause when Codex has no login (Codex's own `account/read`, or `codex login status`). */
 export const CODEX_SIGNED_OUT = "Codex isn't signed in. Run codex login in Terminal, then try again.";
+/** On boat the sign-in is the person's boat account's, which boat puts on each of their machines. */
+export const CODEX_SIGNED_OUT_ON_BOAT = "Codex isn't signed in on boat. Sign in to ChatGPT under Agents & Proxying on boat.dev, then try again.";
 /** Codex's refusal to resume a thread whose rollout it does not have. */
 const NO_THREAD = /no rollout found|thread not found/i;
 /** The run line's cause when another Codex holds the thread (Codex's "active writer" refusal). */
@@ -1053,7 +1055,7 @@ export function createCodexLaunchHost(
       }
     } catch (error) {
       const text = error instanceof Error ? error.message : String(error);
-      return { ok: false, cancelled: false, missing: false, text: codexCause(text), output: text, ...(boatStartLasts(error) ? { lasting: true as const } : {}) };
+      return { ok: false, cancelled: false, missing: false, text: codexCause(boatStartWords(error)), output: text, ...(boatStartLasts(error) ? { lasting: true as const } : {}) };
     }
     const key = thread ?? `pending-${launch.id}`;
     const p: CodexProcess = { launchId: launch.id, thread: key, proc, exited: false, exitCode: null, ending: null, ready: false, turn: null, openItems: new Set(), waiters: new Map(), stderr: "", ended: null as never, turnError: null, lines: 0, startedAt: Date.now(), ...(launch.boat ? {} : { ran: { path, version: checked?.path === path ? checked.version : null, file: codexFileOf(path) } }) };
@@ -1076,7 +1078,7 @@ export function createCodexLaunchHost(
       write(p, { method: "initialized" });
       // No login: say how to sign in now, before a thread exists (Codex itself would only fail the first turn).
       const account = await request(p, "account/read", {}, readyMs).catch((): null => null);
-      if (account && codexSignedOut(account)) return await fail(CODEX_SIGNED_OUT, true);
+      if (account && codexSignedOut(account)) return await fail(launch.boat ? CODEX_SIGNED_OUT_ON_BOAT : CODEX_SIGNED_OUT, true);
       const model = codexThreadChoice(launch).model;
       // The Inbox's additions: full permissions when the launch has them, and its own tools needing no approval. A
       // Codex that refuses them gets the thread again with less: the tools' approval dropped first (an older Codex may
