@@ -140,6 +140,18 @@ class PluginTest(unittest.TestCase):
         self.assertTrue(until(lambda: len(facts()) >= 2))
         self.assertEqual(facts(), [{"type": "facts", "session": "ses_cli", "model": "kimi-k3", "context": 25}, {"type": "facts", "session": "ses_cli", "model": "kimi-k3"}])
 
+    def test_a_background_review_never_passes_for_the_session_it_shares(self):
+        hermes = self.start()
+        answered = lambda model, turn, tokens: hermes.fire("post_api_request", session_id="ses_cli", platform="cli", turn_id=turn, model=model, usage={"total_tokens": tokens}, context_length=200_000)
+        with hermes.turn("ses_cli", "cli", cwd=str(self.dir), turn_id="t1"):
+            answered("kimi-k3", "t1", 50_000)
+        answered("cheap-review-model", "review", 2_000)
+        with hermes.turn("ses_cli", "cli", cwd=str(self.dir), turn_id="t2"):
+            answered("kimi-k3", "t2", 60_000)
+        facts = lambda: [(r["model"], r["context"]) for r in requests(self.log) if r.get("type") == "facts"]
+        self.assertTrue(until(lambda: ("kimi-k3", 30) in facts()))
+        self.assertEqual(facts(), [("kimi-k3", 25), ("kimi-k3", 30)])
+
     def test_a_stranger_session_never_opens_a_wake(self):
         hermes = self.start()
         self.call(hermes, "agent:main:telegram:dm:222", "telegram", "dm", "222")

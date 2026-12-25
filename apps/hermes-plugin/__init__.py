@@ -35,6 +35,7 @@ class InboxPlugin:
         self.link = None
         self.opened: dict = {}
         self.keys: dict = {}
+        self.turns: dict = {}
         self.routes: dict = {}
         self.words: dict = {}
         self.facts: dict = {}
@@ -102,8 +103,9 @@ class InboxPlugin:
                 opened = list(self.opened.items())
             for key, cwd in opened:
                 fresh.send({"type": "open", "session": self.inbox_session(key), "cwd": cwd})
-                if key in self.facts:
-                    fresh.send({"type": "facts", "session": self.inbox_session(key), **self.facts[key]})
+                facts = self.facts.get(key)
+                if facts:
+                    fresh.send({"type": "facts", "session": self.inbox_session(key), **facts})
         if link is not None:
             link.stop()
 
@@ -157,21 +159,26 @@ class InboxPlugin:
             text = f"{text}\n\n{NO_WAKE}"
         return text
 
-    def turn_started(self, session_id=None, **kwargs):
+    def turn_started(self, session_id=None, turn_id=None, **kwargs):
         link = self.link
         if link is None or not link.on or not hermes.owner_session(self.ctx) or not hermes.injection_granted(self.ctx):
             return None
         key = hermes.session_key()
         if session_id:
             self.keys[session_id] = key
+            self.turns[session_id] = turn_id
         self.watch(link, key)
         link.send({"type": "state", "session": self.inbox_session(key), "busy": True})
         return None
 
-    def model_answered(self, session_id=None, model=None, usage=None, context_length=None, platform=None, **kwargs):
+    def model_answered(self, session_id=None, model=None, usage=None, context_length=None, platform=None, turn_id=None, **kwargs):
         key = self.keys.get(session_id)
         link = self.link
         if link is None or key not in self.opened or platform == "subagent":
+            return
+        # Hermes's background review shares the session's id and platform, but its turn never started here.
+        started = self.turns.get(session_id)
+        if turn_id and started and turn_id != started:
             return
         facts = {"model": model} if isinstance(model, str) and model else {}
         used = (usage or {}).get("total_tokens")
@@ -196,6 +203,7 @@ class InboxPlugin:
 
     def session_closed(self, session_id=None, **kwargs):
         key = self.keys.pop(session_id, None)
+        self.turns.pop(session_id, None)
         link = self.link
         if key and key in self.opened:
             with self.lock:

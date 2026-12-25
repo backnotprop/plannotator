@@ -745,7 +745,7 @@ class OpenCode2Wakes {
     void this.window(model);
   }
 
-  /** Each model's context window, from OpenCode's own list, asked once per model; null: it does not say. */
+  /** Each model's context window, from OpenCode's own list, asked until it is found; null: being asked. */
   private readonly windows = new Map<string, number | null>();
 
   private async window({ providerID, id }: OpenCodeModelRef): Promise<void> {
@@ -759,6 +759,7 @@ class OpenCode2Wakes {
       const found = Array.isArray(models) ? models.find((one) => one?.id === id && one?.providerID === providerID) : null;
       const context = found?.limit?.context;
       if (typeof context === "number" && context > 0) this.windows.set(key, context);
+      else this.windows.delete(key);
     } catch {
       this.windows.delete(key);
     }

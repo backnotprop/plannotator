@@ -106,10 +106,11 @@ async function world(options: { events?: boolean; title?: string; failing?: bool
   writeFileSync(join(dataDir, "inbox", "inbox.json"), JSON.stringify({ v: 1, pid: process.pid, port: server.port, token: "t".repeat(40), serverSession: "srv", url: `http://127.0.0.1:${server.port}` }));
   const events = eventStream();
   const host: { title: unknown; gets: number; failing: boolean; held: Promise<void> | null } = { title: options.title, gets: 0, failing: options.failing ?? false, held: null };
+  const models = [{ id: "kimi-k3", providerID: "zen", limit: { context: 200_000 } }];
   const v2 = {
     location: { directory: root },
     ...(options.events === false ? {} : { event: { subscribe: events.subscribe } }),
-    model: { list: async () => ({ data: [{ id: "kimi-k3", providerID: "zen", limit: { context: 200_000 } }] }) },
+    model: { list: async () => ({ data: models }) },
     session: {
       get: async () => {
         host.gets += 1;
@@ -133,7 +134,7 @@ async function world(options: { events?: boolean; title?: string; failing?: bool
   // The session is watched from its first tool call, as in a real session.
   const watch = (sessionID: string) => tool!.execute({ action: "nothing" }, { sessionID });
   await watch("ses_root");
-  return { labels, polls, events, host, watch, steps };
+  return { labels, polls, events, models, host, watch, steps };
 }
 
 /** A poll of the running wake that carries `label`; the wake long-polls a recorder that answers at once. */
@@ -232,7 +233,7 @@ describe.skipIf(process.platform === "win32")("a session opened by hand: its ste
 });
 
 test("the polls carry the model, variant and context OpenCode says; after a compaction the context is not known until the next step", async () => {
-  const { polls, events } = await world();
+  const { polls, events, models } = await world();
   const facts = () => (({ model, effort, context }) => ({ model, effort, context }))(polls.at(-1) ?? {});
   const said = (expected: object) => until(JSON.stringify(expected), () => Bun.deepEquals(facts(), expected));
   const step = (input: number) => events.emit({ type: "session.step.ended", data: { sessionID: "ses_root", tokens: { input, output: 1_000, reasoning: 500, cache: { read: 38_000, write: 500 } } } });
@@ -245,4 +246,9 @@ test("the polls carry the model, variant and context OpenCode says; after a comp
   await said({ model: "kimi-k3", effort: "high", context: 25 });
   events.emit({ type: "session.model.selected", data: { sessionID: "ses_root", model: { id: "unlisted", providerID: "zen" } } });
   await said({ model: "unlisted", effort: undefined, context: undefined });
+  // OpenCode's list can still be loading at the first look.
+  models.push({ id: "unlisted", providerID: "zen", limit: { context: 100_000 } });
+  events.emit({ type: "session.step.started", data: { sessionID: "ses_root", model: { id: "unlisted", providerID: "zen" } } });
+  step(11_000);
+  await said({ model: "unlisted", effort: undefined, context: 51 });
 });

@@ -237,21 +237,22 @@ function titleOf(ctx: DshInboxContext, agent: DshInboxAgent | undefined): string
   }
 }
 
-/** The model and effort of the session's latest request, and how full DSH's own meter (`ctx.tokenMeter`) says its context is. */
+/** The model and effort of the session's latest request, and how full DSH's own meter says its context is (the number on its screen, which falls at a compaction). */
 function factsOf(ctx: DshInboxContext, agent: DshInboxAgent | undefined): { model?: string; effort?: string; context?: number } {
   const config = agent?.session?.requestHeader?.()?.config;
   if (typeof config?.model !== "string") return {};
-  const meter = service<{ contextPressure?(session: unknown): { pressureTokens?: number; contextWindow?: number } }>(ctx, "tokenMeter");
-  let used: { pressureTokens?: number; contextWindow?: number } | undefined;
+  type Pressure = { projectedTokens?: number; contextWindow?: number };
+  const projections = service<{ getProjections?(session: unknown, keys: string[]): { values?: { contextPressure?: Pressure } } }>(ctx, "sessionProjections");
+  let used: Pressure | undefined;
   try {
-    used = meter?.contextPressure?.(agent!.session);
+    used = projections?.getProjections?.(agent!.session, ["contextPressure"])?.values?.contextPressure;
   } catch {
     // The model and effort still stand.
   }
   return {
     model: config.model,
     ...(typeof config.reasoningEffort === "string" ? { effort: config.reasoningEffort } : {}),
-    ...(used?.pressureTokens !== undefined && used.contextWindow ? { context: Math.min(100, Math.round((used.pressureTokens / used.contextWindow) * 100)) } : {}),
+    ...(used?.projectedTokens !== undefined && used.contextWindow ? { context: Math.min(100, Math.round((used.projectedTokens / used.contextWindow) * 100)) } : {}),
   };
 }
 
