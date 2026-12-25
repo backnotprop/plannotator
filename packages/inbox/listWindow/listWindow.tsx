@@ -233,7 +233,11 @@ function makeWindow(body: RefObject<HTMLElement | null>) {
     clearTimeout(idle);
     phase = 'rest';
     // Scrolled, its event still to come: heard here, or a change begun before it would take the view back.
-    if (root && !change?.covered && scrolled(root)) return hear(root);
+    if (root && !change?.covered && scrolled(root)) {
+      hear(root);
+      if (wants(root)) soon();
+      return;
+    }
     aim = null;
     if (!root?.clientHeight || !owed) return;
     const to = S(root);
