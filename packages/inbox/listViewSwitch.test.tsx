@@ -565,19 +565,18 @@ describe.skipIf(!hasDom)('the bar above the list', () => {
   const ranked = (id: string, over: Record<string, unknown> = {}) => ({ thread_id: id, name: id, project: 'ledger', pinned: false, since: hoursAgo(1), why: 'The release waits on it.', urgency: 'high', blocks: [], blocked_by: [], ...over });
   const places = () => $$('[data-priority-place]').map((n) => n.getAttribute('data-priority-place'));
 
-  test('a filter saved as "Needs you" opens the plain list, one saved as Priority the threads agents ranked; none that only waits', async () => {
+  test('a filter saved as "Needs you" or Priority opens the plain list; Priority picked, the threads agents ranked, none that only waits', async () => {
     const saved = { projects: [], updated: null, agents: [], pulls: [], notSeen: false, tags: [], routines: [] };
     latest = { ...LIST, ranking: [ranked('t-ledger', { blocks: ['Docs release'] }), ranked('t-harbor', { why: null })] } as unknown as ListModel;
-    stored.set(LIST_FILTER_COOKIE, JSON.stringify({ ...saved, needsYou: true }));
-    freshPage();
-    draw();
-    await settle();
-    expect(pressed()).toEqual([]);
-    expect(rowIds()).toEqual(['t-fern', 't-harbor', 't-ledger', 't-quill']);
-    stored.set(LIST_FILTER_COOKIE, JSON.stringify({ ...saved, priority: true }));
-    freshPage();
-    draw();
-    await settle();
+    for (const old of [{ needsYou: true }, { priority: true }]) {
+      stored.set(LIST_FILTER_COOKIE, JSON.stringify({ ...saved, ...old }));
+      freshPage();
+      draw();
+      await settle();
+      expect(pressed()).toEqual([]);
+      expect(rowIds()).toEqual(['t-fern', 't-harbor', 't-ledger', 't-quill']);
+    }
+    await click(barButton('priority'));
     expect(pressed()).toEqual(['priority']);
     expect(funnel().getAttribute('aria-label')).toBe('Filter, Priority on');
     expect(rowIds()).toEqual(['t-ledger', 't-harbor']);
@@ -642,7 +641,7 @@ describe.skipIf(!hasDom)('the bar above the list', () => {
     expect(row().getAttribute('aria-checked')).toBe('false');
     await press(row());
     expect($('[data-view-bar]')).not.toBeNull();
-    expect(pressed()).toEqual(['notSeen']);
+    expect(pressed()).toEqual([]);
   });
 
   test("the same short names at full width and beside a thread", async () => {
@@ -683,7 +682,7 @@ describe.skipIf(!hasDom)('the bar above the list', () => {
 });
 
 describe.skipIf(!hasDom)('a reload, and what is said', () => {
-  test('Not seen survives a reload, the bar with it (the way out), unsaid; Recent activity and Last sent end with the page', async () => {
+  test('every view ends with the page: a reload opens on New, unsaid', async () => {
     draw();
     await rest();
     await click(peekRow('notSeen'));
@@ -691,9 +690,12 @@ describe.skipIf(!hasDom)('a reload, and what is said', () => {
     expect(said()).toBe('Not seen');
     reload();
     await settle();
-    expect(pressed()).toEqual(['notSeen']);
-    expect(rowIds()).toEqual(['t-fern', 't-harbor']);
+    expect(pressed()).toEqual([]);
+    expect(rowIds()).toEqual(['t-fern', 't-harbor', 't-ledger', 't-quill']);
     expect(said()).toBe('');
+    await click(barButton('priority'));
+    reload();
+    expect(pressed()).toEqual([]);
     await rest();
     await click(peekRow('recent'));
     await settle();
@@ -705,6 +707,26 @@ describe.skipIf(!hasDom)('a reload, and what is said', () => {
     reload();
     expect(bar()).toBeNull();
     expect(rowIds()).toEqual(['t-fern', 't-harbor', 't-ledger', 't-quill']);
+  });
+
+  test('Not seen and Priority belong to the list they were turned on in: a thread opened and closed keeps them, another list opens on New, the picks kept', async () => {
+    stored.set(LIST_FILTER_COOKIE, JSON.stringify({ agents: ['Claude Code'] }));
+    freshPage();
+    for (const key of ['notSeen', 'priority']) {
+      draw(INBOX);
+      await click(barButton(key));
+      draw({ ...INBOX, thread: 't-fern' });
+      draw(INBOX);
+      expect(pressed()).toEqual([key]);
+      draw({ ...INBOX, project: 'prj_ledger' });
+      expect(pressed()).toEqual([]);
+      expect(rowIds()).toEqual(['t-ledger', 't-quill']);
+      await click(barButton(key));
+      expect(pressed()).toEqual([key]);
+      draw(INBOX);
+      expect(pressed()).toEqual([]);
+      expect(JSON.parse(stored.get(LIST_FILTER_COOKIE)!).agents).toEqual(['Claude Code']);
+    }
   });
 
   test('the row draws no number: a view\'s tooltip says how many, and its name keeps the exact count', async () => {
