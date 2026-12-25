@@ -18,7 +18,7 @@ export { pruneThreads } from './threadKeep';
 const RUN_TIME_MS = 60_000;
 /** About 1,000 messages. */
 const SLOW_DRAW_BYTES = 2_000_000;
-/** A worker's run line is drawn from a copy this young while its read is out, whatever the list says. */
+/** A worker's run line at rest is drawn from a copy this young while its read is out: the list does not tell how it rests. */
 const RUN_SHOWN_MS = 5 * 60_000;
 
 const readsOut = new Map<string, number>();
@@ -102,6 +102,10 @@ function markedSince(threadId: string, sentAt: number): boolean {
   return Math.max(markedAt.get(threadId) ?? 0, markedAt.get(machineKey(machine)) ?? 0, markedAt.get(ALL) ?? 0, floor) > sentAt;
 }
 
+let landing: string | null = null;
+/** The stale event under way is a read's own: it landed from before what the thread has missed. */
+export const landsStale = (threadId: string): boolean => landing === threadId;
+
 /**
  * `sentAt`: `readMark()` when the read was sent (a `readThread` answer carries its own); a linked machine's read sent
  * before a mark of its thread lands stale, and so does one whose sending is not known.
@@ -113,7 +117,11 @@ export function putThread(client: QueryClient, threadId: string, read: ThreadMod
   trimThreads(client);
   noteThreadRead(threadId, sentTurns.get(read) ?? -1);
   const unknown = sentAt === undefined && machineOf(threadId) !== null;
-  if (read.cursor < (missed.get(threadId) ?? 0) || unknown || (sentAt !== undefined && markedSince(threadId, sentAt))) markThread(client, threadId);
+  if (read.cursor < (missed.get(threadId) ?? 0) || unknown || (sentAt !== undefined && markedSince(threadId, sentAt))) {
+    landing = threadId;
+    markThread(client, threadId);
+    landing = null;
+  }
   else missed.delete(threadId);
   return heldThread(client, threadId) ?? held;
 }
@@ -132,10 +140,16 @@ export function changeThread(client: QueryClient, threadId: string, change: (hel
  * drawn only when both say the same of those words.
  */
 function runAsListed(client: QueryClient, threadId: string, run: NonNullable<HeldThread['run']> | null): boolean {
-  const list = heldList(client);
-  const row = list && listGroups(list).flatMap((group) => group.threads).find((r) => r.thread_id === threadId);
-  return !!row?.run && row.run === run?.state;
+  const listed = listedRun(client, threadId);
+  return !!listed && listed === run?.state;
 }
+
+function listedRun(client: QueryClient, threadId: string) {
+  const list = heldList(client);
+  return (list && listGroups(list).flatMap((group) => group.threads).find((r) => r.thread_id === threadId)?.run) ?? null;
+}
+
+const LISTED_RUNS: readonly unknown[] = ['starting', 'cloning', 'working'];
 
 /** The held copy when it is current (data/heard.ts), whole and in its limits. `asleep`: also one its sleeping computer left current, in part if that is all there is. */
 export function currentThread(client: QueryClient, threadId: string, now: number = Date.now(), asleep = true): HeldThread | null {
@@ -226,7 +240,8 @@ export function useHeldThread(threadId: string | null, onScreen = false): HeldTh
 
 /**
  * For a view outside the panes that reads the thread itself (Decide, a worker beside the coordinator): a copy that is
- * not current is not drawn. `run`: the view shows the run line, so one not as listed is drawn only just after its read.
+ * not current is not drawn. `run`: the view shows the run line, so one the list contradicts is not drawn, and
+ * one at rest in both only just after its read or while its computer sleeps.
  */
 export function useCurrentThread(threadId: string | null, run = false): HeldThread | null {
   const client = useQueryClient();
@@ -234,7 +249,8 @@ export function useCurrentThread(threadId: string | null, run = false): HeldThre
   const draws = (_: QueryClient, id: string) => {
     const held = currentThread(client, id);
     if (!held || !run || showableThread(client, id)) return held;
-    return Date.now() - client.getQueryState(inboxKeys.thread(id))!.dataUpdatedAt <= RUN_SHOWN_MS ? held : null;
+    const rests = !LISTED_RUNS.includes(held.run?.state) && listedRun(client, id) === null;
+    return rests && (machineAsleep(machineOf(id)) || Date.now() - client.getQueryState(inboxKeys.thread(id))!.dataUpdatedAt <= RUN_SHOWN_MS) ? held : null;
   };
   return useCopy(threadId, shown, draws);
 }

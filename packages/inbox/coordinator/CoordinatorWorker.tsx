@@ -10,7 +10,9 @@ import { inboxApi } from '../api';
 import { latestAgentSeq } from '../seenOnSight';
 import { DiagramThreadScope } from '../ask/DiagramThreadScope';
 import { ThreadPane } from '../components/Thread';
-import { currentThread, putThread, readThread, useCurrentThread } from '../data/queries/thread';
+import { inboxKeys } from '../data/keys';
+import { currentThread, putThread, readThread, threadReadsOut, useCurrentThread } from '../data/queries/thread';
+import { onThreadStale, readWithRetries } from '../decisions/readRetry';
 import { threadStepsRead } from '../linkedReads';
 import { threadOutbox } from '../machines';
 import { withReviewTies } from '../thread/reviewTies';
@@ -43,24 +45,27 @@ function useWorker(line: CoordinatorLine, visible: boolean, run = false) {
   const retry = useCallback(() => setAttempt((n) => n + 1), []);
   useEffect(() => {
     if (!visible) return;
-    return client.getQueryCache().subscribe((event) => {
-      if (event.type !== 'updated' || event.action.type !== 'invalidate') return;
-      const [, kind, key] = event.query.queryKey;
-      if (kind === 'thread' && key === id) retry();
-    });
+    return onThreadStale(client, id, retry);
   }, [client, id, visible, retry]);
   useEffect(() => {
     if (!visible) return;
     const controller = new AbortController();
     setFailed(false);
-    readThread(id, 10_000, controller.signal).then((model) => {
-      if (controller.signal.aborted) return;
-      putThread(client, id, model);
+    const from = Date.now();
+    const landed = () => {
+      setFailed(false);
       setShown((was) => (was.old ? { ...was, old: false } : was));
-    }).catch(() => {
-      if (!controller.signal.aborted) setFailed(true);
-    });
-    return () => controller.abort();
+    };
+    const again = () => {
+      // Another view's read brought it meanwhile.
+      if ((client.getQueryState(inboxKeys.thread(id))?.dataUpdatedAt ?? 0) > from && currentThread(client, id)) return landed(), 'stop';
+      return threadReadsOut(id) ? 'wait' : 'read';
+    };
+    const stop = readWithRetries(() => readThread(id, 10_000, controller.signal), { onRead: (model) => (putThread(client, id, model), landed()), onFailed: () => setFailed(true) }, { tries: 1, waitMs: 0, again });
+    return () => {
+      stop();
+      controller.abort();
+    };
   }, [id, client, visible, attempt, line.row.last_at, line.row.questions?.open, line.row.questions?.picked, line.place.group]);
   const notice = failed ? (
     <div className="ib-co-retry" role="status">Couldn’t load thread. <button type="button" className="ib-co-link" onClick={retry}>Retry</button></div>

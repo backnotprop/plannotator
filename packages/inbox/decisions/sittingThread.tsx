@@ -8,7 +8,7 @@ import { useCallback, useEffect, useMemo, useState } from 'react';
 import type { QuestionAnswer } from '@plannotator/core/question-block';
 import { inboxStillAnswerable } from '@plannotator/core/inbox-questions';
 import { useInboxQueryClient } from '../data/client';
-import { isThreadStale, putThread, readThread, useCurrentThread } from '../data/queries/thread';
+import { isThreadStale, putThread, readThread, threadReadsOut, useCurrentThread } from '../data/queries/thread';
 import { useThreadAttachments } from '../data/queries/files';
 import type { HeldThread } from '../data/apply/record';
 import { PrototypeWindow } from '../components/prototypeWindowLazy';
@@ -16,7 +16,7 @@ import { openingOption, type PrototypeOption } from '../components/prototypeOpti
 import { pressedPages, pressedQuestion, type PrototypePress } from '../prototypes';
 import { choiceLetters } from '../optionSets';
 import { chooseOption } from '../thread/pictureChoices';
-import { readWithRetries } from './readRetry';
+import { onThreadStale, readWithRetries } from './readRetry';
 
 /** How long one read of a thread not held may take. */
 const READ_MS = 15_000;
@@ -40,16 +40,14 @@ export function useSittingThread(threadId: string | null): SittingThread {
   const [round, setRound] = useState(0);
   useEffect(() => {
     if (!threadId) return;
-    return client.getQueryCache().subscribe((event) => {
-      if (event.type !== 'updated' || event.action.type !== 'invalidate') return;
-      const [, kind, key] = event.query.queryKey;
-      if (kind === 'thread' && key === threadId) setRound((n) => n + 1);
-    });
+    return onThreadStale(client, threadId, () => setRound((n) => n + 1));
   }, [threadId, client]);
   useEffect(() => {
     if (!threadId || (!missing && !isThreadStale(client, threadId))) return;
     setFailed(false);
-    return readWithRetries(() => readThread(threadId, READ_MS), { onRead: (model) => putThread(client, threadId, model), onFailed: () => setFailed(true) }, { tries: SITTING_READ_TRIES, waitMs: RETRY_MS });
+    // A copy already stale says nothing when it goes stale again (the connection back), so the reads go on until one lands.
+    const again = () => (!missing && !isThreadStale(client, threadId) ? 'stop' : threadReadsOut(threadId) ? 'wait' : 'read');
+    return readWithRetries(() => readThread(threadId, READ_MS), { onRead: (model) => putThread(client, threadId, model), onFailed: () => setFailed(true) }, { tries: SITTING_READ_TRIES, waitMs: RETRY_MS, again });
   }, [missing, threadId, client, round]);
   const retry = useCallback(() => setRound((n) => n + 1), []);
   return { held, failed: failed && missing, retry };

@@ -9,7 +9,8 @@ import { QueryClientProvider, type QueryClient } from '@tanstack/react-query';
 import { createInboxQueryClient } from '../data/client';
 import { staleMachineRecord } from '../data/apply/stream';
 import { hearFrom, noteMachine, resetHeardForTests } from '../data/heard';
-import { heldThread, putThread, readMark, resetThreadReadsForTests, staleMachineThreads, staleThreads } from '../data/queries/thread';
+import { putList } from '../data/queries/list';
+import { heldThread, noteMissed, putThread, readMark, resetThreadReadsForTests, staleMachineThreads, staleThreads, useCurrentThread } from '../data/queries/thread';
 import { hearMachines } from '../data/machineStates';
 import { machineOf, rememberMachine, resetMachineRoutes } from '../inboxUrl';
 
@@ -27,7 +28,10 @@ let reads: string[] = [];
 let answer = Promise.withResolvers<void>();
 let up = true;
 let reachable = true;
+const realTimeout = globalThis.setTimeout;
 afterEach(() => {
+  globalThis.setTimeout = realTimeout;
+  Reflect.deleteProperty(document, 'visibilityState');
   act(() => root?.unmount());
   root = null;
   globalThis.fetch = realFetch;
@@ -196,4 +200,88 @@ test.skipIf(!hasDom)('back online with news missed: the copy left from before is
   expect(seen).toEqual(['none']);
   await settle();
   expect(el.textContent).toBe('New question');
+});
+
+/** The window's waits run fifty times as fast. */
+const FAST = 50;
+const fastTime = () => void (globalThis.setTimeout = ((run: () => void, ms = 0) => realTimeout(run, ms / FAST)) as typeof setTimeout);
+const pass = (ms: number) => act(() => new Promise((r) => realTimeout(r, ms / FAST)));
+const goStale = (machine: string | null) => act(async () => (machine ? staleMachineThreads(client, machine) : staleThreads(client)));
+const VIEWS = [['Decide', (id: string) => <Sitting id={id} />], ['a worker’s tab', (id: string) => <Worker id={id} visible />]] as const;
+
+for (const [view, node] of VIEWS) for (const [name, id, machine] of THREADS) {
+  test.skipIf(!hasDom)(`${name}: ${view} reads again after its reads failed before the connection was back, then stops`, async () => {
+    start(id, machine);
+    answer.resolve();
+    await watched(node(id));
+    fastTime();
+    reachable = false;
+    await goStale(machine);
+    await pass(7_000);
+    const failed = reads.length;
+    // Back: marked stale again, which says nothing for a copy that already is. A linked computer's reads fail a while longer.
+    await goStale(machine);
+    if (machine) await pass(12_000);
+    expect(reads.length - failed).toBeLessThanOrEqual(3);
+    reachable = true;
+    await pass(6_000);
+    expect(el.textContent).toContain('New question');
+    expect(el.textContent).not.toContain('Couldn');
+    const landed = reads.length;
+    await pass(12_000);
+    expect(reads).toHaveLength(landed);
+  });
+}
+
+test.skipIf(!hasDom)('the repeated reads wait while the tab is hidden, and end as Decide closes', async () => {
+  start('thr_own', null);
+  await watched(<Sitting id="thr_own" />);
+  fastTime();
+  reachable = false;
+  await goStale(null);
+  await pass(11_000);
+  Object.defineProperty(document, 'visibilityState', { configurable: true, value: 'hidden' });
+  await pass(6_000);
+  const hidden = reads.length;
+  await pass(20_000);
+  expect(reads).toHaveLength(hidden);
+  Object.defineProperty(document, 'visibilityState', { configurable: true, value: 'visible' });
+  await act(async () => void document.dispatchEvent(new Event('visibilitychange')));
+  expect(reads).toHaveLength(hidden + 1);
+  await pass(500);
+  await act(async () => root!.render(null));
+  await pass(12_000);
+  expect(reads).toHaveLength(hidden + 1);
+});
+
+test.skipIf(!hasDom)('a worker’s copy minutes old: no Working line while the list says the agent rests; at rest in both it is drawn', async () => {
+  function Run() {
+    return <p>{useCurrentThread('thr_own', true)?.run?.state ?? 'none'}</p>;
+  }
+  for (const [state, shown] of [['working', 'none'], ['stopped', 'stopped']] as const) {
+    start('thr_own', null, 60_000);
+    const now = Date.now;
+    Date.now = () => now() - 60_000;
+    putThread(client, 'thr_own', { ...(model('thr_own', 'q', 2) as object), run: { state, since: null } } as never, readMark());
+    Date.now = now;
+    putList(client, { serverSession: 's', cursor: 1, sections: [{ id: 'new', title: 'New', threads: [{ thread_id: 'thr_own', run: null }] }] } as never);
+    await watched(<Run />);
+    expect(el.textContent).toBe(shown);
+  }
+});
+
+for (const [view, node] of VIEWS) test.skipIf(!hasDom)(`${view}: reads that keep landing stale do not follow each other without end`, async () => {
+  start('thr_far', THREADS[1][2]);
+  answer.resolve();
+  await watched(node('thr_far'));
+  await pass(1_000);
+  fastTime();
+  const before = reads.length;
+  noteMissed('thr_far', 50);
+  await goStale(THREADS[1][2]);
+  await pass(4_000);
+  expect(reads.length - before).toBeLessThanOrEqual(4);
+  await pass(12_000);
+  expect(reads.length - before).toBeGreaterThan(4);
+  expect(reads.length - before).toBeLessThanOrEqual(8);
 });
