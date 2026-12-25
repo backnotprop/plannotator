@@ -28,7 +28,8 @@ const shots = resolve(process.env.PLANNOTATOR_PRIORITY_SHOTS ?? '/tmp/priority-s
 
 const ASK = ['Two options, both under 50 ms.', '', ':::question', 'Which search index?', '', '- [ ] Pagefind', '- [ ] Orama', ':::'].join('\n');
 
-let world: { url: string; agent: SimAgent; ask: string; news: string[] };
+type Send = (subject: string, body: string, session: string) => Promise<string>;
+let world: { url: string; agent: SimAgent; ask: string; news: string[]; send: Send };
 
 test.describe.configure({ mode: 'serial' });
 
@@ -41,12 +42,12 @@ test.beforeAll(async () => {
   expect(started.status, started.stderr).toBe(0);
   const agent = await SimAgent.connect({ binary, env, name: 'Claude Code', host: 'claude-code' });
   const path = scratchProject(join(root, 'src'), 'docs-site');
-  const send = async (subject: string, body: string, session: string) =>
+  const send: Send = async (subject, body, session) =>
     String((await agent.send({ project_path: path, subject, body, agent_session: session } as Parameters<SimAgent['send']>[0])).thread_id);
   const news = [];
   for (const [i, subject] of ['Release notes draft', 'Install page links fixed', 'Changelog drafted'].entries()) news.push(await send(subject, `${subject}. Nothing to answer.`, `ses_priority_${i}`));
   const ask = await send('Which search index should the docs use?', ASK, 'ses_priority_ask');
-  world = { url: started.stdout.trim().replace(/\/$/, ''), agent, ask, news };
+  world = { url: started.stdout.trim().replace(/\/$/, ''), agent, ask, news, send };
 });
 
 test.afterAll(async () => {
@@ -71,7 +72,7 @@ async function post(page: Page, id: string, data: object) {
   const { serverSession } = await (await page.request.get(`${world.url}/api/inbox/health`)).json();
   expect((await page.request.post(`${world.url}/api/inbox/threads/${id}/priority`, { data: { serverSession, ...data } })).status()).toBe(200);
 }
-/** Ranked as an agent ranks it. */
+/** Ranked as an agent ranks it: a thread whose ranking the person cleared refuses it, so each run ranks its own. */
 const rank = (page: Page, id: string) => post(page, id, { item: true, priority: { why: 'Holds up the release', urgency: 'high' } });
 
 for (const scheme of ['light', 'dark'] as const)
@@ -92,18 +93,19 @@ for (const scheme of ['light', 'dark'] as const)
     await page.screenshot({ path: join(shots, `desktop-${scheme}-menu.png`) });
     await page.keyboard.press('Escape');
 
-    await rank(page, world.news[1]!);
+    const ranked = await world.send(`Release plan, ${scheme}`, 'Please look it over.', `ses_ranked_${scheme}`);
+    await rank(page, ranked);
     await page.reload();
-    await expect(place(page, world.news[1]!)).toHaveText('1');
+    await expect(place(page, ranked)).toHaveText('1');
     await expect(place(page, world.ask)).toHaveText('2');
-    await row(page, world.news[1]!).click({ button: 'right' });
+    await row(page, ranked).click({ button: 'right' });
     await menu(page).getByRole('menuitem', { name: 'Clear its ranking' }).click();
     await expect(toast(page)).toContainText('Ranking cleared');
-    await expect(row(page, world.news[1]!)).toHaveCount(0);
+    await expect(row(page, ranked)).toHaveCount(0);
     await page.screenshot({ path: join(shots, `desktop-${scheme}-cleared.png`) });
     await toast(page).locator('[data-toast-undo]').click();
-    await expect(place(page, world.news[1]!)).toHaveText('1');
-    await post(page, world.news[1]!, { priority: false });
+    await expect(place(page, ranked)).toHaveText('1');
+    await post(page, ranked, { priority: false });
     expect(errors).toEqual([]);
     await context.close();
   });
@@ -150,7 +152,8 @@ for (const scheme of ['light', 'dark'] as const)
         if (!(reloading && /due to access control checks/.test(e.message))) errors.push(String(e));
       });
       await page.goto(world.url);
-      const target = world.news[2]!;
+      const target = await world.send(`Phone plan, ${scheme}`, 'Please look it over.', `ses_phone_${scheme}`);
+      const asked = await world.send(`Phone question, ${scheme}`, ASK, `ses_phone_ask_${scheme}`);
       await expect(row(page, target)).toBeVisible();
       await hold(page, target);
       await expect(menu(page).locator('[data-row-action^="priority-"]')).toHaveCount(0);
@@ -170,9 +173,9 @@ for (const scheme of ['light', 'dark'] as const)
       await clear(target);
       await expect(toast(page)).toContainText('Ranking cleared');
       await expect(row(page, target)).toHaveCount(0);
-      await clear(world.ask);
+      await clear(asked);
       await expect(toast(page)).toContainText('Back in its usual place');
-      await expect(row(page, world.ask)).toBeVisible();
+      await expect(row(page, asked)).toBeVisible();
       await page.screenshot({ path: join(shots, `iphone-${scheme}-stays.png`) });
       expect(errors).toEqual([]);
       await context.close();
