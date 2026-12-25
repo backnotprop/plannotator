@@ -783,19 +783,31 @@ describe("a coordinator's agents on a linked computer", () => {
   test("words its agent there has not had: taken back, named by done, and said when an older computer cannot", async () => {
     for (const [here, there] of pairs()) {
       const line = lines.get(there.id)!;
+      const tell = async (thread: string, text: string) => (await command(here, { verb: "tell", thread, text })).json.message as string;
       const begin = async (name: string) => {
         const { thread } = (await command(here, { verb: "start", agent: "claude-code", computer: there.name, project: there.project.id, name, body: "Check." })).json;
-        const message = (await command(here, { verb: "tell", thread, text: "Mind the cents." })).json.message as string;
-        return { thread: thread as string, message };
+        return { thread: thread as string, message: await tell(thread, "Mind the cents.") };
       };
-      const one = await begin("Taken back");
+      // Their agents work on the briefs and have heard of the words behind them: the latest moment to take those back.
+      onTestFinished(() => there.fake.configure({ hold: false }));
+      there.fake.configure({ hold: true });
+      const [one, two] = [await begin("Taken back"), await begin("Named")];
+      for (const { thread, message } of [one, two]) await waitFor("its brief taken, the words after it heard of", async () => there.fake.delivered().includes(thread) && there.fake.listed().includes(message));
       expect((await command(here, { verb: "take-back", item: one.message })).json).toMatchObject({ taken_back: [one.message] });
-      const two = await begin("Named");
-      // Its brief is named too while the agent there is still starting.
       const named = (await command(here, { verb: "done", thread: two.thread })).json as { state: string; waiting: { id: string }[] };
-      expect(named).toEqual(expect.objectContaining({ state: "done", waiting: expect.arrayContaining([expect.objectContaining({ id: two.message })]) }));
+      expect(named).toEqual(expect.objectContaining({ state: "done", waiting: [expect.objectContaining({ id: two.message })] }));
       // Done already, and still its own to take back.
       expect((await command(here, { verb: "take-back", item: two.message })).status).toBe(200);
+      // Each agent takes its words in order: once it has the next ones, the ones taken back can no longer come.
+      const next = [await tell(one.thread, "And the docs."), await tell(two.thread, "And the docs.")];
+      there.fake.configure({ hold: false });
+      for (const id of next) await waitFor("the next words", async () => there.fake.delivered().includes(id));
+      expect(there.fake.delivered()).not.toContain(one.message);
+      expect(there.fake.delivered()).not.toContain(two.message);
+      // Words the agent has stay with it, and the coordinator is told so.
+      expect((await command(here, { verb: "take-back", item: next[0]! })).code).toBe("agent_has_it");
+      expect(there.fake.delivered().filter((id) => next.includes(id)).sort()).toEqual([...next].sort());
+
       const three = await begin("Older");
       line.older = true;
       try {
@@ -807,8 +819,6 @@ describe("a coordinator's agents on a linked computer", () => {
         line.older = false;
       }
       await waitFor("the last one's words", async () => there.fake.delivered().includes(three.message));
-      expect(there.fake.delivered()).not.toContain(one.message);
-      expect(there.fake.delivered()).not.toContain(two.message);
       for (const { thread } of [one, two, three]) {
         await command(here, { verb: "done", thread });
         await waitFor("closed", async () => (await command(here, { verb: "close", thread })).status === 200);

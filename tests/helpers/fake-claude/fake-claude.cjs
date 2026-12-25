@@ -7,6 +7,7 @@
  *
  * State lives in the folder the wrapper names (`FAKE_CLAUDE_STATE`):
  *  - config.json  what the test asks for: { version, fault, workMs, hold, waiting, answer, startDelayMs, bgDelayMs, busyDelayMs, apiError }
+ *  - listed.log   one line per command a session's held poll listed, before it takes it
  *  - delivered.log  one line per command a session took (after `delivered` was posted)
  *  - wakes.jsonl  the same commands: session, id and the command's `launched`
  *  - calls.jsonl  one line per call: argv, cwd, env names, and for --bg the
@@ -33,7 +34,10 @@
  *
  * The session process (`__session <sessionId>`) reads the settings file's env
  * (PLANNOTATOR_DATA_DIR), finds the Inbox in <dataDir>/inbox/inbox.json and
- * polls its bridge as the mod does. A command: `delivered`, busy (after
+ * polls its bridge as the mod does. A command its poll listed is asked for once
+ * more as its turn comes (`waitMs` 0, the mod's `deliverNext`), and taken only
+ * while it still waits: that ask is what holds it from Take back. A command:
+ * `delivered`, busy (after
  * `busyDelayMs`, the real mod's gap until its next poll), then after
  * `workMs` (and while `hold` or `waiting` is set) it answers through the
  * Inbox's MCP `send_message` with `reply_to`, and goes idle. `waiting` makes
@@ -580,9 +584,18 @@ async function session(sessionId) {
     await post("/api/inbox/bridge/event", { type: "state", busy: false, idle_since: idleSince }).catch(() => {});
   };
 
+  const poll = (waitMs) => post("/api/inbox/bridge/poll", { waitMs, project_path: agent.cwd, started_at: startedAt, busy, idle_since: idleSince }).catch(() => null);
+  const workIfWaiting = async (id) => {
+    const response = await poll(0);
+    const now = response && response.ok ? await response.json().catch(() => null) : null;
+    const command = now && Array.isArray(now.commands) ? now.commands.find((one) => one && one.id === id) : null;
+    if (command) return work(command);
+    taken.delete(id);
+  };
+
   let queue = Promise.resolve();
   while (!stopped) {
-    const response = await post("/api/inbox/bridge/poll", { waitMs: 1000, project_path: agent.cwd, started_at: startedAt, busy, idle_since: idleSince }).catch(() => null);
+    const response = await poll(1000);
     // Refused (401): an Inbox that started again on the same port has a new token, read from its registry as the mod does.
     if (!response || response.status === 401) {
       // The test's scratch folder is gone: nothing can stop this session any more, so it ends itself.
@@ -603,7 +616,8 @@ async function session(sessionId) {
       if (!command || typeof command.id !== "string" || taken.has(command.id)) continue;
       taken.add(command.id);
       working.add(command.id);
-      queue = queue.then(() => work(command)).finally(() => working.delete(command.id));
+      fs.appendFileSync(path.join(STATE, "listed.log"), `${command.id}\n`);
+      queue = queue.then(() => workIfWaiting(command.id)).finally(() => working.delete(command.id));
     }
   }
 }
