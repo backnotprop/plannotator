@@ -117,7 +117,7 @@ test('a landing keeps its aim as the thread grows on the way, holds once there, 
   body.scrollBy(300);
   y = 1100;
   relayout(body, 2100);
-  expect(aims).toEqual([800, 900]);
+  expect(aims).toEqual([900]);
   body.scrollBy(600);
   y = 1150;
   relayout(body, 2150);
