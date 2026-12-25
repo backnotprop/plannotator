@@ -4,7 +4,7 @@ import { afterPaint } from '../../afterPaint';
 import { inboxApi, type ThreadModel } from '../../api';
 import { reconcileRead, type HeldThread } from '../apply/record';
 import { THREAD_KEEP_MS } from '../client';
-import { heardAll, noteThreadRead, writeTurn } from '../heard';
+import { heardAll, machineAsleep, noteThreadRead, writeTurn } from '../heard';
 import { inboxKeys } from '../keys';
 import type { ThreadReadOptions } from '../../threadUpdates';
 import { listGroups } from '../../held';
@@ -46,8 +46,11 @@ export function heldThread(client: QueryClient, threadId: string): HeldThread | 
 }
 
 const missed = new Map<string, number>();
+/** Copies that were current as their computer went to sleep: the newest there is until it is back or says more. */
+const slept = new Set<string>();
 
 export function noteMissed(threadId: string, seq: number): void {
+  slept.delete(threadId);
   missed.set(threadId, Math.max(seq, missed.get(threadId) ?? 0));
 }
 
@@ -134,20 +137,36 @@ function runAsListed(client: QueryClient, threadId: string, run: NonNullable<Hel
   return !!row?.run && row.run === run?.state;
 }
 
-/** The held copy when it is current (data/heard.ts), whole and in its limits. */
-export function currentThread(client: QueryClient, threadId: string, now: number = Date.now()): HeldThread | null {
+/** The held copy when it is current (data/heard.ts), whole and in its limits. `asleep`: also one its sleeping computer left current, in part if that is all there is. */
+export function currentThread(client: QueryClient, threadId: string, now: number = Date.now(), asleep = true): HeldThread | null {
   const state = client.getQueryState<HeldThread>(inboxKeys.thread(threadId));
-  if (!state?.data || state.isInvalidated || now - state.dataUpdatedAt > THREAD_KEEP_MS) return null;
-  if (state.data.thread.message_window) return null;
+  if (!state?.data || now - state.dataUpdatedAt > THREAD_KEEP_MS) return null;
   const owner = machineOf(threadId);
-  if (!heardAll(owner, state.data.cursor, owner ? 0 : heldList(client)?.cursor, threadId)) return null;
+  const sleeping = asleep && machineAsleep(owner);
+  if (state.isInvalidated && !(sleeping && slept.has(threadId))) return null;
+  if (state.data.thread.message_window && !sleeping) return null;
+  if (!heardAll(owner, state.data.cursor, owner ? 0 : heldList(client)?.cursor, threadId, asleep)) return null;
   return state.data;
 }
 
 /** The copy an opening thread draws at once, or null: a current one whose run line is so now. */
 export function showableThread(client: QueryClient, threadId: string, now: number = Date.now()): HeldThread | null {
-  const held = currentThread(client, threadId, now);
+  const held = currentThread(client, threadId, now, false);
   return held && (held.run === undefined || runAsListed(client, threadId, held.run)) ? held : null;
+}
+
+/** A linked machine is back: its copies are unchecked, and marked anew, so a view that read in vain while it slept reads again. */
+export function staleMachineBack(client: QueryClient, machine: string): void {
+  for (const query of client.getQueryCache().findAll({ queryKey: inboxKeys.threads() })) {
+    if (query.state.isInvalidated && machineOf(query.queryKey[2] as string) === machine) query.setState({ isInvalidated: false });
+  }
+  staleMachineThreads(client, machine);
+}
+
+/** The held copies of a linked machine's threads that are current. */
+export function currentOfMachine(client: QueryClient, machine: string): Set<string> {
+  const ids = client.getQueryCache().findAll({ queryKey: inboxKeys.threads() }).map((query) => query.queryKey[2] as string);
+  return new Set(ids.filter((id) => machineOf(id) === machine && currentThread(client, id) !== null));
 }
 
 export function isThreadStale(client: QueryClient, threadId: string): boolean {
@@ -156,6 +175,7 @@ export function isThreadStale(client: QueryClient, threadId: string): boolean {
 
 export function staleThread(client: QueryClient, threadId: string): void {
   dropUnshown(client, threadId);
+  slept.delete(threadId);
   markThread(client, threadId);
 }
 
@@ -169,13 +189,19 @@ function markThread(client: QueryClient, threadId: string): void {
 
 export function staleThreads(client: QueryClient): void {
   dropAllUnshown(client);
+  slept.clear();
   mark(ALL);
   void client.invalidateQueries({ queryKey: inboxKeys.threads(), refetchType: 'none' });
 }
 
-/** Every held copy of a linked machine's threads, stale (its records were not heard here, or it is away). */
-export function staleMachineThreads(client: QueryClient, machine: string): void {
-  dropAllUnshown(client, machine);
+/**
+ * Every held copy of a linked machine's threads, stale (its records were not heard here, or it is away). As it goes to
+ * sleep, `left` names the ones that were current: they are read again too, and stay the newest there is until it is back.
+ */
+export function staleMachineThreads(client: QueryClient, machine: string, left?: ReadonlySet<string>): void {
+  dropAllUnshown(client, machine, left);
+  for (const id of slept) if (machineOf(id) === machine) slept.delete(id);
+  for (const id of left ?? []) slept.add(id);
   mark(machineKey(machine));
   void client.invalidateQueries({ queryKey: inboxKeys.threads(), refetchType: 'none', predicate: (query) => typeof query.queryKey[2] === 'string' && machineOf(query.queryKey[2]) === machine });
 }
@@ -184,6 +210,7 @@ export function staleMachineThreads(client: QueryClient, machine: string): void 
 export function resetThreadReadsForTests(): void {
   readsOut.clear();
   missed.clear();
+  slept.clear();
   markedAt.clear();
   marks = 0;
   floor = 0;

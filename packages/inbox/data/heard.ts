@@ -78,11 +78,20 @@ export function noteThreadRead(threadId: string, sentAt: number): void {
   if ((landed.get(threadId) ?? Infinity) <= sentAt) landed.delete(threadId);
 }
 
-/** `cursor`: the number the copy of `threadId` was read at. `known`: a last number of `owner` the caller has. */
-export function heardAll(owner: Owner, cursor: number, known: number = 0, threadId: string | null = null): boolean {
+/** Out of reach, with nothing newer to show meanwhile. An Inbox too old for this one (`needs_update`) or unlinked goes on without us. */
+export function machineAsleep(machine: Owner): boolean {
+  const state = machine === null ? undefined : states.get(machine);
+  return state === 'offline' || state === 'connecting';
+}
+
+/**
+ * `cursor`: the number the copy of `threadId` was read at. `known`: a last number of `owner` the caller has. `asleep`: a
+ * computer asleep counts as heard too, for a copy that was current as it went (queries/thread.ts `slept`).
+ */
+export function heardAll(owner: Owner, cursor: number, known: number = 0, threadId: string | null = null, asleep = false): boolean {
   if (threadId && landed.has(threadId)) return false;
   if (stream && !stream()) return false;
-  if (owner !== null && states.get(owner) !== 'online') return false;
+  if (owner !== null && states.get(owner) !== 'online' && !(asleep && machineAsleep(owner))) return false;
   return Math.max(last.get(owner) ?? 0, known) <= Math.max(heard.get(owner) ?? 0, cursor);
 }
 

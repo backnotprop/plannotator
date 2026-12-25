@@ -7,8 +7,10 @@ import { act, type ReactNode } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { QueryClientProvider, type QueryClient } from '@tanstack/react-query';
 import { createInboxQueryClient } from '../data/client';
+import { staleMachineRecord } from '../data/apply/stream';
 import { hearFrom, noteMachine, resetHeardForTests } from '../data/heard';
 import { heldThread, putThread, readMark, resetThreadReadsForTests, staleMachineThreads, staleThreads } from '../data/queries/thread';
+import { hearMachines } from '../data/machineStates';
 import { machineOf, rememberMachine, resetMachineRoutes } from '../inboxUrl';
 
 const hasDom = typeof document !== 'undefined';
@@ -24,6 +26,7 @@ let client: QueryClient;
 let reads: string[] = [];
 let answer = Promise.withResolvers<void>();
 let up = true;
+let reachable = true;
 afterEach(() => {
   act(() => root?.unmount());
   root = null;
@@ -37,6 +40,7 @@ const THREADS = [['own', 'thr_own', null], ['linked', 'thr_far', 'ibx_01M4XXVG0Z
 function start(id: string, machine: string | null, ago = 0) {
   reads = [];
   up = true;
+  reachable = true;
   answer = Promise.withResolvers<void>();
   client = createInboxQueryClient();
   hearFrom(() => up);
@@ -47,6 +51,7 @@ function start(id: string, machine: string | null, ago = 0) {
   }
   globalThis.fetch = (async (input: RequestInfo | URL) => {
     if (String(input).includes('/threads/')) reads.push(String(input));
+    if (!reachable) return Response.json({ error: 'asleep', code: 'machine_offline' }, { status: 503 });
     await answer.promise;
     return Response.json(model(id, 'New question', 9));
   }) as typeof fetch;
@@ -141,4 +146,54 @@ test.skipIf(!hasDom)('while the stream is down a copy nothing marked yet is not 
   await watched(<Sitting id="thr_own" />);
   expect(el.textContent).toBe('Old question');
   expect(reads).toHaveLength(0);
+});
+
+const FAR = THREADS[1][2];
+const say = (state: string, list_cursor = 1) => act(async () => {
+  reachable = state === 'online';
+  hearMachines(client, [{ id: FAR, state, self: false, list_cursor }] as never);
+});
+
+for (const [name, view] of [['Decide', <Sitting id="thr_far" />], ['a worker’s tab', <Worker id="thr_far" visible />]] as const) {
+  test.skipIf(!hasDom)(`a computer asleep: ${name} draws the copy that was current as it went, hours later too, and reads again as it is back`, async () => {
+    start('thr_far', FAR, 5 * 3_600_000);
+    await say('connecting');
+    await say('offline');
+    await say('offline');
+    await watched(view);
+    await act(() => new Promise((r) => setTimeout(r, 20)));
+    expect(el.textContent).toContain('Old question');
+    const before = reads.length;
+    await say('online', 9);
+    expect(reads.length).toBeGreaterThan(before);
+    await settle();
+    expect(el.textContent).toContain('New question');
+    expect(el.textContent).not.toContain('Old question');
+  });
+}
+
+for (const [name, miss] of [
+  ['missed news while it was online', async () => { await missNews(FAR); await say('offline'); }],
+  ['is behind its last number', () => say('offline', 9)],
+  ['was too old to talk to first', async () => { await say('needs_update'); await say('offline'); }],
+  ['hears of news since', async () => { await say('offline'); staleMachineRecord(client, FAR, 9, { kind: 'question', id: 'q', thread_id: 'thr_far', question: {} } as never); }],
+] as const) {
+  test.skipIf(!hasDom)(`a computer asleep: a copy that ${name} is not drawn`, async () => {
+    start('thr_far', FAR);
+    await miss();
+    seen.length = 0;
+    await watched(<Sitting id="thr_far" />);
+    expect(seen).toEqual(['none']);
+  });
+}
+
+test.skipIf(!hasDom)('back online with news missed: the copy left from before is not drawn until a read lands', async () => {
+  start('thr_far', FAR);
+  await say('offline');
+  await say('online', 9);
+  seen.length = 0;
+  await watched(<Sitting id="thr_far" />);
+  expect(seen).toEqual(['none']);
+  await settle();
+  expect(el.textContent).toBe('New question');
 });

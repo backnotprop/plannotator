@@ -35,10 +35,10 @@ export function dropUnshown(client: QueryClient, threadId: string): void {
   const query = client.getQueryCache().find({ queryKey: inboxKeys.thread(threadId), exact: true });
   if (query && query.getObserversCount() === 0) dropThread(client, threadId, true);
 }
-export function dropAllUnshown(client: QueryClient, machine?: string): void {
+export function dropAllUnshown(client: QueryClient, machine?: string, but?: ReadonlySet<string>): void {
   for (const query of client.getQueryCache().findAll({ queryKey: inboxKeys.threads() })) {
     const threadId = query.queryKey[2];
-    if (typeof threadId === 'string' && (machine === undefined || machineOf(threadId) === machine)) dropUnshown(client, threadId);
+    if (typeof threadId === 'string' && (machine === undefined || machineOf(threadId) === machine) && !but?.has(threadId)) dropUnshown(client, threadId);
   }
 }
 

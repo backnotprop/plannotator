@@ -16,7 +16,8 @@ import type { InboxDecision, InboxMessageWire, InboxQuestion } from '@plannotato
 import type { OutboxView, ThreadModel } from '@plannotator/core/inbox-wire-models';
 import type { QuestionAnswer } from '@plannotator/core/question-block';
 import { rememberMachine, resetMachineRoutes } from './inboxUrl';
-import { noteMachine, resetHeardForTests } from './data/heard';
+import { resetHeardForTests } from './data/heard';
+import { hearMachines } from './data/machineStates';
 
 const hasDom = typeof document !== 'undefined';
 const { DecisionMode } = (hasDom ? await import('./decisions/DecisionMode') : {}) as typeof import('./decisions/DecisionMode');
@@ -158,8 +159,9 @@ const tryAgain = () => [...document.querySelectorAll<HTMLButtonElement>('[data-d
 
 async function heldThenSettled(state: OutboxView['state']): Promise<void> {
   client = createInboxQueryClient();
-  noteMachine({ id: LAPTOP, state: 'online' });
+  hearMachines(client, [{ id: LAPTOP, state: 'online' }] as never);
   putThread(client, T, model(), readMark());
+  hearMachines(client, [{ id: LAPTOP, state: 'offline' }] as never);
   host = document.createElement('div');
   host.className = 'pn-inbox';
   document.body.appendChild(host);
