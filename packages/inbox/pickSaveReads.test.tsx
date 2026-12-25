@@ -225,6 +225,8 @@ async function until(check: () => boolean, what: string) {
 }
 
 async function open() {
+  // A thread whose folder has not answered yet is read once more (thread/useReposPending.ts): that read is not a save's.
+  for (let i = 0; i < 200 && (await loopback(threadRoute())).text.includes('"repos_pending":true'); i += 1) await new Promise((r) => setTimeout(r, 25));
   window.location.hash = `#thread=${world.waiting}`;
   host = document.createElement('div');
   document.body.appendChild(host);
