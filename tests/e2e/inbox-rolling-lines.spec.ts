@@ -1,12 +1,11 @@
 /**
- * The action above Reply (inbox-launch.md, "The rolling lines"), proved in a real browser against
+ * What a thread shows of its agent's steps (inbox-launch.md, "The rolling lines"), proved in a real browser against
  * the compiled binary: a launched Pi (tests/helpers/fake-pi/) streams its own RPC events while it works (thinking, a
  * read, an edit, a command that fails, more thinking), and the Inbox shows them as Pi sends them. Nothing in the Inbox
  * is mocked: the steps go through the Pi launcher, the server's steps, the event stream and the window's store.
  *
- *  1. Working: one plain action and elapsed time. Pressing the line opens every
- *     step in a popover on the line, the failed command marked.
- *  2. Finished: Pi answers; under its answer, "Pi worked for … · 6 steps", which opens the same list in place.
+ *  1. Working: nothing in the foot; Stop is in the thread's ⋯. (A coordinator's chat has the line: inbox-coordinator-feed.spec.ts.)
+ *  2. Finished: Pi answers; under its answer, "Pi worked for … · 6 steps" opens every step, the failed command marked.
  *
  *  3. A longer turn on a short screen and desktop, in both themes. Both ends of the list are reachable and
  *     scrolling the line out of the message pane dismisses the popup without bringing the line back.
@@ -21,7 +20,7 @@
  * `bunx playwright test -c tests/e2e/playwright.config.ts inbox-rolling-lines.spec.ts`.
  */
 import { expect, test, type Browser, type BrowserContext, type Page } from './inbox-test';
-import { expectWorkStop } from './work-strip';
+import { expectWorking, openStop } from './working-thread';
 import { spawnSync } from 'node:child_process';
 import { existsSync, mkdirSync, readFileSync, realpathSync, writeFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
@@ -141,63 +140,31 @@ async function startPi(desk: Page, prompt: string) {
   return threadId;
 }
 
-test('working and finished: Pi’s live action and history, on a desktop and a phone', async ({ browser }) => {
+test('working and finished: a quiet foot, then Pi’s history, on a desktop and a phone', async ({ browser }) => {
   fake.configure({ steps: STEPS, hold: true, answer: 'Ticks now merge by project id' });
   const desk = await page(browser, false);
   const threadId = await startPi(desk, 'Let me tick several projects at once in the project menu.');
-  const run = desk.locator('[data-work-strip]');
-  const latest = run.locator('.ib-work-current');
-  // The gate holds the fourth action. No command or detail leaks into the headline.
-  await expect(latest).toHaveText('Running the tests', { timeout: 30_000 });
-  await expect(run).not.toContainText('bun test');
-  await expect(run.locator('.ib-work-meta')).toHaveText(/^\d+ (s|min)$/);
-  await expectWorkStop(desk.locator('section.ib-pane:has([data-work-strip])'));
-  await expect(latest).toHaveCSS('opacity', '1');
-  await expect(latest).toBeInViewport({ ratio: 1 });
-  const stopAt = await run.locator('[data-run-stop]').boundingBox();
-  await shot(desk, 'desktop-1-working');
-  fake.configure({ steps: STEPS, hold: true, open: ['more'], answer: 'Ticks now merge by project id' });
-  await expect(latest).toHaveText('Thinking', { timeout: 15_000 });
-  await expect(run.locator('.ib-work-meta')).toHaveText(/^\d+ (s|min)$/);
-  await expect(run).not.toContainText('Two windows');
-  await expect(latest).toHaveCSS('opacity', '1');
-  expect(await run.locator('[data-run-stop]').boundingBox()).toEqual(stopAt);
-  await shot(desk, 'desktop-2-working-thinking');
-
   const phone = await page(browser, true);
   await phone.emulateMedia({ reducedMotion: 'reduce' });
   await phone.goto(`${url}#thread=${threadId}`);
-  await expect(phone.locator('.ib-work-current')).toHaveText('Thinking', { timeout: 15_000 });
-  await expectWorkStop(phone.locator('section.ib-pane:has([data-work-strip])'), true);
-  await expect(phone.locator('.ib-work-current')).toHaveCSS('animation-name', 'none');
-  await shot(phone, 'phone-1-working');
+  for (const p of [desk, phone]) {
+    await expectWorking(p);
+    await openStop(p);
+    await shot(p, `${p === phone ? 'phone' : 'desktop'}-1-working`);
+    await p.keyboard.press('Escape');
+  }
 
-  // Every step: the failed command marked.
-  await desk.locator('[data-run-steps-reel]').click();
-  const list = desk.locator('[data-run-steps-list] li');
-  await expect(list).toHaveCount(5);
-  await expect(list.nth(1)).toContainText('Read projectTicks.ts');
-  await expect(list.nth(2)).toContainText('Edited ProjectMenu.tsx');
-  await expect(list.nth(2).locator('i')).toHaveText(/^\d+ s$/);
-  await expect(desk.locator('[data-run-steps-pop] [data-work-raw]')).toHaveText('Two windows can tick at once, so the store has to merge them by id.');
-  await expect(list.nth(3)).toHaveAttribute('data-failed', '');
-  await expect(list.nth(3)).toContainText('Ran bun test projects');
-  // In a popover on the lines, not a panel below the messages: the lines stay in place and close it again.
-  await expect(desk.locator('[data-run-steps] [data-run-steps-list]')).toHaveCount(0);
-  await expect(desk.locator('[data-run-steps-pop]')).toBeInViewport();
-  await shot(desk, 'desktop-3-every-step');
-  await desk.locator('[data-run-steps-reel]').click();
-  await expect(desk.locator('[data-run-steps-pop]')).toHaveCount(0);
-
-  // 2. Finished: Pi answers; the lines leave the run line and the turn's sum stays under its answer.
-  fake.configure({ steps: STEPS, hold: false, answer: 'Ticks now merge by project id' });
+  // 2. Finished: Pi answers, and the turn's sum stays under its answer.
+  fake.configure({ steps: STEPS, hold: false, open: ['more'], answer: 'Ticks now merge by project id' });
   for (const p of [desk, phone]) {
     const sum = p.locator('[data-run-steps-done] button');
     await expect(sum).toHaveText(/^Pi worked for \d+ (s|min) · 6 steps$/, { timeout: 20_000 });
-    await expect(p.locator('[data-work-strip]')).toHaveCount(0);
   }
   await desk.locator('[data-run-steps-done] button').click();
-  await expect(desk.locator('[data-run-steps-pop] [data-run-steps-list] li')).toHaveCount(6);
+  const list = desk.locator('[data-run-steps-pop] [data-run-steps-list] li');
+  await expect(list).toHaveCount(6);
+  await expect(list.nth(3)).toHaveAttribute('data-failed', '');
+  await expect(list.nth(3)).toContainText('Ran bun test projects');
   await expect(desk.locator('[data-run-steps-pop]')).toBeInViewport();
   await shot(desk, 'desktop-4-finished');
   // Escape closes it, and the same line opens it again; a press on the line closes it.

@@ -192,10 +192,12 @@ button.st-line:hover { color: var(--foreground); }
 .ib-pbody .st-run-at + .ib-message, .ib-pbody.ib-folding .st-run-at + .ib-message { border-top: 0; margin-top: 0; }
 
 /* The Reply row's mark: "Routine · next Mon 9:00 AM · Edit", or on another machine's thread, where to manage it. */
-.st-foot-mark { display: inline-flex; align-items: center; gap: 6px; height: 32px; padding: 0 8px; margin-left: auto; margin-right: -8px; border: 0; border-radius: 7px; background: none; font: inherit; font-size: var(--ib-fs-12-5, 12.5px); color: var(--muted-foreground); font-variant-numeric: tabular-nums; white-space: nowrap; flex: none; }
+.st-foot-mark { display: inline-flex; align-items: center; gap: 6px; height: 32px; padding: 0 8px; margin-inline: 0; border: 0; border-radius: 999px; background: none; font: inherit; font-size: var(--ib-fs-12-5, 12.5px); color: var(--muted-foreground); font-variant-numeric: tabular-nums; white-space: nowrap; flex: none; }
 button.st-foot-mark { cursor: pointer; }
 button.st-foot-mark:hover { background: var(--muted); }
 .st-foot-mark svg.ib-ic { width: 14px; height: 14px; stroke-width: 1.7px; }
+/* A phone: a line of its own over Reply, its words on Reply's, whatever Reply's line holds. */
+.ib-footrow > .st-foot-mark { flex: 1 0 100%; gap: 8px; padding-inline-start: 16px; }
 .st-foot-mark .st-edit { color: var(--foreground); font-weight: 500; }
 .st-foot-mark.st-far { white-space: normal; }
 
