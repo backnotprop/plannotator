@@ -107,13 +107,13 @@ export function limitEndOf(end: number | null, text: string, at: number): string
 }
 /**
  * Which of these messages a session's conversation has, by their ids in it, then `ok`; or `none` (not found). Only
- * messages count: Claude Code notes what is queued there too.
+ * messages count, one taken into a running turn too (`queued_command`): Claude Code also notes there what only waits.
  */
 const HAS_MESSAGES = [
   'dir=${CLAUDE_CONFIG_DIR:-$HOME/.claude}/projects; id=$1; shift',
   'file=; for one in "$dir"/*/"$id.jsonl"; do [ -f "$one" ] && file=$one; done',
   '[ -n "$file" ] || { echo none; exit; }; [ -r "$file" ] || exit 1',
-  'for one; do grep -F \'"type":"user"\' "$file" | grep -qF -e "$one" && echo "$one"; done; echo ok',
+  'for one; do grep -F -e \'"type":"user"\' -e \'"type":"queued_command"\' "$file" | grep -qF -e "$one" && echo "$one"; done; echo ok',
 ].join("\n");
 const NO_CONVERSATION = /No conversation found/i;
 

@@ -74,8 +74,8 @@ export interface FakeClaudeStreamConfig {
   background?: { ms: number } | null;
   /** A process started before this moment (ms) holds a sign-in boat revoked: its turns fail as Claude Code's do then. */
   revokedBefore?: number | null;
-  /** `false`: a message refused for the sign-in as its turn began is not kept in the conversation (what a real refusal leaves is not known). */
-  revokedKeeps?: boolean;
+  /** `false`: a message refused for the sign-in as its turn began is not kept in the conversation (what a real refusal leaves is not known); `"queued"`: kept as one taken into a running turn is. */
+  revokedKeeps?: boolean | "queued";
   /** The login's limit refuses every turn (`startedBefore`: of a process started before then, ms). `keeps`: the message stays in the conversation. */
   limit?: { text: string; resetsAt?: number; keeps: boolean; startedBefore?: number } | null;
   /** After each turn's `result`, a background agent's line (`parent_tool_use_id` set), as one might stream between turns. */
@@ -217,7 +217,8 @@ async function turn({ text, uuid }) {
     out({ type: "assistant", message: { role: "assistant", model: "<synthetic>", content: [{ type: "text", text: REVOKED }] }, error: "authentication_failed", parent_tool_use_id: null });
     return out({ type: "result", subtype: "success", is_error: true, result: REVOKED, num_turns: 1 });
   }
-  if (!limit || limit.keeps) saysTo(text, uuid);
+  if (c.revokedKeeps === "queued") fs.mkdirSync(path.dirname(transcript), { recursive: true }), fs.appendFileSync(transcript, JSON.stringify({ parentUuid: null, type: "attachment", attachment: { type: "queued_command", prompt: text }, uuid, sessionId: session }) + "\n");
+  else if (!limit || limit.keeps) saysTo(text, uuid);
   if (limit) {
     if (limit.keeps) cutOff(cut || { first, replyTo });
     else if (!fs.existsSync(transcript)) fs.rmSync(path.join(sessions, session), { force: true });

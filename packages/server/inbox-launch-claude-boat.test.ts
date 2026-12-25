@@ -377,6 +377,20 @@ for (const answers of [0, 1]) {
   }, 60_000);
 }
 
+test("a message taken into a running turn, then refused for the sign-in: Claude Code kept it as a queued one, and it is not told again", async () => {
+  const w = await claudeWorld({ onBoat: true, cleanup: push, signInTries: triesFor(20_000) });
+  const first = w.begin("Fix the build.");
+  await answered(w, first.id, 1);
+  await idle(w, first.id);
+  w.set({ revokedBefore: Date.now() + 4_000, revokedKeeps: "queued" });
+  reply(w, first.id, "And the docs.");
+  await waitsForSignIn(w);
+  await answered(w, first.id, 2);
+  await idle(w, first.id);
+  expect(timesTold(w, "And the docs.")).toBe(1);
+  expect(inConversation(w, first.id, "Go on where you left off.")).toBe(1);
+}, 60_000);
+
 test("a sign-in refused to the end of the tries: said once, with nothing for the person to run, and Try again works", async () => {
   const w = await claudeWorld({ onBoat: true, cleanup: push, signInTries: [0, 100, 100] });
   w.set({ revokedBefore: Date.now() + 10 * 60_000 });
