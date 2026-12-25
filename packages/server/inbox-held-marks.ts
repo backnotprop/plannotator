@@ -9,7 +9,7 @@ export function markMovedOn(store: InboxStore, messageId: string, newestAt: unkn
   if (typeof newestAt !== "string") return false;
   const root = store.message(messageId)?.thread_id;
   if (!root || (store.threadSummary(root)?.last_at ?? "") <= newestAt) return false;
-  return (store.thread(root)?.messages ?? []).some((message: InboxMessage) => message.author.kind === "agent" && message.created_at > newestAt);
+  return (store.thread(root)?.messages ?? []).some((message: InboxMessage) => message.author.kind !== "person" && message.created_at > newestAt);
 }
 
 /** The same for a whole project's press: which of its threads moved on, by each one's own time. A thread it did not name is newer than the press. */
