@@ -79,7 +79,7 @@ export interface ThreadSlotHost {
   readReply: (threadId: string, messageId: string) => Promise<unknown>;
   refreshList: (adopt: boolean) => Promise<unknown>;
   /** The list once it has the person's send (the store's cursor in the send's answer): the stream's, else read. */
-  listOfSend: { current: (threadId: string, seq: number) => Promise<unknown> };
+  listOfSend: (threadId: string, seq: number) => Promise<unknown>;
   shown: InboxListSection[] | null;
   markRead: (threadId: string, read: boolean) => Promise<unknown>;
   markUnread: (threadId: string) => Promise<unknown>;

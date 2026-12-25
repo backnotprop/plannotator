@@ -179,7 +179,7 @@ function hostFor(threadId: string, seen: (threadId: string, through: number) => 
     fileOpen: false, staleNotice: null, notifyAgainIn: null, notifications: {} as ThreadSlotHost['notifications'], soundOn: false, settings: null,
     saveTour: noop, go: noop, leave: noop, close: noop, openCompose: noop, pullReviewOf: null, reviewView: null, pullsShown: false,
     stepsBus: createStepsBus(), boardEnabled: null, cards: null, backToCard: noop, openThreadRow: null, snoozeBack: null,
-    refreshThread: none, readReply: none, refreshList: none, listOfSend: { current: none }, shown: null, markRead: none, markUnread: none, acknowledge: none,
+    refreshThread: none, readReply: none, refreshList: none, listOfSend: none, shown: null, markRead: none, markUnread: none, acknowledge: none,
     markAction: none, archive: none, pinnedIds: new Set(), pinsOn: false, machines: machinesModel([]), setPin: none, clearRanking: noop,
     snoozeOn: false, snooze: noop, unsnooze: noop, setMachineUpdateOpen: noop, threadAgentContext: null, replyFor: null, setReplyFor: noop,
     draftSignals: createKeyedSignal(), filesSignals: createKeyedSignal(),

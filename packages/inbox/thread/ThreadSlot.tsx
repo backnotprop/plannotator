@@ -220,13 +220,13 @@ function ThreadSlotOf({ paneId, threadId, active, shown: onPage = true, held: gi
           onReplyWordsTaken={() => host.setAskReply(null)}
           onQuestions={host.patchQuestions}
           onPickSaves={(ids, paneClosed) => host.onPickSaves(ids, paneClosed, threadId)}
-          onChanged={host.afterWrite} onSentThere={(id) => host.readReply(thread.thread_id, id).then(() => void host.listOfSend.current(thread.thread_id, 0))}
+          onChanged={host.afterWrite} onSentThere={(id) => host.readReply(thread.thread_id, id).then(() => void host.listOfSend(thread.thread_id, 0))}
           onTakenBack={(draft) => (onClose(), openTakenBack(draft, host.openCompose, host.afterWrite))}
           onSentRead={async (model) => {
             if (routeRef.current.thread !== model.thread.thread_id) return false;
             const drawn = await host.refreshThread(model.thread.thread_id, model);
             if (!drawn) return false;
-            void host.listOfSend.current(model.thread.thread_id, model.cursor);
+            void host.listOfSend(model.thread.thread_id, model.cursor);
             return true;
           }}
           onClose={onClose}
