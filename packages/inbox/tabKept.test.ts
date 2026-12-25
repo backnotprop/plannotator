@@ -10,7 +10,9 @@ import type { Annotation } from '@plannotator/ui/types';
 import { clearFileDrafts, keepFileDrafts, peekFileDrafts, takeFileDrafts } from './fileCommentDrafts';
 import { clearHeldComments, forgetHeldCommentsInMemory, heldComments, keepHeldComment, settleHeldComment, type HeldComment } from './heldComments';
 import { newPageForTests } from './pageAlive';
-import { clearKept, takeClosedTabs } from './tabKept';
+import { commentBoxDrafts } from '@plannotator/ui/utils/commentDraftStore';
+import './boxDraftsReload';
+import { clearKept, takeClosedTabs, writeKept } from './tabKept';
 
 const hasDom = typeof document !== 'undefined';
 const DAY = 24 * 3600_000;
@@ -75,6 +77,23 @@ test.skipIf(!hasDom)("a file open here keeps its own words, and has a closed tab
   expect(drafts()).toEqual(['mine']);
   await takeClosedTabs();
   expect(drafts()).toEqual(['mine', 'theirs']);
+});
+
+test.skipIf(!hasDom)("a comment box open here writes over none of a closed tab's words for it", async () => {
+  const BOX = 'plan:inbox-file:att_01KTABKEPT\u0000current:global';
+  writeKept('plannotator-inbox-box-drafts', JSON.stringify({ boxes: [[BOX, { text: 'theirs', images: [] }]], marks: [] }));
+  newTab(true);
+  const box = document.createElement('div');
+  box.dataset.commentPopover = 'true';
+  box.append(document.createElement('textarea'));
+  document.body.append(box);
+  await takeClosedTabs();
+  commentBoxDrafts.set(BOX, { text: 'mine', images: [] });
+  box.remove();
+  await takeClosedTabs();
+  const kept = commentBoxDrafts.get(BOX)?.text;
+  commentBoxDrafts.delete(BOX);
+  expect(kept).toBe('mine\n\ntheirs');
 });
 
 test.skipIf(!hasDom)('words not changed for two weeks go, however often a tab took them over', async () => {

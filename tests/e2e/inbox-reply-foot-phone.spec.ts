@@ -249,7 +249,7 @@ for (const width of [390, 320] as const) {
   });
 }
 
-test('a tap on the sheet\'s scrim closes it and presses nothing under it (a question\'s option there stays unpicked)', async ({ browser }) => {
+test('a tap on the sheet\'s scrim closes it and presses nothing under it (a question\'s option there stays unpicked)', async ({ browser, browserName }) => {
   const page = await phone(browser, 390);
   await openBox(page);
   // A question's option in view, where the scrim (not the sheet) will be.
@@ -264,7 +264,10 @@ test('a tap on the sheet\'s scrim closes it and presses nothing under it (a ques
   const sheet = page.getByRole('dialog', { name: 'Goes with this reply' });
   await expect(sheet).toBeVisible();
   expect(y, 'the point is above the sheet, on its scrim').toBeLessThan((await sheet.boundingBox())!.y);
-  await page.touchscreen.tap(x, y);
+  // Playwright's WebKit drops a tap's click once pointerdown is prevented; Safari on an iPhone sends it
+  // (WebKit's pointerevents/ios/pointer-events-prevent-default-allows-click-event.html), as a mouse click does here.
+  if (browserName === 'webkit') await page.mouse.click(x, y);
+  else await page.touchscreen.tap(x, y);
   await expect(sheet).toHaveCount(0);
   // Long enough for a click that went through to have made its pick.
   await page.waitForTimeout(800);
