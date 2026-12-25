@@ -10,6 +10,7 @@ import { MAX_QUOTE_DEPTH, isProseQuote, parseQuoteBody } from '@plannotator/ui/c
 import { parseTableContent } from '@plannotator/ui/components/blocks/TableBlock';
 import { sanitizeInlineHtml } from '@plannotator/ui/utils/sanitizeHtml';
 import { paintAuthorColors } from '@plannotator/ui/utils/authorColorContrast';
+import { withoutHtmlComments } from '@plannotator/ui/utils/htmlComments';
 import { renderInlineMarkdown as renderInline } from '../utils/renderInlineMarkdown';
 import type { PRMetadata } from '@plannotator/shared/pr-types';
 import { forgejoImageHandling, prImageSrc, prImageSrcset } from '../utils/prImage';
@@ -87,17 +88,29 @@ function parseLoneVideoLink(content: string): { url: string; label: string } | n
   return null;
 }
 
+/** The block without its HTML comments; none when it held nothing else. */
+function withoutCommentsIn(block: Block): Block[] {
+  if (block.type === 'code' || !block.content.includes('<!--')) return [block];
+  const content = withoutHtmlComments(block.content);
+  return content.trim() ? [{ ...block, content }] : [];
+}
+
 /** Render a simplified block-level markdown view (no annotation infrastructure). */
-export function MarkdownBody({ markdown, textClassName = 'text-xs', authenticatedImages = false, prMedia = false, forgejoPR = null }: {
+export function MarkdownBody({ markdown, textClassName = 'text-xs', authenticatedImages = false, prMedia = false, forgejoPR = null, hideComments = false }: {
   markdown: string;
   textClassName?: string;
   authenticatedImages?: boolean;
   prMedia?: boolean;
   /** A Forgejo PR: its own uploads in this text load through the proxy. */
   forgejoPR?: PRMetadata | null;
+  /** The forge's own text: an HTML comment in it (a bot's marker, a template's notes) is not drawn, as on the forge. */
+  hideComments?: boolean;
 }) {
   const forgejo = useMemo(() => forgejoImageHandling(forgejoPR), [forgejoPR]);
-  const blocks = useMemo(() => parseMarkdownToBlocks(forgejo ? forgejo.prepare(markdown) : markdown), [markdown, forgejo]);
+  const blocks = useMemo(() => {
+    const parsed = parseMarkdownToBlocks(forgejo ? forgejo.prepare(markdown) : markdown);
+    return hideComments ? parsed.flatMap(withoutCommentsIn) : parsed;
+  }, [markdown, forgejo, hideComments]);
   const imageSrc: ImageSrc = forgejo ? forgejo.src : authenticatedImages ? prImageSrc : undefined;
 
   const body = (

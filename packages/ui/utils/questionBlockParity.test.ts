@@ -23,6 +23,7 @@ const FIXTURES: Record<string, string> = {
   "nested in another directive": `:::note\nA note\n${Q("Nested?")}\n:::\n\n${Q("Top level?")}`,
   "blockquote marker": `> :::question\n> Quoted?\n> :::\n\n${Q("Real?")}`,
   "html block spanning blank lines": `<details>\n<summary>More</summary>\n\n${Q("In details?")}\n\n</details>\n\n${Q("After details?")}`,
+  "comment over several lines": `<!--\n${Q("Commented out?")}\n\n-->\n\n${Q("After a comment?")}`,
   "display math": `$$\na = b\n:::question\nInside math?\n$$\n\n${Q("After math?")}`,
   "unclosed math does not swallow": `$$100k for infra\n\n${Q("Budget?")}`,
   frontmatter: `---\ntitle: Plan\ntags: [a, b]\n---\n\n${Q("After frontmatter?")}`,
@@ -75,7 +76,7 @@ describe("findQuestionBlocks agrees with the rendered question index", () => {
     // Pins that the fixtures still contain blocks the scan must SKIP, so a
     // scanner that found every `:::question` line could not pass by accident.
     const allOpeners = (md: string) => md.split("\n").filter((l) => /^\s*(?:>\s*)?:::question/.test(l)).length;
-    for (const name of ["backtick fence", "nested in another directive", "blockquote marker", "html block spanning blank lines", "display math", "unclosed fence"]) {
+    for (const name of ["backtick fence", "nested in another directive", "blockquote marker", "html block spanning blank lines", "comment over several lines", "display math", "unclosed fence"]) {
       const md = FIXTURES[name];
       expect(coreView(md).length).toBeLessThan(allOpeners(md));
     }
