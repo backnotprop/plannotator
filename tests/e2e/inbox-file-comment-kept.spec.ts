@@ -322,6 +322,7 @@ for (const where of ['its own computer', 'a linked computer'] as const) {
 
     // Open at the reload, it comes back open; closed, it waits on the same button, also after the next reload.
     await openBox(page, name);
+    await expect(box(page, name)).toHaveValue('Half a thought');
     for (let i = 0; i < 2; i += 1) {
       await reloaded();
       await expect(box(page, name)).toHaveValue('Half a thought');
@@ -338,10 +339,13 @@ for (const where of ['its own computer', 'a linked computer'] as const) {
     await drawn(other, name);
     await write(other, name, 'From the other tab');
     await setAside(other);
-    await other.close({ runBeforeUnload: true });
-    await page.waitForTimeout(500);
-    await page.evaluate(() => window.dispatchEvent(new Event('focus')));
-    await page.waitForTimeout(1_500);
+    await tab(other, 'hidden');
+    await other.close();
+    // This tab takes them over as the person comes back to it.
+    await expect.poll(() => page.evaluate(() => {
+      window.dispatchEvent(new Event('focus'));
+      return Object.entries(localStorage).filter(([key, value]) => key.startsWith('plannotator-inbox-unsent:') && value.includes('From the other tab')).length;
+    }), { timeout: 20_000 }).toBe(0);
     await openBox(page, name);
     await expect(box(page, name)).toHaveValue('Half a thought\n\nFrom the other tab');
     await reloaded();
