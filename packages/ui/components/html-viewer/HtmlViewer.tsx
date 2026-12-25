@@ -1377,6 +1377,8 @@ export const HtmlViewer = forwardRef<ViewerHandle, HtmlViewerProps>(
       onMarkerLayout: handleMarkerLayout,
       structuralAnchors: structuralAnchors && !liveMode,
       anchorSize: inlineMode,
+      draftScope,
+      draftDocument: () => (src ? `src:${currentPageUrl ?? src}` : `doc:${hashDraftScope(rawHtml)}`),
     });
     createdIdsRef.current = hook.createdAnnotationIds;
     armLinkOfferRef.current = hook.armLinkOffer;
@@ -2348,12 +2350,12 @@ export const HtmlViewer = forwardRef<ViewerHandle, HtmlViewerProps>(
           createPortal(
             <CommentPopover
               // Another comment is another box: it opens, and takes the focus, as the first one did.
-              key={hook.commentPopover.draftKey}
+              key={`${hook.commentPopover.opening ?? ''}:${hook.commentPopover.draftKey}`}
               anchorEl={hook.commentPopover.anchorEl}
               contextText={hook.commentPopover.contextText}
               initialText={hook.commentPopover.initialText}
               isGlobal={false}
-              draftKey={`html:${draftScope ? `${draftScope}:` : ''}${hook.commentPopover.draftKey}`}
+              draftKey={hook.commentPopover.draftKey}
               onSubmit={hook.handleCommentSubmit}
               allowImages={allowCommentImages}
               // In the host's text the box opens beside the element (right, else left), not under it over the

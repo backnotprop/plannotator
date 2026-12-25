@@ -63,6 +63,8 @@ export interface CommentPopoverState {
   initialText?: string;
   source?: any;
   draftKey: string;
+  /** Another each time a page's box opens: pressed again, the same thing opens it anew and it takes the focus. */
+  opening?: string;
   /** `data-block-id`s of the blocks the pending selection covers, in
    *  document order (a host maps them to source lines for Ask AI). */
   blockIds?: string[];
