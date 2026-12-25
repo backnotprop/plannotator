@@ -769,8 +769,9 @@ html[data-pn-inbox] [data-skill-human-only-notice] > p { padding-left: 0; }
   --ib-pill-on: color-mix(in oklch, var(--primary) 22%, var(--card));
   --ib-pill-on-shadow: inset 0 1px 3px color-mix(in oklch, var(--ib-shadow-ink) 70%, transparent), inset 0 0 0 0.5px color-mix(in oklch, var(--primary) 30%, transparent);
 }
-/* The pills' left edge sits 8 px inside the bands', their stars over the rows' marks. 14 px of quiet under them. */
-.ib-stars { flex: none; position: relative; min-width: 0; margin: 2px 10px 0; padding: 0 6px 14px 8px; }
+/* The pills' left edge sits 8 px inside the bands', their stars over the rows' marks. As much quiet above them
+   as under them, counting the 9 px over the band's words. */
+.ib-stars { flex: none; position: relative; min-width: 0; margin: 0 10px; padding: 12px 6px 4px 8px; }
 .ib-stars-l { list-style: none; margin: 0; padding: 0; display: flex; flex-wrap: wrap; align-items: center; gap: 6px; min-width: 0; position: relative; }
 .ib-star-i { position: relative; flex: none; display: flex; min-width: 0; max-width: 100%; }
 /* Behind "+N" (or "+N" itself while every pill fits): kept for its width, out of the layout and out of reach. */
@@ -13217,7 +13218,12 @@ button.ib-ctxn-chip:focus-visible { outline: 2px solid color-mix(in oklch, var(-
 .pn-inbox .ib-lhead .ib-lflt ~ :is(.ib-lhead-search, .ib-lhead-compose, .ib-lhead-more) { margin-left: 0; }
 .ib-lflt-g { position: relative; display: inline-grid; place-items: center; }
 .ib-lflt-g > svg.ib-ic { stroke-width: 1.8; }
-.ib-pm.ib-lflt-menu { max-height: min(calc(100vh - 96px), 640px); overflow-y: auto; }
+.ib-pm.ib-lflt-menu { display: flex; flex-direction: column; max-height: min(calc(100vh - 96px), 640px); overflow-y: auto; scroll-padding-top: 32px; }
+.ib-lflt-menu > * { flex: none; }
+/* Clear filters takes the right end of the title's line, which is always there, so the first pick moves no row under
+   the pointer. It stays last in the markup, so a menu opened by key still starts on its first row. */
+.ib-pm.ib-lflt-menu > .ib-pm-title { display: block; position: sticky; top: -4px; z-index: 1; margin-top: -4px; padding: 4px 8px 0; line-height: 32px; font-size: var(--ib-fs-12, 12px); font-weight: 550; color: var(--muted-foreground); background: var(--popover); }
+.ib-pm.ib-lflt-menu > .ib-lflt-reset { order: -1; position: sticky; top: 0; z-index: 2; align-self: flex-end; width: auto; margin: 0 0 -32px; gap: 6px; }
 /* A long section's find field in the filter menu (ListFilterSections.tsx, listFilterSearch.ts), under the section's
    heading: the To picker's field (.ib-cp-filter) at a menu's size. Filter by typing's field (.ib-tflt) is the same. */
 .ib-lflt-find { display: flex; align-items: center; gap: 8px; padding: 0 2px 0 8px; border-bottom: 1px solid var(--ib-line); color: var(--muted-foreground); }
@@ -13293,7 +13299,9 @@ button.ib-ctxn-chip:focus-visible { outline: 2px solid color-mix(in oklch, var(-
 @media (max-width: 767px), (max-height: 500px) and (max-width: 1023px) and (pointer: coarse) {
   .pn-inbox .ib-lflt { width: 44px; height: 44px; border-radius: 8px; color: var(--foreground); }
   .pn-inbox .ib-lflt:hover, .pn-inbox .ib-lflt[data-popup-open] { background: none; }
-  .ib-pm-pos[data-phone] .ib-pm.ib-lflt-menu { max-height: 72vh; }
+  .ib-pm-pos[data-phone] .ib-pm.ib-lflt-menu { max-height: 72vh; scroll-padding-top: 0; }
+  .ib-pm-pos[data-phone] .ib-lflt-menu > .ib-pm-title { position: relative; top: 0; margin-top: 0; padding: 0 12px; line-height: 44px; font-size: var(--ib-fs-13, 13px); }
+  .ib-pm-pos[data-phone] .ib-lflt-menu > .ib-lflt-reset { position: relative; height: 44px; margin-bottom: -44px; }
   /* The phone's sheet: each long section's field a thumb's height, 16px so iOS does not zoom; its rows five and a half
      (48 px each, the cut placed as on a desktop), scrolling with momentum and handing on to the sheet at their ends. */
   .ib-pm-pos[data-phone] .ib-lflt-scroll { --ib-lflt-row: 48px; --ib-lflt-whole: 5; }
@@ -13308,7 +13316,7 @@ button.ib-ctxn-chip:focus-visible { outline: 2px solid color-mix(in oklch, var(-
      sits flush on the keyboard instead of under it, a little tighter, and its title goes (the field's own words say
      what it is); the field's section comes to its top (ListFilterSections.tsx), so the field and rows fit: on its
      side a phone leaves about 140 px, and one whole row still shows. */
-  :root[data-ib-keyboard] .ib-pm-pos[data-phone][data-list-filter-fields] .ib-pm-title { display: none; }
+  :root[data-ib-keyboard] .ib-pm-pos[data-phone][data-list-filter-fields] :is(.ib-pm-title, .ib-lflt-reset) { display: none; }
   :root[data-ib-keyboard] .ib-pm-pos[data-phone][data-list-filter-fields] { bottom: calc(100% - var(--ib-vvh, 100%)) !important; }
   :root[data-ib-keyboard] .ib-pm-pos[data-phone] .ib-pm.ib-lflt-menu[data-list-filter-fields] { padding-block: 4px; height: calc(var(--ib-vvh, 100dvh) - var(--ib-sheet-inset) - env(safe-area-inset-top)); max-height: calc(var(--ib-vvh, 100dvh) - var(--ib-sheet-inset) - env(safe-area-inset-top)); }
   :root[data-ib-keyboard] .pn-inbox .ib-pm-pos[data-phone] .ib-lflt-menu .ib-lflt-find input { height: 44px; }
