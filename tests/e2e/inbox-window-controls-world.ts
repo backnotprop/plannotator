@@ -12,6 +12,7 @@ import { NO_BROWSER } from '../helpers/no-browser';
 import { markTourDecided } from '../helpers/tour-decided';
 import { fakeForge } from './fake-forge';
 import { inboxScratch, rememberInboxOf } from './inbox-scratch';
+import { openInFileViewer } from './option-viewer';
 import { clearSidebarPeek } from './sidebar-peek';
 
 const repo = resolve(__dirname, '../..');
@@ -126,8 +127,7 @@ export async function openRoute(page: Page, world: ControlsWorld, hash: string, 
 /** The thread's picture in the file viewer: a press opens it large first, and the viewer is in its ⋯. */
 export async function openInViewer(page: Page): Promise<void> {
   await page.locator('.ib-att-t').first().click();
-  await page.locator('[data-lightbox-more] > button').click();
-  await page.locator('[data-lightbox-open-viewer]').click();
+  await openInFileViewer(page);
 }
 
 /** The picture of the thread, opened and taken to full screen (a phone opens it there at once). */

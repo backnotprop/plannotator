@@ -10,6 +10,7 @@ import { moveCommentBoxDraft } from '../utils/commentDraftStore';
 import { keepMediaBoxPlace, mediaBoxPlace, type MediaBoxPlace } from '../utils/commentDraftShelf';
 import { AnnotationPanel } from './AnnotationPanel';
 import { CommentPopover, hasCommentDraft, type CommentAskAIHandler } from './CommentPopover';
+import { LazyLoadNotice } from './LazyBlockBoundary';
 import { ImagePeek, type ImagePeekHandle, type ImagePeekRow } from './ImagePeek';
 import { ImageCommentTools, RegionBoxLayer, regionOf, type RegionBoxItem } from './ImageRegions';
 import { FADES, MenuRow, MoreMenu, PILL, PILL_PRESS, round, ViewerIcon, Waiting } from './media-viewer/chrome';
@@ -211,7 +212,12 @@ export const ImageLightbox: React.FC<{
   at?: number;
   /** A click beside the image closes a set too, as it closes one image. Additive: absent, only one image's. */
   closeBeside?: boolean;
-}> = ({ src, alt, onClose, images, regions, swipe, at, closeBeside, singleKeys }) => {
+  /**
+   * An item nothing may be drawn of any more (its file was trashed or removed): the viewer closes when the one on
+   * screen becomes so, once no comment is being written on it. Additive: absent, none does.
+   */
+  isAway?: (image: LightboxImage) => boolean;
+}> = ({ src, alt, onClose, images, regions, swipe, at, closeBeside, singleKeys, isAway }) => {
   const overlayRef = useRef<HTMLDivElement>(null);
   const onCloseRef = useRef(onClose);
   onCloseRef.current = onClose;
@@ -255,6 +261,12 @@ export const ImageLightbox: React.FC<{
   const current = hasPending && !sameMedia(live, onStage.current) ? onStage.current : live;
   onStage.current = current;
   if (found >= 0) seen.current = { image: current, before: keys.slice(0, found) };
+  const away = !!isAway?.(current);
+  const drawnHere = useRef<string | null | undefined>(undefined);
+  useEffect(() => {
+    if (!away) drawnHere.current = openKey;
+    else if (!hasPending && drawnHere.current === openKey) onCloseRef.current();
+  }, [away, hasPending, openKey]);
   const name = list ? lightboxImageName(current) : alt || lightboxImageName(current);
   const film = current.film;
 
@@ -265,7 +277,7 @@ export const ImageLightbox: React.FC<{
   /** The Comment tool: on, a press comments; off, it moves the image. */
   const [commenting, setCommenting] = useState(false);
   const [pendingEl, setPendingEl] = useState<HTMLDivElement | null>(null);
-  const filmStage = useFilmStage(!!film);
+  const { part: filmStage, failed: filmFailed } = useFilmStage(!!film);
   const filmRef = useRef<FilmStageHandle>(null);
   // Taken only while a box waits for its comment, and once per image (not on every zoom or pan).
   const boxKey = useMemo(() => (current.writtenSrc ? boxScope(current) : null), [current.writtenSrc, current.draftScope, !film]); // eslint-disable-line react-hooks/exhaustive-deps
@@ -1079,7 +1091,13 @@ export const ImageLightbox: React.FC<{
           ))}
         </div>
 
-        {(film ? !Film : !dims && !current.stage) && <Waiting />}
+        {film && !Film && filmFailed ? (
+          <div className="pointer-events-none absolute inset-0 z-10 flex items-center justify-center">
+            <div className="pointer-events-auto rounded-md bg-popover px-3 py-1.5 shadow-md">
+              <LazyLoadNotice error={filmFailed} />
+            </div>
+          </div>
+        ) : (film ? !Film : !dims && !current.stage) && <Waiting />}
 
         <div className={`pointer-events-none absolute inset-x-0 top-0 z-20 flex items-center gap-2 px-3 pt-[calc(12px+env(safe-area-inset-top))] md:px-4 ${FADES}`} data-lightbox-top="">
           <div className="pointer-events-auto relative flex min-w-0 md:max-w-[42%]">
