@@ -197,7 +197,7 @@ const messageFields = record<InboxMessageWire>({
   picture_it: record<Message<'picture_it'>>({ attachment_id: needed(text), title: line }),
   delivery: orNull(delivery), taken_back_at: orNull(text), read_by_agent: orNull(record<Message<'read_by_agent'>>({ session: words, at: needed(text) })), cloud_wake: orNull(cloudWake), t3_wait: orNull(text),
   deliver_now_at: orNull(text), deliver_now_by: orNull(text), wait_started_at: orNull(text), sent_again_to: orNull(text),
-  passed_on: flag, turn_error: flag, machine_note: flag, launch_note: flag, swarm_plan: flag,
+  passed_on: flag, read_to: line, turn_error: flag, machine_note: flag, launch_note: flag, swarm_plan: flag,
   plan_result: record<Plan>({ message_id: needed(text), outcome: needed(text), version: count, comments: count, checklist: flag, decisions: list(record<Of<Plan, 'decisions'>[number]>({ key: count, title: line, from: line, to: line })), at: time }),
   guide: orNull(record<Message<'guide'>>({ sha256: needed(text), input_sha256: line, bytes: count, title: line, sections: count, files: count, additions: count, deletions: count, review: flag, chapters: texts, walkthrough: flag, source: guideSource })),
   guide_reviewed: orNull(list<boolean>(flag)), guide_viewed: orNull(texts),
