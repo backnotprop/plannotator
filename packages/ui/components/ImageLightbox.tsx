@@ -89,6 +89,11 @@ function isTextField(el: EventTarget | null): boolean {
   return tag === 'INPUT' || tag === 'TEXTAREA' || el.isContentEditable;
 }
 
+/** Copy, cut, paste or select all in a text field: VS Code's panel has none of its own and does them from a listener on the window (apps/vscode-extension/src/cookie-proxy.ts). */
+function isFieldClipboardKey({ key, metaKey, ctrlKey, altKey, shiftKey, target }: React.KeyboardEvent): boolean {
+  return (metaKey || ctrlKey) && !altKey && !shiftKey && ['c', 'x', 'v', 'a'].includes(key.toLowerCase()) && isTextField(target);
+}
+
 /**
  * A last segment that is a content hash rather than a file name: `shot@3f9c…`
  * (a name, "@" and 16+ hex characters) or the hex run alone (with at least one
@@ -982,7 +987,9 @@ export const ImageLightbox: React.FC<{
       style={docked ? { paddingBottom: foot } : undefined}
       // Keys the capture listener let through (the comment box, the strip,
       // the drawer) still never reach the page behind.
-      onKeyDown={(e) => e.stopPropagation()}
+      onKeyDown={(e) => {
+        if (!isFieldClipboardKey(e)) e.stopPropagation();
+      }}
     >
       <div className="relative min-w-0 flex-1 overflow-hidden">
         <div ref={swipeAreaRef} className="absolute inset-0" data-lightbox-swipe={swipe ? '' : undefined}>

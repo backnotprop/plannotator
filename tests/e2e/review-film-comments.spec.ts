@@ -1,11 +1,13 @@
 /**
  * A video in a pull request's Artifacts opens in the media viewer. What regresses: a comment made there before spots
- * existed lost, moved or reworded; a new one's spot lost by a reload.
+ * existed lost, moved or reworded; a new one's spot lost by a reload; copy, cut, paste and select all dead in the
+ * viewer's comment box inside VS Code, whose panel does them from its own listener on the window.
  */
 import { expect, test, type Browser, type Page } from '@playwright/test';
 import { mkdirSync, mkdtempSync, readFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { KEY_BRIDGE_SOURCE } from '../../apps/vscode-extension/src/cookie-proxy';
 import { reviewOf } from './review-scratch-session';
 import { FIRST_RUN } from './review-live-world';
 
@@ -72,6 +74,12 @@ test('a comment from before spots keeps its moment and words beside a new one on
       });
     });
     const page = await context.newPage();
+    // As the VS Code panel installs it, first on the page; the editor's side answers a paste.
+    await page.addInitScript(`window.asked = []; (${KEY_BRIDGE_SOURCE})(window, document, (message) => {
+      window.asked.push(message);
+      if (message.type === 'plannotator-clipboard-read') window.postMessage({ type: 'plannotator-clipboard-data', id: message.id, text: 'From VS Code.' }, '*');
+    });`);
+    const asked = () => page.evaluate(() => (window as unknown as { asked: { type: string; text?: string; event?: { key: string } }[] }).asked.splice(0));
     const shoot = async (name: string) => {
       if (!shots) return;
       await page.waitForTimeout(700);
@@ -108,6 +116,19 @@ test('a comment from before spots keeps its moment and words beside a new one on
     const box = (await viewer(page).locator('[data-video-film]').boundingBox())!;
     await page.mouse.click(box.x + box.width * 0.25, box.y + box.height * 0.4);
     const words = page.locator('[data-comment-popover] textarea');
+    await words.fill('Say how long the wait is.');
+    await asked();
+    await words.press('ControlOrMeta+a');
+    await words.press('ControlOrMeta+c');
+    expect(await asked()).toContainEqual({ type: 'plannotator-clipboard-write', text: 'Say how long the wait is.' });
+    await words.press('ControlOrMeta+x');
+    await expect(words).toHaveValue('');
+    expect(await asked()).toContainEqual({ type: 'plannotator-clipboard-write', text: 'Say how long the wait is.' });
+    await words.press('ControlOrMeta+v');
+    await expect(words).toHaveValue('From VS Code.');
+    await words.press('ControlOrMeta+b');
+    await page.waitForTimeout(100);
+    expect((await asked()).flatMap((message) => message.event?.key ?? []).filter((key) => key === 'b'), 'no other key reaches the page behind').toEqual([]);
     await words.fill('Say how long the wait is.');
     await shoot('2-comment');
     await words.press('ControlOrMeta+Enter');

@@ -230,6 +230,7 @@ function VideoArtifactStage({
   open,
   onOpen,
   onClose,
+  onFailed,
   onAddComment,
   onDeleteComment,
   onAskAI,
@@ -241,6 +242,7 @@ function VideoArtifactStage({
   open: boolean;
   onOpen: () => void;
   onClose: () => void;
+  onFailed: () => void;
   onAddComment: (anchor: ArtifactAnnotationAnchor, text: string, id: string) => void;
   onDeleteComment: (id: string) => void;
   onAskAI: React.ComponentProps<typeof CommentPopover>['onAskAI'];
@@ -275,7 +277,10 @@ function VideoArtifactStage({
           tabIndex={-1}
           aria-hidden="true"
           className="block max-h-full max-w-full bg-black object-contain"
-          onError={() => setFailedUrl(artifact.url)}
+          onError={() => {
+            setFailedUrl(artifact.url);
+            onFailed();
+          }}
         />
         <span className="pointer-events-none absolute inset-0 flex items-center justify-center" aria-hidden="true">
           <span className="flex h-14 w-14 items-center justify-center rounded-full bg-black/60 text-white transition-transform duration-150 ease-out group-hover:scale-105 group-active:scale-[0.97] motion-reduce:transition-none">
@@ -491,7 +496,7 @@ function ArtifactStage({
 }: {
   artifact: PRArtifact;
   provider: ArtifactProviderLocation;
-  video: Pick<React.ComponentProps<typeof VideoArtifactStage>, 'prUrl' | 'open' | 'onOpen' | 'onClose' | 'onAddComment' | 'onDeleteComment'>;
+  video: Pick<React.ComponentProps<typeof VideoArtifactStage>, 'prUrl' | 'open' | 'onOpen' | 'onClose' | 'onFailed' | 'onAddComment' | 'onDeleteComment'>;
   notes: readonly ArtifactNote[];
   documentAnnotations: Annotation[];
   selectedAnnotationId: string | null;
@@ -578,7 +583,7 @@ export const ReviewPRArtifactsPanel: React.FC<IDockviewPanelProps> = () => {
   const [playing, setPlaying] = useState<string | null>(null);
   const show = (artifact: PRArtifact): void => {
     setSelectedId(artifact.id);
-    if (artifact.kind === 'video') setPlaying(artifact.id);
+    setPlaying(artifact.kind === 'video' ? artifact.id : null);
   };
   const [hideResolved, setHideResolved] = useState(false);
   const [pendingComment, setPendingComment] = useState<PendingComment | null>(null);
@@ -605,6 +610,8 @@ export const ReviewPRArtifactsPanel: React.FC<IDockviewPanelProps> = () => {
       !hiddenIds.has(artifact.id) && (!hideResolved || !isResolvedArtifact(artifact))),
     [hiddenIds, hideResolved, prArtifacts],
   );
+  const visibleRef = useRef(visibleArtifacts);
+  visibleRef.current = visibleArtifacts;
   const selected = selectedId === null
     ? null
     : visibleArtifacts.find((artifact) => artifact.id === selectedId) ?? null;
@@ -629,6 +636,10 @@ export const ReviewPRArtifactsPanel: React.FC<IDockviewPanelProps> = () => {
     const artifact = prArtifacts.find((item) => item.id === prArtifactFocus.id);
     onPRArtifactFocusHandled(prArtifactFocus.seq);
     if (artifact === undefined) return;
+    if (prArtifactFocus.comment) {
+      if (visibleRef.current.includes(artifact)) show(artifact);
+      return;
+    }
     setHiddenState((current) => {
       const ids = current.key === storageKey ? current.ids : readHiddenArtifacts(storageKey);
       if (!ids.has(artifact.id)) return current;
@@ -642,16 +653,18 @@ export const ReviewPRArtifactsPanel: React.FC<IDockviewPanelProps> = () => {
   }, [onPRArtifactFocusHandled, prArtifactFocus, prArtifacts, storageKey]);
 
   useEffect(() => {
-    if (selected === null || focusRowRef.current !== selected.id) return;
+    // Behind the viewer nothing takes focus: the row has it once the viewer closes.
+    if (selected === null || focusRowRef.current !== selected.id || playing === selected.id) return;
     focusRowRef.current = null;
     const row = rootRef.current?.querySelector<HTMLElement>(`[data-artifact-row="${selected.id}"]`);
     row?.focus({ preventScroll: true });
     row?.scrollIntoView({ block: 'nearest' });
-  }, [selected]);
+  }, [selected, playing]);
 
   useEffect(() => {
     if (selectedId !== null && !visibleArtifacts.some((artifact) => artifact.id === selectedId)) {
       setSelectedId(null);
+      setPlaying(null);
     }
   }, [selectedId, visibleArtifacts]);
 
@@ -660,7 +673,7 @@ export const ReviewPRArtifactsPanel: React.FC<IDockviewPanelProps> = () => {
       ?? commentAnnotations.find((annotation) => annotation.id === selectedCommentAnnotationId)?.artifact;
     if (picked && visibleArtifacts.some((artifact) => artifact.id === picked.artifactId)) {
       setSelectedId(picked.artifactId);
-      if (picked.anchor.kind === 'video') setPlaying(picked.artifactId);
+      setPlaying((open) => (open === picked.artifactId ? open : null));
     }
   }, [
     commentAnnotations,
@@ -805,7 +818,9 @@ export const ReviewPRArtifactsPanel: React.FC<IDockviewPanelProps> = () => {
     const currentIndex = selected ? visibleArtifacts.findIndex((artifact) => artifact.id === selected.id) : -1;
     const nextIndex = Math.min(visibleArtifacts.length - 1, Math.max(0, currentIndex + direction));
     const next = visibleArtifacts[nextIndex];
-    if (next) setSelectedId(next.id);
+    if (!next) return;
+    setSelectedId(next.id);
+    setPlaying(null);
   };
 
   return (
@@ -862,7 +877,10 @@ export const ReviewPRArtifactsPanel: React.FC<IDockviewPanelProps> = () => {
             type="button"
             aria-current={selectedId === null ? 'page' : undefined}
             className={`mb-2 flex min-h-11 w-full items-center gap-2 rounded-md px-2 text-left text-xs font-medium focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring ${selectedId === null ? 'bg-primary/12 text-foreground' : 'text-muted-foreground hover:bg-muted/65 hover:text-foreground'}`}
-            onClick={() => setSelectedId(null)}
+            onClick={() => {
+              setSelectedId(null);
+              setPlaying(null);
+            }}
           >
             <span className="flex h-7 w-7 items-center justify-center">
               <LayoutGrid className="h-4 w-4" aria-hidden="true" />
@@ -997,6 +1015,7 @@ export const ReviewPRArtifactsPanel: React.FC<IDockviewPanelProps> = () => {
                   prUrl,
                   open: playing === selected.id,
                   onOpen: () => setPlaying(selected.id),
+                  onFailed: () => setPlaying(null),
                   // Picked again, the same comment opens it again.
                   onClose: () => {
                     setPlaying(null);

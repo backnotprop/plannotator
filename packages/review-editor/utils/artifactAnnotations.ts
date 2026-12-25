@@ -89,7 +89,7 @@ export function videoNoteAsComment({ id, text, createdAt, author, anchor }: { id
 
 /** Return the most useful quoted context for an artifact annotation, when available. */
 export function artifactAnnotationQuote(meta: ArtifactAnnotationMeta): string | undefined {
-  return meta.anchor.kind === 'document' && meta.anchor.originalText
-    ? meta.anchor.originalText
-    : artifactAnchorLabel(meta.anchor);
+  if (meta.anchor.kind === 'document' && meta.anchor.originalText) return meta.anchor.originalText;
+  const mark = meta.anchor.kind === 'video' ? readInboxVideoMark(meta.anchor.mark) : null;
+  return `${artifactAnchorLabel(meta.anchor)}${mark ? `, on ${mark.shape === 'pin' ? 'a spot' : 'an area'}` : ''}`;
 }
