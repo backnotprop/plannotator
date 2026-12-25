@@ -1,9 +1,10 @@
 /**
- * A picture's comments, and those on a message's words, between their press and the thread's record of them: saving, held for the linked computer, or not
- * saved. No box holds their words any more, so they are kept here whatever is open (heldComments.ts, under the thread:
- * a reload in this tab keeps them), and every place that shows the thread's comments shows them among the saved ones
- * (`useThreadComments`). Each keeps one annotation id for its life: the store there keeps one comment per id, so trying
- * again after a save that did land changes nothing. An edit or a removal made meanwhile goes once the save has ended.
+ * A picture's comments, and those on a message's words, between their press and the thread's record of them: saving,
+ * held for the linked computer, or not saved. No box holds their words any more, so they are kept here whatever is open
+ * (heldComments.ts, under the thread: a reload in this tab keeps them), and every place that shows the thread's comments
+ * shows them among the saved ones (`useThreadComments`). Each keeps one annotation id for its life: the store there keeps
+ * one comment per id, so trying again after a save that did land changes nothing. An edit or a removal made meanwhile
+ * goes once the save has ended.
  * One not saved holds back only the Send it belongs to (`saveFirst`), where the person sees it and can remove it.
  */
 import { useEffect, useMemo, useSyncExternalStore } from 'react';
