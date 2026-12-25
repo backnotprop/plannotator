@@ -25,6 +25,7 @@ import type { InboxAgentMove, InboxAgentMoved, InboxCloudProvider } from "./inbo
 import type { InboxSwarmRecord, InboxThreadSwarm } from "./inbox-swarm-types";
 import type { InboxCard } from "./inbox-cards";
 import type { InboxCloudWake } from "./inbox-cloud";
+import type { InboxSessionStuck } from "./inbox-session-stuck";
 import { isInboxStartInOwn, type InboxOwnRunLink, type InboxStartInOwn } from "./inbox-own-start";
 import type { InboxSteps } from "./inbox-steps";
 import type { ArtifactAction } from "./artifact-action";
@@ -2966,6 +2967,13 @@ export interface InboxListRow extends InboxThreadSummary {
    * host that can tell: a waking connection, not heard from past the grace). Never in Quiet. Absent otherwise.
    */
   session_ended?: boolean;
+  /**
+   * The person's reply was delivered and its session has not answered, and by what its connection says it will not on
+   * its own (core inbox-session-stuck.ts): a safety check stopped its turn, no turn started, a prompt waits in its
+   * terminal, it ended, or (said only on the thread) it has worked for a long time. Decided by the Inbox that owns the
+   * session. Absent otherwise, with `session_ended`, and from an older Inbox.
+   */
+  session_stuck?: InboxSessionStuck;
   /**
    * Moves when a decision of the thread moves, in anything its card shows; "" when none waits. A window reads
    * `/decisions` again only for this. Absent with no question, and from an older Inbox.

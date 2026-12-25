@@ -188,6 +188,7 @@ import { parseQuestionAnswer, QUESTION_ANSWER_FIELDS, type QuestionAnswer, type 
 import { answerFilesForAgent, answerFilesPending, answerFileUploads, sentAnswerFiles, withAnswerFiles } from "./answer-files";
 import { isInboxCloudAuthor, isInboxCloudHost, isInboxCloudSession, type InboxCloudWake } from "@plannotator/core/inbox-cloud";
 import type { InboxLineBy, InboxQuestionSummary, InboxT3WaitReason } from "@plannotator/core/inbox-types";
+import type { InboxSessionStuck, InboxSessionStuckKind } from "@plannotator/core/inbox-session-stuck";
 import { grillMeTipAnswered } from "./grill-me-tip";
 import { INBOX_HABIT_DAYS, inboxHabitAnswered } from "./habit";
 import { INBOX_ASSISTANT_WAITING_HOST, INBOX_CODEX_HOST, INBOX_T3_HOST, isInboxT3WaitReason, isT3ThreadId } from "@plannotator/core/inbox-types";
@@ -1023,6 +1024,11 @@ export interface InboxDeliveryPresence {
    * longer paired): nothing will send it a reply later (`owedToAnother`). Absent: never.
    */
   wakeGone?(session: string): boolean;
+  /**
+   * Whether the session a reply was delivered to (at `deliveredAt`, ms) is stuck: it has not answered and by what its
+   * connection says will not on its own (core inbox-session-stuck.ts). Null: not, or not known here. Absent: never.
+   */
+  sessionStuck?(session: string, deliveredAt: number): { kind: InboxSessionStuckKind; since: number } | null;
   /** The sessions this one stands in for: its conversation continues them, and they are not live. Absent: none. */
   standsInFor?(session: string): readonly string[];
 }
@@ -5156,9 +5162,25 @@ export class InboxStore {
     const section = inboxSectionOf({ ...(sentNotLook && unseen > 0 ? { ...facts, sent: null } : facts), ...(unplaced ? { unplaced } : {}) });
     // In New only for the person's own unsent words or comments, or a guided review not answered: not bold.
     const shownOnly = inboxRowShownOnly(section, unseen, facts.answered_not_sent, unsent, f.guideUnanswered);
-    const row: InboxListRow = { ...facts, ...(sessionEnded && section !== "quiet" ? { session_ended: true } : {}), section, unread: inboxRowUnread(section, unseen, shownOnly) };
+    // "Session ended" says it already where it shows; elsewhere the delivered reply's own reading stands.
+    const sessionStuck = sessionEnded && section !== "quiet" ? null : this.rowStuck(root, lastReal);
+    const row: InboxListRow = { ...facts, ...(sessionEnded && section !== "quiet" ? { session_ended: true } : {}), ...(sessionStuck ? { session_stuck: sessionStuck } : {}), section, unread: inboxRowUnread(section, unseen, shownOnly) };
     if (keyed && (f.decide || row.questions.open || row.questions.picked || row.questions.staged)) row.decide_key = this.decideKey(row, f);
     return row;
+  }
+
+  /**
+   * The row's "Not answering" (`session_stuck`): the person's reply is the thread's latest real message, its session's
+   * connection took it as a turn (a delivery, not an agent's own read past it), the thread is open, and that session's
+   * connection says it is stuck (`InboxDeliveryPresence.sessionStuck`). The session wrote nothing after it: it is last.
+   */
+  private rowStuck(root: InboxRowMessage, last: InboxRowMessage): InboxSessionStuck | null {
+    const delivery = last.delivery;
+    const ask = this.deliveryPresence?.sessionStuck;
+    if (!ask || root.resolved_at !== null || last.author.kind !== "person" || !delivery || delivery.read_by || !delivery.at) return null;
+    const at = Date.parse(delivery.at);
+    const stuck = Number.isFinite(at) ? ask(delivery.session, at) : null;
+    return stuck ? { kind: stuck.kind, message_id: last.id, host: delivery.host, session: delivery.session, since: new Date(stuck.since).toISOString() } : null;
   }
 
   private decideKey(row: InboxListRow, f: InboxThreadFacts): string {
@@ -5265,6 +5287,7 @@ export class InboxStore {
       noTurn: noted("noTurn", bound(presence.noTurn)),
       autoSendAfterMs: memo.autoSendAfterMs,
       waitOf: noted("waitOf", bound(presence.waitOf)),
+      sessionStuck: noted("sessionStuck", bound(presence.sessionStuck)),
     };
   }
 

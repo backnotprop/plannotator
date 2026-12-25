@@ -7427,6 +7427,8 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
     waitOf: live.waitOf,
     // A reply to a T3 thread or a cloud agent waits for it, against other agents' reads, until that wake knows it gone.
     wakeGone: (session) => t3Wake.gone(session) || cloudWake.status(session) === "dead",
+    // A delivered reply whose session will not answer on its own (core inbox-session-stuck.ts): the row's "Not answering".
+    sessionStuck: live.sessionStuck,
     standsInFor: live.inheritedBy,
   });
   // A session's turn starting or ending, its connection going away, or an asker grace running out moves a

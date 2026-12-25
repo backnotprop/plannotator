@@ -102,6 +102,7 @@
     "./inbox-search": "./inbox-search.ts",
     "./inbox-folding": "./inbox-folding.ts",
     "./inbox-last-sent": "./inbox-last-sent.ts",
+    "./inbox-session-stuck": "./inbox-session-stuck.ts",
     "./inbox-looks": "./inbox-looks.ts",
     "./inbox-approvals": "./inbox-approvals.ts",
     "./inbox-reply-quote": "./inbox-reply-quote.ts",
