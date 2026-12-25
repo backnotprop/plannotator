@@ -92,6 +92,9 @@ import {
   inboxToolCall,
   inboxResultWithNote,
   inboxToolCallParams,
+  INBOX_CALL_TIMEOUT_MS,
+  inboxKeyedCall,
+  inboxNoAnswerText,
   inboxToolResultText,
   inboxToolsWithStyle,
   inboxWritingStyleOfConfigText,
@@ -1456,11 +1459,12 @@ export function inboxReleaseArgv(dir: string, claimant: string): string[] {
   return shellArgv('inbox-release', INBOX_RELEASE_SCRIPT, 'plannotator-inbox-release', [dir, claimant])
 }
 
-async function mcpCall(host: Host, port: number, method: string, params: Record<string, unknown>): Promise<{ result?: unknown; error?: { message?: string } } | null> {
+async function mcpCall(host: Host, port: number, method: string, params: Record<string, unknown>, timeoutMs?: number): Promise<{ result?: unknown; error?: { message?: string } } | null> {
   const response = await host.fetch(`http://127.0.0.1:${port}/mcp`, {
     method: 'POST',
     headers: { 'content-type': 'application/json', accept: 'application/json, text/event-stream' },
     body: JSON.stringify({ jsonrpc: '2.0', id: 1, method, params }),
+    ...(timeoutMs !== undefined ? { timeoutMs } : {}),
   })
   return mcpAnswerOfResponse(response.status, response.text)
 }
@@ -2010,6 +2014,7 @@ export class InboxLink {
     }
     const running = await this.ensureRunning()
     if ('error' in running) return { deny: running.error }
+    const keyed = inboxKeyedCall(call.name, call.arguments, this.host.randomHex(16))
     let answer: Awaited<ReturnType<typeof mcpCall>>
     try {
       // This session's wake delivers the reply as a turn: the send tools say to end the turn. Without the wake
@@ -2017,11 +2022,12 @@ export class InboxLink {
       const wakes = this.options.wake !== false
       // Which subagent made the call: what is only for the session is not told to it, and while the Inbox shows them its words carry its name. Signed by the session as before.
       const subagent = subagentId ? await this.subagents.who(subagentId) : null
-      answer = await mcpCall(this.host, running.port, 'tools/call', inboxToolCallParams(call, { wakes, ...(workingFolder ? { workingFolder } : {}), ...(subagent ? { subagent } : {}) }))
-    } catch (error) {
-      return { deny: `The Plannotator Inbox did not answer (${error instanceof Error ? error.message : String(error)}).` }
+      const params = inboxToolCallParams({ name: call.name, arguments: keyed.args }, { wakes, ...(workingFolder ? { workingFolder } : {}), ...(subagent ? { subagent } : {}) })
+      answer = await mcpCall(this.host, running.port, 'tools/call', params, INBOX_CALL_TIMEOUT_MS)
+    } catch {
+      return { deny: inboxNoAnswerText(keyed.key) }
     }
-    if (!answer) return { deny: 'The Plannotator Inbox gave an answer this session could not read.' }
+    if (!answer) return { deny: inboxNoAnswerText(keyed.key) }
     if (answer.error) {
       const message = answer.error.message ?? 'unknown error'
       // An action this Inbox lost (a downgrade since session start).

@@ -21,6 +21,8 @@ const ownsEscape = (from: Element | null) => isEditableTarget(from) || !!from?.c
   || [...document.querySelectorAll('dialog[open], [aria-modal="true"]')].some(layer => !layer.closest('.ib-review-window'));
 const initial = () => ({ open: false, order: [] as string[], place: 'queue' as Place, drafts: new Map<string, ReviewDraft>() });
 
+const noOpen = () => {};
+
 export function useReview(coordinator: InboxCoordinator | null, chat: InboxThread, host?: ThreadSlotHost, parked = false) {
   const id = coordinator?.id;
   const [owner, setOwner] = useState(id);
@@ -32,7 +34,7 @@ export function useReview(coordinator: InboxCoordinator | null, chat: InboxThrea
   const active = live && session.open;
   const rows = host?.review?.rows ?? emptyRows;
   const summary = host?.review?.summary;
-  const queue = useDecisionQueue(live && (active || !summary), active, rows, () => {});
+  const queue = useDecisionQueue(live && (active || !summary), active, rows, noOpen, host?.review?.back);
   const members = useMemo(() => new Set(!live ? [] : [chat.thread_id, ...(coordinator?.managed ?? []).filter(t => !t.released_at).map(t => t.thread_id)]), [coordinator, chat.thread_id, live]);
   const index = queue.decisionQueue?.items ?? summary;
   const questions = useMemo(() => live ? index?.filter(q => members.has(q.thread.id)).length ?? 0 : 0, [live, index, members]);

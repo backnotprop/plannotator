@@ -12,6 +12,7 @@ import { describe, expect, test } from 'bun:test';
 import type { InboxListRow, InboxListSection } from '@plannotator/core/inbox-types';
 import { inboxApi } from './api';
 import { archiveLeave, keepLeft, leftOnBack, noticeLatest, rowsBack } from './archiveLeave';
+import { InboxHeldError } from './outboxReceipt';
 import { archiveWrites } from './archiveWrites';
 import { bulkWrites, type BulkHost } from './bulkWrites';
 import { heldNotice, settleOwn } from './held';
@@ -226,6 +227,36 @@ function single(route: { thread?: string | null }) {
 }
 
 describe('Archive, one thread (the thread’s ⋯ and foot, a row’s menu and swipe, Shift+E)', () => {
+  test('held for a computer that is away: the row stays gone, and the toast says what it waits for, with Undo', async () => {
+    const w = single({ thread: null });
+    const held = new InboxHeldError({} as never, { name: 'MacBook', state: 'offline' } as never);
+    await withResolve(async () => Promise.reject(held), async () => {
+      expect(await w.archive('w2', 'w2', true)).toBe(true);
+      await flush();
+      expect(order(w.s.ref.current)).toEqual(['waiting:w1,w3', 'quiet:q1']);
+      expect(w.errors).toEqual([]);
+      expect(w.toasts[0]!.detail).toEndWith('when MacBook is back');
+      w.toasts[0]!.onUndo!();
+      await flush();
+      expect(order(w.s.ref.current)).toEqual(order(list()));
+    });
+  });
+
+  test('an agent wrote there just before it landed: the row is back, the thread stays open, and the toast is no "Archived"', async () => {
+    const w = single({ thread: 'w2' });
+    const fetched = globalThis.fetch;
+    globalThis.fetch = (async () => Response.json({ thread: {}, skipped: 'thread_moved_on' })) as unknown as typeof fetch;
+    try {
+      expect(await w.archive('w2', 'w2', true)).toBe(false);
+      await flush();
+    } finally {
+      globalThis.fetch = fetched;
+    }
+    expect(order(w.s.ref.current)).toEqual(order(list()));
+    expect(w.toasts).toEqual([]);
+    expect(w.errors).toMatchObject([{ code: 'thread_moved_on' }]);
+  });
+
   test('the row is gone before the write answers; the open thread closes once it lands; Undo brings the row back and opens nothing', async () => {
     const w = single({ thread: 'w2' });
     let land!: () => void;

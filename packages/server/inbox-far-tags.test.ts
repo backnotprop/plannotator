@@ -17,7 +17,8 @@ import { InboxError } from "@plannotator/shared/inbox/schema";
 import { InboxStore } from "@plannotator/shared/inbox/store";
 import { createInboxFarTags, FAR_AGENT_REPLY_ROUTE, FAR_TAGGABLE_ROUTE, FAR_WAKE_ROUTE, TAG_ACROSS_MARK, type FarReplyInput } from "./inbox-far-tags";
 import { createInboxFarWakes, farWakeCommand } from "./inbox-far-wakes";
-import { farAgentReply } from "./inbox-mcp-far-reply";
+import { farThreadRead } from "./inbox-mcp-far-read";
+import { farAgentReply, heldFarReplies } from "./inbox-mcp-far-reply";
 import type { OutboxEntry } from "./inbox-outbox";
 import type { PeerLink } from "./inbox-peer-link";
 
@@ -387,4 +388,34 @@ test("a reply too big to send to the agent's computer stays owed when a later on
   far.delivered(LAPTOP, { reply_id: small.id, id: small.id, session: FAR });
   expect(store.message(small.id)?.delivery).toBeTruthy();
   expect(store.pendingReplies(FAR).map((m) => m.id)).toContain(big.id);
+});
+
+test("a message its thread's computer has not taken yet shows to its sender in read_thread, also while that computer is away", async () => {
+  const entry = (session: string, body: string) => ({ route: FAR_AGENT_REPLY_ROUTE, machine: STUDIO, state: "queued", thread: MSG(0), queued_at: "2026-12-24T20:28:44.000Z", body: { session, args: { body, reply_to: MSG(1) } } }) as unknown as OutboxEntry;
+  const pending = [entry(FAR, "The order holds."), entry("ses_other", "Someone else's words.")];
+  let away = true;
+  const context = {
+    store: { message: () => undefined },
+    baseUrl: () => "http://laptop/",
+    heldFarReplies: (ids: readonly string[], session: string) => heldFarReplies(pending, () => "Studio", ids, session),
+    readOnMachine: async () => {
+      if (away) throw new InboxError("machine_offline", "Studio is asleep or offline.");
+      return { machine: STUDIO, name: "Studio", answer: { thread_id: MSG(0), full: { messages: [] } } };
+    },
+  } as unknown as Parameters<typeof farThreadRead>[0];
+  const line = 'Waiting for Studio, not in the thread yet: your message "The order holds.". It is sent by itself; don\'t send it again.';
+  await expect(farThreadRead(context, { message_id: MSG(1), agent_session: FAR })).rejects.toMatchObject({ code: "machine_offline", message: `Studio is asleep or offline.\n${line}` });
+  away = false;
+  const read = await farThreadRead(context, { thread_id: MSG(0), agent_session: FAR });
+  expect(read!.content[0]!.text).toEndWith(`\n${line}`);
+  expect(read!.structuredContent).toMatchObject({ waiting: [{ body: "The order holds." }] });
+  // Given up: why, and how to send it again; also once that computer is no longer linked and nothing answers for it.
+  Object.assign(pending[0]!, { state: "parked", left: true, errors: 5, asked: { key: "k1", body: "" } });
+  const lost = 'Not delivered: your message "The order holds.". Studio answered with an error 5 times, so it is not sent any more. It may have arrived. To send it again, send it unchanged with idempotency_key k1. With that key it is never posted twice.';
+  const parked = await farThreadRead(context, { thread_id: MSG(0), agent_session: FAR });
+  expect(parked!.content[0]!.text).toEndWith(`\n${lost}`);
+  expect(parked!.structuredContent).toMatchObject({ not_delivered: [{ body: "The order holds.", idempotency_key: "k1" }] });
+  await expect(farThreadRead({ ...context, readOnMachine: async () => null }, { thread_id: MSG(0), agent_session: FAR })).rejects.toMatchObject({ code: "thread_not_found", message: expect.stringContaining(lost) });
+  pending.length = 0;
+  expect((await farThreadRead(context, { thread_id: MSG(0), agent_session: FAR }))!.content[0]!.text).not.toContain("Waiting for");
 });
