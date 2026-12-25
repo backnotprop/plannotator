@@ -16,6 +16,7 @@ import { useHighlightCopy } from '../utils/highlightCopy';
 import { alignedColumns } from '../utils/codeHighlight';
 import { findCodeLineElement, scrollCodeLineIntoView, whenCodeLineRendered, whenCodeLineScrolls } from '../utils/codeLineScroll';
 import { hashDraftScope } from '../utils/draftScopeHash';
+import { moveCommentBoxDraft } from '../utils/commentDraftStore';
 import { usePrefersReducedMotion } from '../hooks/usePrefersReducedMotion';
 
 const prefersReducedMotion = (): boolean =>
@@ -594,6 +595,8 @@ const FOLD_GUTTER_CSS = `
 
 export interface CodeFileViewProps {
   filepath: string;
+  /** Which of the host's files this is: two with the same name and contents keep their unsent words apart. */
+  draftScope?: string;
   contents: string;
   line?: number;
   lineEnd?: number;
@@ -762,6 +765,7 @@ export interface CodeFileTokenTarget {
  */
 export const CodeFileView: React.FC<CodeFileViewProps> = ({
   filepath,
+  draftScope,
   contents,
   line,
   lineEnd,
@@ -1058,6 +1062,10 @@ export const CodeFileView: React.FC<CodeFileViewProps> = ({
   ) => {
     const start = Math.min(range.start, range.end);
     const end = Math.max(range.start, range.end);
+    const unscoped = `code-file:${filepath}:${hashDraftScope(contents)}:${start}-${end}`;
+    const draftKey = draftScope ? `code-file:${draftScope}:${unscoped}` : unscoped;
+    // Words kept over an update from before the scope was in the key.
+    moveCommentBoxDraft(unscoped, draftKey);
     setPendingComment({
       range: { start, end },
       ...(initialText !== undefined ? { initialText } : {}),
@@ -1068,9 +1076,9 @@ export const CodeFileView: React.FC<CodeFileViewProps> = ({
       // The path alone is not the file: the Inbox passes a basename, so two
       // threads' `index.ts` would share a draft. The contents hash, taken only
       // when the composer opens, keeps one draft per file and range.
-      draftKey: `code-file:${filepath}:${hashDraftScope(contents)}:${start}-${end}`,
+      draftKey,
     });
-  }, [contents, filepath, relativePath]);
+  }, [contents, draftScope, filepath, relativePath]);
 
   // A comment put back by the host: the composer opens on its lines once the
   // first of them is drawn (each request once).

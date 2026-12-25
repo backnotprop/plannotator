@@ -92,7 +92,8 @@ function putBack(text: string): boolean {
   }
   return true;
 }
-onTakenOver(STORED, (_, text) => putBack(text));
+// An open box writes its own words over its draft at the next key: a closed tab's wait until it closes.
+onTakenOver(STORED, (_, text) => !document.querySelector('[data-comment-popover] textarea') && putBack(text));
 
 /** Once, as the window loads. */
 export function keepBoxDraftsOverReload(): void {
