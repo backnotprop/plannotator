@@ -19,7 +19,7 @@ import type { FilmStageHandle } from './media-viewer/FilmStage';
 import { growFrom } from './media-viewer/openMotion';
 import { SentComments, type SentComment } from './media-viewer/SentComments';
 import { ImageZoomStage, type ImageZoomStageHandle, type WheelHintGate, type ZoomDraw, type ZoomMode } from './ImageZoomStage';
-import { aroundPin, canPanToward, type NaturalBox, type ZoomSize, type ZoomViewport } from './imageZoom';
+import { aroundPin, canPanToward, imageFitAxis, type NaturalBox, type ZoomSize, type ZoomViewport } from './imageZoom';
 import { useIsMobile } from '../hooks/useIsMobile';
 import { useSwipeStep } from '../hooks/useSwipeStep';
 import type { LightboxAction, LightboxImage } from './lightboxImages';
@@ -241,6 +241,8 @@ export const ImageLightbox: React.FC<{
   const stepping = !!list && (list.length > 1 || gone);
   const [zoomMode, setZoomMode] = useState<ZoomMode>('fit');
   const [scale, setScale] = useState<number | null>(null);
+  /** A very tall or very wide picture shown whole, by the zoom control, instead of the way it reads. */
+  const [whole, setWhole] = useState(false);
   const [peekOpen, setPeekOpen] = useState(false);
   const [endNote, setEndNote] = useState<string | null>(null);
   const [announced, setAnnounced] = useState('');
@@ -595,6 +597,7 @@ export const ImageLightbox: React.FC<{
     // when it had focus (its scroll keys, and Tab staying inside the dialog).
     refocusStage.current = !!stageRef.current?.element && document.activeElement === stageRef.current.element;
     setOpenKey(keys[next]!);
+    setWhole(false);
     setZoomMode('fit');
     setScale(null);
     setDims(null);
@@ -971,12 +974,20 @@ export const ImageLightbox: React.FC<{
     overlayRef.current?.setAttribute('data-leaving', '');
     back.onfinish = back.oncancel = () => onCloseRef.current();
   };
+  const shape = current.size ?? dims;
+  const reads = shape && !film && !current.stage ? imageFitAxis(shape, phone) : 'contain';
+  const fitAxis = whole ? 'contain' : reads;
+  const shownWhole = zoomMode === 'fit' && fitAxis === 'contain';
+  const fitWhole = () => {
+    setWhole(true);
+    setZoomMode('fit');
+  };
   const besideCloses = (!stepping || closeBeside) && !drawing && !hasPending;
   const Film = filmStage?.FilmStage;
   const menu = film ? null : (
     <MoreMenu trigger={{ className: round(), icon: <FilmIcon name="more" /> }} actions={current.actions}>
       {(close) => (
-        <MenuRow attributes={{ 'data-lightbox-fit': '' }} onSelect={() => { close(); setZoomMode((m) => (m === 'fit' ? 'actual' : 'fit')); }}>
+        <MenuRow attributes={{ 'data-lightbox-fit': '' }} onSelect={() => { close(); if (zoomMode === 'fit') setZoomMode('actual'); else fitWhole(); }}>
           {zoomMode === 'fit' ? 'Actual size' : 'Fit'}
         </MenuRow>
       )}
@@ -1054,6 +1065,7 @@ export const ImageLightbox: React.FC<{
               description={drawing ? 'Click to pin a comment, or drag to mark an area. Or frame the spot with Actual size and the scroll keys, then press Enter to comment on what is on screen.' : undefined}
               mode={zoomMode}
               onModeChange={setZoomMode}
+              fitAxis={fitAxis}
               onScaleChange={setScale}
               onImageLoad={setDims}
               inset={phone ? undefined : { x: 0.88, y: 1 }}
@@ -1141,8 +1153,8 @@ export const ImageLightbox: React.FC<{
           </div>
           <span className="flex-1" />
           <div className="pointer-events-auto flex flex-none items-center gap-2">
-            {scale !== null && zoomMode !== 'fit' && !film && (
-              <button type="button" className={`${round()} px-3.5`} onClick={() => setZoomMode('fit')} aria-label={`Zoom ${Math.round(scale * 100)}%, back to Fit`} data-lightbox-zoom="">
+            {scale !== null && !film && (!shownWhole || reads !== 'contain') && (
+              <button type="button" className={`${round()} px-3.5`} onClick={shownWhole ? () => setWhole(false) : fitWhole} aria-label={`Zoom ${Math.round(scale * 100)}%, ${shownWhole ? 'back to reading size' : 'fit the whole picture'}`} data-lightbox-zoom="">
                 {Math.round(scale * 100)}%
               </button>
             )}
