@@ -10,6 +10,7 @@ import { registerRefCardProvider } from '@plannotator/ui/utils/refCardProviders'
 import { setExcalidrawDrawing } from '@plannotator/ui/utils/excalidraw';
 import { xProfileCardProvider } from '@plannotator/ui/utils/xProfileCards';
 import { inboxApi, REF_CARD_READ_MS, signalWithin } from './api';
+import { keepBoxDraftsOverReload } from './boxDraftsReload';
 import { fetchScopedSkillCatalog } from './data/skillScope';
 import { inboxImageSrcResolver } from './images';
 import { inboxUrl } from './inboxUrl';
@@ -27,6 +28,7 @@ import { inboxServerSync } from './theme';
 // Inbox does not have, so the composer says so instead of posting nowhere.
 // The text size and font this browser last showed, on the document before the first render (textSize.ts, inboxFont.ts).
 applyRememberedTextSize();
+keepBoxDraftsOverReload();
 applyRememberedFont();
 
 configurePlannotatorUI({
