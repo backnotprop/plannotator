@@ -1146,7 +1146,7 @@ test.skipIf(!hasDom)('Send, then close while the answer is still saving: the thr
   // Nothing replaces it with a Send's line (that answer is not a draft in the thread).
   await sleep(600);
   expect(toasts()).toHaveLength(1);
-  expect(toasts()[0]!.textContent).toContain('Pick not saved.');
+  expect(toasts()[0]!.textContent).toContain('Pick not saved yet.');
   expect(toasts()[0]!.textContent).not.toContain('A reply was not sent');
   expect(toasts()[0]!.querySelector('[data-toast-action]')?.textContent?.trim()).toBe('Open the thread');
   expect(replies()).toHaveLength(0);

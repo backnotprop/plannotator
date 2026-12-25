@@ -133,6 +133,21 @@ The release is driven by the same selectors and routes as this build. When one o
 
 `bun scripts/inbox-perf/start.ts --root <seed root> --far <smaller seed root>` starts one sandboxed Inbox as an update does and measures each of its first `--minutes` (15) from the process's first moment: time blocked, longest block, when the list first answered, and what the index and compaction children did. `--index older` (the default) leaves another version's saved index on disk, `own` this build's, `none` none. Seed it with `--preset lopsided`, the shape months of use leave: most of the history in one project, a 2,000-message thread, about 90 MB of typed answers, 810 ghost-thread messages nobody took. The even `huge` preset hides what such a store does and overstates per-launch work.
 
+## Compaction's memory
+
+```sh
+bun scripts/inbox-perf/compact-memory.ts make 130 /tmp/compact-130   # 40, 40-agents or 130
+bun scripts/inbox-perf/compact-memory.ts run /tmp/compact-130
+```
+
+One `inbox-compact` child, start to end (2026-12-25, #6398; 16-core cloud machines, 32 GB, Bun 1.4.4, one run each, before and after on two machines of the same size):
+
+| History | Before | One value at a time |
+| --- | --- | --- |
+| `40`: 38 MB of messages, at most 5 agent sessions in a thread | 776 MB, 10 s | 321 MB, 4 s |
+| `40-agents`: 36 MB, threads of 1,800 messages and 80 sessions, 1,100 and 44 | 7,038 MB, 26 s | 355 MB, 7 s |
+| `130`: 124 MB, 375 sessions, 80 and 44 in two threads | 4,344 MB, 49 s | 718 MB, 23 s |
+
 ## The upload sweep
 
 ```sh
