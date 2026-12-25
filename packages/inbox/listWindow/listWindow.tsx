@@ -366,6 +366,8 @@ function makeWindow(body: RefObject<HTMLElement | null>) {
       // Past an end the browser is bouncing, and comes back to it by itself.
       if (writes && !(hold === 'top' && root.scrollTop <= 0)) write(root, hold === 'end' ? lastTop(root) : to);
     }
+    // Archived beside its thread, before that closes: the next one is what the closing holds.
+    if (lastOpen) lastOpen = orNext(lastOpen, one.was) ?? lastOpen;
     was = now;
     reader = read(root);
     // The pixel written is up to half a pixel off: the next change starts from the place meant, or the two would add up.
