@@ -327,6 +327,8 @@ export interface DeliveryLineInput {
   askerEnded?: { name: string } | null;
   /** Delivered, but what settled it was another agent's read: that agent's name ("Read by Claude Code, 6:25 PM"). */
   readBy?: string | null;
+  /** It answers a super thread's event, so no agent gets it (`INBOX_FEED_REPLY_TEXT`). */
+  feed?: boolean;
   /** A message addressed to a session that stopped before it took it (compose). */
   undelivered?: { host: string; /** A message the Inbox assistant could not place: no session was ever to take it. */ assistant?: boolean } | null;
   /** Its session's connection took it and stopped while delivering it (the sessions route's `asker.stuck`). */
@@ -358,6 +360,9 @@ export interface DeliveryLineInput {
 /** The line under a message the Inbox assistant could not place. */
 export const INBOX_ASSISTANT_LEFT_TEXT = 'Not sent to an agent yet. Send it to a session.';
 
+/** The line under a reply to a super thread's event sent with no agent chosen: a feed reads nothing. */
+export const INBOX_FEED_REPLY_TEXT = 'Saved in this thread. No agent gets it.';
+
 export function deliveryLine(input: DeliveryLineInput): DeliveryLine {
   const { name } = input;
   // The state is the shared rule's (packages/core/inbox-delivery.ts, through @plannotator/core/inbox-types), which also decides the list row's glyph.
@@ -388,6 +393,7 @@ export function deliveryLine(input: DeliveryLineInput): DeliveryLine {
     name,
     at: input.deliveredAt,
     readBy: input.readBy,
+    feed: input.feed,
     time: input.time,
     undeliveredHost: input.undelivered?.host ?? name,
     endedName: input.askerEnded?.name ?? name,
@@ -423,6 +429,8 @@ export function deliveryText(
     undeliveredHost: string;
     /** Delivered by another agent's read: its name. */
     readBy?: string | null;
+    /** It answers a super thread's event: no agent gets it. */
+    feed?: boolean;
     endedName: string;
     /** It waits on a busy session (approval "inbox-busy-agent-reply"): "Undelivered 3 min · …". */
     wait?: DeliveryLine['wait'];
@@ -454,6 +462,7 @@ export function deliveryText(
     case 'ended':
       return `Saved for ${words.endedName}. That session has ended; it gets this only if it's resumed.`;
     case 'reads':
+      if (words.feed) return INBOX_FEED_REPLY_TEXT;
       return `Saved for ${name}. It sees it when it next reads this thread.`;
     case 'sending_now':
       if (words.wait && inboxNotTakenYet(words.wait, words.now ?? Date.now())) return notTakenText(words.wait, name, words.now ?? Date.now());

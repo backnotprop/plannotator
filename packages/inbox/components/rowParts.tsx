@@ -180,7 +180,8 @@ export function BadgeWords({ row, id }: { row: InboxListRow; id: string }) {
 /**
  * The subject cell's words. A row keeps its own subject: the delivery glyph
  * by its time says where the person's reply is (approval "inbox-row-delivery").
- * An older Inbox sends no `delivery`: its Sent row says it in words instead.
+ * An older Inbox sends no `delivery`: its Sent row says it in words instead (not while an agent starts, when no
+ * Inbox sends one).
  */
 export function subjectOf(row: InboxListRow): string {
   return sentWordsOf(row) ?? row.subject ?? '(no subject)';
@@ -194,7 +195,7 @@ export function sentWordsOf(row: InboxListRow): string | null {
   if (!row.addressee && row.sent?.recipients?.length) return sentRecipientsWords(row.sent.recipients);
   // A Re-ask note waits on the agent to ask again (approval "inbox-reask"): its own words, beside the delivery tick.
   if (row.reask_pending) return reaskRowLine(rowRecipient(row), row.sent?.checked_at ?? null, row.sent?.wakes);
-  if (!row.addressee && !row.delivery) return sentRowLine(rowRecipient(row), row.sent?.wakes);
+  if (!row.addressee && !row.delivery && !row.run) return sentRowLine(rowRecipient(row), row.sent?.wakes);
   return null;
 }
 

@@ -5,9 +5,9 @@
  * session's, and a start that forgets the machine's last model and effort.
  */
 import { expect, test } from 'bun:test';
-import type { InboxComposeLaunch, InboxMessageWire, InboxThread } from '@plannotator/core/inbox-types';
+import type { InboxComposeLaunch, InboxMessageWire, InboxSuperEventMeta, InboxThread } from '@plannotator/core/inbox-types';
 import type { AskingSession } from './components/ReplyRoute';
-import { isStartRow, replyStartOf, replyStartsOf, savedResumeThere } from './thread/replyStart';
+import { eventStartOf, isStartRow, replyStartOf, replyStartsOf, savedResumeThere } from './thread/replyStart';
 
 const thread = { thread_id: 'm1', project: { id: 'prj_ledger', key: 'ledger', name: 'ledger', root: '/work/ledger', created_at: '' }, subject: null, thread_name: null, resolved_at: null, messages: [] } as InboxThread;
 const asking = (host: string, fromRoot?: string): AskingSession => ({
@@ -66,4 +66,39 @@ test('the saved line offers Resume only for an agent that adopts the ended sessi
   expect(savedResumeThere({ ...adopting, projects: [{ id: 'prj_ledger', name: 'ledger', root: '/work/ledger', exists: false }] }, thread, asking('opencode'))).toBe(false);
   // The reply list never has a Resume row: only the ended session's start row.
   expect(replyStartsOf(adopting, thread, asking('opencode')).start!.row.session).toBe('new:opencode');
+});
+
+// A super thread's event has no session to get the reply. The failures these catch: an agent started in a folder that
+// is not the event's repository, another project guessed, and a row from an Inbox that would refuse it.
+const eventThread = { ...thread, project: { id: 'prj_super', key: 'super', name: 'Super threads', root: '/data/inbox/super', created_at: '' } } as InboxThread;
+const event = (key: string, url?: string): InboxSuperEventMeta => ({ super_id: 'sch_1', source: 'github', key, grouping: 'per_item', ...(url ? { url } : {}) });
+const feedBlock = (over: Partial<InboxComposeLaunch> = {}) => block({ repos: { 'github.com/acme/billing': ['prj_billing'] }, ...over });
+
+test("a super thread's event: the first agent that machine can start, in the project on the event's repository", () => {
+  for (const at of [event('gh:acme/billing#42'), event('gh:acme/billing@3f2a'), event('gh:acme/billing:n:9'), event('composio:x', 'https://github.com/Acme/Billing/pull/42')]) {
+    const start = eventStartOf(feedBlock(), eventThread, at)!;
+    expect(start.row).toMatchObject({ label: 'New Pi session', start: { project: 'billing', asleep: false } });
+    expect(start.to).toEqual({ launch: { agent: 'pi', project_id: 'prj_billing' } });
+  }
+});
+
+test("a super thread's event with no project on its repository: a new scratch folder, never another project", () => {
+  const gone = feedBlock({ projects: [{ id: 'prj_billing', name: 'billing', root: '/work/billing', exists: false }] });
+  for (const start of [eventStartOf(feedBlock(), eventThread, event('gh:acme/billing-web#42')), eventStartOf(feedBlock(), eventThread, event('digest:7')), eventStartOf(gone, eventThread, event('gh:acme/billing#42'))]) {
+    expect(start!.row.start).toEqual({ project: 'scratch', asleep: false });
+    expect(start!.to).toEqual({ launch: { agent: 'pi', scratch: true } });
+  }
+});
+
+test("a super thread filed in a project: its own folder, unless another project is on the event's repository", () => {
+  expect(eventStartOf(feedBlock(), thread, event('digest:7'))!.to.launch.project_id).toBe('prj_ledger');
+  expect(eventStartOf(feedBlock(), thread, event('gh:acme/billing#42'))!.to.launch.project_id).toBe('prj_billing');
+});
+
+test("no row for a super thread's event: starting off, no agent, remotes unread or an older Inbox (no `repos`), or no event", () => {
+  const at = event('gh:acme/billing#42');
+  expect(eventStartOf(null, eventThread, at)).toBeNull();
+  expect(eventStartOf(feedBlock({ agents: [] }), eventThread, at)).toBeNull();
+  expect(eventStartOf(block(), eventThread, at)).toBeNull();
+  expect(eventStartOf(feedBlock(), eventThread, undefined)).toBeNull();
 });

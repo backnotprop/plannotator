@@ -454,6 +454,8 @@ export function createInboxLaunch(options: {
   displayFolder: (path: string) => string;
   /** When a session's subagent ended (ms); null while it goes on or is not known (inbox-subagents.ts). */
   subagentEndedAt?: (session: string, subagent: string) => number | null;
+  /** A project folder's repository (`inboxPullRepoKey`), null for none, undefined while its remote is still unread. */
+  repoOf?: (root: string) => string | null | undefined;
   /** Commands the person allowed, remembered as rule lines (inbox-permission-scope.ts). */
   rememberedPermissions?: { lines: () => readonly string[]; remember: (line: string) => void };
   readBody: (req: Request) => Promise<Record<string, unknown>>;
@@ -1476,7 +1478,9 @@ export function createInboxLaunch(options: {
       memo.waitedFromBefore = false;
     }
     const limitStalled = !!launch.boat && launch.limit_pause?.phase === "sending" && !live && !!memo.respawn && !respawning.has(launch.id);
-    const project = store.project(root.project_id)?.name ?? launch.folder;
+    // A feed's thread is in the feed's own hidden project: the line names the project the agent starts in.
+    const home = store.project(root.project_id);
+    const project = (home?.hidden ? store.projectByRoot(launch.folder) : null)?.name ?? home?.name ?? launch.folder;
     const last = state.lastAvailable;
     // A start the Inbox closed during (no session, no error, and none runs now): the host's own words, with Try again.
     const interrupted = launch.boat ? BOAT_START_CUT : host.interruptedStart;
@@ -4039,6 +4043,11 @@ ${result.text}`);
           return [{ agent: host.agent, name: host.name, scratch_trusted: host.trusts(root), ...(owner ? { untrusted: untrustedOf(host, owner.pick) } : {}), ...(choices ? { choices } : {}), ...(host.adopts && adoptable ? { adopts: true as const } : {}) }];
         }),
       );
+      // Which projects hold a repository, for a reply to a super thread's event; nothing until every remote was read, so
+      // the row never names a scratch folder for a repository that is here.
+      const remotes = projects.filter((p) => p.exists).map((p) => ({ id: p.id, repo: options.repoOf?.(p.root) }));
+      const repos: Record<string, string[]> | null = options.repoOf && remotes.every((p) => p.repo !== undefined) ? {} : null;
+      if (repos) for (const { id, repo } of remotes) if (repo) (repos[repo] ??= []).push(id);
       // Why the others can't start now, for a linked machine's window to say with this machine's name (remote launch).
       const notReady = named.flatMap((host, i) => {
         const last = answers[i];
@@ -4052,6 +4061,7 @@ ${result.text}`);
         agents: offered.flat(),
         projects,
         scratch: { root },
+        ...(repos ? { repos } : {}),
         clone: { into: defaultCloneInto() },
         ...(notReady.length > 0 ? { not_ready: notReady } : {}),
         drives: mounted.map((d) => ({ path: d.path, name: d.name, ...(d.network ? { network: true as const } : {}), ...(d.shortcut === false ? { shortcut: false as const } : {}) })),
