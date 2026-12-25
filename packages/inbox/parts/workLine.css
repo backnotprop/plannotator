@@ -51,6 +51,16 @@
 .ib-work-pair[data-goal] > span, .ib-work-pair[data-silent] > span { flex: none; min-height: 21px; }
 .ib-work-goal + .ib-work-activity { padding-inline-start: 21px; }
 .ib-work-pair[data-goal] .ib-work-window { color: var(--muted-foreground); }
+/* An ordinary thread's foot: the activity, its time beside it, and with a checklist both lines in the height of one, so
+   nothing moves when steps come or go. */
+.ib-pane:not([data-co-chat]) .ib-work-pair:is([data-goal], [data-silent]) { min-height: 32px; justify-content: center; padding-block: 0; }
+.ib-pane:not([data-co-chat]) .ib-work-pair[data-goal] > span { min-height: 16px; line-height: 16px; }
+.ib-pane:not([data-co-chat]) .ib-work-activity { gap: 8px; }
+.ib-pane:not([data-co-chat]) .ib-work-window { display: grid; flex: 0 1 auto; height: auto; }
+.ib-pane:not([data-co-chat]) .ib-work-window > span { position: static; grid-area: 1 / 1; min-width: 0; line-height: inherit; }
+.ib-pane:not([data-co-chat]) .ib-work-window > .ib-work-previous { width: 0; min-width: 100%; }
+.ib-pane:not([data-co-chat]) .ib-work-meta { color: var(--muted-foreground); }
+.ib-pane:not([data-co-chat]) .ib-rstop:not(:empty) + .ib-work-line .ib-work-goal + .ib-work-activity { padding-inline-start: 0; }
 @container (max-width: 480px) {
   .ib-work-pair { min-height: 40px; }
   .ib-work-pair[data-goal] { padding: 3px 4px; }

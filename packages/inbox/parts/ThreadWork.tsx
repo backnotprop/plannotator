@@ -9,6 +9,7 @@ import { isWorking } from './sharedActivity';
 import { WorkLine, type WorkLineProps } from './WorkLine';
 import { SubagentWords, subagentsAlso } from './SubagentWords';
 import { StepsButton, type StepsButtonProps } from '../steps/StepsButton';
+import { stepsBeforeTurn } from '../steps/model';
 
 interface ThreadWork {
   threadId: string;
@@ -61,27 +62,39 @@ export function useThreadWork({ threadId, machine, feed, hidden, inFoot, launche
     return drawn(props);
   }
 
+  /** The run the foot's line draws. While its subagents work here, the agent's own line speaks only for a run the Inbox
+   * started (it carries their actions too). A `quiet` run works in other threads as well: no line, so no Stop beside it. */
+  const lineRun = (launch: InboxRun | null) => (launch?.quiet && !coordinator ? null : launch ?? (subs ? null : outside));
+  /** The lists that head the work, the turn's own first; none when every one was over before the turn began. */
+  function heading(lists: StepsButtonProps['lists'], run: InboxRun) {
+    if (coordinator) return lists;
+    const old = lists.filter(list => stepsBeforeTurn(list, run.since));
+    return old.length === lists.length ? [] : [...lists.filter(list => !old.includes(list)), ...old];
+  }
+
   function drawn({ stop, waiting = null, empty = null, ...line }: StripProps) {
-    // While its subagents work here, the agent's own line speaks only for a run the Inbox started (it carries their actions too).
-    const now = subs ? line.run : line.run ?? outside;
+    const now = lineRun(line.run);
     if (now) lastRun.current = { thread: threadId, run: now };
     const run = now ?? (coordinator && panelIn === threadId && lastRun.current?.thread === threadId ? lastRun.current.run : null);
     if (!run && !line.pending && !(coordinator && workers) && !waiting) return empty;
     return (
       <div className="ib-work-strip" data-work-strip="" data-work-sending={line.pending ? '' : undefined}>
+        {stop && run && line.run && <RunStopSlot slot={stop} />}
         {waiting && !line.pending ? (
           <span className="ib-work-line" data-work-waiting="" role="status">
             <span className="ib-work-pair"><span className="ib-work-activity"><span className="ib-work-dot" />{waiting}</span></span>
           </span>
-        ) : (run || line.pending || live) && <WorkLine {...line} run={run} workers={switchOn ? live : undefined} machine={machine} onPanelOpen={coordinator ? onPanelOpen : undefined} />}
+        ) : (run || line.pending || live) && <WorkLine {...line} lists={run ? heading(line.lists, run) : line.lists} run={run} workers={switchOn ? live : undefined} machine={machine} onPanelOpen={coordinator ? onPanelOpen : undefined} />}
         {workers && coordinator && <Subagents threadId={threadId} machine={machine} onJump={onJump} all={workers} onPanel={onPanel} />}
-        {stop && line.run && <RunStopSlot slot={stop} />}
       </div>
     );
   }
 
-  /** The checklist beside Reply, carrying what its subagents do; with no checklist, those words alone in its place. */
-  function steps(props: StepsButtonProps) {
+  /** The checklist beside Reply, carrying what its subagents do; with no checklist, those words alone in its place.
+   * Not while the line above holds it (`launch`: the Inbox's own run there). */
+  function steps(props: StepsButtonProps, launch: InboxRun | null) {
+    const run = coordinator ? launch : lineRun(launch);
+    if (run && (coordinator || !props.lists.length || heading(props.lists, run).length)) return null;
     const own = !coordinator && workers ? { threadId, machine, all: workers, onJump } : null;
     if (props.lists.length) return <StepsButton {...props} also={own && subagentsAlso(own)} />;
     return own && <SubagentWords {...own} phone={props.phone} />;
