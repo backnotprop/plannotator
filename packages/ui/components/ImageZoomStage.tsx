@@ -431,12 +431,17 @@ export const ImageZoomStage = forwardRef<ImageZoomStageHandle, {
     }
   };
 
+  /** Where Fit last put the picture: elsewhere at the same scale, the person moved it. */
+  const fittedRef = useRef<ZoomViewport | null>(null);
   const applyMode = useCallback(
     (next: ZoomMode, animate: boolean) => {
       if (!ready()) return;
       const image = dimsRef.current!;
       const box = boxRef.current!;
-      if (next === 'fit') apply(fitViewport(image, box, insetNow(), axisRef.current), animate);
+      if (next === 'fit') {
+        fittedRef.current = fitViewport(image, box, insetNow(), axisRef.current);
+        apply(fittedRef.current, animate);
+      }
       else if (next === 'actual') apply(actualViewport(image, box, insetNow()), animate);
       else if (viewRef.current) apply(clampViewport(viewRef.current, image, box, limits()), animate);
     },
@@ -493,7 +498,8 @@ export const ImageZoomStage = forwardRef<ImageZoomStageHandle, {
     const copy = previewRef.current;
     if (copy && !previewFits(copy, img.naturalWidth, img.naturalHeight)) return dropPreview();
     const size = copy?.size ?? { width: img.naturalWidth, height: img.naturalHeight };
-    setDims(size);
+    // The same size again (a load event after the picture was found complete) is no new layout: it would throw a pan away.
+    setDims((was) => (was && was.width === size.width && was.height === size.height ? was : size));
     callbacks.current.onImageLoad?.(size);
   };
   // (At once when it was cached.)
@@ -524,14 +530,20 @@ export const ImageZoomStage = forwardRef<ImageZoomStageHandle, {
     applyMode(modeRef.current === 'zoom' ? 'fit' : modeRef.current, false);
   }, [dims, measure, applyMode]);
 
-  // The stage resized (the window, a phone turned): Fit refits, anything else keeps its scale within the new limits.
+  // The stage resized (the window, a phone turned, a panel beside it): a picture resting at Fit refits, anything else keeps its scale within the new limits.
   useEffect(() => {
     const stage = stageRef.current;
     if (!stage || typeof ResizeObserver === 'undefined') return;
     const observer = new ResizeObserver(() => {
       measure();
       if (!ready()) return;
-      if (modeRef.current === 'fit' || !viewRef.current) applyMode('fit', false);
+      const view = viewRef.current;
+      if (modeRef.current === 'fit' && view && fittedRef.current && !sameViewport(view, fittedRef.current)) {
+        // Read down (or along) at Fit: the spot at its corner stays there at the new Fit scale.
+        const scale = fitNow();
+        const grown = scale / view.scale;
+        apply(clampViewport({ scale, x: view.x * grown, y: view.y * grown }, dimsRef.current!, boxRef.current!, limits()));
+      } else if (modeRef.current === 'fit' || !view) applyMode('fit', false);
       else if (modeRef.current === 'zoom') gesture(clampViewport(viewRef.current, dimsRef.current!, boxRef.current!, limits()));
       else apply(clampViewport(viewRef.current, dimsRef.current!, boxRef.current!, limits()));
     });
@@ -681,7 +693,8 @@ export const ImageZoomStage = forwardRef<ImageZoomStageHandle, {
     if (!atFit(viewRef.current, fit)) {
       reportedRef.current = 'fit';
       modeRef.current = 'fit';
-      apply(fitViewport(dimsRef.current!, boxRef.current!, insetNow(), axisRef.current), true);
+      fittedRef.current = fitViewport(dimsRef.current!, boxRef.current!, insetNow(), axisRef.current);
+      apply(fittedRef.current, true);
       callbacks.current.onModeChange('fit');
       return;
     }

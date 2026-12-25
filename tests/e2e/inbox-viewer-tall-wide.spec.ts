@@ -109,7 +109,12 @@ test('a computer: a tall screenshot reads from its top, scrolls, takes a pin whe
   await page.mouse.move(700, 500);
   await page.mouse.wheel(0, -9000);
   expect((await picture(page)).y).toBeCloseTo(at.y, 0);
+  // The panel takes room beside the picture: what is being read stays.
+  await page.mouse.wheel(0, 1000);
+  const reading = await picture(page);
   await viewer(page).locator('[data-region-count]').click();
+  await expect(viewer(page).locator('[data-region-drawer]')).toBeVisible();
+  expect((await picture(page)).y).toBeLessThan(reading.y / 2);
   await viewer(page).locator('[data-region-drawer] [data-annotation-id]').first().click();
   await picture(page);
   const shown = await box();

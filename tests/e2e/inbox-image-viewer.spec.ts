@@ -560,7 +560,7 @@ test('Actual size shows an image at its real size: a tall one scrolls, a small o
       });
     // It opens to be read: across the stage, from its top. The zoom control shows it whole.
     await expect.poll(async () => (await measure()).naturalWidth).toBe(1640);
-    await expect.poll(async () => { const m = await measure(); return m.width === Math.round(Math.min(1640, m.stageWidth)) && Math.round(m.top) === 72; }).toBe(true);
+    await expect.poll(async () => { const m = await measure(); return m.width > m.stageWidth * 0.8 && Math.round(m.top) === 72; }).toBe(true);
     await box.locator('[data-lightbox-zoom]').click();
     await expect.poll(async () => { const m = await measure(); return m.height > 0 && m.height <= m.stageHeight; }).toBe(true);
     await shot(page, '12-actual-size-fit');

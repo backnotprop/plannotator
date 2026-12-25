@@ -10,7 +10,7 @@
  * DOM-gated: runs under DOM_TESTS=1 (happy-dom), from tests/dom-test-list.txt.
  * happy-dom has no layout, so the stage's box and the image's size are given here.
  */
-import { afterEach, describe, expect, test } from 'bun:test';
+import { afterEach, beforeEach, describe, expect, test } from 'bun:test';
 import React, { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import type { ZoomClear } from './imageZoom';
@@ -250,4 +250,46 @@ describe.if(hasDom)('Box: a box starts on the picture and stays inside it, under
       await drag(stage, { x: 500, y: 250 }, { x: 2000, y: 2000 }, pointerType);
       expect(draws.at(-1)!.box).toEqual({ x: Math.floor(start.x), y: Math.floor(start.y), w: 400 - Math.floor(start.x), h: 200 - Math.floor(start.y) });
     });
+});
+
+describe.if(hasDom)('a tall picture read down at Fit stays where it is', () => {
+  const resized: (() => void)[] = [];
+  const own = globalThis.ResizeObserver;
+  beforeEach(() => {
+    resized.length = 0;
+    globalThis.ResizeObserver = class {
+      constructor(run: () => void) {
+        resized.push(run);
+      }
+      observe() {}
+      unobserve() {}
+      disconnect() {}
+    } as unknown as typeof ResizeObserver;
+  });
+  afterEach(() => {
+    globalThis.ResizeObserver = own;
+  });
+
+  test('when its load event comes after the person began reading', async () => {
+    const { stage, img } = await mount('fit', CLEAR, 1000, 5000, 'width');
+    await panBy(stage, 0, -700);
+    const before = view(img);
+    await act(async () => void img.dispatchEvent(new Event('load')));
+    expect(view(img)).toEqual(before);
+  });
+
+  test('when a panel takes room beside it, at the narrower width; at rest it refits to its top', async () => {
+    const { stage, img } = await mount('fit', CLEAR, 1000, 5000, 'width');
+    const narrow = async (width: number) => {
+      stage.getBoundingClientRect = () => ({ left: 0, top: 0, width, height: 600, right: width, bottom: 600, x: 0, y: 0, toJSON() {} }) as DOMRect;
+      await act(async () => resized.forEach((run) => run()));
+    };
+    await narrow(800);
+    expect(view(img)).toEqual({ x: 0, y: CLEAR.top, scale: 0.8 });
+    await panBy(stage, 0, -900);
+    const top = (CLEAR.top - view(img).y) / 0.8;
+    await narrow(600);
+    expect(view(img).scale).toBeCloseTo(0.6);
+    expect((CLEAR.top - view(img).y) / 0.6).toBeCloseTo(top);
+  });
 });
