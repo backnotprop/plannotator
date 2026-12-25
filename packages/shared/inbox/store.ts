@@ -4483,15 +4483,18 @@ export class InboxStore {
 
   /**
    * The launched message whose agent lost its conversation, while `message` goes to the new session in its place and
-   * that one has written nothing here yet: it has seen nothing of the thread. Null otherwise.
+   * that one has written nothing here yet: it has seen nothing of the thread. Also in another thread the lost one wrote
+   * in. Null otherwise.
    */
   startedOverFor(message: InboxMessage): InboxMessage | null {
     const session = message.to?.session;
     if (!session) return null;
     const messages = this.threadMessages(message.thread_id);
-    const launched = messages.find((m) => m.launch?.session === session && (m.launch.lost_sessions?.length ?? 0) > 0);
+    const startedOver = (m: InboxMessage) => m.launch?.session === session && (m.launch.lost_sessions?.length ?? 0) > 0;
+    const launched = messages.find(startedOver) ?? this.launches().roots.find(startedOver);
     const wrote = (sessions: readonly string[]) => messages.some((m) => m.author.kind === "agent" && !!m.author.session && sessions.includes(m.author.session));
     if (!launched || wrote([session])) return null;
+    if (launched.thread_id !== message.thread_id) return wrote(launched.launch!.lost_sessions!) ? launched : null;
     // The launched message goes to the new one itself (it was refused and waited again): only what the old one wrote is news.
     const first = !launched.delivery || launched.id === message.id || launched.delivery.session === session;
     return first && !wrote(launched.launch!.lost_sessions!) ? null : launched;

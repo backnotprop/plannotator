@@ -2264,21 +2264,20 @@ ${result.text}`);
   };
 
   /**
-   * The session again, or, once its conversation is known to be gone from its boat machine, a new one in its place: the
-   * same launch (agent, folder, settings, machine), and what waits goes to it, told to read the thread first. Null:
+   * The session again, or, once its conversation is known to be gone from this computer or its boat machine, a new one in its
+   * place: the same launch (agent, folder, settings, machine), and what waits goes to it, told to read the thread first. Null:
    * called off meanwhile.
    */
   const resumeOrStartOver = async (root: InboxMessage, host: LaunchHost, calledOff: () => boolean): Promise<Awaited<ReturnType<LaunchHost["resume"]>> | null> => {
     const launch = root.launch!;
     const resumed = await host.resume(launch);
     const code = resumed.failure?.code;
-    if (!launch.boat) return resumed;
-    if (!resumed.failure) startRetries.found(launch.id);
-    if (code !== "gone" && !(code === "lost" && startRetries.lostLong(launch.id))) return resumed;
+    if (launch.boat && !resumed.failure) startRetries.found(launch.id);
+    if (code !== "gone" && !(launch.boat && code === "lost" && startRetries.lostLong(launch.id))) return resumed;
     if (calledOff()) return null;
-    startLog(launch.id, `${launch.session_ref}: its conversation is gone from its machine (${resumed.failure!.text}); a new one starts`);
+    startLog(launch.id, `${launch.session_ref}: its conversation is gone (${resumed.failure!.text}); a new one starts`);
     const made = await host.start(launch, { name: launchNameOf(root), login: await readLogin() });
-    if (!made.ok) return { exitCode: 1, text: made.text, failure: { code: "lost", text: made.text } };
+    if (!made.ok) return { exitCode: 1, text: made.text, failure: { code: launch.boat ? "lost" : made.code === "untrusted" ? "untrusted" : "failed", text: made.text } };
     if (calledOff()) {
       await host.stop(made.ref);
       return null;

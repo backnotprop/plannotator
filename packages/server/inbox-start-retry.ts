@@ -51,7 +51,7 @@ export function createStartRetries(options: { launchDir: (id: string) => string;
     one = null;
     try {
       const read = existsSync(fileOf(id)) ? (JSON.parse(readFileSync(fileOf(id), "utf8")) as StartRetry) : null;
-      if (read && typeof read.for === "string" && typeof read.tries === "number" && typeof read.at === "number") one = { ...read, at: read.lasting ? read.at : Math.min(read.at, slot()), text: String(read.text ?? "") };
+      if (read && typeof read.for === "string" && typeof read.tries === "number" && typeof read.at === "number") one = { ...read, at: read.lasting ? read.at : Math.min(read.at, slot()), text: String(read.text ?? ""), lost: typeof read.lost === "number" ? read.lost : undefined };
     } catch {
       // Cut short: as if it had never failed.
     }
