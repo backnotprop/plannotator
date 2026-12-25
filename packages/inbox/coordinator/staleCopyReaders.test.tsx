@@ -42,7 +42,8 @@ afterEach(() => {
 });
 
 const THREADS = [['own', 'thr_own', null], ['linked', 'thr_far', 'ibx_01M4XXVG0ZCPSD10B1KPG7A6BA']] as const;
-function start(id: string, machine: string | null, ago = 0) {
+/** `ago`: at least 1 ms, or a read landing in the same millisecond passes for the copy it replaces (useCopy tells them apart by time). */
+function start(id: string, machine: string | null, ago = 1) {
   reads = [];
   up = true;
   reachable = true;
