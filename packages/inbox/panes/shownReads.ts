@@ -194,9 +194,10 @@ export function createShownReads({ reads, latest, filesSignals, split, open, own
      */
     launched: (runs?: ReadonlySet<string>) => {
       runsNamed ||= runs !== undefined;
-      // Its first read is out and the frame names it, or names none: that read may be from before the move.
-      const opening = (id: string) => (!runs || runs.has(id)) && reads.readOf(id).loaded?.thread_id !== id;
-      const moved = (id: string) => opening(id) || (isLaunched(id) && (!runs || runs.has(id) || !!reads.readOf(id).loaded?.swarm || !!ownStart?.(id)));
+      const loaded = (id: string) => (reads.readOf(id).loaded?.thread_id === id ? reads.readOf(id).loaded : null);
+      // A named one is read whatever its copy says: the frame can come before the answer of the Send that started the agent.
+      // None named: a thread whose first read is out is read again, since that read may be from before the move.
+      const moved = (id: string) => (runs ? runs.has(id) || (isLaunched(id) && (!!loaded(id)?.swarm || !!ownStart?.(id))) : !loaded(id) || isLaunched(id));
       owe(moved);
       const launched = shown().filter(moved);
       noteDeliveriesReads('launched', launched.length);

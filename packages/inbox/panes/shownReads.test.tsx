@@ -217,6 +217,12 @@ describe.skipIf(!hasDom)('reads that follow every thread on screen', () => {
     expect(w.asked).toEqual(['thr_b']);
   });
 
+  test('a named thread is read before its copy has the launch: the frame can come before the answer of the Send that started the agent', async () => {
+    const w = await mountTwo('thr_a', 'thr_b', listOf('thr_a', 'thr_b'));
+    await settle(() => w.shown().launched(new Set(['thr_a'])));
+    expect(w.asked).toEqual(['thr_a']);
+  });
+
   test('a started thread named while its first read is out is read again once that lands: the read may be from before the move', async () => {
     const launched = threadOf('thr_b', { launch: { id: 'lch_1' } as never });
     let land = () => {};
