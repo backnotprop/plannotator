@@ -165,7 +165,8 @@ for (const where of ['its own computer', 'a linked computer'] as const) {
     await page.goto(`${on.url.split('#')[0]}#thread=${sent.thread_id}`);
     const tile = (name: string) => page.locator('[data-artifacts-view] [data-artifact-tile]').filter({ hasText: name }).first();
     const openTile = async (name: string) => {
-      if (!(await page.locator('[data-artifacts-view]').count())) await page.locator('[data-artifacts-button]').click({ timeout: 30_000 });
+      await expect(page.locator('[data-artifacts-button]')).toBeVisible({ timeout: 30_000 });
+      if (!(await page.locator('[data-artifacts-view]').count())) await page.locator('[data-artifacts-button]').click();
       await tile(name).click();
       await expect(viewer(page).locator('[data-lightbox-image], [data-video-film]').first()).toBeVisible();
     };
