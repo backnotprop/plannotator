@@ -142,11 +142,19 @@ const diagramMemory = new Map<string, string>();
 /** `CommentPopover`'s drafts, by `draftKey`. */
 export const commentBoxDrafts: DraftBin<StoredCommentDraft> = draftBin('comment', popoverMemory, (draft) => draft, (draft) => draft);
 
-/** The words waiting in one box wait in another. */
+/** The words of two boxes in one, an empty line between. */
+export const joinWords = (first: string, then: string): string => (first === then ? first : [first, then].filter((text) => text.trim() !== '').join('\n\n'));
+
+const joinDrafts = (first: StoredCommentDraft | undefined, then: StoredCommentDraft | undefined): StoredCommentDraft => ({
+  text: joinWords(first?.text ?? '', then?.text ?? ''),
+  images: [...(first?.images ?? []), ...(then?.images ?? [])],
+});
+
+/** The words waiting in one box wait in another, after any there. */
 export function moveCommentBoxDraft(from: string, to: string): void {
   const draft = commentBoxDrafts.get(from);
   if (!draft || from === to) return;
-  commentBoxDrafts.set(to, draft);
+  commentBoxDrafts.set(to, joinDrafts(commentBoxDrafts.get(to), draft));
   commentBoxDrafts.delete(from);
 }
 
@@ -175,15 +183,17 @@ const DOCUMENT = ['plan:', 'html:'];
 /** Whether unsent words wait in this window's memory on the document `draftScope`. */
 export const draftsWaitOn = (scope: string): boolean => [...popoverMemory.keys()].some((key) => DOCUMENT.some((kind) => key.startsWith(`${kind}${scope}:`)));
 
-/** The unsent words of a document, and what they are on, are another's from now on (another version of it). */
-export function moveCommentDrafts(from: string, to: string): void {
+/** The unsent words of a document, and what they are on, are another's from now on (another version of it). A box with words in both has both, the older first (`older`: those moved). */
+export function moveCommentDrafts(from: string, to: string, older: boolean): void {
   for (const [key, draft] of [...popoverMemory]) {
     const kind = DOCUMENT.find((one) => key.startsWith(`${one}${from}:`));
     if (!kind) continue;
     popoverMemory.delete(key);
-    popoverMemory.set(`${kind}${to}${key.slice(kind.length + from.length)}`, draft);
+    const box = `${kind}${to}${key.slice(kind.length + from.length)}`;
+    const there = popoverMemory.get(box);
+    popoverMemory.set(box, older ? joinDrafts(draft, there) : joinDrafts(there, draft));
   }
-  moveShelf(from, to);
+  moveShelf(from, to, older);
 }
 
 /** Put them back as the window loads, before a document mounts. */

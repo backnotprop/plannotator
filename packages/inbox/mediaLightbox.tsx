@@ -1,5 +1,5 @@
 /** A list's picture and film files in the large viewer: a message's files, the Artifacts view. The rest open as before. */
-import { useMemo, useRef, useState, type ReactNode } from 'react';
+import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { createPortal } from 'react-dom';
 import { readInboxAttachmentKind, type InboxAnnotationRecord, type InboxAttachmentState } from '@plannotator/core/inbox-types';
 import { useIsMobile } from '@plannotator/ui/hooks/useIsMobile';
@@ -8,6 +8,7 @@ import { AttachmentApproval } from './components/AttachmentApproval';
 import { PicturesLightbox, pictureFile, pictureFilm, type LightboxPicture } from './choicePictures';
 import { fileAwayOf } from './data/artifactMarks';
 import { shownThreadFiles, useThreadAttachments } from './data/queries/files';
+import { createSignal, type Signal } from './signal';
 import { useInboxFileSource, type InboxFileSource } from './fileSource';
 import { useThreadComments } from './unsavedComments';
 
@@ -25,8 +26,8 @@ const smallOf = (id: string) => () => [...document.querySelectorAll(`[data-media
 const NONE: readonly InboxAnnotationRecord[] = [];
 
 /** `sha`: what is on screen, which is what the person decides on, also once the file is another. */
-function Verdict({ file, sha, host, waited, onOpen }: { file: InboxAttachmentState; sha: string; host: MediaHost; waited: boolean; onOpen: (file: InboxAttachmentState) => void }) {
-  const { model } = useThreadAttachments(host.threadId, null, 0);
+function Verdict({ file, sha, host, waited, stale, onOpen }: { file: InboxAttachmentState; sha: string; host: MediaHost; waited: boolean; stale: Signal; onOpen: (file: InboxAttachmentState) => void }) {
+  const { model } = useThreadAttachments(host.threadId, null, 0, stale);
   const files = model ?? shownThreadFiles(host.threadId);
   const records = useThreadComments(host.threadId, files?.annotations ?? NONE);
   const live = files?.attachments.find((one) => one.id === file.id) ?? file;
@@ -34,7 +35,7 @@ function Verdict({ file, sha, host, waited, onOpen }: { file: InboxAttachmentSta
   return <AttachmentApproval files={files?.attachments} onOpenNewer={onOpen} waitedBefore={waited} thread={host.threadId} attachment={now} version={readableVersion(now)} view={null} records={records} projectRoot={host.projectRoot} readOnly={host.readOnly(now)} phone={useIsMobile()} />;
 }
 
-function pictureOf(file: InboxAttachmentState, host: MediaHost, source: InboxFileSource, over: boolean, waited: boolean, open: () => void, openHere: (file: InboxAttachmentState) => void): LightboxPicture {
+function pictureOf(file: InboxAttachmentState, host: MediaHost, source: InboxFileSource, over: boolean, waited: boolean, stale: Signal, open: () => void, openHere: (file: InboxAttachmentState) => void): LightboxPicture {
   const version = readableVersion(file);
   const film = readInboxAttachmentKind(file.kind) === 'video' ? pictureFilm(file, version) : undefined;
   return {
@@ -47,7 +48,7 @@ function pictureOf(file: InboxAttachmentState, host: MediaHost, source: InboxFil
     open,
     download: source.downloadUrl(file, version),
     file: host.readOnly(file) && !over ? undefined : { ...pictureFile({ id: file.id, name: file.name, ref: file.name, sent_sha256: file.sent_sha256 }, host.threadId), sent: version === 'sent', sha: shownSha(file, version), readOnly: over },
-    verdict: file.approval || file.needs_approval ? (sent) => <Verdict key={file.id} file={file} sha={shownSha(file, sent ? 'sent' : version)} host={host} waited={waited} onOpen={openHere} /> : undefined,
+    verdict: file.approval || file.needs_approval ? (sent) => <Verdict key={file.id} file={file} sha={shownSha(file, sent ? 'sent' : version)} host={host} waited={waited} stale={stale} onOpen={openHere} /> : undefined,
   };
 }
 
@@ -69,11 +70,19 @@ export function useMediaLightbox(files: readonly InboxAttachmentState[], host: M
   /** The files that waited for a verdict while this is open. */
   const waited = useRef(new Set<string>()).current;
   for (const file of media) if (file.approval === 'waiting') waited.add(file.id);
+  // The list hears of a message; the viewer holds its picture and the verdict on it while a comment is written.
+  const [stale] = useState(createSignal);
+  const stands = media.map((file) => `${file.id} ${file.approval ?? ''} ${file.current?.sha256 ?? ''}`).join('\n');
+  const stood = useRef('');
+  useEffect(() => {
+    if (stood.current && stands) stale.emit();
+    stood.current = stands;
+  }, [stale, stands]);
   const openNewer = (file: InboxAttachmentState) => {
     setNewer(file);
     setOpened(file);
   };
-  const pictures = opened && host ? media.map((file) => pictureOf(file, host, source, media.every(host.readOnly), waited.has(file.id), () => onOpen(file), openNewer)) : [];
+  const pictures = opened && host ? media.map((file) => pictureOf(file, host, source, media.every(host.readOnly), waited.has(file.id), stale, () => onOpen(file), openNewer)) : [];
   const index = media.findIndex((file) => file.id === opened?.id);
   return {
     open: (file) => {

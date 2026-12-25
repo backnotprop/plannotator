@@ -15,6 +15,7 @@
  */
 import { createContext, useContext, useLayoutEffect, useRef, useState } from 'react';
 import type { Annotation, ImageAttachment } from '@plannotator/ui/types';
+import { joinWords } from '@plannotator/ui/utils/commentDraftStore';
 import type { NaturalBox } from '@plannotator/ui/components/ImageZoomStage';
 import { readInboxVideoMark, type InboxAttachmentState, type InboxUpload, type InboxVideoMark } from '@plannotator/core/inbox-types';
 
@@ -170,7 +171,15 @@ export function draftMoves(file: Versions, shown: 'current' | 'sent'): { from: s
   return shown === 'sent' ? { from: now, to: sent, mine: () => true } : { from: sent, to: now, mine: () => true };
 }
 
-export function moveFileDrafts(from: string, to: string, mine: (sha: string | undefined) => boolean): void {
+/** The words of two rows of one film in its one row, at the first one's moment. */
+const joinRows = (first: RowDraft, then: RowDraft): RowDraft => ({
+  ...first,
+  text: joinWords(first.text, then.text),
+  files: [...(first.files ?? []), ...(then.files ?? [])],
+});
+
+/** `older`: those moved were written on the older version. */
+export function moveFileDrafts(from: string, to: string, mine: (sha: string | undefined) => boolean, older: boolean): void {
   const kept = waitingFor(from);
   const going = kept.filter((one) => mine(one.sha));
   if (going.length > 0) {
@@ -179,8 +188,17 @@ export function moveFileDrafts(from: string, to: string, mine: (sha: string | un
   }
   const row = readRowWords(from);
   if (!row || !mine(row.sha)) return;
-  keepRowWords(to, row);
+  const there = readRowWords(to);
+  const joined = !there ? row : older ? joinRows(row, there) : joinRows(there, row);
+  keepRowWords(to, joined);
   keepRowWords(from, null);
+  if (!there) return;
+  // The row takes what this window's memory has before the stored words: that has both too.
+  const held = waitingFor(to);
+  const rows = held.filter((one): one is RowDraft => one.kind === 'row');
+  if (rows.length === 0) return;
+  const frame = rows.find((one) => one.time === joined.time)?.frame ?? null;
+  keepFileDrafts(to, [...held.filter((one) => one.kind !== 'row'), { ...joined, frame, late: rows.flatMap((one) => one.late ?? []) }]);
 }
 
 /** For tests: forget every kept draft. */

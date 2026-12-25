@@ -48,9 +48,9 @@ export function shelvedCommentDrafts(scope: string, waits: (draftKey: string) =>
   return kept;
 }
 
-/** A document's drafts are another's from now on. */
-export function moveShelf(from: string, to: string): void {
-  for (const draft of shelves.get(from)?.values() ?? []) shelveCommentDraft(to, draft);
+/** A document's drafts are another's from now on. Two on the same words stand where the older one did (`older`: those moved). */
+export function moveShelf(from: string, to: string, older: boolean): void {
+  for (const draft of shelves.get(from)?.values() ?? []) if (older || !shelves.get(to)?.has(draft.draftKey)) shelveCommentDraft(to, draft);
   shelves.delete(from);
 }
 

@@ -104,3 +104,40 @@ test('another thread sends the approved file changed: the open tile stops readin
   await expect(page.locator('.ib-tiles [data-approval="approved"]')).toHaveCount(0);
   await expect(page.locator('.ib-tiles [data-approval="approved_earlier"]')).toHaveCount(2);
 });
+
+for (const phone of [false, true]) {
+  test(`${phone ? 'a phone' : 'a computer'}: a newer version arrives while a picture is open: the viewer says so with no press, and opens it as the same screen`, async ({ browser }) => {
+    const paint = async (color: string) => {
+      const drawn = await browser.newPage({ viewport: { width: 800, height: 600 } });
+      await drawn.setContent(`<body style="margin:0;background:${color}">`);
+      await drawn.screenshot({ path: join(harbor, 'final.png') });
+      await drawn.close();
+    };
+    await paint('#a33');
+    const asked = (await claude.send({ project_path: harbor, subject: `Picture ${phone}`, thread: `picture-${phone}`, body: 'The final page.', approval: 'final.png' })) as typeof first;
+    const own = await browser.newContext(phone ? { viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true } : { viewport: { width: 1440, height: 900 } });
+    const at = await own.newPage();
+    await at.goto(`${page.url().split('#')[0]}#thread=${asked.thread_id}`);
+    await at.locator('section.ib-pane').getByText('final.png').last().click();
+    const viewer = at.locator('[data-image-lightbox]');
+    const verdict = viewer.getByRole('button', { name: /^Approve/ }).first();
+    await expect(verdict).toBeVisible();
+    if (!phone) {
+      await viewer.getByRole('button', { name: 'Comment', exact: true }).click();
+      await viewer.locator('[data-lightbox-image]').click();
+      await at.locator('[data-comment-popover] textarea').fill('Half a thought');
+    }
+    await paint('#3a3');
+    await claude.send({ project_path: harbor, reply_to: asked.message_id, body: 'The final page again.', approval: 'final.png' });
+    await expect(viewer.getByRole('alert')).toContainText('A newer version arrived.');
+    await expect(verdict).toHaveCount(0);
+    await viewer.getByRole('button', { name: 'Open it' }).click();
+    await expect(verdict).toBeVisible();
+    if (phone) {
+      await at.goBack();
+      await expect(viewer).toHaveCount(0);
+      expect(await at.evaluate(() => (history.state as { ibPicture?: true } | null)?.ibPicture)).toBeUndefined();
+    }
+    await own.close();
+  });
+}

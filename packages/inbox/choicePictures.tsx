@@ -154,7 +154,8 @@ function usePhoneBack(phone: boolean, onClose: () => void): (then?: () => void) 
   useEffect(() => {
     if (!phone) return;
     const { ibFrom: _, ...state } = (window.history.state ?? {}) as Record<string, unknown>;
-    window.history.pushState({ ...state, ibPicture: true }, '');
+    // One opened from another (a newer version) takes its entry.
+    if (!state.ibPicture) window.history.pushState({ ...state, ibPicture: true }, '');
     pushed.current = true;
     const gone = () => {
       pushed.current = false;

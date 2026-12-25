@@ -30,8 +30,9 @@ export function settleDrafts(file: InboxAttachmentState, shown: 'current' | 'sen
   const moves = draftMoves(file, shown);
   if (!moves) return false;
   const { from, to, mine } = moves;
-  moveFileDrafts(fileDraftKey(file.id, from), fileDraftKey(file.id, to), mine);
-  if (mine(shaOf.get(scopeOf(file.id, from)))) moveCommentDrafts(scopeOf(file.id, from), scopeOf(file.id, to));
+  const older = from !== 'current';
+  moveFileDrafts(fileDraftKey(file.id, from), fileDraftKey(file.id, to), mine, older);
+  if (mine(shaOf.get(scopeOf(file.id, from)))) moveCommentDrafts(scopeOf(file.id, from), scopeOf(file.id, to), older);
   if (shown === 'sent' || !file.changed_since_sent) return false;
   const sent = fileDraftKey(file.id, file.sent_sha256);
   return peekFileDrafts(sent).some(draftHasWords) || readRowWords(sent) !== null || draftsWaitOn(scopeOf(file.id, file.sent_sha256));
