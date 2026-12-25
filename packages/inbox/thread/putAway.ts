@@ -4,6 +4,7 @@
  * pinned until the scroll rests, and is then let go with the reader's place held.
  */
 import { flushSync } from 'react-dom';
+import { afterPaint } from '../afterPaint';
 import { whenIdle } from '../fileStage';
 import { atEnd } from '../seenOnSight';
 
@@ -43,7 +44,7 @@ export function createPutAway({ elements, idOf, notify }: Host) {
   let sweep: ReturnType<typeof setTimeout> | undefined;
   let sweepAt = Infinity;
   let release: ReturnType<typeof setTimeout> | undefined;
-  let cancelIdle: (() => void) | null = null;
+  let cancelNext: (() => void) | null = null;
   let resized: ResizeObserver | null = null;
   let width = 0;
   let top = 0;
@@ -115,7 +116,7 @@ export function createPutAway({ elements, idOf, notify }: Host) {
   function letGo(now = false) {
     clearTimeout(release);
     if (pinned.size === 0) return;
-    if (!now && !still()) return void (release = setTimeout(letGo, STILL_MS));
+    if (!now && (queue.length > 0 || !still())) return void (release = setTimeout(letGo, STILL_MS));
     const rows = root ? [...root.querySelectorAll<HTMLElement>('[data-message-article]')] : [];
     const edge = root ? drawnBox(root).top : 0;
     const hold = root && root.scrollTop > 0 && atEnd(root) ? rows.at(-1) : rows.find((row) => drawnBox(row).bottom > edge);
@@ -149,17 +150,20 @@ export function createPutAway({ elements, idOf, notify }: Host) {
     return !!box && box.bottom >= from && box.top <= to;
   });
 
-  /** Those messages, nearest the end first, a batch a task: however many, no key waits for them. */
+  /**
+   * Those messages, nearest the end first, a batch after each paint: however many, no key waits for them all. Not in idle
+   * time: a window drawing a long selection has none. Their heights are let go together, after the last (`letGo`).
+   */
   function bringSoon(ids: readonly string[]) {
     const known = new Set(queue);
     queue.push(...ids.filter((id) => !known.has(id)).reverse());
     const next = () => {
-      cancelIdle = null;
+      cancelNext = null;
       queue = queue.filter((id) => away.has(id));
       bring(queue.splice(0, AWAY_BATCH));
-      if (queue.length > 0) cancelIdle = whenIdle(next);
+      if (queue.length > 0) cancelNext = afterPaint(next);
     };
-    if (queue.length > 0) cancelIdle ??= whenIdle(next);
+    if (queue.length > 0) cancelNext ??= afterPaint(next);
   }
 
   const onScroll = () => {
@@ -176,14 +180,17 @@ export function createPutAway({ elements, idOf, notify }: Host) {
     if (id) touched.add(id);
   };
   const onFingers = (event: TouchEvent) => void (fingers = event.touches.length);
-  const onSelection = () => {
+  const selected = () => {
     const selection = document.getSelection();
-    if (away.size === 0 || !selection || selection.isCollapsed) return;
-    bringSoon([...away.keys()].filter((id) => {
+    if (away.size === 0 || !selection || selection.isCollapsed) return [];
+    return [...away.keys()].filter((id) => {
       const el = elements.get(id);
       return !!el && selection.containsNode(el, true);
-    }));
+    });
   };
+  const onSelection = () => bringSoon(selected());
+  /** A copy takes what the thread holds, also one pressed before the selection is all back. */
+  const onCopy = () => flushSync(() => bring(selected()));
   const onPrint = () => {
     flushSync(() => bring([...away.keys()]));
     letGo(true);
@@ -202,6 +209,7 @@ export function createPutAway({ elements, idOf, notify }: Host) {
       for (const type of TOUCHES) root.addEventListener(type, onTouch, true);
       for (const type of FINGERS) root.addEventListener(type, onFingers as EventListener, { passive: true });
       document.addEventListener('selectionchange', onSelection);
+      window.addEventListener('copy', onCopy, true);
       window.addEventListener('beforeprint', onPrint);
       if (typeof ResizeObserver === 'undefined') return;
       resized = new ResizeObserver(() => {
@@ -243,13 +251,14 @@ export function createPutAway({ elements, idOf, notify }: Host) {
       clearTimeout(sweep);
       clearTimeout(release);
       sweepAt = Infinity;
-      cancelIdle?.();
-      cancelIdle = null;
+      cancelNext?.();
+      cancelNext = null;
       resized?.disconnect();
       root?.removeEventListener('scroll', onScroll);
       for (const type of TOUCHES) root?.removeEventListener(type, onTouch, true);
       for (const type of FINGERS) root?.removeEventListener(type, onFingers as EventListener);
       document.removeEventListener('selectionchange', onSelection);
+      window.removeEventListener('copy', onCopy, true);
       window.removeEventListener('beforeprint', onPrint);
       root = null;
       away.clear();

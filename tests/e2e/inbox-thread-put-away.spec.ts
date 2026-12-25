@@ -2,7 +2,8 @@
  * A long thread puts away the content of messages far above the view (packages/inbox/thread/putAway.ts). In real
  * browsers, on the compiled binary: what that gives back at 772 and 3,000 messages (Chromium), that nothing in view
  * moves half a pixel or draws empty while messages go and come back (an ordinary thread and a coordinator's chat, of
- * this computer and of a linked one), and how long Select all and the print hook take at 3,000 (Chromium and WebKit).
+ * this computer and of a linked one), that a copy pressed right after Select all lacks no line, and how long Select all,
+ * a copy and a print take (Chromium and WebKit). 772 is a real size; 3,000 only has to work.
  *
  * The five minutes a message must be out of reach are skipped, not waited for: `__later` moves the page's clock and
  * runs the timers then due. Every figure is printed on a line that starts with "put-away".
@@ -134,24 +135,30 @@ const IN_PAGE = `(() => {
     seen.on = false;
     return { ...seen, words: seen.words.slice(0, 12) };
   };
-  // Runs \`act\`, then says how long until \`done\`, and the longest the window drew nothing meanwhile.
+  window.__whole = () => !document.querySelector('.ib-pbody [data-put-away], .ib-pbody [data-message-article][style*="height"]');
+  // Runs \`act\`, then says how long until \`done\` (asked ten times a second), and the longest the window drew nothing meanwhile.
   window.__timed = (act, done) => new Promise((give) => {
     const from = now();
-    let last = from, gap = 0;
+    let last = from, gap = 0, doneAt;
     act();
     const acted = now() - from;
-    let quiet = 0;
-    const look = () => {
+    const frame = () => {
       const at = now();
       gap = Math.max(gap, at - last);
       last = at;
-      quiet = done() ? quiet + 1 : 0;
-      if (quiet === 0) window.__doneAt = undefined;
-      else window.__doneAt ??= at;
-      if (quiet < 20 && at - from < 120000) return requestAnimationFrame(look);
-      give({ acted: Math.round(acted), took: Math.round((window.__doneAt ?? at) - from), freeze: Math.round(gap), done: quiet >= 20 });
+      if (!over) requestAnimationFrame(frame);
     };
-    requestAnimationFrame(look);
+    requestAnimationFrame(frame);
+    let over = false;
+    const ask = () => {
+      const at = now();
+      if (done()) doneAt ??= at;
+      else doneAt = undefined;
+      if (doneAt === undefined ? at - from < 120000 : at - doneAt < 500) return set(ask, 100);
+      over = true;
+      give({ acted: Math.round(acted), took: Math.round((doneAt ?? at) - from), freeze: Math.round(gap), done: doneAt !== undefined });
+    };
+    set(ask, 0);
   });
 })();`;
 
@@ -170,6 +177,8 @@ async function openWhole(run: Run, thread: string, count: number, folded?: () =>
   await pause(1_500);
   await folded?.();
   await run(`document.querySelector('[data-expand-all]')?.click()`);
+  // A coordinator's chat has no Expand all: it shows 20 earlier messages a press.
+  for (let i = 0; i < count && (await run<boolean>(`(() => { const step = document.querySelector('.ib-pbody [data-fold-step]'); step?.click(); return !!step && !document.querySelector('[data-expand-all]'); })()`)); i += 1) await pause(300);
   await expect.poll(async () => (await run<Count>('__count()')).open, { timeout: 240_000, intervals: [500] }).toBeGreaterThanOrEqual(count);
   await run(TO_END);
   await pause(1_500);
@@ -297,38 +306,97 @@ for (const { what, key } of PLACES) {
   });
 }
 
-test('3,000 messages: Select all and the print hook bring every message back without a long freeze', async ({ page, browserName }) => {
-  test.setTimeout(600_000);
-  const count = 3000;
+test('a copy pressed right after Select all has every line the thread holds', async ({ page, browserName }) => {
+  test.setTimeout(300_000);
+  const count = LONG[0];
+  await page.addInitScript(`addEventListener('copy', () => (window.__awayAtCopy = document.querySelectorAll('[data-put-away]').length), true)`);
   const run = await open(page);
   await openWhole(run, threads[`long-${count}`]!, count);
-  const say = (what: string, figures: object) => console.log(`put-away ${browserName} ${count} ${what} ${JSON.stringify(figures)}`);
-  const selectAll = async (): Promise<Timed> => {
-    await run(`void (document.activeElement?.blur(), window.__timing = __timed(() => {}, () => getSelection().toString !== undefined && !getSelection().isCollapsed && __count().away === 0))`);
+  await run(`void document.body.appendChild(Object.assign(document.createElement('textarea'), { id: 'pasted' }))`);
+  const copied = async () => {
+    await run(`void document.activeElement?.blur()`);
     await page.keyboard.press('ControlOrMeta+a');
-    return run<Timed>('window.__timing');
+    await page.keyboard.press('ControlOrMeta+c');
+    const away = await run<number>('window.__awayAtCopy');
+    await run(`(() => { getSelection().removeAllRanges(); const box = document.querySelector('#pasted'); box.value = ''; box.focus(); })()`);
+    await page.keyboard.press('ControlOrMeta+v');
+    const lines = (await run<string>(`document.querySelector('#pasted').value`)).split('\n').map((line) => line.trim()).filter(Boolean);
+    await run(`(() => { const box = document.querySelector('#pasted'); box.value = ''; box.blur(); })()`);
+    return { away, lines };
   };
-  const drop = () => run(`getSelection().removeAllRanges()`);
-
-  say('Select all, nothing put away', await selectAll());
-  await drop();
-  await run('__watch()');
+  const before = await copied();
+  expect(before.away).toBe(0);
+  for (const i of [1, 386, count]) expect(before.lines, `step ${i}`).toContain(`What changed in step ${i}`);
   expect(await waitAway(run)).toBeGreaterThanOrEqual(count - NEAR);
-  const going = await run<Seen>('__unwatch()');
-  say('putting away', { freeze: Math.round(going.gap), moved: going.moved });
-  const selected = await selectAll();
-  say('Select all', selected);
-  expect(selected.done, 'every message back and selected').toBe(true);
-  expect(selected.freeze, 'ms with no frame').toBeLessThan(FREEZE_MS);
-  const text = await run<string>('getSelection().toString()');
-  for (const i of [1, 700, 1500, 2999, 3000]) expect(text.includes(`What changed in step ${i}`), `step ${i} in the selection`).toBe(true);
-
-  await drop();
-  expect(await waitAway(run)).toBeGreaterThanOrEqual(count - NEAR);
-  const printed = await run<Timed & { left: number }>(`(() => {
-    let left = -1;
-    return __timed(() => { dispatchEvent(new Event('beforeprint')); left = __count().away; }, () => true).then((t) => ({ ...t, left }));
-  })()`);
-  say('print hook', printed);
-  expect(printed.left, 'still put away when the page is printed').toBe(0);
+  const after = await copied();
+  console.log(`put-away copy ${browserName} ${JSON.stringify({ away: after.away, lines: before.lines.length, after: after.lines.length })}`);
+  expect(after.away, 'messages still put away when the copy was pressed').toBeGreaterThan(count / 2);
+  const left = new Map<string, number>();
+  for (const line of after.lines) left.set(line, (left.get(line) ?? 0) + 1);
+  const missing = before.lines.filter((line) => {
+    const n = left.get(line) ?? 0;
+    left.set(line, n - 1);
+    return n <= 0;
+  });
+  expect(missing.slice(0, 20), 'lines the later copy lacks').toEqual([]);
 });
+
+for (const count of LONG) {
+  test(`${count} messages, timed: Select all, a copy and a print bring every message back`, async ({ page, browserName }) => {
+    test.setTimeout(600_000);
+    const run = await open(page);
+    await openWhole(run, threads[`long-${count}`]!, count);
+    const say = <T extends object>(what: string, figures: T): T => {
+      console.log(`put-away time ${browserName} ${count} ${what} ${JSON.stringify(figures)}`);
+      return figures;
+    };
+    const drop = () => run(`getSelection().removeAllRanges()`);
+    const selectAll = async (): Promise<Timed> => {
+      await run(`void (document.activeElement?.blur(), window.__timing = __timed(() => {}, () => !getSelection().isCollapsed && __whole()))`);
+      await page.keyboard.press('ControlOrMeta+a');
+      return run<Timed>('window.__timing');
+    };
+    // The browser reads the page only after these handlers: `left` is what it would find missing.
+    const hook = (event: string) => run<Timed & { left: number }>(`(() => {
+      let left = -1;
+      return __timed(() => { dispatchEvent(new Event('${event}')); left = __count().away; }, () => __whole()).then((t) => ({ ...t, left }));
+    })()`);
+    // Chromium's own print, page and all.
+    const print = async () => {
+      const from = Date.now();
+      await page.pdf();
+      return { took: Date.now() - from };
+    };
+    const awayAgain = async () => {
+      await drop();
+      expect(await waitAway(run)).toBeGreaterThanOrEqual(count - NEAR);
+    };
+
+    say('Select all, nothing put away', await selectAll());
+    say('copy, nothing put away', await hook('copy'));
+    await drop();
+    say('print hook, nothing put away', await hook('beforeprint'));
+    if (browserName === 'chromium') say('print, nothing put away', await print());
+
+    await run(`void (window.__going = false, window.__timing = __timed(() => {}, () => window.__going))`);
+    expect(await waitAway(run)).toBeGreaterThanOrEqual(count - NEAR);
+    await run(`void (window.__going = true)`);
+    say('putting away', await run<Timed>('window.__timing'));
+
+    const selected = say('Select all', await selectAll());
+    expect(selected.done, 'every message back').toBe(true);
+    await awayAgain();
+    await run(`getSelection().selectAllChildren(document.body)`);
+    const copy = say('copy at once', await hook('copy'));
+    expect(copy.left, 'put away when the copy is read').toBe(0);
+    await awayAgain();
+    const printed = say('print hook', await hook('beforeprint'));
+    expect(printed.left, 'put away when the page is printed').toBe(0);
+    if (browserName === 'chromium') {
+      await awayAgain();
+      say('print', await print());
+      expect((await run<Count>('__count()')).away, 'put away after a print').toBe(0);
+    }
+    if (count === LONG[0]) expect(selected.freeze, 'ms with no frame').toBeLessThan(FREEZE_MS);
+  });
+}

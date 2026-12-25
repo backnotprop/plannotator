@@ -5,7 +5,7 @@
 import { expect, test } from 'bun:test';
 import { act, type ReactNode } from 'react';
 import { AWAY_AFTER_MS, AWAY_BATCH, KEEP_NEWEST } from './putAway';
-import { awayCount, draw, isAway, layOutByHand, leaveAlone, pass, readAtEnd, row, rows, TALL, tellFar, thread, topOf, w } from './putAway.fixtures';
+import { awayCount, draw, isAway, layOutByHand, leaveAlone, pass, patch, readAtEnd, row, rows, TALL, tellFar, thread, topOf, w } from './putAway.fixtures';
 
 layOutByHand();
 const dom = test.skipIf(typeof document === 'undefined');
@@ -168,7 +168,7 @@ dom('a leap of the scroll draws what it lands on in the same event', async () =>
   expect([0, 1, 2, 3, 4].some(isAway)).toBe(false);
 });
 
-dom('Select all brings everything back in batches, none in the key’s own task', async () => {
+dom('Select all brings everything back in batches, none in the key’s own task, with no idle moment', async () => {
   const count = 300;
   await thread(count);
   await readAtEnd();
@@ -177,19 +177,39 @@ dom('Select all brings everything back in batches, none in the key’s own task'
   const put = awayCount();
   expect(put).toBeGreaterThan(count - 40);
   const top = topOf(count - 3);
+  patch(globalThis, 'requestIdleCallback', () => 0);
   w.selected = () => true;
   let most = 0;
   let left = put;
   await act(async () => document.dispatchEvent(new Event('selectionchange')));
   expect(awayCount()).toBe(put);
-  while (awayCount() > 0) {
+  for (let i = 0; i < 1000 && awayCount() > 0; i += 1) {
     await pass(1);
+    if (awayCount() > 0) expect(row(0).style.height).not.toBe('');
     most = Math.max(most, left - awayCount());
     left = awayCount();
   }
+  expect(awayCount()).toBe(0);
   expect(most).toBeLessThanOrEqual(AWAY_BATCH);
   await pass(1000);
+  expect(rows().some((el) => el.style.height !== '')).toBe(false);
   expect(topOf(count - 3)).toBeCloseTo(top, 5);
+});
+
+dom('a copy pressed right after Select all has every selected message back before the browser reads it', async () => {
+  await thread(100);
+  await readAtEnd();
+  await leaveAlone();
+  expect(isAway(2)).toBe(true);
+  w.selected = (el) => el !== row(1);
+  await act(async () => {
+    document.dispatchEvent(new Event('selectionchange'));
+    let left = -1;
+    document.addEventListener('copy', () => (left = awayCount()), { once: true });
+    document.dispatchEvent(new Event('copy', { bubbles: true }));
+    expect(left).toBe(1);
+  });
+  expect(isAway(1)).toBe(true);
 });
 
 dom('another width brings them back; printing brings all back at once, at their own height', async () => {
