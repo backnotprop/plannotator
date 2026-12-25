@@ -143,6 +143,8 @@ export interface OutboxEntry {
    * on another answer made there meanwhile, the agent reading what the person never sent. Kept here only, never sent on.
    */
   after?: string[];
+  /** A mark on threads there: each one's newest message time this Inbox knew at the press, sent on as `newest_at` (inbox-held-marks.ts). */
+  row_at?: Record<string, string>;
   /**
    * This Inbox's own write the person is told about when it does not land (an agent's answer in another computer's
    * thread, held while that computer was away; inbox-mcp-far-reply.ts): its refusal is a notice, as a window's write's.
@@ -845,7 +847,7 @@ export class InboxOutbox {
     window = false,
     sentFrom: InboxSentFromPlace | null = null,
     auto = false,
-    own: { follows?: string; send_by?: string; notify?: boolean; files?: readonly OutboxFile[]; asked?: OutboxEntry["asked"]; again?: boolean } = {},
+    own: { follows?: string; send_by?: string; notify?: boolean; files?: readonly OutboxFile[]; asked?: OutboxEntry["asked"]; again?: boolean; row_at?: Record<string, string> } = {},
   ): { entry: OutboxEntry; fresh: boolean } {
     if (doorWriteKind(route) === "draft") throw new InboxError("draft_not_held", "A draft is never held in the outbox.", { field: "route" });
     if (!MACHINE_FILE.test(machine)) throw new InboxError("validation_error", "machine: an ibx_ id.", { field: "machine" });
@@ -890,6 +892,7 @@ export class InboxOutbox {
       ...(auto && own.notify ? { notify: true as const } : {}),
       ...(own.files && own.files.length > 0 ? { files: own.files.map((file) => ({ ...file })) } : {}),
       ...(after.length > 0 ? { after } : {}),
+      ...(own.row_at ? { row_at: own.row_at } : {}),
       ...(own.asked ? { asked: own.asked } : {}),
       ...(again > 0 ? { again, files_try: (existing!.files_try ?? 0) + 1 } : {}),
     });

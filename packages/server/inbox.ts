@@ -189,6 +189,7 @@ import { DecisionDataAborted, decisionDataCsv, decisionDataSummary, readDecision
 import { createInboxSearchRoutes, INBOX_SEARCH_RECENT_PATH, recentSearchesQuotedReader } from "./inbox-search";
 import { createInboxCombine } from "./inbox-combine";
 import { createInboxCombineFar, type InboxCombineFar } from "./inbox-combine-far";
+import { batchMovedOn, markMovedOn } from "./inbox-held-marks";
 import { combineArchiveAgain, combineArchiveSkip } from "./inbox-combine-guard";
 import { createInboxSkillsCache, inboxSkillsBlockFor, inboxSkillsRouteAsync } from "./inbox-skills";
 import { assertTestHome } from "./test-home-guard";
@@ -12504,6 +12505,7 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
         const body = await readBody(req);
         if (checkServerSession(body, serverSession) === "mismatch") return json(serverSessionMismatchBody(INBOX_SERVER_SESSION_MISMATCH_ERROR), 409);
         const read = readMatch[2] === "read";
+        if (read && markMovedOn(store, readMatch[1]!, body.newest_at)) return json({ thread: store.listRow(readMatch[1]!), skipped: "thread_moved_on" });
         // An agent's command (its `by`): the read mark alone. Its questions stay as they are and nothing is said in the
         // person's name; the Inbox's log says who did it.
         const by = lineByOf(req, body);
@@ -12807,7 +12809,7 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
           return { error: { code: "batch_incomplete", message: "Stopped partway; the other threads did not change." } };
         };
         if (action === "read") {
-          const { error, ...batch } = markProjectRead(store, projectId);
+          const { error, ...batch } = markProjectRead(store, projectId, batchMovedOn(store, body.newest_at));
           for (const id of batch.read) scheduleSetAside(id);
           answer = { project: folder(), batch, threads: rows([...batch.read, ...batch.looked]), ...incomplete(error) };
         } else if (action === "unread") {
@@ -12818,7 +12820,7 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
         } else {
           if (body.resolved !== undefined && typeof body.resolved !== "boolean") throw new InboxError("validation_error", "resolved: must be a boolean.", { field: "resolved" });
           if (body.resolved !== false) {
-            const { error, ...batch } = archiveProject(store, projectId);
+            const { error, ...batch } = archiveProject(store, projectId, batchMovedOn(store, body.newest_at));
             // A came-back thread sent back by Mark read: its set-aside note, as for the single action.
             for (const id of batch.read) scheduleSetAside(id);
             answer = { project: folder(), batch, threads: rows([...batch.resolved, ...batch.read]), ...incomplete(error) };
@@ -13170,6 +13172,7 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
             // the thread moved on since that Combine read it.
             const skipped = combineArchiveSkip(store, messageId, body);
             if (skipped) return json({ skipped });
+            if (body.resolved !== false && markMovedOn(store, messageId, body.newest_at)) return json({ thread: store.listRow(store.message(messageId)!.thread_id), skipped: "thread_moved_on" });
             combineArchiveAgain(store, messageId, body);
             // The person's Archive (the window, a phone, a linked machine's forward): it ends a snooze. One a command
             // made for an agent (`plannotator inbox threads archive`, its `by`) is that agent's, as `resolve_message` is.
