@@ -96,7 +96,7 @@
 .ib-agtip-dl { display: grid; grid-template-columns: auto 1fr; gap: 3px 12px; padding-left: 24px; }
 .ib-agtip-r { display: contents; }
 .ib-agtip-k { color: var(--muted-foreground); }
-.ib-agtip-v { overflow-wrap: anywhere; }
+.ib-agtip-v { overflow-wrap: anywhere; text-wrap: balance; }
 
 /* Phone: 44 px rows and targets, the heading's buttons beside the chevron's box. */
 @media (max-width: 767px), (max-height: 500px) and (max-width: 1023px) and (pointer: coarse) {
