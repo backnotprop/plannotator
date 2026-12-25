@@ -200,7 +200,7 @@ test.skipIf(!hasDom)('the Enter that picked the age never deletes: a press right
 test.skipIf(!hasDom)("Settings' Archived count is read again when a Delete changes the sizes, with no store change to move the cursor", async () => {
   const seen: { total: number | null } = { total: null };
   function Probe({ storeKey }: { storeKey: unknown }) {
-    seen.total = useArchivedTotal(true, 5, storeKey);
+    seen.total = useArchivedTotal(true, '5', false, storeKey);
     return null;
   }
   host = document.createElement('div');
