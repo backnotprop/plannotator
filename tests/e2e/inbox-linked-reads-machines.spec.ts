@@ -153,6 +153,8 @@ interface Far {
   agent: SimAgent;
   /** The thread with steps and a code span (project harbor). */
   harbor: { thread: string; project: string };
+  /** A thread of its own for 1b: the messages it adds would fold the ones test 4 reads. */
+  crane: string;
   /** The guided review (project fern-api). */
   review: { thread: string; message: string };
 }
@@ -177,6 +179,7 @@ async function threadsOn(m: Machine): Promise<Far> {
   const sent = await agent.send({ project_path: harborProject, subject: 'Harbor berth schedule', body: `Bob Tully asked for the tide sync. The schedule is in \`src/berth.ts\`; I am on step 2.` });
   const harborThread = String(sent.thread_id);
   await steps(agent, harborThread, CHECKLIST('doing'));
+  const crane = String((await agent.send({ project_path: harborProject, subject: 'Harbor crane check', body: 'The crane is up.' })).thread_id);
 
   const fern = scratchProject(join(m.root, 'code'), 'fern-api');
   mkdirSync(join(fern, 'src'), { recursive: true });
@@ -201,7 +204,7 @@ async function threadsOn(m: Machine): Promise<Far> {
     ],
   };
   const review = await agent.submitGuide({ project_path: fern, subject: guide.title, guide, patch, body: 'Three files for you.', review: true } as never);
-  return { agent, harbor: { thread: harborThread, project: harborProject }, review: { thread: String(review.thread_id), message: String(review.message_id) } };
+  return { agent, crane, harbor: { thread: harborThread, project: harborProject }, review: { thread: String(review.thread_id), message: String(review.message_id) } };
 }
 
 const stateOf = async (viewer: Machine, other: Machine) => (await read<{ machines: { id: string; state: string }[] }>(viewer, '/api/inbox/machines')).machines.find((x) => x.id === other.id)?.state;
@@ -281,7 +284,7 @@ test.beforeAll(async ({ browser }: { browser: Browser }) => {
   await expect
     .poll(async () => {
       const merged = JSON.stringify(await read(studio, '/api/inbox/threads?machines=1'));
-      return merged.includes(far.harbor.thread) && merged.includes(far.review.thread);
+      return merged.includes(far.harbor.thread) && merged.includes(far.crane) && merged.includes(far.review.thread);
     }, { timeout: 20_000 })
     .toBe(true);
   await expect.poll(async () => ((await read<{ machines: { id: string; marks: string[] }[] }>(studio, '/api/inbox/machines')).machines.find((x) => x.id === laptop.id)?.marks ?? []).includes('linked-reads'), { timeout: 20_000 }).toBe(true);
@@ -374,6 +377,125 @@ test("1. Laptop's checklist on its thread in Studio's window, by Laptop's switch
   await expect(panel.locator('[data-step-status="done"]')).toHaveCount(2);
   await page.keyboard.press('Escape');
   expect(errors).toEqual([]);
+});
+
+test("1b. a thread opened again draws at once with the news that came meanwhile, here and on Laptop; a pick, unsent words and an open file outlive its copy", async () => {
+  test.setTimeout(150_000);
+  const words = 'Hold the tide sync until noon';
+  const ownProject = join(studio.root, 'code', 'fern-api');
+  const gate = String((await own.send({ project_path: ownProject, subject: 'Gateway limits', body: 'The gateway has a limit.' })).thread_id);
+  const others: string[] = [];
+  for (let i = 0; i < 5; i++) others.push(String((await own.send({ project_path: ownProject, subject: `Gateway check ${i}`, body: 'Nothing to do.' })).thread_id));
+  // New threads wait behind one line until the person asks for them.
+  await page.getByRole('button', { name: /new threads from Claude Code/ }).click();
+  // As the browser freezes a hidden tab: the window lets go of all but its last few threads, and of its news stream.
+  const freeze = () => page.evaluate(() => void document.dispatchEvent(new Event('freeze')));
+  const resume = async () => {
+    await page.evaluate(() => void document.dispatchEvent(new Event('resume')));
+    await page.waitForTimeout(2_000);
+  };
+  for (const [thread, on, agent, project, news] of [[gate, studio, own, ownProject, 'The gateway limit is now 200.'], [far.crane, laptop, far.agent, far.harbor.project, 'The north berth is booked.']] as const) {
+    writeFileSync(join(project, 'plan.md'), '# The plan for noon\n');
+    await agent.send({ project_path: project, reply_to: thread, body: ':::question\nWhen should it run?\n\n- [ ] Now\n- [ ] At noon\n:::', attachments: ['plan.md'] });
+    await openFromList(page, thread, `thread=${thread}`);
+    const pane = page.locator(`section.ib-pane[data-thread-id="${thread}"]`);
+    const noon = pane.locator('label[data-question-option]', { hasText: 'At noon' });
+    const reply = page.getByRole('textbox', { name: 'Reply to Claude Code' });
+    const openReply = async () => {
+      const button = pane.locator('.ib-pfoot').getByRole('button', { name: 'Reply', exact: true });
+      // A saved draft opens the field by itself, a moment after the thread is drawn.
+      await expect(async () => {
+        if (!(await reply.isVisible())) await button.click({ timeout: 500 });
+        await expect(reply).toBeVisible({ timeout: 500 });
+      }).toPass({ timeout: 10_000 });
+    };
+    await expect(noon).toBeVisible({ timeout: 20_000 });
+    await openReply();
+    await reply.fill(words);
+    await noon.click();
+    await expect(noon.locator('input')).toBeChecked();
+    await openFromList(page, others[0]!, `thread=${others[0]}`);
+    await expect(pane).toHaveCount(0);
+    await page.evaluate(() => {
+      const now = Date.now;
+      Date.now = () => now() + 6 * 60_000;
+    });
+    await agent.send({ project_path: project, reply_to: thread, body: news });
+    // The row keeps naming the waiting question, so nothing on screen says the news reached the copy.
+    await expect.poll(async () => JSON.stringify(await read(on, `/api/inbox/threads/${thread}`)).includes(news), { timeout: 20_000 }).toBe(true);
+    await page.waitForTimeout(2_000);
+    let release = () => {};
+    const held = new Promise<void>((done) => (release = done));
+    let asked = 0;
+    const threadRead = (url: URL) => url.pathname.endsWith(`/threads/${thread}`);
+    await page.route(threadRead, async (route) => {
+      asked += 1;
+      await held;
+      await route.continue();
+    });
+    try {
+      await page.goto(`${studio.url}#thread=${thread}`);
+      await expect(pane.getByText(news)).toBeVisible({ timeout: 3_000 });
+      await expect(noon.locator('input')).toBeChecked();
+      await openReply();
+      await expect(reply).toHaveValue(words);
+
+      for (const other of others) {
+        await page.goto(`${studio.url}#thread=${other}`);
+        await expect(page.locator(`section.ib-pane[data-thread-id="${other}"]`)).toBeVisible();
+      }
+      await freeze();
+      const before = asked;
+      await page.goto(`${studio.url}#thread=${thread}`);
+      await expect.poll(() => asked).toBeGreaterThan(before);
+      await expect(pane.getByText(news)).toHaveCount(0);
+    } finally {
+      release();
+      await page.unrouteAll({ behavior: 'wait' });
+    }
+    await expect(pane.getByText(news)).toBeVisible();
+    await expect(noon.locator('input')).toBeChecked();
+    await openReply();
+    await expect(reply).toHaveValue(words);
+    await resume();
+
+    const model = await read<{ thread: { messages: { attachments?: { id: string; name: string }[] }[] } }>(on, `/api/inbox/threads/${thread}`);
+    const file = model.thread.messages.flatMap((m) => m.attachments ?? []).find((a) => a.name === 'plan.md')!;
+    await page.goto(`${studio.url}#thread=${thread}&file=${file.id}`);
+    const filePane = page.locator(`[data-attachment-pane="${file.id}"]`);
+    await expect(filePane.getByText('The plan for noon')).toBeVisible({ timeout: 20_000 });
+    await freeze();
+    await expect(filePane.getByText('The plan for noon')).toBeVisible();
+    await expect(pane.getByText(news)).toBeAttached();
+    await resume();
+    await page.goto(`${studio.url}#thread=${thread}`);
+    await openReply();
+    await reply.fill('');
+
+    // News that comes while the window hears nothing: the copy it still holds is never drawn as if it were current.
+    await page.goto(`${studio.url}#thread=${others[0]}`);
+    await expect(pane).toHaveCount(0);
+    await freeze();
+    await agent.send({ project_path: project, reply_to: thread, body: 'The crane is down.' });
+    await page.evaluate(([id, old]) => {
+      const w = window as { drewOld?: boolean };
+      w.drewOld = false;
+      const look = setInterval(() => {
+        const text = document.querySelector(`section.ib-pane[data-thread-id="${id}"]`)?.textContent ?? '';
+        if (text.includes('The crane is down.')) clearInterval(look);
+        else if (text.includes(old!)) w.drewOld = true;
+      }, 20);
+    }, [thread, news]);
+    await page.route(threadRead, async (route) => {
+      await new Promise((done) => setTimeout(done, 1_500));
+      await route.continue();
+    });
+    await page.goto(`${studio.url}#thread=${thread}`);
+    await expect(pane.getByText('The crane is down.')).toBeVisible();
+    expect(await page.evaluate(() => (window as { drewOld?: boolean }).drewOld ?? false)).toBe(false);
+    await page.unrouteAll({ behavior: 'wait' });
+    await resume();
+  }
 });
 
 test("2. Laptop's guided review in Studio's window: expand arrows, a picture's preview, package changes and Viewed, all read on Laptop", async () => {
@@ -608,6 +730,17 @@ test('message-only addresses find a reply on either computer and leave missing l
     [laptop, far.agent, far.harbor.project, far.harbor.thread, studio, own],
     [studio, own, join(studio.root, 'code', 'fern-api'), ownThread, laptop, far.agent],
   ] as const) {
+    // A pick the thread already holds draws its lines and the reply bar after the link has its aim.
+    await agent.send({ project_path: project, reply_to: parent, body: ':::question\nWhen should it run?\n\n- [ ] Now\n- [ ] At noon\n:::\n\nThe tide decides.' });
+    const { message_id: before } = await agent.send({ project_path: project, reply_to: parent, body: 'The north berth is booked.' });
+    const picking = await browser.newPage();
+    await picking.goto(`${host.url}#thread=${parent}`);
+    await expect(picking.locator(`[data-message-id="${before}"]`)).toBeVisible();
+    const noon = picking.locator('label[data-question-option]', { hasText: 'At noon' }).last();
+    await noon.click();
+    await expect(noon.locator('input')).toBeChecked();
+    await picking.waitForTimeout(2_000);
+    await picking.close();
     const { message_id: reply } = await agent.send({ project_path: project, reply_to: parent, body: 'The limit is now 50.' });
     expect(reply).not.toBe(parent);
     const note = await writer.send({

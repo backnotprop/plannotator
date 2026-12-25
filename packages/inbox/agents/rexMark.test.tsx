@@ -38,14 +38,12 @@ const { AgentMark } = (hasDom ? await import('./AgentMark') : {}) as typeof impo
 const motion = (hasDom ? await import('./motion') : {}) as typeof import('./motion');
 const faces = (hasDom ? await import('./agentFaces') : {}) as typeof import('./agentFaces');
 const { setInboxAgents } = (hasDom ? await import('../agentsList') : {}) as typeof import('../agentsList');
-const { layoutRexPile, REX_MARK_WORDS } = (hasDom ? await import('./rexMark') : {}) as typeof import('./rexMark');
+const { REX_MARK_WORDS } = (hasDom ? await import('./rexMark') : {}) as typeof import('./rexMark');
 const { RowAgentTiles } = (hasDom ? await import('../components/RowAgents') : {}) as typeof import('../components/RowAgents');
 const { ListRows } = (hasDom ? await import('../components/rowParts') : {}) as typeof import('../components/rowParts');
-const { TooltipProvider } = (hasDom ? await import('@plannotator/ui/components/Tooltip') : {}) as typeof import('@plannotator/ui/components/Tooltip');
 const { openTooltips } = await import('../testing/tooltip');
 const { CoordinatorMark } = (hasDom ? await import('../coordinator/CoordinatorMark') : {}) as typeof import('../coordinator/CoordinatorMark');
 const { SwarmToButton } = (hasDom ? await import('../swarm/SwarmToButton') : {}) as typeof import('../swarm/SwarmToButton');
-const { sideButtonFor } = (hasDom ? await import('../ask/sideButton') : {}) as typeof import('../ask/sideButton');
 const { SentQuoteLine } = (hasDom ? await import('../components/ReplyQuote') : {}) as typeof import('../components/ReplyQuote');
 
 let root: Root | null = null;
@@ -101,7 +99,7 @@ test.skipIf(!hasDom)('each status draws its own mark, named by the state words a
   const el = draw(
     <>
       {cases.map((_, i) => (
-        <HostMark key={i} host="claude-code" agent={`ses_${i}`} />
+        <HostMark status key={i} host="claude-code" agent={`ses_${i}`} />
       ))}
     </>,
   );
@@ -122,7 +120,7 @@ test.skipIf(!hasDom)('a mark that waits on the person always carries a sign: a p
   const el = draw(
     <>
       {kinds.map((_, i) => (
-        <HostMark key={i} host="claude-code" agent={`ses_${i}`} />
+        <HostMark status key={i} host="claude-code" agent={`ses_${i}`} />
       ))}
     </>,
   );
@@ -162,7 +160,7 @@ test.skipIf(!hasDom)('each kind of mark: pointing at its icon, the mark included
     setInboxAgents(list([agent('ses_t', mark)]));
     const el = draw(
       <button type="button" data-row="">
-        <HostMark host="claude-code" agent="ses_t" />
+        <HostMark status host="claude-code" agent="ses_t" />
         Release notes
       </button>,
     );
@@ -178,7 +176,7 @@ test.skipIf(!hasDom)('each kind of mark: pointing at its icon, the mark included
 
 test.skipIf(!hasDom)("the sidebar's mark: pointing at it shows its words and no face picker, which opens once the pointer moves onto the face; a press on it is the face button's; keyboard focus on the button shows its words until Escape, which still reaches the window", async () => {
   setInboxAgents(list([agent('ses_s', { state: 'blocked', kind: 'permission' })]));
-  const el = draw(<AgentMark id="ses_s" host="claude-code" name="Release notes" agent={{ id: 'ses_s', session: 'ses_s' }} />);
+  const el = draw(<AgentMark statusMarks id="ses_s" host="claude-code" name="Release notes" agent={{ id: 'ses_s', session: 'ses_s' }} />);
   const button = el.querySelector<HTMLElement>('[data-agent-icon="ses_s"]')!;
   const mark = button.querySelector<HTMLElement>('.ib-rxm')!;
   // Past the face button's edge the mark takes no pointer: a press there is still the sidebar row's.
@@ -195,13 +193,13 @@ test.skipIf(!hasDom)("the sidebar's mark: pointing at it shows its words and no 
   document.body.innerHTML = '';
 
   // A click on the mark is a click on the face button: the picker.
-  const pressed = draw(<AgentMark id="ses_s" host="claude-code" name="Release notes" agent={{ id: 'ses_s', session: 'ses_s' }} />);
+  const pressed = draw(<AgentMark statusMarks id="ses_s" host="claude-code" name="Release notes" agent={{ id: 'ses_s', session: 'ses_s' }} />);
   await act(async () => hitOf(pressed).click());
   expect(pressed.querySelector('[data-agent-icon="ses_s"]')!.hasAttribute('data-fan-open')).toBe(true);
   act(() => root!.unmount());
   document.body.innerHTML = '';
 
-  const again = draw(<AgentMark id="ses_s" host="claude-code" name="Release notes" agent={{ id: 'ses_s', session: 'ses_s' }} />);
+  const again = draw(<AgentMark statusMarks id="ses_s" host="claude-code" name="Release notes" agent={{ id: 'ses_s', session: 'ses_s' }} />);
   const own = again.querySelector<HTMLElement>('[data-agent-icon="ses_s"]')!;
   // happy-dom matches :focus-visible for every focus: a keyboard focus.
   await act(async () => own.focus());
@@ -219,62 +217,21 @@ test.skipIf(!hasDom)("the sidebar's mark: pointing at it shows its words and no 
   expectFocusOn(own, 'Escape keeps focus');
 });
 
-test.skipIf(!hasDom)("a row's and a thread header's agent tiles: their name and tooltip say each tile's state; two sessions of one agent say a state only when both show it; a list row drops a working tile's spin and its word", async () => {
-  setInboxAgents(list([agent('ses_p', { state: 'blocked', kind: 'permission' }), agent('ses_w', { state: 'working' }), agent('ses_v', { state: 'working' })]));
-  const claude = (session: string) => ({ host: 'claude-code', session, name: 'Claude Code' });
-  // A list row never says Working (the mark is per-agent, not per-thread, so a working agent would spin on every row it
-  // owns); a thread header, drawn outside the list, still does.
-  const cases: [{ host: string; session: string; name: string }[], { header: string; list: string }][] = [
-    [[claude('ses_p'), { host: 'codex', session: 'ses_w', name: 'Codex' }], { header: 'Claude Code, Asking for permission and Codex, Working', list: 'Claude Code, Asking for permission and Codex' }],
-    [[claude('ses_w'), claude('ses_v')], { header: '2 Claude Code sessions, Working', list: '2 Claude Code sessions' }],
-    [[claude('ses_w'), claude('ses_p')], { header: '2 Claude Code sessions', list: '2 Claude Code sessions' }],
-  ];
-  for (const [participants, said] of cases) {
-    for (const inList of [true, false]) {
-      const want = inList ? said.list : said.header;
-      const tiles = <RowAgentTiles participants={participants} agent={{ kind: 'agent', host: 'claude-code', session: participants[0]!.session, name: 'Claude Code' }} />;
-      const el = draw(inList ? <ListRows>{tiles}</ListRows> : tiles);
-      const named = el.querySelector<HTMLElement>('[data-row-agents]')!;
-      expect(named.getAttribute('aria-label')).toBe(want);
-      // In a list, a working-only tile draws no mark at all; outside it, the working arc is drawn.
-      if (inList && want === said.list && !said.list.includes('Working')) expect([...el.querySelectorAll('.ib-rxm')].some((m) => (m as HTMLElement).dataset.rxState === 'working')).toBe(false);
-      await pointAt(named);
-      expect(openTooltips()).toEqual([want]);
-      act(() => root!.unmount());
-      document.body.innerHTML = '';
-    }
-  }
-  // Outside the list the working arc is still drawn (the identity-as-agent icon keeps it).
-  const header = draw(<RowAgentTiles participants={[{ host: 'claude-code', session: 'ses_w', name: 'Claude Code' }]} agent={{ kind: 'agent', host: 'claude-code', session: 'ses_w', name: 'Claude Code' }} />);
-  expect(header.querySelector<HTMLElement>('.ib-rxm')?.dataset.rxState).toBe('working');
-});
-
-test.skipIf(!hasDom)('a working mark is dropped on a thread-list row (per-agent, not per-thread) but the sidebar Agents list keeps its spin', async () => {
-  setInboxAgents(list([agent('ses_w', { state: 'working' })]));
-  // A list row (ListRows): the working agent draws no mark at all, its face alone stands for it.
-  const row = draw(
+test.skipIf(!hasDom)("a thread-list row's icon shows no status mark, whatever its agent's state; the sidebar's agent keeps its own", () => {
+  setInboxAgents(list([agent('ses_w', { state: 'working' }), agent('ses_d', { state: 'done' }), agent('ses_q', { state: 'blocked', kind: 'question' }), agent('ses_e', { state: 'error' })]));
+  const rows = draw(
     <ListRows>
-      <HostMark host="claude-code" agent="ses_w" />
+      {['ses_w', 'ses_d', 'ses_q', 'ses_e'].map((session) => <HostMark key={session} host="claude-code" agent={session} />)}
+      <RowAgentTiles participants={[{ host: 'claude-code', session: 'ses_w', name: null }, { host: 'codex', session: 'ses_q', name: null }]} agent={{ kind: 'agent', host: 'claude-code', session: 'ses_w' }} />
     </ListRows>,
   );
-  expect(row.querySelector('.ib-rxm')).toBeNull();
+  expect(rows.querySelector('.ib-rxm')).toBeNull();
+  expect(rows.querySelector('[data-row-agents]')!.getAttribute('aria-label')).toBe('Claude Code and Codex');
   act(() => root!.unmount());
   document.body.innerHTML = '';
-  // The sidebar's Agents list (statusMarks): the whole icon is the agent, so the working arc stays.
   const side = draw(<AgentMark id="ses_w" host="claude-code" name="Review" agent={{ id: 'ses_w', session: 'ses_w' }} statusMarks />);
   const mark = side.querySelector<HTMLElement>('.ib-rxm')!;
   expect([mark.dataset.rxState, !!mark.querySelector('.ib-rxm-arc')]).toEqual(['working', true]);
-  // Its other marks (done, waiting) still show on a list row.
-  act(() => root!.unmount());
-  document.body.innerHTML = '';
-  setInboxAgents(list([agent('ses_d', { state: 'done' }), agent('ses_q', { state: 'blocked', kind: 'question' })]));
-  const kept = draw(
-    <ListRows>
-      <HostMark host="claude-code" agent="ses_d" />
-      <HostMark host="claude-code" agent="ses_q" />
-    </ListRows>,
-  );
-  expect([...kept.querySelectorAll<HTMLElement>('.ib-rxm')].map((m) => m.dataset.rxState)).toEqual(['done', 'question']);
 });
 
 test.skipIf(!hasDom)("a coordinator's held thread that needs you: its words say it once, and its mark opens no tooltip of its own", async () => {
@@ -285,42 +242,6 @@ test.skipIf(!hasDom)("a coordinator's held thread that needs you: its words say 
   expect(openTooltips()).toEqual([]);
 });
 
-test.skipIf(!hasDom)("in a list row, pointing straight at a tile's mark shows the tiles' one tooltip, the agent and its state; no tile has one of its own", async () => {
-  setInboxAgents(list([agent('ses_p', { state: 'blocked', kind: 'permission' })]));
-  const el = draw(
-    <TooltipProvider>
-      <ListRows>
-        <RowAgentTiles participants={[{ host: 'claude-code', session: 'ses_p', name: 'Claude Code' }]} agent={{ kind: 'agent', host: 'claude-code', session: 'ses_p', name: 'Claude Code' }} />
-      </ListRows>
-    </TooltipProvider>,
-  );
-  expect(el.querySelector('.ib-mk-hit')).toBeNull();
-  await pointAt(hitOf(el));
-  expect(openTooltips()).toEqual(['Claude Code, Asking for permission']);
-});
-
-test.skipIf(!hasDom)("a row's agent tiles shown and hidden by keyboard focus on the row are not drawn again each time", async () => {
-  setInboxAgents(list([agent('ses_p', { state: 'blocked', kind: 'permission' })]));
-  const el = draw(
-    <ListRows>
-      <button type="button" data-row="">
-        <RowAgentTiles participants={[{ host: 'claude-code', session: 'ses_p', name: 'Claude Code' }]} agent={{ kind: 'agent', host: 'claude-code', session: 'ses_p', name: 'Claude Code' }} />
-      </button>
-    </ListRows>,
-  );
-  const row = el.querySelector<HTMLElement>('[data-row]')!;
-  await act(async () => row.focus());
-  await wait(50);
-  expect(openTooltips()).toEqual(['Claude Code, Asking for permission']);
-  const tiles = el.querySelector('[data-row-agents]');
-  await act(async () => row.blur());
-  await wait(300);
-  expect(openTooltips()).toEqual([]);
-  await act(async () => row.focus());
-  await wait(50);
-  expect([openTooltips(), el.querySelector('[data-row-agents]') === tiles]).toEqual([['Claude Code, Asking for permission'], true]);
-});
-
 test.skipIf(!hasDom)("a linked machine's agent whose face cannot be picked here: its sidebar mark still shows its words, and a press on the mark is its row's", async () => {
   setInboxAgents(list([agent('ses_l', { state: 'working' })]));
   let opened = 0;
@@ -329,7 +250,7 @@ test.skipIf(!hasDom)("a linked machine's agent whose face cannot be picked here:
       <button type="button" className="ib-proj" onClick={() => opened++}>
         Release notes
       </button>
-      <AgentMark id="ses_l" host="claude-code" name="Release notes" agent={{ id: 'ses_l', session: 'ses_l' }} picks="none" />
+      <AgentMark statusMarks id="ses_l" host="claude-code" name="Release notes" agent={{ id: 'ses_l', session: 'ses_l' }} picks="none" />
     </div>,
   );
   const icon = el.querySelector<HTMLElement>('[data-agent-icon="ses_l"]')!;
@@ -340,7 +261,7 @@ test.skipIf(!hasDom)("a linked machine's agent whose face cannot be picked here:
   expect(opened).toBe(1);
 });
 
-test.skipIf(!hasDom)('a control whose own tooltip names its agents (the swarm To button, a sent quote) holds icons with no tooltip of their own', () => {
+test.skipIf(!hasDom)('a control whose own tooltip names its agents (the swarm To button, a sent quote) holds icons with no status mark and no tooltip of their own', () => {
   setInboxAgents(list([agent('ses_p', { state: 'blocked', kind: 'permission' })]));
   const message = { id: 'msg_a', thread_id: 'thr_a', author: { kind: 'agent', host: 'claude-code', session: 'ses_p', name: 'Claude Code' }, body: 'Ready to ship.', created_at: '2026-12-14T10:00:00Z' } as unknown as InboxMessageWire;
   const el = draw(
@@ -349,20 +270,19 @@ test.skipIf(!hasDom)('a control whose own tooltip names its agents (the swarm To
       <SentQuoteLine message={message} phone={false} onJump={() => {}} />
     </>,
   );
-  // The quote's icon is still (inside a thread no message mark moves): the To button's mark alone.
-  expect([el.querySelectorAll('.ib-rxm').length, el.querySelectorAll('.ib-mk-hit').length]).toEqual([1, 0]);
+  expect([el.querySelectorAll('.ib-rxm').length, el.querySelectorAll('.ib-mk-hit').length]).toEqual([0, 0]);
 });
 
 test.skipIf(!hasDom)("an agent with no mark (not started in Rex, or its record stale) has exactly today's icon; a mark goes when its record does", () => {
-  const plain = draw(<HostMark host="claude-code" agent="ses_a" />).innerHTML;
+  const plain = draw(<HostMark status host="claude-code" agent="ses_a" />).innerHTML;
   act(() => root!.unmount());
   document.body.innerHTML = '';
   setInboxAgents(list([agent('ses_a'), agent('ses_b', { state: 'working' })]));
   const el = draw(
     <>
-      <HostMark host="claude-code" agent="ses_a" />
-      <HostMark host="claude-code" />
-      <HostMark host="claude-code" agent="ses_b" />
+      <HostMark status host="claude-code" agent="ses_a" />
+      <HostMark status host="claude-code" />
+      <HostMark status host="claude-code" agent="ses_b" />
     </>,
   );
   const [a, kind, b] = [...el.children] as HTMLElement[];
@@ -377,7 +297,7 @@ test.skipIf(!hasDom)("an agent with no mark (not started in Rex, or its record s
 
 test.skipIf(!hasDom)('at rest when a page loads; a change arrives, and an answered wait pops with a check as the next one comes in', async () => {
   setInboxAgents(list([agent('ses_a', { state: 'blocked', kind: 'permission' })]));
-  const el = draw(<HostMark host="claude-code" agent="ses_a" />);
+  const el = draw(<HostMark status host="claude-code" agent="ses_a" />);
   expect(el.querySelector('[data-rx-arrive]')).toBeNull();
   act(() => setInboxAgents(list([agent('ses_a', { state: 'working' })])));
   const out = el.querySelector<HTMLElement>('.ib-rxm-l[data-rx-out]')!;
@@ -392,7 +312,7 @@ test.skipIf(!hasDom)('at rest when a page loads; a change arrives, and an answer
 test.skipIf(!hasDom)('reduced motion: a change simply swaps the mark (nothing arrives, nothing goes), and a pile never spreads', () => {
   reduce = true;
   setInboxAgents(list([agent('ses_a', { state: 'blocked', kind: 'question' })]));
-  const el = draw(<HostMark host="claude-code" agent="ses_a" />);
+  const el = draw(<HostMark status host="claude-code" agent="ses_a" />);
   act(() => setInboxAgents(list([agent('ses_a', { state: 'done' })])));
   expect(el.querySelectorAll('.ib-rxm-l')).toHaveLength(1);
   expect(el.querySelector('[data-rx-arrive], [data-rx-out]')).toBeNull();
@@ -403,8 +323,8 @@ test.skipIf(!hasDom)("the sidebar's mark: on its animated icon's corner, in the 
   setInboxAgents(list([agent('ses_a', { state: 'blocked', kind: 'auth' }), agent('ses_b')]));
   const el = draw(
     <div className="ib-sbagent">
-      <AgentMark id="ses_a" host="claude-code" name="a" agent={{ id: 'ses_a', session: 'ses_a' }} />
-      <AgentMark id="ses_b" host="claude-code" name="b" agent={{ id: 'ses_b', session: 'ses_b' }} />
+      <AgentMark statusMarks id="ses_a" host="claude-code" name="a" agent={{ id: 'ses_a', session: 'ses_a' }} />
+      <AgentMark statusMarks id="ses_b" host="claude-code" name="b" agent={{ id: 'ses_b', session: 'ses_b' }} />
     </div>,
   );
   await settle();
@@ -414,115 +334,6 @@ test.skipIf(!hasDom)("the sidebar's mark: on its animated icon's corner, in the 
   expect(mark.hasAttribute('data-rx-side')).toBe(true);
   expect(mark.dataset.rxSize).toBe('24');
   expect(b!.querySelector('.ib-rxm')).toBeNull();
-});
-
-/** Lay a pile's tiles out as a browser would: each tile `width` wide, overlapping by `overlap`. */
-function layOut(pile: HTMLElement, width: number, overlap: number) {
-  const tiles = [...pile.children] as HTMLElement[];
-  tiles.forEach((tile, i) => {
-    Object.defineProperty(tile, 'offsetLeft', { configurable: true, get: () => i * (width - overlap) });
-    Object.defineProperty(tile, 'offsetWidth', { configurable: true, get: () => width });
-  });
-}
-
-test.skipIf(!hasDom)("a pile: while one waits, its tiles spread 2 px each and the waiting marks gather on its outer corner side by side; the others stay on their tiles", () => {
-  setInboxAgents(list([agent('s1', { state: 'blocked', kind: 'question' }), agent('s2', { state: 'done' }), agent('s3', { state: 'blocked', kind: 'permission' }), agent('s4')]));
-  const el = draw(
-    <span className="ib-ss-pile">
-      {['s1', 's2', 's3', 's4'].map((s) => (
-        <HostMark key={s} host="claude-code" agent={s} />
-      ))}
-    </span>,
-  );
-  const pile = el.querySelector<HTMLElement>('.ib-ss-pile')!;
-  layOut(pile, 16, 4);
-  layoutRexPile(pile);
-  const tiles = [...pile.children] as HTMLElement[];
-  expect(tiles.map((t) => t.style.left)).toEqual(['0px', '2px', '4px', '6px']);
-  const dx = (s: number) => tiles[s]!.querySelector<HTMLElement>('.ib-rxm')?.style.getPropertyValue('--rx-dx') ?? null;
-  // The last tile's corner is 3 tiles of 12 px and 3 spreads of 2 px past the first's: the first waiting mark there,
-  // the next one 12 px (a 16 px pile's step) to its left.
-  expect(dx(0)).toBe(`${3 * 12 + 3 * 2}px`);
-  expect(dx(2)).toBe(`${12 + 2 - 12}px`);
-  // Done stays on its own tile; the fourth agent has no mark at all.
-  expect(dx(1)).toBe('');
-  expect(dx(3)).toBeNull();
-
-  // Nobody waits any more: no spread, every mark on its own tile.
-  act(() => setInboxAgents(list([agent('s1', { state: 'working' }), agent('s2', { state: 'done' }), agent('s3', { state: 'idle' }), agent('s4')])));
-  layoutRexPile(pile);
-  expect(tiles.map((t) => t.style.left)).toEqual(['', '', '', '']);
-  expect([dx(0), dx(2)]).toEqual(['', '']);
-
-  // Reduced motion: the marks still gather, the tiles never spread.
-  reduce = true;
-  act(() => setInboxAgents(list([agent('s1', { state: 'blocked', kind: 'question' }), agent('s2'), agent('s3'), agent('s4', { state: 'blocked', kind: 'auth' })])));
-  layoutRexPile(pile);
-  expect(tiles.map((t) => t.style.left)).toEqual(['', '', '', '']);
-  expect([dx(0), dx(3)]).toEqual([`${3 * 12}px`, '-12px']);
-});
-
-test.skipIf(!hasDom)('a row\'s pile with a "+N" chip: the gathered marks move left until they clear it', () => {
-  setInboxAgents(list([agent('s1', { state: 'blocked', kind: 'question' }), agent('s2', { state: 'blocked', kind: 'permission' })]));
-  const el = draw(
-    <span className="ib-atiles">
-      {['s1', 's2'].map((s) => (
-        <span className="ib-atile" key={s}>
-          <HostMark host="claude-code" agent={s} />
-        </span>
-      ))}
-      <span className="ib-atile ib-atmore">+3</span>
-    </span>,
-  );
-  const pile = el.querySelector<HTMLElement>('.ib-atiles')!;
-  layOut(pile, 20, 5);
-  const chip = pile.querySelector<HTMLElement>('.ib-atmore')!;
-  chip.getBoundingClientRect = () => ({ left: 40, right: 60, top: 0, bottom: 20, width: 20, height: 20, x: 40, y: 0, toJSON() {} }) as DOMRect;
-  // As drawn before the move: the first gathered mark's right edge 4 px into the chip.
-  const marks = [...pile.querySelectorAll<HTMLElement>('.ib-rxm')];
-  marks[0]!.getBoundingClientRect = () => ({ left: 29, right: 44, top: 0, bottom: 20, width: 15, height: 15, x: 29, y: 0, toJSON() {} }) as DOMRect;
-  marks[1]!.getBoundingClientRect = () => ({ left: 14, right: 29, top: 0, bottom: 20, width: 15, height: 15, x: 14, y: 0, toJSON() {} }) as DOMRect;
-  layoutRexPile(pile);
-  // Before the chip: 17 px (15 + one 2 px spread) for the first, -15 for the second; then both 5 px left (4 + 1 of air).
-  expect(marks.map((m) => m.style.getPropertyValue('--rx-dx'))).toEqual(['12px', '-20px']);
-  // The chip is in the pile: it spreads with the tiles (2 px for each of the two before it).
-  expect(chip.style.left).toBe('4px');
-});
-
-test.skipIf(!hasDom)("a row's pile with a '+N' chip: a mark that stays on its tile moves left only if it reaches the chip", () => {
-  setInboxAgents(list([agent('s1', { state: 'working' }), agent('s2', { state: 'done' })]));
-  const el = draw(
-    <span className="ib-atiles">
-      {['s1', 's2'].map((s) => (
-        <span className="ib-atile" key={s}>
-          <HostMark host="claude-code" agent={s} />
-        </span>
-      ))}
-      <span className="ib-atile ib-atmore">+3</span>
-    </span>,
-  );
-  const pile = el.querySelector<HTMLElement>('.ib-atiles')!;
-  layOut(pile, 20, 5);
-  const chip = pile.querySelector<HTMLElement>('.ib-atmore')!;
-  chip.getBoundingClientRect = () => ({ left: 30, right: 50, top: 0, bottom: 20, width: 20, height: 20, x: 30, y: 0, toJSON() {} }) as DOMRect;
-  const marks = [...pile.querySelectorAll<HTMLElement>('.ib-rxm')];
-  marks[0]!.getBoundingClientRect = () => ({ left: 11, right: 23, top: 0, bottom: 20, width: 12, height: 12, x: 11, y: 0, toJSON() {} }) as DOMRect;
-  marks[1]!.getBoundingClientRect = () => ({ left: 26, right: 38, top: 0, bottom: 20, width: 12, height: 12, x: 26, y: 0, toJSON() {} }) as DOMRect;
-  layoutRexPile(pile);
-  // Nobody waits: no spread; the first stays put, the second clears the chip by 1 px.
-  expect(chip.style.left).toBe('');
-  expect(marks.map((m) => m.style.getPropertyValue('--rx-dx'))).toEqual(['', '-9px']);
-});
-
-test.skipIf(!hasDom)("the selection bar's Ask icon never shows its agent's state", () => {
-  act(() => setInboxAgents(list([agent('ses_busy', { state: 'working' } as InboxRexMark)])));
-  const host = document.createElement('div');
-  document.body.appendChild(host);
-  root = createRoot(host);
-  act(() => root!.render(<><i id="row"><HostMark host="claude-code" agent="ses_busy" /></i><i id="bar">{sideButtonFor('claude-code', 'ses_busy').icon}</i></>));
-  expect(host.querySelector('#row .ib-rxm')).not.toBeNull();
-  expect(host.querySelector('#bar .ib-mk')).not.toBeNull();
-  expect(host.querySelector('#bar .ib-rxm')).toBeNull();
 });
 
 test.skipIf(!hasDom)('a hidden tab and a covered list independently hold waiting marks and working rings, including focus pops', () => {
@@ -593,7 +404,7 @@ test.skipIf(!hasDom)('status loops only move the art, hold their phase under a c
     const marks: InboxRexMark[] = [{ state: 'working' }, { state: 'blocked' }, { state: 'blocked', kind: 'question' },
       { state: 'blocked', kind: 'auth' }, { state: 'blocked', kind: 'permission' }];
     setInboxAgents(list(marks.map((mark, i) => agent('loop_' + i, mark))));
-    const host = draw(<>{marks.map((_, i) => <HostMark key={i} host="claude-code" agent={'loop_' + i} />)}</>);
+    const host = draw(<>{marks.map((_, i) => <HostMark status key={i} host="claude-code" agent={'loop_' + i} />)}</>);
     const arc = tracks.find(t => t.target.matches('.ib-rxm-arc'))!;
     expect(arc.frames.map(f => f.transform)).toEqual(['rotate(0deg)', 'rotate(180deg)', 'rotate(360deg)']);
     expect(arc.options.delay).toBeLessThan(0);
@@ -608,7 +419,7 @@ test.skipIf(!hasDom)('status loops only move the art, hold their phase under a c
     expect(new Set(states.values())).toEqual(new Set(['released']));
     const count = tracks.length;
     reduce = true;
-    act(() => root!.render(<HostMark host="claude-code" agent="loop_0" />));
+    act(() => root!.render(<HostMark status host="claude-code" agent="loop_0" />));
     expect(host.querySelector('.ib-rxm-arc')).not.toBeNull();
     expect(tracks.length).toBe(count);
   } finally {

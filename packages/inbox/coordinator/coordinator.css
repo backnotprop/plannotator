@@ -463,6 +463,8 @@
 
 /* Both owners render the viewer in a tab panel. Only an explicit desktop full screen leaves it. */
 .ib-co-worker[data-co-file] { position: relative; }
+/* A tab back with a thread that may have missed news: kept as it was, drawn once its read lands. */
+.pn-inbox .ib-co-worker > [data-co-old] ~ * { display: none; }
 .pn-inbox .ib-co-worker[data-co-file] section.ib-pane { position: absolute; inset: 0; visibility: hidden; pointer-events: none; }
 .pn-inbox .ib-co-dock[data-compact] .ib-co-panel > .ib-view.ib-full { position: relative; inset: auto; }
 /* One column grid for the whole panel (the person, 2026-12-14: "Asks may have the best width, and it's the others that need

@@ -1076,6 +1076,13 @@ test('J8: Settings, both shortcut settings, and the keys honour them', async () 
   expect(hash(), 'no single key acted in the thread').toBe(inside);
   await tabTo(page.locator('section.ib-pane [data-attachment-id]').first());
   await press('Enter');
+  // A picture opens large first; the file viewer is in its ⋯.
+  const large = page.locator('[data-image-lightbox]');
+  await expect(large).toBeFocused();
+  await tabTo(large.locator('[data-lightbox-more] > button'));
+  await page.keyboard.press('Enter');
+  await tabTo(page.locator('[data-lightbox-open-viewer]'));
+  await page.keyboard.press('Enter');
   await expect(pane()).toBeFocused();
   const opened = await fileName();
   await press(']');

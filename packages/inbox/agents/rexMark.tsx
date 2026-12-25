@@ -6,7 +6,7 @@
  * Inbox knows (`status_mark`: working, or waiting on you in the Inbox or in the agent); a fresh Rex record wins. With
  * neither the icon is exactly today's.
  *
- * One component for every icon of an agent: `HostMark` (icons.tsx) draws it inside the icon's own box, and the
+ * A thread list's rows draw none (the owner, 2026-12-25). One component for every other icon of an agent: `HostMark` (icons.tsx) draws it inside the icon's own box, and the
  * sidebar's animated mark (AgentMark.tsx) beside its face. The state's words are the mark's `aria-label`. Pointed at,
  * the sidebar's mark says them in its own tooltip (its face opens the face picker); anywhere else the whole icon is
  * one target whose tooltip names the agent and its state (icons.tsx), or the row's agent tiles' one tooltip does
@@ -17,12 +17,8 @@
  * motion, and a waiting mark that is answered pops with a check and goes as the next one fades in. A tap, the pointer
  * resting on its row or the window coming back pops a waiting mark once more (at most every 1.5 s). Off screen, its
  * animations pause. Reduced motion: still marks, a change simply swaps them.
- *
- * Piles (a row's overlapping tiles, a thread's session pile): while any agent in it waits, the tiles spread 2 px each
- * and every waiting mark moves to the pile's outer corner, the first at the last tile's, each next one a step to its
- * left, clear of a "+N" chip. Done, idle and error marks stay on their own tile. Status never changes layout.
  */
-import { createContext, useContext, useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore, type ReactNode } from 'react';
+import { useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore } from 'react';
 import type { InboxAgent, InboxAgentsGroup, InboxRexMark } from '@plannotator/core/inbox-types';
 import { inboxAgentsNow } from '../agentsList';
 import { agentStatusOn, subscribeAgentStatus } from './agentStatus';
@@ -121,150 +117,12 @@ export function useRexMarkOf(agent: string | null | undefined, statusMarks = fal
   return sharedMark(useSyncExternalStore(subscribeAgentStatus, read, read));
 }
 
-const NO_MARKS: ReadonlyMap<string, string> = new Map();
-let rowMarks: { from: Map<string, ShownMark>; keys: ReadonlyMap<string, string>; said: string } | null = null;
-
-/**
- * Every listed agent's mark as a row's icon shows it (`useRexMarkOf` with no status marks), by id and session: the
- * mark's key (`markKey`). The same map while no mark changed, and one empty map while no agent has one (nobody using
- * Rex), so a list's icons draw again only when a mark they could show changed.
- */
-function rowRexMarks(): ReadonlyMap<string, string> {
-  const marks = marksNow(inboxAgentsNow(), false);
-  if (!marks || marks.size === 0) return NO_MARKS;
-  if (rowMarks?.from === marks) return rowMarks.keys;
-  const keys = new Map<string, string>();
-  for (const [id, mark] of marks) keys.set(id, markKey(mark));
-  const said = [...keys].join('\n');
-  if (rowMarks?.said === said) {
-    rowMarks.from = marks;
-    return rowMarks.keys;
-  }
-  rowMarks = { from: marks, keys, said };
-  return keys;
-}
-
-/**
- * The marks a thread-list row shows: `rowRexMarks` without any `working` one (owner, thread
- * msg_01MACS2ES8F5P60FXETG61R4WH). The working mark is per-agent, not per-thread, so one working agent would spin on
- * every row it owns, saying nothing about any one thread; there is no "working in thread X" to draw, so a list row
- * draws none. Its waiting, done, idle and error marks stay, and an agent's own icon (the sidebar's Agents list, a
- * thread's header) still shows working. Derived from `rowRexMarks`, so a list redraws only when a shown mark changes,
- * and the same map object while no `working` is present (nothing to drop).
- */
-let listMarks: { from: ReadonlyMap<string, string>; keys: ReadonlyMap<string, string> } | null = null;
-function listRexMarks(): ReadonlyMap<string, string> {
-  const marks = rowRexMarks();
-  if (listMarks?.from === marks) return listMarks.keys;
-  let keys = marks;
-  for (const key of marks.values()) {
-    if (!key.startsWith('working|')) continue;
-    const kept = new Map<string, string>();
-    for (const [id, k] of marks) if (!k.startsWith('working|')) kept.set(id, k);
-    keys = kept;
-    break;
-  }
-  listMarks = { from: marks, keys };
-  return keys;
-}
-
-const ListRexMarks = createContext<ReadonlyMap<string, string> | null>(null);
-
-/**
- * Around a list's rows (rowParts.tsx `ListRows`): the agents' marks read once for every row's icon. A list mounts every
- * row of its open groups (about 2,200 on a large Inbox); each icon's own subscription was two listeners per row.
- */
-export function ListRexMarksScope({ children }: { children: ReactNode }) {
-  const keys = useSyncExternalStore(subscribeAgentStatus, listRexMarks, listRexMarks);
-  return <ListRexMarks.Provider value={keys}>{children}</ListRexMarks.Provider>;
-}
-
-/** The list's marks (`ListRexMarksScope`); null outside a list's rows, where an icon reads its own (`useRexMarkOf`). */
-export function useListRexMarks(): ReadonlyMap<string, string> | null {
-  return useContext(ListRexMarks);
-}
-
-/** The marks a row's icons show (`rowRexMarks`), read by tiles drawn outside a list (a thread's header). */
-export function useRowRexMarks(): ReadonlyMap<string, string> {
-  return useSyncExternalStore(subscribeAgentStatus, rowRexMarks, rowRexMarks);
-}
-
-/** An icon's mark from the list's marks: what `useRexMarkOf(agent)` reads. */
-export function listedRexMark(marks: ReadonlyMap<string, string>, agent: string | null | undefined): ShownMark | null {
-  return agent ? sharedMark(marks.get(agent) ?? '') : null;
-}
-
 const reducedMotion = () => typeof window !== 'undefined' && typeof window.matchMedia === 'function' && window.matchMedia('(prefers-reduced-motion: reduce)').matches;
 
 /** The tile size a mark is drawn for, from its icon's box (as laid out; `fallback` before layout). */
 function sizeOf(width: number, fallback: RexMarkSize): RexMarkSize {
   if (!width) return fallback;
   return width <= 17 ? 16 : width <= 21 ? 20 : width <= 26 ? 24 : 30;
-}
-
-const PILES = '.ib-atiles, .ib-ss-pile';
-/** A row tile's glyph box sits this far inside the 20 px tile ((20 - 13) / 2: --ib-mark-20 and --ib-mark-20-g). */
-const TILE_GLYPH_INSET = 3.5;
-const PILE_FAN = 2;
-
-/**
- * Lay out the marks of one pile: while any of its agents waits, its tiles spread 2 px each and the waiting marks
- * gather on its outer corner, side by side, clear of its "+N" chip. Read from layout boxes (never the moving marks'),
- * so a frame of motion never moves the layout; no tile changes size.
- */
-export function layoutRexPile(pile: Element): void {
-  const tiles = [...pile.children].filter((c): c is HTMLElement => c instanceof HTMLElement && !c.classList.contains('ib-atmore') && (c.classList.contains('ib-atile') || c.classList.contains('ib-mk')));
-  const markOf = (tile: HTMLElement) => tile.querySelector<HTMLElement>('.ib-rxm');
-  const waiting = tiles.filter((tile) => markOf(tile)?.hasAttribute('data-rx-wait'));
-  const fan = waiting.length > 0 && tiles.length > 1 && !reducedMotion() ? PILE_FAN : 0;
-  tiles.forEach((tile, i) => {
-    tile.style.position = fan ? 'relative' : '';
-    tile.style.left = fan ? `${i * fan}px` : '';
-  });
-  const last = tiles[tiles.length - 1];
-  const chip = pile.querySelector<HTMLElement>(':scope > .ib-atmore') ?? pile.parentElement?.querySelector<HTMLElement>(':scope > .ib-agplus') ?? null;
-  const gathered: HTMLElement[] = [];
-  tiles.forEach((tile, i) => {
-    const mark = markOf(tile);
-    if (!mark) return;
-    const wi = waiting.indexOf(tile);
-    if (wi < 0 || tiles.length < 2 || !last) {
-      mark.style.removeProperty('--rx-dx');
-      return;
-    }
-    const step = Number(mark.dataset.rxSize) <= 16 ? 12 : 15;
-    const toEnd = last.offsetLeft + last.offsetWidth + (tiles.length - 1) * fan - (tile.offsetLeft + tile.offsetWidth + i * fan);
-    mark.style.setProperty('--rx-dx', `${toEnd - wi * step}px`);
-    gathered.push(mark);
-  });
-  // A "+N" chip after the pile: no mark covers it (both read). A chip inside the pile spreads with its tiles; the
-  // gathered marks move left together (keeping their steps), any other mark that reaches it on its own.
-  if (!chip) return;
-  const inPile = chip.parentElement === pile;
-  chip.style.position = fan && inPile ? 'relative' : '';
-  chip.style.left = fan && inPile ? `${tiles.length * fan}px` : '';
-  const left = chip.getBoundingClientRect().left;
-  const dxOf = (mark: HTMLElement) => parseFloat(mark.style.getPropertyValue('--rx-dx')) || 0;
-  const overOf = (mark: HTMLElement) => {
-    const right = mark.getBoundingClientRect().right;
-    return right > 0 ? right + 1 - left : 0;
-  };
-  const over = Math.max(0, ...gathered.map(overOf));
-  if (over > 0) for (const mark of gathered) mark.style.setProperty('--rx-dx', `${dxOf(mark) - over}px`);
-  for (const tile of tiles) {
-    const mark = markOf(tile);
-    if (!mark || gathered.includes(mark)) continue;
-    const own = overOf(mark);
-    if (own > 0) mark.style.setProperty('--rx-dx', `${dxOf(mark) - own}px`);
-  }
-}
-
-/** Piles watched for tiles coming and going (one observer each, for as long as the pile is there). */
-const watchedPiles = new WeakSet<Element>();
-function watchPile(pile: Element): void {
-  if (watchedPiles.has(pile) || typeof MutationObserver === 'undefined') return;
-  watchedPiles.add(pile);
-  new MutationObserver(() => layoutRexPile(pile)).observe(pile, { childList: true });
 }
 
 type Shown = { key: RexMarkKey; arrive: '' | 'now' | 'late'; out: RexMarkKey | null; outHow: 'answered' | 'fade' | null; n: number };
@@ -280,11 +138,8 @@ export function RexMark({ mark, seed, size = 16, side = false, quiet = false, op
   const key = shownMarkKey(mark);
   const [shown, setShown] = useState<Shown>({ key, arrive: '', out: null, outHow: null, n: 0 });
   const [measured, setMeasured] = useState<RexMarkSize>(size);
-  // In a row's 20 px tile the icon is its 13 px glyph, centred: the mark is placed from the tile's corner.
-  const [inTile, setInTile] = useState(false);
   const [pop, setPop] = useState<'' | 'a' | 'b'>('');
   const lastPop = useRef(0);
-  const pileRef = useRef<Element | null>(null);
 
   // A change of state while shown: the new one arrives; a waiting one answered pops with a check and goes first.
   if (shown.key !== key) {
@@ -293,33 +148,14 @@ export function RexMark({ mark, seed, size = 16, side = false, quiet = false, op
     setShown({ key, arrive: still ? '' : answered ? 'late' : 'now', out: still ? null : shown.key, outHow: still ? null : answered ? 'answered' : 'fade', n: shown.n + 1 });
   }
 
-  // Its icon's box, as laid out (the 20 px tile around a row's mark, else the icon itself).
+  // Its icon's box, as laid out.
   useLayoutEffect(() => {
     const el = ref.current;
     const box = el?.parentElement;
     if (!el || !box) return;
-    const tiled = !side && !!box.parentElement?.classList.contains('ib-atile');
-    if (tiled !== inTile) setInTile(tiled);
-    const next = side ? 24 : tiled ? 20 : sizeOf(box.offsetWidth, size);
+    const next = side ? 24 : sizeOf(box.offsetWidth, size);
     if (next !== measured) setMeasured(next);
   });
-
-  // Its pile: laid out again whenever this mark changes, a tile comes or goes, and once it goes.
-  useLayoutEffect(() => {
-    const pile = ref.current?.closest(PILES) ?? null;
-    pileRef.current = pile;
-    if (pile) {
-      watchPile(pile);
-      layoutRexPile(pile);
-    }
-  }, [key, measured]);
-  useEffect(
-    () => () => {
-      const pile = pileRef.current;
-      if (pile) queueMicrotask(() => layoutRexPile(pile));
-    },
-    [],
-  );
 
   // The outgoing mark leaves the DOM once its motion is over.
   useEffect(() => {
@@ -368,7 +204,7 @@ export function RexMark({ mark, seed, size = 16, side = false, quiet = false, op
   const d = rexMarkDiameter(measured, key);
   const corner = rexMarkOffsets(measured, side);
   // The sidebar's mark is 24 px in its 28 px button: placed from the mark's corner, 2 px inside the button's.
-  const inset = inTile ? TILE_GLYPH_INSET : side ? -2 : 0;
+  const inset = side ? -2 : 0;
   const bottom = corner.bottom - inset;
   const right = corner.right - inset;
   const words = rexMarkWords(mark);

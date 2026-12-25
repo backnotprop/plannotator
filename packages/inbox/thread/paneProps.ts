@@ -43,6 +43,8 @@ export interface ThreadPaneProps {
   sent: { at: string; checked_at: string | null; read_by?: string; recipients?: InboxSentRecipient[] } | null;
   onQuestions: (messageId: string, questions: InboxQuestion[], stateKept?: boolean) => void;
   onSentRead?: (model: ThreadModel) => Promise<boolean>;
+  /** A reply went to a linked machine's thread: the pane shows it once this resolves. Absent: `onChanged`. */
+  onSentThere?: (messageId: string) => Promise<void>;
   onPickSaves?: (ids: ReadonlySet<string>, paneClosed?: boolean) => void;
   onChanged: () => Promise<void>;
   onTakenBack?: (draft: InboxDraft) => void;
@@ -76,7 +78,7 @@ export interface ThreadPaneProps {
   onArchive?: (archived: boolean) => void;
   pinned?: boolean;
   onPin?: (pinned: boolean) => void | Promise<unknown>;
-  priority?: { on: boolean; label: string; onToggle: () => void };
+  priority?: { label: string; onToggle: () => void };
   onSnooze?: (until: string) => void;
   snoozeBlocked?: { name: string; onPress: () => void };
   onUnsnooze?: () => void;

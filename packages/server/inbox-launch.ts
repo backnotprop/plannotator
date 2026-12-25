@@ -36,7 +36,8 @@
  * at most every 10 s and only while a window watches and a line could
  * change (a turn runs, or the host last said it waits on a prompt). A
  * person's reply to a launched session that is not live restarts it (the
- * host's `resume`), once per reply; one that does not take reads failed.
+ * host's `resume`), once per reply; one that does not take reads failed, and
+ * on boat is tried again for as long as a message waits (inbox-start-retry.ts).
  *
  * The person's login shell is read once when the Inbox starts, ahead each
  * time the composer picks "Start Claude Code" and for Settings → Agents when
@@ -117,6 +118,7 @@ import { claudeWithBoat, createClaudeBoatLaunchHost } from "./inbox-launch-claud
 import { createPiLaunchHost } from "./inbox-launch-pi";
 import { createOhMyPiLaunchHost } from "./inbox-launch-omp";
 import { BOAT_FROM_NAME, boatBranch, BoatNotLinked, type LaunchBoat } from "./inbox-launch-boat";
+import { BOAT_NOT_LINKED_START } from "./inbox-launch-boat-linked";
 import { boatFrom } from "./inbox-launch-boat-work";
 import { createConductorLaunchHost, type ConductorHostOptions } from "./inbox-launch-conductor";
 import { createCodexLaunchHost } from "./inbox-launch-codex";
@@ -132,6 +134,7 @@ import { INBOX_ORCA_AGENTS, INBOX_RUN_IN_ORCA_AGAIN, INBOX_RUN_IN_ORCA_OPEN, INB
 import { LOGIN_ENV_FALLBACKS, launchPlainEnv, launchSpawnEnv, type LaunchEnv } from "./inbox-launch-env";
 import { pathFoldersOf } from "./env-path";
 import type { LaunchAvailability, LaunchDelivery, LaunchHost, LaunchHostDelivery, LaunchHostContext, LaunchHostPermissions, LaunchHostResult, LaunchLive, LaunchSessions, LaunchStartFailure, LaunchStartWhy, LaunchSuperReader, LaunchTrustOffer, LaunchTurnError, LaunchTurnText } from "./inbox-launch-host";
+import { createStartRetries } from "./inbox-start-retry";
 import { openPermissionSince } from "./inbox-launch-permission";
 import { INBOX_CROSS_SITE_BODY, INBOX_FULL_WINDOW_ONLY_BODY, INBOX_MACHINE_WINDOW_ONLY_BODY, INBOX_OPEN_WINDOW_ONLY_BODY, INBOX_WINDOW_ONLY_BODY, isCrossSiteRequest, isWindowRequest } from "./inbox-cross-site";
 import { samePlace } from "./agent-files";
@@ -152,6 +155,7 @@ import type { CoordinatorWorkerOffers } from "@plannotator/shared/inbox/coordina
 
 /** The run line's words after a Stop by command (`stopped_by_command`), after "<agent> stopped.". */
 const INBOX_STOPPED_BY_COMMAND = "Stopped by command, not by you. A reply starts it again.";
+const START_LOG_MAX = 256 * 1024;
 
 /** A Super Thread reader's launch, kept in its launch folder until it is stopped (`startEphemeral`, `stopEphemeral`). */
 type EphemeralReader = { via: "own" | "rex" | "t3" | "orca"; ref: string; launch: InboxLaunchRecord; project_id: string; session?: string; assistant?: true };
@@ -304,7 +308,7 @@ interface Memo {
   /**
    * The respawn a person's reply caused: once per reply (`for`, the newest
    * pending reply's id). `connected` once it polled again; `failed` when it
-   * exited non-zero. Never retried by itself: Try again or a new reply.
+   * exited non-zero. Retried by itself on boat alone (`startRetries`); here, Try again or a new reply.
    */
   respawn: { for: string; connected: boolean; failed: string | null; untrusted?: boolean } | null;
   /**
@@ -445,6 +449,8 @@ export function createInboxLaunch(options: {
   /** Folders agents install themselves in (Claude Code's), searched after the Inbox's PATH (none in a sandboxed test). */
   installDirs: readonly string[];
   displayFolder: (path: string) => string;
+  /** When a session's subagent ended (ms); null while it goes on or is not known (inbox-subagents.ts). */
+  subagentEndedAt?: (session: string, subagent: string) => number | null;
   /** Commands the person allowed, remembered as rule lines (inbox-permission-scope.ts). */
   rememberedPermissions?: { lines: () => readonly string[]; remember: (line: string) => void };
   readBody: (req: Request) => Promise<Record<string, unknown>>;
@@ -455,8 +461,9 @@ export function createInboxLaunch(options: {
    * The wakes that deliver through `deliver` should look again now: a session starts again here (a respawn), or what an
    * Open in Terminal held goes on here after Terminal did not open. A delivery cut off by Stop or Open answered `hold`,
    * which drops the wake's claim with no retry of its own, and a respawn the engine began itself writes no line.
+   * `started`: this session is up again after a failed start, so what it did not take then waits no longer.
    */
-  lookAgain?: () => void;
+  lookAgain?: (started?: string) => void;
   /**
    * A thread's agent begins starting, by any path: a first start, Try again, Trust folder, a clone, a reply's (or a
    * note's) respawn. Called before the start is known to take (inbox.ts: a coordinator chat's "not running" goes, and
@@ -529,6 +536,8 @@ export function createInboxLaunch(options: {
   placeOf?: (session: string) => InboxPlace | null;
   /** What a session's confirmed Rex pane says it is doing (inbox-rex.ts `statuses`), for a launch that runs in Rex. */
   rexStatus?: (session: string) => InboxRexStatus | null;
+  /** The thread's agent works in other open threads too: its line shows no work here (`InboxRun.quiet`). */
+  quiet?: (threadId: string) => boolean;
   /** Every process's command line (`ps`), for whether a Rex tab still runs a session (inbox-rex-resume.ts); tests stand in. */
   processListing?: () => Promise<string | null>;
   /** How long New message's agent check or `ps` may run before it is given up (`KEPT_ANSWER_TIMEOUT_MS`; tests shorten it). */
@@ -781,14 +790,23 @@ export function createInboxLaunch(options: {
     });
 
   const launchDir = (id: string) => join(store.dir, "launch", id);
+  /** An agent that fails for days never fills the disk: past `START_LOG_MAX` the older half goes. */
+  const trimLog = (file: string) => {
+    if (!existsSync(file) || statSync(file).size <= START_LOG_MAX) return;
+    const text = readFileSync(file, "utf8").slice(-START_LOG_MAX / 2);
+    writeFileSync(file, text.slice(text.indexOf("── ")), { mode: 0o600 });
+  };
   const startLog = (id: string, text: string) => {
     try {
       mkdirSync(launchDir(id), { recursive: true, mode: 0o700 });
+      trimLog(join(launchDir(id), "start.log"));
       appendFileSync(join(launchDir(id), "start.log"), `── ${new Date(now()).toISOString()}\n${text.trimEnd()}\n`, { mode: 0o600 });
     } catch {
       // Best effort: the log is for the person reading it by hand.
     }
   };
+
+  const startRetries = createStartRetries({ launchDir, now });
 
   // ── The hosts: one per agent ──
   const context: LaunchHostContext = {
@@ -1073,6 +1091,10 @@ export function createInboxLaunch(options: {
           const live = session ? options.live.runStateOf(session) : null;
           return live ? live.busy === false : null;
         },
+        subagentEndedAt: (launchId, subagent) => {
+          const session = sessionIndex().byLaunch.get(launchId)?.find(mine)?.to?.session;
+          return session ? (options.subagentEndedAt?.(session, subagent) ?? null) : null;
+        },
         onChange: options.onChange,
         turnOver: () => options.lookAgain?.(),
         now,
@@ -1306,7 +1328,7 @@ export function createInboxLaunch(options: {
   const launchedRootOf = (threadId: string, session: string | null | undefined): InboxMessage | null => {
     if (!session) return null;
     const run = store.scheduledRunOf(threadId);
-    return [...launchesOf(threadId), ...(run ? [run] : [])].filter((m) => !m.launch!.deleted_at && inboxLaunchedSession(m) === session).at(-1) ?? null;
+    return [...launchesOf(threadId), ...(run ? [run] : [])].filter((m) => !m.launch!.deleted_at && (inboxLaunchedSession(m) === session || m.launch!.lost_sessions?.includes(session))).at(-1) ?? null;
   };
 
   /** Whether a launched root's session has reached the Inbox: polled, called a tool, or wrote in the thread. */
@@ -1854,7 +1876,7 @@ export function createInboxLaunch(options: {
     const session = launch.session_ref!;
     const resumed = await host.resume(launch);
     startLog(launch.id, `resume ${session}: exit ${resumed.exitCode}\n${resumed.text}`);
-    return resumed.failure ? { ok: false, code: resumed.failure.code, text: resumed.failure.text } : { ok: true, session, ref: session, ...(resumed.notFull ? { notFull: true as const } : {}) };
+    return resumed.failure ? { ok: false, code: resumed.failure.code === "untrusted" ? "untrusted" : "failed", text: resumed.failure.text } : { ok: true, session, ref: session, ...(resumed.notFull ? { notFull: true as const } : {}) };
   };
 
   /** The name a launch's agent starts under: its thread's (a reply's launch takes its thread's name). */
@@ -2247,6 +2269,31 @@ ${result.text}`);
     log(`Inbox launch ${root.launch!.id}: its session goes on as ${to} (was ${from})`);
   };
 
+  /**
+   * The session again, or, once its conversation is known to be gone from this computer or its boat machine, a new one in its
+   * place: the same launch (agent, folder, settings, machine), and what waits goes to it, told to read the thread first. Null:
+   * called off meanwhile.
+   */
+  const resumeOrStartOver = async (root: InboxMessage, host: LaunchHost, calledOff: () => boolean): Promise<Awaited<ReturnType<LaunchHost["resume"]>> | null> => {
+    const launch = root.launch!;
+    const resumed = await host.resume(launch);
+    const code = resumed.failure?.code;
+    if (launch.boat && !resumed.failure) startRetries.found(launch.id);
+    if (code !== "gone" && !(launch.boat && code === "lost" && startRetries.lostLong(launch.id))) return resumed;
+    if (calledOff()) return null;
+    startLog(launch.id, `${launch.session_ref}: its conversation is gone (${resumed.failure!.text}); a new one starts`);
+    const made = await host.start(launch, { name: launchNameOf(root), login: await readLogin() });
+    if (!made.ok) return { exitCode: 1, text: made.text, failure: { code: launch.boat ? "lost" : made.code === "untrusted" ? "untrusted" : "failed", text: made.text } };
+    if (calledOff()) {
+      await host.stop(made.ref);
+      return null;
+    }
+    if (made.ref !== launch.session_ref) store.settleLaunch(root.id, { to: { host: host.sessionHost ?? host.agent, session: made.session }, session_ref: made.ref, lost: true, ...(made.notFull ? { not_full: true as const } : {}) });
+    memoOf(launch).quietPolls = null;
+    log(`Inbox launch ${launch.id}: its conversation ${launch.session_ref} is gone; it starts over as ${made.ref}`);
+    return { exitCode: 0, text: `started over as ${made.ref}`, failure: null };
+  };
+
   /** The host's `resume` once; a failure is kept (and the CLI looked at again, for screen 15). */
   const respawn = (root: InboxMessage, host: LaunchHost, forReply: string) => {
     const launch = root.launch!;
@@ -2264,6 +2311,7 @@ ${result.text}`);
     forgetStop(root.id);
     memo.quietPolls = host.live(root.to!.session)?.polls ?? memo.quietPolls;
     memo.respawn = { for: forReply, connected: false, failed: null };
+    if (launch.boat) startRetries.begins(launch.id, forReply);
     memo.busySeen = false;
     memo.heldReply = null;
     memo.openReply = null;
@@ -2286,12 +2334,13 @@ ${result.text}`);
     const adopts = () => (launch.adopted_session && !inRex ? adoptHeld(launch, host) : null);
     const waited = waitsFor(root) ? folderAnswered(root, calledOff) : null;
     void (waited ? waited.then(() => (calledOff() ? null : adopts())) : Promise.resolve(adopts()))
-      .then((held) => (held ? { exitCode: 1, text: `held: ${held.text}`, failure: { code: "failed" as const, text: held.text } } : (waited || (launch.adopted_session && !inRex)) && calledOff() ? null : inRex ? resumeInRex(root, host, launch) : host.resume(launch)))
+      .then((held) => (held ? { exitCode: 1, text: `held: ${held.text}`, failure: { code: "failed" as const, text: held.text } } : (waited || (launch.adopted_session && !inRex)) && calledOff() ? null : inRex ? resumeInRex(root, host, launch) : resumeOrStartOver(root, host, calledOff)))
       // A host whose resume throws is a failed restart, never an unhandled rejection (it would end the Inbox).
       .catch((error: unknown) => ({ exitCode: 1, text: `error: ${error instanceof Error ? error.message : String(error)}`, failure: { code: "failed" as const, text: "It did not start again." } }))
       .then(async (result) => {
         if (!result) return;
-        startLog(launch.id, `respawn ${launch.session_ref}: exit ${result.exitCode}\n${result.text}`);
+        const news = !result.failure || !launch.boat || startRetries.failed(launch.id, result.failure.text, result.failure.code === "failed" ? "passes" : result.failure.code === "lost" || result.failure.code === "gone" ? "lost" : "lasts");
+        if (news) startLog(launch.id, `respawn ${launch.session_ref}: exit ${result.exitCode}\n${result.text}`);
         const movedTo = !result.failure && "session" in result && typeof result.session === "string" ? result.session : null;
         if (movedTo && movedTo !== launch.session_ref) moveLaunch(root, launch.session_ref, movedTo);
         // The agent refused full permissions on this resume (Codex): the record stops saying Full permissions, as for a start.
@@ -2299,8 +2348,10 @@ ${result.text}`);
           const now = store.message(root.id);
           if (now?.launch?.full_permissions && now.to && now.launch.session_ref && !now.launch.deleted_at) store.settleLaunch(root.id, { to: now.to, session_ref: now.launch.session_ref, not_full: true });
         }
-        if (!result.failure) return;
+        if (!result.failure) return void (launch.boat && options.lookAgain?.((store.message(root.id) ?? root).to!.session));
         attempt.failed = result.failure.text;
+        // Its host reads live while its machine wakes: that was no connection.
+        if (launch.boat) attempt.connected = false;
         // The agent may check trust before a restart too (a scratch folder that became its own repository needs its own).
         attempt.untrusted = result.failure.code === "untrusted";
         const fresh = await available(host, true);
@@ -2484,6 +2535,7 @@ ${result.text}`);
     // A Stop or a Delete under way: the session is going, never started again meanwhile (a host's `live` may
     // read null as soon as its stop begins).
     if (stopping.has(launch.id) || deleting.has(launch.id)) return;
+    if (launch.lost_sessions) store.moveFromLost(root.id);
     const memo = memoOf(launch);
     const waiting = () => {
       // Nothing waits on a Rex session any more (it came back, or the reply went): its line says so no longer.
@@ -2499,6 +2551,7 @@ ${result.text}`);
     const newest = personPending(root.to.session)
       .filter((reply) => !(stoppedByPerson && isInboxAssistantRelay(reply)))
       .at(-1);
+    if (!newest && launch.boat) startRetries.clear(launch.id);
     const early = now() - startedFor(launch, memo) < INBOX_RUN_START_GRACE_MS;
     if (live || (early && !memo.paneClosed)) {
       // In Rex, its own pane closed (by the person, or Rex's API): the program went with it, while its last polls
@@ -2526,8 +2579,29 @@ ${result.text}`);
       }
       return live ? waiting() : undefined;
     }
-    // Once per reply: one that did not take waits for Try again or the person's next reply.
-    if (!newest || memo.respawn?.for === newest.id || heldBy(memo, newest)) return waiting();
+    if (!newest || heldBy(memo, newest)) return waiting();
+    const failed = launch.boat ? startRetries.of(launch.id) : null;
+    // An Inbox before this one tried it: the line says why it failed, as it did then.
+    if (failed?.text && !memo.respawn) {
+      memo.respawn = { for: failed.for, connected: false, failed: failed.text };
+      options.onChange();
+    }
+    // boat not linked, or cloud agents switched off: nothing starts, and its line says so. Linked again, it goes in.
+    if (launch.boat && options.boatLinked?.() === false) {
+      if (memo.respawn?.for !== newest.id && !store.message(root.thread_id)?.resolved_at) {
+        memo.respawn = { for: newest.id, connected: false, failed: BOAT_NOT_LINKED_START };
+        options.onChange();
+      }
+      return waiting();
+    }
+    // Once per reply: one that did not take waits for Try again or the person's next reply. On boat a start fails for
+    // what passes (a machine slow to wake, a line that dropped), so there it is tried again for as long as one waits.
+    if ((memo.respawn?.for ?? failed?.for) === newest.id) {
+      if (!launch.boat || store.message(root.thread_id)?.resolved_at) return waiting();
+      if (failed && !startRetries.due(launch.id)) return waiting();
+    }
+    // What waited before this Inbox started: not every machine at once, and none for an archived thread.
+    else if (launch.boat && !memo.respawn && Date.parse(newest.created_at) < bootAt && (store.message(root.thread_id)?.resolved_at || !startRetries.bootDue(launch.id))) return waiting();
     // Never a second process on the session. In Rex, not before its connection could have come back since this Inbox
     // started, and never while a process still runs it (its tab's). In the background, the same wait after a boot, as
     // a hand-resumed `claude --resume` has no id in `ps`. The reply waits, looked at every few seconds without
@@ -4190,6 +4264,11 @@ ${result.text}`);
       await this.threadsGone();
     },
 
+    /** The person linked a boat account just now: what failed there is tried at once. */
+    boatLinkedNow(): void {
+      startRetries.linked(roots().flatMap((root) => (root.launch?.boat && !root.launch.deleted_at ? [root.launch.id] : [])));
+    },
+
     /** Whether boat is linked on this computer now and runs launches here (`boatLinked`). */
     boatLinked(): boolean {
       return !!options.boat && options.boatLinked?.() === true;
@@ -4555,16 +4634,36 @@ ${result.text}`);
       return out;
     },
 
+    /**
+     * Each launch's run line now, as a string that changes when what the thread shows of it would, and its thread. Two
+     * parts move without news: `last_output_at`, with every output (`silent` says what the line draws of it), and a
+     * clone's percent, which counts here as the windows were last told of it (every 5 points: at most 21 a clone).
+     */
+    lines(): { thread_id: string; line: string }[] {
+      return inOnePass(() => {
+        const waiting = new Map<string, number>();
+        const waits = (agent: string) => {
+          if (!waiting.has(agent)) waiting.set(agent, limitCount(agent));
+          return waiting.get(agent)!;
+        };
+        return roots().map((root) => {
+          const id = root.launch!.id;
+          const run = runOfRoot(root);
+          if (!run) return { thread_id: root.thread_id, line: `${id}:-` };
+          const { last_output_at: _, clone, ...line } = run;
+          const shown = {
+            ...line,
+            ...(clone ? { clone: { ...clone, pct: clone.pct === null ? null : (clonePctSaid.get(id) ?? 0) } } : {}),
+            ...(run.state === "waiting_limit" ? { waiting_agents: waits(run.agent) } : {}),
+            ...(run.state === "working" && options.quiet?.(root.thread_id) ? { quiet: true } : {}),
+          };
+          return { thread_id: root.thread_id, line: `${id}:${JSON.stringify(shown)}` };
+        });
+      });
+    },
     /** Changes when any launched thread's line would: part of the windows' delivery signature. */
     signature(): string {
-      return inOnePass(() =>
-        roots()
-          .map((root) => {
-            const line = runOfRoot(root);
-            return `${root.launch!.id}:${line ? `${line.state}${line.again ? "+" : ""}${line.since ?? ""}${line.silent ? "~" : ""}` : "-"}`;
-          })
-          .join(","),
-      );
+      return api.lines().map(({ line }) => line).join(",");
     },
 
     /**

@@ -1502,7 +1502,10 @@ describe('register', () => {
     const answer = await $.tool.call({ tool: INBOX_TOOL, action: 'send_message', body: 'Ship it?' })
     expect(answer.result).toContain('Sent to the Plannotator Inbox')
     const first = calls.find((c) => c.body?.method === 'tools/call')
-    expect(first?.body.params).toEqual({
+    // Every send carries a key of its own, so the same call sent again never posts twice (#6343).
+    const { idempotency_key: firstKey, ...sent } = first?.body.params.arguments ?? {}
+    expect(firstKey).toMatch(/^call-[0-9a-f]{32}$/)
+    expect({ ...first?.body.params, arguments: sent }).toEqual({
       name: 'send_message',
       arguments: { body: 'Ship it?', project_path: '/work', agent_session: 'session-1', agent_host: 'claude-code', agent_name: 'Claude Code' },
       // The mod's wake delivers the reply as a turn, so it marks the call (#1771):
@@ -1515,6 +1518,8 @@ describe('register', () => {
     await $.tool.call({ tool: INBOX_TOOL, action: 'send_message', body: 'And now?' })
     const second = calls.filter((c) => c.body?.method === 'tools/call').at(-1)
     expect(second?.body.params.arguments.agent_session).toBe('session-2')
+    expect(second?.body.params.arguments.idempotency_key).toMatch(/^call-[0-9a-f]{32}$/)
+    expect(second?.body.params.arguments.idempotency_key === firstKey).toBe(false)
     expect(second?.body.params._meta).toEqual({ 'ai.plannotator/inbox-wakes': true })
   })
 

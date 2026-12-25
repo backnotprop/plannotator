@@ -13,7 +13,7 @@
  * same key across mounts and reloads. A short key's text could be guessed by trying candidates: it is not encryption.
  */
 import type { ImageAttachment } from '../types';
-import { resetCommentDraftShelf } from './commentDraftShelf';
+import { keepMediaBoxPlace, keptMediaBoxPlaces, keptShelves, moveShelf, resetCommentDraftShelf, shelveCommentDraft, type MediaBoxPlace, type ShelvedCommentDraft } from './commentDraftShelf';
 
 /** A comment's unsent words and the pictures or files attached to it. A diagram card's draft has no images. */
 export interface StoredCommentDraft {
@@ -142,8 +142,66 @@ const diagramMemory = new Map<string, string>();
 /** `CommentPopover`'s drafts, by `draftKey`. */
 export const commentBoxDrafts: DraftBin<StoredCommentDraft> = draftBin('comment', popoverMemory, (draft) => draft, (draft) => draft);
 
+/** The words of two boxes in one, an empty line between. */
+export const joinWords = (first: string, then: string): string => (first === then ? first : [first, then].filter((text) => text.trim() !== '').join('\n\n'));
+
+const joinDrafts = (first: StoredCommentDraft | undefined, then: StoredCommentDraft | undefined): StoredCommentDraft => ({
+  text: joinWords(first?.text ?? '', then?.text ?? ''),
+  images: [...(first?.images ?? []), ...(then?.images ?? [])],
+});
+
+/** The words waiting in one box wait in another, after any there. */
+export function moveCommentBoxDraft(from: string, to: string): void {
+  const draft = commentBoxDrafts.get(from);
+  if (!draft || from === to) return;
+  commentBoxDrafts.set(to, joinDrafts(commentBoxDrafts.get(to), draft));
+  commentBoxDrafts.delete(from);
+}
+
 /** A diagram part's comment card's drafts (words only), by the card's key. */
 export const diagramCardDrafts: DraftBin<string> = draftBin('diagram', diagramMemory, (text) => ({ text, images: [] }), (draft) => draft?.text);
+
+/** Unsent words in this window's memory, and what each visible draft is on: what a host keeps over a reload. */
+export interface KeptCommentDrafts {
+  boxes: [string, StoredCommentDraft][];
+  marks: [string, ShelvedCommentDraft[]][];
+  /** The media viewer's boxes still open: their words are in `boxes`, under a key that starts with this one. */
+  places?: [string, MediaBoxPlace][];
+}
+
+/** The media viewer's drafts: `<kind>:<scope>` (`LightboxImage.draftScope`). */
+const MEDIA = ['image-region:', 'film-comment:'];
+
+/** Those of the documents whose `draftScope` starts with `scope`. */
+export const keptCommentDrafts = (scope: string): KeptCommentDrafts => ({
+  boxes: [...popoverMemory].filter(([key]) => key.startsWith(`plan:${scope}`) || key.startsWith(`html:${scope}`) || key.startsWith('code-file:') || MEDIA.some((kind) => key.startsWith(kind + scope))),
+  marks: keptShelves((one) => one.startsWith(scope)),
+  places: keptMediaBoxPlaces((one) => MEDIA.some((kind) => one.startsWith(kind + scope))),
+});
+
+const DOCUMENT = ['plan:', 'html:'];
+/** Whether unsent words wait in this window's memory on the document `draftScope`. */
+export const draftsWaitOn = (scope: string): boolean => [...popoverMemory.keys()].some((key) => DOCUMENT.some((kind) => key.startsWith(`${kind}${scope}:`)));
+
+/** The unsent words of a document, and what they are on, are another's from now on (another version of it). A box with words in both has both, the older first (`older`: those moved). */
+export function moveCommentDrafts(from: string, to: string, older: boolean): void {
+  for (const [key, draft] of [...popoverMemory]) {
+    const kind = DOCUMENT.find((one) => key.startsWith(`${one}${from}:`));
+    if (!kind) continue;
+    popoverMemory.delete(key);
+    const box = `${kind}${to}${key.slice(kind.length + from.length)}`;
+    const there = popoverMemory.get(box);
+    popoverMemory.set(box, older ? joinDrafts(draft, there) : joinDrafts(there, draft));
+  }
+  moveShelf(from, to, older);
+}
+
+/** Put them back as the window loads, before a document mounts. */
+export function putBackCommentDrafts({ boxes, marks, places = [] }: KeptCommentDrafts): void {
+  for (const [key, draft] of boxes) popoverMemory.set(key, draft);
+  for (const [scope, drafts] of marks) for (const draft of drafts) shelveCommentDraft(scope, draft);
+  for (const [scope, place] of places) keepMediaBoxPlace(scope, place);
+}
 
 // The comment boxes whose words were sent, by `draftKey`, with the reset count then: a save that fails after a reset
 // (`restoreCommentDraft`) must not put the last person's words back.

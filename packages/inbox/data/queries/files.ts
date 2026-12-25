@@ -26,6 +26,19 @@ const shown = new Set<ShownFiles>();
 const placesOf = (threadId: string) => [...shown].filter((place) => place.threadId === threadId);
 /** The thread's files and comments as this window has them, or null when nothing here shows them. */
 export const shownThreadFiles = (threadId: string): AttachmentsModel | null => placesOf(threadId).map((place) => place.model()).find((model) => model !== null) ?? null;
+/** A place here has new files or comments of its thread (`shownThreadFiles`). */
+export const shownFilesChanged: Signal = createSignal();
+/** Something a read could find moved: a file or image (it may have changed on disk), a comment waiting for a Send. Not read yet: yes. */
+const canMove = (model: AttachmentsModel | null): boolean =>
+  model === null || model.attachments.length > 0 || (model.inline_images?.length ?? 0) > 0 || model.annotations.length > 0;
+/** Whether a message that brings no file can have moved the files and comments shown for its thread. */
+export const threadFilesCanMove = (threadId: string): boolean => {
+  const places = placesOf(threadId);
+  return places.length === 0 || places.some((place) => canMove(place.model()));
+};
+/** Asks that come together (a send's record, its answer, a thread read) make one read. */
+const FILES_GATHER_MS = 60;
+
 /** Read them again wherever they show: a Send took its comments. */
 export const rereadThreadFiles = async (threadId: string): Promise<void> => void (await Promise.all(placesOf(threadId).map((place) => place.load())));
 
@@ -55,6 +68,8 @@ export function useThreadAttachments(threadId: string, revision: unknown, again:
   const [model, setModel] = useState<AttachmentsModel | null>(() => held.get(threadId) ?? null);
   /** The last read failed (the model stays as it was): a file still waiting on the read stops waiting (Thread.tsx). */
   const [failed, setFailed] = useState(false);
+  const latest = useRef(model);
+  latest.current = model;
   // Only the latest read draws. An older one answering late is stale: for the thread the pane showed before (a quick A, B, A
   // drew B's files on A until the next read), or an earlier read of this thread replacing a newer one.
   const asked = useRef(0);
@@ -84,19 +99,36 @@ export function useThreadAttachments(threadId: string, revision: unknown, again:
     void load();
   }, [load, revision, again]);
   useEffect(() => {
-    const onFocus = () => void load();
+    const onFocus = () => { if (canMove(latest.current)) void load(); };
     window.addEventListener('focus', onFocus);
     return () => window.removeEventListener('focus', onFocus);
   }, [load]);
-  useEffect(() => signal?.subscribe(() => void load()), [signal, load]);
+  useEffect(() => {
+    let timer: ReturnType<typeof setTimeout> | null = null;
+    let before = 0;
+    const stop = signal?.subscribe(() => {
+      before = asked.current;
+      timer ??= setTimeout(() => {
+        timer = null;
+        // A read that went out since has it already.
+        if (asked.current === before) void load();
+      }, FILES_GATHER_MS);
+    });
+    return () => {
+      stop?.();
+      if (timer) clearTimeout(timer);
+    };
+  }, [signal, load]);
   useEffect(() => threadFilesStale.subscribe(() => void load()), [load]);
-  const latest = useRef(model);
-  latest.current = model;
+  useEffect(() => shownFilesChanged.emit(), [model]);
   useEffect(() => {
     const place: ShownFiles = {
       threadId,
       model: () => latest.current,
       change: (update) => {
+        const now = latest.current?.annotations;
+        const next = now && update(now);
+        if (now && next && next.length === now.length && next.every((record, i) => record === now[i])) return;
         changes.current += 1;
         const kept = held.get(threadId);
         if (kept) held.set(threadId, { ...kept, annotations: update(kept.annotations) });
@@ -118,7 +150,11 @@ export function useThreadAttachments(threadId: string, revision: unknown, again:
     dropRecord(id);
     return true;
   }, [dropRecord]);
-  return { model, failed, load, patch, saveRecord, dropRecord, removeComment };
+  /** After the person's Send: only the comments it took move. */
+  const loadSent = useCallback(async (): Promise<void> => {
+    if (!latest.current || latest.current.annotations.length > 0) await load();
+  }, [load]);
+  return { model, failed, load, loadSent, patch, saveRecord, dropRecord, removeComment };
 }
 
 /** A comment saved (or gone) where no pane made the write: every place showing its thread shows it. */

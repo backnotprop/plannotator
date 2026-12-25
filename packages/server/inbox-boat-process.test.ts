@@ -613,7 +613,11 @@ describe("what an earlier start left never blocks the next, and never costs anot
     const env = join(boat.machines.get(machine)!.home, "env.sh");
     writeFileSync(env, `kill() { case "$*" in "-0 "*) ;; *" ${stays.runner}"|*" -${stays.pid}") return 1;; esac; builtin kill "$@"; }\n`);
     const f: BoatFetch = (url, init) => boat.fetch(url, { ...init, body: JSON.stringify({ ...JSON.parse(String(init.body)), env: { BASH_ENV: env } }) });
-    await expect(endBoatProcesses({ ...calls, fetch: f }, machine)).rejects.toThrow("could not be ended");
+    const said: string[] = [];
+    await expect(endBoatProcesses({ ...calls, fetch: f }, machine, (line) => said.push(line))).rejects.toThrow("could not be ended");
+    expect(said).toHaveLength(1);
+    expect(said[0]).toContain(`(pid ${stays.runner}`);
+    expect(said[0]).not.toContain("sleep 1");
     expect([alive(stays.pid), alive(goes.pid)]).toEqual([true, false]);
     expect(readdirSync(proc)).toEqual([stays.name]);
     await endBoatProcesses(calls, machine);

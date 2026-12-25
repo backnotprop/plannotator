@@ -318,7 +318,7 @@ export interface ThreadMoreLaunch {
  * its room), with every read action (`markRead`, and `markUnread`, which on a thread marked read is the way back to
  * the top; markRead.ts `canMarkUnread`), then Snooze, which swaps the menu in place for "‹ Snooze until" and its times (H opens it there:
  * `snoozeRequest`), and Unsnooze; then a divider, Pin thread in its own group (only when the Inbox keeps pins: `pin`
- * is absent on an older one), with Add to Priority (Remove from Priority on a thread in it) after it, then Add tag (its tags swap in place; only when the Inbox keeps tags, approval "inbox-thread-tags"). Then Copy thread, then Copy link and Copy thread ID, then, in its own group, Archive thread (Unarchive thread on an
+ * is absent on an older one), with Clear its ranking (a ranked thread) after it, then Add tag (its tags swap in place; only when the Inbox keeps tags, approval "inbox-thread-tags"). Then Copy thread, then Copy link and Copy thread ID, then, in its own group, Archive thread (Unarchive thread on an
  * archived one; the owner, 2026-11-01: move it into the ⋯). None has a key. Request guided review (`requestGuide`)
  * has its own group above Archive, on desktop and in the phone sheet alike, only where the thread offers it. Hide
  * message rail (Show message rail while hidden; parts/TickRailMenu.tsx) has its own group right above Archive, on a
@@ -329,8 +329,8 @@ export interface ThreadMoreLaunch {
 export function ThreadMore(
   props: CopyMenuHost & {
     pin?: { pinned: boolean; onToggle: () => void };
-    /** Add to Priority (`on` false) or Remove from Priority (`label`: its words, priority.ts); absent where the thread's row offers neither. */
-    priority?: { on: boolean; label: string; onToggle: () => void };
+    /** Clear its ranking (`label`: its words, priority.ts); absent where the thread has none. */
+    priority?: { label: string; onToggle: () => void };
     /** Mark read (E), offered while something here waits on the person. */
     markRead?: () => void;
     canMarkRead?: boolean;
@@ -489,7 +489,7 @@ export function ThreadMore(
   );
   const priorityItem = priority && (
     <Menu.Item className="ib-pmi" label={priority.label} onClick={priority.onToggle} data-thread-priority-item="">
-      <Icon name={priority.on ? 'toBottom' : 'toTop'} size={15} />
+      <Icon name="toBottom" size={15} />
       {priority.label}
     </Menu.Item>
   );

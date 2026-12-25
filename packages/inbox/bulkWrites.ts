@@ -4,7 +4,7 @@
  * write held for a machine that is away counts as made, and the toast says it applies when that machine is back. The
  * rows are drawn as the single actions draw them (archiveWrites.ts, App.tsx `markRead`, snoozeWrites.ts,
  * priorityWrites.ts): read rows stay where they are until the list settles; archived rows leave at once
- * (archiveLeave.ts); snoozed rows and rows in or out of Priority move now.
+ * (archiveLeave.ts); snoozed rows move now, and Priority sorts again.
  */
 import type { Dispatch, SetStateAction } from 'react';
 import type { InboxListRow, InboxListSection, InboxPriorityBefore } from '@plannotator/core/inbox-types';
@@ -20,7 +20,7 @@ import { currentArchiveAllRows, currentMarkAllRows, currentReaskAllRows } from '
 import { postReaskAll } from './data/actions/reaskAll';
 import { reaskAllQuiet, reaskAllToast, tallyReaskAll } from './reaskAll';
 import { newUuid } from '@plannotator/ui/utils/uuid';
-import { batchToastWhy } from './projectMenu';
+import { batchToastWhy, didNotChange } from './projectMenu';
 import type { RowWrites } from './data/actions/rows';
 import { errorToast } from './toastError';
 import type { InboxToastModel } from './components/Toast';
@@ -47,7 +47,8 @@ export interface BulkHost {
   say: (text: string) => void;
   warnSetAside: (count: SetAsideCount, bulk: boolean) => Promise<boolean>;
   restoreSnooze: (threadId: string, snooze: InboxListRow['snoozed']) => Promise<void>;
-  restorePriority: (threadId: string, priority: InboxListRow['priority']) => Promise<void>;
+  /** Priority's order, sorted whole, while that view shows (priorityWrites.ts). */
+  sortPriority: () => void;
   /** Archived rows leave the list at once, the open thread closing (archiveLeave.ts). */
   leave: ArchiveLeave;
   /** Mark unread on the open thread closes it (App.tsx `markUnread`). */
@@ -89,8 +90,7 @@ const WORDS: Record<BulkAction, (n: string) => string> = {
   unread: (n) => `Marked ${n} unread`,
   star: (n) => `Starred ${n}`,
   unstar: (n) => `Unstarred ${n}`,
-  'priority-add': (n) => `Added ${n} to Priority`,
-  'priority-remove': (n) => `Removed ${n} from Priority`,
+  'priority-remove': (n) => `Cleared the ranking of ${n}`,
   'hide-pulls': (n) => `Hid the pull requests of ${n}`,
   nudge: (n) => `Nudged ${n}`,
 };
@@ -99,7 +99,7 @@ const WORDS: Record<BulkAction, (n: string) => string> = {
  * The toast for a bulk action: "Archived 3 threads", "Archived 2 of 3 threads" when some were refused (the first
  * refusal's words after it), and how many wait for a machine that is away. Null when nothing was made.
  */
-export function bulkToast(action: BulkAction, outcomes: readonly Outcome<unknown, unknown>[], detail?: string): Pick<InboxToastModel, 'icon' | 'lead' | 'phoneLead' | 'detail' | 'wrap'> | null {
+export function bulkToast(action: BulkAction, outcomes: readonly Outcome<unknown, unknown>[], detail?: string, words = WORDS[action]): Pick<InboxToastModel, 'icon' | 'lead' | 'phoneLead' | 'detail' | 'wrap'> | null {
   const made = outcomes.filter((o) => o.ok);
   if (made.length === 0) return null;
   const refused = outcomes.filter((o): o is Extract<Outcome<unknown, unknown>, { ok: false }> => !o.ok);
@@ -114,12 +114,12 @@ export function bulkToast(action: BulkAction, outcomes: readonly Outcome<unknown
   }
   if (refused.length > 0) {
     const why = refused[0]!.cause instanceof Error && refused[0]!.cause.message ? refused[0]!.cause.message : 'It didn’t go.';
-    parts.push(`${refused.length} did not change: ${why}`);
+    parts.push(didNotChange(refused.length, why));
   }
   return {
     icon: refused.length > 0 ? 'warn' : action === 'archive' ? 'archive' : action === 'snooze' ? 'clock' : action === 'unread' ? 'unread' : 'check',
-    lead: WORDS[action](count),
-    phoneLead: WORDS[action](String(made.length)),
+    lead: words(count),
+    phoneLead: words(String(made.length)),
     ...(parts.length > 0 ? { detail: parts.join(' · ') } : {}),
     ...(refused.length > 0 ? { wrap: true } : {}),
   };
@@ -181,7 +181,7 @@ export function bulkWrites(host: BulkHost) {
     if (!copy) return allRefused(outcomes);
     showToast({ ...copy, onUndo });
   };
-  /** Rows a write moves now (a snooze, Priority): each settles into its group, and Undo puts each back. */
+  /** Rows a snooze moves now: each settles into its group, and Undo puts each back. */
   const moveRows = (threadIds: readonly string[]): InboxListSection[] | null => {
     const drawn = shownRef.current;
     if ((routeRef.current.thread && listCovered()) || !drawn || !latestRef.current || threadIds.length === 0) return null;
@@ -222,8 +222,8 @@ export function bulkWrites(host: BulkHost) {
       drawings.forEach((drawing) => drawing.done());
       host.leave.done(ids(outcomes));
     });
-    // Archive ends a snooze and the person's Priority: Undo unarchives first, since an archived thread takes neither.
-    // For a machine that is away each is held, in that order, so all three go when it is back.
+    // Archive ends a snooze: Undo unarchives first, since an archived thread takes none.
+    // For a machine that is away each is held, in that order, so both go when it is back.
     finish(
       'archive',
       outcomes,
@@ -236,7 +236,7 @@ export function bulkWrites(host: BulkHost) {
           const placeBack = () => host.leave.back(drawnBefore, [row.thread_id]);
           if (cameBack(row)) return inboxApi.markRead(row.thread_id, false).then(placeBack);
           let held: InboxHeldError | null = null;
-          for (const write of [() => inboxApi.resolve(row.thread_id, false), () => host.restoreSnooze(row.thread_id, row.snoozed), () => host.restorePriority(row.thread_id, row.priority)]) {
+          for (const write of [() => inboxApi.resolve(row.thread_id, false), () => host.restoreSnooze(row.thread_id, row.snoozed)]) {
             try {
               await write();
             } catch (cause) {
@@ -368,17 +368,17 @@ export function bulkWrites(host: BulkHost) {
     finish(on ? 'star' : 'unstar', outcomes, undoWith(outcomes, ({ row }) => inboxApi.pin(row.thread_id, !on)));
   };
 
-  const priority = async (rows: readonly InboxListRow[], on: boolean) => {
-    const outcomes = await eachRow(rows, (row) => inboxApi.priority(row.thread_id, on));
+  const clearRanking = async (rows: readonly InboxListRow[]) => {
+    const outcomes = await eachRow(rows, (row) => inboxApi.priority(row.thread_id, false));
     await afterWrite(ids(outcomes));
-    const drawnBefore = moveRows(ids(outcomes));
+    host.sortPriority();
     finish(
-      on ? 'priority-add' : 'priority-remove',
+      'priority-remove',
       outcomes,
       undoWith(outcomes, (o) => {
         const before = (o.value as { before?: InboxPriorityBefore } | undefined)?.before;
-        return before ? inboxApi.priority(o.row.thread_id, { restore: before }) : inboxApi.priority(o.row.thread_id, !on);
-      }, putBack(drawnBefore)),
+        return before ? inboxApi.priority(o.row.thread_id, { restore: before }) : inboxApi.priority(o.row.thread_id, true);
+      }, host.sortPriority),
     );
   };
 
@@ -405,7 +405,7 @@ export function bulkWrites(host: BulkHost) {
   };
 
   // The window's toasts, live region and writes for the picks' other actions (Combine's tracker, useCombines.ts).
-  return { archive, archiveAll, snooze, markRead, markAllRead, reaskAll, markUnread, star, priority, hidePulls, nudge, host };
+  return { archive, archiveAll, snooze, markRead, markAllRead, reaskAll, markUnread, star, clearRanking, hidePulls, nudge, host };
 }
 
 /** With the Combines the window follows (useCombines.ts), which the picks' Combine… starts. */

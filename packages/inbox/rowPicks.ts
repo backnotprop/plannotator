@@ -9,7 +9,6 @@ import { useCallback, useMemo, useRef, useState } from 'react';
 import { inboxRowArchived, type InboxListGroupId, type InboxListRow } from '@plannotator/core/inbox-types';
 import { canMarkUnread, offersRowMarkRead } from './markRead';
 import { offersRowReask, reaskReaches } from './markAllRead';
-import { priorityAction } from './priority';
 import type { NudgeItem } from './nudgeWrites';
 
 export type PickPress = 'toggle' | 'range';
@@ -47,7 +46,7 @@ export function boxState(ids: readonly string[], picked: ReadonlySet<string>): B
 }
 
 /** What the bar and a picked row's menu do to the picked rows. */
-export type BulkAction = 'archive' | 'snooze' | 'read' | 'reask' | 'nudge' | 'unread' | 'star' | 'unstar' | 'priority-add' | 'priority-remove' | 'hide-pulls';
+export type BulkAction = 'archive' | 'snooze' | 'read' | 'reask' | 'nudge' | 'unread' | 'star' | 'unstar' | 'priority-remove' | 'hide-pulls';
 
 /** What a row can take: the menus' own rules (rowMenu.ts), and its machine's (machines.ts). */
 export interface PickRules {
@@ -56,6 +55,7 @@ export interface PickRules {
   snoozes: (row: InboxListRow) => boolean;
   /** Starred now, or null when its machine takes no star from this one (or the Inbox keeps none). */
   starred: (row: InboxListRow) => boolean | null;
+  /** Ranked, and its machine takes a Clear from this one. */
   prioritizes: (row: InboxListRow) => boolean;
   /** The nudge the row takes now (nudgeWrites.ts `listNudgeRule`), or null; absent: no Nudge here. */
   nudge?: (row: InboxListRow) => NudgeItem | null;
@@ -81,9 +81,8 @@ export function bulkTargets(rows: readonly InboxListRow[], action: BulkAction, r
         return rules.starred(row) === false;
       case 'unstar':
         return rules.starred(row) === true;
-      case 'priority-add':
       case 'priority-remove':
-        return rules.prioritizes(row) && priorityAction(row) === action;
+        return rules.prioritizes(row);
       case 'nudge':
         // An agent to wake, a message to reply to, nothing waiting on the person, not nudged since its agent last wrote.
         return !!rules.nudge?.(row);

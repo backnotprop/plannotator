@@ -1965,7 +1965,9 @@ describe("the thread-state model", () => {
           // The first read of a thread whose agent message was sent before capture existed.
           const message = world.ids.map((id) => world.store.message(id)!).find((m) => m.author.kind === "agent" && m.inline_images === undefined);
           if (!message) continue;
-          const rows = JSON.stringify(world.store.listRows());
+          // A captured image is on its question's card, so only the key may move.
+          const drawn = () => JSON.stringify(world.store.listRows().map(({ decide_key: _key, ...row }) => row));
+          const rows = drawn();
           const cursor = world.store.messageCursor(message.id);
           const image = { id: `att_${"0".repeat(25)}${captures % 10}`, path: "/p/a.png", named_path: null, name: "a.png", kind: "image" as const, sent_sha256: "a".repeat(64), size: 1, sent_at: message.created_at, sent_mtime: message.created_at, ref: "a.png", captured: "on_open" as const };
           world.store.addCapturedImages(message.id, [image]);
@@ -1975,7 +1977,7 @@ describe("the thread-state model", () => {
           world.store.addCapturedImages(message.id, []);
           expect(world.store.message(message.id)!.inline_images).toHaveLength(1);
           expect(world.store.messageCursor(message.id)).toBe(cursor);
-          expect(JSON.stringify(world.store.listRows())).toBe(rows);
+          expect(drawn()).toBe(rows);
         }
         // Read back from disk: the same view, the captures included.
         const reopened = InboxStore.open(world.dir);

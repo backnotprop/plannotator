@@ -1,21 +1,21 @@
 /**
  * The list's Priority view (docs/agent-guides/inbox-messages.md, "The Priority view"): the server's ranking
- * (`ListModel.ranking`, store.priorityRanking) over the rows the list holds, then every other row that waits on the
- * person. Every word comes from a fact on the row or from what an agent wrote. Pure.
+ * (`ListModel.ranking`, store.priorityRanking) over the rows the list holds, and nothing no agent ranked. Every word
+ * comes from a fact on the row or from what an agent wrote. Pure.
  */
-import { inboxRowArchived, isInboxId, type InboxListRow, type InboxListSection, type InboxRankedThread } from '@plannotator/core/inbox-types';
+import { inboxRowArchived, inboxSectionWaitsOnPerson, isInboxId, type InboxListRow, type InboxListSection, type InboxRankedThread } from '@plannotator/core/inbox-types';
 import { foldedBand } from '../held';
-import { rowNeedsYou } from '../listFilter';
 
 export type PriorityEntries = ReadonlyMap<string, InboxRankedThread>;
 
 export const entriesOf = (ranking: readonly InboxRankedThread[] | undefined): PriorityEntries => new Map((ranking ?? []).map((entry) => [entry.thread_id, entry]));
 
-const waits = (row: InboxListRow): boolean => rowNeedsYou(row) || row.priority != null;
-
-/** `held`: the entries the list was last sorted with; a thread ranked since waits behind "N new", unless it waits on the person anyway. */
-function inPriority(row: InboxListRow, now: PriorityEntries, held: PriorityEntries): boolean {
-  return !row.snoozed && !inboxRowArchived(row) && (waits(row) || (now.has(row.thread_id) && held.has(row.thread_id)));
+/**
+ * `held`: the entries the list was last sorted with; a thread ranked since waits behind "N new". One whose ranking ended
+ * since leaves at once, unless its question still waits: then at the next whole sort, never under the pointer.
+ */
+export function inPriority(row: InboxListRow, now: PriorityEntries, held: PriorityEntries): boolean {
+  return !row.snoozed && !inboxRowArchived(row) && held.has(row.thread_id) && (now.has(row.thread_id) || inboxSectionWaitsOnPerson(row.section));
 }
 
 /** The sections with only Priority's rows. A folded band's row is drawn in its own section: this view has no bands. */
@@ -35,33 +35,11 @@ export function prioritySections(sections: readonly InboxListSection[], now: Pri
   return out;
 }
 
-const SECTION_FIRST: Partial<Record<InboxListRow['section'], number>> = { stopped: 3, holding: 2, waiting: 1, tagged: 1 };
-const LAST_MS = 9_000_000_000_000;
-const digits = (n: number, width: number) => String(Math.max(0, Math.round(n))).padStart(width, '0');
-const PINNED = '3';
-
-/**
- * Each row's place as a sort key (listView.ts `flatRows` draws the highest first): the person's pins, the ranked in the
- * server's order, then what no agent ranked, the stopped first and the longest waiting before the rest. A row keeps the
- * key it was first given until the next whole sort. `oldPins`: the pins on a computer that sends no ranking.
- */
-export function priorityKeys(held: PriorityEntries, oldPins: ReadonlySet<string>): (row: InboxListRow) => string {
+/** Each row's place as a sort key (listView.ts `flatRows` draws the highest first): the server's order as of the last whole sort. */
+export function priorityKeys(held: PriorityEntries): (row: InboxListRow) => string {
   const at = new Map([...held.keys()].map((id, index) => [id, index]));
-  const keys = new Map<string, string>();
-  return (row) => {
-    let key = keys.get(row.thread_id);
-    if (key === undefined) {
-      const index = at.get(row.thread_id);
-      if (index !== undefined) key = `${held.get(row.thread_id)!.pinned ? PINNED : '2'}${digits(999_999 - index, 14)}`;
-      else if (oldPins.has(row.thread_id)) key = `${PINNED}${digits(0, 14)}`;
-      else key = `1${SECTION_FIRST[row.section] ?? 0}${digits(LAST_MS - (Date.parse(waitingFrom(row)) || LAST_MS), 13)}`;
-      keys.set(row.thread_id, key);
-    }
-    return key;
-  };
+  return (row) => String(999_999 - (at.get(row.thread_id) ?? 999_999)).padStart(6, '0');
 }
-
-const waitingFrom = (row: InboxListRow): string => row.waiting_since ?? row.last_agent_at ?? row.last_at;
 
 /** What an agent named: a thread or a decision by id, an agent the list knows, or any other piece of work. */
 export interface PriorityRef {
@@ -84,18 +62,14 @@ function refOf(ref: string, names: PriorityNames): PriorityRef {
 
 /** What a row of the view draws beyond its list row. */
 export interface PriorityInfo {
-  /** Null: a pin, above the ranking and unnumbered. */
-  place: number | null;
-  /** The pin is known to be the person's: else it says only that it is pinned. */
-  yours: boolean;
-  tone: 'pin' | 'stop' | 'hold' | 'rest';
+  place: number;
+  tone: 'stop' | 'hold' | 'rest';
   /** Null: how long it has waited (`since`). */
   lead: string | null;
   since: string;
   rest: string | null;
-  /** The agent's sentence; null when no agent ranked it. */
+  /** The agent's sentence; null when it gave none. */
   why: string | null;
-  ranked: boolean;
   blocks: PriorityRef[];
   blockedBy: PriorityRef[];
   /** The place just above, for "Why here". */
@@ -124,48 +98,39 @@ function askWords(row: InboxListRow): string | null {
 
 const oneLine = (text: string | null | undefined): string | null => text?.replace(/\s+/g, ' ').trim() || null;
 
-export function priorityInfo(row: InboxListRow, entry: InboxRankedThread | undefined, place: number | null, title: string, names: PriorityNames): Omit<PriorityInfo, 'above'> {
-  const holds = row.questions.holds_up;
-  const blocks = (entry ? entry.blocks : holds).map((ref) => refOf(ref, names));
-  const why = oneLine(entry?.why);
+export function priorityInfo(row: InboxListRow, entry: InboxRankedThread, place: number, title: string, names: PriorityNames): Omit<PriorityInfo, 'above'> {
+  const blocks = entry.blocks.map((ref) => refOf(ref, names));
+  const why = oneLine(entry.why);
   const asked = oneLine(row.waits?.find((wait) => wait.stopped)?.stopped) ?? oneLine(row.questions.prompt);
   const fact = asked === title ? null : asked;
   const blocked = blockedWords(blocks);
   const agents = refCount(blocks, 'agent');
   const base = {
     place,
-    yours: entry?.by_person === true,
-    since: entry && !entry.pinned ? entry.since : waitingFrom(row),
+    since: entry.since,
     why,
-    ranked: entry !== undefined && entry.urgency !== null,
     blocks,
-    blockedBy: (entry?.blocked_by ?? []).map((ref) => refOf(ref, names)),
+    blockedBy: entry.blocked_by.map((ref) => refOf(ref, names)),
     rest: why ?? fact,
   };
-  if (place === null) return { ...base, tone: 'pin', lead: base.yours ? 'Pinned by you' : 'Pinned' };
   if (row.questions.stopped) return { ...base, tone: 'stop', lead: blocked ? `Stopped — blocks ${blocked}` : 'Stopped' };
-  if (!base.ranked) {
-    if (holds.length > 0) return { ...base, tone: 'rest', lead: askWords(row) ?? 'Decision needed', rest: `holds up ${holds.join(', ')}` };
-    return { ...base, tone: 'rest', lead: waits(row) && !rowNeedsYou(row) ? 'Added to Priority' : row.plan_waiting ? askWords(row) : null };
-  }
-  const pressing = agents > 0 || entry!.urgency === 'urgent' || entry!.urgency === 'high';
+  const pressing = agents > 0 || entry.urgency === 'urgent' || entry.urgency === 'high';
   const lead = !blocked ? askWords(row) : agents === 1 ? '1 agent waiting' : `Blocks ${blocked}`;
   return { ...base, tone: pressing ? 'hold' : 'rest', lead };
 }
 
 /** Every row's info, by thread, numbered in the order the list draws them. */
-export function priorityInfos(sections: readonly InboxListSection[], key: (row: InboxListRow) => string, now: PriorityEntries, titleOf: (row: InboxListRow) => string, names: PriorityNames): Map<string, PriorityInfo> {
+export function priorityInfos(sections: readonly InboxListSection[], key: (row: InboxListRow) => string, entryOf: (threadId: string) => InboxRankedThread, titleOf: (row: InboxListRow) => string, names: PriorityNames): Map<string, PriorityInfo> {
   const rows = sections.flatMap((section) => section.threads.map((row) => ({ row, key: key(row) })));
   rows.sort((a, b) => b.key.localeCompare(a.key) || a.row.thread_id.localeCompare(b.row.thread_id));
   const out = new Map<string, PriorityInfo>();
   let place = 0;
   let above: PriorityInfo['above'] = null;
-  for (const { row, key: at } of rows) {
-    const pinned = at.startsWith(PINNED);
+  for (const { row } of rows) {
     const title = titleOf(row);
-    const info: PriorityInfo = { ...priorityInfo(row, now.get(row.thread_id), pinned ? null : ++place, title, names), above };
+    const info: PriorityInfo = { ...priorityInfo(row, entryOf(row.thread_id), ++place, title, names), above };
     out.set(row.thread_id, info);
-    above = !pinned && info.lead ? { title, lead: info.lead } : null;
+    above = info.lead ? { title, lead: info.lead } : null;
   }
   return out;
 }

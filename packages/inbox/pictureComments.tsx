@@ -3,12 +3,18 @@
  * that picture's file (data/queries/files.ts), so one made in either shows in both and goes with the thread's next Send.
  * Until the thread's computer has one, unsavedComments.ts keeps it.
  */
-import { useMemo, useState, type ReactNode } from 'react';
+import { useCallback, useMemo, useState, type ReactNode } from 'react';
 import type { Annotation } from '@plannotator/ui/types';
 import type { LightboxRegionComments } from '@plannotator/ui/components/ImageLightbox';
+import type { SentComment } from '@plannotator/ui/components/media-viewer/SentComments';
+import type { LightboxMoment } from '@plannotator/ui/components/media-viewer/filmComments';
 import type { InboxAnnotationRecord, InboxAttachmentState } from '@plannotator/core/inbox-types';
 import { heldWords } from './api';
-import { annotationOf, imageCommentAnnotation } from './attachments';
+import { fileNowSha, useFilesNowVersion } from './data/artifactMarks';
+import { annotationOf, imageCommentAnnotation, videoCommentAnnotation, videoFrameName } from './attachments';
+import { replyWhen, sentOnVersion } from './earlierComments';
+import { INBOX_FILE_SOURCE } from './fileSource';
+import { plural } from './format';
 import { HeldLine, useHeldWrite } from './components/heldWrite';
 import { shownThreadFiles, useThreadAttachments } from './data/queries/files';
 import { farMachine } from './decisions/farThread';
@@ -24,17 +30,26 @@ export interface PictureFile {
   threadId: string;
   /** The lightbox shows the version sent, not the file as it is now (a goal's result). */
   sent?: boolean;
+  /** The bytes on screen, where the host names them: a comment stays on them when the file changes under it. */
+  sha?: string;
+  /** The version the agent sent. */
+  sent_sha256?: string;
+  /** Comments on it are over (an archived thread): what there is shows, nothing is added. */
+  readOnly?: boolean;
 }
 
-/** What the lightbox knows the picture by: its file's id, then its name (which the cards show). */
-export const pictureKey = (file: PictureFile): string => `${file.id}/${encodeURIComponent(file.name)}`;
+/** What the lightbox knows the picture by: its file's id and bytes, then its name (which the cards show). */
+export const pictureKey = (file: PictureFile): string => `${file.id}/${file.sha ? `${file.sha}/` : ''}${encodeURIComponent(file.name)}`;
 
 const NONE: readonly InboxAnnotationRecord[] = [];
+
+/** The version sent is on screen, and the file on disk is another by now. */
+const movedOn = (file: PictureFile, now: InboxAttachmentState): boolean => file.sha === now.sent_sha256 && fileNowSha(file.id, now.sent_sha256) !== file.sha;
 
 /** The version a comment is kept under, as the file viewer opens the file. */
 function versionOf(file: PictureFile, now: InboxAttachmentState | undefined): string {
   if (!now) return 'current';
-  return now.unavailable || (file.sent && now.changed_since_sent) ? now.sent_sha256 : 'current';
+  return now.unavailable || (file.sent && now.changed_since_sent) || movedOn(file, now) ? now.sent_sha256 : 'current';
 }
 
 /** `files`: one thread's. */
@@ -48,13 +63,15 @@ export function usePictureComments(files: readonly PictureFile[]): LightboxRegio
   const home = machineOf(threadId);
   const held = useHeldWrite(setLine, { machine: home ? farMachine(home) : null, thread: threadId, shown: [] });
 
+  // Any read of the thread's files tells, this one's own or not.
+  const filesNow = useFilesNowVersion();
   const places = useMemo(() => {
     const now = [...(model?.attachments ?? []), ...(model?.inline_images ?? [])];
     return files.map((file) => {
       const state = now.find((one) => one.id === file.id);
       return { file, key: pictureKey(file), state, version: versionOf(file, state) };
     });
-  }, [files, model?.attachments, model?.inline_images]);
+  }, [files, model?.attachments, model?.inline_images, filesNow]); // eslint-disable-line react-hooks/exhaustive-deps
 
   const { annotations, wholes, waiting } = useMemo(() => {
     const annotations: Annotation[] = [];
@@ -62,7 +79,7 @@ export function usePictureComments(files: readonly PictureFile[]): LightboxRegio
     const waiting = new Map<string, ShownComment>();
     for (const { key, state, version, file } of places) {
       for (const record of records) {
-        if (!(state && record.path ? record.path === state.path : record.attachment_id === file.id) || record.version !== version) continue;
+        if (!(state && record.path ? record.path === state.path : record.attachment_id === file.id) || (record.version !== version && !(state && record.version === 'current' && movedOn(file, state)))) continue;
         const one = annotationOf(record);
         if (record.unsaved) waiting.set(record.id, record);
         if (one.imageRegion) annotations.push({ ...one, imageRegion: { ...one.imageRegion, src: key } });
@@ -71,6 +88,22 @@ export function usePictureComments(files: readonly PictureFile[]): LightboxRegio
     }
     return { annotations, wholes, waiting };
   }, [places, records]);
+
+  const sent = useMemo(() => {
+    const now = new Date();
+    const by = new Map<string, SentComment[]>();
+    const earlier = (model?.earlier_annotations ?? []).slice().sort((a, b) => b.updated_at.localeCompare(a.updated_at));
+    for (const { key, state, version } of places) {
+      const shown = version === 'current' ? state?.current?.sha256 : version;
+      if (!state || !shown) continue;
+      by.set(key, earlier.filter((record) => sentOnVersion(record, state, shown)).map((record) => {
+        const one = annotationOf(record);
+        return { annotation: one.imageRegion ? { ...one, imageRegion: { ...one.imageRegion, src: key } } : one, when: replyWhen(record.updated_at, now) };
+      }));
+    }
+    return by;
+  }, [places, model?.earlier_annotations]);
+  const readOnly = files[0]!.readOnly === true;
 
   const placeOf = ({ file, state, version }: (typeof places)[number]) => ({ thread: threadId, attachment: file.id, version, path: state?.path ?? '', message: state?.message_id ?? '' });
 
@@ -84,6 +117,35 @@ export function usePictureComments(files: readonly PictureFile[]): LightboxRegio
       ...(drawn.isQuickLabel ? { isQuickLabel: true } : {}),
       imageRegion: { ...drawn.imageRegion, src: file.ref ?? file.name },
     });
+  };
+
+  const addMoment = (moment: LightboxMoment) => {
+    const place = places.find((one) => one.key === moment.src);
+    if (!place) return;
+    const { file, state } = place;
+    const { time, end, mark } = moment;
+    setLine(null);
+    const endFrame = moment.endFrame();
+    const color = getComputedStyle(document.documentElement).getPropertyValue('--primary').trim();
+    const keep = async (blob: Blob, name: string) => ({ path: (await INBOX_FILE_SOURCE.keepMarkup(blob, state ?? ({ id: file.id } as InboxAttachmentState))).path, name });
+    saveComment(
+      placeOf(place),
+      {
+        ...videoCommentAnnotation({ id: moment.id, name: file.name, time, end, mark, text: moment.text }),
+        ...(moment.attachments ? { images: moment.attachments } : {}),
+        ...(moment.quick ? { isQuickLabel: true } : {}),
+      },
+      false,
+      async () => {
+        const first = await moment.frame;
+        const last = await endFrame;
+        const drawn = first && mark ? await (await import('@plannotator/ui/components/video-marks')).paintVideoMark(first, mark, color) : first;
+        return [
+          ...(drawn ? [await keep(drawn, `${videoFrameName(file.name, time)}${mark ? ', marked up' : ''}`)] : []),
+          ...(last ? [await keep(last, videoFrameName(file.name, end!))] : []),
+        ];
+      },
+    );
   };
 
   const edit = (id: string, updates: Partial<Annotation>) => {
@@ -103,26 +165,31 @@ export function usePictureComments(files: readonly PictureFile[]): LightboxRegio
     }
   };
 
+  const sentFor = useCallback((key: string) => sent.get(key) ?? NO_SENT, [sent]);
+  const rides = records.filter((record) => !record.unsaved && !record.sent_reply_id && (annotations.some((one) => one.id === record.id) || [...wholes.values()].some((some) => some.some((one) => one.id === record.id)))).length;
   const failed = [...waiting.values()].filter((record) => record.unsaved === 'failed');
   const machine = home ? farMachine(home) : null;
   const pill = 'rounded-md bg-popover px-3 py-1.5 text-[13px] text-popover-foreground shadow-sm';
 
   return {
     annotations,
-    canCreate: true,
+    canCreate: !readOnly,
     onAdd: add,
-    onEdit: edit,
-    onDelete: (id) => void remove(id),
+    ...(readOnly ? {} : { onAddMoment: addMoment, onEdit: edit, onDelete: (id: string) => void remove(id) }),
+    sent: sentFor,
     wholeImage: (key) => wholes.get(key) ?? NO_COMMENTS,
     cardFoot: (id) => unsavedFoot(records, id),
     notice: (
-      <div className="pointer-events-none absolute inset-x-0 bottom-3 z-[4] flex justify-center px-4 max-md:bottom-20" data-picture-comment-line="">
+      <div className="flex justify-center" data-picture-comment-line="">
         {held.view(line, (text) => <span role="alert" className="rounded-md bg-popover px-3 py-1.5 text-[13px] text-destructive shadow-sm">{text}</span>, pill)}
         {!line && failed.length > 0 && (
           <span role="alert" className={`${pill} pointer-events-auto flex items-center gap-2`}>
             {failed.length === 1 ? (failed[0]!.why ?? NOT_SAVED) : `${failed.length} comments were not saved.`}
             {failed.some((record) => !record.closed) ? <TryAgain onClick={() => failed.forEach((record) => !record.closed && saveAgain(record.id))} /> : <SaveAsNew onClick={() => failed.forEach((record) => saveAsNew(record.id))} />}
           </span>
+        )}
+        {!line && waiting.size === 0 && rides > 0 && (
+          <span className="rounded-full bg-[rgb(38_38_42/0.92)] px-3 py-1 text-[12.5px] text-white/70 transition-opacity duration-200 in-[[data-idle]]:opacity-0" data-comments-ride="">{plural(rides, 'comment')} {rides === 1 ? 'goes' : 'go'} with your next reply</span>
         )}
         {!line && failed.length === 0 && [...waiting.values()].some((record) => record.unsaved === 'held') && (
           <div role="status" className={pill} data-held-line=""><HeldLine text={heldWords(machine)} machine={machine} /></div>
@@ -156,3 +223,4 @@ export function unsavedFoot(records: readonly ShownComment[], id: string): React
 }
 
 const NO_COMMENTS: readonly Annotation[] = [];
+const NO_SENT: readonly SentComment[] = [];

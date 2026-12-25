@@ -1,5 +1,7 @@
-import type { InboxReplyDraftRow, InboxHealth, InboxNotifyReach, InboxRestartAgents, InboxWindowPermission } from '@plannotator/core/inbox-types';
+import type { InboxReplyDraftRow, InboxHealth, InboxNotifyReach, InboxRestartAgents, InboxStepsPresence, InboxWindowPermission } from '@plannotator/core/inbox-types';
+import type { InboxListFrame } from '@plannotator/core/inbox-list-delta';
 import { idsIn, localIdsIn, type InboxEvent, type InboxExperimentalSettings, type MachineView, type OutboxView, type TailscaleSettings, type UpdateCheckFailing } from './api';
+import { tellListAsked } from './listAsked';
 import { inboxUrl, rememberLocal, rememberMachine } from './inboxUrl';
 import { browserSharedEventsEnv, sharedInboxEventsSupported, subscribeOwnInboxEvents, subscribeSharedInboxEvents } from './sharedEvents';
 import { parseRestartAgents } from './restartAgents';
@@ -18,6 +20,8 @@ import { settingsHeard } from './data/settingsTurn';
 import { learnWhatsNewSeen } from './whatsNewSeen';
 import { spacesHeard } from './spaces/spaceEvents';
 import { threadFilesStale } from './data/queries/files';
+import { noteHeard, noteLast } from './data/heard';
+import { threadOfRecord } from './openThreadReads';
 
 
 export interface MachineRecordFrame {
@@ -36,16 +40,26 @@ export interface InboxEventWindow {
 export const INBOX_EVENT_FRAMES = ['hello', 'record', 'status', 'reach', 'deliveries', 'drafts', 'ask', 'pins', 'pulls-hidden', 'priority', 'artifact-pins', 'tags', 'show', 'snoozes', 'thread-pulls', 'runs', 'run-steps', 'subagents', 'ships', 'coordinators', 'rules', 'super-counts', 'rows', 'sound', 'sidebar', 'show-archived', 'agent-faces', 'reactions', 'capabilities', 'tailscale', 'machine', 'machines', 'cards', 'outbox', 'grid-seen', 'spaces', 'canvas', 'canvas-job', 'heartbeat', 'later'] as const;
 export type InboxEventFrameName = (typeof INBOX_EVENT_FRAMES)[number];
 export interface InboxEventFrame {
-  name: InboxEventFrameName;
+  /** `lost`: this stream's connection dropped; its next `hello` says it is back. */
+  name: InboxEventFrameName | 'lost';
   data: string;
   id: string | null;
+}
+
+/** The live sessions moved. `carried` and `list` only from an Inbox that sends the change itself; without one, its part is read. */
+export interface DeliveriesChange {
+  labels: boolean;
+  sessions: boolean;
+  agents?: boolean;
+  carried?: { runs: ReadonlySet<string>; steps: Record<string, Record<string, InboxStepsPresence>> };
+  list?: InboxListFrame;
 }
 
 export interface InboxEventHandlers {
   onRecord: (event: InboxEvent | null) => void;
   onStatus: (update: InboxHealth['update'], updated?: string | null, restartClaudeCode?: number, restartAgents?: InboxRestartAgents, checkFailing?: UpdateCheckFailing | null) => void;
   onReach?: (reach: InboxNotifyReach) => void;
-  onDeliveries?: (change?: { labels: boolean; sessions: boolean; agents?: boolean }) => void;
+  onDeliveries?: (change?: DeliveriesChange) => void;
   onConnect?: (hello?: RestartHello) => void;
   onDrafts?: (threadId: string | null, row?: InboxReplyDraftRow, reread?: boolean) => void;
   onAsk?: (threadId: string) => void;
@@ -75,17 +89,22 @@ export interface InboxEventHandlers {
   /** A thread's canvas changed (`canvas`), or the Inbox asks this window to draw for an agent (`canvas-job`): canvas/canvasApi.ts. */
   onCanvas?: (name: 'canvas' | 'canvas-job', data: string) => void;
   onMachine?: (frame: MachineRecordFrame) => void;
-  onMachines?: (machines: MachineView[]) => void;
+  /** `list`: the merged list's change, when a machine's list moved it (as on `deliveries`). */
+  onMachines?: (machines: MachineView[], list?: InboxListFrame) => void;
   onOutbox?: (entry: OutboxView) => void;
   onCatchUp?: () => void;
   onLive?: (live: boolean) => void;
 }
+
+/** A record that can be what a window's write left in its thread: not a steps or PR line, which an agent moves. */
+const carriesWrite = (record: unknown): record is InboxEvent => ['message', 'question', 'annotation'].includes((record as { kind?: string } | null | undefined)?.kind ?? '');
 
 export function dispatchInboxFrame(frame: InboxEventFrame, handlers: InboxEventHandlers): void {
   switch (frame.name) {
     case 'heartbeat':
       return;
     case 'hello':
+      noteLast(null, readHello(frame.data)?.cursor);
       observePinReceipts();
       runStepsReconnected();
       subagentsMoved(null);
@@ -126,16 +145,20 @@ export function dispatchInboxFrame(frame: InboxEventFrame, handlers: InboxEventH
       let labels = false;
       let sessions = false;
       let agents = false;
+      let carried: DeliveriesChange['carried'];
+      let list: InboxListFrame | undefined;
       try {
-        const change = JSON.parse(frame.data) as { labels?: unknown; sessions?: unknown; agents?: unknown } | null;
+        const change = JSON.parse(frame.data) as { labels?: unknown; sessions?: unknown; agents?: unknown; runs?: string[]; steps?: Record<string, Record<string, InboxStepsPresence>>; list?: InboxListFrame } | null;
         labels = change?.labels === true;
         sessions = change?.sessions === true;
         // A session that ended or came back: its unfinished subagents read paused, or not.
         if (sessions) subagentsMoved(null);
         agents = change?.agents === true;
+        if (Array.isArray(change?.runs) && change.steps) carried = { runs: new Set(change.runs), steps: change.steps };
+        if (typeof change?.list?.list_version === 'string') list = change.list;
       } catch {
       }
-      handlers.onDeliveries?.({ labels, sessions, agents });
+      handlers.onDeliveries?.({ labels, sessions, agents, ...(carried ? { carried } : {}), ...(list ? { list } : {}) });
       scheduledFrame(null);
       return;
     }
@@ -306,6 +329,7 @@ export function dispatchInboxFrame(frame: InboxEventFrame, handlers: InboxEventH
       try {
         const data = JSON.parse(frame.data) as Partial<MachineRecordFrame>;
         if (typeof data.machine === 'string' && typeof data.seq === 'number') {
+          noteHeard(data.machine, data.seq, carriesWrite(data.record) ? threadOfRecord(data.record) : null);
           const machineKind = (data.record as { kind?: unknown } | undefined)?.kind;
           // Another machine's steps line names one of its threads: its checklist and coordinator row read again, as for this
           // Inbox's own (never the list, a thread or a notification).
@@ -331,9 +355,9 @@ export function dispatchInboxFrame(frame: InboxEventFrame, handlers: InboxEventH
       return;
     case 'machines':
       try {
-        const data = JSON.parse(frame.data) as { machines?: unknown };
+        const data = JSON.parse(frame.data) as { machines?: unknown; list?: InboxListFrame };
         if (Array.isArray(data.machines)) {
-          handlers.onMachines?.(data.machines as MachineView[]);
+          handlers.onMachines?.(data.machines as MachineView[], typeof data.list?.list_version === 'string' ? data.list : undefined);
           superMachinesFrame(data.machines as MachineView[]);
         }
       } catch {
@@ -356,6 +380,7 @@ export function dispatchInboxFrame(frame: InboxEventFrame, handlers: InboxEventH
         parsed = JSON.parse(frame.data) as InboxEvent;
       } catch {
       }
+      noteHeard(null, frame.id === null ? null : Number(frame.id));
       if (parsed) rememberLocal(localIdsIn(parsed));
       handlers.onRecord(parsed);
       if (parsed) scheduledFrame(parsed);
@@ -392,6 +417,9 @@ export function openInboxEventFrames(cursor: number, onFrame: (frame: InboxEvent
     query.set('window', win.id);
     query.set('permission', win.permission);
     query.set('origin', win.origin);
+    const { list, list_agents } = tellListAsked();
+    query.set('list', list);
+    if (list_agents) query.set('list_agents', '1');
   }
   const source = new EventSource(inboxUrl(`/events?${query}`));
   for (const name of INBOX_EVENT_FRAMES) {
@@ -400,10 +428,12 @@ export function openInboxEventFrames(cursor: number, onFrame: (frame: InboxEvent
       onFrame({ name, data: typeof message.data === 'string' ? message.data : '', id: message.lastEventId || null });
     });
   }
+  source.addEventListener('error', () => onFrame({ name: 'lost', data: '', id: null }));
   return () => source.close();
 }
 
 export function subscribeInboxEvents(cursor: number, handlers: InboxEventHandlers, win?: InboxEventWindow): () => void {
+  noteHeard(null, cursor);
   if (win && sharedInboxEventsSupported()) {
     return subscribeSharedInboxEvents(cursor, handlers, win, browserSharedEventsEnv({ open: openInboxEventFrames, dispatch: dispatchInboxFrame }));
   }

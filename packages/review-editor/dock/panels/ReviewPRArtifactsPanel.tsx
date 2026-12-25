@@ -6,7 +6,8 @@ import { CommentPopover } from '@plannotator/ui/components/CommentPopover';
 import { HtmlViewer } from '@plannotator/ui/components/html-viewer';
 import { OverlayScrollArea } from '@plannotator/ui/components/OverlayScrollArea';
 import { RenderedMarkdown } from '@plannotator/ui/components/RenderedMarkdown';
-import { playStretch, seekFilm, VideoPlayer } from '@plannotator/ui/components/video-timeline';
+import { ImageLightbox } from '@plannotator/ui/components/ImageLightbox';
+import { FilmIcon } from '@plannotator/ui/components/video-timeline/icons';
 import { useAnnotationHighlighter } from '@plannotator/ui/hooks/useAnnotationHighlighter';
 import type {
   Annotation,
@@ -17,7 +18,7 @@ import { AnnotationType } from '@plannotator/ui/types';
 import {
   commentAnnotationAsDocument,
   documentAnchorFromAnnotation,
-  formatVideoMoment,
+  videoNoteAsComment,
 } from '../../utils/artifactAnnotations';
 import type { PRArtifact } from '../../utils/prArtifacts';
 import { useReviewState } from '../ReviewStateContext';
@@ -40,6 +41,8 @@ interface ArtifactGroup {
 interface ArtifactNote {
   readonly id: string;
   readonly text: string;
+  readonly createdAt: number;
+  readonly author?: string;
   readonly meta: ArtifactAnnotationMeta;
 }
 
@@ -51,6 +54,8 @@ type PendingComment = PendingCommentTarget & {
   readonly artifactId: string;
   readonly anchor: ArtifactAnnotationAnchor;
 };
+
+const NO_REGIONS: readonly Annotation[] = [];
 
 const ARTIFACT_TIMESTAMP_FORMATTER = new Intl.DateTimeFormat(undefined, {
   month: 'short',
@@ -219,30 +224,32 @@ function ImageArtifactStage({
 
 function VideoArtifactStage({
   artifact,
+  prUrl,
   notes,
   selectedNoteId,
-  pending,
-  onRequestComment,
-  onSelectNote,
+  open,
+  onOpen,
+  onClose,
+  onFailed,
+  onAddComment,
+  onDeleteComment,
+  onAskAI,
 }: {
   artifact: PRArtifact;
+  prUrl: string;
   notes: readonly ArtifactNote[];
   selectedNoteId: string | null;
-  pending: PendingComment | null;
-  onRequestComment: (target: PendingCommentTarget, anchor: ArtifactAnnotationAnchor) => void;
-  onSelectNote: (id: string) => void;
+  open: boolean;
+  onOpen: () => void;
+  onClose: () => void;
+  onFailed: () => void;
+  onAddComment: (anchor: ArtifactAnnotationAnchor, text: string, id: string) => void;
+  onDeleteComment: (id: string) => void;
+  onAskAI: React.ComponentProps<typeof CommentPopover>['onAskAI'];
 }): React.JSX.Element {
-  const videoRef = useRef<HTMLVideoElement>(null);
+  const still = useRef<HTMLButtonElement>(null);
   const [failedUrl, setFailedUrl] = useState<string | null>(null);
-  const [second, setSecond] = useState(0);
-  /** The stretch drawn on the strip, until its comment is written or the film goes elsewhere. */
-  const [stretch, setStretch] = useState<{ start: number; end: number | null } | null>(null);
-  const writing = pending?.anchor.kind === 'video';
-  const wrote = useRef(false);
-  useEffect(() => {
-    if (wrote.current && !writing) setStretch(null);
-    wrote.current = writing;
-  }, [writing]);
+  const comments = useMemo(() => notes.map(({ id, text, createdAt, author, meta }) => videoNoteAsComment({ id, text, createdAt, author, anchor: meta.anchor })), [notes]);
   if (failedUrl === artifact.url) {
     return (
       <ExternalArtifactState
@@ -251,64 +258,68 @@ function VideoArtifactStage({
       />
     );
   }
-  const moments = notes.flatMap(({ id, text, meta: { anchor } }) => (anchor.kind === 'video' ? [{ id, text, anchor }] : []));
-  const words = formatVideoMoment(stretch ? { timestamp: stretch.start, end: stretch.end ?? undefined } : { timestamp: second });
+  const src = artifactContentProxyUrl(artifact.url);
+  const from = () => still.current;
   return (
-    <VideoPlayer
-      className="p-5"
-      videoRef={videoRef}
-      src={artifactContentProxyUrl(artifact.url)}
-      name={artifact.name}
-      film={{
-        className: 'rounded-md shadow-sm',
-        onTimeUpdate: (event) => setSecond(Math.floor(event.currentTarget.currentTime)),
-        onError: () => setFailedUrl(artifact.url),
-      }}
-      comments={moments.map(({ id, text, anchor }, index) => ({
-        id,
-        text,
-        time: anchor.timestamp,
-        end: anchor.end,
-        initial: String(index + 1),
-        label: `Go to annotation ${index + 1} at ${formatVideoMoment(anchor)}`,
-        active: id === selectedNoteId,
-      }))}
-      onComment={(id) => {
-        const anchor = moments.find((one) => one.id === id)?.anchor;
-        if (!anchor || !videoRef.current) return;
-        if (anchor.end === undefined) seekFilm(videoRef.current, anchor.timestamp);
-        else playStretch(videoRef.current, anchor.timestamp, anchor.end);
-        onSelectNote(id);
-      }}
-      draft={stretch}
-      onStretch={(start, end) => {
-        setStretch({ start, end });
-        if (videoRef.current) seekFilm(videoRef.current, start);
-      }}
-      onScrub={() => setStretch(null)}
-      underHeight={40}
-      under={
-        <button
-          type="button"
-          className="inline-flex min-h-9 shrink-0 items-center gap-1.5 self-start rounded-md bg-muted/60 px-3 text-xs font-medium tabular-nums text-foreground hover:bg-muted focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
-          onClick={(event) => {
-            const start = stretch?.start ?? videoRef.current?.currentTime ?? second;
-            const end = stretch?.end ?? null;
-            videoRef.current?.pause();
-            setStretch({ start, end });
-            const anchorEl = event.currentTarget;
-            const ask = () => onRequestComment({ anchorEl }, { kind: 'video', timestamp: start, ...(end !== null ? { end } : {}) });
-            // The comment box is not part of the film's full screen.
-            const settled = () => requestAnimationFrame(ask);
-            if (document.fullscreenElement) void document.exitFullscreen().then(settled, settled);
-            else ask();
+    <div className="flex h-full min-h-0 items-center justify-center p-5">
+      <button
+        ref={still}
+        type="button"
+        aria-label={`Play ${artifact.name}`}
+        className="group relative flex max-h-full max-w-full overflow-hidden rounded-md shadow-sm focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+        onClick={onOpen}
+      >
+        <video
+          src={`${src}#t=0.04`}
+          muted
+          playsInline
+          preload="metadata"
+          tabIndex={-1}
+          aria-hidden="true"
+          className="block max-h-full max-w-full bg-black object-contain"
+          onError={() => {
+            setFailedUrl(artifact.url);
+            onFailed();
           }}
-        >
-          <MessageSquarePlus className="h-4 w-4" aria-hidden="true" />
-          Comment at {words}
-        </button>
-      }
-    />
+        />
+        <span className="pointer-events-none absolute inset-0 flex items-center justify-center" aria-hidden="true">
+          <span className="flex h-14 w-14 items-center justify-center rounded-full bg-black/60 text-white transition-transform duration-150 ease-out group-hover:scale-105 group-active:scale-[0.97] motion-reduce:transition-none">
+            <FilmIcon name="play" />
+          </span>
+        </span>
+      </button>
+      {open && createPortal(
+        <ImageLightbox
+          src={src}
+          alt={artifact.name}
+          images={[{
+            id: artifact.id,
+            src,
+            alt: artifact.name,
+            name: artifact.name,
+            film: { src, from },
+            writtenSrc: artifact.url,
+            blockId: 'video',
+            draftScope: `review:${prUrl}:${artifact.id}`,
+          }]}
+          regions={{
+            annotations: NO_REGIONS,
+            canCreate: true,
+            onAdd: () => {},
+            onAddMoment: ({ id, text, time, end, mark }) =>
+              onAddComment({ kind: 'video', timestamp: time, ...(end !== null ? { end } : {}), ...(mark ? { mark } : {}) }, text, id),
+            onDelete: onDeleteComment,
+            wholeImage: () => comments,
+            focusId: selectedNoteId,
+            onAskAI,
+          }}
+          swipe
+          closeBeside
+          onClose={onClose}
+        />,
+        document.body,
+      )}
+    </div>
   );
 }
 
@@ -339,6 +350,7 @@ function AnnotatableMarkdownStage({
     onSelectAnnotation,
     selectedAnnotationId,
     mode: 'comment',
+    verifyRestoredContent: true,
   });
   const previousIdsRef = useRef<Set<string>>(new Set());
   useEffect(() => {
@@ -480,9 +492,11 @@ function ArtifactStage({
   onRequestComment,
   onSelectAnnotation,
   onAskAI,
+  video,
 }: {
   artifact: PRArtifact;
   provider: ArtifactProviderLocation;
+  video: Pick<React.ComponentProps<typeof VideoArtifactStage>, 'prUrl' | 'open' | 'onOpen' | 'onClose' | 'onFailed' | 'onAddComment' | 'onDeleteComment'>;
   notes: readonly ArtifactNote[];
   documentAnnotations: Annotation[];
   selectedAnnotationId: string | null;
@@ -510,9 +524,8 @@ function ArtifactStage({
           artifact={artifact}
           notes={notes}
           selectedNoteId={selectedAnnotationId}
-          pending={pending}
-          onRequestComment={onRequestComment}
-          onSelectNote={onSelectAnnotation}
+          onAskAI={onAskAI}
+          {...video}
         />
       );
     case 'markdown':
@@ -554,16 +567,24 @@ export const ReviewPRArtifactsPanel: React.FC<IDockviewPanelProps> = () => {
     selectedDescriptionAnnotationId,
     onAddDescriptionAnnotation,
     onSelectDescriptionAnnotation,
+    onDeleteDescriptionAnnotation,
     onAskAIForDescription,
     commentAnnotations,
     selectedCommentAnnotationId,
     onAddCommentAnnotation,
     onSelectCommentAnnotation,
+    onDeleteCommentAnnotation,
     onAskAIForComment,
     prArtifactFocus,
     onPRArtifactFocusHandled,
   } = useReviewState();
   const [selectedId, setSelectedId] = useState<string | null>(null);
+  /** The video open in the media viewer, by its artifact. */
+  const [playing, setPlaying] = useState<string | null>(null);
+  const show = (artifact: PRArtifact): void => {
+    setSelectedId(artifact.id);
+    setPlaying(artifact.kind === 'video' ? artifact.id : null);
+  };
   const [hideResolved, setHideResolved] = useState(false);
   const [pendingComment, setPendingComment] = useState<PendingComment | null>(null);
   const rootRef = useRef<HTMLDivElement>(null);
@@ -589,6 +610,8 @@ export const ReviewPRArtifactsPanel: React.FC<IDockviewPanelProps> = () => {
       !hiddenIds.has(artifact.id) && (!hideResolved || !isResolvedArtifact(artifact))),
     [hiddenIds, hideResolved, prArtifacts],
   );
+  const visibleRef = useRef(visibleArtifacts);
+  visibleRef.current = visibleArtifacts;
   const selected = selectedId === null
     ? null
     : visibleArtifacts.find((artifact) => artifact.id === selectedId) ?? null;
@@ -613,6 +636,10 @@ export const ReviewPRArtifactsPanel: React.FC<IDockviewPanelProps> = () => {
     const artifact = prArtifacts.find((item) => item.id === prArtifactFocus.id);
     onPRArtifactFocusHandled(prArtifactFocus.seq);
     if (artifact === undefined) return;
+    if (prArtifactFocus.comment) {
+      if (visibleRef.current.includes(artifact)) show(artifact);
+      return;
+    }
     setHiddenState((current) => {
       const ids = current.key === storageKey ? current.ids : readHiddenArtifacts(storageKey);
       if (!ids.has(artifact.id)) return current;
@@ -622,33 +649,31 @@ export const ReviewPRArtifactsPanel: React.FC<IDockviewPanelProps> = () => {
     });
     if (isResolvedArtifact(artifact)) setHideResolved(false);
     focusRowRef.current = artifact.id;
-    setSelectedId(artifact.id);
+    show(artifact);
   }, [onPRArtifactFocusHandled, prArtifactFocus, prArtifacts, storageKey]);
 
   useEffect(() => {
-    if (selected === null || focusRowRef.current !== selected.id) return;
+    // Behind the viewer nothing takes focus: the row has it once the viewer closes.
+    if (selected === null || focusRowRef.current !== selected.id || playing === selected.id) return;
     focusRowRef.current = null;
     const row = rootRef.current?.querySelector<HTMLElement>(`[data-artifact-row="${selected.id}"]`);
     row?.focus({ preventScroll: true });
     row?.scrollIntoView({ block: 'nearest' });
-  }, [selected]);
+  }, [selected, playing]);
 
   useEffect(() => {
     if (selectedId !== null && !visibleArtifacts.some((artifact) => artifact.id === selectedId)) {
       setSelectedId(null);
+      setPlaying(null);
     }
   }, [selectedId, visibleArtifacts]);
 
   useEffect(() => {
-    const descriptionArtifactId = descriptionAnnotations.find(
-      (annotation) => annotation.id === selectedDescriptionAnnotationId,
-    )?.artifact?.artifactId;
-    const commentArtifactId = commentAnnotations.find(
-      (annotation) => annotation.id === selectedCommentAnnotationId,
-    )?.artifact?.artifactId;
-    const artifactId = descriptionArtifactId ?? commentArtifactId;
-    if (artifactId && visibleArtifacts.some((artifact) => artifact.id === artifactId)) {
-      setSelectedId(artifactId);
+    const picked = descriptionAnnotations.find((annotation) => annotation.id === selectedDescriptionAnnotationId)?.artifact
+      ?? commentAnnotations.find((annotation) => annotation.id === selectedCommentAnnotationId)?.artifact;
+    if (picked && visibleArtifacts.some((artifact) => artifact.id === picked.artifactId)) {
+      setSelectedId(picked.artifactId);
+      setPlaying((open) => (open === picked.artifactId ? open : null));
     }
   }, [
     commentAnnotations,
@@ -667,6 +692,8 @@ export const ReviewPRArtifactsPanel: React.FC<IDockviewPanelProps> = () => {
         .map((annotation) => ({
           id: annotation.id,
           text: annotation.text ?? '',
+          createdAt: annotation.createdA,
+          author: annotation.author,
           meta: annotation.artifact,
         }));
     }
@@ -675,6 +702,7 @@ export const ReviewPRArtifactsPanel: React.FC<IDockviewPanelProps> = () => {
       .map((annotation) => ({
         id: annotation.id,
         text: annotation.text,
+        createdAt: annotation.createdAt,
         meta: annotation.artifact,
       }));
   }, [commentAnnotations, descriptionAnnotations, selected, selectedIsDescription]);
@@ -753,6 +781,7 @@ export const ReviewPRArtifactsPanel: React.FC<IDockviewPanelProps> = () => {
     anchor: ArtifactAnnotationAnchor,
     text: string,
     documentAnnotation?: Annotation,
+    id = documentAnnotation?.id,
   ): void => {
     if (selected === null) return;
     const meta = artifactMeta(anchor);
@@ -760,7 +789,7 @@ export const ReviewPRArtifactsPanel: React.FC<IDockviewPanelProps> = () => {
     if (selected.provenance.surface === 'description') {
       const now = Date.now();
       onAddDescriptionAnnotation({
-        id: documentAnnotation?.id ?? crypto.randomUUID(),
+        id: id ?? crypto.randomUUID(),
         blockId: documentAnnotation?.blockId ?? '',
         startOffset: documentAnnotation?.startOffset ?? 0,
         endOffset: documentAnnotation?.endOffset ?? 0,
@@ -780,7 +809,7 @@ export const ReviewPRArtifactsPanel: React.FC<IDockviewPanelProps> = () => {
       selected.provenance.authorLogin,
       selected.sourceMarkdown,
       text,
-      { id: documentAnnotation?.id, artifact: meta },
+      { id, artifact: meta },
     );
   };
 
@@ -789,7 +818,9 @@ export const ReviewPRArtifactsPanel: React.FC<IDockviewPanelProps> = () => {
     const currentIndex = selected ? visibleArtifacts.findIndex((artifact) => artifact.id === selected.id) : -1;
     const nextIndex = Math.min(visibleArtifacts.length - 1, Math.max(0, currentIndex + direction));
     const next = visibleArtifacts[nextIndex];
-    if (next) setSelectedId(next.id);
+    if (!next) return;
+    setSelectedId(next.id);
+    setPlaying(null);
   };
 
   return (
@@ -846,7 +877,10 @@ export const ReviewPRArtifactsPanel: React.FC<IDockviewPanelProps> = () => {
             type="button"
             aria-current={selectedId === null ? 'page' : undefined}
             className={`mb-2 flex min-h-11 w-full items-center gap-2 rounded-md px-2 text-left text-xs font-medium focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring ${selectedId === null ? 'bg-primary/12 text-foreground' : 'text-muted-foreground hover:bg-muted/65 hover:text-foreground'}`}
-            onClick={() => setSelectedId(null)}
+            onClick={() => {
+              setSelectedId(null);
+              setPlaying(null);
+            }}
           >
             <span className="flex h-7 w-7 items-center justify-center">
               <LayoutGrid className="h-4 w-4" aria-hidden="true" />
@@ -876,7 +910,7 @@ export const ReviewPRArtifactsPanel: React.FC<IDockviewPanelProps> = () => {
                       type="button"
                       aria-current={active ? 'true' : undefined}
                       data-artifact-row={artifact.id}
-                      onClick={() => setSelectedId(artifact.id)}
+                      onClick={() => show(artifact)}
                       className="flex min-w-0 flex-1 items-center gap-2 rounded-l-md px-2 text-left focus-visible:z-10 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
                     >
                       <PRArtifactIcon kind={artifact.kind} />
@@ -938,7 +972,7 @@ export const ReviewPRArtifactsPanel: React.FC<IDockviewPanelProps> = () => {
               <PRArtifactGallery
                 artifacts={visibleArtifacts}
                 provider={prMetadata}
-                onSelectArtifact={setSelectedId}
+                onSelectArtifact={(id) => show(visibleArtifacts.find((artifact) => artifact.id === id)!)}
               />
             </div>
             <footer className="shrink-0 border-t border-border/50 px-3 py-2 text-xs text-muted-foreground">
@@ -977,6 +1011,19 @@ export const ReviewPRArtifactsPanel: React.FC<IDockviewPanelProps> = () => {
                 onRequestComment={(target, anchor) => setPendingComment({ artifactId: selected.id, ...target, anchor })}
                 onSelectAnnotation={selectAnnotation}
                 onAskAI={selectedIsDescription ? onAskAIForDescription : onAskAIForComment}
+                video={{
+                  prUrl,
+                  open: playing === selected.id,
+                  onOpen: () => setPlaying(selected.id),
+                  onFailed: () => setPlaying(null),
+                  // Picked again, the same comment opens it again.
+                  onClose: () => {
+                    setPlaying(null);
+                    selectAnnotation(null);
+                  },
+                  onAddComment: (anchor, text, id) => addArtifactAnnotation(anchor, text, undefined, id),
+                  onDeleteComment: selectedIsDescription ? onDeleteDescriptionAnnotation : onDeleteCommentAnnotation,
+                }}
               />
             </div>
             <footer className="shrink-0 border-t border-border/50 px-3 py-2 text-xs text-muted-foreground">
@@ -987,7 +1034,7 @@ export const ReviewPRArtifactsPanel: React.FC<IDockviewPanelProps> = () => {
               {selected.kind === 'image' || selected.kind === 'gif'
                 ? ' · click the image to annotate a point'
                 : selected.kind === 'video'
-                  ? ' · pause, then comment at the current time'
+                  ? ' · play it to comment at a moment or on a spot'
                   : ' · select text to annotate'}
             </footer>
           </>
@@ -999,11 +1046,7 @@ export const ReviewPRArtifactsPanel: React.FC<IDockviewPanelProps> = () => {
           anchorEl={pendingComment.anchorEl}
           anchorRect={pendingComment.anchorRect}
           contextText={
-            pendingComment.anchor.kind === 'video'
-              ? `at ${formatVideoMoment(pendingComment.anchor)}`
-              : pendingComment.anchor.kind === 'image'
-                ? 'this point'
-                : ''
+            pendingComment.anchor.kind === 'image' ? 'this point' : ''
           }
           isGlobal={pendingComment.anchor.kind === 'page'}
           allowImages={false}
@@ -1016,11 +1059,9 @@ export const ReviewPRArtifactsPanel: React.FC<IDockviewPanelProps> = () => {
           askAIContext={{
             kind: pendingComment.anchor.kind === 'page' ? 'general' : 'selection',
             label: selected.name,
-            text: pendingComment.anchor.kind === 'video'
-              ? `Video at ${formatVideoMoment(pendingComment.anchor)}`
-              : pendingComment.anchor.kind === 'image'
-                ? `Image point ${Math.round(pendingComment.anchor.x * 100)}%, ${Math.round(pendingComment.anchor.y * 100)}%`
-                : selected.name,
+            text: pendingComment.anchor.kind === 'image'
+              ? `Image point ${Math.round(pendingComment.anchor.x * 100)}%, ${Math.round(pendingComment.anchor.y * 100)}%`
+              : selected.name,
           }}
         />,
         document.body,

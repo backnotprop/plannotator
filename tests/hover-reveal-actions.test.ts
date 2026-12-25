@@ -21,6 +21,8 @@ const DECORATIVE: Array<{ file: string; marker: string; why: string }> = [
   { file: 'packages/ui/components/KeyboardShortcuts.tsx', marker: 'pointer-events-none group-hover:opacity-100', why: 'an explanatory tooltip, not a control' },
   { file: 'packages/review-editor/components/PRChecksTab.tsx', marker: 'text-muted-foreground/30 ml-auto', why: 'an external-link glyph inside a row that is itself the link' },
   { file: 'packages/ui/components/ResizeHandle.tsx', marker: 'group-hover/handle:opacity-100', why: 'a grip drawing on the panel edge; the edge drags and Mod+B hides the panel without it' },
+  { file: 'packages/ui/components/media-viewer/PlaceNote.tsx', marker: 'group-hover/pin:opacity-100', why: 'a tooltip with a comment\'s words; a press on its pin opens the comment list on that comment' },
+  { file: 'packages/ui/components/ImageRegions.tsx', marker: 'group-hover/pin:opacity-100', why: 'the outline of a sent comment\'s area; a press on its pin selects it, which draws the outline' },
 ];
 
 const GROUP_HOVER_OPACITY = /\bgroup-hover(?:\/[\w-]+)?:opacity-(\d+)\b/;

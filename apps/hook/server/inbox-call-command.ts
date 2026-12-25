@@ -51,7 +51,7 @@ import { planAgentBodyPictures } from "@plannotator/shared/inbox/agent-pictures"
 import { decodeInboxAgentPairing, INBOX_AGENT_CALL_ACTIONS, INBOX_AGENT_FETCH_FILE, INBOX_AGENT_ROUTE, INBOX_AGENT_UPLOAD_FINISH, INBOX_AGENT_UPLOAD_PIECE, type InboxAgentPairing } from "@plannotator/shared/inbox/agent-pairing";
 import { callInboxThroughRelay, inboxAgentSignalUrl, type InboxAgentRelayOutcome } from "@plannotator/shared/inbox/agent-relay-client";
 import { INBOX_ANTIGRAVITY_HOST, INBOX_ANTIGRAVITY_SESSION_ENV, INBOX_HOST_NAMES, INBOX_QWEN_SESSION_ENV, INBOX_T3_HOST, INBOX_T3_THREAD_ENV, INBOX_VIBE_HOST, INBOX_VIBE_NAME, INBOX_VIBE_SESSION_ENV, inboxTidyMcpLine, parseInboxSessionRef, type InboxTidyMark } from "@plannotator/core/inbox-types";
-import { INBOX_MAX_REQUEST_BYTES, INBOX_OFF_TOOL_TEXT, INBOX_PEEK_META_KEY, inboxOffRefuses, inboxRequestTooLargeMessage, inboxToolCallParams, mcpAnswerOfResponse } from "@plannotator/shared/inbox/connection";
+import { INBOX_MAX_REQUEST_BYTES, INBOX_OFF_TOOL_TEXT, INBOX_PEEK_META_KEY, inboxKeyedCall, inboxNoAnswerText, inboxOffRefuses, inboxRequestTooLargeMessage, inboxToolCallParams, mcpAnswerOfResponse } from "@plannotator/shared/inbox/connection";
 import { isInboxSessionOffOnFile } from "@plannotator/shared/inbox/session-off-file";
 import { inboxEnsureFailedWords, type InboxRegistryEntry } from "@plannotator/shared/inbox/registry";
 import { attachedImagesNotInBodyText } from "@plannotator/shared/inbox/attached-images";
@@ -310,8 +310,9 @@ export async function runInboxCallCommand(argv: readonly string[], deps: CallCom
     filled.agent_name = shellAgent.name;
     if (shellAgent.host) filled.agent_host = shellAgent.host;
   }
+  const keyed = inboxKeyedCall(parsed.action, call.params!.arguments as Record<string, unknown>, crypto.randomUUID());
   // Where the script runs is where its relative attachments and images are, wherever its project is.
-  const params = inboxToolCallParams({ name: parsed.action, arguments: call.params!.arguments as Record<string, unknown> }, { wakes: false, workingFolder: deps.cwd });
+  const params = inboxToolCallParams({ name: parsed.action, arguments: keyed.args }, { wakes: false, workingFolder: deps.cwd });
   // Only on a read of one thread or message: a list has nothing to settle, and the peek would empty it.
   if (caller.caller === null && (input.args.thread_id || input.args.message_id)) params._meta = { ...(params._meta as Record<string, unknown>), [INBOX_PEEK_META_KEY]: true };
   const body = JSON.stringify({ jsonrpc: "2.0", id: 1, method: "tools/call", params });
@@ -333,10 +334,10 @@ export async function runInboxCallCommand(argv: readonly string[], deps: CallCom
       signal: AbortSignal.timeout(deps.timeoutMs ?? REQUEST_TIMEOUT_MS),
     });
     answer = mcpAnswerOfResponse(response.status, await response.text());
-  } catch (error) {
-    return refused("inbox_no_answer", `Plannotator Inbox did not answer: ${error instanceof Error ? error.message : String(error)}`);
+  } catch {
+    return refused("inbox_no_answer", inboxNoAnswerText(keyed.key));
   }
-  if (!answer) return refused("inbox_no_answer", "Plannotator Inbox gave no answer.");
+  if (!answer) return refused("inbox_no_answer", inboxNoAnswerText(keyed.key));
   if (answer.error) return refused("inbox_error", answer.error.message ?? "The Inbox refused the call.");
   return printResult(answer.result as CallResult | undefined, out, err, deps.text === true);
 }
@@ -503,8 +504,10 @@ async function runPairedCall(
     const at = /^[a-z][a-z0-9_]*: attachments\[(\d+)\]/.exec(words);
     return at && remote.includes(Number(at[1])) ? `${words} (Looked for on the person's computer: it is no file on this machine, or was given as { "path": … }.)` : words;
   };
-  const outcome = await transport(parsed.action, args);
-  if (outcome.kind === "refused") return refused(outcome.code, outcome.message);
+  // The relay gives a call its own key and applies it once; straight to the door it has none.
+  const keyed = relayed ? { args, key: null } : inboxKeyedCall(parsed.action, args, crypto.randomUUID());
+  const outcome = await transport(parsed.action, keyed.args);
+  if (outcome.kind === "refused") return refused(outcome.code, !relayed && outcome.code === "inbox_no_answer" ? inboxNoAnswerText(keyed.key) : outcome.message);
   if (outcome.kind === "queued") {
     await out(
       `${JSON.stringify({
