@@ -6,7 +6,7 @@
  * any later event would hide the fault.
  */
 import { afterEach, expect, test } from "bun:test";
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { cpSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { Client, StreamableHTTPClientTransport } from "@modelcontextprotocol/client";
@@ -16,6 +16,7 @@ import { createFakeAgents } from "../../tests/helpers/fake-agents";
 import { createAgentEnvironmentFor } from "./inbox-agents";
 import { PeerLink } from "./inbox-peer-link";
 import { INBOX_ASKER_GRACE_MS } from "./inbox-sessions";
+import { backupData, restoreData } from "../../apps/hook/server/update-channel-data";
 import { realProcessTimeout } from "../../tests/helpers/real-process-timeout";
 realProcessTimeout();
 
@@ -362,3 +363,30 @@ test("a session that expires and comes back takes one reply sent from the other 
     expect(owner.server.store.thread(owner.thread)!.messages.at(-1)).toMatchObject({ author: { kind: "person" }, reply_to: asked });
   }
 }, 40_000);
+
+for (const how of ["an older copy of its folder put back by hand", "plannotator update --restore"]) {
+  test(`${how} on a linked computer: this one shows what is there now, and what comes after`, async () => {
+    const { desk, laptop, toLaptop } = await linkedPair();
+    const data = join(laptop.server.store.dir, "..");
+    const copy = join(data, "..", "laptop-copy");
+    const say = (server: InboxServer, body: string) => server.store.sendMessage({ project_id: laptop.project, author: agent, body, reply_to: laptop.thread });
+    if (how.startsWith("an older copy")) cpSync(data, copy, { recursive: true });
+    const backup = backupData(data, "0.0.1", Date.now()).name;
+    for (let i = 0; i < 20; i += 1) say(laptop.server, `Lost ${i}`);
+    await until("what the copy lacks", async () => (await count(desk.server, laptop.thread)) === 21);
+    const high = laptop.server.store.cursor();
+    laptop.server.stop();
+    await until("away", () => toLaptop.state !== "online");
+    if (how.startsWith("an older copy")) {
+      rmSync(data, { recursive: true });
+      cpSync(copy, data, { recursive: true });
+    } else restoreData(data, backup, "0.0.2", Date.now() + 1000);
+    const server = await startInboxServer({ dataDir: data, binaryPath: null, phones: false, readProjectRepo: async () => null, launchHosts: () => [], tailscale: () => ({ status: 0, stdout: "{}", stderr: "" }), machineLinkTimings: { deliveriesMs: 20 } });
+    cleanups.push(() => server.stop());
+    expect(server.store.cursor() < high).toBe(how.startsWith("an older copy"));
+    await until("back", () => toLaptop.state === "online", 20_000);
+    await until("what is there now", async () => (await count(desk.server, laptop.thread)) === 1);
+    say(server, "After");
+    await until("the next message", async () => (await count(desk.server, laptop.thread)) === 2);
+  }, 60_000);
+}

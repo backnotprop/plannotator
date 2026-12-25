@@ -25,6 +25,8 @@ afterEach(() => {
 
 interface DoorScript {
   health?: () => Promise<Response> | Response;
+  /** The run of its Inbox, in the hello. */
+  session?: string;
   /** The event stream: hello's cursor, the records to replay, then what happens. */
   cursor?: number;
   records?: (since: number | null) => number[];
@@ -82,7 +84,7 @@ function door(script: DoorScript) {
         let timer: ReturnType<typeof setInterval> | null = null;
         const body = new ReadableStream<Uint8Array>({
           start(controller) {
-            controller.enqueue(encoder.encode(`event: hello\ndata: ${JSON.stringify({ cursor: script.cursor ?? 0 })}\n\n`));
+            controller.enqueue(encoder.encode(`event: hello\ndata: ${JSON.stringify({ serverSession: script.session, cursor: script.cursor ?? 0 })}\n\n`));
             for (const seq of script.records?.(since === null ? null : Number(since)) ?? []) {
               controller.enqueue(encoder.encode(`id: ${seq}\nevent: record\ndata: ${JSON.stringify({ seq, kind: script.recordKind ?? "message" })}\n\n`));
             }
@@ -498,6 +500,67 @@ describe("the list (rule 5)", () => {
     expect(await peer.refreshList()).toBe(true);
     expect(peer.list!.rows).toEqual([]);
     expect(peer.list!.agents).toBeNull();
+  });
+
+  test("an older copy of its data put back: another run whose numbers are lower, and its list, Board and records are taken", async () => {
+    const listAt = (cursor: number, thread: string) => () => Response.json({ cursor, marks: ["cards"], sections: [{ threads: [{ thread_id: thread, project: { id: "prj_a" } }] }], projects: [] });
+    const cardsAt = (cursor: number) => () => Response.json({ cursor, cards: [], threads: {} });
+    const script: DoorScript = { cursor: 5000, threads: listAt(5000, "msg_a"), cards: cardsAt(5000), silent: true };
+    const far = door(script);
+    const { peer, records } = link(far.url);
+    peer.start();
+    await until("the first list", () => peer.list?.cursor === 5000);
+    await peer.wantCards();
+    expect(peer.cards?.cursor).toBe(5000);
+    script.session = "restored";
+    script.cursor = 4200;
+    script.later = ['id: 4201\nevent: record\ndata: {"seq":4201,"kind":"message"}\n\n'];
+    script.threads = listAt(4200, "msg_b");
+    script.cards = cardsAt(4200);
+    await until("the restored list", () => peer.list?.rows[0]?.thread_id === "msg_b", 2000);
+    await until("the restored Board", () => peer.cards?.cursor === 4200, 1000);
+    await until("a record", () => records.some((r) => r.seq === 4201 && r.live), 1000);
+    script.later = undefined;
+    await until("the line again", () => far.stats.events === 3);
+    expect(far.stats.lastEventId).toEqual([null, "5000", "4201"]);
+  });
+
+  test("a lower number from the same run is a late answer: dropped, also after a hello behind the list held", async () => {
+    const listAt = (cursor: number, thread: string) => () => Response.json({ cursor, sections: [{ threads: [{ thread_id: thread, project: { id: "prj_a" } }] }], projects: [] });
+    const script: DoorScript = { session: "one", cursor: 10, threads: listAt(12, "msg_new") };
+    const far = door(script);
+    const { peer } = link(far.url);
+    peer.start();
+    await until("the first list", () => peer.list?.cursor === 12);
+    script.threads = listAt(11, "msg_old");
+    script.silent = true;
+    peer.gridChanged();
+    await until("the next hello", () => far.stats.events >= 2);
+    await until("its list read", () => far.stats.threads >= 3);
+    await Bun.sleep(50);
+    expect(peer.list).toMatchObject({ cursor: 12, rows: [{ thread_id: "msg_new" }] });
+  });
+
+  test("a list asked for before the older copy was put back, answered after it, is dropped", async () => {
+    const listAt = (cursor: number, thread: string) => Response.json({ cursor, sections: [{ threads: [{ thread_id: thread, project: { id: "prj_a" } }] }], projects: [] });
+    const script: DoorScript = { session: "one", cursor: 5000, threads: () => listAt(5000, "msg_a") };
+    const far = door(script);
+    const { peer } = link(far.url);
+    peer.start();
+    await until("the first list", () => peer.list?.cursor === 5000);
+    const late = Promise.withResolvers<Response>();
+    script.threads = () => late.promise;
+    void peer.refreshList();
+    await until("the read on its way", () => far.stats.threads === 2);
+    script.threads = () => listAt(4200, "msg_b");
+    script.session = "two";
+    script.cursor = 4200;
+    peer.gridChanged();
+    await until("the next hello", () => far.stats.events === 2);
+    await Bun.sleep(50);
+    late.resolve(listAt(5001, "msg_late"));
+    await until("the restored list", () => peer.list?.rows[0]?.thread_id === "msg_b", 2000);
+    expect(peer.list!.cursor).toBe(4200);
   });
 
   test("a list older than the one held is dropped", () => {
