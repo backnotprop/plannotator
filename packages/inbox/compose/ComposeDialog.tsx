@@ -111,14 +111,13 @@ import {
   projectWithAgent,
   type MachineLaunchProject,
 } from './model';
-import { newUuid } from '../uuid';
+import { takeHeldKeys } from '../keyHold'; import { newUuid } from '../uuid';
 import { handoffKeys, pullHandoffAskLine, pullHandoffMessage, pullHandoffThreadName, pullLaunchAsk } from '../pulls/model';
 import { forgetUnsentReview, keepUnsentReview, localReviewAsk, localReviewMessage,localReviewName, reviewBoxPullAsk, walkthroughMessage, reviewDefaultTo, reviewLinkListed, reviewLinkStack, reviewPickInReview, reviewToWithChanges, reviewWorkHere, unsentReview, type ReviewBoxPull, type ReviewKind, type ReviewSummary } from './reviewBox';
 import { ReviewRows } from './ReviewRows';
 import { openReviewDiff, ReviewFirstFoot, ReviewFolderRow, useReviewFirst, useReviewWhere } from './ReviewFirst';
 import { reviewNothingToOpen, reviewOpenOf, reviewToIn, reviewWithAgentFor } from './reviewFirstModel';
-import { FolderMissingNote } from './FolderMissingNote';
-import { LaunchTipCard } from './LaunchTipCard';
+import { FolderMissingNote } from './FolderMissingNote'; import { LaunchTipCard } from './LaunchTipCard';
 import { LAUNCH_TIP_SAID, LAUNCH_TIP_TIMES, launchTipPlace, launchTipPlainOpen, type LaunchTipPlace } from './launchTip';
 import { useComposeAutosave } from './composeAutosave';
 import { useComposeCaretMenu } from './composeCaretMenu';
@@ -615,7 +614,7 @@ export function ComposeDialog(props: ComposeDialogProps) {
   const projectName = current?.name ?? null;
 
   // ── the dialog ──
-  useEffect(() => {
+  useLayoutEffect(() => { // A key pressed between the drawing and a later effect would be lost.
     const dialog = dialogRef.current;
     if (!dialog) return;
     if (typeof dialog.showModal === 'function') {
@@ -635,6 +634,7 @@ export function ComposeDialog(props: ComposeDialogProps) {
     if (!text) return void dialog.querySelector<HTMLElement>('[data-review-choice]:checked')?.focus();
     text.focus();
     text.setSelectionRange(text.value.length, text.value.length);
+    const held = takeHeldKeys(); if (held) setBody((was) => was + held);
   }, []);
 
   const requestClose = () => {

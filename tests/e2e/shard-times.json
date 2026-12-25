@@ -237,6 +237,7 @@
   "inbox-phone-canvas.spec.ts": 16,
   "inbox-phone-compose-send.spec.ts": 67,
   "inbox-phone-composer.spec.ts": 37,
+  "inbox-phone-head-webkit.spec.ts": 40,
   "inbox-phone-list-window-webkit.spec.ts": 34,
   "inbox-phone-sheet-brand.spec.ts": 2,
   "inbox-phone-stepping.spec.ts": 37,

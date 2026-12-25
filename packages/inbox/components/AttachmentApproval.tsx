@@ -12,7 +12,7 @@
  * `approvalParts` is how AttachmentPane mounts it: one control per file (`key`), so a verdict, an error or a note
  * never carries over to the next file stepped to.
  */
-import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore, type ReactNode } from 'react';
 import type { InboxAnnotationRecord, InboxAttachmentState } from '@plannotator/core/inbox-types';
 import type { MachineView, OutboxView } from '@plannotator/core/inbox-wire-models';
 import { inboxAttachmentVerdictWords } from '@plannotator/core/inbox-review';
@@ -22,7 +22,9 @@ import { inboxApi, InboxApiError, type AttachmentView } from '../api';
 import { attachmentFeedback } from '../attachments';
 import { commentPictureUploads } from '../commentPictureFiles';
 import { shownThreadFiles, threadFilesStale } from '../data/queries/files';
-import { notSavedWords, removeUnsaved, saveFirst, withUnsaved, type ShownComment } from '../unsavedComments';
+import { failedCommentWrite, watchCommentWrites, withCommentWrites } from '../commentSaves';
+import { heldCommentsVersion, onHeldCommentsChange } from '../heldComments';
+import { boxedOf, NOT_SAVED, notSavedWords, ownWrites, removeUnsaved, saveFirst, takeFromBoxes, withUnsaved, type CommentPlace, type ShownComment } from '../unsavedComments';
 import { Icon } from '../icons';
 import { linkedMachineFacts, machineOf } from '../inboxUrl';
 import { outboxLine, outboxPending } from '../machines';
@@ -59,6 +61,7 @@ const machineFacts = (messageId: string) => linkedMachineFacts(machineOf(message
 const NOTES = (id: string) => `approval:${id}`;
 
 interface ApprovalProps {
+  thread: string | null;
   attachment: InboxAttachmentState;
   version: 'current' | 'sent';
   view: AttachmentView | null;
@@ -82,7 +85,7 @@ export function approvalParts(props: Omit<ApprovalProps, 'phone'>, phone: boolea
   };
 }
 
-export function AttachmentApproval({ attachment, version, view, records, projectRoot, readOnly, phone = false }: ApprovalProps) {
+export function AttachmentApproval({ thread, attachment, version, view, records, projectRoot, readOnly, phone = false }: ApprovalProps) {
   const [sending, setSending] = useState(false);
   const [went, setWent] = useState<'approved' | 'changes_requested' | null>(null);
   /** The reply is held for the linked computer that owns the thread: not sent yet. */
@@ -90,7 +93,15 @@ export function AttachmentApproval({ attachment, version, view, records, project
   const [error, setError] = useState<string | null>(null);
   const [notes, setNotes] = useState<Record<string, string>>(() => readReviewNotes(NOTES(attachment.id)));
   const keys = useRef(new VerdictKeys());
-  const comments = useMemo(() => approvalComments(records, attachment), [records, attachment]);
+  const place = useMemo<CommentPlace | null>(
+    () => (thread ? { thread, attachment: attachment.id, version: version === 'sent' ? attachment.sent_sha256 : 'current', path: attachment.path, message: attachment.message_id } : null),
+    [thread, attachment, version],
+  );
+  const kept = useSyncExternalStore(onHeldCommentsChange, heldCommentsVersion, heldCommentsVersion);
+  const comments = useMemo(() => {
+    const boxed = place ? boxedOf(place) : [];
+    return approvalComments([...records.filter((record) => !boxed.some((one) => one.id === record.id)), ...boxed], attachment);
+  }, [records, attachment, place, kept]); // eslint-disable-line react-hooks/exhaustive-deps
   const digest = approvalDigest(attachment, version, view);
   const waiting = attachment.approval === 'waiting' && went === null && held === null;
 
@@ -112,16 +123,21 @@ export function AttachmentApproval({ attachment, version, view, records, project
       setSending(true);
       setError(null);
       setHeld(null);
+      const writes = watchCommentWrites();
       try {
+        if (place) takeFromBoxes(place);
         if (plan.discard) {
           for (const record of comments) if ((await (removeUnsaved(record.id) ?? inboxApi.removeAnnotation(record.id))) === false) throw new Error('The comment was not removed.');
-        } else if (carried.length > 0 && comments.some((record) => record.unsaved)) {
-          const thread = comments[0]!.thread_id;
+        } else if (thread && (plan.withComments || comments.length === 0)) {
+          // As a review's verdict: a comment still on its way when it was pressed goes too, and one not saved stops it.
+          const ended = await writes.settled();
+          const failed = failedCommentWrite(ownWrites(ended, thread), new Set([attachment.id, ...comments.map((record) => record.id)]));
+          if (failed) return setError(failed.remove ? 'The comment was not removed.' : NOT_SAVED);
           const ofFile = (all: readonly ShownComment[]) => approvalComments(all, attachment);
           const blocked = await saveFirst(thread, ofFile);
           if (blocked) return setError(notSavedWords(blocked));
           // One held for the linked computer is named too: the outbox sends it first, and the verdict only if it lands.
-          carried = ofFile(withUnsaved(thread, shownThreadFiles(thread)?.annotations ?? comments));
+          carried = ofFile(withUnsaved(thread, withCommentWrites(shownThreadFiles(thread)?.annotations ?? records, ended, thread)));
         }
         const words = [inboxAttachmentVerdictWords(plan.verdict, attachment.name, carried.length), note?.trim() ?? ''].filter((part) => part !== '').join('\n\n');
         const texts = new Map(view ? [[`${attachment.id}\0${view.version}`, view.text] as const] : []);
@@ -145,10 +161,11 @@ export function AttachmentApproval({ attachment, version, view, records, project
         // The file changed since it was drawn: the thread's files read again, so the pane draws this version.
         if (cause instanceof InboxApiError && cause.code === 'attachment_version_changed') threadFilesStale.emit();
       } finally {
+        writes.stop();
         setSending(false);
       }
     },
-    [sending, digest, comments, attachment, view, projectRoot],
+    [sending, digest, comments, records, thread, place, attachment, view, projectRoot],
   );
   const changeNotes = useCallback(
     (next: Record<string, string>) => {

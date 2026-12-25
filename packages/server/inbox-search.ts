@@ -14,6 +14,7 @@
  *   `indexing: true` with no groups, and the window asks again. An
  *   empty `q` with no filters answers `recent` (the threads the person looked
  *   at last) and `recent_searches`.
+ *   `thread=msg_…` scopes messages on the owning Inbox, never a merged search, and adds `hits`: every match's id, oldest first.
  * - `POST /api/inbox/search/recent`: the window's recent searches, written
  *   only when the person opens a result (`{ q }`) or clears them
  *   (`{ clear: true }`): the last 6 in `inbox/recent-searches.json`.
@@ -163,7 +164,7 @@ export function createInboxSearchRoutes(input: { store: InboxStore; serverSessio
     }
   };
 
-  const answerOf = async (url: URL, signal: AbortSignal): Promise<SearchBody> => {
+  const answerOf = async (url: URL, signal: AbortSignal, thread?: string): Promise<SearchBody> => {
     const q = (url.searchParams.get("q") ?? "").trim().slice(0, INBOX_SEARCH_QUERY_MAX);
     const projectParam = url.searchParams.get("project");
     let project: string | null = null;
@@ -184,9 +185,9 @@ export function createInboxSearchRoutes(input: { store: InboxStore; serverSessio
     if (tags.length > INBOX_SEARCH_TAGS_MAX || tags.some((tag) => !isInboxId("ini", tag))) throw new InboxError("validation_error", `tag: ini_ ids, at most ${INBOX_SEARCH_TAGS_MAX}.`, { field: "tag" });
     const recentSearches = (answer: InboxSearchAnswer) => (answer.recent ? { recent_searches: readRecentSearches(store.dir) } : {});
     await heldForIndex(signal);
-    if (!index.ready()) return { serverSession, q, terms: [], took_ms: 0, indexing: true, threads: index.threadCount(), totals: null, groups: null, recent: null };
+    if (!index.ready()) return { serverSession, q, terms: [], took_ms: 0, indexing: true, threads: index.threadCount(), totals: null, groups: null, recent: null, ...(thread ? { thread } : {}) };
     // A skill emoji's reply reads as its words "🦃 /bro", as the thread draws it (inbox-search-shown.ts).
-    const answer = searchShownToPerson(index.search({ q, project, status, from, tags, group, offset, limit, current, sort }), store);
+    const answer = searchShownToPerson(index.search({ q, project, status, from, tags, group: thread ? "messages" : group, offset, limit, current, sort, thread }), store);
     return { serverSession, ...answer, ...recentSearches(answer) };
   };
 
@@ -221,6 +222,11 @@ export function createInboxSearchRoutes(input: { store: InboxStore; serverSessio
       if (crossSite(req)) return json(CROSS_SITE_BODY, 403);
       if (url.pathname === INBOX_SEARCH_PATH) {
         if (req.method !== "GET") return json({ error: "Use GET." }, 405);
+        const thread = url.searchParams.get("thread");
+        if (thread !== null) {
+          if (!isInboxId("msg", thread)) return json({ error: "Invalid thread." }, 400);
+          return json(await answerOf(url, req.signal, thread));
+        }
         if (machines && url.searchParams.get("machines") === "1") {
           return json(await searchAcrossMachines({ req, url, machines, serverSession, waitMs: input.machineWaitMs ?? INBOX_SEARCH_MACHINE_WAIT_MS, hasProject: (id) => Boolean(store.project(id)), answerOf: (own) => answerOf(own, req.signal) }));
         }

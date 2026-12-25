@@ -297,6 +297,11 @@ export interface InboxAnnotationRecord {
   created_at: string;
   updated_at: string;
   removed_at: string | null;
+  /**
+   * On a sent comment whose `version` is "current" (additive): the file's sha256 when the Send took it. Absent when the
+   * file could not be read then, and on one sent before this field.
+   */
+  current_sha256?: string;
   /** The person's reply that carried it, or null while it waits for a Send. */
   sent_reply_id: string | null;
 }

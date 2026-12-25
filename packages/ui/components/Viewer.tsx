@@ -376,6 +376,8 @@ export interface ViewerProps {
   archiveInfo?: { status: 'approved' | 'denied' | 'unknown'; timestamp: string; title: string } | null;
   /** Source attribution for HTML/URL annotations (e.g. URL or filename) */
   sourceInfo?: string;
+  /** Opt-in: the document a comment's unsent words belong to. Absent: its path, `sourceInfo`, else how its text starts. */
+  draftScope?: string;
   /** Absolute path of the annotated source file for the Open-in-app control. */
   openInAppPath?: string | null;
   /**
@@ -1086,6 +1088,7 @@ export const Viewer = forwardRef<ViewerHandle, ViewerProps>(({
   hideDocumentActions = false,
   archiveInfo,
   sourceInfo,
+  draftScope,
   openInAppPath,
   messagePickerInfo,
   onToggleCheckbox,
@@ -1503,6 +1506,7 @@ export const Viewer = forwardRef<ViewerHandle, ViewerProps>(({
         clearTimeout(hoverTimeoutRef.current);
         hoverTimeoutRef.current = null;
       }
+      setIsCodeBlockToolbarExiting(false);
       setCodeBlockToolbar({ block, element, activation: 'keyboard' });
       return;
     }
@@ -1891,7 +1895,7 @@ export const Viewer = forwardRef<ViewerHandle, ViewerProps>(({
     setViewerCommentPopover(null);
   }, []);
 
-  const commentDraftScope = linkedDocInfo?.filepath ?? sourceInfo ?? markdown.slice(0, 120);
+  const commentDraftScope = draftScope ?? linkedDocInfo?.filepath ?? sourceInfo ?? markdown.slice(0, 120);
   draftScopeRef.current = commentDraftScope;
 
   const codePathValidation = useValidatedCodePaths(markdown, codePathBaseDir, disableCodePathValidation);
@@ -2417,7 +2421,7 @@ export const Viewer = forwardRef<ViewerHandle, ViewerProps>(({
                 hoverTimeoutRef.current = setTimeout(() => {
                   setIsCodeBlockToolbarExiting(true);
                   // After exit animation, unmount
-                  setTimeout(() => {
+                  hoverTimeoutRef.current = setTimeout(() => {
                     setCodeBlockToolbar(null);
                     setIsCodeBlockToolbarExiting(false);
                   }, 150);
@@ -2623,7 +2627,7 @@ export const Viewer = forwardRef<ViewerHandle, ViewerProps>(({
                   if (codeBlockToolbar.activation === 'keyboard') return;
                   hoverTimeoutRef.current = setTimeout(() => {
                     setIsCodeBlockToolbarExiting(true);
-                    setTimeout(() => {
+                    hoverTimeoutRef.current = setTimeout(() => {
                       setCodeBlockToolbar(null);
                       setIsCodeBlockToolbarExiting(false);
                     }, 150);

@@ -107,7 +107,7 @@ test("deleting the thread (or its project) ends its start: the pairing goes and 
 
 test("a start command that ignores SIGTERM is killed after the grace, and its line fails rather than starting forever", async () => {
   const dir = temp();
-  const stubborn = sh(dir, "stubborn", "trap '' TERM\nwhile :; do sleep 1; done");
+  const stubborn = sh(dir, "stubborn", "trap '' TERM\nfor _ in $(seq 300); do sleep 1; done");
   const w = world({ name: "boxd", start: [stubborn], stop: null }, { timeoutMs: 150, killGraceMs: 150 });
   await w.send();
   await until(() => w.link() === "failed", 4000);
