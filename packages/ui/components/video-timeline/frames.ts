@@ -4,6 +4,7 @@
  */
 
 import { showsItsMoment } from './film';
+import { frameAt } from './frameGrab';
 
 export const FRAMES_MAX_BYTES = 24 * 1024 * 1024;
 const SEEK_TIMEOUT_MS = 12_000;
@@ -68,6 +69,47 @@ const breath = () => new Promise<void>((resolve) => {
   if (typeof requestIdleCallback === 'function') requestIdleCallback(() => resolve(), { timeout: 120 });
   else setTimeout(resolve, 0);
 });
+
+/** A frame already read of this film version, the first of them: null when none was. */
+export function heldFrame(key: string): HTMLCanvasElement | null {
+  let first: Frame | null = null;
+  for (const frame of films.get(key) ?? []) if (frame.picture && (!first || frame.time < first.time)) first = frame;
+  return first?.picture ?? null;
+}
+
+function hiddenFilm(src: string, inPage: boolean): HTMLVideoElement {
+  const film = document.createElement('video');
+  film.muted = true;
+  film.playsInline = true;
+  film.preload = 'metadata';
+  film.disableRemotePlayback = true;
+  film.src = src;
+  if (inPage) {
+    film.setAttribute('aria-hidden', 'true');
+    film.tabIndex = -1;
+    film.style.cssText = 'position:fixed;top:0;left:0;width:1px;height:1px;opacity:0.01;pointer-events:none';
+    document.body.append(film);
+  }
+  return film;
+}
+
+function dropFilm(film: HTMLVideoElement): void {
+  film.pause();
+  film.removeAttribute('src');
+  film.load();
+  film.remove();
+}
+
+/** The film's frame at `time`, read from a second, hidden one: the film on screen is the person's, and may be gone. */
+export async function frameApart(src: string, time: number): Promise<Blob | null> {
+  const film = hiddenFilm(src, true);
+  try {
+    if (!(await once(film, 'loadedmetadata', SEEK_TIMEOUT_MS))) return null;
+    return await frameAt(film, time, SEEK_TIMEOUT_MS);
+  } finally {
+    dropFilm(film);
+  }
+}
 
 export class FilmFrames {
   private wanted: number[] = [];
@@ -157,27 +199,13 @@ export class FilmFrames {
     const film = this.film;
     this.film = null;
     if (!film) return;
-    film.pause();
-    film.removeAttribute('src');
-    film.load();
-    film.remove();
+    dropFilm(film);
   }
 
   private async open(): Promise<HTMLVideoElement | null> {
     clearTimeout(this.release);
     if (this.film) return this.film;
-    const film = document.createElement('video');
-    film.muted = true;
-    film.playsInline = true;
-    film.preload = 'metadata';
-    film.disableRemotePlayback = true;
-    film.src = this.options.src;
-    if (this.inPage) {
-      film.setAttribute('aria-hidden', 'true');
-      film.tabIndex = -1;
-      film.style.cssText = 'position:fixed;top:0;left:0;width:1px;height:1px;opacity:0.01;pointer-events:none';
-      document.body.append(film);
-    }
+    const film = hiddenFilm(this.options.src, this.inPage);
     this.film = film;
     if (!(await once(film, 'loadedmetadata', SEEK_TIMEOUT_MS))) return null;
     // A first seek nobody watches makes Chrome load a WebM's index; watched, it reads through the whole film instead.
