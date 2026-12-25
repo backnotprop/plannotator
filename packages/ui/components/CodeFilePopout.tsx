@@ -7,13 +7,13 @@ import { basenameFromPath } from '@plannotator/core/source-save';
 import { PopoutDialog } from './PopoutDialog';
 import { holdsImeEscape, isCommentSubmitKey } from '../utils/commentSubmitKey';
 import { useConfigValue } from '../config/useConfig';
-import { configStore } from '../config/configStore';
 import { extendThemeSwitch, useTheme } from './ThemeProvider';
 import { CommentPopover, type CommentExtraAction } from './CommentPopover';
 import { ImageThumbnail } from './ImageThumbnail';
 import type { CodeAnnotation, ImageAttachment } from '../types';
 import { copyTextToClipboard } from '../utils/clipboard';
 import { useHighlightCopy } from '../utils/highlightCopy';
+import { alignedColumns } from '../utils/codeHighlight';
 import { findCodeLineElement, scrollCodeLineIntoView, whenCodeLineRendered, whenCodeLineScrolls } from '../utils/codeLineScroll';
 import { hashDraftScope } from '../utils/draftScopeHash';
 import { usePrefersReducedMotion } from '../hooks/usePrefersReducedMotion';
@@ -49,8 +49,6 @@ interface CodeFilePopoutProps {
   onDeleteAnnotation?: (id: string) => void;
   onSelectAnnotation?: (id: string | null) => void;
   container?: HTMLElement | null;
-  /** Override line overflow (`'scroll'` or `'wrap'`). Omit to follow the `codeOverflow` setting. */
-  overflow?: 'scroll' | 'wrap';
   /** A host's control in the header, before the line count (Shape's "open in"). */
   headerAction?: React.ReactNode;
 }
@@ -66,6 +64,10 @@ interface PendingComment {
   /** The words it opens with: a comment the host kept and put back (`reopenComment`). */
   initialText?: string;
 }
+
+/** Pierre's `--diffs-tab-size`, and the characters of padding beside a line. */
+const PIERRE_TAB_SIZE = 2;
+const PIERRE_LINE_PADDING = 2;
 
 const gutterButtonStyle: React.CSSProperties = {
   appearance: 'none',
@@ -119,6 +121,19 @@ function buildPierreCSS(mode: 'dark' | 'light', bg: string, fg: string): string 
     [data-file] { height: 100% !important; }
     [data-code] { height: 100% !important; overflow-y: auto !important; align-content: start; }
     [data-line] { cursor: pointer; }
+  `;
+}
+
+/**
+ * Pierre's file with its long lines wrapped and its grid rows whole (`alignedColumns`). In Pierre's `scroll` layout, as
+ * the server prerendered it, so the line numbers and comment cards stay in sight when a wide grid scrolls sideways.
+ */
+function wrapLinesCss(contents: string): string {
+  const columns = alignedColumns(contents, PIERRE_TAB_SIZE);
+  return `
+    [data-file] > [data-code], [data-code] > [data-gutter], [data-code] > [data-content] { display: grid !important; }
+    [data-line] { white-space: pre-wrap !important; overflow-wrap: anywhere; }
+    ${columns > 0 ? `[data-code] > [data-content] { min-width: ${columns + PIERRE_LINE_PADDING}ch !important; }` : ''}
   `;
 }
 
@@ -1343,16 +1358,14 @@ export const CodeFilePopout: React.FC<CodeFilePopoutProps> = ({
   onDeleteAnnotation,
   onSelectAnnotation,
   container,
-  overflow,
   headerAction,
 }) => {
   const [copied, setCopied] = useState(false);
-  const configuredOverflow = useConfigValue('codeOverflow');
-  const effectiveOverflow = overflow ?? configuredOverflow;
 
   const displayName = basenameFromPath(filepath);
   const relativePath = normalizeBrowserPath(filepath).replace(/.*\/(?=.*\/)/, '');
   const lineCount = useMemo(() => contents.split('\n').length, [contents]);
+  const wrapCss = useMemo(() => wrapLinesCss(contents), [contents]);
 
   const handleCopy = async () => {
     if (await copyTextToClipboard(contents)) {
@@ -1416,23 +1429,6 @@ export const CodeFilePopout: React.FC<CodeFilePopoutProps> = ({
           <span className="text-xs text-muted-foreground tabular-nums">
             {lineCount} lines
           </span>
-          {overflow === undefined && (
-            <button
-              type="button"
-              onClick={() => configStore.set('codeOverflow', effectiveOverflow === 'wrap' ? 'scroll' : 'wrap')}
-              aria-pressed={effectiveOverflow === 'wrap'}
-              title={effectiveOverflow === 'wrap' ? 'Disable line wrap' : 'Wrap long lines'}
-              className={`p-1.5 rounded-md transition-colors ${
-                effectiveOverflow === 'wrap'
-                  ? 'bg-muted text-foreground'
-                  : 'text-muted-foreground hover:bg-muted hover:text-foreground'
-              }`}
-            >
-              <svg className="w-4 h-4" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={2}>
-                <path strokeLinecap="round" strokeLinejoin="round" d="M3 6h18M3 12h15a3 3 0 110 6h-4m0 0l2-2m-2 2l2 2M3 18h7" />
-              </svg>
-            </button>
-          )}
           <button
             onClick={handleCopy}
             title={copied ? 'Copied!' : 'Copy file contents'}
@@ -1461,7 +1457,8 @@ export const CodeFilePopout: React.FC<CodeFilePopoutProps> = ({
         lineEnd={lineEnd}
         revealKey={revealKey}
         prerenderedHTML={prerenderedHTML}
-        overflow={effectiveOverflow}
+        extraCss={wrapCss}
+        lineScroll="vertical"
         annotations={annotations}
         selectedAnnotationId={selectedAnnotationId}
         onAddAnnotation={onAddAnnotation}

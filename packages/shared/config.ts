@@ -1241,7 +1241,6 @@ const DISPLAY_OPTION_TYPES = {
   taterMode: "boolean",
   inputMethod: "string",
   htmlAnnotateOnStartup: "boolean",
-  codeOverflow: "string",
 } as const satisfies Record<keyof DisplayOptions, "number" | "string" | "boolean">;
 
 /**

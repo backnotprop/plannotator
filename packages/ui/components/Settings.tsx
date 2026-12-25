@@ -711,7 +711,6 @@ export const Settings: React.FC<SettingsProps> = ({ taterMode, onTaterModeChange
   const documentTextSize = useConfigValue('documentTextSize');
   const documentFontFamily = useConfigValue('documentFontFamily');
   const documentSourceLineNumbers = useConfigValue('documentSourceLineNumbers');
-  const codeOverflow = useConfigValue('codeOverflow');
   const vimModeEnabled = useConfigValue('vimModeEnabled');
   const enterSavesComment = useConfigValue('enterSavesComment');
   const hideRepoOwner = useConfigValue('hideRepoOwner');
@@ -1564,33 +1563,6 @@ export const Settings: React.FC<SettingsProps> = ({ taterMode, onTaterModeChange
                         <span
                           className={`inline-block h-4 w-4 transform rounded-full bg-white shadow-sm transition-transform ${
                             documentSourceLineNumbers ? 'translate-x-6' : 'translate-x-1'
-                          }`}
-                        />
-                      </button>
-                    </div>
-
-                    <div className="border-t border-border" />
-
-                    <div className="flex items-center justify-between" data-code-overflow-setting>
-                      <div>
-                        <div className="text-sm font-medium">Wrap long code lines</div>
-                        <div className="text-xs text-muted-foreground">
-                          Wrap long lines instead of scrolling horizontally in code views
-                        </div>
-                      </div>
-                      <button
-                        type="button"
-                        role="switch"
-                        aria-label="Wrap long code lines"
-                        aria-checked={codeOverflow === 'wrap'}
-                        onClick={() => configStore.set('codeOverflow', codeOverflow === 'wrap' ? 'scroll' : 'wrap')}
-                        className={`relative inline-flex h-6 w-11 items-center rounded-full transition-colors ${
-                          codeOverflow === 'wrap' ? 'bg-primary' : 'bg-muted'
-                        }`}
-                      >
-                        <span
-                          className={`inline-block h-4 w-4 transform rounded-full bg-white shadow-sm transition-transform ${
-                            codeOverflow === 'wrap' ? 'translate-x-6' : 'translate-x-1'
                           }`}
                         />
                       </button>
