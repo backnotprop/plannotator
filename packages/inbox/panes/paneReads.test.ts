@@ -15,7 +15,7 @@ import { InboxApiError, type ThreadModel } from '../api';
 import { createKeyedSignal } from '../signal';
 import { focusPane, open as openIn, singlePane, split, type PaneSet } from './model';
 import { createPaneReads, type PaneOpenView } from './paneReads';
-import { heldThread } from '../data/queries/thread';
+import { heldThread, putSentAnswer } from '../data/queries/thread';
 import { noteDeletedHere } from '../data/deletedHere';
 import { setPageLinkRetry } from '../linkRetry';
 import { INBOX_UNREACHABLE } from '../toastError';
@@ -50,7 +50,7 @@ interface Pending {
   threadId: string;
   ms: number;
   signal: AbortSignal | undefined;
-  answer: (thread: InboxThread) => void;
+  answer: (thread: InboxThread, at?: { cursor: number; run?: ThreadModel['run'] }) => void;
   fail: (cause: unknown) => void;
 }
 
@@ -70,7 +70,7 @@ function harness(start: PaneSet, route?: Route, answers: () => Promise<boolean> 
           threadId, ms, signal,
           newest: options && 'newest' in options ? options.newest : undefined,
           gap: options && 'refresh' in options ? options.refresh.gap : undefined,
-          answer: thread => resolve({ serverSession: 's', cursor: 1, thread }), fail: reject,
+          answer: (thread, at) => resolve({ serverSession: 's', cursor: 1, ...at, thread }), fail: reject,
         });
       }),
     drawReady: async () => {},
@@ -197,6 +197,52 @@ describe('two panes, one open each', () => {
     first.answer(threadOf('thr_a', [2]));
     await older;
     expect(h.reads.readOf('thr_a').loaded?.messages).toHaveLength(2);
+  });
+
+  // A Send's answer is taken as the reply is written, before its agent works; a frame's read asked before that answer landed can be the newer one.
+  const run = (state: 'starting' | 'working') => ({ state }) as unknown as ThreadModel['run'];
+  const working = threadOf('thr_a', [2, 20]);
+  const sendAnswer: ThreadModel = { serverSession: 's', cursor: 20, thread: threadOf('thr_a', [2, 20]), run: run('starting') };
+  /** As the window does it: the Send stores its answer (data/actions/send.ts), then the pane takes it. */
+  const landSend = (h: ReturnType<typeof harness>) => {
+    putSentAnswer(h.client, 'thr_a', sendAnswer);
+    void h.reads.refreshThread('thr_a', sendAnswer);
+  };
+  for (const { order, cursor } of [
+    { order: ['send', 'read'], cursor: 22 },
+    { order: ['send', 'read'], cursor: 20 },
+    { order: ['read', 'send'], cursor: 22 },
+    { order: ['read', 'send'], cursor: 20 },
+  ]) {
+    test(`the read a frame started and the Send's own answer, landing ${order.join(' then ')}, the read at ${cursor} and the answer at 20: the agent shows working`, async () => {
+      const h = harness(singlePane('thr_a'));
+      stop = h.stopAll;
+      h.show(singlePane('thr_a'));
+      h.take('thr_a').answer(threadOf('thr_a', [2]), { cursor: 18 });
+      await settle();
+      void h.reads.refreshThread('thr_a');
+      for (const one of order) {
+        if (one === 'send') landSend(h);
+        else h.take('thr_a').answer(working, { cursor, run: run('working') });
+        await settle();
+      }
+      expect(heldThread(h.client, 'thr_a')?.run).toMatchObject({ state: 'working' });
+      expect(h.pending).toHaveLength(0);
+    });
+  }
+
+  test("a read from before the Send's answer, landing after it, never takes the reply off the screen", async () => {
+    const h = harness(singlePane('thr_a'));
+    stop = h.stopAll;
+    h.show(singlePane('thr_a'));
+    h.take('thr_a').answer(threadOf('thr_a', [2]), { cursor: 18 });
+    await settle();
+    void h.reads.refreshThread('thr_a');
+    landSend(h);
+    await settle();
+    h.take('thr_a').answer(threadOf('thr_a', [2]), { cursor: 19 });
+    await settle();
+    expect(heldThread(h.client, 'thr_a')?.thread.messages.map((m) => m.id)).toEqual(['thr_a', 'thr_a_20']);
   });
 
   test('closing one pane clears what it drew; the other keeps its look, and the look routes by thread', async () => {

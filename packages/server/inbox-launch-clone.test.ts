@@ -132,7 +132,7 @@ function bareRepo(fixtures: string, slug: string, env: Record<string, string>, e
   git(fixtures, env, "clone", "-q", "--bare", work, bare);
 }
 
-function world(options: { slowGit?: boolean; holdLogin?: boolean } = {}) {
+function world(options: { slowGit?: boolean; holdLogin?: boolean; percentGit?: boolean } = {}) {
   const root = realpathSync(mkdtempSync(join(tmpdir(), "plannotator-launch-clone-")));
   restore.push(() => rmSync(root, { recursive: true, force: true }));
   const dataDir = join(root, "data");
@@ -152,6 +152,14 @@ function world(options: { slowGit?: boolean; holdLogin?: boolean } = {}) {
     mkdirSync(bin);
     const real = Bun.which("git")!;
     writeFileSync(join(bin, "git"), `#!/bin/sh\nsleep 20\nexec ${real} "$@"\n`);
+    chmodSync(join(bin, "git"), 0o755);
+    path = `${bin}:${path}`;
+  }
+  // A git that says each percent of a long clone, past the seconds before the line shows one.
+  if (options.percentGit) {
+    const bin = join(root, "bin");
+    mkdirSync(bin);
+    writeFileSync(join(bin, "git"), `#!/bin/sh\nsleep 5\ni=1\nwhile [ $i -le 100 ]; do printf 'Receiving objects: %3d%% (%d/100)\\r' $i $i >&2; sleep 0.03; i=$((i+1)); done\nsleep 1\nexit 1\n`);
     chmodSync(join(bin, "git"), 0o755);
     path = `${bin}:${path}`;
   }
@@ -214,6 +222,20 @@ async function until(check: () => boolean, ms = 15_000) {
   expect(check()).toBe(true);
 }
 
+test("a thread waiting on its plan's limit: its line moves when another agent waits on that limit too, and only then", async () => {
+  const w = world();
+  const [first, second] = [await w.send("https://github.com/acme/billing-api", "~/code/one"), await w.send("https://github.com/acme/billing-api", "~/code/two")];
+  await until(() => !!w.record(first.id).session_ref && !!w.record(second.id).session_ref);
+  const wait = (id: string) => w.store.settleLaunch(id, { limit_pause: { id: `lim-${id}`, host: "claude-code", session: "s", items: [], phase: "waiting", since: "2026-12-01T12:00:00.000Z", resets_at: "2026-12-01T15:00:00.000Z" } });
+  const line = () => w.launch.lines().find((one) => one.thread_id === first.thread_id)!.line;
+  wait(first.id);
+  expect((await w.run(first.id))?.state).toBe("waiting_limit");
+  const alone = line();
+  expect(line()).toBe(alone);
+  wait(second.id);
+  expect(line()).not.toBe(alone);
+});
+
 describe("a Send that clones", () => {
   test("E1, E3: clones into the folder named, then starts there; the next clone defaults to that folder (C1c)", async () => {
     const w = world();
@@ -261,6 +283,20 @@ describe("a Send that clones", () => {
     const retried = await w.post(w.record(root.id).id, "retry");
     expect(retried!.status).toBe(200);
     await until(() => w.record(root.id).clone?.state === "failed");
+  });
+
+  test("E2: the windows hear a clone's percent every 5 points, never each one", { timeout: 30_000 }, async () => {
+    const w = world({ percentGit: true });
+    const root = await w.send("https://github.com/acme/billing-api", "~/code/billing-api");
+    const said = new Set<string>();
+    const until = Date.now() + 20_000;
+    while (w.record(root.id).clone?.state === "cloning" && Date.now() < until) {
+      said.add(w.launch.signature());
+      await Bun.sleep(5);
+    }
+    expect(w.record(root.id).clone?.state).toBe("failed");
+    expect(said.size).toBeGreaterThan(10);
+    expect(said.size).toBeLessThanOrEqual(22);
   });
 
   test("E7: Cancel during the clone stops git and removes the partly cloned folder; nothing starts", { timeout: 30_000 }, async () => {

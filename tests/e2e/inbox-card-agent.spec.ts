@@ -585,6 +585,11 @@ test('a card held by an agent of the other computer says and offers what it does
   if (await trust.waitFor({ timeout: 5_000 }).then(() => true, () => false)) await trust.dblclick();
   const launched = async () => (await read<{ agents: { agents: { launch?: { id: string; started?: boolean } }[] }[] }>(laptop, '/api/inbox/threads')).agents.flatMap((group) => group.agents).find((one) => one.launch?.started)?.launch;
   await expect.poll(launched, { timeout: 60_000 }).toBeTruthy();
+  // Its news stream comes up late: that the agent has the card is said once, before this window hears.
+  await far.route((url) => url.pathname.endsWith('/inbox/events'), async (route) => {
+    await new Promise((done) => setTimeout(done, 3_000));
+    await route.continue();
+  });
   await open(far, studio, STARTED);
   await press(laptop, `/api/inbox/launch/${(await launched())!.id}/stop`, {});
   await same(STARTED, 'stopped', true);

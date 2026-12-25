@@ -187,3 +187,31 @@ function isStoredStep(value: unknown): value is InboxStep {
     typeof step.at === "string"
   );
 }
+
+/**
+ * What the live sessions moving changed besides the list, on `event: deliveries`: the threads whose run line moved, and
+ * the presence of the steps lists somebody read, by thread and list.
+ */
+export interface InboxMoved {
+  runs: string[];
+  steps: Record<string, Record<string, InboxStepsPresence>>;
+}
+
+/** Another computer's frame read as one; null: an older Inbox's, which does not say. */
+export function inboxMovedOf(value: unknown): InboxMoved | null {
+  const said = value as Partial<InboxMoved> | null;
+  if (!said || !Array.isArray(said.runs) || !said.steps || typeof said.steps !== "object") return null;
+  const steps: InboxMoved["steps"] = {};
+  for (const [thread, lists] of Object.entries(said.steps)) {
+    if (!lists || typeof lists !== "object") return null;
+    steps[thread] = Object.fromEntries(Object.entries(lists).filter(([, presence]) => presence === "working" || presence === "idle" || presence === "ended"));
+  }
+  return { runs: said.runs.filter((id): id is string => typeof id === "string"), steps };
+}
+
+/** Two moves told as one: the later presence stands. */
+export function inboxMovedBoth(a: InboxMoved, b: InboxMoved): InboxMoved {
+  const steps = { ...a.steps };
+  for (const [thread, lists] of Object.entries(b.steps)) steps[thread] = { ...steps[thread], ...lists };
+  return { runs: [...new Set([...a.runs, ...b.runs])], steps };
+}

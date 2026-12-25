@@ -1,10 +1,10 @@
 /**
- * A row of the Priority view: its place (or the pin), the agents and the project, the title, why it is there, and at the
+ * A row of the Priority view: its place, the agents and the project, the title, why it is there, and at the
  * right end the arrow that opens its details in the list. The rest is a list row's: a `data-thread-id` button in a
  * `.ib-rw[data-row]` (a click opens the thread; keys, the row menu, hover actions, a phone's swipe and long press find it).
  */
 import { createContext, useContext, useId, useState, type MouseEvent as ReactMouseEvent, type ReactNode } from 'react';
-import { IconCheckbox, IconCheckCircle, IconChevronSm, IconComment, IconPeople, IconPin } from '@pierre/icons';
+import { IconCheckbox, IconCheckCircle, IconChevronSm, IconComment, IconPeople } from '@pierre/icons';
 import type { InboxListGroupId, InboxListRow } from '@plannotator/core/inbox-types';
 import { LeadLine } from '../components/LeadLine';
 import { PickBox, PickMark } from '../components/PickBar';
@@ -122,14 +122,8 @@ function WhyHere({ info }: { info: PriorityInfo }) {
   const age = relativeTime(info.since, useRelativeClock(true));
   return (
     <p>
-      {info.place === null ? (
-        `${info.yours ? 'Pinned by you' : 'Pinned'}.`
-      ) : (
-        <>
-          Ranked <b>#{info.place}</b>.
-        </>
-      )}{' '}
-      {info.why ? sentence(upper(info.why)) : info.place !== null && `No agent ranked it. ${age === 'now' ? 'It asked just now.' : `It has waited since ${age.length > 3 ? age : `${age} ago`}.`}`}
+      Ranked <b>#{info.place}</b>.{' '}
+      {info.why ? sentence(upper(info.why)) : `No agent ranked it. ${age === 'now' ? 'It asked just now.' : `It has waited since ${age.length > 3 ? age : `${age} ago`}.`}`}
       {info.above && ` Just above it, “${info.above.title}”: ${sentence(lower(info.above.lead))}`}
     </p>
   );
@@ -194,8 +188,8 @@ export function PriorityRow({ row, info, phone, picking, picked, ...props }: Pri
       {...(phone ? {} : focus)}
     >
       {phone && picking && <PickMark on={picked} />}
-      <span className="ib-rk-n" data-priority-place={info.place ?? 'pin'}>
-        {info.place === null ? <IconPin size={14} aria-hidden /> : info.place}
+      <span className="ib-rk-n" data-priority-place={info.place}>
+        {info.place}
       </span>
       <div className="ib-l1">
         <LeadLine row={row} project={props.project} filtered={props.filtered} tip={!phone} />

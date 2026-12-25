@@ -120,8 +120,7 @@ const ITEMS: { action: BulkAction; label: string; icon: IconName; iconClass?: st
   { action: 'unread', label: 'Mark unread', icon: 'envelope' },
   { action: 'star', label: 'Star threads', icon: 'star' },
   { action: 'unstar', label: 'Unstar threads', icon: 'star', iconClass: 'ib-star-on' },
-  { action: 'priority-add', label: 'Add to Priority', icon: 'toTop' },
-  { action: 'priority-remove', label: 'Remove from Priority', icon: 'toBottom' },
+  { action: 'priority-remove', label: 'Clear their ranking', icon: 'toBottom' },
   { action: 'hide-pulls', label: 'Hide pull requests', icon: 'eyeOff' },
 ];
 
@@ -137,20 +136,20 @@ export function runBulk(act: PickActions, action: BulkAction, until?: string): P
   else if (action === 'nudge') void bulk.nudge(rows.flatMap((row) => act.rules.nudge?.(row) ?? []));
   else if (action === 'unread') void bulk.markUnread(rows);
   else if (action === 'star' || action === 'unstar') void bulk.star(rows, action === 'star');
-  else if (action === 'priority-add' || action === 'priority-remove') void bulk.priority(rows, action === 'priority-add');
+  else if (action === 'priority-remove') void bulk.clearRanking(rows);
   else if (action === 'hide-pulls') void bulk.hidePulls(rows);
   if (action === 'archive' || action === 'snooze' || action === 'hide-pulls') act.onGone();
 }
 
 /**
  * The ⋯'s items (and a picked row's menu's, after Archive and Snooze): Mark read, Re-ask, Nudge, Mark unread, Star or Unstar,
- * Add to or Remove from Priority, then Add tag. An item no picked row takes is not offered; Star shows while any picked row
+ * Clear their ranking, then Add tag. An item no picked row takes is not offered; Star shows while any picked row
  * is not starred, Unstar once all are.
  */
 export function BulkItems({ act, onTags, skip }: { act: PickActions; onTags: () => void; skip?: BulkAction }) {
   const has = (action: BulkAction) => bulkTargets(act.rows, action, act.rules).length > 0;
   const shown = ITEMS.filter(({ action }) => action !== skip).filter(({ action }) =>
-    action === 'unstar' ? !has('star') && has('unstar') : action === 'priority-remove' ? !has('priority-add') && has('priority-remove') : action === 'reask' ? offersPicksReask(act.rows, act.rules) : has(action),
+    action === 'unstar' ? !has('star') && has('unstar') : action === 'reask' ? offersPicksReask(act.rows, act.rules) : has(action),
   );
   const tags = useBulkTagsShown(act.rows);
   return (

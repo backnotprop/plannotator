@@ -57,7 +57,7 @@ function picturesOf(goal: InboxCoordinatorAsk, chat: InboxThread): InboxCoordina
 }
 
 /** One picture at a time under its names, as Review has them. One that cannot be read is not offered. */
-export function Pictures({ pictures, done }: { pictures: readonly InboxCoordinatorAskPicture[]; done: boolean }) {
+export function Pictures({ pictures, done, takesComments }: { pictures: readonly InboxCoordinatorAskPicture[]; done: boolean; /** Whether a thread still takes a reply, and so comments on its pictures. */ takesComments?: (threadId: string) => boolean }) {
   const phone = usePhone();
   const [gone, setGone] = useState<readonly string[]>([]);
   const [chosen, setChosen] = useState<string>();
@@ -83,7 +83,7 @@ export function Pictures({ pictures, done }: { pictures: readonly InboxCoordinat
             : <MarkLine mark={away.mark} fileId={picture.id} name={picture.name} threadId={away.threadId} />}
         </div>
       ) : picture.kind === 'video' ? <VideoPlayer key={picture.id} name={picture.name} src={attachmentVideoUrl(picture, 'sent')} fit="flow" tallest="min(52vh, 520px)" touch={phone} />
-        : <GoalPicture src={attachmentImageUrl(picture, 'sent')} alt={picture.name} />}
+        : <GoalPicture src={attachmentImageUrl(picture, 'sent')} alt={picture.name} file={takesComments?.(picture.thread_id) ? { id: picture.id, name: picture.name, threadId: picture.thread_id, sent: true } : undefined} />}
     </div>
   </div>;
 }
@@ -178,7 +178,7 @@ export function GoalPage({ coordinator, goal, chat, lines, active, jump, open }:
           See the answer <Icon name="arrowUpRight" size={13} /></button>}
         {!done && !paused && !goal.threads?.length && <div className="ib-goal-who">No one is on it yet</div>}
       </section>}
-      <Pictures key={goal.key} pictures={pictures} done={done} />
+      <Pictures key={goal.key} pictures={pictures} done={done} takesComments={(id) => id === chat.thread_id || rows.has(id)} />
       {files.length + pulls.length + threads.length + messages.length > 0 && <nav className="ib-goal-links" aria-label="Links">
         {files.map((link) => (link.kind === 'url'
           ? <a key={link.url} className="ib-goal-link" href={link.url} target="_blank" rel="noreferrer"><Icon name="globe" /><span dir="auto">{link.name}</span></a>

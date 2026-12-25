@@ -22,6 +22,7 @@ export const inboxListShortcuts = defineShortcutScope({
       section: 'List',
       displayOrder: 4,
     },
+    filter: { description: 'Filter by title', hint: 'In the list, or with no thread open. Pressed again in the field, the browser’s own find opens.', bindings: ['Mod+F'], section: 'List', preventDefault: true, displayOrder: 5 },
     rowMenu: {
       // RowMenu.tsx takes it on a focused row, and the Board's CardMenu.tsx on a focused card (the context-menu key too).
       description: 'Row or card menu',

@@ -129,6 +129,8 @@ let posts: { url: string; body: Record<string, unknown> }[] = [];
  * refused by this Inbox before its outbox (`stale`: it restarted while the page stayed open).
  */
 let next: 'held' | 'taken' | { refused: string } | 'offline' | 'restarting' | 'stale' = 'held';
+/** Set: a comment's save waits here before it is answered. */
+let slow: Promise<void> | null = null;
 
 const annotationOf = (key: string) => queued.get(key)!.annotation;
 const deliver = (key: string) => {
@@ -215,6 +217,7 @@ beforeEach(() => {
   laptopStore = new Map();
   posts = [];
   next = 'held';
+  slow = null;
   uploads = 0;
   markupPosts = 0;
   parked = null;
@@ -243,6 +246,7 @@ beforeEach(() => {
     if (init?.method === 'POST' && url.endsWith('/annotations')) {
       const body = JSON.parse(String(init.body)) as Record<string, unknown>;
       posts.push({ url, body });
+      if (slow) await slow;
       if (next === 'offline') throw new TypeError('Failed to fetch');
       if (next === 'restarting') return Response.json({ error: 'The Inbox is starting.' }, { status: 503 });
       if (next === 'stale') return Response.json(serverSessionMismatchBody(INBOX_SERVER_SESSION_MISMATCH_ERROR), { status: 409 });
@@ -423,21 +427,27 @@ test.skipIf(!hasDom)('held: the words stay under the status; a press again is th
   expect(laptopComments()).toBe(1);
 });
 
-test.skipIf(!hasDom)('refused with the box open: the words stay, the refusal is said once, and a press again is a new comment', async () => {
+const notSaved = (words: string) => listed(words) && document.querySelector('[data-attachment-pane] [data-comment-not-saved]') !== null;
+const tryAgain = async () => {
+  await act(async () => document.querySelector<HTMLButtonElement>('[data-attachment-pane] [data-comment-try-again]')!.click());
+  await settle();
+};
+
+test.skipIf(!hasDom)('refused with the box open: the comment is listed as not saved, the refusal is said once, and trying again saves it', async () => {
   await mount();
   await typeInto(WORDS);
   await press();
   await refuseAll();
-  expect(box()!.value).toBe(WORDS);
+  expect(box()!.value).toBe('');
   expect(said(REFUSED)).toBe(1);
   expect(statusWith(SENDING)).toBe(0);
-  expect(listed(WORDS)).toBe(false);
+  expect(notSaved(WORDS)).toBe(true);
   expect(heldComments(FILE).length).toBe(0);
-  // The refused write is spent: written again, a new write and a new comment, as without a link.
-  await press();
-  expect(queued.size).toBe(2);
-  expect(idOf(1)).not.toBe(idOf(0));
-  await landAll();
+  next = 'taken';
+  await tryAgain();
+  expect(keyOf(1)).not.toBe(keyOf(0));
+  expect(idOf(1)).toBe(idOf(0));
+  expect(notSaved(WORDS)).toBe(false);
   expect(laptopWords()).toEqual([WORDS]);
 });
 
@@ -690,10 +700,11 @@ test.skipIf(!hasDom)('edited while held, then pressed: a new comment; the first 
   await press();
   expect(keyOf(2)).toBe(keyOf(1));
   expect(queued.size).toBe(2);
-  // Refused: its words stay, said once; the first is listed.
+  // Refused: it is listed as not saved, said once; the first is listed.
   refuse(keyOf(1));
   await frame();
-  expect(box()!.value).toBe(`${WORDS} And the scale.`);
+  expect(box()!.value).toBe('');
+  expect(notSaved(`${WORDS} And the scale.`)).toBe(true);
   expect(said(REFUSED)).toBe(1);
   expect(listed(WORDS)).toBe(true);
 });
@@ -749,7 +760,7 @@ test.skipIf(!hasDom)("held, then this Inbox refuses a press before its outbox (t
   expect(laptopComments()).toBe(1);
 });
 
-test.skipIf(!hasDom)('held, refused while no pane followed it: a press again hears the refusal (its 4xx), and the next press is a new comment', async () => {
+test.skipIf(!hasDom)('held, refused while no pane followed it: a press again hears the refusal (its 4xx), and the comment is listed as not saved', async () => {
   await mount();
   await typeInto(WORDS);
   await press();
@@ -760,10 +771,9 @@ test.skipIf(!hasDom)('held, refused while no pane followed it: a press again hea
   await press();
   expect(keyOf(1)).toBe(keyOf(0));
   expect(heldComments(FILE).length).toBe(0);
-  expect(box()!.value).toBe(WORDS);
-  await press();
-  expect(idOf(2)).not.toBe(idOf(0));
-  expect(queued.size).toBe(2);
+  expect(box()!.value).toBe('');
+  expect(notSaved(WORDS)).toBe(true);
+  expect(queued.size).toBe(1);
 });
 
 test.skipIf(!hasDom)('held, the box emptied by hand: it stays empty when the file opens again and after a reload; the same words pressed again are the same write', async () => {
@@ -807,18 +817,21 @@ test.skipIf(!hasDom)('a save Laptop answers at once: listed, the box empties, no
   expect(heldComments(FILE).length).toBe(0);
 });
 
-test.skipIf(!hasDom)('a real error: the red line, the words stay, nothing waits, and the next press is a new comment (as before)', async () => {
+test.skipIf(!hasDom)('a real error: the red line, and the comment is listed as not saved until trying again saves it', async () => {
   await mount();
   next = { refused: 'That picture is too large to comment on.' };
   await typeInto(WORDS);
   await press();
   expect(having('.ib-error, [role="alert"]', 'That picture is too large to comment on.').length).toBe(1);
-  expect(box()!.value).toBe(WORDS);
+  expect(box()!.value).toBe('');
+  expect(notSaved(WORDS)).toBe(true);
   expect(statusWith(SENDING)).toBe(0);
-  expect(heldComments(FILE).length).toBe(0);
-  await press();
+  next = 'taken';
+  await tryAgain();
   expect(posts.length).toBe(2);
-  expect(idOf(1)).not.toBe(idOf(0));
+  expect(idOf(1)).toBe(idOf(0));
+  expect(notSaved(WORDS)).toBe(false);
+  expect(having('.ib-error, [role="alert"]', 'That picture is too large to comment on.').length).toBe(0);
 });
 
 test.skipIf(!hasDom)("a comment on this computer's own picture: the request is as before (no key of the window's own)", async () => {
@@ -990,4 +1003,25 @@ test.skipIf(!hasDom)('a film: held, the file closed, then refused: the thread sa
   await showFile(true);
   expect(box()!.value).toBe(FILM_WORDS);
   expect(posts.length).toBe(1);
+});
+
+test.skipIf(!hasDom)('the file closed while its comment saves, and the save fails: the comment is listed with its words, and trying again saves it', async () => {
+  await mount();
+  next = 'offline';
+  let answer = () => {};
+  slow = new Promise((done) => (answer = done));
+  await typeInto(WORDS);
+  await press();
+  await showFile(false);
+  answer();
+  await settle();
+  await showFile(true);
+  expect(box()!.value).toBe('');
+  expect(listed(WORDS)).toBe(true);
+  next = 'taken';
+  slow = null;
+  await tryAgain();
+  expect(laptopWords()).toEqual([WORDS]);
+  expect(idOf(1)).toBe(idOf(0));
+  expect(document.querySelector('[data-comment-not-saved]')).toBeNull();
 });

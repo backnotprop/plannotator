@@ -295,19 +295,21 @@ export interface PlannotatorUIConfig {
    * Highlight a code fence only when it comes near the screen (a screen
    * above or below it), and the rest in idle time, nearest first
    * (`utils/codeHighlight`). A fence on screen is still highlighted before
-   * it is drawn; one farther away keeps its plain text (the same characters
+   * it is drawn (unless `codeHighlightWorker` makes it); one farther away keeps its plain text (the same characters
    * and size) until then. For a host that shows many fences at once (a long
    * thread), where highlighting all of them at once blocks the page for
    * seconds. Default: false, every fence highlighted when it mounts, as
-   * before. The Plannotator Inbox passes true.
+   * before. The Inbox, plan review and annotate pass true.
    */
   deferOffscreenCodeHighlight?: boolean;
   /**
-   * With `deferOffscreenCodeHighlight`: make a waiting fence's markup off the
+   * With `deferOffscreenCodeHighlight`: make every fence's markup off the
    * main thread (`utils/codeHighlight` `CodeHighlightWorker`, e.g. a Web
-   * Worker with its own Shiki core). Only the markup is written on the page.
-   * Default: none, every fence's tokens made on the page. The Plannotator
-   * Inbox passes one (`packages/inbox/codeHighlightWorker.ts`).
+   * Worker with its own Shiki core). A fence shows its plain text until the
+   * answer, the ones on screen first; markup already made is there at once.
+   * It must always answer: null, and the page highlights that fence itself.
+   * Default: none, every fence's tokens made on the page. The Inbox, plan
+   * review and annotate pass one (`packages/fence-worker`).
    */
   codeHighlightWorker?: CodeHighlightWorker;
   /**

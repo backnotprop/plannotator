@@ -32,6 +32,8 @@ export interface DecisionsPeer {
   id: string;
   state: string;
   list: { marks: readonly string[] } | null;
+  /** The threads a held Archive or Mark read closes there: their decisions wait no more (inbox-held-marks.ts). */
+  heldClosed?(): ReadonlySet<string>;
   request(route: string, search: string, init: { method: "GET"; headers: Record<string, string>; timeoutMs?: number; signal?: AbortSignal }): Promise<Response>;
 }
 
@@ -180,7 +182,9 @@ export function createFarDecisions(peers: () => Iterable<DecisionsPeer>, waitMs 
       const last = kept.get(peer.id);
       if (!last) return [];
       for (const id of last.snoozed) if (asked.has(id)) snoozed.push(id);
-      return last.snoozed.size ? last.decisions.filter((d) => !last.snoozed.has(d.thread.id) || asked.has(d.thread.id)) : last.decisions;
+      const closed = peer.heldClosed?.();
+      const open = closed?.size ? last.decisions.filter((d) => !closed.has(d.thread.id)) : last.decisions;
+      return last.snoozed.size ? open.filter((d) => !last.snoozed.has(d.thread.id) || asked.has(d.thread.id)) : open;
     });
     return { lists, snoozed };
   };
