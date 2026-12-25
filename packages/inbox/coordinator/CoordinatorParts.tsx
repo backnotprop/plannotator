@@ -9,7 +9,7 @@
  * - `CoordinatorSide`: worker tabs and the list, or the coordinator setup page.
  * - `CoordinatorNavEntries`: the sidebar's entries, one per coordinator chat.
  */
-import { useEffect, useLayoutEffect, useMemo, useState } from 'react';
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { useQueryClient } from '@tanstack/react-query';
 import type { InboxListRow, InboxRun, InboxThread } from '@plannotator/core/inbox-types';
 import type { InboxCoordinator } from '../../shared/inbox/coordinator-types';
@@ -34,7 +34,15 @@ import { CoordinatorSwitching } from './CoordinatorAgent';
 import { formerAgents } from '../thread/switchNotes';
 import { COORDINATOR_NOT_RUNNING_NAV } from './notRunningWords';
 import { Tip } from '../components/Tip';
-import { CoordinatorNavMore } from './CoordinatorNavMore';
+import { CoordinatorNavContext, CoordinatorNavMore } from './CoordinatorNavMore';
+import { usePhone } from '../phone';
+import { ProjectNameField } from '../components/ProjectRow';
+import { postThreadName, canRenameThread } from '../data/actions/renameThread';
+import { INBOX_THREAD_NAME_MAX } from '@plannotator/core/inbox-types';
+import { InboxHeldError } from '../api';
+import { composerToast } from '../compose/openComposer';
+import { errorToast } from '../toastError';
+import { readCoordinators } from './coordinatorStore';
 import { useHoldPress } from '../holdPress';
 import { closeTotPickerOn, openTotPicker } from './totPick';
 import type { InboxToastModel } from '../components/Toast';
@@ -184,17 +192,63 @@ export function CoordinatorSide({ coordinator, thread, phone, open, ...tabs }: C
 
 function NavEntry({ coordinator, chatRow, current, wrap }: { chatRow?: InboxListRow; coordinator: InboxCoordinator; current: string | null; wrap: (fn: () => void) => () => void }) {
   const [menu, setMenu] = useState(false);
-  // A finger held on the entry opens the Tot picker on its face (the agents' face picker's long press); focus comes back to its "…".
-  const hold = useHoldPress(true, () => openTotPicker(coordinator.thread_id, 'nav', document.querySelector<HTMLElement>(`[data-coordinator-more="${CSS.escape(coordinator.id)}"]`), true));
-  // Its name as its presence says it (`coordinatorName`). None yet (the list not read): no entry, never an empty button.
+  const [context, setContext] = useState(false);
+  const [renaming, setRenaming] = useState(false);
+  const phone = usePhone();
+  const more = useRef<HTMLButtonElement>(null);
+  const toField = useRef(false);
+  const backToMore = useRef(false);
+  useEffect(() => {
+    if (renaming || !backToMore.current) return;
+    backToMore.current = false;
+    more.current?.focus();
+  }, [renaming]);
+  const hold = useHoldPress(true, () => openTotPicker(coordinator.thread_id, 'nav', more.current, true));
   const label = coordinatorName(coordinator, chatRow);
   if (!label) return null;
   const on = current === coordinator.thread_id;
   const go = () => writeRoute({ page: 'inbox', project: null, thread: coordinator.thread_id });
+  const onRename = canRenameThread(coordinator.thread_id)
+    ? () => {
+        toField.current = true;
+        setMenu(false);
+        setRenaming(true);
+      }
+    : undefined;
+  const doneRenaming = (refocus: boolean) => {
+    toField.current = false;
+    backToMore.current = refocus;
+    setRenaming(false);
+  };
+  if (renaming) {
+    return (
+      <div className="ib-co-navrow" data-renaming="">
+        <ProjectNameField
+          name={label}
+          folder={label}
+          others={[]}
+          label="Coordinator name"
+          max={INBOX_THREAD_NAME_MAX}
+          onCancel={doneRenaming}
+          onSave={async (next) => {
+            try {
+              await postThreadName(coordinator.thread_id, next);
+            } catch (cause) {
+              composerToast(errorToast(cause, 'The name did not change.'), 7000);
+              if (!(cause instanceof InboxHeldError)) return false;
+            }
+            void readCoordinators();
+            doneRenaming(true);
+            return true;
+          }}
+        />
+      </div>
+    );
+  }
   const entry = (
     <button type="button" className={`ib-nav ib-co-nav${on ? ' ib-on' : ''}`} aria-current={on ? 'page' : undefined} data-coordinator-nav={coordinator.id} data-tot-hold="" {...hold.props}
+      onTouchStart={(e) => e.stopPropagation()}
       onClick={(e) => {
-        // The click that ends a hold is the hold's: the picker stays open and the chat does not open under it.
         if (hold.swallowClick() || closeTotPickerOn(coordinator.thread_id)) e.preventDefault();
         else wrap(go)();
       }}>
@@ -204,9 +258,6 @@ function NavEntry({ coordinator, chatRow, current, wrap }: { chatRow?: InboxList
       <span className="ib-co-navname" dir="auto">
         {label}
       </span>
-      {/* Its own session not running while something needs it (coordinator-wake.ts): the warning icon,
-          its words the Tip (above it, as the sidebar's other Tips, so it does not cover the name) and the accessible
-          name. No count: it is a thread like any other (the owner, 2026-12-14), and its row says what it asks. */}
       {coordinator.not_running && (
         <Tip content={COORDINATOR_NOT_RUNNING_NAV}>
           <span className="ib-co-navdown" role="img" aria-label={COORDINATOR_NOT_RUNNING_NAV} data-co-nav-not-running={coordinator.not_running.why}>
@@ -216,12 +267,14 @@ function NavEntry({ coordinator, chatRow, current, wrap }: { chatRow?: InboxList
       )}
     </button>
   );
-  return (
-    <div className="ib-co-navrow" data-menu={menu ? '' : undefined}>
+  const row = (
+    <div className="ib-co-navrow" data-menu={menu || context ? '' : undefined}>
       {entry}
-      <CoordinatorNavMore coordinator={coordinator} name={label} open={menu} onOpenChange={setMenu} />
+      <CoordinatorNavMore coordinator={coordinator} name={label} open={menu} onOpenChange={setMenu} more={more} onRename={onRename} toField={toField} />
     </div>
   );
+  if (phone) return row;
+  return <CoordinatorNavContext coordinator={coordinator} name={label} row={row} onOpenChange={setContext} more={more} onRename={onRename} toField={toField} />;
 }
 
 export function CoordinatorNavEntries({ live, current, wrap }: { live: readonly InboxCoordinator[]; current: string | null; wrap: (fn: () => void) => () => void }) {

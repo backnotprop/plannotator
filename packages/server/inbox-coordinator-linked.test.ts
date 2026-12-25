@@ -437,6 +437,42 @@ describe("a coordinator's agents on a linked computer", () => {
     }
   }, 120_000);
 
+  test("its name and picture: a window on either computer renames the other's coordinator and gives it a picture, kept and served there, read here through its door", async () => {
+    const png = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0, 0, 0, 13, 0x49, 0x48, 0x44, 0x52, 0, 0, 0, 1, 0, 0, 0, 1, 8, 6, 0, 0, 0]);
+    for (const [here, there] of pairs()) {
+      const { serverSession } = await getJson(here, "/api/inbox/health");
+      const far = `/api/inbox/m/${there.id}`;
+      const own = async () => ((await getJson(there, "/api/inbox/coordinators")).coordinators as Json[]).find((c) => c.id === there.coordinator)!;
+      const chat = (await own()).thread_id as string;
+      const name = `Desk from ${here.name}`;
+      const renamed = await post(here, `${far}/threads/${chat}/name`, { serverSession, name, idempotency_key: crypto.randomUUID() }, true);
+      expect(renamed.status, await renamed.clone().text()).toBe(200);
+      await waitFor("the name there", async () => (await own()).name === name);
+      await waitFor("the name here", async () => ((await getJson(here, "/api/inbox/coordinators?machines=1")).coordinators as Json[]).some((c) => c.id === there.coordinator && c.name === name));
+      const sent = await post(here, `${far}/coordinators/${there.coordinator}/picture`, { serverSession, picture: `data:image/png;base64,${png.toString("base64")}`, idempotency_key: crypto.randomUUID() }, true);
+      expect(sent.status, await sent.clone().text()).toBe(200);
+      const kept = (await own()) as Json;
+      expect([kept.tot, kept.picture?.type]).toEqual(["picture", "image/png"]);
+      expect(readFileSync(join(there.w.dataDir, "inbox", "coordinator-pictures", there.coordinator)).equals(png)).toBe(true);
+      const listed = await waitFor("the picture here", async () => ((await getJson(here, "/api/inbox/coordinators?machines=1")).coordinators as Json[]).find((c) => c.id === there.coordinator && c.picture?.at === kept.picture.at));
+      expect([listed!.machine, listed!.tot]).toEqual([there.id, "picture"]);
+      const read = await fetch(`${base(here)}${far}/coordinators/${there.coordinator}/picture?v=${encodeURIComponent(kept.picture.at)}`, { headers: { "Sec-Fetch-Site": "same-origin" } });
+      expect([read.status, read.headers.get("content-type")]).toEqual([200, "image/png"]);
+      expect(Buffer.from(await read.arrayBuffer()).equals(png)).toBe(true);
+      const svg = await post(here, `${far}/coordinators/${there.coordinator}/picture`, { serverSession, picture: `data:image/svg+xml;base64,${Buffer.from("<svg xmlns='http://www.w3.org/2000/svg'><script>alert(1)</script></svg>").toString("base64")}`, idempotency_key: crypto.randomUUID() }, true);
+      expect(svg.status).toBe(422);
+      expect((await post(there, `/api/inbox/coordinators/${there.coordinator}/picture`, { picture: null })).status).toBe(403);
+      const back = await post(here, `${far}/coordinators/${there.coordinator}/tot`, { serverSession, tot: "artist", idempotency_key: crypto.randomUUID() }, true);
+      expect(((await back.json()) as Json).coordinator.tot).toBe("artist");
+      await post(here, `${far}/coordinators/${there.coordinator}/picture`, { serverSession, picture: null, idempotency_key: crypto.randomUUID() }, true);
+      expect(existsSync(join(there.w.dataDir, "inbox", "coordinator-pictures", there.coordinator))).toBe(false);
+      await post(here, `${far}/coordinators/${there.coordinator}/tot`, { serverSession, tot: null, idempotency_key: crypto.randomUUID() }, true);
+      expect((await post(here, `${far}/threads/${chat}/name`, { serverSession, name: "Desk", idempotency_key: crypto.randomUUID() }, true)).status).toBe(200);
+      await waitFor("its name back there", async () => (await own()).name === "Desk");
+      await waitFor("its name back here", async () => ((await getJson(here, "/api/inbox/coordinators?machines=1")).coordinators as Json[]).some((c) => c.id === there.coordinator && c.name === "Desk"));
+    }
+  }, 120_000);
+
   test("welcome choices allow a worker only on its selected computer and block boat from both windows", async () => {
     for (const [here, there] of pairs()) {
       const save = async (settings: Json) => {

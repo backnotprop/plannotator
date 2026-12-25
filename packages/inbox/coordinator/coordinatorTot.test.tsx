@@ -3,7 +3,7 @@
  * the agents set as reads would leave them, the saves answered by a stand-in fetch. What this catches: the automatic Tot
  * chosen over a face picked for the agent closing the picker and changing nothing; a pick missing from the coordinator's
  * messages in its workers' threads, a linked computer's too; refused picks leaving a face
- * nobody kept; Change Tot pressed with a key in a narrow window leaving the keys nothing to move; and each face walking
+ * nobody kept; Change icon pressed with a key in a narrow window leaving the keys nothing to move; and each face walking
  * every coordinator to find its own.
  *
  * DOM-gated: runs under DOM_TESTS=1 (happy-dom), from tests/dom-test-list.txt.
@@ -117,8 +117,8 @@ test.skipIf(!hasDom)("an existing coordinator's face picker offers the agents' f
   await render(<CoordinatorFace chat={CHAT} host="claude-code" name="Release desk" size={30} place="head" />);
   await act(async () => totPick.openTotPicker(CHAT, 'head', null, false));
   await until(() => radios().length);
-  expect([...document.querySelectorAll<HTMLElement>('[data-tot-picker] [data-tot-group]')].map((g) => g.dataset.totGroup)).toEqual(['Icons', 'Agents', 'Originals']);
-  expect(faceChoices()).toEqual([...fanKinds(true, false), ...GLASS_FACES]);
+  expect([...document.querySelectorAll<HTMLElement>('[data-tot-picker] [data-tot-group]')].map((g) => g.dataset.totGroup)).toEqual(['Yours', 'Icons', 'Agents', 'Originals']);
+  expect(faceChoices()).toEqual(['upload', ...fanKinds(false, false), ...GLASS_FACES]);
   expect(radios().filter((r) => r.dataset.tot)).toHaveLength(35);
   // An existing coordinator's kept Tot still draws and is the one marked.
   expect(radios().filter((r) => r.getAttribute('aria-checked') === 'true').map((r) => r.dataset.tot)).toEqual(['night-owl']);
@@ -199,7 +199,7 @@ test.skipIf(!hasDom)("a linked computer's coordinator whose agent the list does 
   );
   await act(async () => totPick.openTotPicker(CHAT, 'head', null, false));
   await until(() => radios().length);
-  expect([...document.querySelectorAll<HTMLElement>('[data-tot-picker] [data-tot-group]')].map((g) => g.dataset.totGroup)).toEqual(['Icons', 'Agents', 'Originals']);
+  expect([...document.querySelectorAll<HTMLElement>('[data-tot-picker] [data-tot-group]')].map((g) => g.dataset.totGroup)).toEqual(['Yours', 'Icons', 'Agents', 'Originals']);
   // As the agents' picker offers a linked computer's agent: Sets, never a picture kept only here.
   expect(faceChoices()).not.toContain('own');
   expect(faceChoices()).toContain('sets');
@@ -220,12 +220,12 @@ test.skipIf(!hasDom)("a linked computer that keeps no agent faces offers no icon
   const host = await render(<CoordinatorFace chat={CHAT} host="codex" name="Release desk" size={30} place="head" />);
   await act(async () => totPick.openTotPicker(CHAT, 'head', null, false));
   await until(() => radios().length);
-  expect(faceChoices()).toEqual([]);
+  expect(faceChoices()).toEqual(['upload']);
   act(() => totPick.closeTotPicker());
 
   linkedOwner(true);
   await act(async () => totPick.openTotPicker(CHAT, 'head', null, false));
-  await until(() => faceChoices().length);
+  await until(() => faceChoices().length > 1);
   await act(async () => radios().find((r) => r.dataset.faceChoice === 'glass-teal')!.click());
   await settle();
   expect(asked.map((a) => a.tot)).toEqual(['agent']);
@@ -287,7 +287,7 @@ test.skipIf(!hasDom)('two picks refused in turn put back the Tot its owner kept;
   expect(drawn.slice(4)).toEqual(['librarian', 'photographer', 'librarian']);
 });
 
-test.skipIf(!hasDom)('Change Tot pressed with a key in a narrow window: the keys move and choose at once; a finger gets no focus ring', async () => {
+test.skipIf(!hasDom)('Change icon pressed with a key in a narrow window: the keys move and choose at once; a finger gets no focus ring', async () => {
   narrow = true;
   const { CoordinatorFace } = await import('./CoordinatorPresence');
   const { CoordinatorNavMore } = await import('./CoordinatorNavMore');
@@ -296,7 +296,7 @@ test.skipIf(!hasDom)('Change Tot pressed with a key in a narrow window: the keys
   await render(
     <>
       <CoordinatorFace chat={CHAT} host="claude-code" name="Release desk" size={20} place="nav" />
-      <CoordinatorNavMore coordinator={record({ tot: 'classic-totman' })} name="Release desk" open onOpenChange={() => {}} />
+      <CoordinatorNavMore coordinator={record({ tot: 'classic-totman' })} name="Release desk" open onOpenChange={() => {}} more={{ current: null }} toField={{ current: false }} />
     </>,
   );
   const item = () => document.querySelector<HTMLElement>('[data-coordinator-tot]')!;

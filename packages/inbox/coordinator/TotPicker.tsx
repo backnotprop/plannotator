@@ -2,7 +2,7 @@
 import { Popover } from '@base-ui/react/popover';
 import { useRef, useState, type KeyboardEvent } from 'react';
 import { inboxMarkFaceHost, isInboxMarkFace } from '@plannotator/core/inbox-types';
-import { AGENT_FACE_PICK, AGENT_TOTS, ORIGINAL_TOTS, type CoordinatorTot } from '../../shared/inbox/coordinator-tot';
+import { AGENT_FACE_PICK, AGENT_TOTS, ORIGINAL_TOTS, PICTURE_FACE_PICK, type CoordinatorTot } from '../../shared/inbox/coordinator-tot';
 import type { InboxCoordinator } from '../../shared/inbox/coordinator-types';
 import { Tip } from '../components/Tip';
 import { keepAgentFace, machineKeepsFaces, useAgentTakesTiles } from '../agents/agentFaces';
@@ -12,29 +12,40 @@ import { FanFace, fanChoiceLabel, fanChoiceOf, fanKinds, OWN_CHOICE, SETS_CHOICE
 import { keptAgentFace, useAgentProjectTile, useProjectDefault, useShownAgentFace } from '../agents/projectFace';
 import type { ChatFace } from './CoordinatorStillFace';
 import { coordinatorWrites } from './coordinatorStore';
+import { coordinatorPictureSrc, showsPicture } from './CoordinatorStillFace';
+import { pickPictureFile, squarePicture } from './squarePicture';
+import { composerToast } from '../compose/openComposer';
+import { errorToast } from '../toastError';
 import { closeTotPicker } from './totPick';
 import { TotRig } from './TotRig';
 import { TOT_ART, TOT_NAMES } from './totman';
 
-type Choice = { kind: 'face'; f: FanChoice } | { kind: 'tot'; tot: CoordinatorTot };
-const keyOf = (c: Choice) => (c.kind === 'tot' ? `tot:${c.tot}` : `face:${c.f}`);
+type Choice = { kind: 'face'; f: FanChoice } | { kind: 'tot'; tot: CoordinatorTot } | { kind: 'picture' } | { kind: 'upload' };
+const keyOf = (c: Choice) => (c.kind === 'tot' ? `tot:${c.tot}` : c.kind === 'face' ? `face:${c.f}` : c.kind);
+export const UPLOAD_LABEL = 'Upload a picture…';
+export const PICTURE_LABEL = 'Your picture';
 const tots = (list: readonly CoordinatorTot[]): Choice[] => list.map((tot) => ({ kind: 'tot', tot }));
 
-/**
- * The face picker's groups, in order: its agent's icons (the kinds, then the Glass colours, as the agents' face picker
- * lays them), then the Tots. `own`: "Your own…" (not for a linked computer's coordinator: the picture stays here).
- */
-export function totPickerGroups(own: boolean, project: boolean, agent: boolean): { label: string; grids: Choice[][] }[] {
+export function totPickerGroups(picture: boolean, project: boolean, agent: boolean): { label: string; grids: Choice[][] }[] {
   return [
-    ...(agent ? [{ label: 'Icons', grids: [fanKinds(own, project).map((f): Choice => ({ kind: 'face', f })), GLASS_FACES.map((f): Choice => ({ kind: 'face', f }))] }] : []),
+    { label: 'Yours', grids: [[...(picture ? [{ kind: 'picture' } as Choice] : []), { kind: 'upload' }]] },
+    ...(agent ? [{ label: 'Icons', grids: [fanKinds(false, project).map((f): Choice => ({ kind: 'face', f })), GLASS_FACES.map((f): Choice => ({ kind: 'face', f }))] }] : []),
     { label: 'Agents', grids: [tots(AGENT_TOTS)] },
     { label: 'Originals', grids: [tots(ORIGINAL_TOTS)] },
   ];
 }
 
+function uploadPicture(id: string): void {
+  pickPictureFile((file) => {
+    void squarePicture(file)
+      .then((picture) => coordinatorWrites.picture(id, picture))
+      .catch((cause) => composerToast(errorToast(cause, 'The picture did not change.'), 7000));
+  });
+}
+
 /**
  * `shown`: the Tot its face draws now, null while the agent's own icon shows. `agent`: the chat's agent, whose icon the
- * first group sets (agentFaces.ts, sent to the computer it runs on). `onIcons`: "Your own…" or "Sets" opens the agents'
+ * first group sets (agentFaces.ts, sent to the computer it runs on). `onIcons`: "Sets" opens the agents'
  * icon dialog. `touch`: a finger's sizes. `finger`: a finger opened it.
  */
 export function TotPicker({ coordinator, name, anchor, shown, agent, host, onIcons, touch, finger }: { coordinator: InboxCoordinator; name: string; anchor: HTMLElement; shown: CoordinatorTot | null; agent: ChatFace | null; host: string | null; onIcons: (place: 'own' | 'sets') => void; touch: boolean; finger: boolean }) {
@@ -45,17 +56,24 @@ export function TotPicker({ coordinator, name, anchor, shown, agent, host, onIco
   const project = useAgentProjectTile(id) !== null && takesTiles;
   const sources = useAgentFaceSources(!!agent);
   const linked = coordinator.machine ?? null;
-  const groups = totPickerGroups(!linked, project, !!agent && (!linked || machineKeepsFaces(linked)));
+  const groups = totPickerGroups(!!coordinator.picture, project, !!agent && (!linked || machineKeepsFaces(linked)));
+  const pictureSrc = coordinatorPictureSrc(coordinator);
+  const pictured = !!showsPicture(coordinator);
   const flat = groups.flatMap((g) => g.grids.flat());
   const drawn = agentFace === 'project' && !project ? 'agent' : agentFace;
   const markHost = isInboxMarkFace(drawn) ? inboxMarkFaceHost(drawn) : (agent?.host ?? host);
-  const checked = (c: Choice) => (c.kind === 'tot' ? c.tot === shown : !shown && fanChoiceOf(drawn) === c.f);
+  const checked = (c: Choice) => (pictured ? c.kind === 'picture' : c.kind === 'tot' ? c.tot === shown : c.kind === 'face' && !shown && fanChoiceOf(drawn) === c.f);
   // Where Tab and the first focus land: the one shown, else the first.
   const entry = Math.max(0, flat.findIndex(checked));
   const [active, setActive] = useState<CoordinatorTot | null>(null);
   const items = useRef<(HTMLButtonElement | null)[]>([]);
   const choose = (c: Choice) => {
     closeTotPicker();
+    if (c.kind === 'upload') return uploadPicture(coordinator.id);
+    if (c.kind === 'picture') {
+      if (coordinator.tot !== PICTURE_FACE_PICK) void coordinatorWrites.tot(coordinator.id, PICTURE_FACE_PICK).catch(() => {});
+      return;
+    }
     if (c.kind === 'tot') {
       // Only a pick already kept is nothing to save: the automatic one, chosen, is kept from here on.
       if (c.tot !== coordinator.tot) void coordinatorWrites.tot(coordinator.id, c.tot).catch(() => {});
@@ -90,7 +108,7 @@ export function TotPicker({ coordinator, name, anchor, shown, agent, host, onIco
     event.preventDefault();
     items.current[Math.min(last, Math.max(0, to))]?.focus();
   };
-  const label = (c: Choice) => (c.kind === 'tot' ? TOT_NAMES[c.tot] : fanChoiceLabel(c.f, markHost));
+  const label = (c: Choice) => (c.kind === 'tot' ? TOT_NAMES[c.tot] : c.kind === 'face' ? fanChoiceLabel(c.f, markHost) : c.kind === 'picture' ? PICTURE_LABEL : UPLOAD_LABEL);
   return (
     <Popover.Root
       open
@@ -138,7 +156,7 @@ export function TotPicker({ coordinator, name, anchor, shown, agent, host, onIco
                               tabIndex={at === entry ? 0 : -1}
                               className="ib-totpick-one"
                               data-tot={tot ?? undefined}
-                              data-face-choice={c.kind === 'face' ? c.f : undefined}
+                              data-face-choice={c.kind === 'face' ? c.f : c.kind === 'tot' ? undefined : c.kind}
                               onPointerEnter={tot ? () => setActive(tot) : undefined}
                               onPointerDown={tot ? () => setActive(tot) : undefined}
                               onPointerCancel={() => setActive(null)}
@@ -147,7 +165,11 @@ export function TotPicker({ coordinator, name, anchor, shown, agent, host, onIco
                               onBlur={() => setActive((current) => (current === tot ? null : current))}
                               onClick={() => choose(c)}
                             >
-                              {c.kind === 'face' ? (
+                              {c.kind === 'picture' ? (
+                                pictureSrc && <img className="ib-co-pic" alt="" draggable={false} src={pictureSrc} />
+                              ) : c.kind === 'upload' ? (
+                                <span className="am-fan-f" data-kind="own" aria-hidden="true"><span className="am-own-add" /></span>
+                              ) : c.kind === 'face' ? (
                                 <FanFace f={c.f} host={markHost} agent={id ?? undefined} face={drawn} sources={sources} />
                               ) : active === c.tot ? (
                                 <TotRig tot={c.tot} preview />

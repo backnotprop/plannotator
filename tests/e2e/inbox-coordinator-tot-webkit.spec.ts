@@ -3,7 +3,7 @@
  * in WebKit against the compiled binary: a phone (390×844, touch) and a computer (1440×900).
  *
  * The owner, 2026-12-14: "Add a Tot picker to the coordinator, so you choose which crew member it is": a finger held on its sidebar entry
- * or the chat's header, or Change Tot in either "…", opens the crew; a pick shows on every face of it at once and is
+ * or the chat's header, or Change icon in either "…", opens the crew; a pick shows on every face of it at once and is
  * kept on its record, so a reload (another device, a linked computer) shows it too.
  *
  * Pictures: PLANNOTATOR_COORDINATOR_TOT_SHOTS (default .local/proof/coordinator-tot).
@@ -160,7 +160,7 @@ test('phone: a finger held on the chat header opens the Tot picker on its face; 
   }
 });
 
-test('desktop: Change Tot in the chat\'s "…" and the sidebar entry\'s "…" open the picker; keys move and choose; Escape and a choice give focus back', async ({ browser }) => {
+test('desktop: Change icon in the chat\'s "…" and the sidebar entry\'s "…" open the picker; keys move and choose; Escape and a choice give focus back', async ({ browser }) => {
   const context = await contextOf(browser, false);
   const page = await context.newPage();
   try {
@@ -179,7 +179,7 @@ test('desktop: Change Tot in the chat\'s "…" and the sidebar entry\'s "…" op
     const before = new Set(requested);
 
     await pane(page, chat).locator('[data-thread-more]').click();
-    await page.getByRole('menuitem', { name: 'Change Tot' }).click();
+    await page.getByRole('menuitem', { name: 'Change icon' }).click();
     const picker = page.locator(`[data-tot-picker="${id}"]`);
     await expect(picker).toBeVisible();
     await expect(picker.getByRole('radio', { checked: true })).toBeFocused();
@@ -224,7 +224,7 @@ test('desktop: Change Tot in the chat\'s "…" and the sidebar entry\'s "…" op
     const more = page.locator(`[data-coordinator-more="${id}"]`);
     await page.locator(`[data-coordinator-nav="${id}"]`).hover();
     await more.click();
-    await page.getByRole('menuitem', { name: 'Change Tot' }).click();
+    await page.getByRole('menuitem', { name: 'Change icon' }).click();
     await expect(picker).toBeVisible();
     await page.keyboard.press('End');
     await expect(picker.getByRole('radio', { name: 'Photographer' })).toBeFocused();
@@ -246,6 +246,99 @@ test('desktop: Change Tot in the chat\'s "…" and the sidebar entry\'s "…" op
     await page.reload();
     await expect(page.locator(`[data-coordinator-nav="${id}"] .ib-co-face`)).toHaveAttribute('data-co-tot', 'mail-carrier');
     await page.screenshot({ path: join(shots, 'desktop-5-tot-picked.png') });
+  } finally {
+    await context.close();
+  }
+});
+
+test('desktop: a right-click on the sidebar entry renames it and changes its icon; an uploaded picture of any shape is cropped square, shows in the sidebar and header, and an SVG runs nothing', async ({ browser }) => {
+  const context = await contextOf(browser, false);
+  const page = await context.newPage();
+  try {
+    const dialogs: string[] = [];
+    page.on('dialog', (dialog) => {
+      dialogs.push(dialog.message());
+      void dialog.dismiss();
+    });
+    const { chat, id } = await openCoordinator(page, 'ses-tot-upload');
+    const entry = page.locator(`[data-coordinator-nav="${id}"]`);
+    const menu = page.locator(`[data-coordinator-menu="${id}"][data-coordinator-context]`);
+    await entry.click({ button: 'right' });
+    await expect(menu.getByRole('menuitem')).toHaveText(['Rename…', 'Change icon', 'Stop coordinator']);
+    await menu.getByRole('menuitem', { name: 'Rename…' }).click();
+    const field = page.getByRole('textbox', { name: 'Coordinator name' });
+    await expect(field).toBeFocused();
+    await field.fill('Harbor release desk with a name far too long for a narrow sidebar');
+    await page.keyboard.press('Enter');
+    await expect(entry).toContainText('Harbor release desk');
+    await expect(pane(page, chat).locator('[data-co-head]')).toContainText('Harbor release desk');
+    const nameBox = await entry.locator('.ib-co-navname').boundingBox();
+    const entryBox = await entry.boundingBox();
+    expect(nameBox!.x + nameBox!.width).toBeLessThanOrEqual(entryBox!.x + entryBox!.width);
+
+    const made = await page.evaluate(() => {
+      const png = (w: number, h: number, paint: (x: CanvasRenderingContext2D) => void) => {
+        const canvas = document.createElement('canvas');
+        canvas.width = w;
+        canvas.height = h;
+        paint(canvas.getContext('2d')!);
+        return canvas.toDataURL('image/png').split(',')[1]!;
+      };
+      const wide = png(600, 200, (x) => {
+        x.fillStyle = '#e4572e';
+        x.beginPath();
+        x.arc(300, 100, 90, 0, Math.PI * 2);
+        x.fill();
+      });
+      const big = png(1900, 1900, (x) => {
+        const data = x.createImageData(1900, 1900);
+        for (let i = 0; i < data.data.length; i++) data.data[i] = (Math.random() * 256) | 0;
+        x.putImageData(data, 0, 0);
+      });
+      return { wide, big };
+    });
+    const files = {
+      wide: { name: 'wide.png', mimeType: 'image/png', buffer: Buffer.from(made.wide, 'base64') },
+      big: { name: 'big.png', mimeType: 'image/png', buffer: Buffer.from(made.big, 'base64') },
+      svg: { name: 'mark.svg', mimeType: 'image/svg+xml', buffer: Buffer.from('<svg xmlns="http://www.w3.org/2000/svg" width="300" height="100"><script>alert("svg ran")</script><rect width="300" height="100" fill="#2e86ab"/></svg>') },
+    };
+    expect(files.big.buffer.length).toBeGreaterThan(12 * 1024 * 1024);
+    const picker = page.locator(`[data-tot-picker="${id}"]`);
+    const kept = async () => (await record(page, id)) as { tot?: string; picture?: { type: string; at: string } };
+    const shown = async () => {
+      const img = entry.locator('img[data-co-picture]');
+      await expect(img).toBeVisible();
+      await expect(pane(page, chat).locator('[data-co-head] img[data-co-picture]')).toBeVisible();
+      return img.evaluate(async (el) => {
+        const bitmap = await createImageBitmap(await (await fetch((el as HTMLImageElement).src)).blob());
+        return [bitmap.width, bitmap.height];
+      });
+    };
+    let before = '';
+    for (const file of [files.wide, files.big, files.svg]) {
+      await entry.click({ button: 'right' });
+      await menu.getByRole('menuitem', { name: 'Change icon' }).click();
+      await expect(picker.getByRole('group', { name: 'Yours' })).toBeVisible();
+      const chooser = page.waitForEvent('filechooser');
+      await picker.getByRole('radio', { name: 'Upload a picture…' }).click();
+      await (await chooser).setFiles(file);
+      await expect.poll(async () => (await kept()).picture?.at ?? '', { timeout: 20_000 }).not.toBe(before);
+      const now = await kept();
+      before = now.picture!.at;
+      expect(now.tot).toBe('picture');
+      expect(['image/webp', 'image/png']).toContain(now.picture!.type);
+      expect(await shown()).toEqual([192, 192]);
+      await page.screenshot({ path: join(shots, `desktop-picture-${file.name}.png`) });
+    }
+    expect(dialogs).toEqual([]);
+
+    await entry.click({ button: 'right' });
+    await menu.getByRole('menuitem', { name: 'Change icon' }).click();
+    await expect(picker.getByRole('radio', { name: 'Your picture' })).toHaveAttribute('aria-checked', 'true');
+    await picker.getByRole('radio', { name: 'Artist' }).click();
+    await expect.poll(async () => (await kept()).tot).toBe('artist');
+    await expect(entry.locator('img[data-co-picture]')).toHaveCount(0);
+    await expect(entry.locator('.ib-co-face')).toHaveAttribute('data-co-tot', 'artist');
   } finally {
     await context.close();
   }

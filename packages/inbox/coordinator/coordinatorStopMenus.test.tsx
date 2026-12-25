@@ -152,7 +152,7 @@ test.skipIf(!hasDom)('the chat\'s "…": Stop coordinator only on a live coordin
   mount(<Pane thread={chat()} />);
   expect(coordinatorItems(await openChatMenu())).toEqual([]);
   unmount();
-  // On: the page's item, Switch agent…, Change Tot, then Stop coordinator, as menu items by their words.
+  // On: the page's item, Switch agent…, Change icon, then Stop coordinator, as menu items by their words.
   given(true, [coordinator(1)]);
   mount(<Pane thread={chat()} />);
   let menu = await openChatMenu();
@@ -286,8 +286,8 @@ test.skipIf(!hasDom)('one coordinator: its entry\'s "…" under the "+", named f
   // The row reads as a project row with its menu open.
   expect(entry.parentElement!.hasAttribute('data-menu')).toBe(true);
   const items = [...menu.querySelectorAll<HTMLElement>('[role="menuitem"]')];
-  expect(items.map((i) => i.textContent)).toEqual(['Change Tot', 'Stop coordinator']);
-  await enter(items[1]!);
+  expect(items.map((i) => i.textContent)).toEqual(['Rename…', 'Change icon', 'Stop coordinator']);
+  await enter(items[2]!);
   await until(() => posts.length > 0, 'the end route');
   await wait(30);
   expect(posts).toEqual([`/api/inbox/coordinators/${c.id}/end`]);
@@ -412,7 +412,7 @@ test.skipIf(!hasDom)('a refused or failed end (a 409, a request that never reach
     await enter(more(c)!);
     await until(() => !!document.querySelector(`[data-coordinator-menu="${c.id}"]`), 'its menu again');
     const items = [...document.querySelectorAll<HTMLElement>(`[data-coordinator-menu="${c.id}"] [role="menuitem"]`)];
-    expect(items.map((i) => i.textContent)).toEqual(['Change Tot', 'Stop coordinator']);
+    expect(items.map((i) => i.textContent)).toEqual(['Rename…', 'Change icon', 'Stop coordinator']);
     unmount();
     document.body.innerHTML = '';
   }

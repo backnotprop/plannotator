@@ -356,6 +356,7 @@ import { makeInboxImageCopiesOnStore, noteInboxRequest } from "./inbox-image-cop
 import { startInboxCompaction } from "./inbox-compact";
 import { startInboxIndexSaves } from "./inbox-index";
 import { dropCoordinatorFiles, keepCoordinatorFiles } from "./inbox-coordinator-files";
+import { coordinatorPicturePath, dropCoordinatorPicture, keepCoordinatorPicture } from "./inbox-coordinator-picture";
 import { inboxBodyForAgent, inboxDiskFullError, readInboxUpload, removeInboxAttachmentFiles, removeInboxUploads } from "@plannotator/shared/inbox/uploads";
 import { commentedFiles, replyAttachments } from "./inbox-reply-files";
 import { createInboxSessionsOff, inboxOffHold } from "./inbox-sessions-off";
@@ -8218,6 +8219,7 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
     onSetup: (c) => coordinatorMadeNotes!.setupChanged(c),
     onFiles: (c, change) => coordinatorMadeNotes!.filesChanged(c, change),
     files: { keep: (id, uploads) => keepCoordinatorFiles(store.dir, id, uploads), drop: (id, files) => dropCoordinatorFiles(store.dir, id, files) },
+    picture: { keep: (id, bytes) => keepCoordinatorPicture(store.dir, id, bytes), drop: (id) => dropCoordinatorPicture(store.dir, id), path: (id) => coordinatorPicturePath(store.dir, id) },
     // Its ticked projects' folders go on the chat's launch, which every start and restart reads; then it is told.
     onProjects: async (c, { before, folder, setup }) => {
       const folders = await settleCoordinatorFolders(c.id, before, folder);

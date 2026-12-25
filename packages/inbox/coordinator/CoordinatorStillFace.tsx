@@ -11,7 +11,8 @@ import { inboxAgentsFlat, useInboxAgents } from '../agentsList';
 import { inboxMarkHost } from '@plannotator/core/agents';
 import { agentFaceChains, useAgentFace } from '../agents/agentFaces';
 import type { InboxCoordinator } from '../../shared/inbox/coordinator-types';
-import { AGENT_FACE_PICK, automaticTot, pickedTot } from '../../shared/inbox/coordinator-tot';
+import { AGENT_FACE_PICK, automaticTot, pickedTot, PICTURE_FACE_PICK } from '../../shared/inbox/coordinator-tot';
+import { inboxUrl } from '../inboxUrl';
 import { CoordinatorBoundary, TotMarkPart } from './coordinatorLazy';
 import { useCoordinators } from './coordinatorStore';
 
@@ -58,6 +59,17 @@ export function useCoordinatorTot(chat: string, coordinator: InboxCoordinator | 
   return automaticTot(chat, inboxMarkHost(agent?.host ?? coordinator?.chat_agent?.host ?? host, agent?.runtime));
 }
 
+export function coordinatorPictureSrc(coordinator: InboxCoordinator | null | undefined): string | null {
+  if (!coordinator?.picture) return null;
+  return inboxUrl(`/coordinators/${coordinator.id}/picture`, `v=${encodeURIComponent(coordinator.picture.at)}`, coordinator.machine ?? null);
+}
+
+export const showsPicture = (coordinator: InboxCoordinator | null | undefined): string | null => (coordinator?.tot === PICTURE_FACE_PICK ? coordinatorPictureSrc(coordinator) : null);
+
+export function CoordinatorPicture({ src, size }: { src: string; size?: number }) {
+  return <img className="ib-co-pic" src={src} alt="" draggable={false} width={size} height={size} data-co-picture="" />;
+}
+
 /** `host`: the chat's agent's host until the agents are read. `big`: a message head's size. */
 export function StillFace({ agent, host, big, place }: { place?: AgentPlace | null; agent: ChatFace | null; host: string | null; big?: boolean }) {
   const face = useShownAgentFace(agent?.id ?? null);
@@ -75,6 +87,8 @@ export function CoordinatorNoteMark({ note }: { note: NonNullable<InboxMessage['
   const agent = chatFaceOf(listed, coordinator);
   const face = <StillFace agent={agent} host={note.host} big place={place} />;
   const tot = useCoordinatorTot(chat, coordinator, agent, note.host);
+  const picture = showsPicture(coordinator);
+  if (coordinator && picture) return <span className="ib-mk ib-big" style={{ background: 'none' }}><CoordinatorPicture src={picture} /><AgentPlaceBadge place={place} /></span>;
   if (!coordinator || !tot) return face;
   return (
     <CoordinatorBoundary retry={TotMarkPart.retry} instead={face}>

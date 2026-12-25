@@ -2200,6 +2200,24 @@
       "relay": true
     },
     {
+      "name": "POST coordinators/:id/picture",
+      "method": "POST",
+      "path": "coordinators/{coordinator}/picture",
+      "params": [
+        "coordinator"
+      ],
+      "call": "postCoordinatorPicture",
+      "window": "/api/inbox/coordinators/{coordinator}/picture",
+      "grant": "machine",
+      "auth": "token",
+      "kind": "now",
+      "write": "now",
+      "key": "body",
+      "answer": "json",
+      "range": false,
+      "relay": true
+    },
+    {
       "name": "POST coordinators/:id/clear",
       "method": "POST",
       "path": "coordinators/{coordinator}/clear",
@@ -2267,6 +2285,24 @@
       "kind": "now",
       "write": "now",
       "key": "body",
+      "answer": "json",
+      "range": false,
+      "relay": true
+    },
+    {
+      "name": "GET coordinators/:id/picture",
+      "method": "GET",
+      "path": "coordinators/{coordinator}/picture",
+      "params": [
+        "coordinator"
+      ],
+      "call": "getCoordinatorPicture",
+      "window": "/api/inbox/coordinators/{coordinator}/picture",
+      "grant": "machine",
+      "auth": "token",
+      "kind": "read",
+      "write": null,
+      "key": null,
       "answer": "json",
       "range": false,
       "relay": true

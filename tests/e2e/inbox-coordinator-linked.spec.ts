@@ -10,7 +10,7 @@
  *     stays an ordinary row there: nothing above the list, no count or badge, the place its latest message gives it.
  *     The coordinator writes: its row goes to the top, unread, on a desktop and a phone, as any thread's.
  *  3. From Studio's window, in Laptop's chat: the chat box puts the mic and Send on the right, and a reply sent
- *     there lands in Laptop's thread; Change Tot in its sidebar entry's "…" picks its Tot, kept on Laptop's record;
+ *     there lands in Laptop's thread; Change icon in its sidebar entry's "…" picks its Tot, kept on Laptop's record;
  *     Rename coordinator… in its chat's "…" names it on Laptop, shown in Studio's sidebar, header and reply box at once.
  *  4. Ended on Laptop: the workers are rows again by themselves (the change reaches it with no reload).
  *
@@ -409,7 +409,7 @@ test("3. From Studio's window, Laptop's chat sends from the right, and its Tot i
   const more = page.locator(`[data-coordinator-more="${coordinator}"]`);
   await page.locator(`[data-coordinator-nav="${coordinator}"]`).hover();
   await more.click();
-  await page.getByRole('menuitem', { name: 'Change Tot' }).click();
+  await page.getByRole('menuitem', { name: 'Change icon' }).click();
   const picker = page.locator(`[data-tot-picker="${coordinator}"]`);
   await expect(picker.locator('[data-tot]')).toHaveCount(35);
   await expect(picker.getByRole('radio', { checked: true })).toHaveAttribute('data-tot', 'claude-code');
@@ -425,7 +425,7 @@ test("3. From Studio's window, Laptop's chat sends from the right, and its Tot i
   // Laptop, and the icon shows in Studio's sidebar and header and in Laptop's own window, after a reload too.
   await page.locator(`[data-coordinator-nav="${coordinator}"]`).hover();
   await more.click();
-  await page.getByRole('menuitem', { name: 'Change Tot' }).click();
+  await page.getByRole('menuitem', { name: 'Change icon' }).click();
   await expect(picker.locator('[data-tot-group="Icons"]')).toBeVisible();
   await expect(picker.locator('[data-face-choice="own"]')).toHaveCount(0);
   await picker.locator('[data-face-choice="glass-teal"]').click();
@@ -451,7 +451,7 @@ test("3. From Studio's window, Laptop's chat sends from the right, and its Tot i
   }
   await page.locator(`[data-coordinator-nav="${coordinator}"]`).hover();
   await more.click();
-  await page.getByRole('menuitem', { name: 'Change Tot' }).click();
+  await page.getByRole('menuitem', { name: 'Change icon' }).click();
   await picker.locator('[data-tot="codex"]').click();
   await expect.poll(kept, { timeout: 20_000 }).toBe('codex');
   // Renamed from Studio's window (its chat's "…"): the thread's rename goes to Laptop, and its new name shows here at once,
@@ -527,7 +527,7 @@ test('5. On a phone the remote author stays accessible while Tot changes and rep
     await expect(head).toHaveAttribute('data-co-tot', 'claude-code');
     await expect(owner).toHaveAttribute('data-co-tot', 'claude-code');
     await pane.locator('[data-thread-more]').tap();
-    await phone.getByRole('menuitem', { name: 'Change Tot' }).tap();
+    await phone.getByRole('menuitem', { name: 'Change icon' }).tap();
     await phone.getByRole('radio', { name: 'Kiro' }).tap();
     await expect(head).toHaveAttribute('data-co-tot', 'kiro');
     await expect(owner).toHaveAttribute('data-co-tot', 'kiro', { timeout: 20_000 });
@@ -559,7 +559,7 @@ test('Back restores a Studio chat on Laptop too', async () => {
     // And its icons from Laptop's window: kept on Studio's record.
     await reverse.locator(`[data-coordinator-nav="${made.coordinator.id}"]`).hover();
     await reverse.locator(`[data-coordinator-more="${made.coordinator.id}"]`).click();
-    await reverse.getByRole('menuitem', { name: 'Change Tot' }).click();
+    await reverse.getByRole('menuitem', { name: 'Change icon' }).click();
     await reverse.locator(`[data-tot-picker="${made.coordinator.id}"] [data-face-choice="glass-pink"]`).click();
     await expect.poll(async () => ((await (await fetch(`${base(studio)}/api/inbox/coordinators`, { headers: { 'Sec-Fetch-Site': 'same-origin' } })).json()) as { coordinators: { id: string; tot?: string }[] }).coordinators.find((c) => c.id === made.coordinator.id)?.tot, { timeout: 20_000 }).toBe('agent');
     await expect(reverse.locator(`[data-coordinator-nav="${made.coordinator.id}"] .ib-co-face [data-agent-face="glass-pink"]`)).toBeVisible({ timeout: 20_000 });
