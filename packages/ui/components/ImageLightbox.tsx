@@ -22,7 +22,7 @@ import { ImageZoomStage, type ImageZoomStageHandle, type WheelHintGate, type Zoo
 import { aroundPin, canPanToward, imageFitAxis, type NaturalBox, type ZoomSize, type ZoomViewport } from './imageZoom';
 import { useIsMobile } from '../hooks/useIsMobile';
 import { useSwipeStep } from '../hooks/useSwipeStep';
-import type { LightboxAction, LightboxImage } from './lightboxImages';
+import type { LightboxAction, LightboxFilm, LightboxImage } from './lightboxImages';
 import { FilmIcon } from './video-timeline/icons';
 
 export { collectDocumentImages, type LightboxImage } from './lightboxImages';
@@ -77,6 +77,31 @@ function regionDraftKey(scope: string, box: NaturalBox): string {
 
 /** Where the box open on an image or a film stands (`mediaBoxPlace`), and what a film's own draft is kept under. */
 const boxScope = (image: LightboxImage) => `${image.film ? 'film-comment' : 'image-region'}:${imageRegionDraftScope(image)}`;
+
+/** A film's picture for the list, from what is drawn already: the small one on the page, the open one, a frame of its strip. */
+function filmThumb(film: LightboxFilm, open: HTMLVideoElement | null, held: HTMLCanvasElement | null): string | null {
+  const small = film.from?.() ?? null;
+  for (const from of [small, open, held]) {
+    if (!(from instanceof HTMLVideoElement || from instanceof HTMLCanvasElement)) continue;
+    const [width, height] = from instanceof HTMLVideoElement ? [from.readyState >= 2 ? from.videoWidth : 0, from.videoHeight] : [from.width, from.height];
+    if (!width || !height) continue;
+    try {
+      const canvas = document.createElement('canvas');
+      canvas.width = Math.min(320, width);
+      canvas.height = Math.max(1, Math.round((canvas.width * height) / width));
+      const context = canvas.getContext('2d');
+      context?.drawImage(from, 0, 0, canvas.width, canvas.height);
+      // Some of Safari's builds draw nothing of a film that is out of sight.
+      if (context?.getImageData(0, 0, 1, 1).data[3]) return canvas.toDataURL('image/jpeg', 0.8);
+    } catch {
+      // Another origin's film gives no picture.
+    }
+  }
+  return null;
+}
+
+/** What stands for a film with no picture: its type. */
+const filmTile = (name: string) => (/\.([a-z0-9]{1,5})$/i.exec(name)?.[1] ?? 'video').toUpperCase();
 
 function newRegionAnnotationId(): string {
   const c = globalThis.crypto;
@@ -512,16 +537,16 @@ export const ImageLightbox: React.FC<{
   /** The film stops where the comment is; its frame is read there and then. */
   const placeMoment = (at: { time?: number; end?: number | null; mark?: LightboxMoment['mark'] }) => {
     const video = filmRef.current?.video;
-    if (!video || !filmStage) return;
+    if (!video || !filmStage || !film) return;
     video.pause();
     const time = filmStage.momentOf(at.time ?? video.currentTime);
     // A mark belongs to the frame it was made on.
     const mark = at.mark ?? (moment && moment.time === time ? moment.mark : null);
-    const end = at.mark ? (moment?.end != null && moment.end > time ? moment.end : null) : (at.end ?? null);
+    const end = at.mark ? (moment?.end != null && moment.end > time ? moment.end : null) : at.end == null ? null : filmStage.momentOf(at.end);
     const same = moment?.time === time && moment.frame;
-    const frame = same || filmStage.frameOf(video, time);
+    const frame = same || filmStage.frameOf(video, film.src, time);
     setSelectedId(null);
-    setMoment({ time, end, mark: mark ?? null, frame, endFrame: () => (end === null ? Promise.resolve(null) : filmStage.lastFrame(video, end, time)) });
+    setMoment({ time, end, mark: mark ?? null, frame, endFrame: () => (end === null ? Promise.resolve(null) : filmStage.frameApart(film.src, end)) });
     setAnnounced('Pinned. Write the comment.');
   };
 
@@ -806,7 +831,7 @@ export const ImageLightbox: React.FC<{
   }, []);
 
   const rows = useMemo<ImagePeekRow[]>(() => {
-    if (!stepping) return [];
+    if (!stepping || !peekOpen) return [];
     const out: ImagePeekRow[] = [];
     list!.forEach((image, i) => {
       const label = image.section ?? 'Document';
@@ -815,10 +840,18 @@ export const ImageLightbox: React.FC<{
         row = { key: `row-${i}`, label, items: [] };
         out.push(row);
       }
-      row.items.push({ key: String(i), name: lightboxImageName(image), thumb: image.src });
+      const called = lightboxImageName(image);
+      const { film: reel } = image;
+      row.items.push({
+        key: String(i),
+        name: called,
+        ...(reel ? { thumb: filmThumb(reel, reel.src === film?.src ? (filmRef.current?.video ?? null) : null, filmStage?.heldFrame(reel.key ?? reel.src) ?? null), tile: filmTile(called) } : { thumb: image.src }),
+      });
     });
     return out;
-  }, [stepping, list]);
+    // The films' pictures as the list opens.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [stepping, list, peekOpen]);
 
   // The next and the previous are read once this one is drawn, so a step shows its picture at once.
   useEffect(() => {
