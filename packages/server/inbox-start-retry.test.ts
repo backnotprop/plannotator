@@ -58,12 +58,26 @@ test("the same reason is news once", () => {
 test("a failure no pause mends is never due, also after a restart, until its account is linked", () => {
   const { clock, inbox } = world();
   const first = inbox();
-  for (const id of ["a", "b"]) first.begins(id, "msg_1"), first.failed(id, "Signed out.", true);
+  for (const id of ["a", "b"]) first.begins(id, "msg_1"), first.failed(id, "Signed out.", "lasts");
   const retries = inbox();
   clock.at += 100 * START_RETRY_MAX_MS;
   expect([retries.due("a"), retries.of("a")!.text]).toEqual([false, "Signed out."]);
   retries.linked(["a", "b"]);
   expect([retries.due("a"), retries.due("b")]).toEqual([true, false]);
+});
+
+test("a conversation not found is believed at the second try in a row, also over a restart; another failure between them starts it over", () => {
+  const { clock, inbox } = world();
+  let retries = inbox();
+  const tries = (...hows: ("lost" | "passes")[]) =>
+    hows.map((how) => {
+      retries.begins("a", "msg_1");
+      retries.failed("a", how, how);
+      retries = inbox();
+      clock.at += 2 * START_RETRY_MAX_MS;
+      return retries.due("a");
+    });
+  expect(tries("lost", "passes", "lost", "lost")).toEqual([true, true, true, false]);
 });
 
 test("a clock set back never makes a pause longer than an hour", () => {

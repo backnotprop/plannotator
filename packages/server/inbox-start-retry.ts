@@ -26,7 +26,12 @@ export interface StartRetry {
   text: string;
   /** Only Try again, a newer message or a boat account linked again starts it. */
   lasting?: true;
+  /** That try found no conversation on its machine, whose home may not have been filled yet: a second one in a row is believed. */
+  lost?: true;
 }
+
+/** How a try failed: what passes, what surely lasts, or a conversation that was not there (yet). */
+export type StartFailure = "passes" | "lasts" | "lost";
 
 export function createStartRetries(options: { launchDir: (id: string) => string; now: () => number; random?: () => number }) {
   const { now } = options;
@@ -84,12 +89,13 @@ export function createStartRetries(options: { launchDir: (id: string) => string;
     /** A try begins. Counted here, so one that starts and does not stay, or an Inbox that ends during it, has its pause too. */
     begins(id: string, reply: string): void {
       const before = of(id);
-      keep(id, { for: reply, tries: (before?.tries ?? 0) + 1, text: before?.text ?? "" });
+      keep(id, { for: reply, tries: (before?.tries ?? 0) + 1, text: before?.text ?? "", ...(before?.lost ? { lost: true as const } : {}) });
     },
     /** It failed; the pause runs from now. Answers whether the reason is another than the last one, so a log says each once. */
-    failed(id: string, text: string, lasting = false): boolean {
+    failed(id: string, text: string, how: StartFailure = "passes"): boolean {
       const before = of(id);
-      if (before) keep(id, { for: before.for, tries: before.tries, text, ...(lasting ? { lasting: true as const } : {}) });
+      const lasting = how === "lasts" || (how === "lost" && before?.lost === true);
+      if (before) keep(id, { for: before.for, tries: before.tries, text, ...(lasting ? { lasting: true as const } : {}), ...(how === "lost" ? { lost: true as const } : {}) });
       return before?.text !== text;
     },
     /** A boat account was linked: each is tried now, one after the other. */

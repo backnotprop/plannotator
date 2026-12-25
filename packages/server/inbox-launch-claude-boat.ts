@@ -60,6 +60,7 @@ export const CLAUDE_BOAT_MCP_SERVER = "plannotator";
  */
 const ALLOWED = [`mcp__${CLAUDE_BOAT_MCP_SERVER}`, "Read(~/.plannotator/files/**)"];
 /** How long a start waits for the process to fail at once (a flag refused, a session id taken) before it is started. */
+type StartCode = "failed" | "lasting" | "lost";
 const START_SETTLE_MS = 300;
 /** The same for one whose last process found no conversation there, after that wait: so its next is known to have failed. */
 const LOST_SETTLE_MS = 15_000;
@@ -639,7 +640,7 @@ export function createClaudeBoatLaunchHost(ctx: LaunchHostContext) {
    * One process on the launch's session, on its machine (made or woken). `check`: only if its sign-in isn't refused.
    * `later`: the same may go through later (the sign-in refused, boat out of reach).
    */
-  const spawnClaude = async (launch: InboxLaunchRecord, session: string, resume: boolean, check = false): Promise<{ ok: true; p: ClaudeProcess } | { ok: false; text: string; later?: true; lasting?: true }> => {
+  const spawnClaude = async (launch: InboxLaunchRecord, session: string, resume: boolean, check = false): Promise<{ ok: true; p: ClaudeProcess } | { ok: false; text: string; later?: true; code?: StartCode }> => {
     if (!ctx.boat) return { ok: false, text: "boat is not linked. Link it in Settings → Cloud agents, then try again." };
     let child: LaunchChild;
     let missing: string[] | undefined;
@@ -663,7 +664,7 @@ export function createClaudeBoatLaunchHost(ctx: LaunchHostContext) {
       const said = error instanceof Error ? error.message : String(error);
       const text = boatStartWords(error);
       if (text !== said) ctx.startLog(launch.id, said);
-      return { ok: false, text, later: true, ...(boatStartLasts(error) ? { lasting: true as const } : {}) };
+      return { ok: false, text, later: true, ...(boatStartLasts(error) ? { code: "lasting" as const } : {}) };
     }
     const p: ClaudeProcess = { ...newProcess(launch.id, session, child), polls: was?.polls ?? 0, taken: was?.taken ?? 0, tookId: was?.tookId ?? null, tookAt: was?.tookAt ?? null, run: (was?.run ?? 0) + 1, idleSince: Date.now(), ...(refused.length > 0 ? { unanswered: refused } : {}), ...(missing?.length ? { missing } : {}) };
     procs.set(session, p);
@@ -673,7 +674,7 @@ export function createClaudeBoatLaunchHost(ctx: LaunchHostContext) {
     if (code !== null) {
       if (resume && NO_CONVERSATION.test(p.stderr) && refusedItems(launch.id, p).length > 0) return spawnClaude(launch, session, true, check);
       const said = p.stderr.trim().split("\n").filter(Boolean).at(-1)?.slice(0, 300);
-      return { ok: false, text: said || `claude exited with code ${code}.`, ...(NO_CONVERSATION.test(p.stderr) && (filled || lostBefore) ? { lasting: true as const } : {}) };
+      return { ok: false, text: said || `claude exited with code ${code}.`, ...(NO_CONVERSATION.test(p.stderr) ? { code: filled ? ("lasting" as const) : ("lost" as const) } : {}) };
     }
     ctx.startLog(launch.id, `claude -p (stream-json) on boat, ${resume ? "resumed" : "new"} session ${session}${launch.model ? `, model ${launch.model}` : ""}${launch.effort ? `, effort ${launch.effort}` : ""}`);
     return { ok: true, p };
@@ -700,7 +701,7 @@ export function createClaudeBoatLaunchHost(ctx: LaunchHostContext) {
   };
 
   /** The session on a process again (`--resume`): after a Stop, a sleep, an Inbox restart. */
-  const resumeOn = async (launch: InboxLaunchRecord): Promise<LaunchHostResult & { failure: { code: "failed" | "lasting"; text: string } | null }> => {
+  const resumeOn = async (launch: InboxLaunchRecord): Promise<LaunchHostResult & { failure: { code: StartCode; text: string } | null }> => {
     const session = launch.session_ref!;
     const under = spawning.get(session);
     if (under) {
@@ -716,7 +717,7 @@ export function createClaudeBoatLaunchHost(ctx: LaunchHostContext) {
     spawning.set(session, started);
     try {
       const result = await started;
-      return result.ok ? { exitCode: 0, text: `claude --resume ${session}: running`, failure: null } : { exitCode: 1, text: result.text, failure: { code: result.lasting ? "lasting" : "failed", text: result.text } };
+      return result.ok ? { exitCode: 0, text: `claude --resume ${session}: running`, failure: null } : { exitCode: 1, text: result.text, failure: { code: result.code ?? "failed", text: result.text } };
     } finally {
       spawning.delete(session);
     }

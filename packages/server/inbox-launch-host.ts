@@ -566,7 +566,7 @@ export interface LaunchHost {
    * `notFull`: as `start`'s, the agent refused full permissions on this resume; the record says not full from then on.
    * `lasting` (on boat): the same again until the person does something (signed out, no account), so no clock tries it.
    */
-  resume(launch: InboxLaunchRecord): Promise<LaunchHostResult & { failure: { code: "untrusted" | "failed" | "lasting"; text: string } | null; session?: string; notFull?: true }>;
+  resume(launch: InboxLaunchRecord): Promise<LaunchHostResult & { failure: { code: "untrusted" | "failed" | "lasting" | "lost"; text: string } | null; session?: string; notFull?: true }>;
   stop(ref: string): Promise<LaunchHostResult>;
   /** Delete, after stop: the host forgets the session. */
   remove(ref: string): Promise<LaunchHostResult>;
