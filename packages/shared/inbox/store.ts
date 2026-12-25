@@ -13067,7 +13067,10 @@ export class InboxStore {
         this.appendMessage({ ...rest, to }, this.stamp());
       }
     }
-    if (outcome.lost) this.moveFromLost(next.id);
+    if (outcome.lost) {
+      this.cardsToStarted(new Set(next.launch!.lost_sessions), to);
+      this.moveFromLost(next.id);
+    }
     return next;
   }
 
@@ -13081,10 +13084,11 @@ export class InboxStore {
     const lost = root?.launch?.lost_sessions;
     if (!root?.to || !lost || root.launch!.session !== root.to.session) return;
     const to = { host: root.to.host, session: root.to.session };
-    this.cardsToStarted(new Set(lost), to);
     for (const session of lost) {
       const waiting = this.pendingReplies(session, { tags: false }).filter((m) => m.thread_id === root.thread_id && m.id !== root.id && !m.launch && !m.moved_note && m.ship_note?.kind !== "stop" && m.coordinator_note?.kind !== "switch" && !this.unsure(m.id, session));
-      const last = waiting.findLast((m) => !isInboxNote(m));
+      if (waiting.length === 0) continue;
+      // Never from an agent the person gave the thread to since.
+      const last = this.threadOwner(root.thread_id)?.session === session ? waiting.findLast((m) => !isInboxNote(m)) : null;
       for (const message of waiting) {
         // On its way to the old one: that fails, and this is asked again. Nothing after it goes first.
         if (this.mayHaveGone(message.id, session)) break;
