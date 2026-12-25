@@ -24,6 +24,12 @@ export function heldWords(machine: Pick<MachineView, 'name' | 'state'> | null): 
     : `Sending to ${name}: this applies once ${name} confirms.`;
 }
 
+/** An Archive or Mark read its Inbox left out, since an agent wrote what this window had not shown: not done, and said so. */
+export function notMovedOn<T>(answer: T): T {
+  if ((answer as { skipped?: unknown } | null)?.skipped === 'thread_moved_on') throw new InboxApiError(409, 'thread_moved_on', 'An agent just wrote there, so the thread stays.');
+  return answer;
+}
+
 /** A write that landed (null) or is held (the computer it waits for): made either way, and the list draws it. A refused one throws. */
 export async function madeOrHeld(write: Promise<unknown>): Promise<string | null> {
   try {

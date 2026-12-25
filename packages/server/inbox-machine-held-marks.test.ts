@@ -32,6 +32,7 @@ let answer = 503;
 let archived = false;
 let cursor = 1;
 let lists = 0;
+let sent: Record<string, unknown>[] = [];
 
 beforeEach(() => {
   root = mkdtempSync(join(tmpdir(), "plannotator-held-marks-"));
@@ -41,6 +42,7 @@ beforeEach(() => {
   archived = false;
   cursor = 1;
   lists = 0;
+  sent = [];
 });
 
 afterEach(() => {
@@ -73,8 +75,10 @@ function farDoor() {
         return new Response(body, { headers: { "Content-Type": "text/event-stream" } });
       }
       if (route === `messages/${THREAD}/resolve`) {
+        const body = (await req.json()) as { resolved: boolean };
+        sent.push(body);
         if (answer !== 200) return Response.json({ error: "No.", code: "no" }, { status: answer });
-        archived = ((await req.json()) as { resolved: boolean }).resolved;
+        archived = body.resolved;
         cursor += 1;
         return Response.json({ thread: {} });
       }
@@ -153,3 +157,12 @@ test("landed: archived from the press on, with no moment open before the next li
   clearInterval(timer);
   expect([open(), back]).toEqual([false, 0]);
 });
+
+test("a computer that still reads online: the first try and each retry name the newest message known at the press", async () => {
+  const { archive } = await linkedInbox();
+  expect((await archive("k3"))!.status).toBe(202);
+  answer = 200;
+  await waitFor(() => archived, "the retry landing", 20_000);
+  expect(sent.length).toBeGreaterThan(1);
+  expect(sent.map((body) => body.newest_at)).toEqual(sent.map(() => AT));
+}, 40_000);

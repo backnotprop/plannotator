@@ -210,3 +210,40 @@ test('an agent writes there after the press: the thread is in both lists once th
   await expect(row(page, ids[1]!)).toHaveCount(0);
   await page.context().close();
 });
+
+for (const press of ['Archive', 'Archive all', 'Mark all as read'] as const) {
+  test(`${press} in the seconds after the line drops, a question asked there meanwhile: it is still open in both`, async ({ browser }) => {
+    test.setTimeout(150_000);
+    const { agent, ids, project_path } = await threadsOn(macbook, studio, 2, `drop-${press.toLowerCase().replaceAll(' ', '-')}`);
+    const page = await windowOn(browser, studio);
+    for (const id of ids) await expect(row(page, id)).toBeVisible();
+    const project = rowsIn(await model(studio)).find((t) => t.thread_id === ids[0])!.project.id as string;
+    await agent.close();
+    // A stopped process reads online until the line has been silent for its limit.
+    await mustSignalInbox(inboxEntryOf(macbook.dataDir), macbook.root, 'SIGSTOP');
+    expect((await read(studio, '/api/inbox/machines')).machines.find((x: any) => x.id === macbook.id).state).toBe('online');
+    const pressed = press === 'Archive' ? `/api/inbox/m/${macbook.id}/messages/${ids[0]}/resolve` : `/api/inbox/m/${macbook.id}/projects/${project}/${press === 'Archive all' ? 'resolve' : 'read'}`;
+    const answer = await page.evaluate(async ([path, key]) => {
+      const { serverSession } = await (await fetch('/api/inbox/health')).json();
+      return (await fetch(path!, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ serverSession, idempotency_key: key, ...(path!.endsWith('resolve') ? { resolved: true } : {}) }) })).status;
+    }, [pressed, `drop-${press}`]);
+    expect(answer).toBe(202);
+    // The press never reached it: that Inbox starts again, and its agent asks before the line is back.
+    await mustSignalInbox(inboxEntryOf(studio.dataDir), studio.root, 'SIGSTOP');
+    try {
+      await stopScratchInbox(macbook.dataDir, 'SIGKILL');
+      await start(macbook);
+      const again = await SimAgent.connect({ binary, env: macbook.env, name: 'Claude Code', host: 'claude-code', cwd: macbook.root });
+      agents.push(again);
+      await again.send({ project_path, reply_to: ids[0]!, body: ask('The deploy failed. Roll back?') });
+    } finally {
+      await mustSignalInbox(inboxEntryOf(studio.dataDir), studio.root, 'SIGCONT');
+    }
+    await back(studio, macbook);
+    const openOf = async (m: Machine) => rowsIn(await model(m)).find((t) => t.thread_id === ids[0])?.questions.open ?? 0;
+    if (press !== 'Archive') await expect.poll(async () => { const other = rowsIn(await model(macbook)).find((t) => t.thread_id === ids[1]); return !other || other.read_at !== null; }, { timeout: 30_000 }).toBe(true);
+    await page.waitForTimeout(3_000);
+    expect([await openOf(macbook), await openOf(studio)]).toEqual([2, 2]);
+    await page.context().close();
+  });
+}

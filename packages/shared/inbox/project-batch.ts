@@ -72,14 +72,17 @@ function projectRows(store: InboxStore, projectId: string): InboxListRow[] {
   return store.listRows({ projectId });
 }
 
-/** Mark all as read: `markRead(t, true)` for every thread single Mark read is offered on. */
-export function markProjectRead(store: InboxStore, projectId: string): ProjectReadBatch {
+/**
+ * Mark all as read: `markRead(t, true)` for every thread single Mark read is offered on. `movedOn`: a thread an agent
+ * wrote in after the press, made on a linked computer that had not heard it: left as it is.
+ */
+export function markProjectRead(store: InboxStore, projectId: string, movedOn: (threadId: string) => boolean = () => false): ProjectReadBatch {
   const read: string[] = [];
   const looked: string[] = [];
   // A batch never ends a snooze: those threads are out of the list the person is clearing.
   const snoozed = store.snoozedThreads();
   for (const row of projectRows(store, projectId)) {
-    if (snoozed.has(row.thread_id)) continue;
+    if (snoozed.has(row.thread_id) || movedOn(row.thread_id)) continue;
     // A thread back from a snooze and otherwise Quiet: nothing to mark, only its clock to take away.
     if (!inboxRowOffersMarkRead(row) && !guideHeldInNew(row)) {
       if (store.snoozes().some((entry) => entry.thread_id === row.thread_id)) store.endSnooze(row.thread_id);
@@ -96,13 +99,13 @@ export function markProjectRead(store: InboxStore, projectId: string): ProjectRe
   return { read, looked };
 }
 
-/** Archive all: resolve every listed open thread; Mark read on one that came back. */
-export function archiveProject(store: InboxStore, projectId: string): ProjectArchiveBatch {
+/** Archive all: resolve every listed open thread; Mark read on one that came back. `movedOn` as for Mark all as read. */
+export function archiveProject(store: InboxStore, projectId: string, movedOn: (threadId: string) => boolean = () => false): ProjectArchiveBatch {
   const resolved: string[] = [];
   const read: string[] = [];
   const snoozed = store.snoozedThreads();
   for (const row of projectRows(store, projectId)) {
-    if (inboxRowArchived(row) || snoozed.has(row.thread_id)) continue;
+    if (inboxRowArchived(row) || snoozed.has(row.thread_id) || movedOn(row.thread_id)) continue;
     try {
       if (row.resolved_at !== null) {
         store.markRead(row.thread_id, true);

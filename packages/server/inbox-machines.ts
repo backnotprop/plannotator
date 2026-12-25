@@ -57,7 +57,7 @@ import { INBOX_RUN_WINDOW_ONLY_BODY } from "./inbox-run-routes";
 import { doorFieldOutside, doorRouteOf } from "./inbox-devices";
 import { forwardAsk, MACHINE_ASK_ROUTE } from "./inbox-machine-ask";
 import { agentCommandNote, checkSenderKnown } from "./inbox-agent-command";
-import { isMarkRoute, markSeenAt } from "./inbox-held-marks";
+import { isMarkRoute, markSeenAt, type FarArchived } from "@plannotator/core/inbox-held-marks";
 import { commandSendsNow, doorWrite, forwardsNow, InboxOutbox, MACHINE_WINDOW_HEADER, OUTBOX_MAX_BODY_BYTES, routeThread, writeOfThread, type OutboxEntry } from "./inbox-outbox";
 import { windowOutboxFiles, type OutboxFile } from "./inbox-outbox-files";
 import { foldCanvasSave } from "./inbox-canvas-fold";
@@ -73,7 +73,6 @@ import { checkTailnetAddress, isSameComputerAddress, type AddressSource } from "
 import { isLoopbackHostHeader } from "@plannotator/shared/loopback-host";
 import { sameTailnetRefusal } from "./inbox-same-tailnet";
 import type { TailscaleRunResult } from "@plannotator/shared/tailscale";
-import type { FarArchived } from "./inbox-archived-merged";
 import { ARTIFACT_PINS_MARK, readFarWall } from "./inbox-artifacts-merged";
 import type { InboxShowArchived } from "./inbox-show-archived";
 import type { SharedRules } from "./inbox-rules-shared";
@@ -1513,9 +1512,7 @@ export function createInboxMachines(context: InboxMachinesContext) {
     const deleted = THREAD_DELETE_ROUTE.exec(route)?.[1];
     const knownNewest = deleted && body.newest_at === undefined ? peer.list?.rows.find((r) => r.thread_id === deleted)?.last_at : undefined;
     if (typeof knownNewest === "string") body.newest_at = knownNewest;
-    const rowAt = isMarkRoute(route) ? markSeenAt(route, peer.list?.rows ?? []) : undefined;
-    // Only while it is away: a window open on the thread of one that is here may have shown a message its list has not yet.
-    if (rowAt && peer.state !== "online" && body.newest_at === undefined) body.newest_at = rowAt;
+    const rowAt = isMarkRoute(route) ? markSeenAt(route, peer.list?.rows ?? [], peer.state === "online" ? peer.heardNewest : undefined) : undefined;
     const named = req.headers.get("X-Plannotator-Thread")?.trim() || nudge?.thread || "";
     // Where the person was, when not at this window, said on so that machine's agent reads where they wrote it.
     const place = inboxForwardedPlace(context.sentFrom?.(req, via) ?? null);

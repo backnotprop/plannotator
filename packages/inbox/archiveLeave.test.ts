@@ -242,6 +242,21 @@ describe('Archive, one thread (the thread’s ⋯ and foot, a row’s menu and s
     });
   });
 
+  test('an agent wrote there just before it landed: the row is back, the thread stays open, and the toast is no "Archived"', async () => {
+    const w = single({ thread: 'w2' });
+    const fetched = globalThis.fetch;
+    globalThis.fetch = (async () => Response.json({ thread: {}, skipped: 'thread_moved_on' })) as unknown as typeof fetch;
+    try {
+      expect(await w.archive('w2', 'w2', true)).toBe(false);
+      await flush();
+    } finally {
+      globalThis.fetch = fetched;
+    }
+    expect(order(w.s.ref.current)).toEqual(order(list()));
+    expect(w.toasts).toEqual([]);
+    expect(w.errors).toMatchObject([{ code: 'thread_moved_on' }]);
+  });
+
   test('the row is gone before the write answers; the open thread closes once it lands; Undo brings the row back and opens nothing', async () => {
     const w = single({ thread: 'w2' });
     let land!: () => void;

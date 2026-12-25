@@ -31,13 +31,13 @@ import { applyInboxListDelta, type InboxListDeltaModel, type InboxListDelta } fr
 import { inboxPeerAgentsGroup } from "./inbox-agents-list";
 import { inboxPeerSessionNames } from "./inbox-session-names";
 import type { InboxLinkRecord } from "./inbox-links";
-import { heldClosed, isMarkRoute, withHeldArchived, withHeldMarks } from "./inbox-held-marks";
+import { heldClosed, isMarkRoute, newestAtOf, withHeldArchived, withHeldMarks, type FarArchived } from "@plannotator/core/inbox-held-marks";
 import { MACHINE_WINDOW_HEADER, type InboxOutbox, type OutboxAnswer, type OutboxEntry } from "./inbox-outbox";
 import { sendWithFiles } from "./inbox-outbox-files";
 import { OUTBOX_FILE_IDLE_MS, OutboxFileLane, type OutboxFileUpload } from "./inbox-outbox-file-lane";
 import { INBOX_SENT_FROM_HEADER } from "@plannotator/core/inbox-types";
 import type { InboxPeerTransport } from "./inbox-transport";
-import { farArchivedPage, type FarArchived } from "./inbox-archived-merged";
+import { farArchivedPage } from "./inbox-archived-merged";
 import { readRankedThread } from "@plannotator/shared/inbox/priority";
 import { readShowArchived, type InboxShowArchived } from "./inbox-show-archived";
 import { readSharedRules, type SharedRules } from "./inbox-rules-shared";
@@ -250,6 +250,8 @@ export class PeerLink {
   /** Its list as shown here: what it said (`said`), with the person's held marks on it (`draw`). */
   list: PeerList | null = null;
   private said: PeerList | null = null;
+  /** Its threads' messages the stream named before a list read that shows them: a window may have them on screen already. */
+  readonly heardNewest = new Map<string, string>();
   /** Marks that landed there, each with the list read that was the newest asked then: drawn until a later one is held. */
   private readonly landed = new Map<string, { entry: OutboxEntry; asked: number }>();
   /**
@@ -608,6 +610,8 @@ export class PeerLink {
             const record = JSON.parse(parsed.data) as Json;
             this.options.onRecord({ machine: this.id, seq, live: helloCursor !== null && seq > helloCursor, record });
             if (record?.kind === "project") this.sessionsMoved();
+            const message = record?.kind === "message" ? record.record : null;
+            if (typeof message?.thread_id === "string" && typeof message.created_at === "string" && message.created_at > (this.heardNewest.get(message.thread_id) ?? "")) this.heardNewest.set(message.thread_id, message.created_at);
             if (record?.kind === "steps") this.stepsChanged();
             else void this.refreshList();
             if (record?.kind === "card" || record?.kind === "initiative") void this.refreshCards();
@@ -884,6 +888,10 @@ export class PeerLink {
     };
     this.indexRows();
     this.draftsDuringRead?.forEach((row) => this.applyDraft(row));
+    for (const [id, at] of this.heardNewest) {
+      const row = this.said.rows[this.rowIndex.get(id) ?? -1];
+      if (!row || row.last_at >= at || row.last_author === "person") this.heardNewest.delete(id);
+    }
     this.draw();
     this.options.onChange();
     return true;
@@ -1032,7 +1040,7 @@ export class PeerLink {
         method: "POST",
         // A press in the person's window here: the other machine's door hands that on (inbox-devices.ts).
         headers: this.auth({ "Content-Type": "application/json", ...(entry.window ? { [MACHINE_WINDOW_HEADER]: "1" } : {}), ...(entry.sent_from ? { [INBOX_SENT_FROM_HEADER]: entry.sent_from } : {}) }),
-        body: JSON.stringify(sendBody),
+        body: JSON.stringify({ ...sendBody, ...newestAtOf(entry) }),
         signal: AbortSignal.timeout(this.t.sendMs),
       });
       const text = await response.text();
