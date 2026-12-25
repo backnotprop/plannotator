@@ -434,6 +434,8 @@ export function createInboxLaunch(options: {
   runSteps?: RunSteps;
   /** `LaunchHostContext.codexLimits`. */
   codexLimits?: (params: unknown) => void;
+  /** `LaunchHostContext.hostFacts`. */
+  hostFacts?: LaunchHostContext["hostFacts"];
   /** Background work a launched agent at rest still waits on (inbox-waiting-jobs.ts); its own by default. */
   waitingJobs?: WaitingJobs;
   /** A started Antigravity session named itself (ACP's title update): the session's name, as the agentapi path names one. */
@@ -827,6 +829,7 @@ export function createInboxLaunch(options: {
     steps: stepFeeds,
     ...(options.facts ? { facts: options.facts } : {}),
     ...(options.codexLimits ? { codexLimits: options.codexLimits } : {}),
+    ...(options.hostFacts ? { hostFacts: options.hostFacts } : {}),
     ...(options.boat ? { boat: options.boat(launchDir) } : {}),
     sessionElsewhere: (session, launchId) => sessionElsewhere(session, launchId),
     sessionHeld: (session, launchId) => sessionHeld(session, launchId),

@@ -36,6 +36,8 @@ export interface FakeCodexLaunchState {
   rateLimits?: Record<string, unknown> | "fail";
   /** `account/rateLimits/updated`, sent before each turn ends. */
   limitsUpdate?: Record<string, unknown>;
+  /** The model and effort it answers a new thread with. */
+  runsOn?: { model: string; reasoningEffort: string | null };
   /** How long that answer takes (ms). */
   rateLimitsMs?: number;
   /** Banked limit resets, by when each expires (epoch seconds; null: never); none when not given. A used one is gone, and the limits read 0 after it. */
@@ -341,7 +343,7 @@ function handle(msg) {
       return setTimeout(() => reply({ outcome: "reset" }), now.consumeMs || 0);
     }
     case "thread/start": if (now.refuseNever && p.approvalPolicy === "never") return fail("approval policy never is not allowed here");
-      config = p.config || {}; thread = uuid7(); fs.writeFileSync(writerOf(thread), String(process.pid)); reply({ thread: { id: thread, cwd: p.cwd } }); return send({ method: "thread/started", params: { thread: { id: thread } } });
+      config = p.config || {}; thread = uuid7(); fs.writeFileSync(writerOf(thread), String(process.pid)); reply({ thread: { id: thread, cwd: p.cwd }, ...now.runsOn }); return send({ method: "thread/started", params: { thread: { id: thread } } });
     case "thread/resume": if (now.refuseNever && p.approvalPolicy === "never") return fail("approval policy never is not allowed here");
       if (now.noThread) return fail("no rollout found for thread id " + p.threadId);
       if (now.heldElsewhere || otherWriter(p.threadId)) return fail("thread " + p.threadId + " already has an active writer"); config = p.config || {}; thread = p.threadId; fs.writeFileSync(writerOf(thread), String(process.pid));

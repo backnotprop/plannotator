@@ -76,6 +76,7 @@ export function runsOnOf(value: unknown): InboxRunsOn | null {
 
 export function effortLevelOf(value: unknown, host: string | null): string | null {
   if (host === "pi" && (value === "off" || value === "minimal")) return value;
+  if (host === "codex" && (value === "minimal" || value === "ultra" || value === "persistent")) return value;
   return typeof value === "string" && (INBOX_EFFORT_LEVELS as readonly string[]).includes(value) ? value : null;
 }
 
