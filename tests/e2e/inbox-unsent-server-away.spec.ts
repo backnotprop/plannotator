@@ -178,7 +178,8 @@ for (const where of ['its own computer', 'a linked computer'] as const) {
     await page.keyboard.press('Escape');
     await page.locator('section.ib-pane').getByRole('button', { name: 'Send', exact: true }).click();
     await expect.poll(async () => (await mine(sent)).length, { timeout: 30_000 }).toBe(1);
-    await at.open();
+    await page.reload();
+    await expect(page.locator('section.ib-pane').getByText('Say why in the docs.')).toHaveCount(1, { timeout: 30_000 });
     await page.waitForTimeout(1_500);
     expect((await mine(sent)).length).toBe(1);
     await expect(page.locator('[data-comment-not-saved]')).toHaveCount(0);
