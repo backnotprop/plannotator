@@ -236,6 +236,11 @@ test.skipIf(!hasDom)("a thread shown before its folder answered is read again un
   show(false);
   await wait(300_000);
   expect(reads).toEqual([A, A]);
+  // One that never answers is not read for as long as the thread stays open.
+  reads.length = 0;
+  show(true);
+  await wait(3_600_000);
+  expect(reads).toHaveLength(6);
 });
 
 const paneOf = (thread: string) => el!.querySelector<HTMLElement>(`section.ib-pane[data-thread-id="${thread}"]`)!;
