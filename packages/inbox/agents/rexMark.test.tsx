@@ -261,7 +261,7 @@ test.skipIf(!hasDom)("a linked machine's agent whose face cannot be picked here:
   expect(opened).toBe(1);
 });
 
-test.skipIf(!hasDom)('a control whose own tooltip names its agents (the swarm To button, a sent quote) holds icons with no tooltip of their own', () => {
+test.skipIf(!hasDom)('a control whose own tooltip names its agents (the swarm To button, a sent quote) holds icons with no status mark and no tooltip of their own', () => {
   setInboxAgents(list([agent('ses_p', { state: 'blocked', kind: 'permission' })]));
   const message = { id: 'msg_a', thread_id: 'thr_a', author: { kind: 'agent', host: 'claude-code', session: 'ses_p', name: 'Claude Code' }, body: 'Ready to ship.', created_at: '2026-12-14T10:00:00Z' } as unknown as InboxMessageWire;
   const el = draw(
@@ -270,8 +270,7 @@ test.skipIf(!hasDom)('a control whose own tooltip names its agents (the swarm To
       <SentQuoteLine message={message} phone={false} onJump={() => {}} />
     </>,
   );
-  // The quote's icon is still (inside a thread no message mark moves): the To button's mark alone.
-  expect([el.querySelectorAll('.ib-rxm').length, el.querySelectorAll('.ib-mk-hit').length]).toEqual([1, 0]);
+  expect([el.querySelectorAll('.ib-rxm').length, el.querySelectorAll('.ib-mk-hit').length]).toEqual([0, 0]);
 });
 
 test.skipIf(!hasDom)("an agent with no mark (not started in Rex, or its record stale) has exactly today's icon; a mark goes when its record does", () => {
