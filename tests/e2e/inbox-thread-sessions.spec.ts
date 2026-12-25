@@ -115,7 +115,11 @@ test("an agent with a status mark: the title's face, mark included, names the ag
   // the window reads gets the record a Rex pane would put on the billing session (server/inbox-rex-status.ts).
   await page.route('**/api/inbox/**', async (route) => {
     if (route.request().method() !== 'GET' || route.request().url().includes('events')) return route.continue();
-    const response = await route.fetch();
+    // Whole, each agent in its group.
+    const url = new URL(route.request().url());
+    url.searchParams.delete('since');
+    url.searchParams.delete('apart');
+    const response = await route.fetch({ url: url.href });
     if (!(response.headers()['content-type'] ?? '').includes('json')) return route.fulfill({ response });
     const body = (await response.json()) as { agents?: { agents?: { session: string; rex_mark?: unknown }[] }[] };
     for (const group of Array.isArray(body.agents) ? body.agents : []) for (const a of group.agents ?? []) if (a.session === SESSION_NAMES.billing) a.rex_mark = { state: 'blocked', kind: 'permission' };

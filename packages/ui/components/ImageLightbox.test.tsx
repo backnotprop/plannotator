@@ -106,6 +106,23 @@ async function mountStepping(src: string, onClose: () => void) {
 describe.if(hasDom)('ImageLightbox: the light version (plan review and annotate)', () => {
   const count = (host: HTMLElement) => host.querySelector('[data-lightbox-count]')!.textContent;
 
+  test("the host's single keys off: [ and ] do nothing, the arrows still step", async () => {
+    const { ImageLightbox } = lightboxModule!;
+    const host = document.body.appendChild(document.createElement('div'));
+    const root = createRoot(host);
+    cleanups.push(() => root.unmount());
+    let on = false;
+    await act(async () => root.render(<ImageLightbox src={IMAGES[1]!.src} alt="" images={IMAGES} onClose={() => {}} singleKeys={() => on} />));
+    await act(async () => { press('['); });
+    await act(async () => { press(']'); });
+    expect(count(host)).toBe('2 of 3');
+    await act(async () => { press('ArrowRight'); });
+    expect(count(host)).toBe('3 of 3');
+    on = true;
+    await act(async () => { press('['); });
+    expect(count(host)).toBe('2 of 3');
+  });
+
   test('opens on the clicked image with its section; ← → step and stop at the ends with a note; keys never reach the page', async () => {
     const host = await mountStepping(IMAGES[1]!.src, () => {});
     const seen = behindTheLightbox();
