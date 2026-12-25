@@ -2874,7 +2874,7 @@ function Inbox() {
   const { snooze, unsnooze, restoreSnooze } = snoozeWrites({ rowOf, threadRow: () => threadRow, showError, showToast, dismissToast, afterWrite, say, armSlide, setShown, shownRef, routeRef, latestRef, listCovered, snoozeMoved, snoozedThisLoad });
 
   const sortPriority = () => void (priorityShown.current && sortedWhole());
-  const { clearRanking } = priorityWrites({ rowOf, showError, showToast, dismissToast, afterWrite, say, sortPriority });
+  const { clearRanking } = priorityWrites({ showError, showToast, dismissToast, afterWrite, say, sortPriority });
   const closeOpenThread = () => (fromCard ? backToCard() : close({ ...routeRef.current, thread: null, file: null }));
   // Every archive made here: its rows leave the list at once, and the open thread closes (archiveLeave.ts).
   const archiveLeaves = archiveLeave({ shownRef, setShown, armSlide, leaving, routeRef, closeThread: closeOpenThread, panesBeside: () => routeRef.current.page === 'inbox' && paneCount(windowPanes.layout) > 1 });

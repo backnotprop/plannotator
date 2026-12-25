@@ -565,24 +565,36 @@ describe.skipIf(!hasDom)('the bar above the list', () => {
   const ranked = (id: string, over: Record<string, unknown> = {}) => ({ thread_id: id, name: id, project: 'ledger', pinned: false, since: hoursAgo(1), why: 'The release waits on it.', urgency: 'high', blocks: [], blocked_by: [], ...over });
   const places = () => $$('[data-priority-place]').map((n) => n.getAttribute('data-priority-place'));
 
-  test('a filter saved as "Needs you" opens Priority: the ranked, then what waits unranked; an answered thread leaves', async () => {
-    stored.set(LIST_FILTER_COOKIE, JSON.stringify({ projects: [], updated: null, agents: [], pulls: [], notSeen: false, needsYou: true, tags: [], routines: [] }));
+  test('a filter saved as "Needs you" opens the plain list, one saved as Priority the threads agents ranked; none that only waits', async () => {
+    const saved = { projects: [], updated: null, agents: [], pulls: [], notSeen: false, tags: [], routines: [] };
+    latest = { ...LIST, ranking: [ranked('t-ledger', { blocks: ['Docs release'] }), ranked('t-harbor', { why: null })] } as unknown as ListModel;
+    stored.set(LIST_FILTER_COOKIE, JSON.stringify({ ...saved, needsYou: true }));
     freshPage();
-    latest = { ...LIST, ranking: [ranked('t-ledger', { blocks: ['Docs release'] })] } as unknown as ListModel;
+    draw();
+    await settle();
+    expect(pressed()).toEqual([]);
+    expect(rowIds()).toEqual(['t-fern', 't-harbor', 't-ledger', 't-quill']);
+    stored.set(LIST_FILTER_COOKIE, JSON.stringify({ ...saved, priority: true }));
+    freshPage();
     draw();
     await settle();
     expect(pressed()).toEqual(['priority']);
     expect(funnel().getAttribute('aria-label')).toBe('Filter, Priority on');
-    expect(rowIds()).toEqual(['t-ledger', 't-fern', 't-harbor']);
-    expect(places()).toEqual(['1', '2', '3']);
+    expect(rowIds()).toEqual(['t-ledger', 't-harbor']);
+    expect(places()).toEqual(['1', '2']);
     const reasons = $$('[data-priority-reason]').map((n) => n.textContent);
     expect(reasons[0]).toBe('Blocks 1 piece of work·The release waits on it.');
-    // No agent said why: how long it has waited, and nothing made up.
-    expect(reasons[1]).toBe('Waiting 5h');
+    // Its agent gave no reason: how long it has waited, and nothing made up.
+    expect(reasons[1]).toBe('Waiting 1h');
+    // Its agent takes the ranking back while its question waits: the row holds its place until the list settles. Answered, it leaves.
+    latest = { ...latest, ranking: [ranked('t-ledger')] } as unknown as ListModel;
+    draw();
+    await settle();
+    expect(rowIds()).toEqual(['t-ledger', 't-harbor']);
     latest = { ...latest, sections: [{ ...LIST.sections[0]!, threads: [LIST.sections[0]!.threads[0]!] }, { ...LIST.sections[1]!, threads: [{ ...LIST.sections[0]!.threads[1]!, section: 'sent' }, ...LIST.sections[1]!.threads] }] } as unknown as ListModel;
     draw();
     await settle();
-    expect(rowIds()).toEqual(['t-ledger', 't-fern']);
+    expect(rowIds()).toEqual(['t-ledger']);
   });
 
   test('two threads that block each other, one unknown: each row opens its own details and stops there', async () => {
@@ -702,7 +714,7 @@ describe.skipIf(!hasDom)('a reload, and what is said', () => {
     expect([...$('[data-view-bar]')!.querySelectorAll('button')].map((b) => b.textContent)).toEqual(['New', 'Priority', 'Recent', 'Not seen']);
     expect(barButton('notSeen').getAttribute('aria-label')).toBe('Not seen, 120');
     expect(viewTip('notSeen', 120)).toBe('120 threads with news you haven’t opened');
-    expect(viewTip('priority', null)).toBe('Threads waiting on you, ranked');
+    expect(viewTip('priority', null)).toBe('Threads agents ranked for you');
     expect(viewTip('recent', null)).toBe('Threads you acted in, last 8 hours');
   });
 

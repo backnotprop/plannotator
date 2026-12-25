@@ -19,24 +19,22 @@ const model = (rows: InboxListRow[], ranking?: InboxRankedThread[]) =>
 function view(read: ListModel) {
   const now = entriesOf(read.ranking);
   const key = priorityKeys(now);
-  const infos = priorityInfos(prioritySections(read.sections, now, now), key, now, (r) => r.thread_id, { thread: () => null, agent: () => null });
+  const infos = priorityInfos(prioritySections(read.sections, now, now), key, (id) => now.get(id)!, (r) => r.thread_id, { thread: () => null, agent: () => null });
   return [...infos].map(([id, info]) => [info.place, id, info.lead]);
 }
 
 const waits = [row('late', 9), row('early', 2), row('stop', 8, 'stopped')];
 
-test('0.29.53 and before: marked rows and no ranking: no row is added or raised, and every thread that waits is there', () => {
-  const plain = view(withoutMarks(model([...waits, row('news', 5, 'new')])));
-  expect(plain.map(([, id]) => id)).toEqual(['stop', 'early', 'late']);
+test('0.29.53 and before: marked rows and no ranking: none is in the view, waiting or not', () => {
   const marked = withoutMarks(model([waits[0]!, { ...waits[1]!, ...MARK }, waits[2]!, row('news', 5, 'new', MARK)]));
-  expect(view(marked)).toEqual(plain);
+  expect(view(marked)).toEqual([]);
   expect(marked.sections.flatMap((s) => s.threads).map((r) => r.thread_id)).toContain('news');
   expect(marked.sections.flatMap((s) => s.threads).some(clearsRanking)).toBe(false);
 });
 
 test('a ranking with marks in it: a mark alone ranks nothing, a marked item is an ordinary one in its own place', () => {
   const read = withoutMarks(model([{ ...waits[0]!, ...MARK, ranked: true } as InboxListRow, row('news', 5, 'new', { ...MARK, ranked: true }), { ...waits[1]!, ranked: true } as InboxListRow, row('both', 6, 'quiet', { ...MARK, ranked: true })], [mark('late'), mark('news'), item('both', 'low', { pinned: true, by_person: true }), item('early', 'urgent')]));
-  expect(view(read)).toEqual([[1, 'early', 'Decision needed'], [2, 'both', null], [3, 'late', null]]);
+  expect(view(read)).toEqual([[1, 'early', 'Decision needed'], [2, 'both', null]]);
   expect(read.sections.flatMap((s) => s.threads).filter(clearsRanking).map((r) => r.thread_id).sort()).toEqual(['both', 'early']);
 });
 
