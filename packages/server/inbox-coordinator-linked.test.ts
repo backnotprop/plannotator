@@ -1340,6 +1340,8 @@ describe("a coordinator's agents on a linked computer", () => {
         await waitFor(`${name}'s answer, read here`, async () => String((await as({ verb: "show", thread })).json.last_activity?.words).startsWith("Done: "));
         far.push(thread);
       }
+      // The person read it: one taken over and never read stays in the Inbox.
+      expect((await post(here, `/api/inbox/threads/${own[0]}/seen`, { serverSession }, true)).status).toBe(200);
       for (const thread of [own[0], far[0]!]) expect((await as({ verb: "done", thread })).status).toBe(200);
 
       // The press in the other computer's window, which lists this coordinator and sends it here.
