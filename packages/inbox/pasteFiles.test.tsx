@@ -62,6 +62,8 @@ let readGate: Promise<void> | null = null;
 let heldReads = 0;
 /** Set: the next reply POST reaches the server, and the window is told it failed (it went through). */
 let replyFailsAfter = false;
+/** An older Inbox: a reply's answer does not carry the thread, so the Send reads it. */
+let olderInbox = false;
 /** The Inbox is down: a reply and a thread read fail before reaching it. */
 let inboxDown = false;
 
@@ -171,6 +173,7 @@ beforeEach(() => {
       await readGate;
     }
     const answer = await loopback(path, method, body);
+    if (isReply && olderInbox) answer.text = JSON.stringify({ ...JSON.parse(answer.text), thread_read: undefined });
     if (isReply && replyFailsAfter) {
       replyFailsAfter = false;
       return new Response(JSON.stringify({ error: 'The connection dropped.' }), { status: 502, headers: { 'Content-Type': 'application/json' } });
@@ -192,6 +195,7 @@ afterEach(() => {
   if (!hasDom) return;
   inboxDown = false;
   replyFailsAfter = false;
+  olderInbox = false;
   readGate = null;
   heldReads = 0;
   act(() => root?.unmount());
@@ -538,6 +542,7 @@ test.skipIf(!hasDom)('words typed while the Send before them still reads the thr
   act(() => button(el, 'Reply').click());
   await until(() => replyBox(el) !== null, 'the reply box');
   type(replyBox(el)!.querySelector('textarea') as HTMLTextAreaElement, 'First shot.');
+  olderInbox = true;
   let open: () => void = () => {};
   let go: () => void = () => {};
   replyGate = new Promise<void>((r) => (go = r));

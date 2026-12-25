@@ -68,7 +68,7 @@ export function useDecideSitting({
   // Decision mode is on unless Settings → Capabilities turned it off; with it off, nothing of it renders and nothing is read.
   const decisionModeOn = settings?.decision_mode?.on === true;
   decisionWatch.current.on = decisionModeOn;
-  decisionWatch.current.keyOf = (id) => { const row = rows.get(id); return row ? decideKeyOf(row) : null; };
+  decisionWatch.current.keyOf = (id) => { const row = rows.get(id); return row ? `${decideKeyOf(row)}/${row.snoozed?.until ?? ''}` : null; };
   /** One that fails or is behind goes again by itself: no later record of the thread need come to ask for it. */
   const retry = useRef<{ timer?: ReturnType<typeof setTimeout>; wait: number }>({ wait: DECISIONS_RETRY_MS });
   decisionWatch.current.ended = (whole) => {
@@ -131,9 +131,11 @@ export function useDecideSitting({
     if (!on) return;
     const moved = [...threads, ...workers.keys()].filter((id) => {
       const key = keyOf?.(id) ?? null;
-      return (returned && machineOf(id) !== null) || (key !== null && readAt.has(id) && readAt.get(id) !== key);
+      return (returned && machineOf(id) !== null) || (readAt.has(id) && readAt.get(id) !== key);
     });
-    if (moved.length > 0) void refreshDecisions(moved.some((id) => machineOf(id) !== null));
+    // This computer's own never wait for a linked one's.
+    if (moved.some((id) => machineOf(id) === null)) void refreshDecisions();
+    if (moved.some((id) => machineOf(id) !== null)) void refreshDecisions(true);
   }, [rows, back, decisionWatch, refreshDecisions]);
   // The sitting's thread is always one of them.
   if (decisionModeOn && decide && !decide.globalQueue && !decide.question) watch(decide.thread);
@@ -213,7 +215,7 @@ export function useDecideSitting({
     const current = decisionWatch.current;
     const count = current.workers.get(threadId) ?? 0;
     current.workers.set(threadId, count + 1);
-    if (!count) void refreshDecisions();
+    if (!count) void refreshDecisions(machineOf(threadId) !== null);
     return () => {
       const left = (current.workers.get(threadId) ?? 1) - 1;
       if (left) current.workers.set(threadId, left);
