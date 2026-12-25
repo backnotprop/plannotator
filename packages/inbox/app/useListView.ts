@@ -13,7 +13,7 @@ import { useListLook } from '../listLook';
 import type { InboxListRow, InboxListSection, InboxThread } from '@plannotator/core/inbox-types';
 import { patchedRow, withCombining, withPinPatches } from '../rowActions';
 import { filterMachineRows, machineCounts, machineProjectNames } from '../machines';
-import { appliedFilter, filterListSections, localDay, pickCount, useListFilter } from '../listFilter';
+import { appliedFilter, filterListSections, localDay, pickCount, useListFilterAt } from '../listFilter';
 import { filterSections, foldedBand, heldNotice, listGroups, lookedRow, markHeldRowLooked, waitingCount, type OpenThread } from '../held';
 import { useAgentListFilter } from '../agentsList';
 import { filterAgentRows } from '../agents/model';
@@ -132,7 +132,8 @@ export function useListShown({ latest, projects, route, thread, threadRow, rowPa
   );
   // The list's filter (listFilter.ts): this browser's picks; on a project's page its Project picks step aside, on a
   // tag's list its Tag picks. The day is in the keys so Today and the last N days move on at midnight.
-  const [listFilterPicks, setListFilter] = useListFilter();
+  const viewPlace = listPlaceOf(route);
+  const [listFilterPicks, setListFilter] = useListFilterAt(viewPlace);
   const listFilterScoped = listProject !== null;
   const listFilterDay = localDay(Date.now());
   // Until the list is read its tags are not known: the Tag picks hold (no moment of unfiltered rows).
@@ -152,7 +153,6 @@ export function useListShown({ latest, projects, route, thread, threadRow, rowPa
   // Recent activity, a view of this list (listRecentView.ts; not a filter, kept nowhere): one list, newest first by
   // when the person last acted (listFilterRecent.ts), within the filter's picks, its rows and places as of the last
   // whole sort. Leaving this list ends it. Back to a list the thread covered sorts it whole too (`useCoveredBacks`).
-  const viewPlace = listPlaceOf(route);
   useRecentViewLeaves(viewPlace);
   const recentView = useRecentView(viewPlace);
   const recent = useRecentActivity(recentView, listSort, route.page === 'inbox' ? (route.thread ?? null) : null, listCovered);
@@ -161,8 +161,7 @@ export function useListShown({ latest, projects, route, thread, threadRow, rowPa
   useSentViewLeaves(viewPlace);
   const sentView = useSentView(viewPlace);
   const lastSent = useLastSent(sentView, listSort, route.page === 'inbox' ? (route.thread ?? null) : null, listCovered);
-  // Priority (priorityView/): what agents ranked, within the filter's picks. Recent and Last sent win:
-  // they are this page's, Priority is remembered.
+  // Priority (priorityView/): what agents ranked, within the filter's picks.
   const priority = usePriorityView(listFilterPicks.priority === true && !recentView && !sentView, latest?.ranking, listSort, latestRows);
   const recentHeld = (listed: InboxListSection[], live: boolean) => {
     const kept = filterListSections(listed, listFilterApplied, Date.now(), heldRead, filterTagsOfRow, routineTest);
@@ -234,7 +233,7 @@ export function useListShown({ latest, projects, route, thread, threadRow, rowPa
 const noRows = (sections: readonly InboxListSection[]) => sections.every((section) => foldedBand(section.id) || section.threads.length === 0);
 
 /**
- * The list on screen, for Recent activity's view (listRecentView.ts): the sidebar's project, machine, agent and tag, as
+ * The list on screen, for its views (listViewSwitch.ts): the sidebar's project, machine, agent and tag, as
  * App names it for the filter (its `place`); null where no Inbox list shows (another page, Reviews, a Board card's thread).
  */
 export function listPlaceOf(route: Route): string | null {

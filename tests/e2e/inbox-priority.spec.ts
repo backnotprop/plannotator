@@ -62,7 +62,7 @@ const body = (page: Page) => page.locator('.ib-listcol .ib-lbody');
 const row = (page: Page, id: string) => body(page).locator(`[data-thread-id="${id}"]`);
 const place = (page: Page, id: string) => body(page).locator(`[data-priority-list] [data-thread-id="${id}"] [data-priority-place]`);
 async function priorityView(page: Page) {
-  // The page remembers its view: pressed again, the switch leaves it.
+  // Pressed again, the switch leaves the view.
   const to = page.locator('[data-view-switch-to="priority"]');
   await expect(to).toBeVisible();
   if ((await to.getAttribute('aria-pressed')) !== 'true') await to.click();

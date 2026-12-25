@@ -1,8 +1,7 @@
 /**
  * The list's views' words for a screen reader (listViewSwitch.ts; their bar is ViewSwitchBar.tsx): as Recent activity,
  * Not seen or Last sent turns on, a live region says the view's name (Recent activity's and Last sent's with their
- * quieter notes). Once per turn, not per redraw, and never for Not seen read back from the filter's cookie as the page
- * loads. Nothing is said as the list goes back to every thread.
+ * quieter notes). Once per turn, not per redraw. Nothing is said as the list goes back to every thread.
  */
 import { useEffect, useState } from 'react';
 import { recentViewTurn } from '../listRecentView';
