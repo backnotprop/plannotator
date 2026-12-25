@@ -2621,6 +2621,9 @@
             }
           ]
         },
+        "current_sha256": {
+          "type": "string"
+        },
         "sent_reply_id": {
           "anyOf": [
             {
@@ -4191,6 +4194,27 @@
       "additionalProperties": true,
       "x-source": "packages/core/inbox-types.ts"
     },
+    "InboxFilmSize": {
+      "type": "object",
+      "properties": {
+        "ref": {
+          "type": "string"
+        },
+        "width": {
+          "type": "number"
+        },
+        "height": {
+          "type": "number"
+        }
+      },
+      "required": [
+        "ref",
+        "width",
+        "height"
+      ],
+      "additionalProperties": true,
+      "x-source": "packages/core/inbox-types.ts"
+    },
     "InboxGridNudge": {
       "type": "object",
       "properties": {
@@ -5338,7 +5362,6 @@
         "holding",
         "landed",
         "new",
-        "priority",
         "quiet",
         "sent",
         "shipping",
@@ -5413,6 +5436,9 @@
         },
         "session_ended": {
           "type": "boolean"
+        },
+        "decide_key": {
+          "type": "string"
         },
         "unread": {
           "type": "boolean"
@@ -6560,6 +6586,12 @@
           "type": "array",
           "items": {
             "$ref": "#/$defs/InboxInlineImage"
+          }
+        },
+        "film_sizes": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/InboxFilmSize"
           }
         },
         "combine_left": {
@@ -8297,13 +8329,6 @@
         "project": {
           "type": "string"
         },
-        "pinned": {
-          "type": "boolean"
-        },
-        "by_person": {
-          "type": "boolean",
-          "const": true
-        },
         "since": {
           "type": "string"
         },
@@ -8354,7 +8379,6 @@
         "thread_id",
         "name",
         "project",
-        "pinned",
         "since",
         "why",
         "urgency",
@@ -10800,6 +10824,10 @@
             "created_at"
           ],
           "additionalProperties": true
+        },
+        "repos_pending": {
+          "type": "boolean",
+          "const": true
         },
         "subject": {
           "anyOf": [

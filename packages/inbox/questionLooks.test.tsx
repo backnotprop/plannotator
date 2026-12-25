@@ -44,7 +44,7 @@ describe.skipIf(!hasDom)('things to look at in a thread', () => {
     const clip = { id: 'img_clip', ref: 'shots/clip.mp4', name: 'clip.mp4', kind: 'video', size: 100 };
     const opened: string[] = [];
     const el = mount(
-      <MessageBody message={{ ...message, body, inline_images: [clip] } as unknown as InboxMessageWire} projectRoot={ROOT} onOpenAttachment={() => {}} onOpenInlineImage={(image) => opened.push(image.id)} onOpenUncapturedImage={() => opened.push('lightbox')} readOnly={false} answers={new Map()} onPick={() => {}} footerFor={() => null} />,
+      <MessageBody message={{ ...message, body, inline_images: [clip] } as unknown as InboxMessageWire} projectRoot={ROOT} onOpenAttachment={() => {}} onOpenInlineImage={(image) => opened.push(image.id)} readOnly={false} answers={new Map()} onPick={() => {}} footerFor={() => null} />,
     );
     const video = el.querySelector<HTMLVideoElement>('[data-question-seen-frame] video')!;
     expect(video).not.toBeNull();

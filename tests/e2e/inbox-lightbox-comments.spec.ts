@@ -166,10 +166,11 @@ for (const where of ['its own computer', 'a linked computer'] as const) {
     await expect(lightbox(page).locator('[data-region-box]')).toHaveCount(2);
     await lightbox(page).locator('[data-region-drawer-close]').click();
 
-    await expect(lightbox(page).locator('[data-region-box]')).toHaveText(['1', '2']);
+    await expect(lightbox(page).locator('[data-region-box]')).toHaveText([/^1/, /^2/]);
+    await lightbox(page).locator('[data-lightbox-more] > button').click();
     await lightbox(page).locator('[data-lightbox-open-viewer]').click();
     const viewer = page.locator('[data-attachment-pane].ib-full');
-    await expect(viewer.locator('[data-region-box]')).toHaveText(['1', '2']);
+    await expect(viewer.locator('[data-region-box]')).toHaveText([/^1/, /^2/]);
     await expect(pins(viewer)).toHaveCount(1);
     for (let i = 0; i < 3 && (await viewer.isVisible()); i++) await page.keyboard.press('Escape');
     await expect(viewer).toHaveCount(0);
@@ -187,6 +188,13 @@ for (const where of ['its own computer', 'a linked computer'] as const) {
     near(body, 'Pin 1', 'Show the fee before the total.', 1260, 296);
     expect(body).toMatch(/Region 2 · \d+ × \d+ px\nImage: .*checkout\.png\nRegion: x=\d+ y=\d+ w=\d+ h=\d+ \(of 1600×1000\)\n> Too dark\./);
     expect(body).not.toContain('Say what the button does');
+
+    // Sent, both keep their places on the picture.
+    await expect(async () => {
+      if (!(await lightbox(page).count())) await openLightbox(page);
+      await expect(lightbox(page).locator('[data-region-sent]')).toHaveCount(2, { timeout: 8000 });
+    }).toPass({ timeout: 40_000 });
+    await expect(lightbox(page).locator('[data-region-box]:not([data-region-sent])')).toHaveCount(0);
     expect(errors).toEqual([]);
     await page.context().close();
   });
@@ -247,10 +255,12 @@ test('a picture choice the Inbox did not keep has no Comment tool, the kept one 
   await context.close();
 });
 
-test('a phone: a tap pins the spot in the file viewer', async ({ browser }) => {
+test('a phone: a tap pins the spot in the file viewer, from the ⋯ of the lightbox', async ({ browser }) => {
   const sent = await send('phone');
   const { page, errors } = await open(browser, laptop, sent.thread_id, true);
   await picture(page).tap();
+  await lightbox(page).locator('[data-lightbox-more] > button').tap();
+  await lightbox(page).locator('[data-lightbox-open-viewer]').tap();
   const viewer = page.locator('[data-attachment-pane].ib-full');
   const spot = viewer.locator('[data-image-box]').first();
   await expect(spot).toBeEnabled();

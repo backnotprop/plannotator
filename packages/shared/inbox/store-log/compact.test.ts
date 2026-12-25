@@ -285,4 +285,50 @@ describe("compaction", () => {
     expect(digest(copy)).not.toBe(digest(dataDir));
     expect(digest(copyOf(dataDir))).toBe(digest(dataDir));
   }, 60_000);
+
+  test("the digest tells two Inboxes apart exactly where their reads differ", () => {
+    const { dataDir, now } = world(31, 200);
+    const read = (dir: string) => {
+      const store = InboxStore.open(dir, { now });
+      return { whole: everyRead(store, { sessions: SESSIONS, bytes: false }), digest: everyReadDigest(store, { sessions: SESSIONS, bytes: false }) };
+    };
+    const all = read(dataDir);
+    const copy = copyOf(dataDir);
+    let same = 0;
+    let differ = 0;
+    const projects = join(copy, "inbox", "projects");
+    for (const file of readdirSync(projects).map((key) => join(projects, key, "messages.jsonl")).filter((path) => existsSync(path))) {
+      const text = readFileSync(file, "utf8");
+      const lines = text.trimEnd().split("\n");
+      for (let at = 0; at < lines.length; at += Math.ceil(lines.length / 12)) {
+        writeFileSync(file, `${lines.filter((_, i) => i !== at).join("\n")}\n`);
+        const without = read(copy);
+        const equal = Bun.deepEquals(without.whole, all.whole);
+        expect(without.digest === all.digest).toBe(equal);
+        if (equal) same++;
+        else differ++;
+      }
+      writeFileSync(file, text);
+    }
+    expect(same).toBeGreaterThan(0);
+    expect(differ).toBeGreaterThan(0);
+  }, 60_000);
+
+  // Every session's whole read of a long thread held at once took gigabytes (#6398).
+  test("the digest is done with one session's read of a thread before it makes the next", () => {
+    const { store } = world(5, 60);
+    const steps: string[] = [];
+    const agentThread = store.agentThread.bind(store);
+    store.agentThread = (id, session) => {
+      const thread = agentThread(id, session);
+      steps.push("made");
+      return thread && { ...thread, get messages() {
+        steps.push("read");
+        return thread.messages;
+      } };
+    };
+    const thread = store.threadIds().find((id) => store.thread(id))!;
+    everyReadDigest(store, { sessions: [], threadSessions: (id) => (id === thread ? SESSIONS : []), bytes: false });
+    expect(steps).toEqual(SESSIONS.flatMap(() => ["made", "read"]));
+  });
 });

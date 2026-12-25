@@ -23,7 +23,7 @@ import { expect, test, type Browser, type BrowserContext, type Page } from './in
 import { existsSync, mkdirSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import { removeInboxScratch } from './inbox-scratch';
-import { openFullScreenFile, openRoute, seedControlsWorld, type ControlsWorld } from './inbox-window-controls-world';
+import { openFullScreenFile, openInViewer, openRoute, seedControlsWorld, type ControlsWorld } from './inbox-window-controls-world';
 
 const repo = resolve(__dirname, '../..');
 const binary = resolve(process.env.PLANNOTATOR_E2E_BINARY ?? join(repo, '.local/plannotator'));
@@ -327,7 +327,7 @@ test('a thread alone at the left edge: its header clears the width', async () =>
   expect((await controlsThatDrag(page)).dragging).toEqual([]);
 
   // A file covers its thread there, as a layer: it clears the height.
-  await page.locator('.ib-att-t').first().click();
+  await openInViewer(page);
   await page.locator('.pn-inbox[data-stack~="file"] .ib-view.ib-full').waitFor();
   expect(await top(page, '.ib-view.ib-full .ib-vbody')).toBeGreaterThanOrEqual(H);
   expect((await controlsThatDrag(page)).dragging).toEqual([]);
@@ -336,7 +336,7 @@ test('a thread alone at the left edge: its header clears the width', async () =>
 
 test('a file beside its thread: the thread holds the edge, the file stays where it was', async () => {
   await openRoute(page, world, `#thread=${world.picture}`, 'collapsed');
-  await page.locator('.ib-att-t').first().click();
+  await openInViewer(page);
   // A picture opens in full screen; the thread comes back beside it with Side by side.
   await chooseSideBySide(page);
   await page.locator('.ib-view:not(.ib-full) .ib-vbody').waitFor();

@@ -74,6 +74,8 @@ export interface FakeClaudeStreamConfig {
   background?: { ms: number } | null;
   /** A process started before this moment (ms) holds a sign-in boat revoked: its turns fail as Claude Code's do then. */
   revokedBefore?: number | null;
+  /** `false`: a message refused for the sign-in as its turn began is not kept in the conversation (what a real refusal leaves is not known); `"queued"`: kept as one taken into a running turn is. */
+  revokedKeeps?: boolean | "queued";
   /** The login's limit refuses every turn (`startedBefore`: of a process started before then, ms). `keeps`: the message stays in the conversation. */
   limit?: { text: string; resetsAt?: number; keeps: boolean; startedBefore?: number } | null;
   /** After each turn's `result`, a background agent's line (`parent_tool_use_id` set), as one might stream between turns. */
@@ -210,7 +212,13 @@ async function turn({ text, uuid }) {
   let first = words.split("\n")[0].slice(0, 60);
   if (cut && !cut.own) ({ first, replyTo } = cut);
   const limit = c.limit && (!c.limit.startedBefore || startedAt < c.limit.startedBefore) ? c.limit : null;
-  if (!limit || limit.keeps) saysTo(text, uuid);
+  if (c.revokedKeeps === false && c.revokedBefore && startedAt < c.revokedBefore) {
+    if (!fs.existsSync(transcript)) fs.rmSync(path.join(sessions, session), { force: true });
+    out({ type: "assistant", message: { role: "assistant", model: "<synthetic>", content: [{ type: "text", text: REVOKED }] }, error: "authentication_failed", parent_tool_use_id: null });
+    return out({ type: "result", subtype: "success", is_error: true, result: REVOKED, num_turns: 1 });
+  }
+  if (c.revokedKeeps === "queued") fs.mkdirSync(path.dirname(transcript), { recursive: true }), fs.appendFileSync(transcript, JSON.stringify({ parentUuid: null, type: "attachment", attachment: { type: "queued_command", prompt: text }, uuid, sessionId: session }) + "\n");
+  else if (!limit || limit.keeps) saysTo(text, uuid);
   if (limit) {
     if (limit.keeps) cutOff(cut || { first, replyTo });
     else if (!fs.existsSync(transcript)) fs.rmSync(path.join(sessions, session), { force: true });
@@ -368,7 +376,7 @@ export async function until<T>(what: string, check: () => T | null | undefined |
 }
 
 /** What both fakes play, in the local fake's terms (its `prompts`, `workMs`, `hold`, `apiError`). */
-export type ClaudeWorldConfig = Pick<FakeClaudeConfig, "workMs" | "hold" | "apiError"> & { prompts?: FakeClaudeStreamPrompt[] } & Pick<FakeClaudeStreamConfig, "background" | "revokedBefore" | "subAgentAfter" | "limit">;
+export type ClaudeWorldConfig = Pick<FakeClaudeConfig, "workMs" | "hold" | "apiError"> & { prompts?: FakeClaudeStreamPrompt[] } & Pick<FakeClaudeStreamConfig, "background" | "revokedBefore" | "revokedKeeps" | "subAgentAfter" | "limit">;
 
 export interface ClaudeWorldOptions {
   onBoat: boolean;
@@ -381,6 +389,7 @@ export interface ClaudeWorldOptions {
   signInTries?: readonly number[];
   /** The engine's clock (the run line's "silent"). */
   now?: () => number;
+  boatLinked?: () => boolean;
   cleanup: (undo: () => void | Promise<void>) => void;
 }
 
@@ -464,7 +473,11 @@ export async function claudeWorld(options: ClaudeWorldOptions) {
     log: () => {},
     selfCommand: [process.execPath, hook],
     runSteps,
-    lookAgain: () => void wake.sweep(),
+    lookAgain: (started) => {
+      if (started) wake.startedAgain(started);
+      void wake.sweep();
+    },
+    ...(options.boatLinked ? { boatLinked: options.boatLinked } : {}),
     ...(options.now ? { now: options.now } : {}),
     boat: (launchDir) => createLaunchBoat({ calls: { key: FAKE_BOAT_KEY, fetch: boat.fetch, streams, wait }, fleet, launchDir, ...(options.work ? { work: options.work } : {}), tools, ...(options.signInTries ? { signInTries: options.signInTries } : {}), home: (id) => boat.machines.get(id)!.home }),
   });
@@ -480,6 +493,7 @@ export async function claudeWorld(options: ClaudeWorldOptions) {
     launched: () => new Set(store.launchedRoots().filter((m) => m.launch?.agent === "claude-code" && m.launch.boat && !m.launch.deleted_at && m.to?.host === "claude-code").map((m) => m.to!.session)),
     agent: { host: "claude-code", name: "Claude Code", claimDir: "claude-boat-deliver" },
     confirms: true,
+    ...(options.now ? { now: options.now } : {}),
     log: () => {},
   });
   wake = makeWake();

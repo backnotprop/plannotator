@@ -59,10 +59,32 @@ export interface DecisionWatch {
   /** The reads sent and the newest one applied (keptRead.ts): an answer older than the one applied is dropped. */
   sent?: number;
   applied?: number;
+  /** Fresh reads on their way, and whether the last one failed or was behind (keptRead.ts). */
+  freshOut: number;
+  freshOwed: boolean;
+  /** The newest read that failed or was behind. */
+  failed: number;
+  /** The key a thread's row has now (`decideKeyOf`); null: no row here, so only a record says its decisions moved. */
+  keyOf?: (threadId: string) => string | null;
+  /** The key each thread had as the last read of its decisions went out. */
+  readAt: Map<string, string | null>;
+  /** Told as each read ends: not `whole` when it failed or had only what a linked computer last gave, so it is owed again. */
+  ended?: (whole: boolean) => void;
+}
+
+/** A decisions read that failed or was behind goes again after this, twice as long each time up to the most. */
+export const DECISIONS_RETRY_MS = 5_000;
+export const DECISIONS_RETRY_MOST_MS = 60_000;
+
+/** Moves only when a decision of the thread does (`decide_key`), "" with none. An older linked computer's row: with any news of an asking thread. */
+export function decideKeyOf(row: Pick<InboxListRow, 'decide_key' | 'questions' | 'last_at'>): string {
+  if (row.decide_key !== undefined) return row.decide_key;
+  const { open, picked, staged } = row.questions;
+  return open || picked || staged ? [row.last_at, open, picked, staged].join('/') : '';
 }
 
 export function newDecisionWatch(): DecisionWatch {
-  return { on: false, threads: new Set(), workers: new Map(), counts: new Map(), readFor: new Set() };
+  return { on: false, threads: new Set(), workers: new Map(), counts: new Map(), readFor: new Set(), readAt: new Map(), freshOut: 0, freshOwed: false, failed: 0 };
 }
 
 /**

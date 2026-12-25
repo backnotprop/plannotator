@@ -35,7 +35,7 @@ export function farWakeItem(wake: FarWake): InboxMessage {
     // thread's computer's own cloud wake does (inbox-cloud-wake.ts `wakeItem`). Ship's note goes with its body alone there,
     // so here too.
     body: wake.command.moved && wake.command.notice && wake.command.notice !== SHIP_NOTE_WAKE_INSTRUCTION ? `${wake.command.notice}\n\n${wake.command.body}` : wake.command.body,
-    created_at: wake.received_at,
+    created_at: wake.written_at ?? wake.received_at,
     resolved_at: null,
     idempotency_key: null,
     tags: [{ host: wake.host, session: wake.session, wakes: true, ...(wake.command.handed_away ? { handed_away: true } : {}), ...delivered }],

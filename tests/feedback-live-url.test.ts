@@ -49,10 +49,11 @@ describe("the live feedback Worker is out of reach of tests", () => {
     const drives =
       /data-feedback-|data-dialog="feedback"|data-dialog=\\?"feedback|ib-fbk|\/api\/inbox\/feedback|sendFeedback\(|runFeedbackCommand\(|(?:index\.ts|entry|plannotator|bin)["'`)]*\s*,\s*["']feedback["']/;
     const names = /PLANNOTATOR_FEEDBACK_URL|feedbackUrl|globalThis\.fetch\s*=/;
-    const self = relative(repoRoot, import.meta.path);
+    // siblingRules lists the stylesheets' selectors, the dialog's among them, and opens nothing.
+    const drivesNothing = [relative(repoRoot, import.meta.path), "packages/ui/siblingRules.test.ts"];
     const driving = files()
       .map((file) => ({ file: relative(repoRoot, file), text: readFileSync(file, "utf-8") }))
-      .filter(({ file, text }) => file !== self && drives.test(text));
+      .filter(({ file, text }) => !drivesNothing.includes(file) && drives.test(text));
     // The guard sees the feedback tests themselves (it cannot pass on an empty set).
     expect(driving.map((d) => d.file)).toEqual(expect.arrayContaining(["apps/hook/server/feedback-command.test.ts", "packages/server/inbox-feedback.test.ts", "packages/inbox/feedbackDialog.test.tsx"]));
     expect(driving.filter(({ text }) => !names.test(text)).map((d) => d.file)).toEqual([]);

@@ -1,8 +1,7 @@
 /**
- * The person's Priority in the store: a file outside the event log. What can
- * regress: an add or remove writing a store line or moving a row's section,
- * an Undo not writing back the first time of an add, an archive leaving the
- * add in place, the file outliving a deleted thread across a restart, and a
+ * The Priority ranking in the store: a file outside the event log. What can
+ * regress: a Clear or its Undo writing a store line or moving a row's section,
+ * an Undo not writing back what was there, the file outliving a deleted thread across a restart, and a
  * newer or unreadable file being written over. The property runs a store with
  * Priority beside a twin that never uses it.
  */
@@ -30,7 +29,7 @@ function open(now?: () => Date) {
 const agent = (session: string) => ({ kind: "agent" as const, host: "claude-code", session, name: "Claude Code" });
 const ASK = ":::question\nWhich index?\n\n- [ ] Pagefind\n- [ ] Orama\n:::";
 const file = (dir: string) => join(dir, "inbox", "priority.json");
-const added = (store: InboxStore) => store.priorities().threads.map((e) => e.thread_id);
+const cleared = (store: InboxStore) => store.priorities().off.map((e) => e.thread_id);
 
 function code(fn: () => unknown): string {
   try {
@@ -42,8 +41,8 @@ function code(fn: () => unknown): string {
   return "ok";
 }
 
-describe("the person's Priority in the store", () => {
-  test("add keeps its first time, remove answers it, and the Undo writes exactly that back", () => {
+describe("the Priority file in the store", () => {
+  test("Clear keeps out what an agent ranked, its Undo puts exactly that back, and an older window's Add lets agents rank again; no mark is written", () => {
     let clock = Date.parse("2026-11-12T10:00:00.000Z");
     const { dir, store, project } = open(() => new Date((clock += 60_000)));
     const a = store.sendMessage({ project_id: project.id, author: agent("ses_a"), body: "Ship the rate-limit change?" }).message;
@@ -51,76 +50,55 @@ describe("the person's Priority in the store", () => {
     let told = 0;
     store.onPriorityChange(() => told++);
     const cursor = store.cursor();
+    const none = { at: null, off_at: null };
 
-    expect(store.setPriority(a.thread_id, true)).toEqual({ at: null, off_at: null });
-    const first = store.priorities().threads[0]!.at;
-    expect(store.setPriority(a.thread_id, true)).toEqual({ at: first, off_at: null });
-    expect(store.priorities().threads[0]!.at).toBe(first);
-    expect(told).toBe(1);
-
-    expect(JSON.parse(readFileSync(file(dir), "utf8"))).toEqual({ v: 1, threads: [{ thread_id: a.thread_id, at: first, by_person: true }], off: [] });
-    expect(statSync(file(dir)).mode & 0o777).toBe(0o600);
-
-    const before = store.setPriority(a.thread_id, false);
-    expect(before).toEqual({ at: first, off_at: null });
-    expect(added(store)).toEqual([]);
+    // Nothing ranked: neither act writes anything.
+    expect([store.setPriority(a.thread_id, true), store.setPriority(a.thread_id, false), told]).toEqual([none, none, 0]);
     expect(existsSync(file(dir))).toBe(false);
 
-    expect(store.restorePriority(a.thread_id, before)).toEqual({ at: null, off_at: null });
-    expect(store.priorities().threads).toEqual([{ thread_id: a.thread_id, at: first, by_person: true }]);
+    store.rankPriority(a.thread_id, { why: "w" });
+    expect(store.setPriority(a.thread_id, false)).toEqual(none);
+    expect([cleared(store), store.ranked(a.thread_id)]).toEqual([[a.thread_id], false]);
+    expect(code(() => store.rankPriority(a.thread_id, { why: "w" }))).toBe("priority_taken_out");
+    expect(statSync(file(dir)).mode & 0o777).toBe(0o600);
+    const off = store.restorePriority(a.thread_id, none);
+    expect(store.ranked(a.thread_id)).toBe(true);
+    store.restorePriority(a.thread_id, off);
+    expect(InboxStore.open(dir).ranked(a.thread_id)).toBe(false);
+    expect(store.setPriority(a.thread_id, true)).toEqual(off);
+    expect([store.ranked(a.thread_id), store.priorities().threads]).toEqual([true, []]);
     // None of it is a store line.
     expect(store.cursor()).toBe(cursor);
 
-    // A reply is not a thread; an unknown id and a bad restore are refused.
+    // A reply is not a thread; an unknown id, an archived thread and a bad restore are refused.
     expect(code(() => store.setPriority(reply.id, true))).toBe("thread_not_found");
     expect(code(() => store.setPriority("msg_01K70000000000000000000099", true))).toBe("thread_not_found");
-    for (const bad of [null, "x", { at: "soon", off_at: null }, { at: null }, [first, null]]) expect(code(() => store.restorePriority(a.thread_id, bad))).toBe("validation_error");
-  });
-
-  test("an archive drops the person's add; an archived thread takes no new add; a reply keeps it", () => {
-    const { store, project } = open();
-    const a = store.sendMessage({ project_id: project.id, author: agent("ses_a"), body: ASK }).message;
-    store.setPriority(a.thread_id, true);
-    const first = store.priorities().threads[0]!.at;
-    store.sendReply(a.id, { idempotency_key: "k1", words: "Pagefind." });
-    expect(added(store)).toEqual([a.thread_id]);
-
-    let told = 0;
-    store.onPriorityChange(() => told++);
+    for (const bad of [null, "x", { at: "soon", off_at: null }, { at: null }, [off.off_at, null]]) expect(code(() => store.restorePriority(a.thread_id, bad))).toBe("validation_error");
     store.resolveThread(a.id, true, "person");
-    expect(added(store)).toEqual([]);
-    expect(told).toBe(1);
     expect(code(() => store.setPriority(a.thread_id, true))).toBe("thread_resolved");
-
-    // Archive's Undo: unarchive, then the add comes back with its first time.
-    store.resolveThread(a.id, false, "person");
-    store.restorePriority(a.thread_id, { at: first, off_at: null });
-    expect(store.priorities().threads).toEqual([{ thread_id: a.thread_id, at: first, by_person: true }]);
-
-    // An agent's resolve_message ends it too.
-    store.resolveThread(a.id, true, "agent");
-    expect(added(store)).toEqual([]);
   });
 
   test("a deleted thread's entry is pruned at the next load (a restart included), and the listeners hear it", () => {
     const { dir, store, project } = open();
     const a = store.sendMessage({ project_id: project.id, author: agent("ses_a"), body: "One" }).message;
     const b = store.sendMessage({ project_id: project.id, author: agent("ses_b"), body: "Two" }).message;
-    store.setPriority(a.thread_id, true);
-    store.setPriority(b.thread_id, true);
+    for (const m of [a, b]) {
+      store.rankPriority(m.thread_id, { why: "w" });
+      store.setPriority(m.thread_id, false);
+    }
     let told = 0;
     store.onPriorityChange(() => told++);
     store.deleteThread(a.thread_id);
-    expect(added(store)).toEqual([b.thread_id]);
+    expect(cleared(store)).toEqual([b.thread_id]);
     expect(told).toBe(1);
 
     // An entry for a thread this store never had (a file from an older run) goes at open, and the file is written back.
     const raw = JSON.parse(readFileSync(file(dir), "utf8"));
-    raw.threads.push({ thread_id: "msg_01K70000000000000000000099", at: "2026-11-01T00:00:00.000Z" });
+    raw.off.push({ thread_id: "msg_01K70000000000000000000099", at: "2026-11-01T00:00:00.000Z" });
     writeFileSync(file(dir), JSON.stringify(raw));
     const again = InboxStore.open(dir);
-    expect(added(again)).toEqual([b.thread_id]);
-    expect(JSON.parse(readFileSync(file(dir), "utf8")).threads.map((e: { thread_id: string }) => e.thread_id)).toEqual([b.thread_id]);
+    expect(cleared(again)).toEqual([b.thread_id]);
+    expect(JSON.parse(readFileSync(file(dir), "utf8")).off.map((e: { thread_id: string }) => e.thread_id)).toEqual([b.thread_id]);
   });
 
   test("a newer priority.json is refused and kept; an unreadable one is moved aside, never wiped", () => {
@@ -128,21 +106,22 @@ describe("the person's Priority in the store", () => {
     const a = store.sendMessage({ project_id: project.id, author: agent("ses_a"), body: "One" }).message;
     const newer = JSON.stringify({ v: 2, threads: [{ thread: "x" }] });
     writeFileSync(file(dir), newer);
-    expect(code(() => store.setPriority(a.thread_id, true))).toBe("priority_newer");
+    expect(code(() => store.rankPriority(a.thread_id, { why: "w" }))).toBe("priority_newer");
     expect(readFileSync(file(dir), "utf8")).toBe(newer);
 
     const bytes = '{"v":1,"threads":[';
     writeFileSync(file(dir), bytes);
-    store.setPriority(a.thread_id, true);
+    store.rankPriority(a.thread_id, { why: "w" });
     const aside = readdirSync(join(dir, "inbox")).filter((n) => n.startsWith("priority.json.unreadable-"));
     expect(aside).toHaveLength(1);
     expect(readFileSync(join(dir, "inbox", aside[0]!), "utf8")).toBe(bytes);
-    expect(added(store)).toEqual([a.thread_id]);
+    expect(store.ranked(a.thread_id)).toBe(true);
   });
 
   test("property: Priority never changes a row, a section, a question, a read or the cursor", () => {
     type Op =
       | { kind: "send"; session: number; ask: boolean; name: number | null }
+      | { kind: "rank"; thread: number }
       | { kind: "add"; thread: number }
       | { kind: "remove"; thread: number }
       | { kind: "undo"; thread: number }
@@ -150,6 +129,7 @@ describe("the person's Priority in the store", () => {
       | { kind: "resolve"; thread: number };
     const op: fc.Arbitrary<Op> = fc.oneof(
       fc.record({ kind: fc.constant("send" as const), session: fc.nat(3), ask: fc.boolean(), name: fc.option(fc.nat(2), { nil: null }) }),
+      fc.record({ kind: fc.constant("rank" as const), thread: fc.nat(12) }),
       fc.record({ kind: fc.constant("add" as const), thread: fc.nat(12) }),
       fc.record({ kind: fc.constant("remove" as const), thread: fc.nat(12) }),
       fc.record({ kind: fc.constant("undo" as const), thread: fc.nat(12) }),
@@ -193,12 +173,13 @@ describe("the person's Priority in the store", () => {
           // Priority runs on one store only.
           const id = threads[0]![step.thread];
           if (!id) continue;
+          if (step.kind === "rank") code(() => withPriority.store.rankPriority(id, { why: "w" }));
           if (step.kind === "add") code(() => lastBefore.set(id, withPriority.store.setPriority(id, true)));
           if (step.kind === "remove") lastBefore.set(id, withPriority.store.setPriority(id, false));
           if (step.kind === "undo" && lastBefore.has(id)) withPriority.store.restorePriority(id, lastBefore.get(id));
           expect(withPriority.store.cursor()).toBe(cursorBefore);
           expect(view(withPriority.store, threads[0]!)).toEqual(view(twin.store, threads[1]!));
-          const ids = added(withPriority.store);
+          const ids = cleared(withPriority.store);
           expect(new Set(ids).size).toBe(ids.length);
         }
         expect(view(withPriority.store, threads[0]!)).toEqual(view(twin.store, threads[1]!));

@@ -36,7 +36,7 @@ const { useGridOn } = (hasDom ? await import('./gridOn') : {}) as typeof import(
 if (hasDom) await (await import('./gridPart')).GridPart.preload();
 const { forgetGridSeen } = (hasDom ? await import('./gridSeen') : {}) as typeof import('./gridSeen');
 const { gridHeard } = (hasDom ? await import('./gridOn') : {}) as typeof import('./gridOn');
-const { listGridAsked } = (hasDom ? await import('../listRead') : {}) as typeof import('../listRead');
+const { listGridAsked } = (hasDom ? await import('../listAsked') : {}) as typeof import('../listAsked');
 const { setInboxAgents } = (hasDom ? await import('../agentsList') : {}) as typeof import('../agentsList');
 const { putList } = (hasDom ? await import('../data/queries/list') : {}) as typeof import('../data/queries/list');
 const { TOUCH_QUERY } = (hasDom ? await import('../phone') : {}) as typeof import('../phone');

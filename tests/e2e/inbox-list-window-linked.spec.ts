@@ -87,6 +87,18 @@ for (const from of ['Studio', 'MacBook'] as const) test(`from ${from}, both comp
     await expect.poll(() => total(page)).toBe(before - 1);
     await expect.poll(async () => (await read<{ sections: { threads: { thread_id: string }[] }[] }>(other, '/api/inbox/threads?archived=exclude')).sections.some((s) => s.threads.some((t) => t.thread_id === gone.id))).toBe(false);
 
+    // A row high in the view, archived over there: the rows above it stay and the next one comes up.
+    await page.mouse.move(90, 14);
+    await page.waitForTimeout(400);
+    rows = await inView(page);
+    const at = rows.findIndex(({ words }, i) => i >= 2 && words.includes(`${otherName} `));
+    await agent.resolve(rows[at]!.id);
+    await expect(body(page).locator(`[data-row="${rows[at]!.id}"]`)).toHaveCount(0, { timeout: 20_000 });
+    await page.waitForTimeout(400);
+    const kept = await inView(page);
+    expect(kept.slice(0, at).map(({ id, top }) => [id, top])).toEqual(rows.slice(0, at).map(({ id, top }) => [id, top]));
+    expect([kept[at]!.id, kept[at]!.top]).toEqual([rows[at + 1]!.id, rows[at]!.top]);
+
     // News from the other computer while reading here, then at the top.
     await page.mouse.move(90, 14);
     await page.waitForTimeout(400);

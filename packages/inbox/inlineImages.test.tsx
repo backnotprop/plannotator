@@ -17,6 +17,7 @@ import type { InboxInlineImage, InboxMessageWire } from '@plannotator/core/inbox
 import { resetImageSrcResolver, setImageSrcResolver } from '@plannotator/ui/components/ImageThumbnail';
 import { inboxImageSrcResolver, inlineImageRefFromSrc, fitMessageImageElement } from './images';
 import { noteThreadMarks } from './data/artifactMarks';
+import { forgetFilmSizesInMemory } from './parts/MessageBody/filmPlace';
 
 const hasDom = typeof document !== 'undefined';
 const { MessageBody } = (hasDom ? await import('./components/Thread') : {}) as typeof import('./components/Thread');
@@ -123,7 +124,11 @@ test('the src the body drew reads back to the ref as written, only for that mess
 });
 
 const lightbox = () => document.querySelector<HTMLElement>('[data-image-lightbox]');
-const openInViewer = () => document.querySelector<HTMLButtonElement>('[data-lightbox-open-viewer]');
+/** The lightbox's ⋯, then Open in viewer (absent: the row is not there). */
+const openInViewer = async () => {
+  await act(async () => document.querySelector<HTMLButtonElement>('[data-lightbox-more] > button')!.click());
+  return document.querySelector<HTMLButtonElement>('[data-lightbox-open-viewer]');
+};
 async function escape() {
   await act(async () => {
     document.activeElement!.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true }));
@@ -149,7 +154,7 @@ test.skipIf(!hasDom)("a click, Enter or Space on a picture opens the lightbox ov
   await act(async () => img('B').click());
   expect(lightbox()!.getAttribute('aria-label')).toBe('B, image 1 of 3');
   expect(opened).toEqual([]);
-  await act(async () => openInViewer()!.click());
+  { const row = await openInViewer(); await act(async () => row!.click()); }
   expect(opened.map((i) => i.id)).toEqual([B.id]);
   expect(lightbox()).toBeNull();
   await act(async () => img('C').click());
@@ -159,7 +164,9 @@ test.skipIf(!hasDom)("a click, Enter or Space on a picture opens the lightbox ov
   // Not captured yet: in the set, with no Open in viewer.
   await act(async () => img('gone').click());
   expect(lightbox()!.getAttribute('aria-label')).toBe('gone, image 3 of 3');
-  expect(openInViewer()).toBeNull();
+  expect(await openInViewer()).toBeNull();
+  // The ⋯ list first, then the lightbox.
+  await escape();
   await escape();
   for (const key of ['Enter', ' ']) {
     await act(async () => {
@@ -194,7 +201,7 @@ test.skipIf(!hasDom)('a captured picture wider than 1600 loads as a smaller copy
   // The copy is still the captured picture: Open in viewer opens its record (the viewer shows the original).
   expect(img('wide').getAttribute('data-inline-image')).toBe(wide.id);
   await act(async () => img('wide').click());
-  await act(async () => openInViewer()!.click());
+  { const row = await openInViewer(); await act(async () => row!.click()); }
   expect(opened.map((i) => i.id)).toEqual([wide.id]);
   // The agent wrote other bytes at that path: once a read of the thread's files says so, the address names them (a
   // browser that kept the sent bytes for good never draws them for it again); back to the sent bytes, the sent hash.
@@ -277,7 +284,7 @@ test.skipIf(!hasDom)('a very long picture shows its top with "Show all", a butto
   // A click on the picture still opens it.
   await act(async () => img.click());
   expect(lightbox()!.getAttribute('aria-label')).toBe('The whole cart page');
-  await act(async () => openInViewer()!.click());
+  { const row = await openInViewer(); await act(async () => row!.click()); }
   expect(opened.map((i) => i.id)).toEqual([PAGE_SHOT.id]);
   // It stays open until the person closes it.
   await act(async () => window.dispatchEvent(new Event('resize')));
@@ -382,12 +389,12 @@ test.skipIf(!hasDom)('a sound or a video the body shows is a native player in pl
   expect(video.hasAttribute('autoplay')).toBe(false);
 });
 
-test.skipIf(!hasDom)('a video the Inbox keeps has "Open" under its player, into the viewer; before its record lands it has none, and a click on the player opens nothing', async () => {
+test.skipIf(!hasDom)('a video the Inbox keeps has "Open" under its player, into the lightbox; before its record lands it has none, and a click on the player opens nothing', async () => {
   const opened: InboxInlineImage[] = [];
   const body = ['The walkthrough:', '', '![Walkthrough](media/walkthrough.webm)', '', 'Listen: ![Standup](media/standup.wav)'].join('\n');
   await render(body, [B], opened);
-  // Not captured yet: the player only.
-  expect(host!.querySelectorAll('[data-ib-media-open]')).toHaveLength(0);
+  // Not captured yet: the button's place, nothing to press.
+  expect(host!.querySelectorAll('[data-ib-media-open]:not([data-waiting])')).toHaveLength(0);
 
   const film: InboxInlineImage = { ...image('att_01K7FFFFFFFFFFFFFFFFFFFFFF', 'media/walkthrough.webm'), kind: 'video', media_type: 'video/webm' };
   await redraw(body, [B, film], opened);
@@ -401,16 +408,47 @@ test.skipIf(!hasDom)('a video the Inbox keeps has "Open" under its player, into 
   expect(button.getAttribute('aria-label')).toBe('Open walkthrough.webm');
   expect(button.getAttribute('data-label')).toBe('Open');
   // The sound has no record: no button.
-  expect(host!.querySelectorAll('[data-ib-media-open]')).toHaveLength(1);
+  expect(host!.querySelectorAll('[data-ib-media-open]:not([data-waiting])')).toHaveLength(1);
 
   await act(async () => video.click());
   expect(opened).toEqual([]);
   await act(async () => button.click());
-  expect(opened.map((record) => record.id)).toEqual([film.id]);
+  expect(document.querySelector('[data-image-lightbox]')!.getAttribute('aria-label')).toStartWith('walkthrough.webm');
+  expect(opened).toEqual([]);
+  await act(async () => document.querySelector<HTMLButtonElement>('[data-lightbox-close]')!.click());
   // Across a redraw: one button, still under its player.
   await redraw(body, [B, film], opened);
-  expect(host!.querySelectorAll('[data-ib-media-open]')).toHaveLength(1);
+  expect(host!.querySelectorAll('[data-ib-media-open]:not([data-waiting])')).toHaveLength(1);
   expect(host!.querySelector('video[data-inline-media]')!.nextElementSibling!.hasAttribute('data-ib-media-open')).toBe(true);
+});
+
+// Regresses: the film's box grows when its size arrives, under a press on "Open" and with the text below it.
+test.skipIf(!hasDom)('a film has its place from the first draw, keeps it when its own size arrives, and has the right one the next time', async () => {
+  window.localStorage.clear();
+  forgetFilmSizesInMemory();
+  const body = '![Walkthrough](media/walkthrough.webm)\n\nAfter it.';
+  const film: InboxInlineImage = { ...image('att_01K7FFFFFFFFFFFFFFFFFFFFFF', 'media/walkthrough.webm'), kind: 'video', media_type: 'video/webm' };
+  const player = () => host!.querySelector<HTMLVideoElement>('video[data-inline-media]')!;
+  const place = () => [player().style.getPropertyValue('--ib-nw'), player().style.getPropertyValue('--ib-nh'), player().getAttribute('data-ib-fit')];
+  const again = async (records: InboxInlineImage[]) => {
+    act(() => root!.unmount());
+    host!.remove();
+    await render(body, records, []);
+  };
+
+  await render(body, [{ ...film, width: 1280, height: 720 }], []);
+  expect(place()).toEqual(['1280', '720', '']);
+
+  await again([film]);
+  expect(place()).toEqual(['16', '9', 'unknown']);
+  Object.defineProperties(player(), { videoWidth: { value: 600 }, videoHeight: { value: 800 } });
+  await act(async () => void player().dispatchEvent(new Event('loadedmetadata')));
+  await redraw(body, [film], []);
+  expect(place()).toEqual(['16', '9', 'unknown']);
+
+  forgetFilmSizesInMemory();
+  await again([film]);
+  expect(place()).toEqual(['600', '800', '']);
 });
 
 test.skipIf(!hasDom)('a raw <img> naming a sound or a video draws the player in place, the same element across a redraw; one that fails to load is the chip', async () => {

@@ -1026,20 +1026,6 @@
       }
     },
     {
-      "action": "priority-add",
-      "made": 5,
-      "held": 0,
-      "held_on": [],
-      "refused": 0,
-      "refusal": null,
-      "detail": null,
-      "toast": {
-        "icon": "check",
-        "lead": "Added 5 threads to Priority",
-        "phoneLead": "Added 5 to Priority"
-      }
-    },
-    {
       "action": "priority-remove",
       "made": 1,
       "held": 0,
@@ -1049,8 +1035,8 @@
       "detail": null,
       "toast": {
         "icon": "check",
-        "lead": "Removed 1 thread from Priority",
-        "phoneLead": "Removed 1 from Priority"
+        "lead": "Cleared the ranking of 1 thread",
+        "phoneLead": "Cleared the ranking of 1"
       }
     }
   ],

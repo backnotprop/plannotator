@@ -757,9 +757,9 @@ export const InlineMarkdown: React.FC<{
     // Where `remaining` starts in `text`.
     const at = text.length - remaining.length;
     // HTML comments: skip entirely — they should be invisible per CommonMark.
-    // The parser doesn't recognize <!-- --> as a block-level construct, so
-    // comments inside paragraphs land here. Without this, path detection
-    // would linkify paths inside comments.
+    // The parser makes no block of its own for <!-- -->: it keeps a comment
+    // whole in the block it is in, so every one lands here. Without this, path
+    // detection would linkify paths inside comments.
     let match = scan.comment(at);
     if (match) {
       remaining = remaining.slice(match[0].length);

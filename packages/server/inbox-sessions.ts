@@ -74,7 +74,8 @@ export function runsOnOf(value: unknown): InboxRunsOn | null {
   return { provider, name: shown || provider, signed_in: signed_in === true };
 }
 
-export function effortLevelOf(value: unknown): string | null {
+export function effortLevelOf(value: unknown, host: string | null): string | null {
+  if (host === "pi" && (value === "off" || value === "minimal")) return value;
   return typeof value === "string" && (INBOX_EFFORT_LEVELS as readonly string[]).includes(value) ? value : null;
 }
 
@@ -842,7 +843,7 @@ export function createInboxLiveSessions(options: {
     entry.plugin = parseLoadedPlugin(body.plugin);
     entry.engine = parseEngine(body.engine);
     entry.model = modelIdOf(body[INBOX_MODEL_POLL_FIELD]);
-    entry.effort = effortLevelOf(body[INBOX_EFFORT_POLL_FIELD]);
+    entry.effort = effortLevelOf(body[INBOX_EFFORT_POLL_FIELD], host);
     entry.context = contextPercentOf(body[INBOX_CONTEXT_POLL_FIELD]);
     entry.runsOn = runsOnOf(body[INBOX_RUNS_ON_POLL_FIELD]);
     if (typeof body.project_path === "string" && body.project_path) entry.cwd = body.project_path;

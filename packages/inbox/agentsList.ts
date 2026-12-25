@@ -15,6 +15,7 @@ import { inboxBadgeIdsChecked, inboxCardsEndedChecked, inboxAgentNamesChecked, r
 import { inboxAgentsTogether } from '@plannotator/core/inbox-list-delta';
 import { agentListFilter, type AgentListFilter } from './agents/model';
 import { givenName, useAgentNames, type AgentNames } from './agents/agentNames';
+import { setListAgents } from './listAsked';
 import type { MachinesModel } from './machines';
 
 const STATES = new Set<InboxAgent['state']>(['waiting', 'working', 'idle', 'ended']);
@@ -109,13 +110,17 @@ export function onInboxAgentsSet(listener: () => void): () => void {
 /** Hear each change (the hook's subscription; while one is held, `inboxAgentsWatched`). */
 export function subscribeInboxAgents(listener: () => void): () => void {
   listeners.add(listener);
+  setListAgents(true);
   // The first thing to draw them since an agents change was heard unread: the list is read once now.
   if (owed && listeners.size === 1) {
     const read = owed;
     owed = null;
     read();
   }
-  return () => listeners.delete(listener);
+  return () => {
+    listeners.delete(listener);
+    setListAgents(listeners.size > 0);
+  };
 }
 
 const snapshot = () => current;

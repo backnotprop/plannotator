@@ -6,7 +6,6 @@
 /* The count is a number here: the reason line under it says what is stopped or held. */
 .ib-nrow.ib-rk .ib-l1 .ib-badge.ib-qn { height: 17px; padding: 0; background: none; border-color: transparent; color: var(--muted-foreground); font-weight: 400; }
 .ib-rk-n { position: absolute; left: 0; top: var(--ib-nrow-py, 10px); width: 34px; padding-left: 12px; box-sizing: border-box; color: var(--muted-foreground); font-size: var(--ib-fs-12-5, 12.5px); line-height: 17px; font-variant-numeric: tabular-nums; white-space: nowrap; }
-.ib-rk[data-tone="pin"] .ib-rk-n { display: flex; align-items: center; height: 17px; color: var(--primary); }
 /* Whole pixels: a fraction leaves the row's line outside what its box paints. */
 .ib-nrow.ib-rk > :is(.ib-l1, .ib-l2, .ib-l3) { line-height: round(up, 1.35em, 1px); }
 .ib-nrow.ib-rk .ib-title { line-height: inherit; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
@@ -14,8 +13,7 @@
 .ib-rk-lead { flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; font-weight: 550; }
 .ib-rk-why:has(> .ib-rk-rest) > .ib-rk-lead { flex-shrink: 0; max-width: 75%; }
 .ib-rk-rest { flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
-.ib-rk-why:not([data-tone="pin"])::before { content: ""; flex: none; width: 7px; height: 7px; border-radius: 50%; background: var(--ib-rk-tone, color-mix(in oklch, var(--muted-foreground) 65%, transparent)); }
-.ib-rk-why[data-tone="pin"] > .ib-rk-lead { color: var(--foreground); }
+.ib-rk-why::before { content: ""; flex: none; width: 7px; height: 7px; border-radius: 50%; background: var(--ib-rk-tone, color-mix(in oklch, var(--muted-foreground) 65%, transparent)); }
 [data-tone="stop"] { --ib-rk-tone: color-mix(in oklab, var(--destructive) 80%, var(--foreground)); --ib-rk-fill: color-mix(in oklch, var(--destructive) 13%, transparent); }
 [data-tone="hold"] { --ib-rk-tone: color-mix(in oklab, var(--warning) 65%, var(--foreground)); --ib-rk-fill: color-mix(in oklch, var(--warning) 13%, transparent); }
 .ib-rk-why:is([data-tone="stop"], [data-tone="hold"]) > .ib-rk-lead { color: var(--ib-rk-tone); }

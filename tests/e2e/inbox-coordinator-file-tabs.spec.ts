@@ -153,6 +153,8 @@ test('the chat\'s picture opens as a tab beside Threads; another tab keeps it, i
     const chatWidth = (await chatPane(page).boundingBox())!.width;
     const paneWidth = (await dock(page).boundingBox())!.width;
     await chatPane(page).locator('[data-attachment-name="landing.png"]').first().click();
+    await page.locator('[data-lightbox-more] > button').click();
+    await page.locator('[data-lightbox-open-viewer]').click();
     await expect(fileTab(page, 'chat')).toHaveAttribute('aria-selected', 'true');
     await expect(fileTab(page, 'chat')).toHaveText('landing.png');
     await expect(viewer(page)).toBeVisible();
@@ -278,6 +280,8 @@ for (const colorScheme of ['light', 'dark'] as const)
       await page.goto(`${url}#thread=${chat}`);
       await expect(chatPane(page)).toBeVisible({ timeout: 30_000 });
       await chatPane(page).locator('[data-attachment-name="landing.png"]').first().tap();
+      await page.locator('[data-lightbox-more] > button').tap();
+      await page.locator('[data-lightbox-open-viewer]').tap();
       await expect(fileTab(page, 'chat')).toHaveAttribute('aria-selected', 'true');
       const strip = (await dock(page).locator('.ib-co-tabs').boundingBox())!;
       await expect(dock(page).locator('.ib-co-tabs')).toBeInViewport();
@@ -303,6 +307,8 @@ test('the chat\'s file over a worker\'s file: each tab closes and stays closed, 
     await dock(page).locator('.ib-co-worker:not([hidden])').locator('[data-attachment-name="notes.md"]').first().click();
     await expect(fileTab(page, worker)).toHaveAttribute('aria-selected', 'true');
     await chatPane(page).locator('[data-attachment-name="landing.png"]').first().click();
+    await page.locator('[data-lightbox-more] > button').click();
+    await page.locator('[data-lightbox-open-viewer]').click();
     await expect(fileTab(page, 'chat')).toHaveAttribute('aria-selected', 'true');
     await reach(page, fileTab(page, worker));
     await fileTab(page, worker).focus();
@@ -418,6 +424,8 @@ test('desktop Back skips closed chat and worker files, including a full-screen v
     const length = () => page.evaluate(() => history.length);
     const before = await length();
     await chatPane(page).locator('[data-attachment-name="landing.png"]').first().click();
+    await page.locator('[data-lightbox-more] > button').click();
+    await page.locator('[data-lightbox-open-viewer]').click();
     await expect(fileTab(page, 'chat')).toHaveAttribute('aria-selected', 'true');
     await viewer(page).focus();
     await page.keyboard.press('f');
@@ -461,6 +469,8 @@ test('phone Back covers one screen of tabs and Forward respects a closed image',
     await dock(page).getByRole('button', { name: '‹ Chat' }).tap();
     await expect(chatPane(page)).toBeVisible();
     await chatPane(page).locator('[data-attachment-name="landing.png"]').first().tap();
+    await page.locator('[data-lightbox-more] > button').tap();
+    await page.locator('[data-lightbox-open-viewer]').tap();
     await expect(fileTab(page, 'chat')).toHaveAttribute('aria-selected', 'true');
     await page.goBack();
     await expect(chatPane(page)).toBeVisible();
@@ -488,6 +498,8 @@ test('with Open to the side on, the chat\'s file is still drawn in its tab', asy
     await expect(page.locator('[data-settings-split-view="on"]')).toHaveCount(1);
     await page.goto(`${url}#thread=${chat}`);
     await chatPane(page).locator('[data-attachment-name="landing.png"]').first().click();
+    await page.locator('[data-lightbox-more] > button').click();
+    await page.locator('[data-lightbox-open-viewer]').click();
     await expect(fileTab(page, 'chat')).toHaveAttribute('aria-selected', 'true');
     const view = page.locator('.ib-view').filter({ has: page.locator('img') }).first();
     const strip = (await dock(page).locator('.ib-co-tabs').boundingBox())!;
@@ -514,6 +526,10 @@ test('one edge resizes over an iframe; files keep one width and Threads its own,
   const panel = file.locator('.ib-apanel');
   const open = async (name: string, content: string) => {
     await chatPane(page).locator(`[data-attachment-name="${name}"]`).first().click();
+    if (/\.(png|webm)$/.test(name)) {
+      await page.locator('[data-lightbox-more] > button').click();
+      await page.locator('[data-lightbox-open-viewer]').click();
+    }
     await expect(file.locator(content).first()).toBeVisible();
     await expect(handle).toBeVisible();
   };

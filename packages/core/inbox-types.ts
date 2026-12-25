@@ -756,6 +756,13 @@ export function inboxCombineLeftLine(left: InboxCombineLeft): string {
   return parts.join(" · ");
 }
 
+/** A video a message's body plays, by the source the body names it with, and its size in pixels as drawn. */
+export interface InboxFilmSize {
+  ref: string;
+  width: number;
+  height: number;
+}
+
 /** A message or reply. A thread is its root message's id. */
 export interface InboxMessage {
   id: string;
@@ -976,6 +983,11 @@ export interface InboxMessage {
    * (kind `video` / `audio`, `captured: "on_open"`), never the send's.
    */
   inline_images?: InboxInlineImage[];
+  /**
+   * On an agent's message: the frame size of each video its body plays, read as it was sent, so the video has its
+   * place before the thread's first read captures it. Absent when none could be read, and on older messages.
+   */
+  film_sizes?: InboxFilmSize[];
   /**
    * On a Combine's new thread's first message (approval "inbox-combine-across-computers"): what of the picked threads
    * it does not hold, written by the Inbox as it learns it. Absent when everything came along.
@@ -1867,6 +1879,8 @@ export interface InboxLaunchRecord {
   session_ref: string | null;
   /** The session it started as, which the root's `to` stops naming once the root moves. Absent until it started, and on an older launch (`inboxLaunchedSession`). */
   session?: string;
+  /** The sessions this launch had before, oldest first, whose conversation was gone from this computer or its boat machine: `session` is a new one in their place. */
+  lost_sessions?: string[];
   /** The folder it runs in: the project root, or the scratch folder the Inbox made (its real path). */
   folder: string;
   /**
@@ -2734,6 +2748,8 @@ export interface InboxDecisionsModel {
    * an older Inbox, which answers every decision.
    */
   counts?: Record<string, number>;
+  /** A linked computer that is online did not answer in time: its part is what it last gave. Read again. */
+  behind?: boolean;
 }
 
 /** Workspaces' `NotificationQuestionSummary`: a row's questions, summed. */
@@ -2865,7 +2881,7 @@ export function inboxSectionWaitsOnPerson(id: InboxSectionId): boolean {
   }
 }
 
-/** A list group (a section, Priority, Snoozed, Archived, or none) whose rows wait on the person (`inboxSectionWaitsOnPerson`). */
+/** A list group (a section, Snoozed, Archived, or none) whose rows wait on the person (`inboxSectionWaitsOnPerson`). */
 export function inboxGroupWaitsOnPerson(id: string | null | undefined): boolean {
   const section = INBOX_SECTIONS.find((s) => s.id === id);
   return section ? inboxSectionWaitsOnPerson(section.id) : false;
@@ -2949,6 +2965,11 @@ export interface InboxListRow extends InboxThreadSummary {
    */
   session_ended?: boolean;
   /**
+   * Moves when a decision of the thread moves, in anything its card shows; "" when none waits. A window reads
+   * `/decisions` again only for this. Absent with no question, and from an older Inbox.
+   */
+  decide_key?: string;
+  /**
    * Waiting on the person or new to them: drawn bold. Not for a row in New only
    * for the person's own unsent words or comments (`unsent`).
    */
@@ -3001,16 +3022,11 @@ export interface InboxListRow extends InboxThreadSummary {
    */
   snoozed?: InboxRowSnooze | null;
   /**
-   * The thread is in the list's Priority group (`inboxRowInPriority`), or null.
-   * `person`: the person added it (`inbox/priority.json`), `at` when; `ask` is
-   * always null: no agent can set one. Like `pinned_at`, only on the list model the window
-   * and the phone read, never on anything an agent reads. Every row from an
-   * Inbox that keeps priority carries the key; absent from an older Inbox (no
-   * menu item, no group). A linked machine's row carries that machine's own
-   * (approval "inbox-linked-marks": the add lives on the thread's machine).
+   * A mark an Inbox before 0.29.54 still sends; core's inbox-priority.ts drops it. Null on every row of this one: a
+   * window or phone before 0.29.54 offers nothing of Priority on a row without the key.
    */
   priority?: InboxRowPriority | null;
-  /** It has a place in the Priority ranking (`InboxRankedThread`), the person's add or not. Where `priority` is. */
+  /** It has a place in the Priority ranking (`InboxRankedThread`). */
   ranked?: true;
   /**
    * The thread came back from a snooze at this time and has not been read
@@ -3264,12 +3280,12 @@ export const INBOX_ROW_WAIT_HOLDS_MAX = 8;
 export const INBOX_ROW_WAIT_ENTRY_MAX = 120;
 
 /**
- * A group the list draws: a section, the Priority group above them all (`INBOX_PRIORITY_GROUP`), or the Snoozed band
+ * A group the list draws: a section, or the Snoozed band
  * under Quiet (`INBOX_SNOOZED_BAND`), or the Done band under it (`INBOX_DONE_BAND`). The server places no row in any of
  * them: the window draws them from the row. The window's Archived group under them all (approval
  * "inbox-archived-group") reads its own rows, never the list's. `landed`: a curated super thread's "Landed as they are".
  */
-export type InboxListGroupId = InboxSectionId | "snoozed" | "shipping" | "done" | "priority" | "archived" | "landed";
+export type InboxListGroupId = InboxSectionId | "snoozed" | "shipping" | "done" | "archived" | "landed";
 
 /**
  * A list of groups that names every section: one that misses a section (a new id) is a type error naming it, so no
@@ -3281,27 +3297,26 @@ export function inboxEverySection<const L extends readonly InboxListGroupId[]>(
   return list;
 }
 
-/** Why a row is in Priority (`InboxListRow.priority`). */
+/** `InboxListRow.priority` as an Inbox before 0.29.54 sends it. */
 export interface InboxRowPriority {
   person: boolean;
-  /** When the person added it. */
   at: string;
   ask: null;
 }
 
-/** The person's adds to Priority, one per thread, kept in `inbox/priority.json` outside the event log. */
+/** A mark (`threads`) or a cleared ranking (`off`), one per thread, kept in `inbox/priority.json` outside the event log. */
 export interface InboxPriorityEntry {
   thread_id: string;
   at: string;
-  /** An add an agent made by command (`plannotator inbox threads priority`): who. Absent on the person's own. */
+  /** A mark an agent made by command: who. */
   by?: InboxLineBy;
-  /** The person's own act. Absent with no `by`: written before this field, or by an agent's `priority: true`; who is not known. */
+  /** The person's own mark. */
   by_person?: true;
 }
 
 /**
- * What the priority route answers, and what its Undo writes back: the person's add (`at`) and the time they took an
- * agent's ask out (`off_at`) as they were before the write, null meaning none.
+ * What the priority route answers, and what its Undo writes back: when the person cleared the thread's ranking
+ * (`off_at`) as it was before the write, null meaning never. `at` was the mark's time: null, and read by older ones only.
  */
 export interface InboxPriorityBefore {
   at: string | null;
@@ -3336,30 +3351,17 @@ export interface InboxPriorityItem {
   owner?: string;
 }
 
-/** One place in the ranked list. `pinned`: the person put it there; the agent's fields are null or empty without an item. */
+/** One place in the ranked list. `why` and `urgency` are null only on a marked thread from a computer before 0.29.54. */
 export interface InboxRankedThread {
   thread_id: string;
   name: string;
   project: string;
-  pinned: boolean;
-  /** The pin is known to be the person's own (`InboxPriorityEntry.by_person`). */
-  by_person?: true;
   since: string;
   why: string | null;
   urgency: InboxPriorityUrgency | null;
   blocks: string[];
   blocked_by: string[];
   by?: InboxLineBy;
-}
-
-export const INBOX_PRIORITY_GROUP = { id: "priority", label: "Priority" } as const;
-
-/**
- * The row is drawn in the Priority group: it carries `priority`, and is neither snoozed (the Snoozed band wins) nor
- * archived. One rule for the window's list and its menus.
- */
-export function inboxRowInPriority(row: Pick<InboxListRow, "priority" | "snoozed" | "resolved_at" | "back_from_archive">): boolean {
-  return row.priority != null && !row.snoozed && !inboxRowArchived(row);
 }
 
 export interface InboxListSection {
@@ -3414,6 +3416,8 @@ export interface InboxThread {
    * again on each of its records, as before).
    */
   project: InboxProject & { repo?: InboxProjectRepo | null; repo_known?: true; root_shown?: string };
+  /** The window's read only: the repo of its project, or of a project a message was written from, is not known yet (its folder has not answered). */
+  repos_pending?: true;
   subject: string | null;
   /** The thread's name, or null for an unnamed thread. */
   thread_name: string | null;
@@ -3442,7 +3446,7 @@ export interface InboxThread {
    * its review can be posted to one of them on GitHub/GitLab (`POST /api/inbox/pulls/review`). Absent when none.
    */
   pull_keys?: string[];
-  /** The window's read only: the thread is in Priority because an agent added it (`InboxPriorityEntry.by`), and when. */
+  /** The window's read only: an agent once added the thread to Priority by command (`InboxPriorityEntry.by`), and when. */
   priority_by?: { at: string; by: InboxLineBy };
   /** Opt-in first read only. Root at [0], then the suffix starting at zero-based
    * `start` in the full `total` messages. `gap` lets a background read keep
@@ -4649,7 +4653,7 @@ export type InboxToolCostHost = "pi" | "opencode" | "dsh" | "cline" | "openclaw"
  * entry's bytes per token (about 3.7), not counted on Pi.
  */
 /*
- * Thread priority (send_message's boolean `priority`, INBOX_PRIORITY_FIELD_DESCRIPTION; no line in the description,
+ * Thread priority (send_message's boolean `priority`; no line in the description,
  * which stays 1,944 characters): +348 bytes on the entry as the tool builds it from the default tool list (12,661 →
  * 13,009, the field removed and kept), Board on the same +348. Tokens scaled at the entry's bytes per token (3.7),
  * +94, not counted on Pi.
@@ -4718,9 +4722,10 @@ export type InboxToolCostHost = "pi" | "opencode" | "dsh" | "cline" | "openclaw"
 // 2026-12-18: the body's `Shows:` and name-the-subject sentences, +284 bytes as JSON on both; tokens scaled (3.72, 3.66).
 // 2026-12-19: send_message's `reason`, measured at 18,428 bytes in the steps test; the Board entry the same +878; tokens scaled (3.72, 3.66).
 // 2026-12-22: the Priority ranking's words, measured in the steps and Board tests; tokens scaled (3.72, 3.66).
-const INBOX_TOOL_COST_NOW = { bytes: 19620, tokens: 5270 };
+// 2026-12-25: a shorter card guide, measured in the steps and Board tests; tokens scaled (3.72, 3.66).
+const INBOX_TOOL_COST_NOW = { bytes: 18259, tokens: 4910 };
 /** The entry with the Board on (the `card` action listed): for the switch's words, measured on Pi. */
-export const INBOX_TOOL_COST_WITH_BOARD = { bytes: 21532, tokens: 5880 } as const;
+export const INBOX_TOOL_COST_WITH_BOARD = { bytes: 20171, tokens: 5510 } as const;
 export const INBOX_TOOL_COST: Readonly<Record<InboxToolCostHost, { bytes: number; tokens: number }>> = {
   pi: INBOX_TOOL_COST_NOW,
   opencode: INBOX_TOOL_COST_NOW,
@@ -5001,7 +5006,7 @@ export const INBOX_DRAFT_PASTED_LEAD_MAX = 2;
  * `priority-items`: it keeps agents' items of the Priority ranking for its threads (`threads/:id/priority` with `item`,
  * an agent's answer with `priority_item`) and lists them (`agent-threads?priority=1`). An older one would take an
  * agent's item as the person's own Priority, so it is sent none.
- * `ranking`: its list says the Priority ranking of its threads (`ranking`), the person's pins in it; a re-rank there keeps
+ * `ranking`: its list says the Priority ranking of its threads (`ranking`); a re-rank there keeps
  * what it leaves out, and an agent's `off` leaves another's item.
  * `subagents`: its door answers a linked machine's window a thread's Claude Code subagents (`threads/:id/subagents`),
  * and its stream says `subagents` when a thread's moved (docs/agent-guides/inbox-subagents.md). While its own switch is

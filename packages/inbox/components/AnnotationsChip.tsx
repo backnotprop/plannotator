@@ -2,7 +2,7 @@ import { useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperti
 import type { InboxAnnotationRecord, InboxAttachmentState } from '@plannotator/core/inbox-types';
 import { annotationOf, pictureMarks, recordQuote, recordTag } from '../attachments';
 import { plural } from '../format';
-import { saveAgain, waitingWords, type ShownComment } from '../unsavedComments';
+import { saveAgain, saveAsNew, waitingWords, type ShownComment } from '../unsavedComments';
 import { Icon } from '../icons';
 import { useConfigValue } from '@plannotator/ui/config';
 import { isCommentSubmitKey, isImeCompositionKey } from '@plannotator/ui/utils/commentSubmitKey';
@@ -249,6 +249,11 @@ export function AnnotationsList({
                   {record.unsaved === 'failed' && !record.closed && (
                     <button type="button" className="ib-aa" data-comment-try-again="" onClick={() => saveAgain(record.id)}>
                       Try again
+                    </button>
+                  )}
+                  {record.unsaved === 'failed' && record.closed && (
+                    <button type="button" className="ib-aa" data-comment-save-as-new="" onClick={() => saveAsNew(record.id)}>
+                      Save as new
                     </button>
                   )}
                   <button type="button" className="ib-aa" onClick={() => onEditing({ id: record.id, text: annotation.text ?? '' })}>

@@ -2705,7 +2705,10 @@ const ReviewApp: React.FC = () => {
     });
   }, [dockApi, prMetadata]);
 
-  const [prArtifactFocus, setPRArtifactFocus] = useState<{ id: string; seq: number } | null>(null);
+  const [prArtifactFocus, setPRArtifactFocus] = useState<{ id: string; seq: number; comment?: boolean } | null>(null);
+  const playPickedComment = useCallback((artifact: ArtifactAnnotationMeta) => {
+    if (artifact.anchor.kind === 'video') setPRArtifactFocus((prev) => ({ id: artifact.artifactId, seq: (prev?.seq ?? 0) + 1, comment: true }));
+  }, []);
   const openPRArtifact = useCallback((artifactId: string) => {
     // A selected note on another artifact would pull the panel back to it.
     const description = descriptionAnnotationsRef.current.find((a) => a.id === selectedDescriptionAnnotationIdRef.current);
@@ -4673,6 +4676,7 @@ const ReviewApp: React.FC = () => {
   }, [prMetadata?.url, reviewHistory]);
 
   const handleSelectDescriptionAnnotation = useCallback((id: string | null) => {
+    const picked = selectedDescriptionAnnotationIdRef.current !== id;
     setSelectedDescriptionAnnotationId(prev => {
       const next = !id || prev === id ? null : id;
       selectedDescriptionAnnotationIdRef.current = next;
@@ -4683,8 +4687,9 @@ const ReviewApp: React.FC = () => {
     if (ann?.artifact) {
       setSelectedCommentAnnotationId(null);
       openPRArtifactsPanel();
+      if (picked) playPickedComment(ann.artifact);
     }
-  }, [descriptionAnnotations, openPRArtifactsPanel]);
+  }, [descriptionAnnotations, openPRArtifactsPanel, playPickedComment]);
 
   const handleDeleteDescriptionAnnotation = useCallback((id: string) => {
     const index = descriptionAnnotationsRef.current.findIndex((annotation) => annotation.id === id);
@@ -4742,6 +4747,7 @@ const ReviewApp: React.FC = () => {
   }, [prMetadata?.url, reviewHistory]);
 
   const handleSelectCommentAnnotation = useCallback((id: string | null) => {
+    const picked = selectedCommentAnnotationIdRef.current !== id;
     setSelectedCommentAnnotationId(prev => {
       const next = !id || prev === id ? null : id;
       selectedCommentAnnotationIdRef.current = next;
@@ -4754,11 +4760,12 @@ const ReviewApp: React.FC = () => {
     if (ann?.artifact) {
       setSelectedDescriptionAnnotationId(null);
       openPRArtifactsPanel();
+      if (picked) playPickedComment(ann.artifact);
     } else if (ann) {
       openPROverviewPanel();
       setCommentScrollTarget(prev => ({ commentId: ann.commentId, token: (prev?.token ?? 0) + 1 }));
     }
-  }, [commentAnnotations, openPROverviewPanel, openPRArtifactsPanel]);
+  }, [commentAnnotations, openPROverviewPanel, openPRArtifactsPanel, playPickedComment]);
 
   const handleDeleteCommentAnnotation = useCallback((id: string) => {
     const index = commentAnnotationsRef.current.findIndex((annotation) => annotation.id === id);

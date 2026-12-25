@@ -173,7 +173,15 @@ const inFullScreen = () => view()?.hasAttribute('data-full-view') === true;
 async function openTile(name: string) {
   const tile = host!.querySelector<HTMLElement>(`.ib-attachments [data-attachment-id="${world.openIn.ids[name]}"], [data-attachment-id="${world.openIn.ids[name]}"]`)!;
   await act(async () => tile.click());
+  if (name.endsWith('.png')) await throughLightbox();
   await until(() => view()?.getAttribute('data-attachment-pane') === world.openIn.ids[name], `${name} open`);
+}
+/** From the large viewer a press on a picture opens, on to the file viewer. */
+async function throughLightbox() {
+  const more = () => document.querySelector<HTMLButtonElement>('[data-lightbox-more] > button');
+  await until(() => more() !== null, 'the large viewer');
+  await act(async () => more()!.click());
+  await act(async () => document.querySelector<HTMLButtonElement>('[data-lightbox-open-viewer]')!.click());
 }
 /** Close the file beside the thread. */
 async function close() {
@@ -326,6 +334,7 @@ test.skipIf(!hasDom)("the owner's path: the image preview under a message opens 
   const preview = () => host!.querySelector<HTMLElement>(`[data-gallery-image="${world.openIn.ids['shot.png']}"]`);
   await until(() => preview() !== null, 'the image preview under the message');
   await act(async () => preview()!.click());
+  await throughLightbox();
   await until(() => view()?.getAttribute('data-attachment-pane') === world.openIn.ids['shot.png'] && inFullScreen(), 'the image full screen');
   const exit = host!.querySelector<HTMLButtonElement>('[data-full-view-close]')!;
   // Named for where it goes: the thread, as on a phone; its tooltip keeps Esc.
@@ -337,6 +346,7 @@ test.skipIf(!hasDom)("the owner's path: the image preview under a message opens 
 
   // The browser's Back from that full screen lands on the thread alone too.
   await act(async () => preview()!.click());
+  await throughLightbox();
   await until(() => inFullScreen(), 'the image full screen again');
   await act(async () => window.history.back());
   await until(() => view() === null, 'Back: the thread as it was');
@@ -344,6 +354,7 @@ test.skipIf(!hasDom)("the owner's path: the image preview under a message opens 
   // Beside the thread first, then the switch: × goes back beside it, and so does Back.
   document.cookie = `${VIEW_COOKIE}=side; path=/`;
   await act(async () => preview()!.click());
+  await throughLightbox();
   await until(() => view() !== null && !inFullScreen(), 'the image beside the thread');
   await act(async () => fullButton()!.click());
   await until(inFullScreen, 'the switch: full screen');

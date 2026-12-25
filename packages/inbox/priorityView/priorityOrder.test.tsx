@@ -32,7 +32,7 @@ function row(id: string, at: number, section = 'waiting', more: object = {}): In
     sent: null, resolved_at: null, priority: null, latest_preview: `Words in ${id}`, ...more,
   } as unknown as InboxListRow;
 }
-const ranked = (id: string): InboxRankedThread => ({ thread_id: id, name: id, project: 'harbor', pinned: false, since: T(0), why: 'holds up the deploy', urgency: 'high', blocks: [], blocked_by: [] });
+const ranked = (id: string): InboxRankedThread => ({ thread_id: id, name: id, project: 'harbor', since: T(0), why: 'holds up the deploy', urgency: 'high', blocks: [], blocked_by: [] });
 const model = (rows: InboxListRow[], ranking: InboxRankedThread[]): ListModel => {
   const sections = ['waiting', 'new', 'quiet'].map((id) => ({ id, label: id, threads: rows.filter((r) => r.section === id) })) as InboxListSection[];
   return { sections, snoozed: [], projects: [], ranking } as unknown as ListModel;
@@ -96,47 +96,26 @@ describe.skipIf(!hasDom)('the Priority view', () => {
     expect(rowIds()).toEqual(['a', 'b', 'c']);
   });
 
-  test('a pin on a linked computer that sends no ranking is above the waiting threads', () => {
-    const pinned = row('pin', 1, 'quiet', { machine: FAR, priority: { person: true, at: T(1), ask: null } });
-    const world = model([row('wait', 9, 'waiting', { machine: SELF }), pinned], []);
-    // What 0.29.51 says of itself.
-    draw({ latest: world, shown: world, sort: { epoch: 1, keep: null }, marks: ['priority', 'priority-items'] });
-    expect(rowIds()).toEqual(['pin', 'wait']);
-    expect(host!.querySelector('[data-thread-id="pin"]')!.textContent).toContain('Pinned');
-    expect(host!.querySelector('[data-thread-id="pin"]')!.textContent).not.toContain('Pinned by you');
-    // One that sends a ranking says there which are the person's: a command's add is not.
-    draw({ latest: world, shown: world, sort: { epoch: 2, keep: null }, marks: ['priority', 'priority-items', 'ranking'] });
-    expect(rowIds()).toEqual(['wait', 'pin']);
-  });
-
-  test('pins that change places among themselves do not sort Priority again', () => {
-    const pinned = { priority: { person: true, at: T(1), ask: null } };
-    const pin = (id: string) => ({ ...ranked(id), pinned: true });
-    const far = (id: string, at: number) => row(id, at, 'quiet', { machine: FAR, ...pinned });
-    const world = (rows: InboxListRow[], ranking: InboxRankedThread[]) => {
-      const now = model(rows, ranking);
-      draw({ latest: now, shown: now, sort: { epoch: 1, keep: null }, marks: ['priority', 'priority-items'] });
-      return rowIds();
-    };
-    const [p, q] = [row('p', 5, 'quiet', { machine: SELF, ...pinned }), row('q', 4, 'quiet', { machine: SELF, ...pinned })];
-    const [a, b] = [row('a', 9, 'waiting', { machine: SELF }), row('b', 8, 'waiting', { machine: SELF })];
-    const first = world([a, b, p, q, far('x', 3), far('y', 2)], [pin('p'), pin('q'), ranked('a'), ranked('b')]);
-    expect(first.slice(-2)).toEqual(['a', 'b']);
-    // A pin's `blocks` changed, and the ranked threads moved with it.
-    expect(world([a, b, p, q, far('x', 3), far('y', 2)], [pin('q'), pin('p'), ranked('b'), ranked('a')])).toEqual(first);
-    // A message in the older computer's pin.
-    expect(world([a, b, p, q, far('y', 12), far('x', 3)], [pin('p'), pin('q'), ranked('b'), ranked('a')])).toEqual(first);
-  });
-
-  test('a filter that hides every waiting thread says so, and Clear filters brings them back to Priority', () => {
-    const world = model([row('wait', 9), row('read', 8, 'quiet', { project: { id: 'prj_other', name: 'other' } })], []);
+  test('a filter that hides every ranked thread says so, and Clear filters brings them back to Priority', () => {
+    const world = model([row('wait', 9), row('read', 8, 'quiet', { project: { id: 'prj_other', name: 'other' } })], [ranked('wait')]);
     act(() => writeListFilter({ ...NO_LIST_FILTER, priority: true, projects: ['prj_other'] }));
     draw({ latest: world, shown: world, sort: { epoch: 1, keep: null } });
     expect(rowIds()).toEqual([]);
-    expect(host!.textContent).not.toContain('Nothing waits on you.');
+    expect(host!.textContent).not.toContain('Nothing ranked here.');
     act(() => host!.querySelector<HTMLElement>('[data-list-filter-empty-clear]')!.click());
     expect(rowIds()).toEqual(['wait']);
     expect(host!.querySelector('[data-priority-list]')).not.toBeNull();
+  });
+
+  test('nothing ranked: the threads that wait stay out and the view says so, filtered too', () => {
+    const world = model([row('wait', 9), row('holds', 8, 'waiting', { questions: { open: 1, picked: 0, stopped: true, holds_up: ['the deploy'] } })], []);
+    draw({ latest: world, shown: world, sort: { epoch: 1, keep: null } });
+    expect(rowIds()).toEqual([]);
+    expect(host!.textContent).toContain('Nothing ranked here.');
+    act(() => writeListFilter({ ...NO_LIST_FILTER, priority: true, projects: ['prj_other'] }));
+    expect(host!.textContent).toContain('Nothing ranked here.');
+    act(() => writeListFilter(NO_LIST_FILTER));
+    expect(rowIds()).toEqual(['wait', 'holds']);
   });
 
   test('a ranked thread that is shipping keeps its place among the ranked', () => {
@@ -146,9 +125,10 @@ describe.skipIf(!hasDom)('the Priority view', () => {
     expect(rowIds()).toEqual(['a', 'ship', 'b']);
   });
 
-  test('a thread opened here that an agent asked in since, already read elsewhere, is said to be new', () => {
-    const shown = model([row('wait', 9), row('opened', 1, 'quiet')], []);
-    const latest = model([row('wait', 9), row('opened', 12, 'waiting')], []);
+  test('a thread opened here that an agent ranked since, already read elsewhere, is said to be new', () => {
+    const shown = model([row('wait', 9), row('opened', 1, 'quiet')], [ranked('wait')]);
+    draw({ latest: shown, shown, sort: { epoch: 1, keep: null }, opened: ['opened'] });
+    const latest = model([row('wait', 9), row('opened', 12, 'waiting')], [ranked('opened'), ranked('wait')]);
     draw({ latest, shown, sort: { epoch: 1, keep: null }, opened: ['opened'] });
     expect(rowIds()).toEqual(['wait']);
     expect(newCount()).toBe(1);

@@ -3,6 +3,7 @@ import type { HtmlDisplayedContext } from '@plannotator/core/html-anchor';
 // behind every importer of this file. The parsers and limits are exported by
 // `@plannotator/ui/components/html-viewer`.
 export type { HtmlDisplayedContext, HtmlDisplayedContextAttribute } from '@plannotator/core/html-anchor';
+import type { InboxVideoMark } from '@plannotator/core/inbox-attachments';
 import type { DiagramAnchor } from '@plannotator/core/diagram-anchor';
 import type { ImageRegion } from '@plannotator/core/image-region';
 import type { HtmlBlockAnchor } from '@plannotator/core/html-block-anchor';
@@ -72,7 +73,7 @@ export type ArtifactAnnotationAnchor =
       endMeta?: AnnotationTextMeta;
     }
   | { kind: 'image'; x: number; y: number }
-  | { kind: 'video'; timestamp: number; /** Where the stretch commented on ends; absent: a moment. */ end?: number }
+  | { kind: 'video'; timestamp: number; /** Where the stretch commented on ends; absent: a moment. */ end?: number; /** The spot or area on the frame; absent: the whole frame. */ mark?: InboxVideoMark }
   | { kind: 'page' };
 
 /** Context shared by description and comment annotations created on a PR artifact. */

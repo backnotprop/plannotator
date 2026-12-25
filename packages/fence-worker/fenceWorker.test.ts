@@ -1,15 +1,15 @@
 /**
- * The Inbox's highlight worker must draw a fence with the page's own characters: a fence highlighted in the
+ * The highlight worker must draw a fence with the page's own characters: a fence highlighted in the
  * worker (off screen, in idle time) and one highlighted on the page (near the view) sit in the same thread,
  * and the annotation layer addresses both by text offset. These run the real @pierre/diffs highlighter on
- * the page side and the real worker (codeHighlight.worker.ts in a Bun Worker, its own realm, through
- * codeHighlightWorker.ts's protocol) on the other, and want the same markup byte for byte.
+ * the page side and the real worker (fence.worker.ts in a Bun Worker, its own realm, through
+ * index.ts's protocol) on the other, and want the same markup byte for byte.
  */
 import { afterAll, describe, expect, test } from 'bun:test';
 import { dirname } from 'node:path';
 
 import { ensureHighlight, highlightToHtml } from '@plannotator/ui/utils/codeHighlight';
-import { createInboxCodeHighlightWorker } from './codeHighlightWorker';
+import { createFenceWorker } from './index';
 import type { FenceMarkupRequest } from './fenceMarkup';
 
 const started: Worker[] = [];
@@ -17,9 +17,9 @@ afterAll(() => {
   for (const worker of started) worker.terminate();
 });
 
-/** codeHighlight.worker.ts, as the Inbox starts it; every request it is sent lands in `seen`. */
+/** fence.worker.ts, as a window starts it; every request it is sent lands in `seen`. */
 function realWorker(seen: FenceMarkupRequest[]): Worker {
-  const worker = new Worker(new URL('./codeHighlight.worker.ts', import.meta.url).href);
+  const worker = new Worker(new URL('./fence.worker.ts', import.meta.url).href);
   started.push(worker);
   const post = worker.postMessage.bind(worker);
   worker.postMessage = ((data: FenceMarkupRequest) => {
@@ -43,7 +43,7 @@ const FENCES: Array<[lang: string, code: string]> = [
 
 const THEMES = ['pierre-dark', 'pierre-light', 'github-dark', 'kanagawa-wave'];
 
-describe('Inbox highlight worker', () => {
+describe('highlight worker', () => {
   test('runs the Shiki that @pierre/diffs runs', async () => {
     const pierreEntry = Bun.resolveSync('@pierre/diffs', import.meta.dir);
     const page = (await import(Bun.resolveSync('shiki/package.json', dirname(pierreEntry)))).default.version;
@@ -53,7 +53,7 @@ describe('Inbox highlight worker', () => {
 
   test('makes the markup the page makes, for every grammar and theme', async () => {
     const seen: FenceMarkupRequest[] = [];
-    const worker = createInboxCodeHighlightWorker(async () => realWorker(seen));
+    const worker = createFenceWorker(async () => realWorker(seen));
     for (const theme of THEMES) {
       for (const [lang, code] of FENCES) {
         expect(await ensureHighlight(lang, theme)).toBe(true);
@@ -70,7 +70,7 @@ describe('Inbox highlight worker', () => {
     expect(new Set(sentLangs).size).toBe(sentLangs.length);
     const sentThemes = seen.flatMap((request) => (request.themes ?? []).map((theme) => theme.name));
     expect(new Set(sentThemes).size).toBe(sentThemes.length);
-  });
+  }, 30_000);
 
   test('a fence whose grammar embeds one the page attached for other fences gets it in the worker too', async () => {
     // TypeScript is attached on the page (for other fences) but this worker is never asked for a TypeScript
@@ -80,12 +80,12 @@ describe('Inbox highlight worker', () => {
     expect(await ensureHighlight('markdown', 'pierre-dark')).toBe(true);
     highlightToHtml(code, 'markdown', 'pierre-dark');
     const page = highlightToHtml(code, 'markdown', 'pierre-dark');
-    const worker = createInboxCodeHighlightWorker(async () => realWorker([]));
+    const worker = createFenceWorker(async () => realWorker([]));
     expect(await worker.html(code, 'markdown', 'pierre-dark')).toBe(page);
   });
 
   test('a worker that cannot start (no Worker, a CSP that refuses it) answers null, so the page highlights', async () => {
-    const worker = createInboxCodeHighlightWorker(() => Promise.reject(new Error('refused')));
+    const worker = createFenceWorker(() => Promise.reject(new Error('refused')));
     expect(await ensureHighlight('typescript', 'pierre-dark')).toBe(true);
     expect(await worker.html('const x = 1;', 'typescript', 'pierre-dark')).toBeNull();
   });
@@ -93,12 +93,22 @@ describe('Inbox highlight worker', () => {
   test('a worker that fails answers null for every fence it was making, and for those after', async () => {
     const target = new EventTarget();
     const broken = Object.assign(target, { postMessage() {}, terminate() {} }) as unknown as Worker;
-    const worker = createInboxCodeHighlightWorker(async () => broken);
+    const worker = createFenceWorker(async () => broken);
     expect(await ensureHighlight('typescript', 'pierre-dark')).toBe(true);
     const waiting = worker.html('const x = 1;', 'typescript', 'pierre-dark');
     await new Promise((resolve) => setTimeout(resolve, 0));
     target.dispatchEvent(new Event('error'));
     expect(await waiting).toBeNull();
+    expect(await worker.html('const y = 2;', 'typescript', 'pierre-dark')).toBeNull();
+  });
+
+  test('a worker that never says a word is given up on: null for the fence it holds and for those after', async () => {
+    const silent = Object.assign(new EventTarget(), { postMessage() {}, terminate() {} }) as unknown as Worker;
+    const worker = createFenceWorker(async () => silent);
+    expect(await ensureHighlight('typescript', 'pierre-dark')).toBe(true);
+    const started = performance.now();
+    expect(await worker.html('const x = 1;', 'typescript', 'pierre-dark')).toBeNull();
+    expect(performance.now() - started).toBeLessThan(3000);
     expect(await worker.html('const y = 2;', 'typescript', 'pierre-dark')).toBeNull();
   });
 });

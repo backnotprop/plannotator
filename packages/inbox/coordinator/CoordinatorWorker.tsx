@@ -10,51 +10,69 @@ import { inboxApi } from '../api';
 import { latestAgentSeq } from '../seenOnSight';
 import { DiagramThreadScope } from '../ask/DiagramThreadScope';
 import { ThreadPane } from '../components/Thread';
-import { putThread, readThread, useHeldThread } from '../data/queries/thread';
+import { inboxKeys } from '../data/keys';
+import { currentThread, putSentAnswer, putThread, readThread, threadReadsOut, useCurrentThread } from '../data/queries/thread';
+import { onThreadStale, readWithRetries } from '../decisions/readRetry';
 import { threadStepsRead } from '../linkedReads';
 import { threadOutbox } from '../machines';
 import { withReviewTies } from '../thread/reviewTies';
+import { useReposPending } from '../thread/useReposPending';
 import type { ThreadSlotHost } from '../thread/slotHost';
 import { OpenThread } from './CoordinatorPeek';
 import { reasonOf } from './rowReason';
 import { StatusOnTop } from './statusOnTop';
+import { runLineRead } from '../openThreadReads';
 import { because, noteDeliveriesReads } from '../readCauses';
 import type { WorkerTarget } from './CoordinatorScreen';
 import type { CoordinatorLine } from './useCoordinatorLines';
 import { fileNameIn, type CoordinatorFile } from './coordinatorFiles';
 import type { OpenFileRef } from '../components/ReferencedFilePane';
 
-/** Both views observe the Inbox's copy. Reading history alone never marks a worker seen. */
-function useWorker(line: CoordinatorLine, visible: boolean) {
+/**
+ * Both views observe the Inbox's copy. Reading history alone never marks a worker seen. `old`: a tab kept while hidden
+ * is back with a copy that may have missed something, not to be drawn until its read lands.
+ */
+function useWorker(line: CoordinatorLine, visible: boolean, run = false) {
   const client = useQueryClient();
   const id = line.id;
-  const held = useHeldThread(id, true);
+  const held = useCurrentThread(id, run);
+  const [shown, setShown] = useState({ visible, old: false });
+  let { old } = shown;
+  if (shown.visible !== visible) {
+    old = visible && !!held && !currentThread(client, id);
+    setShown({ visible, old });
+  }
   const [attempt, setAttempt] = useState(0);
   const [failed, setFailed] = useState(false);
   const retry = useCallback(() => setAttempt((n) => n + 1), []);
   useEffect(() => {
     if (!visible) return;
-    return client.getQueryCache().subscribe((event) => {
-      if (event.type !== 'updated' || event.action.type !== 'invalidate') return;
-      const [, kind, key] = event.query.queryKey;
-      if (kind === 'thread' && key === id) retry();
-    });
+    return onThreadStale(client, id, retry);
   }, [client, id, visible, retry]);
   useEffect(() => {
     if (!visible) return;
     const controller = new AbortController();
     setFailed(false);
-    readThread(id, 10_000, controller.signal).then((model) => {
-      if (!controller.signal.aborted) putThread(client, id, model);
-    }).catch(() => {
-      if (!controller.signal.aborted) setFailed(true);
-    });
-    return () => controller.abort();
+    const from = Date.now();
+    const landed = () => {
+      setFailed(false);
+      setShown((was) => (was.old ? { ...was, old: false } : was));
+    };
+    const again = () => {
+      // Another view's read brought it meanwhile.
+      if ((client.getQueryState(inboxKeys.thread(id))?.dataUpdatedAt ?? 0) > from && currentThread(client, id)) return landed(), 'stop';
+      return threadReadsOut(id) ? 'wait' : 'read';
+    };
+    const stop = readWithRetries(() => readThread(id, 10_000, controller.signal), { onRead: (model) => (putThread(client, id, model), landed()), onFailed: () => setFailed(true) }, { tries: 1, waitMs: 0, again });
+    return () => {
+      stop();
+      controller.abort();
+    };
   }, [id, client, visible, attempt, line.row.last_at, line.row.questions?.open, line.row.questions?.picked, line.place.group]);
   const notice = failed ? (
     <div className="ib-co-retry" role="status">Couldn’t load thread. <button type="button" className="ib-co-link" onClick={retry}>Retry</button></div>
-  ) : !held ? <div className="ib-co-retry" role="status">Loading…</div> : null;
-  return { client, held, notice, retry };
+  ) : !held || old ? <div className="ib-co-retry" role="status">Loading…</div> : null;
+  return { client, held, old, notice, retry };
 }
 
 const pending = inboxQuestionWaitsOnPerson;
@@ -67,7 +85,8 @@ function answerOf(q: InboxQuestion) {
 }
 
 export function WorkerHistory({ line, open, visible, decide }: { line: CoordinatorLine; visible: boolean; open: (target: WorkerTarget) => void; decide?: ThreadSlotHost['decideQuestion'] }) {
-  const { held, notice } = useWorker(line, visible);
+  const { held: copy, old, notice } = useWorker(line, visible);
+  const held = old ? null : copy;
   const watch = visible && line.place.group === 'needs_you' ? decide?.watch : undefined;
   useEffect(() => watch?.(line.id), [watch, line.id]);
   // Only what still waits on the person (the person's pick, 2026-12-14): no answered, replaced or closed questions.
@@ -172,7 +191,8 @@ interface WorkerProps {
 
 /** A worker owns its draft, attachments, answers and keys. Guides open in the full Inbox. */
 export function CoordinatorWorker({ host, line, phone, target, active, visible, onFocus, close, file, namedFile, openFile, openNamedFile }: WorkerProps) {
-  const { client, held, retry, notice } = useWorker(line, visible);
+  const { client, held, old, retry, notice } = useWorker(line, visible, true);
+  useReposPending(visible ? line.id : null, held?.thread.repos_pending === true, retry);
   const [landed, setLanded] = useState<WorkerTarget | null>(null);
   const landing = useMemo(() => target?.messageId && target !== landed
     ? { messageId: target.messageId, questionKey: target.questionKey ?? null, terms: [], focus: 'prompt' as const } : null, [target, landed]);
@@ -185,33 +205,36 @@ export function CoordinatorWorker({ host, line, phone, target, active, visible, 
   }
   const id = line.id;
   const scope = useMemo(() => ({ paneId: 'coordinator-' + id, active }), [id, active]);
-  const { through, poster } = useWorkerLook(host, id, held?.thread, !!target, active);
+  const { through, poster } = useWorkerLook(host, id, old ? undefined : held?.thread, !!target, active);
+  const loaded = !!held;
+  const live = !!(held?.thread.swarm || held?.run?.own);
   const launched = !!(held?.run || held?.thread.swarm || held?.thread.messages.some((m) => m.launch));
   useEffect(() => {
     if (!visible) return;
     return host.stepsBus.subscribe((change) => {
-      if (change === 'presence' && launched) noteDeliveriesReads('launched');
-      if (change === '*' || (change === 'presence' && launched)) retry();
+      const moved = (typeof change === 'object' || change === 'presence') && runLineRead(typeof change === 'object' ? change.runs : undefined, id, loaded ? { launched, live } : null);
+      if (moved) noteDeliveriesReads('launched');
+      if (change === '*' || moved) retry();
     });
-  }, [visible, launched, host.stepsBus, retry]);
+  }, [visible, loaded, launched, live, id, host.stepsBus, retry]);
   if (!held) return notice;
   const thread = held.thread;
   const steps = threadStepsRead(id, host.settings?.steps);
   const route = { page: 'inbox' as const, project: null, thread: id };
   return (
     <StatusOnTop.Provider value={null}>
+      {old && <div data-co-old="">{notice}</div>}
       <DiagramThreadScope scope={scope} thread={thread} showToast={host.showToast} afterWrite={host.afterWrite}>
-        <ThreadPane coordinatorWorker thread={withReviewTies(thread, host.settings?.code_review?.on)} row={line.row} sent={line.row.sent ?? null} notice={notice}
-          phone={phone} covered={!visible} parked={!visible} onPaneFocus={onFocus} backLabel="Threads" onClose={close}
+        <ThreadPane coordinatorWorker thread={withReviewTies(thread, host.settings?.code_review?.on)} row={line.row} sent={line.row.sent ?? null} notice={old ? null : notice}
+          phone={phone} covered={!visible || old} parked={!visible || old} onPaneFocus={onFocus} backLabel="Threads" onClose={close}
           threadSteps={steps === null ? null : { on: steps, subscribe: host.stepsBus.subscribe }}
           agentContext={host.threadAgentContext} run={held.run} attachCommand={held.attach_command ?? null} onRunChanged={retry}
           onQuestions={host.patchQuestions} onPickSaves={(ids, closed) => host.onPickSaves(ids, closed, id)}
           onChanged={async () => { retry(); await host.afterWrite(); }}
           onSentRead={async (model) => {
             if (model.thread.thread_id !== id) return false;
-            putThread(client, id, model);
-            because('own-act');
-            void host.refreshList(false);
+            putSentAnswer(client, id, model);
+            void host.listOfSend(id, model.cursor);
             return true;
           }}
           seenThrough={through} onSeen={(seq) => { if (visible && seq > (through ?? 0)) poster.post(id, seq); }}

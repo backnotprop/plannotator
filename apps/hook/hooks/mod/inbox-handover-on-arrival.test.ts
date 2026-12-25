@@ -27,7 +27,7 @@ const FIRST = {
 
 /** Let the work a poll answer or a tick started finish, without firing a tick. */
 async function settle() {
-  for (let i = 0; i < 5; i += 1) await new Promise((resolve) => setTimeout(resolve, 0))
+  for (let i = 0; i < 5; i += 1) await new Promise((resolve) => setTimeout(resolve, 1))
 }
 
 /**

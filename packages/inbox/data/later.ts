@@ -149,7 +149,7 @@ export const laterPutBackHere = (threadId: string, body: string): boolean => {
   return !!own && Date.now() - own.at < 15_000 && body.startsWith(own.words);
 };
 
-/** A reply's Edit opens its thread's box, then reads the draft it put back into it (set by thread/ThreadSlot.tsx). */
+/** A reply's Edit or Cancel opens its thread's box, then reads the draft it put back into it (set by thread/ThreadSlot.tsx). */
 let editedReply: ((threadId: string) => void) | null = null;
 export const laterOnEditedReply = (open: (threadId: string) => void) => void (editedReply = open);
 
@@ -163,7 +163,8 @@ export async function laterAct(row: InboxLaterRow, op: LaterOp | 'edit'): Promis
   const answer = await post<{ draft?: InboxDraft }>(urlFor(threadId, `/${encodeURIComponent(row.id)}`), body);
   if (op === 'edit' && Date.parse(row.send_at) > Date.now()) armed.set(row.kind === 'new' ? 'compose' : (threadId ?? ''), { at: row.send_at });
   if (row.kind === 'new') void laterRecordRead(row.id);
-  if (op === 'edit' && row.kind === 'reply' && threadId) editedReply?.(threadId);
+  // An agent's own scheduled words are not the person's reply: its Cancel opens nothing.
+  if ((op === 'edit' || (op === 'cancel' && !row.needs_ok)) && row.kind === 'reply' && threadId) editedReply?.(threadId);
   await laterRefresh(threadId && machineOf(threadId) ? threadId : null);
   return answer;
 }

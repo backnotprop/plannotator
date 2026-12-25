@@ -8,7 +8,7 @@
  * (tests/helpers/fake-codex-launch.ts), never the real one; the real launch engine and wake. No Inbox server is started.
  */
 import { afterEach, describe, expect, test } from "bun:test";
-import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, renameSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { InboxStore } from "@plannotator/shared/inbox/store";
@@ -618,3 +618,41 @@ test("a reply that may have gone starts no ended Codex again at an Inbox restart
   expect(resumesOf(ref)).toHaveLength(before + 1);
   expect([sent("later one"), sent("may have gone")]).toEqual([1, 0]);
 }, 60_000);
+
+for (const left of ["gone", "archived", "unmounted"] as const) {
+  test(`Codex has no rollout of the thread any more (${{ gone: "a new thread takes over, told to read this one, and what waits goes in once", archived: "one is archived: the same thread stays", unmounted: "its sessions are a link to a disk that is not there: the same thread stays" }[left]})`, async () => {
+    const { store, fake, first, inbox, send, sent, clock, set } = setup();
+    const codexHome = join(store.dir, "../../home/.codex");
+    const disk = join(codexHome, "../disk");
+    mkdirSync(join(disk, "2026/12/01"), { recursive: true });
+    symlinkSync(disk, join(codexHome, "sessions"));
+    const { root, ref } = await send("begin the work");
+    await until("its turn ended", () => store.message(root.id)!.delivery);
+    await Bun.sleep(300);
+    await first.exit();
+    if (left === "unmounted") renameSync(disk, `${disk}-away`);
+    if (left === "archived") {
+      mkdirSync(join(codexHome, "archived_sessions"));
+      writeFileSync(join(codexHome, "archived_sessions", `rollout-2026-12-01T00-00-00-${ref}.jsonl`), "{}\n");
+    }
+    const second = inbox();
+    set({ noThread: true });
+    const replies = ["first words", "second words"].map((words) => store.sendReply(root.id, { words, idempotency_key: words }).reply!.id);
+    const started = () => fake.rpc("thread/resume").length > 0;
+    const look = pacedLook(clock, () => (second.launch.sweep(true), void second.wake.sweep()));
+    await until("asked again", () => (look(), started()), 20_000);
+    if (left !== "gone") {
+      for (let i = 0; i < 40; i++) look(), await Bun.sleep(50);
+      expect(store.message(root.id)!.launch!.session_ref).toBe(ref);
+      expect(fake.rpc("thread/start")).toHaveLength(1);
+      return;
+    }
+    await until("both went in", () => (look(), replies.every((id) => store.message(id)!.delivery)), 20_000);
+    const now = store.message(root.id)!.launch!;
+    expect(now.session_ref).not.toBe(ref);
+    expect(now.lost_sessions).toEqual([ref]);
+    expect([sent("first words"), sent("second words")]).toEqual([1, 1]);
+    expect(replies.map((id) => store.message(id)!.delivery!.session)).toEqual([now.session!, now.session!]);
+    expect(fake.rpc("thread/start")).toHaveLength(2);
+  }, 60_000);
+}

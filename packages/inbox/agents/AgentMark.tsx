@@ -63,7 +63,7 @@ export const AgentMark = memo(function AgentMark({
   name: string;
   agent?: Pick<InboxAgent, 'id' | 'session' | 'continues'>;
   picks?: AgentMarkPicks;
-  /** The sidebar's Agents list: the "Agent status" marks too, while the setting is on (rexMark.tsx `useRexMarkOf`). */
+  /** The sidebar's Agents list alone: its status mark (the "Agent status" ones while the setting is on, rexMark.tsx `useRexMarkOf`). */
   statusMarks?: boolean;
   size?: AgentMarkSize;
   /** The place badge on the corner takes turns with the status. */
@@ -74,7 +74,7 @@ export const AgentMark = memo(function AgentMark({
   const [plain, setPlain] = useState<HTMLElement | null>(null);
   const kept = useAgentFace(id);
   // Started in Rex: its pane's status on the mark's corner (rexMark.tsx); any other agent: none.
-  const rexMark = useRexMarkOf(agent?.session ?? id, statusMarks);
+  const rexMark = useRexMarkOf(statusMarks ? (agent?.session ?? id) : null, true);
   // Its corner mark is drawn for the 24 px mark only.
   const status = rexMark && size === 24 ? <SideRexMark mark={rexMark} seed={id} button={button} /> : null;
   const corner = <AgentPlaceBadge place={place}>{status}</AgentPlaceBadge>;

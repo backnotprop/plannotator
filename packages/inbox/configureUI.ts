@@ -2,6 +2,7 @@
  * The window's settings for the document UI it reuses (@plannotator/ui), set once when the window loads, before the
  * first render. Imported by App.tsx for this alone.
  */
+import { createFenceWorker } from '@plannotator/fence-worker';
 import { configurePlannotatorUI } from '@plannotator/ui/configure';
 import { followCopyShimmerSetting } from '@plannotator/ui/utils/copyShimmerSetting';
 import { profileLinkCardProvider } from '@plannotator/ui/utils/profileLinkCards';
@@ -9,8 +10,8 @@ import { registerRefCardProvider } from '@plannotator/ui/utils/refCardProviders'
 import { setExcalidrawDrawing } from '@plannotator/ui/utils/excalidraw';
 import { xProfileCardProvider } from '@plannotator/ui/utils/xProfileCards';
 import { inboxApi, REF_CARD_READ_MS, signalWithin } from './api';
+import { keepBoxDraftsOverReload } from './boxDraftsReload';
 import { fetchScopedSkillCatalog } from './data/skillScope';
-import { createInboxCodeHighlightWorker } from './codeHighlightWorker';
 import { inboxImageSrcResolver } from './images';
 import { inboxUrl } from './inboxUrl';
 import { installLinearCards } from './linearCards';
@@ -27,6 +28,7 @@ import { inboxServerSync } from './theme';
 // Inbox does not have, so the composer says so instead of posting nowhere.
 // The text size and font this browser last showed, on the document before the first render (textSize.ts, inboxFont.ts).
 applyRememberedTextSize();
+keepBoxDraftsOverReload();
 applyRememberedFont();
 
 configurePlannotatorUI({
@@ -71,11 +73,9 @@ configurePlannotatorUI({
   }),
   // Images in a message load from the Inbox's per-message route (#1813).
   imageSrcResolver: inboxImageSrcResolver,
-  // A long thread can hold hundreds of code fences: each is highlighted when it comes near the screen (before it
-  // shows) and the rest in idle time, not all at once when the thread opens (utils/codeHighlight).
+  // Code draws at once as plain text; its colours are made in a Web Worker, nearest the screen first (utils/codeHighlight).
   deferOffscreenCodeHighlight: true,
-  // Their tokens are made in a Web Worker; the page only writes the markup (codeHighlightWorker.ts).
-  codeHighlightWorker: createInboxCodeHighlightWorker(() => import('./codeHighlight.worker?worker&inline').then((module) => new module.default())),
+  codeHighlightWorker: createFenceWorker(),
   webmcp: { enabled: false, namePrefix: 'plannotator.' },
   // The `/` and `$` skill picker (composers and comments on attached files)
   // lists this computer's global skills (approval "inbox-skill-references"),

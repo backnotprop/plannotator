@@ -18,6 +18,11 @@ export interface MachineViewsGate {
   read(mark: number, next: MachineView[]): void;
 }
 
+/** `machines` frames, with the computers that came back in one counted. */
+export interface MachineViewsFrames extends MachineViewsGate {
+  back(machines: readonly string[]): readonly string[];
+}
+
 export function createMachineViewsGate(put: (next: MachineView[]) => void): MachineViewsGate {
   let frames = 0;
   return {
@@ -32,10 +37,18 @@ export function createMachineViewsGate(put: (next: MachineView[]) => void): Mach
   };
 }
 
-export function useMachineViews(): [MachineView[] | null, MachineViewsGate] {
+/** The third: linked computers come back so far. What was read of one while it was away was its last (decisions). */
+export function useMachineViews(): [MachineView[] | null, MachineViewsFrames, number] {
   const [views, setViews] = useState<MachineView[] | null>(null);
-  const gate = useRef<MachineViewsGate | null>(null);
+  const [back, setBack] = useState(0);
+  const gate = useRef<MachineViewsFrames | null>(null);
   // Every list read carries the machines; the same ones keep the same model, so a list read rebuilds nothing.
-  gate.current ??= createMachineViewsGate((next) => setViews((current) => (current && JSON.stringify(current) === JSON.stringify(next) ? current : next)));
-  return [views, gate.current];
+  gate.current ??= {
+    ...createMachineViewsGate((next) => setViews((current) => (current && JSON.stringify(current) === JSON.stringify(next) ? current : next))),
+    back: (machines) => {
+      if (machines.length > 0) setBack((n) => n + 1);
+      return machines;
+    },
+  };
+  return [views, gate.current, back];
 }

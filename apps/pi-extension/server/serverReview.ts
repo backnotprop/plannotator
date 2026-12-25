@@ -169,6 +169,8 @@ import { type AgentJobInfo, REVIEW_OUTPUT_FAILED, getAgentJobAnnotationContext, 
 import { createExternalAnnotationHandler } from "./external-annotations.ts";
 import {
 	handleReviewDraftRequest,
+	refuseDraftKey,
+	sayDraftKey,
 	handleCustomThemesScript,
 	customThemesPage,
 	handleFavicon,
@@ -4192,6 +4194,8 @@ export async function startReviewServer(options: {
 				json(res, { code: "draft_target_changed", error: "Review draft target changed" }, 409);
 				return;
 			}
+			if (refuseDraftKey(url, res, keys)) return;
+			if (keys.targetKey) sayDraftKey(res, keys);
 			await handleReviewDraftRequest(req, res, keys, reviewDrafts);
 		} else if (url.pathname === "/favicon.png" || url.pathname === "/favicon.ico") {
 			handleFavicon(res, url.pathname);

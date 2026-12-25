@@ -77,17 +77,18 @@ function machine(name: string): Machine {
 const cli = (m: Machine, ...args: string[]) => spawnSync(binary, ['inbox', ...args], { env: m.env, cwd: m.root, encoding: 'utf8', timeout: 60_000 });
 const read = async <T,>(m: Machine, path: string): Promise<T> => (await (await fetch(`${m.base}${path}`)).json()) as T;
 
-type Wire = { id: string; body: string; author: { kind: string; host?: string; session?: string } };
+type Wire = { id: string; body: string; delivery?: object; author: { kind: string; host?: string; session?: string } };
 const messages = async (m: Machine, thread: string) => (await read<{ thread: { messages: Wire[] } }>(m, `/api/inbox/threads/${thread}`)).thread.messages;
 
-/** An agent on `m` writes (its `send_message`). */
-async function say(m: Machine, args: Record<string, unknown>): Promise<void> {
+/** An agent on `m` writes (its `send_message`); the thread it is in. */
+async function say(m: Machine, args: Record<string, unknown>, meta?: Record<string, unknown>): Promise<string> {
   const res = await fetch(`${m.base}/mcp`, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json', Accept: 'application/json, text/event-stream' },
-    body: JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'tools/call', params: { name: 'send_message', arguments: { project_path: m.project, agent_host: 'pi', ...args } } }),
+    body: JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'tools/call', params: { name: 'send_message', arguments: { project_path: m.project, agent_host: 'pi', ...args }, ...(meta ? { _meta: meta } : {}) } }),
   });
   expect(res.ok).toBe(true);
+  return (await res.text()).match(/thread (msg_\w+)/)![1]!;
 }
 
 /** The thread's own agent writes in it, between the person's messages. */
@@ -117,6 +118,21 @@ async function startWith(page: Page, m: Machine, coordinator: boolean): Promise<
   return thread;
 }
 
+/** The threads of two agents that left (`askAndLeave`). */
+let left: [string, string];
+/** An agent the Inbox did not start: connected once, it asks as a session a reply wakes (only such a one is ever called ended), and is not heard from again. */
+async function askAndLeave(m: Machine, session: string): Promise<string> {
+  const { port, token } = JSON.parse(readFileSync(join(m.dataDir, 'inbox', 'inbox.json'), 'utf8')) as { port: number; token: string };
+  const poll = await fetch(`http://127.0.0.1:${port}/api/inbox/bridge/poll`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
+    body: JSON.stringify({ session, host: 'pi', waitMs: 500, tags: true, project_path: m.project, started_at: Date.now(), busy: false, idle_since: Date.now() }),
+  });
+  expect(poll.status).toBe(200);
+  await poll.text();
+  return say(m, { subject: 'The mirror is stale', body: 'The package mirror is two days old. Shall I rebuild it?', agent_session: session }, { 'ai.plannotator/inbox-wakes': true });
+}
+
 test.describe.configure({ mode: 'serial' });
 
 test.beforeAll(async ({ browser }: { browser: Browser }) => {
@@ -133,6 +149,7 @@ test.beforeAll(async ({ browser }: { browser: Browser }) => {
     m.id = (await read<{ inbox_id: string }>(m, '/api/inbox/health')).inbox_id;
     await say(m, { body: `${m.name} is ready.`, agent_session: `ses-seed-${m.name}` });
   }
+  left = [await askAndLeave(studio, 'pi-session-gone'), await askAndLeave(studio, 'pi-session-gone-too')];
   const context = await browser.newContext({ viewport: { width: 1440, height: 900 } });
   const page = await context.newPage();
   page.setDefaultTimeout(30_000);
@@ -420,11 +437,15 @@ test('no page error in any case', () => {
   expect(errors).toEqual([]);
 });
 
-for (const { what, of, at } of CASES) {
+for (const { what, of, at, second } of [
+  ...CASES.map((c) => ({ ...c, second: false })),
+  { ...CASES[1]!, what: 'a thread of this computer whose agent works on the reply before it', second: true },
+  { ...CASES[3]!, what: 'a thread of a linked computer whose agent works on the reply before it', second: true },
+]) {
   test(`slow Send keeps one message in place in ${what}`, async ({ browser, browserName }) => {
     const m = of();
     const thread = m[at];
-    const phone = m === laptop;
+    const phone = m === laptop && !second;
     const { defaultBrowserType: _, ...iphone } = devices['iPhone 15'];
     const size = phone ? iphone.viewport : { width: 1280, height: 800 };
     const context = await browser.newContext({
@@ -434,10 +455,19 @@ for (const { what, of, at } of CASES) {
     });
     const page = await context.newPage();
     const pane = page.locator(`section.ib-pane[data-thread-id="${thread}"]:not(.ib-co-page)`);
-    const words = 'Please check the release notes.';
+    const words = second ? 'Then read the changelog too.' : 'Please check the release notes.';
     try {
       m.fake.configure({ hold: true });
       await page.goto(`${studio.url}#thread=${thread}`);
+      if (second) {
+        const first = await write(pane, 'Before that, one more thing.', phone);
+        await first.press();
+        await expect.poll(async () => { const sent = (await messages(m, thread)).at(-1)!; return sent.author.kind === 'person' && !!sent.delivery; }, { timeout: 30_000 }).toBe(true);
+        // Opened again its history is folded: a thread too short to scroll, where a line more above moves what is below.
+        await page.goto('about:blank');
+        await page.goto(`${studio.url}#thread=${thread}`);
+        await expect(pane.locator('[data-work-strip]')).toBeVisible();
+      }
       const field = pane.locator('.ib-rbox textarea');
       const restingHeight = at === 'chat' ? await restingChat(pane, phone) : 0;
       const send = await write(pane, words, phone);
@@ -672,3 +702,46 @@ for (const phone of [false, true]) {
     }
   });
 }
+
+for (const late of [false, true]) test(`a first reply that starts an agent shows it working, in a thread no agent was started in${late ? ', also when the agent starts before the Send is answered' : ''}`, async ({ browser }) => {
+  test.setTimeout(240_000);
+  const context = await browser.newContext({ viewport: { width: 1280, height: 800 } });
+  const page = await context.newPage();
+  page.setDefaultTimeout(30_000);
+  const thread = left[late ? 1 : 0];
+  const works = Promise.withResolvers<void>();
+  let answered = !late;
+  try {
+    await page.goto(`${studio.url}#thread=${thread}`);
+    const pane = page.locator(`section.ib-pane[data-thread-id="${thread}"]:not(.ib-co-page)`);
+    await expect(pane.locator('article.ib-message').last()).toBeVisible();
+    // Ended is a minute without a word from it, and a minute and a half after the Inbox started.
+    await expect(pane.locator('[data-asker-ended]')).toBeVisible({ timeout: 150_000 });
+    studio.fake.configure({ hold: true, answer: 'Rebuilt.' });
+    const { press } = await write(pane, 'Yes, rebuild it.', false);
+    await pane.locator('[data-recipient]').click();
+    await page.locator('[data-recipient-list] [data-recipient-start="pi"]').click();
+    if (late) await page.route(/\/api\/inbox\/messages\/[^/]+\/reply$/, async (route) => {
+      const response = await route.fetch();
+      await works.promise;
+      await route.fulfill({ response });
+      answered = true;
+    });
+    await press();
+    const working = pane.locator('[data-work-strip]:not([data-work-sending])').last();
+    await expect(working).toBeVisible();
+    works.resolve();
+    await expect.poll(() => answered).toBe(true);
+    await expect(pane.locator('article[data-sending]')).toHaveCount(0);
+    await page.waitForTimeout(late ? 1_000 : 0);
+    await expect(working).toBeVisible();
+    await expect(pane.locator('article[data-author="person"]').last()).toContainText('Yes, rebuild it.');
+    studio.fake.configure({ hold: false });
+    await expect(pane.locator('article[data-author="agent"]').last()).toContainText('Rebuilt.');
+    await expect(pane.locator('[data-work-strip]')).toHaveCount(0);
+  } finally {
+    works.resolve();
+    studio.fake.configure({ hold: false });
+    await context.close();
+  }
+});

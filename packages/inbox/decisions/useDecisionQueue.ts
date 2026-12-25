@@ -4,25 +4,30 @@ import { get } from '../api';
 import { inboxUrl, rememberDecisionMachines } from '../inboxUrl';
 import { useCoordinators } from '../coordinator/coordinatorStore';
 import { keepSame } from '../listSame';
+import { coordinatorHolds } from '../../shared/inbox/coordinator-holds';
+import { DECISIONS_RETRY_MS, DECISIONS_RETRY_MOST_MS, decideKeyOf } from './model';
 
 type QueueItem = ReturnType<typeof decisionQueueItem>;
 const queuePath = (summary = false) => inboxUrl('/decisions', 'machines=1&queue=1' + (summary ? '&summary=1' : ''));
 
-/** A busy agent's progress mustn't cause a scan of every decision. The list covers
- * both machines and includes held workers. A pass-up can change without a new message. */
+/** What the queue's answer turns on: each asking row's key (model.ts `decideKeyOf`), never its progress. The list covers
+ * both machines and includes held workers. */
 export function decisionRowsKey(rows: ReadonlyMap<string, InboxListRow>): string {
   const keys: string[] = [];
   for (const row of rows.values()) {
-    const { open, picked, staged } = row.questions;
-    if (open || picked || staged) keys.push([row.thread_id, row.last_at, open, picked, staged, row.snoozed?.until].join('/'));
+    const key = decideKeyOf(row);
+    if (key) keys.push([row.thread_id, key, row.snoozed?.until].join('/'));
   }
   return keys.sort().join('\n');
 }
 
-export function useDecisionQueue(on: boolean, opened: boolean, rows: ReadonlyMap<string, InboxListRow>, openQueue: (thread: string, opener?: HTMLElement) => void) {
+export function useDecisionQueue(on: boolean, opened: boolean, rows: ReadonlyMap<string, InboxListRow>, openQueue: (thread: string, opener?: HTMLElement) => void, /** Moves as a linked computer comes back: what it answered while away was its last. */ back = 0) {
   const { live } = useCoordinators();
-  const membership = useMemo(() => live.flatMap(c => c.managed.flatMap(t => t.released_at ? [] :
-    [t.thread_id, ...(t.passed_up ?? []).map(q => q.id + '/' + q.now?.state)])).join('\n'), [live]);
+  // A pass-up can change without a new message.
+  const membership = useMemo(() => {
+    const { held, passed } = coordinatorHolds(live);
+    return [...held, '', ...passed].join('\n');
+  }, [live]);
   const changes = useMemo(() => on ? decisionRowsKey(rows) : '', [on, rows]);
   // The index also drives notices. Hold the actual card bodies only during a sitting.
   const [items, setItems] = useState<QueueItem[] | null>(null);
@@ -34,13 +39,14 @@ export function useDecisionQueue(on: boolean, opened: boolean, rows: ReadonlyMap
     const request = ++generation.current;
     try {
       const full = opened ? await get<InboxDecisionsModel>(queuePath()).then(rememberDecisionMachines) : null;
-      const index = full ? full.decisions.map(decisionQueueItem) : (await get<{ decisions: QueueItem[] }>(queuePath(true))).decisions;
+      const answer = full ?? await get<{ decisions: QueueItem[]; behind?: boolean }>(queuePath(true));
+      const index = full ? full.decisions.map(decisionQueueItem) : answer.decisions as QueueItem[];
       if (request === generation.current) {
         setFailed(false);
         setItems(old => keepSame(old, index));
         setCards(old => keepSame(old, full?.decisions ?? null));
       }
-      return true;
+      return answer.behind !== true;
     } catch {
       if (request === generation.current) setFailed(true);
       return false;
@@ -54,8 +60,11 @@ export function useDecisionQueue(on: boolean, opened: boolean, rows: ReadonlyMap
     }
     let retry: ReturnType<typeof setTimeout>;
     let active = true;
+    let wait = DECISIONS_RETRY_MS;
     const load = async () => {
-      if (!(await refresh()) && active) retry = setTimeout(load, 5000);
+      if ((await refresh()) || !active) return;
+      retry = setTimeout(load, wait);
+      wait = Math.min(wait * 2, DECISIONS_RETRY_MOST_MS);
     };
     void load();
     return () => {
@@ -63,7 +72,7 @@ export function useDecisionQueue(on: boolean, opened: boolean, rows: ReadonlyMap
       clearTimeout(retry);
       generation.current++;
     };
-  }, [on, opened, changes, membership, refresh]);
+  }, [on, opened, changes, membership, back, refresh]);
   const decisionQueue = useMemo(() => !on || !items ? undefined : {
     items,
     count: items.length,

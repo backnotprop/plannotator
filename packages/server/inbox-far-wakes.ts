@@ -10,6 +10,10 @@
  * connection says it took it (`delivered`), A marks it delivered and tells B (`POST far-delivered`, held in A's outbox
  * as its own write), so the line under the person's reply reads delivered on every computer.
  *
+ * A session here whose conversation was lost: what waits for it, and what B sends for it later, is the session's in its
+ * place (`takerOf`, worked out on each read, nothing rewritten). B knows only the id it asked for, so each wake stays
+ * kept under that one, a withdrawal finds it there, and B is told of the delivery under it (`asked_as`).
+ *
  * Nothing of B's thread is kept but the wake itself: the agent reads the thread with read_thread (the far read,
  * inbox-far-read.ts) and answers with send_message's `reply_to` (inbox-mcp-far-reply.ts).
  */
@@ -34,9 +38,15 @@ export interface FarWake {
   host: string | null;
   command: InboxReplyCommand;
   received_at: string;
+  /** When its words were written, by the thread's computer. Absent: from an older one. */
+  written_at?: string;
   delivered_at: string | null;
   /** Taken back on the thread's computer before the session took it. */
   withdrawn?: true;
+  /** The session that took it in place of `session`, whose conversation was lost. */
+  taken_by?: string;
+  /** Never kept: the ids the thread's computer asked for, on a wake read as another session's (`session`). */
+  asked_as?: string[];
   /** A cloud agent's wake here (inbox-cloud-wake.ts), as it stands: kept so a wake that went is never sent twice. */
   cloud_wake?: InboxCloudWake;
 }
@@ -131,7 +141,17 @@ function farWakeContext(raw: unknown): InboxWakeContext | null {
 }
 
 /** `hostOf`: the host this computer knows its own session by, for a wake whose sender does not know it. */
-export function createInboxFarWakes(options: { dataDir: string; now?: () => Date; hostOf?: (session: string) => string | null }) {
+export function createInboxFarWakes(options: {
+  dataDir: string;
+  now?: () => Date;
+  hostOf?: (session: string) => string | null;
+  /** The session in place of one whose conversation was lost; null for any other. */
+  inPlaceOf?: (session: string) => string | null;
+  /** Whether the item `id` may have gone to `session` already: handed and not settled yet, or sent without learning if it went. */
+  mayHaveGone?: (id: string, session: string) => "on_its_way" | "unsure" | null;
+  /** A wake settled here by itself: its taker had the reply already, asked of it under another id. */
+  onTaken?: (wake: FarWake) => void;
+}) {
   const now = () => options.now?.() ?? new Date();
   const dir = join(options.dataDir, "inbox");
   const file = join(dir, "far-wakes.jsonl");
@@ -176,8 +196,34 @@ export function createInboxFarWakes(options: { dataDir: string; now?: () => Date
     wakes.set(keyOf(wake.machine, wake.reply_id, wake.session), wake);
   };
 
+  /** Who a kept wake is for now. One that may have gone to the lost session stays that one's, and so does a notice only it needed. */
+  const takerOf = (wake: FarWake): string => {
+    if (wake.delivered_at) return wake.taken_by ?? wake.session;
+    if (wake.command.handed_away || wake.command.moved) return wake.session;
+    const now = options.inPlaceOf?.(wake.session);
+    return now && !options.mayHaveGone?.(wake.command.id, wake.session) ? now : wake.session;
+  };
+  /** The wake as its taker's. A new session has seen nothing of the thread: its first words there say so, where they don't already. */
+  const asTaken = (wake: FarWake): FarWake => {
+    const session = takerOf(wake);
+    if (session === wake.session) return wake;
+    const { command } = wake;
+    const knows = command.tagged || command.added || command.handoff || command.new_thread || [...wakes.values()].some((w) => w.machine === wake.machine && w.thread_id === wake.thread_id && w.delivered_at && !w.withdrawn && takerOf(w) === session);
+    return { ...wake, session, asked_as: [wake.session], ...(knows ? {} : { command: { ...command, continues_thread: true } }) };
+  };
+  const all = () => [...wakes.values()].map(asTaken);
+  /** One reply can be asked of the lost session and of the one in its place: taken once, the other is delivered by that. */
+  const tookAlready = (wake: FarWake): boolean => {
+    const session = takerOf(wake);
+    if (wake.delivered_at || ![...wakes.values()].some((w) => w !== wake && w.machine === wake.machine && w.reply_id === wake.reply_id && w.delivered_at && !w.withdrawn && takerOf(w) === session)) return false;
+    const done: FarWake = { ...wake, delivered_at: now().toISOString(), ...(session === wake.session ? {} : { taken_by: session }) };
+    save(done);
+    options.onTaken?.(asTaken(done));
+    return true;
+  };
+
   /** `POST far-wake` from `machine` (its token said so): kept once per reply and session. */
-  const receive = (machine: string, body: Record<string, unknown>, threadUrl: (threadId: string) => string): { kept: boolean } => {
+  const receive = (machine: string, body: Record<string, unknown>, threadUrl: (threadId: string) => string): { kept: boolean; had?: true } => {
     if (!MACHINE_ID.test(machine)) throw new InboxError("validation_error", "machine: an ibx_ id.");
     const { reply_id, thread_id, session, host: said } = body;
     if (!isInboxId("msg", reply_id) || !isInboxId("msg", thread_id)) throw new InboxError("validation_error", "reply_id and thread_id: message ids.", { field: "reply_id" });
@@ -189,33 +235,47 @@ export function createInboxFarWakes(options: { dataDir: string; now?: () => Date
     // Taken back on the thread's computer before the session took it: it is not handed.
     if (body.withdrawn === true) {
       if (known && !known.delivered_at) save({ ...known, delivered_at: now().toISOString(), withdrawn: true });
-      return { kept: false };
+      return { kept: false, ...(known?.delivered_at && !known.withdrawn ? { had: true as const } : {}) };
     }
     const command = farWakeCommand(body.command, { reply_id, thread_id }, threadUrl(thread_id));
     if (!command) throw new InboxError("validation_error", "command: a reply's wake.", { field: "command" });
     // The same wake again (a retried push) is kept once; a newer one before the session took it (Send now) replaces it.
     if (known && (known.delivered_at || body.replaces !== true)) return { kept: false };
-    save({ v: 1, machine, reply_id, thread_id, session, host, command, received_at: known?.received_at ?? now().toISOString(), delivered_at: null });
-    sessions.note(session, host);
-    for (const listener of listeners) listener(session);
+    const wake: FarWake = { v: 1, machine, reply_id, thread_id, session, host, command, received_at: known?.received_at ?? now().toISOString(), ...(typeof body.written_at === "string" && Number.isFinite(Date.parse(body.written_at)) ? { written_at: body.written_at } : {}), delivered_at: null };
+    save(wake);
+    if (tookAlready(wake)) return { kept: false };
+    const taker = takerOf(wake);
+    sessions.note(taker, host);
+    for (const listener of listeners) listener(taker);
     return { kept: true };
   };
 
   /** The linked computers' threads of `session`'s own that woke it, as far back as the file keeps them: not ones it was only tagged in. */
-  const threadsOf = (session: string): { machine: string; thread_id: string }[] => [...wakes.values()].filter((w) => w.session === session && !w.withdrawn && !w.command.tagged).map(({ machine, thread_id }) => ({ machine, thread_id }));
+  const threadsOf = (session: string): { machine: string; thread_id: string }[] => all().filter((w) => w.session === session && !w.withdrawn && !w.command.tagged).map(({ machine, thread_id }) => ({ machine, thread_id }));
   /** What waits for `session`, oldest first. */
-  const pendingFor = (session: string): FarWake[] =>
-    [...wakes.values()].filter((w) => w.session === session && !w.delivered_at).sort((a, b) => a.received_at.localeCompare(b.received_at));
+  const pendingFor = (session: string): FarWake[] => {
+    for (const wake of [...wakes.values()]) if (!wake.delivered_at && takerOf(wake) === session) tookAlready(wake);
+    const waits = all().filter((w) => !w.delivered_at).sort((a, b) => a.received_at.localeCompare(b.received_at));
+    const own = waits.filter((w) => w.session === session);
+    // One reply asked of the lost session and of the one in its place goes in once; none goes before one still on its way to the lost one.
+    return own.filter((w, i) => {
+      const lost = w.asked_as?.[0];
+      if (!lost) return true;
+      const same = (other: FarWake) => other.machine === w.machine && other.reply_id === w.reply_id;
+      if (own.some((other, at) => same(other) && (!other.asked_as || at < i))) return false;
+      return !waits.slice(0, waits.indexOf(w)).some((before) => before.session === lost && before.machine === w.machine && before.thread_id === w.thread_id && options.mayHaveGone?.(before.command.id, lost) === "on_its_way");
+    });
+  };
 
   /** The session took the wake `id` (a reply id, or its stop notice's): marked here; null when no far wake is that one. */
   const delivered = (session: string, id: string): FarWake | null => {
     const reply = id.endsWith("-stop") ? id.slice(0, -"-stop".length) : id;
-    const wake = [...wakes.values()].find((w) => w.session === session && w.reply_id === reply);
-    if (!wake) return null;
-    if (wake.delivered_at) return wake;
-    const done = { ...wake, delivered_at: now().toISOString() };
-    save(done);
-    return done;
+    const taken = [...wakes.values()].filter((w) => w.reply_id === reply && takerOf(w) === session);
+    if (taken.length === 0) return null;
+    const at = now().toISOString();
+    for (const wake of taken) if (!wake.delivered_at) save({ ...wake, delivered_at: at, ...(wake.session === session ? {} : { taken_by: session }) });
+    const done = asTaken(wakes.get(keyOf(taken[0]!.machine, reply, taken[0]!.session))!);
+    return taken.some((w) => w.session !== session) ? { ...done, asked_as: taken.map((w) => w.session) } : done;
   };
 
   /** The machine whose thread a message id this Inbox was handed belongs to (the reply's own, or its thread's). */
@@ -227,12 +287,12 @@ export function createInboxFarWakes(options: { dataDir: string; now?: () => Date
   /** The wakes of the reply (or its stop notice) `id`, for every session it went to; withdrawn and delivered ones too. */
   const find = (id: string): FarWake[] => {
     const reply = id.endsWith("-stop") ? id.slice(0, -"-stop".length) : id;
-    return [...wakes.values()].filter((w) => w.reply_id === reply);
+    return all().filter((w) => w.reply_id === reply);
   };
 
   /** A cloud agent's wake of `id` for `session` changed (inbox-cloud-wake.ts): kept on its far wake. */
   const recordCloudWake = (session: string, id: string, cloud: InboxCloudWake): FarWake | null => {
-    const wake = find(id).find((w) => w.session === session);
+    const wake = [...wakes.values()].find((w) => w.reply_id === id.replace(/-stop$/, "") && w.session === session);
     if (!wake) return null;
     const next = { ...wake, cloud_wake: cloud };
     save(next);
@@ -240,7 +300,7 @@ export function createInboxFarWakes(options: { dataDir: string; now?: () => Date
   };
 
   /** Every session a wake waits for, with its host. */
-  const waiting = (): FarWake[] => [...wakes.values()].filter((w) => !w.delivered_at);
+  const waiting = (): FarWake[] => all().filter((w) => !w.delivered_at);
 
   return {
     receive,
@@ -248,7 +308,7 @@ export function createInboxFarWakes(options: { dataDir: string; now?: () => Date
     noteWriter: sessions.note,
     writer: sessions.get,
     /** Every session of `host` that wrote in a linked computer's thread or was handed a wake from one. */
-    sessionsOf: (host: string): Set<string> => new Set([...sessions.ofHost(host), ...[...wakes.values()].filter((w) => w.host === host).map((w) => w.session)]),
+    sessionsOf: (host: string): Set<string> => new Set([...sessions.ofHost(host), ...all().filter((w) => w.host === host).map((w) => w.session)]),
     pendingFor,
     threadsOf,
     delivered,

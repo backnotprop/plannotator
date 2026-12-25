@@ -132,7 +132,7 @@ import { createCommitAvatarResolver } from "@plannotator/shared/commit-avatars";
 import { detectGeneratedFiles, detectGeneratedFilesByName } from "@plannotator/shared/generated-files";
 import { getRepoInfo } from "./repo";
 import { createRefCardsWithLinear, refCardRouteResponse, refCardsTailnetAllowed, type RefRunner } from "./ref-cards";
-import { handleImage, handleStarAsk, handleUsageCount, handleLaunchSwitch, handleUpload, handleAgents, handleServerReady, handleApiNotFound, handleFavicon, handleCustomThemesScript, customThemesPage, readDraftGenerationFromBody, readDraftGenerationFromUrl, missingDraftResponse, type OpencodeClient } from "./shared-handlers";
+import { handleImage, handleStarAsk, handleUsageCount, handleLaunchSwitch, handleUpload, handleAgents, handleServerReady, handleApiNotFound, handleFavicon, handleCustomThemesScript, customThemesPage, readDraftGenerationFromBody, readDraftGenerationFromUrl, missingDraftResponse, draftKeyRefused, withDraftKey, type OpencodeClient } from "./shared-handlers";
 import { launchSwitchService } from "@plannotator/shared/launch-switch";
 import { contentHash } from "./draft";
 import { createReviewDraftSession, localGitDraftTargetKey, localReviewDraftKeys, prDraftTargetKey, type ReviewDraftKeys } from "@plannotator/shared/review-draft";
@@ -4333,6 +4333,8 @@ export async function startReviewServer(
             if (url.searchParams.has("target") && url.searchParams.get("target") !== keys.targetKey) {
               return Response.json({ code: "draft_target_changed", error: "Review draft target changed" }, { status: 409 });
             }
+            const refused = draftKeyRefused(url, keys);
+            if (refused) return refused;
             if (req.method === "POST") {
               try {
                 const saved = reviewDrafts.save(keys, await req.json(), url.searchParams.get("client"));
@@ -4356,8 +4358,8 @@ export async function startReviewServer(
               return Response.json({ ok: true });
             }
             const loaded = reviewDrafts.load(keys, url.searchParams.get("client"));
-            if (loaded.found) return Response.json(loaded.draft);
-            return missingDraftResponse(loaded.draftGeneration);
+            const answer = loaded.found ? Response.json(loaded.draft) : missingDraftResponse(loaded.draftGeneration);
+            return keys.targetKey ? withDraftKey(answer, keys) : answer;
           }
 
           // API: Editor annotations (VS Code extension)

@@ -68,7 +68,7 @@ const held = (off: number, at?: string) => {
 
 /** Far more than the view (22 rows) and a screen each side, far less than the list. */
 const MOST_DRAWN = 120;
-/** With page keys: six screens ahead, the view, three behind. */
+/** With page keys: six screens ahead, the view, and some behind. */
 const MOST_AHEAD_DRAWN = 240;
 
 let world: { url: string; waiting: string[]; env: Record<string, string>; root: string };
@@ -736,28 +736,63 @@ test('threads leaving above a moving list write no scroll position until it rest
     const w = window as unknown as { __still?: boolean };
     w.__still = false;
     const written: number[] = [];
+    let late = 0;
     let steps = 0;
     let last = el.scrollTop;
     let when = performance.now();
     while (!w.__still) {
       // A frame that comes late is a rest to the list, and it may write.
-      if (Math.abs(el.scrollTop - last) > 0.01 && performance.now() - when < 100) written.push(el.scrollTop - last);
+      if (performance.now() - when >= 100) late += el.scrollTop - last;
+      else if (Math.abs(el.scrollTop - last) > 0.01) written.push(el.scrollTop - last);
       el.scrollTop += 3;
       last = el.scrollTop;
       when = performance.now();
       steps++;
       await new Promise((done) => requestAnimationFrame(done));
     }
-    return { written, steps, end: last };
+    return { written, late, steps, end: last };
   });
   await leave(page, above);
   await page.waitForTimeout(100);
   await page.evaluate(() => void ((window as unknown as { __still: boolean }).__still = true));
-  const { written, steps, end } = await moved;
+  const { written, late, steps, end } = await moved;
   expect(steps).toBeGreaterThan(5);
   expect(written).toEqual([]);
   await rested();
-  expect(await scrolled()).toBeLessThan(end - 50);
+  expect((await scrolled()) - end + late).toBeLessThan(-50);
+});
+
+test('a row above the view that grows by itself moves no row they see', async () => {
+  await open();
+  await body().evaluate((el) => void (el.scrollTop = el.scrollHeight / 2));
+  await rested();
+  await expect.poll(async () => (await around(page)).above.length).toBe(3);
+  const { id, top, above } = await around(page);
+  const grown = await page.evaluate(async (above) => {
+    const row = document.querySelector<HTMLElement>(`.ib-listcol .ib-group [data-item="${above}"]`)!;
+    const was = row.getBoundingClientRect().height;
+    row.style.minHeight = `${was + 20}px`;
+    await new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(done)));
+    return row.getBoundingClientRect().height - was;
+  }, above.at(-1)!);
+  expect(grown).toBeGreaterThan(10);
+  held((await topIn(page, id)) - top);
+});
+
+test('threads leaving one by one above a reader do not add up to a move', async ({ browserName }) => {
+  await open();
+  // As some fonts make them: the scroll position is written in whole pixels, the rows are not.
+  await page.addStyleTag({ content: '.ib-lbody .ib-group [data-item] { min-height: 44.45px; }' });
+  await body().evaluate((el) => void (el.scrollTop = el.scrollHeight / 2));
+  await rested();
+  const { id, top } = await around(page);
+  expect(await body().locator(`.ib-group [data-item="${id}"]`).evaluate((el) => el.getBoundingClientRect().height % 1)).toBeGreaterThan(0.2);
+  for (let n = 0; n < 20; n++) {
+    await leave(page, [(await around(page)).above.at(-1)!]);
+    await rested();
+  }
+  // WebKit was 1.4 px off now and then, with no cause found; what this guards against is far more.
+  expect(Math.abs((await topIn(page, id)) - top)).toBeLessThanOrEqual(browserName === 'webkit' ? 2 : HELD_PX);
 });
 
 test('a change while the list bounces past its top leaves it at its top', async () => {
@@ -796,6 +831,27 @@ test('at rest nothing in the list changes', async () => {
   // The watch works: a scroll is heard.
   expect(seen.moved.changes).toBeGreaterThan(0);
   expect(seen.moved.scrolls).toBeGreaterThan(0);
+});
+
+test('a scroll heard only as the list comes to rest: the next row that leaves does not take the view back', async () => {
+  await open();
+  await body().evaluate((el) => void (el.scrollTop = el.scrollHeight * 0.3));
+  await rested();
+  await finger(page, 'touchstart');
+  await leave(page, (await around(page)).above);
+  await body().evaluate((el) => {
+    // The page hidden ends the touch at once, before the scroll's event.
+    el.scrollTop = el.scrollHeight * 0.7;
+    Object.defineProperty(document, 'hidden', { value: true, configurable: true });
+    document.dispatchEvent(new Event('visibilitychange'));
+    delete (document as { hidden?: boolean }).hidden;
+  });
+  await rested();
+  const { id, top, above } = await around(page);
+  expect(above).toHaveLength(3);
+  await leave(page, above);
+  await rested();
+  expect(Math.abs((await topIn(page, id)) - top)).toBeLessThanOrEqual(1);
 });
 
 test('random steps: never a blank, never more than a few screens, and the row being read stays where it is', async () => {

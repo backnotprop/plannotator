@@ -125,9 +125,13 @@ for (const textSize of [12, 14, 15]) {
     const page = await computer(browser, url, 232);
     let inboxFrom = 0;
     let plannotatorFrom = 0;
+    const edge = (await page.locator('.ib-edge[aria-label="Sidebar width"] .ib-handle-hit').boundingBox())!;
+    const from = { x: edge.x + edge.width / 2, y: 500 };
+    await page.mouse.move(from.x, from.y);
+    await page.mouse.down();
     for (let width = 200; width <= 520; width++) {
-      // As a drag of the edge sets them (sidebar.tsx's motion values), without the drag.
-      await page.evaluate((w) => { for (const el of document.querySelectorAll<HTMLElement>('.ib-sb-gap, .ib-sb-panel, .ib-sb-inner')) el.style.width = `${w}px`; }, width);
+      await page.mouse.move(from.x + width - 232, from.y);
+      await page.waitForFunction((w) => Math.round(document.querySelector('.ib-sb-inner')!.getBoundingClientRect().width) === w, width);
       const got = await row(page, '.ib-sb-inner');
       expect(Math.round(got.sidebar)).toBe(width);
       expectFits(got, `text ${textSize}, sidebar ${width} px`);
@@ -136,6 +140,7 @@ for (const textSize of [12, 14, 15]) {
       if (got.inbox.shown && !inboxFrom) inboxFrom = width;
       if (!got.inbox.shown) expect(inboxFrom, `text ${textSize}: "Inbox" gone again at ${width}`).toBe(0);
     }
+    await page.mouse.up();
     console.log(`[top] text ${textSize}: "Plannotator" from ${plannotatorFrom} px, "Inbox" from ${inboxFrom} px`);
     await page.context().close();
     for (const width of [320, 390]) {

@@ -1,3 +1,4 @@
+import { inboxVideoMarkWords, readInboxVideoMark } from '@plannotator/core/inbox-attachments';
 import type {
   Annotation,
   ArtifactAnnotationAnchor,
@@ -38,6 +39,12 @@ export function artifactAnchorLabel(anchor: ArtifactAnnotationAnchor): string {
   }
 }
 
+/** The same for an agent or a posted review, which cannot see the frame: a video's spot or area in words too. */
+export function artifactAnchorWords(anchor: ArtifactAnnotationAnchor): string {
+  const mark = anchor.kind === 'video' ? readInboxVideoMark(anchor.mark) : null;
+  return `${artifactAnchorLabel(anchor)}${mark ? `, ${inboxVideoMarkWords(mark)}` : ''}`;
+}
+
 /** Preserve a document annotation's durable text offsets as an artifact anchor. */
 export function documentAnchorFromAnnotation(annotation: Annotation): ArtifactAnnotationAnchor {
   return {
@@ -72,9 +79,17 @@ export function commentAnnotationAsDocument(annotation: CommentAnnotation): Anno
   };
 }
 
+/** A note on a video as the media viewer reads a comment: at its moment, or on the whole video. */
+export function videoNoteAsComment({ id, text, createdAt, author, anchor }: { id: string; text: string; createdAt: number; author?: string; anchor: ArtifactAnnotationAnchor }): Annotation {
+  const video = anchor.kind === 'video'
+    ? { inboxVideo: { time: anchor.timestamp, ...(anchor.end !== undefined ? { end: anchor.end } : {}), ...(anchor.mark ? { mark: anchor.mark } : {}) } }
+    : {};
+  return { id, blockId: 'video', startOffset: 0, endOffset: 0, type: AnnotationType.COMMENT, text, originalText: '', createdA: createdAt, author, ...video };
+}
+
 /** Return the most useful quoted context for an artifact annotation, when available. */
 export function artifactAnnotationQuote(meta: ArtifactAnnotationMeta): string | undefined {
-  return meta.anchor.kind === 'document' && meta.anchor.originalText
-    ? meta.anchor.originalText
-    : artifactAnchorLabel(meta.anchor);
+  if (meta.anchor.kind === 'document' && meta.anchor.originalText) return meta.anchor.originalText;
+  const mark = meta.anchor.kind === 'video' ? readInboxVideoMark(meta.anchor.mark) : null;
+  return `${artifactAnchorLabel(meta.anchor)}${mark ? `, on ${mark.shape === 'pin' ? 'a spot' : 'an area'}` : ''}`;
 }
