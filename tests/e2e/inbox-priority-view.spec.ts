@@ -150,13 +150,13 @@ test('the ranked list, a linked computer\'s rows in it; what only waits, here or
   await expect.poll(() => drawn(page), { timeout: 15_000 }).toEqual(whole);
   await expect(page.locator('[data-priority-place]')).toHaveText(['1', '2', '3']);
   await expect(page.locator('[data-machine-away]')).toHaveCount(0, { timeout: 30_000 });
-  await page.mouse.move(5, 995);
+  await page.mouse.move(1500, 960);
   await page.screenshot({ path: join(shots, 'old-marks-priority.png') });
   const to = (view: string) => page.locator(view).click();
   await to('[data-view-switch-new]');
   const plain = (id: string) => page.locator(`.ib-lbody [data-thread-id="${id}"]`);
   for (const id of [...whole, ids.pin, ids.waits]) await expect(plain(id)).toBeVisible();
-  await page.mouse.move(5, 995);
+  await page.mouse.move(1500, 960);
   await page.screenshot({ path: join(shots, 'plain-list.png') });
   await plain(ids.pin).click({ button: 'right' });
   await expect(page.locator('[data-row-menu]')).toBeVisible();
@@ -166,7 +166,7 @@ test('the ranked list, a linked computer\'s rows in it; what only waits, here or
   await page.keyboard.press('Escape');
   await to('[data-view-switch-to="priority"]');
   await expect(listRow(page, ids.linked).locator('[data-priority-reason]')).toContainText('Blocks 2 agents');
-  await page.mouse.move(5, 995);
+  await page.mouse.move(1500, 960);
   await page.screenshot({ path: join(shots, 'priority-list.png') });
 
   const arrow = listRow(page, ids.linked).locator('[data-priority-open]');
@@ -177,7 +177,7 @@ test('the ranked list, a linked computer\'s rows in it; what only waits, here or
   expect(await listRow(page, ids.linked).boundingBox()).toEqual(still);
   await page.waitForTimeout(300);
   await page.screenshot({ path: join(shots, 'priority-row-hover.png') });
-  await page.mouse.move(5, 995);
+  await page.mouse.move(1500, 960);
 
   const box = await listRow(page, ids.linked).locator('.ib-title').boundingBox();
   await listRow(page, ids.linked).locator('[data-priority-open]').click();
@@ -186,7 +186,7 @@ test('the ranked list, a linked computer\'s rows in it; what only waits, here or
   await expect(details).toContainText('2 threads');
   await expect(details).toContainText('Nothing — it’s ready for you.');
   expect(await listRow(page, ids.linked).locator('.ib-title').boundingBox()).toEqual(box);
-  await page.mouse.move(5, 995);
+  await page.mouse.move(1500, 960);
   await page.waitForTimeout(300);
   await page.screenshot({ path: join(shots, 'priority-row-open.png') });
   await listRow(page, ids.linked).locator('[data-priority-open]').click();
@@ -236,7 +236,7 @@ test('Add to Priority on a thread here and on a linked computer: each in its pla
   }
   // The linked computer's own window has it too: one copy, kept there.
   expect(((await read<{ ranking?: Ranked[] }>(tower, '/api/inbox/threads')).ranking ?? []).map((r) => r.thread_id)).toContain(ids.waits);
-  await page.mouse.move(5, 995);
+  await page.mouse.move(1500, 960);
   await page.screenshot({ path: join(shots, 'person-added.png') });
   for (const id of [...added].reverse()) {
     await listRow(page, id).locator('[data-thread-id]').click({ button: 'right' });
