@@ -1,10 +1,10 @@
 import { useEffect, useState } from 'react';
-import { inboxApi } from '../api';
+import { inboxApi, type OutboxView } from '../api';
 import type { MachinesModel } from '../machines';
 
-/** Moves when an archived thread may have come or gone, here or on a linked computer. Null: the list is not read yet. */
-export const archivedKey = (cursor: number | null, machines: MachinesModel): string | null =>
-  cursor === null ? null : [cursor, ...machines.linked.map((m) => `${m.id}:${m.state}:${m.list_cursor ?? ''}`)].join('|');
+/** Moves when an archived thread may have come or gone, here or on a linked computer (a write held for one is drawn at once). Null: the list is not read yet. */
+export const archivedKey = (cursor: number | null, machines: MachinesModel, outbox: ReadonlyMap<string, OutboxView>): string | null =>
+  cursor === null ? null : [cursor, ...machines.linked.map((m) => `${m.id}:${m.state}:${m.list_cursor ?? ''}`), ...[...outbox.values()].map((held) => `${held.key}:${held.state}`)].join('|');
 
 /**
  * Settings' Archived count in its nav: read while Settings is open, again whenever a store moves (`key`, `archivedKey`; every linked computer's archived threads counted too) and

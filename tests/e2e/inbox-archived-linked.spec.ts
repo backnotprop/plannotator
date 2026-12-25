@@ -72,6 +72,9 @@ for (const from of ['Studio', 'Laptop'] as const) test(`on ${from}, the other co
   await row(second!).getByRole('button').click();
   await expect(page.locator('[data-inbox-toast]')).toContainText(there.name);
   await expect(page).toHaveURL(/#settings\/archived$/);
+  await expect(row(second!)).toHaveCount(0);
+  await expect(block.locator('[data-archived-count]')).toHaveText(`${own + 1} archived threads`);
+  await expect(page.locator('.ib-scount')).toHaveText(String(own + 1));
   await shot(page, `${from}-held`);
 
   cli(there, '--background');

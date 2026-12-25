@@ -1901,7 +1901,7 @@ function Inbox() {
   }, [route.page, updateKey, loadUpdateDetails]);
 
   // Settings' Archived count in its nav: read while Settings is open, again when the store moves or a Delete changes the sizes.
-  const archivedTotal = useArchivedTotal(route.page === 'settings', archivedKey(latest?.cursor ?? null, machines), anyMachineLinked, store);
+  const archivedTotal = useArchivedTotal(route.page === 'settings', archivedKey(latest?.cursor ?? null, machines, outbox), anyMachineLinked, store);
 
   // "← Inbox" returns to where the person was before Settings: the last hash that was not a Settings page,
   // so moving between sections never changes where Back goes (Workspaces' BackLink).
@@ -4850,7 +4850,7 @@ function Inbox() {
         storeError={storeError}
         onReadStore={readStore}
         sound={settings?.sound ? sound : undefined}
-        archived={<ArchivedBlock refreshKey={archivedKey(latest?.cursor ?? null, machines)} machines={machines} onUnarchive={unarchiveFromSettings} />}
+        archived={<ArchivedBlock refreshKey={archivedKey(latest?.cursor ?? null, machines, outbox)} machines={machines} onUnarchive={unarchiveFromSettings} />}
         activity={
           <ActivityChart
             projects={ownProjects}

@@ -175,10 +175,7 @@ export function ArchivedBlock({ refreshKey, machines, onUnarchive }: ArchivedBlo
     setBusy(row.thread_id);
     const done = await onUnarchive(row);
     setBusy(null);
-    if (!done) {
-      if (row.machine) void load();
-      return;
-    }
+    if (!done) return;
     // The window has usually moved to the thread by now; if not, the row leaves here.
     setLoaded((current) =>
       current

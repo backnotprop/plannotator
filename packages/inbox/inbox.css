@@ -2462,6 +2462,7 @@ p.ib-acct-line { margin: 0 0 6px 28px; font-size: var(--ib-fs-13, 13px); }
 .ib-ov-rmfail { color: var(--destructive); font-size: var(--ib-fs-12, 12px); }
 
 .ib-arcblock .ib-arcnone { margin: 14px 0 8px; }
+.ib-arcblock .ib-away { padding-inline: 0; }
 .ib-arcblock .ib-arcghead { border-bottom: 0; margin: 14px 0 6px; }
 
 /* Pair a phone, step by step (design of record, section 4). */
