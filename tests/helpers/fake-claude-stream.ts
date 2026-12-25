@@ -381,6 +381,7 @@ export interface ClaudeWorldOptions {
   signInTries?: readonly number[];
   /** The engine's clock (the run line's "silent"). */
   now?: () => number;
+  boatLinked?: () => boolean;
   cleanup: (undo: () => void | Promise<void>) => void;
 }
 
@@ -464,7 +465,11 @@ export async function claudeWorld(options: ClaudeWorldOptions) {
     log: () => {},
     selfCommand: [process.execPath, hook],
     runSteps,
-    lookAgain: () => void wake.sweep(),
+    lookAgain: (started) => {
+      if (started) wake.startedAgain(started);
+      void wake.sweep();
+    },
+    ...(options.boatLinked ? { boatLinked: options.boatLinked } : {}),
     ...(options.now ? { now: options.now } : {}),
     boat: (launchDir) => createLaunchBoat({ calls: { key: FAKE_BOAT_KEY, fetch: boat.fetch, streams, wait }, fleet, launchDir, ...(options.work ? { work: options.work } : {}), tools, ...(options.signInTries ? { signInTries: options.signInTries } : {}), home: (id) => boat.machines.get(id)!.home }),
   });
@@ -480,6 +485,7 @@ export async function claudeWorld(options: ClaudeWorldOptions) {
     launched: () => new Set(store.launchedRoots().filter((m) => m.launch?.agent === "claude-code" && m.launch.boat && !m.launch.deleted_at && m.to?.host === "claude-code").map((m) => m.to!.session)),
     agent: { host: "claude-code", name: "Claude Code", claimDir: "claude-boat-deliver" },
     confirms: true,
+    ...(options.now ? { now: options.now } : {}),
     log: () => {},
   });
   wake = makeWake();

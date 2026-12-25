@@ -17,7 +17,7 @@
  * what `stderr` hears and handed to `channel` whole, at whatever place in the stream they come.
  */
 import { randomBytes } from "node:crypto";
-import { BoatError, BoatLineError, boatCall, type BoatFetch } from "./inbox-boat-machine";
+import { BoatError, BoatLineError, boatCall, boatUnlinked, type BoatFetch } from "./inbox-boat-machine";
 import type { BoatStreams } from "./inbox-boat-streams";
 
 const DIR = "$HOME/.plannotator/proc";
@@ -83,6 +83,8 @@ left() { if [ -d /proc/self ]; then
     find /proc/[0-9]*/fd '(' -lname "*/$1/chan*" -o -lname "*/$1/in" -o -lname "*/$1/in (deleted)" ')' 2>/dev/null | cut -d/ -f3
   else ps -axww -o pid=,command= | awk -v d="$1" 'index($0, d) && (/[m]kfifo "[$]d\\/chan"/ || /[t]ail -c [+]1 -f/) { print $1 }'
   fi | sort -u; }
+why() { for x in "$@"; do local c= s=; [ -d /proc/self ] || { echo "a process (pid $x)"; continue; }; [ -d "/proc/$x" ] || continue; read -r c 2>/dev/null < "/proc/$x/comm"; read -r s 2>/dev/null < "/proc/$x/stat"; s="\${s##*) }"
+  echo "\${c:-a process} (pid $x, state \${s%% *}$([ -O "/proc/$x" ] || echo ', not its own user'))"; done; }
 p=; run=; at=; pb=; rb=
 read -r p run 2>/dev/null < "$1/pid"
 case "$p:$run" in *[!0-9:]*|:*|*:) p=; run=;; esac
@@ -94,7 +96,7 @@ if [ -n "$run" ] && [ -n "$pb" ] && [ -n "$rb" ] && [ "$at" = "$boot" ]; then
     r=; born "$run"; [ "$born" = "$rb" ] && r=1
     g=; kill -0 -- "-$p" 2>/dev/null && { born "$p"; [ -z "$born" ] || [ "$born" = "$pb" ]; } && group "$p" && g=1
     [ -z "$r$g" ] && break
-    case $n in 0) s=TERM;; 50) s=KILL;; 100) exit 1;; *) s=;; esac
+    case $n in 0) s=TERM;; 50) s=KILL;; 100) why $run $p; exit 1;; *) s=;; esac
     [ -n "$s" ] && [ -n "$r" ] && kill -$s "$run" 2>/dev/null
     [ -n "$s" ] && [ -n "$g" ] && kill -$s -- "-$p" 2>/dev/null
     sleep 0.1; n=$((n+1))
@@ -102,7 +104,7 @@ if [ -n "$run" ] && [ -n "$pb" ] && [ -n "$rb" ] && [ "$at" = "$boot" ]; then
 fi
 told=" "; SECONDS=0
 while all=$(left "$1"); [ -n "$all" ]; do
-  [ $SECONDS -ge 10 ] && exit 1
+  [ $SECONDS -ge 10 ] && { why $all; exit 1; }
   for x in $all; do
     if [ $SECONDS -ge 5 ]; then s=KILL; else case "$told" in *" $x "*) continue;; esac; s=TERM; told="$told$x "; fi
     kill -$s "$x" 2>/dev/null; kill -$s -- "-$x" 2>/dev/null
@@ -269,7 +271,7 @@ async function callOff(calls: BoatCalls, path: string, name: string): Promise<vo
  * off, may have left. Before a new agent starts on it, so one at a time works there. All at once, so one that can't be
  * ended holds up no other. A start that was called off before it came keeps its folder for a day: it may still come.
  */
-export async function endBoatProcesses(calls: BoatCalls, machine: string): Promise<void> {
+export async function endBoatProcesses(calls: BoatCalls, machine: string, log?: (line: string) => void): Promise<void> {
   // A last write to one that ended may still land here: a folder that fills while it is removed is tried again.
   const one = `bash -c ${quote(CALL_OFF)} _ "$1" || exit 1
 cd "${DIR}" || exit 1
@@ -279,7 +281,11 @@ n=0; until rm -rf "$1" 2>/dev/null || [ $n -ge 100 ]; do sleep 0.1; n=$((n+1)); 
 for d in */; do [ -d "$d" ] || continue; bash -c ${quote(one)} _ "\${d%/}" & jobs="$jobs $!"; done
 for j in $jobs; do wait $j || bad=1; done; exit $bad`;
   const done = await boatCall(calls.fetch, calls.key, "POST", `/sandboxes/${machine}/commands`, { command: `bash -c ${quote(all)}`, timeoutSeconds: 120 });
-  if (done.exitCode !== 0) throw new Error("boat: an agent still runs on the machine and could not be ended.");
+  if (done.exitCode === 0) return;
+  // Process names alone: a command line may hold a token.
+  const left = String(done.stdout ?? "").trim().split("\n").filter(Boolean).slice(0, 10).join("; ");
+  log?.(`boat machine ${machine}: not ended: ${left || (done.timedOut ? "clearing it ran out of time" : `no process named (exit ${done.exitCode})`)}`);
+  throw new Error("boat: an agent still runs on the machine and could not be ended.");
 }
 
 /** Goes on with a process from its `ref`: what it wrote meanwhile comes first. */
@@ -362,7 +368,7 @@ export function attachBoatProcess(calls: BoatCalls, from: BoatProcessRef, on: Bo
         state = (await boatCall(calls.fetch, calls.key, "GET", `/sandboxes/${ref.machine}`)).sandbox?.state ?? "";
         break;
       } catch (error) {
-        if (error instanceof BoatError && error.status === 404) return "gone";
+        if (boatUnlinked(error) || (error instanceof BoatError && error.status === 404)) return "gone";
         await pause(error, tries);
       }
     }
@@ -454,6 +460,7 @@ export function attachBoatProcess(calls: BoatCalls, from: BoatProcessRef, on: Bo
         return;
       } catch (error) {
         if (refused(error) && (await up().catch(() => "up")) === "woke") continue;
+        if (boatUnlinked(error)) gone();
         if (over) throw ENDED();
         // Nothing the same write sent again could change.
         if (!(error instanceof BoatLineError) && !(error instanceof BoatError && (error.status >= 500 || [401, 402, 403, 404, 408, 409, 429].includes(error.status)))) throw error;
@@ -468,6 +475,7 @@ export function attachBoatProcess(calls: BoatCalls, from: BoatProcessRef, on: Bo
         await boatCall(calls.fetch, calls.key, "DELETE", `${base}/${ref.id}`);
         return hear();
       } catch (error) {
+        if (boatUnlinked(error)) return gone();
         // Asleep it is not woken to be ended: whoever wakes the machine ends it first (inbox-launch-boat.ts).
         if (refused(error) && ((error as BoatError).status === 404 || (await machineIs()) !== "up")) return gone();
         await pause(error, tries);

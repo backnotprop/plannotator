@@ -5,7 +5,7 @@
  * conversation's comparison is in inbox-launch-boat.test.ts.
  */
 import { afterEach, expect, test } from "bun:test";
-import { readFileSync, realpathSync, renameSync, writeFileSync } from "node:fs";
+import { readFileSync, realpathSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { INBOX_PERMISSION_DENY, inboxPermissionDenyMessage } from "@plannotator/core/inbox-permission";
 import { answerCard, claudeWorld, pressStop, threadOf, until, type ClaudeWorld } from "../../tests/helpers/fake-claude-stream";
@@ -938,7 +938,123 @@ test("boat lost the agent but its machine is up and its output says nothing of i
   expect(w.stream.starts()).toHaveLength(2);
 }, 60_000);
 
-test("an agent that never lasts is not started without end: it reads stopped, and the next reply tries again", async () => {
+/** An idle agent whose machine lost it, and a line on which no machine wakes until `up`. */
+const lostAgent = async () => {
+  let ahead = 0;
+  const w = await claudeWorld({ onBoat: true, cleanup: push, now: () => Date.now() + ahead });
+  const first = w.begin();
+  await answered(w, first.id, 1);
+  await idle(w, first.id);
+  let up = false;
+  let resumes = 0;
+  const called = w.boat.calls.push.bind(w.boat.calls);
+  w.boat.calls.push = (...all) => {
+    if (all.some((c) => c.path.endsWith("/resume"))) {
+      resumes++;
+      if (!up) throw new Error("connection lost");
+    }
+    return called(...all);
+  };
+  w.boat.sleepLost([...w.boat.machines.keys()][0]!);
+  await Bun.sleep(300);
+  ahead = 5 * 60_000;
+  const failed = (text: string) => until(text, async () => (w.look(), (await runOf(w, first.id))?.state === "failed"));
+  const looks = async () => {
+    for (let i = 0; i < 20; i++) w.look(), await Bun.sleep(50);
+  };
+  return { w, first, failed, looks, resumes: () => resumes, later: (ms: number) => void (ahead += ms), wakes: () => void (up = true) };
+};
+
+test("a start that fails twice and then works: what waits goes in by itself, in order, each once", async () => {
+  const { w, first, failed, looks, resumes, later, wakes } = await lostAgent();
+  reply(w, first.id, "First words.");
+  await failed("the first failure");
+  const once = resumes();
+  expect(once).toBeGreaterThan(0);
+  await looks();
+  expect(resumes()).toBe(once);
+  later(3 * 60_000);
+  await until("the second try", () => (w.look(), resumes() > once));
+  await failed("the second failure");
+  await looks();
+  const twice = resumes();
+  await looks();
+  expect(resumes()).toBe(twice);
+  w.store.sendReply(first.id, { idempotency_key: `reply-${++replies}`, words: "Second words." });
+  wakes();
+  later(5 * 60_000);
+  await until("both", () => (w.look(), !!delivered(w, first.id, "First words.") && !!delivered(w, first.id, "Second words.")));
+  await looks();
+  expect([timesTold(w, "First words."), timesTold(w, "Second words.")]).toEqual([1, 1]);
+  const told = w.stream.turns().map((t) => t.text).join("\n");
+  expect(told.indexOf("First words.")).toBeLessThan(told.indexOf("Second words."));
+  expect(startsOn(w, "--resume")).toEqual([sessionOf(w, first.id)]);
+}, 90_000);
+
+test("one message alone goes in once its machine wakes, with no new message, and after an Inbox restart its line still says why", async () => {
+  const { w, first, failed, later, wakes } = await lostAgent();
+  reply(w, first.id, "Are you there?");
+  await failed("the failure");
+  w.stopInbox().start();
+  await failed("the same line");
+  wakes();
+  later(5 * 60_000);
+  await until("delivered", () => (w.look(), !!delivered(w, first.id, "Are you there?")));
+  expect(timesTold(w, "Are you there?")).toBe(1);
+}, 90_000);
+
+test("an archived thread's agent is not tried by the clock; unarchived, it goes on", async () => {
+  const { w, first, failed, looks, resumes, later, wakes } = await lostAgent();
+  reply(w, first.id, "Are you there?");
+  await failed("the failure");
+  w.store.resolveThread(first.id, true);
+  wakes();
+  const before = resumes();
+  for (let i = 0; i < 3; i++) later(2 * 60 * 60_000), await looks();
+  expect(resumes()).toBe(before);
+  w.store.resolveThread(first.id, false);
+  await until("delivered", () => (w.look(), !!delivered(w, first.id, "Are you there?")));
+  expect(timesTold(w, "Are you there?")).toBe(1);
+}, 90_000);
+
+test("no conversation there: believed at once where boat said the home was filled, else only at the second failure in a row", async () => {
+  for (const filled of [true, false]) {
+    let ahead = 0;
+    const w = await claudeWorld({ onBoat: true, cleanup: push, now: () => Date.now() + ahead });
+    const first = w.begin();
+    await answered(w, first.id, 1);
+    await idle(w, first.id);
+    const [id, machine] = [...w.boat.machines][0]!;
+    // A boat that says nothing of the home.
+    if (!filled) Object.defineProperty(machine, "hydrated", { get: () => undefined, set: () => {} });
+    w.boat.sleepLost(id);
+    rmSync(join(machine.home, ".fake-claude", sessionOf(w, first.id)));
+    await Bun.sleep(300);
+    ahead += 5 * 60_000;
+    reply(w, first.id, "Are you there?");
+    await until("the failure", async () => (w.look(), (await runOf(w, first.id))?.state === "failed"));
+    const tried = startsOn(w, "--resume").length;
+    for (let i = 0; i < 4; i++) {
+      ahead += 2 * 60 * 60_000;
+      for (let j = 0; j < 40; j++) w.look(), await Bun.sleep(30);
+    }
+    expect(startsOn(w, "--resume").length - tried).toBe(filled ? 0 : 1);
+  }
+}, 90_000);
+
+test("the person's Stop holds an agent whose start failed: it is not tried again", async () => {
+  const { w, first, failed, looks, resumes, later, wakes } = await lostAgent();
+  reply(w, first.id, "Are you there?");
+  await failed("the failure");
+  await pressStop(w, first.launch!.id);
+  wakes();
+  const before = resumes();
+  for (let i = 0; i < 3; i++) later(2 * 60 * 60_000), await looks();
+  expect(resumes()).toBe(before);
+  expect(delivered(w, first.id, "Are you there?")).toBeNull();
+}, 90_000);
+
+test("an agent that never lasts is not started without end: it reads stopped, and is tried again only after a pause, or for the next reply", async () => {
   let ahead = 0;
   const w = await claudeWorld({ onBoat: true, cleanup: push, now: () => Date.now() + ahead });
   const first = w.begin();
@@ -955,10 +1071,10 @@ test("an agent that never lasts is not started without end: it reads stopped, an
   reply(w, first.id, "Are you there?");
   const resumes = () => w.boat.calls.filter((c) => c.path.endsWith("/resume")).length;
   await until("the last of its tries", () => resumes() === 3);
-  // Past the start's grace the reply starts the session once more, as one here that ended does; that is all.
+  // Past the start's grace the reply starts the session once more, as one here that ended does; then it pauses.
   ahead = 2 * 60_000;
   await until("the last tries", () => (w.look(), resumes() === 6));
-  ahead = 20 * 60_000;
+  ahead += 75_000;
   await until("stopped", async () => (w.look(), (await runOf(w, first.id))?.state === "stopped"));
   for (let i = 0; i < 40; i++) w.look(), await Bun.sleep(100);
   expect(resumes()).toBe(6);

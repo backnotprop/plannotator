@@ -189,6 +189,8 @@ export interface InboxCodexWake {
   uncertain(session: string, itemId: string): boolean;
   /** The items of `session` that are uncertain (see `uncertain`). */
   uncertainItems(session: string): string[];
+  /** Its agent is up again: what a failed start made wait goes at the next look. */
+  startedAgain(session: string): void;
   /** Look for items to queue now (the Inbox runs it on every store line and a retry coming due). */
   sweep(): Promise<void>;
   stop(): void;
@@ -1227,6 +1229,9 @@ export function createInboxCodexWake(options: {
     uncertainItems: (session) => [...new Set([...uncertain, ...t3Saved])].filter((key) => key.endsWith(`.${session}`)).map((key) => key.slice(0, key.indexOf("."))),
     noteToolCall,
     noteWholeRead,
+    startedAgain: (session) => {
+      for (const key of [...retryAt.keys()]) if (key.endsWith(`.${session}`)) retryAt.delete(key);
+    },
     sweep,
     stop: () => {
       stopping.abort();
