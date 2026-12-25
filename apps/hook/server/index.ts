@@ -149,6 +149,8 @@ import { parsePRUrl, checkPRAuth, fetchPR, type PRAuthResult, getCliName, getCli
 import { writeRemoteShareLink } from "@plannotator/server/share-url";
 import { announceTailscaleSession, enableTailscaleServe } from "@plannotator/server/tailscale-serve";
 import { takeEnvPullSessionBridgeConfig } from "@plannotator/server/ai-runtime";
+import { createAntigravityCliSessionBridge, type AntigravitySessionBridge } from "@plannotator/server/antigravity-session-bridge";
+import { agyPrintRunAbove } from "./inbox-antigravity-command";
 import { readTailnetOwners, setSessionTailnetOwners, setSessionTailnetServedUrl } from "@plannotator/server/session-tailnet";
 import { CF_ACCESS_SESSION_LINE, openSessionDoor } from "@plannotator/server/session-cf-access";
 import { resolveCfAccess } from "@plannotator/shared/inbox/cf-access";
@@ -876,7 +878,7 @@ if (tailscaleFlag) {
  * otherwise (review and non-strict annotate; strict flags only parse on the
  * annotate subcommand, so review sessions always take the exit-1 leg).
  */
-async function handleTailscaleReady(port: number, guide?: string): Promise<void> {
+async function handleTailscaleReady(port: number, guide?: string, hasSessionBridge = false): Promise<void> {
   // Who counts as the owner over the tailnet (the owner of this machine, or
   // the inboxTailscaleAllow logins when Tailscale names no owner), read before
   // the address exists: the session opens over the tailnet for them alone
@@ -898,7 +900,7 @@ async function handleTailscaleReady(port: number, guide?: string): Promise<void>
   }
   if (owners.ignored && owners.logins[0]) process.stderr.write(`[plannotator] ${allowIgnoredLine(owners.logins[0])}\n`);
   setSessionTailnetOwners(owners.logins);
-  const bridged = resolveAIEnabled() && takeEnvPullSessionBridgeConfig() !== undefined;
+  const bridged = resolveAIEnabled() && (hasSessionBridge || takeEnvPullSessionBridgeConfig() !== undefined);
   if (bridged) {
     process.stderr.write(
       `[plannotator] Ask this session: on here, and over your tailnet for ${owners.logins.join(", ")}${owners.source === "allowlist" ? " (inboxTailscaleAllow: Tailscale names no owner for this machine)" : ""}.\n`,
@@ -916,7 +918,7 @@ async function handleTailscaleReady(port: number, guide?: string): Promise<void>
   await announceTailscaleSession(reviewReaderUrl(url, guide), port);
 }
 
-async function handleCloudflareAccessReady(port: number, guide?: string): Promise<void> {
+async function handleCloudflareAccessReady(port: number, guide?: string, hasSessionBridge = false): Promise<void> {
   const failStartup = (line: string): never => {
     process.stderr.write(`${line}\nTo keep working on this computer, run the same command without --cloudflare-access.\n`);
     return process.exit(annotateStartupFailureExitCode({ requireApproval: requireApprovalFlag, resultFile }));
@@ -936,8 +938,23 @@ async function handleCloudflareAccessReady(port: number, guide?: string): Promis
   }
   if (!entry.cloudflare_access?.url) return failStartup(`Cloudflare Access is not open in the running Inbox${entry.cloudflare_access?.error ? `: ${entry.cloudflare_access.error}` : "; restart it with plannotator inbox restart"}.`);
   const { url } = openSessionDoor(dataDir, port, sessionHost);
-  setServerReadyTailnet({ ask: resolveAIEnabled() && takeEnvPullSessionBridgeConfig() !== undefined });
+  setServerReadyTailnet({ ask: resolveAIEnabled() && (hasSessionBridge || takeEnvPullSessionBridgeConfig() !== undefined) });
   await announceTailscaleSession(reviewReaderUrl(url, guide), port, CF_ACCESS_SESSION_LINE);
+}
+
+/**
+ * Build an in-process "Ask this session" bridge for a CLI session (`review`,
+ * `annotate`, `last`) launched from Antigravity (`agy`), when no outer host
+ * pull bridge was passed. Blocking plan review hooks stay unbridged so
+ * standalone Ask AI providers remain available while the hook holds the turn.
+ */
+function createCliSessionBridge(origin: string): AntigravitySessionBridge | undefined {
+  return createAntigravityCliSessionBridge({
+    origin,
+    hasOuterPullBridge: takeEnvPullSessionBridgeConfig() !== undefined,
+    env: process.env,
+    isPrintRun: () => agyPrintRunAbove(process.ppid),
+  });
 }
 
 // Global flag: --no-jina (disables Jina Reader for URL annotation)
@@ -2031,7 +2048,9 @@ if (args[0] === "sessions") {
   // (review-t3-wake.ts).
   const t3Wake = reviewT3Wake(cliWatch);
   const agentWatch = t3Wake?.watch ?? cliWatch;
+  const cliSessionBridge = createCliSessionBridge(detectedOrigin);
   const server = await startReviewServer({
+    sessionBridge: cliSessionBridge,
     agentPresence: agentWatch ? () => agentWatch.presence() : undefined,
     reviveAgent: t3Wake?.revive,
     liveReviewAgent: reviewLiveTargetOf(process.env.PLANNOTATOR_SESSION_TAG),
@@ -2074,11 +2093,11 @@ if (args[0] === "sessions") {
     onCleanup: worktreeCleanup,
     onReady: async (url, isRemote, port) => {
       if (cloudflareAccessFlag) {
-        await handleCloudflareAccessReady(port, reviewArgs.guide);
+        await handleCloudflareAccessReady(port, reviewArgs.guide, !!cliSessionBridge);
         return;
       }
       if (tailscaleFlag) {
-        await handleTailscaleReady(port, reviewArgs.guide);
+        await handleTailscaleReady(port, reviewArgs.guide, !!cliSessionBridge);
         return;
       }
       await handleReviewServerReady(url, isRemote, port);
@@ -2349,7 +2368,9 @@ if (args[0] === "sessions") {
   setServerReadyTarget(annotateTarget);
 
   // Start the annotate server (reuses plan editor HTML)
+  const cliSessionBridge = createCliSessionBridge(detectedOrigin);
   const server = await startAnnotateServer({
+    sessionBridge: cliSessionBridge,
     markdown,
     filePath: absolutePath,
     origin: detectedOrigin,
@@ -2390,11 +2411,11 @@ if (args[0] === "sessions") {
     tailnetPublished: tailscaleFlag || cloudflareAccessFlag,
     onReady: async (url, isRemote, port) => {
       if (cloudflareAccessFlag) {
-        await handleCloudflareAccessReady(port);
+        await handleCloudflareAccessReady(port, undefined, !!cliSessionBridge);
         return;
       }
       if (tailscaleFlag) {
-        await handleTailscaleReady(port);
+        await handleTailscaleReady(port, undefined, !!cliSessionBridge);
         return;
       }
       await handleAnnotateServerReady(url, isRemote, port);
@@ -2711,10 +2732,13 @@ if (args[0] === "sessions") {
     ? recentMessages.map((m) => ({ messageId: m.messageId, text: m.text, timestamp: m.timestamp }))
     : undefined;
 
+  const lastOrigin = copilotDetected ? "copilot-cli" : detectedOrigin;
+  const cliSessionBridge = createCliSessionBridge(lastOrigin);
   const server = await startAnnotateServer({
+    sessionBridge: cliSessionBridge,
     markdown: annotatedMessage.text,
     filePath: "last-message",
-    origin: copilotDetected ? "copilot-cli" : detectedOrigin,
+    origin: lastOrigin,
     mode: "annotate-last",
     title: sessionTitle,
     sharingEnabled,
@@ -2736,11 +2760,11 @@ if (args[0] === "sessions") {
     tailnetPublished: tailscaleFlag || cloudflareAccessFlag,
     onReady: async (url, isRemote, port) => {
       if (cloudflareAccessFlag) {
-        await handleCloudflareAccessReady(port);
+        await handleCloudflareAccessReady(port, undefined, !!cliSessionBridge);
         return;
       }
       if (tailscaleFlag) {
-        await handleTailscaleReady(port);
+        await handleTailscaleReady(port, undefined, !!cliSessionBridge);
         return;
       }
       await handleAnnotateServerReady(url, isRemote, port);
@@ -3139,7 +3163,9 @@ if (args[0] === "sessions") {
 
   // The OpenCode plugin reads the decision off this process's stdout.
   const agentWatch = cliReviewAgentWatch();
+  const cliSessionBridge = createCliSessionBridge(detectedOrigin);
   const server = await startReviewServer({
+    sessionBridge: cliSessionBridge,
     agentPresence: agentWatch ? () => agentWatch.presence() : undefined,
     rawPatch,
     gitRef,

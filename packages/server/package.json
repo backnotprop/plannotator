@@ -23,6 +23,7 @@
     "./share-url": "./share-url.ts",
     "./tailscale-serve": "./tailscale-serve.ts",
     "./ai-runtime": "./ai-runtime.ts",
+    "./antigravity-session-bridge": "./antigravity-session-bridge.ts",
     "./session-tailnet": "./session-tailnet.ts",
     "./session-cf-access": "./session-cf-access.ts",
     "./cf-tunnel": "./cf-tunnel.ts",
