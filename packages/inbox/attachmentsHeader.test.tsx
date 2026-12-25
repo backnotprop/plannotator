@@ -52,7 +52,7 @@ function loopback(path: string, method = 'GET', body?: string): Promise<{ status
   });
 }
 
-const TESTS = 6;
+const TESTS = 7;
 
 /** How long one `until` waits for the real Inbox before it fails, naming what it waited for. */
 const UNTIL_MS = 8_000;
@@ -198,6 +198,27 @@ test.skipIf(!hasDom)('an agent message with files says so in its "to you" line, 
   expect(article(el, ids.files.middle).querySelector('.ib-fl-meta .ib-hcount')).toBeNull();
   // The foot tiles are there as always.
   expect(article(el, ids.files.first).querySelectorAll('.ib-attachments:not(.ib-hatts-tiles) [data-attachment-id]')).toHaveLength(3);
+});
+
+test.skipIf(!hasDom)('the tiles are drawn with the words, before the files are read, and stay the same ones after', async () => {
+  const live = globalThis.fetch;
+  let answer = () => {};
+  const read = new Promise<void>((done) => (answer = done));
+  globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
+    if (/\/threads\/[^/]+\/attachments$/.test(String(input))) await read;
+    return live(input, init);
+  }) as typeof fetch;
+  const el = await renderApp(`#thread=${ids.files.thread}`);
+  await until(() => el.querySelector(`[data-message-article="${ids.files.first}"]`) !== null, 'the thread');
+  const first = article(el, ids.files.first);
+  if (first.hasAttribute('data-folded')) act(() => first.querySelector<HTMLButtonElement>('[data-fold-head]')!.click());
+  const tiles = () => [...article(el, ids.files.first).querySelectorAll('.ib-attachments:not(.ib-hatts-tiles) [data-attachment-id]')];
+  const early = tiles();
+  expect(early.map((tile) => tile.getAttribute('data-attachment-name'))).toEqual(['spec.md', 'plan.html', 'run.sh']);
+  expect(words(countOf(el, ids.files.first))).toBe('3 attachments');
+  answer();
+  await until(() => words(countOf(el, ids.files.first)).includes('1 changed'), 'the changed count');
+  expect(tiles()).toEqual(early);
 });
 
 test.skipIf(!hasDom)('a thread whose messages carry no files has no count; a one-message thread shows it in the sender line itself', async () => {
