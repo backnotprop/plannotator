@@ -37,7 +37,7 @@ function agentName(host: string): string | null {
 export function sideButtonFor(host: string | null | undefined, session?: string): SideButton {
   if (!host || !hostHasMark(host)) return PLAIN;
   const name = agentName(host);
-  return { icon: <HostMark host={host} agent={session} noStatus />, label: name ? `Side chat with ${name}` : PLAIN.label };
+  return { icon: <HostMark host={host} agent={session} />, label: name ? `Side chat with ${name}` : PLAIN.label };
 }
 
 /** Why Side is off, as its tooltip says it (`ask_reason` on the thread's Ask read); null: no reason to show. */
