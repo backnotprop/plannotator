@@ -6,7 +6,7 @@ import type { InboxListGroupId, InboxListRow } from '@plannotator/core/inbox-typ
 import { focusAfterSwap, SnoozeTimes, type SnoozeView } from '@plannotator/ui/components/inbox-thread/SnoozeMenu';
 import { Icon, type IconName } from '../icons';
 import { rowMenuActions, type RowMenuAction } from '../rowMenu';
-import { priorityRemoveLabel } from '../priority';
+import { CLEAR_RANKING, clearsRanking } from '../priority';
 import { useThreadTags } from '../threadTags';
 import { AddTagItem, AddTagList } from './AddTagMenu';
 import { useContextMenuTrigger } from './useContextMenuTrigger';
@@ -50,7 +50,7 @@ export interface ThreadRowMenuProps {
    * takes no star from this one: no item.
    */
   pinnedOf?: (row: InboxListRow) => boolean | null;
-  /** Whether Add to Priority or Remove from Priority is offered on a row whose machine is another one. Absent: every row. */
+  /** Whether Clear its ranking is offered on a ranked row whose machine is another one. Absent: every row. */
   prioritizesOf?: (row: InboxListRow) => boolean;
   /** A Mark read resolves false when its set-aside warning was cancelled (App.tsx `rowAction`; a drop on Quiet reads it). */
   onAction: (row: InboxListRow, action: RowMenuAction) => unknown;
@@ -103,7 +103,7 @@ const LABELS: Record<RowMenuAction, { label: string; icon: IconName; iconClass?:
   pin: { label: 'Star thread', icon: 'star' },
   unpin: { label: 'Unstar thread', icon: 'star', iconClass: 'ib-star-on' },
   'priority-add': { label: 'Add to Priority', icon: 'toTop' },
-  'priority-remove': { label: 'Remove from Priority', icon: 'toBottom' },
+  'priority-remove': { label: CLEAR_RANKING, icon: 'toBottom' },
   rename: { label: 'Rename thread…', icon: 'pen' },
   'copy-thread': { label: 'Copy thread', icon: 'stack' },
   'copy-link': { label: 'Copy link', icon: 'link' },
@@ -136,7 +136,7 @@ function bandElementOf(target: EventTarget | null): HTMLElement | null {
  * The thread rows' right-click menu: one menu for the whole list (its body is
  * the trigger), aimed at the row the right-click (or the platform's
  * context-menu key, or Shift+F10, on a focused row) lands on. Pin thread (or
- * Unpin thread), Add to Priority (or Remove from Priority) and Add tag (its tags swap in place; in a tag's list, Remove from <tag> too) in their own group, then Copy thread, Copy link, Copy thread ID, then Snooze
+ * Unpin thread), Clear its ranking on a ranked one and Add tag (its tags swap in place; in a tag's list, Remove from <tag> too) in their own group, then Copy thread, Copy link, Copy thread ID, then Snooze
  * (the menu swaps in place for its times), Mark read (or Mark unread) and Archive where they apply.
  * Anywhere else in the list the browser's own menu shows. Opening it never
  * opens the thread or moves the selection. Escape, Tab and an item put focus
@@ -199,7 +199,7 @@ export const ThreadRowMenu = forwardRef<HTMLDivElement, ThreadRowMenuProps>(func
   const draggable = useRowsDraggable();
   const dragOff = props.disabled === true || props.phone === true || !draggable;
   const pressRow = useThreadRowDrag({ body, rowOf: props.rowOf, picks: props.picks, off: dragOff });
-  const actions = target ? rowMenuActions(target, props.canMarkRead, props.pinnedOf ? props.pinnedOf(target) : null, props.sectionOf?.(target.thread_id) ?? null, props.onSnooze !== undefined && ((props.snoozesOf?.(target) ?? true) || !!props.snoozeBlockedOf?.(target)), props.prioritizesOf?.(target) ?? true) : [];
+  const actions = target ? rowMenuActions(target, props.canMarkRead, props.pinnedOf ? props.pinnedOf(target) : null, props.sectionOf?.(target.thread_id) ?? null, props.onSnooze !== undefined && ((props.snoozesOf?.(target) ?? true) || !!props.snoozeBlockedOf?.(target)), clearsRanking(target) && (props.prioritizesOf?.(target) ?? true)) : [];
   const snoozeBlocked = target ? (props.snoozeBlockedOf?.(target) ?? null) : null;
   // A picked row: the menu is the picks' (acting on every picked row).
   const picked = target && props.picks?.has(target.thread_id) ? props.picks : null;
@@ -278,7 +278,7 @@ export const ThreadRowMenu = forwardRef<HTMLDivElement, ThreadRowMenuProps>(func
     [],
   );
   // Hide pull request names how many (and "merge request" on GitLab).
-  const labelOf = (action: RowMenuAction) => (action === 'hide-pulls' && target ? hideKeysWords(target.hide_pulls ?? []) : action === 'priority-remove' && target ? priorityRemoveLabel(target) : LABELS[action].label);
+  const labelOf = (action: RowMenuAction) => (action === 'hide-pulls' && target ? hideKeysWords(target.hide_pulls ?? []) : LABELS[action].label);
   const item = (action: RowMenuAction) =>
     action === 'snooze' && snoozeBlocked ? (
       <Menu.Item key={action} className="ib-pmi" label={`Snooze: update ${snoozeBlocked.name} first`} data-row-action="snooze" data-snooze-blocked="" onClick={() => target && props.onSnoozeBlocked?.(target)}>
@@ -330,7 +330,7 @@ export const ThreadRowMenu = forwardRef<HTMLDivElement, ThreadRowMenuProps>(func
           <RowDragHelp.Provider value={dragOff ? null : THREAD_DRAG_HELP_ID}>{props.children}</RowDragHelp.Provider>
         </RowActsContext.Provider>
       </ContextMenu.Trigger>
-      <ListDrops body={body} rowOf={props.rowOf} sectionOf={props.sectionOf} canMarkRead={props.canMarkRead} prioritizesOf={props.prioritizesOf} onAction={props.onAction} picks={props.picks} follow={menu.follow} off={dragOff} />
+      <ListDrops body={body} rowOf={props.rowOf} sectionOf={props.sectionOf} canMarkRead={props.canMarkRead} onAction={props.onAction} picks={props.picks} follow={menu.follow} off={dragOff} />
       <ContextMenu.Portal container={portal ?? undefined}>
         {props.phone && <ContextMenu.Backdrop className="ib-pm-scrim" />}
         <ContextMenu.Positioner className="ib-pm-pos" data-phone={props.phone ? '' : undefined}>
@@ -445,7 +445,7 @@ export const ThreadRowMenu = forwardRef<HTMLDivElement, ThreadRowMenuProps>(func
                     <Menu.Separator className="ib-pm-sep" />
                   </>
                 )}
-                {/* Pin thread first, then Add to Priority, then Add tag (and Remove from, in a tag's list), in their own group. */}
+                {/* Pin thread first, then Clear its ranking, then Add tag (and Remove from, in a tag's list), in their own group. */}
                 {pinning.map(item)}
                 {/* Until the person uses tags, only the thread's ⋯ offers Add tag (threadTags.ts `tagsUsed`). */}
                 {target && !tags?.unused && <AddTagItem threadId={target.thread_id} onOpen={() => setTagView(true)} />}

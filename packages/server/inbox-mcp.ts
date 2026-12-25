@@ -90,7 +90,7 @@ import { registerInboxScheduledTool, type InboxScheduledMcpContext } from "./inb
 import type { InboxSpacesMcpContext } from "./inbox-mcp-spaces";
 import { forgejoUrl, type ProjectHostOf } from "./inbox-thread-pulls";
 import { INBOX_PRIORITY_LIST_DESCRIPTION } from "@plannotator/shared/inbox/priority";
-import { applyAgentPriority, applyPriorityItem, PRIORITY_FIELD, PRIORITY_ITEM_FIELD, readPriorityList } from "./inbox-mcp-priority";
+import { applyPriorityItem, PRIORITY_ITEM_FIELD, readPriorityList } from "./inbox-mcp-priority";
 import { BRANCH_FIELD, branchReportOf, checkBranchSend, planBranchSend, type BranchSendPlan, type InboxBranchMcpContext } from "./inbox-mcp-branch";
 import { inboxBranchReportedLine, inboxBranchSameLine } from "@plannotator/core/inbox-branch-reports";
 import { changePullsAsAgent, checkProjectPullRefs, checkPullRefs, pullsActor, pullsChangeText, PULLS_FIELD, registerInboxThreadPullsTool, threadPullsText, type InboxPullsMcpContext, type InboxPullsMcpLive } from "./inbox-mcp-pulls";
@@ -372,8 +372,6 @@ export interface InboxMcpContext extends InboxSnoozeMcpContext, InboxRenameMcpCo
    * Absent: on, as before the switch.
    */
   boardOn?: () => boolean;
-  /** The Priority ranking (experimental `priority-ranking`): `priority` is an item, and read_thread reads the list. */
-  rankingOn?: () => boolean;
   /**
    * Whether agents have thread steps (approval "inbox-thread-steps"): on for
    * every agent whatever the person's Checklist switch says, off only while
@@ -1151,10 +1149,7 @@ export async function sendAgentMessage(
   if (!result.replayed) context.standIn?.()?.link(message, standsFor);
   const notLinked = result.replayed ? [] : (context.standIn?.()?.forgotten(message) ?? []);
   const contextHint = !result.replayed && context.standIn?.()?.threadContextHint(message);
-  // The person's Priority, marked or unmarked as the agent said; a replay sets the same again.
-  const listed = !context.rankingOn?.()
-    ? applyAgentPriority(store, message.thread_id, input.priority as boolean | undefined)
-    : input.priority !== undefined && !result.replayed ? applyPriorityItem(store, message, input.priority) : { priority: null, line: "" };
+  const listed = input.priority !== undefined && !result.replayed ? applyPriorityItem(store, message, input.priority) : { priority: null, line: "" };
   const landed = store.project(message.project_id)!;
   // A question inside an attached file (issue #2828) names the file it is in.
   const questions = (message.questions ?? []).filter((q) => q.kind !== "action").map((q) => ({ key: q.key, kind: q.kind, prompt: q.prompt, ...(q.attachment ? { file: q.attachment.name } : {}) }));
@@ -1542,8 +1537,8 @@ export function createInboxMcpServer(context: InboxMcpContext): McpServer {
           answered_in_reply: z.array(z.object({ question: z.string(), reply: z.string().optional(), quote: z.string().optional() }).strict()).optional().describe(INBOX_ANSWERED_IN_REPLY_DESCRIPTION),
           // A thread's PRs (approval "inbox-pr-binding"): added to the thread the message lands in. Always on.
           pulls: PULLS_FIELD.optional(),
-          // The person's Priority: the agent marks or unmarks the thread (inbox-mcp-priority.ts). Always on.
-          priority: context.rankingOn?.() ? PRIORITY_ITEM_FIELD.optional() : PRIORITY_FIELD.optional(),
+          // The Priority ranking: the agent ranks the thread, or takes its item back (inbox-mcp-priority.ts).
+          priority: PRIORITY_ITEM_FIELD.optional(),
           // Thread steps (approval "inbox-thread-steps"): a message and its list together, for every agent (not while code review only).
           ...(context.stepsOn?.() ? { steps: STEPS_FIELD.optional() } : {}),
           // Branch reviews (inbox-mcp-branch.ts): the agent reports its branch ready for review, only while it is on.
@@ -1769,7 +1764,7 @@ export function createInboxMcpServer(context: InboxMcpContext): McpServer {
           before: z.union([z.string(), z.number().min(0)]).optional().describe("Only messages before this message id or cursor."),
           after: z.union([z.string(), z.number().min(0)]).optional().describe("Only messages after this message id or cursor (what is new)."),
           format: z.enum(["full"]).optional().describe("Every message as its full record (large)."),
-          ...(context.rankingOn?.() ? { priority_list: z.boolean().optional().describe(INBOX_PRIORITY_LIST_DESCRIPTION) } : {}),
+          priority_list: z.boolean().optional().describe(INBOX_PRIORITY_LIST_DESCRIPTION),
           agent_session: z.string().optional().describe(AGENT_SESSION_DESCRIPTION),
         })
         .strict(),

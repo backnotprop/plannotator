@@ -6,7 +6,7 @@
  * document scope, so a Viewer that mounts again (another thread and back, a file closed and opened, a step to the
  * next file) paints every waiting draft as a draft mark with its "Draft" badge. An entry whose words no longer wait
  * (sent, binned, taken by a host) is dropped as the shelf is read. Kept in this window's memory, like the draft
- * store: a reload starts clean.
+ * store: a reload starts clean, unless the host keeps them over it (`keptCommentDrafts` in commentDraftStore).
  */
 import type { AnnotationTextMeta } from '../types';
 
@@ -45,6 +45,10 @@ export function shelvedCommentDrafts(scope: string, waits: (draftKey: string) =>
   if (shelf.size === 0) shelves.delete(scope);
   return kept;
 }
+
+/** What the scopes `mine` takes hold, for a host to keep over a reload. */
+export const keptShelves = (mine: (scope: string) => boolean): [string, ShelvedCommentDraft[]][] =>
+  [...shelves].filter(([scope]) => mine(scope)).map(([scope, shelf]) => [scope, [...shelf.values()]]);
 
 /** For tests: forget every shelved draft. */
 export function resetCommentDraftShelf(): void {
