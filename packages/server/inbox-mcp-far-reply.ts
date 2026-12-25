@@ -57,7 +57,7 @@ export interface FarReplyDeps {
    * While the Priority ranking is on here (`on`): whether that computer keeps items (mark `priority-items`); whether it
    * keeps what a re-rank leaves out and another agent's item from an `off` (`whole`, mark `ranking`); and its item now (null: not read).
    */
-  ranks?: { on: () => boolean; takes: (machine: string) => boolean; whole: (machine: string) => boolean; itemOf: (machine: string, threadId: string) => Promise<{ item: InboxRankedThread | null } | null> };
+  ranks?: { takes: (machine: string) => boolean; whole: (machine: string) => boolean; itemOf: (machine: string, threadId: string) => Promise<{ item: InboxRankedThread | null } | null> };
   holdWrite: (machine: string, route: string, body: Record<string, unknown>, thread: string | null, waitMs: number, own?: { notify?: boolean; files?: readonly OutboxFile[] }) => Promise<OutboxEntry | null> | null;
   /** A held write of this Inbox's own, by its key (null: never held). */
   heldWrite: (key: string) => OutboxEntry | null;
@@ -102,7 +102,7 @@ export const readFarFiles = (storeDir: string, paths: string[], base: string | u
   recordInboxAttachments(storeDir, paths, { base: base ?? "/", at: new Date().toISOString(), maxBytes: { bytes: INBOX_UPLOAD_MAX_BYTES, refusal: outboxFileTooLarge } });
 
 /** The deps over this Inbox's linked machines: where a far id is (a wake's, a listed thread's, else asked), and its files kept here. */
-export function farReplyDeps(machines: FarReplyMachines, wakes: { placeOf: (id: string) => { machine: string; thread_id: string } | null }, storeDir: string, rankingOn: () => boolean = () => false): FarReplyDeps {
+export function farReplyDeps(machines: FarReplyMachines, wakes: { placeOf: (id: string) => { machine: string; thread_id: string } | null }, storeDir: string): FarReplyDeps {
   const peer = (machine: string) => machines.peerLinks().find((p) => p.id === machine) ?? null;
   return {
     placeOf: async (id) => {
@@ -122,7 +122,6 @@ export function farReplyDeps(machines: FarReplyMachines, wakes: { placeOf: (id: 
     },
     answersInReply: (machine) => peer(machine)?.list?.marks.includes(ANSWERED_IN_REPLY_MARK) ?? false,
     ranks: {
-      on: rankingOn,
       takes: (machine) => peer(machine)?.list?.marks.includes(PRIORITY_ITEMS_MARK) ?? false,
       whole: (machine) => peer(machine)?.list?.marks.includes(RANKING_MARK) ?? false,
       itemOf: (machine, threadId) => machines.agentFind.rankedOn(machine, threadId),
@@ -232,7 +231,7 @@ export async function farAgentReply(
     input = without as typeof input;
   }
   // An older Plannotator there would take an item as the person's own Priority: it is left out.
-  const ranking = input.priority !== undefined && !!deps.ranks?.on();
+  const ranking = input.priority !== undefined && !!deps.ranks;
   let unranked: string | null = null;
   if (ranking) {
     const { priority, ...without } = input;
