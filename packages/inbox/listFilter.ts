@@ -35,7 +35,6 @@
  */
 import { useSyncExternalStore } from 'react';
 import type { InboxListRow, InboxListSection, InboxThreadPullState } from '@plannotator/core/inbox-types';
-import { inboxSectionWaitsOnPerson } from '@plannotator/core/inbox-types';
 import { storage } from '@plannotator/ui/utils/storage';
 import { countUsage } from './usageApi';
 import { agentName } from './tags';
@@ -101,11 +100,6 @@ export function rowPullMatches(row: Pick<InboxListRow, 'pulls'>, pick: PullPick)
   if (pick === 'none') return states.length === 0;
   if (pick === 'any') return states.length > 0;
   return states.includes(pick);
-}
-
-/** The row waits on the person: Priority lists it whether an agent ranked it or not (core's `inboxSectionWaitsOnPerson`, the sidebar's and Decide's rule). */
-export function rowNeedsYou(row: Pick<InboxListRow, 'section'>): boolean {
-  return inboxSectionWaitsOnPerson(row.section);
 }
 
 /** The row is kept by Not seen: the list draws it bold. */
@@ -288,9 +282,7 @@ export function parseListFilter(raw: string | null): ListFilter {
     const pulls = strings(value.pulls).filter((p): p is PullPick => (PULL_PICKS as readonly string[]).includes(p));
     const routines = strings(value.routines).filter((p): p is RoutinePick => (ROUTINE_PICKS as readonly string[]).includes(p));
     const supers = strings(value.supers);
-    // `needsYou`: Priority's name in a filter saved before 2026-12-21.
-    const priority = value.priority === true || value.needsYou === true;
-    return { projects: strings(value.projects), updated, agents: strings(value.agents), pulls, notSeen: value.notSeen === true, ...(priority ? { priority: true } : {}), tags: strings(value.tags), routines, ...(supers.length > 0 ? { supers } : {}), ...(value.swarm === true ? { swarm: true } : {}) };
+    return { projects: strings(value.projects), updated, agents: strings(value.agents), pulls, notSeen: value.notSeen === true, ...(value.priority === true ? { priority: true } : {}), tags: strings(value.tags), routines, ...(supers.length > 0 ? { supers } : {}), ...(value.swarm === true ? { swarm: true } : {}) };
   } catch {
     return NO_LIST_FILTER;
   }

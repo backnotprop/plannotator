@@ -16,13 +16,14 @@ import { ImageCommentTools, RegionBoxLayer, regionOf, type RegionBoxItem } from 
 import { FADES, MenuRow, MoreMenu, PILL, PILL_PRESS, round, ViewerIcon, Waiting } from './media-viewer/chrome';
 import { useFilmComments, useFilmStage, type LightboxMoment } from './media-viewer/filmComments';
 import type { FilmStageHandle } from './media-viewer/FilmStage';
+import { keepTab } from './media-viewer/keepTab';
 import { growFrom } from './media-viewer/openMotion';
 import { SentComments, type SentComment } from './media-viewer/SentComments';
 import { ImageZoomStage, type ImageZoomStageHandle, type WheelHintGate, type ZoomDraw, type ZoomMode } from './ImageZoomStage';
 import { aroundPin, canPanToward, imageFitAxis, type NaturalBox, type ZoomSize, type ZoomViewport } from './imageZoom';
 import { useIsMobile } from '../hooks/useIsMobile';
 import { useSwipeStep } from '../hooks/useSwipeStep';
-import type { LightboxAction, LightboxImage } from './lightboxImages';
+import type { LightboxAction, LightboxFilm, LightboxImage } from './lightboxImages';
 import { FilmIcon } from './video-timeline/icons';
 
 export { collectDocumentImages, type LightboxImage } from './lightboxImages';
@@ -77,6 +78,31 @@ function regionDraftKey(scope: string, box: NaturalBox): string {
 
 /** Where the box open on an image or a film stands (`mediaBoxPlace`), and what a film's own draft is kept under. */
 const boxScope = (image: LightboxImage) => `${image.film ? 'film-comment' : 'image-region'}:${imageRegionDraftScope(image)}`;
+
+/** A film's picture for the list, from what is drawn already: the small one on the page, the open one, a frame of its strip. */
+function filmThumb(film: LightboxFilm, open: HTMLVideoElement | null, held: HTMLCanvasElement | null): string | null {
+  const small = film.from?.() ?? null;
+  for (const from of [small, open, held]) {
+    if (!(from instanceof HTMLVideoElement || from instanceof HTMLCanvasElement)) continue;
+    const [width, height] = from instanceof HTMLVideoElement ? [from.readyState >= 2 ? from.videoWidth : 0, from.videoHeight] : [from.width, from.height];
+    if (!width || !height) continue;
+    try {
+      const canvas = document.createElement('canvas');
+      canvas.width = Math.min(320, width);
+      canvas.height = Math.max(1, Math.round((canvas.width * height) / width));
+      const context = canvas.getContext('2d');
+      context?.drawImage(from, 0, 0, canvas.width, canvas.height);
+      // Some of Safari's builds draw nothing of a film that is out of sight.
+      if (context?.getImageData(0, 0, 1, 1).data[3]) return canvas.toDataURL('image/jpeg', 0.8);
+    } catch {
+      // Another origin's film gives no picture.
+    }
+  }
+  return null;
+}
+
+/** What stands for a film with no picture: its type. */
+const filmTile = (name: string) => (/\.([a-z0-9]{1,5})$/i.exec(name)?.[1] ?? 'video').toUpperCase();
 
 function newRegionAnnotationId(): string {
   const c = globalThis.crypto;
@@ -260,7 +286,10 @@ export const ImageLightbox: React.FC<{
   const live: LightboxImage = found >= 0 ? list![found]! : gone ? seen.current!.image : list ? list[0]! : { src, alt, section: null };
   // A comment being written stays on the version it was started on.
   const onStage = useRef(live);
-  const current = hasPending && !sameMedia(live, onStage.current) ? onStage.current : live;
+  /** One was saved on a version that is no longer the newest: it stays, with its comment, until a step. */
+  const [stays, setStays] = useState(false);
+  const newer = !sameMedia(live, onStage.current);
+  const current = (hasPending || stays) && newer ? onStage.current : live;
   onStage.current = current;
   if (found >= 0) seen.current = { image: current, before: keys.slice(0, found) };
   const away = !!isAway?.(current);
@@ -275,7 +304,10 @@ export const ImageLightbox: React.FC<{
   // --- Region comments (#2100) -------------------------------------------
   const phone = useIsMobile();
   const regionsOn = !!regions && !!current.writtenSrc && !!current.blockId && !current.stage;
-  const canDraw = regionsOn && regions!.canCreate && (!film || !!regions!.onAddMoment) && (hasPending || regions!.takes?.(current.writtenSrc!) !== false);
+  const filmId = film ? `${openKey} ${film.key ?? ''} ${film.src}` : null;
+  /** The film that can't play here: no moment to comment on. */
+  const [unplayable, setUnplayable] = useState<string | null>(null);
+  const canDraw = regionsOn && regions!.canCreate && (filmId === null || filmId !== unplayable || hasPending) && (!film || !!regions!.onAddMoment) && (hasPending || regions!.takes?.(current.writtenSrc!) !== false);
   /** The Comment tool: on, a press comments; off, it moves the image. */
   const [commenting, setCommenting] = useState(false);
   const [pendingEl, setPendingEl] = useState<HTMLDivElement | null>(null);
@@ -499,6 +531,7 @@ export const ImageLightbox: React.FC<{
       imageRegion: region,
     };
     regions.onAdd(annotation);
+    setStays(newer);
     setPending(null);
     setAnnounced(`Comment ${n} saved.`);
   };
@@ -506,22 +539,23 @@ export const ImageLightbox: React.FC<{
   const saveMoment = (text: string, attachments?: ImageAttachment[], mentions?: readonly string[], quick = false) => {
     if (!moment || !current.writtenSrc) return;
     regions?.onAddMoment?.({ ...moment, src: current.writtenSrc, id: newRegionAnnotationId(), text, ...(attachments?.length ? { attachments } : {}), ...(mentions?.length ? { mentions } : {}), ...(quick ? { quick } : {}) });
+    setStays(newer);
     setMoment(null);
     setAnnounced(`Comment ${wholeHere.length + 1} saved.`);
   };
   /** The film stops where the comment is; its frame is read there and then. */
   const placeMoment = (at: { time?: number; end?: number | null; mark?: LightboxMoment['mark'] }) => {
     const video = filmRef.current?.video;
-    if (!video || !filmStage) return;
+    if (!video || !filmStage || !film) return;
     video.pause();
     const time = filmStage.momentOf(at.time ?? video.currentTime);
     // A mark belongs to the frame it was made on.
     const mark = at.mark ?? (moment && moment.time === time ? moment.mark : null);
-    const end = at.mark ? (moment?.end != null && moment.end > time ? moment.end : null) : (at.end ?? null);
+    const end = at.mark ? (moment?.end != null && moment.end > time ? moment.end : null) : at.end == null ? null : filmStage.momentOf(at.end);
     const same = moment?.time === time && moment.frame;
-    const frame = same || filmStage.frameOf(video, time);
+    const frame = same || filmStage.frameOf(video, film.src, time);
     setSelectedId(null);
-    setMoment({ time, end, mark: mark ?? null, frame, endFrame: () => (end === null ? Promise.resolve(null) : filmStage.lastFrame(video, end, time)) });
+    setMoment({ time, end, mark: mark ?? null, frame, endFrame: () => (end === null ? Promise.resolve(null) : filmStage.frameApart(film.src, end)) });
     setAnnounced('Pinned. Write the comment.');
   };
 
@@ -597,6 +631,7 @@ export const ImageLightbox: React.FC<{
     // when it had focus (its scroll keys, and Tab staying inside the dialog).
     refocusStage.current = !!stageRef.current?.element && document.activeElement === stageRef.current.element;
     setOpenKey(keys[next]!);
+    setStays(false);
     setWhole(false);
     setZoomMode('fit');
     setScale(null);
@@ -636,6 +671,9 @@ export const ImageLightbox: React.FC<{
   zoomModeRef.current = zoomMode;
   useSwipeStep(swipeAreaRef, {
     enabled: !!swipe && !(canDraw && commenting) && !peekOpen && !drawerOpen,
+    // The viewer's film has no controls of its own under the finger; its bar has.
+    frees: '[data-film-stage] video',
+    owners: '[data-film-bar]',
     canStep: (dir) => stepping && (dir > 0 ? following < list!.length : index > 0),
     move: () => [swipeTrackRef.current],
     onStep: (dir) => stepRef.current(dir),
@@ -694,8 +732,7 @@ export const ImageLightbox: React.FC<{
         else if (e.key === 'Enter' && (e.metaKey || e.ctrlKey)) e.preventDefault();
         return;
       }
-      // Tab stays native: the overlay's own controls take it.
-      if (e.key === 'Tab') return;
+      if (e.key === 'Tab') return keepTab(e, overlayRef.current);
       const target = e.target instanceof Element ? e.target : null;
       const r = regionKeys.current;
       // The comment box owns its keys (Escape closes it, Mod+Enter saves);
@@ -767,8 +804,9 @@ export const ImageLightbox: React.FC<{
         return;
       }
       // The focused stage takes the browser's scroll keys, as the scroller it
-      // replaced did; ← → stay stepping when there is more than one image.
-      if (stage?.element && e.target === stage.element && stage.scrollKey(e.key, e.shiftKey, !steppingRef.current)) {
+      // replaced did, and Page, Home and End wherever focus is; ← → stay stepping when there is more than one image.
+      const scrolls = e.target === stage?.element || /^(Page|Home$|End$)/.test(e.key);
+      if (stage?.element && scrolls && stage.scrollKey(e.key, e.shiftKey, !steppingRef.current)) {
         e.preventDefault();
         return;
       }
@@ -806,7 +844,7 @@ export const ImageLightbox: React.FC<{
   }, []);
 
   const rows = useMemo<ImagePeekRow[]>(() => {
-    if (!stepping) return [];
+    if (!stepping || !peekOpen) return [];
     const out: ImagePeekRow[] = [];
     list!.forEach((image, i) => {
       const label = image.section ?? 'Document';
@@ -815,10 +853,18 @@ export const ImageLightbox: React.FC<{
         row = { key: `row-${i}`, label, items: [] };
         out.push(row);
       }
-      row.items.push({ key: String(i), name: lightboxImageName(image), thumb: image.src });
+      const called = lightboxImageName(image);
+      const { film: reel } = image;
+      row.items.push({
+        key: String(i),
+        name: called,
+        ...(reel ? { thumb: filmThumb(reel, reel.src === film?.src ? (filmRef.current?.video ?? null) : null, filmStage?.heldFrame(reel.key ?? reel.src) ?? null), tile: filmTile(called) } : { thumb: image.src }),
+      });
     });
     return out;
-  }, [stepping, list]);
+    // The films' pictures as the list opens.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [stepping, list, peekOpen]);
 
   // The next and the previous are read once this one is drawn, so a step shows its picture at once.
   useEffect(() => {
@@ -1024,7 +1070,7 @@ export const ImageLightbox: React.FC<{
           {tracked(film ? (
             Film && (
               <Film
-                key={`${openKey} ${film.key ?? ''} ${film.src}`}
+                key={filmId}
                 ref={filmRef}
                 film={film}
                 name={name}
@@ -1046,6 +1092,7 @@ export const ImageLightbox: React.FC<{
                 onReady={(frame) => {
                   grow(frame);
                 }}
+                onFailed={() => setUnplayable(filmId)}
                 onOutside={besideCloses ? leave : undefined}
                 draftRef={setPendingEl as React.Ref<HTMLElement>}
               />

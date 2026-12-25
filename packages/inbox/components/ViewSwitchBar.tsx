@@ -28,7 +28,7 @@ const TIP_GAP = 4;
 const TIPS: Record<ListViewKey, string> = {
   recent: `you acted in, last ${RECENT_ACTIVITY_HOURS} hours`,
   notSeen: 'with news you haven’t opened',
-  priority: 'waiting on you, ranked',
+  priority: 'agents ranked for you',
   sent: 'you sent in, by your last message',
 };
 /** A view's tooltip: what it keeps, led by how many where the row once drew a number. */

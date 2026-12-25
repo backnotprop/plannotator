@@ -125,8 +125,7 @@ export function usePictureComments(files: readonly PictureFile[]): LightboxRegio
     const { file, state } = place;
     const { time, end, mark } = moment;
     setLine(null);
-    // Read now: the viewer may be gone before the comment is.
-    const endFrame = end === null ? Promise.resolve(null) : moment.frame.then((first) => (first ? moment.endFrame() : null));
+    const endFrame = moment.endFrame();
     const color = getComputedStyle(document.documentElement).getPropertyValue('--primary').trim();
     const keep = async (blob: Blob, name: string) => ({ path: (await INBOX_FILE_SOURCE.keepMarkup(blob, state ?? ({ id: file.id } as InboxAttachmentState))).path, name });
     saveComment(
