@@ -25,11 +25,12 @@ import type { QuestionAnswer } from '@plannotator/core/question-block';
 import { clearHeldComments } from './heldComments';
 import { keepNotSaved } from './unsavedComments';
 import { rememberMachine, resetMachineRoutes } from './inboxUrl';
+import { noteMachine, resetHeardForTests } from './data/heard';
 
 const hasDom = typeof document !== 'undefined';
 const { DecisionMode } = (hasDom ? await import('./decisions/DecisionMode') : {}) as typeof import('./decisions/DecisionMode');
 const { createInboxQueryClient } = (hasDom ? await import('./data/client') : {}) as typeof import('./data/client');
-const { putThread } = (hasDom ? await import('./data/queries/thread') : {}) as typeof import('./data/queries/thread');
+const { putThread, readMark } = (hasDom ? await import('./data/queries/thread') : {}) as typeof import('./data/queries/thread');
 
 const LAPTOP = 'ibx_01JDZ8Y3V7Q4K2N6P9R5T8W1XB';
 const T = 'msg_01KQCHANGED00000000000000T';
@@ -205,6 +206,7 @@ afterEach(() => {
   setOutbox = null;
   globalThis.fetch = realFetch;
   resetMachineRoutes();
+  resetHeardForTests();
   clearHeldComments();
 });
 
@@ -248,7 +250,8 @@ async function until(check: () => boolean, what: string, ms = 3_000): Promise<vo
 
 async function render(questions: InboxQuestion[]): Promise<void> {
   client = createInboxQueryClient();
-  putThread(client, T, model(questions));
+  noteMachine({ id: LAPTOP, state: 'online' });
+  putThread(client, T, model(questions), readMark());
   host = document.createElement('div');
   host.className = 'pn-inbox';
   document.body.appendChild(host);
@@ -270,7 +273,8 @@ test.skipIf(!hasDom)('Decide hides an old linked excerpt and sends only the perm
   permission.machine = LAPTOP;
   permission.message.excerpt = 'raw excerpt from a linked computer';
   client = createInboxQueryClient();
-  putThread(client, T, thread);
+  noteMachine({ id: LAPTOP, state: 'online' });
+  putThread(client, T, thread, readMark());
   host = document.createElement('div');
   document.body.appendChild(host);
   act(() => {

@@ -24,7 +24,7 @@
  */
 import { afterEach, beforeEach, describe, expect, jest, test } from 'bun:test';
 import { act, type ReactNode } from 'react';
-import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
+import { QueryClient, QueryClientProvider, QueryObserver } from '@tanstack/react-query';
 import { createRoot, type Root } from 'react-dom/client';
 import type { InboxAuthor, InboxListRow, InboxMessageWire, InboxProject, InboxThread } from '@plannotator/core/inbox-types';
 import type { Route } from '../app/route';
@@ -38,6 +38,7 @@ import { NO_OPEN, type PaneReads } from './paneReads';
 import { useActiveHeld, type WindowPanes } from './useRoutePanes';
 import { singlePane, type PaneSet } from './model';
 import * as L from './layoutModel';
+import { inboxKeys } from '../data/keys';
 import { changeThread, putThread, staleThread } from '../data/queries/thread';
 import { parseInboxQuestionBlocks } from '@plannotator/core/inbox-questions';
 import type { HeldThread } from '../data/apply/record';
@@ -464,9 +465,11 @@ describe.skipIf(!hasDom)('two thread slots: only the active pane takes keys and 
     await wait(0);
     const section = paneOf(A);
     expect(section.querySelector('h2.ib-subject')).not.toBeNull();
-    // A record the stream missed: A's copy is stale, which an opening would not draw.
+    // A record the stream missed: A's copy is stale, which an opening would not draw. App reads the active pane's copy.
+    const app = new QueryObserver(queries, { queryKey: inboxKeys.thread(A), enabled: false }).subscribe(() => {});
     act(() => staleThread(queries, A));
     drawPanes(windowOf(pair('p1')), hostFor(B, noop), heldOf(B, false));
+    app();
     await wait(0);
     expect(paneOf(A)?.querySelector('h2.ib-subject')).not.toBeNull();
     // The same pane, never mounted again: its scroll and its reply box stay.
@@ -871,6 +874,7 @@ describe.skipIf(!hasDom)('two thread slots: only the active pane takes keys and 
     const C = 'msg_C1';
     for (const id of [A, B, C]) {
       putThread(queries, id, heldOf(id, false));
+      if (id !== C) new QueryObserver(queries, { queryKey: inboxKeys.thread(id), enabled: false }).subscribe(() => {});
       act(() => staleThread(queries, id));
     }
     const got: (string | null)[] = [];

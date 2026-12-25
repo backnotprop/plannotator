@@ -212,8 +212,7 @@ export function CoordinatorWorker({ host, line, phone, target, active, visible, 
   const route = { page: 'inbox' as const, project: null, thread: id };
   return (
     <StatusOnTop.Provider value={null}>
-      {old && notice}
-      <div style={{ display: old ? 'none' : 'contents' }}>
+      {old && <div data-co-old="">{notice}</div>}
       <DiagramThreadScope scope={scope} thread={thread} showToast={host.showToast} afterWrite={host.afterWrite}>
         <ThreadPane coordinatorWorker thread={withReviewTies(thread, host.settings?.code_review?.on)} row={line.row} sent={line.row.sent ?? null} notice={old ? null : notice}
           phone={phone} covered={!visible || old} parked={!visible || old} onPaneFocus={onFocus} backLabel="Threads" onClose={close}
@@ -243,7 +242,6 @@ export function CoordinatorWorker({ host, line, phone, target, active, visible, 
           remote={host.settings ? host.settings.via === 'tailnet' : null}
           onInboxLink={host.inboxLink} onToast={host.showToast} />
       </DiagramThreadScope>
-      </div>
     </StatusOnTop.Provider>
   );
 }

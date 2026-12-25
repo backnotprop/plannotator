@@ -16,11 +16,12 @@ import type { InboxDecision, InboxMessageWire, InboxQuestion } from '@plannotato
 import type { OutboxView, ThreadModel } from '@plannotator/core/inbox-wire-models';
 import type { QuestionAnswer } from '@plannotator/core/question-block';
 import { rememberMachine, resetMachineRoutes } from './inboxUrl';
+import { noteMachine, resetHeardForTests } from './data/heard';
 
 const hasDom = typeof document !== 'undefined';
 const { DecisionMode } = (hasDom ? await import('./decisions/DecisionMode') : {}) as typeof import('./decisions/DecisionMode');
 const { createInboxQueryClient } = (hasDom ? await import('./data/client') : {}) as typeof import('./data/client');
-const { putThread } = (hasDom ? await import('./data/queries/thread') : {}) as typeof import('./data/queries/thread');
+const { putThread, readMark } = (hasDom ? await import('./data/queries/thread') : {}) as typeof import('./data/queries/thread');
 
 const LAPTOP = 'ibx_01JDZ8Y3V7Q4K2N6P9R5T8W1XA';
 const T = 'msg_t1';
@@ -115,6 +116,7 @@ afterEach(() => {
   setOutbox = null;
   globalThis.fetch = realFetch;
   resetMachineRoutes();
+  resetHeardForTests();
 });
 
 // Stable, as App's own `refreshDecisions` is (a useCallback over nothing): Send's callbacks are made once.
@@ -156,7 +158,8 @@ const tryAgain = () => [...document.querySelectorAll<HTMLButtonElement>('[data-d
 
 async function heldThenSettled(state: OutboxView['state']): Promise<void> {
   client = createInboxQueryClient();
-  putThread(client, T, model());
+  noteMachine({ id: LAPTOP, state: 'online' });
+  putThread(client, T, model(), readMark());
   host = document.createElement('div');
   host.className = 'pn-inbox';
   document.body.appendChild(host);
