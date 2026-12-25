@@ -8,7 +8,6 @@
 .ib-swarm-add[aria-expanded="true"] { background: color-mix(in oklch, var(--muted) 70%, transparent); color: var(--foreground); }
 .pn-inbox .ib-swarm-add:focus-visible { outline: 2px solid var(--ring); outline-offset: 2px; }
 .ib-swarm-end { display: inline-flex; align-items: center; margin-left: auto; align-self: center; }
-.ib-cp-to:has(.ib-swarm-end) .ib-cp-dsaved { margin-left: 10px; }
 /* To's row with Swarm (useSwarmPicks.tsx): To (a new session's name field, the agents' stack) and its `+` are one piece
    (`.ib-swarm-who`), then the badge, then "in <project>" and the model. Where one line has no room the row wraps instead
    of crushing them: "in <project>" and the model go to the next line first, then the badge; To and its `+` stay
@@ -17,6 +16,8 @@
    agent's icon. The lines touch (row-gap 0): the space between their words is the row's own above and below. Line 2's
    words share one baseline. */
 .ib-cp-to:has(> .ib-swarm-end) { --ib-swarm-ink: 8px; flex-wrap: wrap; row-gap: 0; padding-left: 72px; }
+/* Only a new session's row wraps (it has "in <project>" and the model). A running session's long name is cut instead, whole in its Tip. */
+.ib-cp-to:not([data-start]):has(> .ib-swarm-end) { flex-wrap: nowrap; }
 .pn-inbox .ib-cp-to:has(> .ib-swarm-end) .ib-swarm-who > :is(.ib-cp-toname, .ib-cp-tobtn) { padding-left: var(--ib-swarm-ink); }
 .ib-cp-to:has(> .ib-swarm-end) > .ib-cp-startin { align-items: baseline; padding-left: var(--ib-swarm-ink); }
 .pn-inbox .ib-cp-to:has(> .ib-swarm-end) > .ib-cp-startin > .ib-cp-tobtn { align-self: baseline; }
@@ -30,7 +31,7 @@
    button, never cut (the row wraps first). */
 .ib-cp-to:has(.ib-swto) { align-items: center; }
 .pn-inbox .ib-swarm-who > .ib-apill.ib-swto { flex: none; align-self: center; height: 34px; margin: 0; padding: 0 9px 0 var(--ib-swarm-ink, 7px); }
-.ib-swarm-who > .ib-swto .ib-swto-n { white-space: nowrap; }
+.ib-swarm-who > .ib-swto .ib-swto-n { white-space: nowrap; line-height: 1.3; }
 /* To's lists open under the row however many lines it has (one line: where they always opened, 46 px down). */
 @supports (anchor-name: --ib-cp-to) {
   .ib-cp-to:has(> .ib-swarm-end) { anchor-name: --ib-cp-to; }
