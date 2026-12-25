@@ -108,8 +108,13 @@ test('Page Down reads a tall picture before it was pressed, and Tab goes round t
   const image = viewer(page).locator('[data-lightbox-image]').first();
   const top = async () => (await image.boundingBox())?.y ?? 0;
   await expect.poll(async () => (await image.boundingBox())?.height ?? 0).toBeGreaterThan(2000);
-  await expect.poll(top).toBeGreaterThan(50);
-  const from = await top();
+  let from = 0;
+  await expect.poll(async () => {
+    const now = await top();
+    const still = now > 50 && now === from;
+    from = now;
+    return still;
+  }).toBe(true);
   await page.keyboard.press('PageDown');
   await expect.poll(top).toBeLessThan(from - 500);
   await page.keyboard.press('Home');
