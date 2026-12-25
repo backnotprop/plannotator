@@ -237,12 +237,15 @@ export const RegionBoxLayer: React.FC<{
             onClick={interactive ? (e) => { e.stopPropagation(); onPick(r.id); } : undefined}
             className={
               selected
-                ? 'rounded-[3px] border-[3px] border-primary shadow-[0_0_0_9999px_rgb(15_20_30/0.3),0_0_0_6px_color-mix(in_oklch,var(--primary)_30%,transparent)]'
-                : `rounded-[3px] border-2 border-primary bg-primary/10 ${anySelected ? 'opacity-35' : ''}`
+                ? 'group/pin rounded-[3px] border-[3px] border-primary shadow-[0_0_0_9999px_rgb(15_20_30/0.3),0_0_0_6px_color-mix(in_oklch,var(--primary)_30%,transparent)]'
+                : `group/pin rounded-[3px] border-2 border-primary bg-primary/10 ${anySelected ? 'opacity-35' : ''}`
             }
             style={{ ...boxStyle(rect, eased), pointerEvents: interactive ? 'auto' : 'none', cursor: interactive ? 'pointer' : undefined }}
           >
-            <span className={badge}>{r.n}</span>
+            <span className={badge}>
+              {r.n}
+              {interactive && <PlaceNote text={r.text} left={rect.left > stage.width - 280} below={rect.top < 130} />}
+            </span>
           </div>
         );
       })}
