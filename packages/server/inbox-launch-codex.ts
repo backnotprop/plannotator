@@ -33,7 +33,7 @@
  */
 
 import { randomBytes } from "node:crypto";
-import { existsSync, lstatSync, readFileSync, realpathSync, statSync } from "node:fs";
+import { existsSync, lstatSync, readdirSync, readFileSync, realpathSync, statSync } from "node:fs";
 import { basename, dirname, join, resolve } from "node:path";
 import { INBOX_CODEX_HOST, INBOX_CODEX_NAME, INBOX_CODEX_QUEUE_MIN_VERSION, parseCodexCliVersion, type InboxLaunchRecord, InboxMessage } from "@plannotator/core/inbox-types";
 import { codexThreadChoice, parseCodexModels } from "@plannotator/core/inbox-launch-choice";
@@ -53,6 +53,7 @@ import { acpTurnProcessGone, clearAcpTurn, markAcpTurn, takeAcpTurn, type AcpTur
 import { RESTART_WORDS } from "./inbox-coordinator-stop";
 import { postTurnWords } from "./inbox-turn-words";
 import { LAUNCH_TURN_ERROR_MAX, launchDataDirArg, launchNoteText, launchSettingStartOf, launchTurnErrorNote, writeLaunchNote, type LaunchAvailability, type LaunchChild, type LaunchHostDelivery, type LaunchHost, type LaunchHostContext, type LaunchHostResult, type LaunchLive, type LaunchPermissionContext, type LaunchTurnError, type LaunchTurnText } from "./inbox-launch-host";
+import { sameConversationStore, sawConversation } from "./inbox-launch-conversation";
 
 /** The first Codex CLI a launch starts: the Codex wake's floor (`codex queue`), so every Codex reply path is there. */
 export const CODEX_LAUNCH_MIN_VERSION = INBOX_CODEX_QUEUE_MIN_VERSION;
@@ -63,6 +64,16 @@ export const CODEX_SIGNED_OUT_ON_BOAT = "Codex isn't signed in on boat. Sign in 
 /** Codex's refusal to resume a thread whose rollout it does not have. */
 type StartCode = "failed" | "lasting" | "lost" | "gone";
 const NO_THREAD = /no rollout found|thread not found/i;
+/** Whether a file of `thread` is anywhere in this Codex home, archived too. In doubt: true. */
+function codexRolloutIn(home: string, thread: string): boolean {
+  return ["sessions", "archived_sessions"].some((folder) => {
+    try {
+      return readdirSync(join(home, folder), { recursive: true }).some((name) => String(name).includes(thread));
+    } catch (error) {
+      return (error as NodeJS.ErrnoException).code !== "ENOENT";
+    }
+  });
+}
 /** The run line's cause when another Codex holds the thread (Codex's "active writer" refusal). */
 export const CODEX_HELD_ELSEWHERE = "This Codex thread is open in another Codex. Quit it there, then try again.";
 /** The stopped line's words (`stoppedNote`) when this Inbox never ran the thread's app-server (it was restarted). */
@@ -1074,8 +1085,11 @@ export function createCodexLaunchHost(
       const said = endedItself ? p.stderr.trim().split("\n").filter(Boolean).at(-1)?.slice(0, 200) : undefined;
       return { ok: false, cancelled: false, missing: false, text: codexCause(said && !why ? said : why || said || "It exited before it answered"), output: `codex app-server\n${p.stderr.trim().slice(-2000)}`, code };
     };
+    /** The home Codex says it uses: its threads are kept there. An older Codex says none. */
+    let home: string | null = null;
     try {
-      await request(p, "initialize", { clientInfo: { name: "plannotator", title: "Plannotator", version: "1.0.0" } }, readyMs);
+      const hello: Rpc = await request(p, "initialize", { clientInfo: { name: "plannotator", title: "Plannotator", version: "1.0.0" } }, readyMs);
+      home = typeof hello.codexHome === "string" && hello.codexHome ? hello.codexHome : null;
       write(p, { method: "initialized" });
       // No login: say how to sign in now, before a thread exists (Codex itself would only fail the first turn).
       const account = await request(p, "account/read", {}, readyMs).catch((): null => null);
@@ -1130,6 +1144,7 @@ export function createCodexLaunchHost(
         });
       }
       p.ready = true;
+      if (!launch.boat && home) sawConversation(ctx.launchDir(launch.id), id, home);
       if (launch.boat && !p.turn) ctx.boat?.turn(launch.id, false);
       ctx.startLog(launch.id, `codex app-server in ${launch.folder}\nready: thread ${id}${thread ? " (resumed)" : ""}${launch.full_permissions && refusedFull === undefined ? ", full permissions" : ""}`);
       // Said once per launch: a refused resume records the launch not full (`resume`), so later ones never ask again.
@@ -1141,7 +1156,10 @@ export function createCodexLaunchHost(
     } catch (error) {
       const message = error instanceof Error ? error.message : String(error);
       if (/active writer/i.test(message)) return await fail(CODEX_HELD_ELSEWHERE);
-      return await fail(p.exited ? "" : message, !!seat && NO_THREAD.test(message) ? (seat.filled ? "gone" : "lost") : "failed");
+      if (!NO_THREAD.test(message)) return await fail(p.exited ? "" : message);
+      if (seat) return await fail(p.exited ? "" : message, seat.filled ? "gone" : "lost");
+      const gone = !!thread && !!home && !launch.adopted_session && sameConversationStore(ctx.launchDir(launch.id), thread, home) && !codexRolloutIn(home, thread);
+      return await fail(p.exited ? "" : message, gone ? "gone" : "failed");
     }
   };
 

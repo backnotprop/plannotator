@@ -607,6 +607,47 @@ describe("Claude Code as a launch host", () => {
     expect(opened()).toEqual([]);
   });
 
+  // `claude respawn` answers 0 for a session whose transcript is gone and begins an empty one under its id (2.1.358).
+  test("a conversation is gone only when its transcript was seen in this same Claude folder and is nowhere in it now; in doubt it is respawned", async () => {
+    const SESSION = "844d238d-0000-4000-8000-000000000001";
+    const folder = () => {
+      const dir = mkdtempSync(join(tmpdir(), "claude-config-"));
+      dirs.push(dir);
+      return dir;
+    };
+    const setup = (seen = true) => {
+      const w = world({ login: { CLAUDE_CONFIG_DIR: folder() } });
+      const config = w.login.CLAUDE_CONFIG_DIR!;
+      const at = (project: string) => join(config, "projects", project, `${SESSION}.jsonl`);
+      const own = w.root.replace(/[^A-Za-z0-9]/g, "-");
+      mkdirSync(join(config, "projects", own), { recursive: true });
+      mkdirSync(join(config, "projects", "-elsewhere"));
+      mkdirSync(join(w.dataDir, "inbox", "launch", "lch_1"), { recursive: true });
+      const launch = { ...w.launch, session: SESSION };
+      writeFileSync(at(own), "{}\n");
+      if (seen) w.host.turnError(launch, SESSION);
+      rmSync(at(own));
+      const resumed = async (over: Partial<InboxLaunchRecord> = {}) => {
+        const { failure } = await w.host.resume({ ...launch, ...over });
+        return [failure?.code ?? null, w.calls().filter((call) => call.startsWith("respawn")).length];
+      };
+      return { w, config, at, resumed };
+    };
+    expect(await setup().resumed()).toEqual(["gone", 0]);
+    expect(await setup(false).resumed()).toEqual([null, 1]);
+    expect(await setup().resumed({ adopted_session: SESSION })).toEqual([null, 1]);
+    const moved = setup();
+    writeFileSync(moved.at("-elsewhere"), "{}\n");
+    expect(await moved.resumed()).toEqual([null, 1]);
+    const changed = setup();
+    changed.w.login.CLAUDE_CONFIG_DIR = folder();
+    mkdirSync(join(changed.w.login.CLAUDE_CONFIG_DIR, "projects"));
+    expect(await changed.resumed()).toEqual([null, 1]);
+    const unmounted = setup();
+    rmSync(join(unmounted.config, "projects"), { recursive: true });
+    expect(await unmounted.resumed()).toEqual([null, 1]);
+  });
+
   test("a restart runs with the login env, as a start does: it may be the call that starts the supervisor its session inherits", async () => {
     const w = world({ login: { FROM_LOGIN: "yes" } });
     const result = await w.host.resume(w.launch);

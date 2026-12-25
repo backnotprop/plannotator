@@ -29,7 +29,7 @@
  */
 
 import { randomBytes, randomUUID } from "node:crypto";
-import { readFileSync, chmodSync, closeSync, existsSync, lstatSync, mkdirSync, openSync, readSync, realpathSync, statSync, writeFileSync } from "node:fs";
+import { readdirSync, readFileSync, chmodSync, closeSync, existsSync, lstatSync, mkdirSync, openSync, readSync, realpathSync, statSync, writeFileSync } from "node:fs";
 import { basename, dirname, join, resolve, sep } from "node:path";
 import { stripVTControlCharacters } from "node:util";
 import { inboxLaunchFullPermissions } from "@plannotator/core/inbox-permission";
@@ -58,6 +58,7 @@ import { acceptClaudeTrust, claudeTrustKey, claudeTrustReading, hasGit } from ".
 import { CLAUDE_SKIP_PERMISSIONS_ENV, LAUNCH_DATA_DIR_ENV, launchSettingsEnv, launchSpawnEnv, launchStartOf, shellSkipsPermissions, type LaunchEnv } from "./inbox-launch-env";
 import { claudeRulePathOf, claudeWindowsTrustKeys, powerShellInFolder, powerShellQuote } from "./inbox-launch-windows";
 import { launchUploadsDir, type LaunchAvailability, type LaunchHost, type LaunchHostContext, type LaunchHostResult, type LaunchSessions, type LaunchSuperReader, type LaunchTrustOffer, type LaunchTrustTarget, type LaunchTurnError } from "./inbox-launch-host";
+import { sameConversationStore, sawConversation } from "./inbox-launch-conversation";
 
 /**
  * The first Claude Code with `--bg`, `agents --json`, `respawn` as tested. Below it the To row is not offered, unless
@@ -725,6 +726,25 @@ export function createClaudeLaunchHost(ctx: LaunchHostContext) {
     return createAgentEnvironmentFor({ platform: ctx.platform, homeDir: ctx.homeDir, env });
   };
   const cli = createClaudeHost({ environment: ctx.environment, files: claudeFiles, log: ctx.log });
+  /** The sessions whose transcript this Inbox saw (`sawConversation`). */
+  const seenHere = new Set<string>();
+  /** The launch's transcript was in this Claude config folder and is in none of its project folders now. In doubt: false. */
+  const conversationGone = (launch: InboxLaunchRecord): boolean => {
+    const { session } = launch;
+    // A session of the person's own that a launch took over is theirs to look for.
+    if (!session || launch.adopted_session) return false;
+    const store = join(claudeConfigDir(claudeFiles()), "projects");
+    const dir = ctx.launchDir(launch.id);
+    try {
+      if (readdirSync(store).some((name) => existsSync(join(store, name, `${session}.jsonl`)))) {
+        sawConversation(dir, session, store);
+        return false;
+      }
+    } catch {
+      return false;
+    }
+    return sameConversationStore(dir, session, store);
+  };
   /** Launch folders' real paths, for the turn-error read (`claudeFolderReals`). */
   const folderReal = claudeFolderReals();
   /**
@@ -1067,16 +1087,26 @@ export function createClaudeLaunchHost(ctx: LaunchHostContext) {
      */
     turnError(launch: InboxLaunchRecord, session: string): LaunchTurnError | null {
       const configDir = claudeConfigDir(claudeFiles());
+      const seen = (path: string) => {
+        if (!seenHere.has(session)) sawConversation(ctx.launchDir(launch.id), session, join(configDir, "projects"));
+        seenHere.add(session);
+        return claudeTranscriptTurnError(path);
+      };
       const real = folderReal(launch.folder);
       for (const folder of new Set([launch.folder, real])) {
         const path = claudeTranscriptPath(configDir, folder, session);
-        if (path && existsSync(path)) return claudeTranscriptTurnError(path);
+        if (path && existsSync(path)) return seen(path);
       }
       return null;
     },
 
     /** `claude respawn <short>`: a pending reply is delivered once it connects. Claude checks trust here too. */
-    async resume(launch: InboxLaunchRecord) {
+    async resume(launch: InboxLaunchRecord): Promise<LaunchHostResult & { failure: { code: "untrusted" | "failed" | "gone"; text: string } | null }> {
+      if (conversationGone(launch)) {
+        // Never `respawn`: it says nothing of the loss and begins an empty conversation under the same id (2.1.358).
+        await cli.stop(launch.session_ref!);
+        return { exitCode: 1, text: `no transcript of ${launch.session} is left`, failure: { code: "gone", text: "Its conversation is no longer on this computer." } };
+      }
       refreshAlsoFolders(launch);
       nameDataDir(launch);
       const login = await ctx.loginEnv();
