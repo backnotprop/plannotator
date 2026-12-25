@@ -92,7 +92,7 @@ export function putThread(client: QueryClient, threadId: string, read: ThreadMod
   client.setQueryData<HeldThread>(inboxKeys.thread(threadId), held);
   trimThreads(client);
   const unknown = sentAt === undefined && machineOf(threadId) !== null;
-  if (read.cursor < (missed.get(threadId) ?? 0) || unknown || (sentAt !== undefined && markedSince(threadId, sentAt))) staleThread(client, threadId);
+  if (!(read.cursor >= (missed.get(threadId) ?? 0)) || unknown || (sentAt !== undefined && markedSince(threadId, sentAt))) staleThread(client, threadId);
   else missed.delete(threadId);
   return heldThread(client, threadId) ?? held;
 }
@@ -127,6 +127,18 @@ export function staleThread(client: QueryClient, threadId: string): void {
 export function staleThreads(client: QueryClient): void {
   mark(ALL);
   void client.invalidateQueries({ queryKey: inboxKeys.threads(), refetchType: 'none' });
+}
+
+/** The held copy answers from this record of its thread, or a later one. */
+export function heldThrough(client: QueryClient, threadId: string, seq: number): boolean {
+  return !isThreadStale(client, threadId) && (heldThread(client, threadId)?.cursor ?? -1) >= seq;
+}
+
+/** A linked machine's record names this thread: only an answer from its `seq` on is current, whenever that read was sent. */
+export function staleBefore(client: QueryClient, threadId: string, seq: number): void {
+  if (heldThrough(client, threadId, seq)) return;
+  noteMissed(threadId, seq);
+  void client.invalidateQueries({ queryKey: inboxKeys.thread(threadId), exact: true, refetchType: 'none' });
 }
 
 /** Every held copy of a linked machine's threads, stale (its records were not heard here, or it is away). */

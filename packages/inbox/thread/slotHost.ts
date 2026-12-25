@@ -76,6 +76,7 @@ export interface ThreadSlotHost {
   openThreadRow: InboxListRow | null;
   snoozeBack: { until: string } | null;
   refreshThread: (threadId: string, given?: ThreadModel, reason?: 'history') => Promise<InboxThread | null>;
+  readReply: (threadId: string, messageId: string) => Promise<unknown>;
   refreshList: (adopt: boolean) => Promise<unknown>;
   /** The list once it has the person's send (the store's cursor in the send's answer): the stream's, else read. */
   listOfSend: { current: (threadId: string, seq: number) => Promise<unknown> };
