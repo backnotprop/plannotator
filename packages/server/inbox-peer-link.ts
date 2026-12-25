@@ -55,6 +55,8 @@ import type { InboxArtifactPin } from "@plannotator/core/inbox-artifact-pins";
 export const FAR_ARCHIVED_WAIT_MS = 2_000;
 /** The asks whose last page is kept per machine (the group's project and how many rows it shows). */
 const FAR_ARCHIVED_KEPT = 8;
+/** The most rows a door gives in one archived page (its `INBOX_ARCHIVED_PAGE_MAX`). */
+const FAR_ARCHIVED_LIMIT_MAX = 200;
 
 /** The oldest link protocol this Inbox links to: health's `machine_links`. */
 export const MACHINE_LINKS_PROTOCOL = 1;
@@ -979,8 +981,9 @@ export class PeerLink {
   // ── Its archived threads: read only when a window's Archived group asks, never on a timer. ──
 
   /**
-   * Its archived page for one ask (`?limit=…&project=…`). Online, read now; asleep, slow or failing, the page it last
-   * gave for the same ask, marked `away`. A door that predates the route (404) shows nothing.
+   * Its archived page for one ask (`?limit=…&project=…`, any limit). Online, read now; asleep, slow or failing, the page
+   * it last gave for the same ask, else its longest for that project, marked `away`. A door that predates the route
+   * (404) shows nothing.
    */
   async archivedPage(search: string): Promise<FarArchived> {
     const far = await this.readArchivedPage(search);
@@ -988,16 +991,29 @@ export class PeerLink {
   }
 
   private async readArchivedPage(search: string): Promise<FarArchived> {
-    const held = this.archived.get(search) ?? null;
+    const ask = new URLSearchParams(search);
+    const project = ask.get("project");
+    const longest = () =>
+      [...this.archived].filter(([key]) => new URLSearchParams(key).get("project") === project).reduce<FarArchived["page"]>((best, [, page]) => ((page?.threads.length ?? -1) > (best?.threads.length ?? -1) ? page : best), null);
+    const held = this.archived.get(search) ?? longest();
     if (this.state !== "online") return { machine: this.id, page: held, away: true };
     try {
-      const response = await this.request("threads/archived", search, { method: "GET", headers: {}, timeoutMs: FAR_ARCHIVED_WAIT_MS });
-      if (response.status === 404) return { machine: this.id, page: null, away: false };
-      if (!response.ok) return { machine: this.id, page: held, away: true };
-      const text = await readCapped(response, FAR_READ_MAX_BYTES);
-      // Past the cap decoded, read as a failed read.
-      if (text === null) return { machine: this.id, page: held, away: true };
-      const page = farArchivedPage(this.id, JSON.parse(text));
+      const count = Number(ask.get("limit"));
+      let page: FarArchived["page"] = null;
+      for (let offset = 0; offset < count; offset += FAR_ARCHIVED_LIMIT_MAX) {
+        const limit = Math.min(count - offset, FAR_ARCHIVED_LIMIT_MAX);
+        const part = `?${new URLSearchParams({ limit: String(limit), ...(offset ? { offset: String(offset) } : {}), ...(project ? { project } : {}) })}`;
+        const response = await this.request("threads/archived", part, { method: "GET", headers: {}, timeoutMs: FAR_ARCHIVED_WAIT_MS });
+        if (response.status === 404) return { machine: this.id, page: null, away: false };
+        if (!response.ok) return { machine: this.id, page: held, away: true };
+        const text = await readCapped(response, FAR_READ_MAX_BYTES);
+        // Past the cap decoded, read as a failed read.
+        if (text === null) return { machine: this.id, page: held, away: true };
+        const next = farArchivedPage(this.id, JSON.parse(text));
+        const had: Set<string> = new Set(page?.threads.map((row) => row.thread_id));
+        page = next && page ? { ...next, threads: [...page.threads, ...next.threads.filter((row) => !had.has(row.thread_id))] } : next;
+        if (!next || next.threads.length < limit) break;
+      }
       this.archived.delete(search);
       this.archived.set(search, page);
       for (const old of this.archived.keys()) if (this.archived.size > FAR_ARCHIVED_KEPT) this.archived.delete(old);

@@ -157,7 +157,7 @@ for (const wrote of [true, false]) {
     expect(held, 'the frames were held').toBeGreaterThan(0);
     expect(body).toContain('Hold this part longer.');
     if (wrote) expect(body).toContain('Two things.');
-    await page.unrouteAll({ behavior: 'wait' });
+    await page.unrouteAll({ behavior: 'ignoreErrors' });
     await page.context().close();
   });
 }
