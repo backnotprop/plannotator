@@ -565,8 +565,9 @@ export interface LaunchHost {
    * goes on under that id now (Oh My Pi resumed a newer copy of the conversation), and the thread moves to it.
    * `notFull`: as `start`'s, the agent refused full permissions on this resume; the record says not full from then on.
    * `lasting` (on boat): the same again until the person does something (signed out, no account), so no clock tries it.
+   * `lost` (on boat): its conversation was not found there, though its home may not be filled yet; `gone`: it is not there for sure.
    */
-  resume(launch: InboxLaunchRecord): Promise<LaunchHostResult & { failure: { code: "untrusted" | "failed" | "lasting" | "lost"; text: string } | null; session?: string; notFull?: true }>;
+  resume(launch: InboxLaunchRecord): Promise<LaunchHostResult & { failure: { code: "untrusted" | "failed" | "lasting" | "lost" | "gone"; text: string } | null; session?: string; notFull?: true }>;
   stop(ref: string): Promise<LaunchHostResult>;
   /** Delete, after stop: the host forgets the session. */
   remove(ref: string): Promise<LaunchHostResult>;

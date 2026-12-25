@@ -384,6 +384,7 @@ export function createLaunchBoat(options: {
       if (had && had.machine !== made && owes(launch.id)) lost(had);
       keep(launch, made);
     });
+    const filled = fleet.filled(machine);
     const place = placeOf(launch.id)!;
     // An agent this Inbox lost hold of (it was killed) may still run there: one at a time writes the conversation.
     await stopping.get(launch.id)?.catch(() => {});
@@ -394,7 +395,7 @@ export function createLaunchBoat(options: {
     const inbox = tools ? await tools.ready(place, launch) : null;
     return {
       inbox,
-      filled: fleet.filled(machine),
+      filled,
       spawn: async (argv, env) => {
         // A new process has no background work yet; one the old process held ends here, whenever that one's end is heard.
         unhold(launch.id);

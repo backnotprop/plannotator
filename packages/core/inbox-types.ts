@@ -1879,6 +1879,8 @@ export interface InboxLaunchRecord {
   session_ref: string | null;
   /** The session it started as, which the root's `to` stops naming once the root moves. Absent until it started, and on an older launch (`inboxLaunchedSession`). */
   session?: string;
+  /** The sessions this launch had before, oldest first, whose conversation was gone from this computer or its boat machine: `session` is a new one in their place. */
+  lost_sessions?: string[];
   /** The folder it runs in: the project root, or the scratch folder the Inbox made (its real path). */
   folder: string;
   /**

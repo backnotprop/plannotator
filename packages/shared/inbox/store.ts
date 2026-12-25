@@ -1625,6 +1625,8 @@ export class InboxStore {
   private readonly launchedRootIds = new Set<string>();
   /** Moves with every change to a launched message (`launchesVersion`). */
   private launchesSeq = 0;
+  /** `sessionInPlaceOf`, as of `launchesSeq`. */
+  private lostSessions: { at: number; now: Map<string, string> } | null = null;
   /** The notes that gave a coordinator's chat to another agent (`coordinator_note` `switch`), in thread order, by thread. */
   private readonly switchNotes = new Map<string, string[]>();
   /** Whether an agent's message in this thread is another agent's in a coordinator's chat (`InboxMessage.coordinator_guest`); set by the server. */
@@ -4476,9 +4478,28 @@ export class InboxStore {
       reply.thread_id !== reply.id &&
       !!root?.started_by_person &&
       root.delivery?.session !== reply.to.session &&
-      root.to?.session !== reply.to.session &&
+      (root.to?.session !== reply.to.session || this.startedOverFor(reply) !== null) &&
       !this.threadMessages(reply.thread_id).some((m) => m.author.kind === "agent" && m.author.session === reply.to!.session)
     );
+  }
+
+  /**
+   * The launched message whose agent lost its conversation, while `message` goes to the new session in its place and
+   * that one has written nothing here yet: it has seen nothing of the thread. Also in another thread the lost one wrote
+   * in. Null otherwise.
+   */
+  startedOverFor(message: InboxMessage): InboxMessage | null {
+    const session = message.to?.session;
+    if (!session) return null;
+    const messages = this.threadMessages(message.thread_id);
+    const startedOver = (m: InboxMessage) => m.launch?.session === session && (m.launch.lost_sessions?.length ?? 0) > 0;
+    const launched = messages.find(startedOver) ?? this.launches().roots.find(startedOver);
+    const wrote = (sessions: readonly string[]) => messages.some((m) => m.author.kind === "agent" && !!m.author.session && sessions.includes(m.author.session));
+    if (!launched || wrote([session])) return null;
+    if (launched.thread_id !== message.thread_id) return wrote(launched.launch!.lost_sessions!) ? launched : null;
+    // The launched message goes to the new one itself (it was refused and waited again): only what the old one wrote is news.
+    const first = !launched.delivery || launched.id === message.id || launched.delivery.session === session;
+    return first && !wrote(launched.launch!.lost_sessions!) ? null : launched;
   }
 
   /**
@@ -7558,7 +7579,7 @@ export class InboxStore {
   }
 
   /** Whether the Inbox's own wake sent this reply to `session`, or may have. */
-  private mayHaveGone(replyId: string, session: string): boolean {
+  mayHaveGone(replyId: string, session: string): boolean {
     return this.unsure(replyId, session) || this.handover.handedTo(session).includes(replyId) || inboxWakeClaimed(this.dir, replyId, session);
   }
 
@@ -12962,7 +12983,7 @@ export class InboxStore {
   settleLaunch(
     messageId: string,
     outcome:
-      | { to: InboxAddressee; session_ref: string; delivered?: boolean; rebind?: true; rex?: InboxLaunchRecord["rex"]; t3?: InboxLaunchRecord["t3"]; orca?: InboxLaunchRecord["orca"]; inner?: InboxLaunchInner; not_full?: true }
+      | { to: InboxAddressee; session_ref: string; delivered?: boolean; rebind?: true; lost?: true; rex?: InboxLaunchRecord["rex"]; t3?: InboxLaunchRecord["t3"]; orca?: InboxLaunchRecord["orca"]; inner?: InboxLaunchInner; not_full?: true }
       | { error: InboxLaunchError | null; rex?: InboxLaunchRecord["rex"]; t3?: InboxLaunchRecord["t3"]; orca?: InboxLaunchRecord["orca"] }
       | { deleted_at: string }
       | { also_folders: string[] }
@@ -13023,19 +13044,21 @@ export class InboxStore {
    * session and undelivered, even if the Inbox stops right after. What was written while it started (the person's
    * replies, a coordinator's tells) is addressed to the placeholder, which no session polls: it moves too, undelivered.
    */
-  private settleLaunchStarted(message: InboxMessage, outcome: { to: InboxAddressee; session_ref: string; delivered?: boolean; rebind?: true; rex?: InboxLaunchRecord["rex"]; t3?: InboxLaunchRecord["t3"]; orca?: InboxLaunchRecord["orca"]; inner?: InboxLaunchInner; not_full?: true }): InboxMessage {
+  private settleLaunchStarted(message: InboxMessage, outcome: { to: InboxAddressee; session_ref: string; delivered?: boolean; rebind?: true; lost?: true; rex?: InboxLaunchRecord["rex"]; t3?: InboxLaunchRecord["t3"]; orca?: InboxLaunchRecord["orca"]; inner?: InboxLaunchInner; not_full?: true }): InboxMessage {
     const placeholder = message.to?.session ?? null;
     const at = this.stamp();
     const to = { host: outcome.to.host, session: outcome.to.session };
     const delivered = outcome.delivered === true && !message.delivery;
     const { t3_wait: _t3Wait, ...kept } = delivered ? this.withSwitch(message, at, outcome.to.session) : message;
+    // A limit the lost one waited for is over: what it refused waits as any message does, and is told whole.
     // `not_full`: the agent refused full permissions and runs without them.
     const { full_permissions: _full, ...notFull } = message.launch!;
+    const { limit_pause: _paused, ...begun } = outcome.not_full ? notFull : message.launch!;
     const next: InboxMessage = {
       ...(delivered ? kept : message),
       to,
       // Started in T3 Code: what T3 runs it on (`inner`). Fell back to the background: why (`t3`).
-      launch: { ...(outcome.not_full ? notFull : message.launch!), session: outcome.to.session, session_ref: outcome.session_ref, error: null, ...withPicks(message.launch!, outcome), ...(outcome.inner ? { inner: outcome.inner } : {}) },
+      launch: { ...(outcome.lost ? begun : outcome.not_full ? notFull : message.launch!), session: outcome.to.session, session_ref: outcome.session_ref, error: null, ...(outcome.lost ? { lost_sessions: [...(message.launch!.lost_sessions ?? []), inboxLaunchedSession(message)!] } : {}), ...withPicks(message.launch!, outcome), ...(outcome.inner ? { inner: outcome.inner } : {}) },
       ...(delivered ? { delivery: { state: "delivered" as const, host: outcome.to.host, session: outcome.to.session, at } } : {}),
     };
     this.appendMessage(next, at);
@@ -13054,7 +13077,61 @@ export class InboxStore {
         this.appendMessage({ ...rest, to }, this.stamp());
       }
     }
+    if (outcome.lost) {
+      this.cardsToStarted(new Set(next.launch!.lost_sessions), to);
+      this.moveFromLost(next.id);
+    }
     return next;
+  }
+
+  /**
+   * What waits for a session whose conversation was lost goes to the one in its place, in order: in its launch's thread
+   * and in any other, also where it was only tagged. Also what comes for the old one later: an answer to what it wrote.
+   * The last of the person's own words takes a thread the old one had along (`took_over`), so their next reply goes to
+   * the new session at once.
+   */
+  moveFromLost(messageId: string): void {
+    const root = this.messages.get(messageId);
+    const lost = root?.launch?.lost_sessions;
+    if (!root?.to || !lost || root.launch!.session !== root.to.session) return;
+    const to = { host: root.to.host, session: root.to.session };
+    for (const session of lost) {
+      const waiting = this.pendingReplies(session).filter((m) => m.id !== root.id && isPersonAuthor(m.author) && !this.ghostParents.has(m.thread_id) && !(m.launch && this.isOwner(m, session)) && !m.moved_note && m.ship_note?.kind !== "stop" && m.coordinator_note?.kind !== "switch" && !this.unsure(m.id, session));
+      const byThread = new Map<string, InboxMessage[]>();
+      for (const message of waiting) byThread.set(message.thread_id, [...(byThread.get(message.thread_id) ?? []), message]);
+      for (const [thread, list] of byThread) {
+        // Never from an agent the person gave the thread to since.
+        const last = this.threadOwner(thread)?.session === session ? list.findLast((m) => !isInboxNote(m) && m.id !== thread && this.isOwner(m, session)) : null;
+        for (const message of list) {
+          // On its way to the old one: that fails, and this is asked again. Nothing after it goes first.
+          if (this.mayHaveGone(message.id, session)) break;
+          if (!this.isOwner(message, session)) {
+            this.moveTag(message, session, to);
+            continue;
+          }
+          const { t3_wait: _wait, ...rest } = message;
+          this.appendMessage({ ...rest, to, ...(message === last ? { took_over: true } : {}) }, this.stamp());
+        }
+      }
+    }
+  }
+
+  /** The session in place of `session`, whose conversation was lost; null for any other. */
+  sessionInPlaceOf(session: string): string | null {
+    if (this.lostSessions?.at !== this.launchesSeq) {
+      const now = new Map<string, string>();
+      for (const { launch } of this.launchedRoots()) if (launch?.session && !launch.deleted_at) for (const lost of launch.lost_sessions ?? []) now.set(lost, launch.session);
+      this.lostSessions = { at: this.launchesSeq, now };
+    }
+    return this.lostSessions.now.get(session) ?? null;
+  }
+
+  /** A waiting tag of a lost session is the new one's; one that has the message anyway is not tagged twice. */
+  private moveTag(message: InboxMessage, from: string, to: { host: string | null; session: string }): void {
+    const has = this.isOwner(message, to.session) || !!tagOf(message, to.session);
+    const tags = message.tags!.flatMap((t) => (t.session !== from ? [t] : has || t.handed_away ? [] : [{ ...t, ...to, deliver_now_at: null, deliver_now_by: null, wait_started_at: null }]));
+    const { tags: _tags, ...rest } = message;
+    this.appendMessage({ ...rest, ...(tags.length > 0 ? { tags } : {}) }, this.stamp());
   }
 
   /**
