@@ -86,7 +86,7 @@
 .ib-agtip-h > .ib-mk { margin-top: 1px; }
 .ib-agtip-id { min-width: 0; display: flex; flex-direction: column; gap: 1px; }
 .ib-agtip-t { font-weight: 600; overflow-wrap: anywhere; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 3; overflow: hidden; }
-.ib-agtip-s { color: var(--muted-foreground); overflow-wrap: anywhere; }
+.ib-agtip-s { color: var(--muted-foreground); overflow-wrap: anywhere; text-wrap: balance; }
 .ib-agtip-b { display: flex; flex-direction: column; gap: 2px; padding-left: 24px; }
 .ib-agtip[data-many] { gap: 8px; }
 .ib-agtip[data-many] .ib-agtip-t { -webkit-line-clamp: 1; }
