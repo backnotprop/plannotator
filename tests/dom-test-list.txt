@@ -720,6 +720,7 @@ packages/ui/components/Viewer.consumer.test.tsx
 packages/ui/components/Viewer.documentHeader.test.tsx
 packages/ui/components/Viewer.gitlabMrRefs.test.tsx
 packages/ui/components/Viewer.codeBlockHighlightSwap.test.tsx
+packages/ui/components/Viewer.codeBlockToolbar.test.tsx
 packages/ui/components/ImageAnnotator/ImageAnnotator.escape.test.tsx
 packages/ui/components/ImageAnnotator/ImageAnnotator.layout.test.tsx
 packages/ui/components/ImageAnnotator/ImageAnnotator.shortcuts.test.tsx

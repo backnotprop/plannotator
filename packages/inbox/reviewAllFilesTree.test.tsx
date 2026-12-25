@@ -129,6 +129,8 @@ async function render({ review = true }: { review?: boolean } = {}) {
       </div>,
     );
   });
+  // ReaderPart draws the reader once the code can be drawn, whose first load takes longer than a settle.
+  for (const end = Date.now() + 4_000; !reader.mode && Date.now() < end; ) await settle();
   await settle();
 }
 
