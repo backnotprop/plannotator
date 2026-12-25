@@ -16,6 +16,8 @@ import { lazy, Suspense, useEffect, useMemo, useState, type ComponentType, type 
 import { LazyBlockBoundary } from '@plannotator/ui/components/LazyBlockBoundary';
 import { useAskAgain } from './askAgain';
 import { useStuckReload } from './stuckPart';
+import { KeyHold } from './keyHold';
+import { isTouchPhone } from './phone';
 import { diffDrawReady, diffLanguages, diffReadyNow } from './threadDrawReady';
 import { loadSemDiffAdvert, semDiffAdvertNow } from './semDiffAdvert';
 import { reviewAnalysisRead, reviewAnalysisReadNow } from './reviewAnalysis';
@@ -226,20 +228,45 @@ export function usePartReady(part: { isLoaded: () => boolean; preload: () => Pro
 }
 
 /**
+ * `children` once `part` is in; until then nothing, or with `hold` the person's keys (KeyHold), which the part takes
+ * with `takeHeldKeys`. A word still being composed is finished first: its field going away would cut it. A part that
+ * cannot arrive throws here, for the caller's boundary.
+ */
+export function PartWhenIn({ part, hold, children }: { part: { isLoaded: () => boolean; preload: () => Promise<unknown> }; hold?: { label: string; onEscape: () => void } | null | undefined; children: ReactNode }) {
+  const [came, setCame] = useState<{ failed?: unknown } | null>(() => (part.isLoaded() ? {} : null));
+  const [composing, setComposing] = useState(false);
+  useEffect(() => {
+    if (came) return;
+    let live = true;
+    part.preload().then(
+      () => live && setCame({}),
+      (failed: unknown) => live && setCame({ failed }),
+    );
+    return () => {
+      live = false;
+    };
+  }, [part, came]);
+  if (came && 'failed' in came) throw came.failed;
+  if (came && !composing) return children;
+  return hold && !isTouchPhone() ? <KeyHold {...hold} onComposing={setComposing} /> : null;
+}
+
+/**
  * A part drawn only after a press (a window, a dialog, a page's menu), as a component: in its own chunk, warmed once
  * the window has settled. Pressed before it is in, nothing is drawn until it is, as before any dialog opens; then it draws
- * at once. One that cannot arrive says so with ui's notice (PanePart).
+ * at once. One that cannot arrive says so with ui's notice (PanePart). `hold`: a part that opens on a field.
  */
-export function pressPart<P extends object>(load: () => Promise<Loaded<P>>) {
+export function pressPart<P extends object>(load: () => Promise<Loaded<P>>, hold?: { label: string; onEscape: (props: P) => void }) {
   const part = lazyPart(load);
   warmLater(part.preload);
   function Later(props: P) {
-    const ready = usePartReady(part, true);
-    return ready ? (
+    return (
       <PanePart onFailed={part.retry} load={part.preload}>
-        <part.Part {...props} />
+        <PartWhenIn part={part} hold={hold && { label: hold.label, onEscape: () => hold.onEscape(props) }}>
+          <part.Part {...props} />
+        </PartWhenIn>
       </PanePart>
-    ) : null;
+    );
   }
   return Object.assign(Later, { part });
 }

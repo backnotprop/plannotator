@@ -239,7 +239,8 @@ import { isInboxArtifactKey, readInboxArtifactPins, writeInboxArtifactPins } fro
 import { inboxThreadArtifactRefs, type InboxArtifactPin, type InboxArtifactRef } from "@plannotator/core/inbox-artifact-pins";
 import type { InboxArtifactMarkRecord } from "@plannotator/core/inbox-artifact-marks";
 import { readInboxSnoozes, refuseInboxSnoozeUntil, writeInboxSnoozes, type InboxSnoozeBacks } from "./snoozes";
-import { checkInboxPriorityRestore, compareRanked, INBOX_PRIORITY_NOT_YOURS, priorityNames, readInboxPriority, writeInboxPriority, type InboxPriorityState } from "./priority";
+import { compareRanked } from "@plannotator/core/inbox-priority";
+import { checkInboxPriorityRestore, INBOX_PRIORITY_NOT_YOURS, priorityNames, readInboxPriority, writeInboxPriority, type InboxPriorityState } from "./priority";
 import { readInboxTagColours, readInboxThreadTags, writeInboxTagColours, writeInboxThreadTags, type InboxTagColoursFile, type InboxThreadTagMark } from "./thread-tags";
 import { inboxSnoozeRefusal, inboxSnoozeRunning, type InboxSnooze } from "@plannotator/core/inbox-snooze";
 import { INBOX_CARD_PR_HINT } from "./cards";
@@ -3519,7 +3520,7 @@ export class InboxStore {
     this.priorityChanged();
   }
 
-  // The Priority ranking: agents' items beside the person's adds. Whether an item still stands is worked out from the
+  // The Priority ranking: agents' items. Whether an item still stands is worked out from the
   // log at each read, so an answer (or its Undo) moves it without a write.
 
   /** The question still waiting that `ref` (`<message id>/<key>`) names, or the one that replaced it; null when it is settled. `reads` gets each thread it looked in. */
@@ -3636,21 +3637,17 @@ export class InboxStore {
   }
 
   /**
-   * An agent (`by`) takes its item back; another session's is refused, and with no `by` (the person) any goes. A pin
-   * stays, an add an agent made by command goes with it. Says whether there was one to take, and whether a pin is left.
+   * An agent (`by`) takes its item back; another session's is refused, and with no `by` (the person) any goes. Says
+   * whether there was one to take.
    */
-  unrankPriority(threadId: string, by?: InboxLineBy): { had: boolean; pinned: boolean } {
+  unrankPriority(threadId: string, by?: InboxLineBy): { had: boolean } {
     if (!this.isThreadRoot(threadId)) throw new InboxError("thread_not_found", `No thread ${threadId}.`);
     const item = this.priorityState.items.find((e) => e.thread_id === threadId);
     const standing = item && this.standingItem(item) ? item : undefined;
-    const add = this.priorityState.threads.find((e) => e.thread_id === threadId);
-    if (by) {
-      const other = [standing?.owner ?? standing?.by?.session, add?.by?.session].some((session) => session !== undefined && session !== by.session);
-      if (other) throw new InboxError("priority_not_yours", INBOX_PRIORITY_NOT_YOURS);
-    }
-    if (add?.by) this.commitPriority(threadId, { ...this.priorityBefore(threadId), at: null });
+    const owner = standing?.owner ?? standing?.by?.session;
+    if (by && owner !== undefined && owner !== by.session) throw new InboxError("priority_not_yours", INBOX_PRIORITY_NOT_YOURS);
     if (item) this.commitItem(threadId, null);
-    return { had: standing !== undefined || !!add?.by, pinned: !!add && !add.by };
+    return { had: standing !== undefined };
   }
 
   /** Whether an agent's item ranks the thread now. */
@@ -3660,7 +3657,7 @@ export class InboxStore {
     return !!standing && !this.takenOut(threadId, standing.newest);
   }
 
-  /** The ranking of this computer's threads: the person's own adds, then the agents' items that still stand; a snoozed thread is in neither. */
+  /** The ranking of this computer's threads: the agents' items that still stand; a snoozed thread is not in it. */
   priorityRanking(): InboxRankedThread[] {
     const snoozed = this.snoozedThreads();
     const memo = this.rankedMemo;
@@ -3672,37 +3669,31 @@ export class InboxStore {
   }
 
   private buildRanking(snoozed: ReadonlySet<string>): InboxRankedThread[] {
-    if (this.priorityState.threads.length === 0 && this.priorityState.items.length === 0) return [];
-    const pins = new Map(this.priorityState.threads.filter((e) => !e.by).map((e) => [e.thread_id, e]));
-    const ranked = new Map(this.priorityState.items.flatMap((item) => {
-      const standing = this.standingItem(item);
-      return standing && (pins.has(item.thread_id) || !this.takenOut(item.thread_id, standing.newest)) ? [[item.thread_id, { ...item, blocks: standing.blocks, blocked_by: standing.blocked_by }] as const] : [];
-    }));
-    return [...new Set([...pins.keys(), ...ranked.keys()])]
-      .flatMap((id): InboxRankedThread[] => {
-        const row = snoozed.has(id) ? null : this.listRow(id);
+    return this.priorityState.items
+      .flatMap((item): InboxRankedThread[] => {
+        const standing = this.standingItem(item);
+        if (!standing || this.takenOut(item.thread_id, standing.newest)) return [];
+        const row = snoozed.has(item.thread_id) ? null : this.listRow(item.thread_id);
         if (!row || inboxRowArchived(row)) return [];
-        const item = ranked.get(id);
-        const pin = pins.get(id);
         return [{
-          thread_id: id,
-          name: row.thread_name || row.subject || id,
+          thread_id: item.thread_id,
+          name: row.thread_name || row.subject || item.thread_id,
           project: row.project.name,
-          pinned: pin !== undefined,
-          ...(pin?.by_person ? { by_person: true as const } : {}),
-          since: item?.at ?? pin!.at,
-          why: item?.why ?? null,
-          urgency: item?.urgency ?? null,
-          blocks: item?.blocks ?? [],
-          blocked_by: item?.blocked_by ?? [],
-          ...(item?.by ? { by: item.by } : {}),
+          pinned: false,
+          since: item.at,
+          why: item.why,
+          urgency: item.urgency,
+          blocks: standing.blocks,
+          blocked_by: standing.blocked_by,
+          ...(item.by ? { by: item.by } : {}),
         }];
       })
       .sort(compareRanked);
   }
 
   /**
-   * The person's Add to Priority (`on`) or Remove from Priority. Add writes
+   * The person's Clear its ranking (`on` false), and the mark an older window, phone or linked computer still sends
+   * (kept, and shown nowhere). A mark writes
    * their entry (adding an added thread keeps its first time) and drops any
    * `off`; an archived thread refuses, since the list does not draw it. Remove
    * drops the entry. Answers the state before, for the Undo. Writes no store line.

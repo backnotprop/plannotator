@@ -176,7 +176,7 @@ function GalleryImage({
   pin?: { threadId: string; key: string };
 }) {
   const [natural, setNatural] = useState<{ width: number; height: number } | null>(null);
-  const [failed, setFailed] = useState(false);
+  const [failedSrc, setFailedSrc] = useState<string | null>(null);
   const [, redraw] = useReducer((n: number) => n + 1, 0);
   const local = localPictureOf(image);
   const width = natural?.width ?? image.width ?? local?.width ?? 4;
@@ -190,6 +190,7 @@ function GalleryImage({
   // A frame is at most a few hundred pixels wide: a big screenshot loads as a smaller copy (images.ts). A very wide
   // one takes the message's whole width, so its copy is wider.
   const shownSrc = local?.url ?? drawnImageUrl(src, image.width, wide ? WIDE_GALLERY_IMAGE_WIDTH : GALLERY_IMAGE_WIDTH);
+  const failed = failedSrc === shownSrc;
   const changed = changedLine(image, true);
   // A changed image keeps its comment count beside the changed line.
   const detail = `${changed ?? sizeLine(image)}${count > 0 ? `, ${plural(count, 'comment')}` : ''}`;
@@ -248,7 +249,7 @@ function GalleryImage({
               if (img.naturalWidth > 0 && img.naturalHeight > 0) setNatural({ width: img.naturalWidth, height: img.naturalHeight });
             }}
             onError={() => {
-              if (!local) return setFailed(true);
+              if (!local) return setFailedSrc(shownSrc);
               forgetLocalPicture(image);
               setNatural(null);
               redraw();

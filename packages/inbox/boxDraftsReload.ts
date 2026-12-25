@@ -1,7 +1,8 @@
 /**
  * The words of a comment box closed with Escape or a click beside it wait in ui's own memory (`utils/commentDraftStore`),
- * under the file they are on, and so do those of the media viewer's box, open or closed, with its spot or moment. A
- * reload of this tab keeps them there, as it keeps the file's drafts (fileCommentDrafts.ts).
+ * under the file or message they are on; so do those of a box still open on a message's words, and those of the media
+ * viewer's box, open or closed, with its spot or moment. A reload of this tab keeps them there, as it keeps the file's
+ * drafts (fileCommentDrafts.ts).
  */
 import { draftsWaitOn, keptCommentDrafts, moveCommentDrafts, putBackCommentDrafts, type KeptCommentDrafts } from '@plannotator/ui/utils/commentDraftStore';
 import type { InboxAttachmentState } from '@plannotator/core/inbox-types';
@@ -11,6 +12,7 @@ import { mediaBoxPlace } from '@plannotator/ui/utils/commentDraftShelf';
 import { onTabHidden } from './pageLeave';
 
 const SCOPE = 'inbox-file:';
+const MESSAGE = 'inbox-message:';
 const STORED = 'plannotator-inbox-box-drafts';
 
 const scopeOf = (id: string, version: string) => `${SCOPE}${fileDraftKey(id, version)}`;
@@ -45,15 +47,25 @@ export const mediaDraftScope = (id: string): string => scopeOf(id, 'current');
 export const mediaDraftOn = (id: string, sha: string): boolean =>
   ['image-region', 'film-comment'].some((kind) => mediaBoxPlace(`${kind}:${mediaDraftScope(id)}`)?.version === sha);
 
+/** A message, as `draftScope`. */
+export const messageDraftScope = (id: string): string => `${MESSAGE}${id}`;
+
 /** The pictures of an open box with these words. */
 export const boxImages = (text: string) => keptCommentDrafts(SCOPE).boxes.find(([, draft]) => draft.text === text)?.[1].images ?? [];
 
-/** `open`: the words of the boxes still open, which AttachmentPane stores itself (never the media viewer's). */
+/** `open`: the words of the boxes still open, which AttachmentPane stores itself for a file (never the media viewer's). */
 function store(open: ReadonlySet<string>): void {
   try {
     const { boxes, marks, places = [] } = keptCommentDrafts(SCOPE);
     const inViewer = (key: string) => places.some(([scope]) => key.startsWith(scope));
-    window.sessionStorage.setItem(STORED, JSON.stringify({ marks, places, on: [...shaOf].filter(([scope]) => draftsWaitOn(scope)), boxes: boxes.filter(([key, draft]) => inViewer(key) || !open.has(draft.text)) }));
+    const messages = keptCommentDrafts(MESSAGE);
+    const onMessages = messages.boxes.filter(([key]) => key.startsWith(`plan:${MESSAGE}`));
+    window.sessionStorage.setItem(STORED, JSON.stringify({
+      marks: [...marks, ...messages.marks],
+      places,
+      on: [...shaOf].filter(([scope]) => draftsWaitOn(scope)),
+      boxes: [...boxes.filter(([key, draft]) => inViewer(key) || !open.has(draft.text)), ...onMessages],
+    }));
   } catch {
     // Full, or none.
   }

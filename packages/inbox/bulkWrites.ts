@@ -99,7 +99,7 @@ const WORDS: Record<BulkAction, (n: string) => string> = {
  * The toast for a bulk action: "Archived 3 threads", "Archived 2 of 3 threads" when some were refused (the first
  * refusal's words after it), and how many wait for a machine that is away. Null when nothing was made.
  */
-export function bulkToast(action: BulkAction, outcomes: readonly Outcome<unknown, unknown>[], detail?: string): Pick<InboxToastModel, 'icon' | 'lead' | 'phoneLead' | 'detail' | 'wrap'> | null {
+export function bulkToast(action: BulkAction, outcomes: readonly Outcome<unknown, unknown>[], detail?: string, words = WORDS[action]): Pick<InboxToastModel, 'icon' | 'lead' | 'phoneLead' | 'detail' | 'wrap'> | null {
   const made = outcomes.filter((o) => o.ok);
   if (made.length === 0) return null;
   const refused = outcomes.filter((o): o is Extract<Outcome<unknown, unknown>, { ok: false }> => !o.ok);
@@ -118,8 +118,8 @@ export function bulkToast(action: BulkAction, outcomes: readonly Outcome<unknown
   }
   return {
     icon: refused.length > 0 ? 'warn' : action === 'archive' ? 'archive' : action === 'snooze' ? 'clock' : action === 'unread' ? 'unread' : 'check',
-    lead: WORDS[action](count),
-    phoneLead: WORDS[action](String(made.length)),
+    lead: words(count),
+    phoneLead: words(String(made.length)),
     ...(parts.length > 0 ? { detail: parts.join(' · ') } : {}),
     ...(refused.length > 0 ? { wrap: true } : {}),
   };
@@ -176,8 +176,8 @@ export function bulkWrites(host: BulkHost) {
       else say('Moved back.');
     })();
   };
-  const finish = (action: BulkAction, outcomes: readonly Outcome<unknown, unknown>[], onUndo: () => void, detail?: string, all = false) => {
-    const copy = all && (action === 'read' || action === 'archive') ? batchAllToast(action, outcomes as readonly Outcome<unknown>[]) : bulkToast(action, outcomes, detail);
+  const finish = (action: BulkAction, outcomes: readonly Outcome<unknown, unknown>[], onUndo: () => void, detail?: string, all = false, words?: (n: string) => string) => {
+    const copy = all && (action === 'read' || action === 'archive') ? batchAllToast(action, outcomes as readonly Outcome<unknown>[]) : bulkToast(action, outcomes, detail, words);
     if (!copy) return allRefused(outcomes);
     showToast({ ...copy, onUndo });
   };
@@ -368,17 +368,20 @@ export function bulkWrites(host: BulkHost) {
     finish(on ? 'star' : 'unstar', outcomes, undoWith(outcomes, ({ row }) => inboxApi.pin(row.thread_id, !on)));
   };
 
-  const priority = async (rows: readonly InboxListRow[], on: boolean) => {
-    const outcomes = await eachRow(rows, (row) => inboxApi.priority(row.thread_id, on));
+  const clearRanking = async (rows: readonly InboxListRow[]) => {
+    const outcomes = await eachRow(rows, (row) => inboxApi.priority(row.thread_id, false));
     await afterWrite(ids(outcomes));
     const drawnBefore = moveRows(ids(outcomes));
     finish(
-      on ? 'priority-add' : 'priority-remove',
+      'priority-remove',
       outcomes,
       undoWith(outcomes, (o) => {
         const before = (o.value as { before?: InboxPriorityBefore } | undefined)?.before;
-        return before ? inboxApi.priority(o.row.thread_id, { restore: before }) : inboxApi.priority(o.row.thread_id, !on);
+        return before ? inboxApi.priority(o.row.thread_id, { restore: before }) : inboxApi.priority(o.row.thread_id, true);
       }, putBack(drawnBefore)),
+      undefined,
+      false,
+      (n) => `Cleared the ranking of ${n}`,
     );
   };
 
@@ -405,7 +408,7 @@ export function bulkWrites(host: BulkHost) {
   };
 
   // The window's toasts, live region and writes for the picks' other actions (Combine's tracker, useCombines.ts).
-  return { archive, archiveAll, snooze, markRead, markAllRead, reaskAll, markUnread, star, priority, hidePulls, nudge, host };
+  return { archive, archiveAll, snooze, markRead, markAllRead, reaskAll, markUnread, star, clearRanking, hidePulls, nudge, host };
 }
 
 /** With the Combines the window follows (useCombines.ts), which the picks' Combine… starts. */
