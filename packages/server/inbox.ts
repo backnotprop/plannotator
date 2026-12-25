@@ -581,6 +581,7 @@ import { createInboxCoordinatorRoutes } from "./inbox-coordinator-routes";
 import { createCoordinatorBrought } from "./inbox-coordinator-brought";
 import { createCoordinatorMadeNotes, type CoordinatorMadeNotes } from "./inbox-coordinator-made";
 import { createCoordinatorSwitch, type CoordinatorSwitch } from "./inbox-coordinator-switch";
+import { createCoordinatorSettle } from "./inbox-coordinator-settle";
 import { createCoordinatorSteps } from "./inbox-coordinator-steps";
 import { coordinatorThreadReader, createCoordinatorAgentRoute } from "./inbox-coordinator-agent";
 import { coordinatorWakeOf } from "@plannotator/shared/inbox/coordinator-words";
@@ -8196,8 +8197,11 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
   const unsubscribeBrought = coordinatorBrought.subscribe(() => {
     for (const listener of heldStoppedListeners) listener();
   });
+  /** Its finished threads archived as it ends; made below, with its commands' reads. */
+  let settleCoordinator: ReturnType<typeof createCoordinatorSettle> | null = null;
   const coordinatorRoutes = createInboxCoordinatorRoutes({
     on: coordinatorOn,
+    settle: async (c) => settleCoordinator?.(c),
     coordinators,
     brought: (c) => coordinatorBrought.withNow(c),
     root: (threadId) => store.message(threadId),
@@ -8500,6 +8504,18 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
     const held = c.managed.filter(isLiveEntry);
     return held.map(coordinatorThreadReader(withLinked(commandReads), list, held.map((m) => m.thread_id)));
   };
+  settleCoordinator = createCoordinatorSettle({
+    threads: (entries) => {
+      const ids = entries.map((m) => m.thread_id);
+      const reads = withLinked(commandReads);
+      return inCoordinatorPass(() => entries.map(coordinatorThreadReader(reads, reads.list(new Set(ids)), ids)));
+    },
+    drafted: (threadId) => store.replyDraft(threadId) !== null,
+    heldByAnother: (threadId, id) => coordinators.list().some((one) => one.id !== id && !one.ended_at && one.managed.some((m) => m.thread_id === threadId && isLiveEntry(m))),
+    archiveHere: (threadId) => void store.resolveThread(threadId, true, "person"),
+    archiveThere: (threadId) => machines.resolveThread(threadId, true, null),
+    log: (line) => process.stderr.write(`${line}\n`),
+  });
   /** Which of them are stuck, and why, for the windows (`stuck_threads`): the same reading as the commands'. */
   let stuckList: { at: number; list: ReturnType<typeof coordinatorReads.list> } | null = null;
   stuckThreads = (c, list) => {
