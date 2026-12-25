@@ -29,11 +29,11 @@ export interface CoordinatorSettleDeps {
   waitMs?: number;
 }
 
-/** Nothing in the thread is left to do or waits on the person, and they did not put it somewhere themselves (Snoozed, Priority). */
+/** Nothing in the thread is left to do or waits on the person, and they did not snooze it. */
 export function settledThread(t: CoordinatorThreadIn, now: number): boolean {
   const { row } = t;
   // Archived already, or archived and written to since: words they have not seen come back as they do from any archive.
-  if (!row || row.resolved_at !== null || row.snoozed || row.priority != null) return false;
+  if (!row || row.resolved_at !== null || row.snoozed) return false;
   // Anything else that is theirs to do or to send, on whichever computer the thread lives.
   if (inboxSectionWaitsOnPerson(row.section) || row.guide_unanswered === true || inboxHasUnsent(row.unsent)) return false;
   // One it only took over is the person's or another agent's own thread: what they have not read in it comes back.

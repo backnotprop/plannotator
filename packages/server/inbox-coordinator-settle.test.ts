@@ -49,7 +49,7 @@ async function inbox() {
 
 const ASK = "Two ways.\n\n:::question\nRound half up?\n\n- [ ] Yes\n- [ ] No\n:::";
 
-test("Stop archives the threads it had finished, and only those: work left, a question, unsent words, unread words in one it took over or the person's own Snooze and Priority come back as they were", async () => {
+test("Stop archives the threads it had finished, and only those: work left, a question, unsent words, unread words in one it took over or the person's own Snooze come back as they were", async () => {
   const { store, post, thread, make, archived, agent } = await inbox();
   const desk = await make("ses-desk", "Release desk");
   const other = await make("ses-other", "Docs desk");
@@ -59,7 +59,6 @@ test("Stop archives the threads it had finished, and only those: work left, a qu
     asks: thread("ses-c", ASK),
     drafted: thread("ses-d", "The notes are out."),
     snoozed: thread("ses-e", "Looks fine."),
-    priority: thread("ses-f", "Signed."),
     wroteAgain: thread("ses-g", "Swept."),
     theirs: thread("ses-h", "The docs are up."),
     released: thread("ses-i", "Yours again."),
@@ -73,7 +72,6 @@ test("Stop archives the threads it had finished, and only those: work left, a qu
   await other.says({ verb: "adopt", thread: ids.theirs });
   store.saveReplyDraft(ids.drafted, { body: "And could you", idempotency_key: "draft" } as never);
   await post(`/api/inbox/threads/${ids.snoozed}/snooze`, { until: new Date(Date.now() + 3_600_000).toISOString() }, true);
-  store.setPriority(ids.priority, true);
   store.resolveThread(ids.wroteAgain, true, "person");
   store.sendMessage({ project_id: store.message(ids.wroteAgain)!.project_id, author: agent("ses-g"), body: "One more thing broke.", reply_to: ids.wroteAgain });
 
