@@ -434,9 +434,11 @@ describe("decision mode on a linked computer's thread", () => {
       // Try again shows q again with B (it sends nothing); the person keeps B and presses Send: a new key, from the
       // thread as it is now there. It goes.
       const now = await get(studio.port, `${far}/threads/${onLaptop.thread_id}`);
-      const again = await press(studio.port, `${far}/messages/${onLaptop.message_id}/reply`, { words: "", seen_through_seq: now.cursor, questions: [{ key: q!.key, revision: q!.revision + 1 }] });
+      const again = await press(studio.port, `${far}/messages/${onLaptop.message_id}/reply`, { words: "", from_card: true, seen_through_seq: now.cursor, questions: [{ key: q!.key, revision: q!.revision + 1 }] });
       expect(again.status).toBe(200);
       expect(replies()).toHaveLength(1);
+      // Sent from a card: the look on Laptop reaches the question, not the reply.
+      expect(replies()[0]!.read_to).toBe(onLaptop.message_id);
       expect((await onLaptopNow()).state).toBe("sent");
     } finally {
       studio.stop();
