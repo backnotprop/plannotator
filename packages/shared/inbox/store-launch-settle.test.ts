@@ -93,3 +93,18 @@ test("a new session in place of one whose conversation was lost: what waits move
   expect(again.startedOverFor(again.message(told.id)!)?.id).toBe(root.id);
   expect(again.threadOwner(root.id)?.session).toBe(NEW.session);
 });
+
+test("the person gave the thread to another agent since: an answer to what the lost one wrote reaches the new one, and the thread stays with the other", () => {
+  const { store, root } = starting();
+  store.settleLaunch(root.id, { to: SESSION, session_ref: "ref" });
+  store.recordDelivery(root.id, SESSION);
+  const wrote = store.sendMessage({ author: { kind: "agent", host: "claude-code", name: "Claude Code", session: SESSION.session }, body: "Done.", reply_to: root.id, idempotency_key: "done", wakes: true } as never).message;
+  store.settleLaunch(root.id, { to: { host: "claude-code", session: "ses_new" }, session_ref: "new", lost: true });
+  const OTHER = { host: "codex", session: "ses_other" };
+  store.sendReply(wrote.id, { words: "Take this over.", idempotency_key: "over", to: OTHER, took_over: true } as never);
+  expect(store.threadOwner(root.id)?.session).toBe(OTHER.session);
+  const late = store.sendReply(wrote.id, { words: "And one more thing.", idempotency_key: "late" }).reply;
+  store.moveFromLost(root.id);
+  expect(store.pendingReplies("ses_new").map((m) => m.id)).toEqual([late.id]);
+  expect(store.threadOwner(root.id)?.session).toBe(OTHER.session);
+});
