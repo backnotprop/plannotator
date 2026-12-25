@@ -7775,6 +7775,7 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
     version,
     displayFolder: (path) => displayPath(path, agentEnvironment) ?? path,
     // Commands the person allowed, kept as lines of their own rules (inbox-permission-scope.ts).
+    subagentEndedAt: (session, subagent) => subagents.endedAt(session, subagent),
     rememberedPermissions: { lines: rememberedLines, remember: (line) => void dontAsk.addRule(line) },
     readBody: (req) => readBody(req),
     json,

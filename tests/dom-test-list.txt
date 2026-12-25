@@ -292,6 +292,7 @@ packages/inbox/htmlPageClear.test.tsx
 packages/inbox/imageSwipe.test.tsx
 packages/inbox/sharedPictureChoice.test.tsx
 packages/inbox/unsavedComments.test.tsx
+packages/inbox/tabKept.test.ts
 packages/inbox/acceptStepsAside.test.tsx
 packages/inbox/reaskPictureChoice.test.tsx
 packages/inbox/sameLabelChoices.test.tsx

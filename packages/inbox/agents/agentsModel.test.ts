@@ -168,13 +168,13 @@ test('the hover card says where and when from what the window has, and leaves ou
   expect(agentCardFacts({ agent: agent('ses_c'), machine: MAC, name: 'x', thread: null }, view(MAC, 'MacBook', { state: 'offline' }), now).state).toStartWith('MacBook asleep since ');
   // A T3 Code thread, once T3 said what it runs: the agent and model inside, in words.
   const t3 = agent('lch_t3', { host: 't3', launch: { id: 'lch_t3', thread_id: 't3', inner: { provider: 'claudeAgent', model: 'opus', agent: 'Claude Code' } } });
-  expect(agentCardFacts({ agent: t3, machine: MAC, name: 'Checkout page', thread: null }, view(MAC, 'MacBook'), now)).toMatchObject({ kind: 'T3 Code (Claude Code · opus)', where: 'billing-svc · MacBook', runs: null });
+  expect(agentCardFacts({ agent: t3, machine: MAC, name: 'Checkout page', thread: null }, view(MAC, 'MacBook'), now)).toMatchObject({ kind: 'T3 Code · Claude Code · opus', where: 'billing-svc · MacBook', runs: null });
   // Before it connects, its row's host is still the person's agent: never "Claude Code (Claude Code · opus)".
   const early = agent('lch_t3b', { host: 'claude-code', launch: { id: 'lch_t3b', thread_id: 't3b', t3: true, inner: { provider: 'claudeAgent', model: 'opus', agent: 'Claude Code' } } });
-  expect(agentCardFacts({ agent: early, machine: MAC, name: 'Checkout page', thread: null }, view(MAC, 'MacBook'), now)).toMatchObject({ kind: 'T3 Code (Claude Code · opus)', where: 'billing-svc · MacBook', runs: null });
+  expect(agentCardFacts({ agent: early, machine: MAC, name: 'Checkout page', thread: null }, view(MAC, 'MacBook'), now)).toMatchObject({ kind: 'T3 Code · Claude Code · opus', where: 'billing-svc · MacBook', runs: null });
   // An Orca chat the Inbox started on the person's model: Orca is where it runs, never "Claude Code (Claude Code · opus)".
   const orca = agent('lch_orca', { host: 'claude-code', launch: { id: 'lch_orca', thread_id: 'orca', orca: true, inner: { provider: 'claude', model: 'opus', agent: 'Claude Code' } } });
-  expect(agentCardFacts({ agent: orca, machine: MAC, name: 'Checkout page', thread: null }, view(MAC, 'MacBook'), now)).toMatchObject({ kind: 'Orca (Claude Code · opus)', where: 'billing-svc · MacBook', runs: null });
+  expect(agentCardFacts({ agent: orca, machine: MAC, name: 'Checkout page', thread: null }, view(MAC, 'MacBook'), now)).toMatchObject({ kind: 'Orca · Claude Code · opus', where: 'billing-svc · MacBook', runs: null });
 });
 
 test('a sidebar cookie from before Agents keeps its choice: Machines closed is Agents closed', async () => {

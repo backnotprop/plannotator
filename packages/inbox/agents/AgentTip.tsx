@@ -21,7 +21,7 @@ import { machinesModel, type MachinesModel } from '../machines';
 import { sessionProjectOf } from '../projectPictures';
 import { labelOf, useSessionLabels } from '../sessionLabels';
 import { givenName, useAgentNames } from './agentNames';
-import { agentCardFacts, agentFacts, agentRowName, keptAgentFacts, listedAgent, listsEveryAgent, type AgentEntry, type AgentFacts } from './model';
+import { agentCardFacts, agentFacts, contextRow, agentRowName, keptAgentFacts, listedAgent, listsEveryAgent, type AgentEntry, type AgentFacts } from './model';
 import { rexMarkWords, shownMarkOf } from './rexMark';
 
 const Machines = createContext<MachinesModel | null>(null);
@@ -116,7 +116,7 @@ function Card({ facts, id, host, rows = [] }: { facts: AgentFacts; id: string | 
 
 export function AgentTip(who: TipAgent) {
   const { facts, agent } = useTipFacts()(who);
-  return <Card facts={facts} id={who.id} host={agent?.host ?? who.host} />;
+  return <Card facts={facts} id={who.id} host={agent?.host ?? who.host} rows={agent ? contextRow(agent) : []} />;
 }
 
 /** The most agents a row's tooltip names; the rest are "+N more". */
@@ -135,7 +135,7 @@ export function RowAgentsTip({ agents }: { agents: readonly TipAgent[] }) {
     return true;
   });
   const only = each.length === 1 ? each[0]! : null;
-  if (only) return <Card facts={only.facts} id={only.who.id} host={only.agent?.host ?? only.who.host} />;
+  if (only) return <Card facts={only.facts} id={only.who.id} host={only.agent?.host ?? only.who.host} rows={only.agent ? contextRow(only.agent) : []} />;
   const shown = each.length > TIP_AGENTS ? each.slice(0, TIP_AGENTS - 1) : each;
   return (
     <span className="ib-agtip" data-agent-tip-card="" data-many="">

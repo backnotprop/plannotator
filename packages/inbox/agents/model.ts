@@ -5,7 +5,6 @@
  */
 import type { GridAgentCloud } from '../../shared/inbox/grid';
 import { isInboxCloudHost, isInboxCloudSession } from '@plannotator/core/inbox-cloud';
-import { launchInnerWords } from '@plannotator/core/inbox-launch-choice';
 import { inboxAgentCloudProvider, inboxHostName, inboxRunsInWords, type InboxAgent, type InboxAgentsGroup, type InboxListRow, type InboxListSection, type InboxParticipant } from '@plannotator/core/inbox-types';
 import { whenTime } from '../format';
 import { INBOX_OFF_LABEL } from '@plannotator/core/inbox-delivery-line';
@@ -303,12 +302,13 @@ const CLOUD_WORDS = { boat: 'On boat', conductor: 'On Conductor' } as const;
 /** `marked`: what its status mark says, where its state does not (AgentTip.tsx `markWords`). */
 export function agentFacts(entry: Pick<AgentEntry, 'agent' | 'name'>, machine: MachineView | null, now: Date = new Date(), marked: string | null = null): AgentFacts {
   const { agent } = entry;
-  // An agent the Inbox started in T3 Code: the agent and model T3 runs its thread on ("T3 Code (Claude Code · opus)").
-  const inner = launchInnerWords(agent.launch?.inner);
+  // An agent the Inbox started in T3 Code: the agent and model T3 runs its thread on ("T3 Code · Codex · gpt-5.5").
+  const inner = agent.launch?.inner;
   // Before the thread connects its host is still the person's agent: T3 Code is where it runs, so it says T3 Code.
   const hostName = agentHostName(agent.host, agent.runtime);
-  const host = inner ? `${agent.launch?.t3 ? 'T3 Code' : agent.launch?.orca ? 'Orca' : hostName} (${inner})` : hostName;
-  const model = agent.live && agent.model ? joined(modelName(agent.model), agent.effort) : null;
+  const host = inner?.agent ? (agent.launch?.t3 ? 'T3 Code' : agent.launch?.orca ? 'Orca' : hostName) : hostName;
+  const runs = agent.live ? (agent.model ?? inner?.model) : null;
+  const model = runs ? joined(modelName(runs), agent.live ? agent.effort : null) : null;
   const away = machine && isAway(machine) ? awayLine(machine, now) : null;
   const state =
     away ??
@@ -320,13 +320,16 @@ export function agentFacts(entry: Pick<AgentEntry, 'agent' | 'name'>, machine: M
       : (marked ?? (agent.state === 'working' ? 'Working' : agent.state === 'idle' ? (agent.turns_unknown ? null : 'Idle') : 'Ended')));
   return {
     title: entry.name,
-    kind: joined(host === entry.name ? null : host, model),
+    kind: joined(host === entry.name ? null : host, inner?.agent, model),
     // A cloud agent does not run on the machine it is paired to: no machine name.
     where: joined(agent.project?.name === entry.name ? null : agent.project?.name, isCloudAgent(agent) ? null : machine?.name),
     runs: agentRunsWords(agent, host),
     state: joined(state, agent.live && agent.inbox_off ? INBOX_OFF_LABEL : null),
   };
 }
+
+/** How full its context window is, for an agent whose host says. */
+export const contextRow = (agent: InboxAgent): [string, string][] => (agent.live && typeof agent.context === 'number' ? [['Context', `${agent.context}% used`]] : []);
 
 /** The sidebar's card: the same lines, then when it started, was last heard, its context and its thread. */
 export function agentCardFacts(entry: AgentEntry, machine: MachineView | null, now: Date = new Date(), marked: string | null = null): AgentCardFacts {
@@ -336,7 +339,7 @@ export function agentCardFacts(entry: AgentEntry, machine: MachineView | null, n
   if (agent.started_at) rows.push(['Started', agent.launch ? `From the Inbox, ${whenTime(agent.started_at, now)}` : whenTime(agent.started_at, now)]);
   else if (agent.launch) rows.push(['Started', 'From the Inbox']);
   if (agent.last_seen_at) rows.push(['Last heard', whenTime(agent.last_seen_at, now)]);
-  if (agent.live && typeof agent.context === 'number') rows.push(['Context', `${agent.context}% used`]);
+  rows.push(...contextRow(agent));
   if (entry.thread?.subject && entry.thread.subject !== entry.name) rows.push(['Thread', entry.thread.subject]);
   const unknown = agent.turns_unknown && agent.state === 'idle' && !marked && !(machine && isAway(machine));
   return { ...facts, runs: facts.runs === 'Started from the Inbox' ? null : facts.runs, state: (unknown ? joined(TURNS_UNKNOWN_WORDS, facts.state) : facts.state) ?? TURNS_UNKNOWN_WORDS, rows };

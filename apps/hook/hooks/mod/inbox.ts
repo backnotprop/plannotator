@@ -2769,15 +2769,18 @@ export class InboxLink {
       this.retryAt = 0
       // What the Inbox stopped handing out is done with here: handed out again (the reply moved back), it is new.
       const handedOut = new Set(commands.map((command) => command.id))
-      for (const id of this.settled) if (!handedOut.has(id)) this.settled.delete(id)
+      // Not a taken reply: another session can stand in for this one a while, and only its claim says it is done with here.
+      const taken = new Set(this.taken.flatMap((wake) => wake.group.map((one) => one.command.id)))
+      for (const id of this.settled) if (!handedOut.has(id) && !taken.has(id)) this.settled.delete(id)
       // Still handed out with its claim gone: the Inbox sent it again (Try again) or moved it back, and that can come
       // while a poll is held, so no answer without it cleared it first. It is new here. (This process wins its own
       // claim again, so a claim that still stands keeps it settled.)
       for (const id of [...this.settled]) if (!(await this.host.exists(this.claimDir(id)))) this.settled.delete(id)
-      // A taken reply the Inbox no longer hands out, or whose claim it removed (Try again), is not waited for here.
+      // A taken reply whose claim the Inbox removed (Try again, moved back) is not waited for here; one whose claim was
+      // never seen on disk, once it is no longer handed out.
       for (const wake of [...this.taken]) {
         if (wake.submitting) continue
-        const kept = wake.group.filter(({ command: { id } }) => handedOut.has(id) && (this.settled.has(id) || !wake.claimed))
+        const kept = wake.group.filter(({ command: { id } }) => (wake.claimed ? this.settled.has(id) : handedOut.has(id)))
         for (const one of wake.group) if (!kept.includes(one) && !this.settled.has(one.command.id)) this.held.delete(one.command.id)
         this.keepTaken(wake, kept)
       }

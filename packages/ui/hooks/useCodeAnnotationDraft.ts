@@ -9,6 +9,7 @@ import { useState, useEffect, useCallback, useRef } from 'react';
 import type { CodeAnnotation, Annotation, CommentAnnotation } from '../types';
 import { getDraftTransport, type DraftTransport } from './useAnnotationDraft';
 import { flushBeforeReload } from '../utils/beforeReload';
+import { DraftRefusedError, nextRetry, RETRY_MS } from '../utils/unsavedDraft';
 
 const DEBOUNCE_MS = 500;
 /** Bound on one read of a switched-onto target's draft (#1590). */
@@ -16,7 +17,7 @@ export const TARGET_LOAD_TIMEOUT_MS = 5000;
 
 /** A target-bound transport refuses to write into a different review. The host
  * must refresh/adopt a target before saving can resume; retrying cannot fix it. */
-export class DraftTargetChangedError extends Error {
+export class DraftTargetChangedError extends DraftRefusedError {
   constructor() { super('Review draft target changed'); }
 }
 
@@ -134,6 +135,8 @@ export interface CodeDraftMergeItems {
 export interface CodeDraftTargetState {
   found: boolean;
   draftGeneration: number | null;
+  /** The new target's `Plannotator-Draft-Key` value, when it has one. */
+  draftKey?: string;
 }
 
 interface UseCodeAnnotationDraftResult {
@@ -191,6 +194,9 @@ export function useCodeAnnotationDraft({
   const [draftBanner, setDraftBanner] = useState<CodeDraftBanner | null>(null);
   const draftDataRef = useRef<DraftData | null>(null);
   const timerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const retryRef = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
+  const submittedRef = useRef(submitted);
+  submittedRef.current = submitted;
   const hasMountedRef = useRef(false);
   const draftGenerationRef = useRef(0);
   const persistViewedRef = useRef(persistViewedFiles);
@@ -362,9 +368,26 @@ export function useCodeAnnotationDraft({
         ts: Date.now(),
       };
 
-      await transport.save(payload, { keepalive: false });
-      if (!hasContext && seq === switchSeqRef.current && draftGeneration === draftGenerationRef.current && !latestRef.current.contextNotes?.length) {
-        hasHadContextRef.current = false;
+      const send = async () => {
+        await transport.save(payload, { keepalive: false });
+        if (!hasContext && seq === switchSeqRef.current && draftGeneration === draftGenerationRef.current && !latestRef.current.contextNotes?.length) {
+          hasHadContextRef.current = false;
+        }
+      };
+      // The server is away: the same body again, until it is back or a newer save takes its place.
+      const again = (wait: number) => (error: unknown) => {
+        if (error instanceof DraftRefusedError) reportTargetChanged(error, seq);
+        else {
+          clearTimeout(retryRef.current);
+          retryRef.current = setTimeout(() => {
+            if (!mountedRef.current || submittedRef.current || switchPausedRef.current) return;
+            if (seq === switchSeqRef.current && draftGeneration === draftGenerationRef.current) send().catch(again(nextRetry(wait)));
+          }, wait);
+        }
+      };
+      try { await send(); } catch (error) {
+        again(RETRY_MS)(error);
+        throw error;
       }
     };
     const save = async () => {
@@ -455,7 +478,10 @@ export function useCodeAnnotationDraft({
 
   // Unmount supersedes any in-flight target read, so a retry never fires
   // after the page (or a test host) is gone.
-  useEffect(() => () => { switchSeqRef.current += 1; }, []);
+  useEffect(() => () => {
+    switchSeqRef.current += 1;
+    clearTimeout(retryRef.current);
+  }, []);
 
   const adoptDraftTarget = useCallback((state: CodeDraftTargetState | undefined, nextTransport?: DraftTransport) => {
     if (!isApiMode) return;
@@ -486,6 +512,7 @@ export function useCodeAnnotationDraft({
     // offered yet.
     hasMountedRef.current = true;
     const targetTransport = nextTransport ?? transportRef.current;
+    if (state.draftKey || !nextTransport) targetTransport.adopt?.(state.draftKey ?? null);
     // Every switch starts clean: a previous switch's load (if still in
     // flight) is superseded, an unreadable-target block is lifted, and any
     // write either of them held back resumes (under the new target).

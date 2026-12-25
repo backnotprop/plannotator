@@ -374,6 +374,8 @@ export interface LaunchPermissionContext {
    * or the turn moving on, and left the hook polling) is stale. Absent: the host has no such poll.
    */
   sessionIdle?: (launchId: string) => boolean | null;
+  /** When a subagent of the launch's session ended (ms), as its connection's list says; null while it goes on or is not known. */
+  subagentEndedAt?: (launchId: string, subagent: string) => number | null;
   onChange: () => void;
   /** A session's turn is over and it can take its next one. */
   turnOver?: () => void;
