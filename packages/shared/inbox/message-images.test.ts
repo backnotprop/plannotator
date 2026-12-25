@@ -18,3 +18,9 @@ test("a code span never crosses a blank line: a picture between stray backticks 
   expect([...inboxMessageImageRefs("Run `a\n![x](x.png)` now.\n\n![y](y.png)")]).toEqual(["y.png"]);
   expect(blankInlineCode("`a`\n\n`b`")).toBe("   \n\n   ");
 });
+
+test("parentheses in a picture's address nest, as the window reads them; an unclosed one ends at the first closing one", () => {
+  const body = "![a](shots/run_(1).png) and (![b](b.png)) and ![c](c(1.png) end";
+  expect([...inboxMessageImageRefs(body)]).toEqual(["shots/run_(1).png", "b.png", "c(1.png"]);
+  expect(inboxMessageImageRefsInOrder(body)).toEqual(["shots/run_(1).png", "b.png", "c(1.png"]);
+});

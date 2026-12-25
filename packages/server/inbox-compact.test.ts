@@ -11,7 +11,7 @@ import { join, resolve } from "node:path";
 import { InboxStore } from "@plannotator/shared/inbox/store";
 import { everyRead } from "../shared/inbox/store-log/reads";
 import { writeInboxWorld } from "../shared/inbox/store-log/world";
-import { startInboxCompaction } from "./inbox-compact";
+import { InboxCompactDied, startInboxCompaction } from "./inbox-compact";
 
 const roots: string[] = [];
 afterAll(() => {
@@ -129,3 +129,74 @@ test("a child of another version (the binary updated under a running Inbox) does
   expect(kept(dataDir)).toEqual([]);
   expect(everyRead(InboxStore.open(dataDir, { now }), { sessions: SESSIONS, bytes: false })).toEqual(expected);
 }, 60_000);
+
+test("a try whose child died is not made again after a restart, until the files grew or the version changed; one cut short by a stop is made once more", async () => {
+  const dataDir = mkdtempSync(join(tmpdir(), "plannotator-inbox-compact-died-"));
+  roots.push(dataDir);
+  const { now } = writeInboxWorld({ dataDir, seed: 23, steps: 200 });
+  const store = InboxStore.open(dataDir, { now });
+  const projects = store.allProjects().length;
+  /** One start of the Inbox: how many projects it tried, each ending as `run` says. */
+  const start = async (version: string, run: () => Promise<never>) => {
+    let runs = 0;
+    const stop = startInboxCompaction(store, {
+      firstAfterMs: 0,
+      everyMs: 5,
+      quietMs: 1,
+      minBytes: 1,
+      version,
+      run: () => {
+        runs++;
+        return run();
+      },
+    });
+    await Bun.sleep(400);
+    stop();
+    await Bun.sleep(20);
+    return runs;
+  };
+  const died = () => Promise.reject(new InboxCompactDied("inbox-compact ended with SIGKILL"));
+  const cut = () => new Promise<never>(() => {});
+  expect(await start("1", died)).toBe(projects);
+  expect(await start("1", died)).toBe(0);
+  // Another version may do it in less; its Inbox stops while the first child runs, twice.
+  expect(await start("2", cut)).toBe(1);
+  expect(await start("2", cut)).toBe(1);
+  // That project is left alone now; the pass goes on to the next.
+  expect(await start("2", died)).toBe(projects - 1);
+  expect(await start("2", died)).toBe(0);
+  for (const project of store.allProjects()) {
+    const path = join(dataDir, "inbox", "projects", project.key, "messages.jsonl");
+    appendFileSync(path, " ".repeat(readFileSync(path).length * 4));
+  }
+  expect(await start("2", died)).toBeGreaterThan(0);
+}, 30_000);
+
+test("a child that failed or was asked to stop is tried again at the next start; one that was killed is not", async () => {
+  const dataDir = mkdtempSync(join(tmpdir(), "plannotator-inbox-compact-failed-"));
+  roots.push(dataDir);
+  const store = InboxStore.open(dataDir);
+  const project = store.ensureProject({ name: "app", root: join(dataDir, "app") });
+  store.sendMessage({ project_id: project.id, subject: "One", body: "First.", author: { kind: "agent", host: "codex", session: "ses_one", name: null } });
+  const entry = join(dataDir, "failing-entry.ts");
+  const ran = join(dataDir, "ran");
+  /** One start of the Inbox whose child ends by `end`: how many children ran. */
+  const start = async (version: string, end: string) => {
+    writeFileSync(ran, "");
+    writeFileSync(entry, `import { appendFileSync } from "node:fs";\nawait Bun.stdin.text();\nappendFileSync(${JSON.stringify(ran)}, "x");\n${end};\nawait Bun.sleep(10_000);\n`);
+    let failed = 0;
+    const stop = startInboxCompaction(store, { firstAfterMs: 0, everyMs: 5, quietMs: 1, minBytes: 1, version, invocation: { binary: process.execPath, entry }, log: () => failed++ });
+    const deadline = Date.now() + 1_500;
+    while (failed === 0 && Date.now() < deadline) await Bun.sleep(10);
+    stop();
+    return readFileSync(ran, "utf8").length;
+  };
+  for (const [version, end, again] of [
+    ["1", "process.exit(1)", 1],
+    ["2", 'process.kill(process.pid, "SIGTERM")', 1], // inbox-guard: own child (it signals itself)
+    ["3", 'process.kill(process.pid, "SIGKILL")', 0], // inbox-guard: own child (it signals itself)
+  ] as const) {
+    expect(await start(version, end)).toBe(1);
+    expect([end, await start(version, end)]).toEqual([end, again]);
+  }
+}, 30_000);

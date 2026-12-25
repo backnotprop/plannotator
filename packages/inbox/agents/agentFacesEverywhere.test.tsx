@@ -131,6 +131,9 @@ function Surfaces({ sidebar }: { sidebar: InboxAgent }) {
       <div data-s="author">
         <icons.AuthorMark author={author('ses_a')} big />
       </div>
+      <div data-s="title">
+        <icons.AuthorMark author={author('ses_a')} big status />
+      </div>
       <div data-s="other-author">
         <icons.AuthorMark author={author('ses_b')} big />
       </div>
@@ -400,7 +403,8 @@ test.if(hasDom)('a linked launch past the cap has one place on its faces, includ
   expect(host.lastElementChild!.querySelector('.ib-place-boat')).toBeTruthy();
   expect(host.querySelector('[data-place-alt]')).toBeNull();
   act(() => setInboxAgents(listed({ ...worker, boat: { machine: 'boat-1' }, rex_mark: { state: 'working' } })));
-  expect(at(host, 'author')!.querySelector('[data-place-alt] .ib-place-status .ib-rxm')).toBeTruthy();
+  expect(at(host, 'author')!.querySelector('.ib-rxm')).toBeNull();
+  expect(at(host, 'title')!.querySelector('[data-place-alt] .ib-place-status .ib-rxm')).toBeTruthy();
   act(() => setInboxAgents(listed(agent({}))));
   expect(host.querySelector('.ib-place')).toBeNull();
 });

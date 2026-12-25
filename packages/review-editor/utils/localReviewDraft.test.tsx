@@ -25,7 +25,7 @@ test('generation conflicts do not masquerade as target changes, and missing draf
     expect(error).toBeInstanceOf(Error);
     expect(error).not.toBeInstanceOf(DraftTargetChangedError);
     globalThis.fetch = (async () => new Response(null, { status: 204, headers: { "Plannotator-Draft-Generation": "40" } })) as typeof fetch;
-    expect(await transport.load()).toEqual({ data: null, generation: 40 });
+    expect(await transport.load()).toMatchObject({ data: null, generation: 40 });
   } finally { globalThis.fetch = previousFetch; }
 });
 

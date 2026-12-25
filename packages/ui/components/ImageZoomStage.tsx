@@ -149,6 +149,8 @@ interface Press {
   moved: boolean;
   /** `drawing`: this press draws a box instead of panning. */
   draw?: boolean;
+  /** Went down before the picture was here: whether it draws is known once it is. */
+  early?: boolean;
   /** Went down on a mark over the image (`data-region-box`): still, the mark takes the click; moved, it pans. */
   mark?: boolean;
 }
@@ -789,8 +791,15 @@ export const ImageZoomStage = forwardRef<ImageZoomStageHandle, {
       slop: event.pointerType === 'touch' ? TAP_SLOP_TOUCH_PX : TAP_SLOP_MOUSE_PX,
       moved: false,
       draw: drawingRef.current && onImageAt(event.clientX, event.clientY),
+      early: drawingRef.current && !ready(),
       mark,
     };
+  };
+
+  const arrived = (p: Press) => {
+    if (!p.early || !ready() || !viewRef.current) return;
+    p.early = false;
+    p.draw = drawingRef.current && onImageAt(p.startX, p.startY);
   };
 
   /** The box a draw press spans now, in the image's own pixels (null off the image or too small). */
@@ -828,6 +837,7 @@ export const ImageZoomStage = forwardRef<ImageZoomStageHandle, {
     }
     const p = press.current;
     if (!p || p.id !== event.pointerId) return;
+    arrived(p);
     if (!p.moved) {
       if (Math.hypot(event.clientX - p.startX, event.clientY - p.startY) < p.slop) return;
       p.moved = true;
@@ -864,6 +874,8 @@ export const ImageZoomStage = forwardRef<ImageZoomStageHandle, {
     if (!p || p.id !== event.pointerId) return;
     press.current = null;
     setPanning(false);
+    if (p.early) p.moved = Math.hypot(event.clientX - p.startX, event.clientY - p.startY) >= p.slop;
+    arrived(p);
     if (p.draw) {
       const drawn = cancelled ? null : p.moved ? drawnBox(p, event.clientX, event.clientY) ?? pinned(p, event.clientX, event.clientY) : pinned(p, event.clientX, event.clientY);
       callbacks.current.onDraw?.(drawn ? { box: drawn, phase: 'end' } : { box: null, phase: 'cancel' });

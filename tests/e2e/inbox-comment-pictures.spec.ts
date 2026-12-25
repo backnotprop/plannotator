@@ -146,5 +146,8 @@ test('a picture in a comment on a file that waits for approval goes with Send Fe
   expect(answer.body).toContain('Make it look like this.');
   const attachments = (answer.attachments ?? []) as { name: string; kind: string }[];
   expect(attachments.map((a) => [a.name, a.kind])).toEqual([['wanted.png', 'image']]);
+  // The upload went with the Send: the sent comment shows the reply's own attachment.
+  const thumb = page.locator('[data-sent-pictures] img');
+  await expect.poll(() => thumb.evaluate((img: HTMLImageElement) => img.naturalWidth)).toBeGreaterThan(0);
   expect(world.errors).toEqual([]);
 });

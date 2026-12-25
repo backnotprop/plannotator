@@ -26,7 +26,8 @@ import { useCallback, useEffect, useRef, useState, type RefObject } from 'react'
 import type { Annotation, ImageAttachment } from '@plannotator/ui/types';
 import type { FeedbackDocuments } from '@plannotator/ui/hooks/useLinkedDoc';
 import type { ViewerHandle } from '@plannotator/ui/components/Viewer';
-import { documentDraftAdditions, planDocumentDraftWrites, type DocumentDraftState } from '../documentDrafts';
+import { documentDraftAdditions, planDocumentDraftWrites, savedIds, type DocumentDraftState } from '../documentDrafts';
+import { documentWithUnsaved, dropUnsaved, keepUnsaved, nextRetry, readUnsaved, RETRY_MS, unsavedDocumentName, type UnsavedDocument } from '@plannotator/ui/utils/unsavedDraft';
 import { annotationOwnsHighlight } from '@plannotator/ui/utils/annotationOwnsHighlight';
 
 const DEBOUNCE_MS = 500;
@@ -98,6 +99,8 @@ export function useDocumentDrafts(options: UseDocumentDraftsOptions): UseDocumen
   const timerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const writingRef = useRef(false);
   const rerunRef = useRef(false);
+  const retryWaitRef = useRef(RETRY_MS);
+  const keptRef = useRef(new Set<string>());
   /** The server refused a write because the review is decided. */
   const closedRef = useRef(false);
 
@@ -163,15 +166,22 @@ export function useDocumentDrafts(options: UseDocumentDraftsOptions): UseDocumen
         const body = (await res.json().catch(() => null)) as { found?: unknown; annotations?: unknown; globalAttachments?: unknown } | null;
         if (!body) return;
         loadedRef.current.add(path);
+        const unsaved = readUnsaved<UnsavedDocument>(unsavedDocumentName(path));
+        // This page holds it from here: its decision clears it, whether or not the server turns out to have it all.
+        if (unsaved) keptRef.current.add(path);
         // No copy (`found: false`; an older server answers 404, above).
-        if (body.found === false) return;
+        if (body.found === false) {
+          if (unsaved) mergeSaved(path, documentWithUnsaved({ annotations: [], globalAttachments: [] }, unsaved));
+          return;
+        }
         // The copy is what the server holds now: sending it back unchanged is
         // pointless, and anything the merge adds still differs from it.
         lastSentRef.current.set(path, JSON.stringify([
           Array.isArray(body.annotations) ? body.annotations : [],
           Array.isArray(body.globalAttachments) ? body.globalAttachments : [],
         ]));
-        mergeSaved(path, { annotations: body.annotations, globalAttachments: body.globalAttachments });
+        const saved = { annotations: body.annotations, globalAttachments: body.globalAttachments };
+        mergeSaved(path, unsaved ? documentWithUnsaved(saved, unsaved) : saved);
       })
       .catch(() => {})
       .finally(() => {
@@ -199,6 +209,17 @@ export function useDocumentDrafts(options: UseDocumentDraftsOptions): UseDocumen
     });
     if (writes.length === 0) return;
     writingRef.current = true;
+    for (const { path } of writes) keptRef.current.add(path);
+    for (const { path, ...state } of writes) keepUnsaved(unsavedDocumentName(path), { ...state, had: savedIds(lastSentRef.current.get(path)) } satisfies UnsavedDocument);
+    const dropKept = () => writes.forEach(({ path }) => dropUnsaved(unsavedDocumentName(path)));
+    const retry = () => {
+      const wait = retryWaitRef.current;
+      retryWaitRef.current = nextRetry(wait);
+      timerRef.current ??= setTimeout(() => {
+        timerRef.current = null;
+        writeNow(false);
+      }, wait);
+    };
     fetch(`/api/draft/document?${clientRef.current}`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
@@ -208,11 +229,14 @@ export function useDocumentDrafts(options: UseDocumentDraftsOptions): UseDocumen
       .then((res) => {
         if (res.ok) {
           lastSentRef.current = sent;
+          retryWaitRef.current = RETRY_MS;
+          dropKept();
         } else if (res.status === 409) {
           closedRef.current = true;
-        }
+          dropKept();
+        } else if (res.status >= 500) retry();
       })
-      .catch(() => {})
+      .catch(retry)
       .finally(() => {
         writingRef.current = false;
         if (rerunRef.current) {
@@ -221,6 +245,11 @@ export function useDocumentDrafts(options: UseDocumentDraftsOptions): UseDocumen
         }
       });
   }, []);
+
+  // What was sent with a decision never comes back from this browser; a decision that fails writes (and keeps) it again.
+  useEffect(() => {
+    if (submitted) for (const path of keptRef.current) dropUnsaved(unsavedDocumentName(path));
+  }, [submitted]);
 
   // Debounced write whenever any document's comments change.
   useEffect(() => {
@@ -268,7 +297,9 @@ export function useDocumentDrafts(options: UseDocumentDraftsOptions): UseDocumen
   const adoptRestoredCopies = useCallback((documents: ReadonlyArray<DocumentDraftState & { path: string }>) => {
     for (const doc of documents) {
       loadedRef.current.add(doc.path);
-      lastSentRef.current.set(doc.path, JSON.stringify([doc.annotations, doc.globalAttachments]));
+      // With an unsaved copy over it, it is not what the server holds: the next write sends it.
+      if (readUnsaved(unsavedDocumentName(doc.path))) keptRef.current.add(doc.path);
+      else lastSentRef.current.set(doc.path, JSON.stringify([doc.annotations, doc.globalAttachments]));
       // The session draft's load names no page: read the copy under this
       // page's id so this page's decision clears it.
       fetch(`/api/draft/document?path=${encodeURIComponent(doc.path)}&${clientRef.current}`).catch(() => {});
@@ -279,6 +310,7 @@ export function useDocumentDrafts(options: UseDocumentDraftsOptions): UseDocumen
     if (!canWriteRef.current || closedRef.current) return;
     const unread = paths.filter((path) => !loadedRef.current.has(path) && !inFlightRef.current.has(path));
     if (unread.length === 0) return;
+    for (const path of unread) dropUnsaved(unsavedDocumentName(path));
     fetch(`/api/draft/document?${clientRef.current}`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },

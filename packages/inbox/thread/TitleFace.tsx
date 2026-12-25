@@ -35,7 +35,7 @@ export function TitleFace({ author }: { author: InboxAuthor }) {
   const own = useOwnStartName(agent?.session ?? null);
   return (
     <span className="ib-tface" data-title-face="">
-      {own ? <OwnStartTile name={own} /> : <AuthorMark author={author} big />}
+      {own ? <OwnStartTile name={own} /> : <AuthorMark author={author} big status />}
       <span className="ib-sr">{`${own ?? (agent?.host ? inboxHostName(agent.host) : 'Agent')}${rex ? `, ${rexMarkWords(rex)}` : ''}. `}</span>
     </span>
   );

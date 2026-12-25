@@ -6,11 +6,11 @@
  * A comment made in a text, markdown or code file is kept here the same way, by what it is on (heldFileComment.ts).
  * A picture's comment that left its box with its save (unsavedComments.ts) is kept here too, under its thread (`way`).
  *
- * Kept in this window's memory and in sessionStorage (a reload in this tab keeps them, as the Ask box's unsent words:
- * ask/askWords.ts), at most as long as the outbox keeps a write's answer (OUTBOX_KEEP_SETTLED_MS, inbox-outbox.ts).
+ * Kept in this window's memory and in this browser (tabKept.ts: a reload or a closed tab keeps them), at most as long as the outbox keeps a write's answer (OUTBOX_KEEP_SETTLED_MS, inbox-outbox.ts).
  */
 import type { Annotation, ImageAttachment } from '@plannotator/ui/types';
 import type { InboxUpload, InboxVideoMark } from '@plannotator/core/inbox-types';
+import { clearKept, onTakenOver, readKept, writeKept } from './tabKept';
 import { anchorKeyOf, keepFileDrafts, peekFileDrafts, type FileCommentDraft } from './fileCommentDrafts';
 
 /**
@@ -62,14 +62,6 @@ export function onHeldCommentsChange(listener: () => void): () => void {
 /** The names comments are kept under, as this window has read them. */
 export const heldCommentFiles = (): string[] => [...memory.keys()];
 
-function storage(): Storage | null {
-  try {
-    return typeof window !== 'undefined' ? window.sessionStorage : null;
-  } catch {
-    return null;
-  }
-}
-
 const isObject = (value: unknown): value is Record<string, unknown> => typeof value === 'object' && value !== null;
 
 const isWay = (way: unknown): boolean =>
@@ -87,13 +79,17 @@ function isHeldComment(one: unknown): one is HeldComment {
   return typeof text === 'string' && markupOk && timeOk && onOk && Array.isArray(files) && files.every((upload) => isObject(upload) && typeof upload.upload_id === 'string');
 }
 
+function readHeld(text: string | null): HeldComment[] {
+  const parsed: unknown = JSON.parse(text ?? '[]');
+  return Array.isArray(parsed) ? parsed.filter(isHeldComment) : [];
+}
+
 /** The file's row comments still on their way (or not heard of since: refused while no pane followed them). */
 export function heldComments(file: string): readonly HeldComment[] {
   let kept = memory.get(file);
   if (!kept) {
     try {
-      const parsed: unknown = JSON.parse(storage()?.getItem(PREFIX + file) ?? '[]');
-      kept = Array.isArray(parsed) ? parsed.filter(isHeldComment) : [];
+      kept = readHeld(readKept(PREFIX + file));
     } catch {
       kept = [];
     }
@@ -105,8 +101,7 @@ export function heldComments(file: string): readonly HeldComment[] {
 function write(file: string, list: readonly HeldComment[]): void {
   memory.set(file, list);
   try {
-    if (list.length > 0) storage()?.setItem(PREFIX + file, JSON.stringify(list));
-    else storage()?.removeItem(PREFIX + file);
+    writeKept(PREFIX + file, list.length > 0 ? JSON.stringify(list) : null);
   } catch {
     // Storage full or off: the window's memory still has them.
   }
@@ -199,22 +194,21 @@ export function onHeldCommentLanded(listener: (file: string, landed: HeldComment
   };
 }
 
-/** For tests: a reload (this window's memory starts clean; sessionStorage stays). */
+onTakenOver(PREFIX, (name, text) => {
+  const file = name.slice(PREFIX.length);
+  const list = heldComments(file);
+  const theirs = readHeld(text).filter((one) => !list.some((own) => own.key === one.key || own.annotation.id === one.annotation.id));
+  if (theirs.length > 0) write(file, [...list, ...theirs]);
+  return true;
+});
+
+/** For tests: a reload (this window's memory starts clean; what the browser keeps stays). */
 export function forgetHeldCommentsInMemory(): void {
   memory.clear();
 }
 
-/** For tests: forget every held comment of this window (sessionStorage's too). */
+/** For tests: forget every held comment. */
 export function clearHeldComments(): void {
   memory.clear();
-  try {
-    const store = storage();
-    if (!store) return;
-    for (let i = store.length - 1; i >= 0; i--) {
-      const name = store.key(i);
-      if (name?.startsWith(PREFIX)) store.removeItem(name);
-    }
-  } catch {
-    // Off.
-  }
+  clearKept(PREFIX);
 }
