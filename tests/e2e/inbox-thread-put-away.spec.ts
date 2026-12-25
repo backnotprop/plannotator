@@ -3,7 +3,8 @@
  * browsers, on the compiled binary: what that gives back at 772 and 3,000 messages (Chromium), that nothing in view
  * moves half a pixel or draws empty while messages go and come back (an ordinary thread and a coordinator's chat, of
  * this computer and of a linked one), that a copy pressed right after Select all lacks no line, and how long Select all,
- * a copy and a print take (Chromium and WebKit). 772 is a real size; 3,000 only has to work.
+ * a copy and a print take (Chromium and WebKit). 772 is a real size;
+ * 3,000 only has to work, and runs with PUT_AWAY_LARGEST=1.
  *
  * The five minutes a message must be out of reach are skipped, not waited for: `__later` moves the page's clock and
  * runs the timers then due. Every figure is printed on a line that starts with "put-away".
@@ -18,7 +19,7 @@ import { scratchProject } from '../../scripts/inbox-sim';
 import { binary, computer, link, press, stopComputers, type Computer } from './linked-computers';
 import { launchRawChromium, type RawPage } from './raw-cdp';
 
-const LONG = [772, 3000] as const;
+const LONG = process.env.PUT_AWAY_LARGEST ? [772, 3000] : [772];
 const PLAIN = 160;
 const AWAY_MS = 301_000;
 /** The newest 20, and what lies within three screens of the view. */
@@ -308,7 +309,7 @@ for (const { what, key } of PLACES) {
 
 test('a copy pressed right after Select all has every line the thread holds', async ({ page, browserName }) => {
   test.setTimeout(300_000);
-  const count = LONG[0];
+  const count = LONG[0]!;
   await page.addInitScript(`addEventListener('copy', () => (window.__awayAtCopy = document.querySelectorAll('[data-put-away]').length), true)`);
   const run = await open(page);
   await openWhole(run, threads[`long-${count}`]!, count);

@@ -57,6 +57,7 @@ function setup(options: { holdMs?: number; startMs?: number; bypassAvailable?: b
   const host = { state: null as InboxRunHostState | null, readAt: 0 };
   // The mod's bridge poll: null (no word / not live), or live with its busy. An idle session is blocked on nothing.
   const live = { value: null as { busy: boolean | null } | null };
+  const ended = new Map<string, number>();
   let deleted = false;
   const rootOf = (): InboxMessage | null => (deleted ? null : store.message(root.id));
   const permissions = createLaunchPermissions({
@@ -67,6 +68,7 @@ function setup(options: { holdMs?: number; startMs?: number; bypassAvailable?: b
     displayFolder: (path) => path.replace("/work", "~"),
     host: { stateOf: () => host.state, readAt: () => host.readAt },
     sessionIdle: () => (live.value ? live.value.busy === false : null),
+    subagentEndedAt: (_launch, subagent) => ended.get(subagent) ?? null,
     onChange: () => {},
     // A held call waits in real time: its clock must move.
     now: options.holdMs ? Date.now : () => clock.now,
@@ -90,7 +92,7 @@ function setup(options: { holdMs?: number; startMs?: number; bypassAvailable?: b
     const question = store.questionsOf(messageId)[0]!;
     store.savePicks(messageId, [{ key: question.key, revision: question.revision, answer: { v: 1 as const, key: question.key, kind: "single" as const, prompt: question.prompt, selected: [selected] } }], { unsentOnly: true });
   };
-  return { store, clock, root, host, live, launchDir, permissions, call, answer, pickOnly, deleteLaunch: () => (deleted = true) };
+  return { store, clock, root, host, live, ended, launchDir, permissions, call, answer, pickOnly, deleteLaunch: () => (deleted = true) };
 }
 
 describe("the permission route", () => {
@@ -700,6 +702,20 @@ describe("bypass mode: Claude Code's own safety check, allowed once from the car
         t.answer(first.id, { selected: ["Allow once"] });
         expect((await first.held).body).toMatchObject({ status: "decided", choice: "once" });
       }
+    });
+
+    test("a subagent that ended with its hook left polling: its card closes, never for another's end or an end before it asked", async () => {
+      const { t, first, stateOf } = await asked(30, { ...EVENT, agent_id: "agent-a" });
+      t.live.value = { busy: false };
+      t.ended.set("agent-b", Date.now());
+      t.ended.set("agent-a", Date.now() - 60_000);
+      t.permissions.sweep();
+      expect(stateOf(first.id)).toBe("open");
+      t.ended.set("agent-a", Date.now());
+      t.permissions.sweep();
+      expect(stateOf(first.id)).toBe("superseded");
+      expect(t.store.message(t.store.threadMessageIds(t.root.id).at(-1)!)!.body).toBe("No longer waiting.");
+      expect((await first.held).body.status).toBe("withdrawn");
     });
 
     test("before the 2 minutes it stays, whatever the host says", async () => {

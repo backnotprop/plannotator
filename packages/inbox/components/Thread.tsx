@@ -82,7 +82,7 @@ import { createCountStore, NewPill } from '../parts/NewPill';
 import { HoldingChips, SnippetText } from '../parts/FoldLine';
 import { useOpenNewLast, waitTogether, waitingWith } from '../waitingTogether';
 import { useFollowEnd } from '../followEnd';
-import { atEnd, followBy, lookThrough, measureFirstLines, unseenArrivals, useSeenOnSight } from '../seenOnSight';
+import { endHere, followBy, lookThrough, measureFirstLines, stillAtEnd, unseenArrivals, useSeenOnSight } from '../seenOnSight';
 import { GuideCard } from './GuideCard';
 import { ReviewCard } from './ReviewCard';
 import { ReviewViewNote, reviewOpenPlan } from '../pulls/reviewsModel';
@@ -140,7 +140,7 @@ import { labelOf, useSessionLabels } from '../sessionLabels';
 import { useAgentPlaces } from '../agents/placeMark';
 import { placeSaid, pickedIn } from '../thread/foldedLine';
 import { givenName, useAgentNames } from '../agents/agentNames';
-import { pickAs, usePickSave } from '../data/actions/picks';
+import { pickAs, usePickSave } from '../data/actions/picks'; import { pickAwayWords, pickFailedWords, pickKept } from '../data/actions/keptPicks';
 import { sameThreadFiles, useThreadAttachments } from '../data/queries/files';
 import { MessageView } from '../parts/MessageView';
 import { drawMessageHead, HeadMark } from '../parts/MessageHead';
@@ -1843,7 +1843,8 @@ export function ThreadPane({ coordinatorChat = false, showSubagents, fileHost, f
 
   // Agent arrivals are announced and enter with their first lines in view when the reader is at the end.
   const known = useRef<{ threadId: string; ids: Set<string> } | null>(null);
-  const atEndRef = useRef(false);
+  const endRef = useRef<number | null>(null);
+  const atEndBefore = useMemo(() => stillAtEnd(bodyRef.current, endRef.current), [thread.messages]);
   const openedOn = useRef<{ threadId: string; ids: ReadonlySet<string> } | null>(null);
   if (openedOn.current?.threadId !== thread.thread_id) openedOn.current = { threadId: thread.thread_id, ids: new Set(thread.messages.map((m) => m.id)) };
   const { ids: openedIds } = openedOn.current;
@@ -1865,7 +1866,7 @@ export function ThreadPane({ coordinatorChat = false, showSubagents, fileHost, f
     shrinkRoom();
     const body = bodyRef.current;
     const article = articleOf(first.id);
-    if (!body || !article || followEnd.arrived(article) || !atEndRef.current) return;
+    if (!body || !article || followEnd.arrived(article) || !atEndBefore) return;
     const by = followBy(measureFirstLines(article), shownFeed(body));
     if (by > 0) {
       stopHold();
@@ -1878,9 +1879,7 @@ export function ThreadPane({ coordinatorChat = false, showSubagents, fileHost, f
   useEffect(() => {
     const body = bodyRef.current;
     if (!body) return;
-    const trackEnd = () => {
-      atEndRef.current = atEnd(body);
-    };
+    const trackEnd = () => void (endRef.current = endHere(body));
     trackEnd();
     // A shorter view (the reply box opening, a smaller window) trims a fold step's borrowed room to what is
     // still in view, so the person can never scroll down into it.
@@ -2374,7 +2373,7 @@ export function ThreadPane({ coordinatorChat = false, showSubagents, fileHost, f
   /** An answer left unsaved with no pane to show why: the toast outlives it. Names the thread, as the pane is gone. */
   const unsavedWhenGone = () => {
     const subject = threadRef.current.subject ?? 'this thread';
-    onToastNow.current?.({ icon: 'warn', lead: `Pick not saved. Your answer in "${subject}" did not reach the Inbox.`, wrap: true });
+    onToastNow.current?.({ icon: 'warn', lead: pickAwayWords(subject, threadRef.current.messages.some((m) => pickKept(m.id))), wrap: true });
   };
   useEffect(() => {
     paneGone.current = false;
@@ -2484,7 +2483,7 @@ export function ThreadPane({ coordinatorChat = false, showSubagents, fileHost, f
         kept = true;
         if (!newer) {
           if (paneGone.current) unsavedWhenGone();
-          else setError(cause instanceof InboxApiError ? cause.message : 'The pick was not saved.');
+          else setError(pickFailedWords(cause, messageId, key));
         }
         await onChanged();
         return false;
@@ -2675,7 +2674,7 @@ export function ThreadPane({ coordinatorChat = false, showSubagents, fileHost, f
     // A draft's words come back as they were; the picks are listed beside them, never written in.
     const kept = replyDraft.wordsNow();
     const text = kept.trim() ? kept : '';
-    setBox({ open: true, text });
+    setBox({ open: true, text }); boxRef.current = liveBox(true); // Open now: a draft read answered before the next draw goes in the box.
     // Its files come back as tiles (Cancel, another thread or a reload took them out of the box, never the draft), with
     // this window's changes not saved yet; the box's next save counts from them. With a conflict too: a file whose save
     // waits on the person's choice shows, so Keep mine keeps it (an empty box would send its removal).
@@ -4764,7 +4763,7 @@ export function ThreadPane({ coordinatorChat = false, showSubagents, fileHost, f
         {handedOff && (
           // The thread was handed to another session (approval "inbox-tag-handoff"): who has it now.
           <div className="ib-tmeta" data-thread-owner="">
-            <HostMark host={handedOff.to!.host} agent={handedOff.to!.session} noStatus />
+            <HostMark host={handedOff.to!.host} agent={handedOff.to!.session} />
             <span>
               Now with <b>{handoffName(handedOff)}</b>
             </span>
@@ -5075,7 +5074,7 @@ export function ThreadPane({ coordinatorChat = false, showSubagents, fileHost, f
                     {delivered && <OwnerLine host={ownerHost} session={replySession} name={ownerLineName} delivered={delivered} takeBackLast={takeBackLast} takingBack={takingBack} sendingNow={sendingNow} sendNow={sendNow} />}
                     {tagLines.map(({ tag, name, line }) => (
                       <li key={tag.session} data-tag-line={tag.session} data-delivery={line.state}>
-                        <HostMark host={tag.host} agent={tag.session} noStatus />
+                        <HostMark host={tag.host} agent={tag.session} />
                         {line.wait ? <UndeliveredText wait={line.wait} name={name} /> : <DeliveryLineText line={line} />}
                         {(line.sendNow || line.noTurn) && (
                           <button

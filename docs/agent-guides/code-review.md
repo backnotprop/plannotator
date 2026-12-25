@@ -146,7 +146,7 @@ review. Every word a person reads here is in
   record is read as an old CLI's printed decision). A decision taken first
   always wins: the watch is stopped as soon as `waitForDecision` resolves, and
   `setAgentGone` answers false (no end) once the review was decided.
-- **PR reviews stay.** A review of a PR/MR URL (`isPRMode`, from the URL
+- **PR reviews stay, unless opened with `--agent-only`.** A review of a PR/MR URL (`isPRMode`, from the URL
   argument) is never ended, since it can still post to the platform; its page
   still hears `agent-gone`, and Send to the agent is still refused.
 - **Pi and OpenCode's own server** run inside the agent's process and die with
@@ -281,6 +281,18 @@ Feedback still goes to the invoking agent
 session, with `withReviewDirectory` naming the active directory at submission when feedback has content
 (a bare approval stays bare). File operations, AI jobs and persistence continue
 using the resulting `gitContext.cwd` / workspace root.
+
+### A PR review for the agent only (`review --agent-only`)
+
+`plannotator review --agent-only <PR_URL>` (also `/plannotator-review` on OpenCode and Pi) opens
+the PR view as usual, but the review can only go to the agent. Both review servers advertise
+`agentOnly: true` on `/api/diff` and answer `POST /api/pr-action` with
+`403 { error, code: "agent_only" }` (`AGENT_ONLY_REFUSAL` in `packages/shared/pr-types.ts`). The
+page then shows no destination choice (header menu, compact menu, double-tap Alt) and no Post on
+review threads. The saved `plannotator-review-dest` is neither used nor changed.
+`POST /api/pr-viewed` still works: GitHub's viewed marks are the reader's own progress, which
+nobody else sees. Once its agent is gone, such a review ends like a local one
+(see "When the agent that asked for a review is gone"), because nothing can take it any more. In a local or patch review the option changes nothing.
 
 ### Opening on a saved guide (`review --guide <id>`)
 

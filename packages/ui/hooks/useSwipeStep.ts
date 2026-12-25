@@ -97,12 +97,12 @@ const TOUCH_OWNERS = 'video, audio, input, textarea, select, [contenteditable=""
  * scroll that way). `path` is the touchstart's composed path (through shadow
  * roots); `dir` the way the swipe would step.
  */
-export function sidewaysOwner(path: readonly EventTarget[], dir: SwipeDir, owners?: string): 'owner' | 'sideways' | null {
+export function sidewaysOwner(path: readonly EventTarget[], dir: SwipeDir, owners?: string, frees?: string): 'owner' | 'sideways' | null {
   const own = owners ? `${TOUCH_OWNERS}, ${owners}` : TOUCH_OWNERS;
   for (const node of path) {
     if (typeof Element === 'undefined' || !(node instanceof Element)) continue;
     if (node === document.documentElement || node === document.body) continue;
-    if (node.matches(own)) return 'owner';
+    if (node.matches(own) && !(frees && node.matches(frees))) return 'owner';
     if (node.scrollWidth > node.clientWidth + 1) {
       const overflow = getComputedStyle(node).overflowX;
       if (overflow === 'auto' || overflow === 'scroll') {
@@ -199,6 +199,8 @@ export interface SwipeStepOptions {
   wouldAsk: () => boolean;
   /** More elements that keep a touch themselves (a selector, added to fields, videos and frames). */
   owners?: string;
+  /** Elements among those that do not keep it here (a selector): the media viewer's film, played by the viewer's own controls. */
+  frees?: string;
   /**
    * What follows the finger, when it is not `area` itself (`area` is where the touches are heard): for a swipe that
    * way (`step`) or a drag down (`dismiss`). Read once the swipe is decided, and again when the finger turns back
@@ -389,7 +391,7 @@ export function useSwipeStep(area: RefObject<HTMLElement | null>, options: Swipe
         const { dismiss, keeps } = optionsRef.current;
         if (decided === 'native') {
           // Mostly down: a drag to close, where the host allows one now; anything else is the page's own.
-          if (dismiss && isDragDown(mx, my) && !textSelected() && sidewaysOwner(start.path, 1, optionsRef.current.owners) !== 'owner' && dismiss.can()) {
+          if (dismiss && isDragDown(mx, my) && !textSelected() && sidewaysOwner(start.path, 1, optionsRef.current.owners, optionsRef.current.frees) !== 'owner' && dismiss.can()) {
             mode = 'dismiss';
             pick('dismiss', 1);
           } else {
@@ -397,7 +399,7 @@ export function useSwipeStep(area: RefObject<HTMLElement | null>, options: Swipe
             return;
           }
         } else {
-          if (textSelected() || sidewaysOwner(start.path, swipeDirOf(mx), optionsRef.current.owners) || keeps?.(swipeDirOf(mx))) {
+          if (textSelected() || sidewaysOwner(start.path, swipeDirOf(mx), optionsRef.current.owners, optionsRef.current.frees) || keeps?.(swipeDirOf(mx))) {
             mode = 'native';
             return;
           }

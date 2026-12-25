@@ -6,31 +6,25 @@
  * Nesting: .ib-rxm (placed over the icon's corner, never moves) > .ib-rxm-l (a layer: arrival, the answered pop,
  * the extra pop) > .ib-rxm-jump > .ib-rxm-a > .ib-rxm-b (the body's beats) > shape, .ib-rxm-arc, .ib-rxm-ga >
  * .ib-rxm-gb > .ib-rxm-g (the glyph, lagging, with its kind's character). Last, .ib-rxm-hit: still and empty, the
- * only part the pointer can reach, and only in the sidebar (the mark's own tooltip), a row's agent tiles and a
- * thread's session pile (what holds them says the state); a press on it is its row's. Anywhere else .ib-mk-hit, its
- * icon's, covers the icon and the mark: one target, one tooltip (icons.tsx).
+ * only part the pointer can reach, and only in the sidebar (the mark's own tooltip); a press on it is its row's. At
+ * the top of a thread .ib-mk-hit, its icon's, covers the icon and the mark: one target, one tooltip (icons.tsx).
  *
- * Z-order: the mark is above every tile of its pile (z-index 6); a pile with a mark isolates, and so does a lone
- * icon's box, so no mark rises over anything outside its icon or pile (a sticky bar, a menu). No tile gets a
- * transform or will-change (they would trap the mark under the next tile).
+ * Z-order: an icon with a mark isolates, so no mark rises over anything outside its icon (a sticky bar, a menu).
  */
 .ib-mk:has(> .ib-rxm) { position: relative; }
-:is(.ib-atiles, .ib-ss-pile):has(.ib-rxm),
-.ib-mk:has(> .ib-rxm):not(:is(.ib-atiles, .ib-ss-pile) .ib-mk),
+.ib-mk:has(> .ib-rxm),
 .am-btn:has(> .ib-rxm) { isolation: isolate; }
 .ib-rxm {
   position: absolute; z-index: 6; pointer-events: none; overflow: visible;
-  right: calc(var(--rx-r, -3px) - var(--rx-dx, 0px));
+  right: var(--rx-r, -3px);
   --rx-halo: var(--card);
 }
 .ib-rxm-hit { position: absolute; inset: 0; }
-:is(.am-btn, .ib-atiles, .ib-ss-pile) .ib-rxm-hit { pointer-events: auto; }
+.am-btn .ib-rxm-hit { pointer-events: auto; }
 /* The icon's box, and a second box over the mark past its corner only (rexMarkOffsets: at most 3 px right, 6.5 px
    down; rexMarkDiameter: at most three quarters of the icon), so nothing below the rest of the icon is taken. */
 .ib-mk-hit { position: absolute; inset: 0; z-index: 8; }
 .ib-mk-hit::after { content: ""; position: absolute; right: -3px; bottom: -7px; width: 75%; height: 75%; }
-/* A waiting mark rises above its pile's other marks (it gathers on the corner, over the last tile's own). */
-.ib-rxm[data-rx-wait] { z-index: 7; }
 .ib-rxm svg { display: block; overflow: visible; }
 .ib-rxm-l, .ib-rxm-jump, .ib-rxm-a, .ib-rxm-b, .ib-rxm-arc, .ib-rxm-ga, .ib-rxm-gb { position: absolute; inset: 0; }
 .ib-rxm-l { inset: auto; }

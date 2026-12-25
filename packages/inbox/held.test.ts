@@ -264,6 +264,21 @@ test('an archive undone on another computer: the row that left the open list is 
   expect(read(sections(at('c', '2026-12-25T10:09:00Z', 'agent'), a, b))).toEqual(['a b', 1]);
 });
 
+test("a New message the person sent in another window or on a linked computer is in the open list at once; an agent's new thread waits", () => {
+  const at = (id: string, last_at: string, by: 'agent' | 'person', more: Partial<InboxListRow> = {}) => ({ ...row(id, 'harbor', last_at, by), section: 'waiting', ...more }) as InboxListRow;
+  const a = at('a', '2026-12-25T10:00:00Z', 'agent');
+  const mine = at('mine', '2026-12-25T10:05:00Z', 'person');
+  const theirs = at('theirs', '2026-12-25T10:06:00Z', 'agent');
+  const answered = at('answered', '2026-12-25T10:07:00Z', 'agent', { last_agent_at: '2026-12-25T10:07:00Z', sent: null });
+  const asleep = at('asleep', '2026-12-25T10:04:00Z', 'person', { snoozed: { until: '2026-12-26T10:00:00Z' } as InboxListRow['snoozed'] });
+  const band = (...threads: InboxListRow[]): InboxListSection => ({ id: 'snoozed', label: 'Snoozed', threads });
+  const shown = [...sections(a), band()];
+  const latest = [...sections(answered, theirs, mine, a), band(asleep)];
+  const next = shownAfter(shown, latest, { adopt: false, keep: null, open: null, ...createLeftRows().read(shown, latest, null) });
+  expect(next.map((s) => s.threads.map((r) => r.thread_id))).toEqual([['mine', 'a'], []]);
+  expect(heldNotice(next, latest).count).toBe(2);
+});
+
 describe('goneRows', () => {
   // The failure this guards: a thread archived in another window, on the phone or by its agent stayed on screen
   // here until the list settled; or the open thread's row vanished under the reader.

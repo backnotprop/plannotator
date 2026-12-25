@@ -117,11 +117,11 @@ const runtimes: Array<{ name: string; start: () => Promise<RunningReview> }> = [
   },
 ];
 
-async function postFeedback(url: string, annotations: readonly unknown[]) {
+async function postFeedback(url: string, annotations: readonly unknown[], extra: Record<string, unknown> = {}) {
   return fetch(`${url}/api/feedback`, {
     method: "POST",
     headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ approved: false, feedback: FEEDBACK, annotations }),
+    body: JSON.stringify({ approved: false, feedback: FEEDBACK, annotations, ...extra }),
   });
 }
 
@@ -146,6 +146,32 @@ for (const runtime of runtimes) {
       } finally {
         server.stop();
       }
+    });
+
+    test("PR description and PR comment notes reach the decision as their own lists, or not at all", async () => {
+      const descriptionAnnotations = [{ id: "d1", type: "COMMENT", text: "Why?", originalText: "a parser", createdA: 1 }];
+      const commentAnnotations = [{ id: "n1", commentId: "IC_1", commentUrl: "https://github.com/acme/widgets/pull/7#issuecomment-1", commentAuthor: "ada", commentBody: "Null?", text: "Answer it.", createdAt: 2 }];
+      const decide = async (extra: Record<string, unknown>) => {
+        useTempDataDir();
+        const server = await runtime.start();
+        try {
+          const decision = server.waitForDecision();
+          expect((await postFeedback(server.url, [LINE_COMMENT], extra)).status).toBe(200);
+          return await decision;
+        } finally {
+          server.stop();
+        }
+      };
+
+      expect(await decide({ descriptionAnnotations, commentAnnotations })).toMatchObject({
+        feedback: FEEDBACK,
+        annotations: [LINE_COMMENT],
+        descriptionAnnotations,
+        commentAnnotations,
+      });
+      const without = await decide({ descriptionAnnotations: [], commentAnnotations: "n1" });
+      expect("descriptionAnnotations" in without).toBe(false);
+      expect("commentAnnotations" in without).toBe(false);
     });
 
     test("a note-carrying submission archives as a feedback decision that counts the note", async () => {

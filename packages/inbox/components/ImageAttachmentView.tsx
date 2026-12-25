@@ -27,10 +27,11 @@ import { useAskAgain } from '../askAgain';
 import { InboxComposerField } from './ComposerField';
 import { isImagePin, parseImageRegion } from '@plannotator/core/image-region';
 import type { ZoomSize, ZoomViewport } from '@plannotator/ui/components/imageZoom';
+import { whenIdle } from '../fileStage';
 import { lazyPart, usePartReady } from '../lazyParts';
 import { CommentPinIcon } from '@plannotator/ui/components/CommentPinIcon';
 
-/** The pins and boxes on the picture, loaded on its first use (or a picture that has one), drawn at once when in. */
+/** The pins and boxes on the picture, fetched while idle once a picture shows, or on first use, and drawn at once when in. */
 const Boxes = lazyPart(() => import('./imageBoxes'));
 
 /** A fresh annotation id. */
@@ -207,6 +208,8 @@ export function ImageAttachmentView({
   const [boxView, setBoxView] = useState<{ view: ZoomViewport; stage: ZoomSize; eased: boolean } | null>(null);
   const boxed = annotations.some((a) => a.imageRegion != null);
   const boxesReady = usePartReady(Boxes, boxing || boxed);
+  const spots = !readOnly && natural !== null;
+  useEffect(() => (spots && !Boxes.isLoaded() ? whenIdle(() => void Boxes.preload().catch(() => {})) : undefined), [spots]);
   const boxingRef = useRef(boxing);
   boxingRef.current = boxing;
   // The stage's viewport, kept without a render until boxes are drawn (every pan and zoom reports one).
@@ -652,7 +655,7 @@ export function ImageAttachmentView({
               wheelHint={wheelHint}
               onImageLoad={setNatural}
               onImageError={() => setFailed(true)}
-              drawing={boxing && boxesReady}
+              drawing={boxing}
               onDraw={
                 boxing
                   ? (draw) => {

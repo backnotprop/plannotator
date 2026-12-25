@@ -97,7 +97,7 @@ const DecisionRow = memo(function DecisionRow({
     <li hidden={hidden} className="ib-ad-row" data-removed={removed ? '' : undefined}>
       <div className="ib-ad-meta">
         <span className="ib-ad-who">
-          <HostMark host={row.agent.host} agent={row.agent.session} noStatus />
+          <HostMark host={row.agent.host} agent={row.agent.session} />
           <bdi>{name}</bdi>
         </span>
         {row.coordinator && name !== 'Coordinator' && <span>Coordinator</span>}

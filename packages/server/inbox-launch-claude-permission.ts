@@ -303,8 +303,11 @@ export function createLaunchPermissions(options: LaunchPermissionContext & { hol
         // on nothing (inbox-run-line's rule), so its still-open question is stale and withdrawn as a question no hook
         // holds is, however the hook keeps calling. An ended hook (the person answered in Terminal) goes on to the rule below.
         if (lease.holding > 0) {
-          // A subagent in the background waits on its own prompt while the session is idle: its card stays.
-          if (!lease.agent && t >= lease.askedAt + HOST_SETTLE_MS && options.sessionIdle?.(root.launch!.id) === true) questions.withdraw(messageId, lease.safety && t >= refusedAround(lease) ? INBOX_PERMISSION_TIMED_OUT : INBOX_PERMISSION_NO_LONGER_WAITING);
+          // A subagent in the background waits on its own prompt while the session is idle: its card stays until that subagent ends.
+          if (lease.agent) {
+            const endedAt = options.subagentEndedAt?.(root.launch!.id, lease.agent) ?? null;
+            if (endedAt !== null && endedAt > lease.askedAt) questions.withdraw(messageId, INBOX_PERMISSION_NO_LONGER_WAITING);
+          } else if (t >= lease.askedAt + HOST_SETTLE_MS && options.sessionIdle?.(root.launch!.id) === true) questions.withdraw(messageId, lease.safety && t >= refusedAround(lease) ? INBOX_PERMISSION_TIMED_OUT : INBOX_PERMISSION_NO_LONGER_WAITING);
           continue;
         }
         const state = options.host.stateOf(root.launch!.session_ref);
