@@ -154,4 +154,26 @@ describeDom("annotate: config files as code", () => {
     expect(documentCode()?.textContent).toBe(TOML);
     expect([...(documentCode()?.classList ?? [])].some((name) => name.startsWith("language-"))).toBe(false);
   });
+
+  test("displayOptions.codeOverflow wrap clears data-keep-layout so aligned YAML/TSV code documents wrap (#6138)", async () => {
+    const alignedYaml = 'key: "a very long value"  # aligned comment\n';
+    await mount({
+      ...annotatePlan("code", "/tmp/data.yaml"),
+      plan: alignedYaml,
+      serverConfig: { displayOptions: { codeOverflow: "scroll" } },
+    });
+    expect(documentCode()?.hasAttribute("data-keep-layout")).toBe(true);
+
+    await act(async () => { root?.unmount(); });
+    root = null;
+    host?.remove();
+    host = null;
+
+    await mount({
+      ...annotatePlan("code", "/tmp/data.yaml"),
+      plan: alignedYaml,
+      serverConfig: { displayOptions: { codeOverflow: "wrap" } },
+    });
+    expect(documentCode()?.hasAttribute("data-keep-layout")).toBe(false);
+  });
 });

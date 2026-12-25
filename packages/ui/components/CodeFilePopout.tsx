@@ -7,6 +7,7 @@ import { basenameFromPath } from '@plannotator/core/source-save';
 import { PopoutDialog } from './PopoutDialog';
 import { holdsImeEscape, isCommentSubmitKey } from '../utils/commentSubmitKey';
 import { useConfigValue } from '../config/useConfig';
+import { configStore } from '../config/configStore';
 import { extendThemeSwitch, useTheme } from './ThemeProvider';
 import { CommentPopover, type CommentExtraAction } from './CommentPopover';
 import { ImageThumbnail } from './ImageThumbnail';
@@ -48,6 +49,8 @@ interface CodeFilePopoutProps {
   onDeleteAnnotation?: (id: string) => void;
   onSelectAnnotation?: (id: string | null) => void;
   container?: HTMLElement | null;
+  /** Override line overflow (`'scroll'` or `'wrap'`). Omit to follow the `codeOverflow` setting. */
+  overflow?: 'scroll' | 'wrap';
   /** A host's control in the header, before the line count (Shape's "open in"). */
   headerAction?: React.ReactNode;
 }
@@ -1340,9 +1343,12 @@ export const CodeFilePopout: React.FC<CodeFilePopoutProps> = ({
   onDeleteAnnotation,
   onSelectAnnotation,
   container,
+  overflow,
   headerAction,
 }) => {
   const [copied, setCopied] = useState(false);
+  const configuredOverflow = useConfigValue('codeOverflow');
+  const effectiveOverflow = overflow ?? configuredOverflow;
 
   const displayName = basenameFromPath(filepath);
   const relativePath = normalizeBrowserPath(filepath).replace(/.*\/(?=.*\/)/, '');
@@ -1410,6 +1416,23 @@ export const CodeFilePopout: React.FC<CodeFilePopoutProps> = ({
           <span className="text-xs text-muted-foreground tabular-nums">
             {lineCount} lines
           </span>
+          {overflow === undefined && (
+            <button
+              type="button"
+              onClick={() => configStore.set('codeOverflow', effectiveOverflow === 'wrap' ? 'scroll' : 'wrap')}
+              aria-pressed={effectiveOverflow === 'wrap'}
+              title={effectiveOverflow === 'wrap' ? 'Disable line wrap' : 'Wrap long lines'}
+              className={`p-1.5 rounded-md transition-colors ${
+                effectiveOverflow === 'wrap'
+                  ? 'bg-muted text-foreground'
+                  : 'text-muted-foreground hover:bg-muted hover:text-foreground'
+              }`}
+            >
+              <svg className="w-4 h-4" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={2}>
+                <path strokeLinecap="round" strokeLinejoin="round" d="M3 6h18M3 12h15a3 3 0 110 6h-4m0 0l2-2m-2 2l2 2M3 18h7" />
+              </svg>
+            </button>
+          )}
           <button
             onClick={handleCopy}
             title={copied ? 'Copied!' : 'Copy file contents'}
@@ -1438,6 +1461,7 @@ export const CodeFilePopout: React.FC<CodeFilePopoutProps> = ({
         lineEnd={lineEnd}
         revealKey={revealKey}
         prerenderedHTML={prerenderedHTML}
+        overflow={effectiveOverflow}
         annotations={annotations}
         selectedAnnotationId={selectedAnnotationId}
         onAddAnnotation={onAddAnnotation}

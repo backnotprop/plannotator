@@ -387,6 +387,26 @@ export const SETTINGS = {
   },
 
   /**
+   * Line overflow in code views (annotate code documents, code file popout,
+   * and aligned code blocks): `'scroll'` (default) keeps horizontal scrolling;
+   * `'wrap'` soft-wraps long lines. Synced to config.json (`displayOptions.codeOverflow`).
+   */
+  codeOverflow: {
+    defaultValue: 'scroll' as 'scroll' | 'wrap',
+    fromCookie: () => {
+      const v = storage.getItem('plannotator-code-overflow');
+      return v === 'scroll' || v === 'wrap' ? v : undefined;
+    },
+    toCookie: (v: 'scroll' | 'wrap') => storage.setItem('plannotator-code-overflow', v),
+    serverKey: 'displayOptions',
+    fromServer: (sc: Record<string, unknown>) => {
+      const v = displayOption(sc, 'codeOverflow');
+      return v === 'scroll' || v === 'wrap' ? v : undefined;
+    },
+    toServer: (v: 'scroll' | 'wrap') => ({ displayOptions: { codeOverflow: v } }),
+  },
+
+  /**
    * Show each rendered block's source lines in plan review and annotate
    * (#1650). Default OFF: today's document with no gutter. Cookie-only, like
    * Text size and Document font. `42` for one line, `42–45` for a span.

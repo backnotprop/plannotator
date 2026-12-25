@@ -39,6 +39,7 @@ const LEAVES = [
   { name: 'taterMode', field: 'taterMode', value: true, bad: ['true', 1] },
   { name: 'inputMethod', field: 'inputMethod', value: 'pinpoint', bad: ['click', true] },
   { name: 'htmlAnnotateOnStartup', field: 'htmlAnnotateOnStartup', value: false, bad: ['false', 0] },
+  { name: 'codeOverflow', field: 'codeOverflow', value: 'wrap', bad: ['auto', true, 1] },
 ] as const;
 
 type LeafName = (typeof LEAVES)[number]['name'];

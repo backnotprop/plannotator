@@ -139,4 +139,6 @@ export interface DisplayOptions {
   htmlAnnotateOnStartup?: boolean;
   /** Markdown selection mode: 'drag' (shown as Select) or 'pinpoint'. */
   inputMethod?: string;
+  /** Line overflow in code views (annotate code files and code popout): 'scroll' (default) or 'wrap'. */
+  codeOverflow?: 'scroll' | 'wrap';
 }

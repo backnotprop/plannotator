@@ -11,6 +11,7 @@ import { parseMarkdownToBlocks, computeListIndices } from "../../utils/parser";
 import { applyHighlight, codeBlockClassName, codeBlockKeepsLayout, ensureHighlight, highlightToRuns, type HighlightRun } from "../../utils/codeHighlight";
 import { chunkSegments, codeSegmentsToHtml, wordDiffSegments } from "../../utils/codeDiffSegments";
 import { useFenceTheme } from "../../hooks/useFenceTheme";
+import { useConfigValue } from "../../config/useConfig";
 import { ListItemBody } from "../ListItemBody";
 import { SourceLikeInlineContext } from "../InlineMarkdown";
 import { BlockquoteBlock, BLOCKQUOTE_CLASS_NAME } from "../blocks/BlockquoteBlock";
@@ -1086,6 +1087,7 @@ const SimpleBlockRenderer: React.FC<{ block: Block; orderedIndex?: number | null
 const SimpleCodeBlock: React.FC<{ block: Block }> = ({ block }) => {
   const codeRef = useRef<HTMLElement>(null);
   const fenceTheme = useFenceTheme();
+  const codeOverflow = useConfigValue('codeOverflow');
 
   useEffect(() => {
     if (codeRef.current) {
@@ -1101,7 +1103,7 @@ const SimpleCodeBlock: React.FC<{ block: Block }> = ({ block }) => {
         <code
           ref={codeRef}
           className={codeBlockClassName(block.language)}
-          data-keep-layout={codeBlockKeepsLayout(block.content) ? "" : undefined}
+          data-keep-layout={codeOverflow !== 'wrap' && codeBlockKeepsLayout(block.content) ? "" : undefined}
         >
           {block.content}
         </code>
