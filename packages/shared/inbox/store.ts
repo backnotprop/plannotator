@@ -481,6 +481,8 @@ export interface InboxReplyInput {
   review_batch?: InboxReviewBatch;
   questions?: InboxAnswerEntry[];
   idempotency_key: string;
+  /** Sent from a card outside the thread: a look only as far as the message it answers (`InboxMessage.read_to`). */
+  from_card?: boolean;
   /** `to` takes the place of a session the server read as ended (`InboxMessage.took_over`). */
   took_over?: boolean;
   /** The new session this reply starts (`to` is its placeholder, `{ agent, launch:<id> }`); the server's `prepare` made it. */
@@ -930,7 +932,7 @@ export function normalizeInboxTags(value: unknown, owner: string | null): InboxT
 }
 
 /**
- * The person's reply is a look at everything before it. Not a look: a reply taken back, the Inbox's own notes, an
+ * The person's reply is a look at everything before it (from a card, `read_to`). Not a look: a reply taken back, the Inbox's own notes, an
  * action item's report, a routine's run divider (an earlier run's result stays new), what a page sent.
  */
 const isPersonLook = (message: InboxMessage) =>
@@ -3917,6 +3919,11 @@ export class InboxStore {
     return this.messageSeq.get(id) ?? null;
   }
 
+  /** How far a reply of the person's is a look: everything before it, or the message its card showed (`read_to`). */
+  private lookSeq(message: InboxMessage): number {
+    return this.messageSeq.get(message.read_to ?? message.id) ?? 0;
+  }
+
   /** Whether the store holds the message, from the record directory: no message is read. */
   hasMessage(id: string): boolean {
     return this.records.find("message", id) >= 0;
@@ -4889,7 +4896,7 @@ export class InboxStore {
         superMeta = message.super_event;
         superEventCount += Math.max(1, message.super_event.count ?? 1);
       }
-      if (isPersonLook(message)) lastPersonSeq = seqOf(message);
+      if (isPersonLook(message)) lastPersonSeq = Math.max(lastPersonSeq, this.lookSeq(message));
       if (message.author.kind === "agent") lastAgentAt = message.created_at;
       if (waitingSince === null || (askingStates && message.author.kind === "agent")) {
         const questions = this.questionsOf(message.id);
@@ -4897,7 +4904,6 @@ export class InboxStore {
         if (askingStates && message.author.kind === "agent") askingStates.set(message.id, questions.map((q) => q.state));
       }
     }
-    // A reply of the person's is a look at everything before it.
     const seenSeq = Math.max(root.person_seen_seq ?? 0, lastPersonSeq);
     const unseen = messages.filter((m) => m.author.kind === "agent" && seqOf(m) > seenSeq && !m.alert_held_until).length;
     // A reply that tags agents is read for each recipient by its own delivery:
@@ -6051,7 +6057,7 @@ export class InboxStore {
     for (const message of members) {
       const seq = this.messageSeq.get(message.id) ?? 0;
       if (message.author.kind === "agent") latestAgent = Math.max(latestAgent, seq);
-      else if (isPersonLook(message)) lastPerson = Math.max(lastPerson, seq);
+      else if (isPersonLook(message)) lastPerson = Math.max(lastPerson, this.lookSeq(message));
     }
     const wrote = latestAgent > 0 && lastPerson < latestAgent && (root.person_seen_seq ?? 0) >= latestAgent;
     // Every agent message but the latest stays looked at.
@@ -7498,7 +7504,7 @@ export class InboxStore {
       const message = this.messages.get(id);
       if (message?.author.kind === "agent") {
         if (throughSeq === undefined || seq <= throughSeq) latestAgent = Math.max(latestAgent, seq);
-      } else if (message && isPersonLook(message)) seen = Math.max(seen, seq);
+      } else if (message && isPersonLook(message)) seen = Math.max(seen, this.lookSeq(message));
     }
     if (latestAgent > seen) {
       const at = this.stamp();
@@ -9411,6 +9417,7 @@ export class InboxStore {
       ...(reviewCommentsOf.length > 0 ? { review_comments_of: reviewCommentsOf } : {}),
       ...(quoted ? { quote: quoted.quote } : {}),
       ...(passedOn ? { passed_on: true as const } : {}),
+      ...(input.from_card === true ? { read_to: message.id } : {}),
       ...(input.goal_key ? { goal_key: input.goal_key } : {}),
       ...(input.review_anchor ? { review_anchor: input.review_anchor } : {}),
       ...(input.review_batch ? { review_batch: input.review_batch } : {}),

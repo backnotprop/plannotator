@@ -178,6 +178,27 @@ describe("a Codex thread T3 Code runs", () => {
     expect(w.store.handover.handedTo(IN_T3)).toEqual([]);
   });
 
+  test("sent to the Codex and to the T3 thread that runs it: one T3 turn, both delivered, whichever wake looks first", async () => {
+    for (const [first, to] of [["codex", "codex"], ["t3", "codex"], ["codex", "t3"], ["t3", "t3"]] as const) {
+      const w = world();
+      const codex = { host: "codex", session: IN_T3 };
+      const itself = { host: "t3", session: T3_THREAD };
+      const asked = w.ask(IN_T3, "Codex from T3");
+      w.ask(T3_THREAD, "Claude in T3", "t3");
+      const [owner, tag] = to === "codex" ? [codex, itself] : [itself, codex];
+      const reply = w.store.sendReply(asked.id, { words: "Go on.", idempotency_key: "k1", to: owner, tags: [{ ...tag, wakes: true }] }).reply!;
+      const codexWake = w.startCodex();
+      const started = first === "codex" ? (await codexWake.sweep(), [codexWake, w.startT3()]) : [w.startT3(), codexWake];
+      for (let i = 0; i < 4; i++) {
+        for (const wake of started) await wake.sweep();
+        w.clock.now += 1_500;
+      }
+      expect(w.turnsOf(T3_THREAD), `${first} first, to ${to}`).toEqual([reply.id]);
+      const now = w.store.message(reply.id)!;
+      expect([now.delivery?.state, now.tags?.[0]?.delivery?.state]).toEqual(["delivered", "delivered"]);
+    }
+  });
+
   test("T3 closed: nothing is run, the reply says so, and it goes in within seconds of T3 starting", async () => {
     const w = world();
     w.t3!.setState("down");

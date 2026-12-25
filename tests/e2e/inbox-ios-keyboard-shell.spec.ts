@@ -65,7 +65,7 @@ const PNG = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR
 const PARAGRAPH =
   'The checkout keeps its sticky footer on phones, but the promo field moves under the order summary so the total ' +
   'never jumps when the field opens. Every step was checked at 320, 375 and 430 px, light and dark.';
-/** Column-aligned (two spaces between columns), so the block keeps its layout and scrolls sideways (ui's codeBlockKeepsLayout). */
+/** Column-aligned (two spaces between columns), so its rows stay whole and the block scrolls sideways (ui's alignedColumns). */
 const WIDE_LINE = [
   'breakpoints  width  footer  promo field                         total jumps  checked',
   'phone-s      320    sticky  under the order summary, collapsed  never        light and dark',

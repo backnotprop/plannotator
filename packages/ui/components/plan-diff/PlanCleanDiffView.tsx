@@ -8,7 +8,7 @@
 
 import React, { useEffect, useRef, useState, useCallback, createContext, useContext, useMemo } from "react";
 import { parseMarkdownToBlocks, computeListIndices } from "../../utils/parser";
-import { applyHighlight, codeBlockClassName, codeBlockKeepsLayout, ensureHighlight, highlightToRuns, type HighlightRun } from "../../utils/codeHighlight";
+import { applyHighlight, codeBlockClassName, codeBlockStyle, ensureHighlight, highlightToRuns, type HighlightRun } from "../../utils/codeHighlight";
 import { chunkSegments, codeSegmentsToHtml, wordDiffSegments } from "../../utils/codeDiffSegments";
 import { useFenceTheme } from "../../hooks/useFenceTheme";
 import { ListItemBody } from "../ListItemBody";
@@ -1086,6 +1086,7 @@ const SimpleBlockRenderer: React.FC<{ block: Block; orderedIndex?: number | null
 const SimpleCodeBlock: React.FC<{ block: Block }> = ({ block }) => {
   const codeRef = useRef<HTMLElement>(null);
   const fenceTheme = useFenceTheme();
+  const codeStyle = useMemo(() => codeBlockStyle(block.content), [block.content]);
 
   useEffect(() => {
     if (codeRef.current) {
@@ -1101,7 +1102,7 @@ const SimpleCodeBlock: React.FC<{ block: Block }> = ({ block }) => {
         <code
           ref={codeRef}
           className={codeBlockClassName(block.language)}
-          data-keep-layout={codeBlockKeepsLayout(block.content) ? "" : undefined}
+          style={codeStyle}
         >
           {block.content}
         </code>

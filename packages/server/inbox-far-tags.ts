@@ -24,7 +24,7 @@ import { INBOX_CLOUD_HOSTS, isInboxCloudSession } from "@plannotator/core/inbox-
 import type { InboxReplyCommand } from "@plannotator/shared/inbox/connection";
 import { InboxError } from "@plannotator/shared/inbox/schema";
 import type { InboxStore } from "@plannotator/shared/inbox/store";
-import { INBOX_SESSION_ID_PATTERN, inboxHostName, isInboxId, type InboxTag, isPersonAuthor } from "@plannotator/core/inbox-types";
+import { INBOX_SESSION_ID_PATTERN, INBOX_T3_HOST, inboxHostName, isInboxId, type InboxTag, isPersonAuthor } from "@plannotator/core/inbox-types";
 import type { OutboxEntry } from "./inbox-outbox";
 import type { PeerLink } from "./inbox-peer-link";
 import type { InboxTaggableSession } from "./inbox-tags";
@@ -271,7 +271,8 @@ export function createInboxFarTags(deps: FarTagsDeps) {
   const onPersonMessage = (record: InboxMessage) => {
     // An agent's words in a ghost thread go to its far members as a person's do (Swarm, store.ts `isGhostSay`).
     if (!isPersonAuthor(record.author) && !store.isGhostSay(record)) return;
-    const members = store.farSessions(record.thread_id);
+    // A T3 Code thread before a Codex it may run: that computer then knows the words reach the thread itself, once.
+    const members = [...store.farSessions(record.thread_id)].sort(([, a], [, b]) => Number(b.host === INBOX_T3_HOST) - Number(a.host === INBOX_T3_HOST));
     for (const [session, member] of members) {
       // This reply's own change after its wake went: taken back (not handed there), or Send now (into the running turn).
       const first = deps.heldWrite(farWakeKey(record.id, session));
