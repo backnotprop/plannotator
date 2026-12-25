@@ -172,6 +172,9 @@ test('the hover card says where and when from what the window has, and leaves ou
   // Before it connects, its row's host is still the person's agent: never "Claude Code (Claude Code · opus)".
   const early = agent('lch_t3b', { host: 'claude-code', launch: { id: 'lch_t3b', thread_id: 't3b', t3: true, inner: { provider: 'claudeAgent', model: 'opus', agent: 'Claude Code' } } });
   expect(agentCardFacts({ agent: early, machine: MAC, name: 'Checkout page', thread: null }, view(MAC, 'MacBook'), now)).toMatchObject({ kind: 'T3 Code · Claude Code · opus', where: 'billing-svc · MacBook', runs: null });
+  // One the person started in T3, as T3 says it now; a Codex T3 runs reads the same way.
+  expect(agentCardFacts({ agent: agent('t3-own', { host: 't3', in_t3: { agent: 'claude-code', name: 'Claude Code' }, model: 'claude-opus-5-5', effort: 'high' }), machine: MAC, name: 'x', thread: null }, view(MAC, 'MacBook'), now)).toMatchObject({ kind: 'T3 Code · Claude Code · Opus 5.5 · high', runs: null });
+  expect(agentCardFacts({ agent: agent('cx', { host: 'codex', in_t3: { agent: 'codex', name: 'Codex' }, runs_in: { in: 'terminal' } }), machine: null, name: 'x', thread: null }, null, now)).toMatchObject({ kind: 'T3 Code · Codex', runs: null });
   // An Orca chat the Inbox started on the person's model: Orca is where it runs, never "Claude Code (Claude Code · opus)".
   const orca = agent('lch_orca', { host: 'claude-code', launch: { id: 'lch_orca', thread_id: 'orca', orca: true, inner: { provider: 'claude', model: 'opus', agent: 'Claude Code' } } });
   expect(agentCardFacts({ agent: orca, machine: MAC, name: 'Checkout page', thread: null }, view(MAC, 'MacBook'), now)).toMatchObject({ kind: 'Orca · Claude Code · opus', where: 'billing-svc · MacBook', runs: null });

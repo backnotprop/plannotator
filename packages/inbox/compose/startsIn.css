@@ -9,8 +9,6 @@
 .ib-cp-sinbtn > .ib-cp-sinq { flex: none; }
 .ib-cp-sinbtn > .ib-cp-sinn { min-width: 0; overflow: hidden; text-overflow: ellipsis; color: var(--foreground); }
 .ib-cp-sinbtn > .ib-cp-sinlogo { width: 15px; height: 15px; color: var(--foreground); }
-/* Room beside Send: Delete draft gives way first (the foot never wraps). */
-.ib-cp-foot:has(> .ib-cp-sinbtn, > .ib-cp-runsin) > .ib-cp-del { flex: 0 4 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 /* A running session's place, where the button would be: plain words, no control. */
 .ib-cp-runsin { flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--muted-foreground); font-size: var(--ib-fs-13-5, 13.5px); }
 /* While the mic's line is up, the foot is the mic's. */

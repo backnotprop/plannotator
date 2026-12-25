@@ -290,6 +290,7 @@ function agentRunsWords(agent: InboxAgent, host: string): string | null {
   const cloud = agentCloudOf(agent);
   if (cloud) return cloud === 'cloud' ? 'In the cloud' : CLOUD_WORDS[cloud];
   if (agent.place?.line) return agent.place.line;
+  if (agent.in_t3) return null;
   const { launch } = agent;
   const runs = agent.runs_in ?? (launch?.t3 ? { in: 't3' as const } : launch?.orca ? { in: 'orca' as const } : launch?.rex ? { in: 'rex' as const } : null);
   if (runs && runs.in !== 'background') return host.startsWith(inboxRunsInWords(runs)) ? null : `In ${inboxRunsInWords(runs)}`;
@@ -302,13 +303,14 @@ const CLOUD_WORDS = { boat: 'On boat', conductor: 'On Conductor' } as const;
 /** `marked`: what its status mark says, where its state does not (AgentTip.tsx `markWords`). */
 export function agentFacts(entry: Pick<AgentEntry, 'agent' | 'name'>, machine: MachineView | null, now: Date = new Date(), marked: string | null = null): AgentFacts {
   const { agent } = entry;
-  // An agent the Inbox started in T3 Code: the agent and model T3 runs its thread on ("T3 Code · Codex · gpt-5.5").
+  // An agent T3 Code or Orca runs: the app, then the agent and model it runs on ("T3 Code · Codex · gpt-5.5"). T3 says it
+  // for any thread of its own (`in_t3`); a launch before that, whose host is still the person's agent, by its `inner`.
   const inner = agent.launch?.inner;
-  // Before the thread connects its host is still the person's agent: T3 Code is where it runs, so it says T3 Code.
   const hostName = agentHostName(agent.host, agent.runtime);
-  const host = inner?.agent ? (agent.launch?.t3 ? 'T3 Code' : agent.launch?.orca ? 'Orca' : hostName) : hostName;
+  const inApp = agent.in_t3?.name ?? inner?.agent ?? null;
+  const host = agent.in_t3 || (inApp && agent.launch?.t3) ? 'T3 Code' : inApp && agent.launch?.orca ? 'Orca' : hostName;
   const runs = agent.live ? (agent.model ?? inner?.model) : null;
-  const model = runs ? joined(modelName(runs), agent.live ? agent.effort : null) : null;
+  const model = runs ? joined(modelName(runs), agent.effort) : null;
   const away = machine && isAway(machine) ? awayLine(machine, now) : null;
   const state =
     away ??
@@ -320,7 +322,7 @@ export function agentFacts(entry: Pick<AgentEntry, 'agent' | 'name'>, machine: M
       : (marked ?? (agent.state === 'working' ? 'Working' : agent.state === 'idle' ? (agent.turns_unknown ? null : 'Idle') : 'Ended')));
   return {
     title: entry.name,
-    kind: joined(host === entry.name ? null : host, inner?.agent, model),
+    kind: joined(host === entry.name ? null : host, inApp === entry.name ? null : inApp, model),
     // A cloud agent does not run on the machine it is paired to: no machine name.
     where: joined(agent.project?.name === entry.name ? null : agent.project?.name, isCloudAgent(agent) ? null : machine?.name),
     runs: agentRunsWords(agent, host),
