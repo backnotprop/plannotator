@@ -5416,6 +5416,9 @@
         "session_ended": {
           "type": "boolean"
         },
+        "decide_key": {
+          "type": "string"
+        },
         "unread": {
           "type": "boolean"
         },

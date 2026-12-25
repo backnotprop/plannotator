@@ -2734,6 +2734,8 @@ export interface InboxDecisionsModel {
    * an older Inbox, which answers every decision.
    */
   counts?: Record<string, number>;
+  /** A linked computer that is online did not answer in time: its part is what it last gave. Read again. */
+  behind?: boolean;
 }
 
 /** Workspaces' `NotificationQuestionSummary`: a row's questions, summed. */
@@ -2948,6 +2950,11 @@ export interface InboxListRow extends InboxThreadSummary {
    * host that can tell: a waking connection, not heard from past the grace). Never in Quiet. Absent otherwise.
    */
   session_ended?: boolean;
+  /**
+   * Moves when a decision of the thread moves, in anything its card shows; "" when none waits. A window reads
+   * `/decisions` again only for this. Absent with no question, and from an older Inbox.
+   */
+  decide_key?: string;
   /**
    * Waiting on the person or new to them: drawn bold. Not for a row in New only
    * for the person's own unsent words or comments (`unsent`).

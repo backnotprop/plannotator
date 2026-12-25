@@ -1,5 +1,6 @@
 import type { InboxListRow, InboxListSection } from '@plannotator/core/inbox-types';
 import { inboxApi } from './api';
+import { heldCopy, madeOrHeld } from './outboxReceipt';
 import { archivedRowPatch, shownRowOf } from './rowActions';
 import type { ArchiveLeave } from './archiveLeave';
 import type { RowWrites } from './data/actions/rows';
@@ -34,8 +35,9 @@ export function archiveWrites(host: ArchiveHost) {
     // Drawn as pressed before the write answers (rowActions.ts: a Pinned row reads Archived at once); the list's row leaves now.
     const drawing = next ? rowWrites.draw(threadId, { patch: archivedRowPatch(before ?? shownRowOf(shownRef.current, threadId), new Date().toISOString()) }) : null;
     const drawnBefore = next ? leave.leave([threadId]) : null;
+    let held: string | null;
     try {
-      await inboxApi.resolve(rootId, next);
+      held = await madeOrHeld(inboxApi.resolve(rootId, next));
     } catch (cause) {
       // A write that fails puts the row back where it was.
       if (next) {
@@ -62,9 +64,7 @@ export function archiveWrites(host: ArchiveHost) {
     const detail = threadId !== open && before ? `“${before.subject ?? '(no subject)'}”` : undefined;
     const snoozed = before?.snoozed;
     showToast({
-      icon: 'archive',
-      lead: 'Archived',
-      ...(detail ? { detail } : {}),
+      ...heldCopy({ icon: 'archive', lead: 'Archived', ...(detail ? { detail } : {}) }, held),
       // Archive ended the snooze: Undo unarchives first, since an archived thread takes
       // none, then puts the row back where it was. The thread it closed stays closed.
       onUndo: () => {

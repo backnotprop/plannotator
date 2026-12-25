@@ -20,7 +20,7 @@ import { currentArchiveAllRows, currentMarkAllRows, currentReaskAllRows } from '
 import { postReaskAll } from './data/actions/reaskAll';
 import { reaskAllQuiet, reaskAllToast, tallyReaskAll } from './reaskAll';
 import { newUuid } from '@plannotator/ui/utils/uuid';
-import { batchToastWhy } from './projectMenu';
+import { batchToastWhy, didNotChange } from './projectMenu';
 import type { RowWrites } from './data/actions/rows';
 import { errorToast } from './toastError';
 import type { InboxToastModel } from './components/Toast';
@@ -114,7 +114,7 @@ export function bulkToast(action: BulkAction, outcomes: readonly Outcome<unknown
   }
   if (refused.length > 0) {
     const why = refused[0]!.cause instanceof Error && refused[0]!.cause.message ? refused[0]!.cause.message : 'It didn’t go.';
-    parts.push(`${refused.length} did not change: ${why}`);
+    parts.push(didNotChange(refused.length, why));
   }
   return {
     icon: refused.length > 0 ? 'warn' : action === 'archive' ? 'archive' : action === 'snooze' ? 'clock' : action === 'unread' ? 'unread' : 'check',

@@ -103,6 +103,13 @@ describe('projectBatchToast', () => {
     expect(held.detail).toContain('2 things');
   });
 
+  test('threads that stayed are counted and said, in words and to a screen reader; all of them stayed is no "nothing to archive"', () => {
+    const some = projectBatchToast('archive', 'pando', 2, [row({ questions: asks({}) }), row({})], 1);
+    expect(some).toMatchObject({ lead: 'Archived 2 of 3 threads', detail: 'Closed 1 question · 1 did not change: An agent just wrote there, so the thread stays.', icon: 'warn', wrap: true });
+    expect(some.speech).toBe('Archived 2 of 3 threads in pando. Closed 1 question. 1 did not change: An agent just wrote there, so the thread stays.');
+    expect(projectBatchToast('read', 'pando', 0, [], 2)).toMatchObject({ lead: 'An agent just wrote there, so the thread stays.', icon: 'warn' });
+  });
+
   test('Archive all with nothing closed names the project; one thread is singular; the screen reader hears it comes back', () => {
     const copy = projectBatchToast('archive', 'ux-meeting', 1, [row({ section: 'quiet', unseen: 0 })]);
     expect(copy.lead).toBe('Archived 1 thread');

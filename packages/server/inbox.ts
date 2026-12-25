@@ -189,6 +189,7 @@ import { DecisionDataAborted, decisionDataCsv, decisionDataSummary, readDecision
 import { createInboxSearchRoutes, INBOX_SEARCH_RECENT_PATH, recentSearchesQuotedReader } from "./inbox-search";
 import { createInboxCombine } from "./inbox-combine";
 import { createInboxCombineFar, type InboxCombineFar } from "./inbox-combine-far";
+import { batchMovedOn, markMovedOn } from "./inbox-held-marks";
 import { combineArchiveAgain, combineArchiveSkip } from "./inbox-combine-guard";
 import { createInboxSkillsCache, inboxSkillsBlockFor, inboxSkillsRouteAsync } from "./inbox-skills";
 import { assertTestHome } from "./test-home-guard";
@@ -278,7 +279,7 @@ import { guideReviewOf, guidePullKey, inboxGuideFileContents, inboxGuideRoute } 
 import { guideReviewImage, pullReviewImage, reviewImageHttp } from "./inbox-review-image";
 import { guideReviewMarkdownImage, pullReviewMarkdownImage } from "./inbox-review-markdown-image";
 import { guidePackageChanges, packageCardOn, pullPackageChanges } from "./inbox-package-changes";
-import { createInboxRepoCache, INBOX_REPO_GIT_TIMEOUT_MS, type InboxProjectRepoRead } from "./inbox-repos";
+import { createInboxRepoCache, type InboxProjectRepoRead } from "./inbox-repos";
 import { createGitlabHosts, unnamedForgeHost, type GitlabHosts } from "./inbox-gitlab-hosts";
 import { createProjectRepoHost } from "./inbox-project-host";
 import { createInboxForgejoHosts, type ForgejoHosts } from "./inbox-forgejo-hosts";
@@ -2020,7 +2021,9 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
   // Each project's git `origin` (#1840), for the window's `#123` links:
   // resolved for every known project once the server listens (below) and
   // when a project is first seen, never while a request waits (inbox-repos.ts).
-  const repos = createInboxRepoCache(options.readProjectRepo ? { read: options.readProjectRepo } : {});
+  let cardReposVersion = 0;
+  const repos = createInboxRepoCache({ ...(options.readProjectRepo ? { read: options.readProjectRepo } : {}), onChange: (root) => void (store.repoChanged(root) && cardReposVersion++) });
+  store.setProjectRepo((root) => (repos.known(root) ? repos.peek(root) : undefined));
   const gitlabHosts = options.gitlabHosts ?? createGitlabHosts(options.refRunner ? { run: options.refRunner } : {});
   const learnGitlabRemote = (repo: { host: string | null } | null): Promise<void> => (unnamedForgeHost(repo?.host) ? gitlabHosts.refresh().catch(() => undefined) : Promise.resolve());
   const gitlabRemote = (host: string | null): boolean => {
@@ -2566,7 +2569,8 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
           home: process.env.PLANNOTATOR_TEST_SANDBOX ? join(dataDir, "agents-home") : homedir(),
           ...options.folderGate,
           onAnswered: (root) => {
-            for (const project of store.allProjects()) if (project.root === root || project.root.startsWith(`${root}/`)) void repos.refresh(project.root).then(learnGitlabRemote);
+            const roots = store.allProjects().map((project) => project.root).filter((at) => at === root || at.startsWith(`${root}/`));
+            for (const at of new Set([...roots, ...repos.held()])) void repos.refresh(at).then(learnGitlabRemote);
             // The open threads read their files again: they were shown as sent meanwhile.
             for (const listener of artifactPinListeners) listener();
           },
@@ -7419,7 +7423,7 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
   let lastDeliveryAlerts = "[]";
   let lastCardsGiven = "";
   let lastPresenceSignature = live.presenceSignature();
-  let lastLabelVersion = live.labelVersion();
+  let lastLabelVersion = `${live.labelVersion()}#${cardReposVersion}`;
   /** A started Antigravity session's title changed (launch's `sessionTitle`, below): the Agents list names it. */
   let launchTitleVersion = 0;
   // From the start, as the presence: a session's first poll moves the Agents however soon a window opened. The launches'
@@ -7438,7 +7442,7 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
     // Swarm: a linked computer's agents as last read here are its members' states there (inbox-swarm-context.ts).
     const signature = syncSection("timer:delivery:signature", () => live.deliverySignature()) + launched + (swarmOn() ? `#${syncSection("timer:delivery:far-tags", () => farTags.liveSignature())}` : "");
     const agents = `${syncSection("timer:delivery:agents-signature", () => live.agentsSignature(inboxAgentsEndedSince(live.clock())))}#${launched}#${rexVersion()}#${agentStatus.on() ? 1 : 0}#${launchTitleVersion}#${cloudMovesVersion}#${syncSection("timer:delivery:cards-ended", () => cardSessions().flatMap((card) => (card.ended ? [card.session] : [])).join())}`;
-    return { signature, agents, presence: live.presenceSignature(), alerts: syncSection("timer:delivery:alerts", () => store.listDeliveryAlerts()), labels: live.labelVersion() };
+    return { signature, agents, presence: live.presenceSignature(), alerts: syncSection("timer:delivery:alerts", () => store.listDeliveryAlerts()), labels: `${live.labelVersion()}#${cardReposVersion}` };
   };
   const liveStateText = (state: ReturnType<typeof liveState>) => Object.values(state).join("\n");
   const deliveryWatch = setInterval(() => syncSection("timer:delivery", () => {
@@ -9957,13 +9961,6 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
     const repo = repos.get(from.root);
     return repos.known(from.root) ? { repo } : {};
   };
-  const writerReposRead = async (froms: readonly ({ root: string } | null | undefined)[]): Promise<void> => {
-    const roots = [...new Set(froms.flatMap((from) => (from && !repos.known(from.root) ? [from.root] : [])))];
-    if (roots.length === 0) return;
-    let timer: ReturnType<typeof setTimeout> | undefined;
-    await Promise.race([Promise.all(roots.map((root) => repos.refresh(root))), new Promise<void>((done) => (timer = setTimeout(done, INBOX_REPO_GIT_TIMEOUT_MS)))]);
-    clearTimeout(timer);
-  };
   const threadUpdates = createThreadUpdates();
   const windowThreadRead = async (threadId: string) => {
     // Images the messages show with no captured file yet: copied in the background; the read never waits (approval "inbox-image-viewer").
@@ -10374,36 +10371,28 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
         const counts = counted ? new Map<string, number>() : undefined;
         // Decide's queue index (`summary=1`) answers ids and threads alone: no card is built in full, nor its repos read.
         const bare = queue && url.searchParams.get("summary") === "1";
-        const open = store.openDecisions({ projectId: projectFilterOf(url), only, counts, bare }).filter((decision) => !snoozedNow.has(decision.thread.id));
-        for (const id of snoozedNow) counts?.delete(id);
-        if (!bare) await writerReposRead(open.map((decision) => store.askFromProject(decision.thread.id, decision.message.id)));
-        const decisions = bare ? open : open.map((decision) => {
-          // The thread's own folder: `thread.project` is the head of a combined project.
-          const root = store.threadProject(decision.thread.id)?.root;
-          const repo = root ? repos.get(root) : null;
-          const from = store.askFromProject(decision.thread.id, decision.message.id);
-          const writer = from ? { repo: repos.known(from.root) ? (repos.get(from.root) ?? repo) : null } : {};
-          return { ...decision, message: { ...decision.message, ...writer }, thread: { ...decision.thread, project: { ...decision.thread.project, repo } } };
-        });
+        const open = store.openDecisions({ projectId: projectFilterOf(url), only, counts, bare, without: snoozedNow });
+        // Each card has its repos as known now, never waiting for a folder: one found later moves the thread's `decide_key`.
+        if (!bare) for (const { thread, message } of open) for (const project of [store.threadProject(thread.id), store.askFromProject(thread.id, message.id)]) if (project) repos.get(project.root);
         // `machines=1` (the window's): each linked computer's too, through its door (inbox-decisions-merged.ts).
         // A linked computer's coordinator's worker snoozed there comes only for this window's own `worker=` read of it.
         const linked = url.searchParams.get("machines") === "1";
         // A worker and the coordinator deciding which questions to bring up can live on different computers.
         // Read both before selecting the cards. An explicit thread sitting keeps its full set as before.
         const [far, others] = await Promise.all([
-          linked ? machines.farDecisions.readWorkers(new Set(workersRead && !door ? asked : []), queue || url.searchParams.get("fresh") === "1") : { lists: [], snoozed: [] },
+          linked ? machines.farDecisions.readWorkers(new Set(workersRead && !door ? asked : []), queue || url.searchParams.get("fresh") === "1") : { lists: [], snoozed: [], behind: false },
           linked && queue ? machines.farCoordinators.read(true) : [],
         ]);
         snoozedWorkers.push(...far.snoozed);
         const holds = (id: string) => store.hasMessage(id);
-        const all = mergeDecisions(decisions, far.lists, holds, projectFilterOf(url));
+        const all = mergeDecisions(open, far.lists, holds, projectFilterOf(url));
         // A linked computer's decisions come whole (its door answers every one): counted here, kept for the threads asked.
         const merged = counts && only ? all.filter((d) => !d.machine || (counts.set(d.thread.id, (counts.get(d.thread.id) ?? 0) + 1), only.has(d.thread.id))) : all;
         // A snoozed worker listed for its coordinator's disclosure is not counted, as the window's own count left it out.
         for (const id of snoozedWorkers) counts?.delete(id);
         const cards = queue ? personDecisions(merged, mergeCoordinators(coordinatorOn() ? coordinators.list() : [], others, holds,
           (id, machine, coordinator) => startedByLinked(store.message(id), machine, coordinator))) : merged;
-        return json({ serverSession, cursor: store.cursor(), ...(snoozedWorkers.length ? { snoozed_workers: snoozedWorkers } : {}), ...(counts ? { counts: Object.fromEntries(counts) } : {}), decisions:
+        return json({ serverSession, cursor: store.cursor(), ...(snoozedWorkers.length ? { snoozed_workers: snoozedWorkers } : {}), ...(far.behind ? { behind: true } : {}), ...(counts ? { counts: Object.fromEntries(counts) } : {}), decisions:
           bare ? cards.map(decisionQueueItem) : cards });
 
       }
@@ -12516,6 +12505,7 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
         const body = await readBody(req);
         if (checkServerSession(body, serverSession) === "mismatch") return json(serverSessionMismatchBody(INBOX_SERVER_SESSION_MISMATCH_ERROR), 409);
         const read = readMatch[2] === "read";
+        if (read && markMovedOn(store, readMatch[1]!, body.newest_at)) return json({ thread: store.listRow(readMatch[1]!), skipped: "thread_moved_on" });
         // An agent's command (its `by`): the read mark alone. Its questions stay as they are and nothing is said in the
         // person's name; the Inbox's log says who did it.
         const by = lineByOf(req, body);
@@ -12819,7 +12809,7 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
           return { error: { code: "batch_incomplete", message: "Stopped partway; the other threads did not change." } };
         };
         if (action === "read") {
-          const { error, ...batch } = markProjectRead(store, projectId);
+          const { error, ...batch } = markProjectRead(store, projectId, batchMovedOn(store, body.newest_at));
           for (const id of batch.read) scheduleSetAside(id);
           answer = { project: folder(), batch, threads: rows([...batch.read, ...batch.looked]), ...incomplete(error) };
         } else if (action === "unread") {
@@ -12830,7 +12820,7 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
         } else {
           if (body.resolved !== undefined && typeof body.resolved !== "boolean") throw new InboxError("validation_error", "resolved: must be a boolean.", { field: "resolved" });
           if (body.resolved !== false) {
-            const { error, ...batch } = archiveProject(store, projectId);
+            const { error, ...batch } = archiveProject(store, projectId, batchMovedOn(store, body.newest_at));
             // A came-back thread sent back by Mark read: its set-aside note, as for the single action.
             for (const id of batch.read) scheduleSetAside(id);
             answer = { project: folder(), batch, threads: rows([...batch.resolved, ...batch.read]), ...incomplete(error) };
@@ -13182,6 +13172,7 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
             // the thread moved on since that Combine read it.
             const skipped = combineArchiveSkip(store, messageId, body);
             if (skipped) return json({ skipped });
+            if (body.resolved !== false && markMovedOn(store, messageId, body.newest_at)) return json({ thread: store.listRow(store.message(messageId)!.thread_id), skipped: "thread_moved_on" });
             combineArchiveAgain(store, messageId, body);
             // The person's Archive (the window, a phone, a linked machine's forward): it ends a snooze. One a command
             // made for an agent (`plannotator inbox threads archive`, its `by`) is that agent's, as `resolve_message` is.

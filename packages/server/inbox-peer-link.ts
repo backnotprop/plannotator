@@ -32,12 +32,13 @@ import { applyInboxListDelta, type InboxListDeltaModel, type InboxListDelta } fr
 import { inboxPeerAgentsGroup } from "./inbox-agents-list";
 import { inboxPeerSessionNames } from "./inbox-session-names";
 import type { InboxLinkRecord } from "./inbox-links";
+import { heldClosed, isMarkRoute, newestAtOf, withHeldArchived, withHeldMarks, type FarArchived } from "@plannotator/core/inbox-held-marks";
 import { MACHINE_WINDOW_HEADER, type InboxOutbox, type OutboxAnswer, type OutboxEntry } from "./inbox-outbox";
 import { sendWithFiles } from "./inbox-outbox-files";
 import { OUTBOX_FILE_IDLE_MS, OutboxFileLane, type OutboxFileUpload } from "./inbox-outbox-file-lane";
 import { INBOX_SENT_FROM_HEADER } from "@plannotator/core/inbox-types";
 import type { InboxPeerTransport } from "./inbox-transport";
-import { farArchivedPage, type FarArchived } from "./inbox-archived-merged";
+import { farArchivedPage } from "./inbox-archived-merged";
 import { inboxRankingWithoutMarks, inboxRowWithoutMark } from "@plannotator/core/inbox-priority";
 import { readRankedThread } from "@plannotator/shared/inbox/priority";
 import { readShowArchived, type InboxShowArchived } from "./inbox-show-archived";
@@ -251,7 +252,13 @@ export class PeerLink {
   launch: boolean | null = null;
   /** Its health's `message_deletions`: its store takes a Delete on a message's words. False until it answered, and for an older Inbox. */
   messageDeletions = false;
+  /** Its list as shown here: what it said (`said`), with the person's held marks on it (`draw`). */
   list: PeerList | null = null;
+  private said: PeerList | null = null;
+  /** Its threads' messages the stream named before a list read that shows them: a window may have them on screen already. */
+  readonly heardNewest = new Map<string, string>();
+  /** Marks that landed there, each with the list read that was the newest asked then: drawn until a later one is held. */
+  private readonly landed = new Map<string, { entry: OutboxEntry; asked: number }>();
   /**
    * Reads of its list started so far (`listAsked`), and which of them made the list held now (`listGen`; it only moves
    * forward). A list whose read started after something was heard there says what is there now (inbox-machine-drafts.ts).
@@ -277,6 +284,8 @@ export class PeerLink {
    */
   agentAsked: { from: string | null; at: number; thread: string | null; agent: string } | null = null;
   private cursor: number | null = null;
+  /** The run of its Inbox that said the last hello; an answer asked for under another one is dropped. */
+  private session: unknown = null;
   private running = false;
   private stopped = false;
   private stream: AbortController | null = null;
@@ -590,6 +599,14 @@ export class PeerLink {
             const hello = JSON.parse(parsed.data) as Json;
             helloCursor = typeof hello.cursor === "number" ? hello.cursor : 0;
             if (this.cursor === null) this.cursor = helloCursor;
+            if (hello.serverSession !== this.session) {
+              // Another run of its Inbox. Only this lowers what is held: its data folder may be an older copy put back.
+              this.session = hello.serverSession;
+              this.cursor = Math.min(this.cursor, helloCursor);
+              if (this.said) this.said.cursor = Math.min(this.said.cursor, helloCursor);
+              this.draw();
+              if (this.cards) this.cards.cursor = Math.min(this.cards.cursor, helloCursor);
+            }
             wasOnline = true;
             this.upSince = Date.now();
             this.listPlain = false;
@@ -614,6 +631,8 @@ export class PeerLink {
             const record = JSON.parse(parsed.data) as Json;
             this.options.onRecord({ machine: this.id, seq, live: helloCursor !== null && seq > helloCursor, record });
             if (record?.kind === "project") this.sessionsMoved();
+            const message = record?.kind === "message" ? record.record : null;
+            if (typeof message?.thread_id === "string" && typeof message.created_at === "string" && message.created_at > (this.heardNewest.get(message.thread_id) ?? "")) this.heardNewest.set(message.thread_id, message.created_at);
             if (record?.kind === "steps") this.stepsChanged();
             else void this.refreshList();
             if (record?.kind === "card" || record?.kind === "initiative") void this.refreshCards();
@@ -638,7 +657,10 @@ export class PeerLink {
             if (threadId && row?.thread_id === threadId && "reply_preview" in row && "unsent" in row) {
               this.draftsDuringRead?.set(threadId, row);
               this.applyDraft(row);
-              this.options.onDrafts?.(threadId, true, row);
+              this.draw();
+              const shown = this.row(threadId);
+              const marked = shown && shown !== this.said?.rows[this.rowIndex.get(threadId)!];
+              this.options.onDrafts?.(threadId, true, marked ? { ...shown, reply_preview: row.reply_preview } : row);
             } else if (threadId) this.listThen(`drafts ${threadId}`, (refreshed) => this.options.onDrafts?.(threadId, refreshed));
           } else if (parsed.event === "cards") {
             void this.refreshCards();
@@ -690,8 +712,8 @@ export class PeerLink {
   /** Keep this machine's decorations (including optional Grid fields). Draft words stay out of list responses. */
   private applyDraft(heard: InboxReplyDraftRow) {
     const index = this.rowIndex.get(heard.thread_id);
-    if (!this.list || index === undefined) return;
-    const { rows } = this.list;
+    if (!this.said || index === undefined) return;
+    const { rows } = this.said;
     const moved = rows[index]!.section !== heard.section;
     rows[index] = inboxRowAfterDraft(rows[index]!, heard);
     if (!moved) return;
@@ -699,9 +721,28 @@ export class PeerLink {
     this.indexRows();
   }
 
+  private draw(): void {
+    if (!this.said) return;
+    for (const [key, { asked }] of this.landed) if (this.listGen > asked) this.landed.delete(key);
+    const held = [...[...this.landed.values()].map(({ entry }) => entry), ...this.options.outbox.list(this.id, "pending")].filter((entry) => !entry.auto && isMarkRoute(entry.route)).sort((a, b) => a.n - b.n);
+    this.list = withHeldMarks(this.said, held);
+  }
+
+  /** A held mark was made, or ended: one that landed stays drawn until a list read after it is here. */
+  markMoved(entry: OutboxEntry): void {
+    if (entry.state === "sending") return;
+    if (entry.state === "delivered") this.landed.set(entry.key, { entry, asked: this.listAsked });
+    this.draw();
+  }
+
+  /** The threads a held Archive or Mark read closes, for the decisions that computer last said. */
+  heldClosed(): ReadonlySet<string> {
+    return this.said && this.list ? heldClosed(this.said.rows, this.list.rows) : new Set();
+  }
+
   private indexRows(): void {
     this.rowIndex.clear();
-    this.list?.rows.forEach((row, index) => this.rowIndex.set(row.thread_id, index));
+    this.said?.rows.forEach((row, index) => this.rowIndex.set(row.thread_id, index));
   }
 
   // Every record reaches the open checklist immediately. For the sidebar and
@@ -767,6 +808,7 @@ export class PeerLink {
           // and what they are sorted by is not sent. Its agents come whole when one of them moved, else not at all.
           const query = `?${gridFields ? "grid=1&" : ""}same=1&since=${encodeURIComponent(base?.list_version ?? "")}`;
           const plain = this.listPlain;
+          const session = this.session;
           const response = await this.options.transport.request("threads", plain ? (gridFields ? "?grid=1" : "") : query, { method: "GET", headers: this.auth(), signal: AbortSignal.timeout(this.t.requestMs) });
           if (!response.ok) {
             void response.body?.cancel().catch(() => {});
@@ -799,7 +841,7 @@ export class PeerLink {
             }
             model = full;
           }
-          accepted = this.acceptList(model, asked);
+          accepted = session === this.session && this.acceptList(model, asked);
           failed = !accepted;
           if (accepted) this.listBase = typeof model.list_version === "string" ? model as InboxListDeltaModel & Json : null;
         } catch {
@@ -836,13 +878,13 @@ export class PeerLink {
   /** Rule 5: a list older than the one held is dropped. `asked`: which read of the list it is (`listAsked`). */
   acceptList(list: Json, asked = ++this.listAsked): boolean {
     const cursor = typeof list.cursor === "number" ? list.cursor : -1;
-    if (this.list && cursor < this.list.cursor) return false;
+    if (this.said && cursor < this.said.cursor) return false;
     this.listGen = Math.max(this.listGen, asked);
     const rows = (Array.isArray(list.sections) ? list.sections : []).flatMap((section: Json) => (Array.isArray(section.threads) ? section.threads : []));
     const projects = Array.isArray(list.projects) ? list.projects : [];
     const ranking = Array.isArray(list.ranking) ? inboxRankingWithoutMarks(list.ranking.flatMap((row: unknown) => readRankedThread(row) ?? [])) : null;
     const ranked = ranking && new Set(ranking.map((entry) => entry.thread_id));
-    this.list = {
+    this.said = {
       cursor,
       rows: rows.map((row: InboxListRow) => ({ ...inboxRowWithoutMark(row, ranked), machine: this.id })),
       projects: projects.map((project: Json) => ({ ...project, machine: this.id })),
@@ -870,6 +912,11 @@ export class PeerLink {
     };
     this.indexRows();
     this.draftsDuringRead?.forEach((row) => this.applyDraft(row));
+    for (const [id, at] of this.heardNewest) {
+      const row = this.said.rows[this.rowIndex.get(id) ?? -1];
+      if (!row || row.last_at >= at || row.last_author === "person") this.heardNewest.delete(id);
+    }
+    this.draw();
     this.options.onChange();
     return true;
   }
@@ -891,12 +938,13 @@ export class PeerLink {
     const run = (async () => {
       do {
         this.cardsAgain = false;
+        const session = this.session;
         try {
           const response = await this.options.transport.request("cards", "", { method: "GET", headers: this.auth(), signal: AbortSignal.timeout(this.t.requestMs) });
           // Past the cap decoded, read as a failed read: the Board held stays.
           const text = response.ok ? await readCapped(response, FAR_READ_MAX_BYTES) : null;
           if (this.stopped) return;
-          if (text !== null && this.acceptCards(JSON.parse(text) as Json)) this.options.onCards?.();
+          if (text !== null && session === this.session && this.acceptCards(JSON.parse(text) as Json)) this.options.onCards?.();
         } catch {
           // The stream's own failure handling marks the line.
         }
@@ -935,6 +983,11 @@ export class PeerLink {
    * gave for the same ask, marked `away`. A door that predates the route (404) shows nothing.
    */
   async archivedPage(search: string): Promise<FarArchived> {
+    const far = await this.readArchivedPage(search);
+    return this.said && this.list ? withHeldArchived(far, this.said.rows, this.list.rows, new URLSearchParams(search).get("project")) : far;
+  }
+
+  private async readArchivedPage(search: string): Promise<FarArchived> {
     const held = this.archived.get(search) ?? null;
     if (this.state !== "online") return { machine: this.id, page: held, away: true };
     try {
@@ -1012,7 +1065,7 @@ export class PeerLink {
         method: "POST",
         // A press in the person's window here: the other machine's door hands that on (inbox-devices.ts).
         headers: this.auth({ "Content-Type": "application/json", ...(entry.window ? { [MACHINE_WINDOW_HEADER]: "1" } : {}), ...(entry.sent_from ? { [INBOX_SENT_FROM_HEADER]: entry.sent_from } : {}) }),
-        body: JSON.stringify(sendBody),
+        body: JSON.stringify({ ...sendBody, ...newestAtOf(entry) }),
         signal: AbortSignal.timeout(this.t.sendMs),
       });
       const text = await response.text();
