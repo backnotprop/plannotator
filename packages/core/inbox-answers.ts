@@ -7,7 +7,7 @@
  * (apps/mobile/contract, scripts/mobile/vectors.ts).
  */
 import { readInboxQuestionKind, type InboxQuestion } from './inbox-types';
-import { capQuestionPrompt, type QuestionAnswer } from './question-block';
+import { answerKeeps, capQuestionPrompt, pressedAnswer, type QuestionAnswer, type QuestionAnswerField } from './question-block';
 
 /** The answer kind a question takes (an action item takes none: it is marked, not answered). */
 function answerKind(question: InboxQuestion): QuestionAnswer['kind'] {
@@ -22,7 +22,7 @@ export function baseAnswer(question: InboxQuestion): QuestionAnswer {
 
 export function choiceAnswer(question: InboxQuestion, selected: readonly string[], note: string): QuestionAnswer {
   const base = baseAnswer(question);
-  const { other: _o, text: _t, skipped: _s, by_reply: _b, note: _n, ...rest } = base;
+  const { other: _o, text: _t, skipped: _s, by_reply: _b, note: _n, ...rest } = pressedAnswer(base);
   return { ...rest, selected: [...selected], ...(note.trim() ? { note: note.trim() } : {}) };
 }
 
@@ -45,6 +45,20 @@ export function skipAnswer(question: InboxQuestion, note: string): QuestionAnswe
 }
 
 /**
+ * An answer as a save posts it. `keep`: the fields the window could not read and the person did not write, left out of
+ * `answer`; the Inbox keeps what it holds there. One that predates `keep` refuses an answer without `selected`.
+ */
+export function answerToSave(answer: QuestionAnswer | null): { answer: QuestionAnswer | null; keep?: QuestionAnswerField[] } {
+  if (!answer?.unread) return { answer };
+  const { unread: _u, ...said } = answer;
+  const keep = answerKeeps(answer);
+  if (keep.length === 0) return { answer: said };
+  // Files of its own are added to the stored ones.
+  for (const field of keep) if (field !== 'images') delete (said as Partial<QuestionAnswer>)[field];
+  return { answer: said, keep };
+}
+
+/**
  * What saving one answer posts (null takes the answer back). `unsentOnly`: refused when a reply already sent the question.
  * `skipNow`: a skip closes the question at once, with no Send and no wake (an Inbox that predates it saves it as a draft skip).
  */
@@ -53,9 +67,9 @@ export function inboxPickBody(
   revision: number,
   answer: QuestionAnswer | null,
   options: { unsentOnly?: boolean; confirmFull?: boolean; skipNow?: boolean } = {},
-): { questions: { key: string; revision: number; answer: QuestionAnswer | null }[]; unsent_only?: true; confirm_full?: true; skip_now?: true } {
+): { questions: { key: string; revision: number; answer: QuestionAnswer | null; keep?: QuestionAnswerField[] }[]; unsent_only?: true; confirm_full?: true; skip_now?: true } {
   return {
-    questions: [{ key, revision, answer }],
+    questions: [{ key, revision, ...answerToSave(answer) }],
     ...(options.unsentOnly ? { unsent_only: true } : {}),
     ...(options.confirmFull ? { confirm_full: true } : {}),
     ...(options.skipNow ? { skip_now: true } : {}),

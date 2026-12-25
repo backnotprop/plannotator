@@ -2460,7 +2460,16 @@ export interface QuestionAnswer {
   sourceLine?: number;
   /** Files the person put in the answer (a picture pasted into Other or a note); the host gives each `path`. */
   images?: QuestionAnswerFile[];
+  /**
+   * A window's own mark, never stored: what of the stored answer it could not read. Such a field draws as absent, and a
+   * save keeps what is stored there (`answerKeeps`).
+   */
+  unread?: readonly (QuestionAnswerField | 'revision')[];
 }
+
+/** What of a stored answer a save can leave as it is. */
+export type QuestionAnswerField = 'kind' | 'prompt' | 'selected' | 'other' | 'text' | 'note' | 'images' | 'skipped';
+export const QUESTION_ANSWER_FIELDS: readonly QuestionAnswerField[] = ['kind', 'prompt', 'selected', 'other', 'text', 'note', 'images', 'skipped'];
 
 /** A file in an answer, as a comment's `images` entry: `kind: 'file'` for one that is not a picture. */
 export interface QuestionAnswerFile {
@@ -2542,6 +2551,7 @@ export const parseQuestionAnswer = (value: unknown): QuestionAnswer | null => {
     ...(v.skipped === true && v.by_reply === true ? { by_reply: true } : {}),
     ...(typeof v.sourceLine === 'number' ? { sourceLine: v.sourceLine } : {}),
     ...(images ? { images } : {}),
+    ...(Array.isArray(v.unread) && v.unread.length > 0 ? { unread: v.unread as QuestionAnswer['unread'] } : {}),
   };
 };
 
@@ -2618,10 +2628,51 @@ export const questionChoicesNeedCanonicalLabels = (choices: ReadonlyArray<Pick<Q
 export const isQuestionAnswered = (answer: QuestionAnswer): boolean =>
   answer.selected.length > 0 || !!answer.other?.trim() || !!answer.text?.trim();
 
+/**
+ * The unread fields a save of this answer leaves as stored: all but those the person has written since. A choice, Other
+ * or words write the whole pick (where several choices may be picked, each writes only itself), a skip everything but the
+ * note; files are added to the stored ones.
+ */
+export const answerKeeps = (answer: QuestionAnswer): QuestionAnswerField[] => {
+  if (!answer.unread) return [];
+  const { unread, skipped } = answer;
+  const one = answer.kind !== 'multi' && !unread.includes('kind');
+  const picked = answer.selected.length > 0;
+  const other = !!answer.other?.trim();
+  const words = !!answer.text?.trim();
+  const written: Record<QuestionAnswerField, boolean> = {
+    kind: false,
+    prompt: false,
+    selected: picked || !!skipped || (one && (other || words)),
+    other: other || !!skipped || (one && picked),
+    text: words || !!skipped,
+    note: !!answer.note?.trim(),
+    images: !!skipped,
+    skipped: !!skipped || picked || other || words,
+  };
+  return QUESTION_ANSWER_FIELDS.filter((field) => unread.includes(field) && !written[field]);
+};
+
+/** An answer a press on a choice made: what is ticked is said, even when that is nothing. */
+export const pressedAnswer = (answer: QuestionAnswer): QuestionAnswer => {
+  if (!answer.unread?.includes('selected')) return answer;
+  const { unread, ...rest } = answer;
+  const left = unread.filter((field) => field !== 'selected');
+  return left.length > 0 ? { ...rest, unread: left } : rest;
+};
+
+/** The answer with what the person has written no longer unread: taken away again, it is gone. */
+export const settleUnread = (answer: QuestionAnswer): QuestionAnswer => {
+  if (!answer.unread) return answer;
+  const { unread, ...rest } = answer;
+  const left = [...answerKeeps(answer), ...(unread.includes('revision') ? (['revision'] as const) : [])];
+  return left.length > 0 ? { ...rest, unread: left } : rest;
+};
+
 /** Nothing worth keeping: not answered, not skipped, no note. The host
  *  removes the answer's annotation when an edit makes it empty. */
 export const isQuestionAnswerEmpty = (answer: QuestionAnswer): boolean =>
-  !isQuestionAnswered(answer) && !answer.skipped && !answer.note?.trim() && !answer.images?.length;
+  !isQuestionAnswered(answer) && !answer.skipped && !answer.note?.trim() && !answer.images?.length && answerKeeps(answer).length === 0;
 
 /** How a question reads to the reviewer: `answered` (a pick, Other or free
  *  text), `skipped`, `settled` (the agent marked a choice `[x]` and the

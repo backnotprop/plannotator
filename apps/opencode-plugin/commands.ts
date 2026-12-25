@@ -297,6 +297,7 @@ export async function handleReviewCommand(
     // undefined leaves PLANNOTATOR_GIT_REMOTE_CHECK / config.gitRemoteCheck deciding.
     gitRemoteCheck: reviewArgs.gitRemoteCheck,
     guide: reviewArgs.guide,
+    agentOnly: reviewArgs.agentOnly,
     initialFingerprint,
     initialFileIdentities,
     prMetadata,
@@ -345,7 +346,7 @@ export async function handleReviewCommand(
 
       // Append the verification-only suffix to everything the reviewer sent
       // (PR mode included, and feedback with no code annotations: PR
-      // description, PR comment and editor comments ride only in `feedback`).
+      // description, PR comment and editor comments are never in `annotations`).
       // The platform path's status post, which the review server marks
       // `platform: true`, goes through verbatim, no suffix.
       // Approvals carry the reviewer's approve-time notes after the prompt.
