@@ -48,6 +48,7 @@ import type { InboxAgentMoved } from "@plannotator/core/inbox-cloud-accounts";
 import { basename } from "node:path";
 import type { InboxFirstSeen } from "./inbox-first-seen";
 import { INBOX_AGENT_FACES_KEPT, INBOX_AGENTS_LISTED_MAX, inboxAgentBadge, inboxBadgeIdsChecked, inboxCardsEndedChecked, inboxAgentNamesChecked, inboxRunsInChecked, readInboxAgentFaces, type InboxAgent, type InboxLaunchInner, type InboxAgentsGroup, type InboxRunState } from "@plannotator/core/inbox-types";
+import type { T3ThreadFacts } from "./inbox-t3-turns";
 import { contextPercentOf, effortLevelOf, modelIdOf, runsOnOf, type InboxAgentSession } from "./inbox-sessions";
 import { withAgentStatusMark } from "./inbox-agent-mark";
 import { inboxCloudFactsChecked } from "@plannotator/shared/inbox/cloud-facts";
@@ -113,6 +114,8 @@ export interface InboxAgentsEvidence {
   archived: ReadonlySet<string>;
   /** Whether a T3 Code thread is settled (settled, archived, or deleted in T3). */
   t3Settled?: (thread: string) => boolean;
+  /** What T3 Code says of the agent that runs `session` there; null for one not in T3 or when T3 does not say. */
+  t3FactsOf?: (session: string, host: string | null) => T3ThreadFacts | null;
   /** A session's project from its root (`id` null for a folder with no project), or from where it last wrote; null when unknown. */
   projectOf: (root: string | null, session: string) => { id: string | null; name: string } | null;
   /** A project by id, as the person sees it (a combined project's head). */
@@ -303,6 +306,22 @@ export function inboxAgentsGroup(evidence: InboxAgentsEvidence, cap = INBOX_AGEN
     if (!agent.live) agent.last_seen_at = later(agent.last_seen_at, wait.at);
   }
 
+  for (const agent of bySession.values()) {
+    const t3 = agent.live ? evidence.t3FactsOf?.(agent.session, agent.host) : null;
+    if (!t3) continue;
+    agent.in_t3 = { agent: t3.agent, name: t3.name };
+    // Its own connection says these closer than T3 does.
+    const model = agent.model ?? modelIdOf(t3.model);
+    const effort = agent.effort ?? effortLevelOf(t3.effort);
+    const context = agent.context ?? contextPercentOf(t3.context);
+    if (model !== null) agent.model = model;
+    if (effort !== null) agent.effort = effort;
+    if (context !== null) agent.context = context;
+    agent.last_seen_at = later(agent.last_seen_at, t3.active_at);
+    // The agent T3 runs now, not the one the Inbox started there.
+    if (agent.launch?.inner && t3.model) agent.launch = { ...agent.launch, inner: { provider: t3.provider, model: t3.model, agent: t3.name } };
+  }
+
   const firstSeen = new Map<InboxAgent, number>();
   for (const [key, agent] of bySession) {
     // Its own session and the ones its conversation continues (a resumed session keeps the place it had).
@@ -391,8 +410,14 @@ function movedChecked(agent: InboxAgent): InboxAgent {
   return { ...rest, moved: { to: "boat", state: m.state!, thread_id: m.thread_id, home: m.home.slice(0, 80), branch: text(m.branch), uncommitted: count, error: text(m.error) } };
 }
 
+function inT3Checked(value: unknown): Pick<InboxAgent, "in_t3"> {
+  const { agent, name } = (value ?? {}) as { agent?: unknown; name?: unknown };
+  const shown = typeof name === "string" ? name.replace(/[\p{Cc}\p{Cf}]/gu, " ").trim().slice(0, 60) : "";
+  return shown ? { in_t3: { agent: typeof agent === "string" && /^[\w-]{1,40}$/.test(agent) ? agent : null, name: shown } } : {};
+}
+
 function sessionFactsChecked(agent: InboxAgent): InboxAgent {
-  const { model, effort, context, runs_on, runs_in, boat, cloud, ...rest } = agent;
+  const { model, effort, context, runs_on, runs_in, boat, cloud, in_t3, ...rest } = agent;
   const facts = inboxCloudFactsChecked(cloud);
   const machine = boat?.machine;
   const runs = inboxRunsInChecked(runs_in);
@@ -407,6 +432,7 @@ function sessionFactsChecked(agent: InboxAgent): InboxAgent {
     ...(checked.effort === null ? {} : { effort: checked.effort }),
     ...(checked.context === null ? {} : { context: checked.context }),
     ...(runsOn ? { runs_on: runsOn } : {}),
+    ...inT3Checked(in_t3),
   };
 }
 

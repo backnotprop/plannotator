@@ -376,7 +376,7 @@ import { createConductorApi } from "./inbox-conductor-api";
 import { createInboxConductorWake } from "./inbox-conductor-wake";
 import { antigravityLaunchOn } from "./inbox-launch-antigravity";
 import { createT3Local, INBOX_T3_PROBE_MS, type T3Route } from "./inbox-t3-local";
-import { createT3CodexThreads, createT3ThreadStates, createT3Turns, T3_TURNS_READ_MS, t3AgentListed, t3SessionBusyOf, t3ThreadRuns, t3TurnsHomeOf, t3WarmSessions } from "./inbox-t3-turns";
+import { createT3CodexThreads, createT3ThreadStates, createT3Turns, T3_TURNS_READ_MS, t3AgentListed, t3SessionBusyOf, t3ThreadOfSession, t3ThreadRuns, t3TurnsHomeOf, t3WarmSessions } from "./inbox-t3-turns";
 import { t3SettingsStatus } from "./inbox-t3-settings";
 import { createInboxVoice } from "./inbox-voice";
 import { createInboxQwenWake, type InboxQwenWake } from "./inbox-qwen-wake";
@@ -3384,6 +3384,10 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
       waits,
       archived,
       t3Settled: (thread) => t3ThreadStates.stateOf(thread) === "settled",
+      t3FactsOf: (session, host) => {
+        const thread = t3ThreadOfSession(session, host, codexInT3);
+        return t3ThreadStates.factsOf(thread ?? session);
+      },
       projectOf: (root, session) => {
         if (root !== null) {
           const known = store.projectByRoot(root);
@@ -7534,7 +7538,7 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
     const launched = syncSection("timer:delivery:launch-signature", () => launch.signature());
     // Swarm: a linked computer's agents as last read here are its members' states there (inbox-swarm-context.ts).
     const signature = syncSection("timer:delivery:signature", () => live.deliverySignature()) + launched + (swarmOn() ? `#${syncSection("timer:delivery:far-tags", () => farTags.liveSignature())}` : "");
-    const agents = `${syncSection("timer:delivery:agents-signature", () => live.agentsSignature(inboxAgentsEndedSince(live.clock())))}#${launched}#${rexVersion()}#${agentStatus.on() ? 1 : 0}#${launchTitleVersion}#${cloudMovesVersion}#${syncSection("timer:delivery:cards-ended", () => cardSessions().flatMap((card) => (card.ended ? [card.session] : [])).join())}#${t3SettledOf(launched)}`;
+    const agents = `${syncSection("timer:delivery:agents-signature", () => live.agentsSignature(inboxAgentsEndedSince(live.clock())))}#${launched}#${rexVersion()}#${agentStatus.on() ? 1 : 0}#${launchTitleVersion}#${cloudMovesVersion}#${syncSection("timer:delivery:cards-ended", () => cardSessions().flatMap((card) => (card.ended ? [card.session] : [])).join())}#${t3SettledOf(launched)}#${t3ThreadStates.factsSignature()}`;
     return { signature, agents, presence: live.presenceSignature(), alerts: syncSection("timer:delivery:alerts", () => store.listDeliveryAlerts()), labels: `${live.labelVersion()}#${cardReposVersion}` };
   };
   const liveStateText = (state: ReturnType<typeof liveState>) => Object.values(state).join("\n");

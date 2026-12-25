@@ -3,7 +3,8 @@
  *
  * What regresses: a T3 thread on the linked computer missing from the sidebar or not to be picked there; a reply that
  * goes into it twice when its ended Codex is ticked too, or when both are tagged from a thread on the other computer; a
- * settled one that stays in the sidebar.
+ * settled one that stays in the sidebar; the agent, model, effort or context T3 names missing on either computer, or still
+ * the agent the thread was started on once T3 changed to another.
  *
  * Starts Inboxes: CI runs it.
  */
@@ -40,6 +41,16 @@ const post = (m: Machine, path: string, body: object) => fetch(`${at(m)}${path}`
 const fromWindow = (m: Machine, path: string, body: object) =>
   fetch(`${at(m)}${path}`, { method: "POST", headers: { "Content-Type": "application/json", Origin: at(m), "Sec-Fetch-Site": "same-origin" }, body: JSON.stringify({ serverSession: m.server.serverSession, ...body }) });
 
+/** T3's newest turn there: after every message this Inbox heard. */
+const ACTIVE_AT = new Date(Date.now() + 3_600_000).toISOString();
+const ON_CLAUDE = { providerInstanceId: "claudeAgent", modelSelection: { instanceId: "claudeAgent", model: "claude-opus-5-5", options: [{ id: "effort", value: "high" }] } };
+const ON_CODEX = { providerInstanceId: "codex", modelSelection: { instanceId: "codex", model: "gpt-5.5", options: [{ id: "reasoningEffort", value: "medium" }] } };
+const nowOn = (m: Machine, payload: object) => {
+  const db = new Database(join(m.t3.dir, "userdata", "statev2.sqlite"));
+  db.query("UPDATE orchestration_v2_projection_threads SET payload_json = ? WHERE thread_id = ?").run(JSON.stringify({ id: m.thread, ...payload }), m.thread);
+  db.close();
+};
+
 const undo: (() => unknown)[] = [];
 let studio: Machine;
 let laptop: Machine;
@@ -69,8 +80,13 @@ beforeAll(async () => {
     writeFileSync(join(rollouts, `rollout-2026-12-25T10-00-00-${codex}.jsonl`), `${JSON.stringify({ type: "session_meta", payload: { id: codex, source: "vscode", originator: "T3 Code", cwd: folder } })}\n`);
     const t3 = makeFakeT3Home(home, { [codex]: thread }, { t3Threads: [thread] });
     const db = new Database(join(t3.dir, "userdata", "statev2.sqlite"));
-    db.run("CREATE TABLE orchestration_v2_projection_threads (thread_id TEXT PRIMARY KEY, archived_at TEXT, deleted_at TEXT, payload_json TEXT NOT NULL)");
-    db.query("INSERT INTO orchestration_v2_projection_threads VALUES (?, NULL, NULL, ?)").run(thread, JSON.stringify({ id: thread, settledAt: null, settledOverride: null }));
+    db.run("CREATE TABLE orchestration_v2_projection_threads (thread_id TEXT PRIMARY KEY, active_provider_thread_id TEXT, archived_at TEXT, deleted_at TEXT, payload_json TEXT NOT NULL)");
+    db.query("INSERT INTO orchestration_v2_projection_threads VALUES (?, 'p-claude', NULL, NULL, ?)").run(thread, JSON.stringify({ ...ON_CLAUDE, id: thread, settledAt: null, settledOverride: null }));
+    db.query("INSERT INTO orchestration_v2_projection_provider_threads SELECT 'p-claude', NULL, NULL, 'claudeAgent', 'claudeAgent', 'claudeAgent', NULL, 'idle', 2, 2, '', ?").run(JSON.stringify({ driver: "claudeAgent", providerInstanceId: "claudeAgent" }));
+    db.run("CREATE TABLE orchestration_v2_projection_provider_turns (provider_turn_id TEXT PRIMARY KEY, thread_id TEXT NOT NULL, provider_thread_id TEXT NOT NULL, node_id TEXT NOT NULL, run_attempt_id TEXT, ordinal INTEGER NOT NULL, status TEXT NOT NULL, started_at TEXT, completed_at TEXT, payload_json TEXT NOT NULL)");
+    for (const [ordinal, usedTokens] of [[1, 20_000], [2, 84_000]] as const) {
+      db.query("INSERT INTO orchestration_v2_projection_provider_turns VALUES (?, ?, 'p-claude', 'n', NULL, ?, 'completed', ?, ?, ?)").run(`turn-${ordinal}`, thread, ordinal, ACTIVE_AT, ACTIVE_AT, JSON.stringify({ tokenUsage: { usedTokens, maxTokens: 200_000, updatedAt: ACTIVE_AT } }));
+    }
     db.close();
 
     // Started from the Inbox in T3 with Codex, which answered under its own session id; T3 then changed to Claude.
@@ -134,12 +150,25 @@ test("both tagged from a thread on the other computer: one turn", async () => {
   }
 }, 90_000);
 
+test("each computer lists what T3 says it runs now, and follows a change to another agent", async () => {
+  for (const [here, there] of pairs()) {
+    for (const m of [there, here]) {
+      expect(await listed(m, there), m.name).toMatchObject({ in_t3: { agent: "claude-code", name: "Claude Code" }, model: "claude-opus-5-5", effort: "high", context: 42, last_seen_at: ACTIVE_AT, project: { name: "harbor" }, launch: { inner: { agent: "Claude Code", model: "claude-opus-5-5" } } });
+    }
+    nowOn(there, ON_CODEX);
+    for (const m of [there, here]) {
+      const agent = await waitFor(`${m.name} says Codex`, async () => { const one = await listed(m, there); return one?.in_t3?.agent === "codex" ? one : null; });
+      expect(agent).toMatchObject({ in_t3: { agent: "codex", name: "Codex" }, model: "gpt-5.5", effort: "medium" });
+      // Codex has run no turn yet: Claude's context is not its own.
+      expect(agent!.context).toBeUndefined();
+    }
+  }
+}, 60_000);
+
 test("settled in T3, it leaves the sidebar on both computers", async () => {
   for (const [here, there] of pairs()) {
     expect(await listed(here, there)).toBeTruthy();
-    const db = new Database(join(there.t3.dir, "userdata", "statev2.sqlite"));
-    db.query("UPDATE orchestration_v2_projection_threads SET payload_json = ? WHERE thread_id = ?").run(JSON.stringify({ id: there.thread, settledAt: new Date().toISOString(), settledOverride: "settled" }), there.thread);
-    db.close();
+    nowOn(there, { ...ON_CODEX, settledAt: new Date().toISOString(), settledOverride: "settled" });
     await waitFor("gone on both", async () => !(await listed(there, there)) && !(await listed(here, there)));
   }
 }, 60_000);

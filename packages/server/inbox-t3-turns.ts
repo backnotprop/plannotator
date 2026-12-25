@@ -19,7 +19,9 @@
  */
 
 import { Database } from "bun:sqlite";
+import { INBOX_T3_DRIVERS, t3AgentName } from "@plannotator/core/inbox-launch-choice";
 import { INBOX_CODEX_HOST, INBOX_T3_HOST, isCodexThreadId, isT3ThreadId } from "@plannotator/core/inbox-types";
+import { INBOX_EFFORT_LEVELS } from "@plannotator/shared/inbox/connection";
 import { existsSync, statSync } from "node:fs";
 import { join } from "node:path";
 import { agentHomeAllowed, type AgentEnvironment } from "./inbox-agents";
@@ -35,6 +37,8 @@ const REQUESTS = "orchestration_v2_projection_runtime_requests";
 const REQUEST_COLUMNS = ["thread_id", "status"];
 const THREADS = "orchestration_v2_projection_threads";
 const THREAD_COLUMNS = ["thread_id", "archived_at", "deleted_at", "payload_json"];
+const PROVIDER_THREADS = "orchestration_v2_projection_provider_threads";
+const PROVIDER_TURNS = "orchestration_v2_projection_provider_turns";
 const AT_WORK = new Set(["preparing", "starting", "running"]);
 const OVER = new Set(["completed", "failed", "cancelled", "interrupted", "rolled_back"]);
 
@@ -124,12 +128,70 @@ export function t3ThreadRuns(t3Home: string, thread: string, session: string): b
 /** Whether T3 considers a thread open or settled (settled, archived, or deleted). */
 export type T3ThreadState = "open" | "settled";
 
+/** What T3 says of the agent that runs a thread now; null where it does not say. */
+export interface T3ThreadFacts {
+  /** T3's instance of the agent ("claudeAgent"; a name of the person's own for a second one). */
+  provider: string;
+  /** The agent: this app's id for it, null when it has none, and its name. */
+  agent: string | null;
+  name: string;
+  model: string | null;
+  effort: string | null;
+  /** The part of the context window its newest turn used, in percent. */
+  context: number | null;
+  /** When its newest turn ended, else started (ISO). */
+  active_at: string | null;
+}
+
+const EFFORT_OPTIONS = new Set(["effort", "reasoningEffort"]);
+const jsonOf = (text: unknown): Record<string, any> | null => {
+  try {
+    const value = typeof text === "string" ? (JSON.parse(text) as unknown) : null;
+    return value && typeof value === "object" ? (value as Record<string, any>) : null;
+  } catch {
+    return null;
+  }
+};
+
+/** Reads each thread's facts on `db`, by primary key and T3's own (provider_thread_id, ordinal) index: a thread's history is never scanned. */
+function factsReader(db: Database): (row: { selection: unknown; provider: unknown; active: unknown }) => T3ThreadFacts | null {
+  const driverOf = hasColumns(db, PROVIDER_THREADS, ["provider_thread_id", "payload_json"]) ? db.query(`SELECT payload_json AS payload FROM ${PROVIDER_THREADS} WHERE provider_thread_id = ?`) : null;
+  const turnsOf = hasColumns(db, PROVIDER_TURNS, ["provider_thread_id", "ordinal", "started_at", "completed_at", "payload_json"])
+    ? db.query(`SELECT started_at, completed_at, CASE WHEN json_valid(payload_json) THEN json_extract(payload_json, '$.tokenUsage') END AS usage FROM ${PROVIDER_TURNS} WHERE provider_thread_id = ? ORDER BY ordinal DESC LIMIT 3`)
+    : null;
+  return ({ selection, provider: created, active }) => {
+    const picked = jsonOf(selection);
+    const provider = [picked?.instanceId, picked?.provider, created].find(hasText) as string | undefined;
+    if (!provider) return null;
+    const running = hasText(active) ? jsonOf((driverOf?.get(active as string) as { payload: unknown } | null)?.payload) : null;
+    // Changed to another agent and not run on it yet: the provider thread T3 names is still the last one's.
+    const current = running !== null && (running.providerInstanceId ?? running.driver) === provider;
+    const driver = current && hasText(running.driver) ? (running.driver as string) : provider;
+    const options = picked?.options;
+    const effort = Array.isArray(options) ? options.find((one) => EFFORT_OPTIONS.has(one?.id))?.value : (options?.effort ?? options?.reasoningEffort);
+    const turns = current ? ((turnsOf?.all(active as string) ?? []) as { started_at: unknown; completed_at: unknown; usage: unknown }[]) : [];
+    const usage = turns.map((turn) => jsonOf(turn.usage)).find((one) => one !== null);
+    const share = usage && usage.maxTokens > 0 ? Math.round((usage.usedTokens / usage.maxTokens) * 100) : Number.NaN;
+    const at = Date.parse(String(turns[0]?.completed_at ?? turns[0]?.started_at ?? ""));
+    return {
+      provider,
+      agent: Object.keys(INBOX_T3_DRIVERS).find((id) => INBOX_T3_DRIVERS[id] === driver) ?? null,
+      name: t3AgentName(provider, driver),
+      model: hasText(picked?.model) ? (picked!.model as string) : null,
+      effort: (INBOX_EFFORT_LEVELS as readonly unknown[]).includes(effort) ? (effort as string) : null,
+      context: Number.isFinite(share) ? Math.max(0, Math.min(100, share)) : null,
+      active_at: Number.isFinite(at) ? new Date(at).toISOString() : null,
+    };
+  };
+}
+
 /**
  * Each thread's open/settled state from T3's threads projection (`orchestration_v2_projection_threads`).
  * Threads absent from the table (including hard-deleted rows) are omitted so callers fall back to existing behavior;
- * returns null when the database is missing, unreadable, or lacks the columns.
+ * returns null when the database is missing, unreadable, or lacks the columns. `facts` is given what T3 says of each
+ * thread's agent, from the same read.
  */
-export function t3ThreadStatesOf(dbPath: string, threads: readonly string[]): Map<string, T3ThreadState> | null {
+export function t3ThreadStatesOf(dbPath: string, threads: readonly string[], facts?: Map<string, T3ThreadFacts>): Map<string, T3ThreadState> | null {
   if (threads.length === 0) return new Map();
   if (!existsSync(dbPath)) return null;
   try {
@@ -138,6 +200,7 @@ export function t3ThreadStatesOf(dbPath: string, threads: readonly string[]): Ma
       db.run("PRAGMA busy_timeout = 50");
       if (!hasColumns(db, THREADS, THREAD_COLUMNS)) return null;
       const out = new Map<string, T3ThreadState>();
+      const factsOf = facts && hasColumns(db, THREADS, ["active_provider_thread_id"]) ? factsReader(db) : null;
       for (let i = 0; i < threads.length; i += 500) {
         const batch = threads.slice(i, i + 500);
         const marks = batch.map(() => "?").join(", ");
@@ -150,10 +213,13 @@ export function t3ThreadStatesOf(dbPath: string, threads: readonly string[]): Ma
                CASE WHEN json_valid(payload_json) THEN json_extract(payload_json, '$.archivedAt') END AS payload_archived_at,
                CASE WHEN json_valid(payload_json) THEN json_extract(payload_json, '$.settledOverride') END AS settled_override,
                CASE WHEN json_valid(payload_json) THEN json_extract(payload_json, '$.settledAt') END AS settled_at
+               ${factsOf ? `, active_provider_thread_id AS active,
+               CASE WHEN json_valid(payload_json) THEN json_extract(payload_json, '$.modelSelection') END AS selection,
+               CASE WHEN json_valid(payload_json) THEN json_extract(payload_json, '$.providerInstanceId') END AS provider` : ""}
              FROM ${THREADS}
              WHERE thread_id IN (${marks})`,
           )
-          .all(...batch) as { thread: unknown; archived_at: unknown; deleted_at: unknown; payload_archived_at: unknown; settled_override: unknown; settled_at: unknown }[];
+          .all(...batch) as { thread: unknown; archived_at: unknown; deleted_at: unknown; payload_archived_at: unknown; settled_override: unknown; settled_at: unknown; active: unknown; selection: unknown; provider: unknown }[];
         for (const row of rows) {
           if (typeof row.thread !== "string") continue;
           const settled =
@@ -163,6 +229,8 @@ export function t3ThreadStatesOf(dbPath: string, threads: readonly string[]): Ma
             row.settled_override === "settled" ||
             (hasText(row.settled_at) && row.settled_override !== "active");
           out.set(row.thread, settled ? "settled" : "open");
+          const said = factsOf?.(row);
+          if (said) facts!.set(row.thread, said);
         }
       }
       return out;
@@ -177,6 +245,10 @@ export function t3ThreadStatesOf(dbPath: string, threads: readonly string[]): Ma
 export interface T3ThreadStates {
   /** Whether this T3 thread is open or settled; null when T3's state is absent or unreadable. */
   stateOf(thread: string): T3ThreadState | null;
+  /** What T3 says of the thread's agent, as `stateOf` last read it (no read of its own); null when it does not say. */
+  factsOf(thread: string): T3ThreadFacts | null;
+  /** Moves when what the windows show of a thread's agent does. */
+  factsSignature(): string;
   /**
    * Read all given thread ids in one batch when the DB stamp changed or any thread is uncached.
    * Returns true when `cachedStamp()` reflects a successful snapshot covering `threads`.
@@ -200,6 +272,8 @@ export function createT3ThreadStates(options: { home: () => string | null; now?:
   const readMs = options.readMs ?? T3_TURNS_READ_MS;
   const asked = new Map<string, number>();
   let last: { at: number; stamp: string | null; threads: Set<string>; states: Map<string, T3ThreadState> } | null = null;
+  let facts = new Map<string, T3ThreadFacts>();
+  let signature = "";
   const refresh = (at: number, threads: Set<string>): { states: Map<string, T3ThreadState>; ok: boolean } => {
     const home = options.home();
     if (home === null) {
@@ -217,7 +291,12 @@ export function createT3ThreadStates(options: { home: () => string | null; now?:
       last = { ...before, at };
       return { states: last.states, ok: true };
     }
-    const states = read(db, [...threads]);
+    const said = new Map<string, T3ThreadFacts>();
+    const states = read(db, [...threads], said);
+    if (states) {
+      facts = said;
+      signature = [...said].map(([thread, one]) => `${thread}:${one.provider}:${one.model}:${one.effort}:${one.context === null ? "" : Math.floor(one.context / 5)}`).sort().join("|");
+    }
     // Keep the last good snapshot across transient lock/read failures so settled agents do not flicker back.
     last = { at, stamp: states ? stamp : null, threads, states: states ?? before?.states ?? new Map() };
     return { states: last.states, ok: states !== null };
@@ -230,6 +309,8 @@ export function createT3ThreadStates(options: { home: () => string | null; now?:
       for (const [one, when] of asked) if (at - when > ASKED_MS) asked.delete(one);
       return refresh(at, new Set(asked.keys())).states.get(thread) ?? null;
     },
+    factsOf: (thread) => facts.get(thread) ?? null,
+    factsSignature: () => signature,
     prime(threads) {
       if (threads.length === 0) return true;
       const at = now();
@@ -354,6 +435,10 @@ export function t3SessionStateOf(session: string, host: string, states: T3Thread
   const thread = codexThreads.threadOf(session);
   return thread === null ? null : states.stateOf(thread);
 }
+
+/** The T3 thread a session runs in: a T3 thread's own id, or the one that runs a Codex. Null for any other. */
+export const t3ThreadOfSession = (session: string, host: string | null, codexThreads: { threadOf(codex: string): string | null }): string | null =>
+  host === INBOX_T3_HOST && isT3ThreadId(session) ? session : host === INBOX_CODEX_HOST && isCodexThreadId(session) ? codexThreads.threadOf(session) : null;
 
 /**
  * Batch-warm T3 thread states for all sessions about to be checked in `agentSessions`, avoiding N individual DB reads
