@@ -1,5 +1,5 @@
 import { expect, test } from 'bun:test';
-import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdtempSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { inboxImports } from './inbox-imports';
@@ -7,7 +7,7 @@ import { inboxImports } from './inbox-imports';
 const { build } = await import(Bun.resolveSync('vite', join(import.meta.dir, '../apps/inbox')));
 
 test('a restored document keeps its own lazy files while newer releases reuse the entry', async () => {
-  const root = mkdtempSync(join(tmpdir(), 'inbox-update-'));
+  const root = realpathSync(mkdtempSync(join(tmpdir(), 'inbox-update-')));
   try {
     writeFileSync(join(root, 'index.html'), '<html><head></head><body><script type="module" src="./main.js"></script></body></html>');
     const main = 'window.version=__APP_VERSION__;window.board=()=>import("./board.js");window.settings=()=>import("./settings.js")';
