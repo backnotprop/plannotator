@@ -2,13 +2,13 @@
  * What this tab holds of comments not sent (heldComments.ts, fileCommentDrafts.ts, boxDraftsReload.ts), kept in this
  * browser's localStorage under the page's own id, so closing the tab or the browser loses none of it. A page takes
  * over what a page that is gone kept (pageAlive.ts), and never what an open tab holds: a reload its own, at once as it
- * loads; a new tab, or one shown again, any closed tab's. What it takes is moved, so one page has it, and each kind
+ * loads; a new tab, before its first draw (`closedTabsTaken`), or one shown again, any closed tab's. What it takes is moved, so one page has it, and each kind
  * says how it joins what this page holds already (`onTakenOver`), or that it cannot now: it then stays for the next look.
  *
  * At most KEPT_MAX_AGE_MS from when it was last changed. A full or refused localStorage leaves it to sessionStorage (a
  * reload in this tab keeps it), and without that to the page's memory.
  */
-import { holdPage, ifPageGone, localStore, pageId } from './pageAlive';
+import { holdPage, ifPageGone, localStore, locksKnown, pageId } from './pageAlive';
 import { onTabHidden } from './pageLeave';
 
 const PREFIX = 'plannotator-inbox-unsent:';
@@ -17,6 +17,8 @@ const LAST = 'plannotator-inbox-unsent-last';
 const MAX_AGE_MS = 14 * 24 * 60 * 60 * 1000;
 /** A closed tab's lock can outlive it a moment. */
 const LOOK_AGAIN_MS = 1_000;
+/** The longest the first draw waits for a closed tab's words. */
+const FIRST_LOOK_MS = 500;
 
 const mine = (name: string) => `${PREFIX}${pageId()}:${name}`;
 const takers = new Map<string, (name: string, text: string) => boolean>();
@@ -115,6 +117,10 @@ export async function takeClosedTabs(): Promise<void> {
   }
 }
 
+let firstLook: Promise<void> | null = null;
+/** Null: no other page keeps anything. A file opened before its closed tab's words are here keeps its own, so the window draws after. */
+export const closedTabsTaken = (): Promise<void> | null => firstLook;
+
 /** For tests: forget what is kept under `prefix`, whoever keeps it. */
 export function clearKept(prefix: string): void {
   taken.clear();
@@ -133,19 +139,24 @@ export function keepOverClosing(): void {
     window.sessionStorage.removeItem(LAST);
     const storage = localStore();
     if (last && storage) takeOver(storage, last, others(storage).get(last) ?? []);
+    if (storage && others(storage).size > 0) firstLook = Promise.race([takeClosedTabs(), new Promise<void>((done) => setTimeout(done, FIRST_LOOK_MS))]);
   } catch {
     // No storage here.
   }
+  const sayLast = (id: string | null) => {
+    try {
+      if (id) window.sessionStorage.setItem(LAST, id);
+      else window.sessionStorage.removeItem(LAST);
+    } catch {
+      // No storage here: the next page asks whether this one is gone.
+    }
+  };
   window.addEventListener(
     'pagehide',
     (event) => {
       if (event.persisted) return;
       leaving = true;
-      try {
-        window.sessionStorage.setItem(LAST, pageId());
-      } catch {
-        // No storage here: the next page asks whether this one is gone.
-      }
+      sayLast(pageId());
     },
     true,
   );
@@ -154,6 +165,15 @@ export function keepOverClosing(): void {
     setTimeout(() => void takeClosedTabs(), LOOK_AGAIN_MS);
   };
   look();
-  onTabHidden(() => {}, look);
+  onTabHidden(
+    () => {
+      // A phone may end the tab here, and without Web Locks the next page could not tell for a while.
+      if (!locksKnown()) sayLast(pageId());
+    },
+    () => {
+      sayLast(null);
+      look();
+    },
+  );
   window.addEventListener('focus', look);
 }

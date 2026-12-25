@@ -45,6 +45,9 @@ const locks = (): Locks | null => {
   }
 };
 
+/** Whether the browser itself says which pages are open. */
+export const locksKnown = (): boolean => locks() !== null;
+
 let beating: ReturnType<typeof setInterval> | null = null;
 /** The page went for good (`pagehide`, not into the back/forward cache): it beats no more. */
 let gone = false;

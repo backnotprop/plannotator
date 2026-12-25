@@ -306,9 +306,21 @@ const tab = (page: Page, state: 'hidden' | 'visible') =>
 test('a hidden tab the phone ends keeps a half-written comment; one sent or emptied after it was shown again stays gone', async ({ browser }) => {
   const at = await thread(browser, laptop, { attachments: NAMES });
   const { page, url } = at;
-  /** The tab ended with no `pagehide`: a new page with what the tab had stored as it was hidden. */
+  const shown = async (name: Name): Promise<Page> => {
+    const here = await page.context().newPage();
+    // The phone ends the tab with no `pagehide`: the page never hears of it.
+    await here.addInitScript(() => window.addEventListener('pagehide', (event) => event.stopImmediatePropagation(), true));
+    await here.goto(url(name));
+    await drawn(here, name);
+    await write(here, name, 'Half a thought about');
+    await tab(here, 'hidden');
+    await expect(box(here, name), `${name}: the box stays`).toHaveValue('Half a thought about');
+    return here;
+  };
+  /** The tab ended, and opened again with what it had in its own storage. */
   const ended = async (name: Name, from: Page): Promise<Page> => {
     const kept = await from.evaluate(() => Object.entries(sessionStorage));
+    await from.close();
     const next = await page.context().newPage();
     await next.addInitScript((entries) => {
       if (sessionStorage.getItem('put-back')) return;
@@ -320,15 +332,15 @@ test('a hidden tab the phone ends keeps a half-written comment; one sent or empt
     return next;
   };
   for (const name of NAMES) {
-    const here = await page.context().newPage();
-    await here.goto(url(name));
-    await drawn(here, name);
-    await write(here, name, 'Half a thought about');
-    await tab(here, 'hidden');
-    await expect(box(here, name), `${name}: the box stays`).toHaveValue('Half a thought about');
-    const back = await ended(name, here);
+    const back = await ended(name, await shown(name));
     await expect(box(back, name), `${name}: after the tab was ended`).toHaveValue('Half a thought about');
+    if (name === 'SCOPE.md') await box(back, name).fill('');
+    else await box(back, name).press('ControlOrMeta+Enter');
+    if (name === 'shot.png' || name === 'SCOPE.md') await expect(box(back, name)).toHaveValue('');
+    else await expect(box(back, name)).toHaveCount(0);
+    await back.close();
 
+    const here = await shown(name);
     await tab(here, 'visible');
     if (name === 'SCOPE.md') await box(here, name).fill('');
     else await box(here, name).press('ControlOrMeta+Enter');
@@ -340,7 +352,7 @@ test('a hidden tab the phone ends keeps a half-written comment; one sent or empt
     await gone.waitForTimeout(1_000);
     if (name === 'shot.png') await expect(box(gone, name)).toHaveValue('');
     else await expect(box(gone, name), `${name}: gone for good`).toHaveCount(0);
-    for (const one of [here, back, gone]) await one.close();
+    await gone.close();
   }
   await page.context().close();
 });

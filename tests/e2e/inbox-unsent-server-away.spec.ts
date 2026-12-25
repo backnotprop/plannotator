@@ -63,7 +63,9 @@ async function comment(page: Page, on: ReturnType<typeof message>, words: string
 /** The person closes the tab. */
 async function closeTab(page: Page): Promise<void> {
   page.on('dialog', (dialog) => void dialog.accept());
-  await Promise.all([page.waitForEvent('close'), page.close({ runBeforeUnload: true })]);
+  // WebKit's own way of closing a tab never ends here: the page goes the same way, then the tab.
+  await page.goto('about:blank');
+  await page.close();
 }
 /** Another tab of the same browser, on the thread. */
 async function newTab(at: At, more = ''): Promise<Page> {
