@@ -53,8 +53,11 @@ export const INBOX_MESSAGE_IMAGE_PATH_MAX = 2048;
 /** The image answer's policy: an SVG opened directly never runs a script. */
 export const INBOX_MESSAGE_IMAGE_CSP = "sandbox; default-src 'none'; style-src 'unsafe-inline'";
 
-/** The markdown image grammar the window renders (InlineMarkdown): the src is everything up to the first `)`. */
-const MARKDOWN_IMAGE_RE = /!\[[^\]]*\]\(([^)]+)\)/g;
+/**
+ * The markdown image grammar the window renders (InlineMarkdown): one pair of parentheses nests in the src
+ * (`chart_(1).png`); with an unclosed one it is everything up to the first `)`.
+ */
+const MARKDOWN_IMAGE_RE = /!\[[^\]]*\]\(((?:[^()]|\([^()\n]*\))+|[^)]+)\)/g;
 /** An `<img>` tag's src attribute, quoted or not. */
 const HTML_IMG_SRC_RE = /<img\b[^>]*?\ssrc\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s"'=<>`]+))/gi;
 
