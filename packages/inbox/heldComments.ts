@@ -30,6 +30,8 @@ export interface CommentWay {
   version: string;
   path: string;
   message: string;
+  /** On the message's own words, not a file: when that message was made. */
+  messageAt?: string;
   /** The outbox key of its last write, while held for a linked computer. */
   write?: string;
   /** The person changed a comment that was saved, or whose save had been tried. */

@@ -165,7 +165,7 @@ function wordsOf(d: MessageBodyData, message: InboxMessageWire) {
           d.comments
             ? {
                 annotations: d.comments,
-                onDelete: acts.current.deleteMessageComment,
+                onDelete: acts.current.deleteMessageComment && ((commentId) => acts.current.deleteMessageComment!(commentId)),
                 onSave: (annotation) => acts.current.saveMessageComment(id, annotation),
                 onUnanchored: (report) => acts.current.noteUnanchored(report),
                 onPainted: () => acts.current.repaintHits(id),
