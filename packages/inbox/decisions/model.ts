@@ -62,6 +62,8 @@ export interface DecisionWatch {
   /** Fresh reads on their way, and whether the last one failed or was behind (keptRead.ts). */
   freshOut: number;
   freshOwed: boolean;
+  /** The newest read that failed or was behind. */
+  failed: number;
   /** The key a thread's row has now (`decideKeyOf`); null: no row here, so only a record says its decisions moved. */
   keyOf?: (threadId: string) => string | null;
   /** The key each thread had as the last read of its decisions went out. */
@@ -82,7 +84,7 @@ export function decideKeyOf(row: Pick<InboxListRow, 'decide_key' | 'questions' |
 }
 
 export function newDecisionWatch(): DecisionWatch {
-  return { on: false, threads: new Set(), workers: new Map(), counts: new Map(), readFor: new Set(), readAt: new Map(), freshOut: 0, freshOwed: false };
+  return { on: false, threads: new Set(), workers: new Map(), counts: new Map(), readFor: new Set(), readAt: new Map(), freshOut: 0, freshOwed: false, failed: 0 };
 }
 
 /**

@@ -82,7 +82,7 @@ import { patchShownRow, readRowPatch, shownRowOf } from './rowActions';
 import { createOwnSaves } from './ownSaves';
 import { createKeyedSignal } from './signal';
 import { newDecisionWatch } from './decisions/model';
-import { readKeptDecisions } from './decisions/keptRead';
+import { readKeptDecisions, rereadDecisions } from './decisions/keptRead';
 import { draftsReadOwed, replyDraftsDiffer, unsentThreads } from './draftsReads';
 import { machinesModel, rowSnoozes, snoozeBlockedBy, threadAwayLine } from './machines';
 import { ASK_AGENT_TO_UPDATE, ASK_AGENT_TO_UPDATE_THREAD, MachineUpdateDialog } from './components/MachineUpdate';
@@ -939,8 +939,9 @@ function Inbox() {
   const refreshSnoozes = useCallback(async () => {
     because('snoozes'); const next = await refreshList(false);
     if (next) flushNotifications(next);
+    rereadDecisions(decisionWatch.current, refreshDecisions);
     settleChanged(next, snoozeChangedRows);
-  }, [refreshList, flushNotifications, settleChanged]);
+  }, [refreshList, flushNotifications, refreshDecisions, settleChanged]);
   const refreshPriority = useCallback(async () => settleChanged(await (because('priority'), refreshList(false)), priorityChangedRows), [refreshList, settleChanged]); useEffect(() => onOwnLaterNew((id) => void refreshList(false).then((next) => { if (!next) return; armSlide(); const groups = listGroups(next); setShown((current) => (current === null ? groups : addOwnThreads(current, groups, [id]))); })), [refreshList, armSlide]); // A New message scheduled here (Send later) is the person's own act: its row comes in at once, never behind "N new" (held.ts addOwnThreads).
 
   /** Each pane's thread reads and open (panes/paneReads.ts). Seen on sight: a look's `through` rises once the server took it. */

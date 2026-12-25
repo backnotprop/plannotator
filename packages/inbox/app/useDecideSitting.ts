@@ -69,6 +69,7 @@ export function useDecideSitting({
   const decisionModeOn = settings?.decision_mode?.on === true;
   decisionWatch.current.on = decisionModeOn;
   decisionWatch.current.keyOf = (id) => { const row = rows.get(id); return row ? `${decideKeyOf(row)}/${row.snoozed?.until ?? ''}` : null; };
+  const watched = decisionWatch.current.threads;
   /** One that fails or is behind goes again by itself: no later record of the thread need come to ask for it. */
   const retry = useRef<{ timer?: ReturnType<typeof setTimeout>; wait: number }>({ wait: DECISIONS_RETRY_MS });
   decisionWatch.current.ended = (whole) => {
@@ -81,8 +82,14 @@ export function useDecideSitting({
   };
   useEffect(() => () => clearTimeout(retry.current.timer), []);
   useEffect(() => {
-    if (decisionModeOn) void refreshDecisions();
-    else {
+    if (decisionModeOn) {
+      void refreshDecisions();
+      if ([...decisionWatch.current.workers.keys()].some((id) => machineOf(id) !== null)) void refreshDecisions(true);
+    } else {
+      // Watched anew once it is back on, a linked one with a fresh read.
+      watched.clear();
+      decisionWatch.current.readAt = new Map();
+      decisionWatch.current.freshOwed = false;
       setDecisions(null);
       setDecide(null);
     }
@@ -110,7 +117,6 @@ export function useDecideSitting({
    * asked for the first time reads them once, so its count is never one the window did not keep up with. Only
    * these threads' decisions are held; every other thread has its count only.
    */
-  const watched = decisionWatch.current.threads;
   const watch = (threadId: string) => {
     if (watched.has(threadId)) return;
     // Bounded: past 64 the set starts over, and the threads still on screen join again (one read each).

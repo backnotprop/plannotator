@@ -15,11 +15,11 @@ import { rememberMachine } from './inboxUrl';
 
 const hasDom = typeof document !== 'undefined';
 const { useDecideSitting } = (hasDom ? await import('./app/useDecideSitting') : {}) as typeof import('./app/useDecideSitting');
-const { readKeptDecisions } = (hasDom ? await import('./decisions/keptRead') : {}) as typeof import('./decisions/keptRead');
+const { readKeptDecisions, rereadDecisions } = (hasDom ? await import('./decisions/keptRead') : {}) as typeof import('./decisions/keptRead');
 const { useDecisionQueue } = (hasDom ? await import('./decisions/useDecisionQueue') : {}) as typeof import('./decisions/useDecisionQueue');
 
 const FAR = 'ibx_01HXXXXXXXXXXXXXXXXXXXXXXX';
-const settings = { decision_mode: { on: true } } as unknown as SettingsModel;
+let settings: SettingsModel;
 const openQueue = () => {};
 const refreshList = async () => null;
 const rowOf = (id: string, over: object) => ({ thread_id: id, last_at: '1', questions: { open: 1, picked: 0 }, ...over }) as unknown as InboxListRow;
@@ -56,6 +56,7 @@ afterEach(() => {
 });
 
 async function open(first: InboxListRow) {
+  settings = { decision_mode: { on: true } } as unknown as SettingsModel;
   const id = first.thread_id;
   function Window({ row, back }: { row: InboxListRow | null; back: number }) {
     const [decisions, setDecisions] = useState<InboxDecision[] | null>(null);
@@ -249,5 +250,50 @@ test.skipIf(!hasDom)("this computer's own card never waits for a linked computer
   void read(true);
   far.own = [card('msg_own', 'q-1')];
   await show(rowOf('msg_own', { decide_key: 'k2' }));
+  expect(offered).toBe(1);
+});
+
+test.skipIf(!hasDom)("a snooze that ends here before it does on its own computer brings its questions once it ends there", async () => {
+  rememberMachine(['msg_far'], FAR);
+  await open(rowOf('msg_far', { decide_key: 'k1', snoozed: { until: '2026-12-26T09:00:00.000Z' } }));
+  const far = linkedComputer();
+  const lands = async () => { far.lands.splice(0).forEach((land) => land()); await settle(); };
+  await show(rowOf('msg_far', { decide_key: 'k1', snoozed: null }));
+  await lands();
+  expect(offered).toBeNull();
+  far.now = [card('msg_far', 'q-1')];
+  await act(async () => rereadDecisions(watch, read));
+  await lands();
+  expect(offered).toBe(1);
+});
+
+test.skipIf(!hasDom)('a read that lands after a later one failed leaves the retry that one owes', async () => {
+  await open(rowOf('msg_own', { decide_key: 'k1' }));
+  let land = () => {};
+  answer = () => new Promise((done) => (land = () => done({ decisions: [] })));
+  void read();
+  await settle();
+  answer = async () => { throw new Error('offline'); };
+  await act(async () => void (await read()));
+  land();
+  await settle();
+  answer = async () => ({ decisions: [card('msg_own', 'q-1')] });
+  await act(async () => void jest.advanceTimersByTime(5_000));
+  await settle();
+  expect(offered).toBe(1);
+});
+
+test.skipIf(!hasDom)('decision mode off and on again asks a linked thread fresh', async () => {
+  rememberMachine(['msg_far'], FAR);
+  const row = rowOf('msg_far', { decide_key: 'k1' });
+  await open(row);
+  const far = linkedComputer();
+  far.now = [card('msg_far', 'q-1')];
+  settings = { decision_mode: { on: false } } as unknown as SettingsModel;
+  await show(row);
+  settings = { decision_mode: { on: true } } as unknown as SettingsModel;
+  await show(row);
+  far.lands.splice(0).forEach((land) => land());
+  await settle();
   expect(offered).toBe(1);
 });
