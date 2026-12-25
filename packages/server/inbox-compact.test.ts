@@ -193,8 +193,8 @@ test("a child that failed or was asked to stop is tried again at the next start;
   };
   for (const [version, end, again] of [
     ["1", "process.exit(1)", 1],
-    ["2", 'process.kill(process.pid, "SIGTERM")', 1],
-    ["3", 'process.kill(process.pid, "SIGKILL")', 0],
+    ["2", 'process.kill(process.pid, "SIGTERM")', 1], // inbox-guard: own child (it signals itself)
+    ["3", 'process.kill(process.pid, "SIGKILL")', 0], // inbox-guard: own child (it signals itself)
   ] as const) {
     expect(await start(version, end)).toBe(1);
     expect([end, await start(version, end)]).toEqual([end, again]);
