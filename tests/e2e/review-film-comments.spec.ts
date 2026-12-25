@@ -88,6 +88,7 @@ test('a comment from before spots keeps its moment and words beside a new one on
     const kept = await context.request.post(new URL('/api/draft', session.url).href, { data: { codeAnnotations: [], descriptionAnnotations: [old], commentAnnotations: [], draftGeneration: 1, ts: Date.now() } });
     expect(kept.ok()).toBe(true);
     await page.reload();
+    await page.getByRole('button', { name: 'Restore', exact: true }).click({ timeout: 30_000 });
     await openArtifacts();
     await row.click();
 
@@ -113,8 +114,11 @@ test('a comment from before spots keeps its moment and words beside a new one on
     expect(second!.artifact.anchor.timestamp).toBeCloseTo(1.2, 1);
 
     await page.reload();
+    await page.getByRole('button', { name: 'Restore', exact: true }).click({ timeout: 30_000 });
     await openArtifacts();
-    await page.getByText('The bar stops here.').first().click();
+    const card = page.getByText('The bar stops here.').first();
+    if (!(await card.isVisible())) await page.keyboard.press('ControlOrMeta+.');
+    await card.click();
     await expect.poll(() => video.evaluate((v: HTMLVideoElement) => v.currentTime), { timeout: 30_000 }).toBeCloseTo(3.4, 1);
     const cards = viewer(page).locator('[data-region-drawer]');
     await expect(cards).toContainText('The bar stops here.');
