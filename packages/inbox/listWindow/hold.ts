@@ -50,8 +50,15 @@ export function keptOrder(before: readonly string[], after: ReadonlyMap<string, 
 export interface Held {
   index: number;
   place: number;
-  /** It is the row right above the view: what comes back between the two comes into view. */
-  above: boolean;
+  /** The rows taken out, when it is the row right above the view: one that comes back between the two comes into view. */
+  above: readonly string[] | null;
+  /** The topmost row that came back there: wherever the held row leaves it, never above the view. */
+  shows?: string;
+}
+/** The row right above the view an earlier change left it by, and the rows taken out under it since. */
+export interface Hangs {
+  id: string;
+  out: readonly string[];
 }
 
 /**
@@ -60,15 +67,24 @@ export interface Held {
  * when that one stayed, never by one further up, or whatever else left in between would pull unseen rows past the view.
  * The first in view cut by the view's top (`cut`) and gone with the one under it: that one's place, or the next row would
  * come up cut too, unseen.
- * `first` and `end`: the rows in view, as places in `before`; `hung`: the row right above it an earlier change left the
- * view by (-1: none). Null: no row kept its order.
+ * `fits`: that the row at an index would still show at the cut one's place; one that would not stays where it is.
+ * `first` and `end`: the rows in view, as places in `before`; `hangs`: what an earlier change left the view by, held only
+ * when a row taken out under it comes back. Null: no row kept its order.
  */
-export function rowToHold(before: readonly string[], after: ReadonlyMap<string, number>, first: number, end: number, { cut = false, hung = -1 } = {}): Held | null {
+export function rowToHold(before: readonly string[], after: ReadonlyMap<string, number>, first: number, end: number, { cut = false, fits = (_index: number): boolean => true, hangs = null as Hangs | null } = {}): Held | null {
   const kept = keptOrder(before, after);
-  const at = (index: number, place = index, above = false): Held => ({ index, place, above });
-  if (hung >= 0 && kept(hung)) return at(hung, hung, true);
+  const at = (index: number, place = index, above: readonly string[] | null = null): Held => ({ index, place, above });
   let next = first;
   while (next < before.length && !kept(next)) next++;
+  const hung = hangs ? before.indexOf(hangs.id) : -1;
+  if (hangs && hung >= 0 && kept(hung)) {
+    const [from, to] = [after.get(hangs.id)!, next < before.length ? after.get(before[next]!)! : Infinity];
+    const back = hangs.out.filter((id) => after.get(id)! > from && after.get(id)! < to);
+    if (back.length) {
+      const shows = back.reduce((top, id) => (after.get(id)! < after.get(top)! ? id : top));
+      return { ...at(hung, hung, hangs.out.filter((id) => !back.includes(id))), shows };
+    }
+  }
   if (next === first) return at(first);
   const place = next < end ? after.get(before[next]!)! : -1;
   const out: number[] = [];
@@ -76,7 +92,8 @@ export function rowToHold(before: readonly string[], after: ReadonlyMap<string, 
   if (!out.length) return at(next);
   const under = cut && out[0] === first ? out[1] : undefined;
   if (under !== undefined && next < before.length) return at(next, under);
-  if (first > 0 && kept(first - 1)) return at(first - 1, first - 1, true);
+  if (cut && out[0] === first && next < end && !fits(next)) return at(next);
+  if (first > 0 && kept(first - 1)) return at(first - 1, first - 1, [...(hung === first - 1 ? hangs!.out : []), ...out.map((i) => before[i]!)]);
   if (next < before.length) return at(next, out[0]);
   let last = first - 1;
   while (last >= 0 && !kept(last)) last--;
