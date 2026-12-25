@@ -736,28 +736,30 @@ test('threads leaving above a moving list write no scroll position until it rest
     const w = window as unknown as { __still?: boolean };
     w.__still = false;
     const written: number[] = [];
+    let late = 0;
     let steps = 0;
     let last = el.scrollTop;
     let when = performance.now();
     while (!w.__still) {
       // A frame that comes late is a rest to the list, and it may write.
-      if (Math.abs(el.scrollTop - last) > 0.01 && performance.now() - when < 100) written.push(el.scrollTop - last);
+      if (performance.now() - when >= 100) late += el.scrollTop - last;
+      else if (Math.abs(el.scrollTop - last) > 0.01) written.push(el.scrollTop - last);
       el.scrollTop += 3;
       last = el.scrollTop;
       when = performance.now();
       steps++;
       await new Promise((done) => requestAnimationFrame(done));
     }
-    return { written, steps, end: last };
+    return { written, late, steps, end: last };
   });
   await leave(page, above);
   await page.waitForTimeout(100);
   await page.evaluate(() => void ((window as unknown as { __still: boolean }).__still = true));
-  const { written, steps, end } = await moved;
+  const { written, late, steps, end } = await moved;
   expect(steps).toBeGreaterThan(5);
   expect(written).toEqual([]);
   await rested();
-  expect(await scrolled()).toBeLessThan(end - 50);
+  expect((await scrolled()) - end + late).toBeLessThan(-50);
 });
 
 test('a row above the view that grows by itself moves no row they see', async () => {
