@@ -2591,7 +2591,7 @@ export const AttachmentPane = forwardRef<AttachmentPaneHandle, AttachmentPanePro
               </div>
               <CodeFileView
                 key={`${attachment.id}:${view.version}:${view.attachment.current?.sha256 ?? ''}`}
-                filepath={attachment.name}
+                filepath={attachment.name} draftScope={attachment.id}
                 lineScroll="vertical"
                 commentCard="plain"
                 commentMarkers="bubble"

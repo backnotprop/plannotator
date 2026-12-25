@@ -225,7 +225,7 @@ test('annotate: draw a box, comment, see it drawn and listed, zoom to it from th
       await shot(page, `desk-composer-${scheme}`);
       // The draft autosave is debounced: wait for it to land, so the next
       // session's Restore finds it (it is not flushed when the page closes).
-      const draftSaved = page.waitForResponse((r) => r.url().endsWith('/api/draft') && r.request().method() === 'POST' && r.ok() && (r.request().postData() ?? '').includes(text));
+      const draftSaved = page.waitForResponse((r) => new URL(r.url()).pathname === '/api/draft' && r.request().method() === 'POST' && r.ok() && (r.request().postData() ?? '').includes(text));
       await composer.getByRole('button', { name: 'Save' }).click();
       await draftSaved;
       await expect(composer).toBeHidden();

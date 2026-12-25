@@ -363,6 +363,8 @@ test('a full-screen file: its own comment box (portaled outside the file) takes 
     await dictate(p, 'Second thought. ');
     await expectLanded(comment, 'Second thought.');
     expect(await comment.inputValue()).toBe('First thought. Second thought. ');
+    // Given up: unsent words outlive the closed page, and would open over the file in the next one.
+    await comment.fill('');
   } finally {
     await p.close();
   }
