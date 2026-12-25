@@ -1,6 +1,7 @@
 /**
  * What a person wrote and has not sent outlives the Inbox going away: its server is stopped, a save or Send is tried,
- * the page is reloaded with nothing answering, the server starts again. On the thread's own computer and on a linked one.
+ * the page is reloaded with nothing answering, the server starts again. So it does the tab being closed. On the thread's
+ * own computer and on a linked one.
  */
 import { expect, test, type Browser, type Page } from './inbox-test';
 import { existsSync, writeFileSync } from 'node:fs';
@@ -57,6 +58,21 @@ async function comment(page: Page, on: ReturnType<typeof message>, words: string
   await on.dblclick({ position: { x: 20, y: 10 } });
   await page.locator('.annotation-toolbar button[aria-label="Comment"]').click();
   await popover(page).fill(words);
+}
+
+/** The person closes the tab. */
+async function closeTab(page: Page): Promise<void> {
+  page.on('dialog', (dialog) => void dialog.accept());
+  // WebKit's own way of closing a tab never ends here: the page goes the same way, then the tab.
+  await page.goto('about:blank');
+  await page.close();
+}
+/** Another tab of the same browser, on the thread. */
+async function newTab(at: At, more = ''): Promise<Page> {
+  const page = await at.page.context().newPage();
+  await page.goto(`${at.on.url.split('#')[0]}#thread=${at.sent.thread_id}${more}`);
+  await expect(message(page, at.sent)).toBeVisible({ timeout: 30_000 });
+  return page;
 }
 
 /** The Inbox is back on its address, and the page, reloaded while nothing answered, is loaded again. */
@@ -235,6 +251,72 @@ for (const where of ['its own computer', 'a linked computer'] as const) {
     await at.open();
     await page.waitForTimeout(1_500);
     await expect(page.locator(`[data-message-id="${sent.message_id}"] mark.annotation-highlight`)).toHaveCount(0);
+    await page.context().close();
+  });
+
+  test(`${where}: a comment not saved outlives its closed tab, and Try again in a new one saves it once`, async ({ browser }) => {
+    const at = await thread(browser, on());
+    const { sent } = at;
+    await at.open();
+    await comment(at.page, message(at.page, sent), 'Say why in the docs.');
+    await stopScratchInbox(at.on.dataDir);
+    try {
+      await popover(at.page).press('ControlOrMeta+Enter');
+      await expect(at.page.locator('section.ib-pane').getByText('The comment was not saved.')).toBeVisible();
+      await closeTab(at.page);
+    } finally {
+      cli(at.on, '--background');
+      rememberInboxOf(at.on.dataDir);
+    }
+    if (at.on === studio) await expect.poll(() => stateOf(studio, laptop), { timeout: 60_000 }).toBe('online');
+    const page = await newTab(at);
+    await page.locator('section.ib-pane').getByText('1 comment', { exact: true }).click();
+    await expect(page.locator('[data-comments-list]')).toContainText('Say why in the docs.');
+    expect(await saved(sent)).toEqual([]);
+    await page.locator('[data-comment-try-again]').click();
+    await expect.poll(() => saved(sent), { timeout: 30_000 }).toEqual(['Say why in the docs.']);
+    await closeTab(page);
+    const last = await newTab(at);
+    await last.locator('section.ib-pane').getByText('1 comment', { exact: true }).click();
+    await expect(last.locator('[data-annotation-row]')).toHaveCount(1);
+    await expect(last.locator('[data-comment-not-saved]')).toHaveCount(0);
+    await last.context().close();
+  });
+
+  test(`${where}: a half-written comment stays in its open tab, is in another once that tab is closed, and is not back once saved`, async ({ browser }) => {
+    const at = await thread(browser, on());
+    const { sent } = at;
+    await at.open();
+    await comment(at.page, message(at.page, sent), 'Half a thought');
+    const other = await newTab(at);
+    await other.waitForTimeout(1_500);
+    await expect(other.locator('[data-comment-draft-badge]')).toHaveCount(0);
+    await closeTab(at.page);
+    await other.reload();
+    await other.locator('[data-comment-draft-badge]').click({ timeout: 30_000 });
+    await expect(popover(other)).toHaveValue('Half a thought');
+    await popover(other).press('ControlOrMeta+Enter');
+    await expect.poll(() => saved(sent), { timeout: 30_000 }).toEqual(['Half a thought']);
+    await closeTab(other);
+    const last = await newTab(at);
+    await last.waitForTimeout(1_500);
+    await expect(last.locator('[data-comment-draft-badge]')).toHaveCount(0);
+    expect(await saved(sent)).toEqual(['Half a thought']);
+    await last.context().close();
+  });
+
+  test(`${where}: a half-written comment on a file is back in its box in a new tab`, async ({ browser }) => {
+    const at = await thread(browser, on(), ['SCOPE.md']);
+    const { sent } = at;
+    const file = `&file=${sent.attachments[0]!.id}&view=side`;
+    await at.open();
+    await at.page.evaluate((more) => void (location.hash += more), file);
+    await comment(at.page, at.page.locator('[data-attachment-pane]').getByText('Payment retries stop'), 'Why five?');
+    await closeTab(at.page);
+    const page = await newTab(at, file);
+    await expect(popover(page)).toHaveValue('Why five?', { timeout: 30_000 });
+    await popover(page).press('ControlOrMeta+Enter');
+    await expect.poll(() => saved(sent), { timeout: 30_000 }).toEqual(['Why five?']);
     await page.context().close();
   });
 }

@@ -36,6 +36,8 @@ import { createEditorAnnotationHandler } from "./annotations.ts";
 import { createExternalAnnotationHandler } from "./external-annotations.ts";
 import {
 	handleDraftRequest,
+	refuseDraftKey,
+	sayDraftKey,
 	handleCustomThemesScript,
 	customThemesPage,
 	handleFavicon,
@@ -558,10 +560,13 @@ export async function startPlanReviewServer(options: {
 		} else if (url.pathname === "/api/upload" && req.method === "POST") {
 			await handleUploadRequest(req, res);
 		} else if (url.pathname === "/api/draft") {
+			const keys = { patchKey: draftKey };
+			if (refuseDraftKey(url, res, keys)) return;
+			sayDraftKey(res, keys);
 			if (req.method === "GET" && planDocumentDrafts) {
 				// The plan's draft, plus every linked document's saved comments
 				// by path (`documents`) when the index lists any.
-				const loaded = loadSessionDraftWithDocuments({ patchKey: draftKey }, planDocumentDrafts);
+				const loaded = loadSessionDraftWithDocuments(keys, planDocumentDrafts);
 				if (loaded.found) json(res, loaded.draft);
 				else sendMissingDraft(res, loaded.draftGeneration);
 			} else {

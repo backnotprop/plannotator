@@ -4,8 +4,8 @@
  * going to another one, never asks; the words (and what they were on) wait
  * here, and are back in the comment box when that same file opens again.
  *
- * Kept in this window's memory and in sessionStorage, as the held comments are
- * (heldComments.ts): a reload in this tab closes the file the same way
+ * Kept in this window's memory and in this browser, as the held comments are
+ * (tabKept.ts): a reload or a closed tab closes the file the same way
  * (AttachmentPane's `pagehide`), so it keeps all but an upload still on its way
  * and a film's frame, which is read again. A hidden tab, which a phone may end
  * without a `pagehide`, stores what its open file holds (`storeOpenFile`). A film's row is also kept as it is
@@ -15,6 +15,7 @@
  */
 import { createContext, useContext, useLayoutEffect, useRef, useState } from 'react';
 import type { Annotation, ImageAttachment } from '@plannotator/ui/types';
+import { onTakenOver, readKept, writeKept } from './tabKept';
 import { joinWords } from '@plannotator/ui/utils/commentDraftStore';
 import type { NaturalBox } from '@plannotator/ui/components/ImageZoomStage';
 import { readInboxVideoMark, type InboxAttachmentState, type InboxUpload, type InboxVideoMark } from '@plannotator/core/inbox-types';
@@ -30,6 +31,8 @@ export type FileCommentDraft = { sha?: string } & (
 );
 
 const drafts = new Map<string, FileCommentDraft[]>();
+/** The files whose boxes hold their drafts now: what they hold as they close replaces what waits. */
+const open = new Set<string>();
 const STORED = 'plannotator-inbox-file-drafts:';
 
 function isDraft(one: unknown): one is FileCommentDraft {
@@ -47,9 +50,11 @@ function waitingFor(key: string): FileCommentDraft[] {
   return kept;
 }
 
-function stored(key: string): FileCommentDraft[] {
+const stored = (key: string): FileCommentDraft[] => readDrafts(() => readKept(STORED + key));
+
+function readDrafts(read: () => string | null): FileCommentDraft[] {
   try {
-    const kept: unknown = JSON.parse(window.sessionStorage.getItem(STORED + key) ?? '[]');
+    const kept: unknown = JSON.parse(read() ?? '[]');
     return Array.isArray(kept) ? kept.filter(isDraft).map((one) => (one.kind === 'row' ? { ...one, markup: one.markup ?? null, mark: readInboxVideoMark(one.mark) } : one)) : [];
   } catch {
     return [];
@@ -59,8 +64,7 @@ function stored(key: string): FileCommentDraft[] {
 function store(key: string, kept: readonly FileCommentDraft[]): void {
   try {
     const plain = kept.map((one) => ({ ...one, late: undefined, frame: undefined })).filter((one) => draftHasWords(one as FileCommentDraft));
-    if (plain.length > 0) window.sessionStorage.setItem(STORED + key, JSON.stringify(plain));
-    else window.sessionStorage.removeItem(STORED + key);
+    writeKept(STORED + key, plain.length > 0 ? JSON.stringify(plain) : null);
   } catch {
     // No storage here, or it is full: this window's memory has them.
   }
@@ -76,6 +80,7 @@ export function peekFileDrafts(key: string): readonly FileCommentDraft[] {
 /** Take what waits for this file: it is the open file's again until it closes. */
 export function takeFileDrafts(key: string): FileCommentDraft[] {
   const kept = waitingFor(key);
+  open.add(key);
   drafts.delete(key);
   store(key, []);
   return kept;
@@ -85,6 +90,7 @@ const writtenOn = (kept: readonly FileCommentDraft[], sha: string | undefined) =
 
 /** What the file held as it closed, in place of what waited before (nothing typed: nothing waits). `sha`: the bytes it showed. */
 export function keepFileDrafts(key: string, held: readonly FileCommentDraft[], sha?: string): void {
+  if (sha !== undefined) open.delete(key);
   const kept = writtenOn(held, sha);
   if (kept.length === 0) drafts.delete(key);
   else drafts.set(key, [...kept]);
@@ -134,11 +140,10 @@ export function anchorKeyOf(annotation: Annotation): string {
 
 const ROW_WORDS = 'plannotator-inbox-row-words:';
 
-/** What a film's row holds as it is written, for a reload in this tab (its frame is read again from the film). */
+/** What a film's row holds as it is written, for a reload or a closed tab (its frame is read again from the film). */
 export function keepRowWords(key: string, row: RowDraft | null): void {
   try {
-    if (row && draftHasWords(row)) window.sessionStorage.setItem(ROW_WORDS + key, JSON.stringify(row));
-    else window.sessionStorage.removeItem(ROW_WORDS + key);
+    writeKept(ROW_WORDS + key, row && draftHasWords(row) ? JSON.stringify(row) : null);
   } catch {
     // No storage here, or it is full: the words are in this window's memory.
   }
@@ -146,7 +151,7 @@ export function keepRowWords(key: string, row: RowDraft | null): void {
 
 export function readRowWords(key: string): (RowDraft & { files: readonly InboxUpload[] }) | null {
   try {
-    const row = JSON.parse(window.sessionStorage.getItem(ROW_WORDS + key) ?? 'null') as RowDraft | null;
+    const row = JSON.parse(readKept(ROW_WORDS + key) ?? 'null') as RowDraft | null;
     const time = (at: unknown) => at == null || typeof at === 'number';
     if (row?.kind !== 'row' || typeof row.text !== 'string' || !time(row.time) || !time(row.end) || !Array.isArray(row.files)) return null;
     return { ...row, markup: null, mark: readInboxVideoMark(row.mark), files: row.files };
@@ -201,10 +206,28 @@ export function moveFileDrafts(from: string, to: string, mine: (sha: string | un
   keepFileDrafts(to, [...held.filter((one) => one.kind !== 'row'), { ...joined, frame, late: rows.flatMap((one) => one.late ?? []) }]);
 }
 
+onTakenOver(STORED, (name, text) => {
+  const key = name.slice(STORED.length);
+  if (open.has(key)) return false;
+  const own = waitingFor(key);
+  const has = new Set(own.map((one) => JSON.stringify(one)));
+  const theirs = readDrafts(() => text).filter((one) => !has.has(JSON.stringify(one)));
+  if (own.length === 0) writeKept(name, text);
+  else if (theirs.length > 0) keepFileDrafts(key, [...own, ...theirs]);
+  return true;
+});
+onTakenOver(ROW_WORDS, (name, text) => {
+  const key = name.slice(ROW_WORDS.length);
+  if (open.has(key) || readRowWords(key)) return false;
+  writeKept(name, text);
+  return true;
+});
+
 /** For tests: forget every kept draft. */
 export function clearFileDrafts(): void {
   for (const key of drafts.keys()) store(key, []);
   drafts.clear();
+  open.clear();
 }
 
 /** A viewer comment's draft, as the pane puts it back. */
