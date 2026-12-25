@@ -8,7 +8,6 @@
 .ib-swarm-add[aria-expanded="true"] { background: color-mix(in oklch, var(--muted) 70%, transparent); color: var(--foreground); }
 .pn-inbox .ib-swarm-add:focus-visible { outline: 2px solid var(--ring); outline-offset: 2px; }
 .ib-swarm-end { display: inline-flex; align-items: center; margin-left: auto; align-self: center; }
-.ib-cp-to:has(.ib-swarm-end) .ib-cp-dsaved { margin-left: 10px; }
 /* To's row with Swarm (useSwarmPicks.tsx): To (a new session's name field, the agents' stack) and its `+` are one piece
    (`.ib-swarm-who`), then the badge, then "in <project>" and the model. Where one line has no room the row wraps instead
    of crushing them: "in <project>" and the model go to the next line first, then the badge; To and its `+` stay
