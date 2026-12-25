@@ -9,7 +9,7 @@
  * One not saved holds back only the Send it belongs to (`saveFirst`), where the person sees it and can remove it.
  */
 import { useEffect, useMemo, useRef, useSyncExternalStore, type Dispatch, type SetStateAction } from 'react';
-import { AnnotationType, type Annotation } from '@plannotator/ui/types';
+import { AnnotationType, type Annotation, type ImageAttachment } from '@plannotator/ui/types';
 import type { InboxAnnotationRecord } from '@plannotator/core/inbox-types';
 import { SERVER_SESSION_MISMATCH_CODE } from '@plannotator/core/server-session';
 import { idsIn, inboxApi, InboxApiError, InboxHeldError, type OutboxView } from './api';
@@ -37,6 +37,8 @@ const nameOf = (thread: string) => `thread:${thread}`;
 /** The writes this window waits on: one kept as `saving` without its write here was cut off by a reload. */
 const flying = new Set<string>();
 const heldAt = new Map<string, number>();
+/** Pictures a comment still has to bring (a film's frames), until its save has them: they stay for another try. */
+const framesOf = new Map<string, () => Promise<ImageAttachment[]>>();
 const removals = new Map<string, ((gone: boolean) => void)[]>();
 
 const unsavedIn = (thread: string): Unsaved[] =>
@@ -52,6 +54,7 @@ const keep = (one: Unsaved, way: Partial<CommentWay>, annotation: Annotation = o
 };
 const forget = (one: Unsaved, gone = true) => {
   heldAt.delete(one.key);
+  framesOf.delete(one.key);
   settleHeldComment(nameOf(one.way.thread), one.key, false);
   answer(one.key, gone);
 };
@@ -82,10 +85,24 @@ function closedBefore(one: Unsaved): void {
 
 /** Answers why it is not saved (or held), or null. */
 async function send(one: Unsaved): Promise<unknown> {
-  const { key: id, annotation } = keep(one, { state: 'saving', again: false, why: undefined, closed: undefined, write: undefined });
+  const { key: id, annotation: words } = keep(one, { state: 'saving', again: false, why: undefined, closed: undefined, write: undefined });
+  let annotation = words;
   const { attachment, version, message, messageAt, thread } = one.way;
   rememberMachine([id, message], machineOf(thread));
   flying.add(id);
+  const frames = framesOf.get(id);
+  if (frames) {
+    const images = await frames().catch(() => null);
+    const now = find(id);
+    if (images) framesOf.delete(id);
+    if (!now || now.way.gone) {
+      flying.delete(id);
+      if (now) void takeOff(now);
+      return null;
+    }
+    annotation = images?.length ? { ...now.annotation, images: [...images, ...(now.annotation.images ?? [])] } : now.annotation;
+    keep(now, { again: false }, annotation);
+  }
   let cause: unknown = null;
   let record: InboxAnnotationRecord | null = null;
   try {
@@ -155,8 +172,9 @@ async function takeOff(one: Unsaved): Promise<void> {
   forget(one, gone);
 }
 
-/** Save a comment no box holds. It is shown from now on, and tells how it goes by itself. */
-export function saveComment(place: CommentPlace, annotation: Annotation, edited = false): Promise<unknown> {
+/** Save a comment no box holds. It is shown from now on, and tells how it goes by itself. `frames`: pictures it waits for before it goes. */
+export function saveComment(place: CommentPlace, annotation: Annotation, edited = false, frames?: () => Promise<ImageAttachment[]>): Promise<unknown> {
+  if (frames) framesOf.set(annotation.id, frames);
   return send({ annotation, key: annotation.id, row: { text: annotation.text ?? '', markup: null, files: [] }, at: Date.now(), boxed: false, way: { ...place, state: 'saving', edited } });
 }
 

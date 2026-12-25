@@ -265,6 +265,11 @@ export function readableVersion(attachment: Pick<InboxAttachmentState, 'unavaila
   return attachment.unavailable ? 'sent' : 'current';
 }
 
+/** The bytes a file shows at a version. */
+export function shownSha(file: Pick<InboxAttachmentState, 'sent_sha256' | 'current'>, version: 'current' | 'sent'): string {
+  return version === 'sent' ? file.sent_sha256 : (file.current?.sha256 ?? file.sent_sha256);
+}
+
 /** What a comment on code lines keeps beside Plannotator's annotation fields. */
 export interface InboxCodeRange {
   lineStart: number;

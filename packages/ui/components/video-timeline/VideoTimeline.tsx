@@ -32,6 +32,20 @@ export interface VideoTimelineProps {
   touch?: boolean;
 }
 
+/** The keys a film takes: Space plays, the arrows step a frame (Shift: a second), Home and End go to its ends. */
+export function pressFilm(event: KeyboardEvent, target: Element, film: HTMLVideoElement, strip: FilmStripHandle | null): boolean {
+  if (event.key === ' ') {
+    if (target.closest('button, a')) return false;
+    if (!event.repeat) togglePlay(film);
+  } else if (event.key === 'ArrowLeft' || event.key === 'ArrowRight') {
+    if (target.closest('[data-film-grip]')) return false;
+    const way = event.key === 'ArrowLeft' ? -1 : 1;
+    strip?.step(event.shiftKey ? { seconds: way } : { frames: way, held: event.repeat });
+  } else if (event.key === 'Home' || event.key === 'End') strip?.step({ seconds: event.key === 'Home' ? -Infinity : Infinity });
+  else return false;
+  return true;
+}
+
 /**
  * A film's controls, ruler and strip of frames (`docs/agent-guides/inbox-files-and-guides.md`, "Videos"). Lay it under a
  * `<video>` with no `controls` of its own, both inside `playerRef`.
@@ -51,15 +65,7 @@ export function VideoTimeline({ videoRef, playerRef, src, frameKey = src, span, 
       const target = event.target;
       if (!film || !(target instanceof HTMLElement) || event.defaultPrevented || event.metaKey || event.ctrlKey || event.altKey) return;
       if (target.isContentEditable || target.closest('input, textarea, select, [role="menu"]')) return;
-      if (event.key === ' ') {
-        if (target.closest('button, a')) return;
-        if (!event.repeat) togglePlay(film);
-      } else if (event.key === 'ArrowLeft' || event.key === 'ArrowRight') {
-        if (target.closest('[data-film-grip]')) return;
-        const way = event.key === 'ArrowLeft' ? -1 : 1;
-        strip.current?.step(event.shiftKey ? { seconds: way } : { frames: way, held: event.repeat });
-      } else if (event.key === 'Home' || event.key === 'End') strip.current?.step({ seconds: event.key === 'Home' ? -Infinity : Infinity });
-      else return;
+      if (!pressFilm(event, target, film, strip.current)) return;
       event.preventDefault();
       event.stopPropagation();
     };

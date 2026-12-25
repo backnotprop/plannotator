@@ -1335,9 +1335,10 @@ for (const phone of [false, true]) {
       await expect(chat.locator('[data-review-caption="Redone with your words"]').first()).toBeVisible();
       // A picture Review also holds opens the lightbox on a computer, then the viewer, never Review: only its button does.
       await chat.locator('img[alt="Result"]').first().click();
-      if (!phone) {
+      {
         await expect(view.locator('[data-image-lightbox]')).toHaveAttribute('aria-label', 'Result');
         await expect(review).toHaveCount(0);
+        await view.locator('[data-lightbox-more] > button').click();
         await view.locator('[data-lightbox-open-viewer]').click();
       }
       await expect(view.locator('[data-attachment-pane].ib-full')).toBeVisible();

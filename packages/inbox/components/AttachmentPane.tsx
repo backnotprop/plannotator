@@ -39,7 +39,7 @@ import { ImageLightbox } from '@plannotator/ui/components/ImageLightbox';
 import {
   annotationOf,
   attachmentBlocks,
-
+  shownSha,
   CODE_HIGHLIGHT_MAX_CHARS,
   CODE_WRAP_LINE_CHARS,
   hasLineLongerThan,
@@ -119,7 +119,7 @@ import { linkedValue, pageStartAt, splitLinked, usePageClear, usePageStart, useP
 import { fileVersions } from './FileVersions';
 import { versionLineWords } from './versionLineWords';
 import { recordKey, type FileMemory } from './fileMemory';
-import { useFileAway } from '../data/artifactMarks'; import { FileAwayStage } from './FileAway'; import { useAttachmentView } from '../thread/useAttachmentView';
+import { useFileAway } from '../data/artifactMarks'; import { FileAwayStage } from './FileAway'; import { useAttachmentView } from '../thread/useAttachmentView'; import { useDraftVersion } from '../thread/useDraftVersion';
 export { unsavedComposer, unsavedComposers };
 import { FOLD_PANEL_BELOW } from './attachmentPaneSize';
 export { FOLD_PANEL_BELOW };
@@ -601,7 +601,7 @@ export const AttachmentPane = forwardRef<AttachmentPaneHandle, AttachmentPanePro
   const putBackRef = useRef<() => void>(() => {});
   const setAsideRef = useRef<(area: HTMLTextAreaElement) => boolean>(() => false);
   /** The open file's draft key (fileCommentDrafts.ts): its attachment at the version its comments are on. */
-  const draftKeyRef = useRef('');
+  const draftKeyRef = useRef(''), draftShaRef = useRef('');
   /** Set while the pane takes the composers' words as drafts: their "save" lands here, never in the reply. */
   const capturing = useRef<FileCommentDraft[] | null>(null);
   /** Drafts of this file not on screen: waiting since it opened (not shown yet), or set aside by Escape. */
@@ -1513,7 +1513,7 @@ export const AttachmentPane = forwardRef<AttachmentPaneHandle, AttachmentPanePro
   // ── An HTML page on a phone (approval "inbox-html-attachments-phone") ──────
   const phoneHtml = full && phone && isHtml;
   // A file the agent asked to approve: its verdict control in the header and in full screen's bar (AttachmentApproval.tsx).
-  const approval = approvalParts({ thread: props.pin?.threadId ?? null, attachment, version: effectiveVersion, view, records: props.records, projectRoot: props.projectRoot, readOnly: props.readOnly }, phone);
+  const approval = approvalParts({ files: props.attachments, onOpenNewer: (file) => leave(null, () => props.onOpenLinked?.(file.id)), thread: props.pin?.threadId ?? null, attachment, version: effectiveVersion, view, records: props.records, projectRoot: props.projectRoot, readOnly: props.readOnly }, phone);
   const threadId = props.composer?.threadId ?? null;
   // Part B, "Fit the page" (pageSize.ts): Desktop size lays the page out at a laptop's width and scales it to the
   // phone's. A press is remembered per file; until then a page wider than the phone opens on Desktop size by itself.
@@ -1679,6 +1679,8 @@ export const AttachmentPane = forwardRef<AttachmentPaneHandle, AttachmentPanePro
   const draftVersion = effectiveVersion === 'sent' ? attachment.sent_sha256 : 'current';
   const draftKey = fileDraftKey(attachment.id, draftVersion);
   draftKeyRef.current = draftKey;
+  const draftVersionOf = useDraftVersion(attachment, effectiveVersion, draftKey, { still: props.readOnly, toSent: () => props.focusId === null && props.onStep?.(attachment.id, 'sent') });
+  draftShaRef.current = view?.content_sha256 ?? shownSha(attachment, effectiveVersion);
   const isCodeRef = useRef(isCode);
   isCodeRef.current = isCode;
   recordsRef.current = props.records;
@@ -1793,8 +1795,8 @@ export const AttachmentPane = forwardRef<AttachmentPaneHandle, AttachmentPanePro
     const took = rowTook.current?.key === draftKeyRef.current ? rowTook.current.draft : null;
     const waited = waiting.current.filter((d) => d !== took);
     const all = [...waited, ...notShown, ...taken, ...read];
-    if (hidden) return storeOpenFile(draftKeyRef.current, all);
-    keepFileDrafts(draftKeyRef.current, all);
+    if (hidden) return storeOpenFile(draftKeyRef.current, all, draftShaRef.current);
+    keepFileDrafts(draftKeyRef.current, all, draftShaRef.current);
     reopenNext.current = null;
     waiting.current = reopening.current = [];
   };
@@ -2061,10 +2063,7 @@ export const AttachmentPane = forwardRef<AttachmentPaneHandle, AttachmentPanePro
   };
 
   const chooseVersion = (next: 'current' | 'sent') => {
-    const go = () => {
-      remember(attachment.id, { version: next });
-      props.onVersion(next);
-    };
+    const go = () => (draftVersionOf.chose(), remember(attachment.id, { version: next }), props.onVersion(next));
     // Comments are on a version: what is typed on this one waits for it, as for another file.
     leave(`the ${next} version`, go);
   };
