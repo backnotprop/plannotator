@@ -680,12 +680,17 @@ describe("a linked computer's reads of the other's threads, two real Inboxes lin
   // Last: its agent is that thread's newest writer from here on, so its owner.
   test("a message held for a computer that is away arrives, whatever that computer makes of its asks", async () => {
     const agent = { agent_session: "ses_far_held", agent_host: "claude-code", agent_name: "Claude Code" };
+    const send = () => callTool(studio, "send_message", { ...agent, project_path: studio.project, reply_to: laptop.review.thread, body: "The budget is five now.", idempotency_key: "held-asks", asks: [{ key: "unheard-of", state: "blocked" }] });
     let said = "";
     await whileAway(laptop, studio, async () => {
-      said = await callTool(studio, "send_message", { ...agent, project_path: studio.project, reply_to: laptop.review.thread, body: "The budget is five now.", idempotency_key: "held-asks", asks: [{ key: "unheard-of", state: "blocked" }] });
+      said = await send();
     });
     expect(said).toContain("your message goes into thread");
-    await waitFor("the held message on Laptop", () => laptop.server.store.thread(laptop.review.thread)!.messages.some((m) => m.body === "The budget is five now."), 30_000);
+    const arrived = () => laptop.server.store.thread(laptop.review.thread)!.messages.filter((m) => m.body === "The budget is five now.").length;
+    await waitFor("the held message on Laptop", () => arrived() > 0, 30_000);
+    // Sent again: Studio waits for its first to be noted as delivered, and Laptop has it once.
+    expect(await send()).not.toContain("your message goes into thread");
+    expect(arrived()).toBe(1);
   }, 120_000);
 });
 
