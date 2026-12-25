@@ -201,6 +201,8 @@ export const ImageLightbox: React.FC<{
    * no swipe.
    */
   swipe?: boolean;
+  /** Whether C, [ and ] act now (the host's own setting); absent: they do. */
+  singleKeys?: () => boolean;
   /**
    * Which of `images` opens first when more than one of them is `src` (one
    * picture shown for two choices): its place in `images`. Ignored unless that
@@ -209,7 +211,7 @@ export const ImageLightbox: React.FC<{
   at?: number;
   /** A click beside the image closes a set too, as it closes one image. Additive: absent, only one image's. */
   closeBeside?: boolean;
-}> = ({ src, alt, onClose, images, regions, swipe, at, closeBeside }) => {
+}> = ({ src, alt, onClose, images, regions, swipe, at, closeBeside, singleKeys }) => {
   const overlayRef = useRef<HTMLDivElement>(null);
   const onCloseRef = useRef(onClose);
   onCloseRef.current = onClose;
@@ -639,6 +641,8 @@ export const ImageLightbox: React.FC<{
       },
     },
   });
+  const singleKeysRef = useRef(singleKeys);
+  singleKeysRef.current = singleKeys;
   const steppingRef = useRef(stepping);
   steppingRef.current = stepping;
   const peekOpenRef = useRef(peekOpen);
@@ -730,6 +734,7 @@ export const ImageLightbox: React.FC<{
         return;
       }
       if (e.metaKey || e.ctrlKey || e.altKey || e.isComposing) return;
+      if (/^[c[\]]$/i.test(e.key) && singleKeysRef.current?.() === false) return;
       if (r.film) {
         // Space and a film alone: its keys wherever focus is; in a set the arrows are the film's while focus is in it.
         const own = e.key === ' ' || !steppingRef.current || !!target?.closest('[data-film-stage]');
