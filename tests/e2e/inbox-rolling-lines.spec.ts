@@ -155,7 +155,7 @@ test('working and finished: a quiet foot, then Pi’s history, on a desktop and 
   }
 
   // 2. Finished: Pi answers, and the turn's sum stays under its answer.
-  fake.configure({ steps: STEPS, hold: false, answer: 'Ticks now merge by project id' });
+  fake.configure({ steps: STEPS, hold: false, open: ['more'], answer: 'Ticks now merge by project id' });
   for (const p of [desk, phone]) {
     const sum = p.locator('[data-run-steps-done] button');
     await expect(sum).toHaveText(/^Pi worked for \d+ (s|min) · 6 steps$/, { timeout: 20_000 });

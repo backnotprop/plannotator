@@ -181,7 +181,7 @@ test('each linked computer’s window shows the other’s agent: its steps as it
     }
 
     // 2. Finished: the sum stays under the answer, and opens the same list; a reload reads it there again.
-    there.fake.configure({ steps: stepsOn(there.name), hold: false, answer: ANSWER });
+    there.fake.configure({ steps: stepsOn(there.name), hold: false, open: ['more'], answer: ANSWER });
     for (const p of [desk, phone]) await expect(p.locator('[data-run-steps-done] button')).toHaveText(/^Pi worked for .+ · 6 steps$/, { timeout: 30_000 });
     await desk.reload();
     for (const p of [desk, phone]) {
