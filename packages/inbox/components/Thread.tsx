@@ -15,7 +15,7 @@ import { firstWindow } from '../panes/firstWindow';
 import { completeFold, useFirstHistory } from '../thread/firstHistory';
 import { ChatHistory } from '../thread/ChatHistory';
 import { openOrder, useOpenAll } from '../thread/openAll';
-import { capturePlace, holdPlace, landingBlock, openerOf, opensFile, parsePlaceLayout, placeInView, placeLayoutKey, placeSelector, placeShown, restorePlace, type ThreadPlace } from '../threadPlace';
+import { capturePlace, holdPlace, landingBlock, landOn, openerOf, opensFile, parsePlaceLayout, placeInView, placeLayoutKey, placeSelector, placeShown, restorePlace, type ThreadPlace } from '../threadPlace';
 import { AnnotationType, type Annotation } from '@plannotator/ui/types';
 import type { InboxNoteBlock } from '@plannotator/core/inbox-context-notes';
 import { noteReviews } from '../contextNotes/model';
@@ -155,7 +155,7 @@ import { useSendReply } from '../data/actions/send'; import { laterArmedAt, late
 import { forgetLateCopy, forgetUnlessLate, gaveUp, landedRecord, lateKeysOf, replyLanded, sendErrors, unconfirmed, unconfirmedSend, UNCONFIRMED_MS, type UnconfirmedSend } from '../data/actions/sendLanded';
 import { refusalWords } from '../apiError';
 import { outboxLine, quotedPrompt } from '../machines';
-import { noteOpenIn, pendingReply, previewPicks, replyTiles } from '../thread/pendingReply';
+import { messageTiles, noteOpenIn, pendingReply, previewPicks } from '../thread/pendingReply';
 import { beginReply, carriedBy, replyFeed } from '../thread/replyQueue';
 import { useNextEditor } from '../thread/sendNextReply';
 import { sendable, sendFilesOf } from '../thread/sendFiles';
@@ -960,7 +960,7 @@ export function ThreadPane({ coordinatorChat = false, showSubagents, fileHost, f
       const actionRow = key && !card ? body.querySelector<HTMLElement>(`${inMessage} [data-action-card="${key}"]`) : null;
       const element = card ?? actionRow ?? article;
       stopHold();
-      element.scrollIntoView?.({ block: landingBlock(body, element), behavior: reducedMotion() ? 'auto' : 'smooth' });
+      holdRef.current = landOn(body, element, reducedMotion(), sectionRef.current ?? body);
       // The card's prompt is what names it (its aria-labelledby): focus it there when asked, else the card. An
       // action row's prompt is its task, the row's toggle.
       const promptId = target.focus === 'prompt' ? card?.getAttribute('aria-labelledby') : null;
@@ -4918,8 +4918,8 @@ export function ThreadPane({ coordinatorChat = false, showSubagents, fileHost, f
             );
             return before;
           }
-          const messageFiles = isAgent && (message.attachments?.length ?? 0) > 0 ? attachments.filter((a) => a.message_id === message.id) : [];
-          const fileCount = isAgent ? Math.max(message.attachments?.length ?? 0, messageFiles.length) : 0;
+          const messageFiles = messageTiles(message, attachments);
+          const fileCount = isAgent ? messageFiles.length : 0;
           const filesOpen = fileCount > 0 && headerOpen.has(message.id);
           const bandId = `ib-hatts-${message.id}`;
           const sentTags = messageTags(message).filter((t) => !t.handed_away);
@@ -5029,7 +5029,7 @@ export function ThreadPane({ coordinatorChat = false, showSubagents, fileHost, f
                 {/* An agent's files, and the person's own (compose): the same tiles and viewers. */}
                 {(message.attachments?.length ?? 0) > 0 && !planHoldsFiles(message) && (
                   <AttachmentTiles placement={coordinatorChat ? 'coordinator' : 'foot'}
-                    attachments={isAgent ? messageFiles : replyTiles(message, attachments)}
+                    attachments={messageFiles}
                     annotationCounts={countsByPath}
                     onOpen={openFromMessage}
                     onOpenAs={phone || fileStacked ? undefined : openFromMessage}

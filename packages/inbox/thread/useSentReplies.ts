@@ -58,6 +58,7 @@ export function useSentReplies(messages: readonly InboxMessageWire[], files: Sen
   const heldAnswers = useRef<ReadonlyMap<string, SentAnswerGroup[]> | null>(null);
   const sentAnswersByReply = useMemo(() => {
     const out = new Map<string, SentAnswerGroup[]>();
+    // Each reply against only the messages it answered: every reply against every message is 10,000 × 10,000 on a long thread.
     const askedOf = new Map<string, InboxMessageWire[]>();
     for (const m of messages) {
       for (const id of new Set((m.questions ?? []).map((q) => q.sent_reply_id))) if (id) askedOf.set(id, [...(askedOf.get(id) ?? []), m]);
