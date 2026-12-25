@@ -836,7 +836,7 @@ export function ThreadPane({ coordinatorChat = false, showSubagents, fileHost, f
   /** Open a message that is folded or hidden in the middle fold; true when it was. */
   const history = useRef<ChatHistory>(null);
   const unfold = useCallback((messageId: string): boolean => {
-    const showing = openAll.openNow(messageId) || (history.current?.reveal(messageId) ?? false);
+    const showing = [arms.back(messageId), openAll.openNow(messageId), history.current?.reveal(messageId) ?? false].includes(true);
     const current = foldRef.current;
     const run = current.hidden.findIndex((ids, index) => stillHidden(ids, current.shown[index]).includes(messageId));
     if (!current.folded.has(messageId) && run < 0) return showing;
@@ -4951,7 +4951,7 @@ export function ThreadPane({ coordinatorChat = false, showSubagents, fileHost, f
               tabIndex={-1}
               ref={arms.ref(message.id)}
             >
-              <ArmScope arms={arms} id={message.id}>
+              <ArmScope arms={arms} id={message.id} rests>
               <MessageView
                 data={{
                   message, coordinatorReply: ownReply,

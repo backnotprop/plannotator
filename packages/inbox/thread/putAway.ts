@@ -1,0 +1,261 @@
+/**
+ * A long thread puts away the content of messages far above the view that are done and untouched; each `<article>`
+ * stays, at its exact height, with its words for a screen reader. Bringing one back moves nothing: its height stays
+ * pinned until the scroll rests, and is then let go with the reader's place held.
+ */
+import { flushSync } from 'react-dom';
+import { whenIdle } from '../fileStage';
+import { atEnd } from '../seenOnSight';
+
+export const AWAY_AFTER_MS = 5 * 60_000;
+export const KEEP_NEWEST = 20;
+/** Messages put away or brought back in one task. */
+export const AWAY_BATCH = 20;
+const STILL_MS = 150;
+
+/** Parts that play, wait for the person, hold what they typed or opened, or take their size late. */
+const STAYS = [
+  'video, audio, iframe, canvas, object, embed, form, input, textarea, select, details[open]',
+  '[contenteditable]:not([contenteditable="false"]), [aria-busy="true"], [role="alert"], [data-popup-open]',
+  '[data-question-key], [data-action-card], [data-run-card], [data-secret-card], [data-plan-card], [data-permission], [data-page-actions]',
+  '[data-diagram-block], [data-diagram-inline], [data-diagram-svg]',
+  '[data-co-under]',
+].join(', ');
+const UNFINISHED = '[data-folded], [data-sending], :is([data-arrival], [data-new]):not([data-sighted])';
+
+interface Host {
+  elements: ReadonlyMap<string, HTMLElement>;
+  idOf(target: EventTarget | null): string | null;
+  /** Draw this message again. */
+  notify(id: string): void;
+}
+
+export type PutAway = ReturnType<typeof createPutAway>;
+
+export function createPutAway({ elements, idOf, notify }: Host) {
+  /** Each message put away, with its words. */
+  const away = new Map<string, string>();
+  const farSince = new Map<string, number>();
+  const touched = new Set<string>();
+  const pinned = new Set<HTMLElement>();
+  let queue: string[] = [];
+  let root: HTMLElement | null = null;
+  let sweep: ReturnType<typeof setTimeout> | undefined;
+  let sweepAt = Infinity;
+  let release: ReturnType<typeof setTimeout> | undefined;
+  let cancelIdle: (() => void) | null = null;
+  let resized: ResizeObserver | null = null;
+  let width = 0;
+  let top = 0;
+  let scrolledAt = -Infinity;
+  let fingers = 0;
+
+  const still = () => fingers === 0 && performance.now() - scrolledAt >= STILL_MS;
+  const drawnBox = (el: HTMLElement) => el.getBoundingClientRect();
+  /** To the top of what follows, so a margin that ran out of the content is kept too. */
+  const reach = (el: HTMLElement) => (el.nextElementSibling ? drawnBox(el.nextElementSibling as HTMLElement).top - drawnBox(el).top : 0);
+
+  const sweepIn = (ms: number) => {
+    const at = performance.now() + ms;
+    if (at >= sweepAt) return;
+    clearTimeout(sweep);
+    sweepAt = at;
+    sweep = setTimeout(() => {
+      sweepAt = Infinity;
+      whenIdle(put);
+    }, ms);
+  };
+
+  function put() {
+    if (!root?.isConnected) return;
+    if (!still()) return sweepIn(STILL_MS);
+    if (root.clientHeight === 0) return sweepIn(AWAY_AFTER_MS);
+    const now = performance.now();
+    const edge = drawnBox(root).top;
+    const selection = document.getSelection();
+    const older = [...root.querySelectorAll<HTMLElement>('[data-message-article]')].slice(0, -KEEP_NEWEST);
+    const going: { id: string; el: HTMLElement; height: number; reach: number; words: string }[] = [];
+    let more = false;
+    for (const el of older) {
+      const id = idOf(el);
+      const since = id === null ? undefined : farSince.get(id);
+      if (id === null || since === undefined || now - since < AWAY_AFTER_MS || away.has(id) || touched.has(id)) continue;
+      if (going.length === AWAY_BATCH) {
+        more = true;
+        break;
+      }
+      const said = el.querySelector<HTMLElement>('.ib-msg');
+      const box = drawnBox(el);
+      if (!said || box.height === 0 || box.bottom > edge || el.matches(UNFINISHED) || el.querySelector(STAYS) || el.contains(document.activeElement) || (selection && !selection.isCollapsed && selection.containsNode(el, true))) {
+        farSince.set(id, now);
+        continue;
+      }
+      const head = el.querySelector<HTMLElement>('[data-fold-head]');
+      going.push({ id, el, height: box.height, reach: reach(el), words: `${head?.getAttribute('aria-label') ?? head?.innerText ?? ''}\n${said.innerText}` });
+    }
+    if (going.length > 0) {
+      for (const { id, el, height, words } of going) {
+        el.style.boxSizing = 'border-box';
+        el.style.height = `${height}px`;
+        pinned.delete(el);
+        away.set(id, words);
+      }
+      flushSync(() => going.forEach(({ id }) => notify(id)));
+      const off = going.map(({ el, reach: was }) => was - reach(el));
+      going.forEach(({ el, height }, i) => {
+        if (Math.abs(off[i]!) > 0.01) el.style.height = `${height + off[i]!}px`;
+      });
+    }
+    const next = [...farSince].filter(([id]) => !away.has(id) && !touched.has(id)).reduce((least, [, since]) => Math.min(least, since), Infinity);
+    if (more) sweepIn(0);
+    else if (next < Infinity) sweepIn(Math.max(1000, next + AWAY_AFTER_MS - now));
+  }
+
+  /** Let the brought-back messages take their own height, the reader's place held. */
+  function letGo(now = false) {
+    clearTimeout(release);
+    if (pinned.size === 0) return;
+    if (!now && !still()) return void (release = setTimeout(letGo, STILL_MS));
+    const rows = root ? [...root.querySelectorAll<HTMLElement>('[data-message-article]')] : [];
+    const edge = root ? drawnBox(root).top : 0;
+    const hold = root && root.scrollTop > 0 && atEnd(root) ? rows.at(-1) : rows.find((row) => drawnBox(row).bottom > edge);
+    const was = hold ? drawnBox(hold).top : 0;
+    for (const el of pinned) {
+      el.style.height = '';
+      el.style.boxSizing = '';
+    }
+    pinned.clear();
+    const moved = hold ? drawnBox(hold).top - was : 0;
+    if (root && Math.abs(moved) >= 0.5) root.scrollTop += moved;
+  }
+
+  function bring(ids: Iterable<string>) {
+    const back = [...ids].filter((id) => away.delete(id));
+    if (back.length === 0) return;
+    for (const id of back) {
+      const el = elements.get(id);
+      if (el) pinned.add(el);
+      if (farSince.has(id)) farSince.set(id, performance.now());
+    }
+    back.forEach(notify);
+    clearTimeout(release);
+    release = setTimeout(letGo, STILL_MS);
+    sweepIn(AWAY_AFTER_MS);
+  }
+
+  const within = (from: number, to: number) => [...away.keys()].filter((id) => {
+    const el = elements.get(id);
+    const box = el && drawnBox(el);
+    return !!box && box.bottom >= from && box.top <= to;
+  });
+
+  /** Those messages, nearest the end first, a batch a task: however many, no key waits for them. */
+  function bringSoon(ids: readonly string[]) {
+    const known = new Set(queue);
+    queue.push(...ids.filter((id) => !known.has(id)).reverse());
+    const next = () => {
+      cancelIdle = null;
+      queue = queue.filter((id) => away.has(id));
+      bring(queue.splice(0, AWAY_BATCH));
+      if (queue.length > 0) cancelIdle = whenIdle(next);
+    };
+    if (queue.length > 0) cancelIdle ??= whenIdle(next);
+  }
+
+  const onScroll = () => {
+    if (!root) return;
+    scrolledAt = performance.now();
+    const leapt = Math.abs(root.scrollTop - top) > root.clientHeight;
+    top = root.scrollTop;
+    if (!leapt || away.size === 0) return;
+    const view = drawnBox(root);
+    bring(within(view.top - view.height, view.bottom + view.height));
+  };
+  const onTouch = (event: Event) => {
+    const id = idOf(event.target);
+    if (id) touched.add(id);
+  };
+  const onFingers = (event: TouchEvent) => void (fingers = event.touches.length);
+  const onSelection = () => {
+    const selection = document.getSelection();
+    if (away.size === 0 || !selection || selection.isCollapsed) return;
+    bringSoon([...away.keys()].filter((id) => {
+      const el = elements.get(id);
+      return !!el && selection.containsNode(el, true);
+    }));
+  };
+  const onPrint = () => {
+    flushSync(() => bring([...away.keys()]));
+    letGo(true);
+  };
+  // Not a press: a finger that scrolls the thread presses a message too.
+  const TOUCHES = ['click', 'keydown', 'input'] as const;
+  const FINGERS = ['touchstart', 'touchend', 'touchcancel'] as const;
+
+  return {
+    words: (id: string): string | null => away.get(id) ?? null,
+    start(scroller: HTMLElement | null) {
+      if (!scroller) return;
+      root = scroller;
+      top = root.scrollTop;
+      root.addEventListener('scroll', onScroll, { passive: true });
+      for (const type of TOUCHES) root.addEventListener(type, onTouch, true);
+      for (const type of FINGERS) root.addEventListener(type, onFingers as EventListener, { passive: true });
+      document.addEventListener('selectionchange', onSelection);
+      window.addEventListener('beforeprint', onPrint);
+      if (typeof ResizeObserver === 'undefined') return;
+      resized = new ResizeObserver(() => {
+        const now = root!.clientWidth;
+        // Not laid out (another view stands over the thread): it comes back at a width of its own.
+        if (now === 0 || now === width) return;
+        if (width !== 0) bringSoon([...away.keys()]);
+        width = now;
+      });
+      resized.observe(root);
+    },
+    /** The message left the wide margin round the view, or came into it. */
+    far(id: string, isFar: boolean) {
+      if (!isFar) {
+        farSince.delete(id);
+        bring([id]);
+      } else if (!farSince.has(id)) {
+        farSince.set(id, performance.now());
+        sweepIn(AWAY_AFTER_MS);
+      }
+    },
+    /** A jump lands on it: it and what will be in view with it. True when it was put away. */
+    back(id: string): boolean {
+      const el = elements.get(id);
+      if (!el || !away.has(id)) return false;
+      const box = drawnBox(el);
+      const view = root?.clientHeight ?? 0;
+      bring(new Set([id, ...within(box.top - view, box.bottom + view)]));
+      return true;
+    },
+    forget(id: string) {
+      away.delete(id);
+      farSince.delete(id);
+      touched.delete(id);
+      const el = elements.get(id);
+      if (el) pinned.delete(el);
+    },
+    stop() {
+      clearTimeout(sweep);
+      clearTimeout(release);
+      sweepAt = Infinity;
+      cancelIdle?.();
+      cancelIdle = null;
+      resized?.disconnect();
+      root?.removeEventListener('scroll', onScroll);
+      for (const type of TOUCHES) root?.removeEventListener(type, onTouch, true);
+      for (const type of FINGERS) root?.removeEventListener(type, onFingers as EventListener);
+      document.removeEventListener('selectionchange', onSelection);
+      window.removeEventListener('beforeprint', onPrint);
+      root = null;
+      away.clear();
+      farSince.clear();
+      pinned.clear();
+      queue = [];
+    },
+  };
+}

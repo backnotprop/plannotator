@@ -17,6 +17,7 @@
  */
 import { createContext, useContext, useLayoutEffect, useMemo, useSyncExternalStore, type ReactNode } from 'react';
 import { TooltipArmed } from '@plannotator/ui/components/Tooltip';
+import { createPutAway } from './thread/putAway';
 
 /** Within this much of the view (a share of its height, above and below), a message's controls are armed. */
 export const ARM_MARGIN = '100% 0px';
@@ -36,6 +37,10 @@ export interface MessageArms {
   arm(id: string): void;
   /** After an armed message's controls are drawn: put back focus a re-mounted trigger lost. */
   settled(id: string): void;
+  /** The words of a message whose content is put away (thread/putAway.ts), else null. */
+  words(id: string): string | null;
+  /** Draw a put-away message again, for a jump to it; false when it was not put away. */
+  back(id: string): boolean;
   disconnect(): void;
 }
 
@@ -85,6 +90,7 @@ export function createMessageArms(): MessageArms {
     armedIds.delete(id);
     notify(id);
   };
+  const rest = createPutAway({ elements, idOf: (target) => articleOf(target)?.[0] ?? null, notify });
   const articleOf = (target: EventTarget | null): [string, HTMLElement] | null => {
     const article = target instanceof Element ? target.closest<HTMLElement>('[data-message-article]') : null;
     const id = article ? ids.get(article) : undefined;
@@ -110,6 +116,7 @@ export function createMessageArms(): MessageArms {
     host.addEventListener('pointerover', onPointer, true);
     host.addEventListener('focusin', onFocus, true);
     if (noObserver) return;
+    rest.start(root);
     // `?? []`: a stand-in observer (the DOM tests') may report with no entries.
     near = new IntersectionObserver(
       (entries) => {
@@ -124,7 +131,9 @@ export function createMessageArms(): MessageArms {
       (entries) => {
         for (const entry of entries ?? []) {
           const id = ids.get(entry.target);
-          if (id && !entry.isIntersecting) disarm(id);
+          if (!id) continue;
+          if (!entry.isIntersecting) disarm(id);
+          rest.far(id, !entry.isIntersecting);
         }
       },
       { root, rootMargin: DISARM_MARGIN },
@@ -150,6 +159,7 @@ export function createMessageArms(): MessageArms {
         if (before && before !== element) {
           near?.unobserve(before);
           far?.unobserve(before);
+          rest.forget(id);
           elements.delete(id);
         }
         if (!element) {
@@ -172,6 +182,8 @@ export function createMessageArms(): MessageArms {
     },
     arm,
     element: (id) => elements.get(id) ?? null,
+    words: rest.words,
+    back: rest.back,
     settled(id) {
       const place = refocus.get(id);
       if (place === undefined) return;
@@ -181,6 +193,7 @@ export function createMessageArms(): MessageArms {
       element.querySelectorAll<HTMLElement>(FOCUSABLE)[place]?.focus({ preventScroll: true });
     },
     disconnect() {
+      rest.stop();
       near?.disconnect();
       far?.disconnect();
       const host: HTMLElement | Document = root ?? document;
@@ -207,17 +220,26 @@ export function useMessageArm(): MessageArm {
   return useContext(MessageArmContext);
 }
 
-/** Wraps one message's content: its tooltips and menus follow the message's arming. Draws no element. */
-export function ArmScope({ arms, id, children }: { arms: MessageArms; id: string; children: ReactNode }) {
-  const armed = useSyncExternalStore(
+/**
+ * Wraps one message's content: its tooltips and menus follow the message's arming. Draws no element, but for a message
+ * put away (`rests`: this one can be): its words, for a screen reader and a copy.
+ */
+export function ArmScope({ arms, id, rests = false, children }: { arms: MessageArms; id: string; rests?: boolean; children: ReactNode }) {
+  const drawn = useSyncExternalStore(
     (listener) => arms.subscribe(id, listener),
-    () => arms.armed(id),
+    () => arms.words(id) ?? arms.armed(id),
     () => true,
   );
+  const words = typeof drawn === 'string' ? drawn : null;
+  const armed = drawn === true;
   useLayoutEffect(() => {
     if (armed) arms.settled(id);
   }, [armed, arms, id]);
   const arm = useMemo<MessageArm>(() => (armed ? ALWAYS : { armed: false, arm: () => arms.arm(id) }), [armed, arms, id]);
+  useLayoutEffect(() => {
+    if (words !== null && !rests) arms.back(id);
+  }, [words, rests, arms, id]);
+  if (words !== null && rests) return <div className="ib-sr" style={{ whiteSpace: 'pre' }} data-put-away="">{words}</div>;
   return (
     <MessageArmContext.Provider value={arm}>
       <TooltipArmed.Provider value={armed}>{children}</TooltipArmed.Provider>
