@@ -7,10 +7,8 @@ import React, { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 
 const hasDom = typeof document !== 'undefined';
-let down = true;
 mock.module('./film', () => {
-  if (down) throw new Error('Importing a module script failed.');
-  return { FilmStage: () => <div data-film-here="" /> };
+  throw new Error('Importing a module script failed.');
 });
 const { ImageLightbox } = (hasDom ? await import('../ImageLightbox') : {}) as typeof import('../ImageLightbox');
 
@@ -30,7 +28,7 @@ test.skipIf(!hasDom)('a film whose part cannot arrive says so with Reload, and p
   for (let i = 0; i < 50 && !host.querySelector('[data-lazy-load-failed]'); i += 1) await settle();
   expect(host.querySelector('[data-lazy-load-failed]')?.textContent).toContain('Reload');
   expect(host.querySelector('[data-media-waiting]')).toBeNull();
-  down = false;
+  mock.module('./film', () => ({ FilmStage: () => <div data-film-here="" /> }));
   await act(async () => { window.dispatchEvent(new Event('online')); });
   for (let i = 0; i < 100 && !host.querySelector('[data-film-here]'); i += 1) await settle();
   expect(host.querySelector('[data-film-here]')).not.toBeNull();
