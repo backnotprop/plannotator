@@ -260,7 +260,8 @@ describe("the tagged agent's conversation was lost on its computer", () => {
     store.settleLaunch(root.id, { to: { host: "claude-code", session: FAR }, session_ref: "old" });
     store.recordDelivery(root.id, { host: "claude-code", session: FAR });
     const doubt = new Map<string, "on_its_way" | "unsure">();
-    const open = () => createInboxFarWakes({ dataDir, inPlaceOf: (session) => store.sessionInPlaceOf(session), mayHaveGone: (reply, session) => (session === FAR ? (doubt.get(reply) ?? null) : null) });
+    const taken: { reply_id: string; session: string; asked_as?: string[] }[] = [];
+    const open = () => createInboxFarWakes({ dataDir, onTaken: (wake) => void taken.push(wake), inPlaceOf: (session) => store.sessionInPlaceOf(session), mayHaveGone: (reply, session) => (session === FAR ? (doubt.get(reply) ?? null) : null) });
     const wakes = open();
     const carry = (record: InboxMessage) => {
       const from = there.held.length;
@@ -274,7 +275,7 @@ describe("the tagged agent's conversation was lost on its computer", () => {
     };
     const lose = () => store.settleLaunch(root.id, { to: { host: "claude-code", session: NEW }, session_ref: "new", lost: true });
     const waits = (session: string, of = wakes) => of.pendingFor(session).map((w) => w.reply_id);
-    return { ...there, tag, wakes, open, doubt, carry, say, lose, waits };
+    return { ...there, tag, taken, wakes, open, doubt, carry, say, lose, waits };
   };
   /** The delivery as inbox.ts tells it: each id the thread's computer asked for. */
   const told = (wake: { reply_id: string; session: string; command: { id: string }; asked_as?: string[] }) => (wake.asked_as ?? [wake.session]).map((session) => ({ reply_id: wake.reply_id, id: wake.command.id, session }));
@@ -324,6 +325,21 @@ describe("the tagged agent's conversation was lost on its computer", () => {
     expect(wakes.pendingFor(NEW).map((w) => w.reply_id)).toEqual([both.id]);
     expect(told(wakes.delivered(NEW, both.id)!).map((d) => d.session).sort()).toEqual([FAR, NEW].sort());
     expect(wakes.pendingFor(NEW)).toEqual([]);
+  });
+
+  test("the one in its place took a reply under its own id: the same reply asked of the lost one goes in no more, there late or before the loss, and is told under the old id", async () => {
+    for (const late of [true, false]) {
+      const { wakes, tag, taken, say, lose, held, waits } = await setup();
+      if (late) lose();
+      const both = say("Both of you.", { tags: [{ ...tag, session: NEW }] });
+      wakes.delivered(NEW, both.id);
+      const { body } = held.find((h) => h.body.reply_id === both.id)!;
+      expect(wakes.receive(STUDIO, { ...body, session: FAR }, () => "u").kept).toBe(!late);
+      if (!late) lose();
+      expect([waits(NEW), waits(FAR)]).toEqual([[], []]);
+      expect(waits(NEW)).toEqual([]);
+      expect(taken.map((w) => [w.reply_id, w.asked_as])).toEqual([[both.id, [FAR]]]);
+    }
   });
 });
 
