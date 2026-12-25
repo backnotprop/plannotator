@@ -145,6 +145,38 @@ describe.if(hasDom)('ImageLightbox: the light version (plan review and annotate)
     expect(closed).toBe(1);
   });
 
+  test('a list that changes under it: the picture open stays, its count and the arrows follow the list', async () => {
+    const [a, b, m] = IMAGES as [typeof IMAGES[0], typeof IMAGES[0], typeof IMAGES[0]];
+    const c = { src: '/api/image?path=%2Fdocs%2Fc.png', alt: 'C', section: 'Options' };
+    const host = document.createElement('div');
+    document.body.appendChild(host);
+    const root = createRoot(host);
+    cleanups.push(() => root.unmount());
+    const { ImageLightbox } = lightboxModule!;
+    const draw = (images: typeof IMAGES) => act(async () => root.render(<ImageLightbox src={b.src} alt="" images={images} onClose={() => {}} />));
+    const shown = () => host.querySelector('[data-lightbox-image]')!;
+    await draw([a, b, m]);
+    const drawn = shown();
+    await draw([c, a, b, m]);
+    expect([shown().getAttribute('src'), count(host)]).toEqual([b.src, '3 of 4']);
+    await draw([b, m]);
+    expect([shown().getAttribute('src'), count(host)]).toEqual([b.src, '1 of 2']);
+    await draw([m, a, b]);
+    expect([shown().getAttribute('src'), count(host)]).toEqual([b.src, '3 of 3']);
+    // The one open leaves: it stays, between the neighbours it had.
+    await draw([m, a]);
+    expect(shown().getAttribute('src')).toBe(b.src);
+    expect(host.querySelector('[data-lightbox-count]')).toBeNull();
+    await draw([c, m, a]);
+    expect(shown()).toBe(drawn);
+    await act(async () => { press('ArrowRight'); });
+    expect(host.querySelector('[data-lightbox-end-note]')!.textContent).toBe('This is the last one');
+    await act(async () => { press('ArrowLeft'); });
+    expect([shown().getAttribute('src'), count(host)]).toEqual([a.src, '3 of 3']);
+    await draw([]);
+    expect(shown().getAttribute('src')).toBe(a.src);
+  });
+
   test('collectDocumentImages reads the zoomable images in order under their headings', () => {
     const article = document.createElement('article');
     article.innerHTML = '<h2>Options</h2><img class="cursor-zoom-in" src="a.png" alt="A"><img src="icon.svg"><h2>Mobile</h2><p><img class="cursor-zoom-in" src="m.png" alt="M"></p><img class="cursor-zoom-in" src="a.png">';

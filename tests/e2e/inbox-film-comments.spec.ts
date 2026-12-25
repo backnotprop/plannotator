@@ -1,14 +1,15 @@
 /**
  * A film in the media viewer takes comments at a spot and a moment, on the computer that has the thread and on one
  * linked to it. What regresses: a comment lost, or told to the agent at another moment or spot than the one pressed;
- * words lost by closing the viewer; the frame missing from the reply; a sent comment without its place, or standing on
+ * words lost by closing the viewer, by a reload, or by files that come and go in the list it was opened from; a comment
+ * on a file that was sent again under it landing on the new one; the frame missing from the reply; a sent comment without its place, or standing on
  * a newer version of the film.
  */
 import { expect, test, type Browser, type Page } from './inbox-test';
-import { appendFileSync, mkdirSync, copyFileSync } from 'node:fs';
+import { appendFileSync, copyFileSync, mkdirSync } from 'node:fs';
 import { join } from 'node:path';
 import { SimAgent, scratchProject } from '../../scripts/inbox-sim';
-import { base, binary, computer, link, stopComputers, type Computer } from './linked-computers';
+import { base, binary, computer, link, press, read, stopComputers, type Computer } from './linked-computers';
 
 let laptop: Computer;
 let studio: Computer;
@@ -136,6 +137,113 @@ for (const where of ['its own computer', 'a linked computer'] as const) {
       await page.waitForTimeout(1500);
       await expect(viewer(page).locator('[data-film-dot-sent]')).toHaveCount(0);
     }
+    await context.close();
+  });
+}
+
+for (const where of ['its own computer', 'a linked computer'] as const) {
+  test(`${where}: files come, go and change under a half-written comment, and a reload keeps it`, async ({ browser }) => {
+    const on = where === 'its own computer' ? laptop : studio;
+    const folder = scratchProject(join(laptop.root, 'code', on === laptop ? 'one' : 'two'), 'harbor');
+    mkdirSync(folder, { recursive: true });
+    copyFileSync(join(project, 'clip.webm'), join(folder, 'clip.webm'));
+    const paint = async (name: string, color: string) => {
+      const page = await browser.newPage({ viewport: { width: 800, height: 600 } });
+      await page.setContent(`<body style="margin:0;background:${color}"><h1>${name}</h1></body>`);
+      await page.screenshot({ path: join(folder, name) });
+      await page.close();
+    };
+    for (const [name, color] of [['a.png', '#a33'], ['b.png', '#3a3'], ['c.png', '#33a']] as const) await paint(name, color);
+    type Sent = { thread_id: string; message_id: string; attachments: { id: string; name: string; sent_sha256?: string }[] };
+    const sent = (await claude.send({ project_path: folder, subject: 'Files', thread: `files ${where}`, body: 'Look.', attachments: ['a.png', 'b.png', 'clip.webm'] })) as Sent;
+    const idOf = (name: string) => sent.attachments.find((one) => one.name === name)!.id;
+    const context = await browser.newContext({ viewport: { width: 1600, height: 1000 }, colorScheme: 'dark', reducedMotion: 'reduce' });
+    await context.addCookies([{ name: 'plannotator-inbox-sidebar-open', value: 'false', url: base(on) }]);
+    const page = await context.newPage();
+    const errors: string[] = [];
+    page.on('pageerror', (error) => errors.push(error.message));
+    await page.goto(`${on.url.split('#')[0]}#thread=${sent.thread_id}`);
+    const tile = (name: string) => page.locator('[data-artifacts-view] [data-artifact-tile]').filter({ hasText: name }).first();
+    const openTile = async (name: string) => {
+      if (!(await page.locator('[data-artifacts-view]').count())) await page.locator('[data-artifacts-button]').click({ timeout: 30_000 });
+      await tile(name).click();
+      await expect(viewer(page).locator('[data-lightbox-image], [data-video-film]').first()).toBeVisible();
+    };
+    const start = async (x: number, y: number, text: string) => {
+      await viewer(page).getByRole('button', { name: 'Comment', exact: true }).click();
+      await page.waitForTimeout(300);
+      const box = (await viewer(page).locator('[data-lightbox-image], [data-video-film]').first().boundingBox())!;
+      await page.mouse.click(box.x + box.width * x, box.y + box.height * y);
+      await words(page).fill(text);
+    };
+    const near = (box?: { x: number; y: number }) => box && [Math.round(box.x / 5) * 5, Math.round(box.y / 5) * 5];
+    const kept = async () => {
+      const files = await read<{ annotations?: { attachment_id: string; version: string; annotation: { text?: string; imageRegion?: { box: { x: number; y: number } } } }[] }>(laptop, `/api/inbox/threads/${sent.thread_id}/attachments`);
+      return (files.annotations ?? []).map((one) => ({ on: one.attachment_id, version: one.version, text: one.annotation.text, at: near(one.annotation.imageRegion?.box) }));
+    };
+    const picture = viewer(page).locator('[data-lightbox-image]').first();
+
+    await openTile('b.png');
+    await start(0.5, 0.5, 'About B');
+    const src = await picture.getAttribute('src');
+    // One added in front, then one removed.
+    const count = viewer(page).locator('[data-lightbox-count]');
+    await expect(count).toHaveText('2 of 3');
+    await claude.send({ project_path: folder, reply_to: sent.message_id, body: 'One more.', attachments: ['c.png'] });
+    await expect(count).toHaveText('3 of 4', { timeout: 40_000 });
+    await press(laptop, '/api/inbox/artifact-marks', { thread_id: sent.thread_id, key: idOf('a.png'), trashed: true });
+    await expect(count).toHaveText('2 of 3', { timeout: 40_000 });
+    await expect(words(page)).toHaveValue('About B');
+    expect(await picture.getAttribute('src')).toBe(src);
+
+    // The same file sent again: the version commented on stays, and has the comment.
+    await paint('b.png', '#dd3');
+    await claude.send({ project_path: folder, reply_to: sent.message_id, body: 'B again.', attachments: ['b.png'] });
+    await expect(count).toHaveCount(0, { timeout: 40_000 });
+    await expect(words(page)).toHaveValue('About B');
+    expect(await picture.getAttribute('src')).toBe(src);
+    await words(page).press('ControlOrMeta+Enter');
+    const files = await read<{ attachments: { id: string; sent_sha256: string }[] }>(laptop, `/api/inbox/threads/${sent.thread_id}/attachments`);
+    const version = files.attachments.find((one) => one.id === idOf('b.png'))!.sent_sha256;
+    await expect.poll(kept, { timeout: 30_000 }).toEqual([{ on: idOf('b.png'), version, text: 'About B', at: [400, 300] }]);
+    await viewer(page).locator('[data-lightbox-close]').click();
+
+    // A reload keeps the words, and where they stand.
+    await openTile('c.png');
+    await start(0.25, 0.75, 'Half a thought');
+    await page.reload();
+    await openTile('c.png');
+    await expect(words(page)).toHaveValue('Half a thought');
+    await words(page).press('ControlOrMeta+Enter');
+    await expect.poll(async () => (await kept()).find((one) => one.text === 'Half a thought')?.at, { timeout: 30_000 }).toEqual([200, 450]);
+    await viewer(page).locator('[data-lightbox-close]').click();
+
+    await openTile('clip.webm');
+    const film = viewer(page).locator('video');
+    await expect.poll(() => film.evaluate((v: HTMLVideoElement) => v.readyState)).toBeGreaterThan(1);
+    await film.evaluate((v: HTMLVideoElement) => void (v.currentTime = 3.4));
+    await expect.poll(() => film.evaluate((v: HTMLVideoElement) => !v.seeking)).toBe(true);
+    await start(0.25, 0.4, 'Too dark');
+    await page.reload();
+    await openTile('clip.webm');
+    await expect(words(page)).toHaveValue('Too dark');
+    await expect.poll(() => film.evaluate((v: HTMLVideoElement) => Math.round(v.currentTime * 10) / 10)).toBe(3.4);
+    await words(page).press('ControlOrMeta+Enter');
+    await expect.poll(async () => (await kept()).filter((one) => one.on === idOf('clip.webm')).length, { timeout: 30_000 }).toBe(1);
+    // Saved, it is no draft any more.
+    await page.reload();
+    await openTile('clip.webm');
+    await expect(viewer(page).locator('[data-film-dot]')).toHaveCount(1);
+    await expect(words(page)).toHaveCount(0);
+    await viewer(page).locator('[data-lightbox-close]').click();
+    await page.keyboard.press('Escape');
+
+    await page.locator('section.ib-pane .ib-pfoot').getByRole('button', { name: 'Send' }).first().click();
+    const body = (await claude.nextReply(sent.thread_id, 40)).body as string;
+    expect(body).toMatch(/0:03[^\n]*pinned 25% from the left, 40% from the top/);
+    for (const text of ['About B', 'Half a thought', 'Too dark']) expect(body.split(text)).toHaveLength(2);
+    expect(body).toMatch(/clip at 0:03, marked up/);
+    expect(errors).toEqual([]);
     await context.close();
   });
 }
