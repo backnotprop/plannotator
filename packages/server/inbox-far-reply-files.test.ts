@@ -349,7 +349,7 @@ describe("an answer with files for a computer that is away", () => {
     expect(listInboxUploads(oversize.storeDir)).toEqual([]);
   });
 
-  test("words alone go exactly as before: no file step, the body as held", async () => {
+  test("words alone go exactly as before: no file step, the words as held", async () => {
     const door = studioDoor();
     const { deps, outbox, back } = laptop(door);
     await farAgentReply(deps, { body: "Words.", reply_to: THREAD, agent_session: "ses_one", idempotency_key: "t1" }, next, undefined);
@@ -357,7 +357,8 @@ describe("an answer with files for a computer that is away", () => {
     expect(entry.files).toBeUndefined();
     expect(await back()).toBe("empty");
     expect(door.uploadTries()).toBe(0);
-    expect(door.replies).toEqual([entry.body]);
+    // Sent after the agent's call ended, so it says nobody heard the answer.
+    expect(door.replies).toEqual([{ ...(entry.body as object), unheard: true }]);
     // The file step alone: an entry with no files posts its body untouched.
     const posted: unknown[] = [];
     await sendWithFiles(entry, { forgot: () => false, post: async (body) => (posted.push(body), null) });

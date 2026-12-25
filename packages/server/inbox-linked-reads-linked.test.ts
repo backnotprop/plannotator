@@ -690,10 +690,12 @@ describe("a linked computer's reads of the other's threads, two real Inboxes lin
       const file = join(studio.data, "inbox", "coordinators.json");
       const kept = JSON.parse(readFileSync(file, "utf8")) as Json;
       kept.coordinators[0].managed.push({ thread_id: thread, how: "started", from_message_id: null, added_at: new Date().toISOString(), machine: laptop.id });
+      kept.coordinators[0].name = "Release with a worker";
       writeFileSync(file, JSON.stringify(kept));
     });
     const log = () => callTool(laptop, "steps", { ...worker, thread_id: thread, asks: [{ key: "menu", name: "A shorter menu" }] });
-    await waitFor("Laptop hears of the coordinator's thread", async () => ((await (await windowGet(laptop, "/api/inbox/coordinators?machines=1")).json()) as Json).coordinators?.some((c: Json) => c.managed?.some((m: Json) => m.thread_id === thread)), 30_000);
+    // Laptop's own list leaves its own threads out of a far coordinator's, so the new name says the record came.
+    await waitFor("Laptop hears of the coordinator's thread", async () => ((await (await windowGet(laptop, "/api/inbox/coordinators?machines=1")).json()) as Json).coordinators?.some((c: Json) => c.name === "Release with a worker"), 30_000);
     expect(await log()).toContain("Asks not saved");
     expect(store().threadAsks(thread)).toEqual([]);
     store().sendReply(thread, { idempotency_key: "k-menu", words: "Make the menu shorter." });

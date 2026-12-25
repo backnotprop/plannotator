@@ -2173,6 +2173,29 @@
         "runs_on": {
           "$ref": "#/$defs/InboxRunsOn"
         },
+        "in_t3": {
+          "type": "object",
+          "properties": {
+            "agent": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "name": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "agent",
+            "name"
+          ],
+          "additionalProperties": true
+        },
         "place": {
           "$ref": "#/$defs/InboxAgentPlace"
         },
@@ -6746,6 +6769,9 @@
         "passed_on": {
           "type": "boolean",
           "const": true
+        },
+        "read_to": {
+          "type": "string"
         },
         "turn_error": {
           "type": "boolean",
