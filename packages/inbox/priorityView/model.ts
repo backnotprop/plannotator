@@ -68,6 +68,8 @@ export interface PriorityInfo {
   lead: string | null;
   since: string;
   rest: string | null;
+  /** Here by the person's add alone, holding nothing up: the row has no reason line. */
+  quiet: boolean;
   /** The agent's sentence; null when it gave none. */
   why: string | null;
   /** The person added it. */
@@ -78,7 +80,7 @@ export interface PriorityInfo {
   above: { title: string; lead: string } | null;
 }
 
-/** Where an agent's reason stands, on a thread only the person added. */
+/** What the row below says of a thread only the person added. */
 const ADDED = 'You added it';
 
 const many = (n: number, one: string, more = `${one}s`) => `${n} ${n === 1 ? one : more}`;
@@ -117,12 +119,13 @@ export function priorityInfo(row: InboxListRow, entry: InboxRankedThread, place:
     blocks,
     blockedBy: entry.blocked_by.map((ref) => refOf(ref, names)),
     added: entry.added !== undefined,
-    rest: why ?? (entry.added ? ADDED : fact),
+    rest: why ?? fact,
+    quiet: false,
   };
   if (row.questions.stopped) return { ...base, tone: 'stop', lead: blocked ? `Stopped — blocks ${blocked}` : 'Stopped' };
   const pressing = agents > 0 || entry.urgency === 'urgent' || entry.urgency === 'high';
   const lead = !blocked ? askWords(row) : agents === 1 ? '1 agent waiting' : `Blocks ${blocked}`;
-  if (!lead && base.rest === ADDED) return { ...base, tone: 'rest', lead: ADDED, rest: null };
+  if (entry.added && !why && !blocked && !pressing) return { ...base, tone: 'rest', lead: lead ?? ADDED, rest: null, quiet: true };
   return { ...base, tone: pressing ? 'hold' : 'rest', lead };
 }
 
