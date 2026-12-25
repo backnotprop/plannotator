@@ -541,25 +541,32 @@ describe("the list (rule 5)", () => {
     expect(peer.list).toMatchObject({ cursor: 12, rows: [{ thread_id: "msg_new" }] });
   });
 
-  test("a list asked for before the older copy was put back, answered after it, is dropped", async () => {
-    const listAt = (cursor: number, thread: string) => Response.json({ cursor, sections: [{ threads: [{ thread_id: thread, project: { id: "prj_a" } }] }], projects: [] });
-    const script: DoorScript = { session: "one", cursor: 5000, threads: () => listAt(5000, "msg_a") };
+  test("a list and a Board asked for before the older copy was put back, answered after it, are dropped", async () => {
+    const listAt = (cursor: number, thread: string) => Response.json({ cursor, marks: ["cards"], sections: [{ threads: [{ thread_id: thread, project: { id: "prj_a" } }] }], projects: [] });
+    const cardsAt = (cursor: number) => Response.json({ cursor, cards: [], threads: {} });
+    const script: DoorScript = { session: "one", cursor: 5000, threads: () => listAt(5000, "msg_a"), cards: () => cardsAt(5000) };
     const far = door(script);
     const { peer } = link(far.url);
     peer.start();
     await until("the first list", () => peer.list?.cursor === 5000);
-    const late = Promise.withResolvers<Response>();
-    script.threads = () => late.promise;
+    await peer.wantCards();
+    const [lateList, lateCards] = [Promise.withResolvers<Response>(), Promise.withResolvers<Response>()];
+    script.threads = () => lateList.promise;
+    script.cards = () => lateCards.promise;
     void peer.refreshList();
-    await until("the read on its way", () => far.stats.threads === 2);
+    void peer.refreshCards();
+    await until("the reads on their way", () => far.stats.threads === 2 && far.stats.cards === 2);
     script.threads = () => listAt(4200, "msg_b");
+    script.cards = () => cardsAt(4200);
     script.session = "two";
     script.cursor = 4200;
     peer.gridChanged();
     await until("the next hello", () => far.stats.events === 2);
     await Bun.sleep(50);
-    late.resolve(listAt(5001, "msg_late"));
-    await until("the restored list", () => peer.list?.rows[0]?.thread_id === "msg_b", 2000);
+    lateList.resolve(listAt(5001, "msg_late"));
+    lateCards.resolve(cardsAt(5001));
+    await until("the list that is there now", () => peer.list?.rows[0]?.thread_id === "msg_b", 2000);
+    await until("the Board that is there now", () => far.stats.cards >= 3 && peer.cards?.cursor === 4200, 1000);
     expect(peer.list!.cursor).toBe(4200);
   });
 
