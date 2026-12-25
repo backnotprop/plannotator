@@ -7029,6 +7029,7 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
     hold: offHold,
     // A Codex thread T3 Code runs: its items go into the T3 thread with T3's own `t3` command (inbox-t3-local.ts).
     t3: t3Local,
+    t3Delivers: (thread, item) => t3Wake.delivers(thread, item),
     route: noteT3Route,
     ...(options.codexWake?.extraClis ? { extraClis: options.codexWake.extraClis } : {}),
     ...(options.codexWake?.now ? { now: options.codexWake.now } : {}),
@@ -7248,7 +7249,7 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
     commandOf: wakeCommandOf,
     // A steps-only Tidy wake with steps off is withdrawn, never handed (a switch turned off in config.json by hand).
     skip: (item, session) => withdrawnTidy(item) || t3ModDelivers(item, session),
-    hold: offHold,
+    hold: orcaWakeHold(offHold, live),
     local: t3Local,
     route: noteT3Route,
     ...options.t3Wake,
@@ -7512,8 +7513,7 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
       lastT3Launched = launched;
       lastT3Stamp = null;
       lastT3RetryAt = 0;
-      lastT3Settled = "";
-      return lastT3Settled;
+      return (lastT3Settled = "");
     }
     const agents = launch.agents();
     const threads = [...new Set(agents.flatMap((a) => (a.t3_thread ? [a.t3_thread] : [])))];
@@ -7530,7 +7530,7 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
     }
     lastT3Launched = launched;
     lastT3Stamp = t3ThreadStates.cachedStamp();
-    lastT3RetryAt = 0;
+    lastT3RetryAt = nowMs + T3_TURNS_READ_MS;
     lastT3Settled = agents.flatMap((a) => (a.t3_thread && t3ThreadStates.stateOf(a.t3_thread) === "settled" ? [a.launch_id] : [])).join();
     return lastT3Settled;
   });

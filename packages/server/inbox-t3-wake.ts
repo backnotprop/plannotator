@@ -61,14 +61,14 @@
 
 import { existsSync, readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
-import { INBOX_T3_HOST, isT3ThreadId, type InboxMessage, type InboxT3Status, type InboxT3WaitReason } from "@plannotator/core/inbox-types";
+import { INBOX_CODEX_HOST, INBOX_T3_HOST, isT3ThreadId, type InboxMessage, type InboxT3Status, type InboxT3WaitReason } from "@plannotator/core/inbox-types";
 import { inboxClaimDirs } from "@plannotator/shared/inbox/claims";
 import type { InboxReplyCommand } from "@plannotator/shared/inbox/connection";
 import type { InboxStore } from "@plannotator/shared/inbox/store";
 import type { T3Credentials } from "@plannotator/t3-code/auth";
 import type { T3Rpc } from "@plannotator/t3-code/t3-client";
 import { codexQueueMessage } from "./inbox-codex-wake";
-import { createT3Claims, INBOX_T3_READ_BACK_AFTER_MS, type T3Local, type T3Route, type T3Try, tryThroughT3 } from "./inbox-t3-local";
+import { createT3Claims, INBOX_T3_CLAIMS, INBOX_T3_CODEX_CLAIMS, INBOX_T3_READ_BACK_AFTER_MS, type T3Local, type T3Route, type T3Try, t3WakesItem, tryThroughT3 } from "./inbox-t3-local";
 import { ghostTagUnsettled } from "./inbox-wake-claims";
 import { createWakeWaits, nextWakeRetry, sendInOrder, startNoLater, stillOwed, type WakeRetry } from "./inbox-wake-order";
 import { createWakeRetryClock } from "./inbox-wake-retry-clock";
@@ -151,6 +151,8 @@ export interface InboxT3Wake {
   uncertainItems(session: string): string[];
   /** Whether the wake holds this item for the thread now (a sweep works on it, or a `t3 thread send` claim is on disk): the bridge never hands it to the mod. */
   holds(session: string, item: InboxMessage): boolean;
+  /** False when neither this wake nor the mod can deliver the item (the thread is gone, its Inbox is off, no grant covers it) and none may have: the Codex wake sends it then. */
+  delivers(session: string, item: InboxMessage): boolean;
   sweep(): Promise<void>;
   stop(): void;
 }
@@ -376,7 +378,19 @@ export function createInboxT3Wake(options: {
   /** Threads T3 here said it does not have: the next ways are tried without asking it again, until the thread calls in. */
   const localGone = new Set<string>();
   /** The claim on each `t3 thread send`, on disk (inbox-t3-local.ts): the one record of a send that may have gone, across restarts. */
-  const claims = createT3Claims(join(store.dir, "t3-send"), now);
+  const claims = createT3Claims(join(store.dir, INBOX_T3_CLAIMS), now);
+  /** The Codex wake's claims: an item it is putting into this thread, or may have. */
+  const codexClaims = createT3Claims(join(store.dir, INBOX_T3_CODEX_CLAIMS), now);
+  const codexSends = (item: InboxMessage, session: string): boolean => {
+    const asked = !item.to && item.reply_to ? store.message(item.reply_to)?.author : null;
+    const others = [item.to, asked?.kind === "agent" ? asked : null, ...(item.tags ?? [])];
+    return others.some((one) => {
+      if (one?.host !== INBOX_CODEX_HOST || !one.session) return false;
+      const id = store.deliveryIdOf(item, one.session);
+      // A claim cut short before it named its thread may be this one's.
+      return codexClaims.has(id, one.session) && (codexClaims.threadOf(id, one.session) ?? session) === session;
+    });
+  };
   /** Items whose send may have gone, until the thread read back says (`checking`): saved, in the window. */
   const checking = new Set<string>();
   /** The messages a sweep works on now, by thread: from the moment it picks them, the bridge hands none to the mod. */
@@ -407,12 +421,7 @@ export function createInboxT3Wake(options: {
     });
   };
 
-  const wakesItem = (item: InboxMessage, session: string): boolean => {
-    if (!store.isOwner(item, session)) return item.tags?.some((tag) => tag.session === session && tag.host === INBOX_T3_HOST && tag.wakes) ?? false;
-    if (item.to) return item.to.host === INBOX_T3_HOST && isT3ThreadId(item.to.session);
-    const asked = item.reply_to ? store.message(item.reply_to) : null;
-    return asked?.author.kind === "agent" && asked.author.host === INBOX_T3_HOST && isT3ThreadId(asked.author.session);
-  };
+  const wakesItem = (item: InboxMessage, session: string): boolean => t3WakesItem(store, item, session);
 
   const retryAt = new Map<string, WakeRetry>();
   const behind = createWakeWaits(join(store.dir, "t3-send-waits.json"));
@@ -463,8 +472,16 @@ export function createInboxT3Wake(options: {
     const fresh = store.message(item.id);
     if (!fresh || fresh.taken_back_at) return true;
     if (store.isOwner(fresh, session) ? !!fresh.delivery : !!fresh.tags?.some((tag) => tag.session === session && tag.delivery)) return true;
-    return inboxClaimDirs(store.dir, store.deliveryIdOf(fresh, session), session).some((dir) => existsSync(dir));
+    if (codexSends(fresh, session)) {
+      // Its delivery is this thread's too; if T3 did not take it, this wake may be the one to send it.
+      checkSoon(keyOf(fresh, session));
+      return true;
+    }
+    return modClaimed(fresh, session);
   };
+  const modClaimed = (item: InboxMessage, session: string) => inboxClaimDirs(store.dir, store.deliveryIdOf(item, session), session).some((dir) => existsSync(dir));
+  /** This wake works on the item now, or may have sent it. */
+  const mine = (item: InboxMessage, session: string) => working.get(session)?.has(item.id) === true || claims.has(store.deliveryIdOf(item, session), session);
   /** A retry soon after a send that may have gone: the thread is read back then. */
   const checkSoon = (key: string) => {
     retryAt.set(key, nextWakeRetry(retryAt.get(key), now(), INBOX_T3_READ_BACK_AFTER_MS, RETRY_MAX_MS));
@@ -865,7 +882,8 @@ export function createInboxT3Wake(options: {
     },
     uncertain: (session, itemId) => refused.has(`${itemId}.${session}`) || checking.has(`${itemId}.${session}`),
     uncertainItems: (session) => [...new Set([...refused.keys(), ...checking])].filter((key) => sessionOfKey(key) === session).map(itemOfKey),
-    holds: (session, item) => working.get(session)?.has(item.id) === true || claims.has(store.deliveryIdOf(item, session), session),
+    holds: (session, item) => mine(item, session) || codexSends(item, session),
+    delivers: (session, item) => mine(item, session) || modClaimed(item, session) || !(dead.has(session) || options.hold?.(session) || refused.get(keyOf(item, session))),
     sweep,
     stop: () => {
       stopped = true;
