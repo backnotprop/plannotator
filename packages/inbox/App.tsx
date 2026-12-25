@@ -61,7 +61,7 @@ import { inboxPullIsOpen, inboxPullStacks, type InboxDecision, type InboxHealth,
 import { DecisionPill } from './decisions/entry';
 import {
   InboxApiError,
-  inboxApi,
+  heldCopy, inboxApi, madeOrHeld,
   onReplySent,
   adoptPageSession,
   pageServerSession,
@@ -2662,8 +2662,8 @@ function Inbox() {
     // bold, and moves to Quiet when the list next settles.
     const open = routeRef.current.thread;
     const place = threadId === open ? 'open' : 'held';
-    try {
-      await inboxApi.markRead(threadId, read);
+    let held: string | null; try {
+      held = await madeOrHeld(inboxApi.markRead(threadId, read));
     } catch (cause) {
       if (read) undraw();
       showError(cause);
@@ -2683,7 +2683,7 @@ function Inbox() {
       return;
     }
     if (!before) return;
-    const { warn, ...copy } = markReadToast(before, place);
+    const { warn, ...copy } = heldCopy(markReadToast(before, place), held);
     // A Mark read that stood (its look taken back) only got its look back: Undo takes the look alone (takeLookBack), said as Mark unread's toast.
     const stood = (before.read_at ?? null) !== null;
     showToast({
@@ -3030,7 +3030,7 @@ function Inbox() {
   const projectAction = async (projectId: string, action: ProjectAction) => {
     const name = latestRef.current?.projects.find((p) => p.id === projectId)?.name ?? 'the project';
     const before = (latestRef.current?.sections ?? []).flatMap((section) => section.threads).filter((row) => row.project.id === projectId);
-    let taken: string[];
+    let taken: string[], stayed = 0;
     let undo: () => Promise<unknown>;
     /** The batch stopped partway: Undo still covers what it changed, and the toast says the rest did not change. */
     let incomplete: string | null = null;
@@ -3042,13 +3042,13 @@ function Inbox() {
         if (!(await warnSetAside(setAsideCount(before.filter((row) => offersRowMarkRead(row)), { skipSnoozed: true }), true))) return;
         const answer = await inboxApi.markProjectRead(projectId, newBatchId());
         const looked = answer.batch.looked ?? [];
-        taken = [...answer.batch.read, ...looked];
+        taken = [...answer.batch.read, ...looked]; stayed = answer.batch.skipped?.length ?? 0;
         incomplete = answer.error?.message ?? null;
         undo = () => inboxApi.unmarkProjectRead(projectId, answer.batch.read, looked);
       } else {
         drawnBefore = shownRef.current;
         const answer = await inboxApi.archiveProject(projectId, newBatchId());
-        taken = [...answer.batch.resolved, ...answer.batch.read];
+        taken = [...answer.batch.resolved, ...answer.batch.read]; stayed = answer.batch.skipped?.length ?? 0;
         incomplete = answer.error?.message ?? null;
         undo = () => inboxApi.unarchiveProject(projectId, answer.batch);
         archiveLeaves.leave(taken);
@@ -3062,10 +3062,10 @@ function Inbox() {
     archiveLeaves.done(taken);
     if (taken.length === 0) {
       if (incomplete) showToast({ icon: 'warn', lead: `${name} did not change`, detail: incomplete, wrap: true });
-      else say(action === 'read' ? `Nothing in ${name} waits on you.` : `Nothing in ${name} to archive.`);
+      else if (stayed) showToast(projectBatchToast(action, name, 0, [], stayed)); else say(action === 'read' ? `Nothing in ${name} waits on you.` : `Nothing in ${name} to archive.`);
       return;
     }
-    const copy = projectBatchToast(action, name, taken.length, before.filter((row) => taken.includes(row.thread_id)));
+    const copy = projectBatchToast(action, name, taken.length, before.filter((row) => taken.includes(row.thread_id)), stayed);
     showToast({
       ...copy,
       // Stopped partway: the warning, and why, whole (it may wrap); Undo still covers what did apply.
