@@ -321,8 +321,7 @@ function makeWindow(body: RefObject<HTMLElement | null>) {
     const after = new Map(placed.flatMap((group) => group.ids).map((id, i) => [id, i]));
     const y = rows[0]!.y;
     const held = rowToHold(ids, after, first, first + rows.length, { cut: y < -END_PX, fits: (i) => y + rowTop(ids[i]!)!.height > END_PX, hangs: hung });
-    // The first row in view stayed: what is above it is as it was.
-    hangs = held?.above ? { id: ids[held.index]!, out: held.above } : held?.index === first ? hung : null;
+    hangs = held?.hangs ?? null;
     return held ? { id: ids[held.index]!, place: ids[held.place]!, shows: held.shows } : undefined;
   };
   /** Where the view goes so that what is held is where it was. */
