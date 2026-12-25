@@ -6,7 +6,8 @@
  * A launch keeps the `LaunchBoat` that opened it: its machine, its streams and its turns are that key's, also after the
  * person puts another key in its place (each new start asks what is linked now). Unlinked: that key is used for nothing
  * more, its open output included (`unlinked`), as with cloud agents off, until the same key is linked again. No account
- * linked: a start is refused in plain words (`open` throws, so its line reads failed with them). Nothing here runs while no agent is on boat: no timer, no request.
+ * linked: a start is refused in plain words (`open` throws, so its line reads failed with them). Nothing here runs while
+ * no agent is on boat: no timer, no request.
  */
 import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
@@ -91,6 +92,7 @@ export function linkedLaunchBoat(options: {
   interface Made {
     key: string;
     boat: LaunchBoat;
+    hangUp: () => void;
     close: () => void;
   }
   let launchDir: ((id: string) => string) | null = null;
@@ -104,7 +106,13 @@ export function linkedLaunchBoat(options: {
 
   /** Keys the person unlinked. */
   const dropped = new Set<string>();
-  const unlinked = () => made.forEach((_, key) => dropped.add(key));
+  const unlinked = () => {
+    for (const one of made.values()) {
+      if (dropped.has(one.key)) continue;
+      dropped.add(one.key);
+      one.hangUp();
+    }
+  };
 
   const make = (key: string): Made => {
     dropped.delete(key);
@@ -131,7 +139,7 @@ export function linkedLaunchBoat(options: {
       ...(options.home ? { home: options.home } : {}),
       ...(options.facts ? { placed: options.facts.placed } : {}),
     });
-    const one = { key, boat, close: () => (boat.close(), streams.close(), fleet.close()) };
+    const one = { key, boat, hangUp: () => streams.close(), close: () => (boat.close(), streams.close(), fleet.close()) };
     made.set(key, one);
     return one;
   };

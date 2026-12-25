@@ -52,15 +52,18 @@ export function createStartRetries(options: { launchDir: (id: string) => string;
     return one;
   };
 
-  const keep = (id: string, one: Omit<StartRetry, "at">) => {
-    const pause = Math.min(START_RETRY_FIRST_MS * 2 ** Math.min(one.tries - 1, 10), START_RETRY_MAX_MS);
-    const next = { ...one, at: now() + Math.round(pause * (0.8 + 0.2 * random())) };
+  const save = (id: string, next: StartRetry) => {
     kept.set(id, next);
     try {
       writeAgentFileAtomic(fileOf(id), JSON.stringify(next), 0o600);
     } catch {
       // Kept in memory.
     }
+  };
+
+  const keep = (id: string, one: Omit<StartRetry, "at">) => {
+    const pause = Math.min(START_RETRY_FIRST_MS * 2 ** Math.min(one.tries - 1, 10), START_RETRY_MAX_MS);
+    save(id, { ...one, at: now() + Math.round(pause * (0.8 + 0.2 * random())) });
   };
 
   return {
@@ -95,7 +98,7 @@ export function createStartRetries(options: { launchDir: (id: string) => string;
       for (const id of ids) {
         const one = of(id);
         if (!one) continue;
-        kept.set(id, { for: one.for, tries: one.tries, text: one.text, at: next });
+        save(id, { for: one.for, tries: one.tries, text: one.text, at: next });
         next += BOOT_APART_MS;
       }
     },
