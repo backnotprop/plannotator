@@ -1,8 +1,7 @@
 /** Priority in the window: a list without marks, and which item a row offers. Pure. */
 
 import { inboxRankingWithoutMarks, inboxRowWithoutMark } from '@plannotator/core/inbox-priority';
-import { inboxRowArchived, inboxSectionWaitsOnPerson, type InboxListRow } from '@plannotator/core/inbox-types';
-import type { ListModel } from './api';
+import { inboxRowArchived, inboxSectionWaitsOnPerson, type InboxListRow, type InboxListSection, type InboxRankedThread } from '@plannotator/core/inbox-types';
 
 /**
  * The phone contract's rule for an item on a row; the window itself offers only
@@ -26,7 +25,7 @@ export const clearsRanking = (row: Pick<InboxListRow, 'ranked'>): boolean => row
 export const CLEAR_RANKING = 'Clear its ranking';
 
 /** The list as read, without the marks an older linked computer still sends. Unchanged rows, and a list with no marks, stay the same objects. */
-export function withoutMarks<M extends Pick<ListModel, 'sections' | 'snoozed' | 'ranking'>>(model: M): M {
+export function withoutMarks<M extends { sections: InboxListSection[]; snoozed?: InboxListRow[]; ranking?: InboxRankedThread[] }>(model: M): M {
   const ranking = model.ranking && inboxRankingWithoutMarks(model.ranking);
   const ranked = ranking ? new Set(ranking.map((entry) => entry.thread_id)) : null;
   let changed = model.ranking !== undefined && (ranking!.length !== model.ranking.length || model.ranking.some((entry) => entry.pinned));

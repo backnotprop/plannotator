@@ -21,7 +21,6 @@ import type { CloudflareAccessSettings, TailscaleSettings } from './data/reach';
 import { isActionRecord, questionsOnly, splitThreadActions } from './actions';
 import { earlyLoad, listPath, readResponse } from './earlyList';
 import { readableRow, readableRows } from './listReadable';
-import { withoutMarks } from './priority';
 import { createListReader, LIST_READ_MS, listGridAsked, type ListReadAnswer } from './listRead';
 import { readThread, type ThreadReadOptions } from './threadUpdates';
 import { attachmentUrl, messageUrl, projectUrl, threadUrl, inboxUrl, isContested, localRoute, machineOf, rememberArtifactMachines, rememberDecisionMachines, rememberLocal, rowsToLearn, rememberMachine, rememberSearchMachines, selfMachineId, setSelfMachine } from './inboxUrl';
@@ -1145,7 +1144,7 @@ export const inboxApi = {
   // Only the rows changed since the list this window holds, and one read for calls close together (listRead.ts).
   list: () =>
     listReader.read().then((read) => {
-      const model = withoutMarks(read.snoozed ? { ...read, ...inboxSectionsAsOf(read.sections, read.snoozed) } : read);
+      const model = read.snoozed ? { ...read, ...inboxSectionsAsOf(read.sections, read.snoozed) } : read;
       learnMachines(model);
       return model;
     }),
