@@ -100,7 +100,7 @@ beforeAll(async () => {
     const seed = InboxStore.open(dataDir);
     const project = seed.ensureProject({ name: "harbor", root: folder });
     const launch = `lch_01J0000000000000000000000${n}`;
-    const asked = seed.startPersonThread({ project_id: project.id, body: "Fix the totals.", to: { host: "t3", session: `launch:${launch}` }, idempotency_key: `l-${n}`, launch: { id: launch, agent: "codex", folder, scratch: false, started_at: new Date().toISOString(), t3: {} } }).message;
+    const asked = seed.startPersonThread({ project_id: project.id, body: "Fix the totals.", to: { host: "t3", session: `launch:${launch}` }, idempotency_key: `l-${n}`, launch: { id: launch, agent: "codex", folder, scratch: false, started_at: new Date(Date.now() - 600_000).toISOString(), t3: {} } }).message;
     seed.settleLaunch(asked.id, { to: { host: "t3", session: thread }, session_ref: thread, delivered: true, inner: { provider: "codex", model: "gpt-5.5", agent: "Codex" } });
     seed.sendMessage({ project_id: project.id, reply_to: asked.id, author: { kind: "agent", host: "codex", session: codex, name: "Codex" }, body: "Fixed.", wakes: true });
     const other = seed.sendMessage({ project_id: project.id, author: { kind: "agent", host: "claude-code", session: `ses-desk-${n}`, name: "Claude Code" }, subject: "Desk", body: "Who can check this?", wakes: true }).message;
