@@ -136,6 +136,19 @@ describe.skipIf(!hasDom)('the Priority view', () => {
     expect([...host!.querySelectorAll('[data-priority-reason]')].map((n) => n.textContent)).toEqual(['Stopped·Approve the key?']);
   });
 
+  test('a thread the person added in another window takes its place at once; one an agent ranked meanwhile waits', () => {
+    const own: InboxRankedThread = { ...ranked('own'), why: null, urgency: null, added: T(0) };
+    const rows = [row('a', 9), row('b', 8), row('own', 7), row('agents', 6)];
+    const shown = model(rows, [ranked('a'), ranked('b')]);
+    draw({ latest: shown, shown, sort: { epoch: 1, keep: null } });
+    draw({ latest: model(rows, [ranked('a'), own, ranked('b')]), shown, sort: { epoch: 1, keep: null } });
+    expect(rowIds()).toEqual(['a', 'own', 'b']);
+    expect(newCount()).toBe(0);
+    draw({ latest: model(rows, [ranked('agents'), ranked('b'), ranked('a'), own]), shown, sort: { epoch: 1, keep: null } });
+    expect(rowIds()).toEqual(['a', 'own', 'b']);
+    expect(newCount()).toBe(1);
+  });
+
   test('a thread opened here that an agent ranked since, already read elsewhere, is said to be new', () => {
     const shown = model([row('wait', 9), row('opened', 1, 'quiet')], [ranked('wait')]);
     draw({ latest: shown, shown, sort: { epoch: 1, keep: null }, opened: ['opened'] });
