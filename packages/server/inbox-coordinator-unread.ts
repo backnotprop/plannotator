@@ -55,7 +55,7 @@ export function createCoordinatorUnread(deps: {
 
   return {
     /** For this Inbox's own door. */
-    waitingHere: deps.store.coordinatorWaiting,
+    waitingHere: (threadId: string, coordinator: string) => deps.store.coordinatorWaiting(threadId, coordinator),
     takeBack(messageId: string, coordinator: string): { text: string; json: Record<string, unknown> } {
       const was = deps.store.message(messageId)?.taken_back_at;
       const message = deps.store.takeBackAsCoordinator(messageId, coordinator);
