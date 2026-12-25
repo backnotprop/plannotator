@@ -38,7 +38,7 @@ import { sendWithFiles } from "./inbox-outbox-files";
 import { OUTBOX_FILE_IDLE_MS, OutboxFileLane, type OutboxFileUpload } from "./inbox-outbox-file-lane";
 import { INBOX_SENT_FROM_HEADER } from "@plannotator/core/inbox-types";
 import type { InboxPeerTransport } from "./inbox-transport";
-import { farArchivedPage, type FarArchived } from "./inbox-archived-merged";
+import { farArchivedPage } from "./inbox-archived-merged";
 import { inboxRankingWithoutMarks, inboxRowWithoutMark } from "@plannotator/core/inbox-priority";
 import { readRankedThread } from "@plannotator/shared/inbox/priority";
 import { readShowArchived, type InboxShowArchived } from "./inbox-show-archived";
@@ -284,6 +284,8 @@ export class PeerLink {
    */
   agentAsked: { from: string | null; at: number; thread: string | null; agent: string } | null = null;
   private cursor: number | null = null;
+  /** The run of its Inbox that said the last hello; an answer asked for under another one is dropped. */
+  private session: unknown = null;
   private running = false;
   private stopped = false;
   private stream: AbortController | null = null;
@@ -597,6 +599,14 @@ export class PeerLink {
             const hello = JSON.parse(parsed.data) as Json;
             helloCursor = typeof hello.cursor === "number" ? hello.cursor : 0;
             if (this.cursor === null) this.cursor = helloCursor;
+            if (hello.serverSession !== this.session) {
+              // Another run of its Inbox. Only this lowers what is held: its data folder may be an older copy put back.
+              this.session = hello.serverSession;
+              this.cursor = Math.min(this.cursor, helloCursor);
+              if (this.said) this.said.cursor = Math.min(this.said.cursor, helloCursor);
+              this.draw();
+              if (this.cards) this.cards.cursor = Math.min(this.cards.cursor, helloCursor);
+            }
             wasOnline = true;
             this.upSince = Date.now();
             this.listPlain = false;
@@ -798,6 +808,7 @@ export class PeerLink {
           // and what they are sorted by is not sent. Its agents come whole when one of them moved, else not at all.
           const query = `?${gridFields ? "grid=1&" : ""}same=1&since=${encodeURIComponent(base?.list_version ?? "")}`;
           const plain = this.listPlain;
+          const session = this.session;
           const response = await this.options.transport.request("threads", plain ? (gridFields ? "?grid=1" : "") : query, { method: "GET", headers: this.auth(), signal: AbortSignal.timeout(this.t.requestMs) });
           if (!response.ok) {
             void response.body?.cancel().catch(() => {});
@@ -830,7 +841,7 @@ export class PeerLink {
             }
             model = full;
           }
-          accepted = this.acceptList(model, asked);
+          accepted = session === this.session && this.acceptList(model, asked);
           failed = !accepted;
           if (accepted) this.listBase = typeof model.list_version === "string" ? model as InboxListDeltaModel & Json : null;
         } catch {
@@ -927,12 +938,13 @@ export class PeerLink {
     const run = (async () => {
       do {
         this.cardsAgain = false;
+        const session = this.session;
         try {
           const response = await this.options.transport.request("cards", "", { method: "GET", headers: this.auth(), signal: AbortSignal.timeout(this.t.requestMs) });
           // Past the cap decoded, read as a failed read: the Board held stays.
           const text = response.ok ? await readCapped(response, FAR_READ_MAX_BYTES) : null;
           if (this.stopped) return;
-          if (text !== null && this.acceptCards(JSON.parse(text) as Json)) this.options.onCards?.();
+          if (text !== null && session === this.session && this.acceptCards(JSON.parse(text) as Json)) this.options.onCards?.();
         } catch {
           // The stream's own failure handling marks the line.
         }
