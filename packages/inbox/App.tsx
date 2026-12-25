@@ -1691,9 +1691,9 @@ function Inbox() {
           // A restarted Inbox, provably the same one: writes go on without a reload; then unsaved reply drafts save again.
           void (hello ? adoptAfterRestart(hello) : Promise.resolve()).finally(inboxReconnected);
           if (connected) draftsAfterGap();
-          connected = true;
-          away = true;
+          connected = away = true;
           listAfterEvents(80, 'reconnect');
+          if (routeRef.current.page === 'board') void refreshCards(); // `cards` is not replayed.
           reportWindow();
           emitAskChange(null);
           stepsBus.emit('*');
