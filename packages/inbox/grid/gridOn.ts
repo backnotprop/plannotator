@@ -11,7 +11,7 @@
  */
 import { useEffect, useRef } from 'react';
 import type { SettingsModel } from '../api';
-import { listGridAsked, setListGrid } from '../listRead';
+import { listGridAsked, setListGrid } from '../listAsked';
 import { because, owedCauses, type InboxReadCause } from '../readCauses';
 import { setSidebarUnsaved } from '../sidebarLayout';
 import { cloudAgentsOnOf, setCloudAgentsSwitch } from '../cloud/cloudAgentsOn';

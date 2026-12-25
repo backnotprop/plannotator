@@ -16,17 +16,19 @@ import { because, eventCauses, listAsked, recordCauses, type InboxReadCause } fr
 import { machineOf, selfMachineId } from './inboxUrl';
 import type { ActionMark } from './components/ActionChecklist';
 import { isMootNoteRefusal } from './actionSaves';
-import { typedBack, typedSettled } from './typedBack';
+import { typedBack } from './typedBack';
 import { useCallback, useEffect, useLayoutEffect, useMemo, useReducer, useRef, useState, type Dispatch, type ReactNode, type SetStateAction } from 'react';
 import { ThemeProvider, useTheme } from '@plannotator/ui/components/ThemeProvider';
 import { WarmCodeHighlight } from './components/WarmCodeHighlight';
 import { threadDrawReady } from './threadDrawReady';
 import { QueryClientProvider, useQueryClient } from '@tanstack/react-query';
 import { probedInboxQueryClient } from './data/heldProbe';
+import { useHeldWrites } from './data/heldWrites';
+import { createStreamedList } from './data/streamedList';
 import { useMachineViews } from './data/machineViews'; import { onOwnLaterNew } from './data/later'; import { isInboxLaterId } from '@plannotator/core/inbox-later';
 import { useArchivedTotal } from './data/archivedTotal';
 import { pruneThreads, readThread, staleMachineThreads, staleThreads } from './data/queries/thread';
-import { listCursorOf, putList, readListTaking, useListModel, type ListCursor } from './data/queries/list';
+import { listCursorOf, listHasRecord, putList, readListTaking, useListModel, type ListCursor } from './data/queries/list';
 import { changeDrafts, heldReplyDrafts, readDrafts, useDrafts } from './data/queries/drafts';
 import { applyDraftList, takeDraftRow } from './data/apply/draft';
 import { applyListRecord } from './data/apply/list';
@@ -68,7 +70,6 @@ import {
   inboxAskOn,
   type InboxEvent, type CardsModel, type DraftView, type InboxRevealId, type InboxStorageModel, type UpdateCheckFailing,
   type ListModel,
-  type OutboxView,
   type SettingsModel,
   type UpdateDetails,
   type WhatsNewModel,
@@ -83,7 +84,7 @@ import { createKeyedSignal } from './signal';
 import { newDecisionWatch } from './decisions/model';
 import { readKeptDecisions } from './decisions/keptRead';
 import { draftsReadOwed, replyDraftsDiffer, unsentThreads } from './draftsReads';
-import { machinesModel, outboxRead as wholeOutbox, rowSnoozes, snoozeBlockedBy, threadAwayLine } from './machines';
+import { machinesModel, rowSnoozes, snoozeBlockedBy, threadAwayLine } from './machines';
 import { ASK_AGENT_TO_UPDATE, ASK_AGENT_TO_UPDATE_THREAD, MachineUpdateDialog } from './components/MachineUpdate';
 import { discardPreparedInboxEvents, prepareInboxEvents } from './sharedEvents';
 import { useRefreshInbox, useRefreshLanding } from './app/useRefreshInbox';
@@ -94,6 +95,8 @@ import { useHeldRead } from './app/useHeldRead';
 import { ListFilterEmpty, PriorityViewEmpty, RecentViewEmpty, clearedFrom } from './components/ListFilter';
 import { useLateLook } from './lateLook';
 import { addOwnThreads, drawnSection, foldedBand, listGroups, putReadRowBack, refreshHeldDraft, refreshHeldRows, replaceHeldRow, goneRows, hasRows, settleOwn, settlesOnBack, settleThread, showBroughtIn, snoozeChangedRows, shownAfter, waitingCount, type OpenThread, priorityChangedRows } from './held';
+import { listAsked as shownList } from './listAsked';
+import { inboxEventsServedBy } from './sharedEvents';
 import { deliveriesReadList } from './rowDelivery';
 import { inboxAgentsWatched, setInboxAgentsRead, inboxAgentsNow } from './agentsList';
 import {
@@ -334,52 +337,10 @@ function Inbox() {
   const machines = useMemo(() => machinesModel(machineViews), [machineViews]);
   const machinesRef = useRef(machines);
   machinesRef.current = machines;
-  /** Writes held for other machines, by key (the outbox's own frames keep it): "Sending…" until their machine answers. */
-  const [outbox, setOutbox] = useState<ReadonlyMap<string, OutboxView>>(() => new Map());
   /** The list's ⋯ menu "Hide offline machines": this browser's choice, like the sidebar's open sections. */
   const [hideAway, setHideAway] = useCookieSwitch(HIDE_AWAY_MACHINES_COOKIE, (value) => value === 'true');
-  // Once a machine is linked: the writes this Inbox holds for one, and the notices about ones that did not land. The
-  // `outbox` frames keep them; every `machines` snapshot (sent when the stream opens, so after each reconnect) reads
-  // them again whole, so a frame lost in a reconnect never leaves "Will send when … is back" beside a delivered reply.
   const anyMachineLinked = machines.linked.length > 0;
-  const outboxRead = useRef(0);
-  const outboxRef = useRef(outbox);
-  outboxRef.current = outbox;
-  useEffect(() => typedSettled(outbox.values()), [outbox]);
-  /** Read the held writes again; answers the machines whose pending writes settled meanwhile. */
-  const reloadOutbox = useCallback(async (): Promise<Set<string>> => {
-    const mine = ++outboxRead.current, asked = performance.now();
-    try {
-      const { waiting, notices } = await inboxApi.outbox();
-      if (mine !== outboxRead.current) return new Set();
-      const next = wholeOutbox(new Map([...waiting, ...notices].map((entry) => [entry.key, entry] as const)), asked);
-      // A frame that landed while this read was out may be newer: an entry settled here never goes back to waiting.
-      const pendingState = (entry: OutboxView) => entry.state === 'queued' || entry.state === 'sending';
-      for (const [key, entry] of next) {
-        const current = outboxRef.current.get(key);
-        if (current && !pendingState(current) && pendingState(entry)) next.set(key, current);
-      }
-      const settled = new Set<string>();
-      for (const entry of outboxRef.current.values()) {
-        const now = next.get(entry.key);
-        if ((entry.state === 'queued' || entry.state === 'sending') && (!now || (now.state !== 'queued' && now.state !== 'sending'))) settled.add(entry.machine);
-      }
-      setOutbox(next);
-      return settled;
-    } catch {
-      return new Set();
-    }
-  }, []);
-  useEffect(() => {
-    if (anyMachineLinked) void reloadOutbox();
-  }, [anyMachineLinked, reloadOutbox]);
-  const dismissOutbox = useCallback((key: string) => {
-    setOutbox((current) => {
-      const entry = current.get(key);
-      return entry ? new Map(current).set(key, { ...entry, dismissed: true }) : current;
-    });
-    void inboxApi.dismissOutbox(key).catch(() => {});
-  }, []);
+  const { outbox, outboxRef, outboxOwed, putOutbox, reloadOutbox, dismissOutbox } = useHeldWrites(anyMachineLinked);
   // Thread decisions are watched separately from the Inbox queue.
   const [decisions, setDecisions] = useState<InboxDecision[] | null>(null);
   const [decide, setDecide] = useState<DecideSitting | null>(null);
@@ -884,10 +845,10 @@ function Inbox() {
     settleHeldRead();
   }, [armSlide, sortedWhole, settleHeldRead, lateLook]);
   const landing = useRefreshLanding(shownRef, routeRef, () => listBody(rootRef.current));
-  const refreshList = useCallback(async (adopt: boolean, slide = false, refresh?: { light?: boolean; keepOpen?: boolean; pressed?: boolean }) => {
-    listAsked(); try {
+  const refreshList = useCallback(async (adopt: boolean, slide = false, refresh?: { light?: boolean; keepOpen?: boolean; pressed?: boolean; /** The list a frame brought (`takeList`): taken as a read's answer is, with no read. */ given?: ListModel }) => {
+    if (!refresh?.given) listAsked(); try {
       const machinesMark = machineViewsGate.mark();
-      const { next, held, taken } = await readListTaking(queryClient, () => latestRef.current, () => listCursor.current, { firstDone: firstList.current!.done, adopt, settings: routeRef.current.page === 'settings', pressed: refresh?.pressed });
+      const { next, held, taken } = await readListTaking(queryClient, () => latestRef.current, () => listCursor.current, { firstDone: firstList.current!.done, adopt, settings: routeRef.current.page === 'settings', pressed: refresh?.pressed, given: refresh?.given });
       const failedBefore = listReadFailure.current !== null;
       listReadFailure.current = null;
       // A read that lands after a newer one (a slow answer on a bad network, a catch-up's): the newer list stays.
@@ -1370,6 +1331,7 @@ function Inbox() {
         away = false;
         void refreshList(false).then((next) => {
           if (next !== null) {
+            streamed.landed();
             if (missed) settleMissed(next);
             return void (pins && shownReads.afterDeletion(next));
           }
@@ -1379,6 +1341,15 @@ function Inbox() {
         });
       }, delay);
     };
+    const streamed = createStreamedList({
+      shown: shownList,
+      has: (seq) => listHasRecord(listCursor.current, seq),
+      latest: () => latestRef.current,
+      read: () => refreshList(false),
+      take: inboxApi.takeList,
+      draw: (given) => refreshList(false, false, { given }),
+      gone: () => cancelled,
+    });
     let snoozesTimer: ReturnType<typeof setTimeout> | null = null;
     let priorityTimer: ReturnType<typeof setTimeout> | null = null;
     let cardsTimer: ReturnType<typeof setTimeout> | null = null;
@@ -1397,6 +1368,8 @@ function Inbox() {
     let cancelled = false;
     /** The records since the last read: the open thread is read again only when they can change it (openThreadReads.ts). */
     let batch = newRecordBatch();
+    /** The newest record of the batch: a list made at or after it (a frame's, another read's) has them all. Infinity: only a read will do. */
+    let batchSeq = 0;
     /**
      * `own`: the record only echoes this window's own question save (ownSaves.ts): it owes the list, the decisions and
      * the drafts, never the open thread or its files, which the pane drew from the save's answer. `now`: read at
@@ -1409,6 +1382,7 @@ function Inbox() {
       if (how.now) ownSaves.readsStarted();
       if (how.own) noteOwnRecord(batch, how.own);
       else noteRecord(batch, event, how.applied, how.files);
+      batchSeq = Math.max(batchSeq, event && !how.now && Number.isSafeInteger(event.seq) ? event.seq : Infinity);
       heard = perfRecordHeard(); recordCauses.add(event && !how.own ? 'record' : 'own-save');
       pause.ask(how.now === true);
     };
@@ -1416,10 +1390,13 @@ function Inbox() {
     const pause = createRecordPause((): Promise<ListModel | null> => {
         const records = batch;
         batch = newRecordBatch();
+        const listed = !eventListTimer && batchSeq > 0 && listHasRecord(listCursor.current, batchSeq) ? latestRef.current : null;
+        const seq = eventListTimer ? 0 : batchSeq;
+        batchSeq = 0;
         // This read starts after every event that asked for one meanwhile: it is theirs too.
         if (eventListTimer) clearTimeout(eventListTimer);
         eventListTimer = null; recordCauses.due(); eventCauses.due();
-        const listRead = refreshList(false);
+        const listRead = listed ? Promise.resolve(listed) : (streamed.withRecord(seq) ?? refreshList(false));
         void listRead.then((next) => next && flushNotifications(next));
         if (decisionsTouched(records)) void refreshDecisions();
         // Each thread on screen reads what these records owe it (panes/shownReads.ts).
@@ -1672,15 +1649,23 @@ function Inbox() {
         // delivery can still change (queued, sending, saved, not delivered), so its glyph follows.
         onDeliveries: (change) => {
           // A launched thread's run line moves with the same signature: one on screen is read again.
-          void shownReads.launched();
-          // Whether a thread's agent can answer Ask AI moves with them.
-          emitAskChange(null);
+          const carried = change?.carried;
+          void shownReads.launched(carried?.runs);
+          // Whether a thread's agent can answer Ask AI moves with them; an Inbox that carries the change says it as that thread's `ask`.
+          if (!carried) emitAskChange(null);
           // So does each steps list's presence (the in-progress mark turns only while its session works): read
           // again only where a list shows.
-          stepsBus.emit('presence');
+          stepsBus.emit(carried ?? 'presence');
+          const own = !inboxEventsServedBy();
+          // The stream still carries another list, or none for agents drawn here: the report that said so was late or lost.
+          if (own && (change?.list ? change.list.asked !== shownList() : carried && change?.agents && inboxAgentsWatched())) reportWindow();
           // A session's label changed (issue #2450), or one ended or came back: the list carries both, so it is read again.
-          if (!deliveriesReadList(change, latestSectionsRef.current, inboxAgentsWatched(change?.agents === true, () => listAfterEvents(80, 'agents')))) return;
-          listAfterEvents(80, 'deliveries');
+          const readIfOwed = () => {
+            if (deliveriesReadList(change, latestSectionsRef.current, inboxAgentsWatched(change?.agents === true, () => listAfterEvents(80, 'agents')))) listAfterEvents(80, 'deliveries');
+          };
+          if (!change?.list) return readIfOwed();
+          // This window's own stream has a list only for what it would read: one not taken always reads. Another tab's has what that tab would.
+          streamed.frame(change.list, inboxApi.listOut(), () => (own ? listAfterEvents(80, 'deliveries') : readIfOwed()));
         },
         // Every (re)connect: the permission now, since a reconnect's URL may be stale.
         // "Over your tailnet" published by itself once Tailscale came back: Settings' row shows the address at once.
@@ -1688,12 +1673,13 @@ function Inbox() {
         onConnect: (hello) => {
           // A (re)connect: what happened while the stream was away is not known here; no held thread is drawn from as current.
           staleThreads(queryClient);
+          outboxOwed.current = true;
           // A restarted Inbox, provably the same one: writes go on without a reload; then unsaved reply drafts save again.
           void (hello ? adoptAfterRestart(hello) : Promise.resolve()).finally(inboxReconnected);
           if (connected) draftsAfterGap();
-          connected = true;
-          away = true;
+          connected = away = true;
           listAfterEvents(80, 'reconnect');
+          if (routeRef.current.page === 'board') void refreshCards(); // `cards` is not replayed.
           reportWindow();
           emitAskChange(null);
           stepsBus.emit('*');
@@ -1704,6 +1690,7 @@ function Inbox() {
         // The stream went silent past its window (or the tab came back after it): read what a record would make the
         // page read, once, so a message that arrived meanwhile is on screen. Never while the stream is heard.
         onCatchUp: () => {
+          outboxOwed.current = true;
           staleThreads(queryClient);
           emitAskChange(null);
           because('catch-up'); void refreshList(false).then((next) => {
@@ -1733,7 +1720,7 @@ function Inbox() {
           shownReads.machineFrame(frame.machine, frame.record);
           rereadFilesSentElsewhere(frame.record, frame.machine);
         },
-        onMachines: (next) => {
+        onMachines: (next, list) => {
           machineViewsGate.frame(next);
           for (const machine of hearMachines(queryClient, next)) paneReads.machineBack(machine);
           // A machine's state or its list moved: read the merged list, only while a machine is (or just was) linked (an Inbox that never links reads no more).
@@ -1754,10 +1741,11 @@ function Inbox() {
           // A change of membership must not wait behind an outstanding read of the old set.
           machinesAdopt ||= set !== machinesSet;
           machinesSet = set;
-          machinesPause.ask(machinesAdopt);
+          if (machinesAdopt || !list) machinesPause.ask(machinesAdopt);
+          else streamed.frame(list, inboxApi.listOut(), () => machinesPause.ask(false), flushNotifications);
         },
         onOutbox: (entry) => {
-          setOutbox((current) => new Map(current).set(entry.key, entry));
+          putOutbox(new Map(outboxRef.current).set(entry.key, entry));
           // Delivered: the reply is in that machine's thread now (its held copies go stale); the open thread shows it there.
           if (entry.state === 'delivered') void (staleMachineThreads(queryClient, entry.machine), shownReads.onMachines(new Set([entry.machine])));
           // Its link went (here, or there): what waited was not sent. One toast for all one Unlink dropped; Settings → Machines keeps the words.
@@ -2079,7 +2067,7 @@ function Inbox() {
   const openSearch = (opener?: HTMLElement | null) => {
     // Not over the tour’s cards (steps 1 to 10): search shows the person's own threads, which the tour keeps out of sight.
     if (routeRef.current.page === 'tour' && (routeRef.current.step ?? 1) < TOUR_STEPS) return;
-    searchOpener.current = opener ?? (document.activeElement instanceof HTMLElement ? document.activeElement : null);
+    if (!searchOpen) searchOpener.current = opener ?? (document.activeElement instanceof HTMLElement ? document.activeElement : null);
     setSearchMounted(true);
     setSearchOpen(true);
   };
@@ -2889,7 +2877,7 @@ function Inbox() {
 
   const { snooze, unsnooze, restoreSnooze } = snoozeWrites({ rowOf, threadRow: () => threadRow, showError, showToast, dismissToast, afterWrite, say, armSlide, setShown, shownRef, routeRef, latestRef, listCovered, snoozeMoved, snoozedThisLoad });
 
-  const { setPriority, restorePriority } = priorityWrites({ rowOf, showError, showToast, dismissToast, afterWrite, say, armSlide, setShown, shownRef, routeRef, latestRef, listCovered, sortPriority: () => priorityShown.current && sortedWhole() });
+  const { clearRanking, restorePriority } = priorityWrites({ rowOf, showError, showToast, dismissToast, afterWrite, say, armSlide, setShown, shownRef, routeRef, latestRef, listCovered, sortPriority: () => priorityShown.current && sortedWhole() });
   const closeOpenThread = () => (fromCard ? backToCard() : close({ ...routeRef.current, thread: null, file: null }));
   // Every archive made here: its rows leave the list at once, and the open thread closes (archiveLeave.ts).
   const archiveLeaves = archiveLeave({ shownRef, setShown, armSlide, leaving, routeRef, closeThread: closeOpenThread, panesBeside: () => routeRef.current.page === 'inbox' && paneCount(windowPanes.layout) > 1 });
@@ -3019,7 +3007,7 @@ function Inbox() {
    */
   const rowAction = (row: InboxListRow, action: RowMenuAction): Promise<boolean | void> | void => {
     if (action === 'pin' || action === 'unpin') return void setPin(row, action === 'pin');
-    if (action === 'priority-add' || action === 'priority-remove') return void setPriority(row, action === 'priority-add');
+    if (action === 'priority-remove') return void clearRanking(row);
     if (action === 'read') return markRead(row.thread_id, true);
     if (action === 'mark-unread') return markUnread(row.thread_id);
     if (action === 'unsnooze') return void unsnooze(row);
@@ -5493,7 +5481,7 @@ function Inbox() {
             phone, stack, full, fromCard, fileOpen, staleNotice, reconnectLine, notifyAgainIn: notifyAgain ? notifyAgainThread : null, notifications,
             soundOn: sound.settings.enabled, settings, saveTour, go, leave, close, openCompose, pullReviewOf, reviewView, pullsShown, stepsBus,
             boardEnabled, cards, backToCard, openThreadRow, rowOf: (id) => latestRows.get(id) ?? null, snoozeBack, refreshThread, refreshList, shown,
-            markRead, markUnread, acknowledge, markAction, archive, pinnedIds, pinsOn, machines, setPin, setPriority, snoozeOn, snooze, unsnooze,
+            markRead, markUnread, acknowledge, markAction, archive, pinnedIds, pinsOn, machines, setPin, clearRanking, snoozeOn, snooze, unsnooze,
             setMachineUpdateOpen, threadAgentContext, replyFor, setReplyFor, draftSignals, filesSignals, ask, askReply, setAskReply,
             patchQuestions, onPickSaves, afterWrite, rowPatches, decideInThread, decideQuestion, searchLanding, decideLanding, landed, canvasReply, setCanvasReply,
             seenOnSight, trackLook, panesOnScreen, setOpenThreadCovered, listTitle, setThreadFull, leaveFull, showToast,

@@ -180,7 +180,7 @@ function hostFor(threadId: string, seen: (threadId: string, through: number) => 
     saveTour: noop, go: noop, leave: noop, close: noop, openCompose: noop, pullReviewOf: null, reviewView: null, pullsShown: false,
     stepsBus: createStepsBus(), boardEnabled: null, cards: null, backToCard: noop, openThreadRow: null, snoozeBack: null,
     refreshThread: none, refreshList: none, shown: null, markRead: none, markUnread: none, acknowledge: none,
-    markAction: none, archive: none, pinnedIds: new Set(), pinsOn: false, machines: machinesModel([]), setPin: none, setPriority: noop,
+    markAction: none, archive: none, pinnedIds: new Set(), pinsOn: false, machines: machinesModel([]), setPin: none, clearRanking: noop,
     snoozeOn: false, snooze: noop, unsnooze: noop, setMachineUpdateOpen: noop, threadAgentContext: null, replyFor: null, setReplyFor: noop,
     draftSignals: createKeyedSignal(), filesSignals: createKeyedSignal(),
     ask: { side: undefined, sideWords: undefined }, askReply: null, setAskReply: noop, canvasReply: null, setCanvasReply: noop,
@@ -213,6 +213,35 @@ function draw(active: 'a' | 'b', arrived: boolean, seen: [string, number][]) {
   }
   act(() => root!.render(panes));
 }
+
+test.skipIf(!hasDom)("a thread shown before its folder answered is read again until its links' repo is known, then no more", async () => {
+  const reads: string[] = [];
+  const host = { ...hostFor(A, noop), refreshThread: async (id: string) => (reads.push(id), null) };
+  const show = (pending: boolean) => {
+    const held = heldOf(A, false);
+    act(() => root!.render(<QueryClientProvider client={queries}><div className="pn-inbox"><ThreadSlot paneId="a" threadId={A} active held={{ ...held, thread: { ...held.thread, ...(pending ? { repos_pending: true as const } : {}) } }} host={host} /></div></QueryClientProvider>));
+  };
+  el = document.createElement('div');
+  document.body.appendChild(el);
+  root = createRoot(el);
+  show(true);
+  await wait(2_000);
+  expect(reads).toEqual([A]);
+  // A read that says the same waits twice as long, not again from the start.
+  show(true);
+  await wait(3_900);
+  expect(reads).toEqual([A]);
+  await wait(200);
+  expect(reads).toEqual([A, A]);
+  show(false);
+  await wait(300_000);
+  expect(reads).toEqual([A, A]);
+  // One that never answers is not read for as long as the thread stays open.
+  reads.length = 0;
+  show(true);
+  await wait(3_600_000);
+  expect(reads).toHaveLength(6);
+});
 
 const paneOf = (thread: string) => el!.querySelector<HTMLElement>(`section.ib-pane[data-thread-id="${thread}"]`)!;
 const box = (thread: string) => paneOf(thread).querySelector('textarea');

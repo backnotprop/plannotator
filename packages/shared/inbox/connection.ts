@@ -620,10 +620,10 @@ export const INBOX_THREAD_PULLS_DESCRIPTION =
 
 /**
  * Thread priority (approval "inbox-thread-priority"). send_message's `priority` field: through the MCP server's
- * field, every connection's `plannotator_inbox` tool carries it. The agent's mark is the person's own mark.
+ * field, every connection's `plannotator_inbox` tool carries it. For a host that takes only a boolean.
  */
 export const INBOX_PRIORITY_FIELD_DESCRIPTION =
-  "`true` puts this thread in the person's Priority, the top of their list; `false` takes it out. Follow the person: use it when they told you this matters most to them, or when what they asked for plainly makes it so, and take it out when that is over. It is theirs to change at any time."
+  "`true` ranks this thread among what waits on the person; `false` takes it out. Follow the person: use it when they told you this matters most to them, or when what they asked for plainly makes it so, and take it out when that is over. It is theirs to change at any time."
 
 /** The `thread_pulls` tool's `add` field (approved text). */
 export const INBOX_THREAD_PULLS_ADD_DESCRIPTION = "PRs to add, any number in one call (a whole stack, or related ones), as send_message's `pulls`."
@@ -1769,6 +1769,29 @@ export function mcpAnswerOf(text: string): { result?: unknown; error?: { message
  * with {@link inboxRequestTooLargeMessage}, never left to time out.
  */
 export const INBOX_MAX_REQUEST_BYTES = 128 * 1024 * 1024
+
+/** The longest an agent's call to the Inbox waits. No tool there waits for the person; the slowest, files from a linked computer, has 45 s. */
+export const INBOX_CALL_TIMEOUT_MS = 90_000
+
+/**
+ * A call with the key that keeps it from being done twice: the agent's own, else `call-<id>`. `key` is null for a tool
+ * that takes none. The same call sent again with its key is answered with the first one's message or card.
+ */
+export function inboxKeyedCall(name: string, args: Record<string, unknown>, id: string): { args: Record<string, unknown>; key: string | null } {
+  if (name !== 'send_message' && name !== 'submit_guide' && !(name === 'card' && args.op === 'create')) return { args, key: null }
+  const own = args.idempotency_key
+  if (typeof own === 'string' && own.trim()) return { args, key: own }
+  const key = `call-${id}`
+  return { args: { ...args, idempotency_key: key }, key }
+}
+
+/** What an agent hears when its call had no answer: the Inbox closed or restarted meanwhile, or never came back to it. `field`: how its key is passed. */
+export function inboxNoAnswerText(key: string | null, field = 'idempotency_key'): string {
+  const next = key
+    ? `go on with your work and send it again later, unchanged, with ${field} ${key}. With that key it is never posted twice.`
+    : 'go on with your work and try it again later. If it changes something, check first whether it was done.'
+  return `The Plannotator Inbox did not answer. It may be restarting. This call may not have arrived: ${next}`
+}
 
 /**
  * The header `plannotator inbox mcp` puts on each request after `initialize`: the client's `clientInfo` name and

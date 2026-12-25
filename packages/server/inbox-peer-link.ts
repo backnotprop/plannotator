@@ -25,6 +25,7 @@
  *   reached the machine (rule 15).
  */
 
+import { inboxMovedBoth, inboxMovedOf, type InboxMoved } from "@plannotator/core/inbox-types";
 import { INBOX_SECTIONS, inboxTagColoursRead, isInboxId, isInboxInitiativeRecord, isInboxTagLook, type InboxAgentsGroup, type InboxCardWire, type InboxInitiative, type InboxListRow, type InboxRankedThread, type InboxReplyDraftRow, type InboxTagColours } from "@plannotator/core/inbox-types";
 import { inboxRowAfterDraft, newestFirst } from "@plannotator/core/inbox-list";
 import { applyInboxListDelta, type InboxListDeltaModel, type InboxListDelta } from "@plannotator/core/inbox-list-delta";
@@ -37,7 +38,8 @@ import { sendWithFiles } from "./inbox-outbox-files";
 import { OUTBOX_FILE_IDLE_MS, OutboxFileLane, type OutboxFileUpload } from "./inbox-outbox-file-lane";
 import { INBOX_SENT_FROM_HEADER } from "@plannotator/core/inbox-types";
 import type { InboxPeerTransport } from "./inbox-transport";
-import { farArchivedPage } from "./inbox-archived-merged";
+import { farArchivedPage, type FarArchived } from "./inbox-archived-merged";
+import { inboxRankingWithoutMarks, inboxRowWithoutMark } from "@plannotator/core/inbox-priority";
 import { readRankedThread } from "@plannotator/shared/inbox/priority";
 import { readShowArchived, type InboxShowArchived } from "./inbox-show-archived";
 import { readSharedRules, type SharedRules } from "./inbox-rules-shared";
@@ -75,6 +77,8 @@ export interface PeerLinkTimings {
   /** How long `deliveries` frames gather before one read of the list: each read builds the whole list there. */
   deliveriesMs: number;
 }
+
+const NOTHING_MOVED: InboxMoved = { runs: [], steps: {} };
 
 export const PEER_LINK_TIMINGS: PeerLinkTimings = { silenceMs: 20_000, backoffMinMs: 250, backoffMaxMs: 30_000, requestMs: 15_000, sendMs: 15_000, fileIdleMs: OUTBOX_FILE_IDLE_MS, fileRetryMinMs: 1_000, deliveriesMs: 5_000 };
 
@@ -203,9 +207,10 @@ export interface PeerLinkOptions {
   /**
    * That machine's live sessions moved its rows (a delivery, "Session ended") and its list was read again: the windows
    * read theirs. `sessions`: a session ended or came back there; `agents`: its Agents section moved; `labels`: a
-   * session's name changed there.
+   * session's name changed there; `moved`: which threads' runs and steps moved there, null when it cannot be told (an
+   * older Inbox there, or the line was away): a window reads what it shows.
    */
-  onDeliveries?: (change: { sessions: boolean; agents: boolean; labels: boolean }) => void;
+  onDeliveries?: (change: { sessions: boolean; agents: boolean; labels: boolean; moved: InboxMoved | null }) => void;
   /** That machine removed this one (401 device_revoked): the owner of the link cleans up. */
   onRevoked: () => void;
   /** A person's write whose file kept failing to go there ended, and its words and files were put in this Inbox's Drafts. */
@@ -313,6 +318,7 @@ export class PeerLink {
   private deliveriesSessions = false;
   private deliveriesAgents = false;
   private deliveriesLabels = false;
+  private deliveriesWhat: InboxMoved | null = NOTHING_MOVED;
   /** Moves when what its `sessions` read answers can have: a session or a project there changed, or its line did. */
   sessionsRev = Date.now();
   private flushDelay = 0;
@@ -413,17 +419,19 @@ export class PeerLink {
   }
 
   /** That machine's live sessions moved: one read of its list for all that moved in `deliveriesMs`, at its end. */
-  private deliveriesMoved(sessions: boolean, agents: boolean, labels: boolean): void {
+  private deliveriesMoved(sessions: boolean, agents: boolean, labels: boolean, what: InboxMoved | null): void {
     this.deliveriesSessions ||= sessions;
     this.deliveriesAgents ||= agents;
     this.deliveriesLabels ||= labels;
+    this.deliveriesWhat = what && this.deliveriesWhat && inboxMovedBoth(this.deliveriesWhat, what);
     if (this.deliveriesTimer) return;
     this.deliveriesTimer = setTimeout(() => {
       this.deliveriesTimer = null;
-      const moved = { sessions: this.deliveriesSessions, agents: this.deliveriesAgents, labels: this.deliveriesLabels };
+      const moved = { sessions: this.deliveriesSessions, agents: this.deliveriesAgents, labels: this.deliveriesLabels, moved: this.deliveriesWhat };
       this.deliveriesSessions = false;
       this.deliveriesAgents = false;
       this.deliveriesLabels = false;
+      this.deliveriesWhat = NOTHING_MOVED;
       this.listThen("deliveries", () => this.options.onDeliveries?.(moved));
     }, this.t.deliveriesMs);
     (this.deliveriesTimer as { unref?: () => void }).unref?.();
@@ -545,9 +553,10 @@ export class PeerLink {
       // Inbox ignores the ask). Only while the canvas is on here: off, no window here could draw for its agents, and
       // that machine would wait out each job for an answer that never comes.
       const canvasOn = this.options.canvasOn?.() === true;
+      // `moved`: with `deliveries`, which threads' runs and steps moved (an older Inbox ignores the ask).
       // `run-steps`: its launched agents' steps, only those this Inbox names (`launch/steps-watch`; none until it does).
       // An older Inbox ignores the ask.
-      const asks = [...PEER_REREAD_EVENTS.filter((event) => event !== "grid-seen" || gridOn), "deliveries", "drafts", "run-steps", "ask", "subagents", "cards", ...(canvasOn ? ["canvas"] : [])].map((event) => `${event}=1`).join("&");
+      const asks = [...PEER_REREAD_EVENTS.filter((event) => event !== "grid-seen" || gridOn), "deliveries", "moved", "drafts", "run-steps", "ask", "subagents", "cards", ...(canvasOn ? ["canvas"] : [])].map((event) => `${event}=1`).join("&");
       response = await this.options.transport.events(headers, this.cursor === null ? `?${asks}` : `?cursor=${this.cursor}&${asks}`, abort.signal);
     } catch (error) {
       if (this.stream === abort) this.stream = null;
@@ -599,6 +608,8 @@ export class PeerLink {
             if (held !== undefined) this.owed.set("hello", () => {
               if (this.list?.cursor === held) this.options.onReread?.("pins");
             });
+            // What moved there while the line was away was told to nobody here.
+            if (held !== undefined) this.deliveriesMoved(false, false, false, null);
             void this.refreshList().then(() => this.refreshCards());
             // A file that failed while the line was down goes now, not after its pause.
             this.files.lineBack();
@@ -646,7 +657,7 @@ export class PeerLink {
           } else if (parsed.event === "deliveries") {
             const change = JSON.parse(parsed.data) as Json;
             this.sessionsMoved();
-            this.deliveriesMoved(change.sessions === true, change.agents === true, change.labels === true);
+            this.deliveriesMoved(change.sessions === true, change.agents === true, change.labels === true, inboxMovedOf(change));
           } else if (parsed.event === "canvas" || parsed.event === "canvas-job") {
             // A canvas there changed, or it asks a window to draw for its agent: the windows here hear it, said to be its.
             const data = JSON.parse(parsed.data) as Json;
@@ -860,14 +871,16 @@ export class PeerLink {
     this.listGen = Math.max(this.listGen, asked);
     const rows = (Array.isArray(list.sections) ? list.sections : []).flatMap((section: Json) => (Array.isArray(section.threads) ? section.threads : []));
     const projects = Array.isArray(list.projects) ? list.projects : [];
+    const ranking = Array.isArray(list.ranking) ? inboxRankingWithoutMarks(list.ranking.flatMap((row: unknown) => readRankedThread(row) ?? [])) : null;
+    const ranked = ranking && new Set(ranking.map((entry) => entry.thread_id));
     this.said = {
       cursor,
-      rows: rows.map((row: InboxListRow) => ({ ...row, machine: this.id })),
+      rows: rows.map((row: InboxListRow) => ({ ...inboxRowWithoutMark(row, ranked), machine: this.id })),
       projects: projects.map((project: Json) => ({ ...project, machine: this.id })),
       snoozes: list.snoozes === true,
       marks: Array.isArray(list.marks) ? list.marks.filter((mark: unknown): mark is string => typeof mark === "string") : [],
       pins: Array.isArray(list.pins) ? list.pins.flatMap((row: Json) => (typeof row?.thread_id === "string" ? [row.thread_id] : [])) : [],
-      ranking: Array.isArray(list.ranking) ? list.ranking.flatMap((row: unknown) => readRankedThread(row) ?? []) : [],
+      ranking: ranking ?? [],
       tags: Array.isArray(list.tags)
         ? list.tags
             .filter((tag: unknown): tag is InboxInitiative & { look?: unknown } => isInboxInitiativeRecord(tag) && tag.deleted_at === null)

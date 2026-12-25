@@ -41,12 +41,12 @@ export function resolveInboxDebug(config: { inboxDebug?: unknown }, env: Record<
 
 const ROUTE_WORDS = new Set(
   (
-    "api inbox ack actions agents annotations apps archived assets attachments audio board bridge cards check checks close combine " +
+    "api inbox accounts ack actions agents annotations apps archived ask assets attachments audio board bridge cards check checks close combine " +
     "connect content control debug decisions delete device devices dialog dismiss download draft drafts dropped embeds " +
     "event events feedback fixture.json guide handoff health image intro key lan link linked-page list-intro log m mcp " +
     "machines mark-unread markdown-image marks markups message messages name none notes offer open-in outbox page " +
     "pairing picks pin pins poll projects pulls reask read recent ref refs remove reopen reply resolve restart reviewed revoke search " +
-    "seen send-now sessions settings skills snooze sound status stop tailnet taggable threads tidy to tour transcribe " +
+    "seen send-now sessions settings skills snooze sound status steps stop tailnet taggable threads tidy to tour transcribe " +
     "undo unlink unread update uploads video view voice whats-new window worklet.js"
   ).split(" "),
 );

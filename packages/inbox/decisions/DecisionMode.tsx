@@ -87,7 +87,7 @@ import {
 } from './model';
 import { EndScreen, agentLabel, chipSend } from './EndScreen';
 import { noteLeftBehind, watchCommentWrites } from '../commentSaves';
-import { notSavedWords, saveFirst, unsavedOf, type ShownComment } from '../unsavedComments';
+import { notSavedWords, removedStillThere, saveFirst, unsavedOf, type ShownComment } from '../unsavedComments';
 import { carriedComments, commentsWithQuestion, type CarriedComments } from '../coordinator/passedUpComments';
 import { SENT_SHOWN_MS, noteOpenOn, singleOf } from './singleDecision';
 import { skipCloses } from '../data/actions/picks';
@@ -640,6 +640,7 @@ export function DecisionMode(props: DecisionModeProps) {
         if (unsaved) comments = (await inboxApi.thread(first.thread.id, sendReadMs()).catch(() => null))?.row?.unsent?.comments ?? comments;
         carried = await Promise.all(targets.map((target) => carriedComments(thread, target.message.id, target.questions.map((q) => q.key), writes)));
       }
+      if (comments > 0) comments -= await removedStillThere(first.thread.id);
       // Review sends only the visible question. Its chat draft remains in the mounted composer.
       if ((reply && first.thread.id !== propsRef.current.embedded?.chat) || comments > carried.reduce((n, c) => n + c.records.length, 0)) {
         setSend(key, { kind: 'draft' });

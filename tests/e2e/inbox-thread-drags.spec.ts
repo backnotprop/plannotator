@@ -76,7 +76,7 @@ test.afterAll(async () => {
 
 const body = (page: Page) => page.locator('.ib-listcol .ib-lbody');
 const row = (page: Page, id: string) => body(page).locator(`[data-thread-id="${id}"]`);
-const place = (page: Page, name: 'priority' | 'archive' | 'quiet') => page.locator(`[data-thread-place="${name}"]`);
+const place = (page: Page, name: 'archive' | 'quiet') => page.locator(`[data-thread-place="${name}"]`);
 const toast = (page: Page) => page.locator('[data-inbox-toast]');
 
 /** A box once it stops moving (rows slide into place after a list read): two reads a frame apart agree. */
@@ -117,7 +117,7 @@ async function onServer(page: Page, inbox: Inbox, id: string) {
   return null;
 }
 
-test('the list edges: shown only while a row is carried; Priority, Archive and Mark read each run the menu action with its toast and Undo', async ({ browser }) => {
+test('the list edges: shown only while a row is carried; Archive and Mark read each run the menu action with its toast and Undo', async ({ browser }) => {
   const context = await browser.newContext({ viewport: { width: 1440, height: 900 } });
   const page = await context.newPage();
   const errors: string[] = [];
@@ -130,31 +130,16 @@ test('the list edges: shown only while a row is carried; Priority, Archive and M
   await expect(row(page, third)).toBeVisible({ timeout: 30_000 });
   await expect(page.locator('.ib-tedge')).toHaveCount(0);
 
-  // Priority: the place shows once the row is carried, lights under the pointer, and the drop adds it.
   await pickUp(page, first);
   // Each place that takes the row is its name alone, no description line.
-  await expect(place(page, 'priority')).toHaveText('Priority');
   await expect(place(page, 'archive')).toHaveText('Archive');
   await expect(place(page, 'quiet')).toHaveText('Mark read');
-  await carryTo(page, centre(await settledBox(place(page, 'priority'))));
-  await expect(place(page, 'priority')).toHaveAttribute('data-hot', '');
-  await expect(page.locator('[data-thread-ghost] .ib-tdrag-w').last()).toHaveText('Priority');
+  await page.keyboard.press('Escape');
   await page.mouse.up();
   await expect(page.locator('.ib-tedge')).toHaveCount(0);
-  await expect(toast(page)).toContainText('Added to Priority');
-  await expect.poll(async () => (await onServer(page, off, first))?.priority ?? null).not.toBeNull();
-  await toast(page).locator('[data-toast-undo]').click();
-  await expect.poll(async () => (await onServer(page, off, first))?.priority ?? null).toBeNull();
 
-  // A row already in Priority: greyed, says so, and a drop there changes nothing.
-  await row(page, second).click({ button: 'right' });
-  await page.locator('[data-row-menu] [data-row-action="priority-add"]').click();
-  await expect(toast(page)).toContainText('Added to Priority');
-
-  // Archive while that toast is still up over the list's bottom (the places draw above it and a drop never lands on
-  // it): red only under the pointer; the row leaves the list, and Undo brings it back.
+  // Archive: red only under the pointer; the row leaves the list, and Undo brings it back.
   await pickUp(page, third);
-  await expect(toast(page)).toBeVisible();
   await carryTo(page, centre(await settledBox(place(page, 'archive'))));
   await expect(place(page, 'archive')).toHaveAttribute('data-hot', '');
   await expect(place(page, 'quiet')).not.toHaveAttribute('data-hot', '');
@@ -164,16 +149,6 @@ test('the list edges: shown only while a row is carried; Priority, Archive and M
   await toast(page).locator('[data-toast-undo]').click();
   await expect.poll(async () => (await onServer(page, off, third))?.section ?? null).not.toBeNull();
   await expect(row(page, third)).toBeVisible();
-
-  await pickUp(page, second);
-  await expect(place(page, 'priority')).toHaveAttribute('data-refused', '');
-  await expect(place(page, 'priority')).toContainText('Already in Priority');
-  await carryTo(page, centre(await settledBox(place(page, 'priority'))));
-  await expect(place(page, 'priority')).not.toHaveAttribute('data-hot', '');
-  await page.mouse.up();
-  // The drop says why it did nothing.
-  await expect(page.locator('[data-thread-drag-live]')).toHaveText('Already in Priority. Nothing changed.');
-  expect((await onServer(page, off, second))?.priority).not.toBeNull();
 
   // Mark read on a row with an open question takes it, its name alone (its own warning names what it sets aside;
   // no drop here).
