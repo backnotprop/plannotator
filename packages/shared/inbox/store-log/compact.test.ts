@@ -9,6 +9,7 @@
 import { afterAll, describe, expect, test } from "bun:test";
 import { cpSync, existsSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
+import { createHash } from "node:crypto";
 import { join } from "node:path";
 import fc from "fast-check";
 import { InboxStore } from "../store";
@@ -81,6 +82,32 @@ function leftovers(dataDir: string): string[] {
 }
 
 describe("compaction", () => {
+  test("streamed digest equals the complete canonical reads even for long multi-agent threads", () => {
+    const { store, now, dataDir } = world(71, 150);
+    const project = store.allProjects()[0]!;
+    let root: string | undefined;
+    for (let i = 0; i < 8; i++) {
+      const sent = store.sendMessage({ project_id: project.id, author: { kind: "agent", host: "codex", session: `ses_long_${i % 4}`, name: null }, body: "quoted \" text \n 🌱 ".repeat(7_000), subject: root ? null : "long messages", reply_to: root });
+      root ??= sent.message.id;
+    }
+    const replayed = InboxStore.open(dataDir, { now });
+    const options = { sessions: [...SESSIONS, "ses_long_0", "ses_long_1", "ses_long_2", "ses_long_3"], bytes: false };
+    function whole(value: unknown): string {
+      if (value === null || typeof value !== "object") return JSON.stringify(value) ?? "null";
+      if (Array.isArray(value)) return `[${value.map((item) => whole(item)).join(",")}]`;
+      const entries = Object.entries(value).filter(([, v]) => v !== undefined).sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0));
+      return `{${entries.map(([key, item]) => `${JSON.stringify(key)}:${whole(item)}`).join(",")}}`;
+    }
+    const hash = createHash("sha256");
+    for (const [name, value] of Object.entries(everyRead(replayed, options))) {
+      if (Array.isArray(value)) {
+        hash.update(`${name}[${value.length}]\n`);
+        for (const item of value) hash.update(`${whole(item)}\n`);
+      } else hash.update(`${name}\n${whole(value)}\n`);
+    }
+    expect(everyReadDigest(replayed, options)).toBe(hash.digest("hex"));
+  });
+
   test(
     "a compacted Inbox reads as the same Inbox never compacted, at every cursor, after more writes and again",
     () => {
