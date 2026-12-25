@@ -312,7 +312,7 @@ export function inboxAgentsGroup(evidence: InboxAgentsEvidence, cap = INBOX_AGEN
     agent.in_t3 = { agent: t3.agent, name: t3.name };
     // Its own connection says these closer than T3 does.
     const model = agent.model ?? modelIdOf(t3.model);
-    const effort = agent.effort ?? effortLevelOf(t3.effort);
+    const effort = agent.effort ?? effortLevelOf(t3.effort, agent.host);
     const context = agent.context ?? contextPercentOf(t3.context);
     if (model !== null) agent.model = model;
     if (effort !== null) agent.effort = effort;

@@ -87,6 +87,9 @@ beforeAll(async () => {
     db.run("CREATE TABLE orchestration_v2_projection_threads (thread_id TEXT PRIMARY KEY, active_provider_thread_id TEXT, archived_at TEXT, deleted_at TEXT, payload_json TEXT NOT NULL)");
     db.query("INSERT INTO orchestration_v2_projection_threads VALUES (?, 'p-claude', NULL, NULL, ?)").run(thread, JSON.stringify({ ...ON_CLAUDE, id: thread, settledAt: null, settledOverride: null }));
     db.query("INSERT INTO orchestration_v2_projection_provider_threads SELECT 'p-claude', NULL, NULL, 'claudeAgent', 'claudeAgent', 'claudeAgent', NULL, 'idle', 2, 2, '', ?").run(JSON.stringify({ driver: "claudeAgent", providerInstanceId: "claudeAgent" }));
+    // Its turn is over there, whether or not its agent answered in the Inbox.
+    db.run("CREATE TABLE orchestration_v2_projection_runs (run_id TEXT PRIMARY KEY, thread_id TEXT NOT NULL, ordinal INTEGER NOT NULL, status TEXT NOT NULL)");
+    db.query("INSERT INTO orchestration_v2_projection_runs VALUES ('run-1', ?, 1, 'completed')").run(thread);
     db.run("CREATE TABLE orchestration_v2_projection_provider_turns (provider_turn_id TEXT PRIMARY KEY, thread_id TEXT NOT NULL, provider_thread_id TEXT NOT NULL, node_id TEXT NOT NULL, run_attempt_id TEXT, ordinal INTEGER NOT NULL, status TEXT NOT NULL, started_at TEXT, completed_at TEXT, payload_json TEXT NOT NULL)");
     for (const [ordinal, usedTokens] of [[1, 20_000], [2, 84_000]] as const) {
       db.query("INSERT INTO orchestration_v2_projection_provider_turns VALUES (?, ?, 'p-claude', 'n', NULL, ?, 'completed', ?, ?, ?)").run(`turn-${ordinal}`, thread, ordinal, ACTIVE_AT, ACTIVE_AT, JSON.stringify({ tokenUsage: { usedTokens, maxTokens: 200_000, updatedAt: ACTIVE_AT } }));
