@@ -728,23 +728,25 @@ export function registerPiInbox(
 						if (!current || !model) return null;
 						return { provider: model.provider, name: current.modelRegistry.getProviderDisplayName(model.provider), signed_in: current.modelRegistry.isUsingOAuth(model) };
 					},
-					sessionFacts: () => {
-						const current = ctx;
-						if (!current || !isCtxAlive(current)) return {};
-						const model = current.model?.id;
-						const effort = pi.getThinkingLevel?.();
-						try {
-							const percent = current.getContextUsage?.()?.percent;
-							// After compaction Pi may not know the new usage yet. Don't invent a zero.
-							if (typeof percent === "number" && Number.isFinite(percent) && percent >= 0) {
-								return { model, effort, context: Math.min(100, Math.round(percent)) };
-							}
-						} catch {
-							// Pi may still have the model and thinking level when the estimate is unavailable.
-						}
-						return { model, effort };
-					},
 				}),
+		sessionFacts: () => {
+			const current = ctx;
+			if (!current || !isCtxAlive(current)) return {};
+			const model = current.model?.id;
+			const effort = pi.getThinkingLevel?.();
+			try {
+				const usage = current.getContextUsage?.();
+				// Oh My Pi answers 0% when its model's window is not known.
+				const percent = usage?.contextWindow ? usage.percent : null;
+				// After compaction Pi may not know the new usage yet. Don't invent a zero.
+				if (typeof percent === "number" && Number.isFinite(percent) && percent >= 0) {
+					return { model, effort, context: Math.min(100, Math.round(percent)) };
+				}
+			} catch {
+				// Pi may still have the model and thinking level when the estimate is unavailable.
+			}
+			return { model, effort };
+		},
 		// The session's name, only if someone named it. Asked on every poll, so a later name replaces it.
 		// "" says it has none; null says Pi cannot tell now (a stale ctx, a throw), and the last word stands.
 		label: () => {

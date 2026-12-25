@@ -74,9 +74,16 @@ export function runsOnOf(value: unknown): InboxRunsOn | null {
   return { provider, name: shown || provider, signed_in: signed_in === true };
 }
 
+/** A host's own levels beside the shared ones. */
+const MORE_EFFORTS: Record<string, readonly string[]> = {
+  pi: ["off", "minimal"],
+  codex: ["minimal", "ultra", "persistent"],
+  opencode: ["minimal"],
+  dsh: ["off", "minimal"],
+};
+
 export function effortLevelOf(value: unknown, host: string | null): string | null {
-  if (host === "pi" && (value === "off" || value === "minimal")) return value;
-  return typeof value === "string" && (INBOX_EFFORT_LEVELS as readonly string[]).includes(value) ? value : null;
+  return typeof value === "string" && ((INBOX_EFFORT_LEVELS as readonly string[]).includes(value) || (host && MORE_EFFORTS[host]?.includes(value))) ? value : null;
 }
 
 export function contextPercentOf(value: unknown): number | null {

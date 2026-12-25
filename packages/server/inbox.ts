@@ -426,6 +426,7 @@ import { createSubagentEnds } from "./inbox-subagent-ends";
 import { readSubagentWork } from "./inbox-subagent-work";
 import { createStepWatches, stepWatchLaunches } from "./inbox-machine-run-steps";
 import { createRunStepFeeds } from "./inbox-run-steps-feed";
+import { codexCallFacts, createCodexContextReader, createHostFacts, type HostFactsSaid } from "./inbox-host-facts";
 import { createOutsideSteps, type OutsideFeed, type OutsideSteps } from "./inbox-outside-steps";
 import { createAntigravitySteps, readAntigravityHookFact } from "./inbox-antigravity-steps";
 import { antigravityPidAlive } from "@plannotator/shared/inbox/antigravity-links";
@@ -1830,6 +1831,9 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
   const runSteps = createRunSteps();
   /** Which of this Inbox's launches each linked machine's windows show (`launch/steps-watch`, inbox-machine-run-steps.ts). */
   const stepWatches = createStepWatches();
+  const hostFacts = createHostFacts();
+  const noteCodexFacts = (thread: string, said: HostFactsSaid) => hostFacts.note(thread, INBOX_CODEX_HOST, said);
+  const readCodexContext = createCodexContextReader({ home: () => codexHome(agentEnvironment), note: noteCodexFacts });
   /** Whether a session works in other open threads too: its thread shows no working line (inbox-shared-session.ts). */
   const sharedSessions = createSharedSessions({ wrote: (session) => store.sessionThreadDates(session), asked: (session) => store.addressedThreadsOf(session), ownChat: (thread) => coordinators.chat(thread) !== null, now: () => live.clock() });
   const quietIn = (session: string, thread: string): boolean => sharedSessions.elsewhere([session, ...live.continuesOf(session)], thread);
@@ -1897,6 +1901,7 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
       return sessions;
     },
     take: (session, events) => outsideSteps.take(session, events, "codex"),
+    facts: noteCodexFacts,
   });
   /** A hand-started Codex session's last words of a turn an Inbox item began, shown or not (inbox-codex-rollout.ts). */
   const codexTurnWords = createCodexTurnWords({
@@ -3385,6 +3390,7 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
       waits,
       archived,
       t3Settled: (thread) => t3ThreadStates.stateOf(thread) === "settled",
+      hostFactsOf: hostFacts.of,
       t3FactsOf: (session, host) => {
         const thread = t3ThreadOfSession(session, host, codexInT3);
         return t3ThreadStates.factsOf(thread ?? session);
@@ -6847,6 +6853,9 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
         } else if (thread && (!session || session === thread)) {
           if (!session) live.seenOverMcp(thread, { host: INBOX_CODEX_HOST });
           codexWake.noteToolCall(thread, codexTurnStartedAt(meta));
+          const said = codexCallFacts(meta);
+          if (said) noteCodexFacts(thread, said);
+          void readCodexContext(thread);
           if (await codexWake.wakes(INBOX_CODEX_HOST, thread, meta)) {
             await live.seenWakeOnly(thread, INBOX_CODEX_HOST, args?.project_path);
           }
@@ -7539,7 +7548,7 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
     const launched = syncSection("timer:delivery:launch-signature", () => launch.signature());
     // Swarm: a linked computer's agents as last read here are its members' states there (inbox-swarm-context.ts).
     const signature = syncSection("timer:delivery:signature", () => live.deliverySignature()) + launched + (swarmOn() ? `#${syncSection("timer:delivery:far-tags", () => farTags.liveSignature())}` : "");
-    const agents = `${syncSection("timer:delivery:agents-signature", () => live.agentsSignature(inboxAgentsEndedSince(live.clock())))}#${launched}#${rexVersion()}#${agentStatus.on() ? 1 : 0}#${launchTitleVersion}#${cloudMovesVersion}#${syncSection("timer:delivery:cards-ended", () => cardSessions().flatMap((card) => (card.ended ? [card.session] : [])).join())}#${t3SettledOf(launched)}#${t3ThreadStates.factsSignature()}`;
+    const agents = `${syncSection("timer:delivery:agents-signature", () => live.agentsSignature(inboxAgentsEndedSince(live.clock())))}#${launched}#${rexVersion()}#${agentStatus.on() ? 1 : 0}#${launchTitleVersion}#${cloudMovesVersion}#${syncSection("timer:delivery:cards-ended", () => cardSessions().flatMap((card) => (card.ended ? [card.session] : [])).join())}#${t3SettledOf(launched)}#${t3ThreadStates.factsSignature()}#${hostFacts.version()}`;
     return { signature, agents, presence: live.presenceSignature(), alerts: syncSection("timer:delivery:alerts", () => store.listDeliveryAlerts()), labels: `${live.labelVersion()}#${cardReposVersion}` };
   };
   const liveStateText = (state: ReturnType<typeof liveState>) => Object.values(state).join("\n");
@@ -7828,6 +7837,7 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
     },
 
     codexLimits: (params) => planLimits.put("codex", null, codexPlanWindows(params)),
+    hostFacts: noteCodexFacts,
     conductor: { api: conductorApi, linked: () => conductorAccount?.linked() === true, changes: (folder) => changesNotOnOrigin(folder, join(store.dir, "boat-folders")), ...(options.conductorCheckMs ? { quickMs: options.conductorCheckMs, slowMs: options.conductorCheckMs * 5, aloneMs: options.conductorCheckMs * 3 } : {}) },
     runSteps,
     rex,

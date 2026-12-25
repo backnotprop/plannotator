@@ -96,13 +96,13 @@ class FakeHermes:
         return results
 
     @contextmanager
-    def turn(self, key, surface, cwd="", chat_type="", actor="", session_id=None, answer=None, completed=True):
+    def turn(self, key, surface, cwd="", chat_type="", actor="", session_id=None, answer=None, completed=True, turn_id=None):
         self.live.add(key)
         tokens = set_session_vars(platform=surface, session_key=key, session_id=session_id or key, chat_type=chat_type, user_id=actor)
         surface_token = _surface.set(surface)
         cwd_token = _cwd.set(cwd)
         try:
-            self.fire("pre_llm_call", session_id=session_id or key, user_message="", conversation_history=[], is_first_turn=False, model="m", platform=surface)
+            self.fire("pre_llm_call", session_id=session_id or key, user_message="", conversation_history=[], is_first_turn=False, model="m", platform=surface, turn_id=turn_id)
             yield self
             if answer is not None:
                 self.fire("post_llm_call", session_id=session_id or key, assistant_response=answer, model="m", platform=surface)
