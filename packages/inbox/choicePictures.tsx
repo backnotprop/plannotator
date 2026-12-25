@@ -175,6 +175,7 @@ function usePhoneBack(phone: boolean, onClose: () => void): (then?: () => void) 
 
 function Lightbox({ pictures, index, onClose, regions }: LightboxPictures & { onClose: () => void; regions?: LightboxRegionComments }) {
   const [shown] = useState(() => pictures[index]!);
+  useMarksVersion();
   const phone = useIsMobile();
   const leave = usePhoneBack(phone, onClose);
   const actions = (p: LightboxPicture): LightboxAction[] => [
@@ -212,6 +213,10 @@ function Lightbox({ pictures, index, onClose, regions }: LightboxPictures & { on
           : undefined
       }
       regions={regions}
+      isAway={(image) => {
+        const id = image.id ?? pictures.find((p) => p.file && pictureKey(p.file) === image.writtenSrc)?.file?.id;
+        return !!id && fileAwayOf(id) !== null;
+      }}
       swipe
       closeBeside
       // The place opened, not the first picture with that URL: a picture two choices share opens as the one zoomed.

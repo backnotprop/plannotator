@@ -30,6 +30,7 @@ import { INBOX_BRIDGE_EVENT_PATH, INBOX_BRIDGE_POLL_PATH, parseInboxBridgeComman
 import { SimAgent, scratchProject } from '../../scripts/inbox-sim';
 import { NO_BROWSER } from '../helpers/no-browser';
 import { fakeTailscale } from './fake-tailscale';
+import { openInFileViewer } from './option-viewer';
 import { inboxScratch, rememberInboxOf, removeInboxScratch } from './inbox-scratch';
 
 const repo = resolve(__dirname, '../..');
@@ -325,6 +326,7 @@ test("a tile's ⋯ rests on it; the button shows on hover and moves nothing, on 
   expect(spot.y).toBeGreaterThanOrEqual(picture.y);
   // Each opens what it did: the frame and the tile still open the file.
   await preview(page, REF_A).click();
+  await openInFileViewer(page);
   await expect(await viewerReuse(page)).toBeVisible();
   await page.keyboard.press('Escape');
 });

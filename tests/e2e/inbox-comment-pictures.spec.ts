@@ -68,7 +68,7 @@ test.beforeAll(async ({ browser }: { browser: Browser }) => {
   const errors: string[] = [];
   page.on('pageerror', (error) => errors.push(error.message));
   page.on('console', (message) => {
-    if (message.type() === 'error') errors.push(message.text());
+    if (message.type() === 'error') errors.push(`${message.text()} ${message.location().url}`);
   });
   const project = scratchProject(join(root, 'src'), 'charts');
   const claude = await SimAgent.connect({ binary, env, name: 'Claude Code', host: 'claude-code' });

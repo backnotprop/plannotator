@@ -10,6 +10,7 @@
  */
 
 import { devices, expect, test } from './inbox-test';
+import { openInFileViewer } from './option-viewer';
 import { VIEWS, dropLine, failed, lineBack, openThread, replyBox, startWorld, stopWorld, tile, world, writeReply } from './view-drop-world';
 
 const RUNS = Number(process.env.VIEW_DROP_RUNS ?? 1);
@@ -40,6 +41,7 @@ for (const view of VIEWS) {
         await writeReply(page, WORDS);
         step('tile');
         await tile(page, view.name).click({ timeout: 15_000 });
+        if (view.name === 'clip.webm') await openInFileViewer(page);
         await expect.poll(line.cuts, { timeout: 10_000 }).toBe(1);
         step('cut');
         // Once the line is back, with no further press.
@@ -66,6 +68,46 @@ for (const view of VIEWS) {
     });
   }
 }
+
+test('the large viewer cut off comes back by itself, with the thread and the draft', async ({ browser }) => {
+  test.setTimeout(90_000);
+  const context = await browser.newContext({ ...devices['iPhone 13'] });
+  const page = await context.newPage();
+  try {
+    const line = await dropLine(context, page, false, /^ImageLightbox-/);
+    await openThread(page);
+    await writeReply(page, WORDS);
+    await tile(page, 'clip.webm').click();
+    await expect.poll(line.loads, { timeout: 40_000 }).toBe(2);
+    await tile(page, 'clip.webm').click();
+    await expect(page.locator('[data-image-lightbox]')).toBeVisible({ timeout: 20_000 });
+    await page.locator('[data-lightbox-close]').click();
+    await expect(replyBox(page)).toHaveValue(WORDS);
+  } finally {
+    await context.close().catch(() => {});
+  }
+});
+
+test('a film whose player was cut off says so in the large viewer, and Reload brings it', async ({ browser }) => {
+  test.setTimeout(90_000);
+  const context = await browser.newContext({ ...devices['iPhone 13'] });
+  const page = await context.newPage();
+  try {
+    const line = await dropLine(context, page, false, /^film-/);
+    await openThread(page);
+    await writeReply(page, WORDS);
+    await tile(page, 'clip.webm').click();
+    await expect(page.locator('[data-image-lightbox]').locator('[data-lazy-load-failed]')).toBeVisible({ timeout: 20_000 });
+    expect(line.cuts()).toBe(1);
+    await page.waitForTimeout(4_000);
+    await page.locator('[data-lazy-load-failed] button').click();
+    await tile(page, 'clip.webm').click();
+    await expect(page.locator('[data-image-lightbox] video, [data-image-lightbox] [data-lightbox-failed]').first()).toBeAttached({ timeout: 20_000 });
+    await expect(failed(page)).toHaveCount(0);
+  } finally {
+    await context.close().catch(() => {});
+  }
+});
 
 test('no reload while the person types; once they stop, it reloads and keeps their words', async ({ browser }) => {
   test.setTimeout(90_000);

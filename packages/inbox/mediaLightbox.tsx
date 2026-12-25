@@ -99,7 +99,7 @@ export function useMediaLightbox(files: readonly InboxAttachmentState[], host: M
       setOpened(file);
     },
     view:
-      // It stays open when its file leaves the list (sent again, trashed): the viewer keeps what it showed.
+      // It stays open when its file leaves the list (sent again): the viewer keeps what it showed. One trashed or removed closes it (`isAway`).
       host && opened
         ? createPortal(
             <PicturesLightbox key={opened.id} pictures={pictures} index={index} onClose={() => setOpened(null)} />,

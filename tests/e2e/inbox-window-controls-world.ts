@@ -12,6 +12,7 @@ import { NO_BROWSER } from '../helpers/no-browser';
 import { markTourDecided } from '../helpers/tour-decided';
 import { fakeForge } from './fake-forge';
 import { inboxScratch, rememberInboxOf } from './inbox-scratch';
+import { openInFileViewer } from './option-viewer';
 import { clearSidebarPeek } from './sidebar-peek';
 
 const repo = resolve(__dirname, '../..');
@@ -127,6 +128,7 @@ export async function openRoute(page: Page, world: ControlsWorld, hash: string, 
 export async function openFullScreenFile(page: Page, world: ControlsWorld, threadId: string): Promise<void> {
   await openRoute(page, world, `#thread=${threadId}`);
   await page.locator('.ib-att-t').first().click();
+  await openInFileViewer(page);
   await page.locator('[data-attachment-pane]').waitFor();
   if ((await page.locator('.ib-view.ib-full').count()) === 0) await page.locator('[data-attachment-pane] [data-full-screen-toggle]').click();
   await page.locator('.ib-view.ib-full').waitFor();

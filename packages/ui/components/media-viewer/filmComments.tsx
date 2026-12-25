@@ -2,6 +2,7 @@ import { formatInboxVideoTime, inboxVideoMarkOf, inboxVideoWhen, readInboxVideoE
 import { useEffect, useMemo, useState } from 'react';
 import type { Annotation, ImageAttachment } from '../../types';
 import { getImageSrc } from '../ImageThumbnail';
+import { tellLazyFailure } from '../LazyBlockBoundary';
 import type { MarkedMoment } from '../video-marks';
 import type { FilmComment } from '../video-timeline';
 import type { SentComment } from './SentComments';
@@ -28,19 +29,41 @@ export interface LightboxMoment {
 type FilmModule = typeof import('./film');
 let loaded: FilmModule | null = null;
 
-/** The film's part of the viewer, fetched with the first film: null until it is here. */
-export function useFilmStage(wanted: boolean): FilmModule | null {
+/** The film's part of the viewer, fetched with the first film. One that cannot arrive says why, and is asked for again until it is here. */
+export function useFilmStage(wanted: boolean): { part: FilmModule | null; failed: unknown } {
   const [module, setModule] = useState(loaded);
+  const [failed, setFailed] = useState<unknown>(null);
   useEffect(() => {
     if (!wanted || module) return undefined;
     let here = true;
-    void import('./film').then((next) => {
-      loaded = next;
-      if (here) setModule(next);
-    });
-    return () => void (here = false);
+    let wait = 2000;
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const ask = () => {
+      clearTimeout(timer);
+      import('./film').then(
+        (next) => {
+          loaded = next;
+          if (here) setModule(next);
+        },
+        (cause: unknown) => {
+          if (!here) return;
+          clearTimeout(timer);
+          setFailed((before: unknown) => before ?? cause);
+          tellLazyFailure(cause);
+          timer = setTimeout(ask, wait);
+          wait = Math.min(wait * 2, 30_000);
+        },
+      );
+    };
+    ask();
+    window.addEventListener('online', ask);
+    return () => {
+      here = false;
+      clearTimeout(timer);
+      window.removeEventListener('online', ask);
+    };
   }, [wanted, module]);
-  return module;
+  return { part: module, failed: module ? null : failed };
 }
 
 const CARD_PARTS = () => ({ type: false, quote: false, images: false });
