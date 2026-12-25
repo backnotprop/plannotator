@@ -16,8 +16,7 @@ export const ASKS_FIELD = z
         name: z.string().optional(),
         state: z.preprocess((value) => inboxAskStateOf(value) ?? value, z.enum(INBOX_ASK_STATES)).optional(),
         now: z.string().optional().describe(`One short line, up to ${INBOX_ASK_TEXT_MAX} characters.`),
-      })
-      .strict(),
+      }),
   )
   .describe(INBOX_ASKS_FIELD_DESCRIPTION);
 
@@ -56,7 +55,7 @@ export function unloggedAsksText(store: InboxStore, holder: AskThreadHolder | un
   const { fresh } = store.unloggedWords(input.thread_id, input.session.trim(), input.sent);
   if (fresh.length === 0) return "";
   const words = fresh.slice(-3).map((id) => quoted(store.message(id)?.body ?? ""));
-  return `\nNot in this thread's asks: ${words.join(", ")}. If the person asked for something there, log it (steps action, asks).`;
+  return `\nNot logged yet: ${words.join(", ")}. The person cannot see where it stands. Log each request in it now: the steps action with thread_id ${JSON.stringify(input.thread_id)} and asks [{ key, name, state, now }]. Only a comment or an answer needs no ask.`;
 }
 
 export function threadAsksText(store: InboxStore, threadId: string): string[] {

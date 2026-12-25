@@ -583,7 +583,7 @@ export const INBOX_STEPS_LEAD =
  * for"). The `asks` field of send_message and `steps`, `--help` and `inbox steps --help`.
  */
 export const INBOX_ASKS_LEAD =
-  "Log everything the person asks for in this thread, from their first request, and keep each one's state true: they read this to see what is happening with what they asked. One per request or question, not their answers or comments. Send only the ones that changed. key: a short name you pick. name: what they asked, in a few plain words. state: open, in-progress, complete. now: where it stands, in one short plain line."
+  "Log everything the person asks for in this thread, from their first request, and keep each one's state true: they read this to see what is happening with what they asked. One per request or question, not their answers or comments. Send only the ones that changed. key: a short name you pick. name: what they asked, in a few plain words. state: open, in-progress, complete. now: where it stands, in one short line that makes sense to someone who has not followed the work: no file names, no jargon."
 
 export const INBOX_ASKS_FIELD_DESCRIPTION = `asks: ${INBOX_ASKS_LEAD}`
 
