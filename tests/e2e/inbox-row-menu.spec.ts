@@ -108,7 +108,7 @@ test('a right-click opens the menu without opening the thread; Copy link copies 
   await row.click({ button: 'right' });
   await expect(menu(page)).toBeVisible();
   // No tag used yet in this Inbox: Add tag waits in the thread's ⋯ (inbox-thread-tags.spec.ts).
-  await expect(menu(page).getByRole('menuitem')).toHaveText(['Open in its own tab', 'Select', 'Star thread', 'Rename thread…', 'Copy thread', 'Copy link', 'Copy thread ID', 'Snooze', 'Mark read', 'Archive']);
+  await expect(menu(page).getByRole('menuitem')).toHaveText(['Open in its own tab', 'Select', 'Star thread', 'Add to Priority', 'Rename thread…', 'Copy thread', 'Copy link', 'Copy thread ID', 'Snooze', 'Mark read', 'Archive']);
   await expect(page.locator(`[data-row="${threads.search}"]`)).toHaveAttribute('data-menu', '');
   expect(page.url()).not.toContain('thread=');
   await shot(page, '01-menu-light.png');

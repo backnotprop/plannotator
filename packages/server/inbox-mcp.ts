@@ -1267,6 +1267,8 @@ export async function sendAgentMessage(
       ...(result.naming && result.naming.status !== "named" ? { name_this_thread: true } : {}),
       /** The thread's Priority after this send (inbox-mcp-priority.ts): absent when it passed no `priority`. */
       ...(listed.priority !== null ? { priority: listed.priority } : {}),
+      /** Its item taken back, the thread stays in Priority: the person added it. */
+      ...(listed.added ? { stays_added_by_person: true } : {}),
       /** Images the body shows that the window will not (missing, not an image, too large, hidden, remote). */
       ...(notShown.length > 0 ? { images_not_shown: notShown.slice(0, IMAGES_NOT_SHOWN_MAX) } : {}),
       ...(notShown.length > IMAGES_NOT_SHOWN_MAX ? { images_not_shown_more: notShown.length - IMAGES_NOT_SHOWN_MAX } : {}),

@@ -26,16 +26,18 @@ export const PRIORITY_ITEM_FIELD = z
   .describe(INBOX_PRIORITY_ITEM_DESCRIPTION);
 
 /** What taking an item back did. */
-export const unrankedLine = ({ had }: { had: boolean }): string => (had ? "Your item is out of the Priority list." : "You had no item in the Priority list.");
+export const unrankedLine = ({ had, added }: { had: boolean; added?: true }): string =>
+  `${had ? "Your item is out of the Priority list." : "You had no item in the Priority list."}${added ? " The person added this thread, so it stays in." : ""}`;
 
 /** A send's `priority`: the item written or taken back, and the result's line. The message itself already went through. */
-export function applyPriorityItem(store: InboxStore, message: InboxMessage, priority: boolean | InboxPriorityItemInput): { priority: boolean | null; line: string } {
+export function applyPriorityItem(store: InboxStore, message: InboxMessage, priority: boolean | InboxPriorityItemInput): { priority: boolean | null; line: string; added?: true } {
   const threadId = message.thread_id;
   const { host, session, name, machine_name } = message.author as Extract<InboxAuthor, { kind: "agent" }>;
   const by: InboxLineBy = { ...(host ? { host } : {}), ...(session ? { session } : {}), ...(name ? { name } : {}), ...(machine_name ? { computer: machine_name } : {}) };
   try {
     if (priority === false) {
-      return { priority: false, line: ` ${unrankedLine(store.unrankPriority(threadId, by))}` };
+      const out = store.unrankPriority(threadId, by);
+      return { priority: false, line: ` ${unrankedLine(out)}`, ...(out.added ? { added: true as const } : {}) };
     }
     store.rankPriority(threadId, priority === true ? {} : checkPriorityItem(priority), by, message.id);
     const place = store.priorityRanking().findIndex((row) => row.thread_id === threadId) + 1;
@@ -49,7 +51,7 @@ type Row = InboxRankedThread & { yours?: true; machine?: FarMachine };
 
 function rowText(row: Row, place: number): string {
   const who = row.by ? (row.by.name ?? (row.by.host ? INBOX_HOST_NAMES[row.by.host] : undefined) ?? "an agent") : null;
-  const parts = [`${place}. ${row.thread_id} ${JSON.stringify(row.name)}`, row.machine ? `on ${row.machine.name}` : "", `in ${row.project}`, row.urgency ?? "", `since ${shortTime(row.since)}`, who ? `by ${who}${row.yours ? " (you)" : ""}` : ""];
+  const parts = [`${place}. ${row.thread_id} ${JSON.stringify(row.name)}`, row.machine ? `on ${row.machine.name}` : "", `in ${row.project}`, row.urgency ?? "", `since ${shortTime(row.since)}`, who ? `by ${who}${row.yours ? " (you)" : ""}` : "", row.added ? "added by the person" : ""];
   const lines = [parts.filter(Boolean).join(" · ")];
   if (row.why) lines.push(`   Why: ${row.why}`);
   if (row.blocks.length > 0) lines.push(`   Blocks: ${row.blocks.join("; ")}`);
@@ -62,5 +64,5 @@ export async function readPriorityList(context: InboxMcpContext, session: string
   const far = await farPriority(context);
   const rows: Row[] = [...context.store.priorityRanking(), ...(far?.rows ?? [])].sort(compareRanked).map((row) => (session && row.by?.session === session ? { ...row, yours: true as const } : row));
   const head = rows.length > 0 ? `${rows.length} in Priority, most pressing first.` : "Nothing is in Priority.";
-  return okComplete([head, ...rows.map((row, i) => rowText(row, i + 1)), ...(far?.lines ?? [])].join("\n"), { priority: rows, ...(far?.lines.length ? { not_listed: far.lines } : {}), ...(far?.notRead.length ? { not_read: far.notRead } : {}) });
+  return okComplete([head, ...rows.map((row, i) => rowText(row, i + 1)), ...(far?.lines ?? [])].join("\n"), { priority: rows.map(({ added, ...row }) => (added ? { ...row, added_by_person: added } : row)), ...(far?.lines.length ? { not_listed: far.lines } : {}), ...(far?.notRead.length ? { not_read: far.notRead } : {}) });
 }

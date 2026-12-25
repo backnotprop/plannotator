@@ -3,11 +3,11 @@
  * dir, with an agent writing through `plannotator inbox mcp`
  * (scripts/inbox-sim.ts):
  *
- * - desktop (Chromium, 1440 wide), light and dark: a mark an older window
- *   leaves shows nowhere; Clear its ranking takes a ranked thread out of the
- *   Priority view, and Undo brings it back;
+ * - desktop (Chromium, 1440 wide), light and dark: Add to Priority puts a
+ *   thread in the Priority view and Remove from Priority takes it out, an
+ *   agent's item too, each with its Undo;
  * - an iPhone 15 (WebKit), light and dark: a finger held on a row opens the
- *   sheet, which clears a ranking too, on a thread that waits as well.
+ *   sheet, which adds and removes too, on a thread that waits as well.
  *
  * Build the binary first (see inbox.spec.ts), then
  * `bunx playwright test -c tests/e2e/playwright.config.ts inbox-priority.spec.ts`.
@@ -75,28 +75,27 @@ async function post(page: Page, id: string, data: object) {
   const { serverSession } = await (await page.request.get(`${world.url}/api/inbox/health`)).json();
   expect((await page.request.post(`${world.url}/api/inbox/threads/${id}/priority`, { data: { serverSession, ...data } })).status()).toBe(200);
 }
-/** Ranked as an agent ranks it: a thread whose ranking the person cleared refuses it, so each run ranks its own. */
+/** Ranked as an agent ranks it: a thread the person took out refuses it, so each run ranks its own. */
 const rank = (page: Page, id: string) => post(page, id, { item: true, priority: { why: 'Holds up the release', urgency: 'high' } });
 
 for (const scheme of ['light', 'dark'] as const)
-  test(`desktop (${scheme}): a mark shows nowhere; Clear its ranking and its Undo`, async ({ browser }) => {
+  test(`desktop (${scheme}): Add to Priority, Remove from Priority and their Undo`, async ({ browser }) => {
     const context = await browser.newContext({ viewport: { width: 1440, height: 900 }, colorScheme: scheme });
     const page = await context.newPage();
     const errors: string[] = [];
     page.on('pageerror', (e) => errors.push(String(e)));
     await page.goto(world.url);
-    await post(page, world.news[0]!, { priority: true });
-    await post(page, world.ask, { priority: true });
     await priorityView(page);
-    await expect(page.locator('[data-priority-view-empty]')).toHaveText('Nothing ranked here.');
-    await expect(row(page, world.ask)).toHaveCount(0);
+    await expect(page.locator('[data-priority-view-empty]')).toHaveText('Nothing in Priority. Add a thread from its menu.');
     await page.locator('[data-view-switch-new]').click();
-    await expect(row(page, world.news[0]!)).toBeVisible();
     await row(page, world.ask).click({ button: 'right' });
-    await expect(menu(page)).toBeVisible();
-    await expect(menu(page).locator('[data-row-action^="priority-"]')).toHaveCount(0);
     await page.screenshot({ path: join(shots, `desktop-${scheme}-menu.png`) });
-    await page.keyboard.press('Escape');
+    await menu(page).getByRole('menuitem', { name: 'Add to Priority' }).click();
+    await expect(toast(page)).toContainText('Added to Priority');
+    await priorityView(page);
+    await expect(place(page, world.ask)).toHaveText('1');
+    await toast(page).locator('[data-toast-undo]').click();
+    await expect(row(page, world.ask)).toHaveCount(0);
 
     const ranked = await world.send(`Release plan, ${scheme}`, 'Please look it over.', `ses_ranked_${scheme}`);
     await rank(page, ranked);
@@ -105,10 +104,10 @@ for (const scheme of ['light', 'dark'] as const)
     await expect(place(page, ranked)).toHaveText('1');
     await expect(row(page, world.ask)).toHaveCount(0);
     await row(page, ranked).click({ button: 'right' });
-    await menu(page).getByRole('menuitem', { name: 'Clear its ranking' }).click();
-    await expect(toast(page)).toContainText('Ranking cleared');
+    await menu(page).getByRole('menuitem', { name: 'Remove from Priority' }).click();
+    await expect(toast(page)).toContainText('Removed from Priority');
     await expect(row(page, ranked)).toHaveCount(0);
-    await page.screenshot({ path: join(shots, `desktop-${scheme}-cleared.png`) });
+    await page.screenshot({ path: join(shots, `desktop-${scheme}-removed.png`) });
     await toast(page).locator('[data-toast-undo]').click();
     await expect(place(page, ranked)).toHaveText('1');
     await post(page, ranked, { priority: false });
@@ -144,7 +143,7 @@ async function hold(page: Page, id: string) {
 }
 
 for (const scheme of ['light', 'dark'] as const)
-  test(`iPhone 15 (WebKit, ${scheme}): a held row's sheet has no Add to Priority; a ranked one clears its ranking, one that waits too`, async () => {
+  test(`iPhone 15 (WebKit, ${scheme}): a held row's sheet adds to Priority, and removes there, one that waits too`, async () => {
     const { defaultBrowserType: _ignored, ...device } = devices['iPhone 15'];
     // (WebKit launches without the config's Chromium flags, which Linux WebKit exits on.)
     const browser = await webkit.launch({ args: [] });
@@ -163,12 +162,13 @@ for (const scheme of ['light', 'dark'] as const)
       await page.goto(world.url);
       await expect(row(page, target)).toBeVisible();
       await hold(page, target);
-      await expect(menu(page).locator('[data-row-action^="priority-"]')).toHaveCount(0);
       await page.screenshot({ path: join(shots, `iphone-${scheme}-sheet.png`) });
-      await page.keyboard.press('Escape');
+      await menu(page).locator('[data-row-action="priority-add"]').tap();
+      await expect(toast(page)).toContainText('Added to Priority');
+      await post(page, target, { priority: false });
 
-      const clear = async (id: string) => {
-        await rank(page, id);
+      const remove = async (id: string, put: Promise<unknown>) => {
+        await put;
         reloading = true;
         await page.reload();
         reloading = false;
@@ -177,13 +177,13 @@ for (const scheme of ['light', 'dark'] as const)
         await hold(page, id);
         await menu(page).locator('[data-row-action="priority-remove"]').tap();
       };
-      await clear(target);
-      await expect(toast(page)).toContainText('Ranking cleared');
+      await remove(target, post(page, target, { priority: true }));
+      await expect(toast(page)).toContainText('Removed from Priority');
       await expect(row(page, target)).toHaveCount(0);
-      await clear(asked);
-      await expect(toast(page)).toContainText('Ranking cleared');
+      await remove(asked, rank(page, asked));
+      await expect(toast(page)).toContainText('Removed from Priority');
       await expect(row(page, asked)).toHaveCount(0);
-      await page.screenshot({ path: join(shots, `iphone-${scheme}-cleared.png`) });
+      await page.screenshot({ path: join(shots, `iphone-${scheme}-removed.png`) });
       await page.locator('[data-view-switch-new]').tap();
       await expect(row(page, asked)).toBeVisible();
       expect(errors).toEqual([]);

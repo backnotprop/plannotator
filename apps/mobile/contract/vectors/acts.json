@@ -1035,8 +1035,8 @@
       "detail": null,
       "toast": {
         "icon": "check",
-        "lead": "Cleared the ranking of 1 thread",
-        "phoneLead": "Cleared the ranking of 1"
+        "lead": "Removed 1 thread from Priority",
+        "phoneLead": "Removed 1 from Priority"
       }
     }
   ],

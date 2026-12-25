@@ -47,7 +47,8 @@ describe('bulkToast', () => {
   test('every write made: the count, with Undo by the caller', () => {
     expect(bulkToast('archive', [made('a'), made('b'), made('c')])).toEqual({ icon: 'archive', lead: 'Archived 3 threads', phoneLead: 'Archived 3' });
     expect(bulkToast('read', [made('a')])!.lead).toBe('Marked 1 thread read');
-    expect(bulkToast('priority-remove', [made('a'), made('b')])!.lead).toBe('Cleared the ranking of 2 threads');
+    expect(bulkToast('priority-add', [made('a'), made('b')])!.lead).toBe('Added 2 threads to Priority');
+    expect(bulkToast('priority-remove', [made('a'), made('b')])!.lead).toBe('Removed 2 threads from Priority');
   });
   test('a snooze names its time; writes held for an away machine say when they apply', () => {
     const copy = bulkToast('snooze', [made('a'), made('b', 'Mac mini')], 'Sat 8:00 AM');
@@ -99,13 +100,13 @@ describe('one Undo', () => {
   }
   const flush = () => new Promise((done) => setTimeout(done, 10));
 
-  test('Clear their ranking sorts Priority again, and so does its Undo, each thread as it was', async () => {
+  test('Remove from Priority sorts Priority again, and so does its Undo, each thread as it was', async () => {
     const { toasts, restored, bulk } = harness();
     const calls: unknown[] = [];
     const real = inboxApi.priority;
     inboxApi.priority = (async (id: string, change: unknown) => (calls.push([id, change]), restored.push('written'), { before: { at: null, off_at: null } })) as typeof inboxApi.priority;
     try {
-      await bulk.clearRanking([row('a'), row('d')] as unknown as InboxListRow[]);
+      await bulk.setPriority([row('a'), row('d')] as unknown as InboxListRow[], false);
       expect(restored).toEqual(['written', 'written', 'sorted']);
       toasts[0]!.onUndo!();
       await flush();

@@ -3,9 +3,8 @@
  * window's route (same origin for every POST, as every window write; the
  * page's `serverSession`; the owner over the tailnet like every window route):
  *
- *   POST /api/inbox/threads/:id/priority   `{ priority: false }`: Clear its ranking; `{ before }`
- *   POST /api/inbox/threads/:id/priority   `{ priority: true }`: an older window's, phone's or linked
- *                                          computer's Add to Priority: agents may rank it again; `{ before }`
+ *   POST /api/inbox/threads/:id/priority   `{ priority: true }`: the person's Add to Priority; `{ before }`
+ *   POST /api/inbox/threads/:id/priority   `{ priority: false }`: their Remove from Priority; `{ before }`
  *   POST /api/inbox/threads/:id/priority   `{ restore: { at, off_at } }`: Undo, that `before` written back; `{ before }`
  *   POST /api/inbox/threads/:id/priority   `{ item: true, priority: {…} | true | false }`: an agent's item in the
  *                                          ranking written or taken back (`plannotator inbox threads priority`)
@@ -57,7 +56,7 @@ export function createInboxPriority(options: {
     if (hasRestore) return json({ before: store.restorePriority(match[1]!, body.restore) });
     if (typeof body.priority !== "boolean") throw new InboxError("validation_error", "priority: a boolean.", { field: "priority" });
     const by = options.byOf?.(req, body);
-    // An older computer's command: it neither clears for the person nor takes back what they cleared.
+    // An older computer's command: it neither adds nor takes out for the person.
     if (by) {
       if (store.message(match[1]!)?.thread_id !== match[1]) throw new InboxError("thread_not_found", `No thread ${match[1]}.`);
       return json({ before: { at: null, off_at: null }, by });

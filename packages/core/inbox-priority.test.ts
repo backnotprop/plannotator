@@ -17,6 +17,12 @@ test("a ranking with no marks is unchanged; one that says only who ranked it sta
   expect(inboxRankingWithoutMarks(ranking)).toEqual(ranking);
 });
 
+test("one the person added stays, with no reason of an agent's, and sorts as medium: under high, over low", () => {
+  const added = { ...item("mine", null, { why: null, added: "2026-12-21T10:00:00.000Z" }), by: undefined };
+  const read = inboxRankingWithoutMarks([item("low", "low"), added, item("high", "high"), item("blocks more", "medium", { blocks: ["x"] }), { ...mark("old") }]);
+  expect(read.map((r) => r.thread_id)).toEqual(["high", "blocks more", "mine", "low"]);
+});
+
 test("a row loses its mark, and its place in the ranking when only the mark gave it one", () => {
   const row = (more: object) => ({ thread_id: "a", ...more }) as unknown as InboxListRow;
   const marked = { priority: { person: true, at: "2026-12-01T10:00:00.000Z", ask: null }, ranked: true };

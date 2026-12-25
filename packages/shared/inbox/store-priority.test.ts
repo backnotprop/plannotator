@@ -42,40 +42,69 @@ function code(fn: () => unknown): string {
 }
 
 describe("the Priority file in the store", () => {
-  test("Clear keeps out what an agent ranked, its Undo puts exactly that back, and an older window's Add lets agents rank again; no mark is written", () => {
-    let clock = Date.parse("2026-11-12T10:00:00.000Z");
-    const { dir, store, project } = open(() => new Date((clock += 60_000)));
-    const a = store.sendMessage({ project_id: project.id, author: agent("ses_a"), body: "Ship the rate-limit change?" }).message;
-    const reply = store.sendMessage({ project_id: project.id, author: agent("ses_a"), body: "Again", reply_to: a.id }).message;
-    let told = 0;
-    store.onPriorityChange(() => told++);
+  test("the person's add is an item of its own: in at once, kept through a restart, an answer and an agent's off; out by Remove or an archive", () => {
+    const { dir, store, project } = open();
+    const a = store.sendMessage({ project_id: project.id, author: agent("ses_a"), body: ASK }).message;
+    const reply = store.sendMessage({ project_id: project.id, author: agent("ses_a"), body: "More", reply_to: a.thread_id }).message;
+    const by = { host: "claude-code", session: "ses_a" } as never;
     const cursor = store.cursor();
     const none = { at: null, off_at: null };
+    const row = (of = store) => of.priorityRanking().find((r) => r.thread_id === a.thread_id);
 
-    // Nothing ranked: neither act writes anything.
-    expect([store.setPriority(a.thread_id, true), store.setPriority(a.thread_id, false), told]).toEqual([none, none, 0]);
-    expect(existsSync(file(dir))).toBe(false);
-
-    store.rankPriority(a.thread_id, { why: "w" });
     expect(store.setPriority(a.thread_id, false)).toEqual(none);
-    expect([cleared(store), store.ranked(a.thread_id)]).toEqual([[a.thread_id], false]);
-    expect(code(() => store.rankPriority(a.thread_id, { why: "w" }))).toBe("priority_taken_out");
+    expect(existsSync(file(dir))).toBe(false);
+    expect(store.setPriority(a.thread_id, true)).toEqual(none);
+    const at = store.priorities().added[0]!.at;
+    expect(row()).toMatchObject({ why: null, urgency: null, since: at, added: at });
     expect(statSync(file(dir)).mode & 0o777).toBe(0o600);
-    const off = store.restorePriority(a.thread_id, none);
-    expect(store.ranked(a.thread_id)).toBe(true);
-    store.restorePriority(a.thread_id, off);
-    expect(InboxStore.open(dir).ranked(a.thread_id)).toBe(false);
-    expect(store.setPriority(a.thread_id, true)).toEqual(off);
-    expect([store.ranked(a.thread_id), store.priorities().threads]).toEqual([true, []]);
-    // None of it is a store line.
-    expect(store.cursor()).toBe(cursor);
+    expect(row(InboxStore.open(dir))?.added).toBe(at);
 
-    // A reply is not a thread; an unknown id, an archived thread and a bad restore are refused.
-    expect(code(() => store.setPriority(reply.id, true))).toBe("thread_not_found");
-    expect(code(() => store.setPriority("msg_01K70000000000000000000099", true))).toBe("thread_not_found");
-    for (const bad of [null, "x", { at: "soon", off_at: null }, { at: null }, [off.off_at, null]]) expect(code(() => store.restorePriority(a.thread_id, bad))).toBe("validation_error");
+    // An agent ranks it: its reason shows, the add stays under it, and the agent's off takes back only its own.
+    store.rankPriority(a.thread_id, { why: "w", urgency: "high" }, by);
+    expect(row()).toMatchObject({ why: "w", urgency: "high", added: at });
+    expect(store.unrankPriority(a.thread_id, by)).toEqual({ had: true, added: true });
+    expect(row()).toMatchObject({ why: null, urgency: null, added: at });
+
+    // Answered: the agent's item leaves, the person's add does not. With nothing waiting an agent can still rank it.
+    store.rankPriority(a.thread_id, { why: "w" }, by);
+    const q = store.questionsOf(a.thread_id)[0]!;
+    const saved = store.savePicks(a.thread_id, [{ key: q.key, revision: q.revision, answer: { v: 1, key: q.key, kind: "single", prompt: q.prompt, selected: ["Orama"] } }]);
+    store.sendReply(a.thread_id, { idempotency_key: "r", questions: [{ key: q.key, revision: saved[0]!.revision }] });
+    expect(row()).toMatchObject({ why: null, added: at });
+
+    // Remove takes out the add and holds out the agents' ranking; its Undo writes both back.
+    store.rankPriority(a.thread_id, { why: "again" }, by);
+    expect(row()).toMatchObject({ why: "again", added: at });
+    const before = store.setPriority(a.thread_id, false);
+    expect([before, row(), store.ranked(a.thread_id)]).toEqual([{ at, off_at: null }, undefined, false]);
+    expect(code(() => store.rankPriority(a.thread_id, { why: "w" }))).not.toBeNull();
+    store.restorePriority(a.thread_id, before);
+    expect(row()).toMatchObject({ why: "again", added: at });
+    expect(store.cursor()).toBeGreaterThanOrEqual(cursor);
+
+    // Archived: out, and in again by an Unarchive.
     store.resolveThread(a.id, true, "person");
+    expect([row(), store.ranked(a.thread_id)]).toEqual([undefined, false]);
     expect(code(() => store.setPriority(a.thread_id, true))).toBe("thread_resolved");
+    store.resolveThread(a.id, false, "person");
+    expect(row()?.added).toBe(at);
+
+    expect(code(() => store.setPriority(reply.id, true))).toBe("thread_not_found");
+    for (const bad of [null, "x", { at: "soon", off_at: null }, { at: null }, ["2026-11-12T09:00:00.000Z", null]]) expect(code(() => store.restorePriority(a.thread_id, bad))).toBe("validation_error");
+  });
+
+  test("what an older version wrote never comes back: a mark in `threads` is no item, whatever is added or removed after", () => {
+    const { dir, store, project } = open();
+    const [old, other] = ["ses_a", "ses_b"].map((session) => store.sendMessage({ project_id: project.id, author: agent(session), body: ASK }).message.thread_id) as [string, string];
+    writeFileSync(file(dir), JSON.stringify({ v: 1, threads: [{ thread_id: old, at: "2026-11-01T00:00:00.000Z", by_person: true }], off: [] }));
+    const again = InboxStore.open(dir);
+    const ids = (of: InboxStore) => of.priorityRanking().map((r) => r.thread_id);
+    expect([ids(again), again.ranked(old)]).toEqual([[], false]);
+    again.setPriority(other, true);
+    expect(ids(again)).toEqual([other]);
+    again.setPriority(other, false);
+    again.restorePriority(old, again.priorityBefore(old));
+    expect([ids(again), ids(InboxStore.open(dir))]).toEqual([[], []]);
   });
 
   test("a deleted thread's entry is pruned at the next load (a restart included), and the listeners hear it", () => {

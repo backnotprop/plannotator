@@ -224,12 +224,11 @@ test.skipIf(!hasDom)("Star is offered on another machine's row only when that ma
   expect(await offered('msg_old')).toEqual([]);
 });
 
-test.skipIf(!hasDom)("Clear its ranking is offered on another machine's ranked row only when that machine takes it from here; a mark offers nothing", async () => {
+test.skipIf(!hasDom)("another machine's row offers Add to Priority only when that machine keeps the person's adds, and Remove from Priority when it takes one out", async () => {
   const OLD = `ibx_01K${'0'.repeat(22)}O`;
-  const ranked = { ...row('msg_far', 'prj_far', MAC), priority: null, ranked: true } as InboxListRow;
-  const marked = { ...row('msg_far2', 'prj_far', MAC), priority: { person: true, at: '2026-11-12T10:00:00Z', ask: null } } as InboxListRow;
-  const old = { ...row('msg_old', 'prj_far', OLD), priority: null, ranked: true } as InboxListRow;
-  list([machine(SELF, 'Studio', 'online'), machine(MAC, 'MacBook', 'online', { marks: ['star', 'priority'] }), machine(OLD, 'Mini', 'online', { marks: ['star'] })], [OWN, ranked, marked, old], { onRowAction: () => {} });
+  const [ranked, old] = [['msg_far', MAC], ['msg_old', OLD]].map(([id, on]) => ({ ...row(id!, 'prj_far', on), priority: null, ranked: true }) as InboxListRow);
+  const [plain, oldPlain] = [['msg_far2', MAC], ['msg_old2', OLD]].map(([id, on]) => ({ ...row(id!, 'prj_far', on), priority: null }) as InboxListRow);
+  list([machine(SELF, 'Studio', 'online'), machine(MAC, 'MacBook', 'online', { marks: ['star', 'priority', 'priority-add'] }), machine(OLD, 'Mini', 'online', { marks: ['star', 'priority'] })], [OWN, ranked!, plain!, old!, oldPlain!], { onRowAction: () => {} });
   const offered = async (id: string) => {
     await act(async () => {
       document.querySelector(`.ib-lbody [data-thread-id="${id}"]`)!.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true, button: 2, clientX: 300, clientY: 200 }));
@@ -243,9 +242,10 @@ test.skipIf(!hasDom)("Clear its ranking is offered on another machine's ranked r
     return found;
   };
   expect(await offered('msg_own')).toEqual([]);
-  expect(await offered('msg_far')).toEqual(['Clear its ranking']);
-  expect(await offered('msg_far2')).toEqual([]);
-  expect(await offered('msg_old')).toEqual([]);
+  expect(await offered('msg_far')).toEqual(['Remove from Priority']);
+  expect(await offered('msg_far2')).toEqual(['Add to Priority']);
+  expect(await offered('msg_old')).toEqual(['Remove from Priority']);
+  expect(await offered('msg_old2')).toEqual([]);
 });
 
 test.skipIf(!hasDom)("an asleep machine's rows are greyed under one line saying since when; the menu offers Hide offline machines", async () => {
