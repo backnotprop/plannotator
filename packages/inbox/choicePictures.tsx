@@ -15,6 +15,7 @@ import { mediaDraftOn, mediaDraftScope } from './boxDraftsReload';
 import { inboxUrl, machineOf } from './inboxUrl';
 import { choiceName } from './optionSets';
 import { backBy } from './history';
+import { singleKeysLive } from './shortcuts/guards';
 import { pairOf } from './comparePair';
 import { pictureKey, usePictureComments, type PictureFile } from './pictureComments';
 import type { LightboxRegionComments } from '@plannotator/ui/components/ImageLightbox';
@@ -218,6 +219,7 @@ function Lightbox({ pictures, index, onClose, regions }: LightboxPictures & { on
         return !!id && fileAwayOf(id) !== null;
       }}
       swipe
+      singleKeys={singleKeysLive}
       closeBeside
       // The place opened, not the first picture with that URL: a picture two choices share opens as the one zoomed.
       at={index}

@@ -5,7 +5,7 @@
  */
 import { describe, expect, test } from 'bun:test';
 import type { InboxListRow, InboxListSection } from '@plannotator/core/inbox-types';
-import { addOwnThreads, adoptKeepingOpen, drawnSection, goneRows, heldNotice, listGroups, markHeldRowLooked, putReadRowBack, putRowBack, refreshHeldRows, replaceHeldRow, settleOwn, settlesOnBack, settleThread, snoozeChangedRows } from './held';
+import { addOwnThreads, adoptKeepingOpen, createLeftRows, drawnSection, goneRows, heldNotice, listGroups, markHeldRowLooked, putReadRowBack, putRowBack, refreshHeldRows, replaceHeldRow, settleOwn, settlesOnBack, settleThread, shownAfter, snoozeChangedRows } from './held';
 
 /** A row drawn archived on screen: the held rules still take one (the person's own archive leaves at once, archiveLeave.ts). */
 const drawnArchived = (shown: InboxListSection[], threadId: string, at: string): InboxListSection[] =>
@@ -246,6 +246,22 @@ describe('a thread the person brought back', () => {
     expect(heldNotice(shown, latest, new Set(['other']))).toEqual({ count: 1, text: '1 new in docs-site', project: 'docs-site' });
     expect(settleOwn(shown, latest, new Set(['other'])).map((s) => s.threads.map((t) => t.thread_id))).toEqual([['other'], []]);
   });
+});
+
+test('an archive undone on another computer: the row that left the open list is back at once, unless an agent wrote in it since', () => {
+  const at = (id: string, last_at: string, by: 'agent' | 'person') => ({ ...row(id, 'harbor', last_at, by), section: 'waiting' }) as InboxListRow;
+  const [a, b, c] = [at('a', '2026-12-25T10:03:00Z', 'agent'), at('b', '2026-12-25T10:02:00Z', 'person'), at('c', '2026-12-25T10:01:00Z', 'agent')];
+  const left = createLeftRows();
+  let shown = sections(a, b, c);
+  const read = (latest: InboxListSection[]) => {
+    shown = shownAfter(shown, latest, { adopt: false, keep: null, open: null, ...left.read(shown, latest, null) });
+    return [shown.flatMap((section) => section.threads.map((r) => r.thread_id)).join(' '), heldNotice(shown, latest).count];
+  };
+  expect(read(sections(a))).toEqual(['a', 0]);
+  expect(read(sections(a, b))).toEqual(['a b', 0]);
+  expect(read(sections(a, b, c))).toEqual(['a b c', 0]);
+  expect(read(sections(a, b))).toEqual(['a b', 0]);
+  expect(read(sections(at('c', '2026-12-25T10:09:00Z', 'agent'), a, b))).toEqual(['a b', 1]);
 });
 
 describe('goneRows', () => {
