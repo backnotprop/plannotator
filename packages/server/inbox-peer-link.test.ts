@@ -47,7 +47,7 @@ interface DoorScript {
   /** Its Board (`GET cards`). */
   cards?: () => Response;
   /** Its archived threads (`GET threads/archived`). */
-  archived?: () => Response;
+  archived?: (search: string) => Response;
   /** Its Artifacts wall (`GET artifacts`). */
   artifacts?: (search: string) => Response;
 }
@@ -68,7 +68,7 @@ function door(script: DoorScript) {
         stats.threadAsks.push(url.search);
         return script.threads ? script.threads() : Response.json({ cursor: script.cursor ?? 0, sections: [{ threads: [{ thread_id: "msg_a", project: { id: "prj_a" } }] }], projects: [] });
       }
-      if (route === "threads/archived" && script.archived) return script.archived();
+      if (route === "threads/archived" && script.archived) return script.archived(url.search);
       if (route === "artifacts" && script.artifacts) return script.artifacts(url.search);
       if (route === "cards" && req.method === "GET") {
         stats.cards += 1;
@@ -771,13 +771,35 @@ describe("the list (rule 5)", () => {
     expect(first).toEqual({ machine: B, away: false, page: { total: 1, projects: [], threads: [expect.objectContaining({ thread_id: "msg_old", machine: B })] } });
     awake = false;
     expect(await peer.archivedPage("?limit=21")).toEqual({ ...first, away: true });
-    expect((await peer.archivedPage("?limit=41")).page).toBeNull();
+    // Asked for more, or for one, while away: what it last gave, never nothing.
+    for (const limit of [41, 1]) expect(await peer.archivedPage(`?limit=${limit}`)).toEqual({ ...first, away: true });
+    expect((await peer.archivedPage("?limit=21&project=prj_other")).page).toBeNull();
 
     const older = door({ cursor: 3 });
     const { peer: old } = link(older.url);
     old.start();
     await until("its list", () => old.list !== null);
     expect(await old.archivedPage("?limit=21")).toEqual({ machine: B, page: null, away: false });
+  });
+
+  test("more archived threads than its door gives in one page are read page by page", async () => {
+    const all = Array.from({ length: 450 }, (_, i) => ({ thread_id: `msg_${i}`, resolved_at: "2026-11-14T10:00:00Z" }));
+    const asked: string[] = [];
+    const d = door({
+      cursor: 3,
+      archived: (search: string) => {
+        asked.push(search);
+        const ask = new URLSearchParams(search);
+        const [offset, limit] = [Number(ask.get("offset") ?? 0), Number(ask.get("limit"))];
+        return limit > 200 ? new Response("", { status: 422 }) : Response.json({ total: all.length, threads: all.slice(offset, offset + limit), projects: [] });
+      },
+    });
+    const { peer } = link(d.url);
+    peer.start();
+    await until("its list", () => peer.list !== null);
+    const read = await peer.archivedPage("?limit=500");
+    expect([read.away, read.page!.total, read.page!.threads.map((row) => row.thread_id)]).toEqual([false, 450, all.map((row) => row.thread_id)]);
+    expect(asked).toEqual(["?limit=200", "?limit=200&offset=200", "?limit=100&offset=400"]);
   });
 
   test("its pinned artifacts come from its list, and an `artifact-pins` frame reads the list again before the windows hear it", async () => {

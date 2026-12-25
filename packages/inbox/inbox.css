@@ -3247,7 +3247,7 @@ pre code.pn-code[data-keep-layout] {
 .ib-opt[data-ended]:hover { background: none; }
 /* A linked machine that is away (asleep, or needing an update): its rows greyed as an ended session's option is, and one
    quiet line above them, read like a thread's meta line. No colour of its own. */
-.ib-row[data-away] > *, .ib-nrow[data-away] > *, .ib-mrow[data-away] > * { opacity: 0.55; }
+.ib-row[data-away] > *, .ib-nrow[data-away] > *, .ib-mrow[data-away] > *, .ib-arcrow[data-away] > :not(.ib-r) { opacity: 0.55; }
 .ib-away { display: flex; align-items: center; gap: 6px; margin: 0; padding: 8px 12px 6px; font-size: var(--ib-fs-12-5, 12.5px); line-height: 1.45; color: var(--muted-foreground); }
 .ib-away > .ib-ic { flex: none; }
 /* The live stream is dead (liveStream.ts): one quiet line under the list, the away line's muted text, no colour of its
