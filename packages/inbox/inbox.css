@@ -5425,7 +5425,6 @@ dialog.ib-cp::backdrop { background: oklch(0 0 0 / 0.45); }
 .ib-cp-tdp { flex: 1 1 4em; max-width: max-content; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .ib-cp-tobtn > svg.ib-ic { color: var(--muted-foreground); flex: none; }
 .ib-cp-none-to { display: inline-flex; align-items: baseline; gap: 7px; color: var(--muted-foreground); font-size: var(--ib-fs-14, 14px); line-height: var(--ib-cp-tdlh, 20px); padding: 7px 8px; }
-.ib-cp-dsaved { margin-left: auto; flex: none; font-size: var(--ib-fs-12-5, 12.5px); color: var(--muted-foreground); white-space: nowrap; }
 
 /* The To picker: anchored under the To line, over the message. */
 .ib-cp-picker { position: absolute; top: 46px; left: 72px; z-index: 40; width: min(560px, calc(100% - 64px)); display: flex; flex-direction: column; max-height: min(480px, 62vh); background: var(--popover); border: 1px solid var(--border); border-radius: 10px; box-shadow: 0 18px 50px rgba(0, 0, 0, 0.28); overflow: hidden; }
@@ -5565,16 +5564,13 @@ dialog.ib-cp::backdrop { background: oklch(0 0 0 / 0.45); }
 .ib-cp-picker.ib-cp-lch:not([data-phone]):has([data-compose-choice-menu="primary_agent"]) { width: min(480px, calc(100% - 28px)); }
 /* A new session's To is one line too (no second row under it): the name (down to its 5ch, never under its neighbour),
    the agents' stack (before the name, with Swarm on), the project's name (down to its 3em) and OpenCode's default model's
-   name (down to its 2.5em) are cut with "…", "in" and the rest of the model button never are, and the draft's saved line shows whole or not at all: where it does not fit it wraps inside its own
-   one-line box (after the empty ::before) and is clipped, never cut to "Dra…" nor sent to a line of its own. */
+   name (down to its 2.5em) are cut with "…", "in" and the rest of the model button never are. */
 .ib-cp-to[data-start] > .ib-cp-startin { flex: 0 1 auto; }
 .ib-cp-startin > :is(.ib-cp-in, .ib-cp-lchbtn) { flex: none; }
 .ib-cp-startin > .ib-cp-lchbtn:has(> .ib-cp-lchw) { flex: 0 1 auto; min-width: 0; }
 .ib-cp-startin > [data-compose-folder] { flex: 0 1 auto; }
 .ib-cp-startin > [data-compose-folder] > :is(bdi, s) { flex: 0 1 auto; min-width: 3em; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .ib-cp-to[data-start] > .ib-cp-toname { min-width: min-content; }
-.ib-cp-to[data-start] > .ib-cp-dsaved { display: flex; flex-wrap: wrap; justify-content: flex-end; flex: 1 1 0; min-width: 0; height: var(--ib-cp-tdlh, 20px); align-self: center; overflow: hidden; margin-left: 0; line-height: var(--ib-cp-tdlh, 20px); }
-.ib-cp-to[data-start] > .ib-cp-dsaved::before { content: ""; flex: 1 0 0; height: var(--ib-cp-tdlh, 20px); }
 /* Trust and start (approval "inbox-launch-trust-compose"). The question circle, quiet as any icon button unless the folder has hooks or similar;
    its details, the Inbox's popover at the button (`.ib-state.ib-nmpop`, a sheet on a phone), over the dialog: nothing under it moves. */
 .ib-cp-foot { position: relative; }
@@ -5674,27 +5670,28 @@ dialog.ib-cp:not([data-phone]) .ib-state.ib-cp-trustask { left: auto; right: 12p
   .ib-pt .ib-pt-size { visibility: visible; }
   .pn-inbox .ib-pt-side { display: inline-flex; font-size: var(--ib-fs-15, 15px); }
 }
-/* The thread row (ThreadNameChip): under To, its chip the list's grey chip and a text field; aligned with To's agent. */
+/* The thread row (ThreadNameChip): under To, its name a text field drawn as plain words, starting where To's agent does.
+   To and Thread are one block with one line under it, except where something stands between them (a review's rows, a Board card). */
 .ib-cp-thread { display: flex; align-items: flex-start; gap: 10px; min-height: 42px; padding: 8px 14px 8px 16px; border-bottom: 1px solid var(--ib-line); flex: none; }
+dialog.ib-cp:not([data-phone], [data-review-box]):has(> .ib-cp-thread):not(:has(> .ib-cp-card)) > .ib-cp-to { border-bottom-color: transparent; }
+dialog.ib-cp:not([data-phone], [data-review-box]):not(:has(> .ib-cp-card)) > .ib-cp-thread { min-height: 0; padding-top: 0; padding-bottom: 10px; }
 .ib-cp-to .ib-cp-tol, .ib-cp-thread .ib-cp-tol { min-width: 46px; }
 .ib-cp-thread .ib-cp-tol { line-height: 26px; }
 .ib-cp-tnamew { display: inline-flex; align-items: flex-start; gap: 4px 10px; min-width: 0; flex: 1; margin-left: 8px; flex-wrap: wrap; }
-.ib-key.ib-cp-tname { flex: none; align-items: center; height: 26px; padding: 0 7px; max-width: 100%; cursor: text; }
-.ib-key.ib-cp-tname[data-compose-thread-name="edited"] { color: var(--foreground); }
-.ib-key.ib-cp-tname[data-empty] { border-style: dashed; }
-.ib-key.ib-cp-tname:focus-within { border-color: var(--ring); border-style: solid; box-shadow: 0 0 0 1px var(--ring); }
-.ib-key.ib-cp-tname[data-invalid] { border-color: var(--destructive); border-style: solid; }
-.pn-inbox .ib-cp-tname-in { min-width: 0; max-width: 100%; border: 0; outline: none; background: transparent; color: inherit; font: inherit; font-size: var(--ib-fs-12, 12px); padding: 0; text-overflow: ellipsis; }
+.ib-cp-tname { display: inline-flex; flex: none; align-items: center; height: 26px; margin-left: -8px; padding: 0 8px; max-width: calc(100% + 8px); border-radius: 7px; color: var(--muted-foreground); cursor: text; }
+.ib-cp-tname[data-compose-thread-name="edited"] { color: var(--foreground); }
+@media (hover: hover) { .ib-cp-tname:hover { background: color-mix(in oklch, var(--muted) 70%, transparent); } }
+.ib-cp-tname:focus-within, .ib-cp-tname[data-offer] { box-shadow: inset 0 0 0 1px var(--ring); }
+.ib-cp-tname[data-invalid] { box-shadow: inset 0 0 0 1px var(--destructive); }
+.pn-inbox .ib-cp-tname-in { min-width: 0; max-width: 100%; border: 0; outline: none; background: transparent; color: inherit; font: inherit; font-size: var(--ib-fs-14, 14px); padding: 0; text-overflow: ellipsis; }
+/* As wide as its words; the inline width (columns) is for a browser without it. */
+@supports (field-sizing: content) { .pn-inbox .ib-cp-tname-in { field-sizing: content; width: auto !important; } }
 .pn-inbox .ib-cp-tname-in::placeholder { color: var(--muted-foreground); opacity: 0.8; }
-/* While it follows the message: muted words and a small "auto" (aria-describedby says the same). */
-.ib-key.ib-cp-tname[data-auto] .ib-cp-tname-in { font-style: italic; }
-.ib-cp-tname-auto { flex: none; margin-left: 6px; padding: 0 4px; border-radius: 3px; font-family: var(--font-sans, inherit); font-size: var(--ib-fs-10, 10px); font-style: normal; line-height: 15px; letter-spacing: 0.02em; color: var(--muted-foreground); background: color-mix(in oklch, var(--muted) 80%, transparent); }
 .ib-cp-tname-note { font-size: var(--ib-fs-12-5, 12.5px); line-height: 18px; padding-top: 4px; color: var(--muted-foreground); min-width: 0; flex: 1 1 200px; }
 .ib-cp-tname-err { font-size: var(--ib-fs-12-5, 12.5px); line-height: 18px; padding-top: 4px; color: var(--destructive); min-width: 0; flex: 1 1 200px; }
 /* A taken name's way through: under the notice, the thread it would go to as a pill, then "Send to that thread".
    With it the notice is an offer: muted words, and the chip marked in the focus ring's colour, not the error's. */
 .ib-cp-tname-err[data-offer] { color: var(--muted-foreground); display: flex; flex-direction: column; gap: 7px; padding-bottom: 2px; flex-basis: 400px; }
-.ib-key.ib-cp-tname[data-offer] { border-color: var(--ring); border-style: solid; }
 /* One line while both fit; else the action goes under the pill, so the pill's name is cut only when the pill alone is wider than the row. */
 .ib-cp-tname-to { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 12px; min-width: 0; max-width: 100%; }
 .pn-inbox .ib-cp-tname-go { flex: none; margin-top: 0; font-size: inherit; white-space: nowrap; }
@@ -5723,7 +5720,7 @@ dialog.ib-cp:not([data-phone]) .ib-state.ib-cp-trustask { left: auto; right: 12p
 .ib-cp-conflict { display: inline-flex; gap: 12px; margin-left: 10px; }
 .pn-inbox .ib-cp-conflict .ib-lnk { margin-top: 0; }
 
-/* The footer: attach, the saved line, the status line, Save draft and Send. */
+/* The footer: attach, the draft (its trash, when it was saved), the status line, Save draft and Send. */
 .ib-cp-foot { display: flex; align-items: center; gap: 10px; min-height: 56px; padding: 10px 12px 10px 10px; border-top: 1px solid var(--ib-line); flex: none; flex-wrap: wrap; }
 .ib-cp-foot .ib-sp { flex: 1; }
 /* The reply box's paperclip (approval "inbox-reply-attach"): first in the box's toolbar, left of the chips. On a phone
@@ -5763,8 +5760,18 @@ dialog.ib-cp:not([data-phone]) .ib-state.ib-cp-trustask { left: auto; right: 12p
 .ib-m-board svg { width: 12px; height: 12px; }
 .ib-cp-savedline { display: inline-flex; align-items: center; gap: 6px; font-size: var(--ib-fs-12-5, 12.5px); color: var(--muted-foreground); }
 .ib-cp-savedline svg { color: var(--success, oklch(0.72 0.17 150)); }
-.pn-inbox .ib-cp-del { border: 0; background: none; color: var(--muted-foreground); font-size: var(--ib-fs-12-5, 12.5px); padding: 4px 6px; border-radius: 6px; }
-.pn-inbox .ib-cp-del:hover { color: var(--destructive); background: color-mix(in oklch, var(--destructive) 8%, transparent); }
+/* The draft in the foot (compose/DraftFoot.tsx). The trash's slot and the words' room are there before the first save, so a
+   save moves nothing. The words show whole or not at all: with no room they wrap under the empty ::before, out of the one-line box. */
+.ib-cp-delslot { flex: none; width: 34px; height: 34px; margin-left: -8px; }
+.pn-inbox .ib-cp-del { display: inline-flex; align-items: center; justify-content: center; width: 34px; height: 34px; padding: 0; border: 0; border-radius: 7px; background: none; color: var(--muted-foreground); }
+@media (hover: hover) { .pn-inbox .ib-cp-del:hover:not(:disabled) { color: var(--destructive); background: color-mix(in oklch, var(--destructive) 8%, transparent); } }
+.pn-inbox .ib-cp-del:active:not(:disabled) { color: var(--destructive); background: color-mix(in oklch, var(--destructive) 14%, transparent); }
+.pn-inbox .ib-cp-del:focus-visible { outline: 2px solid var(--ring); outline-offset: 1px; }
+.ib-cp-dsavedw { display: flex; flex-wrap: wrap; min-width: 0; height: 20px; margin-left: -4px; overflow: hidden; line-height: 20px; }
+.ib-cp-dsavedw::before { content: ""; flex: none; width: 1px; height: 20px; }
+.ib-cp-dsaved { flex: none; font-size: var(--ib-fs-12-5, 12.5px); font-variant-numeric: tabular-nums; color: var(--muted-foreground); white-space: nowrap; }
+.ib-cp-del, .ib-cp-dsaved { transition: opacity 150ms ease; }
+@starting-style { .ib-cp-del, .ib-cp-dsaved { opacity: 0; } }
 .ib-cp-status { font-size: var(--ib-fs-12-5, 12.5px); color: var(--muted-foreground); text-align: right; min-width: 0; flex: 0 1 auto; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .ib-cp-foot { flex-wrap: nowrap; }
 .ib-cp-foot .ib-btn { flex: none; }
@@ -5860,9 +5867,8 @@ dialog.ib-cp:not([data-phone]) .ib-state.ib-cp-trustask { left: auto; right: 12p
   /* 44 px to touch, the words where they were. */
   .pn-inbox .ib-cp-tname-go { position: relative; min-height: 32px; }
   .pn-inbox .ib-cp-tname-go::after { content: ''; position: absolute; inset: -6px -8px; }
-  .ib-cp-tname-auto { font-size: var(--ib-fs-11, 11px); line-height: 17px; }
-  .ib-key.ib-cp-tname { position: relative; height: 34px; padding: 0 9px; }
-  .ib-key.ib-cp-tname::after { content: ''; position: absolute; inset: -5px -2px; }
+  .ib-cp-tname { position: relative; height: 34px; }
+  .ib-cp-tname::after { content: ''; position: absolute; inset: -5px -2px; }
   .pn-inbox .ib-cp-tname-in { font-size: var(--ib-fs-16-in, 16px); position: relative; z-index: 1; }
   /* The foot: one row of 44 px targets, attachments at the left, the mic and the one action at the right, as a reply's
      mic is. Whatever else is on the row gives way first, so the action keeps at least 12 px from the buttons on its left. */
@@ -10306,10 +10312,10 @@ dialog.ib-rl .ib-rl-card .ib-listcol.ib-rl-list { position: relative; inset: aut
 .ib-dtfoot { flex: 1 1 0; min-width: 0; display: flex; align-items: center; justify-content: flex-end; gap: 10px; }
 .ib-rfoot > .ib-dtfoot, .ib-fcomp-foot > .ib-dtfoot { flex: 1 1 0; margin-left: 6px; }
 /* New message's row: at rest the row's room goes to the spacer before the mic and Save draft. Dictating, that room (and
-   Delete draft's) is the status's, so they never move, the bars have their width and nothing is drawn over the clock. */
+   the draft's) is the status's, so they never move, the bars have their width and nothing is drawn over the clock. */
 .ib-cp-foot .ib-dtfoot { flex: none; }
 .ib-cp-foot .ib-dtfoot:has(.ib-vline) { flex: 1 1 0; }
-.ib-cp-foot:has(.ib-vline) > :is(.ib-sp, .ib-cp-status, .ib-cp-del) { display: none; }
+.ib-cp-foot:has(.ib-vline) > :is(.ib-sp, .ib-cp-status, .ib-cp-delslot) { display: none; }
 /* Full screen's card has one short row: the status takes it from the chips until the words land. */
 .ib-fcomp-foot:has(.ib-vline) > .ib-fcomp-chips { display: none; }
 /* A field's mic (FieldVoice.tsx): inside the field at its right edge, in room the field keeps for it, so the words never

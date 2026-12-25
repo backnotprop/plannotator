@@ -56,6 +56,7 @@ import { useComposeSessions } from './useComposeSessions';
 import { useMachineLaunches } from './useMachineLaunches';
 import { heldStartOf, useHeldReads, useHeldStarts } from './heldStart';
 import { EndedNote, EndedTo, HeldStartNote, NoAgentNote, StartNotes } from './ComposeNotes';
+import { DraftFoot } from './DraftFoot';
 import { linkedToMachines } from './linkedToMachines';
 import { useLinkedTarget } from './useLinkedTarget';
 import type { ComposeHeld, ComposeJoined, ComposeSent } from './composeResults';
@@ -486,6 +487,7 @@ export function ComposeDialog(props: ComposeDialogProps) {
 
   const [picker, setPicker] = useState(!!request.pickTo);
   const [error, setError] = useState<string | null>(null);
+  const saveError = useRef<string | null>(null); // A failed save's words: gone once a later save lands.
   // What is wrong with the name the person typed (409 `thread_name_taken`, or not a valid name): said on the chip until it changes.
   const [nameError, setNameError] = useState<string | null>(null);
   // The one open thread that has the typed name (the 409 names it): the chip's notice offers to send there instead.
@@ -610,7 +612,7 @@ export function ComposeDialog(props: ComposeDialogProps) {
   const offersAssistant = !box && !card && !pulls && !transport && !co.on, viaAssistant = useAssistantTo(request.draft?.to) && offersAssistant; // A plain New message only: others' Sends carry more.
   const dirty = isDirty({ body, session: viaAssistant ? ASSISTANT_DRAFT_TO.session : chosen, files: uploadIds, threadName, board: boardRequest, startIn: startsIn.kept, coordinator: co.kept }, saved, draft !== null) || files.uploading;
   // A draft from the first key: saved after a pause in typing, and as the page hides or goes (composeAutosave.ts).
-  const autosave = useComposeAutosave({ id: draftId.current, opened: request.draft?.updated_at ?? null, fresh: !request.draft, keeps: keepsDrafts, unsaved: dirty, empty, ready: !files.uploading && busy === null && !conflict && body.length <= INBOX_DRAFT_BODY_MAX, written: [body, threadName, uploadIds.join(','), viaAssistant ? ASSISTANT_DRAFT_TO.host : (chosen ?? ''), boardRequest, startsIn.kept ?? '', co.kept].join('\u0000'), input: (base) => draftInput(base), onDraft: setDraft });
+  const autosave = useComposeAutosave({ id: draftId.current, opened: request.draft?.updated_at ?? null, fresh: !request.draft, keeps: keepsDrafts, unsaved: dirty, empty, ready: !files.uploading && busy === null && !conflict && body.length <= INBOX_DRAFT_BODY_MAX, written: [body, threadName, uploadIds.join(','), viaAssistant ? ASSISTANT_DRAFT_TO.host : (chosen ?? ''), boardRequest, startsIn.kept ?? '', co.kept].join('\u0000'), input: (base) => draftInput(base), onDraft: (held) => (setDraft(held), setError((said) => (said === saveError.current ? null : said))) });
   const projectName = current?.name ?? null;
 
   // ── the dialog ──
@@ -944,7 +946,7 @@ export function ComposeDialog(props: ComposeDialogProps) {
           setError('This draft changed in another window.');
         }
       } else if (cause instanceof InboxApiError && cause.code === 'validation_error' && cause.message.startsWith('body:')) setError(DRAFT_TOO_LONG);
-      else setError(cause instanceof InboxApiError ? cause.message : 'The draft was not saved.');
+      else setError((saveError.current = cause instanceof InboxApiError ? cause.message : 'The draft was not saved.'));
       return null;
     } finally {
       setBusy(null);
@@ -1175,7 +1177,6 @@ export function ComposeDialog(props: ComposeDialogProps) {
         </span>
       )}
       {(boxPull || (linkOnly && !linkScratch)) && (target || start) && !phone && <span className="ib-cp-rvfrompull">· from the pull request</span>}
-      {draft && !phone && <span className="ib-cp-dsaved">Draft · saved {whenTime(draft.updated_at)}</span>}
     </div>
   );
 
@@ -1439,13 +1440,7 @@ export function ComposeDialog(props: ComposeDialogProps) {
             No skills are installed
           </span>
         )}
-        {/* A phone deletes a draft from its row on the Drafts page. */}
-        {draft && !phone && (
-          <button type="button" className="ib-cp-del" onClick={() => void deleteDraft()} disabled={busy !== null} data-compose-delete="">
-            Delete draft
-          </button>
-        )}
-        <span className="ib-sp" />
+        {phone ? <span className="ib-sp" /> : <DraftFoot keeps={keepsDrafts} draft={draft} disabled={busy !== null} onDelete={() => void deleteDraft()} />}
         {/* On a phone To and its note say this already; it stays for a screen reader (the message field's description). */}
         {status && (
           <span className={phone ? 'ib-sr' : 'ib-cp-status'} id={statusId} data-compose-status="">

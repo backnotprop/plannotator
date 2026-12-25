@@ -8,6 +8,8 @@ import {
   contextTheCardDraws,
   emptyQuestionAnswer,
   isQuestionAnswerEmpty,
+  pressedAnswer,
+  settleUnread,
   isRecommendedQuestionAnswer,
   questionStatus,
   recommendedQuestionAnswer,
@@ -686,8 +688,9 @@ export const QuestionBlock: React.FC<QuestionBlockProps> = ({
   const selected = answered || skipped ? answer!.selected : settledLabels;
   const base = answer ?? emptyQuestionAnswer(indexed);
 
-  const commit = (next: QuestionAnswer) => {
+  const commit = (written: QuestionAnswer) => {
     if (!onAnswer) return;
+    const next = settleUnread(written);
     onAnswer(blockId, isQuestionAnswerEmpty(next) ? null : next, question.key);
   };
 
@@ -719,7 +722,7 @@ export const QuestionBlock: React.FC<QuestionBlockProps> = ({
       // Keep document order, not click order.
       const order = question.choices.map((c) => c.label);
       nextSelected.sort((a, b) => order.indexOf(a) - order.indexOf(b));
-      commit({ ...rest, selected: nextSelected });
+      commit(pressedAnswer({ ...rest, selected: nextSelected }));
     } else if (checked) {
       supersedeOther();
       const { other: _o, ...single } = rest;
@@ -797,7 +800,7 @@ export const QuestionBlock: React.FC<QuestionBlockProps> = ({
     replacedOtherRef.current = null;
     if (next.other && !keptOther) setOtherBy('row');
     focusAfterAcceptRef.current = true;
-    commit(next);
+    commit(pressedAnswer(next));
     const onAccepted = acceptBehavior?.onAccepted;
     if (!onAccepted) return;
     onAccepted(() => {

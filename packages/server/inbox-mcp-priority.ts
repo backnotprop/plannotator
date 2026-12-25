@@ -5,6 +5,7 @@
 
 import { z } from "zod";
 import { INBOX_HOST_NAMES, INBOX_PRIORITY_URGENCIES, type InboxAuthor, type InboxLineBy, type InboxMessage, type InboxPriorityItemInput, type InboxRankedThread } from "@plannotator/core/inbox-types";
+import { inboxQuestionWaitsForList } from "@plannotator/core/inbox-questions";
 import { compareRanked } from "@plannotator/core/inbox-priority";
 import { checkPriorityItem, INBOX_PRIORITY_ITEM_DESCRIPTION } from "@plannotator/shared/inbox/priority";
 import { InboxError } from "@plannotator/shared/inbox/schema";
@@ -43,6 +44,11 @@ export function applyPriorityItem(store: InboxStore, message: InboxMessage, prio
   } catch (error) {
     return { priority: null, line: ` ${priority === false ? "Still" : "Not"} in the Priority list: ${error instanceof InboxError ? error.message : "it could not be written."}` };
   }
+}
+
+/** Whether a message's question or action item holds up work in a thread nobody ranked. */
+export function holdsUpUnranked(store: InboxStore, message: InboxMessage): boolean {
+  return !store.ranked(message.thread_id) && store.questionsOf(message.id).some((q) => inboxQuestionWaitsForList(q) && (q.stopped !== null || q.holds_up.length > 0));
 }
 
 type Row = InboxRankedThread & { yours?: true; machine?: FarMachine };

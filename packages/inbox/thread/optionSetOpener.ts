@@ -1,5 +1,5 @@
 import type { InboxInlineImage, InboxMessageWire } from '@plannotator/core/inbox-types';
-import type { QuestionAnswer } from '@plannotator/core/question-block';
+import { pressedAnswer, type QuestionAnswer } from '@plannotator/core/question-block';
 import { inboxQuestionWaitsOnPerson } from '@plannotator/core/inbox-questions';
 import { optionOf, optionSetAddress, optionSetId, optionSetOf, type OptionSet } from '../optionSets';
 import type { AttachmentStep } from '../stepping';
@@ -44,7 +44,7 @@ export function optionPick(
       if (q.kind !== 'multi') return void (rest.selected.includes(label) || save(set.messageId, q.key, { ...rest, selected: [label] }, 'card'));
       const order = q.choices.map((c) => c.label);
       const next = rest.selected.includes(label) ? rest.selected.filter((l) => l !== label) : [...rest.selected, label];
-      save(set.messageId, q.key, { ...rest, selected: next.sort((a, b) => order.indexOf(a) - order.indexOf(b)) }, 'card');
+      save(set.messageId, q.key, pressedAnswer({ ...rest, selected: next.sort((a, b) => order.indexOf(a) - order.indexOf(b)) }), 'card');
     },
   };
 }
