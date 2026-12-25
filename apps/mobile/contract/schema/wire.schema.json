@@ -92,6 +92,9 @@
               },
               "archived": {
                 "type": "number"
+              },
+              "machine": {
+                "type": "string"
               }
             },
             "required": [
@@ -4921,6 +4924,12 @@
         "session": {
           "type": "string"
         },
+        "lost_sessions": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
         "folder": {
           "type": "string"
         },
@@ -8440,6 +8449,7 @@
       "enum": [
         "annotation",
         "artifact_mark",
+        "ask",
         "card",
         "initiative",
         "message",

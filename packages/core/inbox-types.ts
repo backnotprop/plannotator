@@ -4728,10 +4728,10 @@ export type InboxToolCostHost = "pi" | "opencode" | "dsh" | "cline" | "openclaw"
 // 2026-12-19: send_message's `reason`, measured at 18,428 bytes in the steps test; the Board entry the same +878; tokens scaled (3.72, 3.66).
 // 2026-12-22: the Priority ranking's words, measured in the steps and Board tests; tokens scaled (3.72, 3.66).
 // 2026-12-25: a shorter card guide, measured in the steps and Board tests; tokens scaled (3.72, 3.66).
-// 2026-12-25: the `asks` field on send_message and steps, measured in the steps test; tokens scaled (3.72, 3.66).
-const INBOX_TOOL_COST_NOW = { bytes: 19240, tokens: 5170 };
+// 2026-12-25: the `asks` field on send_message and steps, measured (+719); tokens scaled (3.72, 3.66).
+const INBOX_TOOL_COST_NOW = { bytes: 18978, tokens: 5100 };
 /** The entry with the Board on (the `card` action listed): for the switch's words, measured on Pi. */
-export const INBOX_TOOL_COST_WITH_BOARD = { bytes: 21152, tokens: 5780 } as const;
+export const INBOX_TOOL_COST_WITH_BOARD = { bytes: 20890, tokens: 5710 } as const;
 export const INBOX_TOOL_COST: Readonly<Record<InboxToolCostHost, { bytes: number; tokens: number }>> = {
   pi: INBOX_TOOL_COST_NOW,
   opencode: INBOX_TOOL_COST_NOW,
