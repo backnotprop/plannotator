@@ -9,14 +9,14 @@ layOutByHand();
 const hasDom = typeof document !== 'undefined';
 const { ThreadPane } = (hasDom ? await import('../components/Thread') : {}) as typeof import('../components/Thread');
 const PROJECT: InboxProject = { id: 'prj_1', key: 'shop-abcdef', name: 'shop', root: '/work/shop', created_at: '2026-11-08T09:00:00.000Z' };
-const IDS = Array.from({ length: 60 }, (_, i) => `m${i}`);
+const IDS = Array.from({ length: 220 }, (_, i) => `m${i}`);
 
 function longThread(): InboxThread {
   const messages: InboxMessageWire[] = IDS.map((id, i) => ({
     id, project_id: PROJECT.id, thread_id: 'm0', reply_to: i === 0 ? null : 'm0',
     author: { kind: 'agent', host: 'claude-code', session: 'ses_a', name: null },
     subject: i === 0 ? 'Checkout' : null, body: `Step ${i}: a little further on.`,
-    created_at: `2026-11-08T19:${String(i).padStart(2, '0')}:00.000Z`, resolved_at: null, idempotency_key: null, wakes: true, seq: 10 + i,
+    created_at: new Date(Date.UTC(2026, 10, 8, 10, i)).toISOString(), resolved_at: null, idempotency_key: null, wakes: true, seq: 10 + i,
   }));
   return { thread_id: 'm0', project: PROJECT, subject: 'Checkout', thread_name: 'checkout', resolved_at: null, messages };
 }
@@ -54,7 +54,7 @@ test.skipIf(!hasDom)('a landing on a put-away message draws it and its words', a
   await pass(200);
   expect(article(5).querySelector('[data-put-away]')).toBeNull();
   expect(article(5).querySelector('.ib-msg')!.textContent).toContain('Step 5');
-});
+}, 30_000);
 
 test.skipIf(!hasDom)('Fold all with messages put away leaves folded lines, none put away or held at a height', async () => {
   const { host } = await pane();
@@ -67,4 +67,4 @@ test.skipIf(!hasDom)('Fold all with messages put away leaves folded lines, none 
   expect(away()).toBe(0);
   expect(document.querySelectorAll('[data-folded]').length).toBeGreaterThan(50);
   expect(article(5).style.height).toBe('');
-});
+}, 30_000);

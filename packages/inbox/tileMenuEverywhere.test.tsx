@@ -183,7 +183,7 @@ test.skipIf(!hasDom)('a far message: its tile ⋯ is drawn plain with no menu be
       isArmed = true;
       for (const listener of listeners) listener();
     },
-    settled: () => {}, words: () => null, back: () => false,
+    settled: () => {}, words: () => null, back: () => false, drawn: () => {}, refit: () => {},
     disconnect: () => {},
   };
   await render(

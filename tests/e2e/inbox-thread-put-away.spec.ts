@@ -2,7 +2,9 @@
  * A long thread puts away the content of messages far above the view (packages/inbox/thread/putAway.ts). In real
  * browsers, on the compiled binary: what that gives back at 772 and 3,000 messages (Chromium), that nothing in view
  * moves half a pixel or draws empty while messages go and come back (an ordinary thread and a coordinator's chat, of
- * this computer and of a linked one), that a copy pressed right after Select all lacks no line, and how long Select all,
+ * this computer and of a linked one), that none keeps an old height
+ * when the text size, the width or a phone's way up changes, that Shift+J and Shift+K step onto each, that code scrolled
+ * sideways stays so, that a copy pressed right after Select all lacks no line, and how long Select all,
  * a copy and a print take (Chromium and WebKit). 772 is a real size;
  * 3,000 only has to work, and runs with PUT_AWAY_LARGEST=1.
  *
@@ -16,15 +18,23 @@ import { existsSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { InboxStore } from '../../packages/shared/inbox/store';
 import { scratchProject } from '../../scripts/inbox-sim';
-import { binary, computer, link, press, stopComputers, type Computer } from './linked-computers';
+import { devices } from '@playwright/test';
+import { png } from './phone-touch';
+import { base, binary, computer, link, press, stopComputers, type Computer } from './linked-computers';
 import { launchRawChromium, type RawPage } from './raw-cdp';
 
 const LONG = process.env.PUT_AWAY_LARGEST ? [772, 3000] : [772];
-const PLAIN = 160;
+const PLAIN = 240;
+/** A line of code wider than the thread, and pictures: one of the project, one from elsewhere, whose size nobody recorded. */
+const WIDE = 40;
+const PICTURES = [31, 32];
+const ELSEWHERE = 'https://pictures.example.com/plan.png';
 const AWAY_MS = 301_000;
 /** The newest 20, and what lies within three screens of the view. */
 const NEAR = 60;
 const FREEZE_MS = 2_000;
+
+const PLAN = png(600, 420, [70, 110, 200]);
 
 let studio: Computer;
 let laptop: Computer;
@@ -36,6 +46,9 @@ function body(i: number): string {
   if (i % 3 === 0) parts.push(`- the first list line of ${i}\n- a second, with [a link](https://example.com/${i})\n- a third: ${LINE}`);
   if (i % 5 === 0) parts.push(`\`\`\`ts\nexport const step${i} = await run(${i});\nif (!step${i}) throw new Error('step ${i}');\n\`\`\``);
   if (i % 7 === 0) parts.push(`| File | Lines |\n| --- | --- |\n| one-${i}.ts | ${i} |\n| two-${i}.ts | ${i * 2} |`);
+  if (i === WIDE) parts.push(`\`\`\`ts\nexport const wide = [${Array.from({ length: 90 }, (_, n) => `'step-${n}'`).join(', ')}];\n\`\`\``);
+  if (i === PICTURES[0]) parts.push('![The plan](plan.png)');
+  if (i === PICTURES[1]) parts.push(`![A plan from elsewhere](${ELSEWHERE})`);
   parts.push(`Next after ${i}: ${LINE} ${LINE}`);
   return parts.join('\n\n');
 }
@@ -46,7 +59,9 @@ function seed(name: string, long: readonly number[]) {
     writeFileSync(config, JSON.stringify({ ...(JSON.parse(readFileSync(config, 'utf8')) as object), experimental: { coordinator: true } }));
     let clock = Date.now() - 86_400_000;
     const store = InboxStore.open(dataDir, { now: () => new Date((clock += 5_000)) });
-    const project = store.ensureProject({ name: 'harbor', root: scratchProject(join(root, 'code'), 'harbor') });
+    const folder = scratchProject(join(root, 'code'), 'harbor');
+    writeFileSync(join(folder, 'plan.png'), PLAN);
+    const project = store.ensureProject({ name: 'harbor', root: folder });
     const write = (key: string, count: number, personToo: boolean) => {
       const author = { kind: 'agent' as const, host: 'claude-code', session: `ses-${key}`, name: null };
       let first = '';
@@ -214,6 +229,7 @@ test.beforeAll(async () => {
 test.afterAll(stopComputers);
 
 async function open(page: Page): Promise<Run> {
+  await page.route(ELSEWHERE, (route) => route.fulfill({ contentType: 'image/png', body: PLAN }));
   await page.addInitScript(IN_PAGE);
   await page.goto(studio.url);
   await expect(page.locator('.ib-lbody [data-thread-id]').first()).toBeVisible({ timeout: 60_000 });
@@ -286,10 +302,19 @@ for (const { what, key } of PLACES) {
     };
 
     let away = 0;
+    const { all } = await run<Count>('__count()');
+    const pictures = await run<object[]>(`[...document.querySelectorAll('.ib-pbody .ib-body img')].map((i) => ({ height: Math.round(i.getBoundingClientRect().height), unsized: i.hasAttribute('data-ib-unsized') }))`);
+    console.log(`put-away pictures ${browserName} ${key} ${JSON.stringify(pictures)}`);
+    expect(pictures.length, 'pictures drawn').toBeGreaterThan(0);
     await watched('put away while reading the end', async () => (away = await waitAway(run)));
     expect(away, 'messages put away').toBeGreaterThan(PLAIN / 2);
     await watched('scrolling up to the middle', () => wheel(-300, at(0.5)));
     await watched('put away while reading the middle', () => waitAway(run));
+    await watched('three messages arriving meanwhile', async () => {
+      for (const n of [1, 2, 3]) await arrive(key, `One more, ${n}: ${LINE}`);
+      await expect.poll(async () => (await run<Count>('__count()')).all, { timeout: 30_000 }).toBeGreaterThanOrEqual(all + 3);
+      await page.waitForTimeout(500);
+    });
     await watched('scrolling up to the top', () => wheel(-300, at(0)));
     expect((await run<Count>('__count()')).away, 'all back at the top').toBe(0);
     await run(TO_END);
@@ -306,6 +331,124 @@ for (const { what, key } of PLACES) {
     }
   });
 }
+
+/** The thread's agent writes in it. */
+async function arrive(key: string, words: string): Promise<void> {
+  const at = key.startsWith('laptop') ? laptop : studio;
+  const res = await fetch(`${base(at)}/mcp`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', Accept: 'application/json, text/event-stream' },
+    body: JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'tools/call', params: { name: 'send_message', arguments: { project_path: join(at.root, 'code', 'harbor'), agent_host: 'claude-code', agent_session: `ses-${key}`, reply_to: threads[key], body: words } } }),
+  });
+  expect(await res.text()).toContain('thread msg_');
+}
+
+/** Scrolls up a step a frame for 90 frames: messages in view that are empty, held at a height, or printed over by the next. */
+const CLIMB = `new Promise((give) => {
+  const body = document.querySelector('.ib-pbody'), bad = new Set();
+  let left = 90, met = 0;
+  const look = () => {
+    const view = body.getBoundingClientRect();
+    const rows = [...body.querySelectorAll('[data-message-article]')];
+    rows.forEach((row, i) => {
+      const box = row.getBoundingClientRect();
+      if (box.bottom <= view.top + 1 || box.top >= view.bottom - 1) return;
+      met += 1;
+      const words = row.querySelector('.ib-msg')?.getBoundingClientRect(), next = rows[i + 1]?.getBoundingClientRect();
+      if (row.querySelector('[data-put-away]')) bad.add(i + ' empty');
+      else if (row.style.height) bad.add(i + ' held at a height');
+      if (words && next && words.bottom > next.top + 1) bad.add(i + ' over the next by ' + Math.round(words.bottom - next.top) + ' px');
+    });
+    if ((left -= 1) === 0) return give({ met, bad: [...bad].slice(0, 12) });
+    body.scrollTop -= Math.round(view.height * 0.6);
+    requestAnimationFrame(look);
+  };
+  requestAnimationFrame(look);
+})`;
+
+const CHANGES: { what: string; key: string; phone?: boolean; act: (page: Page, run: Run) => Promise<unknown> }[] = [
+  {
+    what: 'the text size in Settings',
+    key: 'studio-thread',
+    act: async (page, run) => {
+      await run(`void (location.hash = 'settings')`);
+      await page.locator('input[name="ib-text-size"][value="15"]').check({ force: true });
+      await run(`void (location.hash = 'thread=${threads['studio-thread']}')`);
+      await expect(page.locator('.ib-pbody').first()).toBeVisible();
+    },
+  },
+  { what: 'a narrower window', key: 'studio-thread', act: (page) => page.setViewportSize({ width: 1050, height: 900 }) },
+  { what: 'a wider window', key: 'studio-thread', act: (page) => page.setViewportSize({ width: 1900, height: 900 }) },
+  { what: 'a phone turned', key: 'studio-chat', phone: true, act: (page) => page.setViewportSize({ width: 852, height: 393 }) },
+];
+for (const { what, key, phone, act } of CHANGES) {
+  test(`${what}: every message comes back at its own height`, async ({ browser, browserName }) => {
+    test.setTimeout(240_000);
+    const { defaultBrowserType: _, ...iphone } = devices['iPhone 15'];
+    const context = await browser.newContext(phone ? iphone : { viewport: { width: 1440, height: 900 } });
+    try {
+      const page = await context.newPage();
+      const run = await open(page);
+      await openWhole(run, threads[key]!, PLAIN);
+      expect(await waitAway(run)).toBeGreaterThan(PLAIN / 2);
+      await act(page, run);
+      const climbed = await run<{ met: number; bad: string[] }>(CLIMB);
+      console.log(`put-away change ${browserName} ${what} ${JSON.stringify(climbed)}`);
+      expect((await run<Count>('__count()')).open, 'the thread is still whole').toBeGreaterThanOrEqual(PLAIN);
+      expect(climbed.met).toBeGreaterThan(90);
+      expect(climbed.bad).toEqual([]);
+    } finally {
+      await context.close();
+      if (what.includes('Settings')) await press(studio, '/api/inbox/settings', { text_size: 14 });
+    }
+  });
+}
+
+test('Shift+K and Shift+J step onto each message, put away or not', async ({ page }) => {
+  test.setTimeout(240_000);
+  const run = await open(page);
+  await openWhole(run, threads['studio-thread']!, PLAIN);
+  expect(await waitAway(run)).toBeGreaterThan(PLAIN / 2);
+  const focused = () => run<number>(`[...document.querySelectorAll('.ib-pbody [data-message-article]')].indexOf(document.activeElement?.closest('[data-message-article]'))`);
+  const steps = async (keys: string, by: 1 | -1) => {
+    const from = await focused();
+    const took: number[] = [];
+    for (let i = 0; i < 25; i += 1) {
+      await page.keyboard.press(keys);
+      took.push(await focused());
+    }
+    expect(took, `${keys} from ${from}`).toEqual(Array.from({ length: 25 }, (_, i) => from + by * (i + 1)));
+  };
+  const first = await run<number>(`(() => {
+    const rows = [...document.querySelectorAll('.ib-pbody [data-message-article]')];
+    const at = rows.findIndex((row) => !row.querySelector('[data-put-away]'));
+    rows[at].querySelector('[data-fold-head]').focus({ preventScroll: true });
+    return at;
+  })()`);
+  expect(first).toBeGreaterThan(PLAIN / 2);
+  await steps('Shift+K', -1);
+  await run(`(() => { document.querySelector('.ib-pbody').scrollTop = 0; })()`);
+  await page.waitForTimeout(500);
+  await run(`document.querySelector('.ib-pbody [data-message-article] [data-fold-head]').focus()`);
+  await steps('Shift+J', 1);
+});
+
+test('code scrolled sideways is still so after the reader was away', async ({ page }) => {
+  test.setTimeout(240_000);
+  const run = await open(page);
+  await openWhole(run, threads['studio-thread']!, PLAIN);
+  const wide = `[...document.querySelectorAll('.ib-pbody [data-message-article]')][${WIDE - 1}]`;
+  await run(`${wide}.scrollIntoView()`);
+  await page.waitForTimeout(500);
+  const scroller = `[${wide}, ...${wide}.querySelectorAll('*')].find((el) => el.scrollWidth > el.clientWidth + 200 && getComputedStyle(el).overflowX !== 'visible')`;
+  expect(await run<boolean>(`!!(${scroller})`), 'a part that scrolls sideways').toBe(true);
+  await run(`void ((${scroller}).scrollLeft = 150)`);
+  await page.waitForTimeout(300);
+  await run(TO_END);
+  await page.waitForTimeout(500);
+  expect(await waitAway(run)).toBeGreaterThan(PLAIN / 2);
+  expect(await run<number>(`(${scroller})?.scrollLeft ?? -1`)).toBe(150);
+});
 
 test('a copy pressed right after Select all has every line the thread holds', async ({ page, browserName }) => {
   test.setTimeout(300_000);

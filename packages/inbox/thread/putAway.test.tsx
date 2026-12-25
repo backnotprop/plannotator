@@ -4,21 +4,24 @@
  */
 import { expect, test } from 'bun:test';
 import { act, type ReactNode } from 'react';
+import { flushSync } from 'react-dom';
+import { moveMessageFocus } from './helpers';
 import { AWAY_AFTER_MS, AWAY_BATCH, KEEP_NEWEST } from './putAway';
-import { awayCount, draw, isAway, layOutByHand, leaveAlone, pass, patch, readAtEnd, row, rows, TALL, tellFar, thread, topOf, w } from './putAway.fixtures';
+import { awayCount, draw, isAway, layOutByHand, leaveAlone, pass, patch, readAtEnd, row, rows, TALL, tellFar, thread, topOf, VIEW, w } from './putAway.fixtures';
 
 layOutByHand();
 const dom = test.skipIf(typeof document === 'undefined');
+const COUNT = 80;
 dom('puts away what is far above and untouched, moves nothing, and leaves one light node with the words', async () => {
-  await thread(80);
+  await thread(COUNT);
   await readAtEnd();
   const before = rows().map((el) => el.getBoundingClientRect().top);
   const at = w.scrollTop;
   await pass(AWAY_AFTER_MS - 100);
   expect(awayCount()).toBe(0);
   await pass(5000);
-  // 5 messages in view, 15 more within three views: the first 60 are w.far.
-  expect(rows().map((_, i) => i).filter(isAway)).toEqual(Array.from({ length: 60 }, (_, i) => i));
+  // 5 messages in view, 15 more within three views: all but those 20 are far.
+  expect(rows().map((_, i) => i).filter(isAway)).toEqual(Array.from({ length: COUNT - 20 }, (_, i) => i));
   expect(rows().map((el) => el.getBoundingClientRect().top)).toEqual(before);
   expect(w.scrollTop).toBe(at);
   expect(row(3).querySelectorAll('*').length).toBe(1);
@@ -28,7 +31,7 @@ dom('puts away what is far above and untouched, moves nothing, and leaves one li
 
 dom('a margin that sticks out of a message is kept, going and coming back', async () => {
   w.margin = 12;
-  await thread(80);
+  await thread(COUNT);
   await readAtEnd();
   const before = rows().map((el) => el.getBoundingClientRect().top);
   await leaveAlone();
@@ -40,11 +43,11 @@ dom('a margin that sticks out of a message is kept, going and coming back', asyn
 });
 
 dom('the newest messages stay, however tall the ones above', async () => {
-  await thread(40);
-  for (let i = 0; i < 40; i++) w.heights[`m${i}`] = 2000;
+  await thread(COUNT);
+  for (let i = 0; i < COUNT; i++) w.heights[`m${i}`] = 2000;
   await readAtEnd();
   await leaveAlone();
-  expect(isAway(40 - KEEP_NEWEST - 1)).toBe(true);
+  expect(isAway(COUNT - KEEP_NEWEST - 1)).toBe(true);
   expect(rows().slice(-KEEP_NEWEST).some((el) => el.querySelector('[data-put-away]'))).toBe(false);
 });
 
@@ -61,11 +64,12 @@ const STAYING: [string, (i: number) => ReactNode][] = [
   ['a diagram', () => <div data-diagram-block="" />],
   ['details opened', () => <details open />],
   ['an open menu', () => <button type="button" data-popup-open="" />],
+  ['a picture whose size nobody recorded', () => <img data-ib-unsized="" alt="" />],
   ['a coordinator’s card under it', () => <div data-co-under="m2" />],
 ];
 for (const [what, part] of STAYING) {
   dom(`never puts away a message with ${what}`, async () => {
-    await thread(60, (i) => (i === 2 ? part(i) : null));
+    await thread(COUNT, (i) => (i === 2 ? part(i) : null));
     await readAtEnd();
     await leaveAlone();
     expect([isAway(1), isAway(2), isAway(3)]).toEqual([true, false, true]);
@@ -73,7 +77,7 @@ for (const [what, part] of STAYING) {
 }
 
 dom('never puts away one clicked, typed in, holding the focus or selected, one being sent, nor one not seen', async () => {
-  await thread(60, () => null, (i) => (i === 6 ? { 'data-arrival': '' } : i === 7 ? { 'data-arrival': '', 'data-sighted': '' } : i === 8 ? { 'data-sending': '' } : {}));
+  await thread(COUNT, () => null, (i) => (i === 6 ? { 'data-arrival': '' } : i === 7 ? { 'data-arrival': '', 'data-sighted': '' } : i === 8 ? { 'data-sending': '' } : {}));
   await readAtEnd();
   await act(async () => {
     row(2).querySelector('p')!.dispatchEvent(new MouseEvent('click', { bubbles: true }));
@@ -86,14 +90,14 @@ dom('never puts away one clicked, typed in, holding the focus or selected, one b
 });
 
 dom('nothing below the reader is put away', async () => {
-  await thread(80);
+  await thread(COUNT);
   await tellFar();
   await leaveAlone();
   expect(awayCount()).toBe(0);
 });
 
 dom('each message has its own five minutes: one read again meanwhile starts over', async () => {
-  await thread(60);
+  await thread(COUNT);
   await readAtEnd();
   await pass(AWAY_AFTER_MS - 60_000);
   await act(async () => {
@@ -107,48 +111,80 @@ dom('each message has its own five minutes: one read again meanwhile starts over
 });
 
 dom('a finger that only scrolls the thread touches no message', async () => {
-  await thread(60);
+  await thread(COUNT);
   await readAtEnd();
   row(2).dispatchEvent(new Event('pointerdown', { bubbles: true }));
   await leaveAlone();
   expect(isAway(2)).toBe(true);
 });
 
-dom('scrolled back, a message is drawn at its height and the place holds when its own height has changed', async () => {
-  await thread(80);
+dom('a message that changed while away is drawn at its own height at once, and the reader’s place holds', async () => {
+  await thread(COUNT);
   await readAtEnd();
   await leaveAlone();
+  expect(isAway(50)).toBe(true);
   w.heights.m50 = 160;
   w.scrollTop = 58 * TALL;
+  const reading = topOf(58);
   await act(async () => w.body.dispatchEvent(new Event('scroll')));
   await tellFar();
   expect(isAway(50)).toBe(false);
-  const reading = topOf(58);
-  expect(row(50).style.height).toBe(`${TALL}px`);
-  await act(async () => w.body.dispatchEvent(new Event('scroll')));
-  await pass(100);
-  expect(row(50).style.height).toBe(`${TALL}px`);
-  await pass(400);
   expect(row(50).style.height).toBe('');
   expect(topOf(58)).toBeCloseTo(reading, 5);
 });
 
-dom('no height is let go while a finger is down', async () => {
-  await thread(80);
+dom('another text size draws every message again, none left at its old height', async () => {
+  await thread(COUNT);
   await readAtEnd();
   await leaveAlone();
-  const finger = (type: string, count: number) => w.body.dispatchEvent(Object.assign(new Event(type), { touches: { length: count } }));
-  finger('touchstart', 1);
-  await act(async () => void w.arms.back('m30'));
-  await pass(2000);
-  expect(row(30).style.height).not.toBe('');
-  finger('touchend', 0);
-  await pass(400);
-  expect(row(30).style.height).toBe('');
+  for (let i = 0; i < COUNT; i++) w.heights[`m${i}`] = 130;
+  const reading = topOf(COUNT - 1);
+  await act(async () => w.arms.refit());
+  for (let i = 0; i < 100 && awayCount() > 0; i++) {
+    await pass(1);
+    expect(rows().filter((el) => el.style.height !== '').length).toBe(awayCount());
+  }
+  expect(awayCount()).toBe(0);
+  expect(topOf(COUNT - 1)).toBeCloseTo(reading, 5);
+});
+
+dom('Shift+K and Shift+J step onto the next message, also one put away', async () => {
+  await thread(COUNT);
+  await readAtEnd();
+  await leaveAlone();
+  const draw = (id: string) => flushSync(() => void w.arms.back(id));
+  const at = () => document.activeElement?.closest<HTMLElement>('[data-message-article]')?.dataset.messageArticle;
+  const near = COUNT - 21;
+  expect([near, near + 1].map(isAway)).toEqual([true, false]);
+  row(near + 1).querySelector('button')!.focus();
+  await act(async () => moveMessageFocus(w.body, -1, draw));
+  expect(at()).toBe(`m${near}`);
+  row(0).tabIndex = -1;
+  await act(async () => void w.arms.back('m0'));
+  row(0).querySelector('button')!.focus();
+  for (let i = 1; i < 12; i++) {
+    await act(async () => moveMessageFocus(w.body, 1, draw));
+    expect(at()).toBe(`m${i}`);
+  }
+});
+
+dom('a message with a part scrolled inside it stays; the thread’s own scroll keeps none', async () => {
+  await thread(COUNT, (i) => (i === 2 ? <pre>wide</pre> : null));
+  await readAtEnd();
+  row(2).querySelector('pre')!.dispatchEvent(new Event('scroll'));
+  await leaveAlone();
+  expect([1, 2, 3].map(isAway)).toEqual([true, false, true]);
+});
+
+dom('a thread of fewer open messages than the limit puts nothing away', async () => {
+  await thread(60, undefined, undefined, true, 61);
+  await readAtEnd();
+  await leaveAlone();
+  expect(awayCount()).toBe(0);
 });
 
 dom('a jump draws the message and what will be in view with it, at once', async () => {
-  await thread(120);
+  await thread(COUNT);
   await readAtEnd();
   await leaveAlone();
   let was = false;
@@ -160,7 +196,7 @@ dom('a jump draws the message and what will be in view with it, at once', async 
 });
 
 dom('a leap of the scroll draws what it lands on in the same event', async () => {
-  await thread(120);
+  await thread(COUNT);
   await readAtEnd();
   await leaveAlone();
   w.scrollTop = 0;
@@ -185,7 +221,6 @@ dom('Select all brings everything back in batches, none in the key’s own task,
   expect(awayCount()).toBe(put);
   for (let i = 0; i < 1000 && awayCount() > 0; i += 1) {
     await pass(1);
-    if (awayCount() > 0) expect(row(0).style.height).not.toBe('');
     most = Math.max(most, left - awayCount());
     left = awayCount();
   }
@@ -197,7 +232,7 @@ dom('Select all brings everything back in batches, none in the key’s own task,
 });
 
 dom('a copy pressed right after Select all has every selected message back before the browser reads it', async () => {
-  await thread(100);
+  await thread(COUNT);
   await readAtEnd();
   await leaveAlone();
   expect(isAway(2)).toBe(true);
@@ -212,8 +247,8 @@ dom('a copy pressed right after Select all has every selected message back befor
   expect(isAway(1)).toBe(true);
 });
 
-dom('another width brings them back; printing brings all back at once, at their own height', async () => {
-  await thread(80);
+dom('another width brings them back; printing brings all back at once, but not in a thread off the screen', async () => {
+  await thread(COUNT);
   await readAtEnd();
   await leaveAlone();
   w.width = 500;
@@ -222,17 +257,22 @@ dom('another width brings them back; printing brings all back at once, at their 
   expect(awayCount()).toBe(0);
   await leaveAlone();
   expect(awayCount()).toBeGreaterThan(0);
+  Object.defineProperty(w.body, 'clientHeight', { configurable: true, get: () => 0 });
+  const kept = awayCount();
+  await act(async () => void window.dispatchEvent(new Event('beforeprint')));
+  expect(awayCount()).toBe(kept);
+  Object.defineProperty(w.body, 'clientHeight', { configurable: true, get: () => VIEW });
   await act(async () => void window.dispatchEvent(new Event('beforeprint')));
   expect(awayCount()).toBe(0);
   expect(rows().some((el) => el.style.height !== '')).toBe(false);
 });
 
 dom('a message drawn as something else (folded) is let go of, with no height left on it', async () => {
-  await thread(60);
+  await thread(COUNT);
   await readAtEnd();
   await leaveAlone();
   expect(isAway(2)).toBe(true);
-  await draw(60, () => null, () => ({}), false);
+  await draw(COUNT, () => null, () => ({}), false);
   await pass(500);
   expect(awayCount()).toBe(0);
   expect(row(2).style.height).toBe('');

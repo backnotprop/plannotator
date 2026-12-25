@@ -15,9 +15,11 @@
  * put back on the same control once it is armed. A browser with no IntersectionObserver arms everything, as before;
  * a message whose box meets the view's (with the margin) when it is first drawn is armed at once.
  */
-import { createContext, useContext, useLayoutEffect, useMemo, useSyncExternalStore, type ReactNode } from 'react';
+import { createContext, useCallback, useContext, useEffect, useLayoutEffect, useMemo, useState, useSyncExternalStore, type ReactNode } from 'react';
+import { flushSync } from 'react-dom';
 import { TooltipArmed } from '@plannotator/ui/components/Tooltip';
-import { createPutAway } from './thread/putAway';
+import { useInboxTypeKey } from './inboxFont';
+import { AWAY_FROM, createPutAway } from './thread/putAway';
 
 /** Within this much of the view (a share of its height, above and below), a message's controls are armed. */
 export const ARM_MARGIN = '100% 0px';
@@ -41,6 +43,10 @@ export interface MessageArms {
   words(id: string): string | null;
   /** Draw a put-away message again, for a jump to it; false when it was not put away. */
   back(id: string): boolean;
+  /** Messages put away were drawn again, in this commit. */
+  drawn(): void;
+  /** The text changed its size or font. */
+  refit(): void;
   disconnect(): void;
 }
 
@@ -60,7 +66,7 @@ function nearView(element: HTMLElement, root: HTMLElement | null): boolean {
   return box.bottom >= view.top - view.height && box.top <= view.bottom + view.height;
 }
 
-export function createMessageArms(): MessageArms {
+export function createMessageArms(awayFrom = AWAY_FROM): MessageArms {
   const armedIds = new Set<string>();
   const listeners = new Map<string, Set<() => void>>();
   const elements = new Map<string, HTMLElement>();
@@ -90,7 +96,7 @@ export function createMessageArms(): MessageArms {
     armedIds.delete(id);
     notify(id);
   };
-  const rest = createPutAway({ elements, idOf: (target) => articleOf(target)?.[0] ?? null, notify });
+  const rest = createPutAway({ elements, idOf: (target) => articleOf(target)?.[0] ?? null, notify, awayFrom });
   const articleOf = (target: EventTarget | null): [string, HTMLElement] | null => {
     const article = target instanceof Element ? target.closest<HTMLElement>('[data-message-article]') : null;
     const id = article ? ids.get(article) : undefined;
@@ -184,6 +190,8 @@ export function createMessageArms(): MessageArms {
     element: (id) => elements.get(id) ?? null,
     words: rest.words,
     back: rest.back,
+    drawn: rest.drawn,
+    refit: rest.refit,
     settled(id) {
       const place = refocus.get(id);
       if (place === undefined) return;
@@ -216,6 +224,16 @@ const ALWAYS: MessageArm = { armed: true, arm: () => {} };
 const MessageArmContext = createContext<MessageArm>(ALWAYS);
 
 /** Inside a message: whether its menus are the real ones (outside any message: always). */
+/** One thread's arms. `drawAway` draws a put-away message now, for code that then looks inside it. */
+export function useMessageArms() {
+  const [arms] = useState(() => createMessageArms());
+  useEffect(() => () => arms.disconnect(), [arms]);
+  const typeKey = useInboxTypeKey();
+  useLayoutEffect(() => arms.refit(), [arms, typeKey]);
+  const drawAway = useCallback((id: string) => flushSync(() => void arms.back(id)), [arms]);
+  return { arms, drawAway };
+}
+
 export function useMessageArm(): MessageArm {
   return useContext(MessageArmContext);
 }
@@ -237,7 +255,8 @@ export function ArmScope({ arms, id, rests = false, children }: { arms: MessageA
   }, [armed, arms, id]);
   const arm = useMemo<MessageArm>(() => (armed ? ALWAYS : { armed: false, arm: () => arms.arm(id) }), [armed, arms, id]);
   useLayoutEffect(() => {
-    if (words !== null && !rests) arms.back(id);
+    if (words === null) arms.drawn();
+    else if (!rests) arms.back(id);
   }, [words, rests, arms, id]);
   if (words !== null && rests) return <div className="ib-sr" style={{ whiteSpace: 'pre' }} data-put-away="">{words}</div>;
   return (

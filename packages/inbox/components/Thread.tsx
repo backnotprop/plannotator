@@ -103,7 +103,7 @@ import { isInboxCloudHost } from '@plannotator/core/inbox-cloud';
 import { PermissionCard } from './PermissionCard';
 import { copyTextToClipboard } from '@plannotator/ui/utils/clipboard';
 import { threadLink } from '../rowMenu';
-import { ArmScope, createMessageArms } from '../messageArming';
+import { ArmScope, useMessageArms } from '../messageArming';
 import { usePassedNew, useReturnPlace, useWatchNew } from '../thread/pillWatch';
 import { ReplyDraftStamp, ReplyWriting, useDraftLine } from './reply/ReplyDraftStatus';
 import { useReloadFlush } from '../thread/reloadFlush';
@@ -682,8 +682,7 @@ export function ThreadPane({ coordinatorChat = false, showSubagents, fileHost, f
   }
   const snoozeBackWords = snoozeBack ? `Back from snooze · ${inboxSnoozeWhen(snoozeBack)}` : '';
   // A long thread's far messages draw their tooltips and menus plain until they come near the view (messageArming.tsx).
-  const [arms] = useState(createMessageArms);
-  useEffect(() => () => arms.disconnect(), [arms]);
+  const { arms, drawAway } = useMessageArms();
   const [foldState, setFoldState] = useState<FoldState | null>(null);
   let fold = foldState && completeFold(foldState, thread);
   if (fold !== foldState) setFoldState(fold);
@@ -861,7 +860,7 @@ export function ThreadPane({ coordinatorChat = false, showSubagents, fileHost, f
   /** The card the open file brings into view (its record key), once per ask. */
   const [fileQuestionFocus, setFileQuestionFocus] = useState<{ key: string; seq: number } | null>(null);
 
-  const returnPlace = useReturnPlace(thread.thread_id, bodyRef, threadRef);
+  const returnPlace = useReturnPlace(thread.thread_id, bodyRef, threadRef, drawAway);
   const questionsOnly = useQuestionsOnly(thread.thread_id, thread.messages, questionsExtra);
   /** Scroll to a card or a message, focus it, and ring it briefly; a folded message opens first. */
   const passedJump = useRef(questionsExtra?.jump);
@@ -1971,6 +1970,7 @@ export function ThreadPane({ coordinatorChat = false, showSubagents, fileHost, f
     const divider = target === first ? body.querySelector<HTMLElement>('[data-new-divider]') : null;
     returnPlace.forget();
     stopHold();
+    drawAway(target.dataset.messageArticle!);
     (divider ?? target).scrollIntoView?.({ block: 'start', behavior: reducedMotion() ? 'auto' : 'smooth' });
     target.querySelector<HTMLElement>('[data-fold-head]')?.focus({ preventScroll: true });
   }, [passedIds, returnPlace.forget]);
@@ -2021,7 +2021,7 @@ export function ThreadPane({ coordinatorChat = false, showSubagents, fileHost, f
     const origin = keyOrigin(event);
     return origin === 'thread' || (INBOX_SHORTCUT_EXTRAS.readFromList && !file && (origin === 'row' || origin === 'list'));
   };
-  const moveMessage = (step: 1 | -1) => moveMessageFocus(bodyRef.current, step);
+  const moveMessage = (step: 1 | -1) => moveMessageFocus(bodyRef.current, step, drawAway);
   /** The Reply button's path, from a key: from a file in full screen, back beside the thread first (the strip's Write a reply). */
   const replyByKey = () => {
     // From a file in full screen, back beside the thread first, even with the box open (the composer opens it behind the file).

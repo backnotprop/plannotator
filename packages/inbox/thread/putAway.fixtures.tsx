@@ -27,7 +27,7 @@ export const w = {
   adopt(body: HTMLElement) {
     w.body = body;
     Object.defineProperties(w.body, {
-      clientHeight: { get: () => VIEW },
+      clientHeight: { configurable: true, get: () => VIEW },
       clientWidth: { get: () => w.width },
       scrollHeight: { get: whole },
       scrollTop: { get: () => w.scrollTop, set: (to: number) => void (w.scrollTop = Math.max(0, Math.min(to, whole() - VIEW))) },
@@ -134,12 +134,12 @@ export function layOutByHand() {
   });
 }
 
-export async function thread(count: number, content: (i: number) => ReactNode = () => null, attrs: (i: number) => object = () => ({}), rests = true) {
+export async function thread(count: number, content: (i: number) => ReactNode = () => null, attrs: (i: number) => object = () => ({}), rests = true, awayFrom = 0) {
   w.body = document.createElement('div');
   w.body.style.overflowY = 'auto';
   document.body.append(w.body);
   w.adopt(w.body);
-  w.arms = createMessageArms();
+  w.arms = createMessageArms(awayFrom);
   root = createRoot(w.body);
   await draw(count, content, attrs, rests);
   w.resize?.();

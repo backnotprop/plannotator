@@ -1,7 +1,6 @@
 /**
  * A long thread puts away the content of messages far above the view that are done and untouched; each `<article>`
- * stays, at its exact height, with its words for a screen reader. Bringing one back moves nothing: its height stays
- * pinned until the scroll rests, and is then let go with the reader's place held.
+ * stays, at its exact height, with its words for a screen reader. Drawn again, it has its own height at once.
  */
 import { flushSync } from 'react-dom';
 import { afterPaint } from '../afterPaint';
@@ -10,6 +9,8 @@ import { atEnd } from '../seenOnSight';
 
 export const AWAY_AFTER_MS = 5 * 60_000;
 export const KEEP_NEWEST = 20;
+/** A shorter thread puts nothing away: open messages it takes. */
+export const AWAY_FROM = 200;
 /** Messages put away or brought back in one task. */
 export const AWAY_BATCH = 20;
 const STILL_MS = 150;
@@ -20,7 +21,7 @@ const STAYS = [
   '[contenteditable]:not([contenteditable="false"]), [aria-busy="true"], [role="alert"], [data-popup-open]',
   '[data-question-key], [data-action-card], [data-run-card], [data-secret-card], [data-plan-card], [data-permission], [data-page-actions]',
   '[data-diagram-block], [data-diagram-inline], [data-diagram-svg]',
-  '[data-co-under]',
+  '[data-co-under], [data-ib-unsized]',
 ].join(', ');
 const UNFINISHED = '[data-folded], [data-sending], :is([data-arrival], [data-new]):not([data-sighted])';
 
@@ -29,11 +30,12 @@ interface Host {
   idOf(target: EventTarget | null): string | null;
   /** Draw this message again. */
   notify(id: string): void;
+  awayFrom: number;
 }
 
 export type PutAway = ReturnType<typeof createPutAway>;
 
-export function createPutAway({ elements, idOf, notify }: Host) {
+export function createPutAway({ elements, idOf, notify, awayFrom }: Host) {
   /** Each message put away, with its words. */
   const away = new Map<string, string>();
   const farSince = new Map<string, number>();
@@ -43,7 +45,6 @@ export function createPutAway({ elements, idOf, notify }: Host) {
   let root: HTMLElement | null = null;
   let sweep: ReturnType<typeof setTimeout> | undefined;
   let sweepAt = Infinity;
-  let release: ReturnType<typeof setTimeout> | undefined;
   let cancelNext: (() => void) | null = null;
   let resized: ResizeObserver | null = null;
   let width = 0;
@@ -74,7 +75,9 @@ export function createPutAway({ elements, idOf, notify }: Host) {
     const now = performance.now();
     const edge = drawnBox(root).top;
     const selection = document.getSelection();
-    const older = [...root.querySelectorAll<HTMLElement>('[data-message-article]')].slice(0, -KEEP_NEWEST);
+    const all = [...root.querySelectorAll<HTMLElement>('[data-message-article]')];
+    if (all.filter((el) => !el.hasAttribute('data-folded')).length < awayFrom) return sweepIn(AWAY_AFTER_MS);
+    const older = all.slice(0, -KEEP_NEWEST);
     const going: { id: string; el: HTMLElement; height: number; reach: number; words: string }[] = [];
     let more = false;
     for (const el of older) {
@@ -112,20 +115,23 @@ export function createPutAway({ elements, idOf, notify }: Host) {
     else if (next < Infinity) sweepIn(Math.max(1000, next + AWAY_AFTER_MS - now));
   }
 
-  /** Let the brought-back messages take their own height, the reader's place held. */
-  function letGo(now = false) {
-    clearTimeout(release);
-    if (pinned.size === 0) return;
-    if (!now && (queue.length > 0 || !still())) return void (release = setTimeout(letGo, STILL_MS));
+  /**
+   * In the commit that drew them again, and so before they are painted: they take their own height, whatever changed
+   * meanwhile (the text size, the width, a line under them), with the reader's place held. A height that did not change
+   * scrolls nothing: a fling goes on.
+   */
+  function drawn() {
+    const back = [...pinned].filter((el) => !el.querySelector('[data-put-away]'));
+    if (back.length === 0) return;
     const rows = root ? [...root.querySelectorAll<HTMLElement>('[data-message-article]')] : [];
     const edge = root ? drawnBox(root).top : 0;
     const hold = root && root.scrollTop > 0 && atEnd(root) ? rows.at(-1) : rows.find((row) => drawnBox(row).bottom > edge);
     const was = hold ? drawnBox(hold).top : 0;
-    for (const el of pinned) {
+    for (const el of back) {
       el.style.height = '';
       el.style.boxSizing = '';
+      pinned.delete(el);
     }
-    pinned.clear();
     const moved = hold ? drawnBox(hold).top - was : 0;
     if (root && Math.abs(moved) >= 0.5) root.scrollTop += moved;
   }
@@ -139,8 +145,6 @@ export function createPutAway({ elements, idOf, notify }: Host) {
       if (farSince.has(id)) farSince.set(id, performance.now());
     }
     back.forEach(notify);
-    clearTimeout(release);
-    release = setTimeout(letGo, STILL_MS);
     sweepIn(AWAY_AFTER_MS);
   }
 
@@ -152,7 +156,7 @@ export function createPutAway({ elements, idOf, notify }: Host) {
 
   /**
    * Those messages, nearest the end first, a batch after each paint: however many, no key waits for them all. Not in idle
-   * time: a window drawing a long selection has none. Their heights are let go together, after the last (`letGo`).
+   * time: a window drawing a long selection has none.
    */
   function bringSoon(ids: readonly string[]) {
     const known = new Set(queue);
@@ -192,8 +196,12 @@ export function createPutAway({ elements, idOf, notify }: Host) {
   /** A copy takes what the thread holds, also one pressed before the selection is all back. */
   const onCopy = () => flushSync(() => bring(selected()));
   const onPrint = () => {
-    flushSync(() => bring([...away.keys()]));
-    letGo(true);
+    // A thread off the screen is not printed.
+    if (root && root.clientHeight > 0) flushSync(() => bring([...away.keys()]));
+  };
+  /** A part of a message scrolled inside it (wide code, a table) keeps its place. */
+  const onInnerScroll = (event: Event) => {
+    if (event.target !== root) onTouch(event);
   };
   // Not a press: a finger that scrolls the thread presses a message too.
   const TOUCHES = ['click', 'keydown', 'input'] as const;
@@ -201,11 +209,15 @@ export function createPutAway({ elements, idOf, notify }: Host) {
 
   return {
     words: (id: string): string | null => away.get(id) ?? null,
+    drawn,
+    /** The text has another size or font: the kept heights are not theirs any more. */
+    refit: () => bringSoon([...away.keys()]),
     start(scroller: HTMLElement | null) {
       if (!scroller) return;
       root = scroller;
       top = root.scrollTop;
       root.addEventListener('scroll', onScroll, { passive: true });
+      root.addEventListener('scroll', onInnerScroll, { capture: true, passive: true });
       for (const type of TOUCHES) root.addEventListener(type, onTouch, true);
       for (const type of FINGERS) root.addEventListener(type, onFingers as EventListener, { passive: true });
       document.addEventListener('selectionchange', onSelection);
@@ -249,12 +261,12 @@ export function createPutAway({ elements, idOf, notify }: Host) {
     },
     stop() {
       clearTimeout(sweep);
-      clearTimeout(release);
       sweepAt = Infinity;
       cancelNext?.();
       cancelNext = null;
       resized?.disconnect();
       root?.removeEventListener('scroll', onScroll);
+      root?.removeEventListener('scroll', onInnerScroll, true);
       for (const type of TOUCHES) root?.removeEventListener(type, onTouch, true);
       for (const type of FINGERS) root?.removeEventListener(type, onFingers as EventListener);
       document.removeEventListener('selectionchange', onSelection);
