@@ -1127,3 +1127,11 @@ describe("replies the person sends one after another", () => {
     expect(words(w)).toEqual(["FIRST", "SECOND"]);
   });
 });
+
+test("a late first message of a tagged thread keeps the tool's Codex name, its late line above the words", () => {
+  const late = "This was written 43 hours ago.";
+  const command = { type: "reply", id: "msg_1", subject: "Start", thread_id: "msg_0", body: "Use plannotator_inbox read_thread first.\n\nGo.", moved: true, notice: "From the coordinator.", lead: "Use plannotator_inbox read_thread first.", late } as unknown as Parameters<typeof codexWakeText>[0];
+  const text = codexWakeText(command);
+  expect(text.split("\n")[1]).toBe(late);
+  expect(text).toContain("Use read_thread first.");
+});

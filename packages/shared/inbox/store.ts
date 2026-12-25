@@ -12204,11 +12204,36 @@ export class InboxStore {
     return next;
   }
 
-  takeBack(messageId: string): InboxMessage {
+  /** A coordinator's own message back, by the person's rules but for a tell: no window ever offers one, so it has none to keep but this. */
+  takeBackAsCoordinator(messageId: string, coordinator: string): InboxMessage {
+    const message = this.messages.get(messageId);
+    const note = message?.coordinator_note;
+    if (!message || !note || note.coordinator !== coordinator || note.agent) throw new InboxError("message_not_found", `${messageId} is no message of yours.`);
+    return this.takeBack(messageId, note.kind === "tell" ? this.agentHasIt(message) : undefined);
+  }
+
+  /** Every message of this coordinator's in the thread that still waits for its agent, oldest first; `stays`: it can't be taken back. */
+  coordinatorWaiting(threadId: string, coordinator: string): { id: string; at: string; stays?: true }[] {
+    return this.threadMessages(threadId).flatMap((m) => {
+      const note = m.coordinator_note;
+      if (!note || note.coordinator !== coordinator || note.agent || !["start", "send", "tell", "answer", "plan"].includes(note.kind) || m.taken_back_at || this.agentHasIt(m)) return [];
+      const { launch } = m;
+      // T3 Code and Orca were given its words as they started it.
+      if (launch?.deleted_at || (launch?.session_ref && (inboxLaunchInT3(launch) || inboxLaunchInOrca(launch)))) return [];
+      return [{ id: m.id, at: m.created_at, ...(note.kind !== "tell" && this.takeBackBlock(m) ? { stays: true as const } : {}) }];
+    });
+  }
+
+  private agentHasIt(message: InboxMessage): InboxError | null {
+    const holder = this.heldBy(message) ?? this.handover.holder(message);
+    return holder ? new InboxError("agent_has_it", "The agent already has this message.", { ...holder }) : null;
+  }
+
+  takeBack(messageId: string, refused?: InboxError | null): InboxMessage {
     const message = this.messages.get(messageId);
     if (!message) throw new InboxError("message_not_found", `No message ${messageId}.`);
     if (message.taken_back_at) return message;
-    const blocked = this.takeBackBlock(message);
+    const blocked = refused === undefined ? this.takeBackBlock(message) : refused;
     if (blocked) throw blocked;
     // The same answers as they went to the workers' agents, first: the cards open again on both sides.
     for (const { reply, held } of this.passedOnBy(message.id)) {
@@ -12411,9 +12436,14 @@ export class InboxStore {
 
   heldBy(message: InboxMessage): InboxHolder | null {
     if (message.delivery) return { by: "delivered", session: message.delivery.session, host: message.delivery.host };
-    if (message.read_by_agent) return { by: "read", session: message.read_by_agent.session, host: null };
+    // A coordinator's words for one session: neither another agent's read nor the thread's mark, which that or a later
+    // message moves, says that this one has them (`settledByMark`).
+    const own = message.coordinator_note && message.to ? message.to : null;
+    const read = message.read_by_agent;
+    if (read && (!own || !read.session || read.session === own.session)) return { by: "read", session: read.session, host: null };
     const tag = message.tags?.find((t) => t.delivery || t.read_at);
     if (tag) return { by: tag.delivery ? "delivered" : "read", session: tag.session, host: tag.host };
+    if (own) return this.unsure(message.id, own.session) ? { by: "handed", session: own.session, host: own.host } : null;
     const root = this.messages.get(message.thread_id);
     if ((root?.agent_checked_seq ?? 0) >= (this.messageSeq.get(message.id) ?? 0)) return { by: "read", session: null, host: root?.agent_checked_by ?? null };
     return null;

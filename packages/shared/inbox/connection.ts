@@ -2071,6 +2071,11 @@ export interface InboxReplyCommand {
    */
   rules_changed?: string
   /**
+   * The words waited for hours: one line saying when they were written (`inboxLateLine`), under the wake's first line,
+   * apart from the words. An older connection ignores it.
+   */
+  late?: string
+  /**
    * What the wake's details line says about the thread (approval
    * "inbox-wake-context"). Absent on a Tidy, a 👍, a hand-off notice and a
    * brand new thread; an older connection ignores it and delivers `body` as
@@ -3156,6 +3161,7 @@ export function inboxWakeText(
     pulls_changed?: unknown
     steps_start?: unknown
     rules_changed?: unknown
+    late?: unknown
     context?: unknown
     subagent?: unknown
   },
@@ -3171,13 +3177,14 @@ export function inboxWakeText(
     const thread = wakeThreadId(command.thread_id)
     return `Plannotator Inbox: ${ackSubject} (${command.id})\n${inboxAckLine(command.ack_of, command.ack_reaction)}${thread ? `\n\n[thread ${thread}]` : ''}`
   }
+  const late = typeof command.late === 'string' && command.late.length <= 400 && !/[\r\n]/.test(command.late) && command.late.trim() !== '' ? `${command.late.trim()}\n` : ''
   // The note that this session's questions moved: a notice, never a reply to answer in the archived thread. Ship's
   // note carries its own first line (`notice`).
   if (command.moved === true) {
     const movedSubject = (command.subject ?? '').replace(/\s+/g, ' ').trim() || 'a message'
     const thread = wakeThreadId(command.thread_id)
     const notice = typeof command.notice === 'string' && command.notice.trim() !== '' && command.notice.length <= 300 && !/[\r\n]/.test(command.notice) ? command.notice.trim() : INBOX_MOVED_WAKE_INSTRUCTION
-    return `Plannotator Inbox: ${movedSubject} (${command.id})\n${notice}\n\n${command.body}${thread ? `\n\n[thread ${thread}]` : ''}`
+    return `Plannotator Inbox: ${movedSubject} (${command.id})\n${late}${notice}\n\n${command.body}${thread ? `\n\n[thread ${thread}]` : ''}`
   }
   // The session's steps in this thread (approval "inbox-thread-steps"), its own paragraph before the closing line;
   // with none there yet and the person's answers in this reply, the line that says when to start one.
@@ -3202,7 +3209,7 @@ export function inboxWakeText(
   // The thread was handed to another session: the notice alone.
   if (command.handed_away && typeof command.handed_away === 'object') {
     const to = wakeName(command.handed_away.to) || 'another agent'
-    return `Plannotator Inbox: ${subject} (${command.id})\n${inboxHandedAwayLine(to)}${facts}${closing}`
+    return `Plannotator Inbox: ${subject} (${command.id})\n${late}${inboxHandedAwayLine(to)}${facts}${closing}`
   }
   // Handed this thread: it is this session's now; read it first.
   if (command.handoff && typeof command.handoff === 'object') {
@@ -3210,17 +3217,17 @@ export function inboxWakeText(
     // None of the person's words: the no-note sentence, then the Inbox's own lines (still open, side thread, where
     // they sent it from), which are never a note.
     if (command.handoff.no_note === true) {
-      return `Plannotator Inbox: ${subject} (${command.id})\n${INBOX_HANDOFF_NO_NOTE_INSTRUCTION}\n${inboxHandoffLine(from, command.id)}${facts}${body.trim() ? `\n\n${body.trim()}` : ''}${closing}`
+      return `Plannotator Inbox: ${subject} (${command.id})\n${late}${INBOX_HANDOFF_NO_NOTE_INSTRUCTION}\n${inboxHandoffLine(from, command.id)}${facts}${body.trim() ? `\n\n${body.trim()}` : ''}${closing}`
     }
-    return `Plannotator Inbox: ${subject} (${command.id})\n${INBOX_HANDOFF_INSTRUCTION}\n${inboxHandoffLine(from, command.id)}${facts}\n\n${body}${closing}`
+    return `Plannotator Inbox: ${subject} (${command.id})\n${late}${INBOX_HANDOFF_INSTRUCTION}\n${inboxHandoffLine(from, command.id)}${facts}\n\n${body}${closing}`
   }
   // Tagged into a thread another session owns: what it is, then read the thread first.
   if (command.tagged && typeof command.tagged === 'object') {
     const owner = wakeName(command.tagged.owner) || 'another agent'
     if (command.added === true) {
-      return `Plannotator Inbox: ${subject} (${command.id})\n${INBOX_ADDED_INSTRUCTION}\n${inboxAddedLine(owner, command.id)}${facts}\n\n${body}${closing}`
+      return `Plannotator Inbox: ${subject} (${command.id})\n${late}${INBOX_ADDED_INSTRUCTION}\n${inboxAddedLine(owner, command.id)}${facts}\n\n${body}${closing}`
     }
-    return `Plannotator Inbox: ${subject} (${command.id})\n${INBOX_TAGGED_INSTRUCTION}\n${inboxTaggedLine(owner, command.id)}${facts}\n\n${body}${closing}`
+    return `Plannotator Inbox: ${subject} (${command.id})\n${late}${INBOX_TAGGED_INSTRUCTION}\n${inboxTaggedLine(owner, command.id)}${facts}\n\n${body}${closing}`
   }
   const others = Array.isArray(command.also_tagged)
     ? command.also_tagged
@@ -3251,7 +3258,7 @@ export function inboxWakeText(
   const naming = command.name_thread === true ? `\n${INBOX_NAME_THREAD_LINE}` : ''
   // A session the Inbox launched, on its first wake: where the person reads, and (in a project folder) other agents.
   const launched = inboxLaunchedLines(command.launched).map((line) => `\n${line}`).join('')
-  return `Plannotator Inbox: ${subject} (${command.id})\n${instruction}${redirected}${also}${naming}${launched}${facts}\n\n${body}${closing}`
+  return `Plannotator Inbox: ${subject} (${command.id})\n${late}${instruction}${redirected}${also}${naming}${launched}${facts}\n\n${body}${closing}`
 }
 
 /**
