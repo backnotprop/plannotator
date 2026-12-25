@@ -75,7 +75,11 @@ export function t3Reachable(
     if (!prev || at > prev.at) out.set(session, { root, at });
   };
 
+  /** Kept until a line of its thread or a reload: a launch that moves reads no other thread's messages again. */
+  const statsByThread = new Map<string, { hasAgent: boolean; latestAt: number }>();
   const threadStats = (threadId: string): { hasAgent: boolean; latestAt: number } => {
+    const known = statsByThread.get(threadId);
+    if (known) return known;
     let hasAgent = false;
     let latestAt = Number.NEGATIVE_INFINITY;
     for (const id of store.threadMessageIds(threadId)) {
@@ -85,7 +89,9 @@ export function t3Reachable(
       const parsed = Date.parse(message.created_at);
       if (Number.isFinite(parsed) && parsed > latestAt) latestAt = parsed;
     }
-    return { hasAgent, latestAt };
+    const stats = { hasAgent, latestAt };
+    statsByThread.set(threadId, stats);
+    return stats;
   };
 
   const rebuildLaunches = () => {
@@ -112,6 +118,7 @@ export function t3Reachable(
   };
 
   const rebuildAll = () => {
+    if (store.reloadCount() !== syncedReloads) statsByThread.clear();
     directThreadsBySession.clear();
     const lastThreads = store.lastThreadsBySession();
     for (const session of store.agentSessionsOfHost(INBOX_T3_HOST)) {
@@ -175,6 +182,7 @@ export function t3Reachable(
     if (line.kind !== "message") return;
     const { author, thread_id, project_id } = line.record;
     dirtyThreads.add(thread_id);
+    statsByThread.delete(thread_id);
     if (subscribedLaunches !== store.launchesVersion()) rebuildLaunches();
 
     if (isAgentAuthor(author)) {

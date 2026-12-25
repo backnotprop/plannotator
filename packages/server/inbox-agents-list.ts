@@ -83,6 +83,8 @@ export interface InboxAgentLaunch {
   rex?: boolean;
   /** It runs in T3 Code, which has no Stop from outside: no Stop. */
   t3?: boolean;
+  /** The T3 Code thread id for a launch running in T3 Code (`session_ref`). */
+  t3_thread?: string;
   /** It runs as an Orca chat, which has no public Stop: no Stop. */
   orca?: boolean;
   /** The Inbox only resumed it (the saved line's Resume): a session it did not start, so it offers no Delete. */
@@ -109,6 +111,8 @@ export interface InboxAgentsEvidence {
   waits: InboxAgentWait[];
   /** Launched threads that are archived: their agent is done, and not listed unless it is live. */
   archived: ReadonlySet<string>;
+  /** Whether a T3 Code thread is settled (settled, archived, or deleted in T3). */
+  t3Settled?: (thread: string) => boolean;
   /** A session's project from its root (`id` null for a folder with no project), or from where it last wrote; null when unknown. */
   projectOf: (root: string | null, session: string) => { id: string | null; name: string } | null;
   /** A project by id, as the person sees it (a combined project's head). */
@@ -250,9 +254,12 @@ export function inboxAgentsGroup(evidence: InboxAgentsEvidence, cap = INBOX_AGEN
     const run = launch.run;
     // Stopped by the person: its last polls may still say working for a while, which it no longer is.
     const working = run === "starting" || run === "working" || run === "cloning" || (run !== "waiting_limit" && run !== "stopped" && known?.state === "working");
+    // A failed start or a settled T3 thread ended it (hidden from sidebar, kept as ended in the Agents view like other settled threads).
+    const t3Done = !known?.live && !working && !!launch.t3_thread && evidence.t3Settled?.(launch.t3_thread) === true;
     // A failed start ended it; a failed turn did not (its session runs on, whether or not it is in the live sessions).
     const turnError = run === "failed" && launch.turn_error === true;
-    const ended = !known?.live && ((run === "failed" && !turnError) || run === "missing" || run === "clone_failed" || run === "clone_cancelled");
+    const ended = t3Done || (!known?.live && ((run === "failed" && !turnError) || run === "missing" || run === "clone_failed" || run === "clone_cancelled"));
+    if (t3Done) done.add(launch.session);
     const ownTitle = evidence.labels && !known?.label && !known?.title ? (evidence.launchTitleOf?.(launch) ?? null) : null;
     bySession.set(session, {
       ...(known ?? { host: launch.host, project: evidence.projectById(launch.project_id), started_at: launch.started_at, last_seen_at: null }),
