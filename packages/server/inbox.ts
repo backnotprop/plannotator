@@ -278,7 +278,7 @@ import { guideReviewOf, guidePullKey, inboxGuideFileContents, inboxGuideRoute } 
 import { guideReviewImage, pullReviewImage, reviewImageHttp } from "./inbox-review-image";
 import { guideReviewMarkdownImage, pullReviewMarkdownImage } from "./inbox-review-markdown-image";
 import { guidePackageChanges, packageCardOn, pullPackageChanges } from "./inbox-package-changes";
-import { createInboxRepoCache, INBOX_REPO_GIT_TIMEOUT_MS, type InboxProjectRepoRead } from "./inbox-repos";
+import { createInboxRepoCache, type InboxProjectRepoRead } from "./inbox-repos";
 import { createGitlabHosts, unnamedForgeHost, type GitlabHosts } from "./inbox-gitlab-hosts";
 import { createProjectRepoHost } from "./inbox-project-host";
 import { createInboxForgejoHosts, type ForgejoHosts } from "./inbox-forgejo-hosts";
@@ -625,7 +625,7 @@ import { farSendMessage } from "./inbox-far-send";
 import { createInboxFarWakes, type FarWake } from "./inbox-far-wakes";
 import { isInboxCloudSession } from "@plannotator/core/inbox-cloud";
 import { FAR_WOKEN_HOSTS, farWakeItem, farWakeStore } from "./inbox-far-host-wakes";
-import { farAgentReply, farReplyDeps } from "./inbox-mcp-far-reply";
+import { farAgentReply, farReplyDeps, heldFarReplies } from "./inbox-mcp-far-reply";
 import { createThreadPullStates, createThreadPullsRoute, threadPullsChangedForWake, type ThreadPullFixture } from "./inbox-thread-pulls";
 import { createInboxStepsRoute, inboxStepsStale, inboxStepsWakeOf, inboxStepsWaitOnPerson as stepsListWaitsOnPerson } from "./inbox-steps";
 import { createInboxDebugLog } from "./inbox-debug-log";
@@ -2758,6 +2758,7 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
     readOnMachine: async (ask) => (machines ? machines.readThread(ask) : null),
     filePieceOnMachine: async (args, offset) => (machines ? machines.filePiece(args, offset) : null),
     farThreadMachine: (threadId) => machines?.farThreadMachine(threadId) ?? null,
+    heldFarReplies: (ids, session) => (machines ? heldFarReplies(machines.agentAnswers(), machines.nameOf, ids, session) : []),
     // A send into a thread on another computer goes there, and runs there (inbox-mcp-far-reply.ts).
     farReply: async (input, nextStep, working, sent) => {
       const said = machines ? await farAgentReply(farReplyDeps(machines, farWakes, store.dir), input, nextStep, working, sent) : null;
@@ -9959,13 +9960,6 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
     const repo = repos.get(from.root);
     return repos.known(from.root) ? { repo } : {};
   };
-  const writerReposRead = async (froms: readonly ({ root: string } | null | undefined)[]): Promise<void> => {
-    const roots = [...new Set(froms.flatMap((from) => (from && !repos.known(from.root) ? [from.root] : [])))];
-    if (roots.length === 0) return;
-    let timer: ReturnType<typeof setTimeout> | undefined;
-    await Promise.race([Promise.all(roots.map((root) => repos.refresh(root))), new Promise<void>((done) => (timer = setTimeout(done, INBOX_REPO_GIT_TIMEOUT_MS)))]);
-    clearTimeout(timer);
-  };
   const threadUpdates = createThreadUpdates();
   const windowThreadRead = async (threadId: string) => {
     // Images the messages show with no captured file yet: copied in the background; the read never waits (approval "inbox-image-viewer").
@@ -9973,7 +9967,8 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
     if (thread) imageCapture.schedule(threadId);
     const cursor = store.cursor();
     if (!thread) return null;
-    await writerReposRead(thread.messages.map((message) => message.from_project));
+    // Links' repos as known now, never waiting for a folder: while one is not, the thread says so and the window reads it again.
+    const reposPending = [thread.project, ...thread.messages.map((message) => message.from_project)].some((from) => from && !repos.known(from.root));
     // `pull_theirs`: the person handed this thread only teammates' PRs, so its reviews take no verdict.
     // `pull_keys`: the PRs it owns, which its review may be posted to (Post to GitHub/GitLab). With `review_started`,
     // sent whatever the Code review switch says: a flip of it re-reads no thread, so the window applies the switch.
@@ -9983,6 +9978,7 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
       messages: thread.messages.map((message) => (message.from_project ? { ...message, from_project: { ...message.from_project, ...writerRepo(message.from_project) } } : message)),
       // `repo_known` (additive): resolved, so a null repo is "no origin" and the window need not read again for it.
       project: { ...thread.project, root_shown: displayPath(thread.project.root, agentEnvironment) ?? thread.project.root, repo: repos.get(thread.project.root), ...(repos.known(thread.project.root) ? { repo_known: true as const } : {}) },
+      ...(reposPending ? { repos_pending: true as const } : {}),
       ...(pullOwners.theirs(thread.thread_id) ? { pull_theirs: true as const } : {}),
       ...(pullKeys.length > 0 ? { pull_keys: pullKeys } : {}),
       // An agent's add to Priority (its command's `by`): the thread says who added it.
