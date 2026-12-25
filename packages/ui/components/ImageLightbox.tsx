@@ -661,6 +661,7 @@ export const ImageLightbox: React.FC<{
   zoomModeRef.current = zoomMode;
   useSwipeStep(swipeAreaRef, {
     enabled: !!swipe && !(canDraw && commenting) && !peekOpen && !drawerOpen,
+    owners: '[data-film-bar]',
     canStep: (dir) => stepping && (dir > 0 ? following < list!.length : index > 0),
     move: () => [swipeTrackRef.current],
     onStep: (dir) => stepRef.current(dir),
