@@ -2,8 +2,9 @@
  * Comment work in a file that the page's Reload would lose (stalePage.ts `flushBeforeReload`): a comment box open
  * with words (a selection's, a pin's, code lines', a diagram part's, an image's or a page's own row), a saved comment's
  * edit box changed, a drawing not commented yet, files or pictures added to a comment box with no words, or any of
- * these set aside as a closed file's draft (fileCommentDrafts.ts). All live in this window's memory only, never in a
- * draft on the Inbox or in the browser's storage, so a reload starts clean: they stop it instead, and the toast says so.
+ * these set aside as a closed file's draft (fileCommentDrafts.ts). None is a
+ * draft on the Inbox; the tab's own reload keeps them (fileCommentDrafts.ts) but for an upload still on its way, so
+ * they stop this one instead, and the toast says so.
  *
  * Each open file's pane (components/AttachmentPane.tsx) says what it holds here: its composers as
  * components/unsavedComposers.ts reads them (saved words compared, so an edit box opened and not changed holds

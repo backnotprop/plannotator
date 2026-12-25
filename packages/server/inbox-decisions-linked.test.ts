@@ -308,6 +308,32 @@ describe("decision mode on a linked computer's thread", () => {
     }
   });
 
+  test("the other computer's folder does not answer: its thread opens here at once, says so, and has its repo once the folder answers", async () => {
+    let answer = () => {};
+    const folder = new Promise<void>((done) => (answer = done));
+    const studio = await start(dataDir("studio-thread-repo"));
+    const laptop = await startInboxServer({ dataDir: dataDir("laptop-thread-repo"), binaryPath: null, phones: false, tailscale: scriptedTailscale(), readProjectRepo: async () => (await folder, { display: "acme/harbor", host: "github.com" }) });
+    try {
+      const offered = (await (await fetch(`${at(laptop.port)}/api/inbox/machines/offer`, { method: "POST", headers: { "Content-Type": "application/json" }, body: "{}" })).json()) as Json;
+      expect((await fetch(`${at(studio.port)}/api/inbox/machines/link`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ link: offered.link, address: at(laptop.port), back: at(studio.port) }) })).status).toBe(201);
+      const laptopId = (JSON.parse(readFileSync(join(root, "studio-thread-repo", "inbox", "machines.json"), "utf8")) as Json).links[0].id as string;
+      const first = await ask(laptop, "ses_laptop_thread");
+      const asked = laptop.store.message(first.message_id)!;
+      laptop.store.sendMessage({ project_id: asked.project_id, reply_to: asked.id, author: asked.author, body: "Fixed in #7.", from_project: { name: "tide", root: join(root, "tide") } } as never);
+      const read = async () => (await get(studio.port, `/api/inbox/m/${laptopId}/threads/${first.thread_id}`)).thread as Json;
+      const started = performance.now();
+      expect((await read()).repos_pending).toBe(true);
+      expect(performance.now() - started).toBeLessThan(1_500);
+      answer();
+      await waitFor("the repos on Studio", async () => !(await read()).repos_pending, 15_000);
+      expect((await read()).messages.at(-1).from_project.repo).toEqual({ display: "acme/harbor", host: "github.com" });
+    } finally {
+      answer();
+      studio.stop();
+      laptop.stop();
+    }
+  });
+
   test("the other computer's folder does not answer: its card comes at once without its repo, and again with it once the repo is found", async () => {
     let answer = () => {};
     const folder = new Promise<void>((done) => (answer = done));

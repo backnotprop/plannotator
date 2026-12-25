@@ -11,8 +11,8 @@ import { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { inboxApi, type OutboxView } from './api';
 import { failedCommentWrite, watchCommentWrites } from './commentSaves';
-import { clearHeldComments } from './heldComments';
-import { ownWrites, removeUnsaved } from './unsavedComments';
+import { clearHeldComments, forgetHeldCommentsInMemory } from './heldComments';
+import { notRemoved, ownWrites, removeUnsaved, saveMessageComment, unsavedOf } from './unsavedComments';
 import { rememberMachine, resetMachineRoutes } from './inboxUrl';
 import { publishWindowOutbox } from './windowOutbox';
 
@@ -30,6 +30,12 @@ type Save = { annotation: { id: string; text: string; imageRegion: object }; key
 let saves: Save[] = [];
 /** The linked computer is away: a removal is held too. */
 let away = false;
+/** No removal gets an answer (`silent`), or each is refused by an Inbox restarted under the page. */
+let silent: boolean | 'restarted' = false;
+let removals = 0;
+/** The removals waiting to be tried again, run by hand. */
+let due: (() => void)[] = [];
+const realTimeout = globalThis.setTimeout;
 let store = new Map<string, Save['annotation']>();
 let root: Root | null = null;
 let host: HTMLElement | null = null;
@@ -43,12 +49,19 @@ beforeEach(() => {
   if (!hasDom) return;
   saves = [];
   away = false;
+  silent = false;
+  removals = 0;
+  due = [];
+  globalThis.setTimeout = ((run: () => void, ms?: number, ...rest: unknown[]) => (ms === 5_000 ? (due.push(run), 0) : realTimeout(run, ms, ...rest))) as typeof setTimeout;
   store = new Map();
   clearHeldComments();
   resetMachineRoutes();
   globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
     const url = String(input);
     if (init?.method === 'POST' && url.includes('/remove')) {
+      removals += 1;
+      if (silent === 'restarted') return Response.json({ error: 'The Inbox restarted.', code: 'session_mismatch' }, { status: 409 });
+      if (silent) throw new TypeError('Failed to fetch');
       if (away) return Response.json({ outbox: { ...entry({} as Save, 'queued'), key: 'removal' }, machine: { id: LAPTOP, name: 'Laptop', state: 'offline' } }, { status: 202 });
       const id = decodeURIComponent(url.split('/annotations/')[1]!.split('/')[0]!);
       const gone = store.get(id);
@@ -84,6 +97,8 @@ afterEach(async () => {
   await close();
   publishWindowOutbox(undefined);
   clearHeldComments();
+  for (const run of due) run();
+  globalThis.setTimeout = realTimeout;
   resetMachineRoutes();
   globalThis.fetch = realFetch;
 });
@@ -263,4 +278,53 @@ test.skipIf(!hasDom)("a saved pin's edit that fails elsewhere stops the Send it 
   await edit;
   expect(await stops()).toBe(saves[1]!.annotation.id);
   writes.stop();
+});
+
+test.skipIf(!hasDom)('a comment removed while no answer comes stays gone, goes with no Send, and is removed after a reload', async () => {
+  await open();
+  await pin(200, 200, 'First');
+  await saves[0]!.answer('landed, no answer');
+  silent = true;
+  await click((await card('First')).querySelector<HTMLElement>('button[title*="Delete" i], button[aria-label*="Delete" i]')!);
+  expect(markers()).toEqual([]);
+  expect(notRemoved([...store.values()])).toEqual([]);
+  for (const next of ['restarted', false] as const) {
+    await close();
+    forgetHeldCommentsInMemory();
+    silent = next;
+    await open();
+    await settle();
+    expect(markers()).toEqual([]);
+  }
+  expect([...store.values()]).toEqual([]);
+  expect(markers()).toEqual([]);
+});
+
+test.skipIf(!hasDom)("a message's comment held for a linked computer still waits here, so a Send can say so", async () => {
+  rememberMachine([THREAD], LAPTOP);
+  const saving = saveMessageComment(THREAD, { id: THREAD, created_at: FILE.sent_at }, { id: 'ann_held', text: 'Why?', type: 'COMMENT' } as never);
+  await settle();
+  await saves[0]!.answer('held');
+  expect((await saving)?.kept).toBe(true);
+  expect(unsavedOf(THREAD).map((one) => one.unsaved)).toEqual(['held']);
+});
+
+test.skipIf(!hasDom)('two comments removed while no answer comes are each asked for once a round, however many rounds', async () => {
+  await open();
+  await pin(200, 200, 'First');
+  await pin(400, 300, 'Second');
+  await saves[0]!.answer('landed, no answer');
+  await saves[1]!.answer('landed, no answer');
+  silent = true;
+  for (const words of ['First', 'Second']) await click((await card(words)).querySelector<HTMLElement>('button[title*="Delete" i], button[aria-label*="Delete" i]')!);
+  for (let round = 0; round < 3; round++) {
+    const now = due;
+    due = [];
+    removals = 0;
+    for (const run of now) {
+      await act(async () => run());
+      await settle();
+    }
+    expect(removals).toBe(2);
+  }
 });

@@ -148,6 +148,18 @@ export function landingBlock(body: HTMLElement, el: HTMLElement): ScrollLogicalP
   return el.getBoundingClientRect().height > body.getBoundingClientRect().height ? 'start' : 'center';
 }
 
+/** Bring a landing's element there and hold it (`holdPlace`): counted from the view's top, so a reply bar opening below leaves it where it is. */
+export function landOn(body: HTMLElement, el: HTMLElement, still: boolean, inputRoot: HTMLElement): () => void {
+  const view = getComputedStyle(body);
+  const top = (parseFloat(view.scrollPaddingTop) || 0) + (parseFloat(getComputedStyle(el).scrollMarginTop) || 0);
+  const room = body.clientHeight - (parseFloat(view.scrollPaddingBottom) || 0) - top - el.getBoundingClientRect().height;
+  const block = landingBlock(body, el);
+  const offset = top + (block === 'center' ? room / 2 : 0);
+  const place = { el, selector: placeSelector(el), offset, scrollTop: body.scrollTop };
+  el.scrollIntoView?.({ block, behavior: still ? 'auto' : 'smooth' });
+  return holdPlace(body, place, undefined, undefined, inputRoot, !still);
+}
+
 /** The scrollTop that puts the place back: its element at the same distance from the top of the view. */
 export function placeTop(body: HTMLElement, place: ThreadPlace): number {
   let el: HTMLElement | null = place.el !== body && place.el.isConnected && body.contains(place.el) ? place.el : null;
@@ -178,9 +190,12 @@ export const PLACE_HOLD_MS = 1200;
  * dragged; but not the browser's own clamp, the view moved up to the new end
  * of content that got shorter) or the app (a search result landing, a jump to
  * a card, `n`, an arrival followed; those also stop it before they scroll). Returns a
- * function that stops it. `onPlaced` hears each time it puts the place back.
+ * function that stops it. `onPlaced` hears each time it puts the place back. `glide`: a landing is on its way
+ * to the place; its own scrolls do not end the hold, and a change of layout on the way turns the same scroll to the new spot.
  */
-export function holdPlace(body: HTMLElement, place: ThreadPlace, onPlaced?: () => void, holdMs = PLACE_HOLD_MS, inputRoot: HTMLElement = body): () => void {
+export function holdPlace(body: HTMLElement, place: ThreadPlace, onPlaced?: () => void, holdMs = PLACE_HOLD_MS, inputRoot: HTMLElement = body, glide = false): () => void {
+  const target = () => Math.max(0, Math.min(placeTop(body, place), body.scrollHeight - body.clientHeight));
+  let gliding = glide && Math.abs(body.scrollTop - target()) > 1;
   if (typeof ResizeObserver !== 'function') return () => {};
   let timer: ReturnType<typeof setTimeout> | null = null;
   /** The scrollTop the hold last left the view at; a scroll that finds the view elsewhere is not the hold's. */
@@ -192,6 +207,11 @@ export function holdPlace(body: HTMLElement, place: ThreadPlace, onPlaced?: () =
   const anchoring = body.style.overflowAnchor;
   body.style.overflowAnchor = 'none';
   const onScroll = () => {
+    if (gliding) {
+      heldAt = body.scrollTop;
+      if (Math.abs(heldAt - target()) <= 1) gliding = false;
+      return;
+    }
     if (Math.abs(body.scrollTop - heldAt) <= 1) return;
     // The browser's own clamp, not a scroll: the content got shorter under a view held at its end (a thread at its
     // foot while the sidebar springs back and its pictures shrink), and the browser moved the view up to the new end.
@@ -205,7 +225,8 @@ export function holdPlace(body: HTMLElement, place: ThreadPlace, onPlaced?: () =
     stop();
   };
   const observer = new ResizeObserver(() => {
-    if (restorePlace(body, place)) {
+    if (gliding) body.scrollTo({ top: target(), behavior: 'smooth' });
+    else if (restorePlace(body, place)) {
       heldAt = body.scrollTop;
       onPlaced?.();
     }

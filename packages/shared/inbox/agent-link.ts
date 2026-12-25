@@ -62,6 +62,9 @@ import {
   inboxToolCall,
   inboxResultWithNote,
   inboxToolCallParams,
+  INBOX_CALL_TIMEOUT_MS,
+  inboxKeyedCall,
+  inboxNoAnswerText,
   inboxToolResultText,
   inboxToolsWithStyle,
   inboxWritingStyleOfConfigText,
@@ -280,13 +283,14 @@ export class InboxAgentConnection {
     }
     const running = await this.ensureRunning();
     if ("error" in running) return { text: running.error, isError: true };
+    const keyed = inboxKeyedCall(call.name, call.arguments, randomUUID());
     let answer: Awaited<ReturnType<typeof mcpCall>>;
     try {
-      answer = await mcpCall(running.port, "tools/call", inboxToolCallParams(call, { wakes: at.wakes === true }));
-    } catch (error) {
-      return { text: `The Plannotator Inbox did not answer (${errorText(error)}).`, isError: true };
+      answer = await mcpCall(running.port, "tools/call", inboxToolCallParams({ name: call.name, arguments: keyed.args }, { wakes: at.wakes === true }), AbortSignal.timeout(INBOX_CALL_TIMEOUT_MS));
+    } catch {
+      return { text: inboxNoAnswerText(keyed.key), isError: true };
     }
-    if (!answer) return { text: "The Plannotator Inbox gave an answer this session could not read.", isError: true };
+    if (!answer) return { text: inboxNoAnswerText(keyed.key), isError: true };
     if (answer.error) {
       const message = answer.error.message ?? "unknown error";
       // An action this Inbox lost (a downgrade since session start).

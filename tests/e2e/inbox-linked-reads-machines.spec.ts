@@ -608,6 +608,17 @@ test('message-only addresses find a reply on either computer and leave missing l
     [laptop, far.agent, far.harbor.project, far.harbor.thread, studio, own],
     [studio, own, join(studio.root, 'code', 'fern-api'), ownThread, laptop, far.agent],
   ] as const) {
+    // A pick the thread already holds draws its lines and the reply bar after the link has its aim.
+    await agent.send({ project_path: project, reply_to: parent, body: ':::question\nWhen should it run?\n\n- [ ] Now\n- [ ] At noon\n:::\n\nThe tide decides.' });
+    const { message_id: before } = await agent.send({ project_path: project, reply_to: parent, body: 'The north berth is booked.' });
+    const picking = await browser.newPage();
+    await picking.goto(`${host.url}#thread=${parent}`);
+    await expect(picking.locator(`[data-message-id="${before}"]`)).toBeVisible();
+    const noon = picking.locator('label[data-question-option]', { hasText: 'At noon' }).last();
+    await noon.click();
+    await expect(noon.locator('input')).toBeChecked();
+    await picking.waitForTimeout(2_000);
+    await picking.close();
     const { message_id: reply } = await agent.send({ project_path: project, reply_to: parent, body: 'The limit is now 50.' });
     expect(reply).not.toBe(parent);
     const note = await writer.send({
