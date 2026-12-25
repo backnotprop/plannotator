@@ -10,7 +10,7 @@
  *   newest: each group by its latest message first). The index (packages/shared/inbox/search.ts) is
  *   built on the first call, in slices that yield, so every other route keeps
  *   answering; a call that finds it still building is held until it is ready
- *   (10 s at most, or until its asker goes), then answers; past that it says
+ *   (2 s at most, or until its asker goes), then answers; past that it says
  *   `indexing: true` with no groups, and the window asks again. An
  *   empty `q` with no filters answers `recent` (the threads the person looked
  *   at last) and `recent_searches`.
@@ -56,7 +56,7 @@ export const INBOX_SEARCH_RECENT_PATH = "/api/inbox/search/recent";
 export const INBOX_RECENT_SEARCHES_MAX = 6;
 export const INBOX_RECENT_SEARCHES_FILE = "recent-searches.json";
 /** How long a search is held for a build in progress before answering `indexing: true`. */
-export const INBOX_SEARCH_BUILD_WAIT_MS = 10_000;
+export const INBOX_SEARCH_BUILD_WAIT_MS = 2_000;
 
 export interface InboxSearchRoutes {
   index: InboxSearchIndex;

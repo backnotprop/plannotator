@@ -137,10 +137,10 @@ describe("GET /api/inbox/search", () => {
   });
 
   test("the first search is held until the index is built, other routes keep answering meanwhile, and a later search finds a message sent after the build", async () => {
-    // Slow slices: every thread is a slice and each yield waits 30 ms, so the build of 60 threads takes a few seconds.
+    // Slow slices: every thread is a slice and each yield waits 30 ms, so the build of 30 threads takes about a second.
     let clock = 0;
     const w = await setup({ searchIndex: { sliceMs: 1, now: () => (clock += 1), yieldNow: () => new Promise((r) => setTimeout(r, 30)) } });
-    for (let i = 0; i < 60; i++) await w.send(`Thread ${i}`, `Notes number ${i} about the relay.`);
+    for (let i = 0; i < 30; i++) await w.send(`Thread ${i}`, `Notes number ${i} about the relay.`);
     let answered = false;
     const held = w.get("q=relay").finally(() => (answered = true));
     // Health, the list and a thread answer while the index builds.
@@ -150,7 +150,7 @@ describe("GET /api/inbox/search", () => {
     expect(performance.now() - started).toBeLessThan(1000);
     expect(answered).toBe(false);
     const first = await held;
-    expect(first.body).toMatchObject({ indexing: false, totals: { messages: 60 } });
+    expect(first.body).toMatchObject({ indexing: false, totals: { messages: 30 } });
     const stats = w.server.search.lastBuildStats()!;
     expect(stats.slices).toBeGreaterThan(5);
     const late = await w.send("Late arrival", "Sent after the index was built.");
