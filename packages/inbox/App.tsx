@@ -2079,7 +2079,7 @@ function Inbox() {
   const openSearch = (opener?: HTMLElement | null) => {
     // Not over the tour’s cards (steps 1 to 10): search shows the person's own threads, which the tour keeps out of sight.
     if (routeRef.current.page === 'tour' && (routeRef.current.step ?? 1) < TOUR_STEPS) return;
-    searchOpener.current = opener ?? (document.activeElement instanceof HTMLElement ? document.activeElement : null);
+    if (!searchOpen) searchOpener.current = opener ?? (document.activeElement instanceof HTMLElement ? document.activeElement : null);
     setSearchMounted(true);
     setSearchOpen(true);
   };
