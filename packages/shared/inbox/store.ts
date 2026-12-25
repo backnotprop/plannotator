@@ -12249,7 +12249,7 @@ export class InboxStore {
   coordinatorWaiting(threadId: string, coordinator: string): { id: string; at: string }[] {
     return this.threadMessages(threadId).flatMap((m) => {
       const note = m.coordinator_note;
-      if (!note || note.coordinator !== coordinator || note.agent || m.delivery) return [];
+      if (!note || note.coordinator !== coordinator || note.agent || m.delivery || m.taken_back_at) return [];
       return (note.kind === "tell" ? this.tellHeld(m) : this.takeBackBlock(m)) ? [] : [{ id: m.id, at: m.created_at }];
     });
   }

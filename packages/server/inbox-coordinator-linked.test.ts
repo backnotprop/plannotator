@@ -791,7 +791,9 @@ describe("a coordinator's agents on a linked computer", () => {
       const one = await begin("Taken back");
       expect((await command(here, { verb: "take-back", item: one.message })).json).toMatchObject({ taken_back: [one.message] });
       const two = await begin("Named");
-      expect((await command(here, { verb: "done", thread: two.thread })).json).toMatchObject({ state: "done", waiting: [{ id: two.message }] });
+      // Its brief is named too while the agent there is still starting.
+      const named = (await command(here, { verb: "done", thread: two.thread })).json as { state: string; waiting: { id: string }[] };
+      expect(named).toEqual(expect.objectContaining({ state: "done", waiting: expect.arrayContaining([expect.objectContaining({ id: two.message })]) }));
       // Done already, and still its own to take back.
       expect((await command(here, { verb: "take-back", item: two.message })).status).toBe(200);
       const three = await begin("Older");
