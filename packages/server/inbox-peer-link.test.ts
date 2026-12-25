@@ -362,6 +362,23 @@ describe("the list (rule 5)", () => {
     expect(d.stats.threads).toBe(2);
   });
 
+  test("which threads' runs and steps moved there: told together, the later presence last; nothing is claimed after the line was away", async () => {
+    const told: unknown[] = [];
+    const frame = (data: object) => `event: deliveries\ndata: ${JSON.stringify(data)}\n\n`;
+    const d = door({
+      cursor: 3,
+      frames: [frame({ runs: ["msg_a"], steps: { msg_b: { stp_1: "working", stp_2: "idle" } } }), frame({ agents: true, runs: ["msg_c", "msg_a"], steps: { msg_b: { stp_1: "ended" } } })],
+      threads: () => Response.json({ cursor: 3, sections: [{ threads: [{ thread_id: "msg_a" }] }] }),
+    });
+    const { peer } = link(d.url, { onDeliveries: (change) => void told.push(change.moved) });
+    peer.start();
+    await until("told", () => told.length === 1);
+    expect(told).toEqual([{ runs: ["msg_a", "msg_c"], steps: { msg_b: { stp_1: "ended", stp_2: "idle" } } }]);
+    peer.gridChanged();
+    await until("told again", () => told.length === 2);
+    expect(told[1]).toBeNull();
+  });
+
   test("that machine's Agents moved (no record, no cursor): its list is read again with the new agents, and the windows hear `agents`", async () => {
     const told: { sessions: boolean; agents: boolean }[] = [];
     const agentsAt = (state: string) => [{ agents: [{ id: "ses_1", session: "ses_1", host: "claude-code", project: null, state, waiting: 0, live: true, started_at: null, last_seen_at: null }], total: 1, ended_today: 0 }];
@@ -373,7 +390,8 @@ describe("the list (rule 5)", () => {
     const { peer } = link(d.url, { onDeliveries: (change) => void told.push(change) });
     peer.start();
     await until("told", () => told.length === 1);
-    expect(told).toEqual([{ sessions: false, agents: true, labels: false }]);
+    // An older Inbox: which threads moved is not said.
+    expect(told).toEqual([{ sessions: false, agents: true, labels: false, moved: null }]);
     expect(peer.list!.agents).toMatchObject({ machine: B, total: 1, agents: [{ id: "ses_1", state: "working" }] });
   });
 

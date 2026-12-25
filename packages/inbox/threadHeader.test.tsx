@@ -98,7 +98,7 @@ const restore: (() => void)[] = [];
 const snoozed: string[] = [];
 const calls: string[] = [];
 /** The ⋯ menu's Priority item for the next render; none, as from an older Inbox, unless a test sets it. */
-let priority: { on: boolean; label: string; onToggle: () => void } | undefined;
+let priority: { label: string; onToggle: () => void } | undefined;
 /** The thread's files for the next render: the six, unless a test empties it. */
 let attachments: unknown[] = ATTACHMENTS;
 
@@ -340,17 +340,12 @@ for (const phone of [false, true]) {
     expect(calls).toEqual(['mark read']);
   });
 
-  test.skipIf(!hasDom)(`${where} offers Add to Priority right after Star thread, and Remove from Priority for a thread in it`, async () => {
-    priority = { on: false, label: 'Add to Priority', onToggle: () => calls.push('priority') };
+  test.skipIf(!hasDom)(`${where} offers Clear its ranking right after Star thread`, async () => {
+    priority = { label: 'Clear its ranking', onToggle: () => calls.push('priority') };
     await render(OPENED, phone);
-    expect(menuItems(await openMore()).slice(0, 6)).toEqual(['Mark unread', 'Snooze', '—', 'Star thread', 'Add to Priority', '—']);
+    expect(menuItems(await openMore()).slice(0, 6)).toEqual(['Mark unread', 'Snooze', '—', 'Star thread', 'Clear its ranking', '—']);
     await press(threadMenu()!.querySelector('[data-thread-priority-item]')!);
     expect(calls).toEqual(['priority']);
-    act(() => root!.unmount());
-    host!.remove();
-    priority = { on: true, label: 'Remove from Priority', onToggle: () => {} };
-    await render(OPENED, phone);
-    expect(menuItems(await openMore()).slice(3, 5)).toEqual(['Star thread', 'Remove from Priority']);
   });
 
   test.skipIf(!hasDom)(`${where} offers every read action: Mark unread first and no Move back when marked read, Mark read and Mark unread on a seen update held in New`, async () => {

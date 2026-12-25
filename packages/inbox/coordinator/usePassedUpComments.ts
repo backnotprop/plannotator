@@ -5,7 +5,7 @@
 import { useMemo, useState, type RefObject } from 'react';
 import { AnnotationType, type Annotation } from '@plannotator/ui/types';
 import type { InboxAnnotationRecord, InboxMessageWire, InboxQuestion, InboxThread } from '@plannotator/core/inbox-types';
-import { InboxApiError, inboxApi } from '../api';
+import { inboxApi } from '../api';
 import { annotationOf, questionOfComment } from '../attachments';
 import type { AnnotationsListProps, CommentEdit, CommentsListAt } from '../components/AnnotationsChip';
 import { useHeldWrite } from '../components/heldWrite';
@@ -14,7 +14,7 @@ import { farMachine } from '../decisions/farThread';
 import { agentName, whenTime } from '../format';
 import { linkedMachineFacts, machineOf } from '../inboxUrl';
 import type { MessageBodyProps } from '../parts/MessageBody/types';
-import { notSavedWords, editUnsaved, removeUnsaved, useThreadComments, type ShownComment } from '../unsavedComments';
+import { notSavedWords, editUnsaved, removeUnsaved, saveEdit, saveMessageComment, useUnsavedLine, useThreadComments, type ShownComment } from '../unsavedComments';
 import { commentsWithQuestion } from './passedUpComments';
 import { choiceSetOfPicture } from '../optionSets';
 
@@ -57,33 +57,31 @@ export function usePassedUpComments({ thread, message, q, also, card, openFile }
   const [line, setLine] = useState<string | null>(null);
   const home = machineOf(thread.thread_id);
   const held = useHeldWrite(setLine, { machine: home ? farMachine(home) : null, thread: thread.thread_id, shown: [] });
+  const sayUnsaved = useUnsavedLine(records, setLine);
   const [list, setList] = useState<CommentsListAt | null>(null);
   const [editing, setEditing] = useState<CommentEdit | null>(null);
   const [revealed, setRevealed] = useState<string | null>(null);
 
   const save = async (annotation: Annotation): Promise<boolean> => {
-    try {
+    setLine(null);
+    if (editUnsaved(annotation.id, annotation)) return true;
+    // A native diagram's editor keeps the words and explains the refusal.
+    if (annotation.diagramAnchor?.family === 'plannotator-diagram') {
       saveRecord((await inboxApi.saveMessageAnnotation(message.id, annotation)).annotation);
-      setLine(null);
       return true;
-    } catch (cause) {
-      if (annotation.diagramAnchor?.family === 'plannotator-diagram') throw cause; // Its editor keeps the words and explains the refusal.
-      const far = home ? linkedMachineFacts(home) : null;
-      if (far && annotation.type === AnnotationType.DELETION && cause instanceof InboxApiError && cause.status === 422) setLine(`${far.name} needs an update to delete words`);
-      else held.say(cause, 'The comment was not saved.');
-      return false;
     }
+    const refused = await saveMessageComment(thread.thread_id, message, annotation, records.some((record) => record.id === annotation.id));
+    if (!refused) return true;
+    const far = home ? linkedMachineFacts(home) : null;
+    if (far && annotation.type === AnnotationType.DELETION && refused.cause.status === 422) setLine(`${far.name} needs an update to delete words`);
+    else sayUnsaved(refused, held.say);
+    return refused.kept;
   };
   const edit = async (record: InboxAnnotationRecord, text: string) => {
     if (editUnsaved(record.id, { text })) return;
+    if (!record.live) return saveEdit(record, text);
     try {
-      const next = { ...annotationOf(record), text };
-      const saved = record.message
-        ? await inboxApi.saveMessageAnnotation(record.message_id, next)
-        : record.live
-          ? await inboxApi.saveLiveAnnotation(thread.thread_id, record.live.site_id, next)
-          : await inboxApi.saveAnnotation(record.attachment_id, record.version, next);
-      saveRecord(saved.annotation);
+      saveRecord((await inboxApi.saveLiveAnnotation(thread.thread_id, record.live.site_id, { ...annotationOf(record), text })).annotation);
       setLine(null);
     } catch (cause) {
       held.say(cause, 'The comment was not saved.');

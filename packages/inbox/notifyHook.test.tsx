@@ -754,7 +754,7 @@ describe.if(hasDom)('useInboxNotifications', () => {
   });
 
   test('every (re)connect of the event stream reports the permission as it is now, not as the stream URL says', async () => {
-    const posted: { window: string; permission: string }[] = [];
+    const posted: { window: string; permission: string; list?: string }[] = [];
     const realFetch = globalThis.fetch;
     const RealEventSource = (globalThis as Record<string, unknown>).EventSource;
     const sources: { url: string; listeners: Map<string, (event: Event) => void> }[] = [];
@@ -793,6 +793,16 @@ describe.if(hasDom)('useInboxNotifications', () => {
       });
       expect(posted.map((p) => p.permission)).toEqual(['granted']);
       expect(posted[0]!.window).toBe(tabs[0]!.windowReport().id);
+      // Grid opens: the stream is told the list this window shows from now on, once.
+      const { setListGrid } = await import('./listAsked');
+      expect(sources[0]!.url).not.toContain('grid');
+      posted.length = 0;
+      await act(async () => {
+        setListGrid(true);
+        await new Promise((resolve) => setTimeout(resolve, 0));
+      });
+      expect(posted.map((p) => p.list?.includes('grid=1'))).toEqual([true]);
+      setListGrid(false);
       stop();
     } finally {
       globalThis.fetch = realFetch;

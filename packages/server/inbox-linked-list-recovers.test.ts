@@ -10,7 +10,8 @@ import { cpSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { Client, StreamableHTTPClientTransport } from "@modelcontextprotocol/client";
-import { INBOX_BRIDGE_POLL_PATH, INBOX_SESSION_LIVE_MS } from "@plannotator/shared/inbox/connection";
+import { INBOX_BRIDGE_EVENT_PATH, INBOX_BRIDGE_POLL_PATH, INBOX_SESSION_LIVE_MS } from "@plannotator/shared/inbox/connection";
+import { listQuery } from "../inbox/earlyList";
 import { startInboxServer, type InboxServer, type InboxServerOptions } from "./inbox";
 import { createFakeAgents } from "../../tests/helpers/fake-agents";
 import { createAgentEnvironmentFor } from "./inbox-agents";
@@ -390,3 +391,61 @@ for (const how of ["an older copy of its folder put back by hand", "plannotator 
     await until("the next message", async () => (await count(desk.server, laptop.thread)) === 2);
   }, 60_000);
 }
+
+test("a turn on the linked computer: a window here hears which thread's steps moved and takes the list with it; a window there and this computer's link hear no echo", async () => {
+  const { desk, laptop } = await linkedPair();
+  const bridge = async (path: string, body: object) =>
+    void (await (await fetch(at(laptop.server) + path, { method: "POST", headers: { "Content-Type": "application/json", Authorization: `Bearer ${laptop.server.token}` }, body: JSON.stringify({ host: agent.host, ...body }) })).text());
+  const turn = (session: string, busy: boolean) => bridge(INBOX_BRIDGE_EVENT_PATH, { session, type: "state", busy });
+  const abort = new AbortController();
+  cleanups.push(() => abort.abort());
+  const frames: Json[] = [];
+  const listen = async (server: InboxServer, query: string, into: Json[], event = "deliveries") => {
+    const stream = await fetch(`${at(server)}/api/inbox/events?${query}`, { signal: abort.signal, headers: { "Sec-Fetch-Site": "same-origin" } });
+    void (async () => {
+      let text = "";
+      const decoder = new TextDecoder();
+      for await (const chunk of stream.body as unknown as AsyncIterable<Uint8Array>) {
+        text += decoder.decode(chunk, { stream: true });
+        for (let cut = text.indexOf("\n\n"); cut >= 0; cut = text.indexOf("\n\n")) {
+          const [head, data] = text.slice(0, cut).split("\ndata: ");
+          if (head === `event: ${event}` && data) into.push(JSON.parse(data));
+          text = text.slice(cut + 2);
+        }
+      }
+    })().catch(() => {});
+  };
+  await bridge(INBOX_BRIDGE_POLL_PATH, { session: agent.session, waitMs: 0, busy: true });
+  await bridge(INBOX_BRIDGE_POLL_PATH, { session: "ses_other", waitMs: 0, busy: true });
+  laptop.server.store.setThreadSteps({ thread_id: laptop.thread, agent, steps: [{ step: "Fix it", status: "doing" }] });
+  const [machine] = (await get(desk.server, "threads?machines=1&archived=exclude")).sections.flatMap((section: Json) => section.threads).filter((row: Json) => row.thread_id === laptop.thread).map((row: Json) => row.machine);
+  const steps = async () => (await (await fetch(`${at(desk.server)}/api/inbox/m/${machine}/threads/${laptop.thread}/steps`, { headers: { "Sec-Fetch-Site": "same-origin" } })).json()) as Json;
+  await until("the steps through the link", async () => (await steps()).steps?.[0]?.presence === "working");
+  const list = (await steps()).steps[0].id;
+  await listen(desk.server, `window=win_desk00000000&machines=1&list_agents=1&list=${encodeURIComponent(listQuery(false))}`, frames);
+  const echo: Json[] = [];
+  await listen(desk.server, "deliveries=1&moved=1", echo);
+  await Bun.sleep(1_500);
+  frames.length = echo.length = 0;
+
+  await turn(agent.session, false);
+  await until("the turn's end", () => frames.some((frame) => frame.steps?.[laptop.thread]?.[list] === "idle"));
+  expect(frames.at(-1)!.list.asked).toBe(listQuery(false));
+
+  await Bun.sleep(1_200);
+  frames.length = 0;
+  await turn("ses_other", false);
+  await until("another agent's turn", () => frames.length > 0);
+  await Bun.sleep(300);
+  // Named, and not this thread: a window showing it reads nothing.
+  for (const frame of frames) expect(frame).toMatchObject({ runs: [], steps: {} });
+  expect(echo).toEqual([]);
+
+  // Its messages bring the merged list the same way.
+  const news: Json[] = [];
+  await listen(desk.server, `window=win_news00000000&machines=1&list=${encodeURIComponent(listQuery(false))}`, news, "machines");
+  await until("the snapshot", () => news.length === 1);
+  expect(news[0]!.list).toBeUndefined();
+  laptop.server.store.sendMessage({ project_id: laptop.project, author: agent, body: "News from there", reply_to: laptop.thread });
+  await until("the list with it", () => news.some((frame) => frame.list?.delta?.rows.some((row: Json) => row.thread_id === laptop.thread && row.message_count === 2)));
+}, 40_000);

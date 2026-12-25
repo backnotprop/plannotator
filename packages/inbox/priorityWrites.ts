@@ -23,12 +23,12 @@ interface PriorityHost {
 }
 
 export function priorityWrites({ rowOf, showError, showToast, dismissToast, afterWrite, say, armSlide, setShown, shownRef, routeRef, latestRef, listCovered, sortPriority }: PriorityHost) {
-  const setPriority = async (row: Pick<InboxListRow, 'thread_id' | 'subject'>, on: boolean) => {
+  const clearRanking = async (row: Pick<InboxListRow, 'thread_id' | 'subject'>) => {
     const threadId = row.thread_id;
     const subject = row.subject ?? '(no subject)';
     let before: InboxPriorityBefore;
     try {
-      ({ before } = await inboxApi.priority(threadId, on));
+      ({ before } = await inboxApi.priority(threadId, false));
     } catch (cause) {
       showError(cause);
       return;
@@ -36,23 +36,13 @@ export function priorityWrites({ rowOf, showError, showToast, dismissToast, afte
     await afterWrite([threadId]);
     const drawnBefore = movePriorityRow(threadId);
     sortPriority();
-    if (on) {
-      showToast({
-        icon: 'check',
-        lead: 'Added to Priority',
-        detail: `“${subject}”`,
-        speech: `Added “${subject}” to Priority.`,
-        onUndo: () => void undoPriority(threadId, before, drawnBefore, 'Removed from Priority again.'),
-      });
-      return;
-    }
     const now = rowOf(threadId);
     const stays = now !== undefined && waitsInPriority(now);
     showToast({
       icon: 'check',
-      lead: stays ? 'Back in its usual place' : 'Removed from Priority',
+      lead: stays ? 'Back in its usual place' : 'Ranking cleared',
       detail: `“${subject}”`,
-      speech: stays ? `“${subject}” is back in its usual place.` : `Removed “${subject}” from Priority.`,
+      speech: stays ? `“${subject}” is back in its usual place.` : `Ranking of “${subject}” cleared.`,
       onUndo: () => void undoPriority(threadId, before, drawnBefore, 'Back in Priority.'),
     });
   };
@@ -93,5 +83,5 @@ export function priorityWrites({ rowOf, showError, showToast, dismissToast, afte
     await afterWrite([threadId]);
     movePriorityRow(threadId);
   };
-  return { setPriority, restorePriority };
+  return { clearRanking, restorePriority };
 }

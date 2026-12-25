@@ -62,7 +62,7 @@ function file(id: string, extra: Partial<InboxAttachmentState> = {}): InboxAttac
 
 const view = (attachment: InboxAttachmentState): AttachmentView => ({ serverSession: 's', attachment, version: 'current', text: '# Spec\n', html: null, content_sha256: SENT });
 /** The header as AttachmentPane mounts it for the file on screen. */
-const head = (attachment: InboxAttachmentState) => approvalParts({ attachment, version: 'current', view: view(attachment), records: [], projectRoot: '/work/harbor', readOnly: false }, false).head;
+const head = (attachment: InboxAttachmentState) => approvalParts({ thread: null, attachment, version: 'current', view: view(attachment), records: [], projectRoot: '/work/harbor', readOnly: false }, false).head;
 const answered = () => {
   inboxApi.reply = (async () => ({ reply: { id: 'msg_reply' }, questions: [], replayed: false })) as unknown as typeof inboxApi.reply;
 };
