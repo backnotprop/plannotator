@@ -15,7 +15,7 @@ import { HostMark as UiHostMark, Icon } from '@plannotator/ui/components/inbox-t
 import { isScriptAuthor } from './scriptAuthor';
 import { type AgentPlace, AgentPlaceBadge, ListPlaces, useAgentPlace } from './agents/placeMark';
 import { useContext, memo, type CSSProperties, type ReactNode } from 'react';
-import { listedRexMark, RexMark, rexMarkWords, useListRexMarks, useRexMarkOf, type ShownMark } from './agents/rexMark';
+import { RexMark, rexMarkWords, useRexMarkOf, type ShownMark } from './agents/rexMark';
 import { RowTip } from './components/RowTip';
 import { ProjectFaceMark, shownAgentFace, useShownAgentFace } from './agents/projectFace';
 import { agentFaceOf, agentTakesTiles } from './agents/agentFaces';
@@ -34,21 +34,20 @@ export * from '@plannotator/ui/components/inbox-thread/icons';
  * icons "From the project name", its project's tile (agents/projectFace.tsx).
  */
 export function HostMark(asked: HostMarkProps) {
-  // In a list's rows: the agents' marks, their faces, the Oh My Pi sessions and the Rows look, heard once for every row
-  // (rowParts.tsx `ListRows`).
+  // In a list's rows: the agents' faces, the Oh My Pi sessions and the Rows look, heard once for every row (rowParts.tsx
+  // `ListRows`), and no status mark.
   const places = useContext(ListPlaces);
-  const marks = useListRexMarks();
   const given = useGivenRowMarks();
   const faces = useListAgentFaces();
   const omp = useListOhMyPi();
-  if (!places || !marks || !given || faces === null || !omp) return <OwnHostMark {...asked} />;
+  if (!places || !given || faces === null || !omp) return <OwnHostMark {...asked} />;
   // A `pi` session that runs in Oh My Pi draws Oh My Pi's mark (agents/ohMyPiMark.ts).
   const props = { ...asked, host: listedMarkHost(omp, asked.host, asked.agent) };
   // `useShownAgentFace`, read as the icon draws: the list draws its icons again when any face changes.
   const { agent } = props;
   const kept = agentFaceOf(agent);
   const face = agent ? shownAgentFace(kept, given.projectIcons && agentTakesTiles(agent)) : kept;
-  return <ListedHostMark {...props} place={asked.place ?? (agent ? places.get(agent) : undefined)} rex={asked.noStatus ? null : listedRexMark(marks, agent)} face={face} />;
+  return <ListedHostMark {...props} place={asked.place ?? (agent ? places.get(agent) : undefined)} face={face} />;
 }
 
 /**
@@ -60,11 +59,11 @@ export function HostMark(asked: HostMarkProps) {
 type HostMarkProps = { place?: AgentPlace | null; host: string | null | undefined; big?: boolean; agent?: string | null; script?: boolean; noStatus?: boolean; tip?: boolean };
 
 /**
- * A list icon drawn from its own mark and face: when any agent's mark or face changes, every icon above reads the list's
- * values again, but only an icon whose own mark (one shared object per mark, agents/rexMark.tsx) or face changed draws.
+ * A list icon drawn from its own face: when any agent's face changes, every icon above reads the list's values again,
+ * but only an icon whose own face changed draws.
  */
-const ListedHostMark = memo(function ListedHostMark({ rex, face, ...props }: HostMarkProps & { rex: ShownMark | null; face: AgentFace }) {
-  return drawHostMark(props, rex, face);
+const ListedHostMark = memo(function ListedHostMark({ face, ...props }: HostMarkProps & { face: AgentFace }) {
+  return drawHostMark(props, null, face);
 });
 
 function OwnHostMark({ host: asked, big, agent, script, noStatus, tip, place }: HostMarkProps) {

@@ -3,7 +3,7 @@ import { cloneElement, memo, useContext, useRef, type ReactElement, type Ref } f
 import type { InboxListRow, InboxParticipant } from '@plannotator/core/inbox-types';
 import { inboxMarkHost } from '@plannotator/core/agents';
 import { HostMark } from '../icons';
-import { listedRexMark, rexMarkWords, useListRexMarks, useRowRexMarks } from '../agents/rexMark';
+import { listedRexMark, rexMarkWords, useRowRexMarks } from '../agents/rexMark';
 import { labelOf, shortLabel, useSessionLabels, type SessionLabels } from '../sessionLabels';
 import { agentName } from '../tags';
 import { RowTip } from './RowTip';
@@ -130,8 +130,7 @@ function groupState(g: RowAgentGroup, marks: ReadonlyMap<string, string>): strin
 }
 
 /**
- * The marks this row's sessions carry, from the list's (`useListRexMarks`), as one string: '' with none. The tiles
- * draw again only when it changes, so one agent's mark changing draws only its own rows' tiles.
+ * The marks these tiles' sessions carry, as one string: '' with none.
  */
 function rowMarksSaid(marks: ReadonlyMap<string, string> | null, { participants, agent, script }: RowAgentsProps): string {
   if (!marks || marks.size === 0 || script) return '';
@@ -169,22 +168,21 @@ type RowAgentsProps = {
   /** Its row's badge card shows on keyboard focus (RowBadge.tsx), so the tiles' tooltip does not. */
   card?: boolean;
 };
-type ListedProps = RowAgentsProps & { labels: SessionLabels; said: string; places: AgentPlaces | null };
+type ListedProps = RowAgentsProps & { labels: SessionLabels; places: AgentPlaces | null };
 
 /**
- * In a list's rows the labels and status marks are the list's, read once for every row (RowSlot.tsx `RowSlotNames`,
- * agents/rexMark.tsx `ListRexMarksScope`): a store subscription in each of the ~2,200 rows a large Inbox mounts was
- * four closures and a listener per row. The tiles draw again only when their own sessions' marks change.
+ * In a list's rows the labels are the list's, read once for every row (RowSlot.tsx `RowSlotNames`): a store
+ * subscription in each of the ~2,200 rows a large Inbox mounts was four closures and a listener per row. The rows show
+ * no status mark and say none.
  */
 export function RowAgents(props: RowAgentsProps) {
   const labels = useListSessionLabels();
   const places = useContext(ListPlaces);
-  const said = rowMarksSaid(useListRexMarks(), props);
-  return labels ? <ListedRowAgents {...props} labels={labels} said={said} places={places} /> : <OwnRowAgents {...props} />;
+  return labels ? <ListedRowAgents {...props} labels={labels} places={places} /> : <OwnRowAgents {...props} />;
 }
 
-const ListedRowAgents = memo(function ListedRowAgents({ labels, said, places, ...props }: ListedProps) {
-  return drawRowAgents(props, labels, said, places);
+const ListedRowAgents = memo(function ListedRowAgents({ labels, places, ...props }: ListedProps) {
+  return drawRowAgents(props, labels, '', places);
 });
 
 /** Tiles drawn outside a list (a thread's header, a post's ending): they read the labels and marks themselves. */
@@ -259,12 +257,11 @@ export function rowAgentTiles(groups: readonly RowAgentGroup[]): { shown: readon
 export function RowAgentTiles(props: RowAgentsProps) {
   const labels = useListSessionLabels();
   const places = useContext(ListPlaces);
-  const said = rowMarksSaid(useListRexMarks(), props);
-  return labels ? <ListedRowAgentTiles {...props} labels={labels} said={said} places={places} /> : <OwnRowAgentTiles {...props} />;
+  return labels ? <ListedRowAgentTiles {...props} labels={labels} places={places} /> : <OwnRowAgentTiles {...props} />;
 }
 
-const ListedRowAgentTiles = memo(function ListedRowAgentTiles({ labels, said, places, ...props }: ListedProps) {
-  return drawRowAgentTiles(props, labels, said, places);
+const ListedRowAgentTiles = memo(function ListedRowAgentTiles({ labels, places, ...props }: ListedProps) {
+  return drawRowAgentTiles(props, labels, '', places);
 });
 
 function OwnRowAgentTiles(props: RowAgentsProps) {

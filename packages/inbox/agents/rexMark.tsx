@@ -6,7 +6,7 @@
  * Inbox knows (`status_mark`: working, or waiting on you in the Inbox or in the agent); a fresh Rex record wins. With
  * neither the icon is exactly today's.
  *
- * One component for every icon of an agent: `HostMark` (icons.tsx) draws it inside the icon's own box, and the
+ * A thread list's rows draw none (the owner, 2026-12-25). One component for every other icon of an agent: `HostMark` (icons.tsx) draws it inside the icon's own box, and the
  * sidebar's animated mark (AgentMark.tsx) beside its face. The state's words are the mark's `aria-label`. Pointed at,
  * the sidebar's mark says them in its own tooltip (its face opens the face picker); anywhere else the whole icon is
  * one target whose tooltip names the agent and its state (icons.tsx), or the row's agent tiles' one tooltip does
@@ -22,7 +22,7 @@
  * and every waiting mark moves to the pile's outer corner, the first at the last tile's, each next one a step to its
  * left, clear of a "+N" chip. Done, idle and error marks stay on their own tile. Status never changes layout.
  */
-import { createContext, useContext, useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore, type ReactNode } from 'react';
+import { useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore } from 'react';
 import type { InboxAgent, InboxAgentsGroup, InboxRexMark } from '@plannotator/core/inbox-types';
 import { inboxAgentsNow } from '../agentsList';
 import { agentStatusOn, subscribeAgentStatus } from './agentStatus';
@@ -144,52 +144,12 @@ function rowRexMarks(): ReadonlyMap<string, string> {
   return keys;
 }
 
-/**
- * The marks a thread-list row shows: `rowRexMarks` without any `working` one (owner, thread
- * msg_01MACS2ES8F5P60FXETG61R4WH). The working mark is per-agent, not per-thread, so one working agent would spin on
- * every row it owns, saying nothing about any one thread; there is no "working in thread X" to draw, so a list row
- * draws none. Its waiting, done, idle and error marks stay, and an agent's own icon (the sidebar's Agents list, a
- * thread's header) still shows working. Derived from `rowRexMarks`, so a list redraws only when a shown mark changes,
- * and the same map object while no `working` is present (nothing to drop).
- */
-let listMarks: { from: ReadonlyMap<string, string>; keys: ReadonlyMap<string, string> } | null = null;
-function listRexMarks(): ReadonlyMap<string, string> {
-  const marks = rowRexMarks();
-  if (listMarks?.from === marks) return listMarks.keys;
-  let keys = marks;
-  for (const key of marks.values()) {
-    if (!key.startsWith('working|')) continue;
-    const kept = new Map<string, string>();
-    for (const [id, k] of marks) if (!k.startsWith('working|')) kept.set(id, k);
-    keys = kept;
-    break;
-  }
-  listMarks = { from: marks, keys };
-  return keys;
-}
-
-const ListRexMarks = createContext<ReadonlyMap<string, string> | null>(null);
-
-/**
- * Around a list's rows (rowParts.tsx `ListRows`): the agents' marks read once for every row's icon. A list mounts every
- * row of its open groups (about 2,200 on a large Inbox); each icon's own subscription was two listeners per row.
- */
-export function ListRexMarksScope({ children }: { children: ReactNode }) {
-  const keys = useSyncExternalStore(subscribeAgentStatus, listRexMarks, listRexMarks);
-  return <ListRexMarks.Provider value={keys}>{children}</ListRexMarks.Provider>;
-}
-
-/** The list's marks (`ListRexMarksScope`); null outside a list's rows, where an icon reads its own (`useRexMarkOf`). */
-export function useListRexMarks(): ReadonlyMap<string, string> | null {
-  return useContext(ListRexMarks);
-}
-
 /** The marks a row's icons show (`rowRexMarks`), read by tiles drawn outside a list (a thread's header). */
 export function useRowRexMarks(): ReadonlyMap<string, string> {
   return useSyncExternalStore(subscribeAgentStatus, rowRexMarks, rowRexMarks);
 }
 
-/** An icon's mark from the list's marks: what `useRexMarkOf(agent)` reads. */
+/** An icon's mark from given marks: what `useRexMarkOf(agent)` reads. */
 export function listedRexMark(marks: ReadonlyMap<string, string>, agent: string | null | undefined): ShownMark | null {
   return agent ? sharedMark(marks.get(agent) ?? '') : null;
 }
