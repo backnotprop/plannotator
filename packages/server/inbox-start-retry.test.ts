@@ -66,18 +66,33 @@ test("a failure no pause mends is never due, also after a restart, until its acc
   expect([retries.due("a"), retries.due("b")]).toEqual([true, false]);
 });
 
-test("a conversation not found is believed at the second try in a row, also over a restart; another failure between them starts it over", () => {
+test("a conversation not found is remembered over a restart until another failure, or until it was there", () => {
+  const { inbox } = world();
+  const first = inbox();
+  first.begins("a", "msg_1");
+  first.failed("a", "none", "lost");
+  first.begins("a", "msg_1");
+  expect(inbox().of("a")!.lost).toBeNumber();
+  first.found("a");
+  expect(inbox().of("a")!.lost).toBeUndefined();
+  first.failed("a", "none", "lost");
+  first.failed("a", "late", "passes");
+  expect(inbox().of("a")!.lost).toBeUndefined();
+});
+
+test("a conversation not found twice within two minutes is not believed lost: the first time counts, over a restart too", () => {
   const { clock, inbox } = world();
-  let retries = inbox();
-  const tries = (...hows: ("lost" | "passes")[]) =>
-    hows.map((how) => {
-      retries.begins("a", "msg_1");
-      retries.failed("a", how, how);
-      retries = inbox();
-      clock.at += 2 * START_RETRY_MAX_MS;
-      return retries.due("a");
-    });
-  expect(tries("lost", "passes", "lost", "lost")).toEqual([true, true, true, false]);
+  const retries = inbox();
+  const none = () => (retries.begins("a", "msg_1"), retries.failed("a", "none", "lost"));
+  none();
+  clock.at += 30_000;
+  expect(retries.lostLong("a")).toBe(false);
+  none();
+  clock.at += 60_000;
+  expect(retries.lostLong("a")).toBe(false);
+  expect(retries.due("a")).toBe(false);
+  clock.at += 30_000;
+  expect([retries.lostLong("a"), inbox().lostLong("a")]).toEqual([true, true]);
 });
 
 test("a clock set back never makes a pause longer than an hour", () => {

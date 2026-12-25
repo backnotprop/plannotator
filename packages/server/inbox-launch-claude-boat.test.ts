@@ -591,6 +591,48 @@ for (const answers of [1, 0]) {
   }, 60_000);
 }
 
+for (const back of [true, false]) {
+  test(`a limit refused a message and the conversation is not found, in a home that may not be filled yet: ${back ? "there at the next try, it goes on" : "a new one begins only at the second try, and is told the message"}`, async () => {
+    let ahead = 0;
+    const w = await claudeWorld({ onBoat: true, cleanup: push, now: () => Date.now() + ahead });
+    const [first, session] = await (async () => {
+      const root = w.begin("Fix the build.");
+      await answered(w, root.id, 1);
+      await idle(w, root.id);
+      w.set({ limit: { text: LIMIT, keeps: true } });
+      reply(w, root.id, "And the lint.");
+      await refusedByLimit(w, root.id);
+      return [root, sessionOf(w, root.id)] as const;
+    })();
+    w.set({});
+    const [id, machine] = [...w.boat.machines][0]!;
+    Object.defineProperty(machine, "hydrated", { get: () => undefined, set: () => {} });
+    const kept = join(machine.home, ".fake-claude", session);
+    w.boat.sleepLost(id);
+    renameSync(kept, `${kept}.away`);
+    await Bun.sleep(300);
+    ahead += 5 * 60_000;
+    await pressTryAgain(w, first.launch!.id);
+    await until("the failure", async () => (w.look(), (await runOf(w, first.id))?.state === "failed"));
+    expect(startsOn(w, "--session-id")).toEqual([session]);
+    if (back) renameSync(`${kept}.away`, kept);
+    ahead += 5 * 60_000;
+    // The words themselves are the store's and the bridge's: whether the new one is told to read the thread first.
+    const told: boolean[] = [];
+    const lint = () => w.store.threadMessageIds(first.id).map((id) => w.store.message(id)!).find((m) => m.body === "And the lint." && m.to?.session !== session);
+    w.store.subscribe(() => void (told.length === 0 && lint() && told.push(w.store.continuesThread(lint()!))));
+    await pressTryAgain(w, first.launch!.id).catch(() => {});
+    await until("the answer", () => (w.look(), threadOf(w, first.id).filter((m) => m.body.startsWith("Done:")).length >= 2), 40_000);
+    await idle(w, first.id);
+    const now = sessionOf(w, first.id);
+    expect(startsOn(w, "--session-id")).toEqual(back ? [session] : [session, now]);
+    expect(w.store.message(first.id)!.launch!.lost_sessions).toEqual(back ? undefined : [session]);
+    expect(timesTold(w, "And the lint.")).toBe(back ? 1 : 2);
+    if (back) expect(now).toBe(session);
+    else expect(told).toEqual([true]);
+  }, 90_000);
+}
+
 test("a new message while its login's limit is waited for goes in at once, on a new process, and a refused one that was not kept with it", async () => {
   for (const keeps of [true, false]) {
     const w = await claudeWorld({ onBoat: true, cleanup: push });
@@ -1017,30 +1059,84 @@ test("an archived thread's agent is not tried by the clock; unarchived, it goes 
   expect(timesTold(w, "Are you there?")).toBe(1);
 }, 90_000);
 
-test("no conversation there: believed at once where boat said the home was filled, else only at the second failure in a row", async () => {
-  for (const filled of [true, false]) {
-    let ahead = 0;
-    const w = await claudeWorld({ onBoat: true, cleanup: push, now: () => Date.now() + ahead });
-    const first = w.begin();
-    await answered(w, first.id, 1);
-    await idle(w, first.id);
-    const [id, machine] = [...w.boat.machines][0]!;
-    // A boat that says nothing of the home.
-    if (!filled) Object.defineProperty(machine, "hydrated", { get: () => undefined, set: () => {} });
-    w.boat.sleepLost(id);
-    rmSync(join(machine.home, ".fake-claude", sessionOf(w, first.id)));
-    await Bun.sleep(300);
-    ahead += 5 * 60_000;
-    reply(w, first.id, "Are you there?");
-    await until("the failure", async () => (w.look(), (await runOf(w, first.id))?.state === "failed"));
-    const tried = startsOn(w, "--resume").length;
-    for (let i = 0; i < 4; i++) {
-      ahead += 2 * 60 * 60_000;
-      for (let j = 0; j < 40; j++) w.look(), await Bun.sleep(30);
+/** An idle agent whose machine fell asleep and has its conversation no more; `filled`: boat says the machine's home was filled. */
+const goneConversation = async (filled: boolean) => {
+  let ahead = 0;
+  const w = await claudeWorld({ onBoat: true, cleanup: push, now: () => Date.now() + ahead });
+  const first = w.begin();
+  await answered(w, first.id, 1);
+  await idle(w, first.id);
+  const [id, machine] = [...w.boat.machines][0]!;
+  if (!filled) Object.defineProperty(machine, "hydrated", { get: () => undefined, set: () => {} });
+  const old = sessionOf(w, first.id);
+  const kept = join(machine.home, ".fake-claude", old);
+  w.boat.sleepLost(id);
+  renameSync(kept, `${kept}.away`);
+  await Bun.sleep(300);
+  ahead += 5 * 60_000;
+  return { w, first, old, back: () => renameSync(`${kept}.away`, kept), later: (ms: number) => void (ahead += ms) };
+};
+
+for (const filled of [true, false]) {
+  test(`the conversation is gone from its machine (${filled ? "boat filled its home" : "believed at the second try"}): a new one takes the thread, and what waits goes in once, in order`, async () => {
+    const { w, first, old, later } = await goneConversation(filled);
+    reply(w, first.id, "First words.");
+    if (!filled) {
+      await until("the first failure", async () => (w.look(), (await runOf(w, first.id))?.state === "failed"));
+      expect(sessionOf(w, first.id)).toBe(old);
     }
-    expect(startsOn(w, "--resume").length - tried).toBe(filled ? 0 : 1);
-  }
+    w.store.sendReply(first.id, { idempotency_key: `reply-${++replies}`, words: "Second words." });
+    later(5 * 60_000);
+    await until("both", () => (w.look(), !!delivered(w, first.id, "First words.") && !!delivered(w, first.id, "Second words.")));
+    await idle(w, first.id);
+    const now = sessionOf(w, first.id);
+    expect(now).not.toBe(old);
+    expect(w.store.message(first.id)!.launch!.lost_sessions).toEqual([old]);
+    expect(startsOn(w, "--session-id")).toEqual([old, now]);
+    expect(w.boat.machines.size).toBe(1);
+    // An answer to what the old one wrote reaches the new one.
+    const wrote = w.store.threadMessageIds(first.id).map((id) => w.store.message(id)!).find((m) => m.author.kind === "agent" && m.author.session === old)!;
+    reply(w, wrote.id, "Third words.");
+    await until("the third", () => (w.look(), timesTold(w, "Third words.") > 0));
+    await idle(w, first.id);
+    expect(["First words.", "Second words.", "Third words."].map((words) => timesTold(w, words))).toEqual([1, 1, 1]);
+    const told = w.stream.turns().map((t) => t.text).join("\n");
+    expect(told.indexOf("First words.")).toBeLessThan(told.indexOf("Second words."));
+    expect(w.stream.turns().filter((t) => /(First|Second|Third) words/.test(t.text)).every((t) => t.session === now)).toBe(true);
+  }, 90_000);
+}
+
+test("a conversation not found once and there at the next try is kept: the same one goes on", async () => {
+  const { w, first, old, back, later } = await goneConversation(false);
+  reply(w, first.id, "Are you there?");
+  await until("the failure", async () => (w.look(), (await runOf(w, first.id))?.state === "failed"));
+  back();
+  later(5 * 60_000);
+  // A start after one that found none waits 15 seconds for the same answer.
+  await until("it went in", () => (w.look(), !!delivered(w, first.id, "Are you there?")), 40_000);
+  expect(sessionOf(w, first.id)).toBe(old);
+  expect(startsOn(w, "--session-id")).toEqual([old]);
+  expect(timesTold(w, "Are you there?")).toBe(1);
 }, 90_000);
+
+test("two messages within a minute while the home still fills: the conversation is kept, and both go in once", async () => {
+  const { w, first, old, back, later } = await goneConversation(false);
+  const failed = (text: string) => until(text, async () => (w.look(), (await runOf(w, first.id))?.state === "failed"), 40_000);
+  reply(w, first.id, "First words.");
+  await failed("the first failure");
+  const tries = startsOn(w, "--resume").length;
+  later(20_000);
+  w.store.sendReply(first.id, { idempotency_key: `reply-${++replies}`, words: "Second words." });
+  await until("the second try", () => (w.look(), startsOn(w, "--resume").length > tries), 40_000);
+  await failed("the second failure");
+  expect(startsOn(w, "--session-id")).toEqual([old]);
+  back();
+  later(10 * 60_000);
+  await until("both", () => (w.look(), !!delivered(w, first.id, "First words.") && !!delivered(w, first.id, "Second words.")), 40_000);
+  expect(sessionOf(w, first.id)).toBe(old);
+  expect(startsOn(w, "--session-id")).toEqual([old]);
+  expect([timesTold(w, "First words."), timesTold(w, "Second words.")]).toEqual([1, 1]);
+}, 150_000);
 
 test("the person's Stop holds an agent whose start failed: it is not tried again", async () => {
   const { w, first, failed, looks, resumes, later, wakes } = await lostAgent();

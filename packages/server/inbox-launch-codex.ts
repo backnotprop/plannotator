@@ -61,7 +61,7 @@ export const CODEX_SIGNED_OUT = "Codex isn't signed in. Run codex login in Termi
 /** On boat the sign-in is the person's boat account's, which boat puts on each of their machines. */
 export const CODEX_SIGNED_OUT_ON_BOAT = "Codex isn't signed in on boat. Sign in to ChatGPT under Agents & Proxying on boat.dev, then try again.";
 /** Codex's refusal to resume a thread whose rollout it does not have. */
-type StartCode = "failed" | "lasting" | "lost";
+type StartCode = "failed" | "lasting" | "lost" | "gone";
 const NO_THREAD = /no rollout found|thread not found/i;
 /** The run line's cause when another Codex holds the thread (Codex's "active writer" refusal). */
 export const CODEX_HELD_ELSEWHERE = "This Codex thread is open in another Codex. Quit it there, then try again.";
@@ -1141,7 +1141,7 @@ export function createCodexLaunchHost(
     } catch (error) {
       const message = error instanceof Error ? error.message : String(error);
       if (/active writer/i.test(message)) return await fail(CODEX_HELD_ELSEWHERE);
-      return await fail(p.exited ? "" : message, !!seat && NO_THREAD.test(message) ? (seat.filled ? "lasting" : "lost") : "failed");
+      return await fail(p.exited ? "" : message, !!seat && NO_THREAD.test(message) ? (seat.filled ? "gone" : "lost") : "failed");
     }
   };
 

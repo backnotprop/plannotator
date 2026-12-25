@@ -60,7 +60,7 @@ export const CLAUDE_BOAT_MCP_SERVER = "plannotator";
  */
 const ALLOWED = [`mcp__${CLAUDE_BOAT_MCP_SERVER}`, "Read(~/.plannotator/files/**)"];
 /** How long a start waits for the process to fail at once (a flag refused, a session id taken) before it is started. */
-type StartCode = "failed" | "lasting" | "lost";
+type StartCode = "failed" | "lasting" | "lost" | "gone";
 const START_SETTLE_MS = 300;
 /** The same for one whose last process found no conversation there, after that wait: so its next is known to have failed. */
 const LOST_SETTLE_MS = 15_000;
@@ -338,6 +338,17 @@ export function createClaudeBoatLaunchHost(ctx: LaunchHostContext) {
   const refusedItems = (launchId: string, p: ClaudeProcess | undefined): string[] => [
     ...new Set([...(p?.unanswered ?? []), ...(threads?.rootOf(launchId)?.launch?.limit_pause?.items ?? []).map((item) => item.id)]),
   ];
+  /** Its first message was refused and it wrote nothing: it had no conversation to lose, and begins under its own id. */
+  const neverBegan = (launch: InboxLaunchRecord, p: ClaudeProcess | undefined): boolean => {
+    const root = threads?.rootOf(launch.id);
+    const pause = root?.launch?.limit_pause;
+    if (!root || ![...(p?.unanswered ?? []), ...(pause && pause.phase !== "cancelled" ? pause.items.map((item) => item.id) : [])].includes(root.id)) return false;
+    const { store } = threads!;
+    return !store.threadMessageIds(root.thread_id).some((id) => {
+      const author = store.message(id)?.author;
+      return author?.kind === "agent" && author.session === launch.session_ref;
+    });
+  };
   /** Its login has no room and nothing runs on it: a process started now has the login boat has now. */
   const spent = (p: ClaudeProcess): boolean => p.failed?.limit === true && !p.turn && p.pending.size === 0 && p.background === 0;
   const write = (p: ClaudeProcess, message: Json): boolean => writeToChild(p.child.stdin, `${JSON.stringify(message)}\n`);
@@ -653,9 +664,8 @@ export function createClaudeBoatLaunchHost(ctx: LaunchHostContext) {
       filled = seat.filled;
       refused = resume ? refusedItems(launch.id, was) : [];
       if (refused.length > 0) {
-        // Claude Code itself said there is none: its first message was refused before one was kept.
-        if (lostBefore) resume = false;
-        const has = resume ? ((await asks(seat, ["sh", "-c", HAS_MESSAGES, "sh", session, ...refused])) ?? "").trim().split("\n") : ["ok"];
+        if (lostBefore && filled && neverBegan(launch, was)) resume = false;
+        const has = (resume ? ((await asks(seat, ["sh", "-c", HAS_MESSAGES, "sh", session, ...refused])) ?? "") : "ok").trim().split("\n");
         if (has.at(-1) === "ok") missing = refused.filter((id) => !has.includes(id));
       }
       if (check && (await stillRefused(seat))) return { ok: false, text: SIGN_IN_STILL_REFUSED, later: true };
@@ -672,9 +682,9 @@ export function createClaudeBoatLaunchHost(ctx: LaunchHostContext) {
     // A refusal comes at once (a flag, a session id in use, no such session to resume).
     const code = await Promise.race([p.ended, Bun.sleep(resume && lostBefore ? LOST_SETTLE_MS : START_SETTLE_MS).then(() => null)]);
     if (code !== null) {
-      if (resume && NO_CONVERSATION.test(p.stderr) && refusedItems(launch.id, p).length > 0) return spawnClaude(launch, session, true, check);
+      if (resume && filled && NO_CONVERSATION.test(p.stderr) && neverBegan(launch, p)) return spawnClaude(launch, session, true, check);
       const said = p.stderr.trim().split("\n").filter(Boolean).at(-1)?.slice(0, 300);
-      return { ok: false, text: said || `claude exited with code ${code}.`, ...(NO_CONVERSATION.test(p.stderr) ? { code: filled ? ("lasting" as const) : ("lost" as const) } : {}) };
+      return { ok: false, text: said || `claude exited with code ${code}.`, ...(NO_CONVERSATION.test(p.stderr) ? { code: filled ? ("gone" as const) : ("lost" as const) } : {}) };
     }
     ctx.startLog(launch.id, `claude -p (stream-json) on boat, ${resume ? "resumed" : "new"} session ${session}${launch.model ? `, model ${launch.model}` : ""}${launch.effort ? `, effort ${launch.effort}` : ""}`);
     return { ok: true, p };

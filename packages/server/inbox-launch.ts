@@ -1322,7 +1322,7 @@ export function createInboxLaunch(options: {
   const launchedRootOf = (threadId: string, session: string | null | undefined): InboxMessage | null => {
     if (!session) return null;
     const run = store.scheduledRunOf(threadId);
-    return [...launchesOf(threadId), ...(run ? [run] : [])].filter((m) => !m.launch!.deleted_at && inboxLaunchedSession(m) === session).at(-1) ?? null;
+    return [...launchesOf(threadId), ...(run ? [run] : [])].filter((m) => !m.launch!.deleted_at && (inboxLaunchedSession(m) === session || m.launch!.lost_sessions?.includes(session))).at(-1) ?? null;
   };
 
   /** Whether a launched root's session has reached the Inbox: polled, called a tool, or wrote in the thread. */
@@ -1870,7 +1870,7 @@ export function createInboxLaunch(options: {
     const session = launch.session_ref!;
     const resumed = await host.resume(launch);
     startLog(launch.id, `resume ${session}: exit ${resumed.exitCode}\n${resumed.text}`);
-    return resumed.failure ? { ok: false, code: resumed.failure.code === "lasting" || resumed.failure.code === "lost" ? "failed" : resumed.failure.code, text: resumed.failure.text } : { ok: true, session, ref: session, ...(resumed.notFull ? { notFull: true as const } : {}) };
+    return resumed.failure ? { ok: false, code: resumed.failure.code === "untrusted" ? "untrusted" : "failed", text: resumed.failure.text } : { ok: true, session, ref: session, ...(resumed.notFull ? { notFull: true as const } : {}) };
   };
 
   /** The name a launch's agent starts under: its thread's (a reply's launch takes its thread's name). */
@@ -2263,6 +2263,32 @@ ${result.text}`);
     log(`Inbox launch ${root.launch!.id}: its session goes on as ${to} (was ${from})`);
   };
 
+  /**
+   * The session again, or, once its conversation is known to be gone from its boat machine, a new one in its place: the
+   * same launch (agent, folder, settings, machine), and what waits goes to it, told to read the thread first. Null:
+   * called off meanwhile.
+   */
+  const resumeOrStartOver = async (root: InboxMessage, host: LaunchHost, calledOff: () => boolean): Promise<Awaited<ReturnType<LaunchHost["resume"]>> | null> => {
+    const launch = root.launch!;
+    const resumed = await host.resume(launch);
+    const code = resumed.failure?.code;
+    if (!launch.boat) return resumed;
+    if (!resumed.failure) startRetries.found(launch.id);
+    if (code !== "gone" && !(code === "lost" && startRetries.lostLong(launch.id))) return resumed;
+    if (calledOff()) return null;
+    startLog(launch.id, `${launch.session_ref}: its conversation is gone from its machine (${resumed.failure!.text}); a new one starts`);
+    const made = await host.start(launch, { name: launchNameOf(root), login: await readLogin() });
+    if (!made.ok) return { exitCode: 1, text: made.text, failure: { code: "lost", text: made.text } };
+    if (calledOff()) {
+      await host.stop(made.ref);
+      return null;
+    }
+    if (made.ref !== launch.session_ref) store.settleLaunch(root.id, { to: { host: host.sessionHost ?? host.agent, session: made.session }, session_ref: made.ref, lost: true, ...(made.notFull ? { not_full: true as const } : {}) });
+    memoOf(launch).quietPolls = null;
+    log(`Inbox launch ${launch.id}: its conversation ${launch.session_ref} is gone; it starts over as ${made.ref}`);
+    return { exitCode: 0, text: `started over as ${made.ref}`, failure: null };
+  };
+
   /** The host's `resume` once; a failure is kept (and the CLI looked at again, for screen 15). */
   const respawn = (root: InboxMessage, host: LaunchHost, forReply: string) => {
     const launch = root.launch!;
@@ -2303,12 +2329,12 @@ ${result.text}`);
     const adopts = () => (launch.adopted_session && !inRex ? adoptHeld(launch, host) : null);
     const waited = waitsFor(root) ? folderAnswered(root, calledOff) : null;
     void (waited ? waited.then(() => (calledOff() ? null : adopts())) : Promise.resolve(adopts()))
-      .then((held) => (held ? { exitCode: 1, text: `held: ${held.text}`, failure: { code: "failed" as const, text: held.text } } : (waited || (launch.adopted_session && !inRex)) && calledOff() ? null : inRex ? resumeInRex(root, host, launch) : host.resume(launch)))
+      .then((held) => (held ? { exitCode: 1, text: `held: ${held.text}`, failure: { code: "failed" as const, text: held.text } } : (waited || (launch.adopted_session && !inRex)) && calledOff() ? null : inRex ? resumeInRex(root, host, launch) : resumeOrStartOver(root, host, calledOff)))
       // A host whose resume throws is a failed restart, never an unhandled rejection (it would end the Inbox).
       .catch((error: unknown) => ({ exitCode: 1, text: `error: ${error instanceof Error ? error.message : String(error)}`, failure: { code: "failed" as const, text: "It did not start again." } }))
       .then(async (result) => {
         if (!result) return;
-        const news = !result.failure || !launch.boat || startRetries.failed(launch.id, result.failure.text, result.failure.code === "failed" ? "passes" : result.failure.code === "lost" ? "lost" : "lasts");
+        const news = !result.failure || !launch.boat || startRetries.failed(launch.id, result.failure.text, result.failure.code === "failed" ? "passes" : result.failure.code === "lost" || result.failure.code === "gone" ? "lost" : "lasts");
         if (news) startLog(launch.id, `respawn ${launch.session_ref}: exit ${result.exitCode}\n${result.text}`);
         const movedTo = !result.failure && "session" in result && typeof result.session === "string" ? result.session : null;
         if (movedTo && movedTo !== launch.session_ref) moveLaunch(root, launch.session_ref, movedTo);
@@ -2317,7 +2343,7 @@ ${result.text}`);
           const now = store.message(root.id);
           if (now?.launch?.full_permissions && now.to && now.launch.session_ref && !now.launch.deleted_at) store.settleLaunch(root.id, { to: now.to, session_ref: now.launch.session_ref, not_full: true });
         }
-        if (!result.failure) return void (launch.boat && options.lookAgain?.(root.to!.session));
+        if (!result.failure) return void (launch.boat && options.lookAgain?.((store.message(root.id) ?? root).to!.session));
         attempt.failed = result.failure.text;
         // Its host reads live while its machine wakes: that was no connection.
         if (launch.boat) attempt.connected = false;
@@ -2504,6 +2530,7 @@ ${result.text}`);
     // A Stop or a Delete under way: the session is going, never started again meanwhile (a host's `live` may
     // read null as soon as its stop begins).
     if (stopping.has(launch.id) || deleting.has(launch.id)) return;
+    if (launch.lost_sessions) store.moveFromLost(root.id);
     const memo = memoOf(launch);
     const waiting = () => {
       // Nothing waits on a Rex session any more (it came back, or the reply went): its line says so no longer.
