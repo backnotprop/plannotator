@@ -164,7 +164,7 @@ const opensHere = (hit: Element) => !hit.parentElement?.closest(TAKEN);
 export function AgentTipHit({ id, host, name, on }: TipAgent) {
   return (
     <RowTip lazy yields when={opensHere} content={<AgentTip id={id} host={host} name={name} on={on} />}>
-      <span className="ib-mk-hit" onPointerEnter={readOwedInboxAgents} data-agent-tip={id ?? ''} data-host={host ?? undefined} data-name={name ?? undefined} data-on={on ?? undefined} />
+      <span className="ib-mk-hit" onPointerEnter={readOwedInboxAgents} data-agent-tip={id ?? ''} data-tip-host={host ?? undefined} data-tip-name={name ?? undefined} data-tip-on={on ?? undefined} />
     </RowTip>
   );
 }
@@ -202,7 +202,7 @@ function FocusedAgentTip() {
   }, [hit]);
   if (!hit) return null;
   const { left, top, width, height } = hit.getBoundingClientRect();
-  const { agentTip, host, name, on } = hit.dataset;
+  const { agentTip, tipHost: host, tipName: name, tipOn: on } = hit.dataset;
   return (
     <Tooltip wide forceOpen escapePassesThrough container={tooltipContainerOf(hit)} content={<AgentTip id={agentTip || null} host={host} name={name} on={on} />}>
       <span aria-hidden="true" style={{ position: 'fixed', left, top, width, height, pointerEvents: 'none' }} />
