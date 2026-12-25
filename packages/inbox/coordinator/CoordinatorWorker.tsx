@@ -10,7 +10,7 @@ import { inboxApi } from '../api';
 import { latestAgentSeq } from '../seenOnSight';
 import { DiagramThreadScope } from '../ask/DiagramThreadScope';
 import { ThreadPane } from '../components/Thread';
-import { putThread, readThread, useHeldThread } from '../data/queries/thread';
+import { putSentAnswer, putThread, readThread, useHeldThread } from '../data/queries/thread';
 import { threadStepsRead } from '../linkedReads';
 import { threadOutbox } from '../machines';
 import { withReviewTies } from '../thread/reviewTies';
@@ -211,7 +211,7 @@ export function CoordinatorWorker({ host, line, phone, target, active, visible, 
           onChanged={async () => { retry(); await host.afterWrite(); }}
           onSentRead={async (model) => {
             if (model.thread.thread_id !== id) return false;
-            putThread(client, id, model);
+            putSentAnswer(client, id, model);
             void host.listOfSend.current(id, model.cursor);
             return true;
           }}
