@@ -22,7 +22,7 @@ import { VISIT_PANE } from '../panes/coordinatorPane';
 import { MAIN_PANE } from '../panes/model';
 import type { PaneOnScreen } from '../panes/onScreen';
 import { DiagramThreadScope } from '../ask/DiagramThreadScope';
-import { priorityAction, priorityRemoveLabel } from '../priority';
+import { CLEAR_RANKING, clearsRanking } from '../priority';
 import { threadLink } from '../rowMenu';
 import { threadBoardCard } from '../steps/model';
 import { openTakenBack } from '../takenBackCompose';
@@ -190,10 +190,7 @@ function ThreadSlotOf({ paneId, threadId, active, shown: onPage = true, held: gi
           onArchive={(next) => void host.archive(thread.thread_id, thread.messages[0]!.id, next)}
           pinned={host.pinnedIds.has(thread.thread_id)}
           onPin={host.pinsOn && machineTakes({ machine: machineOf(thread.thread_id) ?? undefined }, machines, 'star') ? (next) => host.setPin(thread, next) : undefined}
-          priority={(() => {
-            const action = host.openThreadRow && machineTakes(host.openThreadRow, machines, 'priority') ? priorityAction(host.openThreadRow) : null;
-            return action ? { on: action === 'priority-remove', label: action === 'priority-remove' ? priorityRemoveLabel(host.openThreadRow!) : 'Add to Priority', onToggle: () => void host.setPriority(thread, action === 'priority-add') } : undefined;
-          })()}
+          priority={host.openThreadRow && clearsRanking(host.openThreadRow) && machineTakes(host.openThreadRow, machines, 'priority') ? { label: CLEAR_RANKING, onToggle: () => void host.clearRanking(thread) } : undefined}
           onSnooze={host.snoozeOn && rowSnoozes({ machine: machineOf(thread.thread_id) ?? undefined }, machines) ? (until) => void host.snooze(thread, until) : undefined}
           onUnsnooze={host.snoozeOn && rowSnoozes({ machine: machineOf(thread.thread_id) ?? undefined }, machines) ? () => void host.unsnooze(thread) : undefined}
           snoozeBlocked={(() => {

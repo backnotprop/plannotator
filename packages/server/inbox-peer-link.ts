@@ -38,6 +38,7 @@ import { OUTBOX_FILE_IDLE_MS, OutboxFileLane, type OutboxFileUpload } from "./in
 import { INBOX_SENT_FROM_HEADER } from "@plannotator/core/inbox-types";
 import type { InboxPeerTransport } from "./inbox-transport";
 import { farArchivedPage, type FarArchived } from "./inbox-archived-merged";
+import { inboxRankingWithoutMarks, inboxRowWithoutMark } from "@plannotator/core/inbox-priority";
 import { readRankedThread } from "@plannotator/shared/inbox/priority";
 import { readShowArchived, type InboxShowArchived } from "./inbox-show-archived";
 import { readSharedRules, type SharedRules } from "./inbox-rules-shared";
@@ -839,14 +840,16 @@ export class PeerLink {
     this.listGen = Math.max(this.listGen, asked);
     const rows = (Array.isArray(list.sections) ? list.sections : []).flatMap((section: Json) => (Array.isArray(section.threads) ? section.threads : []));
     const projects = Array.isArray(list.projects) ? list.projects : [];
+    const ranking = Array.isArray(list.ranking) ? inboxRankingWithoutMarks(list.ranking.flatMap((row: unknown) => readRankedThread(row) ?? [])) : null;
+    const ranked = ranking && new Set(ranking.map((entry) => entry.thread_id));
     this.list = {
       cursor,
-      rows: rows.map((row: InboxListRow) => ({ ...row, machine: this.id })),
+      rows: rows.map((row: InboxListRow) => ({ ...inboxRowWithoutMark(row, ranked), machine: this.id })),
       projects: projects.map((project: Json) => ({ ...project, machine: this.id })),
       snoozes: list.snoozes === true,
       marks: Array.isArray(list.marks) ? list.marks.filter((mark: unknown): mark is string => typeof mark === "string") : [],
       pins: Array.isArray(list.pins) ? list.pins.flatMap((row: Json) => (typeof row?.thread_id === "string" ? [row.thread_id] : [])) : [],
-      ranking: Array.isArray(list.ranking) ? list.ranking.flatMap((row: unknown) => readRankedThread(row) ?? []) : [],
+      ranking: ranking ?? [],
       tags: Array.isArray(list.tags)
         ? list.tags
             .filter((tag: unknown): tag is InboxInitiative & { look?: unknown } => isInboxInitiativeRecord(tag) && tag.deleted_at === null)

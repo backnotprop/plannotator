@@ -171,7 +171,7 @@ import { pageLinks } from './app/pageLinks';
 import { createStepsBus } from './steps/useThreadSteps';
 import { ArchivedBlock } from './components/Archived';
 import { NotificationAsk, TabSleptLine } from './components/NotificationAsk';
-import { usePlacedListLine } from './listLinePlace';
+import { useListPlace, usePlacedListLine } from './listLinePlace';
 import { askingBrowser, useInboxNotifications } from './notify';
 import { useInboxSound } from './sound';
 import { notificationLine, SoundIntroDialog } from './components/SoundIntro';
@@ -1683,9 +1683,9 @@ function Inbox() {
           // A restarted Inbox, provably the same one: writes go on without a reload; then unsaved reply drafts save again.
           void (hello ? adoptAfterRestart(hello) : Promise.resolve()).finally(inboxReconnected);
           if (connected) draftsAfterGap();
-          connected = true;
-          away = true;
+          connected = away = true;
           listAfterEvents(80, 'reconnect');
+          if (routeRef.current.page === 'board') void refreshCards(); // `cards` is not replayed.
           reportWindow();
           emitAskChange(null);
           stepsBus.emit('*');
@@ -2885,7 +2885,7 @@ function Inbox() {
 
   const { snooze, unsnooze, restoreSnooze } = snoozeWrites({ rowOf, threadRow: () => threadRow, showError, showToast, dismissToast, afterWrite, say, armSlide, setShown, shownRef, routeRef, latestRef, listCovered, snoozeMoved, snoozedThisLoad });
 
-  const { setPriority, restorePriority } = priorityWrites({ rowOf, showError, showToast, dismissToast, afterWrite, say, armSlide, setShown, shownRef, routeRef, latestRef, listCovered, sortPriority: () => priorityShown.current && sortedWhole() });
+  const { clearRanking, restorePriority } = priorityWrites({ rowOf, showError, showToast, dismissToast, afterWrite, say, armSlide, setShown, shownRef, routeRef, latestRef, listCovered, sortPriority: () => priorityShown.current && sortedWhole() });
   const closeOpenThread = () => (fromCard ? backToCard() : close({ ...routeRef.current, thread: null, file: null }));
   // Every archive made here: its rows leave the list at once, and the open thread closes (archiveLeave.ts).
   const archiveLeaves = archiveLeave({ shownRef, setShown, armSlide, leaving, routeRef, closeThread: closeOpenThread, panesBeside: () => routeRef.current.page === 'inbox' && paneCount(windowPanes.layout) > 1 });
@@ -3015,7 +3015,7 @@ function Inbox() {
    */
   const rowAction = (row: InboxListRow, action: RowMenuAction): Promise<boolean | void> | void => {
     if (action === 'pin' || action === 'unpin') return void setPin(row, action === 'pin');
-    if (action === 'priority-add' || action === 'priority-remove') return void setPriority(row, action === 'priority-add');
+    if (action === 'priority-remove') return void clearRanking(row);
     if (action === 'read') return markRead(row.thread_id, true);
     if (action === 'mark-unread') return markUnread(row.thread_id);
     if (action === 'unsnooze') return void unsnooze(row);
@@ -4263,8 +4263,17 @@ function Inbox() {
   const inlineAsk = notifyAgain && notifyAgainThread !== null;
   // The ask drawn rows imply (`firstRunAsk`: the Inbox holds a thread); `ask` waits for a list read's flush.
   const listAsk = notifications.firstRunAsk;
+  // A thread opened from a Board card (`#thread=…&card=crd_…`): it takes the list's place, led by
+  // "‹ Board" and a chip naming the card; both go back to the opened card.
+  const fromCard = route.page === 'inbox' && route.thread && route.card ? route.card : null;
+  // The thread in full screen: only on a desktop thread beside the list (not a phone, a stacked window or a card's).
+  const full = threadFull && route.page === 'inbox' && !!route.thread && !phone && !fromCard && !stack.thread;
   // Nothing is decided before the settings are read: they can come after the rows, and the line would stay away all load.
-  const listLine = usePlacedListLine(listAsk && offerLinesFree && !inlineAsk ? 'ask' : notifications.slept && notifications.permission === 'granted' && offerLinesFree ? 'slept' : null, (line) => (line === 'ask' ? listAsk !== null && !inlineAsk : notifications.slept !== null && notifications.permission === 'granted'), settings !== null && latest && shown && route.page === 'inbox' ? `${shown.some((group) => group.threads.length > 0)}|${route.project}|${route.machine}|${route.agent}|${route.tag}` : null);
+  const listPlace = useListPlace(
+    settings !== null && latest && shown && route.page === 'inbox' ? `${shown.some((group) => group.threads.length > 0)}|${route.project}|${route.machine}|${route.agent}|${route.tag}` : null,
+    route.thread !== null && (phone || stack.thread || full),
+  );
+  const listLine = usePlacedListLine(listAsk && offerLinesFree && !inlineAsk ? 'ask' : notifications.slept && notifications.permission === 'granted' && offerLinesFree ? 'slept' : null, (line) => (line === 'ask' ? listAsk !== null && !inlineAsk : notifications.slept !== null && notifications.permission === 'granted'), { ...listPlace, away: false });
   // One of the line's dialogs is claimed or open now: the load arms nothing else meanwhile (`lineLatch`).
   const stagesBusy = [voiceIntro.stage, snoozeIntro.stage, boardReveal.stage, broReveal.stage, agentRulesReveal.stage, routinesReveal.stage, workDecisionsReveal.stage, gridNoticeReveal.stage, personalAgentsReveal.stage, grillMeTipReveal.stage, themeChooser.stage, starReveal.stage, codeReviewOffer.stage, reviewWelcome.stage].some((stage) => stage === 'claimed' || stage === 'open');
   useEffect(() => setLineStagesBusy(stagesBusy), [stagesBusy]);
@@ -4327,27 +4336,33 @@ function Inbox() {
   }, [agentNoteReady]);
   // The connect line (approval "inbox-agent-note-auto"; ConnectLine): once the agents are read (the run that opened the
   // window has finished connecting and writing notes), the news not said yet shows above the list and on the first-run
-  // screen, quiet, never a dialog. Fixed for this load, said at once (`POST /api/inbox/agents/seen`), on every device.
+  // screen, quiet, never a dialog. Fixed for this load, said (`POST /api/inbox/agents/seen`) once it is on screen.
   useEffect(() => {
     if (connectLine !== null || !agentsSettled || !agents || !settings) return;
     const news = connectLineNews(agents);
-    if (!news) return;
-    setConnectLine(news);
-    void inboxApi.agentsSeen(news.report?.at ?? null, news.notes).then(agentsRead).then(setAgents, () => {});
-    // eslint-disable-next-line react-hooks/exhaustive-deps
+    if (news) setConnectLine(news);
   }, [agents, agentsSettled, settings?.via, connectLine]);
-  const connectLineEl =
-    connectLine && connectLine !== 'gone' ? (
-      <ConnectLine
-        report={connectLine.report}
-        notes={connectLine.notes}
-        onDismiss={() => setConnectLine('gone')}
-        onSettings={() => {
-          setConnectLine('gone');
-          go({ page: 'settings', project: null, thread: null, section: 'agents' });
-        }}
-      />
-    ) : null;
+  const connectNews = connectLine === 'gone' ? null : connectLine;
+  const connectPlaced = usePlacedListLine(connectNews, (news) => news === connectNews, listPlace) !== null;
+  const connectSaid = useRef(false);
+  const sayConnectLine = () => {
+    if (!connectNews || connectSaid.current) return;
+    connectSaid.current = true;
+    void inboxApi.agentsSeen(connectNews.report?.at ?? null, connectNews.notes).then(agentsRead).then(setAgents, () => {});
+  };
+  const connectLineEl = connectNews ? (
+    <ConnectLine
+      report={connectNews.report}
+      notes={connectNews.notes}
+      covered={listPlace.away}
+      onShown={sayConnectLine}
+      onDismiss={() => setConnectLine('gone')}
+      onSettings={() => {
+        setConnectLine('gone');
+        go({ page: 'settings', project: null, thread: null, section: 'agents' });
+      }}
+    />
+  ) : null;
   // Started, and the content cannot be had: the tour leaves without a word, back where it was started (the
   // first-run screen, Settings), recording nothing.
   useEffect(() => {
@@ -4384,11 +4399,6 @@ function Inbox() {
 
   // A dock tab already has room. Leave the sidebar in place.
   const fileOpen = route.page === 'inbox' && !!route.thread && (phone || !chatPage) && !!(route.file || route.ref);
-  // A thread opened from a Board card (`#thread=…&card=crd_…`): it takes the list's place, led by
-  // "‹ Board" and a chip naming the card; both go back to the opened card.
-  const fromCard = route.page === 'inbox' && route.thread && route.card ? route.card : null;
-  // The thread in full screen: only on a desktop thread beside the list (not a phone, a stacked window or a card's).
-  const full = threadFull && route.page === 'inbox' && !!route.thread && !phone && !fromCard && !stack.thread;
   // The Sidebar tip (sidebarTip.ts): once, beside the docked sidebar, at the reveals' calm moment, a desktop only. Outside the
   // line, and behind it: never with the star ask armed or another reveal shown, claiming or open (it lets those go first).
   const sidebarDocked = !phone && route.page === 'inbox' && sidebarOpen && !fileOpen && !sidebarHeld && !full;
@@ -5184,8 +5194,8 @@ function Inbox() {
           ask={
             <>
               {/* What the last run connected and the notes written by themselves (ConnectLine), then a routine a cloud agent changed. */}
-              {connectLineEl}
-              <RoutineChangedLine />
+              {connectPlaced && connectLineEl}
+              <RoutineChangedLine place={listPlace} />
               {/* The first real thread's inline ask (the tour's, once) stands in for this line while it shows. */}
               {listLine === 'ask' && listAsk ? (
                 <NotificationAsk
@@ -5479,7 +5489,7 @@ function Inbox() {
             phone, stack, full, fromCard, fileOpen, staleNotice, reconnectLine, notifyAgainIn: notifyAgain ? notifyAgainThread : null, notifications,
             soundOn: sound.settings.enabled, settings, saveTour, go, leave, close, openCompose, pullReviewOf, reviewView, pullsShown, stepsBus,
             boardEnabled, cards, backToCard, openThreadRow, rowOf: (id) => latestRows.get(id) ?? null, snoozeBack, refreshThread, readReply: paneReads.readReply, refreshList, listOfSend, shown,
-            markRead, markUnread, acknowledge, markAction, archive, pinnedIds, pinsOn, machines, setPin, setPriority, snoozeOn, snooze, unsnooze,
+            markRead, markUnread, acknowledge, markAction, archive, pinnedIds, pinsOn, machines, setPin, clearRanking, snoozeOn, snooze, unsnooze,
             setMachineUpdateOpen, threadAgentContext, replyFor, setReplyFor, draftSignals, filesSignals, ask, askReply, setAskReply,
             patchQuestions, onPickSaves, afterWrite, rowPatches, decideInThread, decideQuestion, searchLanding, decideLanding, landed, canvasReply, setCanvasReply,
             seenOnSight, trackLook, panesOnScreen, setOpenThreadCovered, listTitle, setThreadFull, leaveFull, showToast,
