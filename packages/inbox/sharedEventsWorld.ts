@@ -203,7 +203,7 @@ export class FakeServer {
     return written;
   }
   frameOf(line: { seq: number; kind: string }): InboxEventFrame {
-    return { name: 'record', id: String(line.seq), data: JSON.stringify({ seq: line.seq, kind: line.kind, id: `m${line.seq}`, message: {} }) };
+    return { name: 'record', id: String(line.seq), data: JSON.stringify({ seq: line.seq, kind: line.kind, id: `m${line.seq}`, message: { id: `m${line.seq}` } }) };
   }
   broadcast(name: InboxEventFrame['name'], data: string): void {
     for (const stream of this.streams) stream.push({ name, data, id: null });

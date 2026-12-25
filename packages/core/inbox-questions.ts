@@ -60,6 +60,7 @@ import {
   questionLabelWithoutImage,
   questionChoiceWithoutRecommendedMarker,
   parseQuestionChoiceText,
+  type QuestionAnswerField,
 } from "./question-block";
 import { fencedLines } from "./question-details";
 import { INBOX_ROW_WAITS_MAX, INBOX_ROW_WAIT_ENTRY_MAX, INBOX_ROW_WAIT_HOLDS_MAX, INBOX_ROW_WAIT_TEXT_MAX, readInboxQuestionKind } from "./inbox-types";
@@ -763,9 +764,20 @@ export type InboxAnswerRefusal =
  */
 export function checkInboxAnswer(
   record: Pick<InboxQuestionRecord, "key" | "kind" | "prompt" | "parsed">,
-  raw: unknown,
+  given: unknown,
   field: string,
+  /** The fields `given` leaves as `stored` has them: those its window could not read. */
+  kept: { fields: readonly QuestionAnswerField[]; stored: QuestionAnswer | null } | null = null,
 ): { ok: true; answer: QuestionAnswer } | { ok: false; refusal: InboxAnswerRefusal } {
+  const keeps = (name: QuestionAnswerField) => kept?.fields.includes(name) ?? false;
+  const raw = kept && given && typeof given === "object"
+    ? {
+        ...given,
+        ...(keeps("kind") ? { kind: record.kind } : {}),
+        ...(keeps("prompt") ? { prompt: capQuestionPrompt(record.prompt) } : {}),
+        ...(keeps("selected") ? { selected: [] } : {}),
+      }
+    : given;
   const parsed = parseQuestionAnswer(raw);
   const invalid = (message: string) => ({ ok: false as const, refusal: { code: "validation_error" as const, field, message } });
   if (parsed === null) return invalid("not a valid QuestionAnswer v1 record");
@@ -775,12 +787,23 @@ export function checkInboxAnswer(
   if (parsed.prompt !== capQuestionPrompt(record.prompt) && parsed.prompt !== record.prompt.slice(0, MAX_QUESTION_PROMPT_CHARS)) {
     return invalid("prompt does not match the question");
   }
-  const answer = canonicalQuestionAnswer({ choices: storedChoices(record) }, parsed);
+  const { unread: _unread, ...said } = canonicalQuestionAnswer({ choices: storedChoices(record) }, parsed);
+  const answer: QuestionAnswer = said;
   if (record.kind === "text" && answer.selected.length > 0) return invalid("a text question takes no selected choices");
   if (record.kind === "single" && answer.selected.length > 1) return invalid("a single-choice question takes one choice");
   const labels = new Set(record.parsed.choices.map((c) => c.label));
   for (const label of answer.selected) {
     if (!labels.has(label)) return invalid(`"${label}" is not one of the question's choices`);
+  }
+  const stored = kept?.stored;
+  if (stored) {
+    // One choice or Other, never both: Other just written takes the choice's place.
+    const other = record.kind === "single" && !!answer.other?.trim();
+    const picked = record.kind === "single" && answer.selected.length > 0;
+    if (keeps("selected") && !other) answer.selected = stored.selected ?? [];
+    for (const name of ["other", "text", "note"] as const) if (keeps(name) && stored[name] !== undefined && !(name === "other" && picked)) answer[name] = stored[name];
+    if (keeps("skipped") && stored.skipped) Object.assign(answer, { skipped: true }, stored.by_reply ? { by_reply: true } : {});
+    if (keeps("images") && answer.images) answer.images = [...(Array.isArray(stored.images) ? stored.images : []), ...answer.images];
   }
   return { ok: true, answer };
 }

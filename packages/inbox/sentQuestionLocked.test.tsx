@@ -6,7 +6,8 @@
  * recommendation) and a pick-one question still open.
  * The failure this catches: the sent card offering "Accept recommended" or
  * live boxes (the server answers "already sent"), or the lock spilling over
- * onto the open question in the same message.
+ * onto the open question in the same message. And a note, a Send or a press on a card whose saved pick the window
+ * cannot read clearing that pick, leaving it out, or doing nothing.
  *
  * DOM-gated: runs under DOM_TESTS=1 (happy-dom), from tests/dom-test-list.txt.
  */
@@ -50,7 +51,9 @@ function loopback(path: string, method = 'GET', body?: string): Promise<{ status
   });
 }
 
-const TESTS = 2;
+const TESTS = 6;
+/** Changes a thread read on its way to the window, as one field written in a way it cannot read. */
+let damage: ((question: Record<string, unknown>) => void) | null = null;
 
 beforeAll(async () => {
   if (!hasDom) return;
@@ -92,7 +95,14 @@ beforeEach(() => {
   savedFetch = globalThis.fetch;
   globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
     const answer = await loopback(String(input), init?.method ?? 'GET', init?.body ? String(init.body) : undefined);
-    return new Response(answer.text, { status: answer.status, headers: { 'Content-Type': 'application/json' } });
+    let text = answer.text;
+    if (damage && /\/threads\/msg_[^/]+$/.test(String(input).split('?')[0]!) && answer.status === 200) {
+      const model = JSON.parse(text);
+      for (const m of model.thread?.messages ?? []) for (const q of m.questions ?? []) if (q.kind === 'single') damage(q);
+      delete model.message_stamp;
+      text = JSON.stringify(model);
+    }
+    return new Response(text, { status: answer.status, headers: { 'Content-Type': 'application/json' } });
   }) as typeof fetch;
   savedEventSource = (globalThis as Record<string, unknown>).EventSource;
   (globalThis as Record<string, unknown>).EventSource = class {
@@ -108,6 +118,7 @@ afterEach(() => {
   host?.remove();
   root = null;
   host = null;
+  damage = null;
   globalThis.fetch = savedFetch;
   (globalThis as Record<string, unknown>).EventSource = savedEventSource;
 });
@@ -206,3 +217,61 @@ test.skipIf(!hasDom)('clicking a box on the sent card changes nothing on the ser
   expect(multi.answer?.selected).toEqual(['Toasts']);
   expect(el.textContent).not.toContain('already sent');
 });
+
+type Saved = { state: string; answer: { selected: string[]; note?: string } | null };
+const savedPick = async (): Promise<Saved> =>
+  (JSON.parse((await loopback(`/api/inbox/threads/${ids.sentMulti}`)).text).thread.messages as { id: string; questions?: (Saved & { kind: string })[] }[])
+    .find((m) => m.id === ids.sentMulti)!.questions!.find((q) => q.kind === 'single')!;
+const untilSaved = async (check: (saved: Saved) => boolean, what: string) => {
+  let ok = false;
+  await until(() => {
+    void savedPick().then((saved) => void (ok ||= check(saved)));
+    return ok;
+  }, what);
+};
+const card = () => cardsOf(host!, ids.sentMulti)[1]!;
+const choices = () => [...card().querySelectorAll<HTMLInputElement>('input[type="radio"]')];
+const reopened = async () => {
+  act(() => root?.unmount());
+  host?.remove();
+  await openThread();
+};
+const typeNote = async (words: string) => {
+  const box = () => card().querySelector<HTMLTextAreaElement>('textarea:not([data-question-other])');
+  if (!box()) await act(async () => buttonIn(card(), 'Add note')!.click());
+  await until(() => !!box(), 'the note box');
+  await act(async () => {
+    Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value')!.set!.call(box()!, words);
+    box()!.dispatchEvent(new Event('input', { bubbles: true }));
+  });
+};
+const DAMAGE: [string, (q: Record<string, any>) => void][] = [['its ticks', (q) => q.answer && delete q.answer.selected], ['its revision', (q) => void (q.revision = null)]];
+
+for (const [name, hurt] of DAMAGE)
+  for (const stays of [false, true])
+    test.skipIf(!hasDom)(`a saved pick the window cannot read (${name}, ${stays ? 'for good' : 'for a while'}) is kept by a note and a Send, and a press changes it`, async () => {
+      await openThread();
+      await act(async () => choices()[1]!.click());
+      await untilSaved((saved) => saved.answer?.selected[0] === 'Changelog', 'the pick');
+      damage = hurt;
+      await reopened();
+      expect(card().textContent).toContain('Draft');
+      await typeNote('By noon.');
+      await untilSaved((saved) => saved.answer?.note === 'By noon.', 'the note');
+      expect((await savedPick()).answer!.selected).toEqual(['Changelog']);
+      if (stays) {
+        await act(async () => choices()[0]!.click());
+        await untilSaved((saved) => saved.answer?.selected[0] !== 'Changelog', 'the other choice');
+        expect((await savedPick()).answer).toMatchObject({ selected: [expect.any(String)], note: 'By noon.' });
+        await act(async () => choices()[1]!.click());
+        await untilSaved((saved) => saved.answer?.selected[0] === 'Changelog', 'the first choice again');
+      } else damage = null;
+      await reopened();
+      const reply = () => [...host!.querySelectorAll('button')].find((b) => /^(Edit draft|Reply)$/.test(b.textContent?.trim() ?? ''));
+      const send = () => [...host!.querySelectorAll('button')].find((b) => /^Send/.test(b.textContent?.trim() ?? '') && !b.disabled);
+      if (!send()) await act(async () => reply()!.click());
+      await until(() => !!send(), 'Send');
+      await act(async () => send()!.click());
+      await untilSaved((saved) => saved.state === 'sent', 'the Send');
+      expect((await savedPick()).answer).toMatchObject({ selected: ['Changelog'], note: 'By noon.' });
+    });
