@@ -6324,7 +6324,9 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
   /** The command as it goes now, on the computer its session runs on: what changed since it was written, and how long ago that was. */
   const asHandedNow = (reply: InboxMessage, command: InboxReplyCommand, session: string | null): InboxReplyCommand => {
     const told = withRulesChanged(reply, command, session);
-    if (command.tidy || command.ack_of || command.handed_away) return told;
+    // That session had it before (Try again, a usage limit over): it does not reach it only now.
+    const again = !!reply.sent_again_to && (session === null || reply.sent_again_to === session);
+    if (command.tidy || command.ack_of || command.handed_away || again) return told;
     const late = inboxLateLine(reply.created_at, Date.now());
     return late ? { ...told, late } : told;
   };
@@ -8714,9 +8716,10 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
     store,
     coordinator: (id) => coordinators.get(id),
     ask: (machine, c, body) => machines.askCoordinatorLinked(machine, { op: "run", verb: "take-back", coordinator: { id: c.id, name: c.name ?? null, host: store.threadOwner(c.thread_id)?.host ?? null }, ...body }),
-    awayOf: (message) => {
-      const far = store.farSessions(message.thread_id).get(message.to?.session ?? "");
-      return far && !machines.isOnline(far.machine) ? (machines.nameOf(far.machine) ?? "another computer") : null;
+    farOf: (message) => {
+      const session = message.to?.session ?? store.threadOwner(message.thread_id)?.session ?? "";
+      const far = store.farSessions(message.thread_id).get(session);
+      return far ? { computer: machines.nameOf(far.machine) ?? "another computer", away: !machines.isOnline(far.machine), withdrawn: farTags.withdrawn(message.id, session) } : null;
     },
     nameOf: (machine) => machines.nameOf(machine) ?? "the linked computer",
     tell: (c, body) => {

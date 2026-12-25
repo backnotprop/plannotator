@@ -261,6 +261,12 @@ export function createInboxFarTags(deps: FarTagsDeps) {
 
   const farWakeKey = (reply: string, session: string) => `far-wake:${reply}:${session}`;
 
+  /** Whether `session`'s computer answered that a message taken back here will not be handed to it, and was not. */
+  const withdrawn = (reply: string, session: string): boolean => {
+    const entry = deps.heldWrite(`${farWakeKey(reply, session)}:taken`);
+    return entry?.state === "delivered" && (entry.answer as { had?: boolean } | null)?.had !== true;
+  };
+
   /** A person's message was written here: every far session of its thread that it (or anything still owed) is for is sent its wake. */
   const onPersonMessage = (record: InboxMessage) => {
     // An agent's words in a ghost thread go to its far members as a person's do (Swarm, store.ts `isGhostSay`).
@@ -276,7 +282,7 @@ export function createInboxFarTags(deps: FarTagsDeps) {
         const key = change ? `${farWakeKey(record.id, session)}:${change}` : null;
         if (key && !deps.heldWrite(key)) {
           try {
-            const body = record.taken_back_at ? { withdrawn: true } : { replaces: true, written_at: record.created_at, command: deps.commandFor(record, session, true) };
+            const body = record.taken_back_at ? { withdrawn: true } : { replaces: true, ...(record.sent_again_to === session ? {} : { written_at: record.created_at }), command: deps.commandFor(record, session, true) };
             void deps.holdWrite(member.machine, FAR_WAKE_ROUTE, { idempotency_key: key, reply_id: record.id, thread_id: record.thread_id, session, host: member.host, ...body }, record.thread_id, 0);
           } catch {
             // The computer was unlinked: nothing waits there for it.
@@ -294,7 +300,7 @@ export function createInboxFarTags(deps: FarTagsDeps) {
         if (deps.heldWrite(key)) continue;
         try {
           const command = deps.commandFor(reply, session, false);
-          void deps.holdWrite(member.machine, FAR_WAKE_ROUTE, { idempotency_key: key, reply_id: reply.id, thread_id: reply.thread_id, session, host: member.host, written_at: reply.created_at, command }, reply.thread_id, 0);
+          void deps.holdWrite(member.machine, FAR_WAKE_ROUTE, { idempotency_key: key, reply_id: reply.id, thread_id: reply.thread_id, session, host: member.host, ...(reply.sent_again_to === session ? {} : { written_at: reply.created_at }), command }, reply.thread_id, 0);
         } catch {
           // Too big to hold, or the computer was unlinked: the wake waits for the next message here.
         }
@@ -397,7 +403,7 @@ export function createInboxFarTags(deps: FarTagsDeps) {
       .sort()
       .join(";");
 
-  return { rows, prepare, targets, onPersonMessage, agentReply, delivered, self, lists, connectionOf, hostOf, liveSignature };
+  return { rows, prepare, targets, onPersonMessage, withdrawn, agentReply, delivered, self, lists, connectionOf, hostOf, liveSignature };
 }
 
 export type InboxFarTags = ReturnType<typeof createInboxFarTags>;

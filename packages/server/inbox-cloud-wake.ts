@@ -136,7 +136,7 @@ export function createInboxCloudWake(options: {
 
   // Where the person wrote it, when away from this computer (inbox-sent-from.ts): the one line under their words.
   // Words in a ghost thread (Swarm): its notice line first, as every other connection hands them.
-  const wakeItem = (item: InboxMessage): InboxCloudWakeItem => {
+  const wakeItem = (item: InboxMessage, session: string): InboxCloudWakeItem => {
     const from = inboxSentFromLine(item);
     const notice = swarmNoticeOf(store, item);
     const relayed = item.coordinator_note?.kind === "assistant";
@@ -144,7 +144,7 @@ export function createInboxCloudWake(options: {
     const words = relayed ? assistantRelayBody(item.body, item.id) : item.body;
     const body = from ? `${words}\n\n${from}` : words;
     const coordinator = coordinatorNoticeOf(item);
-    const late = item.ack_of || item.tidy ? null : inboxLateLine(item.created_at, now());
+    const late = item.ack_of || item.tidy || item.sent_again_to === session ? null : inboxLateLine(item.created_at, now());
     return { id: item.id, at: item.created_at, body: notice ? `${notice}\n\n${body}` : body, files: item.attachments?.length ?? 0, ...(late ? { late } : {}), ...(coordinator ? { coordinator } : {}), ...(relayed ? { relayed } : {}) };
   };
 
@@ -163,7 +163,7 @@ export function createInboxCloudWake(options: {
       name: agent.name,
       thread: { id: threadId, subject: thread.thread_name || thread.subject || "", url: options.threadUrl(threadId) },
       items: items.map((item, i) => {
-        const one = wakeItem(item);
+        const one = wakeItem(item, agent.session);
         return i === items.length - 1 ? { ...one, body: store.withStepNotice(item, agent.session, one.body) } : one;
       }),
       open: { questions: context.open_questions, actions: context.open_actions },

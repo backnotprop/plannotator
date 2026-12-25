@@ -274,7 +274,10 @@ describe("a coordinator's words reach the thread's own agent", () => {
       const first = await told("Rename the flag.");
       await told("Bump the version.");
       await Bun.sleep(1_000);
-      expect((await command(here, { verb: "take-back", item: first })).status).toBe(200);
+      // Online, and all the same not known here until that computer says so.
+      const back = await command(here, { verb: "take-back", item: first });
+      expect([back.status, back.json.json.may_have_it]).toEqual([200, true]);
+      await waitFor("the other computer confirms it", async () => !(await command(here, { verb: "take-back", item: first })).json.json.may_have_it, 20_000);
       const waiting = (await command(here, { verb: "done", thread })).json.json.waiting as { id: string }[];
       expect(waiting).toHaveLength(1);
       expect((await command(here, { verb: "take-back", item: waiting[0]!.id })).status).toBe(200);
@@ -301,6 +304,11 @@ describe("a coordinator's words reach the thread's own agent", () => {
         expect(read).toContain("Go on,");
         expect(read).toContain("written 5 hours ago");
       }
+      // Sent once more to the agent that had it (a usage limit over): it is not late.
+      const had = here.server.store.threadMessageIds(thread).map((id) => here.server.store.message(id)!).find((message) => message.body.includes("Go on, here."))!;
+      here.server.store.sendAgain(had.id, author);
+      const again = await poll(here, author);
+      expect([again.includes("Go on, here."), again.includes("hours ago")]).toEqual([true, false]);
     } finally {
       setSystemTime();
     }
