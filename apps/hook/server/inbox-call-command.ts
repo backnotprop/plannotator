@@ -583,6 +583,9 @@ async function printResult(result: CallResult | undefined, out: (text: string) =
       // A malformed list (never from this Inbox) prints no advice; the result below still does.
     }
   }
+  // Work held up in a thread nobody ranked (a send's `not_ranked`): the result text's line, on stderr too.
+  const notRanked = result?.structuredContent?.not_ranked;
+  if (typeof notRanked === "string" && notRanked && !text) err(`${notRanked}\n`);
   // A long message (send_message's `long_message`): the result text's note, on stderr too.
   if (result?.structuredContent?.long_message === true) err(`${INBOX_LONG_MESSAGE_TEXT}\n`);
   // A quiet hint (send_message's `hint`): the result text's last line, on stderr too.
