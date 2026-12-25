@@ -49,7 +49,7 @@ async function inbox() {
 
 const ASK = "Two ways.\n\n:::question\nRound half up?\n\n- [ ] Yes\n- [ ] No\n:::";
 
-test("Stop archives the threads it had finished, and only those: work left, a question, unsent words or the person's own Snooze and Priority come back as they were", async () => {
+test("Stop archives the threads it had finished, and only those: work left, a question, unsent words, unread words in one it took over or the person's own Snooze and Priority come back as they were", async () => {
   const { store, post, thread, make, archived, agent } = await inbox();
   const desk = await make("ses-desk", "Release desk");
   const other = await make("ses-other", "Docs desk");
@@ -63,10 +63,13 @@ test("Stop archives the threads it had finished, and only those: work left, a qu
     wroteAgain: thread("ses-g", "Swept."),
     theirs: thread("ses-h", "The docs are up."),
     released: thread("ses-i", "Yours again."),
+    unread: thread("ses-j", "The audit found two gaps."),
   };
   for (const id of Object.values(ids)) await desk.says({ verb: "adopt", thread: id });
   for (const id of Object.values(ids)) if (id !== ids.working && id !== ids.released) await desk.says({ verb: "done", thread: id });
   await desk.says({ verb: "release", thread: ids.released });
+  // Read by the person, all but `unread`: a thread it only took over comes back with what they have not read.
+  for (const id of Object.values(ids)) if (id !== ids.unread) store.markSeen(id);
   await other.says({ verb: "adopt", thread: ids.theirs });
   store.saveReplyDraft(ids.drafted, { body: "And could you", idempotency_key: "draft" } as never);
   await post(`/api/inbox/threads/${ids.snoozed}/snooze`, { until: new Date(Date.now() + 3_600_000).toISOString() }, true);
@@ -87,13 +90,13 @@ test("Stop archives the threads it had finished, and only those: work left, a qu
   expect(store.listRows().find((r) => r.thread_id === ids.finished)!.back_from_archive).toBe(true);
 });
 
-test("a thread that cannot be archived, or a linked computer that does not answer, never holds Stop back", async () => {
+test("one it started is archived though unread, one with an unsent comment is not; a thread that cannot be archived, or a linked computer that does not answer, never holds Stop back", async () => {
   const entry = (thread_id: string, machine?: string) => ({ thread_id, ...(machine ? { machine } : {}), how: "started" as const, from_message_id: null, added_at: "2026-12-24T09:00:00Z", done_at: "2026-12-24T09:30:00Z" });
-  const c = { id: "coo_x", thread_id: "msg_chat", name: "Desk", created_at: "2026-12-24T09:00:00Z", managed: [entry("msg_bad"), entry("msg_good"), entry("msg_far", "ibx_mini")] } as InboxCoordinator;
+  const c = { id: "coo_x", thread_id: "msg_chat", name: "Desk", created_at: "2026-12-24T09:00:00Z", managed: [entry("msg_bad"), entry("msg_good"), entry("msg_comment"), entry("msg_far", "ibx_mini")] } as InboxCoordinator;
   const took: string[] = [];
   const logged: string[] = [];
   const settle = createCoordinatorSettle({
-    threads: (entries) => entries.map((e) => ({ entry: e, thread: null, row: { thread_id: e.thread_id, resolved_at: null, section: "quiet", questions: { open: 0, actions: 0, prompt: null }, created_at: "2026-12-24T09:00:00Z" }, owner: null, agent: null, agentHere: false, steps: null }) as unknown as CoordinatorThreadIn),
+    threads: (entries) => entries.map((e) => ({ entry: e, thread: null, row: { thread_id: e.thread_id, resolved_at: null, section: "quiet", unseen: 1, unsent: e.thread_id === "msg_comment" ? { reply_at: null, picks: 0, comments: 1 } : null, questions: { open: 0, actions: 0, prompt: null }, created_at: "2026-12-24T09:00:00Z" }, owner: null, agent: null, agentHere: false, steps: null }) as unknown as CoordinatorThreadIn),
     drafted: () => false,
     heldByAnother: () => false,
     archiveHere: (id) => {

@@ -7,6 +7,7 @@
  * Finished is what its `close` calls finished (`coordinatorThreadFinished`). Archiving is the ordinary one: Unarchive
  * brings a thread back, and so does anything its agent writes later. No agent is stopped.
  */
+import { inboxHasUnsent, inboxSectionWaitsOnPerson } from "@plannotator/core/inbox-types";
 import type { InboxCoordinator, InboxCoordinatorThread } from "@plannotator/shared/inbox/coordinator-types";
 import { questionsOf, waiting, workStateOf, type CoordinatorThreadIn } from "@plannotator/shared/inbox/coordinator-view";
 import { coordinatorThreadFinished } from "./inbox-coordinator-close";
@@ -33,6 +34,10 @@ export function settledThread(t: CoordinatorThreadIn, now: number): boolean {
   const { row } = t;
   // Archived already, or archived and written to since: words they have not seen come back as they do from any archive.
   if (!row || row.resolved_at !== null || row.snoozed || row.priority != null) return false;
+  // Anything else that is theirs to do or to send, on whichever computer the thread lives.
+  if (inboxSectionWaitsOnPerson(row.section) || row.guide_unanswered === true || inboxHasUnsent(row.unsent)) return false;
+  // One it only took over is the person's or another agent's own thread: what they have not read in it comes back.
+  if (t.entry.how === "adopted" && row.unseen > 0) return false;
   // Marked done, then written to again: its agent is at work on it.
   if (row.run === "working" || row.run === "starting") return false;
   const state = workStateOf(t, now);
