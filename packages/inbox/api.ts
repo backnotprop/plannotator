@@ -1790,7 +1790,7 @@ export const inboxApi = {
     if (query.cursor) params.set('cursor', query.cursor);
     if (query.limit) params.set('limit', String(query.limit));
     if (query.threads?.length) params.set('threads', query.threads.join(','));
-    return get<InboxArtifactsPage & { serverSession: string }>(inboxUrl('/artifacts', params.toString()), signal).then(rememberArtifactMachines);
+    return get<InboxArtifactsPage & { serverSession: string; machines?: Record<string, { away: boolean }> }>(inboxUrl('/artifacts', params.toString()), signal).then(rememberArtifactMachines);
   },
   /** Star or unstar, on the thread's own machine (approval "inbox-linked-marks"). */
   pin: (threadId: string, pinned: boolean) => post<{ pins: { thread_id: string; pinned_at: string }[] }>(threadUrl(threadId, '/pin'), { pinned }),
