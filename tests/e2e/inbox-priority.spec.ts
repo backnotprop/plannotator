@@ -62,7 +62,10 @@ const body = (page: Page) => page.locator('.ib-listcol .ib-lbody');
 const row = (page: Page, id: string) => body(page).locator(`[data-thread-id="${id}"]`);
 const place = (page: Page, id: string) => body(page).locator(`[data-priority-list] [data-thread-id="${id}"] [data-priority-place]`);
 async function priorityView(page: Page) {
-  await page.locator('[data-view-switch-to="priority"]').click();
+  // The page remembers its view: pressed again, the switch leaves it.
+  const to = page.locator('[data-view-switch-to="priority"]');
+  await expect(to).toBeVisible();
+  if ((await to.getAttribute('aria-pressed')) !== 'true') await to.click();
   await expect(body(page).locator('[data-priority-list]')).toBeVisible();
 }
 const menu = (page: Page) => page.locator('[data-row-menu]');
@@ -166,7 +169,7 @@ for (const scheme of ['light', 'dark'] as const)
         reloading = true;
         await page.reload();
         reloading = false;
-        if ((await body(page).locator('[data-priority-list]').count()) === 0) await priorityView(page);
+        await priorityView(page);
         await expect(place(page, id)).toHaveText('1');
         await hold(page, id);
         await menu(page).locator('[data-row-action="priority-remove"]').tap();
