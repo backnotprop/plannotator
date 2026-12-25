@@ -102,6 +102,8 @@ export interface InboxAgentRelayOptions {
   writeWaitMs?: number;
   pollMs?: number;
   fetch?: typeof fetch;
+  /** The cloud session making the call, sealed beside it for an environment pairing. */
+  cloudSession?: Record<string, unknown>;
 }
 
 interface HeldItem {
@@ -191,7 +193,7 @@ export async function callInboxThroughRelay(
   if (!first.online && !write) return asleep();
 
   const id = `cmd_${randomBase64url(16)}`;
-  const ciphertext = await encryptWithKey(JSON.stringify({ v: 1, type: "agent_call", id, tool, arguments: args }), keys.upKey);
+  const ciphertext = await encryptWithKey(JSON.stringify({ v: 1, type: "agent_call", id, tool, arguments: args, ...(options.cloudSession ? { cloud_session: options.cloudSession } : {}) }), keys.upKey);
   let posted: Response;
   try {
     posted = await relay("POST", "/commands", { id, ciphertext });

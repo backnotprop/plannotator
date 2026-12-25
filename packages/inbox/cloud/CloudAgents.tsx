@@ -29,7 +29,8 @@ export function CloudAgentsSection({ grouped = false }: { grouped?: boolean }) {
   }, []);
   useEffect(() => void load(), [load]);
 
-  const live = !!model && (Object.keys(fresh).length > 0 || model.agents.some((agent) => agent.link.state !== 'connected'));
+  const agents = model?.agents.filter((agent) => !agent.parent) ?? [];
+  const live = !!model && (Object.keys(fresh).length > 0 || agents.some((agent) => agent.link.state !== 'connected'));
   useEffect(() => {
     if (!model || model.agents.length === 0) return;
     const timer = setInterval(() => {
@@ -38,7 +39,7 @@ export function CloudAgentsSection({ grouped = false }: { grouped?: boolean }) {
     return () => clearInterval(timer);
   }, [model?.agents.length, live]);
 
-  if (hidden || !model || (model.available === false && model.agents.length === 0)) return null;
+  if (hidden || !model || (model.available === false && agents.length === 0)) return null;
 
   const opened = (session: string, setup: InboxCloudSetup | null) => setFresh((all) => ({ ...all, [session]: { setup } }));
   const closed = (session: string) =>
@@ -46,7 +47,7 @@ export function CloudAgentsSection({ grouped = false }: { grouped?: boolean }) {
       const { [session]: _gone, ...rest } = all;
       return rest;
     });
-  const empty = model.agents.length === 0;
+  const empty = agents.length === 0;
 
   return (
     <section className={`ib-sgroup${grouped ? '' : ' ib-sgroup-first'}`} data-settings-cloud="" aria-label={grouped ? undefined : 'Cloud agents'}>
@@ -57,7 +58,7 @@ export function CloudAgentsSection({ grouped = false }: { grouped?: boolean }) {
         </>
       )}
       <div className="ib-agents ib-cl-card">
-        {model.agents.map((agent) => (
+        {agents.map((agent) => (
           <CloudAgentCard
             key={agent.session}
             agent={agent}

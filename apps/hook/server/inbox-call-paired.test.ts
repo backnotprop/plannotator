@@ -231,3 +231,45 @@ describe("inbox rows, projects, icon and export-decisions over a pairing", () =>
     expect(m.err.join("")).toBe("busy: Try again.\n");
   });
 });
+
+describe("a call from inside a cloud session names that session", () => {
+  test.each<{ name: string; env: Record<string, string>; git: Record<string, string | null>; sent: unknown }>([
+    {
+      name: "Claude Code's session id, with the repository and branch git reads",
+      env: { CLAUDE_CODE_REMOTE_SESSION_ID: "cse_01AbCdEf" },
+      git: { "remote get-url origin": "git@github.com:acme/api.git", "rev-parse --show-toplevel": "/work/api", "branch --show-current": "fix-login" },
+      sent: { kind: "claude-code", id: "cse_01AbCdEf", repo: "acme/api", branch: "fix-login" },
+    },
+    {
+      name: "outside a repository: the session alone",
+      env: { CLAUDE_CODE_REMOTE_SESSION_ID: "cse_01AbCdEf" },
+      git: {},
+      sent: { kind: "claude-code", id: "cse_01AbCdEf" },
+    },
+    { name: "an id that is not a session's: nothing", env: { CLAUDE_CODE_REMOTE_SESSION_ID: "fix the login page" }, git: {}, sent: null },
+    { name: "no cloud session: nothing", env: {}, git: {}, sent: null },
+  ])("$name", async ({ env, git, sent }) => {
+    const m = cloudMachine();
+    const seen: unknown[] = [];
+    m.deps.env = { ...m.deps.env, ...env };
+    m.deps.git = (args) => git[args.join(" ")] ?? null;
+    const answer = m.deps.pairedTransport!;
+    m.deps.pairedTransport = async (tool, body, waitMs, cloudSession) => {
+      seen.push(cloudSession);
+      return answer(tool, body, waitMs);
+    };
+    expect(await runInboxCallCommand(["whoami"], m.deps)).toBe(0);
+    expect(seen).toEqual([sent]);
+    expect(m.calls).toEqual([{ tool: "whoami", body: {} }]);
+  });
+
+  test("--help in a cloud session names --started, which only a session the Inbox started uses; a local agent's help does not", async () => {
+    const m = cloudMachine();
+    expect(await runInboxCallCommand(["--help"], m.deps)).toBe(0);
+    expect(m.out.join("")).toContain("--started <ref>");
+    const local = cloudMachine();
+    local.deps.env = {};
+    expect(await runInboxCallCommand(["--help"], local.deps)).toBe(0);
+    expect(local.out.join("")).not.toContain("--started");
+  });
+});
