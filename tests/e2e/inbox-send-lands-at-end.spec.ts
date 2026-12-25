@@ -191,6 +191,10 @@ const measure = (pane: Locator, words: string) =>
     };
   }, words);
 
+/** Its agent at work, as the pane knows it: a coordinator's chat draws a line for it, an ordinary thread nothing. */
+const atWork = (pane: Locator, at: 'thread' | 'chat') =>
+  at === 'chat' ? expect(pane.locator('[data-work-strip]:not([data-work-sending])').last()).toBeVisible({ timeout: 30_000 }) : expect(pane.locator('[data-run="working"]').last()).toBeAttached({ timeout: 30_000 });
+
 type Frame = { at: number; top: number; gap: number; after: number };
 
 /**
@@ -316,10 +320,11 @@ for (const phone of [false, true]) {
         const from = await body.evaluate((b) => Math.round(b.scrollTop));
         const sent = await watchEnd(pane);
         await sending.press();
-        await expect(pane.locator(at === 'chat' ? '[data-co-head] [data-co-working]' : '[data-work-strip]').last()).toBeVisible({ timeout: 30_000 });
+        if (at === 'chat') await expect(pane.locator('[data-co-head] [data-co-working]').last()).toBeVisible({ timeout: 30_000 });
+        else await atWork(pane, at);
         await page.waitForTimeout(1200);
         const landed = await measure(pane, first);
-        expect(landed, 'at the end, the message and the working line in view').toEqual({ gap: expect.any(Number), sentInView: true, workingInView: true });
+        expect(landed, 'at the end, the message and a chat\'s working line in view').toEqual({ gap: expect.any(Number), sentInView: true, workingInView: at === 'chat' });
         expect(landed.gap, 'px from the end once the agent works').toBeLessThanOrEqual(NEAR);
         // One move: from where the person was to the end, with no stop on the way, and every frame after it at the end.
         const frames = await sent();
@@ -466,7 +471,7 @@ for (const { what, of, at, second } of [
         // Opened again its history is folded: a thread too short to scroll, where a line more above moves what is below.
         await page.goto('about:blank');
         await page.goto(`${studio.url}#thread=${thread}`);
-        await expect(pane.locator('[data-work-strip]')).toBeVisible();
+        await atWork(pane, at);
       }
       const field = pane.locator('.ib-rbox textarea');
       const restingHeight = at === 'chat' ? await restingChat(pane, phone) : 0;
@@ -531,7 +536,7 @@ for (const { what, of, at, second } of [
       if (at === 'chat') await expect(field).toHaveValue('');
       else await expect(pane.locator('.ib-pfoot[data-sending-reply] [data-reply-button]')).toBeVisible();
       if (at === 'chat') await expect(pane.locator('[data-work-sending]')).toHaveText('Sending…');
-      await expect(pane.locator('[data-work-strip]:not([data-work-sending])').last()).toBeVisible({ timeout: 30_000 });
+      await atWork(pane, at);
       // A working line can be there before this Send: the reply itself has to land before the last frames are watched.
       await expect(pane.locator('article[data-sending]')).toHaveCount(0, { timeout: 30_000 });
       await page.waitForTimeout(900);
@@ -728,17 +733,17 @@ for (const late of [false, true]) test(`a first reply that starts an agent shows
       answered = true;
     });
     await press();
-    const working = pane.locator('[data-work-strip]:not([data-work-sending])').last();
-    await expect(working).toBeVisible();
+    const working = pane.locator('[data-run="working"]').last();
+    await expect(working).toBeAttached({ timeout: 30_000 });
     works.resolve();
     await expect.poll(() => answered).toBe(true);
     await expect(pane.locator('article[data-sending]')).toHaveCount(0);
     await page.waitForTimeout(late ? 1_000 : 0);
-    await expect(working).toBeVisible();
+    await expect(working).toBeAttached();
     await expect(pane.locator('article[data-author="person"]').last()).toContainText('Yes, rebuild it.');
     studio.fake.configure({ hold: false });
     await expect(pane.locator('article[data-author="agent"]').last()).toContainText('Rebuilt.');
-    await expect(pane.locator('[data-work-strip]')).toHaveCount(0);
+    await expect(working).toHaveCount(0);
   } finally {
     works.resolve();
     studio.fake.configure({ hold: false });

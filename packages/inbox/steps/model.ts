@@ -118,15 +118,9 @@ export function stepsWaitTarget(
   return null;
 }
 
-/**
- * A list that has nothing to do with the turn that began at `turnAt`: every step was done before it, or its session has
- * ended. It stays beside Reply, as at rest, and does not head the work.
- */
-export function stepsBeforeTurn(list: Pick<InboxStepsWire, 'steps' | 'presence'>, turnAt: string | null): boolean {
-  if (list.presence === 'ended') return true;
-  const from = turnAt === null ? NaN : Date.parse(turnAt);
-  return list.steps.every((step) => step.status === 'dropped' || (step.status === 'done' && Date.parse(step.at) < from));
-}
+/** Work left on it, and a session to do it. */
+export const stepsUnderWay = (list: Pick<InboxStepsWire, 'steps' | 'presence'>): boolean =>
+  list.presence !== 'ended' && list.steps.some((step) => step.status !== 'done' && step.status !== 'dropped');
 
 /** The class the presence gives a list and the foot's button: the spinner turns only while `working`. */
 export function presenceClass(presence: InboxStepsPresence): string {

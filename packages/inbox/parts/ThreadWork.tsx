@@ -28,7 +28,7 @@ interface ThreadWork {
 /** The conversation follows membership and state. WorkLine follows the actions
  * separately so that the next action never redraws the whole conversation. */
 export function useThreadWork({ threadId, machine, feed, hidden, inFoot, launched, coordinator = false, onJump, onPanel }: ThreadWork) {
-  // An agent the Inbox did not start (opened by hand in a terminal, in T3 Code): the same line, with no Stop.
+  // An agent the Inbox did not start (opened by hand in a terminal, in T3 Code): in a coordinator's chat the same line, with no Stop.
   const outside = useOutsideRun(inFoot && !hidden && !launched, threadId, machine, feed);
   // An ordinary thread's for everyone; a coordinator's, and their actions in a run's line, only with the switch `subagents`.
   const switchOn = useSubagentsSwitch();
@@ -60,23 +60,23 @@ export function useThreadWork({ threadId, machine, feed, hidden, inFoot, launche
   // An ordinary thread draws no working line: only that its agent waits on the person in its own terminal.
   function strip(props: StripProps) {
     if (!coordinator) return outside && <TerminalWait thread={threadId} machine={machine} />;
-    if (coordinator && inFoot && props.waiting === undefined) return <RexWaitStrip chat={threadId} draw={(waiting) => drawn({ ...props, waiting })} />;
+    if (inFoot && props.waiting === undefined) return <RexWaitStrip chat={threadId} draw={(waiting) => drawn({ ...props, waiting })} />;
     return drawn(props);
   }
 
   function drawn({ waiting = null, empty = null, ...line }: StripProps) {
     const now = line.run ?? outside;
     if (now) lastRun.current = { thread: threadId, run: now };
-    const run = now ?? (coordinator && panelIn === threadId && lastRun.current?.thread === threadId ? lastRun.current.run : null);
-    if (!run && !line.pending && !(coordinator && workers) && !waiting) return empty;
+    const run = now ?? (panelIn === threadId && lastRun.current?.thread === threadId ? lastRun.current.run : null);
+    if (!run && !line.pending && !workers && !waiting) return empty;
     return (
       <div className="ib-work-strip" data-work-strip="" data-work-sending={line.pending ? '' : undefined}>
         {waiting && !line.pending ? (
           <span className="ib-work-line" data-work-waiting="" role="status">
             <span className="ib-work-pair"><span className="ib-work-activity"><span className="ib-work-dot" />{waiting}</span></span>
           </span>
-        ) : (run || line.pending || live) && <WorkLine {...line} run={run} workers={switchOn ? live : undefined} machine={machine} onPanelOpen={coordinator ? onPanelOpen : undefined} />}
-        {workers && coordinator && <Subagents threadId={threadId} machine={machine} onJump={onJump} all={workers} onPanel={onPanel} />}
+        ) : (run || line.pending || live) && <WorkLine {...line} run={run} workers={switchOn ? live : undefined} machine={machine} onPanelOpen={onPanelOpen} />}
+        {workers && <Subagents threadId={threadId} machine={machine} onJump={onJump} all={workers} onPanel={onPanel} />}
       </div>
     );
   }
@@ -85,10 +85,9 @@ export function useThreadWork({ threadId, machine, feed, hidden, inFoot, launche
    * its place. `launch`: the Inbox's own run, whose thread says nothing of them. */
   function steps(props: StepsButtonProps, launch: InboxRun | null) {
     if (coordinator && launch) return null;
-    const lists = coordinator ? props.lists : props.lists.filter(list => list.presence !== 'ended' && list.steps.some(step => step.status !== 'done' && step.status !== 'dropped'));
     const own = !coordinator && !launch && workers ? { threadId, machine, all: workers, onJump } : null;
-    if (lists.length) return <StepsButton {...props} lists={lists} also={own && subagentsAlso(own)} />;
-    return own && <SubagentWords {...own} phone={props.phone} />;
+    const words = own && <SubagentWords {...own} phone={props.phone} />;
+    return props.lists.length ? <StepsButton {...props} also={own && subagentsAlso(own)} otherwise={words} /> : words;
   }
 
   return { markersAt, strip, steps, inFoot: !!workers, active: !!live && !subs };

@@ -3457,9 +3457,9 @@ export function ThreadPane({ coordinatorChat = false, showSubagents, fileHost, f
   const wakingSession = askedSession && repliedTo?.wakes === true ? askedSession : null;
   const replySession = lastTo?.session ?? askedSession;
   const shownRun = runLineSpeaks(runLine, replySession ?? root.to?.session ?? null, launchedAt) ? runLine : null;
-  // When an active turn and the checklist share the foot, the run still owns Stop and its notices.
   const listHome = !resolved && !(guard && staleQuestions.length > 0) && newMessage?.kind !== 'compose' && (box.open || !(route.open && asking));
-  const footWork = listHome && shownRun?.state === 'working' && !shownRun.own;
+  // An ordinary thread draws no line for it (parts/ThreadWork.tsx): only the run's notices.
+  const footWork = (listHome || !coordinatorChat) && shownRun?.state === 'working' && !shownRun.own;
   const work = useThreadWork({
     threadId: thread.thread_id, machine: machine?.id ?? null, feed, hidden: parked || covered || questionsOnly.on,
     inFoot: listHome, launched: !!shownRun, coordinator: coordinatorChat, onJump: messageId => jumpTo({ kind: 'message', messageId }), onPanel: showSubagents,

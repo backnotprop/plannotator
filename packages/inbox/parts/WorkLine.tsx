@@ -116,7 +116,7 @@ function History({ turn, now }: { turn: InboxRunSteps; now: number }) {
   );
 }
 
-function Goal({ list, edge, time, more }: { list: InboxStepsWire; edge: EdgeLine; time: string | null; more: number }) {
+function Goal({ list, edge, more }: { list: InboxStepsWire; edge: EdgeLine; more: number }) {
   const { done, total } = stepsCount(list);
   const doing = list.steps.filter(step => step.status === 'doing').length;
   const position = !edge.position ? null : edge.mark === 'waiting' ? 'Waiting on you'
@@ -127,7 +127,7 @@ function Goal({ list, edge, time, more }: { list: InboxStepsWire; edge: EdgeLine
       {position && <span className="ib-work-position">{position}</span>}
       <span className="ib-work-title" dir="auto">{edge.words}</span>
       {more > 0 && <span>+{more}</span>}
-      {time && <span className="ib-work-time">{time}</span>}
+      {edge.live && edge.tail && <span className="ib-work-time">{edge.tail}</span>}
     </span>
   );
 }
@@ -182,20 +182,17 @@ export function WorkLine({ run, machine, pending, workers, fallback = 'Working',
   const elapsed = since == null || over ? '' : age < 60_000 ? `${Math.max(1, Math.floor(age / 1000))} s` : `${Math.floor(age / 60_000)} min`;
   const silence = active && !over ? inboxRunSilenceWords(run, now) : null;
   const edge = first && stepsEdgeLine(first, { now: new Date(now), answeredSince: props.answeredSince });
-  // Only a coordinator's line swaps the turn's time for the step's: elsewhere the time stays beside the activity.
-  const stepTime = chat && edge?.live && edge.tail;
+  const stepTime = edge?.live && edge.tail;
   const description = [actor?.name, phrase, stepTime || elapsed, silence].filter(Boolean).join('. ');
-  const silent = silence && <span data-run-silent="">{silence}</span>;
   const content = (
     <span className="ib-work-pair" data-silent={silence ? '' : undefined} data-goal={first ? '' : undefined}>
-      {first && edge && <Goal list={first} edge={edge} time={stepTime || null} more={props.lists.length - 1} />}
+      {first && edge && <Goal list={first} edge={edge} more={props.lists.length - 1} />}
       <span className="ib-work-activity">
         {!first && <span className="ib-work-dot" data-over={over ? '' : undefined} />}
         <RollingAction key={visible ? reel : 'hidden'} phrase={phrase} actor={actor} shared={shared} shown={shown.current} />
         {!stepTime && elapsed && <span className="ib-work-meta">{elapsed}</span>}
-        {!chat && silent}
       </span>
-      {chat && silent}
+      {silence && <span data-run-silent="">{silence}</span>}
     </span>
   );
   // A coordinator's chat: now in plain words, the checklist, then what came before (ChatWork.tsx).
