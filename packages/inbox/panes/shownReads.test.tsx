@@ -206,6 +206,12 @@ describe.skipIf(!hasDom)('reads that follow every thread on screen', () => {
     await settle(() => again.shown().launched(new Set(['thr_b'])));
     await settle(() => land());
     expect(again.asked).toEqual(['thr_b', 'thr_b']);
+
+    // A frame that names none: an older linked computer's move came in the same one.
+    const unnamed = await mountWith(singlePane('thr_b'), true, { thread: 'thr_b' }, listOf('thr_a', 'thr_b'), { thr_b: launched }, {}, new Promise<void>((done) => (land = done)));
+    await settle(() => unnamed.shown().launched());
+    await settle(() => land());
+    expect(unnamed.asked).toEqual(['thr_b', 'thr_b']);
   });
 
   test("a linked computer's started thread is read for any record of that computer, though this one names its own moves", async () => {

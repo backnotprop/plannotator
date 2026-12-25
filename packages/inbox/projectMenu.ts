@@ -13,6 +13,7 @@
 import type { InboxListRow, InboxListSection } from '@plannotator/core/inbox-types';
 import type { ProjectFolder } from './api';
 import { agentName, plural, shortAgentName } from './format';
+import { MOVED_ON } from './outboxReceipt';
 import { offersRowMarkRead } from './markRead';
 
 export type ProjectAction = 'read' | 'archive';
@@ -44,13 +45,15 @@ export interface ProjectBatchToast {
   /** A phone's lead ("Read" replaces "Marked read": "3 threads read"). */
   phoneLead: string;
   /** The muted rest of the line: the warning or the questions closed when there are any, else the project. */
-  detail: string;
+  detail?: string;
   /** A phone's detail, when the warning names an agent: what happened first, the name last ("Stopped · Pi"). */
   phoneDetail?: string;
   /** What the live region says: the whole of it, the project and when it comes back included. */
   speech: string;
   /** An agent was stopped or held up on a thread the batch took: the warning icon (no Reply: several threads). */
   icon: 'warn' | 'check' | 'archive';
+  /** The whole of it shows, on more lines when it needs them. */
+  wrap?: true;
 }
 
 /**
@@ -87,9 +90,18 @@ export function batchToastWhy(rows: readonly InboxListRow[]): { why: string; war
  * the approved one-line toast style (`.product/approved/inbox-toast/`), short
  * enough for one line: the detail is the warning (or the questions closed)
  * when there is one, else the project. The rest ("Back when an agent
- * writes") is said only to a screen reader, through `speech`.
+ * writes") is said only to a screen reader, through `speech`. `stayed`: threads the server left as they are, since an
+ * agent wrote there after the press, said as the list's own Archive all says a refused one (bulkWrites.ts `bulkToast`).
  */
-export function projectBatchToast(action: ProjectAction, projectName: string, taken: number, rows: readonly InboxListRow[]): ProjectBatchToast {
+export function projectBatchToast(action: ProjectAction, projectName: string, taken: number, rows: readonly InboxListRow[], stayed = 0): ProjectBatchToast {
+  if (stayed > 0) {
+    if (taken === 0) return { lead: MOVED_ON, phoneLead: MOVED_ON, speech: MOVED_ON, icon: 'warn', wrap: true };
+    const { why, said } = batchToastWhy(rows);
+    const count = `${taken} of ${plural(taken + stayed, 'thread')}`;
+    const left = didNotChange(stayed, MOVED_ON);
+    const lead = action === 'read' ? `Marked ${count} read` : `Archived ${count}`;
+    return { lead, phoneLead: action === 'read' ? `${count} read` : lead, detail: [why || projectName, left].join(' · '), speech: `${lead} in ${projectName}. ${[said || why, left].filter(Boolean).join('. ')}`, icon: 'warn', wrap: true };
+  }
   const threads = plural(taken, 'thread');
   const { why, warn, said, phoneDetail } = batchToastWhy(rows);
   const back = action === 'read' ? 'Back when an agent writes' : 'Back when an agent writes there';
@@ -100,6 +112,9 @@ export function projectBatchToast(action: ProjectAction, projectName: string, ta
   if (action === 'read') return { lead, phoneLead: `${threads} read`, detail, ...phone, speech, icon: warn ? 'warn' : 'check' };
   return { lead, phoneLead: `Archived ${threads}`, detail, ...phone, speech, icon: warn ? 'warn' : 'archive' };
 }
+
+/** Part of a batch's toast: how many threads were left, and why. */
+export const didNotChange = (n: number, why: string) => `${n} did not change: ${why}`;
 
 /** A key for one batch, so a retried request answers what the first did (the server's `batch_id`). */
 export function newBatchId(): string {

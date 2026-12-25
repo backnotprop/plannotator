@@ -196,8 +196,8 @@ export function createPaneReads(deps: PaneReadsDeps) {
         const read = (newer ? putThread(client, threadId, next, sentAt) : heldThread(client, threadId)!).thread;
         // Every real read reads the thread's files again too (a file edited on disk, an image captured since): the
         // pane reads them by itself when the read changed a message's files (data/queries/files.ts), so a read that
-        // did not says so here.
-        if (reread && sameThreadFiles(before, read)) deps.filesSignals.emit(threadId);
+        // did not says so here. A send's answer (`given`) is no read of the files: the send reads what it moved itself.
+        if (!given && reread && sameThreadFiles(before, read)) deps.filesSignals.emit(threadId);
         r.loaded = read;
         r.loadedAt = Date.now();
         r.wake?.();

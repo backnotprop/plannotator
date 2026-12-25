@@ -455,7 +455,9 @@ test('a long grid keeps the last card reachable by key, link and Back without mo
   await expect(last).toHaveAttribute('aria-current', 'true');
   await expect(last).toBeInViewport();
   await page.locator('[data-attachment-pane]').getByRole('button', { name: 'Close section-95.md' }).click();
-  await expect(last).toBeInViewport();
+  // The sidebar opens again as the pane closes: the grid goes from two columns to four, then to three.
+  await page.waitForTimeout(800);
+  await expect(last).toBeInViewport({ ratio: 0.99 });
   await last.focus();
   await page.keyboard.press('Home');
   await expect(first).toBeFocused();
