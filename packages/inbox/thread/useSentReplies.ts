@@ -4,7 +4,7 @@
  * comments (`sentCommentRecords`, `commentGroups`), with the agent "What <agent> got" names. Each reply's value stays
  * the same object while it is equal: a message arriving redraws no reply's body.
  */
-import { isPersonAuthor } from '@plannotator/core/inbox-types';
+import { isAgentAuthor, isPersonAuthor } from '@plannotator/core/inbox-types';
 import { useMemo, useRef } from 'react';
 import type { InboxAnnotationRecord, InboxMessageWire } from '@plannotator/core/inbox-types';
 import { sentCommentWords } from '@plannotator/core/inbox-folding';
@@ -58,9 +58,12 @@ export function useSentReplies(messages: readonly InboxMessageWire[], files: Sen
   const heldAnswers = useRef<ReadonlyMap<string, SentAnswerGroup[]> | null>(null);
   const sentAnswersByReply = useMemo(() => {
     const out = new Map<string, SentAnswerGroup[]>();
+    // Only replies that carried answers, read against only the messages that asked: every reply against every message is 10,000 × 10,000 on a long thread.
+    const asking = messages.filter((m) => isAgentAuthor(m.author) && m.questions?.some((q) => q.answer !== null && q.sent_reply_id));
+    const carried = new Set(asking.flatMap((m) => m.questions!.map((q) => q.sent_reply_id)));
     for (const m of messages) {
-      if (!isPersonAuthor(m.author)) continue;
-      const groups = sentAnswersOf(m, messages, (asked) => `${nameOf(asked)}'s message, ${whenTime(asked.created_at)}`);
+      if (!isPersonAuthor(m.author) || !carried.has(m.id)) continue;
+      const groups = sentAnswersOf(m, asking, (asked) => `${nameOf(asked)}'s message, ${whenTime(asked.created_at)}`);
       if (groups.length > 0) out.set(m.id, groups);
     }
     return (heldAnswers.current = keepEqualByKey(heldAnswers.current, out));
