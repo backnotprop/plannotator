@@ -799,8 +799,7 @@ describe("a coordinator's agents on a linked computer", () => {
       // Done already, and still its own to take back.
       expect((await command(here, { verb: "take-back", item: two.message })).status).toBe(200);
       // Each agent takes its words in order: once it has the next ones, the ones taken back can no longer come.
-      expect((await command(here, { verb: "adopt", thread: two.thread })).status).toBe(200);
-      const next = [await tell(one.thread, "And the docs."), await tell(two.thread, "And the docs.")];
+      const next = [await tell(one.thread, "And the docs."), await personSends(there.w, two.thread, "And the docs.")];
       there.fake.configure({ hold: false });
       for (const id of next) await waitFor("the next words", async () => there.fake.delivered().includes(id));
       expect(there.fake.delivered()).not.toContain(one.message);
