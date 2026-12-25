@@ -141,7 +141,7 @@ test('the keyboard: Shift+F10 on a focused row opens the menu, Escape and Tab gi
   await expect(menu(page)).toBeFocused();
   await page.keyboard.press('ArrowDown');
   // The first item first: Open in its own tab (Open to the side is offered only with a thread open), then Select
-  // (approval "inbox-multi-select"), Star thread, Copy thread and Copy link (no Add tag until the
+  // (approval "inbox-multi-select"), Star thread, Add to Priority, Copy thread and Copy link (no Add tag until the
   // person uses tags).
   await expect(menu(page).getByRole('menuitem').first()).toBeFocused();
   await expect(menu(page).getByRole('menuitem', { name: 'Open in its own tab' })).toBeFocused();
@@ -149,6 +149,8 @@ test('the keyboard: Shift+F10 on a focused row opens the menu, Escape and Tab gi
   await expect(menu(page).getByRole('menuitem', { name: 'Select' })).toBeFocused();
   await page.keyboard.press('ArrowDown');
   await expect(menu(page).getByRole('menuitem', { name: 'Star thread' })).toBeFocused();
+  await page.keyboard.press('ArrowDown');
+  await expect(page.locator('[data-row-action="priority-add"]')).toBeFocused();
   await page.keyboard.press('ArrowDown');
   // "Rename thread…" leads the copies.
   await expect(page.locator('[data-row-action="rename"]')).toBeFocused();
