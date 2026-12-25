@@ -24,9 +24,9 @@ const agent = (over: Partial<InboxAgent> = {}): InboxAgent => ({ id: 'omp-1', se
 test('the Agents sidebar: an Oh My Pi session is named Oh My Pi on its row and its hover line; Pi and an older Inbox stay Pi', () => {
   const omp = agent({ runtime: 'oh-my-pi' });
   expect(agentRowName(omp, 'thread')).toBe('Oh My Pi');
-  expect(agentFacts({ agent: omp, machine: null, name: 'harbor', thread: null }, null).sub).toBe('Oh My Pi · harbor');
+  expect(agentFacts({ agent: omp, name: 'harbor', thread: null }, null).kind).toBe('Oh My Pi');
   expect(agentRowName(agent(), 'thread')).toBe('Pi');
-  expect(agentFacts({ agent: agent(), machine: null, name: 'harbor', thread: null }, null).sub).toBe('Pi · harbor');
+  expect(agentFacts({ agent: agent(), name: 'harbor', thread: null }, null).kind).toBe('Pi');
 });
 
 test("an icon of an Oh My Pi session (host `pi`) draws Oh My Pi's mark, from the agents list; a Pi session and an agent's kind keep their host", () => {

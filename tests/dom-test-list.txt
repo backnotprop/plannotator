@@ -1366,3 +1366,4 @@ packages/inbox/compose/laterPage.test.tsx
 packages/inbox/priorityView/priorityOrder.test.tsx
 packages/inbox/listBareRow.test.tsx
 packages/ui/components/media-viewer/filmPart.test.tsx
+packages/inbox/agents/agentTip.test.tsx

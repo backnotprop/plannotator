@@ -10,9 +10,10 @@ import type { MachineView } from '../api';
 import { MachineSidebarWord } from '../components/MachineUpdate';
 import { Tip } from '../components/Tip';
 import { AgentMark, type AgentMarkPicks } from './AgentMark';
+import { SidebarAgentTip } from './AgentTip';
 import { GOGGLES_FRAME, GOGGLES_LENSES, GOGGLES_MOUTH } from './goggles';
 import { agentPlaceOf } from './places';
-import { agentFacts, agentHostName, agentRowName, agentsGroups, isCloudAgent, type AgentEntry } from './model';
+import { agentHostName, agentRowName, agentsGroups, isCloudAgent, type AgentEntry } from './model';
 import { showInRex, useRexShowNote } from '../data/actions/rexShow';
 import { rexMarkWords, shownMarkOf } from './rexMark';
 import { useAgentStatusOn } from './agentStatus';
@@ -129,27 +130,6 @@ function LaptopPlus() {
     <svg className="ib-ic" viewBox="0 0 24 24" aria-hidden="true" focusable="false" data-icon="laptopPlus">
       <path d="M5 4h14a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2ZM2 20h20M12 7.5v5M9.5 10h5" />
     </svg>
-  );
-}
-
-function AgentTip({ entry, machine }: { entry: AgentEntry; machine: MachineView | null }) {
-  const facts = agentFacts(entry, machine);
-  return (
-    <span className="ib-agtip" data-agent-tip="">
-      <bdi className="ib-agtip-t">{facts.title}</bdi>
-      <span className="ib-agtip-s">{facts.sub}</span>
-      <span className="ib-agtip-st">{facts.state}</span>
-      {facts.rows.length > 0 && (
-        <span className="ib-agtip-dl">
-          {facts.rows.map(([key, value]) => (
-            <span key={key} className="ib-agtip-r">
-              <span className="ib-agtip-k">{key}</span>
-              <bdi className="ib-agtip-v">{value}</bdi>
-            </span>
-          ))}
-        </span>
-      )}
-    </span>
   );
 }
 
@@ -334,7 +314,7 @@ const AgentRow = memo(
     };
     const content = (
       <>
-        <Tip content={<AgentTip entry={entry} machine={machine} />} side="right" align="start">
+        <Tip content={<SidebarAgentTip entry={entry} machine={machine} />} side="right" align="start">
           <button
             type="button"
             className={`ib-proj${on ? ' ib-on' : ''}${away ? ' ib-proj-quiet' : ''}`}

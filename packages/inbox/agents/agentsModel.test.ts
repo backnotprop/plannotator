@@ -13,7 +13,7 @@ import { expect, test } from 'bun:test';
 import type { InboxAgent, InboxAgentsGroup, InboxListRow } from '@plannotator/core/inbox-types';
 import type { MachineView } from '../api';
 import { machinesModel } from '../machines';
-import { agentFacts, agentListFilter, agentRowName, agentsGroups, agentThread, filterAgentRows, sortAgentEntries } from './model';
+import { agentCardFacts, agentListFilter, agentRowName, agentsGroups, agentThread, filterAgentRows, sortAgentEntries } from './model';
 import { holdAgentOrder } from './heldOrder';
 import type { InboxCoordinator } from '../../shared/inbox/coordinator-types';
 import { coordinatorListIds } from '../coordinator/coordinatorStore';
@@ -137,44 +137,44 @@ test("an unnamed agent's row keeps its first thread's name while another thread 
 
 test("the hover card says a session's Inbox is off", () => {
   const now = new Date('2026-11-09T12:00:00.000Z');
-  const facts = (extra: Record<string, unknown>) => agentFacts({ agent: agent('ses_f', { started_at: null, last_seen_at: null, ...extra }), machine: null, name: 'Claude Code', thread: null }, null, now);
+  const facts = (extra: Record<string, unknown>) => agentCardFacts({ agent: agent('ses_f', { started_at: null, last_seen_at: null, ...extra }), machine: null, name: 'Claude Code', thread: null }, null, now);
   expect(facts({ state: 'idle', inbox_off: true }).state).toBe('Idle · Inbox off');
 });
 
 test('the hover card says where and when from what the window has, and leaves out what it does not', () => {
   const now = new Date('2026-11-09T12:00:00.000Z');
   const launched = agent('lch_1', { launch: { id: 'lch_1', thread_id: 't1' }, state: 'waiting', waiting: 1 });
-  const facts = agentFacts({ agent: launched, machine: MAC, name: 'Invoice retries', thread: { id: 't1', subject: 'Invoice retries' } }, view(MAC, 'MacBook'), now);
+  const facts = agentCardFacts({ agent: launched, machine: MAC, name: 'Invoice retries', thread: { id: 't1', subject: 'Invoice retries' } }, view(MAC, 'MacBook'), now);
   expect(facts.title).toBe('Invoice retries');
-  expect(facts.sub).toBe('Claude Code · billing-svc · MacBook');
+  expect([facts.kind, facts.where]).toEqual(['Claude Code', 'billing-svc · MacBook']);
   expect(facts.state).toBe('Waiting on you');
   expect(facts.rows.map(([k]) => k)).toEqual(['Started', 'Last heard']);
   expect(facts.rows[0]![1]).toStartWith('From the Inbox, ');
   // Never heard start nor seen, no project, no machine: only what is known.
-  const bare = agentFacts({ agent: agent('ses_b', { started_at: null, last_seen_at: null, project: null, state: 'working' }), machine: null, name: 'Claude Code', thread: { id: 't2', subject: 'Docs pass' } }, null, now);
-  expect(bare.sub).toBe('Claude Code');
+  const bare = agentCardFacts({ agent: agent('ses_b', { started_at: null, last_seen_at: null, project: null, state: 'working' }), machine: null, name: 'Claude Code', thread: { id: 't2', subject: 'Docs pass' } }, null, now);
+  expect([bare.kind, bare.where, bare.runs]).toEqual([null, null, null]);
   expect(bare.state).toBe('Working');
   expect(bare.rows).toEqual([['Thread', 'Docs pass']]);
-  const sized = agentFacts({ agent: agent('ses_e', { model: 'claude-opus-5-5', effort: 'high', context: 63 }), machine: null, name: 'Claude Code', thread: null }, null, now);
-  expect(sized.rows.slice(-2)).toEqual([['Model', 'Opus 5.5 · high'], ['Context', '63% used']]);
-  expect(agentFacts({ agent: agent('ses_e', { model: 'claude-sonnet-4-5-20250929' }), machine: null, name: 'x', thread: null }, null, now).rows.at(-1)).toEqual(['Model', 'Sonnet 4.5']);
-  expect(agentFacts({ agent: agent('ses_e', { model: 'us.anthropic.claude-opus-4-1-v1:0', effort: 'max' }), machine: null, name: 'x', thread: null }, null, now).rows.at(-1)).toEqual(['Model', 'us.anthropic.claude-opus-4-1-v1:0 · max']);
-  expect(agentFacts({ agent: agent('ses_e', { model: 'claude-opus-5-5', effort: 'high', live: false, state: 'ended' }), machine: null, name: 'x', thread: null }, null, now).rows.some(([k]) => k === 'Model')).toBe(false);
-  const full = agentFacts({ agent: agent('ses_c', { context: 63 }), machine: null, name: 'Claude Code', thread: null }, null, now);
+  const sized = agentCardFacts({ agent: agent('ses_e', { model: 'claude-opus-5-5', effort: 'high', context: 63 }), machine: null, name: 'Claude Code', thread: null }, null, now);
+  expect([sized.kind, sized.rows.at(-1)]).toEqual(['Opus 5.5 · high', ['Context', '63% used']]);
+  expect(agentCardFacts({ agent: agent('ses_e', { model: 'claude-sonnet-4-5-20250929' }), machine: null, name: 'x', thread: null }, null, now).kind).toBe('Claude Code · Sonnet 4.5');
+  expect(agentCardFacts({ agent: agent('ses_e', { model: 'us.anthropic.claude-opus-4-1-v1:0', effort: 'max' }), machine: null, name: 'x', thread: null }, null, now).kind).toBe('Claude Code · us.anthropic.claude-opus-4-1-v1:0 · max');
+  expect(agentCardFacts({ agent: agent('ses_e', { model: 'claude-opus-5-5', effort: 'high', live: false, state: 'ended' }), machine: null, name: 'x', thread: null }, null, now).kind).toBe('Claude Code');
+  const full = agentCardFacts({ agent: agent('ses_c', { context: 63 }), machine: null, name: 'Claude Code', thread: null }, null, now);
   expect(full.rows.at(-1)).toEqual(['Context', '63% used']);
-  const gone = agentFacts({ agent: agent('ses_d', { context: 63, live: false, state: 'ended' }), machine: null, name: 'Claude Code', thread: null }, null, now);
+  const gone = agentCardFacts({ agent: agent('ses_d', { context: 63, live: false, state: 'ended' }), machine: null, name: 'Claude Code', thread: null }, null, now);
   expect(gone.rows.some(([k]) => k === 'Context')).toBe(false);
   // An asleep machine says so, in place of the agent's state.
-  expect(agentFacts({ agent: agent('ses_c'), machine: MAC, name: 'x', thread: null }, view(MAC, 'MacBook', { state: 'offline' }), now).state).toStartWith('MacBook asleep since ');
+  expect(agentCardFacts({ agent: agent('ses_c'), machine: MAC, name: 'x', thread: null }, view(MAC, 'MacBook', { state: 'offline' }), now).state).toStartWith('MacBook asleep since ');
   // A T3 Code thread, once T3 said what it runs: the agent and model inside, in words.
   const t3 = agent('lch_t3', { host: 't3', launch: { id: 'lch_t3', thread_id: 't3', inner: { provider: 'claudeAgent', model: 'opus', agent: 'Claude Code' } } });
-  expect(agentFacts({ agent: t3, machine: MAC, name: 'Checkout page', thread: null }, view(MAC, 'MacBook'), now).sub).toBe('T3 Code (Claude Code · opus) · billing-svc · MacBook');
+  expect(agentCardFacts({ agent: t3, machine: MAC, name: 'Checkout page', thread: null }, view(MAC, 'MacBook'), now)).toMatchObject({ kind: 'T3 Code (Claude Code · opus)', where: 'billing-svc · MacBook', runs: null });
   // Before it connects, its row's host is still the person's agent: never "Claude Code (Claude Code · opus)".
   const early = agent('lch_t3b', { host: 'claude-code', launch: { id: 'lch_t3b', thread_id: 't3b', t3: true, inner: { provider: 'claudeAgent', model: 'opus', agent: 'Claude Code' } } });
-  expect(agentFacts({ agent: early, machine: MAC, name: 'Checkout page', thread: null }, view(MAC, 'MacBook'), now).sub).toBe('T3 Code (Claude Code · opus) · billing-svc · MacBook');
+  expect(agentCardFacts({ agent: early, machine: MAC, name: 'Checkout page', thread: null }, view(MAC, 'MacBook'), now)).toMatchObject({ kind: 'T3 Code (Claude Code · opus)', where: 'billing-svc · MacBook', runs: null });
   // An Orca chat the Inbox started on the person's model: Orca is where it runs, never "Claude Code (Claude Code · opus)".
   const orca = agent('lch_orca', { host: 'claude-code', launch: { id: 'lch_orca', thread_id: 'orca', orca: true, inner: { provider: 'claude', model: 'opus', agent: 'Claude Code' } } });
-  expect(agentFacts({ agent: orca, machine: MAC, name: 'Checkout page', thread: null }, view(MAC, 'MacBook'), now).sub).toBe('Orca (Claude Code · opus) · billing-svc · MacBook');
+  expect(agentCardFacts({ agent: orca, machine: MAC, name: 'Checkout page', thread: null }, view(MAC, 'MacBook'), now)).toMatchObject({ kind: 'Orca (Claude Code · opus)', where: 'billing-svc · MacBook', runs: null });
 });
 
 test('a sidebar cookie from before Agents keeps its choice: Machines closed is Agents closed', async () => {
@@ -269,8 +269,8 @@ test("a launched agent's filter has its launch's thread before it writes; an age
 // reports nothing says so, never "Idle".
 test('the hover card: "Idle" in words for a host that reports turns; "Doesn\'t say when it\'s working" for one that does not', () => {
   const now = new Date('2026-11-18T12:00:00.000Z');
-  const resting = agentFacts({ agent: agent('ses_cc', { state: 'idle' }), machine: null, name: 'Claude Code', thread: null }, null, now);
-  const quiet = agentFacts({ agent: agent('ses_codex', { state: 'idle', host: 'codex', turns_unknown: true }), machine: null, name: 'Codex', thread: null }, null, now);
+  const resting = agentCardFacts({ agent: agent('ses_cc', { state: 'idle' }), machine: null, name: 'Claude Code', thread: null }, null, now);
+  const quiet = agentCardFacts({ agent: agent('ses_codex', { state: 'idle', host: 'codex', turns_unknown: true }), machine: null, name: 'Codex', thread: null }, null, now);
   expect([resting.state, quiet.state]).toEqual(['Idle', "Doesn't say when it's working"]);
 });
 

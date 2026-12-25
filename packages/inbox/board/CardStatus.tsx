@@ -20,7 +20,7 @@ export function CardHolderName({ card, name, gives, open, onToggle }: { card: In
   if (!holder) return null;
   const inner = (
     <>
-      <AuthorMark author={holder} tip={false} />
+      <AuthorMark author={holder} />
       <b>{inboxAgentName(holder)}</b>
       {name && (
         <span className="ib-crdp-sn" dir="auto">

@@ -1,8 +1,9 @@
 import { placesSaid, type AgentPlaces, ListPlaces, useAgentPlaces } from '../agents/placeMark';
-import { cloneElement, memo, useContext, useRef, type ReactElement, type Ref } from 'react';
+import { cloneElement, memo, useContext, useRef, type ReactElement, type ReactNode, type Ref } from 'react';
 import type { InboxListRow, InboxParticipant } from '@plannotator/core/inbox-types';
 import { inboxMarkHost } from '@plannotator/core/agents';
 import { HostMark } from '../icons';
+import { RowAgentsTip, type TipAgent } from '../agents/AgentTip';
 import { listedRexMark, rexMarkWords, useListRexMarks, useRowRexMarks } from '../agents/rexMark';
 import { labelOf, shortLabel, useSessionLabels, type SessionLabels } from '../sessionLabels';
 import { agentName } from '../tags';
@@ -22,9 +23,15 @@ export function rowScriptOf(row: Pick<InboxListRow, 'participants'>, agent: RowA
   return rowIsScript(row, agent) ? { project } : undefined;
 }
 
-/** The tiles' tooltip: the agents in words; a script's says where it posted ("Script in billing-svc"). */
+/** A script's tooltip says where it posted ("Script in billing-svc"). */
 export function scriptTip(words: string, script: RowScript | undefined): string {
   return script ? `${words} in ${script.project}` : words;
+}
+
+/** Every agent of the row for its tooltip: the thread's sessions when it has several, else its one agent. */
+function tipAgents({ participants, agent, lastAgent }: Pick<RowAgentsProps, 'participants' | 'agent' | 'lastAgent'>): readonly TipAgent[] {
+  if (participants && participants.length > 0) return participants.map((p) => ({ id: p.session, host: p.host, name: p.name }));
+  return [agent.kind === 'agent' ? { id: agent.session, host: agent.host, name: agent.name ?? lastAgent?.name } : { id: null, host: null }];
 }
 
 /**
@@ -193,18 +200,19 @@ function OwnRowAgents(props: RowAgentsProps) {
 }
 
 /**
- * The tiles' one tooltip, their marks included (no tile has one of its own): every agent in words, each tile's state
- * with it. With a status mark it also shows while the row has keyboard focus (`MarkedRowTip`), unless the row's badge
+ * The tiles' one tooltip, their marks included (no tile has one of its own): the agent's, or each of several, those
+ * behind "+N" too (agents/AgentTip.tsx). With a status mark it also shows while the row has keyboard focus (`MarkedRowTip`), unless the row's badge
  * card does.
  */
-function agentsTip(drawn: ReactElement<{ ref?: Ref<HTMLElement> }>, words: string, { tip = true, script, card = false }: RowAgentsProps, said: string) {
+function agentsTip(drawn: ReactElement<{ ref?: Ref<HTMLElement> }>, words: string, props: RowAgentsProps, said: string) {
+  const { tip = true, script, card = false } = props;
   if (!tip) return drawn;
-  const content = scriptTip(words, script);
+  const content = script ? scriptTip(words, script) : <RowAgentsTip agents={tipAgents(props)} />;
   if (said && !card) return <MarkedRowTip content={content}>{drawn}</MarkedRowTip>;
   return <RowTip content={content}>{drawn}</RowTip>;
 }
 
-function MarkedRowTip({ content, children }: { content: string; children: ReactElement<{ ref?: Ref<HTMLElement> }> }) {
+function MarkedRowTip({ content, children }: { content: ReactNode; children: ReactElement<{ ref?: Ref<HTMLElement> }> }) {
   const ref = useRef<HTMLElement>(null);
   const open = useKeyboardOn(ref);
   return (

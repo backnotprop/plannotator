@@ -1,4 +1,5 @@
 import { createContext, useContext, useMemo, type ReactNode } from 'react';
+import { AgentTipHit } from '../agents/AgentTip';
 import { LetterMark } from '../letterMarks';
 
 /**
@@ -20,10 +21,11 @@ export const useOwnStartName = (session: string | null | undefined): string | nu
 };
 
 /** The letter tile in a big mark's box (icons.tsx `.ib-mk`). Decorative: the name is in words beside it. */
-export function OwnStartTile({ name }: { name: string }) {
+export function OwnStartTile({ name, session }: { name: string; session: string | null }) {
   return (
     <span className="ib-mk ib-big ib-face ib-pf" data-agent-face="own-start" aria-hidden="true">
       <LetterMark name={name} seed={name} solid className="ib-pf-t" />
+      <AgentTipHit id={session} host={null} name={name} />
     </span>
   );
 }

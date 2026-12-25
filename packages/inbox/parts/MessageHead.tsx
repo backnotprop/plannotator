@@ -66,7 +66,7 @@ export type MessageHeadData = {
  */
 export function HeadMark({ message, bare }: { message: InboxMessageWire; bare?: boolean }) {
   const own = useOwnStartName(message.author.kind === 'agent' ? message.author.session : null);
-  if (own) return <OwnStartTile name={own} />;
+  if (own) return <OwnStartTile name={own} session={message.author.kind === 'agent' ? message.author.session : null} />;
   if (message.author.kind === 'agent') {
     const mark = <AuthorMark author={message.author} big noStatus />;
     // A super thread's event: its source's logo (super/rowLook.tsx), never by the host's name alone.
@@ -122,8 +122,8 @@ export function drawMessageHead(d: MessageHeadData) {
               {!one && (
                 <button type="button" className="ib-fl-hit" data-fold-head="" aria-expanded={true} aria-label={`${d.nameSaid}, ${time}${isNew ? ', new' : ''}. Fold this message`} onClick={toggle} />
               )}
-              {/* The icon takes no pointer: a press on it is the fold button's under the row. */}
-              <span className="ib-a11y-skip">
+              {/* The icon takes the pointer for its agent's tooltip alone: a press on it folds, as anywhere on the row. */}
+              <span className="ib-a11y-skip" onClick={one ? undefined : toggle}>
                 <HeadMark message={message} bare={d.bare} />
               </span>
               <Tip content={authorLabel || named ? d.nameTip : one ? name : null} cut={!authorLabel && !named}>
