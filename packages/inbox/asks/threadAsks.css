@@ -23,7 +23,7 @@
 .ib-ask-row[data-gap] { margin-top: 10px; }
 .pn-inbox .ib-ask-row > button { font: inherit; border: 0; background: none; cursor: pointer; }
 .pn-inbox .ib-ask-row > .ib-ask-mark { flex: none; display: grid; place-items: center; width: 34px; height: 34px; padding: 0; }
-.pn-inbox .ib-ask-row > .ib-ask-name { flex: 1 1 0; min-width: 0; padding: 7px 0; text-align: start; white-space: normal; overflow-wrap: anywhere; color: var(--foreground); }
+.pn-inbox .ib-ask-row > .ib-ask-name { flex: 1 1 0; min-width: 0; padding: 7px 8px 7px 0; text-align: start; white-space: normal; overflow-wrap: anywhere; color: var(--foreground); }
 .pn-inbox .ib-ask-row[data-ask-state="complete"] > .ib-ask-name { color: var(--ib-st-mut); }
 .ib-ask-name > span { display: block; }
 .ib-ask-now { font-size: var(--ib-fs-12-5, 12.5px); line-height: 18px; color: var(--ib-st-mut); }
@@ -32,7 +32,7 @@
 
 .ib-ask-stack .ib-st-row { min-height: 34px; padding: 7px 10px; }
 /* The open questions' items are a menu's elsewhere; here they are buttons. */
-:where(.ib-ask-questions button) { border: 0; background: none; font: inherit; color: inherit; cursor: pointer; }
+:where(.ib-ask-questions button) { border: 0; background: none; font: inherit; color: inherit; text-align: start; cursor: pointer; }
 .pn-inbox .ib-ask-questions :is(.ib-oq-row, .ib-oq-skipmode, .ib-oq-reask, .ib-oq-decide) { cursor: pointer; }
 @media (hover: hover) {
   .ib-ask-row:hover, .ib-ask-questions :is(.ib-oq-row, .ib-oq-skipmode, .ib-oq-reask, .ib-oq-decide):hover { background: var(--ib-hover); }

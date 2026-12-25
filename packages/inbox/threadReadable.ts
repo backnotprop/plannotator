@@ -370,6 +370,7 @@ export const readableSteps = (value: unknown): InboxStepsWire[] => list(steps as
 const ask = record<InboxAsk>({
   id: needed(text), project_id: line, thread_id: line, key: needed(text), name: needed(text), state: always(oneOf(...INBOX_ASK_STATES), 'open'),
   now: text, message_id: text, answer_id: text, agent: always(agent, NOBODY), created_at: time, updated_at: time,
+  mark: record<Of<InboxAsk, 'mark'>>({ done: always(flag, false), at: time, told: some }),
 });
 export const readableAsks = (value: unknown): InboxAsk[] => list(ask as Read<InboxAsk>)(value) ?? [];
 

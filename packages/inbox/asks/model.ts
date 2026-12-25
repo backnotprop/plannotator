@@ -45,7 +45,7 @@ export function footLineOf(input: { asks: readonly InboxAsk[]; lists: readonly I
   const list = stepsButtonList(lists.filter(stepsUnderWay), input.answeredSince);
   const step = list?.steps.find((one) => one.status === 'doing') ?? list?.steps.find((one) => one.status !== 'done' && one.status !== 'dropped');
   if (list && step) return { mark: step.status === 'doing' ? 'doing' : 'todo', count: stepsCount(list).text, words: step.step, more: 0, tab: 'checklist' };
-  return { mark: 'done', count: null, words: `All ${asks.length} asks done`, more: 0, tab: 'asks' };
+  return { mark: 'done', count: null, words: asks.length === 2 ? 'Both asks done' : `All ${asks.length} asks done`, more: 0, tab: 'asks' };
 }
 
 /** What of the line the foot row's fit depends on. */

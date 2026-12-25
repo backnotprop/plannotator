@@ -4471,7 +4471,7 @@ export function ThreadPane({ coordinatorChat = false, showSubagents, fileHost, f
       {asksPanel ? (
         <FootPanel
           asks={asks} steps={stepsProps} questions={openQ.questions} actions={openActions}
-          list={openQShown ? (close) => <OpenQuestionsButton {...questionsProps} onPane={null} within={close} /> : null}
+          list={openQuestionsShown(openQ.questions, reaskShown, openActions.length) || (decide && openQ.questions.length > 1) ? (close) => <OpenQuestionsButton {...questionsProps} decide={openQ.questions.length > 1 ? decide : null} onPane={null} within={close} /> : null}
           onMessage={(id) => (id && thread.messages.some((m) => m.id === id) ? () => jumpTo({ kind: 'message', messageId: id, ring: true }) : null)}
           onMark={(key, done) => void markAsk(key, done).catch(() => setError('The ask was not marked.'))}
           openRequest={openItemsRequest} keyShortcuts={openItemsKeys} triggerRef={reaskRef}
