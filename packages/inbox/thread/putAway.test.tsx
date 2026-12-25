@@ -247,6 +247,24 @@ dom('a copy pressed right after Select all has every selected message back befor
   expect(isAway(1)).toBe(true);
 });
 
+dom('a copy pressed while Select all still brings messages back has them all too', async () => {
+  const count = 300;
+  await thread(count);
+  await readAtEnd();
+  await leaveAlone();
+  await pass(1000);
+  const put = awayCount();
+  w.selected = () => true;
+  await act(async () => document.dispatchEvent(new Event('selectionchange')));
+  for (let i = 0; i < 100 && awayCount() === put; i += 1) await pass(1);
+  expect(awayCount()).toBeLessThan(put);
+  expect(awayCount()).toBeGreaterThan(AWAY_BATCH);
+  let left = -1;
+  document.addEventListener('copy', () => (left = awayCount()), { once: true });
+  await act(async () => void document.dispatchEvent(new Event('copy', { bubbles: true })));
+  expect(left).toBe(0);
+});
+
 dom('another width brings them back; printing brings all back at once, but not in a thread off the screen', async () => {
   await thread(COUNT);
   await readAtEnd();
