@@ -157,7 +157,8 @@ function droppedHtmlBlockEnd(lines: string[], i: number, tagName: string): numbe
 export function htmlCommentEndAt(lines: string[], i: number): number {
   const opener = lines[i].trimStart();
   if (!opener.startsWith('<!--')) return -1;
-  if (opener.includes('-->', 4)) return i;
+  // From 2: `<!-->` and `<!--->` are whole comments.
+  if (opener.includes('-->', 2)) return i;
   const close = nextLineWhere(lines, '\0comment', (line) => line.includes('-->'))[i + 1];
   return close < lines.length ? close : -1;
 }

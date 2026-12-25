@@ -43,6 +43,10 @@ describe('HTML comments over several lines', () => {
     expect(asked).toEqual(['https://example.com/shown']);
   });
 
+  test('an empty one (`<!-->`) hides nothing up to a later arrow', () => {
+    expect(drawn('<!-->\n\n## Still here\n\na --> b')).toContain('Still here');
+  });
+
   test('one that never closes is text and hides nothing after it', () => {
     expect(drawn('<!-- never closed\n\n## Still here\n\nAnd this.')).toEqual(['&lt;!-- never closed', 'Still here', 'And this.']);
   });
