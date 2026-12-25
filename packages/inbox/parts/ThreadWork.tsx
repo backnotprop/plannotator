@@ -1,5 +1,4 @@
 import { useMemo, useRef, useState, type ReactNode } from 'react';
-import { RunStopSlot } from '../components/RunStop';
 import type { InboxMessageWire, InboxRun } from '@plannotator/core/inbox-types';
 import { useSubagentsSwitch, useThreadSubagents } from '../data/subagents';
 import { useCoordinatorRexWait } from '../coordinator/rexWait';
@@ -9,7 +8,8 @@ import { isWorking } from './sharedActivity';
 import { WorkLine, type WorkLineProps } from './WorkLine';
 import { SubagentWords, subagentsAlso } from './SubagentWords';
 import { StepsButton, type StepsButtonProps } from '../steps/StepsButton';
-import { stepsBeforeTurn } from '../steps/model';
+import { TERMINAL_MARK_WORDS } from '../agents/rexMark';
+import { useRunSteps } from '../data/runSteps';
 
 interface ThreadWork {
   threadId: string;
@@ -57,46 +57,37 @@ export function useThreadWork({ threadId, machine, feed, hidden, inFoot, launche
 
   // `waiting`: its agent waits on the person in its terminal ("Waiting in Rex"): said in place of the working line. A
   // coordinator's chat reads it in its own small part (RexWaitStrip), so no other thread follows the agents for it.
+  // An ordinary thread draws no working line: only that its agent waits on the person in its own terminal.
   function strip(props: StripProps) {
+    if (!coordinator) return outside && <TerminalWait thread={threadId} machine={machine} />;
     if (coordinator && inFoot && props.waiting === undefined) return <RexWaitStrip chat={threadId} draw={(waiting) => drawn({ ...props, waiting })} />;
     return drawn(props);
   }
 
-  /** The run the foot's line draws. While its subagents work here, the agent's own line speaks only for a run the Inbox
-   * started (it carries their actions too). A `quiet` run works in other threads as well: no line, so no Stop beside it. */
-  const lineRun = (launch: InboxRun | null) => (launch?.quiet && !coordinator ? null : launch ?? (subs ? null : outside));
-  /** The lists that head the work, the turn's own first; none when every one was over before the turn began. */
-  function heading(lists: StepsButtonProps['lists'], run: InboxRun) {
-    if (coordinator) return lists;
-    const old = lists.filter(list => stepsBeforeTurn(list, run.since));
-    return old.length === lists.length ? [] : [...lists.filter(list => !old.includes(list)), ...old];
-  }
-
-  function drawn({ stop, waiting = null, empty = null, ...line }: StripProps) {
-    const now = lineRun(line.run);
+  function drawn({ waiting = null, empty = null, ...line }: StripProps) {
+    const now = line.run ?? outside;
     if (now) lastRun.current = { thread: threadId, run: now };
     const run = now ?? (coordinator && panelIn === threadId && lastRun.current?.thread === threadId ? lastRun.current.run : null);
     if (!run && !line.pending && !(coordinator && workers) && !waiting) return empty;
     return (
       <div className="ib-work-strip" data-work-strip="" data-work-sending={line.pending ? '' : undefined}>
-        {stop && run && line.run && <RunStopSlot slot={stop} />}
         {waiting && !line.pending ? (
           <span className="ib-work-line" data-work-waiting="" role="status">
             <span className="ib-work-pair"><span className="ib-work-activity"><span className="ib-work-dot" />{waiting}</span></span>
           </span>
-        ) : (run || line.pending || live) && <WorkLine {...line} lists={run ? heading(line.lists, run) : line.lists} run={run} workers={switchOn ? live : undefined} machine={machine} onPanelOpen={coordinator ? onPanelOpen : undefined} />}
+        ) : (run || line.pending || live) && <WorkLine {...line} run={run} workers={switchOn ? live : undefined} machine={machine} onPanelOpen={coordinator ? onPanelOpen : undefined} />}
         {workers && coordinator && <Subagents threadId={threadId} machine={machine} onJump={onJump} all={workers} onPanel={onPanel} />}
       </div>
     );
   }
 
-  /** The checklist beside Reply, carrying what its subagents do; with no checklist, those words alone in its place.
-   * Not while the line above holds it (`launch`: the Inbox's own run there). */
+  /** The checklist beside Reply while it is under way, carrying what its subagents do; with none, those words alone in
+   * its place. `launch`: the Inbox's own run, whose thread says nothing of them. */
   function steps(props: StepsButtonProps, launch: InboxRun | null) {
-    const run = coordinator ? launch : lineRun(launch);
-    if (run && (coordinator || !props.lists.length || heading(props.lists, run).length)) return null;
-    const own = !coordinator && workers ? { threadId, machine, all: workers, onJump } : null;
-    if (props.lists.length) return <StepsButton {...props} also={own && subagentsAlso(own)} />;
+    if (coordinator && launch) return null;
+    const lists = coordinator ? props.lists : props.lists.filter(list => list.presence !== 'ended' && list.steps.some(step => step.status !== 'done' && step.status !== 'dropped'));
+    const own = !coordinator && !launch && workers ? { threadId, machine, all: workers, onJump } : null;
+    if (lists.length) return <StepsButton {...props} lists={lists} also={own && subagentsAlso(own)} />;
     return own && <SubagentWords {...own} phone={props.phone} />;
   }
 
@@ -104,8 +95,20 @@ export function useThreadWork({ threadId, machine, feed, hidden, inFoot, launche
 }
 
 /** `empty`: what stands in the foot while nothing shows (a coordinator's chat keeps the line's room, so nothing moves). */
-type StripProps = Omit<WorkLineProps, 'machine' | 'workers'> & { stop?: (el: HTMLElement | null) => void; waiting?: string | null; empty?: ReactNode };
+type StripProps = Omit<WorkLineProps, 'machine' | 'workers'> & { waiting?: string | null; empty?: ReactNode };
 
 function RexWaitStrip({ chat, draw }: { chat: string; draw: (waiting: string | null) => ReactNode }) {
   return draw(useCoordinatorRexWait(chat, true));
+}
+
+function TerminalWait({ thread, machine }: { thread: string; machine: string | null }) {
+  const frame = useRunSteps(thread, machine);
+  if (!frame?.waiting || frame.ended_at !== undefined) return null;
+  return (
+    <div className="ib-work-strip" data-work-strip="">
+      <span className="ib-work-line" data-work-waiting="" role="status">
+        <span className="ib-work-pair"><span className="ib-work-activity"><span className="ib-work-dot" />{TERMINAL_MARK_WORDS[frame.waiting]}</span></span>
+      </span>
+    </div>
+  );
 }
