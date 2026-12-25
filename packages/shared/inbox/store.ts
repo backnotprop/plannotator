@@ -1625,6 +1625,8 @@ export class InboxStore {
   private readonly launchedRootIds = new Set<string>();
   /** Moves with every change to a launched message (`launchesVersion`). */
   private launchesSeq = 0;
+  /** `sessionInPlaceOf`, as of `launchesSeq`. */
+  private lostSessions: { at: number; now: Map<string, string> } | null = null;
   /** The notes that gave a coordinator's chat to another agent (`coordinator_note` `switch`), in thread order, by thread. */
   private readonly switchNotes = new Map<string, string[]>();
   /** Whether an agent's message in this thread is another agent's in a coordinator's chat (`InboxMessage.coordinator_guest`); set by the server. */
@@ -7577,7 +7579,7 @@ export class InboxStore {
   }
 
   /** Whether the Inbox's own wake sent this reply to `session`, or may have. */
-  private mayHaveGone(replyId: string, session: string): boolean {
+  mayHaveGone(replyId: string, session: string): boolean {
     return this.unsure(replyId, session) || this.handover.handedTo(session).includes(replyId) || inboxWakeClaimed(this.dir, replyId, session);
   }
 
@@ -13112,6 +13114,16 @@ export class InboxStore {
         }
       }
     }
+  }
+
+  /** The session in place of `session`, whose conversation was lost; null for any other. */
+  sessionInPlaceOf(session: string): string | null {
+    if (this.lostSessions?.at !== this.launchesSeq) {
+      const now = new Map<string, string>();
+      for (const { launch } of this.launchedRoots()) if (launch?.session && !launch.deleted_at) for (const lost of launch.lost_sessions ?? []) now.set(lost, launch.session);
+      this.lostSessions = { at: this.launchesSeq, now };
+    }
+    return this.lostSessions.now.get(session) ?? null;
   }
 
   /** A waiting tag of a lost session is the new one's; one that has the message anyway is not tagged twice. */
