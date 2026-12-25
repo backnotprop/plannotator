@@ -37,6 +37,7 @@ class InboxPlugin:
         self.keys: dict = {}
         self.routes: dict = {}
         self.words: dict = {}
+        self.facts: dict = {}
         self.told: set = set()
         self.lock = threading.Lock()
         self.hooked = False
@@ -101,6 +102,8 @@ class InboxPlugin:
                 opened = list(self.opened.items())
             for key, cwd in opened:
                 fresh.send({"type": "open", "session": self.inbox_session(key), "cwd": cwd})
+                if key in self.facts:
+                    fresh.send({"type": "facts", "session": self.inbox_session(key), **self.facts[key]})
         if link is not None:
             link.stop()
 
@@ -116,6 +119,7 @@ class InboxPlugin:
         if not self.hooked:
             self.hooked = True
             self.ctx.register_hook("pre_llm_call", self.turn_started)
+            self.ctx.register_hook("post_api_request", self.model_answered)
             self.ctx.register_hook("post_llm_call", self.turn_answered)
             self.ctx.register_hook("on_session_end", self.turn_ended)
             self.ctx.register_hook("on_session_finalize", self.session_closed)
@@ -164,6 +168,19 @@ class InboxPlugin:
         link.send({"type": "state", "session": self.inbox_session(key), "busy": True})
         return None
 
+    def model_answered(self, session_id=None, model=None, usage=None, context_length=None, platform=None, **kwargs):
+        key = self.keys.get(session_id)
+        link = self.link
+        if link is None or key not in self.opened or platform == "subagent":
+            return
+        facts = {"model": model} if isinstance(model, str) and model else {}
+        used = (usage or {}).get("total_tokens")
+        if isinstance(used, int) and used > 0 and isinstance(context_length, int) and context_length > 0:
+            facts["context"] = min(100, round(used * 100 / context_length))
+        if facts != self.facts.get(key):
+            self.facts[key] = facts
+            link.send({"type": "facts", "session": self.inbox_session(key), **facts})
+
     def turn_answered(self, session_id=None, assistant_response=None, **kwargs):
         if session_id and isinstance(assistant_response, str) and assistant_response.strip():
             self.words[session_id] = assistant_response
@@ -183,6 +200,7 @@ class InboxPlugin:
         if key and key in self.opened:
             with self.lock:
                 self.opened.pop(key, None)
+            self.facts.pop(key, None)
             if link is not None:
                 link.send({"type": "close", "session": self.inbox_session(key)})
 

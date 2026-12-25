@@ -36,6 +36,8 @@ export const INBOX_CONNECTION_USAGE = [
   '  {"type":"open","session":"<id>","cwd":"<folder>"}',
   "      replies to that session wake it from now on (it is listed as live)",
   '  {"type":"state","session":"<id>","busy":true|false}   a turn started or ended',
+  '  {"type":"facts","session":"<id>","model":"<id>","context":63}   what the session runs on now and',
+  "      the percent of its context window in use; one left out is not known.",
   '  {"type":"words","session":"<id>","text":"..."}   a turn that ended well: its final',
   "      answer, sent before its state busy false. Never for a stopped or failed turn.",
   '  {"type":"delivered","session":"<id>","id":"<reply id>"}',
@@ -123,7 +125,7 @@ export async function runInboxConnectionCommand(argv: readonly string[], deps: I
   (watcher as { unref?: () => void }).unref?.();
 
   const connection = new InboxAgentConnection({ dataDir: deps.dataDir, host: options.host, agentName: INBOX_HOST_NAMES[options.host]!, tools });
-  const sessions = new Map<string, { wake: InboxWake; cwd: string; busy: boolean }>();
+  const sessions = new Map<string, { wake: InboxWake; cwd: string; busy: boolean; facts: { model?: string; context?: number } }>();
   const waiting = new Map<string, { resolve: () => void; reject: (error: Error) => void; timer: ReturnType<typeof setTimeout> }>();
 
   const open = (session: string, cwd: string) => {
@@ -133,7 +135,7 @@ export async function runInboxConnectionCommand(argv: readonly string[], deps: I
       known.wake.touch();
       return;
     }
-    const entry = { cwd, busy: false, wake: null as unknown as InboxWake };
+    const entry = { cwd, busy: false, facts: {} as { model?: string; context?: number }, wake: null as unknown as InboxWake };
     entry.wake = new InboxWake(
       connection,
       session,
@@ -151,6 +153,7 @@ export async function runInboxConnectionCommand(argv: readonly string[], deps: I
         notify: (message) => send({ type: "notify", session, text: message }),
         projectPath: () => entry.cwd || null,
         pluginVersion: () => options.version,
+        sessionFacts: () => entry.facts,
       },
       deps.tickMs,
     );
@@ -194,6 +197,9 @@ export async function runInboxConnectionCommand(argv: readonly string[], deps: I
     else if (request.type === "state" && session) {
       const entry = sessions.get(session);
       if (entry) entry.busy = request.busy === true;
+    } else if (request.type === "facts" && session) {
+      const entry = sessions.get(session);
+      if (entry) entry.facts = { ...(text(request.model) ? { model: text(request.model)! } : {}), ...(typeof request.context === "number" ? { context: request.context } : {}) };
     } else if (request.type === "words" && session && text(request.text)) sessions.get(session)?.wake.turnWords(text(request.text)!);
     else if (request.type === "delivered" && session && text(request.id)) settle(`${session}\n${request.id}`, null);
     else if (request.type === "failed" && session && text(request.id)) settle(`${session}\n${request.id}`, text(request.why) ?? "it could not be put into the session");
