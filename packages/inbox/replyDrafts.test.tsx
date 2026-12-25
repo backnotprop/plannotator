@@ -456,13 +456,25 @@ test.skipIf(!hasDom)('typing during a slow Send never brings back a draft holdin
   // The reply's answer is held 1.5 s; the person keeps typing meanwhile.
   replyDelay = 1500;
   act(() => button(el, 'Send').click());
+  // On screen from the press on, as the sending reply or, once a read of the thread brings it, as the sent one.
+  const wordsShown = () => [...el.querySelectorAll('[data-message-article]')].some((m) => m.textContent?.includes('First words.'));
+  expect(wordsShown()).toBe(true);
+  let lost = false;
+  const watch = new MutationObserver(() => { lost ||= !wordsShown(); });
+  watch.observe(el, { subtree: true, childList: true, characterData: true });
   await until(() => posted.some((p) => p.path.endsWith('/reply')), 'the reply posted');
   expect((el.querySelector('textarea:not([data-question-other])') as HTMLTextAreaElement).readOnly).toBe(true);
   type(el, 'First words. And more.');
   expect((el.querySelector('textarea:not([data-question-other])') as HTMLTextAreaElement).value).toBe('');
-  expect(el.querySelector('[data-sending]')?.textContent).toContain('First words.');
+  // The thread is read again before the Send is answered.
+  await until(async () => (await serverDraft(world.waiting)) === null, 'the reply written');
+  await act(async () => emit('record', { seq: 999999, thread_id: world.waiting, type: 'reply' }));
+  await until(() => el.querySelector('[data-sending]') === null, 'the sent reply in place of the sending one');
+  expect(el.querySelector('textarea:not([data-question-other])')).not.toBeNull();
   await until(() => el.querySelector('textarea:not([data-question-other])') === null, 'the Send');
   await settle(200);
+  watch.disconnect();
+  expect(lost).toBe(false);
   expect(await serverDraft(world.waiting)).toBeNull();
   // No save went after the reply.
   const reply = posted.findIndex((p) => p.path.endsWith('/reply'));
