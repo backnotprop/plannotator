@@ -446,7 +446,7 @@ for (const { what, of, at, second } of [
   test(`slow Send keeps one message in place in ${what}`, async ({ browser, browserName }) => {
     const m = of();
     const thread = m[at];
-    const phone = m === laptop;
+    const phone = m === laptop && !second;
     const { defaultBrowserType: _, ...iphone } = devices['iPhone 15'];
     const size = phone ? iphone.viewport : { width: 1280, height: 800 };
     const context = await browser.newContext({
@@ -456,7 +456,7 @@ for (const { what, of, at, second } of [
     });
     const page = await context.newPage();
     const pane = page.locator(`section.ib-pane[data-thread-id="${thread}"]:not(.ib-co-page)`);
-    const words = 'Please check the release notes.';
+    const words = second ? 'Then read the changelog too.' : 'Please check the release notes.';
     try {
       m.fake.configure({ hold: true });
       await page.goto(`${studio.url}#thread=${thread}`);
