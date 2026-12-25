@@ -20,6 +20,8 @@ import { createAgentEnvironmentFor } from "./inbox-agents";
 import { createInboxCodexWake } from "./inbox-codex-wake";
 import { createInboxLaunch } from "./inbox-launch";
 import { createBoatLanding, launchBoatWork } from "./inbox-launch-boat-work";
+import { BOAT_KEY_REFUSED, BOAT_NO_CREDIT } from "./inbox-launch-boat";
+import { CODEX_SIGNED_OUT_ON_BOAT } from "./inbox-launch-codex";
 import { BOAT_NOT_LINKED_START, BOAT_OTHER_ACCOUNT, boatJournalFile, linkedLaunchBoat } from "./inbox-launch-boat-linked";
 
 // Real git and real processes, many of them, on a busy runner.
@@ -38,7 +40,7 @@ async function until<T>(what: string, check: () => T | null | undefined | false 
   }
 }
 
-async function setup(options: { key?: () => string | null; full?: () => boolean; other?: string; isLinked?: () => boolean; refuses?: () => number | null } = {}) {
+async function setup(options: { key?: () => string | null; full?: () => boolean; other?: string; isLinked?: () => boolean; refuses?: () => { status: number; code: string } | null } = {}) {
   const root = realpathSync(mkdtempSync(join(tmpdir(), "launch-boat-linked-")));
   cleanup.push(() => rmSync(root, { recursive: true, force: true }));
   const [home, dataDir, folder] = ["home", "data", "project"].map((name) => join(root, name)) as [string, string, string];
@@ -59,7 +61,7 @@ async function setup(options: { key?: () => string | null; full?: () => boolean;
     const auth = (init.headers as Record<string, string>).Authorization ?? "";
     auths.push(auth);
     const no = options.refuses?.();
-    if (no) return Response.json({ ok: false, code: "refused", message: `refused ${no}` }, { status: no });
+    if (no) return Response.json({ ok: false, code: no.code, message: `refused ${no.status}` }, { status: no.status });
     if (init.method === "POST" && url.endsWith("/sandboxes")) {
       creates.push(auth);
       // boat's limits: no starts now, ask again in a second.
@@ -145,7 +147,7 @@ test("Codex is signed out there: the message is not tried by the clock again, al
   await t.said(first.body);
   t.fake.set({ login: "none" });
   const line = await t.failsFor(first, "Still there WAITS1");
-  expect(line.cause).toContain("isn't signed in");
+  expect(line.cause).toBe(CODEX_SIGNED_OUT_ON_BOAT);
   await Bun.sleep(500);
   const before = t.auths.length;
   for (let i = 0; i < 4; i++) {
@@ -204,17 +206,24 @@ test("the key can't be read while an agent works: that agent goes on, one that h
 }, 60_000);
 
 test("boat refuses the key or the credit: the message that waits goes in by itself once boat takes them again", async () => {
-  for (const status of [401, 402]) {
-    let no: number | null = null;
+  for (const { status, code, words } of [
+    { status: 401, code: "unauthorized", words: BOAT_KEY_REFUSED },
+    { status: 402, code: "billing_required", words: BOAT_NO_CREDIT },
+    // A member's cap in an organization: not known to be the credit, so boat's own words.
+    { status: 402, code: "team_member_cap_reached", words: "boat: refused 402." },
+  ]) {
+    let no: { status: number; code: string } | null = null;
     const t = await setup({ refuses: () => no });
-    const first = await t.start(`First REFUSED${status}`);
+    const first = await t.start(`First REFUSED-${code}`);
     await t.said(first.body);
-    no = status;
-    expect((await t.failsFor(first, `Waits PAID${status}`)).cause).toContain(`refused ${status}`);
+    no = { status, code };
+    expect((await t.failsFor(first, `Waits PAID-${code}`)).cause).toBe(words);
+    // boat's own words stay in the start log.
+    expect(readFileSync(join(t.dataDir, "inbox", "launch", first.launch!.id, "start.log"), "utf8")).toContain(`refused ${status}`);
     await Bun.sleep(500);
     no = null;
     t.clock.ahead += 5 * 60_000;
-    await t.said(`PAID${status}`);
+    await t.said(`PAID-${code}`);
   }
 }, 60_000);
 
