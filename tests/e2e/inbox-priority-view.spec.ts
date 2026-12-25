@@ -155,6 +155,7 @@ test('the ranked list, a linked computer\'s rows in it, then what no agent ranke
   const page = await open(browser);
   await expect.poll(() => drawn(page), { timeout: 15_000 }).toEqual(whole);
   await expect(page.locator('[data-priority-place]')).toHaveText(['1', '2', '3', '4', '5']);
+  await expect(page.locator('[data-machine-away]')).toHaveCount(0, { timeout: 30_000 });
   await page.mouse.move(5, 995);
   await page.screenshot({ path: join(shots, 'old-marks-priority.png') });
   await listRow(page, ids.pin).locator('[data-thread-id]').click({ button: 'right' });
