@@ -579,6 +579,8 @@ export interface HtmlViewerProps {
    * the host's policy. Ignored in live (`src`) mode. Absent → srcdoc, unchanged.
    */
   frameUrl?: (document: string) => Promise<string | null>;
+  /** Opt-in: the document a comment's unsent words belong to. */
+  draftScope?: string;
   /** While a host-served viewer is hidden, release its browsing context but keep the prepared document URL. */
   parkFrame?: boolean;
   /**
@@ -866,6 +868,7 @@ export const HtmlViewer = forwardRef<ViewerHandle, HtmlViewerProps>(
       sandbox,
       allowCommentImages = true,
       frameUrl,
+      draftScope,
       parkFrame = false,
       pageNavigation = false,
       frameStart,
@@ -2350,7 +2353,7 @@ export const HtmlViewer = forwardRef<ViewerHandle, HtmlViewerProps>(
               contextText={hook.commentPopover.contextText}
               initialText={hook.commentPopover.initialText}
               isGlobal={false}
-              draftKey={`html:${hook.commentPopover.draftKey}`}
+              draftKey={`html:${draftScope ? `${draftScope}:` : ''}${hook.commentPopover.draftKey}`}
               onSubmit={hook.handleCommentSubmit}
               allowImages={allowCommentImages}
               // In the host's text the box opens beside the element (right, else left), not under it over the
