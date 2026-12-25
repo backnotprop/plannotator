@@ -29,6 +29,7 @@ import { inboxAgentFetchCommand, inboxAgentFilesOf, openInboxAgentFile, type Age
 import { inboxFullReadLines, windowedThread, windowedThreadText, type ThreadWindowResult } from "./inbox-mcp-read";
 import { FAR_READ_SHOWN_AS, inboxMessageForReader, inboxSentFromReader } from "./inbox-sent-from-reader";
 import { threadPullsText, type InboxPullsMcpContext } from "./inbox-mcp-pulls";
+import { askMarksShown, threadAsksText } from "./inbox-mcp-asks";
 import { threadStepsText } from "./inbox-mcp-steps";
 import { approvalReadLines } from "./inbox-attachment-approval";
 
@@ -49,6 +50,8 @@ export interface FarReadAsk {
   before?: string | number;
   after?: string | number;
   format?: "full";
+  /** Who reads (core inboxAskReader): the person's marks on asks count as told to it. */
+  reader?: string;
 }
 
 /** B's answer: the windowed read (`url` empty, the reader's Inbox puts its own), or the full records. */
@@ -62,6 +65,7 @@ export type FarReadAnswer =
  */
 export function farReadQuery(ask: FarReadAsk, shownAs = ""): string {
   const query = new URLSearchParams();
+  if (ask.reader) query.set("session", ask.reader);
   // The name this Inbox shows for the machine asked: what the person wrote there reads as written on it.
   if (shownAs) query.set(FAR_READ_SHOWN_AS, shownAs);
   for (const key of ["thread_id", "message_id", "before", "after", "format"] as const) {
@@ -138,7 +142,8 @@ const refusal = (error: unknown): Response => {
 };
 
 /**
- * `GET agent-read` on B: read_thread's read of one of its threads, as data. Reads only: nothing is marked or settled.
+ * `GET agent-read` on B: read_thread's read of one of its threads, as data. Reads only: nothing is marked or settled
+ * (but whom the person's marks on asks were told to).
  * Not even `read_by_agent` on a reply it shows: a far read writes nothing on either computer, so a reply the person
  * can still take back stays theirs to take back (Take back's "never got it" is about the agent the reply is for).
  * An answer such a reply sent reads not sent yet here (`heldBack`), as an agent's export reads it.
@@ -162,7 +167,10 @@ export function agentReadDoorAnswer(host: AgentReadHost, url: URL, reader = ""):
     }
     const filesOf = (message: Parameters<typeof inboxAgentFilesOf>[1]) => inboxAgentFilesOf(store.dir, message);
     const { result, order, whole } = windowedThread(store, threadId, { ...ask, caller: null, names: host.sessionName, filesOf, farReader, heldBack: true }, "");
-    const steps = host.stepsOn?.() ? threadStepsText(store, threadId, null, host.sessionName) : [];
+    const steps = host.stepsOn?.() ? threadStepsText(store, threadId, null, host.sessionName).concat(threadAsksText(store, threadId)) : [];
+    // The one thing a far read keeps: whom the person's marks on asks were told to.
+    const session = url.searchParams.get("session");
+    if (session && session.length <= 200 && host.stepsOn?.()) askMarksShown(store, threadId, session);
     const pulls = threadPullsText(host, threadId, null);
     // The files the person is asked to approve, read on this computer (it owns the bytes).
     const approvals = approvalReadLines(store, threadId);

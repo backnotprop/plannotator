@@ -7,6 +7,7 @@
  *
  * What regresses:
  *  - a thread's steps read under this computer's Steps switch instead of the thread's machine's;
+ *  - a thread's asks not reaching this window, or the person's mark on one not landing on the thread's machine;
  *  - a guided review's whole file, image sides, a changed Markdown file's picture or package changes not read there,
  *    or read by an agent's bare call on this computer, or by a phone's token at the far door;
  *  - a code span's hover or the file check refused for the window (the window's mark lost on the way), or answered
@@ -103,6 +104,19 @@ function project(root: string, name: string, on: string): { dir: string; patch: 
   writeFileSync(join(dir, "package.json"), manifest(name, { "left-pad": "^1.3.0", "tiny-queue": "^0.2.1" }));
   git(dir, "commit", "-qam", "the change");
   return { dir, patch: git(dir, "diff", "--no-renames", "HEAD~1", "HEAD") };
+}
+
+/** A tool call by an agent on `m`: the answer's words. */
+async function callTool(m: Machine, name: string, args: Json): Promise<string> {
+  const client = new Client({ name: "inbox-linked-reads-linked", version: "1.0.0" });
+  await client.connect(new StreamableHTTPClientTransport(new URL(`${at(m)}/mcp`)));
+  try {
+    const result = (await client.callTool({ name, arguments: args })) as { isError?: boolean; content: { text: string }[] };
+    if (result.isError) throw new Error(result.content[0]!.text);
+    return result.content.map((part) => part.text).join("\n");
+  } finally {
+    await client.close().catch(() => {});
+  }
 }
 
 async function sendReview(m: Machine, patch: string): Promise<{ message: string; thread: string }> {
@@ -302,7 +316,7 @@ describe("a linked computer's reads of the other's threads, two real Inboxes lin
     return dir;
   };
   const boot = (m: Pick<Machine, "data" | "phones" | "steps">) =>
-    startInboxServer({ dataDir: m.data, binaryPath: null, phones: m.phones, steps: m.steps, codeReview: true, tailscale, readProjectRepo: async () => null });
+    startInboxServer({ dataDir: m.data, binaryPath: null, phones: m.phones, steps: m.steps, codeReview: true, coordinator: true, tailscale, readProjectRepo: async () => null });
 
   /** Stop `m`, run `away` while the other sees it away, start it again, and wait until the other sees it back. */
   async function whileAway(m: Machine, other: Machine, away: () => Promise<void>): Promise<void> {
@@ -368,6 +382,34 @@ describe("a linked computer's reads of the other's threads, two real Inboxes lin
       [studio, laptop],
       [laptop, studio],
     ] as const;
+
+  test("a thread's asks read, and marked not done, on the machine that keeps them, both ways", async () => {
+    for (const [here, there] of [[studio, laptop], [laptop, studio]] as const) {
+      const agent = { kind: "agent" as const, host: "claude-code", session: `ses_${there.name.toLowerCase()}`, name: "Claude Code" };
+      there.server.store.setThreadAsks({ thread_id: there.review.thread, agent, asks: [{ key: "budget", name: "Raise the retry budget", state: "complete", now: "Five tries now" }] });
+      const read = async () => ((await (await windowGet(here, `/api/inbox/m/${there.id}/threads/${there.review.thread}/steps`)).json()) as Json).asks as Json[];
+      expect(await read()).toMatchObject([{ key: "budget", state: "complete", now: "Five tries now" }]);
+      const marked = await windowPost(here, `/api/inbox/m/${there.id}/threads/${there.review.thread}/asks`, { key: "budget", done: false });
+      expect(marked.status).toBe(200);
+      expect(there.server.store.threadAsks(there.review.thread)[0]).toMatchObject({ state: "open", mark: { done: false, told: [] } });
+      expect(await read()).toMatchObject([{ key: "budget", state: "open" }]);
+    }
+  });
+
+  test("an agent's asks for the other computer's thread are kept there, both ways, and a mark it read there no longer holds it back", async () => {
+    for (const [here, there] of [[studio, laptop], [laptop, studio]] as const) {
+      const agent = { agent_session: `ses_far_${here.name.toLowerCase()}`, agent_host: "claude-code", agent_name: "Claude Code" };
+      const thread = there.review.thread;
+      const asks = (state: string) => callTool(here, "steps", { ...agent, thread_id: thread, asks: [{ key: "chart", name: "A new chart", state }] });
+      expect(await asks("complete")).toContain("complete.");
+      const kept = () => there.server.store.threadAsks(thread).find((ask) => ask.key === "chart");
+      expect(kept()).toMatchObject({ state: "complete", agent: { session: agent.agent_session } });
+      there.server.store.markThreadAsk(thread, "chart", false);
+      expect(await callTool(here, "read_thread", { agent_session: agent.agent_session, thread_id: thread })).toContain("the person marked it not done");
+      await asks("complete");
+      expect(kept()!.state).toBe("complete");
+    }
+  });
 
   test("a thread's steps read under its own machine's Steps switch, whatever this computer's", async () => {
     // Laptop's switch on (Studio's off): Studio's window reads Laptop's checklist.
@@ -634,6 +676,68 @@ describe("a linked computer's reads of the other's threads, two real Inboxes lin
       expect((((await (await windowGet(there, `/api/inbox/threads/${thread}/ask`)).json()) as Json).conversation.turns as Json[]).length).toBe(turns);
     }
   }, 240_000);
+
+  test("a thread a linked computer's coordinator holds takes asks only once the person has written there", async () => {
+    const project = studio.server.store.ensureProject({ name: "desk", root: "/work/desk" });
+    const chat = studio.server.store.startPersonThread({ project_id: project.id, body: "Keep it moving.", to: { host: "codex", session: "ses_rel" }, idempotency_key: "chat" }).message;
+    expect((await windowPost(studio, "/api/inbox/coordinators", { thread_id: chat.id, name: "Release" })).status).toBe(200);
+    const worker = { agent_session: "ses_worker", agent_host: "claude-code", agent_name: "Claude Code" };
+    const store = () => laptop.server.store;
+    const home = store().message(laptop.review.thread)!.project_id;
+    const thread = store().sendMessage({ project_id: home, author: { kind: "agent", host: "claude-code", session: "ses_worker", name: "Claude Code" }, body: "Ready.", subject: "Worker" }).message.id;
+    // What a start on Laptop leaves on the coordinator's record.
+    await whileAway(studio, laptop, async () => {
+      const file = join(studio.data, "inbox", "coordinators.json");
+      const kept = JSON.parse(readFileSync(file, "utf8")) as Json;
+      kept.coordinators[0].managed.push({ thread_id: thread, how: "started", from_message_id: null, added_at: new Date().toISOString(), machine: laptop.id });
+      kept.coordinators[0].name = "Release with a worker";
+      writeFileSync(file, JSON.stringify(kept));
+    });
+    const log = () => callTool(laptop, "steps", { ...worker, thread_id: thread, asks: [{ key: "menu", name: "A shorter menu" }] });
+    // Laptop's own list leaves its own threads out of a far coordinator's, so the new name says the record came.
+    await waitFor("Laptop hears of the coordinator's thread", async () => ((await (await windowGet(laptop, "/api/inbox/coordinators?machines=1")).json()) as Json).coordinators?.some((c: Json) => c.name === "Release with a worker"), 30_000);
+    expect(await log()).toContain("Asks not saved");
+    expect(store().threadAsks(thread)).toEqual([]);
+    store().sendReply(thread, { idempotency_key: "k-menu", words: "Make the menu shorter." });
+    expect(await log()).toContain("Asks saved");
+    expect(store().threadAsks(thread).map((ask) => ask.key)).toEqual(["menu"]);
+  }, 120_000);
+
+  test("a held call its agent heard nothing of does not count as told of the person's mark", async () => {
+    const agent = { agent_session: "ses_far_mark", agent_host: "claude-code", agent_name: "Claude Code" };
+    const thread = laptop.review.thread;
+    const store = () => laptop.server.store;
+    const complete = () => callTool(studio, "steps", { ...agent, thread_id: thread, asks: [{ key: "print", name: "A print view", state: "complete" }] });
+    const ask = () => store().threadAsks(thread).find((one) => one.key === "print")!;
+    await complete();
+    store().markThreadAsk(thread, "print", false);
+    let said = "";
+    await whileAway(laptop, studio, async () => {
+      said = await complete();
+    });
+    expect(said).toContain("Waiting for");
+    // The next call waits behind the held one, so that one has landed: the mark stands, and only now is it told.
+    expect(await complete()).toContain("kept as the person marked it");
+    expect(ask().state).toBe("open");
+    await complete();
+    expect(ask().state).toBe("complete");
+  }, 120_000);
+
+  // Last: its agent is that thread's newest writer from here on, so its owner.
+  test("a message held for a computer that is away arrives, whatever that computer makes of its asks", async () => {
+    const agent = { agent_session: "ses_far_held", agent_host: "claude-code", agent_name: "Claude Code" };
+    const send = () => callTool(studio, "send_message", { ...agent, project_path: studio.project, reply_to: laptop.review.thread, body: "The budget is five now.", idempotency_key: "held-asks", asks: [{ key: "unheard-of", state: "blocked" }] });
+    let said = "";
+    await whileAway(laptop, studio, async () => {
+      said = await send();
+    });
+    expect(said).toContain("your message goes into thread");
+    const arrived = () => laptop.server.store.thread(laptop.review.thread)!.messages.filter((m) => m.body === "The budget is five now.").length;
+    await waitFor("the held message on Laptop", () => arrived() > 0, 30_000);
+    // Sent again: Studio waits for its first to be noted as delivered, and Laptop has it once.
+    expect(await send()).not.toContain("your message goes into thread");
+    expect(arrived()).toBe(1);
+  }, 120_000);
 });
 
 describe("an older linked machine (its list names no `linked-reads`)", () => {

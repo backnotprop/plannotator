@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useId, useLayoutEffect, useRef, useState, type ReactNode, type Ref } from 'react';
+import { useCallback, useEffect, useId, useLayoutEffect, useRef, useState, type ComponentProps, type ReactNode, type Ref } from 'react';
 import { Menu } from '@base-ui/react/menu';
 import { formatCount, whenTime } from '../format';
 import { Icon } from '../icons';
@@ -110,7 +110,19 @@ export interface OpenQuestionsButtonProps {
    * "N to skip" on the button once skipped. Absent or no unanswered question: no row.
    */
   skip?: OpenQuestionsSkip | null;
+  /** Drawn inside another panel, which this closes (`jumped`: focus is on its way to a card): the list alone, with no button. */
+  within?: (jumped: boolean) => void;
 }
+
+type PlainItem = ComponentProps<'button'> & { label?: string; closeOnClick?: boolean };
+/** The list's items as plain buttons, where no menu holds them. */
+const PLAIN_ITEMS = {
+  Item: ({ label: _label, closeOnClick: _close, ...rest }: PlainItem) => <button type="button" data-disabled={rest.disabled ? '' : undefined} {...rest} />,
+  CheckboxItem: ({ label: _label, closeOnClick: _close, checked, onCheckedChange, ...rest }: PlainItem & { checked: boolean; onCheckedChange: (on: boolean) => void }) => (
+    <button type="button" role="checkbox" aria-checked={checked} data-checked={checked ? '' : undefined} data-disabled={rest.disabled ? '' : undefined} onClick={() => onCheckedChange(!checked)} {...rest} />
+  ),
+  Separator: ({ className }: { className?: string }) => <div role="separator" className={className} />,
+};
 
 /** The list's skip row: the count it speaks of, whether this Send keeps them open (the default), and the toggle. */
 export interface OpenQuestionsSkip {
@@ -140,8 +152,9 @@ export function skipRowWords(skip: OpenQuestionsSkip): string {
  * usual spacing and then a tighter one; a phone tries the long form first too.
  * The name always holds the whole count.
  */
-export function OpenQuestionsButton({ questions, actions = [], reask = null, decide = null, onPane = null, triggerRef, phone, measure, onPick, onPickAction, onSetSkipped, rowForm = null, openRequest = 0, keyHint = null, keyShortcuts, skip = null }: OpenQuestionsButtonProps) {
-  const [open, setOpen] = useState(false);
+export function OpenQuestionsButton({ questions, actions = [], reask = null, decide = null, onPane = null, triggerRef, phone, measure, onPick, onPickAction, onSetSkipped, rowForm = null, openRequest = 0, keyHint = null, keyShortcuts, skip = null, within }: OpenQuestionsButtonProps) {
+  const [open, setOpen] = useState(!!within);
+  const Items = within ? PLAIN_ITEMS : Menu;
   /** Select mode (approval "oq-skip-select"): rows are checkboxes; ticks save nothing until the bar's button. */
   const [selecting, setSelecting] = useState(false);
   const [tickedIds, setTickedIds] = useState<ReadonlySet<string>>(new Set());
@@ -283,7 +296,7 @@ export function OpenQuestionsButton({ questions, actions = [], reask = null, dec
   const heading = permission ? openQuestionsHeading(questions.length, 'permission') : openItemsHeading(questions.length, a);
 
   // Skipping from the list (approval "oq-skip-select", variant A).
-  const canSkip = !!onSetSkipped && questions.some(openQuestionSkippable);
+  const canSkip = !!onSetSkipped && (!within || questions.length > 1) && questions.some(openQuestionSkippable);
   // A tick on a question that left the list (answered elsewhere) no longer counts.
   const ticks = new Set(questions.filter((q) => tickedIds.has(q.id)).map((q) => q.id));
   const { skip: toSkip, unskip: toUnskip } = skipSelection(questions, ticks);
@@ -323,8 +336,13 @@ export function OpenQuestionsButton({ questions, actions = [], reask = null, dec
   /** Every close the list makes itself (the phone's Close, a row, Re-ask) goes through here. */
   const close = () => {
     resetSelect();
-    setOpen(false);
+    if (within) within(picked.current);
+    else setOpen(false);
   };
+  useEffect(() => {
+    if (within) setPlaces(measure());
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
   const tick = (id: string, on: boolean) =>
     setTickedIds((current) => {
       const next = new Set(current);
@@ -345,7 +363,7 @@ export function OpenQuestionsButton({ questions, actions = [], reask = null, dec
   };
   const skipAllButton =
     allToSkip.length > 0 ? (
-      <Menu.Item
+      <Items.Item
         className={phone ? 'ib-oq-skipmode' : 'ib-oq-bbtn ib-oq-ghost'}
         data-open-questions-skip-all=""
         label={`Skip all ${formatCount(allToSkip.length)}`}
@@ -353,7 +371,7 @@ export function OpenQuestionsButton({ questions, actions = [], reask = null, dec
         onClick={() => skipAll()}
       >
         Skip all {formatCount(allToSkip.length)}
-      </Menu.Item>
+      </Items.Item>
     ) : null;
   // The Q key: open as a press does (the places measured now), and land on the first row so the arrows work at once.
   const seenRequest = useRef(openRequest);
@@ -396,6 +414,318 @@ export function OpenQuestionsButton({ questions, actions = [], reask = null, dec
     target?.focus();
   }, [selecting, open]);
 
+  const content = (
+    <>
+      {selecting && (
+        <div className="ib-oq-selhead" role="none" data-open-questions-select-head="">
+          {/* Heard through the live region below, not here: the menu's name says the mode. */}
+          <span aria-hidden="true">{ticks.size > 0 ? `${formatCount(ticks.size)} selected` : 'Select questions to skip'}</span>
+          {phone && skipAllButton}
+        </div>
+      )}
+      {/* What this Send does with the unanswered questions (the foot's skip chip, moved here): its words and
+          Skip them / Keep open, which leaves the list open so the person sees the change. Not in select mode. */}
+      {skipRow && !selecting && (
+        <>
+          <div className="ib-oq-skiprow" role="none" data-open-questions-skip-row={skipRow.keepOpen ? 'keep' : 'skip'}>
+            <span className="ib-oq-skipico" aria-hidden="true">
+              <Icon name={skipRow.keepOpen ? 'question' : 'forward'} size={phone ? 16 : 14} />
+            </span>
+            <span className="ib-oq-skipwords">{skipRowWords(skipRow)}</span>
+            <Items.Item
+              className="ib-oq-skipbtn"
+              data-skip-toggle=""
+              label={skipRow.keepOpen ? `Skip ${skipRow.count === 1 ? 'it' : 'them'}` : 'Keep open'}
+              aria-label={`${skipRow.keepOpen ? `Skip ${skipRow.count === 1 ? 'it' : 'them'}` : 'Keep open'}: ${skipRowWords(skipRow)}`}
+              closeOnClick={false}
+              onClick={() => {
+                skipRow.onToggle();
+                setSaid(skipRowWords({ ...skipRow, keepOpen: !skipRow.keepOpen }));
+              }}
+            >
+              {skipRow.keepOpen ? `Skip ${skipRow.count === 1 ? 'it' : 'them'}` : 'Keep open'}
+            </Items.Item>
+          </div>
+          <Items.Separator className="ib-oq-sep" />
+        </>
+      )}
+      {/* Decision mode's way in: the same dialog, scoped to this thread. Not while choosing what to skip. */}
+      {decide && !selecting && (
+        <>
+          <Items.Item
+            className="ib-oq-decide"
+            data-thread-decide=""
+            label={decideThreadLabel(decide.count, questions.length)}
+            aria-haspopup="dialog"
+            onClick={() => {
+              // Focus goes into the dialog, not back to the button (the dialog puts it back when it closes).
+              picked.current = true;
+              close();
+              decide.onDecide();
+            }}
+          >
+            <Icon name="todo" size={15} />
+            <span>{decideThreadLabel(decide.count, questions.length)}</span>
+            <Icon name="chevR" size={15} />
+          </Items.Item>
+          <Items.Separator className="ib-oq-sep" />
+        </>
+      )}
+      <div className="ib-oq-list">
+        {questions.map((q, i) => {
+          const state = openQuestionState(q);
+          // A question inside an attached file (issue #2828) is where the file is: "in plan.md".
+          const place = q.question.attachment ? `in ${q.question.attachment.name}` : openQuestionPlaceWords(places.get(q.id) ?? 'below');
+          const when = whenTime(q.at);
+          const skipped = openQuestionSkipped(q);
+          const prompt = q.command ?? plainLabel(q.prompt);
+          const stateWords = skipped
+            ? 'Skipped'
+            : state?.kind === 'draft'
+              ? `Draft, ${q.question.answer ? pickWords(q.question.answer) : ''}`
+              : state?.kind === 'stopped'
+                ? 'Stopped'
+                : state?.kind === 'holds'
+                  ? `Holds up ${state.count}`
+                  : '';
+          const ariaLabel = [prompt, stateWords, `${when}, ${place}`].filter(Boolean).join('. ');
+          const body = (
+            <>
+              <span className="ib-oq-main">
+                <span className="ib-oq-p" dir="auto">
+                  {q.command ? <code className="ib-mono">{prompt}</code> : prompt}
+                </span>
+                <span className="ib-oq-meta">
+                  {/* Skipped: the row goes quiet ("Skipped · time · place"), never "Draft · Skipped". */}
+                  {skipped && <span className="ib-oq-skipped">Skipped</span>}
+                  {!skipped && state?.kind === 'draft' && (
+                    <span className="ib-draft-l ib-oq-draft">
+                      <b>Draft</b> <span aria-hidden="true">·</span> <span dir="auto">{q.question.answer ? pickWords(q.question.answer) : ''}</span>
+                    </span>
+                  )}
+                  {!skipped && state?.kind === 'stopped' && <span className="ib-badge ib-b-stop ib-oq-badge">Stopped</span>}
+                  {!skipped && state?.kind === 'holds' && <span className="ib-badge ib-b-hold ib-oq-badge">Holds up {state.count}</span>}
+                  <span className="ib-oq-when">
+                    {when} · {place}
+                  </span>
+                </span>
+              </span>
+              <span className="ib-oq-go" aria-hidden="true">
+                <Icon name="chevR" size={15} />
+              </span>
+            </>
+          );
+          if (selecting) {
+            // Select mode (approval "oq-skip-select", variant A): the number turns into a round check.
+            // A tick saves nothing; the bar's button does.
+            return (
+              <Items.CheckboxItem
+                key={q.id}
+                className="ib-oq-row"
+                label={prompt}
+                data-open-question={q.id}
+                data-select=""
+                data-skipped={skipped ? '' : undefined}
+                aria-label={ariaLabel}
+                closeOnClick={false}
+                disabled={!openQuestionSkippable(q)}
+                checked={ticks.has(q.id)}
+                onCheckedChange={(on) => tick(q.id, on)}
+              >
+                <span className="ib-oq-ck" aria-hidden="true">
+                  <Icon name="check" size={phone ? 13 : 11} />
+                </span>
+                {body}
+              </Items.CheckboxItem>
+            );
+          }
+          return (
+            <Items.Item
+              key={q.id}
+              className="ib-oq-row"
+              label={prompt}
+              data-open-question={q.id}
+              data-skipped={skipped ? '' : undefined}
+              aria-label={ariaLabel}
+              onClick={() => {
+                picked.current = true;
+                close();
+                // After the list has closed: focus put on the card while the menu is still open is lost
+                // with it (the page's body ends up focused).
+                requestAnimationFrame(() => onPick(q));
+              }}
+            >
+              <span className="ib-oq-n" aria-hidden="true">
+                {skipped ? <Icon name="forward" size={phone ? 14 : 12} /> : i + 1}
+              </span>
+              {body}
+            </Items.Item>
+          );
+        })}
+        {/* The open action items (owner, 2026-10-30), after the questions: each row takes the person to its
+            checklist row. Not in select mode, which chooses questions to skip. */}
+        {!selecting && actions.length > 0 && (
+          <>
+            {questions.length > 0 && <Items.Separator className="ib-oq-sep" />}
+            {actions.map((item) => {
+              const state = openActionState(item);
+              const place = openQuestionPlaceWords(places.get(item.id) ?? 'below');
+              const when = whenTime(item.at);
+              const prompt = plainLabel(item.prompt);
+              const ariaLabel = [prompt, 'Action item', stateWordsOf(state), `${when}, ${place}`].filter(Boolean).join('. ');
+              return (
+                <Items.Item
+                  key={item.id}
+                  className="ib-oq-row"
+                  label={prompt}
+                  data-open-action={item.id}
+                  aria-label={ariaLabel}
+                  onClick={() => {
+                    picked.current = true;
+                    close();
+                    // After the list has closed: focus put on the row while the menu is still open is lost
+                    // with it (the page's body ends up focused).
+                    requestAnimationFrame(() => onPickAction?.(item));
+                  }}
+                >
+                  {/* The action item's box (the list row's action badge), where a question has its number. */}
+                  <span className="ib-oq-n ib-oq-act" aria-hidden="true">
+                    <Icon name="todoOpen" size={phone ? 15 : 13} />
+                  </span>
+                  <span className="ib-oq-main">
+                    <span className="ib-oq-p" dir="auto">
+                      {prompt}
+                    </span>
+                    <span className="ib-oq-meta">
+                      {state?.kind === 'stopped' && <span className="ib-badge ib-b-stop ib-oq-badge">Stopped</span>}
+                      {state?.kind === 'holds' && <span className="ib-badge ib-b-hold ib-oq-badge">Holds up {state.count}</span>}
+                      <span className="ib-oq-when">
+                        {when} · {place}
+                      </span>
+                    </span>
+                  </span>
+                  <span className="ib-oq-go" aria-hidden="true">
+                    <Icon name="chevR" size={15} />
+                  </span>
+                </Items.Item>
+              );
+            })}
+          </>
+        )}
+      </div>
+      {selecting ? (
+        <>
+          {questions.length > 0 && <Items.Separator className="ib-oq-sep" />}
+          <div className="ib-oq-selbar" role="none" data-open-questions-select-bar="">
+            <Items.Item className="ib-oq-bbtn ib-oq-ghost" data-open-questions-cancel="" label="Cancel" closeOnClick={false} onClick={() => leaveSelect()}>
+              Cancel
+            </Items.Item>
+            <span className="ib-oq-sp" />
+            {!phone && skipAllButton}
+            <Items.Item
+              className="ib-oq-bbtn ib-oq-pri"
+              data-open-questions-apply=""
+              label={applyLabel}
+              closeOnClick={false}
+              disabled={!applyReady}
+              onClick={() => apply()}
+            >
+              {applyLabel}
+            </Items.Item>
+          </div>
+        </>
+      ) : (
+        (reask || canSkip || onPane) && (
+          <>
+            {questions.length + actions.length > 0 && <Items.Separator className="ib-oq-sep" />}
+            {/* The list's last row (approval "oq-skip-select"): Re-ask on the left, a quiet "Skip…" on the right. */}
+            <div className="ib-oq-last" role="none">
+              {reask && (
+                <Tip content={reask.tooltip}>
+                  <Items.Item
+                    className="ib-oq-reask"
+                    data-reask=""
+                    label={reask.label}
+                    disabled={reask.busy}
+                    aria-describedby={reaskTipId}
+                    onClick={() => {
+                      // Focus goes back to the button (or to the route choice, which takes it).
+                      close();
+                      reask.onReask();
+                    }}
+                  >
+                    <Icon name="refresh" size={15} />
+                    <span>{reask.label}</span>
+                  </Items.Item>
+                </Tip>
+              )}
+              <span className="ib-oq-sp" />
+              {canSkip && (
+                <Tip content={SKIP_MODE_TIP}>
+                  <Items.Item
+                    className="ib-oq-skipmode"
+                    data-open-questions-skip-mode=""
+                    label="Skip…"
+                    closeOnClick={false}
+                    aria-describedby={skipTipId}
+                    onClick={() => enterSelect()}
+                  >
+                    Skip…
+                  </Items.Item>
+                </Tip>
+              )}
+              {/* The thread pane's way in (its Waiting on you tab): quiet, at the row's end; not back from
+                  select mode (`fromSelect`). */}
+              {onPane && !fromSelect && (
+                <Items.Item
+                  className="ib-oq-skipmode ib-oq-pane"
+                  data-open-questions-pane=""
+                  label="Work and decisions"
+                  onClick={() => {
+                    // Focus goes into the pane, not back to the button.
+                    picked.current = true;
+                    close();
+                    onPane();
+                  }}
+                >
+                  <ListCheckGlyph size={phone ? 16 : 14} />
+                  Work and decisions
+                </Items.Item>
+              )}
+            </div>
+            {/* The tooltips tag nothing for a screen reader: the same words as the items' descriptions. */}
+            {reask && (
+              <span id={reaskTipId} hidden>
+                {reask.tooltip}
+              </span>
+            )}
+            {canSkip && (
+              <span id={skipTipId} hidden>
+                {SKIP_MODE_TIP}
+              </span>
+            )}
+          </>
+        )
+      )}
+    </>
+  );
+  if (within) {
+    return (
+      <div
+        ref={popupRef}
+        className="ib-ask-questions"
+        data-open-questions-list=""
+        onKeyDown={(event) => {
+          if (event.key !== 'Escape' || !selecting) return;
+          event.stopPropagation();
+          leaveSelect();
+        }}
+      >
+        <span className="ib-sr" role="status" aria-live="polite">{selecting ? (ticks.size > 0 ? `${formatCount(ticks.size)} selected` : '') : said}</span>
+        {content}
+      </div>
+    );
+  }
   return (
     <Menu.Root
       open={open}
@@ -484,297 +814,7 @@ export function OpenQuestionsButton({ questions, actions = [], reask = null, dec
                 </button>
               </div>
             )}
-            {selecting && (
-              <div className="ib-oq-selhead" role="none" data-open-questions-select-head="">
-                {/* Heard through the live region below, not here: the menu's name says the mode. */}
-                <span aria-hidden="true">{ticks.size > 0 ? `${formatCount(ticks.size)} selected` : 'Select questions to skip'}</span>
-                {phone && skipAllButton}
-              </div>
-            )}
-            {/* What this Send does with the unanswered questions (the foot's skip chip, moved here): its words and
-                Skip them / Keep open, which leaves the list open so the person sees the change. Not in select mode. */}
-            {skipRow && !selecting && (
-              <>
-                <div className="ib-oq-skiprow" role="none" data-open-questions-skip-row={skipRow.keepOpen ? 'keep' : 'skip'}>
-                  <span className="ib-oq-skipico" aria-hidden="true">
-                    <Icon name={skipRow.keepOpen ? 'question' : 'forward'} size={phone ? 16 : 14} />
-                  </span>
-                  <span className="ib-oq-skipwords">{skipRowWords(skipRow)}</span>
-                  <Menu.Item
-                    className="ib-oq-skipbtn"
-                    data-skip-toggle=""
-                    label={skipRow.keepOpen ? `Skip ${skipRow.count === 1 ? 'it' : 'them'}` : 'Keep open'}
-                    aria-label={`${skipRow.keepOpen ? `Skip ${skipRow.count === 1 ? 'it' : 'them'}` : 'Keep open'}: ${skipRowWords(skipRow)}`}
-                    closeOnClick={false}
-                    onClick={() => {
-                      skipRow.onToggle();
-                      setSaid(skipRowWords({ ...skipRow, keepOpen: !skipRow.keepOpen }));
-                    }}
-                  >
-                    {skipRow.keepOpen ? `Skip ${skipRow.count === 1 ? 'it' : 'them'}` : 'Keep open'}
-                  </Menu.Item>
-                </div>
-                <Menu.Separator className="ib-oq-sep" />
-              </>
-            )}
-            {/* Decision mode's way in: the same dialog, scoped to this thread. Not while choosing what to skip. */}
-            {decide && !selecting && (
-              <>
-                <Menu.Item
-                  className="ib-oq-decide"
-                  data-thread-decide=""
-                  label={decideThreadLabel(decide.count, questions.length)}
-                  aria-haspopup="dialog"
-                  onClick={() => {
-                    // Focus goes into the dialog, not back to the button (the dialog puts it back when it closes).
-                    picked.current = true;
-                    close();
-                    decide.onDecide();
-                  }}
-                >
-                  <Icon name="todo" size={15} />
-                  <span>{decideThreadLabel(decide.count, questions.length)}</span>
-                  <Icon name="chevR" size={15} />
-                </Menu.Item>
-                <Menu.Separator className="ib-oq-sep" />
-              </>
-            )}
-            <div className="ib-oq-list">
-              {questions.map((q, i) => {
-                const state = openQuestionState(q);
-                // A question inside an attached file (issue #2828) is where the file is: "in plan.md".
-                const place = q.question.attachment ? `in ${q.question.attachment.name}` : openQuestionPlaceWords(places.get(q.id) ?? 'below');
-                const when = whenTime(q.at);
-                const skipped = openQuestionSkipped(q);
-                const prompt = q.command ?? plainLabel(q.prompt);
-                const stateWords = skipped
-                  ? 'Skipped'
-                  : state?.kind === 'draft'
-                    ? `Draft, ${q.question.answer ? pickWords(q.question.answer) : ''}`
-                    : state?.kind === 'stopped'
-                      ? 'Stopped'
-                      : state?.kind === 'holds'
-                        ? `Holds up ${state.count}`
-                        : '';
-                const ariaLabel = [prompt, stateWords, `${when}, ${place}`].filter(Boolean).join('. ');
-                const body = (
-                  <>
-                    <span className="ib-oq-main">
-                      <span className="ib-oq-p" dir="auto">
-                        {q.command ? <code className="ib-mono">{prompt}</code> : prompt}
-                      </span>
-                      <span className="ib-oq-meta">
-                        {/* Skipped: the row goes quiet ("Skipped · time · place"), never "Draft · Skipped". */}
-                        {skipped && <span className="ib-oq-skipped">Skipped</span>}
-                        {!skipped && state?.kind === 'draft' && (
-                          <span className="ib-draft-l ib-oq-draft">
-                            <b>Draft</b> <span aria-hidden="true">·</span> <span dir="auto">{q.question.answer ? pickWords(q.question.answer) : ''}</span>
-                          </span>
-                        )}
-                        {!skipped && state?.kind === 'stopped' && <span className="ib-badge ib-b-stop ib-oq-badge">Stopped</span>}
-                        {!skipped && state?.kind === 'holds' && <span className="ib-badge ib-b-hold ib-oq-badge">Holds up {state.count}</span>}
-                        <span className="ib-oq-when">
-                          {when} · {place}
-                        </span>
-                      </span>
-                    </span>
-                    <span className="ib-oq-go" aria-hidden="true">
-                      <Icon name="chevR" size={15} />
-                    </span>
-                  </>
-                );
-                if (selecting) {
-                  // Select mode (approval "oq-skip-select", variant A): the number turns into a round check.
-                  // A tick saves nothing; the bar's button does.
-                  return (
-                    <Menu.CheckboxItem
-                      key={q.id}
-                      className="ib-oq-row"
-                      label={prompt}
-                      data-open-question={q.id}
-                      data-select=""
-                      data-skipped={skipped ? '' : undefined}
-                      aria-label={ariaLabel}
-                      closeOnClick={false}
-                      disabled={!openQuestionSkippable(q)}
-                      checked={ticks.has(q.id)}
-                      onCheckedChange={(on) => tick(q.id, on)}
-                    >
-                      <span className="ib-oq-ck" aria-hidden="true">
-                        <Icon name="check" size={phone ? 13 : 11} />
-                      </span>
-                      {body}
-                    </Menu.CheckboxItem>
-                  );
-                }
-                return (
-                  <Menu.Item
-                    key={q.id}
-                    className="ib-oq-row"
-                    label={prompt}
-                    data-open-question={q.id}
-                    data-skipped={skipped ? '' : undefined}
-                    aria-label={ariaLabel}
-                    onClick={() => {
-                      picked.current = true;
-                      close();
-                      // After the list has closed: focus put on the card while the menu is still open is lost
-                      // with it (the page's body ends up focused).
-                      requestAnimationFrame(() => onPick(q));
-                    }}
-                  >
-                    <span className="ib-oq-n" aria-hidden="true">
-                      {skipped ? <Icon name="forward" size={phone ? 14 : 12} /> : i + 1}
-                    </span>
-                    {body}
-                  </Menu.Item>
-                );
-              })}
-              {/* The open action items (owner, 2026-10-30), after the questions: each row takes the person to its
-                  checklist row. Not in select mode, which chooses questions to skip. */}
-              {!selecting && actions.length > 0 && (
-                <>
-                  {questions.length > 0 && <Menu.Separator className="ib-oq-sep" />}
-                  {actions.map((item) => {
-                    const state = openActionState(item);
-                    const place = openQuestionPlaceWords(places.get(item.id) ?? 'below');
-                    const when = whenTime(item.at);
-                    const prompt = plainLabel(item.prompt);
-                    const ariaLabel = [prompt, 'Action item', stateWordsOf(state), `${when}, ${place}`].filter(Boolean).join('. ');
-                    return (
-                      <Menu.Item
-                        key={item.id}
-                        className="ib-oq-row"
-                        label={prompt}
-                        data-open-action={item.id}
-                        aria-label={ariaLabel}
-                        onClick={() => {
-                          picked.current = true;
-                          close();
-                          // After the list has closed: focus put on the row while the menu is still open is lost
-                          // with it (the page's body ends up focused).
-                          requestAnimationFrame(() => onPickAction?.(item));
-                        }}
-                      >
-                        {/* The action item's box (the list row's action badge), where a question has its number. */}
-                        <span className="ib-oq-n ib-oq-act" aria-hidden="true">
-                          <Icon name="todoOpen" size={phone ? 15 : 13} />
-                        </span>
-                        <span className="ib-oq-main">
-                          <span className="ib-oq-p" dir="auto">
-                            {prompt}
-                          </span>
-                          <span className="ib-oq-meta">
-                            {state?.kind === 'stopped' && <span className="ib-badge ib-b-stop ib-oq-badge">Stopped</span>}
-                            {state?.kind === 'holds' && <span className="ib-badge ib-b-hold ib-oq-badge">Holds up {state.count}</span>}
-                            <span className="ib-oq-when">
-                              {when} · {place}
-                            </span>
-                          </span>
-                        </span>
-                        <span className="ib-oq-go" aria-hidden="true">
-                          <Icon name="chevR" size={15} />
-                        </span>
-                      </Menu.Item>
-                    );
-                  })}
-                </>
-              )}
-            </div>
-            {selecting ? (
-              <>
-                {questions.length > 0 && <Menu.Separator className="ib-oq-sep" />}
-                <div className="ib-oq-selbar" role="none" data-open-questions-select-bar="">
-                  <Menu.Item className="ib-oq-bbtn ib-oq-ghost" data-open-questions-cancel="" label="Cancel" closeOnClick={false} onClick={() => leaveSelect()}>
-                    Cancel
-                  </Menu.Item>
-                  <span className="ib-oq-sp" />
-                  {!phone && skipAllButton}
-                  <Menu.Item
-                    className="ib-oq-bbtn ib-oq-pri"
-                    data-open-questions-apply=""
-                    label={applyLabel}
-                    closeOnClick={false}
-                    disabled={!applyReady}
-                    onClick={() => apply()}
-                  >
-                    {applyLabel}
-                  </Menu.Item>
-                </div>
-              </>
-            ) : (
-              (reask || canSkip || onPane) && (
-                <>
-                  {questions.length + actions.length > 0 && <Menu.Separator className="ib-oq-sep" />}
-                  {/* The list's last row (approval "oq-skip-select"): Re-ask on the left, a quiet "Skip…" on the right. */}
-                  <div className="ib-oq-last" role="none">
-                    {reask && (
-                      <Tip content={reask.tooltip}>
-                        <Menu.Item
-                          className="ib-oq-reask"
-                          data-reask=""
-                          label={reask.label}
-                          disabled={reask.busy}
-                          aria-describedby={reaskTipId}
-                          onClick={() => {
-                            // Focus goes back to the button (or to the route choice, which takes it).
-                            close();
-                            reask.onReask();
-                          }}
-                        >
-                          <Icon name="refresh" size={15} />
-                          <span>{reask.label}</span>
-                        </Menu.Item>
-                      </Tip>
-                    )}
-                    <span className="ib-oq-sp" />
-                    {canSkip && (
-                      <Tip content={SKIP_MODE_TIP}>
-                        <Menu.Item
-                          className="ib-oq-skipmode"
-                          data-open-questions-skip-mode=""
-                          label="Skip…"
-                          closeOnClick={false}
-                          aria-describedby={skipTipId}
-                          onClick={() => enterSelect()}
-                        >
-                          Skip…
-                        </Menu.Item>
-                      </Tip>
-                    )}
-                    {/* The thread pane's way in (its Waiting on you tab): quiet, at the row's end; not back from
-                        select mode (`fromSelect`). */}
-                    {onPane && !fromSelect && (
-                      <Menu.Item
-                        className="ib-oq-skipmode ib-oq-pane"
-                        data-open-questions-pane=""
-                        label="Work and decisions"
-                        onClick={() => {
-                          // Focus goes into the pane, not back to the button.
-                          picked.current = true;
-                          close();
-                          onPane();
-                        }}
-                      >
-                        <ListCheckGlyph size={phone ? 16 : 14} />
-                        Work and decisions
-                      </Menu.Item>
-                    )}
-                  </div>
-                  {/* The tooltips tag nothing for a screen reader: the same words as the items' descriptions. */}
-                  {reask && (
-                    <span id={reaskTipId} hidden>
-                      {reask.tooltip}
-                    </span>
-                  )}
-                  {canSkip && (
-                    <span id={skipTipId} hidden>
-                      {SKIP_MODE_TIP}
-                    </span>
-                  )}
-                </>
-              )
-            )}
+            {content}
           </Menu.Popup>
         </Menu.Positioner>
       </Menu.Portal>

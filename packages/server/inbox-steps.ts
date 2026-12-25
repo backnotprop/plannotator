@@ -25,9 +25,11 @@
  *    at any time and only time says it has not.
  */
 
-import { INBOX_TIDY_OPEN_ITEM_MS, inboxStepsLeftOpen, inboxStepsProgress, type InboxStepsPresence, type InboxSteps, type InboxStepsWire } from "@plannotator/core/inbox-types";
+import { INBOX_SESSION_ID_PATTERN, INBOX_TIDY_OPEN_ITEM_MS, inboxStepsLeftOpen, inboxStepsProgress, type InboxStepsPresence, type InboxSteps, type InboxStepsWire } from "@plannotator/core/inbox-types";
 import type { InboxStepsWake } from "@plannotator/shared/inbox/connection";
 import type { InboxStore } from "@plannotator/shared/inbox/store";
+import { saveSentAsks, type AskThreadHolder } from "./inbox-mcp-asks";
+import { INBOX_STEPS_OFF_TEXT, stepsAgent } from "./inbox-mcp-steps";
 
 /** How long a session that does not say whether a turn runs counts as working after it was last heard. */
 export const INBOX_STEPS_WORKING_MS = 10 * 60_000;
@@ -110,6 +112,12 @@ export function createInboxStepsRoute(options: {
   /** The person's switch, read on every request. */
   stepsOn: () => boolean;
   json: (data: unknown, status?: number) => Response;
+  readBody: (req: Request) => Promise<Record<string, unknown>>;
+  /** The answer to a tab from before a restart, or null. */
+  sessionMismatch: (body: Record<string, unknown>) => Response | null;
+  /** Agents keep checklists and asks here (not while code review only). */
+  agentsOn: () => boolean;
+  askHolder?: AskThreadHolder;
   now?: () => number;
 }) {
   const { store, json } = options;
@@ -155,8 +163,34 @@ export function createInboxStepsRoute(options: {
     const on = options.stepsOn();
     const steps = on ? threadSteps(message.thread_id) : [];
     if (steps.length > 0) noteRead(message.thread_id, steps);
-    return json({ serverSession: options.serverSession, on, steps });
+    return json({ serverSession: options.serverSession, on, steps, asks: store.threadAsks(message.thread_id) });
   };
 
-  return { route, threadSteps, presenceMoved };
+  /** An agent's asks, from a linked machine's Inbox (inbox-machines.ts `threadAsks`): what reads is saved, its words say the rest. */
+  const agentAsks = (threadId: string, body: Record<string, unknown>): Response => {
+    if (!options.agentsOn()) return json({ error: INBOX_STEPS_OFF_TEXT.replace(/^steps_off: /, ""), code: "steps_off" }, 409);
+    const { session, host, name, subagent } = (body.agent && typeof body.agent === "object" ? body.agent : {}) as Record<string, unknown>;
+    if (typeof session !== "string" || !INBOX_SESSION_ID_PATTERN.test(session)) return json({ error: "agent.session: a session id.", code: "validation_error" }, 422);
+    const sub = subagent && typeof (subagent as { id?: unknown }).id === "string" ? { id: (subagent as { id: string }).id, name: "" } : null;
+    const agent = stepsAgent({ agent_session: session, ...(typeof host === "string" ? { agent_host: host } : {}), ...(typeof name === "string" ? { agent_name: name } : {}) }, sub);
+    return json({ text: saveSentAsks(store, options.askHolder, { thread_id: threadId, agent, asks: body.asks, unheard: body.unheard === true }).trim() });
+  };
+
+  /** The person's mark on an ask: `{ key, done }`; or a linked machine's agent's asks: `{ agent, asks }`. */
+  const mark = async (req: Request, path: string): Promise<Response | null> => {
+    const match = /^\/api\/inbox\/threads\/([A-Za-z0-9_]+)\/asks$/.exec(path);
+    if (!match) return null;
+    if (req.method !== "POST") return json({ error: "Use POST." }, 405);
+    const message = store.message(match[1]!);
+    if (!message) return json({ error: `No thread ${match[1]}.`, code: "thread_not_found" }, 404);
+    const body = await options.readBody(req);
+    const stale = options.sessionMismatch(body);
+    if (stale) return stale;
+    if (body.agent !== undefined) return agentAsks(message.thread_id, body);
+    if (typeof body.key !== "string" || typeof body.done !== "boolean") return json({ error: "Send { key, done }.", code: "validation_error" }, 422);
+    const ask = store.markThreadAsk(message.thread_id, body.key, body.done);
+    return ask ? json({ ask }) : json({ error: `No ask ${body.key} in this thread.`, code: "ask_not_found" }, 404);
+  };
+
+  return { route, mark, threadSteps, presenceMoved };
 }

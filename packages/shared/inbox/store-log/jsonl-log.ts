@@ -16,6 +16,7 @@ import type { InboxCard, InboxLine, InboxProject } from "@plannotator/core/inbox
 import {
   ANNOTATIONS_FILE,
   ARTIFACT_MARKS_FILE,
+  ASKS_FILE,
   CARDS_FILE,
   DELETING_FILE,
   INBOX_PROJECTS_DIR,
@@ -40,6 +41,7 @@ const FILE_OF: Record<InboxLine["kind"], string> = {
   annotation: ANNOTATIONS_FILE,
   card: CARDS_FILE,
   steps: STEPS_FILE,
+  ask: ASKS_FILE,
   thread_pull: PULLS_FILE,
   initiative: INITIATIVES_FILE,
   scheduled: SCHEDULED_FILE,
@@ -48,13 +50,13 @@ const FILE_OF: Record<InboxLine["kind"], string> = {
 };
 
 /** Files an older Inbox never reads: after a line there, `seq.json` keeps that Inbox from handing out its seq again. */
-const FLOORED: ReadonlySet<InboxLine["kind"]> = new Set(["card", "steps", "thread_pull", "initiative", "scheduled", "swarm", "artifact_mark"]);
+const FLOORED: ReadonlySet<InboxLine["kind"]> = new Set(["card", "steps", "ask", "thread_pull", "initiative", "scheduled", "swarm", "artifact_mark"]);
 
 /** Every project file the store reads, in the order it always read them (swarm last: a thread's swarm follows its messages). */
-const PROJECT_FILES = [PROJECT_FILE, MESSAGES_FILE, QUESTIONS_FILE, ANNOTATIONS_FILE, CARDS_FILE, STEPS_FILE, PULLS_FILE, SWARM_FILE, ARTIFACT_MARKS_FILE];
+const PROJECT_FILES = [PROJECT_FILE, MESSAGES_FILE, QUESTIONS_FILE, ANNOTATIONS_FILE, CARDS_FILE, STEPS_FILE, ASKS_FILE, PULLS_FILE, SWARM_FILE, ARTIFACT_MARKS_FILE];
 
 /** Settings → Storage counts these files; the thread ones line by line. */
-const USAGE_FILES = [PROJECT_FILE, MESSAGES_FILE, QUESTIONS_FILE, LEGACY_DECISIONS_FILE, ANNOTATIONS_FILE, CARDS_FILE, STEPS_FILE, PULLS_FILE];
+const USAGE_FILES = [PROJECT_FILE, MESSAGES_FILE, QUESTIONS_FILE, LEGACY_DECISIONS_FILE, ANNOTATIONS_FILE, CARDS_FILE, STEPS_FILE, ASKS_FILE, PULLS_FILE];
 const USAGE_THREAD_FILES: ReadonlySet<string> = new Set([MESSAGES_FILE, QUESTIONS_FILE, ANNOTATIONS_FILE, STEPS_FILE, PULLS_FILE]);
 
 /** What a replay's open files may hold in read buffers together; each file reads between the bounds below at a time. */
@@ -86,7 +88,7 @@ export function jsonlInboxLog(dir: string, options: JsonlInboxLogOptions = {}): 
 }
 
 /** The files that hold a thread's lines, in the order a deletion rewrites them: the messages first, so no deleted thread comes back. */
-const THREAD_FILES = [MESSAGES_FILE, QUESTIONS_FILE, ANNOTATIONS_FILE, STEPS_FILE, PULLS_FILE, SWARM_FILE, ARTIFACT_MARKS_FILE] as const;
+const THREAD_FILES = [MESSAGES_FILE, QUESTIONS_FILE, ANNOTATIONS_FILE, STEPS_FILE, ASKS_FILE, PULLS_FILE, SWARM_FILE, ARTIFACT_MARKS_FILE] as const;
 
 const goesWith = (threadIds: ReadonlySet<string>, messageIds: ReadonlySet<string>) => (line: InboxLine): boolean =>
   line.kind === "question" ? messageIds.has(line.record.message_id) : "thread_id" in line.record && threadIds.has(line.record.thread_id as string);

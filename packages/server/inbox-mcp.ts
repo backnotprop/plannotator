@@ -31,7 +31,7 @@ import { questionsToCheckFields, questionsToCheckText } from "@plannotator/share
 import { INBOX_DONE_DESCRIPTION } from "@plannotator/core/inbox-actions";
 import { INBOX_ANSWERED_IN_REPLY_DESCRIPTION } from "@plannotator/shared/inbox/answered-words";
 import { INBOX_NOTE_BLOCK_LINE } from "@plannotator/core/inbox-review";
-import { antigravityConversationOfCall, antigravityPrintRun, checkInboxSubject, INBOX_ANTIGRAVITY_HOST, INBOX_CARD_ACTION_ON, INBOX_MCP_WAKING_HOSTS, INBOX_T3_HOST, inboxTidyMcpLine, isInboxCombineRun, INBOX_NAME_THIS_THREAD_HINT, isInboxAssistantRelay, isInboxNote, INBOX_THREAD_NAME_MAX, type InboxGuideRef, type InboxMessage, type InboxProject, isPersonAuthor } from "@plannotator/core/inbox-types";
+import { antigravityConversationOfCall, antigravityPrintRun, checkInboxSubject, INBOX_ANTIGRAVITY_HOST, inboxAskReader, INBOX_CARD_ACTION_ON, INBOX_MCP_WAKING_HOSTS, INBOX_T3_HOST, inboxTidyMcpLine, isInboxCombineRun, INBOX_NAME_THIS_THREAD_HINT, isInboxAssistantRelay, isInboxNote, INBOX_THREAD_NAME_MAX, type InboxGuideRef, type InboxMessage, type InboxProject, isPersonAuthor } from "@plannotator/core/inbox-types";
 import { INBOX_APPROVAL_FIELD_DESCRIPTION, INBOX_LOOK_DESCRIPTION, INBOX_LOOK_NAME_DESCRIPTION } from "@plannotator/shared/inbox/connection";
 import { INBOX_LOOK_WORDS, readInboxLook } from "@plannotator/core/inbox-looks";
 import { approvalReadLines, approvalRefusal, approvalSendLine, markApproval, withApprovalPath } from "./inbox-attachment-approval";
@@ -70,7 +70,8 @@ import { repliesOfShownAnswers, repliesOfWindowAnswers } from "./inbox-mcp-read-
 import { registerInboxSearchTool } from "./inbox-mcp-search";
 import { registerInboxCardTool } from "./inbox-mcp-cards";
 export { INBOX_BOARD_OFF_TEXT } from "./inbox-mcp-cards";
-import { checkStepsInput, INBOX_STEPS_OFF_TEXT, registerInboxStepsTool, rowSteps, STEPS_FIELD, stepsAgent, stepsProgressText, threadStepsText, waitingAloneLine } from "./inbox-mcp-steps";
+import { askMarksShown, SENT_ASKS_FIELD, type AskThreadHolder, saveSentAsks, threadAsksText, unloggedAsksText } from "./inbox-mcp-asks";
+import { checkStepsInput, INBOX_STEPS_OFF_TEXT, type InboxStepsMcpContext, registerInboxStepsTool, rowSteps, STEPS_FIELD, stepsAgent, stepsProgressText, threadStepsText, waitingAloneLine } from "./inbox-mcp-steps";
 export { INBOX_STEPS_OFF_TEXT } from "./inbox-mcp-steps";
 import { fail, guarded, ok, okComplete, PROJECT_PATH_DESCRIPTION, type ToolResult } from "./inbox-mcp-result";
 
@@ -380,6 +381,12 @@ export interface InboxMcpContext extends InboxSnoozeMcpContext, InboxRenameMcpCo
    * a `steps` call answers `steps_off` with nothing written. Absent: off.
    */
   stepsOn?: () => boolean;
+  /** Whose thread it is, when a coordinator is in it (inbox-mcp-asks.ts). */
+  askHolder?: AskThreadHolder;
+  /** A linked computer's send that went out after its agent stopped waiting (inbox-far-send.ts). */
+  unheard?: boolean;
+  /** An agent's asks for a linked machine's thread (inbox-mcp-steps.ts). */
+  asksOnMachine?: InboxStepsMcpContext["asksOnMachine"];
   /** A coordinator follows threads here, from this computer or a linked one: send_message takes `look` (inbox-looks.ts). */
   looksOn?: () => boolean;
   /**
@@ -1544,7 +1551,7 @@ export function createInboxMcpServer(context: InboxMcpContext): McpServer {
           // The Priority ranking: the agent ranks the thread, or takes its item back (inbox-mcp-priority.ts).
           priority: PRIORITY_ITEM_FIELD.optional(),
           // Thread steps (approval "inbox-thread-steps"): a message and its list together, for every agent (not while code review only).
-          ...(context.stepsOn?.() ? { steps: STEPS_FIELD.optional() } : {}),
+          ...(context.stepsOn?.() ? { steps: STEPS_FIELD.optional(), asks: SENT_ASKS_FIELD.optional() } : {}),
           // Branch reviews (inbox-mcp-branch.ts): the agent reports its branch ready for review, only while it is on.
           ...(context.branches?.on() ? { branch: BRANCH_FIELD.optional() } : {}),
         })
@@ -1573,6 +1580,7 @@ export function createInboxMcpServer(context: InboxMcpContext): McpServer {
           if (!context.stepsOn?.()) throw new InboxError("steps_off", INBOX_STEPS_OFF_TEXT.replace(/^steps_off: /, ""));
           checkStepsInput(withSteps, stepsAgent(input, subagent));
         }
+        const withAsks = (input as { asks?: unknown }).asks;
         // PRs that do not read are refused before anything is sent, so a message never lands without them.
         // A Forgejo link reads only once its project's host is looked up: such a list is checked with the project (below).
         const pullsLater = Array.isArray(input.pulls) && input.pulls.some(forgejoUrl);
@@ -1594,7 +1602,7 @@ export function createInboxMcpServer(context: InboxMcpContext): McpServer {
         }
         if (pullRefs.length > 0 || pullsLater) pullRefs = await checkProjectPullRefs(context, input.pulls, "pulls", project.id);
         const wakes = await senderWakes(context, ctx, input);
-        const { steps: _steps, pulls: _pulls, branch: _branch, key: _key, archive: _archive, ...message } = input as typeof input & { steps?: unknown; branch?: unknown };
+        const { steps: _steps, asks: _asks, pulls: _pulls, branch: _branch, key: _key, archive: _archive, ...message } = input as typeof input & { steps?: unknown; asks?: unknown; branch?: unknown };
         // A report goes in its branch's thread, or (detached) starts its own: the agent's reply_to and thread then go.
         const placed = branchPlan && (branchPlan.replyTo || branchPlan.detach) ? { reply_to: branchPlan.replyTo ?? undefined, thread: undefined } : {};
         // A subagent's words go in its session's thread, never in a new one of its own (inbox-subagents.md).
@@ -1625,6 +1633,8 @@ export function createInboxMcpServer(context: InboxMcpContext): McpServer {
           ? undefined
           : store.setThreadSteps({ thread_id: String(sent.structured.thread_id), agent: stepsAgent(input, subagent), steps: withSteps }).record;
         const stepsLine = checklist === undefined ? "" : checklist?.steps.length ? ` Steps saved: ${stepsProgressText(checklist)}.${waitingAloneLine(store, checklist.thread_id, checklist.steps)}` : " Steps cleared.";
+        const askThread = String(sent.structured.thread_id);
+        const asksLine = sent.replayed || !context.stepsOn?.() ? "" : saveSentAsks(store, context.askHolder, { thread_id: askThread, agent: stepsAgent(input, subagent), asks: withAsks, reply_to: input.reply_to ? ownMessageId(store, input.reply_to) : null, answer: String(sent.structured.message_id), unheard: context.unheard });
         // The PRs join the thread the message landed in; the sender is in it now. A refusal here (the thread's
         // 20) never undoes the send: the result says so. Not on a replay (the first answer stands).
         let pullsLine = "";
@@ -1694,6 +1704,7 @@ export function createInboxMcpServer(context: InboxMcpContext): McpServer {
           sent.structured.long_message = true;
         }
         if (stale) hints.push(`\n${staleThreadText(stale, shortTime)}`);
+        if (!sent.replayed && context.stepsOn?.()) hints.push(unloggedAsksText(store, context.askHolder, { thread_id: askThread, session: input.agent_session, sent: String(sent.structured.message_id) }));
         const sentMessage = store.message(String(sent.structured.message_id));
         const marked = applySendArtifactMarks(context.artifactMarks, { thread_id: String(sent.structured.thread_id), session: input.agent_session?.trim() || null, files: [...(sentMessage?.attachments ?? []), ...(sentMessage?.inline_images ?? [])].map((a) => a.id) }, input, callerWorkingFolder(ctx) ?? input.project_path ?? project.root);
         if (marked.line) hints.push(marked.line);
@@ -1743,7 +1754,7 @@ export function createInboxMcpServer(context: InboxMcpContext): McpServer {
         const firstSend = sent.replayed ? inboxFirstSendText(input) : "";
         const result = ok(
           // The link ends its line: a terminal links up to the next space, so a `).` after it would be part of the link.
-          `${sent.replayed ? "Already sent" : "Sent"} to the Plannotator Inbox${asked}, thread ${sent.structured.thread_id}: ${sent.structured.url}\n${firstSend ? `${firstSend}\n` : ""}${`${branchLine}${stepsLine}${pullsLine}${sent.priorityText}${namingLine(sent.naming)} ${subagent ? (context.subagentDirect?.(input.agent_session?.trim() ?? "") ? INBOX_SUBAGENT_DIRECT_TEXT : INBOX_SUBAGENT_REPLY_TEXT) : replyNextStepText(wakes, input.agent_host, await t3WokenOnlyWhileRunning(context, wakes, input), antigravityHandsOver(ctx, wakes, input, context.antigravityLinkNeeded), noticeMissed(context, String(sent.structured.message_id)))}${!subagent && input.agent_host?.trim() === "claude-code" ? inboxSubagentThreadText(String(sent.structured.thread_id)) : ""}`.trimStart()}${hints.join("")}`,
+          `${sent.replayed ? "Already sent" : "Sent"} to the Plannotator Inbox${asked}, thread ${sent.structured.thread_id}: ${sent.structured.url}\n${firstSend ? `${firstSend}\n` : ""}${`${branchLine}${stepsLine}${asksLine}${pullsLine}${sent.priorityText}${namingLine(sent.naming)} ${subagent ? (context.subagentDirect?.(input.agent_session?.trim() ?? "") ? INBOX_SUBAGENT_DIRECT_TEXT : INBOX_SUBAGENT_REPLY_TEXT) : replyNextStepText(wakes, input.agent_host, await t3WokenOnlyWhileRunning(context, wakes, input), antigravityHandsOver(ctx, wakes, input, context.antigravityLinkNeeded), noticeMissed(context, String(sent.structured.message_id)))}${!subagent && input.agent_host?.trim() === "claude-code" ? inboxSubagentThreadText(String(sent.structured.thread_id)) : ""}`.trimStart()}${hints.join("")}`,
           stale ? { ...sent.structured, not_read_since: lastContactOf(stale) } : sent.structured,
         );
         if (checklist?.kept) store.acknowledgeStepCorrections(checklist.id, checklist.kept);
@@ -1790,7 +1801,8 @@ export function createInboxMcpServer(context: InboxMcpContext): McpServer {
           if (session && ids.length > 0 && !subagentCaller(context, ctx, input.agent_session) && !context.quietReaders?.().has(session)) context.readWhole?.((ctx as { mcpReq?: { _meta?: unknown } } | undefined)?.mcpReq?._meta, session, ids, answer);
           return answer;
         };
-        const far = await farThreadRead(context, input, wholeTo);
+        const caller = input.agent_session?.trim();
+        const far = await farThreadRead(context, { ...input, ...(caller && context.quietReaders?.().has(caller) !== true ? { reader: inboxAskReader(caller, subagentCaller(context, ctx, caller)) } : {}) }, wholeTo);
         if (far) return far;
         const threadId = threadOf(store, input);
         if (threadId) {
@@ -1846,7 +1858,8 @@ export function createInboxMcpServer(context: InboxMcpContext): McpServer {
             noteSessionRead(store, reader, threadId, clock());
           }
           // The thread's steps (approval "inbox-thread-steps"), the reader's own first: only while the person has steps on.
-          const steps = context.stepsOn?.() ? threadStepsText(store, threadId, reader, context.sessionName, subagent ? `${reader}.${subagent.id}` : undefined) : [];
+          const steps = context.stepsOn?.() ? threadStepsText(store, threadId, reader, context.sessionName, subagent ? `${reader}.${subagent.id}` : undefined).concat(threadAsksText(store, threadId)) : [];
+          if (reader && context.stepsOn?.() && context.quietReaders?.().has(reader) !== true) askMarksShown(store, threadId, inboxAskReader(reader, subagent));
           const lists = steps.length > 0 ? { steps: store.threadSteps(threadId).map(({ agent, steps: list, updated_at }) => ({ agent, steps: list, updated_at })) } : {};
           // The thread's PRs (approval "inbox-pr-binding"), after its open questions: with who added each, and what was removed lately.
           const pulls = threadPullsText(context, threadId, reader);

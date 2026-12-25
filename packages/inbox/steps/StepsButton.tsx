@@ -15,7 +15,6 @@ import { useEffect, useLayoutEffect, useRef, useState, type CSSProperties } from
 import { Popover } from '@base-ui/react/popover';
 import type { InboxMessageWire, InboxStepsWire } from '@plannotator/core/inbox-types';
 import { agentName } from '../format';
-import { drawStepsFit, fitFootRow, laidOutChildren, markFootClose } from '../footFit';
 import { pageAttentive } from '../idleClock';
 import { pollWhileShown } from '../data/shownPoll';
 import { Icon } from '../icons';
@@ -24,6 +23,7 @@ import { presenceClass, stepsButtonList, stepsName, stepsUnderWay, type StepsAns
 import { shimmerSpread, stepsEdgeLine, type EdgeMark } from './edgeLine';
 import { StepGlyph } from '@plannotator/ui/components/inbox-thread/StepsMarks';
 import { StepsLists, type StepsFolds } from './StepsList';
+import { useStepsFit } from './useStepsFit';
 import { ChatSteps } from '../parts/ChatWork';
 import { KeepHeight } from '../parts/RunSteps';
 import { ListCheckGlyph } from '../threadPane/ListCheckGlyph';
@@ -116,34 +116,9 @@ export function StepsButton({ work, chat = false, lists, phone, onWaiting, board
   // Drawn inside the window's root, so its styles and theme reach it.
   const [portal, setPortal] = useState<HTMLElement | null>(null);
   useLayoutEffect(() => setPortal(trigger.current?.closest<HTMLElement>('.pn-inbox') ?? null), []);
-  // The row's fit: read only, this button gives way first (its chevron goes). Beside the open questions button,
-  // that button's fit does it (before its own words shorten); alone, this one fits itself, on each render and resize.
-  const fittedFor = useRef('');
   /** The step the line shows, and whether it came by a change (not the first render): a change moves the words once and is said. */
   const shown = useRef<{ key: string; moved: boolean } | null>(null);
-  const fitRef = useRef<() => void>(() => {});
-  fitRef.current = () => {
-    const buttons = trigger.current?.closest<HTMLElement>('[data-foot-buttons]');
-    if (work || !buttons || buttons.querySelector('[data-open-questions]')) return;
-    const key = `${buttons.getBoundingClientRect().width}|${laidOutChildren(buttons).map((el) => el.textContent ?? '').join('|')}`;
-    if (key === fittedFor.current) return;
-    fittedFor.current = key;
-    markFootClose(buttons);
-    drawStepsFit(buttons, fitFootRow(buttons, [false, true], (narrow) => drawStepsFit(buttons, narrow)) ?? false);
-  };
-  useLayoutEffect(() => fitRef.current());
-  useLayoutEffect(() => {
-    const buttons = trigger.current?.closest<HTMLElement>('[data-foot-buttons]');
-    if (!buttons || typeof ResizeObserver === 'undefined') return;
-    const observer = new ResizeObserver(() => fitRef.current());
-    observer.observe(buttons);
-    return () => observer.disconnect();
-  }, [!!first]);
-  // The line gone (with the checklist, or no list to show): nothing else clears the marks its fit left on the row.
-  useLayoutEffect(() => {
-    const buttons = trigger.current?.closest<HTMLElement>('[data-foot-buttons]');
-    return () => ['data-foot-close', 'data-steps-fit'].forEach((mark) => buttons?.removeAttribute(mark));
-  }, [!!first]);
+  useStepsFit(trigger, !!first, !!work);
   // Read at each render; the minute tick below draws it again while its words follow the clock.
   const line = first ? stepsEdgeLine(first, { answeredSince, lastHeard: lastHeardOf(messages, first.agent.session) }) : null;
   const ticks = !work && !!line?.ticks;

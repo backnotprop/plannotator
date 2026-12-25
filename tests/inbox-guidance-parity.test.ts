@@ -44,6 +44,7 @@ import {
   INBOX_DELEGATED_OPTIONS_RULE,
   INBOX_DETAILS_RULE,
   INBOX_FOLLOW_THROUGH_RULE,
+  INBOX_TOOL_FOLLOW_THROUGH_RULE,
   INBOX_GOAL_ASSUMES_RULE,
   INBOX_OPTION_LINES_RULE,
   INBOX_PICTURES_RULE,
@@ -148,8 +149,13 @@ const prose = ["note (opt-in)", "plannotator inbox --help", "plannotator skill"]
 
 /** Where a core sentence may be missing or reworded, and why. Anything else must carry it verbatim. */
 const EXCEPTIONS: Record<Sentence, Record<string, string>> = {
-  // No exceptions: every harness and every surface carries the one wording.
-  "follow through": {},
+  // Capped at 2,048 characters: these carry INBOX_TOOL_FOLLOW_THROUGH_RULE (checked below), and the `asks` field beside them says the rest.
+  "follow through": {
+    "tool: Claude Code (mod copy, bundled list)": "the shorter form",
+    "tool: Pi, OpenCode 2 (wake)": "the shorter form",
+    "tool: OpenCode 1 (no wake)": "the shorter form",
+    "MCP instructions: Codex, Gemini, Cursor, Grok, MCP clients": "the shorter form",
+  },
   // The owner's sentence word for word (2026-10-29): every surface, no exceptions.
   "one thread per work stream": {},
   "when to use it": Object.fromEntries([
@@ -198,12 +204,12 @@ describe("Inbox guidance parity across harnesses", () => {
 
   test("the follow-through and work-stream rules appear once per surface (never stated twice)", () => {
     for (const rule of [INBOX_FOLLOW_THROUGH_RULE, INBOX_THREAD_RULE]) {
-      for (const [surface, text] of Object.entries(SURFACES)) expect([surface, text.split(rule).length - 1]).toEqual([surface, 1]);
+      for (const [surface, text] of Object.entries(SURFACES)) expect([surface, text.split(rule).length - 1]).toEqual([surface, rule === INBOX_FOLLOW_THROUGH_RULE && surface in EXCEPTIONS["follow through"] ? 0 : 1]);
     }
   });
 
   test("the agent tool and the MCP instructions carry the same rules in the same order", () => {
-    const rules = `${INBOX_USE_RULE} ${INBOX_THREAD_RULE} ${INBOX_CHANNEL_RULE} ${INBOX_FOLLOW_THROUGH_RULE} ${INBOX_SUBAGENT_RULE}`;
+    const rules = `${INBOX_USE_RULE} ${INBOX_THREAD_RULE} ${INBOX_CHANNEL_RULE} ${INBOX_TOOL_FOLLOW_THROUGH_RULE} ${INBOX_SUBAGENT_RULE}`;
     expect(SURFACES["tool: Pi, OpenCode 2 (wake)"]).toContain(rules);
     expect(SURFACES["MCP instructions: Codex, Gemini, Cursor, Grok, MCP clients"]).toContain(rules);
   });

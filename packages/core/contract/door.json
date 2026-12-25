@@ -2668,6 +2668,24 @@
       "relay": true
     },
     {
+      "name": "POST threads/:id/asks",
+      "method": "POST",
+      "path": "threads/{thread}/asks",
+      "params": [
+        "thread"
+      ],
+      "call": "postThreadAsks",
+      "window": "/api/inbox/threads/{thread}/asks",
+      "grant": "machine",
+      "auth": "token",
+      "kind": "hold",
+      "write": "set",
+      "key": "body",
+      "answer": "json",
+      "range": false,
+      "relay": true
+    },
+    {
       "name": "POST messages/:id/annotations",
       "method": "POST",
       "path": "messages/{message}/annotations",

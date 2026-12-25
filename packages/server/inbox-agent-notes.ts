@@ -108,7 +108,8 @@ import {
  * v10 plus the preferences line (INBOX_PREFERENCES_RULE) after the work-stream
  * line; v10 is on users' disks. v13 (2026-12-15): what
  * an agent settles itself goes in a line that starts `Decided:`. v14
- * (2026-12-16): a question about a screen shows it. An earlier
+ * (2026-12-16): a question about a screen shows it. v15 (2026-12-25): the
+ * follow-through line also says to log what the person asks for (asks). An earlier
  * block Plannotator wrote is brought
  * up to date at the Inbox's next start (refreshInboxNotes) or when the note
  * is added again (`--notes`, the Settings switch); a block the person edited
@@ -116,7 +117,7 @@ import {
  * pinned (inbox-agent-notes-refresh.test.ts): a released note's bytes never
  * change without a new version, or the notes on disk would read as edited.
  */
-export const INBOX_NOTE_VERSION = 14;
+export const INBOX_NOTE_VERSION = 15;
 const noteStart = (version: number) =>
   `<!-- plannotator-inbox:start v${version} · added by Plannotator. Remove it in the Inbox's Settings or with \`plannotator uninstall\` -->`;
 export const INBOX_NOTE_START = noteStart(INBOX_NOTE_VERSION);
@@ -307,6 +308,25 @@ const INBOX_NOTE_BODY_V13 = [
   "In a `:::question` block, keep the choices in their natural order and never move your recommendation first; put it on its own line after the choices as `Recommended: <label>`, and never write \"(recommended)\" in a choice label.",
 ].join("\n");
 
+/** v14's body, exactly as builds before v15 wrote it (frozen as literals, as v13's). */
+const INBOX_NOTE_BODY_V14 = [
+  "## Plannotator Inbox",
+  "",
+  "The person keeps a Plannotator Inbox on this computer: a window where they read what agents send and answer when they can.",
+  "If you have a `plannotator_inbox` tool or a `plannotator-inbox` MCP server, use its `send_message` to ask a decision that is truly theirs (as a `:::question` block) or to hand over finished long work (a short summary with its pictures in place, `![alt](path)` in the body, and the files to read in `attachments`). Then keep working.",
+  "A decision inside a report or summary still goes in a `:::question` block, one block per decision.",
+  "About a screen? Put its pictures in the block: one per choice and Today at most once; Where/Before/After only for one small yes-or-no change.",
+  "When you mention an issue or PR outside the repo you started in, write owner/repo#123 or its full URL every time; a bare #123 links to your own repo.",
+  "Their reply comes back to this session by itself where your agent supports that; otherwise read the thread later with `read_thread`.",
+  "When your recommendation is clear and can be undone, act on it and say so in a line that starts `Decided:`. Ask what turns on their taste, intent, money or risk, what is sent or published in their name, and what can't be undone; never ask whether to merge or ship what they approved. Say which request of theirs a question comes from; if there is none, don't ask unless money, data or something permanent is at risk. Say in one line what you left undone.",
+  "Be proactive about Inbox updates and replies the person would want. Don't withhold important updates or decisions or batch them for later, but be succinct and high level: their attention is limited, so optimize for it. Keep the checklist (steps) current.",
+  "One thread per work stream, unless the person says otherwise.",
+  "When the person tells you how they want something handled from now on, or keeps answering the same kind of question the same way, save it as one of their rules with add_rule, then act on it instead of asking.",
+  "A decision you sent to the Inbox stays there. When the person writes in this chat, say what is waiting there (a short summary and the thread's link), but never also ask it in the chat with a blocking question tool (AskUserQuestion or similar): that blocks the chat and splits the answer. Ask in the chat only about something new they raised here that needs no pictures or files, or when they ask for it.",
+  "Before reply_to into a thread you have not read in this context window, call read_thread with no id and match the subject.",
+  'In a `:::question` block, keep the choices in their natural order and never move your recommendation first; put it on its own line after the choices as `Recommended: <label>`, and never write "(recommended)" in a choice label.',
+].join("\n");
+
 /**
  * The note (DESIGN.md section 2.3): true with or without the tool, so a
  * session without it is not misled. Loaded in every session of the agent, so
@@ -340,7 +360,7 @@ export const INBOX_NOTE_BODY = [
   "When you mention an issue or PR outside the repo you started in, write owner/repo#123 or its full URL every time; a bare #123 links to your own repo.",
   "Their reply comes back to this session by itself where your agent supports that; otherwise read the thread later with `read_thread`.",
   INBOX_DECIDE_RULE,
-  "Be proactive about Inbox updates and replies the person would want. Don't withhold important updates or decisions or batch them for later, but be succinct and high level: their attention is limited, so optimize for it. Keep the checklist (steps) current.",
+  "Be proactive about Inbox updates and replies the person would want. Don't withhold important updates or decisions or batch them for later, but be succinct and high level: their attention is limited, so optimize for it. Keep the checklist (steps) current, and log everything the person asks for (asks), each one's state kept true.",
   "One thread per work stream, unless the person says otherwise.",
   "When the person tells you how they want something handled from now on, or keeps answering the same kind of question the same way, save it as one of their rules with add_rule, then act on it instead of asking.",
   "A decision you sent to the Inbox stays there. When the person writes in this chat, say what is waiting there (a short summary and the thread's link), but never also ask it in the chat with a blocking question tool (AskUserQuestion or similar): that blocks the chat and splits the answer. Ask in the chat only about something new they raised here that needs no pictures or files, or when they ask for it.",
@@ -458,6 +478,7 @@ export const INBOX_NOTE_EARLIER_BLOCKS: readonly string[] = [
   `${noteStart(11)}\n${INBOX_NOTE_BODY_V11}\n${INBOX_NOTE_END}`,
   `${noteStart(12)}\n${INBOX_NOTE_BODY_V12}\n${INBOX_NOTE_END}`,
   `${noteStart(13)}\n${INBOX_NOTE_BODY_V13}\n${INBOX_NOTE_END}`,
+  `${noteStart(14)}\n${INBOX_NOTE_BODY_V14}\n${INBOX_NOTE_END}`,
 ];
 
 export const INBOX_AGENT_NOTES_FILE = "agent-notes.json";

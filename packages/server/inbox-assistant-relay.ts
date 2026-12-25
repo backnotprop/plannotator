@@ -44,6 +44,7 @@ interface RelayInput {
   done?: unknown;
   supersedes?: unknown;
   steps?: unknown;
+  asks?: unknown;
   branch?: unknown;
   pulls?: unknown;
 }
@@ -118,7 +119,7 @@ export function relayForPerson(
   // waits for that session as the person's reply would, whether it runs now or not. A `thread` beside `reply_to` names
   // the thread in an ordinary send; a passed-on note changes nothing of the thread, so it says the name was not set.
   const named = !!input.reply_to?.trim() && !!input.thread?.trim() && input.thread.trim() !== threadId;
-  const dropped = [input.priority !== undefined ? "priority" : "", (context.inlineImageFiles?.length ?? 0) > 0 ? "the pictures you uploaded" : "", named ? "the thread name" : ""].filter(Boolean);
+  const dropped = [input.priority !== undefined ? "priority" : "", input.asks !== undefined ? "the asks" : "", (context.inlineImageFiles?.length ?? 0) > 0 ? "the pictures you uploaded" : "", named ? "the thread name" : ""].filter(Boolean);
   const text = [
     `Passed on to ${agent}'s session in this thread (${threadId}) as the person's reply would be: it gets it when that session next takes the person's messages, and answers the person there.`,
     ...(dropped.length > 0 ? [`Not passed on: ${dropped.length > 1 ? `${dropped.slice(0, -1).join(", ")} and ${dropped.at(-1)}` : dropped[0]}.`] : []),

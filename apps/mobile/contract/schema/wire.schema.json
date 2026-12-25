@@ -92,6 +92,9 @@
               },
               "archived": {
                 "type": "number"
+              },
+              "machine": {
+                "type": "string"
               }
             },
             "required": [
@@ -646,6 +649,12 @@
                     "type": "null"
                   }
                 ]
+              },
+              "keep": {
+                "type": "array",
+                "items": {
+                  "$ref": "#/$defs/QuestionAnswerField"
+                }
               }
             },
             "required": [
@@ -2163,6 +2172,29 @@
         },
         "runs_on": {
           "$ref": "#/$defs/InboxRunsOn"
+        },
+        "in_t3": {
+          "type": "object",
+          "properties": {
+            "agent": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "name": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "agent",
+            "name"
+          ],
+          "additionalProperties": true
         },
         "place": {
           "$ref": "#/$defs/InboxAgentPlace"
@@ -4921,6 +4953,12 @@
         "session": {
           "type": "string"
         },
+        "lost_sessions": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
         "folder": {
           "type": "string"
         },
@@ -6732,6 +6770,9 @@
           "type": "boolean",
           "const": true
         },
+        "read_to": {
+          "type": "string"
+        },
         "turn_error": {
           "type": "boolean",
           "const": true
@@ -8440,6 +8481,7 @@
       "enum": [
         "annotation",
         "artifact_mark",
+        "ask",
         "card",
         "initiative",
         "message",
@@ -12192,6 +12234,24 @@
           "items": {
             "$ref": "#/$defs/QuestionAnswerFile"
           }
+        },
+        "unread": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "enum": [
+              "images",
+              "kind",
+              "note",
+              "other",
+              "prompt",
+              "revision",
+              "selected",
+              "skipped",
+              "text"
+            ],
+            "x-open": true
+          }
         }
       },
       "required": [
@@ -12202,6 +12262,21 @@
         "selected"
       ],
       "additionalProperties": true,
+      "x-source": "packages/core/question-block.ts"
+    },
+    "QuestionAnswerField": {
+      "type": "string",
+      "enum": [
+        "images",
+        "kind",
+        "note",
+        "other",
+        "prompt",
+        "selected",
+        "skipped",
+        "text"
+      ],
+      "x-open": true,
       "x-source": "packages/core/question-block.ts"
     },
     "QuestionAnswerFile": {

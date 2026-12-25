@@ -375,6 +375,8 @@ export const DOOR_WRITES: Readonly<Record<string, DoorWriteKind>> = {
   "POST open-in/file/attach": "now",
   // A thread's PRs live on the thread's machine: an add of one it holds, or a remove of one it does not, changes nothing.
   "POST threads/:id/pulls": "set",
+  // The person's mark on one of a thread's asks: the same one again changes nothing.
+  "POST threads/:id/asks": "set",
   // A pinned artifact lives on its thread's machine (mark `artifact-pins`): a pin or an unpin puts a state there.
   "POST artifact-pins": "set",
   // Key, archive and trash live on the thread's machine (mark `artifact-marks`): each puts a state there; an Empty
@@ -978,6 +980,12 @@ export class InboxOutbox {
       set.add(done);
       this.waiters.set(key, set);
     });
+  }
+
+  /** An agent's own write in a thread there that nobody here waits for any more: its computer is told the agent hears no answer. */
+  unheard(entry: OutboxEntry): boolean {
+    const agents = entry.route === "agent-reply" || (/^threads\/[^/]+\/asks$/.test(entry.route) && entry.body.agent !== undefined);
+    return agents && !this.waiters.get(entry.key)?.size;
   }
 
   private settle(entry: OutboxEntry, answer: { status: number; body: unknown }, state: "delivered" | "refused"): OutboxEntry {

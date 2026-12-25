@@ -85,7 +85,7 @@ describe("the block", () => {
       expect(inboxNoteBodyWith(null)).toBe(INBOX_NOTE_BODY);
     }
     // v14's hash (pinned in inbox-agent-notes-refresh.test.ts too): a note with no rules is today's block.
-    expect(sha(inboxNoteBlockWith(inboxNoteRules("codex", {})))).toBe("4b449d8dfb43d1a2d27f190b22f95cc5f4a7839c4e160b554144387986ef3278");
+    expect(sha(inboxNoteBlockWith(inboxNoteRules("codex", {})))).toBe("f7d5f91368464912cd998c05a98c225fc0e2c3e336c59a0fd1b4a2e8545b54af");
     mkdirSync(file(".codex"), { recursive: true });
     expect(addInboxNote("codex", dataDir, e, undefined, { config: {} }).ok).toBe(true);
     expect(read(CODEX_FILE())).toBe(`${INBOX_NOTE_BLOCK}\n`);
@@ -347,7 +347,7 @@ describe("rules change: the notes follow", () => {
   });
 
   test("a block a newer Plannotator wrote is never rewritten by this one", () => {
-    const newer = inboxNoteBlockWith(RULES).replace("start v14", "start v15");
+    const newer = inboxNoteBlockWith(RULES).replace("start v15", "start v16");
     write(CODEX_FILE(), `${newer}\n`);
     mkdirSync(join(dataDir, "inbox"), { recursive: true });
     writeFileSync(join(dataDir, "inbox", "agent-notes.json"), JSON.stringify({ v: 1, notes: { codex: { path: realpathSync(CODEX_FILE()), created: true, version: 14, block_sha256: sha(newer), at: "2026-12-01T00:00:00.000Z" } } }));

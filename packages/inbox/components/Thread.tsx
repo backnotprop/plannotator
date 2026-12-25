@@ -242,7 +242,7 @@ import { useTextUnderFoot } from '../footLine';
 import { usePhoneFootFit } from '../thread/phoneFootFit';
 import { useThreadHeadFit } from '../thread/useThreadHeadFit'; import { useThreadFind } from '../find/useThreadFind';
 import { useInboxTypeKey } from '../inboxFont';
-import { openCounts, openQuestionsShown, reaskItemLabel, skipToggledAnswer, stillAnswerable, threadOpenActions, threadOpenQuestions, type OpenQuestion } from '../openQuestions';
+import { openCounts, openQuestionsShown, reaskItemLabel, skipToggledAnswer, stillAnswerable, threadOpenActions, threadOpenQuestions, type OpenActionItem, type OpenQuestion } from '../openQuestions';
 import { newUuid } from '../uuid';
 import { planHoldsFiles, planMessageOf, planPartKey, PlanWaitingChip, usePlanThread, usePlanWaiting, type PlanSendMark } from '../plan/usePlanThread';
 import { ShortcutHint, useShortcutAria, useShortcutHintShown, withShortcut } from '../shortcuts/hint';
@@ -257,6 +257,8 @@ import { useThreadWork } from '../parts/ThreadWork';
 import '../parts/workFoot.css'; import { useThreadBrowser } from '../browser/useThreadBrowser'; import { OpenBesideContext } from '../linkCards';
 import { stepsButtonSig, stepsWaitTarget } from '../steps/model';
 import { useThreadSteps } from '../steps/useThreadSteps';
+import { FootPanel, useAsksPanel } from '../asks/ThreadAsks';
+import { asksSig } from '../asks/model';
 import { sentCommentWordsOf, useSentReplies } from '../thread/useSentReplies';
 import { useKeptScroll } from '../thread/keptScroll';
 import { paneOverThread, useThreadSidePane } from '../threadPane/useThreadSidePane';
@@ -303,7 +305,7 @@ export function ThreadPane({ coordinatorChat = false, showSubagents, fileHost, f
   // "Open in" (OpenIn.tsx): apps on this computer; a new tab only through the tailnet or on a phone.
   const openIn: OpenInSurface | undefined = phone || remote === true ? 'tab' : remote === null ? undefined : 'apps';
   // Thread steps (approval "inbox-thread-steps"): the lists with steps, newest first; none while the switch is off.
-  const stepLists = useThreadSteps(thread.thread_id, threadSteps?.on ?? false, threadSteps?.subscribe ?? null, undefined, parked);
+  const { lists: stepLists, asks, mark: markAsk } = useThreadSteps(thread.thread_id, threadSteps?.on ?? false, threadSteps?.subscribe ?? null, undefined, parked);
   // The person answered since a list (a reply or a 👍): that list no longer waits, by the row's rule (`steps_waiting`).
   const stepsAnswered = (since: string) => inboxPersonAnsweredSince(thread.messages, since);
   const root = thread.messages[0]!;
@@ -3719,6 +3721,7 @@ export function ThreadPane({ coordinatorChat = false, showSubagents, fileHost, f
     }
   };
 
+  const asksPanel = useAsksPanel(coordinatorChat ? [] : asks, thread.thread_id, sectionRef);
   // Open questions in this thread (approval "inbox-thread-open-questions", option A): the "N open questions"
   // button lists them (Re-ask at its foot), and a row takes the person to the card (unfolding its message).
   const openQFromServer = resolved && !cameBack ? { questions: [], replaced: 0 } : threadOpenQuestions(thread.messages, liveMessage);
@@ -4050,7 +4053,7 @@ export function ThreadPane({ coordinatorChat = false, showSubagents, fileHost, f
   const sendAria = useShortcutAria({ scope: inboxThreadShortcuts, action: 'send' });
   const openItemsKeyShown = useShortcutHintShown({ scope: inboxThreadShortcuts, action: 'openItems' });
   const typeKey = useInboxTypeKey();
-  const footSig = [footWork, work.inFoot, work.active, showAskerNote, anyOtherLive, footStatusShown, draftKept, picksCount, records.length, unanswered.length, keepOpen, skipIds.size, openQShown, openQ.questions.length, openActions.length, phone, replyKeyShown, openItemsKeyShown, stepsButtonSig(stepLists, stepsAnswered)].join('|');
+  const footSig = [footWork, work.inFoot, work.active, showAskerNote, anyOtherLive, footStatusShown, draftKept, picksCount, records.length, unanswered.length, keepOpen, skipIds.size, openQShown, openQ.questions.length, openActions.length, phone, replyKeyShown, openItemsKeyShown, stepsButtonSig(stepLists, stepsAnswered), asksPanel && asksSig(asks)].join('|');
   const rowFittedFor = useRef('');
   const fitRowRef = useRef<(force?: boolean) => void>(() => {});
   fitRowRef.current = (force = false) => {
@@ -4449,25 +4452,35 @@ export function ThreadPane({ coordinatorChat = false, showSubagents, fileHost, f
     />
   );
   // The same controls beside the field in chats and beside Reply in ordinary threads.
-  const stepsButton = !chatSend && !work.active ? work.steps(stepsProps, footWork ? shownRun : null) : null;
+  const stepsButton = !chatSend && !work.active ? work.steps(asksPanel ? { ...stepsProps, lists: [] } : stepsProps, footWork ? shownRun : null) : null;
+  const questionsProps = {
+    questions: openQ.questions, actions: openActions, decide,
+    reask: reaskShown ? { label: reaskItemLabel(reaskOpen), tooltip: reaskTooltip(reaskList), busy: reasking, onReask: () => void sendReask() } : null,
+    onPane: sidePane.into('waiting'), triggerRef: reaskRef, phone, measure: measureOpenQuestions,
+    onPick: (q: OpenQuestion) => jumpTo({ kind: 'question', messageId: q.messageId, key: q.key }),
+    onPickAction: (a: OpenActionItem) => jumpTo({ kind: 'action', messageId: a.messageId, key: a.key }),
+    onSetSkipped: setSkippedFromList,
+    // The foot's skip chip, moved into the list (approval "reply-bar-pairs"; "inbox-explicit-skip").
+    skip: (waiting || (coordinatorChat && hasWords)) && unanswered.length > 0 ? { count: keepOpen ? unanswered.length : skipIds.size, keepOpen, onToggle: toggleKeepOpen } : null,
+  };
   const footTools = (
     <>
       {phone && !coordinatorChat && <ShipItPill thread={thread} />}
       {/* A coordinator's box: the step first, then the open questions, as drawn ("A · Line above"). */}
       {coordinatorChat && stepsButton}
-      {openQShown && (
-        <OpenQuestionsButton
-          questions={openQ.questions} actions={openActions} decide={decide}
-          reask={reaskShown ? { label: reaskItemLabel(reaskOpen), tooltip: reaskTooltip(reaskList), busy: reasking, onReask: () => void sendReask() } : null}
-          onPane={sidePane.into('waiting')} triggerRef={reaskRef} phone={phone} measure={measureOpenQuestions}
-          onPick={(q) => jumpTo({ kind: 'question', messageId: q.messageId, key: q.key })}
-          onPickAction={(a) => jumpTo({ kind: 'action', messageId: a.messageId, key: a.key })}
-          onSetSkipped={setSkippedFromList}
+      {asksPanel ? (
+        <FootPanel
+          asks={asks} steps={stepsProps} questions={openQ.questions} actions={openActions}
+          list={openQuestionsShown(openQ.questions, reaskShown, openActions.length) || (decide && openQ.questions.length > 1) ? (close) => <OpenQuestionsButton {...questionsProps} decide={openQ.questions.length > 1 ? decide : null} onPane={null} within={close} /> : null}
+          onMessage={(id) => (id && thread.messages.some((m) => m.id === id) ? () => jumpTo({ kind: 'message', messageId: id, ring: true }) : null)}
+          onMark={(key, done) => void markAsk(key, done).catch(() => setError('The ask was not marked.'))}
+          openRequest={openItemsRequest} keyShortcuts={openItemsKeys} triggerRef={reaskRef}
+        />
+      ) : openQShown && (
+        <OpenQuestionsButton {...questionsProps}
           rowForm={coordinatorChat ? (phone ? 'count' : 'short') : rowFit && footStatusShown ? footRowOpenQuestionsForm(rowFit.level, rowFit.max) : (phoneFit?.form ?? null)}
           openRequest={openItemsRequest} keyShortcuts={openItemsKeys}
           keyHint={!coordinatorChat && <ShortcutHint scope={inboxThreadShortcuts} action="openItems" className="ib-kbd ib-btn-kbd" />}
-          // The foot's skip chip, moved into the list (approval "reply-bar-pairs"; "inbox-explicit-skip").
-          skip={(waiting || (coordinatorChat && hasWords)) && unanswered.length > 0 ? { count: keepOpen ? unanswered.length : skipIds.size, keepOpen, onToggle: toggleKeepOpen } : null}
         />
       )}
       {/* A plan waiting for Start (plan/PlanWaiting.tsx), then the agents' steps (approval "inbox-thread-steps", A1): beside the open questions, by their list's rules. */}

@@ -19,6 +19,8 @@
  *                                      (approval "inbox-thread-steps"): their
  *                                      own records, read by nothing that
  *                                      routes, lists or notifies
+ *     projects/<key>/asks.jsonl        what the person asked for in each thread,
+ *                                      read as steps are
  *     initiatives.jsonl                the Board's initiatives (approval
  *                                      "board-initiatives"): one file for every
  *                                      project, read by the Board only
@@ -54,6 +56,8 @@ export const ANNOTATIONS_FILE = "annotations.jsonl";
 export const CARDS_FILE = "cards.jsonl";
 /** Each agent session's steps per thread (approval "inbox-thread-steps"): never read by routing, the list, unread or notifications. */
 export const STEPS_FILE = "steps.jsonl";
+/** What the person asked for in each thread (core inbox-asks.ts), kind `ask`: never read by routing, the list, unread or notifications. */
+export const ASKS_FILE = "asks.jsonl";
 /** Each thread's PRs (approval "inbox-pr-binding"), kind `thread_pull`: never read by routing, the list's sections, unread or notifications. */
 export const PULLS_FILE = "pulls.jsonl";
 /** Each thread's swarm (inbox-swarm-types.ts), kind `swarm`: never read by routing, the list's sections, unread or notifications. */
@@ -76,7 +80,7 @@ export function inboxDir(dataDir: string): string {
   return join(dataDir, INBOX_DIR_NAME);
 }
 
-const KINDS: ReadonlySet<InboxRecordKind> = new Set(["project", "message", "question", "annotation", "card", "steps", "initiative", "thread_pull", "scheduled", "swarm", "artifact_mark"]);
+const KINDS: ReadonlySet<InboxRecordKind> = new Set(["project", "message", "question", "annotation", "card", "steps", "ask", "initiative", "thread_pull", "scheduled", "swarm", "artifact_mark"]);
 
 /**
  * One line of a store file, or null when it is not a line this reader can

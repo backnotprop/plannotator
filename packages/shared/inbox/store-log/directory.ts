@@ -10,7 +10,7 @@
 import type { InboxLine } from "@plannotator/core/inbox-types";
 import type { InboxLinePlace } from "./log";
 
-const KINDS = ["project", "message", "question", "annotation", "card", "steps", "thread_pull", "initiative", "scheduled", "swarm"] as const;
+const KINDS = ["project", "message", "question", "annotation", "card", "steps", "thread_pull", "initiative", "scheduled", "swarm", "ask"] as const;
 export type InboxDirectoryKind = (typeof KINDS)[number];
 const KIND_CODE = new Map<string, number>(KINDS.map((kind, code) => [kind, code]));
 const MESSAGE = KIND_CODE.get("message")!;

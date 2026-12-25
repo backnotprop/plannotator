@@ -795,7 +795,7 @@ const INBOX_DELIVERIES_GATHER_MS = 100;
 /** A record's list waits this long: what the agent does right after it (its turn ends) is in the same list. */
 const INBOX_RECORD_LIST_MS = 30;
 /** Lines no window reads its list for (App.tsx `onRecord`). */
-const LINES_NO_LIST: ReadonlySet<string> = new Set(["steps", "card", "initiative", "thread_pull"]);
+const LINES_NO_LIST: ReadonlySet<string> = new Set(["steps", "ask", "card", "initiative", "thread_pull"]);
 const NOTHING_DELIVERED = { labels: false, sessions: false, agents: false, moved: { runs: [], steps: {} } };
 /** How often the live sessions' delivery signature is compared while a window listens (`event: deliveries`). */
 const INBOX_DELIVERY_WATCH_MS = 1_000;
@@ -2715,6 +2715,7 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
     // Thread steps: the steps tool and field are listed and served to every agent, whatever the person's Checklist
     // switch says (it only hides the checklist in the window); never while code review only.
     stepsOn: () => agentStepsOn(),
+    askHolder: (threadId) => (!coordinatorOn() ? null : coordinatorOfChat(coordinators.list(), threadId) ? "chat" : coordinatorHolding(coordinators.list(), threadId) ? "worker" : null) ?? (machines?.farCoordinators.held().has(threadId) ? "worker" : null),
     looksOn: () => coordinatorOn() || (machines?.farCoordinators.held().size ?? 0) > 0,
     // Tidy's steps rule follows the person's switch: a Tidy wake hands no steps lines while the checklist is hidden.
     stepsShown: () => stepsOn(),
@@ -2762,6 +2763,7 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
     snoozeOnMachine: async (id, until) => (machines ? machines.snoozeThread(await farThreadIdOf(id), until) : null),
     renameOnMachine: async (id, input) => (machines ? machines.renameThread(await farThreadIdOf(id), input) : null),
     resolveOnMachine: async (id, resolved, agent) => (machines ? machines.resolveThread(await farThreadIdOf(id), resolved, agent) : null),
+    asksOnMachine: async (id, input) => (machines ? machines.threadAsks(await farThreadIdOf(id), input) : null),
     readOnMachine: async (ask) => (machines ? machines.readThread(ask) : null),
     filePieceOnMachine: async (args, offset) => (machines ? machines.filePiece(args, offset) : null),
     farThreadMachine: (threadId) => machines?.farThreadMachine(threadId) ?? null,
@@ -7619,7 +7621,7 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
       return FAR_WOKEN_HOSTS.has(host) || (cloud !== null && hasCloudWake(cloud));
     },
   });
-  const stepsRoute = createInboxStepsRoute({ store, serverSession, live, stepsOn, json });
+  const stepsRoute = createInboxStepsRoute({ store, serverSession, live, stepsOn, json, readBody: (req) => readBody(req), agentsOn: () => agentStepsOn(), askHolder: mcpContext.askHolder, sessionMismatch: (body) => (checkServerSession(body, serverSession) === "mismatch" ? json(serverSessionMismatchBody(INBOX_SERVER_SESSION_MISMATCH_ERROR), 409) : null) });
   const subagents = createInboxSubagents({
     on: subagentsOn,
     threadOf: (session) => store.lastThreadOf(session),
@@ -13397,7 +13399,7 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
       const dontAskAnswer = await dontAsk.route(req, path, json, readBody);
       if (dontAskAnswer) return dontAskAnswer;
       // Thread steps (approval "inbox-thread-steps"): a thread's lists with each session's presence (packages/server/inbox-steps.ts).
-      const steps = stepsRoute.route(req, path);
+      const steps = stepsRoute.route(req, path) ?? (await stepsRoute.mark(req, path));
       if (steps) return steps;
       // A thread's Claude Code subagents (inbox-subagents.ts). Writing to one and Stop stay behind experimental.subagents.
       const subagentsOf = /^\/api\/inbox\/threads\/([A-Za-z0-9_]+)\/subagents$/.exec(path);

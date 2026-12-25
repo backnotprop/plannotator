@@ -289,7 +289,8 @@ import {
   type InboxCardWire,
 } from "@plannotator/core/inbox-types";
 import { correctedSteps, correctionWords, keepCorrections, type StepCorrection } from "./step-corrections";
-import { inboxStepsAddress, inboxStepsLeftOpen, isInboxStepsRecord, normalizeInboxSteps, sameInboxSteps, type InboxSteps } from "@plannotator/core/inbox-types";
+import { askMarkTold, askSourceOf, askWritesOf, markedAsk, writtenAsk } from "./thread-asks";
+import { inboxAskReader, inboxStepsAddress, inboxStepsLeftOpen, isInboxAskRecord, isInboxStepsRecord, normalizeInboxSteps, sameInboxSteps, type InboxAsk, type InboxSteps } from "@plannotator/core/inbox-types";
 import {
   INBOX_THREAD_PULLS_MAX,
   isInboxThreadPullRecord,
@@ -1842,6 +1843,8 @@ export class InboxStore {
   private readonly stepsIdOf = new Map<string, string>();
   /** Each thread's steps record ids (a thread's read never scans every list). */
   private readonly stepsIdsByThread = new Map<string, Set<string>>();
+  /** Each thread's asks by key, in the order they were made. */
+  private readonly asksByThread = new Map<string, Map<string, InboxAsk>>();
   /** Each thread's swarm (inbox-swarm-types.ts), by the thread's id. */
   private readonly swarmsByThread = new Map<string, InboxSwarmRecord>();
   /** Artifacts' marks, the newest line per id (inbox-artifact-marks.ts); never in the event log. */
@@ -2428,6 +2431,7 @@ export class InboxStore {
         return this.messageThread(line.record.message_id) ?? null;
       case "annotation":
       case "steps":
+      case "ask":
       case "thread_pull":
       case "swarm":
         return line.record.thread_id;
@@ -2714,6 +2718,13 @@ export class InboxStore {
           let ids = this.stepsIdsByThread.get(line.record.thread_id);
           if (!ids) this.stepsIdsByThread.set(line.record.thread_id, (ids = new Set()));
           ids.add(line.record.id);
+        }
+        break;
+      case "ask":
+        if (isInboxAskRecord(line.record)) {
+          let asks = this.asksByThread.get(line.record.thread_id);
+          if (!asks) this.asksByThread.set(line.record.thread_id, (asks = new Map()));
+          asks.set(line.record.key, line.record);
         }
         break;
       case "scheduled":
@@ -11266,7 +11277,7 @@ export class InboxStore {
     }
     for (const roots of this.rootsByProject.values()) roots.delete(threadId);
     this.factsChanged(threadId);
-    for (const kept of [this.annotationsByThread, this.unsentAnnotations, this.stepsIdsByThread, this.pullIdsByThread, this.pullEvents, this.swarmsByThread, this.personTagMessages, this.personActs, this.lastSentAts, this.threadLines, this.switchNotes, this.unreadUndo]) kept.delete(threadId);
+    for (const kept of [this.annotationsByThread, this.unsentAnnotations, this.stepsIdsByThread, this.asksByThread, this.pullIdsByThread, this.pullEvents, this.swarmsByThread, this.personTagMessages, this.personActs, this.lastSentAts, this.threadLines, this.switchNotes, this.unreadUndo]) kept.delete(threadId);
     this.records.forgetThread(threadId);
   }
 
@@ -11599,6 +11610,7 @@ export class InboxStore {
     this.correctionsSent.clear();
     this.stepsIdOf.clear();
     this.stepsIdsByThread.clear();
+    this.asksByThread.clear();
     this.pullsById.clear();
     this.pullIdsByThread.clear();
     this.pullIdsByKey.clear();
@@ -13888,6 +13900,86 @@ export class InboxStore {
       : history.map((c) => c.pending && !checked.steps.some((s) => s.step === c.step) ? { ...c, pending: false } : c);
     this.writeSteps(record, corrections);
     return { record: receipt(record), changed: true };
+  }
+
+  // ─────────────────────────── a thread's asks (thread-asks.ts) ───────────────────────────
+  //
+  // Silent, as steps: nothing that routes, lists, counts unread or notifies reads them.
+
+  /** A thread's asks, in the order they were made. None when its thread is not there: the lines stay as they are. */
+  threadAsks(threadId: string): InboxAsk[] {
+    return [...(this.asksByThread.get(this.messageThread(threadId) ?? "")?.values() ?? [])];
+  }
+
+  private writeAsk(ask: InboxAsk): void {
+    const project = this.projectsById.get(ask.project_id);
+    if (!project) throw new InboxError("project_not_found", `No project ${ask.project_id}.`);
+    this.write(project, { v: INBOX_RECORD_VERSION, seq: this.seq + 1, at: this.now().toISOString(), kind: "ask", id: ask.id, record: ask });
+  }
+
+  /** The person's own messages here that no ask was made after, oldest first; `fresh`, those since `session` last wrote (`sent`, its message just now, aside). */
+  unloggedWords(threadId: string, session: string, sent?: string): { unlogged: string[]; fresh: string[] } {
+    const asks = this.threadAsks(threadId);
+    const after = asks.reduce((at, ask) => Math.max(at, Date.parse(ask.created_at)), Number.NEGATIVE_INFINITY);
+    const words = this.coordinatorPersonWaits(threadId, after, Number.POSITIVE_INFINITY);
+    if (words.length === 0) return { unlogged: [], fresh: [] };
+    const ids = this.memberIds(threadId);
+    let wrote = Number.NEGATIVE_INFINITY;
+    for (let i = ids.length - 1; i >= 0 && wrote === Number.NEGATIVE_INFINITY; i--) {
+      const message = ids[i] === sent ? null : this.messages.get(ids[i]!);
+      if (message?.author.kind === "agent" && message.author.session === session) wrote = this.messageSeq.get(message.id) ?? 0;
+    }
+    return { unlogged: words.map((one) => one.id), fresh: words.filter((one) => (this.messageSeq.get(one.id) ?? 0) > wrote).map((one) => one.id) };
+  }
+
+  /**
+   * An agent's asks for a thread: only the ones it names change. `reply_to` and `answer`: the message it replies to and
+   * the one it sent with this call. Refused whole (validation_error) with nothing written; `loose`: the ones that read
+   * are written, the rest named in `skipped`. `kept`: the ones the person marked otherwise, which this agent was not told.
+   */
+  setThreadAsks(input: { thread_id: string; agent: InboxAuthor; asks: unknown; reply_to?: string | null; answer?: string | null; loose?: boolean }): { skipped: string[]; kept: string[] } {
+    const agent = input.agent;
+    if (agent.kind !== "agent" || !agent.session?.trim()) throw new InboxError("validation_error", "agent_session: asks are written by an agent session (the connection fills it).", { field: "agent_session" });
+    const root = this.messages.get(this.messageThread(input.thread_id) ?? "");
+    if (!root) throw new InboxError("thread_not_found", `No thread or message ${input.thread_id}.`, { field: "thread_id" });
+    const kept = new Map(this.threadAsks(root.id).map((ask) => [ask.key, ask]));
+    const { writes, skipped } = askWritesOf(input.asks, (key) => kept.has(key), input.loose);
+    const added = writes.filter((write) => !kept.has(write.key)).length;
+    const source = added ? askSourceOf({ ...this.unloggedWords(root.id, agent.session, input.answer ?? undefined), replyTo: input.reply_to ?? null, added, first: kept.size === 0 }) : null;
+    const by = { project_id: root.project_id, thread_id: root.id, agent: { kind: "agent" as const, host: agent.host, session: agent.session, name: agent.name }, reader: inboxAskReader(agent.session.trim(), agent.subagent), at: this.now().toISOString(), source, answer: input.answer ?? null };
+    const held: string[] = [];
+    for (const write of writes) {
+      const before = kept.get(write.key) ?? null;
+      const next = writtenAsk(before, write, { ...by, id: before?.id ?? inboxId("ask") });
+      if (!next) {
+        held.push(write.key);
+        continue;
+      }
+      const same = before && JSON.stringify({ ...before, agent: 0, updated_at: 0 }) === JSON.stringify({ ...next, agent: 0, updated_at: 0 });
+      if (!same) this.writeAsk(next);
+    }
+    return { skipped, kept: held };
+  }
+
+  /** The person wrote words of their own in the thread. */
+  personWrote(threadId: string): boolean {
+    return this.coordinatorPersonWaits(threadId, Number.NEGATIVE_INFINITY, Number.POSITIVE_INFINITY).length > 0;
+  }
+
+  /** The person's mark on an ask: done, or not done. */
+  markThreadAsk(threadId: string, key: string, done: boolean): InboxAsk | null {
+    const ask = this.threadAsks(threadId).find((one) => one.key === key);
+    if (!ask || (ask.state === "complete") === done) return ask ?? null;
+    const marked = markedAsk(ask, done, this.now().toISOString());
+    this.writeAsk(marked);
+    return marked;
+  }
+
+  /** The person's marks `reader` (inboxAskReader) has not heard of, told now: each reader is handed each once. */
+  takeAskMarks(threadId: string, reader: string): InboxAsk[] {
+    const told = this.threadAsks(threadId).filter((ask) => ask.mark && !askMarkTold(ask.mark, reader));
+    for (const ask of told) this.writeAsk({ ...ask, mark: { ...ask.mark!, told: [...(ask.mark!.told ?? []), reader] } });
+    return told;
   }
 
   // ─────────────────────────── a thread's PRs ───────────────────────────

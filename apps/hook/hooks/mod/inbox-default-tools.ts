@@ -198,6 +198,36 @@ export const INBOX_DEFAULT_TOOLS: readonly InboxToolInfo[] = [
             "additionalProperties": false
           },
           "description": "steps: The person's checklist for this thread, only for multi-step work you're both aligned on. Start one when the person gives the go-ahead on work with several steps. High-level steps, a few plain words each; never your own to-do list. The whole list each call. status: todo, doing, done, waiting (on the person), dropped (say why in note). Update each step as it starts and ends; notifies no one. No thread yet: send it with the send_message that starts one."
+        },
+        "asks": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "key": {
+                "type": "string"
+              },
+              "name": {
+                "type": "string"
+              },
+              "state": {
+                "type": "string",
+                "enum": [
+                  "open",
+                  "in-progress",
+                  "complete"
+                ]
+              },
+              "now": {
+                "description": "One short line, up to 120 characters.",
+                "type": "string"
+              }
+            },
+            "required": [
+              "key"
+            ]
+          },
+          "description": "asks: Log everything the person asks for in this thread, from their first request, and keep each one's state true: they read this to see what is happening with what they asked. One per request or question, not their answers or comments. Send only the ones that changed. key: a short name you pick. name: what they asked, in a few plain words. state: open, in-progress, complete. now: where it stands, in one short line that makes sense to someone who has not followed the work: no file names, no jargon."
         }
       },
       "required": [
@@ -677,6 +707,36 @@ export const INBOX_DEFAULT_TOOLS: readonly InboxToolInfo[] = [
           },
           "description": "steps: The person's checklist for this thread, only for multi-step work you're both aligned on. Start one when the person gives the go-ahead on work with several steps. High-level steps, a few plain words each; never your own to-do list. The whole list each call. status: todo, doing, done, waiting (on the person), dropped (say why in note). Update each step as it starts and ends; notifies no one. No thread yet: send it with the send_message that starts one."
         },
+        "asks": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "key": {
+                "type": "string"
+              },
+              "name": {
+                "type": "string"
+              },
+              "state": {
+                "type": "string",
+                "enum": [
+                  "open",
+                  "in-progress",
+                  "complete"
+                ]
+              },
+              "now": {
+                "description": "One short line, up to 120 characters.",
+                "type": "string"
+              }
+            },
+            "required": [
+              "key"
+            ]
+          },
+          "description": "asks: Log everything the person asks for in this thread, from their first request, and keep each one's state true: they read this to see what is happening with what they asked. One per request or question, not their answers or comments. Send only the ones that changed. key: a short name you pick. name: what they asked, in a few plain words. state: open, in-progress, complete. now: where it stands, in one short line that makes sense to someone who has not followed the work: no file names, no jargon."
+        },
         "agent_session": {
           "description": "Your session id; the `plannotator inbox mcp` shim fills it. The list is your session's.",
           "type": "string"
@@ -691,8 +751,7 @@ export const INBOX_DEFAULT_TOOLS: readonly InboxToolInfo[] = [
         }
       },
       "required": [
-        "thread_id",
-        "steps"
+        "thread_id"
       ],
       "additionalProperties": false
     }

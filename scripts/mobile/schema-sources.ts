@@ -17,6 +17,7 @@ export const SCHEMA_SOURCES = [
   'packages/core/inbox-antigravity.ts',
   'packages/core/inbox-approvals.ts',
   'packages/core/inbox-artifact-marks.ts',
+  'packages/core/inbox-asks.ts',
   'packages/core/inbox-assistant-fence.ts',
   'packages/core/inbox-attachments.ts',
   'packages/core/inbox-author.ts',

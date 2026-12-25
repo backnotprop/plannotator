@@ -75,6 +75,8 @@ export interface FarReplyInput {
   args: Record<string, unknown>;
   /** Its computer's pairing makes it the person's assistant (inbox-assistant-relay.ts): the pairing's name. */
   assistant?: { name: string };
+  /** It went out after its agent stopped waiting for the answer (inbox-outbox.ts `unheard`). */
+  unheard?: boolean;
 }
 
 /**
@@ -83,7 +85,7 @@ export interface FarReplyInput {
  * names a path there); farSendMessage makes it `approval` again. `priority_item`: `priority` is the ranking's. A field not listed here is dropped, so an older
  * Plannotator, which lists none of this, shows that file as an ordinary attachment.
  */
-const FAR_SEND_FIELDS = ["body", "subject", "thread", "reply_to", "idempotency_key", "attachments", "approval_index", "look", "look_name", "supersedes", "reason", "done", "answered_in_reply", "priority", "priority_item", "pulls", "steps", "branch", "key", "archive"] as const;
+const FAR_SEND_FIELDS = ["body", "subject", "thread", "reply_to", "idempotency_key", "attachments", "approval_index", "look", "look_name", "supersedes", "reason", "done", "answered_in_reply", "priority", "priority_item", "pulls", "steps", "asks", "branch", "key", "archive"] as const;
 
 const isMachineId = (value: unknown): value is string => typeof value === "string" && /^ibx_[0-9A-HJKMNP-TV-Z]{26}$/.test(value);
 const shortText = (value: unknown, max: number): string | null => (typeof value === "string" && value.length <= max && !/[\u0000-\u001f\u007f]/.test(value) ? value : null);
@@ -346,7 +348,7 @@ export function createInboxFarTags(deps: FarTagsDeps) {
     // Only from a paired cloud session of the assistant's kind: any other sender's claim is dropped, an ordinary send.
     const claimed = body.assistant && typeof body.assistant === "object" ? shortText((body.assistant as { name?: unknown }).name, 60) : null;
     const assistant = claimed && isInboxCloudSession(body.session) && sender === INBOX_CLOUD_HOSTS["chatgpt-dot"] ? claimed : null;
-    return deps.sendAs({ machine, machine_name: deps.nameOf(machine), session: body.session as string, host: sender, name: shortText(body.name, 80), args, ...(assistant ? { assistant: { name: assistant } } : {}) });
+    return deps.sendAs({ machine, machine_name: deps.nameOf(machine), session: body.session as string, host: sender, name: shortText(body.name, 80), args, ...(assistant ? { assistant: { name: assistant } } : {}), ...(body.unheard === true ? { unheard: true } : {}) });
   };
 
   /** `POST far-delivered` from `machine`: its session took the wake of `reply_id`, or the turn it asked `message_id` in ended (`turn_ended`). */

@@ -213,6 +213,7 @@
     "./inbox/coordinator-asks": "./inbox/coordinator-asks.ts",
     "./inbox/coordinator-goal-flags": "./inbox/coordinator-goal-flags.ts",
     "./inbox/step-corrections": "./inbox/step-corrections.ts",
+    "./inbox/thread-asks": "./inbox/thread-asks.ts",
     "./inbox/coordinator-fields": "./inbox/coordinator-fields.ts",
     "./inbox/coordinator-cleared": "./inbox/coordinator-cleared.ts",
     "./inbox/coordinator-tot": "./inbox/coordinator-tot.ts",
