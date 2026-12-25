@@ -21,6 +21,7 @@ import type { ThreadSlotHost } from '../thread/slotHost';
 import { OpenThread } from './CoordinatorPeek';
 import { reasonOf } from './rowReason';
 import { StatusOnTop } from './statusOnTop';
+import { runLineRead } from '../openThreadReads';
 import { because, noteDeliveriesReads } from '../readCauses';
 import type { WorkerTarget } from './CoordinatorScreen';
 import type { CoordinatorLine } from './useCoordinatorLines';
@@ -205,16 +206,17 @@ export function CoordinatorWorker({ host, line, phone, target, active, visible, 
   const id = line.id;
   const scope = useMemo(() => ({ paneId: 'coordinator-' + id, active }), [id, active]);
   const { through, poster } = useWorkerLook(host, id, old ? undefined : held?.thread, !!target, active);
-  const swarm = !!(held?.thread.swarm || held?.run?.own);
+  const loaded = !!held;
+  const live = !!(held?.thread.swarm || held?.run?.own);
   const launched = !!(held?.run || held?.thread.swarm || held?.thread.messages.some((m) => m.launch));
   useEffect(() => {
     if (!visible) return;
     return host.stepsBus.subscribe((change) => {
-      const moved = launched && (typeof change === 'object' ? swarm || change.runs.has(id) : change === 'presence');
+      const moved = (typeof change === 'object' || change === 'presence') && runLineRead(typeof change === 'object' ? change.runs : undefined, id, loaded ? { launched, live } : null);
       if (moved) noteDeliveriesReads('launched');
       if (change === '*' || moved) retry();
     });
-  }, [visible, launched, swarm, id, host.stepsBus, retry]);
+  }, [visible, loaded, launched, live, id, host.stepsBus, retry]);
   if (!held) return notice;
   const thread = held.thread;
   const steps = threadStepsRead(id, host.settings?.steps);

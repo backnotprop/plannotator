@@ -13,9 +13,10 @@ import { putList } from '../data/queries/list';
 import { changeThread, heldThread, noteMissed, putThread, readMark, resetThreadReadsForTests, staleMachineThreads, staleThreads, useCurrentThread } from '../data/queries/thread';
 import { hearMachines } from '../data/machineStates';
 import { machineOf, rememberMachine, resetMachineRoutes } from '../inboxUrl';
+import { createStepsBus } from '../steps/useThreadSteps';
 
 const hasDom = typeof document !== 'undefined';
-const { WorkerHistory } = (hasDom ? await import('./CoordinatorWorker') : {}) as typeof import('./CoordinatorWorker');
+const { CoordinatorWorker, WorkerHistory } = (hasDom ? await import('./CoordinatorWorker') : {}) as typeof import('./CoordinatorWorker');
 const { useSittingThread } = (hasDom ? await import('../decisions/sittingThread') : {}) as typeof import('../decisions/sittingThread');
 
 const model = (id: string, prompt: string, cursor: number) =>
@@ -317,3 +318,21 @@ for (const [view, node] of VIEWS) test.skipIf(!hasDom)(`${view}: reads that keep
   expect(reads.length - before).toBeGreaterThan(4);
   expect(reads.length - before).toBeLessThanOrEqual(8);
 });
+
+for (const [name, id, machine] of THREADS) {
+  test.skipIf(!hasDom)(`${name}: a worker's run line that moves while its tab's first read is out is read again`, async () => {
+    start(id, machine);
+    client.clear();
+    const stepsBus = createStepsBus();
+    const host = { stepsBus, trackLook: () => {}, refreshList: async () => null } as never;
+    await watched(<CoordinatorWorker {...({ host, line: line(id), phone: false, target: null, active: true, visible: true, file: null, namedFile: null } as unknown as Parameters<typeof CoordinatorWorker>[0])} />);
+    expect(reads).toHaveLength(1);
+    await act(async () => stepsBus.emit({ runs: new Set(['thr_else']), steps: {} } as never));
+    expect(reads).toHaveLength(1);
+    await act(async () => stepsBus.emit({ runs: new Set([id]), steps: {} } as never));
+    expect(reads).toHaveLength(2);
+    // An older linked computer's move names none.
+    await act(async () => stepsBus.emit('presence'));
+    expect(reads).toHaveLength(3);
+  });
+}
