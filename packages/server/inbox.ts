@@ -1787,7 +1787,7 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
   const pinListeners = new Set<() => void>();
   /** Hidden PRs changed (inbox-pull-hidden.ts): the windows' streams say `event: pulls-hidden` and read the lists again. */
   const pullHiddenListeners = new Set<() => void>();
-  /** The person's Priority changed (inbox-priority.ts): the windows' streams say `event: priority`. */
+  /** The Priority ranking changed (inbox-priority.ts): the windows' streams say `event: priority`. */
   const priorityListeners = new Set<() => void>();
   /** Grid's looks changed (inbox-grid-seen.ts): the windows' streams say `event: grid-seen`. */
   const gridSeenListeners = new Set<() => void>();
@@ -5879,7 +5879,7 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
         // list, Reviews and the board read again. Windows only: a linked machine's lists hide by its own records.
         const onPullsHidden = () => send(`event: pulls-hidden\ndata: {}\n\n`);
         if (windowId) pullHiddenListeners.add(onPullsHidden);
-        // The person's Priority changed (any window's, a phone's, a linked machine's, an archive, or a deletion): the list
+        // The Priority ranking changed (any window's, a phone's, a linked machine's, an archive, or a deletion): the list
         // is read again. Windows, and a linked machine that asks (`priority=1`, as `pins=1`).
         const onPriority = () => send(`event: priority\ndata: {}\n\n`);
         if (windowId || url.searchParams.get("priority") === "1") priorityListeners.add(onPriority);

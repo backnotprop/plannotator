@@ -1804,7 +1804,7 @@ export class InboxStore {
   /** Told when the snoozes change (no store line is written for them). */
   private readonly snoozeListeners = new Set<() => void>();
   /**
-   * The person's Priority (priority.ts): a file outside the event log, read at
+   * The Priority ranking (priority.ts): a file outside the event log, read at
    * load. Read by nothing that routes, lists or answers an agent; `listRow`
    * never carries it (the server's list model does).
    */
@@ -1813,7 +1813,7 @@ export class InboxStore {
   private rankedMemo: { seq: number; changes: number; state: InboxPriorityState; snoozed: string; rows: InboxRankedThread[] } | null = null;
   /** Per item of the ranking, whether it stands, and the threads that says it from (`standingItem`). */
   private readonly standingItems = new Map<InboxPriorityItem, { standing: StandingItem | null; reads: ReadonlySet<string> }>();
-  /** Told when the person's Priority changes (no store line is written for it). */
+  /** Told when the Priority ranking changes (no store line is written for it). */
   private readonly priorityListeners = new Set<() => void>();
   private readonly deletionListeners = new Set<() => void>();
   /** The Board's cards, by id (approval "inbox-board"). Read by nothing that routes or lists threads. */

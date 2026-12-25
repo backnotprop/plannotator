@@ -59,7 +59,7 @@ const rows = async (server: InboxServer, query = "?archived=include") =>
 const rowOf = async (server: InboxServer, threadId: string, query?: string): Promise<InboxListRow | undefined> => (await rows(server, query)).find((r) => r.thread_id === threadId);
 const ASK = ":::question\nWhich index?\n\n- [ ] Pagefind\n- [ ] Orama\n:::";
 
-describe("the person's Priority", () => {
+describe("the Priority route", () => {
   test("an older window's Add is answered, no row ever shows it and nothing is written; its Remove, Undo and an archive answer too", async () => {
     const { server, send } = await setup();
     const a = await send(ASK, "ses_a");

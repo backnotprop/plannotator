@@ -713,7 +713,7 @@ export type AgentSendInput = {
   look?: unknown;
   look_name?: unknown;
   answered_in_reply?: { question: string; reply?: string; quote?: string }[];
-  /** send_message only: mark (`true`) or unmark (`false`) the thread in the person's Priority, or the agent's item in the ranking (inbox-mcp-priority.ts). */
+  /** send_message only: the agent's item in the Priority ranking, or `false` to take it back (inbox-mcp-priority.ts). */
   priority?: boolean | InboxPriorityItemInput;
   agent_session?: string;
   agent_name?: string;

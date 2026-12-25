@@ -95,7 +95,7 @@ export interface FarReplyDeps {
   takes: (machine: string) => boolean | null;
   answersInReply?: (machine: string) => boolean;
   /**
-   * While the Priority ranking is on here (`on`): whether that computer keeps items (mark `priority-items`); whether it
+   * Whether that computer keeps items (mark `priority-items`); whether it
    * keeps what a re-rank leaves out and another agent's item from an `off` (`whole`, mark `ranking`); and its item now (null: not read).
    */
   ranks?: { takes: (machine: string) => boolean; whole: (machine: string) => boolean; itemOf: (machine: string, threadId: string) => Promise<{ item: InboxRankedThread | null } | null> };
