@@ -133,7 +133,7 @@ for (const wrote of [true, false]) {
     const sent = (await claude.send({ project_path: project, subject: 'The clip', thread: `early-${wrote}`, body: 'Look.', attachments: ['walkthrough.mp4'] })) as { thread_id: string };
     const page = await open(browser, sent.thread_id);
     let held = 0;
-    await page.route('**/api/inbox/markups**', async (route) => {
+    await page.route('**/markups**', async (route) => {
       held++;
       await new Promise((done) => setTimeout(done, 3_000));
       await route.continue();
