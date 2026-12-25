@@ -149,6 +149,8 @@ export interface FakeClaude {
   logins(): number;
   /** More names the stand-in login shell exports (a person's .zshrc), or none. */
   setLoginExports(vars: Record<string, string> | null): void;
+  /** The ids of the commands sessions heard of, in order: each is asked for again before it is taken. */
+  listed(): string[];
   /** The ids of the commands sessions took, in order. */
   delivered(): string[];
   /** The same commands with their session and `launched` (approval "inbox-launched-agent-note"), in order. */
@@ -188,6 +190,10 @@ export function installFakeClaude(input: { bin: string; state: string; config?: 
     { mode: 0o755 },
   );
 
+  const ids = (name: string) => {
+    const file = join(state, name);
+    return existsSync(file) ? readFileSync(file, "utf8").split("\n").filter(Boolean) : [];
+  };
   const lines = <T>(file: string): T[] =>
     existsSync(file)
       ? readFileSync(file, "utf8")
@@ -243,10 +249,8 @@ export function installFakeClaude(input: { bin: string; state: string; config?: 
     permissions: () => lines<FakePermissionResult>(join(state, "permissions.jsonl")),
     hooks: () => lines<ReturnType<FakeClaude["hooks"]>[number]>(join(state, "hooks.jsonl")),
     wakes: () => lines<ReturnType<FakeClaude["wakes"]>[number]>(join(state, "wakes.jsonl")),
-    delivered() {
-      const file = join(state, "delivered.log");
-      return existsSync(file) ? readFileSync(file, "utf8").split("\n").filter(Boolean) : [];
-    },
+    listed: () => ids("listed.log"),
+    delivered: () => ids("delivered.log"),
     setInstalled(on) {
       if (on) install();
       else rmSync(claude, { force: true });

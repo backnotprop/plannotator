@@ -5765,7 +5765,9 @@ dialog.ib-cp:not([data-phone], [data-review-box]):not(:has(> .ib-cp-card)) > .ib
 .ib-cp-dsavedw::before { content: ""; flex: none; width: 1px; height: 20px; }
 .ib-cp-dsaved { flex: none; font-size: var(--ib-fs-12-5, 12.5px); font-variant-numeric: tabular-nums; color: var(--muted-foreground); white-space: nowrap; }
 .ib-cp-del, .ib-cp-dsaved { transition: opacity 150ms ease; }
-@starting-style { .ib-cp-del, .ib-cp-dsaved { opacity: 0; } }
+/* A keyframe, not @starting-style: the thread CSS ui ships for host pages takes none. */
+.ib-cp-del, .ib-cp-dsaved { animation: ib-cp-dsaved-in 150ms ease; }
+@keyframes ib-cp-dsaved-in { from { opacity: 0; } }
 .ib-cp-status { font-size: var(--ib-fs-12-5, 12.5px); color: var(--muted-foreground); text-align: right; min-width: 0; flex: 0 1 auto; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .ib-cp-foot { flex-wrap: nowrap; }
 .ib-cp-foot .ib-btn { flex: none; }
