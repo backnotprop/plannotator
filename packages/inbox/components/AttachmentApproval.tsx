@@ -61,6 +61,11 @@ const machineFacts = (messageId: string) => linkedMachineFacts(machineOf(message
 const NOTES = (id: string) => `approval:${id}`;
 
 interface ApprovalProps {
+  /** The thread's files, and the way to open a newer send of this one. */
+  files?: readonly InboxAttachmentState[];
+  onOpenNewer?: (file: InboxAttachmentState) => void;
+  /** It waited as its view opened, for a host that draws this only at times (a phone's viewer, not under a comment box). */
+  waitedBefore?: boolean;
   thread: string | null;
   attachment: InboxAttachmentState;
   version: 'current' | 'sent';
@@ -85,7 +90,7 @@ export function approvalParts(props: Omit<ApprovalProps, 'phone'>, phone: boolea
   };
 }
 
-export function AttachmentApproval({ thread, attachment, version, view, records, projectRoot, readOnly, phone = false }: ApprovalProps) {
+export function AttachmentApproval({ files, onOpenNewer, waitedBefore = false, thread, attachment, version, view, records, projectRoot, readOnly, phone = false }: ApprovalProps) {
   const [sending, setSending] = useState(false);
   const [went, setWent] = useState<'approved' | 'changes_requested' | null>(null);
   /** The reply is held for the linked computer that owns the thread: not sent yet. */
@@ -104,6 +109,8 @@ export function AttachmentApproval({ thread, attachment, version, view, records,
   }, [records, attachment, place, kept]); // eslint-disable-line react-hooks/exhaustive-deps
   const digest = approvalDigest(attachment, version, view);
   const waiting = attachment.approval === 'waiting' && went === null && held === null;
+  const waited = useRef(waitedBefore);
+  if (attachment.approval === 'waiting') waited.current = true;
 
   const outbox = useWindowOutbox();
   // Refused there, or never sent: said here, and the control is back.
@@ -202,6 +209,16 @@ export function AttachmentApproval({ thread, attachment, version, view, records,
     );
   }
   if (held && attachment.approval === 'waiting') return <HeldVerdict held={held} messageId={attachment.message_id} />;
+  // It waited here, and now the newer version takes the verdict: the control never leaves without a word.
+  const newer = waited.current && !readOnly && went === null && !attachment.approval && files?.filter((one) => one.needs_approval && one.path === attachment.path && one.sent_at > attachment.sent_at).pop();
+  if (newer && onOpenNewer) {
+    return (
+      <span className="ib-apv-err" role="alert" data-approval-error="">
+        A newer version arrived.{' '}
+        <button type="button" className="ib-vlink" onClick={() => onOpenNewer(newer)} data-approval-newer="">Open it</button>
+      </span>
+    );
+  }
   if (!waiting || readOnly) return null;
   const alert = error ? (
     <span className="ib-apv-err" role="alert" data-approval-error="">

@@ -71,6 +71,8 @@ export interface LightboxImage {
    * image records (#2100). Absent: the image takes no region comments.
    */
   writtenSrc?: string;
+  /** Names the bytes shown. An unsent comment put back on others than it was written on is kept inside them. Absent: not known. */
+  version?: string;
   /** What its unsent comment is kept under. Absent: `writtenSrc`. */
   draftScope?: string;
   line?: number | null;

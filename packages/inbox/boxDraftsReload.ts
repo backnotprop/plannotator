@@ -3,19 +3,46 @@
  * under the file they are on, and so do those of the media viewer's box, open or closed, with its spot or moment. A
  * reload of this tab keeps them there, as it keeps the file's drafts (fileCommentDrafts.ts).
  */
-import { keptCommentDrafts, putBackCommentDrafts, type KeptCommentDrafts } from '@plannotator/ui/utils/commentDraftStore';
+import { draftsWaitOn, keptCommentDrafts, moveCommentDrafts, putBackCommentDrafts, type KeptCommentDrafts } from '@plannotator/ui/utils/commentDraftStore';
+import type { InboxAttachmentState } from '@plannotator/core/inbox-types';
 import type { AttachmentView } from './api';
-import { fileDraftKey } from './fileCommentDrafts';
+import { draftHasWords, draftMoves, fileDraftKey, moveFileDrafts, peekFileDrafts, readRowWords } from './fileCommentDrafts';
+import { mediaBoxPlace } from '@plannotator/ui/utils/commentDraftShelf';
 import { onTabHidden } from './pageLeave';
 
 const SCOPE = 'inbox-file:';
 const STORED = 'plannotator-inbox-box-drafts';
 
-/** The file and version on screen, as `draftScope`. */
-export const boxDraftScope = ({ attachment, version }: AttachmentView): string => `${SCOPE}${fileDraftKey(attachment.id, version)}`;
+const scopeOf = (id: string, version: string) => `${SCOPE}${fileDraftKey(id, version)}`;
 
-/** A picture or a film in the media viewer, as `LightboxImage.draftScope`. */
-export const mediaDraftScope = (id: string, sent = false): string => `${SCOPE}${fileDraftKey(id, sent ? 'sent' : 'current')}`;
+/** The bytes each scope last showed: what the words set aside in it are on. */
+const shaOf = new Map<string, string>();
+
+/** The file and version on screen, as `draftScope`. */
+export function boxDraftScope({ attachment, version, content_sha256 }: AttachmentView): string {
+  const scope = scopeOf(attachment.id, version);
+  if (content_sha256) shaOf.set(scope, content_sha256);
+  return scope;
+}
+
+/** Before a file opens at `shown`: every draft goes to the version it was written on. True: some wait on the version sent, not the one shown. */
+export function settleDrafts(file: InboxAttachmentState, shown: 'current' | 'sent'): boolean {
+  const moves = draftMoves(file, shown);
+  if (!moves) return false;
+  const { from, to, mine } = moves;
+  moveFileDrafts(fileDraftKey(file.id, from), fileDraftKey(file.id, to), mine);
+  if (mine(shaOf.get(scopeOf(file.id, from)))) moveCommentDrafts(scopeOf(file.id, from), scopeOf(file.id, to));
+  if (shown === 'sent' || !file.changed_since_sent) return false;
+  const sent = fileDraftKey(file.id, file.sent_sha256);
+  return peekFileDrafts(sent).some(draftHasWords) || readRowWords(sent) !== null || draftsWaitOn(scopeOf(file.id, file.sent_sha256));
+}
+
+/** A picture or a film in the media viewer, whatever its version (`MediaBoxPlace.version` has it), as `LightboxImage.draftScope`. */
+export const mediaDraftScope = (id: string): string => scopeOf(id, 'current');
+
+/** Whether the comment half-written on it in the media viewer is on the version `sha`. */
+export const mediaDraftOn = (id: string, sha: string): boolean =>
+  ['image-region', 'film-comment'].some((kind) => mediaBoxPlace(`${kind}:${mediaDraftScope(id)}`)?.version === sha);
 
 /** The pictures of an open box with these words. */
 export const boxImages = (text: string) => keptCommentDrafts(SCOPE).boxes.find(([, draft]) => draft.text === text)?.[1].images ?? [];
@@ -25,7 +52,7 @@ function store(open: ReadonlySet<string>): void {
   try {
     const { boxes, marks, places = [] } = keptCommentDrafts(SCOPE);
     const inViewer = (key: string) => places.some(([scope]) => key.startsWith(scope));
-    window.sessionStorage.setItem(STORED, JSON.stringify({ marks, places, boxes: boxes.filter(([key, draft]) => inViewer(key) || !open.has(draft.text)) }));
+    window.sessionStorage.setItem(STORED, JSON.stringify({ marks, places, on: [...shaOf].filter(([scope]) => draftsWaitOn(scope)), boxes: boxes.filter(([key, draft]) => inViewer(key) || !open.has(draft.text)) }));
   } catch {
     // Full, or none.
   }
@@ -36,7 +63,11 @@ export function keepBoxDraftsOverReload(): void {
   try {
     const kept = window.sessionStorage.getItem(STORED);
     window.sessionStorage.removeItem(STORED);
-    if (kept) putBackCommentDrafts(JSON.parse(kept) as KeptCommentDrafts);
+    if (kept) {
+      const { on = [], ...drafts } = JSON.parse(kept) as KeptCommentDrafts & { on?: [string, string][] };
+      putBackCommentDrafts(drafts);
+      for (const [scope, sha] of on) shaOf.set(scope, sha);
+    }
   } catch {
     // No storage here, or not of this shape: nothing to put back.
   }

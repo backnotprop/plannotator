@@ -32,6 +32,8 @@ export interface PictureFile {
   sent?: boolean;
   /** The bytes on screen, where the host names them: a comment stays on them when the file changes under it. */
   sha?: string;
+  /** The version the agent sent. */
+  sent_sha256?: string;
   /** Comments on it are over (an archived thread): what there is shows, nothing is added. */
   readOnly?: boolean;
 }

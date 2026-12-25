@@ -48,12 +48,21 @@ export function shelvedCommentDrafts(scope: string, waits: (draftKey: string) =>
   return kept;
 }
 
+/** A document's drafts are another's from now on. */
+export function moveShelf(from: string, to: string): void {
+  for (const draft of shelves.get(from)?.values() ?? []) shelveCommentDraft(to, draft);
+  shelves.delete(from);
+}
+
 /** What the scopes `mine` takes hold, for a host to keep over a reload. */
 export const keptShelves = (mine: (scope: string) => boolean): [string, ShelvedCommentDraft[]][] =>
   [...shelves].filter(([scope]) => mine(scope)).map(([scope, shelf]) => [scope, [...shelf.values()]]);
 
 /** Where a comment box of the media viewer stands: a spot or an area of a picture, a moment or a stretch of a film. */
-export type MediaBoxPlace = { box: NaturalBox } | { time: number; end: number | null; mark: InboxVideoMark | null };
+export type MediaBoxPlace = ({ box: NaturalBox } | { time: number; end: number | null; mark: InboxVideoMark | null }) & {
+  /** `LightboxImage.version` it was opened on. */
+  version?: string;
+};
 
 /** By the box's scope in the draft store: a viewer closed, or reloaded, with a box open brings it back there. */
 const places = new Map<string, MediaBoxPlace>();

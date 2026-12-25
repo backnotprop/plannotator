@@ -5,6 +5,7 @@ import type { MentionSource } from '../utils/mentions';
 import { getIdentity } from '../utils/identity';
 import { THUMBS_UP_LABEL } from '../utils/quickLabels';
 import { hashDraftScope } from '../utils/draftScopeHash';
+import { moveCommentBoxDraft } from '../utils/commentDraftStore';
 import { keepMediaBoxPlace, mediaBoxPlace, type MediaBoxPlace } from '../utils/commentDraftShelf';
 import { AnnotationPanel } from './AnnotationPanel';
 import { CommentPopover, hasCommentDraft, type CommentAskAIHandler } from './CommentPopover';
@@ -155,6 +156,14 @@ function gapOf(before: readonly string[], keys: readonly string[]): number {
     if (at >= 0) return at + 1;
   }
   return 0;
+}
+
+/** The box inside a picture of another size, itself when it is in it. */
+function boxWithin(box: NaturalBox, { width, height }: ZoomSize): NaturalBox {
+  if (box.x + box.w <= width && box.y + box.h <= height) return box;
+  const x = Math.min(box.x, width - 1);
+  const y = Math.min(box.y, height - 1);
+  return { x, y, w: Math.min(box.w, width - x), h: Math.min(box.h, height - y) };
 }
 
 const sameMedia = (a: LightboxImage, b: LightboxImage) => a.src === b.src && a.film?.key === b.film?.key && a.writtenSrc === b.writtenSrc;
@@ -502,10 +511,20 @@ export const ImageLightbox: React.FC<{
     restoredFor.current = boxKey;
     const left = mediaBoxPlace(boxKey);
     if (!left || hasPending) return;
-    if ('box' in left && hasCommentDraft(regionDraftKey(boxKey, left.box))) setPending(left.box);
-    else if ('time' in left && hasCommentDraft(boxKey)) {
-      filmRef.current?.goTo(left.time);
-      placeMoment(left);
+    const other = left.version !== undefined && left.version !== current.version;
+    if ('box' in left && hasCommentDraft(regionDraftKey(boxKey, left.box))) {
+      const box = other ? boxWithin(left.box, dims!) : left.box;
+      if (box !== left.box) moveCommentBoxDraft(regionDraftKey(boxKey, left.box), regionDraftKey(boxKey, box));
+      setPending(box);
+    } else if ('time' in left && hasCommentDraft(boxKey)) {
+      const place = (length = Infinity) => {
+        const at = { ...left, time: Math.min(left.time, length), end: left.end !== null && left.end <= length ? left.end : null };
+        filmRef.current?.goTo(at.time);
+        placeMoment(at);
+      };
+      const video = filmRef.current?.video;
+      if (!other || !video) place();
+      else void filmStage!.lengthOf(video).then((length) => restoredFor.current === boxKey && filmRef.current?.video === video && place(length));
     } else return keepMediaBoxPlace(boxKey, null);
     setCommenting(true);
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -513,10 +532,12 @@ export const ImageLightbox: React.FC<{
   // Kept while the box is open, not as it closes: a reload never tells.
   const stood = useRef<string | null>(null);
   useEffect(() => {
-    const place: MediaBoxPlace | null = pending ? { box: pending } : moment ? { time: moment.time, end: moment.end, mark: moment.mark } : null;
+    const on = current.version ? { version: current.version } : {};
+    const place: MediaBoxPlace | null = pending ? { box: pending, ...on } : moment ? { time: moment.time, end: moment.end, mark: moment.mark, ...on } : null;
     if (place && boxKey) keepMediaBoxPlace(boxKey, place);
     else if (stood.current) keepMediaBoxPlace(stood.current, null);
     stood.current = place && boxKey;
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [boxKey, pending, moment]);
 
   const askAI: CommentAskAIHandler | undefined = regions?.onAskAI
@@ -1094,7 +1115,7 @@ export const ImageLightbox: React.FC<{
                 {Math.round(scale * 100)}%
               </button>
             )}
-            {!phone && current.verdict && <span className="flex [&_button:first-child]:rounded-l-full [&_button:last-child]:rounded-r-full" data-lightbox-verdict="">{current.verdict}</span>}
+            {!phone && current.verdict && <span className="flex empty:hidden [&_button:first-child]:rounded-l-full [&_button:last-child]:rounded-r-full" data-lightbox-verdict="">{current.verdict}</span>}
             {!phone && tools}
             {current.tools}
             {menu}

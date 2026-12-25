@@ -7,7 +7,7 @@ import { expect, test, type Browser, type Page } from './inbox-test';
 import { existsSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { SimAgent, scratchProject } from '../../scripts/inbox-sim';
-import { base, binary, computer, link, stopComputers, type Computer } from './linked-computers';
+import { base, binary, computer, link, read, stopComputers, type Computer } from './linked-computers';
 
 const FILES = {
   'SCOPE.md': '# Scope\n\nPayment retries stop after five attempts.\n\nPartial refunds stay out of the first version.\n',
@@ -98,6 +98,111 @@ const close = async (page: Page, name: Name) => {
   await page.getByRole('button', { name: `Close ${name}`, exact: true }).click();
   await expect(pane(page)).toHaveCount(0);
 };
+
+/** A file written over while a comment on it is half-written: after a reload the words are on the version they were written on. */
+for (const where of ['its own computer', 'a linked computer'] as const) {
+  test(`${where}: a half-written comment comes back on its own version of a file that changed on disk`, async ({ browser }) => {
+    const on = where === 'its own computer' ? laptop : studio;
+    const folder = scratchProject(join(laptop.root, 'code', on === laptop ? 'changed-one' : 'changed-two'), 'harbor');
+    const scope = join(folder, 'SCOPE.md');
+    const shot = join(folder, 'shot.png');
+    const paint = async (color: string, width: number) => {
+      const drawn = await browser.newPage({ viewport: { width, height: 600 } });
+      await drawn.setContent(`<body style="margin:0;background:${color}">`);
+      await drawn.screenshot({ path: shot });
+      await drawn.close();
+    };
+    const text = (tries: string) => `# Scope\n\nPayment retries stop after ${tries} attempts.\n`;
+    writeFileSync(scope, text('five'));
+    await paint('#a33', 800);
+    const sent = (await claude.send({ project_path: folder, subject: 'Changed', thread: `changed ${where}`, body: 'Look.', attachments: ['SCOPE.md', 'shot.png'] })) as unknown as Sent;
+    const idOf = (name: string) => sent.attachments.find((one) => one.name === name)!.id;
+    const context = await browser.newContext({ viewport: { width: 1900, height: 1000 }, colorScheme: 'light', reducedMotion: 'reduce' });
+    await context.addCookies([{ name: 'plannotator-inbox-sidebar-open', value: 'false', url: base(on) }]);
+    // As kept before drafts had a version.
+    await context.addInitScript(() => {
+      if (!sessionStorage.getItem('strip-versions')) return;
+      sessionStorage.removeItem('strip-versions');
+      for (const key of Object.keys(sessionStorage)) sessionStorage.setItem(key, sessionStorage.getItem(key)!.replace(/,?"(sha|version)":"[0-9a-f]{64}"/g, '').replace(/"on":\[(\[[^\]]*\],?)*\],?/, ''));
+    });
+    const page = await context.newPage();
+    const thread = `${on.url.split('#')[0]}#thread=${sent.thread_id}`;
+    type Kept = { attachments: { id: string; sent_sha256: string; current: { sha256: string } | null }[]; annotations?: { attachment_id: string; version: string; annotation: { text?: string } }[] };
+    const files = () => read<Kept>(laptop, `/api/inbox/threads/${sent.thread_id}/attachments`);
+    const sentSha = async (name: string) => (await files()).attachments.find((one) => one.id === idOf(name))!.sent_sha256;
+    const savedOn = async (words: string) => (await files()).annotations?.find((one) => one.annotation.text === words)?.version;
+    const viewer = page.locator('[data-image-lightbox]');
+    const picture = viewer.locator('[data-lightbox-image]').first();
+    const write = async (words: string) => {
+      await viewer.getByRole('button', { name: 'Comment', exact: true }).click();
+      await page.waitForTimeout(300);
+      const at = (await picture.boundingBox())!;
+      await page.mouse.click(at.x + at.width * 0.9, at.y + at.height * 0.5);
+      await popover(page).fill(words);
+    };
+    const openShot = async () => {
+      await expect(page.locator('[data-artifacts-button]')).toBeVisible({ timeout: 30_000 });
+      if (!(await page.locator('[data-artifacts-view]').count())) await page.locator('[data-artifacts-button]').click();
+      await page.locator('[data-artifacts-view] [data-artifact-tile]').filter({ hasText: 'shot.png' }).first().click();
+      await expect(picture).toBeVisible();
+    };
+
+    // The viewer.
+    await page.goto(thread);
+    await openShot();
+    await write('On the red one');
+    await paint('#3a3', 400);
+    await page.reload();
+    await openShot();
+    await expect(popover(page)).toHaveValue('On the red one');
+    expect(await picture.evaluate((img: HTMLImageElement) => img.naturalWidth)).toBe(800);
+    await popover(page).press('ControlOrMeta+Enter');
+    await expect.poll(() => savedOn('On the red one'), { timeout: 30_000 }).toBe(await sentSha('shot.png'));
+    await viewer.locator('[data-lightbox-close]').click();
+
+    // Its own version is gone, and one with no version: on the picture as it is now, inside it.
+    for (const [words, color, width] of [['On the green one', '#33a', 200], ['On one nobody knows', '#aa3', 100]] as const) {
+      await page.reload();
+      await openShot();
+      await write(words);
+      await paint(color, width);
+      if (words.includes('nobody')) await page.evaluate(() => sessionStorage.setItem('strip-versions', '1'));
+      await page.reload();
+      await openShot();
+      await expect(popover(page)).toHaveValue(words);
+      expect(await picture.evaluate((img: HTMLImageElement) => img.naturalWidth)).toBe(width);
+      if (!words.includes('nobody')) {
+        await popover(page).press('ControlOrMeta+Enter');
+        await expect.poll(() => savedOn(words), { timeout: 30_000 }).toBeTruthy();
+      }
+    }
+
+    // The file pane.
+    const openScope = async (tries: string) => {
+      await page.goto('about:blank');
+      await page.goto(`${thread}&file=${idOf('SCOPE.md')}&view=side`);
+      await expect(pane(page).getByText(`stop after ${tries}`)).toBeVisible({ timeout: 30_000 });
+    };
+    await openScope('five');
+    await openBox(page, 'SCOPE.md');
+    await popover(page).fill('Five is too many');
+    writeFileSync(scope, text('nine'));
+    await page.reload();
+    await expect(popover(page)).toHaveValue('Five is too many');
+    await expect(pane(page).getByText('stop after five')).toBeVisible();
+    await popover(page).press('ControlOrMeta+Enter');
+    await expect.poll(() => savedOn('Five is too many'), { timeout: 30_000 }).toBe(await sentSha('SCOPE.md'));
+
+    await openScope('nine');
+    await openBox(page, 'SCOPE.md');
+    await popover(page).fill('Nobody knows on which');
+    await page.evaluate(() => sessionStorage.setItem('strip-versions', '1'));
+    await page.reload();
+    await expect(popover(page)).toHaveValue('Nobody knows on which');
+    await expect(pane(page).getByText('stop after nine')).toBeVisible();
+    await context.close();
+  });
+}
 
 for (const where of ['its own computer', 'a linked computer'] as const) {
   const on = () => (where === 'its own computer' ? laptop : studio);

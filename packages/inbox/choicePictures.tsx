@@ -5,13 +5,13 @@
  */
 import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import type { InboxAttachment, InboxInlineImage, InboxMessageWire } from '@plannotator/core/inbox-types';
-import { attachmentVideoUrl } from './attachments';
+import { attachmentDownloadUrl, attachmentImageUrl, attachmentVideoUrl } from './attachments';
 import type { QuestionPictureSet } from '@plannotator/ui/components/blocks/QuestionChange';
 import { useIsMobile } from '@plannotator/ui/hooks/useIsMobile';
 import { ImageLightbox } from './viewerParts';
 import { cloudMediaNotSent, inboxMessageImageUrl, namedImageUrl } from './images';
 import { fileAwayOf, fileNowSha, useMarksVersion } from './data/artifactMarks';
-import { mediaDraftScope } from './boxDraftsReload';
+import { mediaDraftOn, mediaDraftScope } from './boxDraftsReload';
 import { inboxUrl, machineOf } from './inboxUrl';
 import { choiceName } from './optionSets';
 import { backBy } from './history';
@@ -41,7 +41,7 @@ export interface LightboxPicture {
   /** Where its file downloads from. */
   download?: string;
   /** A file the agent asked to approve: its Approve or Send feedback. */
-  verdict?: ReactNode;
+  verdict?: (sent: boolean) => ReactNode;
   /** Its file, where it takes comments (pictureComments.tsx); absent: no Comment tool. */
   file?: PictureFile;
 }
@@ -52,7 +52,21 @@ export interface LightboxPictures {
 }
 
 /** The kept file of a picture whose thread takes comments. */
-export const pictureFile = ({ id, name, ref }: Pick<InboxInlineImage, 'id' | 'name' | 'ref'>, threadId: string): PictureFile => ({ id, name, ref, threadId });
+export const pictureFile = ({ id, name, ref, sent_sha256 }: Pick<InboxInlineImage, 'id' | 'name' | 'ref' | 'sent_sha256'>, threadId: string): PictureFile => ({ id, name, ref, sent_sha256, threadId });
+
+/** The bytes of it on screen. */
+const versionShown = (file: PictureFile): string | undefined => (file.sent ? file.sent_sha256 : (file.sha ?? fileNowSha(file.id, file.sent_sha256) ?? undefined));
+
+/** It changed on disk under a comment half-written on the version sent, which is still there: that one opens. */
+const opensAsSent = ({ file }: LightboxPicture): boolean =>
+  !!file?.sent_sha256 && !file.readOnly && versionShown(file) !== file.sent_sha256 && mediaDraftOn(file.id, file.sent_sha256);
+
+function asSent(p: LightboxPicture): LightboxPicture {
+  const file = { ...p.file!, sent: true, sha: p.file!.sent_sha256 };
+  const from = { id: file.id, sent_sha256: file.sent_sha256!, kind: 'video' };
+  const src = p.film ? attachmentVideoUrl(from, 'sent') : attachmentImageUrl({ id: file.id, sent_sha256: file.sent_sha256 }, 'sent');
+  return { ...p, file, src, size: undefined, film: p.film && { ...p.film, src, key: `${file.id}:${file.sent_sha256}` }, download: attachmentDownloadUrl(file, 'sent') };
+}
 
 /** The film of a kept file, as the lightbox plays it. */
 export function pictureFilm(file: Pick<InboxAttachment, 'id' | 'kind' | 'sent_sha256' | 'duration_ms' | 'width' | 'height'>, version: 'current' | 'sent' = 'current'): LightboxFilm {
@@ -114,11 +128,14 @@ export function cardPictures({ steps, index, labels }: QuestionPictureSet, fileO
 
 /** ui's lightbox over those pictures. A finger swipes through them (approval "inbox-image-swipe"). */
 export function PicturesLightbox(props: LightboxPictures & { onClose: () => void }) {
+  // As they opened, and until this closes: the version on screen never changes for a comment saved.
+  const [sent] = useState(() => new Set(props.pictures.filter(opensAsSent).map((p) => p.file!.id)));
+  const pictures = useMemo(() => (sent.size > 0 ? props.pictures.map((p) => (p.file && sent.has(p.file.id) ? asSent(p) : p)) : props.pictures), [props.pictures, sent]);
   // One that leaves the set, or changes, stays among them: the comment being written on it is saved there.
   const files = useRef(new Map<string, PictureFile>()).current;
-  for (const { file } of props.pictures) if (file) files.set(pictureKey(file), file);
-  const all = useMemo(() => [...files.values()], [props.pictures]); // eslint-disable-line react-hooks/exhaustive-deps
-  return all.length > 0 ? <Commented {...props} files={all} /> : <Lightbox {...props} />;
+  for (const { file } of pictures) if (file) files.set(pictureKey(file), file);
+  const all = useMemo(() => [...files.values()], [pictures]); // eslint-disable-line react-hooks/exhaustive-deps
+  return all.length > 0 ? <Commented {...props} pictures={pictures} files={all} /> : <Lightbox {...props} pictures={pictures} />;
 }
 
 function Commented({ files, ...props }: LightboxPictures & { onClose: () => void; files: readonly PictureFile[] }) {
@@ -185,10 +202,10 @@ function Lightbox({ pictures, index, onClose, regions }: LightboxPictures & { on
               name: p.name,
               from: p.from,
               size: p.size,
-              verdict: p.verdict,
+              verdict: p.verdict?.(!!p.file?.sent),
               actions: actions(p),
               ...(p.film ? { film: { rate: readPlaybackRate(), onRate: writePlaybackRate, from: p.from, ...p.film } } : {}),
-              ...(p.file ? { writtenSrc: pictureKey(p.file), draftScope: mediaDraftScope(p.file.id, p.file.sent), blockId: p.film ? 'video' : 'image' } : {}),
+              ...(p.file ? { writtenSrc: pictureKey(p.file), draftScope: mediaDraftScope(p.file.id), version: versionShown(p.file), blockId: p.film ? 'video' : 'image' } : {}),
               ...(p.before ? pairOf(p.before, p.src, p.name, phone) : {}),
             }))
           : undefined

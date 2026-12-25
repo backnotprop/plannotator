@@ -13,7 +13,7 @@
  * same key across mounts and reloads. A short key's text could be guessed by trying candidates: it is not encryption.
  */
 import type { ImageAttachment } from '../types';
-import { keepMediaBoxPlace, keptMediaBoxPlaces, keptShelves, resetCommentDraftShelf, shelveCommentDraft, type MediaBoxPlace, type ShelvedCommentDraft } from './commentDraftShelf';
+import { keepMediaBoxPlace, keptMediaBoxPlaces, keptShelves, moveShelf, resetCommentDraftShelf, shelveCommentDraft, type MediaBoxPlace, type ShelvedCommentDraft } from './commentDraftShelf';
 
 /** A comment's unsent words and the pictures or files attached to it. A diagram card's draft has no images. */
 export interface StoredCommentDraft {
@@ -142,6 +142,14 @@ const diagramMemory = new Map<string, string>();
 /** `CommentPopover`'s drafts, by `draftKey`. */
 export const commentBoxDrafts: DraftBin<StoredCommentDraft> = draftBin('comment', popoverMemory, (draft) => draft, (draft) => draft);
 
+/** The words waiting in one box wait in another. */
+export function moveCommentBoxDraft(from: string, to: string): void {
+  const draft = commentBoxDrafts.get(from);
+  if (!draft || from === to) return;
+  commentBoxDrafts.set(to, draft);
+  commentBoxDrafts.delete(from);
+}
+
 /** A diagram part's comment card's drafts (words only), by the card's key. */
 export const diagramCardDrafts: DraftBin<string> = draftBin('diagram', diagramMemory, (text) => ({ text, images: [] }), (draft) => draft?.text);
 
@@ -162,6 +170,21 @@ export const keptCommentDrafts = (scope: string): KeptCommentDrafts => ({
   marks: keptShelves((one) => one.startsWith(scope)),
   places: keptMediaBoxPlaces((one) => MEDIA.some((kind) => one.startsWith(kind + scope))),
 });
+
+const DOCUMENT = ['plan:', 'html:'];
+/** Whether unsent words wait in this window's memory on the document `draftScope`. */
+export const draftsWaitOn = (scope: string): boolean => [...popoverMemory.keys()].some((key) => DOCUMENT.some((kind) => key.startsWith(`${kind}${scope}:`)));
+
+/** The unsent words of a document, and what they are on, are another's from now on (another version of it). */
+export function moveCommentDrafts(from: string, to: string): void {
+  for (const [key, draft] of [...popoverMemory]) {
+    const kind = DOCUMENT.find((one) => key.startsWith(`${one}${from}:`));
+    if (!kind) continue;
+    popoverMemory.delete(key);
+    popoverMemory.set(`${kind}${to}${key.slice(kind.length + from.length)}`, draft);
+  }
+  moveShelf(from, to);
+}
 
 /** Put them back as the window loads, before a document mounts. */
 export function putBackCommentDrafts({ boxes, marks, places = [] }: KeptCommentDrafts): void {
