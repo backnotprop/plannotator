@@ -75,7 +75,7 @@ import { takeArrivalFocus } from '../threadStep';
 import { AnnotationsChip, AnnotationsList, type AnnotationsListProps, type CommentEdit, type CommentsListAt } from './AnnotationsChip';
 import { agentName, formatCount, fullTime, plural, whenTime } from '../format';
 import { inboxRowSnoozed, inboxSnoozeWhen } from '@plannotator/core/inbox-snooze';
-import { foldSnippet, holdingsOf, isDelivered, isPersonLook, isPersonReply, keptFirstWords, lastNonNote, lookBoundary, newSinceLook, planFolds, snippetText, startWithdrawn } from '../folding';
+import { foldSnippet, holdingsOf, isDelivered, isPersonReply, keptFirstWords, lastNonNote, lookBoundary, newSinceLook, personLookSeq, planFolds, snippetText, startWithdrawn } from '../folding';
 import { highlightSearchHits } from '../search/highlight';
 import { HostMark, Icon } from '../icons';
 import { createCountStore, NewPill } from '../parts/NewPill';
@@ -669,7 +669,7 @@ export function ThreadPane({ coordinatorChat = false, showSubagents, fileHost, f
   // A reply the person sends during this visit is a look at everything before
   // it (the list's rule), so what it answers stops being new at once.
   const boundary = useMemo(
-    () => (opened === null ? null : Math.max(opened, ...thread.messages.filter(isPersonLook).map((m) => m.seq ?? 0))),
+    () => (opened === null ? null : Math.max(opened, personLookSeq(thread.messages))),
     [opened, thread.messages],
   );
   const fresh = useMemo(() => newSinceLook(thread.messages, boundary), [thread.messages, boundary]);

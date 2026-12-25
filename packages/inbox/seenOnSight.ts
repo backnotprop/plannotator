@@ -19,7 +19,7 @@
 import { useEffect, useRef } from 'react';
 import type { InboxMessageWire } from '@plannotator/core/inbox-types';
 import { shownFeed } from './coordinator/floatingFoot';
-import { isPersonLook } from './folding';
+import { personLookSeq } from './folding';
 import { pageInFront } from './sound';
 import { usePaneScope } from './panes/scope';
 /** The opening look says whether the person chose the thread (recentActs.ts, for Recent activity). */
@@ -112,8 +112,7 @@ export function latestAgentSeq(thread: { messages: readonly InboxMessageWire[] }
  */
 export function unseenArrivals(messages: readonly InboxMessageWire[], through: number | null): InboxMessageWire[] {
   if (through === null) return [];
-  let floor = through;
-  for (const message of messages) if (isPersonLook(message) && typeof message.seq === 'number') floor = Math.max(floor, message.seq);
+  const floor = Math.max(through, personLookSeq(messages));
   return messages.filter((m) => m.author.kind === 'agent' && typeof m.seq === 'number' && m.seq > floor);
 }
 

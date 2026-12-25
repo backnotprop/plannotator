@@ -244,6 +244,7 @@ export function usePassedUpAnswers(items: readonly PassedUpItem[]): PassedUpAnsw
             questions: picked ? [{ key, revision }] : [],
             ...carried.input,
             with_thread: true,
+            from_card: true,
           });
           if (result.held) {
             if (picked) keepHeldSends(new Map([...live.current.heldSends, [id, { outboxKey: result.held.key, messageId, revision, lost: false }]]));

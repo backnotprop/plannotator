@@ -676,6 +676,7 @@ export function DecisionMode(props: DecisionModeProps) {
           idempotency_key: sendKeys.current.get(keyId)!,
           words: '',
           questions: target.questions,
+          from_card: true,
           ...(target.skip.length > 0 ? { skip: target.skip } : {}),
           // The session's Done and Can't do it waiting in the thread's draft go with its answers, as picks do.
           ...(target.actions.length > 0 ? { actions: target.actions } : {}),
