@@ -165,3 +165,17 @@ export function openThreadRead(batch: RecordBatch, open: OpenThreadState): OpenT
   if (open.now - open.loadedAt > INBOX_REPO_TTL_MS) return 'thread';
   return batch.files.has(open.threadId) ? 'files' : 'none';
 }
+
+/**
+ * The live sessions moved: whether a thread on screen is read for its run line. `runs`: the threads whose run line
+ * moved, when the Inbox names them. `copy`: what the view holds of it, null while its first read is out. `launched`: it
+ * has a run line. `live`: that line, or a swarm's members' states, moves unnamed.
+ *
+ * A named one is read whatever the copy says: the frame can come before the answer of the Send that started the agent,
+ * or before a read sent earlier.
+ */
+export function runLineRead(runs: ReadonlySet<string> | undefined, threadId: string, copy: { launched: boolean; live: boolean } | null): boolean {
+  if (runs?.has(threadId)) return true;
+  if (!copy) return !runs;
+  return copy.launched && (!runs || copy.live);
+}

@@ -4,7 +4,7 @@ import type { InboxEvent, ListModel } from '../api';
 import { machineAway } from '../data/machineStates';
 import { heldThread, isThreadStale } from '../data/queries/thread';
 import { machineOf } from '../inboxUrl';
-import { listsThread, newRecordBatch, noteRecord, openThreadRead, type OpenThreadRead, type RecordBatch } from '../openThreadReads';
+import { listsThread, newRecordBatch, noteRecord, openThreadRead, type OpenThreadRead, type RecordBatch, runLineRead } from '../openThreadReads';
 import { noteDeliveriesReads } from '../readCauses';
 import type { KeyedSignal } from '../signal';
 import { STALE_OPEN_MS } from '../threadFlights';
@@ -194,10 +194,10 @@ export function createShownReads({ reads, latest, filesSignals, split, open, own
      */
     launched: (runs?: ReadonlySet<string>) => {
       runsNamed ||= runs !== undefined;
-      const loaded = (id: string) => (reads.readOf(id).loaded?.thread_id === id ? reads.readOf(id).loaded : null);
-      // A named one is read whatever its copy says: the frame can come before the answer of the Send that started the agent.
-      // None named: a thread whose first read is out is read again, since that read may be from before the move.
-      const moved = (id: string) => (runs ? runs.has(id) || (isLaunched(id) && (!!loaded(id)?.swarm || !!ownStart?.(id))) : !loaded(id) || isLaunched(id));
+      const moved = (id: string) => {
+        const { loaded } = reads.readOf(id);
+        return runLineRead(runs, id, loaded?.thread_id === id ? { launched: isLaunched(id), live: !!loaded.swarm || !!ownStart?.(id) } : null);
+      };
       owe(moved);
       const launched = shown().filter(moved);
       noteDeliveriesReads('launched', launched.length);
