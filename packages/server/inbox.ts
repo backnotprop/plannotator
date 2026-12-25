@@ -13235,6 +13235,7 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
                 ...(goal ? { goal_key: goal.ask.key, quote: { of: goal.ask.message_id } } : body.quote !== undefined ? { quote: body.quote } : {}),
                 // New thread from this message: no #tag read from the words, and no "still open" line under them.
                 ...(body.author_only === true ? { author_only: true } : {}),
+                ...(body.from_card === true ? { from_card: true } : {}),
                 // A skill emoji pressed in the reaction tray: kept on the reply; the words are the window's `/<skill>` reply.
                 ...(body.skill_reaction !== undefined ? { skill_reaction: body.skill_reaction } : {}),
                 // Nudge pressed on Grid's stale line: kept on the reply; the words are the window's.

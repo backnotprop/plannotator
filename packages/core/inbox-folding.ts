@@ -24,7 +24,7 @@ import { codeFenceCloseIndex } from './markdown-structure';
 /**
  * Where "new since you looked" starts: the seq of the person's last look at
  * the thread, or of their own last reply (a reply is a look at everything
- * before it), whichever is later. The Inbox's own notes (Mark read's
+ * before it, unless it came from a card: `read_to`), whichever is later. The Inbox's own notes (Mark read's
  * set-aside note, a late Undo's reopened note) are not a reply and not a
  * look. Read from the thread as it was BEFORE the window records the next
  * look, and kept until the person leaves the thread. Null when the payload
@@ -32,8 +32,18 @@ import { codeFenceCloseIndex } from './markdown-structure';
  */
 export function lookBoundary(thread: InboxThread): number | null {
   if (thread.messages.length === 0 || thread.messages.some((m) => typeof m.seq !== 'number')) return null;
-  let seen = thread.messages[0]!.person_seen_seq ?? 0;
-  for (const message of thread.messages) if (isPersonLook(message)) seen = Math.max(seen, message.seq!);
+  const seen = thread.messages[0]!.person_seen_seq ?? 0;
+  return Math.max(seen, personLookSeq(thread.messages));
+}
+
+/** How far the person's own replies are a look: everything before each, or the message its card showed (`read_to`). 0 for none. */
+export function personLookSeq(messages: readonly InboxMessageWire[]): number {
+  let seen = 0;
+  for (const message of messages) {
+    if (!isPersonLook(message)) continue;
+    const at = message.read_to === undefined ? message : messages.find((m) => m.id === message.read_to);
+    seen = Math.max(seen, at?.seq ?? 0);
+  }
   return seen;
 }
 

@@ -297,6 +297,7 @@ function PlanItem({ message, thread, onOpen, onSent }: { message: InboxMessageWi
         questions: [],
         plan: { outcome, message_id: message.id, ...(decisions && decisions.length > 0 ? { decisions } : {}) },
         with_thread: true,
+        from_card: true,
       });
       onSent(result.thread_read ?? null);
     };

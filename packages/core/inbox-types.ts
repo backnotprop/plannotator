@@ -1052,6 +1052,8 @@ export interface InboxMessage {
    * another and the message can't leave its thread. Additive.
    */
   passed_on?: true;
+  /** The person answered from a card, not the thread: the message they had seen last. Their look reaches it, not this reply. Additive. */
+  read_to?: string;
   /**
    * The Inbox's note for a launched session's turn that ended in an error ("<Agent>'s turn ended with an error: …",
    * Claude Code, Codex and Pi): the window notifies for it ("<project>: <agent> couldn't answer"). Written only by
