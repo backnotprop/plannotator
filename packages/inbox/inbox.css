@@ -5669,27 +5669,28 @@ dialog.ib-cp:not([data-phone]) .ib-state.ib-cp-trustask { left: auto; right: 12p
   .ib-pt .ib-pt-size { visibility: visible; }
   .pn-inbox .ib-pt-side { display: inline-flex; font-size: var(--ib-fs-15, 15px); }
 }
-/* The thread row (ThreadNameChip): under To, its chip the list's grey chip and a text field; aligned with To's agent. */
+/* The thread row (ThreadNameChip): under To, its name a text field drawn as plain words, starting where To's agent does.
+   To and Thread are one block with one line under it, except where something stands between them (a review's rows, a Board card). */
 .ib-cp-thread { display: flex; align-items: flex-start; gap: 10px; min-height: 42px; padding: 8px 14px 8px 16px; border-bottom: 1px solid var(--ib-line); flex: none; }
+dialog.ib-cp:not([data-phone], [data-review-box]):has(> .ib-cp-thread):not(:has(> .ib-cp-card)) > .ib-cp-to { border-bottom-color: transparent; }
+dialog.ib-cp:not([data-phone], [data-review-box]):not(:has(> .ib-cp-card)) > .ib-cp-thread { min-height: 0; padding-top: 0; padding-bottom: 10px; }
 .ib-cp-to .ib-cp-tol, .ib-cp-thread .ib-cp-tol { min-width: 46px; }
 .ib-cp-thread .ib-cp-tol { line-height: 26px; }
 .ib-cp-tnamew { display: inline-flex; align-items: flex-start; gap: 4px 10px; min-width: 0; flex: 1; margin-left: 8px; flex-wrap: wrap; }
-.ib-key.ib-cp-tname { flex: none; align-items: center; height: 26px; padding: 0 7px; max-width: 100%; cursor: text; }
-.ib-key.ib-cp-tname[data-compose-thread-name="edited"] { color: var(--foreground); }
-.ib-key.ib-cp-tname[data-empty] { border-style: dashed; }
-.ib-key.ib-cp-tname:focus-within { border-color: var(--ring); border-style: solid; box-shadow: 0 0 0 1px var(--ring); }
-.ib-key.ib-cp-tname[data-invalid] { border-color: var(--destructive); border-style: solid; }
-.pn-inbox .ib-cp-tname-in { min-width: 0; max-width: 100%; border: 0; outline: none; background: transparent; color: inherit; font: inherit; font-size: var(--ib-fs-12, 12px); padding: 0; text-overflow: ellipsis; }
+.ib-cp-tname { display: inline-flex; flex: none; align-items: center; height: 26px; margin-left: -8px; padding: 0 8px; max-width: calc(100% + 8px); border-radius: 7px; color: var(--muted-foreground); cursor: text; }
+.ib-cp-tname[data-compose-thread-name="edited"] { color: var(--foreground); }
+@media (hover: hover) { .ib-cp-tname:hover { background: color-mix(in oklch, var(--muted) 70%, transparent); } }
+.ib-cp-tname:focus-within, .ib-cp-tname[data-offer] { box-shadow: inset 0 0 0 1px var(--ring); }
+.ib-cp-tname[data-invalid] { box-shadow: inset 0 0 0 1px var(--destructive); }
+.pn-inbox .ib-cp-tname-in { min-width: 0; max-width: 100%; border: 0; outline: none; background: transparent; color: inherit; font: inherit; font-size: var(--ib-fs-14, 14px); padding: 0; text-overflow: ellipsis; }
+/* As wide as its words; the inline width (columns) is for a browser without it. */
+@supports (field-sizing: content) { .pn-inbox .ib-cp-tname-in { field-sizing: content; width: auto !important; } }
 .pn-inbox .ib-cp-tname-in::placeholder { color: var(--muted-foreground); opacity: 0.8; }
-/* While it follows the message: muted words and a small "auto" (aria-describedby says the same). */
-.ib-key.ib-cp-tname[data-auto] .ib-cp-tname-in { font-style: italic; }
-.ib-cp-tname-auto { flex: none; margin-left: 6px; padding: 0 4px; border-radius: 3px; font-family: var(--font-sans, inherit); font-size: var(--ib-fs-10, 10px); font-style: normal; line-height: 15px; letter-spacing: 0.02em; color: var(--muted-foreground); background: color-mix(in oklch, var(--muted) 80%, transparent); }
 .ib-cp-tname-note { font-size: var(--ib-fs-12-5, 12.5px); line-height: 18px; padding-top: 4px; color: var(--muted-foreground); min-width: 0; flex: 1 1 200px; }
 .ib-cp-tname-err { font-size: var(--ib-fs-12-5, 12.5px); line-height: 18px; padding-top: 4px; color: var(--destructive); min-width: 0; flex: 1 1 200px; }
 /* A taken name's way through: under the notice, the thread it would go to as a pill, then "Send to that thread".
    With it the notice is an offer: muted words, and the chip marked in the focus ring's colour, not the error's. */
 .ib-cp-tname-err[data-offer] { color: var(--muted-foreground); display: flex; flex-direction: column; gap: 7px; padding-bottom: 2px; flex-basis: 400px; }
-.ib-key.ib-cp-tname[data-offer] { border-color: var(--ring); border-style: solid; }
 /* One line while both fit; else the action goes under the pill, so the pill's name is cut only when the pill alone is wider than the row. */
 .ib-cp-tname-to { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 12px; min-width: 0; max-width: 100%; }
 .pn-inbox .ib-cp-tname-go { flex: none; margin-top: 0; font-size: inherit; white-space: nowrap; }
@@ -5865,9 +5866,8 @@ dialog.ib-cp:not([data-phone]) .ib-state.ib-cp-trustask { left: auto; right: 12p
   /* 44 px to touch, the words where they were. */
   .pn-inbox .ib-cp-tname-go { position: relative; min-height: 32px; }
   .pn-inbox .ib-cp-tname-go::after { content: ''; position: absolute; inset: -6px -8px; }
-  .ib-cp-tname-auto { font-size: var(--ib-fs-11, 11px); line-height: 17px; }
-  .ib-key.ib-cp-tname { position: relative; height: 34px; padding: 0 9px; }
-  .ib-key.ib-cp-tname::after { content: ''; position: absolute; inset: -5px -2px; }
+  .ib-cp-tname { position: relative; height: 34px; }
+  .ib-cp-tname::after { content: ''; position: absolute; inset: -5px -2px; }
   .pn-inbox .ib-cp-tname-in { font-size: var(--ib-fs-16-in, 16px); position: relative; z-index: 1; }
   /* The foot: one row of 44 px targets, attachments at the left, the mic and the one action at the right, as a reply's
      mic is. Whatever else is on the row gives way first, so the action keeps at least 12 px from the buttons on its left. */
