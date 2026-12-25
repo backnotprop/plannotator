@@ -23,8 +23,10 @@
 .am-btn .ib-rxm-hit { pointer-events: auto; }
 /* The icon's box, and a second box over the mark past its corner only (rexMarkOffsets: at most 3 px right, 6.5 px
    down; rexMarkDiameter: at most three quarters of the icon), so nothing below the rest of the icon is taken. */
-.ib-mk-hit { position: absolute; inset: 0; z-index: 8; }
-.ib-mk-hit::after { content: ""; position: absolute; right: -3px; bottom: -7px; width: 75%; height: 75%; }
+:where(.ib-mk:has(> .ib-mk-hit)) { position: relative; }
+.ib-mk-hit { position: absolute; inset: 0; }
+.ib-mk:has(.ib-rxm) > .ib-mk-hit { z-index: 8; }
+.ib-mk:has(.ib-rxm) > .ib-mk-hit::after { content: ""; position: absolute; right: -3px; bottom: -7px; width: 75%; height: 75%; }
 .ib-rxm svg { display: block; overflow: visible; }
 .ib-rxm-l, .ib-rxm-jump, .ib-rxm-a, .ib-rxm-b, .ib-rxm-arc, .ib-rxm-ga, .ib-rxm-gb { position: absolute; inset: 0; }
 .ib-rxm-l { inset: auto; }

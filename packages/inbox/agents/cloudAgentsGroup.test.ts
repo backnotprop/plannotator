@@ -94,6 +94,6 @@ test('the hover card of a cloud agent leaves out the computer it is paired to; a
   const laptop = view(LAPTOP, 'Laptop');
   const local = groups.find((g) => g.machine?.id === LAPTOP)!.agents[0]!;
   const cloud = groups.find((g) => g.cloud)!.agents[0]!;
-  expect(agentFacts(local, laptop).sub).toBe('Claude Code · harbor · Laptop');
-  expect(agentFacts(cloud, laptop).sub).toBe('Grok Bot');
+  expect(agentFacts(local, laptop).where).toBe('Laptop');
+  expect(agentFacts(cloud, laptop).where).toBeNull();
 });

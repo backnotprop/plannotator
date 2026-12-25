@@ -122,6 +122,7 @@ import { ActivityChart, ComposeDialog, DecisionMode, ReviewPane } from './appPar
 import { holdPress, takePress } from './newBuild';
 import { FilePanels } from './components/filePanel';
 import { AccountsProvider } from './useAccounts';
+import { AgentTipScope } from './agents/AgentTip';
 import { WaitingAgents, usePlanRecovery } from './planRecovery';
 import { OverviewProvider, useOverview } from './useOverview';
 import { InitiativeTagsContext, LiveInitiativesContext, type InitiativeTags } from './hashtags';
@@ -809,7 +810,6 @@ function Inbox() {
     [armSlide, cancelSettle, sortedWhole, settleHeldRead, lateLook],
   );
   useEffect(() => cancelSettle, [cancelSettle]);
-
   /** The newest list cursor taken, by Inbox run: a list read that brings nothing new keeps the list held, with its older cursor. */
   const listCursor = useRef<ListCursor | null>(null);
   /** The Inbox's release at the page's first list read: a restarted Inbox on another one is never adopted (sessionAdopt.ts). */
@@ -5297,7 +5297,7 @@ function Inbox() {
   const tourComposeOpen = tourOn && tourFixture && tourTransport && tourState.compose === 'open';
   return (
     <NativeDiagramProvider>
-    <WaitingAgents.Provider value={waitingAgents}>
+    <AgentTipScope machines={machines}><WaitingAgents.Provider value={waitingAgents}>
     <InitiativeTagsContext.Provider value={initiativeTags}>
     <LiveInitiativesContext.Provider value={liveTags}>
     <ThreadTagsContext.Provider value={threadTagsHost}>
@@ -5964,7 +5964,7 @@ function Inbox() {
     </ThreadTagsContext.Provider>
     </LiveInitiativesContext.Provider>
     </InitiativeTagsContext.Provider>
-    </WaitingAgents.Provider>
+    </WaitingAgents.Provider></AgentTipScope>
     </NativeDiagramProvider>
   );
 }

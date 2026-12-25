@@ -5,8 +5,7 @@
  */
 import type { GridAgentCloud } from '../../shared/inbox/grid';
 import { isInboxCloudHost, isInboxCloudSession } from '@plannotator/core/inbox-cloud';
-import { launchInnerWords } from '@plannotator/core/inbox-launch-choice';
-import { inboxAgentCloudProvider, inboxHostName, type InboxAgent, type InboxAgentsGroup, type InboxListRow, type InboxListSection, type InboxParticipant } from '@plannotator/core/inbox-types';
+import { inboxAgentCloudProvider, inboxHostName, inboxRunsInWords, type InboxAgent, type InboxAgentsGroup, type InboxListRow, type InboxListSection, type InboxParticipant } from '@plannotator/core/inbox-types';
 import { whenTime } from '../format';
 import { INBOX_OFF_LABEL } from '@plannotator/core/inbox-delivery-line';
 import type { MachineView } from '../api';
@@ -247,14 +246,28 @@ function rexStateWords(agent: InboxAgent): string | null {
  */
 export const TURNS_UNKNOWN_WORDS = "Doesn't say when it's working";
 
-/** What an agent's hover card says, line by line; a fact the window does not have is left out. */
+/** What an agent's tooltip says, line by line (agents/AgentTip.tsx); a fact the window does not have is left out. */
 export interface AgentFacts {
   title: string;
-  /** "Claude Code · billing-svc · Studio" */
-  sub: string;
+  /** What it is: "Claude Code · Opus 5.5 · high"; null when the title says all of it. */
+  kind: string | null;
+  /** "billing-svc · Studio" */
+  where: string | null;
+  /** What it runs in: "In a terminal (Ghostty)", "Rex · Release / checks", "Started from the Inbox". */
+  runs: string | null;
+  /** Null: nothing really known of what it is doing. */
+  state: string | null;
+  /** Its turn may say more than `state` does (agents/activity.ts): a turn runs, or its host reports none. */
+  turn?: 'working' | 'unknown';
+}
+
+/** The sidebar's card: every agent there has a state in words, and the rows only a list of agents needs. */
+export interface AgentCardFacts extends AgentFacts {
   state: string;
   rows: [string, string][];
 }
+
+const joined = (...parts: (string | null | undefined)[]): string | null => parts.filter(Boolean).join(' · ') || null;
 
 export function modelName(id: string): string {
   const parts = /^claude-(opus|sonnet|haiku|fable)-(\d+)(?:-(\d))?(?:-\d{8})?$/.exec(id);
@@ -273,43 +286,97 @@ export function sessionModel(agent: Pick<InboxAgent, 'live' | 'model' | 'launch'
   return id ? modelName(id) : null;
 }
 
-export function agentFacts(entry: AgentEntry, machine: MachineView | null, now: Date = new Date()): AgentFacts {
+/** What a live agent runs in, in words; null when nothing says. `host`: its kind's words, not said twice. */
+function agentRunsWords(agent: InboxAgent, host: string): string | null {
+  if (!agent.live) return null;
+  const cloud = agentCloudOf(agent);
+  if (cloud) return cloud === 'cloud' ? 'In the cloud' : CLOUD_WORDS[cloud];
+  if (agent.place?.line) return agent.place.line;
+  if (agent.in_t3) return null;
+  const { launch } = agent;
+  const runs = agent.runs_in ?? (launch?.t3 ? { in: 't3' as const } : launch?.orca ? { in: 'orca' as const } : launch?.rex ? { in: 'rex' as const } : null);
+  if (runs && runs.in !== 'background') return host.startsWith(inboxRunsInWords(runs)) ? null : `In ${inboxRunsInWords(runs)}`;
+  if (launch && !launch.adopted) return 'Started from the Inbox';
+  return runs ? `In ${inboxRunsInWords(runs)}` : null;
+}
+
+const CLOUD_WORDS = { boat: 'On boat', conductor: 'On Conductor' } as const;
+
+/** `marked`: what its status mark says, where its state does not (AgentTip.tsx `markWords`). */
+export function agentFacts(entry: Pick<AgentEntry, 'agent' | 'name'>, machine: MachineView | null, now: Date = new Date(), marked: string | null = null): AgentFacts {
   const { agent } = entry;
-  // An agent the Inbox started in T3 Code: the agent and model T3 runs its thread on ("T3 Code · Claude Code").
-  // T3 Code says it for any thread of its own: "T3 Code · Claude Code", and the model in its row.
-  const inT3 = agent.in_t3?.name ?? (agent.launch?.t3 || agent.host === 't3' ? agent.launch?.inner?.agent : undefined);
-  const inner = launchInnerWords(agent.launch?.inner);
-  // Before the thread connects its host is still the person's agent: T3 Code is where it runs, so it says T3 Code.
+  // An agent T3 Code or Orca runs: the app, then the agent and model it runs on ("T3 Code · Codex · gpt-5.5"). T3 says it
+  // for any thread of its own (`in_t3`); a launch before that, whose host is still the person's agent, by its `inner`.
+  const inner = agent.launch?.inner;
   const hostName = agentHostName(agent.host, agent.runtime);
-  const host = inT3 ? `T3 Code · ${inT3}` : inner ? `${agent.launch?.orca ? 'Orca' : hostName} (${inner})` : hostName;
-  const model = agent.model ?? (inT3 ? agent.launch?.inner?.model : undefined);
-  // A cloud agent does not run on the machine it is paired to: no machine name.
-  const sub = [host, agent.project?.name, isCloudAgent(agent) ? null : machine?.name].filter(Boolean).join(' · ');
-  const away = machine && isAway(machine) ? awayLine(machine, now) : null;
+  const inApp = agent.in_t3?.name ?? inner?.agent ?? null;
+  const host = agent.in_t3 || (inApp && agent.launch?.t3) ? 'T3 Code' : inApp && agent.launch?.orca ? 'Orca' : hostName;
+  const runs = agent.live ? (agent.model ?? inner?.model) : null;
+  const model = runs ? joined(modelName(runs), agent.effort) : null;
+  const said = (machine && isAway(machine) ? awayLine(machine, now) : null) ?? rexStateWords(agent);
+  const off = agent.live && agent.inbox_off;
+  const plain = agent.live && !said && !marked && !off;
   const state =
-    away ??
-    rexStateWords(agent) ??
+    said ??
     (agent.state === 'waiting'
       ? agent.waiting > 1
         ? `${agent.waiting} threads waiting on you`
-        : 'Waiting on you'
-      : agent.state === 'working'
-        ? 'Working'
-        : agent.state === 'idle'
-          ? agent.turns_unknown
-            ? TURNS_UNKNOWN_WORDS
-            : 'Idle'
-          : 'Ended');
+        : (marked ?? 'Waiting on you')
+      : (marked ?? (agent.state === 'working' ? 'Working' : agent.state === 'idle' ? (agent.turns_unknown ? null : 'Idle') : 'Ended')));
+  return {
+    title: entry.name,
+    kind: joined(host === entry.name ? null : host, inApp === entry.name ? null : inApp, model),
+    // A cloud agent does not run on the machine it is paired to: no machine name.
+    where: joined(agent.project?.name === entry.name ? null : agent.project?.name, isCloudAgent(agent) ? null : machine?.name),
+    runs: agentRunsWords(agent, host),
+    state: joined(state, off ? INBOX_OFF_LABEL : null),
+    ...(plain && agent.state === 'working' ? { turn: 'working' as const } : plain && agent.state === 'idle' && agent.turns_unknown ? { turn: 'unknown' as const } : {}),
+  };
+}
+
+/** How full its context window is, for an agent whose host says. */
+export const contextRow = (agent: InboxAgent): [string, string][] => (agent.live && typeof agent.context === 'number' ? [['Context', `${agent.context}% used`]] : []);
+
+/** The sidebar's card: the same lines, then when it started, was last heard, its context and its thread. */
+export function agentCardFacts(entry: AgentEntry, machine: MachineView | null, now: Date = new Date(), marked: string | null = null): AgentCardFacts {
+  const { agent } = entry;
+  const facts = agentFacts(entry, machine, now, marked);
   const rows: [string, string][] = [];
   if (agent.started_at) rows.push(['Started', agent.launch ? `From the Inbox, ${whenTime(agent.started_at, now)}` : whenTime(agent.started_at, now)]);
   else if (agent.launch) rows.push(['Started', 'From the Inbox']);
   if (agent.last_seen_at) rows.push(['Last heard', whenTime(agent.last_seen_at, now)]);
-  if (agent.live && model) rows.push(['Model', agent.effort ? `${modelName(model)} · ${agent.effort}` : modelName(model)]);
-  if (agent.live && typeof agent.context === 'number') rows.push(['Context', `${agent.context}% used`]);
-  // Where it lives (a Rex pane, as Rex named it at the last read): a row of its own.
-  if (agent.place?.line) rows.push(['Where', agent.place.line]);
+  rows.push(...contextRow(agent));
   if (entry.thread?.subject && entry.thread.subject !== entry.name) rows.push(['Thread', entry.thread.subject]);
-  return { title: entry.name, sub, state: agent.live && agent.inbox_off ? `${state} · ${INBOX_OFF_LABEL}` : state, rows };
+  const unknown = agent.turns_unknown && agent.state === 'idle' && !marked && !(machine && isAway(machine));
+  return { ...facts, runs: facts.runs === 'Started from the Inbox' ? null : facts.runs, state: (unknown ? joined(TURNS_UNKNOWN_WORDS, facts.state) : facts.state) ?? TURNS_UNKNOWN_WORDS, rows };
+}
+
+/** An agent the list no longer names, from what the thread kept of it. `ended`: the list names every agent there is, and not it. */
+export function keptAgentFacts(kept: { host: string | null; name: string | null; project: string | null; machine: string | null; ended: boolean }): AgentFacts {
+  const host = agentHostName(kept.host);
+  const title = kept.name?.trim() || host;
+  return { title, kind: kept.host && title !== host ? host : null, where: joined(kept.project === title ? null : kept.project, kept.machine), runs: null, state: kept.ended ? 'Ended' : null };
+}
+
+const listedCache = new WeakMap<readonly InboxAgentsGroup[], ReadonlyMap<string, { agent: InboxAgent; machine: string | null }>>();
+
+/** The listed agent an icon stands for, by any id it has: its own, its session, one it continues, its launch's placeholder. */
+export function listedAgent(groups: readonly InboxAgentsGroup[] | null, id: string | null): { agent: InboxAgent; machine: string | null } | null {
+  if (!groups || !id) return null;
+  let byId = listedCache.get(groups) as Map<string, { agent: InboxAgent; machine: string | null }> | undefined;
+  if (!byId) {
+    byId = new Map();
+    const all = groups.flatMap((group) => group.agents.map((agent) => ({ agent, machine: group.machine ?? null })));
+    for (const found of all) for (const own of [found.agent.session, found.agent.id]) if (!byId.get(own)?.agent.live) byId.set(own, found);
+    for (const found of all) for (const old of [...(found.agent.continues ?? []), ...(found.agent.launch ? [`launch:${found.agent.launch.id}`] : [])]) if (!byId.has(old)) byId.set(old, found);
+    listedCache.set(groups, byId);
+  }
+  return byId.get(id) ?? null;
+}
+
+/** Every agent there is, is in the list: no group cut at its cap, and one for each machine. Then one it lacks has ended. */
+export function listsEveryAgent(groups: readonly InboxAgentsGroup[] | null, machines: MachinesModel): boolean {
+  return !!groups && groups.length > 0 && groups.length >= machines.all.length && machines.away.size === 0 && groups.every((group) => group.agents.length >= group.total);
 }
 
 /** What a session's line says it is doing: nothing for a live agent whose host reports no turns (never "idle"). */

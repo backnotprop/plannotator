@@ -81,14 +81,22 @@
 /* The heading after a closed Agents: the sections' one spacing rule (inbox.css, by .ib-sidescroll). */
 
 /* The hover card: who, where and when, calm. */
-.ib-agtip { display: flex; flex-direction: column; gap: 2px; min-width: 200px; }
-.ib-agtip-t { font-weight: 600; overflow-wrap: anywhere; }
-.ib-agtip-s { color: var(--muted-foreground); overflow-wrap: anywhere; }
-.ib-agtip-st { margin-top: 6px; }
-.ib-agtip-dl { display: grid; grid-template-columns: auto 1fr; gap: 3px 12px; margin-top: 6px; }
+.ib-agtip { display: flex; flex-direction: column; gap: 6px; padding: 4px 2px; min-width: 120px; line-height: 16px; }
+.ib-agtip-h { display: flex; align-items: flex-start; gap: 8px; }
+.ib-agtip-h > .ib-mk { margin-top: 1px; }
+.ib-agtip-id { min-width: 0; display: flex; flex-direction: column; gap: 1px; }
+.ib-agtip-t { font-weight: 600; overflow-wrap: anywhere; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 3; overflow: hidden; }
+.ib-agtip-s { color: var(--muted-foreground); overflow-wrap: anywhere; text-wrap: balance; }
+.ib-agtip-b { display: flex; flex-direction: column; gap: 2px; padding-left: 24px; }
+/* At work: one width and one line, so what it does can change while the tooltip is open. */
+.ib-agtip[data-at-work] { width: 236px; max-width: 100%; }
+.ib-agtip-now { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.ib-agtip[data-many] { gap: 8px; }
+.ib-agtip[data-many] .ib-agtip-t { -webkit-line-clamp: 1; }
+.ib-agtip-dl { display: grid; grid-template-columns: auto 1fr; gap: 3px 12px; padding-left: 24px; }
 .ib-agtip-r { display: contents; }
 .ib-agtip-k { color: var(--muted-foreground); }
-.ib-agtip-v { overflow-wrap: anywhere; }
+.ib-agtip-v { overflow-wrap: anywhere; text-wrap: balance; }
 
 /* Phone: 44 px rows and targets, the heading's buttons beside the chevron's box. */
 @media (max-width: 767px), (max-height: 500px) and (max-width: 1023px) and (pointer: coarse) {

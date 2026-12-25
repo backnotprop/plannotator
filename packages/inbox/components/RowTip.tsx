@@ -39,13 +39,19 @@ export interface RowTipProps extends TipProps {
   armed?: boolean;
   /** Mounted on first use outside a list too (an agent's icon with a status mark, icons.tsx; the sidebar's mark). */
   lazy?: boolean;
+  /**
+   * Its trigger sits in things that may open a tip of their own (an agent's icon in a button): one that must not open
+   * (`when`) never mounts, and a waiting one is not marked as a trigger, since base-ui's tip around it would stay shut
+   * for a trigger inside it.
+   */
+  yields?: boolean;
 }
 
 /** `Tip`, mounted on first use inside a list's rows (`LazyRowTips`). */
-export function RowTip({ armed = false, lazy = false, ...tip }: RowTipProps) {
+export function RowTip({ armed = false, lazy = false, yields = false, ...tip }: RowTipProps) {
   const inList = useContext(LazyRowTips);
   if (!(inList || lazy)) return <Tip {...tip} />;
-  return <LazyTip armed={armed} {...tip} />;
+  return <LazyTip armed={armed} yields={yields} {...tip} />;
 }
 
 /**
@@ -73,6 +79,8 @@ interface Waiting {
   entry: Entry | null;
   pressed: boolean;
   node: HTMLElement | null;
+  /** A trigger that yields: false for one where something else opens, which never arms. */
+  when?: TipProps['when'];
 }
 
 /** The handlers of the child the trigger stands in, called first as before. */
@@ -91,7 +99,7 @@ interface ChildHandlers {
  * one holds while it waits is paid some 13,000 times: two hooks and one handler for all seven events (it was six hooks,
  * nine closures and an effect each). Armed, it is `ArmedTip`.
  */
-function LazyTip({ armed: armedByRow, children, ...tip }: TipProps & { armed: boolean }) {
+function LazyTip({ armed: armedByRow, yields = false, children, ...tip }: TipProps & { armed: boolean; yields?: boolean }) {
   const [armedHere, setArmedHere] = useState(false);
   const kept = useRef<Waiting | null>(null);
   const own = (kept.current ??= { entry: null, pressed: false, node: null });
@@ -105,9 +113,10 @@ function LazyTip({ armed: armedByRow, children, ...tip }: TipProps & { armed: bo
     );
   }
   const props = children.props as ChildHandlers;
+  own.when = yields ? tip.when : undefined;
   const on = (event: SyntheticEvent<HTMLElement>) => handle(own, props, setArmedHere, event);
   // base-ui's trigger marks its element so; drawn the same before the tip mounts.
-  const trigger = { 'data-base-ui-tooltip-trigger': '', onPointerEnter: on, onPointerOver: on, onMouseOver: on, onMouseMove: on, onPointerLeave: on, onPointerDown: on, onFocus: on };
+  const trigger = { 'data-base-ui-tooltip-trigger': yields ? undefined : '', onPointerEnter: on, onPointerOver: on, onMouseOver: on, onMouseMove: on, onPointerLeave: on, onPointerDown: on, onFocus: on };
   // A control that can be disabled has its tip on a wrapper (`Tip`), so the wrapper is the trigger.
   if ('disabled' in (children.props as object)) {
     return (
@@ -165,7 +174,7 @@ function handle(own: Waiting, props: ChildHandlers, arm: (armed: boolean) => voi
       return;
     case 'focus':
       props.onFocus?.(event as FocusEvent<HTMLElement>);
-      if (own.pressed) return;
+      if (own.pressed || own.when?.(event.currentTarget) === false) return;
       drop(own);
       flushSync(() => arm(true));
       own.node?.focus({ preventScroll: true });
@@ -191,6 +200,7 @@ function enter(own: Waiting, arm: (armed: boolean) => void, event: ReactMouseEve
     own.entry.at = at;
     return;
   }
+  if (own.when?.(event.currentTarget) === false) return;
   const timer = setTimeout(() => {
     const waiting = own.entry;
     own.entry = null;
