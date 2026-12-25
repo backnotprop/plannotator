@@ -233,7 +233,7 @@ export function useHeldFileComments(pane: Pane) {
       return record;
     },
     /** The save failed (`cause`): held, it is remembered and back in its box; the follow-up for `useHeldWrite.say`. */
-    wrote(sent: FileSent, cause: unknown, onListed: (record: InboxAnnotationRecord) => void): HeldThen | undefined {
+    wrote(sent: FileSent, cause: unknown, onListed: (record: InboxAnnotationRecord) => void, refused?: (answer: unknown) => void): HeldThen | undefined {
       // Landed late: listed unless a later press of the same comment was listed already.
       const listed = (record: InboxAnnotationRecord) => {
         const shown = presses.current.listed;
@@ -241,7 +241,7 @@ export function useHeldFileComments(pane: Pane) {
         if (sent.press !== undefined) shown.set(record.id, sent.press);
         onListed(record);
       };
-      const then = rowWrote(sent.save, sent.annotation, cause, listed);
+      const then = rowWrote(sent.save, sent.annotation, cause, listed, refused);
       const p = live.current;
       // On another file now: it is back in its box when that file opens (`withHeld`).
       const on = sent.save?.row.on;

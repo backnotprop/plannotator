@@ -176,6 +176,6 @@ for (let seed = FROM; seed < FROM + SEEDS; seed++) {
 
 test("the runs put every part on a row", () => {
   if (process.env.LIST_RANDOM_PRINT) console.log(Object.fromEntries([...taken].sort((a, b) => a[1] - b[1])), [...carried].sort());
-  const parts = ["pinned_at", "run", "ship_it", "steps_waiting", "snoozed", "snooze_back", "priority", "pulls", "tags", "hide_pulls", "acted_at", "last_sent", "grid_seen", "grid_hidden", "steps_progress", "grid_nudge", "done"];
+  const parts = ["pinned_at", "run", "ship_it", "steps_waiting", "snoozed", "snooze_back", "pulls", "tags", "hide_pulls", "acted_at", "last_sent", "grid_seen", "grid_hidden", "steps_progress", "grid_nudge", "done"];
   expect(parts.filter((part) => !carried.has(part))).toEqual([]);
 });

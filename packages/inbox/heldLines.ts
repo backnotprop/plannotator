@@ -19,7 +19,7 @@ export interface HeldLinesInput {
   /** The view's scope alone (a project, a machine, an agent, a tag), or null on the Inbox: no line for elsewhere. */
   scope: ((sections: readonly InboxListSection[]) => InboxListSection[]) | null;
   openedHere?: ReadonlySet<string>;
-  /** `openedHere` as the view's own line reads it: none in Priority, where a thread opened here can begin to wait after. */
+  /** `openedHere` as the view's own line reads it: none in Priority, where a thread opened here can be ranked after. */
   openedInView?: ReadonlySet<string>;
   open?: OpenThread | null;
   names?: ReadonlyMap<string, string>;

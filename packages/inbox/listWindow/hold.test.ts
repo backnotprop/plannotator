@@ -33,7 +33,7 @@ test('the rows in view stay by the topmost that kept its order over the whole li
   // In view: d to h.
   const held = (after: string) => {
     const row = rowToHold(before, new Map([...after].map((id, i) => [id, i])), 3, 8);
-    return row && before[row.index] + (row.above ? ' above' : row.place === row.index ? '' : ` at ${before[row.place]}`);
+    return row && before[row.index] + (row.index === 2 ? ' above' : row.place === row.index ? '' : ` at ${before[row.place]}`);
   };
   expect(held('abcdefghij')).toBe('d');
   // News above, in and below the view; rows gone in the view, above it and below.
@@ -59,13 +59,25 @@ test('the rows in view stay by the topmost that kept its order over the whole li
   expect(held('')).toBe(null);
   // The first in view is cut by the view's top: alone, the next one takes its place; with the one under it, that one's.
   const cut = (after: string) => rowToHold(before, new Map([...after].map((id, i) => [id, i])), 3, 8, { cut: true });
-  expect(cut('abcefghij')).toEqual({ index: 2, place: 2, above: true });
-  expect(cut('abcfghij')).toEqual({ index: 5, place: 4, above: false });
-  expect(cut('afghij')).toEqual({ index: 5, place: 4, above: false });
+  expect(cut('abcefghij')).toEqual({ index: 2, place: 2, hangs: { id: 'c', out: ['d'] } });
+  expect(cut('abcfghij')).toEqual({ index: 5, place: 4, hangs: { id: 'c', out: ['d', 'e'] } });
+  expect(cut('afghij')).toEqual({ index: 5, place: 4, hangs: { id: 'a', out: ['d', 'e'] } });
+  expect(cut('fghij')).toEqual({ index: 5, place: 4, hangs: { id: null, out: ['d', 'e'] } });
+  // The next one is so short that it would end above the view there: it stays where it is.
+  expect(rowToHold(before, new Map([...'abcefghij'].map((id, i) => [id, i])), 3, 8, { cut: true, fits: () => false })).toEqual({ index: 4, place: 4, hangs: { id: 'c', out: ['d'] } });
   // It comes back (Undo): into view, unless the row the view was left by went elsewhere itself.
-  const back = (after: string) => rowToHold([...'abcefghij'], new Map([...after].map((id, i) => [id, i])), 3, 8, { hung: 2 });
-  expect(back('abcdefghij')).toEqual({ index: 2, place: 2, above: true });
-  expect(back('cabdefghij')).toEqual({ index: 3, place: 3, above: false });
+  const back = (after: string, out = ['d'], id: string | null = 'c') => rowToHold([...'abcefghij'], new Map([...after].map((id, i) => [id, i])), 3, 8, { hangs: { id, out } });
+  expect(back('abcdefghij')).toEqual({ index: 2, place: 2, hangs: { id: 'c', out: [] }, shows: 'd' });
+  // One that came in under it first is above the view: what comes back shows, not the distance to the row above.
+  expect(back('abcxdefghij')).toEqual({ index: 2, place: 2, hangs: { id: 'c', out: [] }, shows: 'd' });
+  expect(back('abcdxefghij', ['x', 'd'])).toEqual({ index: 2, place: 2, hangs: { id: 'c', out: [] }, shows: 'd' });
+  expect(back('cabdefghij')).toEqual({ index: 3, place: 3, hangs: { id: 'c', out: ['d'] } });
+  // No row above stayed: the first in view is held, and what comes back over it shows.
+  expect(back('dabcefghij', ['d'], null)).toEqual({ index: 3, place: 3, hangs: { id: null, out: [] }, shows: 'd' });
+  // Another row that arrives there moves nothing; the next one taken out joins those that may come back.
+  expect(back('abcxefghij')).toEqual({ index: 3, place: 3, hangs: { id: 'c', out: ['d'] } });
+  expect(back('abcfghij')).toEqual({ index: 2, place: 2, hangs: { id: 'c', out: ['d', 'e'] } });
+  expect(back('abcefghij', ['d', 'x'])).toEqual({ index: 3, place: 3, hangs: { id: 'c', out: ['d', 'x'] } });
 });
 
 test('the rows in view move by what most of them share; with few, by the topmost that stayed', () => {

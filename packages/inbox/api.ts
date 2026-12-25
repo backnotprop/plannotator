@@ -21,18 +21,16 @@ import type { CloudflareAccessSettings, TailscaleSettings } from './data/reach';
 import { isActionRecord, questionsOnly, splitThreadActions } from './actions';
 import { earlyLoad, listPath, readResponse } from './earlyList';
 import { readableRow, readableRows } from './listReadable';
-import { createListReader, LIST_READ_MS, listGridAsked, type ListReadAnswer } from './listRead';
+import { listAsked, listGridAsked } from './listAsked';
+import { createListReader, LIST_READ_MS, type ListReadAnswer } from './listRead';
 import { readThread, type ThreadReadOptions } from './threadUpdates';
-import { attachmentUrl, messageUrl, projectUrl, threadUrl, inboxUrl, isContested, localRoute, machineOf, rememberArtifactMachines, rememberDecisionMachines, rememberLocal, rowsToLearn, rememberMachine, rememberSearchMachines, selfMachineId, setSelfMachine } from './inboxUrl';
+import { attachmentUrl, messageUrl, projectUrl, threadUrl, inboxUrl, isContested, localRoute, machineOf, rememberArtifactMachines, rememberDecisionMachines, rememberLocal, rememberMachine, rememberSearchMachines, selfMachineId } from './inboxUrl';
 import { farRead, readsServedFor } from './linkedReads';
 import { threadPullsOf } from './threadPulls/model';
 import { learnPullMachines, pullMachine, pullUrl } from './pulls/pullMachines';
-import { learnProjects } from './projectPictures';
-import { learnDefaultRefHost } from './defaultRefHost';
-import { learnWhatsNewSeen } from './whatsNewSeen';
 import type { ReplyViewing } from './replyViewing';
 import type { InboxLaunchSettings } from './launchSettingsModel';
-import { inboxAgentsTogether } from '@plannotator/core/inbox-list-delta';
+import type { InboxListFrame } from '@plannotator/core/inbox-list-delta';
 import type { ArchivedModel, ListModel, MachineUpdateView, MachineView, OutboxView, ProjectFolder, ReplyResult, ThreadModel, UpdateCheckFailing } from '@plannotator/core/inbox-wire-models';
 // The read envelopes live in core, so the native app's contract reads them without the window.
 export type { ArchivedModel, ListModel, MachineUpdateView, MachineView, OutboxView, ProjectFolder, ReplyResult, ThreadModel, UpdateCheckFailing } from '@plannotator/core/inbox-wire-models';
@@ -74,7 +72,7 @@ import type {
 import { takenAfterRefusal } from './sessionAdopt'; import { settingsRead, settingsSave } from './data/settingsTurn'; import { pageSessionRead, resetPageSessionReadForTests, waitPageSessionOn } from './data/pageSessionWait';
 import type { QuestionAnswer } from '@plannotator/core/question-block';
 import { inboxPickBody } from '@plannotator/core/inbox-answers';
-import { inboxSectionsAsOf } from '@plannotator/core/inbox-snooze';
+import { listTaken } from './data/listTaken';
 import { NO_FILE_OPS, type ReplyDraftFileOps, type ReplyDraftNotLanded } from '@plannotator/core/inbox-reply-draft';
 import { FEEDBACK_UNAVAILABLE } from '@plannotator/core/product-feedback';
 import type { ForgeRefCardResult } from '@plannotator/core/forge-ref-card';
@@ -118,8 +116,8 @@ import type {
 import { newUuid } from './uuid';
 import type { CloneReach, CloneTargetAnswer, HomeFoldersAnswer } from './data/launchFolders';
 import { annotationBody, trackCommentWrite } from './commentSaves';
-import { InboxHeldError, outboxResult, waitForPinReceipt } from './outboxReceipt';
-export { InboxHeldError, heldWords } from './outboxReceipt';
+import { InboxHeldError, notMovedOn, outboxResult, waitForPinReceipt } from './outboxReceipt';
+export { heldCopy, InboxHeldError, heldWords, madeOrHeld } from './outboxReceipt';
 import { threadHeader, threadOfMessage } from './forwardThread';
 
 /**
@@ -913,25 +911,6 @@ function saveAnnotationAt(path: string, on: string, annotation: object, target: 
 /** The cursor of the last read of another machine's thread: a reply there says what the person saw (rule 11). */
 const remoteThreadCursor = new Map<string, number>();
 
-/** The merged list names each row's and project's machine: their routes go there from now on (inboxUrl.ts). */
-function learnMachines(model: ListModel): void {
-  setSelfMachine(model.self, model.machines);
-  // Archived stars and coordinator workers can be outside the ordinary sections.
-  // Only the rows this list brought new or changed: 10,000 unchanged ones took 55 ms on every agent's write.
-  const rows = rowsToLearn([...model.sections.flatMap((section) => section.threads), ...(model.snoozed ?? []), ...(model.pins ?? []), ...(model.coordinator_rows ?? [])]);
-  // Restore each agent's machine before claiming local ids: in agents_more only the map key says whose first thread and project these are. The ranking names no machine; the rows do.
-  const besides = { ...model, sections: undefined, snoozed: undefined, pins: undefined, coordinator_rows: undefined, ranking: undefined };
-  rememberLocal(localIdsIn({ rows, ...besides, ...(model.agents_more ? { agents_more: undefined, agents: inboxAgentsTogether(model) } : {}) }));
-  for (const row of rows) rememberMachine([row.thread_id], row.machine);
-  for (const project of model.projects) rememberMachine([project.id], project.machine);
-  // Letter marks (letterMarks.tsx): the projects' names, their pictures' keys, and each agent session's project.
-  learnProjects(model.projects, rows);
-  // The host an owner/repo#123 links on in a thread with no repo: the one most projects use (defaultRefHost.ts).
-  learnDefaultRefHost(model.projects);
-  // The newest release whose What's new the person opened, on any window of this Inbox: the Help menu's dot (whatsNewSeen.ts).
-  learnWhatsNewSeen(model);
-}
-
 /** A file's query: the page session, and for another machine the key its door asks of every write. */
 function fileQuery(machine: string | null | undefined, query = new URLSearchParams()): string | undefined {
   if (pageSession) query.set('serverSession', pageSession);
@@ -1106,6 +1085,7 @@ export function saveRecentSearch(input: { q: string } | { clear: true }): Promis
 
 const listReader = createListReader<ListModel>((since) =>
   listReadSent(getWithin<ListReadAnswer<ListModel>>(listPath(since, listGridAsked()), LIST_READ_MS)),
+  listAsked,
 );
 
 /** Tests only: the next list read is a whole one. */
@@ -1143,11 +1123,14 @@ export const inboxApi = {
   // runs here again with this window's clock, which is the one the person reads the time on.
   // Only the rows changed since the list this window holds, and one read for calls close together (listRead.ts).
   list: () =>
-    listReader.read().then((read) => {
-      const model = read.snoozed ? { ...read, ...inboxSectionsAsOf(read.sections, read.snoozed) } : read;
-      learnMachines(model);
-      return model;
-    }),
+    listReader.read().then(listTaken),
+  /** The list an event's frame carries (listRead.ts `take`); `held`: the window has it already; null: it must read. */
+  takeList: (frame: InboxListFrame) => {
+    const taken = listReader.take(frame);
+    return taken === null || taken === 'held' ? taken : listTaken(taken);
+  },
+  /** The list read out now (listRead.ts `out`). */
+  listOut: (): Promise<unknown> | null => listReader.out(),
   /** `machines`: the list's Archived group, every linked machine's too (each of its rows with `machine`). */
   archived: (input: { project?: string | null; offset?: number; limit?: number; machines?: boolean } = {}) => {
     const query = new URLSearchParams(Object.entries({ project: input.project ?? '', offset: input.offset ? String(input.offset) : '', limit: input.limit ? String(input.limit) : '', machines: input.machines ? '1' : '' }).filter(([, v]) => v));
@@ -1267,7 +1250,7 @@ export const inboxApi = {
     ).then(withReadableRow),
   /** Mark read (the thread leaves the top for Quiet, its waiting questions closed) or its Undo. */
   markRead: (threadId: string, read: boolean) =>
-    post<{ thread: InboxListRow }>(threadUrl(threadId, `/${read ? 'read' : 'unread'}`), {}).then(withReadableRow),
+    post<{ thread: InboxListRow }>(threadUrl(threadId, `/${read ? 'read' : 'unread'}`), {}).then(notMovedOn).then(withReadableRow),
   /** Mark unread: the thread's latest agent message is new again (bold; New unless its questions wait). Nothing is sent to the agent. */
   markUnread: (threadId: string) => post<{ thread: InboxListRow; wrote: boolean; through_seq: number }>(threadUrl(threadId, '/mark-unread'), {}).then(withReadableRow),
   /**
@@ -1278,13 +1261,13 @@ export const inboxApi = {
     post<{ message: InboxMessageWire; thread: InboxListRow }>(messageUrl(messageId, `/ack`), on && reaction !== undefined ? { ack: on, reaction } : { ack: on }).then(withReadableRow),
   /** The project menu's Mark all as read: Mark read on every thread waiting on the person. */
   markProjectRead: (projectId: string, batchId: string) =>
-    post<ProjectBatchAnswer<{ read: string[]; looked?: string[] }>>(projectUrl(projectId, `/read`), { batch_id: batchId }),
+    post<ProjectBatchAnswer<{ read: string[]; looked?: string[]; skipped?: string[] }>>(projectUrl(projectId, `/read`), { batch_id: batchId }),
   /** Its Undo: exactly the threads the batch took (`looked`: those whose Mark read stood, which go back to unread). */
   unmarkProjectRead: (projectId: string, threads: readonly string[], looked: readonly string[] = []) =>
     post<{ threads: InboxListRow[]; skipped: string[] }>(projectUrl(projectId, `/unread`), { threads, looked }).then(withReadableRows),
   /** The project menu's Archive all: every listed thread resolved (one that came back is marked read instead). */
   archiveProject: (projectId: string, batchId: string) =>
-    post<ProjectBatchAnswer<{ resolved: string[]; read: string[] }>>(projectUrl(projectId, `/resolve`), { resolved: true, batch_id: batchId }),
+    post<ProjectBatchAnswer<{ resolved: string[]; read: string[]; skipped?: string[] }>>(projectUrl(projectId, `/resolve`), { resolved: true, batch_id: batchId }),
   /** Its Undo: exactly the threads the batch took. */
   unarchiveProject: (projectId: string, threads: { resolved: readonly string[]; read: readonly string[] }) =>
     post<{ threads: InboxListRow[]; skipped: string[] }>(projectUrl(projectId, `/resolve`), { resolved: false, threads }).then(withReadableRows),
@@ -1390,7 +1373,7 @@ export const inboxApi = {
   /** Take a hand-off back inside its Undo window (approval "inbox-tag-handoff"): the reply goes as an Ask instead. */
   undoHandoff: (messageId: string) => post<{ message: InboxMessageWire }>(messageUrl(messageId, `/handoff/undo`), {}),
   resolve: (messageId: string, resolved: boolean) =>
-    post<unknown>(messageUrl(messageId, `/resolve`), { resolved }),
+    post<unknown>(messageUrl(messageId, `/resolve`), { resolved }).then(notMovedOn),
   health: () => get<InboxHealth>(inboxUrl('/health')),
   /** The health, or InboxReadTimeout past `timeoutMs` (the stale page notice's checks and its Reload). */
   healthWithin: (timeoutMs: number) => getWithin<InboxHealth>(inboxUrl('/health'), timeoutMs),
@@ -1410,8 +1393,8 @@ export const inboxApi = {
   saveGuideAnnotation: (messageId: string, annotation: object) =>
     trackCommentWrite(post<{ annotation: InboxAnnotationRecord }>(messageUrl(messageId, `/guide/annotations`), { annotation }, WITHIN), { on: messageId, id: (annotation as { id?: unknown }).id, annotation }),
   /** A comment on the text of an agent's message (the words selected), new or edited; removed through `removeAnnotation`. */
-  saveMessageAnnotation: (messageId: string, annotation: object) =>
-    saveAnnotationAt(messageUrl(messageId, '/annotations'), messageId, annotation, {}, WITHIN),
+  saveMessageAnnotation: (messageId: string, annotation: object, kept = false) =>
+    saveAnnotationAt(messageUrl(messageId, '/annotations'), messageId, annotation, {}, WITHIN, kept),
   // A question choice's running-app prototype, through the live proxy (packages/server/inbox-live.ts). `probe`: the
   // app is asked first, so a stopped one answers 422 live_not_answering instead of the proxy framing its error.
   liveSite: (threadId: string, siteId: string, probe = false) =>
@@ -1443,7 +1426,7 @@ export const inboxApi = {
    * restarted under this tab (whose serverSession is new) so the count of
    * windows that may notify is right again.
    */
-  reportWindow: async (report: { window: string; permission: Exclude<InboxWindowPermission, 'unknown'>; origin: string; served_by?: string | null; used?: boolean; thread_tab?: string | null; at?: number }) =>
+  reportWindow: async (report: { window: string; permission: Exclude<InboxWindowPermission, 'unknown'>; origin: string; served_by?: string | null; used?: boolean; thread_tab?: string | null; list?: string; list_agents?: boolean; at?: number }) =>
     readJson<{ notify_reach: InboxNotifyReach }>(
       await fetch(inboxUrl('/window'), {
         method: 'POST',
@@ -1790,7 +1773,7 @@ export const inboxApi = {
     if (query.cursor) params.set('cursor', query.cursor);
     if (query.limit) params.set('limit', String(query.limit));
     if (query.threads?.length) params.set('threads', query.threads.join(','));
-    return get<InboxArtifactsPage & { serverSession: string }>(inboxUrl('/artifacts', params.toString()), signal).then(rememberArtifactMachines);
+    return get<InboxArtifactsPage & { serverSession: string; machines?: Record<string, { away: boolean }> }>(inboxUrl('/artifacts', params.toString()), signal).then(rememberArtifactMachines);
   },
   /** Star or unstar, on the thread's own machine (approval "inbox-linked-marks"). */
   pin: (threadId: string, pinned: boolean) => post<{ pins: { thread_id: string; pinned_at: string }[] }>(threadUrl(threadId, '/pin'), { pinned }),

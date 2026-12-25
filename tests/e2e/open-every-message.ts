@@ -2,6 +2,7 @@
 import type { Locator } from '@playwright/test';
 
 export async function openEveryMessage(pane: Locator): Promise<void> {
+  await pane.locator('[data-message-article]').first().waitFor(); // Before the thread is drawn nothing looks folded.
   for (let left = 100; left > 0; left -= 1) {
     const all = pane.locator('[data-middle-fold] [data-fold-all]');
     const step = pane.locator('[data-middle-fold] [data-fold-step]');

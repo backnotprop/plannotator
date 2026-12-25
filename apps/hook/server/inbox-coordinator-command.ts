@@ -125,7 +125,7 @@ export type ParsedCoordinatorCommand = { ok: true; call: CoordinatorCall; each?:
 /** DRAFT words: the owner approves them. */
 export const COORDINATOR_ANSWER_USAGE = {
   passUp: "coordinator pass-up takes the ids of one or more messages or questions (<message>/<key>); then --why <sentence> if you like. To link a question of yours you already sent: one question's id, then --as <your message>/<key>.",
-  takeBack: "coordinator take-back takes a message's id, or a question's (<message>/<key>).",
+  takeBack: "coordinator take-back takes the id of a message you sent, or of what you passed up (<message> or <message>/<key>).",
   answer: 'coordinator answer takes one or more questions\' ids (<message>/<key>), then --pick "<choice>" (once per choice) or --words <text | ->.',
   plan: "coordinator plan takes a message's id, then start or send-back; send-back takes --comments <text | ->.",
 } as const;

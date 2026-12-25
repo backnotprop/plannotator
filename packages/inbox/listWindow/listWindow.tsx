@@ -11,7 +11,7 @@ import type { Range } from '../coordinator/VisibleRows';
 import { modalOpen } from '../shortcuts/guards';
 import { both, covers, LEAST, nextRange, span, wanted } from './range';
 import { kindOf } from './kind';
-import { holdOf, rowToHold, type Hold, type RowTops } from './hold';
+import { holdOf, rowToHold, type Hangs, type Hold, type RowTops } from './hold';
 
 const FIRST = 60;
 const AROUND = 30;
@@ -58,6 +58,8 @@ interface Change {
   rows: RowTops;
   /** Every row's place before it. */
   was: readonly Placed[];
+  /** What the change before it left the view by: every pass of this one starts from the same. */
+  hung: Hangs | null;
   hold: Hold | null;
   passes: number;
   /** Something new since the last draw. Without it nothing is drawn again. */
@@ -87,8 +89,8 @@ function makeWindow(body: RefObject<HTMLElement | null>) {
   let aim: number | null = null;
   /** The next change keeps the rows in view in place at the very top too. */
   let keepsRows = false;
-  /** The first row in view was taken out: the row right above it the view stays by, until the person scrolls. */
-  let hangs: string | null = null;
+  /** The first row in view was taken out: the row right above it, by which it comes back into view, until the person scrolls. */
+  let hangs: Hangs | null = null;
   /** Counts the person's scrolls taken in: a change set aside before one is not taken up again. */
   let heard = 0;
   let focused: string | null = null;
@@ -204,7 +206,7 @@ function makeWindow(body: RefObject<HTMLElement | null>) {
   const begin = (from: Change['from']): Change => {
     const root = body.current;
     if (root && reader) hear(root);
-    return { from, at: reader, rows: reader ? rowsAt(reader.S, reader.view) : [], was: placed, hold: null, passes: 0, fresh: from !== 'frame', covered: false, turning: false };
+    return { from, at: reader, rows: reader ? rowsAt(reader.S, reader.view) : [], was: placed, hung: hangs, hold: null, passes: 0, fresh: from !== 'frame', covered: false, turning: false };
   };
   const write = (root: HTMLElement, top: number) => {
     // To the nearest pixel the screen has: WebKit cuts a fraction off, always the same way.
@@ -233,7 +235,11 @@ function makeWindow(body: RefObject<HTMLElement | null>) {
     clearTimeout(idle);
     phase = 'rest';
     // Scrolled, its event still to come: heard here, or a change begun before it would take the view back.
-    if (root && !change?.covered && scrolled(root)) return hear(root);
+    if (root && !change?.covered && scrolled(root)) {
+      hear(root);
+      if (wants(root)) soon();
+      return;
+    }
     aim = null;
     if (!root?.clientHeight || !owed) return;
     const to = S(root);
@@ -290,35 +296,47 @@ function makeWindow(body: RefObject<HTMLElement | null>) {
     return { reshaped, learnt };
   };
 
-  const choose = ({ from, rows, turning, covered, hold: had }: Change, at: Reader, reshaped: boolean): Hold => {
+  /** The opened row, or the next one when it was archived as its thread closed. */
+  const orNext = (id: string, before: readonly Placed[]): string | undefined => {
+    if (rowTop(id)) return id;
+    const ids = before.flatMap((group) => group.ids);
+    const from = ids.indexOf(id);
+    return from < 0 ? undefined : ids.slice(from + 1).find((one) => rowTop(one));
+  };
+  const choose = ({ from, rows, was: before, turning, covered, hold: had }: Change, at: Reader, reshaped: boolean): Hold => {
     const turned = turning || reshaped;
     const row = turned ? rows.find((r) => r.id === (now.open ?? lastOpen)) : undefined;
-    const lands = row && rowTop(row.id);
-    return holdOf({ had, otherView: now.scope !== was.scope, covered, turned, opened: lands ? { ...row, stays: lands.top + lands.height <= at.view } : null, atTop: at.atTop, drawsEnd: at.atEnd && from !== 'change', keepsRows });
+    const id = row && orNext(row.id, before);
+    const lands = id === undefined ? undefined : rowTop(id);
+    return holdOf({ had, otherView: now.scope !== was.scope, covered, turned, opened: lands ? { id: id!, y: row!.y, stays: lands.top + lands.height <= at.view } : null, atTop: at.atTop, drawsEnd: at.atEnd && from !== 'change', keepsRows });
   };
   /** The row that is held, and the one whose place it takes (hold.ts `rowToHold`). */
-  const stayer = ({ rows, was: before }: Change): { id: string; place: string } | undefined => {
+  const stayer = ({ rows, was: before, hung }: Change): { id: string; place: string; shows?: string } | undefined => {
     if (!rows.length || (before.length === placed.length && before.every(({ ids }, i) => ids === placed[i]!.ids))) {
-      const same = hangs ?? rows[0]?.id;
+      const same = rows[0]?.id;
       return same === undefined ? undefined : { id: same, place: same };
     }
     const ids = before.flatMap((group) => group.ids);
     const first = ids.indexOf(rows[0]!.id);
     const after = new Map(placed.flatMap((group) => group.ids).map((id, i) => [id, i]));
-    const held = rowToHold(ids, after, first, first + rows.length, { cut: rows[0]!.y < 0, hung: hangs === null ? -1 : ids.indexOf(hangs) });
-    hangs = held?.above ? ids[held.index]! : null;
-    return held ? { id: ids[held.index]!, place: ids[held.place]! } : undefined;
+    const y = rows[0]!.y;
+    const held = rowToHold(ids, after, first, first + rows.length, { cut: y < -END_PX, fits: (i) => y + rowTop(ids[i]!)!.height > END_PX, hangs: hung });
+    hangs = held?.hangs ?? null;
+    return held ? { id: ids[held.index]!, place: ids[held.place]!, shows: held.shows } : undefined;
   };
   /** Where the view goes so that what is held is where it was. */
   const target = (root: HTMLElement, hold: Hold, one: Change, at: Reader): number => {
     if (hold !== 'rows') hangs = null;
     if (hold === 'top') return 0;
     if (hold === 'end') return lastTop(root) + owed;
-    const row = typeof hold === 'object' ? rowTop(hold.id) : undefined;
+    const opened = typeof hold === 'object' ? orNext(hold.id, one.was) : undefined;
+    const row = opened === undefined ? undefined : rowTop(opened);
     if (row) return row.top - Math.max(0, Math.min((hold as { y: number }).y, at.view - row.height));
     const held = stayer(one);
     const next = held && rowTop(held.id);
-    return next ? at.S + next.top - rowTop(held!.place, one.was)!.top : at.S;
+    if (!next) return at.S;
+    const to = at.S + next.top - rowTop(held.place, one.was)!.top;
+    return held.shows ? Math.min(to, rowTop(held.shows)!.top) : to;
   };
 
   const settle = () => {
@@ -327,7 +345,7 @@ function makeWindow(body: RefObject<HTMLElement | null>) {
     if (change?.at) hear(root);
     // A change still waiting for its rows' final shape takes the next one in, and what it holds stays.
     const one = (change ??= begin('change'));
-    if (now.open) lastOpen = now.open;
+    if (now.open && (now.open !== was.open || rowTop(now.open))) lastOpen = now.open;
     const { reshaped, learnt } = measure(root, one);
     one.fresh ||= learnt;
     if (now.beside !== was.beside && !one.turning) {
@@ -349,6 +367,8 @@ function makeWindow(body: RefObject<HTMLElement | null>) {
       // Past an end the browser is bouncing, and comes back to it by itself.
       if (writes && !(hold === 'top' && root.scrollTop <= 0)) write(root, hold === 'end' ? lastTop(root) : to);
     }
+    // Archived beside its thread, before that closes: the next one is what the closing holds.
+    if (lastOpen) lastOpen = orNext(lastOpen, one.was) ?? lastOpen;
     was = now;
     reader = read(root);
     // The pixel written is up to half a pixel off: the next change starts from the place meant, or the two would add up.

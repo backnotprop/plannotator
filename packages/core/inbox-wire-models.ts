@@ -216,7 +216,7 @@ export interface ListModel extends ListTagsFields {
    * machine's on the merged view. Absent from an older Inbox.
    */
   agents?: InboxAgentsGroup[];
-  /** With `apart=1`: the agents past each group's first 40, apart from them (inbox-list-delta.ts `InboxAgentsApart`). */
+  /** With `apart=2`: the agents, apart from their groups; with `apart=1`: only the ones past each group's first 40 (inbox-list-delta.ts `InboxAgentsApart`). */
   agents_more?: Record<string, InboxAgent>;
   boats?: string[];
   places?: InboxAgentsGroup["places"];
@@ -227,8 +227,8 @@ export interface ArchivedModel {
   serverSession: string;
   cursor: number;
   project: string | null;
-  /** Every project with archived threads, and how many, for the block's project filter. */
-  projects: { id: string; name: string; archived: number }[];
+  /** Every project with archived threads, and how many, for the block's project filter. `machine`: the linked machine it is on (`machines=1`). */
+  projects: { id: string; name: string; archived: number; machine?: string }[];
   /** Archived threads in the filtered scope, beyond this page too. */
   total: number;
   /** `machines=1`: each linked machine asked, `away` when its rows are the ones it last gave. */

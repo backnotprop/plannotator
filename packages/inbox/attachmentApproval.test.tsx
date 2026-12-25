@@ -8,7 +8,8 @@ import { afterEach, expect, test } from 'bun:test';
 import { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import type { Annotation } from '@plannotator/ui/types';
-import { clearHeldComments } from './heldComments';
+import { fileDraftKey } from './fileCommentDrafts';
+import { clearHeldComments, heldComments, keepHeldComment } from './heldComments';
 import { keepNotSaved, saveComment, useThreadComments } from './unsavedComments';
 import type { InboxAnnotationRecord, InboxAttachmentState } from '@plannotator/core/inbox-types';
 import type { AttachmentView, OutboxView } from './api';
@@ -70,7 +71,7 @@ const comment = (attachment: InboxAttachmentState): InboxAnnotationRecord =>
   ({ id: 'ann_1', thread_id: 'msg_01K7ZZZZZZZZZZZZZZZZZZZZZZ', message_id: attachment.message_id, attachment_id: attachment.id, path: attachment.path, version: 'current', annotation: { id: 'a1', type: 'COMMENT', originalText: 'Four tries', text: 'Make it five', blockId: 'b1', startOffset: 0, endOffset: 10, createdA: 0 }, created_at: '2026-12-09T18:01:00.000Z', removed_at: null, sent_reply_id: null }) as unknown as InboxAnnotationRecord;
 
 function header(attachment: InboxAttachmentState, records: InboxAnnotationRecord[] = [], readOnly = false) {
-  return <AttachmentApproval attachment={attachment} version="current" view={view(attachment)} records={records} projectRoot="/work/harbor" readOnly={readOnly} />;
+  return <AttachmentApproval thread="msg_01K7ZZZZZZZZZZZZZZZZZZZZZZ" attachment={attachment} version="current" view={view(attachment)} records={records} projectRoot="/work/harbor" readOnly={readOnly} />;
 }
 
 test.skipIf(!hasDom)("the tile's second line says where a gated file stands; any other file keeps its kind line", async () => {
@@ -107,6 +108,24 @@ test.skipIf(!hasDom)('Approve sends the verdict on the bytes the pane drew, with
   expect(sent.body.words).toBe('I approved billing-retry-spec.md.');
   expect(host!.querySelector('[data-decision-primary]')).toBeNull();
   expect(host!.querySelector('[data-approval-done]')?.textContent).toBe('Approved');
+});
+
+test.skipIf(!hasDom)('Approve on a file a newer version replaced says so, with the way to open it', async () => {
+  globalThis.fetch = (async () =>
+    new Response(JSON.stringify({ error: 'The file changed since you opened it. Read this version, then approve.', code: 'attachment_version_changed', field: 'attachment_verdict' }), { status: 409, headers: { 'Content-Type': 'application/json' } })) as unknown as typeof fetch;
+  const file = spec({ approval: 'waiting' });
+  const newer = spec({ approval: 'waiting', id: 'att_01K7CCCCCCCCCCCCCCCCCCCCCC', sent_at: '2026-12-09T19:00:00.000Z' });
+  const opened: string[] = [];
+  const at = (attachment: InboxAttachmentState) => (
+    <AttachmentApproval files={[attachment, newer]} onOpenNewer={(one) => opened.push(one.id)} thread="msg_01K7ZZZZZZZZZZZZZZZZZZZZZZ" attachment={attachment} version="current" view={view(attachment)} records={[]} projectRoot="/work/harbor" readOnly={false} />
+  );
+  await render(at(file));
+  await act(async () => host!.querySelector<HTMLButtonElement>('[data-decision-primary]')!.click());
+  // The refusal reads the thread's files again: this one waits no longer.
+  await act(async () => root!.render(at({ ...file, approval: undefined })));
+  expect(host!.querySelector('[role="alert"]')?.textContent ?? '').toContain('A newer version arrived');
+  act(() => host!.querySelector<HTMLButtonElement>('[role="alert"] button')!.click());
+  expect(opened).toEqual([newer.id]);
 });
 
 test.skipIf(!hasDom)('a comment on the file turns Approve into Send Feedback, and its comment rides the verdict', async () => {
@@ -212,4 +231,46 @@ test.skipIf(!hasDom)('a comment held for a linked computer rides the verdict; re
   publishWindowOutbox(undefined);
   resetMachineRoutes();
   clearHeldComments();
+});
+
+test.skipIf(!hasDom)('a comment held for a linked computer and still in its box goes with the verdict; one refused there already stops it', async () => {
+  const file = spec({ approval: 'waiting' });
+  const thread = 'msg_01K7ZZZZZZZZZZZZZZZZZZZZZZ';
+  const laptop = `ibx_01K${'0'.repeat(22)}S`;
+  const made = comment(file).annotation as unknown as Annotation;
+  const key = fileDraftKey(file.id, 'current');
+  const entry = (state: string) => ({ key: 'held-1', machine: laptop, route: 'annotations', thread, state, queued_at: file.sent_at, settled_at: null, status: null, answer: null, notice: null, dismissed: false }) as unknown as OutboxView;
+  const none: InboxAnnotationRecord[] = [];
+  const Header = () => header(file, useThreadComments(thread, none));
+  const replies: Record<string, any>[] = [];
+  globalThis.fetch = (async (url: string, init?: RequestInit) => {
+    if (init?.method !== 'POST') return Response.json({});
+    if (String(url).endsWith('/annotations')) return Response.json({ error: 'Gone.' }, { status: 422 });
+    replies.push(JSON.parse(String(init.body)));
+    return Response.json({ reply: { id: 'msg_reply' }, questions: [], replayed: false });
+  }) as typeof fetch;
+  const settle = () => act(async () => void (await new Promise((r) => setTimeout(r, 30))));
+  try {
+    for (const state of ['refused', 'queued']) {
+      clearHeldComments();
+      rememberMachine([thread, file.id], laptop);
+      publishWindowOutbox(new Map([['held-1', entry(state)]]));
+      keepHeldComment(key, { annotation: made, key: 'held-1', row: { text: 'Make it five', markup: null, files: [], on: 'text' }, at: Date.now(), boxed: true });
+      await render(<Header />);
+      expect(host!.querySelector('[data-decision-primary]')?.textContent).toMatch(/Send Feedback/i);
+      await act(async () => host!.querySelector<HTMLButtonElement>('[data-decision-primary]')!.click());
+      await settle();
+      expect(heldComments(key)).toEqual([]);
+      if (state === 'refused') {
+        expect(replies).toEqual([]);
+        expect(host!.querySelector('[data-approval-error]')?.textContent).toBe('The comment was not saved.');
+      } else expect(replies.map((body) => body.annotation_ids)).toEqual([[made.id]]);
+      act(() => root?.unmount());
+      host?.remove();
+    }
+  } finally {
+    publishWindowOutbox(undefined);
+    resetMachineRoutes();
+    clearHeldComments();
+  }
 });

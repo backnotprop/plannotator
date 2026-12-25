@@ -13,7 +13,7 @@ export interface ThreadFlight {
   settleNext: ((read: Promise<InboxThread | null>) => void) | null;
 }
 
-const STALE_AGAIN_MAX = 3;
+export const STALE_AGAIN_MAX = 3;
 const staleAgain = new Map<string, number>();
 
 export function joinThreadRead(

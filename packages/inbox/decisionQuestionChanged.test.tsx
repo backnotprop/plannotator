@@ -23,13 +23,14 @@ import type { InboxDecision, InboxMessageWire, InboxQuestion } from '@plannotato
 import type { OutboxView, ThreadModel } from '@plannotator/core/inbox-wire-models';
 import type { QuestionAnswer } from '@plannotator/core/question-block';
 import { clearHeldComments } from './heldComments';
-import { keepNotSaved } from './unsavedComments';
+import { keepNotSaved, removeUnsaved } from './unsavedComments';
 import { rememberMachine, resetMachineRoutes } from './inboxUrl';
+import { noteMachine, resetHeardForTests } from './data/heard';
 
 const hasDom = typeof document !== 'undefined';
 const { DecisionMode } = (hasDom ? await import('./decisions/DecisionMode') : {}) as typeof import('./decisions/DecisionMode');
 const { createInboxQueryClient } = (hasDom ? await import('./data/client') : {}) as typeof import('./data/client');
-const { putThread } = (hasDom ? await import('./data/queries/thread') : {}) as typeof import('./data/queries/thread');
+const { putThread, readMark } = (hasDom ? await import('./data/queries/thread') : {}) as typeof import('./data/queries/thread');
 
 const LAPTOP = 'ibx_01JDZ8Y3V7Q4K2N6P9R5T8W1XB';
 const T = 'msg_01KQCHANGED00000000000000T';
@@ -102,6 +103,8 @@ let away = false;
 let replies: { key: string; message: string; questions: { key: string; revision: number }[] }[] = [];
 /** Each pick posted, in order. */
 let picks = 0;
+/** The thread's comments waiting for a Send, as its Inbox has them. */
+let waiting: string[] = [];
 /** The answer the next reply gets instead of landing (once), as the Inbox would refuse it. */
 let refuseNextReply: (() => Response) | null = null;
 let setOutbox: ((next: ReadonlyMap<string, OutboxView>) => void) | null = null;
@@ -152,6 +155,7 @@ beforeEach(() => {
   away = false;
   replies = [];
   picks = 0;
+  waiting = [];
   refuseNextReply = null;
   setOutbox = null;
   globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
@@ -187,10 +191,11 @@ beforeEach(() => {
       return json(200, { reply: { id: `msg_reply_${replies.length}`, thread_id: T, author: { kind: 'person' }, created_at: '2026-11-28T06:20:00.000Z' }, questions: [], replayed: false });
     }
     if (far && away) return json(503, { error: 'Laptop is asleep.', code: 'machine_offline' });
+    if (path.endsWith('/remove')) return json(409, { error: 'The Inbox restarted.', code: 'session_mismatch' });
     if (path.endsWith('/annotations')) return json(500, {});
-    if (path.endsWith('/attachments')) return json(200, { serverSession: 'srv', attachments: [], inline_images: [], annotations: [] });
+    if (path.endsWith('/attachments')) return json(200, { serverSession: 'srv', attachments: [], inline_images: [], annotations: waiting.map((id) => ({ id, thread_id: T, message_id: M2, attachment_id: 'att_other', path: '/work/fern-api/old.png', version: 'current', annotation: { id, type: 'COMMENT', text: 'Too dark.' }, removed_at: null, sent_reply_id: null })) });
     if (path.endsWith(`/threads/${T}/draft`)) return json(200, { draft: null });
-    if (path.endsWith(`/threads/${T}`)) return json(200, model(truth, 2));
+    if (path.endsWith(`/threads/${T}`)) return json(200, { ...model(truth, 2), ...(waiting.length > 0 ? { row: { unsent: { comments: waiting.length } } } : {}) });
     return new Promise<Response>(() => {});
   }) as typeof fetch;
 });
@@ -205,6 +210,7 @@ afterEach(() => {
   setOutbox = null;
   globalThis.fetch = realFetch;
   resetMachineRoutes();
+  resetHeardForTests();
   clearHeldComments();
 });
 
@@ -248,7 +254,8 @@ async function until(check: () => boolean, what: string, ms = 3_000): Promise<vo
 
 async function render(questions: InboxQuestion[]): Promise<void> {
   client = createInboxQueryClient();
-  putThread(client, T, model(questions));
+  noteMachine({ id: LAPTOP, state: 'online' });
+  putThread(client, T, model(questions), readMark());
   host = document.createElement('div');
   host.className = 'pn-inbox';
   document.body.appendChild(host);
@@ -270,7 +277,8 @@ test.skipIf(!hasDom)('Decide hides an old linked excerpt and sends only the perm
   permission.machine = LAPTOP;
   permission.message.excerpt = 'raw excerpt from a linked computer';
   client = createInboxQueryClient();
-  putThread(client, T, thread);
+  noteMachine({ id: LAPTOP, state: 'online' });
+  putThread(client, T, thread, readMark());
   host = document.createElement('div');
   document.body.appendChild(host);
   act(() => {
@@ -515,4 +523,23 @@ test.skipIf(!hasDom)('a comment that cannot be saved stops only the Send of the 
   expect(replies).toHaveLength(1);
   expect(redLine()).toBe('The comment was not saved.');
   expect(dialog()!.textContent).not.toContain('draft reply');
+});
+
+test.skipIf(!hasDom)('a comment removed here that its Inbox still counts does not stop a Send; another one waiting there does', async () => {
+  waiting = ['removed'];
+  keepNotSaved({ thread: T, attachment: 'att_other', version: 'current', path: '/work/fern-api/old.png', message: M2 }, { id: 'removed', type: 'COMMENT', text: 'Too dark.', originalText: '', blockId: 'image', startOffset: 0, endOffset: 0, createdA: 1 } as never, null);
+  expect(await removeUnsaved('removed')).toBe(true);
+  await render(truth);
+  pick('Yes, tonight');
+  await until(() => picks === 1 && !send().disabled, 'the saved pick');
+  act(() => send().click());
+  await until(() => replies.length === 1 && !sending(), 'the reply');
+
+  await until(() => prompt() === CHANGE, 'the next card');
+  waiting = ['removed', 'kept'];
+  pick('Yes, keep it there');
+  await until(() => picks === 2 && !send().disabled, 'the second pick');
+  act(() => send().click());
+  await wait(300);
+  expect(replies).toHaveLength(1);
 });

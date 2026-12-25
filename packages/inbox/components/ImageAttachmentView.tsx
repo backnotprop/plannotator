@@ -27,10 +27,11 @@ import { useAskAgain } from '../askAgain';
 import { InboxComposerField } from './ComposerField';
 import { isImagePin, parseImageRegion } from '@plannotator/core/image-region';
 import type { ZoomSize, ZoomViewport } from '@plannotator/ui/components/imageZoom';
+import { whenIdle } from '../fileStage';
 import { lazyPart, usePartReady } from '../lazyParts';
 import { CommentPinIcon } from '@plannotator/ui/components/CommentPinIcon';
 
-/** The pins and boxes on the picture, loaded on its first use (or a picture that has one), drawn at once when in. */
+/** The pins and boxes on the picture, fetched while idle once a picture shows, or on first use, and drawn at once when in. */
 const Boxes = lazyPart(() => import('./imageBoxes'));
 
 /** A fresh annotation id. */
@@ -121,7 +122,7 @@ export function ImageAttachmentView({
   selectedId: string | null;
   readOnly: boolean;
   /** `row`: a press of the row's own box (its comment may wait for another computer: heldRowComment.ts). */
-  onSave: (annotation: Annotation, row?: RowSave) => Promise<boolean>;
+  onSave: (annotation: Annotation, row?: RowSave) => Promise<boolean | 'not-saved'>;
   onError: (message: string) => void;
   /** Fit or Actual size when it opens (the pane's memory of this file). */
   initialFit?: 'fit' | 'actual';
@@ -164,7 +165,7 @@ export function ImageAttachmentView({
   const waiting = useRowDraft(() => {
     const files = commentFiles.kept();
     const late = commentFiles.flying();
-    return readOnly || (sentWords.current === text && files.length === 0 && late.length === 0) ? null : { kind: 'row', text, markup, files, late };
+    return readOnly || (sentWords.current === text && files.length === 0 && late.length === 0) ? null : { kind: 'row', text, markup, box: boxPending, files, late };
   });
   // A comment of this row on its way to another computer is back in it after a reload too.
   const file = fileDraftKey(attachment.id, version === 'sent' ? attachment.sent_sha256 : 'current');
@@ -200,12 +201,15 @@ export function ImageAttachmentView({
   }, [annotating]);
   const [saving, setSaving] = useState(false);
   // The spot tool (approval "image-region-comments", the lightbox's Comment): a click pins a spot, a drag draws a box, and the comment goes there.
-  const [boxing, setBoxing] = useState(false);
+  const startBox = start && 'box' in start ? (start.box ?? null) : null;
+  const [boxing, setBoxing] = useState(startBox !== null);
   const [boxDraft, setBoxDraft] = useState<NaturalBox | null>(null);
-  const [boxPending, setBoxPending] = useState<NaturalBox | null>(null);
+  const [boxPending, setBoxPending] = useState<NaturalBox | null>(startBox);
   const [boxView, setBoxView] = useState<{ view: ZoomViewport; stage: ZoomSize; eased: boolean } | null>(null);
   const boxed = annotations.some((a) => a.imageRegion != null);
   const boxesReady = usePartReady(Boxes, boxing || boxed);
+  const spots = !readOnly && natural !== null;
+  useEffect(() => (spots && !Boxes.isLoaded() ? whenIdle(() => void Boxes.preload().catch(() => {})) : undefined), [spots]);
   const boxingRef = useRef(boxing);
   boxingRef.current = boxing;
   // The stage's viewport, kept without a render until boxes are drawn (every pan and zoom reports one).
@@ -450,7 +454,7 @@ export function ImageAttachmentView({
     setKept(words ? null : { id, image });
     onSelect?.(id);
     // A new comment says so, with Undo; a redraw only replaced the picture (Undo would take the whole comment).
-    if (!redraw) onNotice?.(markupAddedToast(() => removeKept(id)));
+    if (!redraw && ok === true) onNotice?.(markupAddedToast(() => removeKept(id)));
   };
 
   // The comment row: at the image's foot beside the thread, inside the full-screen composer's Comment tab in full screen.
@@ -651,7 +655,7 @@ export function ImageAttachmentView({
               wheelHint={wheelHint}
               onImageLoad={setNatural}
               onImageError={() => setFailed(true)}
-              drawing={boxing && boxesReady}
+              drawing={boxing}
               onDraw={
                 boxing
                   ? (draw) => {

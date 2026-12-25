@@ -8,7 +8,7 @@
  * kind drawn as a row (`sentCommentRecords`); otherwise the reply's feedback is drawn as text, as before, whole.
  * Display only: the stored body and what agents receive never change.
  */
-import { inboxVideoWhen, type InboxAnnotationRecord, type InboxAttachment, type InboxMessageWire } from '@plannotator/core/inbox-types';
+import { inboxCommentPicture, inboxVideoWhen, type InboxAnnotationRecord, type InboxAttachment, type InboxMessageWire } from '@plannotator/core/inbox-types';
 import type { IconName } from '@plannotator/ui/components/inbox-thread/icons';
 import { DEFAULT_QUICK_LABELS } from '@plannotator/ui/utils/quickLabels';
 import { whenTime } from '../format';
@@ -158,8 +158,19 @@ function baseName(path: string): string {
   return path.split(/[\\/]/).pop() || path;
 }
 
+/**
+ * A sent comment's picture by the reply's attachment it became: its upload went with the Send. Two of one name can't be
+ * told apart, so neither is drawn as the other: a file's tile stands for it.
+ */
+function sentPicture(picture: { path: string; file: boolean }, reply: InboxMessageWire | undefined): { path: string; file: boolean } {
+  const upload = inboxCommentPicture(picture.path);
+  if (!upload || !reply || picture.file) return picture;
+  const named = (reply.attachments ?? []).filter((one) => one.name === upload.file);
+  return named.length === 1 ? { path: `${named[0]!.id}/${upload.file}`, file: false } : { ...picture, file: true };
+}
+
 /** One comment's row. `file`: the file it is on, or null for a message's text (or a file gone from the thread). */
-function commentRow(record: InboxSentCommentShown, file: Pick<InboxAttachment, 'id' | 'name' | 'kind'> | null): SentRow {
+function commentRow(record: InboxSentCommentShown, file: Pick<InboxAttachment, 'id' | 'name' | 'kind'> | null, reply: InboxMessageWire | undefined): SentRow {
   const a = record.annotation;
   // Words the files read cut to what a row shows (`shown_cut`) end with an ellipsis, in the row and its Tip.
   const ellipsis = (text: string, cut: boolean | undefined) => (cut && text ? `${text}…` : text);
@@ -170,7 +181,7 @@ function commentRow(record: InboxSentCommentShown, file: Pick<InboxAttachment, '
   const whole = label ? '' : deletion ? MESSAGE_DELETION.heading : text;
   const pictures = (Array.isArray(a.images) ? (a.images as { path?: unknown; kind?: unknown }[]) : [])
     .filter((image): image is { path: string; kind?: unknown } => typeof image?.path === 'string' && image.path !== '')
-    .map((image) => ({ path: image.path, file: image.kind === 'file' }));
+    .map((image) => sentPicture({ path: image.path, file: image.kind === 'file' }, reply));
   const base = { id: record.id, label, words: oneLine(whole), whole, muted: deletion, ...(pictures.length > 0 ? { pictures } : {}) };
   if (record.message) {
     // A cut selection is still found by its start in the message.
@@ -229,7 +240,7 @@ export function commentGroups(records: readonly InboxAnnotationRecord[], message
         return index < 0 ? Number.MAX_SAFE_INTEGER : index;
       };
       const sorted = body ? list.map((r, i) => ({ r, i, at: place(r) })).sort((x, y) => x.at - y.at || x.i - y.i).map((x) => x.r) : list;
-      const rows = sorted.map((r) => commentRow(r, r.message ? null : (files.find((f) => f.id === r.attachment_id) ?? null)));
+      const rows = sorted.map((r) => commentRow(r, r.message ? null : (files.find((f) => f.id === r.attachment_id) ?? null), r.sent_reply_id ? byId.get(r.sent_reply_id) : undefined));
       if (!group.id.startsWith('a:')) return { ...group, rows };
       // A file's name is said once: a lone comment on the whole file is one row that names it; otherwise the heading
       // names it and a row says only where on the file it is (a moment, quoted words), or nothing more.
