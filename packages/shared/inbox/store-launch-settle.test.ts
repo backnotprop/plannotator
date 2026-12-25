@@ -70,3 +70,26 @@ test("one taken back while it started never goes; one written for another sessio
   expect(waiting()).toEqual([root.id]);
   expect(store.pendingReplies("ses_other").map((m) => m.id)).toEqual([other.id]);
 });
+
+test("a new session in place of one whose conversation was lost: what waits moves to it in order, a coordinator's words too, and the old id is kept", () => {
+  const { dir, store, root } = starting();
+  store.settleLaunch(root.id, { to: SESSION, session_ref: "ref" });
+  store.recordDelivery(root.id, SESSION);
+  const NEW = { host: "claude-code", session: "ses_new" };
+  const wrote = store.sendMessage({ author: { kind: "agent", host: "claude-code", name: "Claude Code", session: SESSION.session }, body: "Done.", reply_to: root.id, idempotency_key: "done", wakes: true } as never).message;
+  const plain = store.sendReply(wrote.id, { words: "And the logout test.", idempotency_key: "plain" }).reply;
+  const told = store.tellAsCoordinator(root.id, { body: "Use the new fixture.", to: SESSION, coordinator_note: NOTE })!;
+  const last = store.sendReply(wrote.id, { words: "Then stop.", idempotency_key: "last" }).reply;
+  // One on its way to the old one holds all after it.
+  store.handover.hand(told, SESSION.session, "test");
+  store.settleLaunch(root.id, { to: NEW, session_ref: "new", lost: true });
+  expect(store.pendingReplies(NEW.session).map((m) => m.id)).toEqual([plain.id]);
+  store.handover.giveBack(told.id, SESSION.session);
+  store.moveFromLost(root.id);
+  const again = InboxStore.open(dir);
+  expect(again.pendingReplies(NEW.session).map((m) => m.id)).toEqual([plain.id, told.id, last.id]);
+  expect(again.pendingReplies(SESSION.session)).toEqual([]);
+  expect(again.message(root.id)!.launch!.lost_sessions).toEqual([SESSION.session]);
+  expect(again.startedOverFor(again.message(told.id)!)?.id).toBe(root.id);
+  expect(again.threadOwner(root.id)?.session).toBe(NEW.session);
+});

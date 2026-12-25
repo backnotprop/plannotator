@@ -94,9 +94,15 @@ export function createStartRetries(options: { launchDir: (id: string) => string;
     /** It failed; the pause runs from now. Answers whether the reason is another than the last one, so a log says each once. */
     failed(id: string, text: string, how: StartFailure = "passes"): boolean {
       const before = of(id);
-      const lasting = how === "lasts" || (how === "lost" && before?.lost === true);
-      if (before) keep(id, { for: before.for, tries: before.tries, text, ...(lasting ? { lasting: true as const } : {}), ...(how === "lost" ? { lost: true as const } : {}) });
+      if (before) keep(id, { for: before.for, tries: before.tries, text, ...(how === "lasts" ? { lasting: true as const } : {}), ...(how === "lost" ? { lost: true as const } : {}) });
       return before?.text !== text;
+    },
+    /** Its conversation was there after all. */
+    found(id: string): void {
+      const one = of(id);
+      if (!one?.lost) return;
+      const { lost: _lost, ...rest } = one;
+      save(id, rest);
     },
     /** A boat account was linked: each is tried now, one after the other. */
     linked(ids: readonly string[]): void {

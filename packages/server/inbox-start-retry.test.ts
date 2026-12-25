@@ -66,18 +66,18 @@ test("a failure no pause mends is never due, also after a restart, until its acc
   expect([retries.due("a"), retries.due("b")]).toEqual([true, false]);
 });
 
-test("a conversation not found is believed at the second try in a row, also over a restart; another failure between them starts it over", () => {
-  const { clock, inbox } = world();
-  let retries = inbox();
-  const tries = (...hows: ("lost" | "passes")[]) =>
-    hows.map((how) => {
-      retries.begins("a", "msg_1");
-      retries.failed("a", how, how);
-      retries = inbox();
-      clock.at += 2 * START_RETRY_MAX_MS;
-      return retries.due("a");
-    });
-  expect(tries("lost", "passes", "lost", "lost")).toEqual([true, true, true, false]);
+test("a conversation not found is remembered over a restart until another failure, or until it was there", () => {
+  const { inbox } = world();
+  const first = inbox();
+  first.begins("a", "msg_1");
+  first.failed("a", "none", "lost");
+  first.begins("a", "msg_1");
+  expect(inbox().of("a")!.lost).toBe(true);
+  first.found("a");
+  expect(inbox().of("a")!.lost).toBeUndefined();
+  first.failed("a", "none", "lost");
+  first.failed("a", "late", "passes");
+  expect(inbox().of("a")!.lost).toBeUndefined();
 });
 
 test("a clock set back never makes a pause longer than an hour", () => {

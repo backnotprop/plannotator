@@ -243,6 +243,7 @@ import {
   INBOX_BRIDGE_POLL_MAX_MS,
   INBOX_BRIDGE_POLL_PATH,
   inboxHandedAwayLine,
+  inboxHandoffLine,
   inboxReaskItemsOf,
   INBOX_MAX_REQUEST_BYTES,
   INBOX_REMOVED_ACTION,
@@ -6464,7 +6465,9 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
     // More words in a thread the person started, handed to a session that has
     // seen nothing of it (the person moved them there): read the thread first.
     const continues = store.continuesThread(reply);
-    const launchedWake = inboxLaunchedWakeOf(reply);
+    // A new session in place of one whose conversation was lost: its first words say what that one's first did.
+    const startedOver = store.startedOverFor(reply);
+    const launchedWake = inboxLaunchedWakeOf(reply) ?? (startedOver ? inboxLaunchedWakeOf(startedOver) : null);
     const forAgent = inboxBodyForAgent(reply, store.reviewBatchOf(reply), store.reviewAnchorAbove(reply));
     // A coordinator's message (experimental `coordinator`): a notice saying whose words they are (coordinator-words.ts).
     const fromCoordinator = coordinatorWakeOf(reply, forAgent, hostAgentName(reply.coordinator_note?.host, "an agent"), launchedWake);
@@ -6487,7 +6490,7 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
       thread_id: reply.thread_id,
       reply_to: reply.reply_to,
       subject,
-      body: [fromCoordinator?.body ?? forAgent, recap, only].filter(Boolean).join("\n\n"),
+      body: [fromCoordinator?.body ?? forAgent, startedOver && (fromCoordinator || (!continues && !redirected)) ? inboxHandoffLine(hostAgentName(startedOver.to?.host), reply.id) : null, recap, only].filter(Boolean).join("\n\n"),
       url: threadPageUrl(reply.thread_id),
       ...(redirected ? { redirected_from: redirected } : {}),
       // A thread the person started: the wake says so (INBOX_NEW_THREAD_INSTRUCTION).
