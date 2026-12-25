@@ -38,7 +38,7 @@ import { applyStreamRecord, outboxDelivered, staleMachineRecord } from './data/a
 import { rereadFilesSentElsewhere, threadFilesCanMove } from './data/queries/files';
 import { hearMachines } from './data/machineStates';
 import { useRowWrites, type RowDrawing } from './data/actions/rows';
-import { keepSavedQuestions } from './data/actions/picks';
+import { keepSavedQuestions, useKeptPicks } from './data/actions/picks';
 import { useSettingsSaves } from './data/actions/settings';
 import { useListShown } from './app/useListView';
 import { escapeOnPage } from './app/reviewsEscape';
@@ -5970,8 +5970,8 @@ function Inbox() {
 }
 
 export function InboxApp() {
-  // The window's one cache (data/client.ts): threads by id, the writes on their way.
-  const queryClient = useInboxQueryClient();
+  const queryClient = useInboxQueryClient(); // The window's one cache (data/client.ts): threads by id, the writes on their way.
+  useKeptPicks(queryClient);
   return (
     <QueryClientProvider client={queryClient}>
       <ThemeProvider defaultTheme="system">
