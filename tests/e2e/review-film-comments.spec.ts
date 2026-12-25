@@ -73,7 +73,9 @@ test('a comment from before spots keeps its moment and words beside a new one on
     });
     const page = await context.newPage();
     const shoot = async (name: string) => {
-      if (shots) await page.screenshot({ path: join(shots, `${name}.png`) });
+      if (!shots) return;
+      await page.waitForTimeout(700);
+      await page.screenshot({ path: join(shots, `${name}.png`) });
     };
     const openArtifacts = () => page.getByRole('navigation', { name: 'Review views' }).getByRole('button', { name: /Artifacts/ }).click({ timeout: 30_000 });
     await page.goto(session.url);
@@ -82,7 +84,7 @@ test('a comment from before spots keeps its moment and words beside a new one on
     const artifactId = (await row.getAttribute('data-artifact-row'))!;
 
     const old = {
-      id: 'before-spots', blockId: '', startOffset: 0, endOffset: 0, type: 'GLOBAL_COMMENT', text: 'The bar stops here.', originalText: '', createdA: 1, prUrl: PR,
+      id: 'before-spots', blockId: '', startOffset: 0, endOffset: 0, type: 'GLOBAL_COMMENT', text: 'The bar stops here.', originalText: '', createdA: Date.now() - 7_200_000, prUrl: PR,
       artifact: { artifactId, artifactName: 'checkout-retry.webm', artifactUrl: CLIP, artifactKind: 'video', sourceUrl: PR, anchor: { kind: 'video', timestamp: 3.4 } },
     };
     const kept = await context.request.post(new URL('/api/draft', session.url).href, { data: { codeAnnotations: [], descriptionAnnotations: [old], commentAnnotations: [], draftGeneration: 1, ts: Date.now() } });
@@ -94,9 +96,14 @@ test('a comment from before spots keeps its moment and words beside a new one on
 
     const video = viewer(page).locator('video').first();
     await expect.poll(() => video.evaluate((v: HTMLVideoElement) => v.readyState), { timeout: 30_000 }).toBeGreaterThan(1);
+    const still = () => expect.poll(() => video.evaluate((v: HTMLVideoElement) => !v.seeking)).toBe(true);
+    const seek = async (to: number) => {
+      await video.evaluate((v: HTMLVideoElement, t) => void (v.currentTime = t), to);
+      await still();
+    };
+    await seek(0.6);
     await shoot('1-open');
-    await video.evaluate((v: HTMLVideoElement) => void (v.currentTime = 1.2));
-    await expect.poll(() => video.evaluate((v: HTMLVideoElement) => !v.seeking)).toBe(true);
+    await seek(1.2);
     await viewer(page).getByRole('button', { name: 'Comment', exact: true }).click();
     const box = (await viewer(page).locator('[data-video-film]').boundingBox())!;
     await page.mouse.click(box.x + box.width * 0.25, box.y + box.height * 0.4);
@@ -120,6 +127,7 @@ test('a comment from before spots keeps its moment and words beside a new one on
     if (!(await card.isVisible())) await page.keyboard.press('ControlOrMeta+.');
     await card.click();
     await expect.poll(() => video.evaluate((v: HTMLVideoElement) => v.currentTime), { timeout: 30_000 }).toBeCloseTo(3.4, 1);
+    await still();
     const cards = viewer(page).locator('[data-region-drawer]');
     await expect(cards).toContainText('The bar stops here.');
     await expect(cards).toContainText('Say how long the wait is.');
