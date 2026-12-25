@@ -37,7 +37,7 @@ export interface InboxEventWindow {
   origin: string;
 }
 
-export const INBOX_EVENT_FRAMES = ['hello', 'record', 'status', 'reach', 'deliveries', 'drafts', 'ask', 'pins', 'pulls-hidden', 'priority', 'artifact-pins', 'tags', 'show', 'snoozes', 'thread-pulls', 'runs', 'run-steps', 'subagents', 'ships', 'coordinators', 'rules', 'super-counts', 'rows', 'sound', 'sidebar', 'show-archived', 'agent-faces', 'reactions', 'capabilities', 'tailscale', 'machine', 'machines', 'cards', 'outbox', 'grid-seen', 'spaces', 'canvas', 'canvas-job', 'heartbeat', 'later'] as const;
+export const INBOX_EVENT_FRAMES = ['hello', 'record', 'status', 'reach', 'deliveries', 'drafts', 'ask', 'pins', 'pulls-hidden', 'priority', 'artifact-pins', 'tags', 'show', 'snoozes', 'thread-pulls', 'runs', 'run-steps', 'subagents', 'ships', 'coordinators', 'rules', 'super-counts', 'rows', 'sound', 'sidebar', 'show-archived', 'thread-visibility', 'agent-faces', 'reactions', 'capabilities', 'tailscale', 'machine', 'machines', 'cards', 'outbox', 'grid-seen', 'spaces', 'canvas', 'canvas-job', 'heartbeat', 'later'] as const;
 export type InboxEventFrameName = (typeof INBOX_EVENT_FRAMES)[number];
 export interface InboxEventFrame {
   /** `lost`: this stream's connection dropped; its next `hello` says it is back. */
@@ -82,6 +82,7 @@ export interface InboxEventHandlers {
   onSidebar?: (sidebar: unknown, rev: unknown) => void;
   /** The list's "Show archived" was saved here, in another window or on a linked machine: `{ on, rev }`. */
   onShowArchived?: (value: unknown) => void;
+  onThreadVisibility?: (value: unknown) => void;
   onAgentFaces?: (data: unknown) => void;
   onReactions?: (reactions: unknown, rev: unknown) => void;
   onCapabilities?: (capabilities: { board?: { on: boolean }; decision_mode?: { on: boolean }; steps?: { on: boolean }; float_drafts?: { on: boolean }; mark_read_warning?: { on: boolean }; straight_in?: { on: boolean }; split_view?: { on: boolean }; thread_ticks?: { on: boolean }; code_review?: { on: boolean }; full_inbox?: { on: boolean; chosen?: true }; system?: { on: boolean }; chapter_diagrams?: { on: boolean }; scheduled_threads?: { on: boolean }; experimental?: InboxExperimentalSettings; canvas?: { on: boolean } }) => void;
@@ -258,6 +259,9 @@ export function dispatchInboxFrame(frame: InboxEventFrame, handlers: InboxEventH
         handlers.onSidebar?.(data.sidebar, data.rev);
       } catch {
       }
+      return;
+    case 'thread-visibility':
+      try { handlers.onThreadVisibility?.(JSON.parse(frame.data)); } catch {}
       return;
     case 'show-archived':
       try {

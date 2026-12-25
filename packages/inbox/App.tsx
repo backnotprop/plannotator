@@ -193,6 +193,7 @@ import { openSnoozeMenu } from './snoozeIntroTry';
 import { adoptSavedRows, hearRowsEvent, listLookReadMark, readListLook, writeListLookOptions } from './listLook';
 import { adoptSavedSidebar, hearSidebarEvent, sidebarLayoutReadMark, useSidebarCustomizerOpen } from './sidebarLayout';
 import { adoptShowArchived } from './showArchived';
+import { mergeThreadVisibility, readThreadVisibility, threadVisibilityChoices, type ThreadKind, type ThreadVisibilityState } from '@plannotator/core/inbox-thread-visibility';
 import { useArchivedGroup } from './data/actions/archivedGroup';
 import { sidebarTipDue, useSidebarTip } from './sidebarTip';
 import { heldTipDue, straightInRead, useHeldTipHost, useNoticeWithHeldTip } from './app/heldTip';
@@ -408,6 +409,12 @@ function Inbox() {
     });
   }, []);
   const [settings, setSettings] = useState<SettingsModel | null>(null);
+  const [threadVisibility, setThreadVisibility] = useState<ThreadVisibilityState | null>(null);
+  const visibleThreadKinds = useMemo(() => threadVisibility === null ? null : threadVisibilityChoices(threadVisibility), [threadVisibility]);
+  const adoptVisibility = useCallback((value: unknown) => {
+    if (!value || typeof value !== 'object' || Array.isArray(value)) return;
+    setThreadVisibility(held => mergeThreadVisibility(held ?? {}, readThreadVisibility(value)));
+  }, []);
   /** The thread panes (panes/model.ts): the address names the active pane's thread. A second opens beside (panes/beside.ts). */
   const routed = useRoutePanes(route.thread ?? null, route.page === 'inbox', splitViewOn(settings), (thread, replace) => writeRoute(paneRoute(routeRef.current, thread), { replace }));
   // A known chat owns the full workspace while opening. Only its landed transcript
@@ -1035,6 +1042,7 @@ function Inbox() {
       adoptSavedRows(next.rows, next.rows_rev, mark);
       adoptSavedSidebar(next.sidebar, next.sidebar_rev, sidebarMark);
       adoptShowArchived(next.show_archived);
+      adoptVisibility(next.thread_visibility);
       adoptSavedReviewSettings(next);
       // The name on the person's comments on the PR page and the review, as plan and code review read it; nothing posted
       // carries it. Only with Code review on: off, every comment reads as on main.
@@ -1626,6 +1634,7 @@ function Inbox() {
         onSound: sound.hear,
         onSidebar: (sidebar, rev) => hearSidebarEvent(sidebar, rev, () => void refreshSettings()),
         onShowArchived: adoptShowArchived,
+        onThreadVisibility: adoptVisibility,
         // An agent icon's face was saved (here, another window, a phone): every icon of that agent redraws at once.
         // A linked machine's agent's face or name changed there: its list brings it.
         onAgentFaces: (data) => {
@@ -2528,6 +2537,10 @@ function Inbox() {
    * machine takes it, and says so, without the warning.
    */
   const showError = (cause: unknown) => showToast(errorToast(cause, 'The thread did not change.'));
+  const setThreadKind = async (kind: ThreadKind, on: boolean) => {
+    try { adoptVisibility((await inboxApi.saveThreadVisibility(kind, on)).thread_visibility); }
+    catch (cause) { showToast(errorToast(cause, 'The list preference did not change.')); }
+  };
   // A pin held for a linked machine says so with the clock, as a held star does; one refused is taken back and says why.
   useEffect(() => { const held = sayArtifactPin((cause) => showToast(errorToast(cause, 'The pin did not change.', { gone: 'This file is no longer in its thread. The pin did not change.', plain: true }))); const marks = sayArtifactMarks((toast) => showToast(toast), (cause, words) => showToast(errorToast(cause, words?.fallback ?? 'The thread did not change.', { gone: words?.gone, plain: true }))); return () => (held(), marks()); });
   // A tray change the server refused (approval "inbox-reaction-tray"): already taken back on screen; the toast says why.
@@ -5173,6 +5186,7 @@ function Inbox() {
           threadPanel={phone ? undefined : { on: threadPanelOn, onChange: setThreadPanelOn }}
           onCustomizeRows={() => go({ page: 'settings', project: null, thread: null, section: 'rows' })}
           archived={archivedHost}
+          threadVisibility={visibleThreadKinds !== null ? { visible: visibleThreadKinds, set: setThreadKind } : undefined}
           selectedThreadId={route.thread}
           lit={lit}
           notice={listNotice}
