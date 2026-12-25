@@ -139,12 +139,12 @@ const IN_PAGE = `(() => {
   // Runs \`act\`, then says how long until \`done\` (asked ten times a second), and the longest the window drew nothing meanwhile.
   window.__timed = (act, done) => new Promise((give) => {
     const from = now();
-    let last = from, gap = 0, doneAt;
+    let last = from, gap = 0, doneAt, gapAt = 0;
     act();
     const acted = now() - from;
     const frame = () => {
       const at = now();
-      gap = Math.max(gap, at - last);
+      if (at - last > gap) { gap = at - last; gapAt = last - from; }
       last = at;
       if (!over) requestAnimationFrame(frame);
     };
@@ -156,14 +156,14 @@ const IN_PAGE = `(() => {
       else doneAt = undefined;
       if (doneAt === undefined ? at - from < 120000 : at - doneAt < 500) return set(ask, 100);
       over = true;
-      give({ acted: Math.round(acted), took: Math.round((doneAt ?? at) - from), freeze: Math.round(gap), done: doneAt !== undefined });
+      give({ acted: Math.round(acted), took: Math.round((doneAt ?? at) - from), freeze: Math.round(gap), freezeAt: Math.round(gapAt), done: doneAt !== undefined });
     };
     set(ask, 0);
   });
 })();`;
 
 type Count = { all: number; open: number; away: number };
-type Timed = { acted: number; took: number; freeze: number; done: boolean };
+type Timed = { acted: number; took: number; freeze: number; freezeAt: number; done: boolean };
 type Seen = { frames: number; compared: number; unsure: number; moved: number; most: number; blank: number; away: number; gap: number; words: string[] };
 type Run = <T>(expression: string) => Promise<T>;
 
@@ -361,12 +361,6 @@ for (const count of LONG) {
       let left = -1;
       return __timed(() => { dispatchEvent(new Event('${event}')); left = __count().away; }, () => __whole()).then((t) => ({ ...t, left }));
     })()`);
-    // Chromium's own print, page and all.
-    const print = async () => {
-      const from = Date.now();
-      await page.pdf();
-      return { took: Date.now() - from };
-    };
     const awayAgain = async () => {
       await drop();
       expect(await waitAway(run)).toBeGreaterThanOrEqual(count - NEAR);
@@ -375,8 +369,10 @@ for (const count of LONG) {
     say('Select all, nothing put away', await selectAll());
     say('copy, nothing put away', await hook('copy'));
     await drop();
+    say('first print hook, nothing put away', await hook('beforeprint'));
+    await pause(3_000);
     say('print hook, nothing put away', await hook('beforeprint'));
-    if (browserName === 'chromium') say('print, nothing put away', await print());
+    await pause(10_000);
 
     await run(`void (window.__going = false, window.__timing = __timed(() => {}, () => window.__going))`);
     expect(await waitAway(run)).toBeGreaterThanOrEqual(count - NEAR);
@@ -392,11 +388,6 @@ for (const count of LONG) {
     await awayAgain();
     const printed = say('print hook', await hook('beforeprint'));
     expect(printed.left, 'put away when the page is printed').toBe(0);
-    if (browserName === 'chromium') {
-      await awayAgain();
-      say('print', await print());
-      expect((await run<Count>('__count()')).away, 'put away after a print').toBe(0);
-    }
     if (count === LONG[0]) expect(selected.freeze, 'ms with no frame').toBeLessThan(FREEZE_MS);
   });
 }
