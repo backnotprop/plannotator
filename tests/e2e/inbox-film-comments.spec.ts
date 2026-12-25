@@ -153,7 +153,7 @@ for (const where of ['its own computer', 'a linked computer'] as const) {
       await page.screenshot({ path: join(folder, name) });
       await page.close();
     };
-    for (const [name, color] of [['a.png', '#a33'], ['b.png', '#3a3'], ['c.png', '#33a']] as const) await paint(name, color);
+    for (const [name, color] of [['a.png', '#a33'], ['b.png', '#3a3'], ['c.png', '#33a'], ['d.png', '#a3a']] as const) await paint(name, color);
     type Sent = { thread_id: string; message_id: string; attachments: { id: string; name: string; sent_sha256?: string }[] };
     const sent = (await claude.send({ project_path: folder, subject: 'Files', thread: `files ${where}`, body: 'Look.', attachments: ['a.png', 'b.png', 'clip.webm'] })) as Sent;
     const idOf = (name: string) => sent.attachments.find((one) => one.name === name)!.id;
@@ -243,6 +243,22 @@ for (const where of ['its own computer', 'a linked computer'] as const) {
     expect(body).toMatch(/0:03[^\n]*pinned 25% from the left, 40% from the top/);
     for (const text of ['About B', 'Half a thought', 'Too dark']) expect(body.split(text)).toHaveLength(2);
     expect(body).toMatch(/clip at 0:03, marked up/);
+
+    // Approve is for the version on screen, also when a newer one came meanwhile.
+    const asked = (await claude.send({ project_path: folder, reply_to: sent.message_id, body: 'And this one.', approval: 'd.png' })) as Sent;
+    await openTile('d.png');
+    await start(0.5, 0.5, 'Hm');
+    const before = await picture.getAttribute('src');
+    await paint('d.png', '#fff');
+    await claude.send({ project_path: folder, reply_to: asked.message_id, body: 'D again.', attachments: ['d.png'] });
+    await expect(count).toHaveCount(0, { timeout: 40_000 });
+    await page.keyboard.press('Escape');
+    await expect(words(page)).toHaveCount(0);
+    expect(await picture.getAttribute('src')).toBe(before);
+    const went = page.waitForRequest((request) => (request.postData() ?? '').includes('attachment_verdict'));
+    await viewer(page).locator('[data-lightbox-verdict]').getByRole('button', { name: 'Approve' }).first().click();
+    const { attachment_verdict } = (await went).postDataJSON() as { attachment_verdict: { attachment_id: string; sha256: string } };
+    expect(before).toContain(attachment_verdict.sha256);
     expect(errors).toEqual([]);
     await context.close();
   });

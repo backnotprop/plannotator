@@ -24,11 +24,16 @@ const smallOf = (id: string) => () => [...document.querySelectorAll(`[data-media
 
 const NONE: readonly InboxAnnotationRecord[] = [];
 
-function Verdict({ file, host }: { file: InboxAttachmentState; host: MediaHost }) {
+/** The bytes the viewer shows of a file. */
+const shownSha = (file: InboxAttachmentState): string => (readableVersion(file) === 'sent' ? file.sent_sha256 : (file.current?.sha256 ?? file.sent_sha256));
+
+/** `sha`: what is on screen, which is what the person decides on, also once the file is another. */
+function Verdict({ file, sha, host }: { file: InboxAttachmentState; sha: string; host: MediaHost }) {
   const { model } = useThreadAttachments(host.threadId, null, 0);
   const files = model ?? shownThreadFiles(host.threadId);
   const records = useThreadComments(host.threadId, files?.annotations ?? NONE);
-  const now = files?.attachments.find((one) => one.id === file.id) ?? file;
+  const live = files?.attachments.find((one) => one.id === file.id) ?? file;
+  const now = live.current && live.current.sha256 !== sha ? { ...live, current: { ...live.current, sha256: sha } } : live;
   return <AttachmentApproval thread={host.threadId} attachment={now} version={readableVersion(now)} view={null} records={records} projectRoot={host.projectRoot} readOnly={host.readOnly(now)} phone={useIsMobile()} />;
 }
 
@@ -44,8 +49,8 @@ function pictureOf(file: InboxAttachmentState, host: MediaHost, source: InboxFil
     size: !film && !file.changed_since_sent && file.width && file.height ? { width: file.width, height: file.height } : undefined,
     open,
     download: source.downloadUrl(file, version),
-    file: host.readOnly(file) && !over ? undefined : { ...pictureFile({ id: file.id, name: file.name, ref: file.name }, host.threadId), sent: version === 'sent', sha: version === 'sent' ? file.sent_sha256 : (file.current?.sha256 ?? file.sent_sha256), readOnly: over },
-    verdict: file.approval ? <Verdict key={file.id} file={file} host={host} /> : undefined,
+    file: host.readOnly(file) && !over ? undefined : { ...pictureFile({ id: file.id, name: file.name, ref: file.name }, host.threadId), sent: version === 'sent', sha: shownSha(file), readOnly: over },
+    verdict: file.approval ? <Verdict key={file.id} file={file} sha={shownSha(file)} host={host} /> : undefined,
   };
 }
 
