@@ -280,7 +280,7 @@ export const INBOX_DEFAULT_TOOLS: readonly InboxToolInfo[] = [
           ]
         },
         "priority_list": {
-          "description": "`true` reads the Priority list instead, every project and linked computer, in order, each with its agent's reasons, what it blocks and what blocks it: by urgency, how much it blocks, and how long it has waited.",
+          "description": "`true` reads the Priority list instead, every project and linked computer, in order, each with its agent's reasons, what it blocks and what blocks it: by urgency, how much it blocks, and how long it has waited. One the person added themselves says so: rank it when you know why it matters.",
           "type": "boolean"
         },
         "agent_session": {

@@ -3317,8 +3317,8 @@ export interface InboxPriorityEntry {
 }
 
 /**
- * What the priority route answers, and what its Undo writes back: when the person cleared the thread's ranking
- * (`off_at`) as it was before the write, null meaning never. `at` was the mark's time: null, and read by older ones only.
+ * What the priority route answers, and what its Undo writes back: when the person added the thread to Priority (`at`)
+ * and when they took it out (`off_at`), as they were before the write; null: they did not.
  */
 export interface InboxPriorityBefore {
   at: string | null;
@@ -3353,7 +3353,7 @@ export interface InboxPriorityItem {
   owner?: string;
 }
 
-/** One place in the ranked list. `why` and `urgency` are null only on a marked thread from a computer before 0.29.54. */
+/** One place in the ranked list. `why` and `urgency` are null on a thread only the person added, and on a mark from a computer before 0.29.54. */
 export interface InboxRankedThread {
   thread_id: string;
   name: string;
@@ -3364,6 +3364,8 @@ export interface InboxRankedThread {
   blocks: string[];
   blocked_by: string[];
   by?: InboxLineBy;
+  /** When the person added it. */
+  added?: string;
 }
 
 export interface InboxListSection {
@@ -5010,6 +5012,8 @@ export const INBOX_DRAFT_PASTED_LEAD_MAX = 2;
  * agent's item as the person's own Priority, so it is sent none.
  * `ranking`: its list says the Priority ranking of its threads (`ranking`); a re-rank there keeps
  * what it leaves out, and an agent's `off` leaves another's item.
+ * `priority-add`: it keeps the person's own adds to Priority (`threads/:id/priority` with `priority: true`). One before
+ * it pins the thread, or does nothing.
  * `subagents`: its door answers a linked machine's window a thread's Claude Code subagents (`threads/:id/subagents`),
  * and its stream says `subagents` when a thread's moved (docs/agent-guides/inbox-subagents.md). While its own switch is
  * off the door answers 404 and nothing is said.
@@ -5026,7 +5030,7 @@ export const INBOX_DRAFT_PASTED_LEAD_MAX = 2;
  * `pulls-by`: it records a command's Add PR or Remove on a thread (`threads/:id/pulls` with `by`) as that agent's, never
  * the person's. An older one would store it as the person's, so a command refuses it.
  */
-export const INBOX_LINKED_MARKS = ["star", "priority", "agent-face", "agent-name", "take-back", "tags", "cards", "pulls", "tag-colours", "file-refs", "tidy", "combine", "pulls-looked", "branches", "project-tags", "agent-read", "agent-search", "combine-across", "remove-agent", "artifact-pins", "routines", "capabilities", "capability-note", "ships", "tag-across", "capability-set", "link-through", "linked-reads", "reply-drafts", "decisions", "decided", "answered-in-reply", "canvas", "thread-name", "unread-ends-read", "card-priority", "agent-rename", "cards-move", "plan-decisions", "coordinators", "cloud-move", "run-steps", "rules", "cloud-linked", "side-chat", "artifact-thumbnails", "artifact-previews", "super", "subagents", "subagents-placed", "looks", "looks-seen", "approvals", "project-writes", "command-by", "agent-command", "pulls-by", "send-later", "artifact-marks", "priority-items", "ranking", "card-create", "card-take"] as const;
+export const INBOX_LINKED_MARKS = ["star", "priority", "agent-face", "agent-name", "take-back", "tags", "cards", "pulls", "tag-colours", "file-refs", "tidy", "combine", "pulls-looked", "branches", "project-tags", "agent-read", "agent-search", "combine-across", "remove-agent", "artifact-pins", "routines", "capabilities", "capability-note", "ships", "tag-across", "capability-set", "link-through", "linked-reads", "reply-drafts", "decisions", "decided", "answered-in-reply", "canvas", "thread-name", "unread-ends-read", "card-priority", "agent-rename", "cards-move", "plan-decisions", "coordinators", "cloud-move", "run-steps", "rules", "cloud-linked", "side-chat", "artifact-thumbnails", "artifact-previews", "super", "subagents", "subagents-placed", "looks", "looks-seen", "approvals", "project-writes", "command-by", "agent-command", "pulls-by", "send-later", "artifact-marks", "priority-items", "ranking", "priority-add", "card-create", "card-take"] as const;
 export type InboxLinkedMark = (typeof INBOX_LINKED_MARKS)[number];
 /** The mark of an Inbox whose door serves a linked machine's window its reads (`linked-reads` above). */
 export const INBOX_LINKED_READS_MARK: InboxLinkedMark = "linked-reads";

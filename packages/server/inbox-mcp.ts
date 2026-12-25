@@ -1268,6 +1268,8 @@ export async function sendAgentMessage(
       ...(result.naming && result.naming.status !== "named" ? { name_this_thread: true } : {}),
       /** The thread's Priority after this send (inbox-mcp-priority.ts): absent when it passed no `priority`. */
       ...(listed.priority !== null ? { priority: listed.priority } : {}),
+      /** Its item taken back, the thread stays in Priority: the person added it. */
+      ...(listed.added ? { stays_added_by_person: true } : {}),
       /** The words themselves: Claude Code shows its model the structured result alone. */
       ...(notRanked ? { not_ranked: notRanked } : {}),
       /** Images the body shows that the window will not (missing, not an image, too large, hidden, remote). */

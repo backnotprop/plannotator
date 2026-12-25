@@ -101,7 +101,7 @@ describe.skipIf(!hasDom)('the Priority view', () => {
     act(() => writeListFilter({ ...NO_LIST_FILTER, priority: true, projects: ['prj_other'] }));
     draw({ latest: world, shown: world, sort: { epoch: 1, keep: null } });
     expect(rowIds()).toEqual([]);
-    expect(host!.textContent).not.toContain('Nothing ranked here.');
+    expect(host!.textContent).not.toContain('Nothing in Priority.');
     act(() => host!.querySelector<HTMLElement>('[data-list-filter-empty-clear]')!.click());
     expect(rowIds()).toEqual(['wait']);
     expect(host!.querySelector('[data-priority-list]')).not.toBeNull();
@@ -111,9 +111,9 @@ describe.skipIf(!hasDom)('the Priority view', () => {
     const world = model([row('wait', 9), row('holds', 8, 'waiting', { questions: { open: 1, picked: 0, stopped: true, holds_up: ['the deploy'] } })], []);
     draw({ latest: world, shown: world, sort: { epoch: 1, keep: null } });
     expect(rowIds()).toEqual([]);
-    expect(host!.textContent).toContain('Nothing ranked here.');
+    expect(host!.textContent).toContain('Nothing in Priority.');
     act(() => writeListFilter({ ...NO_LIST_FILTER, priority: true, projects: ['prj_other'] }));
-    expect(host!.textContent).toContain('Nothing ranked here.');
+    expect(host!.textContent).toContain('Nothing in Priority.');
     act(() => writeListFilter(NO_LIST_FILTER));
     expect(rowIds()).toEqual(['wait', 'holds']);
   });

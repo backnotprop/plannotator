@@ -47,7 +47,8 @@ describe('bulkToast', () => {
   test('every write made: the count, with Undo by the caller', () => {
     expect(bulkToast('archive', [made('a'), made('b'), made('c')])).toEqual({ icon: 'archive', lead: 'Archived 3 threads', phoneLead: 'Archived 3' });
     expect(bulkToast('read', [made('a')])!.lead).toBe('Marked 1 thread read');
-    expect(bulkToast('priority-remove', [made('a'), made('b')])!.lead).toBe('Cleared the ranking of 2 threads');
+    expect(bulkToast('priority-add', [made('a'), made('b')])!.lead).toBe('Added 2 threads to Priority');
+    expect(bulkToast('priority-remove', [made('a'), made('b')])!.lead).toBe('Removed 2 threads from Priority');
   });
   test('a snooze names its time; writes held for an away machine say when they apply', () => {
     const copy = bulkToast('snooze', [made('a'), made('b', 'Mac mini')], 'Sat 8:00 AM');
@@ -69,7 +70,7 @@ describe('bulkToast', () => {
 
 describe('one Undo', () => {
   /** A host that keeps what it was asked; the list draws nothing (no rows shown). */
-  function harness() {
+  function harness(latest: unknown = null) {
     const toasts: { onUndo?: () => void; lead: string }[] = [];
     const restored: string[] = [];
     const host = {
@@ -77,7 +78,7 @@ describe('one Undo', () => {
       rowWrites: { draw: () => ({ failed: () => {}, done: () => {} }) },
       setShown: () => {},
       shownRef: { current: null },
-      latestRef: { current: null },
+      latestRef: { current: latest },
       routeRef: { current: {} },
       listCovered: () => false,
       armSlide: () => {},
@@ -99,18 +100,39 @@ describe('one Undo', () => {
   }
   const flush = () => new Promise((done) => setTimeout(done, 10));
 
-  test('Clear their ranking sorts Priority again, and so does its Undo, each thread as it was', async () => {
+  test('Remove from Priority sorts Priority again, and so does its Undo, each thread as it was', async () => {
     const { toasts, restored, bulk } = harness();
     const calls: unknown[] = [];
     const real = inboxApi.priority;
     inboxApi.priority = (async (id: string, change: unknown) => (calls.push([id, change]), restored.push('written'), { before: { at: null, off_at: null } })) as typeof inboxApi.priority;
     try {
-      await bulk.clearRanking([row('a'), row('d')] as unknown as InboxListRow[]);
+      await bulk.setPriority([row('a'), row('d')] as unknown as InboxListRow[], false);
       expect(restored).toEqual(['written', 'written', 'sorted']);
       toasts[0]!.onUndo!();
       await flush();
       expect(restored).toEqual(['written', 'written', 'sorted', 'written', 'written', 'sorted']);
       expect(calls.slice(2)).toEqual(['a', 'd'].map((id) => [id, { restore: { at: null, off_at: null } }]));
+    } finally {
+      inboxApi.priority = real;
+    }
+  });
+
+  test('Undo of an Add held for a computer that is away is a Remove, so what was taken out there before stays out; of a held Remove, the add again', async () => {
+    const at = '2026-12-20T10:00:00.000Z';
+    const { toasts, bulk } = harness({ ranking: [{ thread_id: 'a', added: at }] });
+    const calls: unknown[] = [];
+    const real = inboxApi.priority;
+    inboxApi.priority = (async (_id: string, change: unknown) => {
+      calls.push(change);
+      throw held('Mac mini');
+    }) as typeof inboxApi.priority;
+    try {
+      for (const on of [true, false]) {
+        await bulk.setPriority([row('a')], on);
+        toasts.at(-1)!.onUndo!();
+        await flush();
+      }
+      expect(calls).toEqual([true, false, false, { restore: { at, off_at: null } }]);
     } finally {
       inboxApi.priority = real;
     }
@@ -255,7 +277,7 @@ describe('Mark all as read and the picks’ Mark read read each thread as it is 
       rowWrites: { draw: (id: string) => ({ failed: () => void state.failed.push(id), done: () => {} }) },
       setShown,
       shownRef,
-      latestRef: { current: null },
+      latestRef: { current: latest },
       routeRef: { current: {} },
       listCovered: () => false,
       armSlide: () => {},

@@ -2003,7 +2003,7 @@ describe("a star or Priority on a linked machine's thread lives on that machine 
       await waitFor("B's threads on A", async () => JSON.stringify((await list(a.port)).sections).includes(two));
       const view = async () => (((await (await fetch(`${at(a.port)}/api/inbox/machines`)).json()) as Json).machines as Json[]).find((m) => m.id === bId)!;
       expect((await view()).marks).toContain("star");
-      expect((await view()).marks).toContain("priority");
+      expect((await view()).marks).toEqual(expect.arrayContaining(["priority", "priority-add"]));
 
       // Starred from A: one copy, on B. A's answer comes after its list of B was read, so its next read shows the star.
       expect((await forward(a.port, bId, `threads/${one}/pin`, { pinned: true })).status).toBe(200);
@@ -2046,7 +2046,7 @@ describe("a star or Priority on a linked machine's thread lives on that machine 
     }
   }, 120_000);
 
-  test("Clear its ranking on a linked thread is kept on B; an older window's Add there draws nothing; B away, a Clear waits and lands", async () => {
+  test("Add to and Remove from Priority on a linked thread are kept on B and drawn on both; B away, a Remove waits and lands", async () => {
     const dataA = scratch("plannotator-priority-linked-a-");
     const dataB = scratch("plannotator-priority-linked-b-");
     const a = await start(dataA);
@@ -2072,15 +2072,18 @@ describe("a star or Priority on a linked machine's thread lives on that machine 
       const cleared = (id: string) => b.store.priorities().off.some((e) => e.thread_id === id);
       expect((await forward(a.port, bId, `threads/${one}/priority`, { priority: false })).status).toBe(200);
       expect([cleared(one), b.store.ranked(one)]).toEqual([true, false]);
-      const added = await forward(a.port, bId, `threads/${one}/priority`, { priority: true });
-      expect(added.status).toBe(200);
+      const add = await forward(a.port, bId, `threads/${one}/priority`, { priority: true });
+      expect(add.status).toBe(200);
       expect([cleared(one), b.store.ranked(one)]).toEqual([false, true]);
-      expect(b.store.priorities().threads).toEqual([]);
+      expect(b.store.priorities()).toMatchObject({ threads: [], added: [{ thread_id: one }] });
       expect(existsSync(join(dataA, "inbox", "priority.json"))).toBe(false);
+      const added = async (port: number) => ((await list(port)).ranking as Json[]).filter((r) => r.added).map((r) => r.thread_id);
+      await waitFor("the add on A", async () => (await added(a.port)).includes(one));
+      expect(await added(b.port)).toEqual([one]);
       expect(await priorityOn(a.port, one)).toBeNull();
       expect(await priorityOn(b.port, one)).toBeNull();
 
-      // B away: the Clear waits (202, nothing drawn here) and lands when B is back.
+      // B away: the Remove waits (202, nothing drawn here) and lands when B is back.
       await client.close();
       client = null;
       b.stop();
@@ -2088,7 +2091,7 @@ describe("a star or Priority on a linked machine's thread lives on that machine 
       const held = await forward(a.port, bId, `threads/${two}/priority`, { priority: false });
       expect(held.status).toBe(202);
       b = await start(dataB);
-      await waitFor("the held Clear on B", () => cleared(two), 45_000);
+      await waitFor("the held Remove on B", () => cleared(two), 45_000);
     } finally {
       await client?.close().catch(() => {});
       a.stop();
