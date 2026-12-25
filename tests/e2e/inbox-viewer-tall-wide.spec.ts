@@ -74,6 +74,7 @@ async function openPicture(browser: Browser, name: string, phone = false) {
   const context = await browser.newContext({ colorScheme: 'dark', ...(phone ? { viewport: { width: 390, height: 844 }, deviceScaleFactor: 2, isMobile: true, hasTouch: true } : { viewport: { width: 1900, height: 1000 } }) });
   const page = await context.newPage();
   await page.goto(`${world.url}#thread=${world.thread}`);
+  if (!phone) await page.locator('[data-window-strip] .ib-sb-trigger, .ib-sb-trigger').first().click();
   await page.locator(`.ib-att-t[data-attachment-name="${name}"]`).click();
   await expect(viewer(page)).toBeVisible();
   return page;
@@ -97,7 +98,8 @@ test('a computer: a tall screenshot reads from its top, scrolls, takes a pin whe
   await viewer(page).getByRole('button', { name: 'Comment', exact: true }).click();
   await page.mouse.click(900, 600);
   await page.locator('[data-comment-popover] textarea').fill('This one is late.');
-  await page.locator('[data-comment-popover]').getByRole('button', { name: 'Save' }).click();
+  await page.keyboard.press('ControlOrMeta+Enter');
+  await expect(viewer(page).locator('[data-region-box]')).toHaveCount(1);
   const box = async () => (await viewer(page).locator('[data-region-box]').first().boundingBox())!;
   const pin = await box();
   expect(Math.abs(pin.x + pin.width / 2 - 900)).toBeLessThan(20);
