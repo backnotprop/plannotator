@@ -94,7 +94,7 @@ import { useShowLight } from './showLight';
 import { useHeldRead } from './app/useHeldRead';
 import { ListFilterEmpty, PriorityViewEmpty, RecentViewEmpty, clearedFrom } from './components/ListFilter';
 import { useLateLook } from './lateLook';
-import { addOwnThreads, drawnSection, foldedBand, listGroups, putReadRowBack, refreshHeldDraft, refreshHeldRows, replaceHeldRow, goneRows, hasRows, settleOwn, settlesOnBack, settleThread, showBroughtIn, snoozeChangedRows, shownAfter, waitingCount, type OpenThread } from './held';
+import { addOwnThreads, drawnSection, foldedBand, listGroups, putReadRowBack, refreshHeldDraft, refreshHeldRows, replaceHeldRow, createLeftRows, hasRows, settleOwn, settlesOnBack, settleThread, showBroughtIn, snoozeChangedRows, shownAfter, waitingCount, type OpenThread } from './held';
 import { listAsked as shownList } from './listAsked';
 import { inboxEventsServedBy } from './sharedEvents';
 import { deliveriesReadList } from './rowDelivery';
@@ -768,7 +768,7 @@ function Inbox() {
    * each with the list as drawn before it: an Unsnooze puts the row back there.
    * Emptied whenever the list settles or adopts, since the slots are gone then.
    */
-  const snoozeMoved = useRef(new Map<string, InboxListSection[]>());
+  const snoozeMoved = useRef(new Map<string, InboxListSection[]>()); const [leftRows] = useState(createLeftRows);
   /**
    * The thread the held list treats as open: the route's, else the one
    * closing (with its row as it stood at the close, so an agent message after
@@ -799,7 +799,7 @@ function Inbox() {
       const next = latestRef.current;
       if (!next) return;
       if (slide) armSlide();
-      snoozeMoved.current.clear();
+      snoozeMoved.current.clear(); leftRows.clear();
       const groups = listGroups(next);
       setShown((current) => (what === 'all' || current === null || !hasRows(current) ? groups : settleOwn(current, groups, openedHere.current, closed)));
       lateLook.settled(what === 'own' && !opening ? closed : null, groups);
@@ -827,9 +827,9 @@ function Inbox() {
       putList(queryClient, next);
       if (!('kind' in event)) return setShown((current) => refreshHeldDraft(current, next, event, heldOpen()));
       const groups = listGroups(next);
-      const gone = goneRows(shownRef.current, groups, routeRef.current.thread);
-      if (gone.size > 0) armSlide();
-      setShown((current) => shownAfter(current, groups, { adopt: false, keep: null, open: heldOpen(), gone }));
+      const { gone, back } = leftRows.read(shownRef.current, groups, routeRef.current.thread);
+      if (gone.size + back.length > 0) armSlide();
+      setShown((current) => shownAfter(current, groups, { adopt: false, keep: null, open: heldOpen(), gone, back }));
       lateLook.read(groups);
     },
     [armSlide, queryClient, lateLook],
@@ -838,7 +838,7 @@ function Inbox() {
   const adoptGroups = useCallback((groups: InboxListSection[], keep: string | null, how: { slide?: boolean; light?: boolean }) => {
     if (how.slide) armSlide();
     if (how.light) showFrom.current = shownRef.current;
-    snoozeMoved.current.clear();
+    snoozeMoved.current.clear(); leftRows.clear();
     setShown((current) => shownAfter(current, groups, { adopt: true, keep, open: null, gone: new Set() }));
     lateLook.read(groups);
     sortedWhole(keep);
@@ -903,10 +903,10 @@ function Inbox() {
       // A refresh beside an open thread keeps that thread's row where it is on screen (held.ts adoptKeepingOpen).
       if (adopt) adoptGroups(groups, refresh?.keepOpen ? routeRef.current.thread : null, { slide, light: refresh?.light });
       else {
-        // Archived or deleted elsewhere: the row leaves at once, with the settle's slide (held.ts `goneRows`).
-        const gone = goneRows(shownRef.current, groups, routeRef.current.thread);
-        if (gone.size > 0) armSlide();
-        setShown((current) => shownAfter(current, groups, { adopt, keep: null, open: heldOpen(), gone }));
+        // Archived or deleted elsewhere: the row leaves at once, with the settle's slide (held.ts `createLeftRows`).
+        const { gone, back } = leftRows.read(shownRef.current, groups, routeRef.current.thread);
+        if (gone.size + back.length > 0) armSlide();
+        setShown((current) => shownAfter(current, groups, { adopt, keep: null, open: heldOpen(), gone, back }));
         lateLook.read(groups);
       }
       setLoadError(null);

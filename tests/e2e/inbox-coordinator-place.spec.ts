@@ -21,6 +21,7 @@ import { spawnSync } from 'node:child_process';
 import { chmodSync, existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import { scratchProject } from '../../scripts/inbox-sim';
+import { listByReads } from './list-by-reads';
 import { inboxScratch, rememberInboxOf, removeInboxScratch } from './inbox-scratch';
 import { NO_BROWSER } from '../helpers/no-browser';
 import { markTourDecided } from '../helpers/tour-decided';
@@ -145,6 +146,7 @@ test.afterAll(async () => removeInboxScratch());
 
 /** The window's list read, with one agent moved to boat and one a cloud agent; `apps`: also one in a Rex pane an Oh My Pi one in Herdr and one in Conductor. */
 async function inTheCloud(context: BrowserContext, far: boolean, apps = false): Promise<void> {
+  await listByReads(context);
   await context.route(/\/api\/inbox\/threads(\?|$)/, async (route) => {
     if (route.request().method() !== 'GET') return route.fallback();
     const response = await route.fetch();
