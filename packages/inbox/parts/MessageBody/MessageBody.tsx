@@ -3,6 +3,7 @@
  * it, and its pictures. Drawn inside parts/MessageView.tsx, which draws it again only when what it draws from changed.
  * Its pieces are hooks beside it, called in the order its effects always ran.
  */
+import { messageDraftScope } from '../../boxDraftsReload';
 import { useMemo, useRef } from 'react';
 import { createPortal } from 'react-dom';
 import { Viewer } from '@plannotator/ui/components/Viewer';
@@ -161,7 +162,7 @@ export function MessageBody({
       <Viewer
         ref={viewerRef}
         blocks={blocks}
-        markdown={shown}
+        markdown={shown} draftScope={messageDraftScope(message.id)}
         annotations={commentList}
         onAddAnnotation={comments ? addComment : noop} onDeleteAnnotation={comments?.onDelete}
         onEditAnnotation={comments ? (id, changes) => {

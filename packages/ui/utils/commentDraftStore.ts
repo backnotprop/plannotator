@@ -13,7 +13,7 @@
  * same key across mounts and reloads. A short key's text could be guessed by trying candidates: it is not encryption.
  */
 import type { ImageAttachment } from '../types';
-import { resetCommentDraftShelf } from './commentDraftShelf';
+import { keptShelves, resetCommentDraftShelf, shelveCommentDraft, type ShelvedCommentDraft } from './commentDraftShelf';
 
 /** A comment's unsent words and the pictures or files attached to it. A diagram card's draft has no images. */
 export interface StoredCommentDraft {
@@ -144,6 +144,24 @@ export const commentBoxDrafts: DraftBin<StoredCommentDraft> = draftBin('comment'
 
 /** A diagram part's comment card's drafts (words only), by the card's key. */
 export const diagramCardDrafts: DraftBin<string> = draftBin('diagram', diagramMemory, (text) => ({ text, images: [] }), (draft) => draft?.text);
+
+/** Unsent words in this window's memory, and what each visible draft is on: what a host keeps over a reload. */
+export interface KeptCommentDrafts {
+  boxes: [string, StoredCommentDraft][];
+  marks: [string, ShelvedCommentDraft[]][];
+}
+
+/** Those of the documents whose `draftScope` starts with `scope`. */
+export const keptCommentDrafts = (scope: string): KeptCommentDrafts => ({
+  boxes: [...popoverMemory].filter(([key]) => key.startsWith(`plan:${scope}`) || key.startsWith(`html:${scope}`) || key.startsWith('code-file:')),
+  marks: keptShelves((one) => one.startsWith(scope)),
+});
+
+/** Put them back as the window loads, before a document mounts. */
+export function putBackCommentDrafts({ boxes, marks }: KeptCommentDrafts): void {
+  for (const [key, draft] of boxes) popoverMemory.set(key, draft);
+  for (const [scope, drafts] of marks) for (const draft of drafts) shelveCommentDraft(scope, draft);
+}
 
 // The comment boxes whose words were sent, by `draftKey`, with the reset count then: a save that fails after a reset
 // (`restoreCommentDraft`) must not put the last person's words back.

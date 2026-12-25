@@ -197,7 +197,7 @@ import type { FullScreenComposerValue } from './FullScreenComposer';
 import type { ActionRow } from './ReplyAnswers';
 import { actionSavesPending, actionSavesSettled } from '../actionSaves';
 import { failedCommentWrite, noteLeftBehind, watchCommentWrites, withCommentWrites, withLeftBehind } from '../commentSaves';
-import { notSavedWords, editUnsaved, removeUnsaved, ownWrites, saveFirst, savedOnly, unsavedOf, useThreadComments, waitingWords } from '../unsavedComments';
+import { notSavedWords, editUnsaved, saveEdit, saveMessageComment, removeUnsaved, ownWrites, saveFirst, savedOnly, notRemoved, unsavedOf, useUnsavedLine, useThreadComments, waitingWords } from '../unsavedComments';
 import { createPickQueue, keepSavedQuestions } from '../pickQueue';
 import { draftAnswersOf, messageAnswersOf } from '../thread/draftAnswers';
 import { optionPick, optionSetOpener } from '../thread/optionSetOpener';
@@ -1316,24 +1316,24 @@ export function ThreadPane({ coordinatorChat = false, showSubagents, fileHost, f
     const who = message ? authors.nameOf(message) : 'Agent';
     return `${who}'s message, ${whenTime(record.message?.at ?? message?.created_at ?? '')}`;
   };
-  const saveMessageComment = async (messageId: string, annotation: Annotation): Promise<boolean> => {
-    try {
-      const result = await inboxApi.saveMessageAnnotation(messageId, annotation);
-      saveRecord(result.annotation);
+  const addMessageComment = async (messageId: string, annotation: Annotation): Promise<boolean> => {
+    if (editUnsaved(annotation.id, annotation)) return true;
+    const message = thread.messages.find((m) => m.id === messageId);
+    // A native diagram's editor keeps the words and explains the refusal.
+    if (!message || annotation.diagramAnchor?.family === 'plannotator-diagram') {
+      saveRecord((await inboxApi.saveMessageAnnotation(messageId, annotation)).annotation);
       return true;
-    } catch (cause) {
-      if (annotation.diagramAnchor?.family === 'plannotator-diagram') throw cause; // Its editor keeps the words and explains the refusal.
-      // Offer Update when a linked Inbox predates message deletions (approval "inbox-toolbar-delete").
-      const home = machineOf(messageId) ?? machineOf(thread.thread_id);
-      if (home !== null && annotation.type === AnnotationType.DELETION && cause instanceof InboxApiError && cause.status === 422 && machine?.message_deletions !== true) {
-        const line = `${machine?.name ?? 'That machine'} needs an update to delete words`;
-        setError(line);
-        setErrorUpdate({ for: line, machine: home });
-        return false;
-      }
-      footHeld.say(cause, 'The comment was not saved.');
-      return false;
     }
+    const refused = await saveMessageComment(thread.thread_id, message, annotation, records.some((r) => r.id === annotation.id));
+    if (!refused) return true;
+    // Offer Update when a linked Inbox predates message deletions (approval "inbox-toolbar-delete").
+    const home = machineOf(messageId) ?? machineOf(thread.thread_id);
+    if (home !== null && annotation.type === AnnotationType.DELETION && refused.cause.status === 422 && machine?.message_deletions !== true) {
+      const line = `${machine?.name ?? 'That machine'} needs an update to delete words`;
+      setError(line);
+      setErrorUpdate({ for: line, machine: home });
+    } else sayUnsaved(refused, footHeld.say);
+    return refused.kept;
   };
   /** Something here takes annotations: an attached file, or a guided review's diffs. */
   const takesAnnotations = allFiles.length > 0 || records.length > 0 || thread.messages.some((m) => m.guide);
@@ -1521,13 +1521,12 @@ export function ThreadPane({ coordinatorChat = false, showSubagents, fileHost, f
   const countsByPath = useMemo(() => fileCommentCounts(fileRecords), [fileRecords]);
   const editRecord = async (record: InboxAnnotationRecord, text: string) => {
     if (editUnsaved(record.id, { text })) return;
+    if (!record.guide && !record.live) return saveEdit(record, text);
     try {
       const next = { ...annotationOf(record), text };
-      const result = record.guide
-        ? await inboxApi.saveGuideAnnotation(record.message_id, next)
-        : record.message
-          ? await inboxApi.saveMessageAnnotation(record.message_id, next)
-          : await inboxApi.saveAnnotation(record.attachment_id, record.version, next);
+      const result = record.live
+        ? await inboxApi.saveLiveAnnotation(thread.thread_id, record.live.site_id, next)
+        : await inboxApi.saveGuideAnnotation(record.message_id, next);
       saveRecord(result.annotation);
     } catch (cause) {
       footHeld.say(cause, 'The comment was not saved.');
@@ -2352,6 +2351,7 @@ export function ThreadPane({ coordinatorChat = false, showSubagents, fileHost, f
   const outboxNow = useRef(outbox);
   outboxNow.current = outbox;
   const footHeld = useHeldWrite(setError, { entries: outboxAll, shown: outbox, machine, thread: thread.thread_id }); // a comment held for that machine: a status on the foot's line
+  const sayUnsaved = useUnsavedLine(records, setError);
   const machineNow = useRef(machine);
   machineNow.current = machine;
   const onToastNow = useRef(onToast);
@@ -3148,7 +3148,7 @@ export function ThreadPane({ coordinatorChat = false, showSubagents, fileHost, f
         fail(failed.remove ? 'The comment was not removed.' : 'The comment was not saved.');
         return;
       }
-      const pendingAnnotations = withCommentWrites(savedOnly(records), writes, current.thread_id);
+      const pendingAnnotations = notRemoved(withCommentWrites(savedOnly(records), writes, current.thread_id));
       const carries = words !== '' || pendingAnnotations.length > 0 || uploads.length > 0 || shipping !== null || !!handingTo; // a hand-off goes with no words too
       // One reply per session, its picks, skips and action items in the draft. The latest agent message rides
       // last only to carry the words, the annotations and the pasted files; with none, a target with nothing to
@@ -4354,7 +4354,7 @@ export function ThreadPane({ coordinatorChat = false, showSubagents, fileHost, f
   /** The newest of what a message's handlers call: a message that did not draw again still reaches these (parts/MessageView.tsx). */
   const quoteAtPress = (messageId: string) => void (quoteWordsAtPress.current = { id: messageId, words: selectedWordsIn(bodyRef.current?.querySelector(`[data-message-article="${CSS.escape(messageId)}"] .ib-msg`) ?? null) });
   const tryPrototype = (messageId: string, key: string, question?: PrototypeQuestion) => setProto({ messageId, key, question });
-  const newest: MessageActs = { openFromReply, jumpTo, noteChips, openFromMessage, openOptionSet, pick: (m, k, a) => pick(m, k, a, 'card'), markAction, saveMessageComment, deleteMessageComment: removeComment, noteUnanchored, repaintHits, openListAt, onSide, toggleMessage, replyToMessage, quoteAtPress, setHeaderOpen, closeHeaderOnEscape, tryPrototype, takeBackOf, setPageStart, openFileRef, jumpToQuote, authorMenu: authors.acts };
+  const newest: MessageActs = { openFromReply, jumpTo, noteChips, openFromMessage, openOptionSet, pick: (m, k, a) => pick(m, k, a, 'card'), markAction, saveMessageComment: addMessageComment, deleteMessageComment: (id) => removeUnsaved(id) ?? removeComment(id), noteUnanchored, repaintHits, openListAt, onSide, toggleMessage, replyToMessage, quoteAtPress, setHeaderOpen, closeHeaderOnEscape, tryPrototype, takeBackOf, setPageStart, openFileRef, jumpToQuote, authorMenu: authors.acts };
   const acts = useRef(newest);
   acts.current = newest;
   const planThread = usePlanThread({ thread, listOpen: rcptOpen, picked: rcptAim.picked, routeOpen: route.open, box: () => `${boxWords()}\n${replyUploads.join()}`, parked, resuming: resumingSession, files: attachments, records, steps: stepLists, openId: file && !full && !phone && !fileStacked ? file.id : null, open: openFromMessage, send: (plan) => latestSend.current({ plan }), change: (m) => acts.current.replyToMessage(m) });
