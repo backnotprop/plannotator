@@ -220,7 +220,7 @@ test.if(hasDom)('a picture is only ever an image of its address, set as an attri
   // Nothing but the image under its layer: no inlined svg, no element the picture's bytes could have made.
   for (const s of ['sidebar', ...OUTSIDE]) {
     const box = s === 'sidebar' ? at(host, s).querySelector('.am-ownart')! : at(host, s).querySelector('.ib-own')!;
-    expect({ s, tags: [...new Set([...box.querySelectorAll('*')].map((el) => el.tagName))] }).toEqual({ s, tags: ['IMG'] });
+    expect({ s, tags: [...new Set([...box.querySelectorAll('*:not(.ib-mk-hit)')].map((el) => el.tagName))] }).toEqual({ s, tags: ['IMG'] });
   }
   // A face that is not a picture's id never reaches an icon (a hostile file or wire is dropped).
   act(() => faces.hearAgentFacesEvent({ faces: { ses_a: { face: 'own:"><img src=x onerror=alert(1)>', sessions: [] } }, rev: 999 }));

@@ -16,6 +16,7 @@ const hasDom = typeof document !== 'undefined';
 const { createRoot } = (hasDom ? await import('react-dom/client') : {}) as typeof import('react-dom/client');
 const { HostMark } = (hasDom ? await import('../icons') : {}) as typeof import('../icons');
 const { Tip } = (hasDom ? await import('../components/Tip') : {}) as typeof import('../components/Tip');
+const { ListRows } = (hasDom ? await import('../components/rowParts') : {}) as typeof import('../components/rowParts');
 const { AgentTipScope } = (hasDom ? await import('./AgentTip') : {}) as typeof import('./AgentTip');
 const { inboxAgentsWatched, setInboxAgentsRead } = await import('../agentsList');
 const { machinesModel } = await import('../machines');
@@ -76,7 +77,8 @@ test.skipIf(!hasDom)('one thing opens over an agent\'s icon: its own tooltip whe
 test.skipIf(!hasDom)('what an agent is doing is said only when known: not for a host that reports no turns, and not from a list the agents moved past, until it is read', async () => {
   const codex = agent('ses_c', { host: 'codex', label: 'Docs pass', turns_unknown: true });
   listed(agent('ses_a'), codex);
-  const el = draw(<><span id="a"><HostMark host="claude-code" agent="ses_a" /></span><span id="c"><HostMark host="codex" agent="ses_c" /></span></>);
+  // As a list draws its icons: one drawn elsewhere hears the agents itself, and the window reads them as they move.
+  const el = draw(<ListRows><span id="a"><HostMark host="claude-code" agent="ses_a" /></span><span id="c"><HostMark host="codex" agent="ses_c" /></span></ListRows>);
   const over = async (id: string) => {
     const said = await tooltipOf(hit(el.querySelector(id)!)!);
     return said;

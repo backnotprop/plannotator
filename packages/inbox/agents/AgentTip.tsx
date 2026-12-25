@@ -45,10 +45,12 @@ export interface TipAgent {
   on?: string | null;
 }
 
-/** What its mark says it waits on the person for ("Asking for permission"), which its state may not say. */
-function asksWords(agent: InboxAgent): string | null {
+/** What its status mark says, so the tooltip and the mark on the icon agree; null when its state says it better. */
+function markWords(agent: InboxAgent): string | null {
   const mark = shownMarkOf(agent, true);
-  return mark?.state === 'blocked' && mark.where !== 'inbox' ? rexMarkWords(mark) : null;
+  if (!mark || !agent.live || mark.where === 'inbox') return null;
+  if (mark.state !== 'blocked' && (agent.state === 'waiting' || !agent.rex_mark)) return null;
+  return rexMarkWords(mark);
 }
 
 function useTipFacts(): (who: TipAgent) => { facts: AgentFacts; agent: InboxAgent | null } {
@@ -61,7 +63,7 @@ function useTipFacts(): (who: TipAgent) => { facts: AgentFacts; agent: InboxAgen
   return ({ id, host, name, on }) => {
     const found = listedAgent(groups, id ?? null);
     if (found) {
-      const facts = agentFacts({ agent: found.agent, name: agentRowName(found.agent) }, machines.all.find((m) => m.id === found.machine) ?? null, undefined, asksWords(found.agent));
+      const facts = agentFacts({ agent: found.agent, name: agentRowName(found.agent) }, machines.all.find((m) => m.id === found.machine) ?? null, undefined, markWords(found.agent));
       return { facts: owed ? { ...facts, state: null } : facts, agent: found.agent };
     }
     const kept = {
@@ -146,7 +148,7 @@ export function RowAgentsTip({ agents }: { agents: readonly TipAgent[] }) {
 }
 
 export function SidebarAgentTip({ entry, machine }: { entry: AgentEntry; machine: MachineView | null }) {
-  const facts = agentCardFacts(entry, machine, undefined, asksWords(entry.agent));
+  const facts = agentCardFacts(entry, machine, undefined, markWords(entry.agent));
   return <Card facts={facts} id={entry.agent.id} host={entry.agent.host} rows={facts.rows} />;
 }
 
@@ -158,7 +160,7 @@ const opensHere = (hit: Element) => !hit.parentElement?.closest(TAKEN);
 /** Over an agent's icon, its status mark included: rested on, it opens the agent's tooltip; a press on it is the icon's. */
 export function AgentTipHit({ id, host, name, on }: TipAgent) {
   return (
-    <RowTip lazy when={opensHere} content={<AgentTip id={id} host={host} name={name} on={on} />}>
+    <RowTip lazy yields when={opensHere} content={<AgentTip id={id} host={host} name={name} on={on} />}>
       <span className="ib-mk-hit" onPointerEnter={readOwedInboxAgents} data-agent-tip={id ?? ''} data-host={host ?? undefined} data-name={name ?? undefined} data-on={on ?? undefined} />
     </RowTip>
   );

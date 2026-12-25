@@ -24,6 +24,7 @@ import type { InboxAgent, InboxAgentsGroup, InboxParticipant } from '@plannotato
 import type { InboxAgentFacesWire } from '@plannotator/core/inbox-types';
 import { createInboxAgentFacesFile } from '../../shared/inbox/agent-faces';
 import { createInboxAgentFaces } from '../../server/inbox-agent-faces';
+import { withoutTip } from '../testing/tooltip';
 
 const hasDom = typeof document !== 'undefined';
 if (hasDom) {
@@ -238,7 +239,7 @@ test.if(hasDom)('another host’s mark, set through the route, is that host’s 
       </div>
     </>,
   );
-  const html = (s: string) => at(host, s)!.innerHTML;
+  const html = (s: string) => withoutTip(at(host, s)!.innerHTML);
   // Before: Orca has no mark here, so its icons are the neutral one and its sidebar mark has no rig.
   expect(html('author')).toBe(html('neutral'));
   expect(at(host, 'sidebar')!.querySelector('.am')!.getAttribute('data-rig')).toBe('plain');

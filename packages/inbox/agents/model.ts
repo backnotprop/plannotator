@@ -300,8 +300,8 @@ function agentRunsWords(agent: InboxAgent, host: string): string | null {
 
 const CLOUD_WORDS = { boat: 'On boat', conductor: 'On Conductor' } as const;
 
-/** `asks`: what its status mark says it waits on the person for, known where its state is not (rexMark.tsx). */
-export function agentFacts(entry: Pick<AgentEntry, 'agent' | 'name'>, machine: MachineView | null, now: Date = new Date(), asks: string | null = null): AgentFacts {
+/** `marked`: what its status mark says, where its state does not (AgentTip.tsx `markWords`). */
+export function agentFacts(entry: Pick<AgentEntry, 'agent' | 'name'>, machine: MachineView | null, now: Date = new Date(), marked: string | null = null): AgentFacts {
   const { agent } = entry;
   // An agent the Inbox started in T3 Code: the agent and model T3 runs its thread on ("T3 Code (Claude Code · opus)").
   const inner = launchInnerWords(agent.launch?.inner);
@@ -316,8 +316,8 @@ export function agentFacts(entry: Pick<AgentEntry, 'agent' | 'name'>, machine: M
     (agent.state === 'waiting'
       ? agent.waiting > 1
         ? `${agent.waiting} threads waiting on you`
-        : (asks ?? 'Waiting on you')
-      : (asks ?? (agent.state === 'working' ? 'Working' : agent.state === 'idle' ? (agent.turns_unknown ? null : 'Idle') : 'Ended')));
+        : (marked ?? 'Waiting on you')
+      : (marked ?? (agent.state === 'working' ? 'Working' : agent.state === 'idle' ? (agent.turns_unknown ? null : 'Idle') : 'Ended')));
   return {
     title: entry.name,
     kind: joined(host === entry.name ? null : host, model),
@@ -329,16 +329,16 @@ export function agentFacts(entry: Pick<AgentEntry, 'agent' | 'name'>, machine: M
 }
 
 /** The sidebar's card: the same lines, then when it started, was last heard, its context and its thread. */
-export function agentCardFacts(entry: AgentEntry, machine: MachineView | null, now: Date = new Date(), asks: string | null = null): AgentCardFacts {
+export function agentCardFacts(entry: AgentEntry, machine: MachineView | null, now: Date = new Date(), marked: string | null = null): AgentCardFacts {
   const { agent } = entry;
-  const facts = agentFacts(entry, machine, now, asks);
+  const facts = agentFacts(entry, machine, now, marked);
   const rows: [string, string][] = [];
   if (agent.started_at) rows.push(['Started', agent.launch ? `From the Inbox, ${whenTime(agent.started_at, now)}` : whenTime(agent.started_at, now)]);
   else if (agent.launch) rows.push(['Started', 'From the Inbox']);
   if (agent.last_seen_at) rows.push(['Last heard', whenTime(agent.last_seen_at, now)]);
   if (agent.live && typeof agent.context === 'number') rows.push(['Context', `${agent.context}% used`]);
   if (entry.thread?.subject && entry.thread.subject !== entry.name) rows.push(['Thread', entry.thread.subject]);
-  const unknown = agent.turns_unknown && agent.state === 'idle' && !asks && !(machine && isAway(machine));
+  const unknown = agent.turns_unknown && agent.state === 'idle' && !marked && !(machine && isAway(machine));
   return { ...facts, runs: facts.runs === 'Started from the Inbox' ? null : facts.runs, state: (unknown ? joined(TURNS_UNKNOWN_WORDS, facts.state) : facts.state) ?? TURNS_UNKNOWN_WORDS, rows };
 }
 
