@@ -78,13 +78,16 @@ function useTipFacts(): (who: TipAgent) => { facts: AgentFacts; agent: InboxAgen
   };
 }
 
+/** A line that wraps breaks after its dot, never before it. */
+const DOT = '\u00a0· ';
+
 function Head({ facts, id, host }: { facts: AgentFacts; id: string | null | undefined; host: string | null | undefined }) {
   return (
     <span className="ib-agtip-h">
       <HostMark host={host} agent={id} tip={false} />
       <span className="ib-agtip-id">
         <bdi className="ib-agtip-t">{facts.title}</bdi>
-        {facts.kind && <span className="ib-agtip-s">{facts.kind}</span>}
+        {facts.kind && <span className="ib-agtip-s">{facts.kind.replaceAll(' · ', DOT)}</span>}
       </span>
     </span>
   );

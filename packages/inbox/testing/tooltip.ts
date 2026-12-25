@@ -46,12 +46,12 @@ export async function settle(ms = 400) {
   });
 }
 
-/** Every component tooltip on the page now (ui's Tooltip popup), by its text. */
+/** Every component tooltip on the page now (ui's Tooltip popup), by its text; a space that does not break is a space. */
 export function openTooltips(): string[] {
   return [...document.querySelectorAll<HTMLElement>('[data-side]')]
     .filter((el) => el.className.includes('bg-popover') && !el.closest('[role="menu"]') && el.getAttribute('role') !== 'menu')
     .filter((el) => !el.hasAttribute('data-ending-style') && !el.hasAttribute('data-closed'))
-    .map((el) => el.textContent ?? '');
+    .map((el) => (el.textContent ?? '').replaceAll('\u00a0', ' '));
 }
 
 /** An icon's markup without the target its agent's tooltip opens from (agents/AgentTip.tsx): the drawing alone. */
