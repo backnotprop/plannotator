@@ -762,7 +762,7 @@ for (const engine of ENGINES) {
 }
 
 test.describe('Chromium at 1440 x 900 (the desktop)', () => {
-  test('none of it applies: the foot keeps Send (no ⌘↵ keycap, the key named for a screen reader), Save draft and the status line; a draft keeps Delete draft', async ({ page }) => {
+  test('none of it applies: the foot keeps Send (no ⌘↵ keycap, the key named for a screen reader), Save draft and the status line; a draft keeps its trash', async ({ page }) => {
     await page.setViewportSize({ width: 1440, height: 900 });
     await page.emulateMedia({ colorScheme: 'dark', reducedMotion: 'reduce' });
     await page.goto(world.url);
