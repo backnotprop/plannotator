@@ -409,6 +409,69 @@ test.skipIf(!hasDom)('the index still building: skeletons and the indexing line,
   expect(opened).toHaveLength(1);
 });
 
+test.skipIf(!hasDom)('results on screen stay, dimmed, while a new search waits for the index', async () => {
+  let built = true;
+  respond = async (call) => {
+    const q = call.url.searchParams.get('q') ?? '';
+    return !q ? answer({}) : built ? results(q) : answer({ q, indexing: true });
+  };
+  await render();
+  await type('relay');
+  await waitFor(() => options().length === 10);
+  built = false;
+  const before = searches().length;
+  await type('relays');
+  await waitFor(() => searches().length > before + 1);
+  expect(options()).toHaveLength(10);
+  expect(host!.querySelector('[data-search-indexing]')).toBeNull();
+  expect(host!.querySelector('.ib-sp-list')!.hasAttribute('data-dim')).toBe(true);
+  built = true;
+  await waitFor(() => !host!.querySelector('.ib-sp-list')!.hasAttribute('data-dim'));
+});
+
+test.skipIf(!hasDom)('an answer landing while a row is pressed waits, and the press opens the row it began on', async () => {
+  respond = async (call) => {
+    const q = call.url.searchParams.get('q') ?? '';
+    return !q ? answer({}) : q === 'relay' ? results(q) : answer({ q, totals: {} as never, groups: {} });
+  };
+  await render();
+  await type('relay');
+  await waitFor(() => options().length === 10);
+  const row = options()[0]!;
+  await type('zzz');
+  await act(async () => void row.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true, buttons: 1 })));
+  await waitFor(() => searches().at(-1)?.url.searchParams.get('q') === 'zzz');
+  await act(async () => void (await new Promise((r) => setTimeout(r, 50))));
+  expect(options()[0]).toBe(row);
+  await act(async () => {
+    row.dispatchEvent(new Event('pointerup', { bubbles: true }));
+    row.click();
+  });
+  expect(opened).toHaveLength(1);
+  expect(opened[0]!.hash).toContain(row.dataset.resultId!);
+});
+
+test.skipIf(!hasDom)('a press whose release never comes (a right-click, a Ctrl-click, a button let go outside the window) holds no answer back', async () => {
+  respond = async (call) => {
+    const q = call.url.searchParams.get('q') ?? '';
+    return !q ? answer({}) : q.startsWith('zzz') ? answer({ q, totals: {} as never, groups: {} }) : results(q);
+  };
+  await render();
+  for (const press of [{ button: 2, buttons: 2 }, { button: 0, buttons: 1, ctrlKey: true }, { button: 0, buttons: 1 }]) {
+    await type('relay');
+    await waitFor(() => options().length === 10);
+    await act(async () => void options()[0]!.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true, ...press })));
+    await type('zzz');
+    if (press.button === 0 && !press.ctrlKey) {
+      await waitFor(() => searches().at(-1)?.url.searchParams.get('q') === 'zzz');
+      await act(async () => void (await new Promise((r) => setTimeout(r, 50))));
+      expect(options()).toHaveLength(10);
+      await act(async () => void document.body.dispatchEvent(new PointerEvent('pointermove', { bubbles: true, buttons: 0 })));
+    }
+    await waitFor(() => host!.querySelector('[data-search-none]') !== null);
+  }
+});
+
 test.skipIf(!hasDom)('the route failing: Search isn’t answering, Try again, the text kept', async () => {
   let fail = true;
   respond = async (call) => {
@@ -486,7 +549,7 @@ test.skipIf(!hasDom)("compose's Actions: below real results unless the words nam
   const headings = () => [...host!.querySelectorAll('[role="group"]')].map((g) => host!.querySelector(`#${g.getAttribute('aria-labelledby')}`)!.textContent);
   respond = async (call) => {
     const q = call.url.searchParams.get('q') ?? '';
-    return q === 'idle' ? answer({ q: 'idle', indexing: true }) : q ? results(q) : answer({});
+    return q === 'zzz' ? answer({ q, totals: {} as never, groups: {} }) : q === 'idle' ? answer({ q: 'idle', indexing: true }) : q ? results(q) : answer({});
   };
   await act(async () => {
     root!.render(
@@ -515,9 +578,24 @@ test.skipIf(!hasDom)("compose's Actions: below real results unless the words nam
   await type('new');
   await waitFor(() => headings()[0] === 'Actions');
   // While the index builds: the action, above the skeletons.
+  await type('zzz');
+  await waitFor(() => host!.querySelector('[data-search-none]') !== null);
   await type('idle');
   await waitFor(() => host!.querySelector('[data-search-indexing]') !== null);
   expect(host!.querySelector('[data-compose-action="new"]')).not.toBeNull();
+});
+
+test.skipIf(!hasDom)('before the first answer: the actions, above the skeletons; gone when the search fails', async () => {
+  let fail = () => {};
+  respond = () => new Promise((done) => { fail = () => done(new Response('{}', { status: 500 })); });
+  await act(async () => {
+    root!.render(<SearchPalette open searchTip={false} phone={false} currentProject={null} projects={[]} onClose={() => {}} onOpenResult={() => {}} actions={() => [{ kind: 'new' }]} onAction={() => {}} />);
+  });
+  expect(host!.querySelector('[data-compose-action="new"]')).not.toBeNull();
+  expect(host!.querySelectorAll('.ib-sp-skel').length).toBeGreaterThan(0);
+  await act(async () => fail());
+  await waitFor(() => host!.querySelector('[data-search-retry]') !== null);
+  expect(options()).toHaveLength(0);
 });
 
 test.skipIf(!hasDom)('every result in a thread draws the list’s thread chip: its name, else its subject; whole in the DOM; thread rows follow the list’s rule', async () => {

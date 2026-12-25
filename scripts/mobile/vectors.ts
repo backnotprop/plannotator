@@ -233,7 +233,7 @@ type RowsFixture = {
 /**
  * A list as the phone reads it (GET threads with no query: archived threads in Quiet, snoozed ones in their
  * sections) and what the window draws from it at `now`: the window's own read (archived out, snoozed apart), its
- * clock, its groups (Priority, the sections, the Snoozed band), the badge, the waiting count, the stars, the Archived
+ * clock, its groups (the sections, the Snoozed band), the badge, the waiting count, the stars, the Archived
  * group's order, and per row what its menu and swipes offer, what Mark read sets aside and the words' parts.
  */
 export function rowVectors(): unknown {

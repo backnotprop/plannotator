@@ -104,7 +104,6 @@ import {
   type InboxReplyDraft,
   type InboxPin,
   type InboxPriorityBefore,
-  type InboxPriorityEntry,
   type InboxPriorityItem,
   type InboxPriorityItemInput,
   type InboxRankedThread,
@@ -1322,7 +1321,6 @@ interface InboxReaskNote {
 /** What of a ranked item still waits: what it blocks and is blocked by, and when the newest thing it waits on was asked. */
 type StandingItem = { blocks: string[]; blocked_by: string[]; newest: string };
 
-const whoOf = (entry: InboxPriorityEntry | undefined): Pick<InboxPriorityEntry, "by" | "by_person"> => (entry?.by ? { by: entry.by } : entry?.by_person ? { by_person: true } : {});
 
 /** Where `apply` puts a message in the thread cache: its thread, and its line's length (null: not readable back alone). */
 type InboxKept = { thread: string; bytes: number | null };
@@ -1809,7 +1807,7 @@ export class InboxStore {
   /** Told when the snoozes change (no store line is written for them). */
   private readonly snoozeListeners = new Set<() => void>();
   /**
-   * The person's Priority (priority.ts): a file outside the event log, read at
+   * The Priority ranking (priority.ts): a file outside the event log, read at
    * load. Read by nothing that routes, lists or answers an agent; `listRow`
    * never carries it (the server's list model does).
    */
@@ -1818,7 +1816,7 @@ export class InboxStore {
   private rankedMemo: { seq: number; changes: number; state: InboxPriorityState; snoozed: string; rows: InboxRankedThread[] } | null = null;
   /** Per item of the ranking, whether it stands, and the threads that says it from (`standingItem`). */
   private readonly standingItems = new Map<InboxPriorityItem, { standing: StandingItem | null; reads: ReadonlySet<string> }>();
-  /** Told when the person's Priority changes (no store line is written for it). */
+  /** Told when the Priority ranking changes (no store line is written for it). */
   private readonly priorityListeners = new Set<() => void>();
   private readonly deletionListeners = new Set<() => void>();
   /** The Board's cards, by id (approval "inbox-board"). Read by nothing that routes or lists threads. */
@@ -3476,7 +3474,7 @@ export class InboxStore {
 
   // ─────────────────────────── priority ───────────────────────────
 
-  /** The person's Priority changed (an add, a remove, an Undo, an archive, or a deleted thread left it): no store line is written. */
+  /** The ranking changed (an item, a Clear, its Undo, or a deleted thread left the file): no store line is written. */
   onPriorityChange(listener: () => void): () => void {
     this.priorityListeners.add(listener);
     return () => this.priorityListeners.delete(listener);
@@ -3512,25 +3510,18 @@ export class InboxStore {
     if (gone(before.threads, kept.threads) || gone(before.off, kept.off) || gone(before.items, kept.items)) this.priorityChanged();
   }
 
-  /** The person's adds (`threads`) and the asks they took out (`off`). */
+  /** The marks (`threads`, kept as they are), the cleared rankings (`off`) and the agents' items. */
   priorities(): Readonly<InboxPriorityState> {
     return this.priorityState;
   }
 
   private priorityBefore(threadId: string): InboxPriorityBefore {
-    return {
-      at: this.priorityState.threads.find((e) => e.thread_id === threadId)?.at ?? null,
-      off_at: this.priorityState.off.find((e) => e.thread_id === threadId)?.at ?? null,
-    };
+    return { at: null, off_at: this.priorityState.off.find((e) => e.thread_id === threadId)?.at ?? null };
   }
 
-  /** Write one thread's entries as `next` says (null: none); nothing when they are already so. `who`: whose add it is. */
-  private commitPriority(threadId: string, next: InboxPriorityBefore, who: Pick<InboxPriorityEntry, "by" | "by_person"> = {}): void {
-    const was = this.priorityBefore(threadId);
-    const wasWho = whoOf(this.priorityState.threads.find((e) => e.thread_id === threadId));
-    if (was.at === next.at && was.off_at === next.off_at && JSON.stringify(wasWho) === JSON.stringify(next.at === null ? {} : who)) return;
-    const put = (list: InboxPriorityState["threads"], at: string | null, whose: typeof who = {}) => [...list.filter((e) => e.thread_id !== threadId), ...(at === null ? [] : [{ thread_id: threadId, at, ...whose }])];
-    const state: InboxPriorityState = { threads: put(this.priorityState.threads, next.at, who), off: put(this.priorityState.off, next.off_at), items: this.priorityState.items };
+  private commitOff(threadId: string, at: string | null): void {
+    if (this.priorityBefore(threadId).off_at === at) return;
+    const state: InboxPriorityState = { ...this.priorityState, off: [...this.priorityState.off.filter((e) => e.thread_id !== threadId), ...(at === null ? [] : [{ thread_id: threadId, at }])] };
     writeInboxPriority(this.dir, state);
     this.priorityState = state;
     this.priorityChanged();
@@ -3695,7 +3686,6 @@ export class InboxStore {
           thread_id: item.thread_id,
           name: row.thread_name || row.subject || item.thread_id,
           project: row.project.name,
-          pinned: false,
           since: item.at,
           why: item.why,
           urgency: item.urgency,
@@ -3708,52 +3698,28 @@ export class InboxStore {
   }
 
   /**
-   * The person's Clear its ranking (`on` false), and the mark an older window, phone or linked computer still sends
-   * (kept, and shown nowhere). A mark writes
-   * their entry (adding an added thread keeps its first time) and drops any
-   * `off`; an archived thread refuses, since the list does not draw it. Remove
-   * drops the entry. Answers the state before, for the Undo. Writes no store line.
-   * `by`: an agent's add by command; null: an agent's send that names nobody on it. Absent: the person's own act.
+   * The person's Clear its ranking (`on` false): what agents ranked stays out until something newer waits. `on` true is
+   * an older window's, phone's or linked computer's Add to Priority: agents may rank the thread again, and nothing
+   * more. Answers the state before, for the Undo. Writes no store line.
    */
-  setPriority(threadId: string, on: boolean, by?: InboxLineBy | null): InboxPriorityBefore {
+  setPriority(threadId: string, on: boolean): InboxPriorityBefore {
     const root = this.messages.get(threadId);
     if (!root || root.thread_id !== threadId) throw new InboxError("thread_not_found", `No thread ${threadId}.`);
+    if (on && this.threadClosed(root)) throw new InboxError("thread_resolved", "This thread is archived; unarchive it first.");
     const before = this.priorityBefore(threadId);
-    if (on) {
-      if (root.resolved_at !== null && !this.agentAfterArchive(threadId)) throw new InboxError("thread_resolved", "This thread is archived; unarchive it first.");
-      // `by`: an agent's add by command, kept so the window says who. One already there stays as it was; the person's add makes it theirs.
-      const kept = this.priorityState.threads.find((e) => e.thread_id === threadId);
-      const who = by === undefined ? { by_person: true as const } : kept && (by || kept.by_person) ? whoOf(kept) : by ? { by } : {};
-      this.commitPriority(threadId, { at: before.at ?? this.now().toISOString(), off_at: null }, who);
-    } else {
-      // Only the person's Remove holds out what an agent ranked (`by` null is an agent unnamed); an agent's own `off` is unrankPriority.
-      const item = by !== undefined ? undefined : this.priorityState.items.find((e) => e.thread_id === threadId);
-      this.commitPriority(threadId, { at: null, off_at: item && this.standingItem(item) ? this.now().toISOString() : before.off_at });
-    }
+    const item = this.priorityState.items.find((e) => e.thread_id === threadId);
+    if (on) this.commitOff(threadId, null);
+    else if (item && this.standingItem(item)) this.commitOff(threadId, this.now().toISOString());
     return before;
   }
 
-  /** Undo: one thread's entries exactly as `value` (a `before`) says. Answers the state it replaced. */
+  /** Undo: the thread's cleared ranking as `value` (a `before`) says. Answers the state it replaced. */
   restorePriority(threadId: string, value: unknown): InboxPriorityBefore {
     const restore = checkInboxPriorityRestore(value);
     if (!this.isThreadRoot(threadId)) throw new InboxError("thread_not_found", `No thread ${threadId}.`);
     const before = this.priorityBefore(threadId);
-    this.commitPriority(threadId, { at: restore.at === null ? null : new Date(restore.at).toISOString(), off_at: restore.off_at === null ? null : new Date(restore.off_at).toISOString() }, restore.at === null ? {} : { by_person: true });
+    this.commitOff(threadId, restore.off_at === null ? null : new Date(restore.off_at).toISOString());
     return before;
-  }
-
-  /**
-   * An archive ends the person's add (Archive's Undo in the window writes it
-   * back with its first time). The archive already stands, so a file that
-   * cannot be written never fails it.
-   */
-  private endPriority(threadId: string): void {
-    if (!this.priorityState.threads.some((e) => e.thread_id === threadId)) return;
-    try {
-      this.commitPriority(threadId, { at: null, off_at: this.priorityBefore(threadId).off_at });
-    } catch {
-      // See above.
-    }
   }
 
   /** A thread's reply draft was saved or deleted: its row's `unsent` (and section) changed with no store line. */
@@ -10004,7 +9970,6 @@ export class InboxStore {
       if (!resolved) this.withdrawMovedNotes(root.id, null);
     }
     if (resolved && by === "person") this.endSnooze(root.id);
-    if (resolved && !isResolved) this.endPriority(root.id);
     if (!resolved && isResolved) this.endLapsedSnooze(root.id, true);
     return this.threadSummary(root.id)!;
   }

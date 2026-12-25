@@ -62,14 +62,6 @@
   ],
   "groups": [
     {
-      "id": "priority",
-      "label": "Priority",
-      "threads": [
-        "msg_R0000000000000000000000015",
-        "msg_R0000000000000000000000003"
-      ]
-    },
-    {
       "id": "stopped",
       "label": "Stopped on you",
       "threads": [
@@ -82,6 +74,7 @@
       "id": "holding",
       "label": "Holding up work",
       "threads": [
+        "msg_R0000000000000000000000015",
         "msg_R0000000000000000000000002"
       ]
     },
@@ -89,6 +82,7 @@
       "id": "waiting",
       "label": "Waiting on you",
       "threads": [
+        "msg_R0000000000000000000000003",
         "msg_R0000000000000000000000018"
       ]
     },
@@ -164,7 +158,6 @@
       "drawn": "stopped",
       "menu": [
         "pin",
-        "priority-add",
         "copy-thread",
         "copy-link",
         "copy-id",
@@ -198,7 +191,6 @@
       "drawn": "holding",
       "menu": [
         "pin",
-        "priority-add",
         "copy-thread",
         "copy-link",
         "copy-id",
@@ -229,10 +221,9 @@
     },
     {
       "thread_id": "msg_R0000000000000000000000003",
-      "drawn": "priority",
+      "drawn": "waiting",
       "menu": [
         "pin",
-        "priority-remove",
         "copy-thread",
         "copy-link",
         "copy-id",
@@ -266,7 +257,6 @@
       "drawn": "new",
       "menu": [
         "pin",
-        "priority-add",
         "copy-thread",
         "copy-link",
         "copy-id",
@@ -300,7 +290,6 @@
       "drawn": "new",
       "menu": [
         "pin",
-        "priority-add",
         "copy-thread",
         "copy-link",
         "copy-id",
@@ -334,7 +323,6 @@
       "drawn": "sent",
       "menu": [
         "pin",
-        "priority-add",
         "copy-thread",
         "copy-link",
         "copy-id",
@@ -367,7 +355,6 @@
       "drawn": "quiet",
       "menu": [
         "pin",
-        "priority-add",
         "copy-thread",
         "copy-link",
         "copy-id",
@@ -432,7 +419,6 @@
       "drawn": "new",
       "menu": [
         "pin",
-        "priority-add",
         "copy-thread",
         "copy-link",
         "copy-id",
@@ -465,7 +451,6 @@
       "drawn": "snoozed",
       "menu": [
         "pin",
-        "priority-add",
         "copy-thread",
         "copy-link",
         "copy-id",
@@ -500,7 +485,6 @@
       "drawn": "new",
       "menu": [
         "pin",
-        "priority-add",
         "copy-thread",
         "copy-link",
         "copy-id",
@@ -533,7 +517,6 @@
       "drawn": "snoozed",
       "menu": [
         "pin",
-        "priority-remove",
         "copy-thread",
         "copy-link",
         "copy-id",
@@ -568,7 +551,6 @@
       "drawn": "archived",
       "menu": [
         "pin",
-        "priority-remove",
         "copy-thread",
         "copy-link",
         "copy-id",
@@ -600,7 +582,6 @@
       "drawn": "quiet",
       "menu": [
         "pin",
-        "priority-add",
         "copy-thread",
         "copy-link",
         "copy-id",
@@ -634,7 +615,6 @@
       "drawn": "new",
       "menu": [
         "pin",
-        "priority-add",
         "copy-thread",
         "copy-link",
         "copy-id",
@@ -666,10 +646,9 @@
     },
     {
       "thread_id": "msg_R0000000000000000000000015",
-      "drawn": "priority",
+      "drawn": "holding",
       "menu": [
         "pin",
-        "priority-remove",
         "copy-thread",
         "copy-link",
         "copy-id",
@@ -703,7 +682,6 @@
       "drawn": "quiet",
       "menu": [
         "pin",
-        "priority-add",
         "copy-thread",
         "copy-link",
         "copy-id",
@@ -769,7 +747,6 @@
       "drawn": "waiting",
       "menu": [
         "pin",
-        "priority-add",
         "copy-thread",
         "copy-link",
         "copy-id",
@@ -804,7 +781,6 @@
       "drawn": "stopped",
       "menu": [
         "pin",
-        "priority-add",
         "copy-thread",
         "copy-link",
         "copy-id",
@@ -838,7 +814,6 @@
       "drawn": "stopped",
       "menu": [
         "pin",
-        "priority-add",
         "copy-thread",
         "copy-link",
         "copy-id",
@@ -875,7 +850,6 @@
       "note": "a seen update the list still holds in New",
       "menu": [
         "pin",
-        "priority-add",
         "copy-thread",
         "copy-link",
         "copy-id",
@@ -911,7 +885,6 @@
       "note": "in the Archived group, with a priority mark",
       "menu": [
         "pin",
-        "priority-remove",
         "copy-thread",
         "copy-link",
         "copy-id",

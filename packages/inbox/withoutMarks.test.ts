@@ -11,7 +11,7 @@ const T = (n: number) => `2026-11-26T10:${String(n).padStart(2, '0')}:00.000Z`;
 const MARK = { priority: { person: true, at: T(1), ask: null } };
 const row = (id: string, at: number, section = 'waiting', more: object = {}): InboxListRow =>
   ({ thread_id: id, project: { id: 'p', name: 'harbor' }, subject: id, last_at: T(at), last_agent_at: T(at), last_author: 'agent', section, unread: false, unseen: 0, questions: { open: section === 'waiting' ? 1 : 0, picked: 0, stopped: false, holds_up: [], prompt: null }, resolved_at: null, priority: null, ...more }) as unknown as InboxListRow;
-const item = (id: string, urgency: InboxRankedThread['urgency'], more: object = {}): InboxRankedThread => ({ thread_id: id, name: id, project: 'harbor', pinned: false, since: T(0), why: 'holds up the deploy', urgency, blocks: [], blocked_by: [], ...more });
+const item = (id: string, urgency: InboxRankedThread['urgency'], more: object = {}): InboxRankedThread => ({ thread_id: id, name: id, project: 'harbor', since: T(0), why: 'holds up the deploy', urgency, blocks: [], blocked_by: [], ...more });
 const mark = (id: string) => item(id, null, { pinned: true, by_person: true, why: null });
 
 const model = (rows: InboxListRow[], ranking?: InboxRankedThread[]) =>
