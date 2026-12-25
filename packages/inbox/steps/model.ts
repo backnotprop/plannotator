@@ -118,6 +118,10 @@ export function stepsWaitTarget(
   return null;
 }
 
+/** Work left on it, and a session to do it. */
+export const stepsUnderWay = (list: Pick<InboxStepsWire, 'steps' | 'presence'>): boolean =>
+  list.presence !== 'ended' && list.steps.some((step) => step.status !== 'done' && step.status !== 'dropped');
+
 /** The class the presence gives a list and the foot's button: the spinner turns only while `working`. */
 export function presenceClass(presence: InboxStepsPresence): string {
   return `ib-st-${presence}`;
