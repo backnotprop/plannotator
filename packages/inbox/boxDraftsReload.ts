@@ -4,16 +4,15 @@
  * viewer's box, open or closed, with its spot or moment. A reload or a closed tab keeps them, as it keeps the file's
  * drafts (tabKept.ts).
  */
-import { draftsWaitOn, joinWords, keptCommentDrafts, moveCommentDrafts, putBackCommentDrafts, type KeptCommentDrafts } from '@plannotator/ui/utils/commentDraftStore';
+import { draftsWaitOn, hasDraft, joinWords, keptCommentDrafts, moveCommentDrafts, onCommentDraftSpent, putBackCommentDrafts, type KeptCommentDrafts } from '@plannotator/ui/utils/commentDraftStore';
 import type { InboxAttachmentState } from '@plannotator/core/inbox-types';
 import type { AttachmentView } from './api';
-import { draftHasWords, draftMoves, fileDraftKey, moveFileDrafts, peekFileDrafts, readRowWords } from './fileCommentDrafts';
+import { draftHasWords, draftMoves, fileDraftKey, moveFileDrafts, peekFileDrafts, readRowWords, SCOPE, withoutSpent } from './fileCommentDrafts';
 import { mediaBoxPlace } from '@plannotator/ui/utils/commentDraftShelf';
 import './heldComments';
 import { onTabHidden } from './pageLeave';
-import { keepOverClosing, onTakenOver, readKept, writeKept } from './tabKept';
+import { changeClosedTabs, keepOverClosing, onTakenOver, readKept, writeKept } from './tabKept';
 
-const SCOPE = 'inbox-file:';
 const MESSAGE = 'inbox-message:';
 const STORED = 'plannotator-inbox-box-drafts';
 
@@ -94,6 +93,16 @@ function putBack(text: string): boolean {
 }
 // An open box writes its own words over its draft at the next key: a closed tab's wait until it closes.
 onTakenOver(STORED, (_, text) => !document.querySelector('[data-comment-popover] textarea') && putBack(text));
+
+/** Sent or thrown away here: a closed tab's copies of those words on the same thing go too. Any other words of its stay. */
+onCommentDraftSpent((box, words) =>
+  changeClosedTabs((name, text) => {
+    if (name !== STORED) return withoutSpent(name, text, box, words);
+    const kept = JSON.parse(text) as KeptCommentDrafts;
+    const boxes = kept.boxes.filter(([key, draft]) => key !== box || !words.some((sent) => hasDraft(sent, draft)));
+    return boxes.length === kept.boxes.length ? text : boxes.length > 0 ? JSON.stringify({ ...kept, boxes }) : null;
+  }),
+);
 
 /** Once, as the window loads. */
 export function keepBoxDraftsOverReload(): void {

@@ -16,14 +16,14 @@
 import { createContext, useContext, useLayoutEffect, useRef, useState } from 'react';
 import type { Annotation, ImageAttachment } from '@plannotator/ui/types';
 import { onTakenOver, readKept, writeKept } from './tabKept';
-import { joinWords } from '@plannotator/ui/utils/commentDraftStore';
+import { hasDraft, joinWords, type StoredCommentDraft } from '@plannotator/ui/utils/commentDraftStore';
 import type { NaturalBox } from '@plannotator/ui/components/ImageZoomStage';
 import { readInboxVideoMark, type InboxAttachmentState, type InboxUpload, type InboxVideoMark } from '@plannotator/core/inbox-types';
 
 /** `sha`: the bytes it was written on (absent: a draft kept before that was). */
 export type FileCommentDraft = { sha?: string } & (
   /** A comment composer of the viewer (a selection's, a pin's, code lines', a diagram part's): its anchor, its words as `text`; a phone page's pin card, the files added to it (`late`: still uploading as it closed). */
-  | { kind: 'comment'; annotation: Annotation; files?: readonly InboxUpload[]; late?: readonly Promise<InboxUpload | null>[] }
+  | { kind: 'comment'; annotation: Annotation; files?: readonly InboxUpload[]; late?: readonly Promise<InboxUpload | null>[]; /** The comment box it was in (its `draftKey`). */ box?: string }
   /** A saved comment's edit box, its words changed and not saved. */
   | { kind: 'edit'; id: string; text: string }
   /** The file's own comment row (an image's, a film's): its words, a drawing not yet added, the image's spot or area it is on (`box`), a film's pinned moment, its mark and frame, the files added to it (`late`: still uploading as it closed). */
@@ -34,6 +34,21 @@ const drafts = new Map<string, FileCommentDraft[]>();
 /** The files whose boxes hold their drafts now: what they hold as they close replaces what waits. */
 const open = new Set<string>();
 const STORED = 'plannotator-inbox-file-drafts:';
+/** Before a file's draft key, in the `draftKey` of a box on it (boxDraftsReload.ts). */
+export const SCOPE = 'inbox-file:';
+
+const wordsOf = ({ text, images }: Annotation): StoredCommentDraft => ({ text: text ?? '', images: images ?? [] });
+/** A stored comment of the `box` box whose very words are among `words`. */
+const isSpent = (one: FileCommentDraft, box: string, words: readonly StoredCommentDraft[]) =>
+  one.kind === 'comment' && one.box === box && !one.files?.length && words.some((sent) => hasDraft(sent, wordsOf(one.annotation)));
+
+/** What a closed tab kept under `name`, without the `box` box's comments that are among `words` (null: nothing left). */
+export function withoutSpent(name: string, text: string, box: string, words: readonly StoredCommentDraft[]): string | null {
+  if (!name.startsWith(STORED)) return text;
+  const kept = readDrafts(() => text);
+  const left = kept.filter((one) => !isSpent(one, box, words));
+  return left.length === kept.length ? text : left.length > 0 ? JSON.stringify(left) : null;
+}
 
 function isDraft(one: unknown): one is FileCommentDraft {
   if (typeof one !== 'object' || one === null) return false;
@@ -189,7 +204,7 @@ export function moveFileDrafts(from: string, to: string, mine: (sha: string | un
   const going = kept.filter((one) => mine(one.sha));
   if (going.length > 0) {
     keepFileDrafts(from, kept.filter((one) => !mine(one.sha)));
-    keepFileDrafts(to, [...waitingFor(to), ...going]);
+    keepFileDrafts(to, [...waitingFor(to), ...going.map((one) => (one.kind === 'comment' && one.box ? { ...one, box: one.box.replace(SCOPE + from, SCOPE + to) } : one))]);
   }
   const row = readRowWords(from);
   if (!row || !mine(row.sha)) return;
@@ -211,7 +226,7 @@ onTakenOver(STORED, (name, text) => {
   if (open.has(key)) return false;
   const own = waitingFor(key);
   const has = new Set(own.map((one) => JSON.stringify(one)));
-  const theirs = readDrafts(() => text).filter((one) => !has.has(JSON.stringify(one)));
+  const theirs = readDrafts(() => text).filter((one) => !has.has(JSON.stringify(one)) && !own.some((mine) => mine.kind === 'comment' && mine.box && isSpent(one, mine.box, [wordsOf(mine.annotation)])));
   if (own.length === 0) writeKept(name, text);
   else if (theirs.length > 0) keepFileDrafts(key, [...own, ...theirs]);
   return true;

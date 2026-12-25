@@ -30,7 +30,7 @@ import { groupAnnotationsByDocument, type AnnotationScope } from '@plannotator/u
 import { InboxApiError, InboxHeldError } from '../api';
 import { unsavedFoot } from '../pictureComments';
 import { editUnsaved, keepNotSaved, removeUnsaved, useNotSavedLine, type ShownComment } from '../unsavedComments';
-import { boxDraftScope, boxImages } from '../boxDraftsReload'; import { onTabHidden } from '../pageLeave'; import { attachmentDrawReady } from '../threadDrawReady';
+import { boxDraftScope, boxImages } from '../boxDraftsReload'; import { boxDraftKeyOf } from '@plannotator/ui/utils/commentDraftStore'; import { onTabHidden } from '../pageLeave'; import { attachmentDrawReady } from '../threadDrawReady';
 import { useFileStage, useStageNeighbours, viewerImageUrl } from '../fileStage';
 import { pageFrameTooLarge, suggestionFor, useInboxFileSource } from '../fileSource';
 import { folderOf, resolveInboxHtmlLink } from '../htmlLinks';
@@ -81,7 +81,7 @@ import { FullViewBar, GATHERED, type FullViewBarHandle, type ToolbarState } from
 import { FullScreenComposer, FullScreenComposerContext, type FullScreenComposerValue } from './FullScreenComposer';
 import { forgetComposerOpened } from '../fullScreenComposer';
 import { HtmlPageCommentRow, useHtmlPageComment, type PageCommentParking } from './HtmlPageComment';
-import { markSavedHere } from '../fileSavedHere';
+import { markSavedHere, takeWords } from '../fileSavedHere';
 import { anchorKeyOf, draftHasWords, FileDraftContext, fileDraftKey, forgetOpenFile, keepFileDrafts, peekFileDrafts, storeOpenFile, takeFileDrafts, type CommentDraft, type FileCommentDraft, type FileDraftSeat, type RowDraft } from '../fileCommentDrafts';
 import { releaseWindowZoom, useWindowPinched } from '../windowPinch';
 import { EarlierSection } from './EarlierSection';
@@ -1705,7 +1705,7 @@ export const AttachmentPane = forwardRef<AttachmentPaneHandle, AttachmentPanePro
       for (const area of unsavedComposers(sectionRef.current, savedTextRef.current, ownsBox)) {
         // The file's own row (and a phone page's card) was read above.
         if (area.closest('[data-image-composer]')) continue;
-        area.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', code: 'Enter', metaKey: true, ctrlKey: true, bubbles: true, cancelable: true, composed: true }));
+        takeWords(area, caught);
       }
     } finally {
       capturing.current = null;
@@ -1734,7 +1734,7 @@ export const AttachmentPane = forwardRef<AttachmentPaneHandle, AttachmentPanePro
           : live.current?.area === box
             ? live.current.anchor
             : null;
-      if (anchor) read.push({ kind: 'comment', annotation: { ...anchor, text: box.value, images: boxImages(box.value) } });
+      if (anchor) read.push({ kind: 'comment', annotation: { ...anchor, text: box.value, images: boxImages(box.value) }, box: boxDraftKeyOf(box) });
     }
     const scope = sectionRef.current;
     if (scope) {
@@ -1818,7 +1818,7 @@ export const AttachmentPane = forwardRef<AttachmentPaneHandle, AttachmentPanePro
     return true;
   };
   /** A kept code-lines comment or code edit to put back (CodeFileView opens each new one once). */
-  const [codeReopen, setCodeReopen] = useState<{ lineStart: number; lineEnd: number; text: string } | null>(null);
+  const [codeReopen, setCodeReopen] = useState<{ lineStart: number; lineEnd: number; text: string; images?: Annotation['images'] } | null>(null);
   const [codeReopenEdit, setCodeReopenEdit] = useState<{ id: string; text: string } | null>(null);
   /** A kept edit of a comment in the panel, put back in its card's edit box. */
   const [panelReopenEdit, setPanelReopenEdit] = useState<{ id: string; text: string } | null>(null);
@@ -1906,7 +1906,7 @@ export const AttachmentPane = forwardRef<AttachmentPaneHandle, AttachmentPanePro
         return;
       }
       trackReopen(draft, popoverShown);
-      setCodeReopen({ lineStart: at.lineStart, lineEnd: at.lineEnd, text: annotation.text ?? '' });
+      setCodeReopen({ lineStart: at.lineStart, lineEnd: at.lineEnd, text: annotation.text ?? '', images: annotation.images });
       return;
     }
     const viewer = viewerRef.current;

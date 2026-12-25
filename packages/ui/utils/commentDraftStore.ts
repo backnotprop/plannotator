@@ -157,6 +157,32 @@ const joinDrafts = (first: StoredCommentDraft | undefined, then: StoredCommentDr
   };
 };
 
+/** Whether `sent` has every word and picture of `kept`: whole paragraphs of it, never words that only resemble them. */
+export const hasDraft = (sent: StoredCommentDraft, kept: StoredCommentDraft): boolean =>
+  (kept.text.trim() === '' ? kept.images.length > 0 : hasWords(sent.text, kept.text)) && kept.images.every((one) => sent.images.some((own) => own.path === one.path));
+
+const boxKeys = new WeakMap<HTMLTextAreaElement, string>();
+/** The `draftKey` of the comment box `area` is in. */
+export const boxDraftKeyOf = (area: HTMLTextAreaElement): string | undefined => boxKeys.get(area);
+export function noteBoxDraftKey(area: HTMLTextAreaElement, key: string | undefined): void {
+  if (key === undefined) boxKeys.delete(area);
+  else boxKeys.set(area, key);
+}
+
+const spentListeners = new Set<(key: string, words: readonly StoredCommentDraft[]) => void>();
+/** Be told of words a box sent or threw away, for a host that keeps copies of its own. Returns the unsubscribe. */
+export function onCommentDraftSpent(listener: (key: string, words: readonly StoredCommentDraft[]) => void): () => void {
+  spentListeners.add(listener);
+  return () => { spentListeners.delete(listener); };
+}
+
+/** The `key` box is done with `words`: its draft goes, and so do a host's copies of those very words. */
+export function spendCommentDraft(key: string, ...words: StoredCommentDraft[]): void {
+  commentBoxDrafts.delete(key);
+  const done = words.filter((one) => one.text.trim() !== '' || one.images.length > 0);
+  if (done.length > 0) for (const listener of [...spentListeners]) listener(key, done);
+}
+
 /** Words put back in a box, after any waiting there. */
 export function joinCommentBoxDraft(key: string, draft: StoredCommentDraft): void {
   if (draft.text.trim() === '' && draft.images.length === 0) return;

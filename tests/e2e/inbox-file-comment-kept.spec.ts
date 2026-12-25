@@ -365,6 +365,83 @@ for (const where of ['its own computer', 'a linked computer'] as const) {
   });
 }
 
+const TYPES = ['checkout.html', 'worker.ts', 'SCOPE.md'] as const;
+/** Press what a comment is on again: in markdown its Draft mark, once the words are there. */
+const again = async (page: Page, name: Name) => {
+  const mark = page.locator('[data-comment-draft-badge]');
+  if (await mark.count()) await mark.first().click();
+  else await openBox(page, name);
+};
+/** How many of the copies this browser keeps have `words`; `boxes`: those of closed boxes only. */
+const copies = (page: Page, words: string, boxes = false) =>
+  page.evaluate(([has, only]) => Object.entries(localStorage).filter(([key, value]) => key.startsWith('plannotator-inbox-unsent:') && value.includes(String(has)) && (!only || key.includes('box-drafts'))).length, [words, boxes] as const);
+/** The tab closed with its box open, and its words taken over by `to`. */
+const closeWith = async (from: Page, to: Page, words: string) => {
+  await from.goto('about:blank');
+  await from.close();
+  await expect.poll(async () => (await to.evaluate(() => void window.dispatchEvent(new Event('focus'))), copies(to, words, true)), { timeout: 20_000 }).toBe(0);
+};
+
+for (const where of ['its own computer', 'a linked computer'] as const) {
+  for (const name of TYPES) {
+    test(`${where}, ${name}: a closed tab's words sent or thrown away in another are not back`, async ({ browser }) => {
+      const at = await thread(browser, where === 'its own computer' ? laptop : studio, { attachments: [name] });
+      const { page, url } = at;
+      await open(at, name);
+      const closed = async (words: string) => {
+        const other = await page.context().newPage();
+        await other.goto(url(name));
+        await drawn(other, name);
+        await write(other, name, words);
+        await closeWith(other, page, words);
+        await again(page, name);
+        await expect(box(page, name)).toHaveValue(words);
+      };
+      const gone = async (words: string) => {
+        await expect(box(page, name)).toHaveCount(0);
+        await expect.poll(() => copies(page, words)).toBe(0);
+        await page.reload();
+        await drawn(page, name);
+        await page.waitForTimeout(1_500);
+        await expect(box(page, name)).toHaveCount(0);
+      };
+      await closed('Thrown away');
+      await box(page, name).fill('');
+      await box(page, name).press('Escape');
+      await gone('Thrown away');
+      await closed('Sent from here');
+      await box(page, name).press('ControlOrMeta+Enter');
+      await gone('Sent from here');
+      await page.context().close();
+    });
+  }
+}
+
+for (const name of TYPES) {
+  test(`${name}: a tab the phone ends keeps its words beside a closed tab's on the same thing`, async ({ browser }) => {
+    const at = await thread(browser, laptop, { attachments: [name] });
+    const { page, url } = at;
+    const mine = await page.context().newPage();
+    await mine.addInitScript(() => window.addEventListener('pagehide', (event) => event.stopImmediatePropagation(), true));
+    await mine.goto(url(name));
+    await drawn(mine, name);
+    await open(at, name);
+    await write(page, name, 'theirs');
+    await box(page, name).press('Escape');
+    await write(mine, name, 'mine');
+    await page.goto('about:blank');
+    await tab(mine, 'hidden');
+    await page.waitForTimeout(500);
+    await mine.close();
+    await page.waitForTimeout(1_000);
+    await page.goto(url(name));
+    await drawn(page, name);
+    await expect(box(page, name)).toHaveValue(/theirs/);
+    await expect(box(page, name)).toHaveValue(/mine/);
+    await page.context().close();
+  });
+}
+
 /** The tab hidden (a phone's app switch) or shown, as the page hears it. */
 const tab = (page: Page, state: 'hidden' | 'visible') =>
   page.evaluate((now) => {

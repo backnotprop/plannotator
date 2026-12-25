@@ -16,7 +16,7 @@ import { useHighlightCopy } from '../utils/highlightCopy';
 import { alignedColumns } from '../utils/codeHighlight';
 import { findCodeLineElement, scrollCodeLineIntoView, whenCodeLineRendered, whenCodeLineScrolls } from '../utils/codeLineScroll';
 import { hashDraftScope } from '../utils/draftScopeHash';
-import { moveCommentBoxDraft } from '../utils/commentDraftStore';
+import { joinCommentBoxDraft, moveCommentBoxDraft, type StoredCommentDraft } from '../utils/commentDraftStore';
 import { usePrefersReducedMotion } from '../hooks/usePrefersReducedMotion';
 
 const prefersReducedMotion = (): boolean =>
@@ -654,7 +654,7 @@ export interface CodeFileViewProps {
    * those lines, holding those words, when Pierre has drawn the first line.
    * Nothing is saved until the person saves. Absent: nothing changes.
    */
-  reopenComment?: { lineStart: number; lineEnd: number; text: string } | null;
+  reopenComment?: { lineStart: number; lineEnd: number; text: string; images?: ImageAttachment[] } | null;
   /**
    * Opt-in: an edit of a saved comment that the host kept and puts back. Each
    * new object opens that inline comment's edit box once, holding those
@@ -1059,6 +1059,7 @@ export const CodeFileView: React.FC<CodeFileViewProps> = ({
     anchorEl?: HTMLElement,
     anchorRect?: DOMRect,
     initialText?: string,
+    returning?: StoredCommentDraft,
   ) => {
     const start = Math.min(range.start, range.end);
     const end = Math.max(range.start, range.end);
@@ -1066,6 +1067,7 @@ export const CodeFileView: React.FC<CodeFileViewProps> = ({
     const draftKey = draftScope ? `code-file:${draftScope}:${unscoped}` : unscoped;
     // Words kept over an update from before the scope was in the key.
     moveCommentBoxDraft(unscoped, draftKey);
+    if (returning) joinCommentBoxDraft(draftKey, returning);
     setPendingComment({
       range: { start, end },
       ...(initialText !== undefined ? { initialText } : {}),
@@ -1092,7 +1094,7 @@ export const CodeFileView: React.FC<CodeFileViewProps> = ({
     const request = reopenComment;
     return whenCodeLineRendered(area, start, (lineEl) => {
       reopenedCommentRef.current = request;
-      openCommentForRange({ start, end }, undefined, lineEl.getBoundingClientRect(), request.text);
+      openCommentForRange({ start, end }, undefined, lineEl.getBoundingClientRect(), request.text, { text: request.text, images: request.images ?? [] });
     }, { lineCount });
   }, [reopenComment, onAddAnnotation, openCommentForRange, lineCount]);
 
