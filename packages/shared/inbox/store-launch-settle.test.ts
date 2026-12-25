@@ -108,3 +108,23 @@ test("the person gave the thread to another agent since: an answer to what the l
   expect(store.pendingReplies("ses_new").map((m) => m.id)).toEqual([late.id]);
   expect(store.threadOwner(root.id)?.session).toBe(OTHER.session);
 });
+
+test("the lost session was tagged in a thread of another agent and had not read it: the tag goes to the new one, once, and that thread keeps its agent", () => {
+  const { dir, store, root } = starting();
+  store.settleLaunch(root.id, { to: SESSION, session_ref: "ref" });
+  store.recordDelivery(root.id, SESSION);
+  const OTHER = { host: "codex", session: "ses_other" };
+  const elsewhere = store.sendMessage({ author: { kind: "agent", host: "codex", name: "Codex", session: OTHER.session }, project_id: store.message(root.id)!.project_id, subject: "Review", body: "Reviewed.", idempotency_key: "review", wakes: true } as never).message;
+  const tagged = store.sendReply(elsewhere.id, { words: "Look at this too.", idempotency_key: "tag", tags: [{ ...SESSION, label: "Claude Code", wakes: true }] } as never).reply;
+  expect(store.pendingReplies(SESSION.session).map((m) => m.id)).toEqual([tagged.id]);
+  const NEW = { host: "claude-code", session: "ses_new" };
+  store.settleLaunch(root.id, { to: NEW, session_ref: "new", lost: true });
+  const again = InboxStore.open(dir);
+  expect(again.pendingReplies(SESSION.session)).toEqual([]);
+  expect(again.pendingReplies(NEW.session).map((m) => m.id)).toEqual([tagged.id]);
+  expect(again.message(tagged.id)!.tags!.map((t) => [t.session, t.label])).toEqual([[NEW.session, "Claude Code"]]);
+  expect(again.pendingReplies(OTHER.session).map((m) => m.id)).toEqual([tagged.id]);
+  expect(again.threadOwner(elsewhere.thread_id)?.session).toBe(OTHER.session);
+  again.recordDelivery(tagged.id, NEW);
+  expect(again.pendingReplies(NEW.session)).toEqual([]);
+});

@@ -13075,9 +13075,10 @@ export class InboxStore {
   }
 
   /**
-   * What waits in a launch's thread for a session whose conversation was lost goes to the one in its place, in order.
-   * Also what comes for the old one later: an answer to what it wrote. The last of the person's own words takes the
-   * thread along (`took_over`), so their next reply goes to the new session at once.
+   * What waits for a session whose conversation was lost goes to the one in its place, in order: in its launch's thread
+   * and in any other, also where it was only tagged. Also what comes for the old one later: an answer to what it wrote.
+   * The last of the person's own words takes a thread the old one had along (`took_over`), so their next reply goes to
+   * the new session at once.
    */
   moveFromLost(messageId: string): void {
     const root = this.messages.get(messageId);
@@ -13085,17 +13086,32 @@ export class InboxStore {
     if (!root?.to || !lost || root.launch!.session !== root.to.session) return;
     const to = { host: root.to.host, session: root.to.session };
     for (const session of lost) {
-      const waiting = this.pendingReplies(session, { tags: false }).filter((m) => m.thread_id === root.thread_id && m.id !== root.id && !m.launch && !m.moved_note && m.ship_note?.kind !== "stop" && m.coordinator_note?.kind !== "switch" && !this.unsure(m.id, session));
-      if (waiting.length === 0) continue;
-      // Never from an agent the person gave the thread to since.
-      const last = this.threadOwner(root.thread_id)?.session === session ? waiting.findLast((m) => !isInboxNote(m)) : null;
-      for (const message of waiting) {
-        // On its way to the old one: that fails, and this is asked again. Nothing after it goes first.
-        if (this.mayHaveGone(message.id, session)) break;
-        const { t3_wait: _wait, ...rest } = message;
-        this.appendMessage({ ...rest, to, ...(message === last ? { took_over: true } : {}) }, this.stamp());
+      const waiting = this.pendingReplies(session).filter((m) => m.id !== root.id && isPersonAuthor(m.author) && !this.ghostParents.has(m.thread_id) && !m.launch && !m.moved_note && m.ship_note?.kind !== "stop" && m.coordinator_note?.kind !== "switch" && !this.unsure(m.id, session));
+      const byThread = new Map<string, InboxMessage[]>();
+      for (const message of waiting) byThread.set(message.thread_id, [...(byThread.get(message.thread_id) ?? []), message]);
+      for (const [thread, list] of byThread) {
+        // Never from an agent the person gave the thread to since.
+        const last = this.threadOwner(thread)?.session === session ? list.findLast((m) => !isInboxNote(m) && m.id !== thread && this.isOwner(m, session)) : null;
+        for (const message of list) {
+          // On its way to the old one: that fails, and this is asked again. Nothing after it goes first.
+          if (this.mayHaveGone(message.id, session)) break;
+          if (!this.isOwner(message, session)) {
+            this.moveTag(message, session, to);
+            continue;
+          }
+          const { t3_wait: _wait, ...rest } = message;
+          this.appendMessage({ ...rest, to, ...(message === last ? { took_over: true } : {}) }, this.stamp());
+        }
       }
     }
+  }
+
+  /** A waiting tag of a lost session is the new one's; one that has the message anyway is not tagged twice. */
+  private moveTag(message: InboxMessage, from: string, to: { host: string | null; session: string }): void {
+    const has = this.isOwner(message, to.session) || !!tagOf(message, to.session);
+    const tags = message.tags!.flatMap((t) => (t.session !== from ? [t] : has || t.handed_away ? [] : [{ ...t, ...to, deliver_now_at: null, deliver_now_by: null, wait_started_at: null }]));
+    const { tags: _tags, ...rest } = message;
+    this.appendMessage({ ...rest, ...(tags.length > 0 ? { tags } : {}) }, this.stamp());
   }
 
   /**
