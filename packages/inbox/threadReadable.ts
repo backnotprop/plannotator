@@ -247,7 +247,7 @@ const messageFields = record<InboxMessageWire>({
 
 type Swarm = Of<InboxThread, 'swarm'>;
 const threadOf = record<InboxThread>({
-  thread_id: line,
+  thread_id: line, repos_pending: flag,
   project: always(
     record<InboxThread['project']>({ id: line, key: line, name: line, root: line, created_at: time, display_name: text, merged_into: text, separated_from: text, hidden: flag, repo: orNull(repo), repo_known: flag, root_shown: text }),
     { id: '', key: '', name: '', root: '', created_at: EPOCH },
@@ -270,7 +270,9 @@ export function readableThread(threadId: string, model: ThreadModel): ThreadMode
   let thread = threadOf(said);
   if (!thread || (thread.messages.length === 0 && said!.messages.length > 0)) return null;
   if (!thread.thread_id.startsWith('msg_')) thread = { ...thread, thread_id: threadId };
-  const row = model.row && readableRow(model.row);
+  // A row that names no thread is this one's: what waits in it holds a Send back.
+  const saidRow = object(model.row);
+  const row = model.row && readableRow(saidRow && !text(saidRow.thread_id) ? { ...model.row, thread_id: threadId } : model.row);
   return thread === said && row === model.row ? model : { ...model, thread, ...(row === model.row ? {} : { row }) };
 }
 
@@ -340,7 +342,7 @@ const commentOf = record<InboxAnnotationRecord>({
   id: needed(text), project_id: line, thread_id: line, message_id: line, attachment_id: line, path: line, version: line,
   guide: record<Of<InboxAnnotationRecord, 'guide'>>({ title: line, file: line, side: always(text, 'new'), line_start: count, line_end: count, scope: text }),
   message: record<Of<InboxAnnotationRecord, 'message'>>({ at: line }), live: record<Of<InboxAnnotationRecord, 'live'>>({ site_id: needed(text), url: line, page_url: words, opened_by: text }),
-  annotation: needed((value) => object(value) ?? undefined), created_at: time, updated_at: time, removed_at: words, sent_reply_id: words,
+  annotation: needed((value) => object(value) ?? undefined), created_at: time, updated_at: time, removed_at: words, sent_reply_id: words, current_sha256: text,
 });
 
 function comment(value: unknown): InboxAnnotationRecord | undefined {
