@@ -14,7 +14,7 @@ import { noteLeftBehind, withLeftBehind } from './commentSaves';
 import { idsIn, InboxApiError, inboxApi, resetListReads, type MachineView, type OutboxView } from './api';
 import { inboxUrl, isContested, isKnownLocal, machineOf, rememberMachine, resetMachineRoutes, setSelfMachine } from './inboxUrl';
 import { pinEnds, sameMachinePins } from './pins';
-import { filterMachineRows, machineCounts, machineProjectNames, machinesModel, machineTakes, outboxLine, rowSnoozes, threadAwayLine, threadOutbox, machineNotice, snoozeBlockedBy, awayLine } from './machines';
+import { filterMachineRows, machineCounts, machineProjectNames, machinesModel, machineTakes, outboxAfterRead, outboxLine, rowSnoozes, threadAwayLine, threadOutbox, machineNotice, snoozeBlockedBy, awayLine, trimDelivered } from './machines';
 
 const SELF = `ibx_01K${'0'.repeat(22)}S`;
 const MAC = `ibx_01K${'0'.repeat(22)}M`;
@@ -687,5 +687,24 @@ describe('Update on a linked machine', () => {
     expect(snoozeBlockedBy(row('own', 'waiting'), model)).toBeNull();
     const keeps = machinesModel([machine(SELF, 'Studio', 'online'), machine(MAC, 'MacBook', 'online', { snooze_old: true, snoozes: true })]);
     expect(snoozeBlockedBy(row('mac', 'waiting', MAC), keeps)).toBeNull();
+  });
+});
+
+describe('the held writes this window keeps', () => {
+  const at = (n: number) => new Date(Date.UTC(2026, 11, 1) + n * 60_000).toISOString();
+  const byKey = (...entries: OutboxView[]) => new Map(entries.map((entry) => [entry.key, entry] as const));
+  const keys = (entries: ReadonlyMap<string, OutboxView>) => [...entries.keys()].sort();
+
+  test('a delivered one no read lists stays; a waiting one the read no longer has goes', () => {
+    const shown = byKey(outbox('gone', 'messages/msg_1/reply', 'delivered'), outbox('settled', 'messages/msg_1/reply', 'queued'));
+    expect(keys(outboxAfterRead(shown, shown, []))).toEqual(['gone']);
+  });
+
+  test('of many delivered ones the last to land stay, however long ago they were held; every other stays', () => {
+    const old = Array.from({ length: 400 }, (_, n) => outbox(`d${n}`, 'messages/msg_1/reply', 'delivered', { settled_at: at(n) }));
+    const entries = byKey(outbox('late', 'messages/msg_1/reply', 'delivered', { settled_at: at(9_000) }), outbox('waits', 'messages/msg_1/reply', 'queued'), outbox('lost', 'messages/msg_1/reply', 'dropped', { settled_at: at(0) }), ...old);
+    trimDelivered(entries);
+    expect([...entries.values()].filter((entry) => entry.state === 'delivered').length).toBe(300);
+    expect(['late', 'waits', 'lost', 'd399', 'd0'].map((key) => entries.has(key))).toEqual([true, true, true, true, false]);
   });
 });

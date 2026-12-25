@@ -80,14 +80,15 @@ const read = async <T,>(m: Machine, path: string): Promise<T> => (await (await f
 type Wire = { id: string; body: string; author: { kind: string; host?: string; session?: string } };
 const messages = async (m: Machine, thread: string) => (await read<{ thread: { messages: Wire[] } }>(m, `/api/inbox/threads/${thread}`)).thread.messages;
 
-/** An agent on `m` writes (its `send_message`). */
-async function say(m: Machine, args: Record<string, unknown>): Promise<void> {
+/** An agent on `m` writes (its `send_message`); the thread it is in. */
+async function say(m: Machine, args: Record<string, unknown>, meta?: Record<string, unknown>): Promise<string> {
   const res = await fetch(`${m.base}/mcp`, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json', Accept: 'application/json, text/event-stream' },
-    body: JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'tools/call', params: { name: 'send_message', arguments: { project_path: m.project, agent_host: 'pi', ...args } } }),
+    body: JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'tools/call', params: { name: 'send_message', arguments: { project_path: m.project, agent_host: 'pi', ...args }, ...(meta ? { _meta: meta } : {}) } }),
   });
   expect(res.ok).toBe(true);
+  return (await res.text()).match(/thread (msg_\w+)/)![1]!;
 }
 
 /** The thread's own agent writes in it, between the person's messages. */
@@ -117,6 +118,22 @@ async function startWith(page: Page, m: Machine, coordinator: boolean): Promise<
   return thread;
 }
 
+/** The thread of the agent that left (`askAndLeave`). */
+let left: string;
+/** An agent the Inbox did not start: connected once, it asks as a session a reply wakes (only such a one is ever called ended), and is not heard from again. */
+async function askAndLeave(m: Machine): Promise<string> {
+  const { port, token } = JSON.parse(readFileSync(join(m.dataDir, 'inbox', 'inbox.json'), 'utf8')) as { port: number; token: string };
+  const session = 'pi-session-gone';
+  const poll = await fetch(`http://127.0.0.1:${port}/api/inbox/bridge/poll`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
+    body: JSON.stringify({ session, host: 'pi', waitMs: 500, tags: true, project_path: m.project, started_at: Date.now(), busy: false, idle_since: Date.now() }),
+  });
+  expect(poll.status).toBe(200);
+  await poll.text();
+  return say(m, { subject: 'The mirror is stale', body: 'The package mirror is two days old. Shall I rebuild it?', agent_session: session }, { 'ai.plannotator/inbox-wakes': true });
+}
+
 test.describe.configure({ mode: 'serial' });
 
 test.beforeAll(async ({ browser }: { browser: Browser }) => {
@@ -133,6 +150,7 @@ test.beforeAll(async ({ browser }: { browser: Browser }) => {
     m.id = (await read<{ inbox_id: string }>(m, '/api/inbox/health')).inbox_id;
     await say(m, { body: `${m.name} is ready.`, agent_session: `ses-seed-${m.name}` });
   }
+  left = await askAndLeave(studio);
   const context = await browser.newContext({ viewport: { width: 1440, height: 900 } });
   const page = await context.newPage();
   page.setDefaultTimeout(30_000);
@@ -672,3 +690,30 @@ for (const phone of [false, true]) {
     }
   });
 }
+
+test('a first reply that starts an agent shows it working, in a thread no agent was started in', async ({ browser }) => {
+  test.setTimeout(240_000);
+  const context = await browser.newContext({ viewport: { width: 1280, height: 800 } });
+  const page = await context.newPage();
+  page.setDefaultTimeout(30_000);
+  try {
+    await page.goto(`${studio.url}#thread=${left}`);
+    const pane = page.locator(`section.ib-pane[data-thread-id="${left}"]:not(.ib-co-page)`);
+    await expect(pane.locator('article.ib-message').last()).toBeVisible();
+    // Ended is a minute without a word from it, and a minute and a half after the Inbox started.
+    await expect(pane.locator('[data-asker-ended]')).toBeVisible({ timeout: 150_000 });
+    studio.fake.configure({ hold: true, answer: 'Rebuilt.' });
+    const { press } = await write(pane, 'Yes, rebuild it.', false);
+    await pane.locator('[data-recipient]').click();
+    await page.locator('[data-recipient-list] [data-recipient-start="pi"]').click();
+    await press();
+    await expect(pane.locator('[data-work-strip]').last()).toBeVisible();
+    await expect(pane.locator('article[data-author="person"]').last()).toContainText('Yes, rebuild it.');
+    studio.fake.configure({ hold: false });
+    await expect(pane.locator('article[data-author="agent"]').last()).toContainText('Rebuilt.');
+    await expect(pane.locator('[data-work-strip]')).toHaveCount(0);
+  } finally {
+    studio.fake.configure({ hold: false });
+    await context.close();
+  }
+});
