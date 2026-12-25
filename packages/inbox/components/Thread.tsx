@@ -2675,7 +2675,7 @@ export function ThreadPane({ coordinatorChat = false, showSubagents, fileHost, f
     // A draft's words come back as they were; the picks are listed beside them, never written in.
     const kept = replyDraft.wordsNow();
     const text = kept.trim() ? kept : '';
-    setBox({ open: true, text });
+    setBox({ open: true, text }); boxRef.current = liveBox(true); // Open now: a draft read answered before the next draw goes in the box.
     // Its files come back as tiles (Cancel, another thread or a reload took them out of the box, never the draft), with
     // this window's changes not saved yet; the box's next save counts from them. With a conflict too: a file whose save
     // waits on the person's choice shows, so Keep mine keeps it (an empty box would send its removal).

@@ -57,9 +57,9 @@ function emit(type: string, data: unknown) {
 }
 const lines: string[] = [];
 
-function loopback(path: string, method = 'GET', body?: string): Promise<{ status: number; text: string }> {
+function loopback(path: string, method = 'GET', body?: string, extra: Record<string, string> = {}): Promise<{ status: number; text: string }> {
   return new Promise((done, fail) => {
-    const req = request({ host: '127.0.0.1', port, path, method, headers: { 'Content-Type': 'application/json', Host: `127.0.0.1:${port}` } }, (res) => {
+    const req = request({ host: '127.0.0.1', port, path, method, headers: { 'Content-Type': 'application/json', Host: `127.0.0.1:${port}`, ...extra } }, (res) => {
       const chunks: Buffer[] = [];
       res.on('data', (c: Buffer) => chunks.push(c));
       res.on('end', () => done({ status: res.statusCode ?? 0, text: Buffer.concat(chunks).toString('utf8') }));
@@ -70,7 +70,7 @@ function loopback(path: string, method = 'GET', body?: string): Promise<{ status
   });
 }
 
-const TESTS = 47;
+const TESTS = 50;
 
 beforeAll(async () => {
   if (!hasDom) return;
@@ -1366,3 +1366,40 @@ test.skipIf(!hasDom)('a Send whose own save lands without its answer, and whose 
   expect(el.querySelector('[data-draft-foot]')).toBeNull();
   expect(noSaveAfterReply()).toBe(true);
 });
+
+for (const order of ['before the box opens', 'as the box opens', 'after the box opened'] as const)
+  test.skipIf(!hasDom)(`Send later's Cancel puts the words in the box, its draft read ${order}`, async () => {
+    const words = 'Ship it on Monday.';
+    const { serverSession } = JSON.parse((await loopback(`/api/inbox/threads/${world.waiting}`)).text) as { serverSession: string };
+    const request = { words, idempotency_key: crypto.randomUUID() };
+    // From a window (its Origin): without one it is an agent's own message, whose Cancel opens nothing.
+    const later = { serverSession, idempotency_key: crypto.randomUUID(), kind: 'reply', message_id: world.waiting, request, send_at: new Date(Date.now() + 3_600_000).toISOString() };
+    const scheduled = await loopback('/api/inbox/later', 'POST', JSON.stringify(later), { Origin: `http://127.0.0.1:${port}`, 'Sec-Fetch-Site': 'same-origin' });
+    expect(scheduled.status, scheduled.text).toBe(200);
+    const el = await renderApp(`#thread=${world.waiting}`);
+    await until(() => el.querySelector('[data-later-act="cancel"]') !== null, 'the waiting line');
+    const real = globalThis.fetch;
+    let read = () => {};
+    const opened = new Promise<void>((done) => (read = done));
+    globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
+      const path = String(input);
+      const answer = await real(input, init);
+      if (init?.method === 'POST' && path.includes('/later/')) {
+        // The Inbox tells the windows before it answers the Cancel.
+        emit('drafts', { thread_id: world.waiting });
+        if (order === 'before the box opens') await new Promise((r) => setTimeout(r, 60));
+        if (order === 'as the box opens') setTimeout(read, 0);
+        if (order === 'after the box opened') setTimeout(read, 50);
+      } else if (order !== 'before the box opens' && (init?.method ?? 'GET') === 'GET' && path.endsWith('/draft')) await opened;
+      return answer;
+    }) as typeof fetch;
+    try {
+      act(() => (el.querySelector('[data-later-act="cancel"]') as HTMLButtonElement).click());
+      await until(() => box(el) !== null, 'the box');
+      await settle(60);
+    } finally {
+      globalThis.fetch = real;
+    }
+    expect(box(el)!.value).toBe(words);
+    expect((await serverDraft(world.waiting))?.body).toBe(words);
+  });
