@@ -600,7 +600,8 @@ describe("starting Codex on boat, on a sandboxed Inbox with the fake boat linked
     try {
       boat.sleepLost(machine);
       for (const [key, words] of [["lost-2", "To the next LOST2"], ["lost-3", "And this LOST3"]]) {
-        const sent = await windowPost(laptop, `${forward}/messages/${thread_id}/reply`, { words, idempotency_key: key });
+        const { cursor } = await getJson(laptop, `${forward}/threads/${thread_id}`);
+        const sent = await windowPost(laptop, `${forward}/messages/${thread_id}/reply`, { words, questions: [], seen_through_seq: cursor, idempotency_key: key });
         expect([200, 202]).toContain(sent.status);
       }
       const told = (word: string) => fake.turnTexts().filter((text) => text.includes(word));

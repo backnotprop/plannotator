@@ -618,7 +618,7 @@ for (const back of [true, false]) {
     if (back) renameSync(`${kept}.away`, kept);
     ahead += 5 * 60_000;
     await pressTryAgain(w, first.launch!.id).catch(() => {});
-    await answered(w, first.id, 2);
+    await until("the answer", () => (w.look(), threadOf(w, first.id).filter((m) => m.body.startsWith("Done:")).length >= 2), 40_000);
     await idle(w, first.id);
     expect(startsOn(w, "--session-id")).toEqual(back ? [session] : [session, session]);
     expect(timesTold(w, "And the lint.")).toBe(back ? 1 : 2);
@@ -1088,7 +1088,7 @@ for (const filled of [true, false]) {
     expect(startsOn(w, "--session-id")).toEqual([old, now]);
     expect(w.boat.machines.size).toBe(1);
     // An answer to what the old one wrote reaches the new one.
-    const wrote = threadOf(w, first.id).find((m) => m.author.kind === "agent" && m.author.session === old)!;
+    const wrote = w.store.threadMessageIds(first.id).map((id) => w.store.message(id)!).find((m) => m.author.kind === "agent" && m.author.session === old)!;
     reply(w, wrote.id, "Third words.");
     await until("the third", () => (w.look(), timesTold(w, "Third words.") > 0));
     await idle(w, first.id);
@@ -1105,7 +1105,8 @@ test("a conversation not found once and there at the next try is kept: the same 
   await until("the failure", async () => (w.look(), (await runOf(w, first.id))?.state === "failed"));
   back();
   later(5 * 60_000);
-  await until("it went in", () => (w.look(), !!delivered(w, first.id, "Are you there?")));
+  // A start after one that found none waits 15 seconds for the same answer.
+  await until("it went in", () => (w.look(), !!delivered(w, first.id, "Are you there?")), 40_000);
   expect(sessionOf(w, first.id)).toBe(old);
   expect(startsOn(w, "--session-id")).toEqual([old]);
   expect(timesTold(w, "Are you there?")).toBe(1);
