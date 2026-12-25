@@ -167,6 +167,8 @@ export function useDocumentDrafts(options: UseDocumentDraftsOptions): UseDocumen
         if (!body) return;
         loadedRef.current.add(path);
         const unsaved = readUnsaved<UnsavedDocument>(unsavedDocumentName(path));
+        // This page holds it from here: its decision clears it, whether or not the server turns out to have it all.
+        if (unsaved) keptRef.current.add(path);
         // No copy (`found: false`; an older server answers 404, above).
         if (body.found === false) {
           if (unsaved) mergeSaved(path, documentWithUnsaved({ annotations: [], globalAttachments: [] }, unsaved));

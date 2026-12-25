@@ -238,3 +238,35 @@ for (const reload of [false, true]) {
     }
   });
 }
+
+test('annotate: comments on a linked document that were sent do not come back from the browser', async ({ browser }) => {
+  const at = await session('annotate');
+  try {
+    const page = await open(browser, at.url);
+    await page.getByText('the notes').first().click();
+    await expect(page.getByText('Nothing yet.').first()).toBeVisible();
+    // The save lands, and the page is gone before it hears so.
+    await page.route('**/api/draft/document*', async (route) => {
+      if (route.request().method() !== 'POST') return route.continue();
+      await route.fetch();
+      await route.abort();
+    });
+    const saved = page.waitForEvent('requestfailed', (request) => request.url().includes('/api/draft/document'));
+    await comment(page, 'Sent with the notes');
+    await saved;
+    const kept = () => page.evaluate(() => Object.keys(localStorage).filter((key) => key.startsWith('plannotator-draft-unsaved:document:')).length);
+    expect(await kept()).toBe(1);
+    await page.unroute('**/api/draft/document*');
+    await page.goto(at.url);
+    const offer = page.getByRole('button', { name: 'Restore' });
+    await page.waitForTimeout(2_000);
+    if (await offer.isVisible()) await offer.click();
+    await page.getByText('the notes').first().click();
+    await expect(page.getByText('Sent with the notes').first()).toBeVisible();
+    await page.locator('[data-decision-primary]').click();
+    await expect.poll(kept).toBe(0);
+    await page.context().close();
+  } finally {
+    await at.end();
+  }
+});
