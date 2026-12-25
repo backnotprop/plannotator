@@ -500,6 +500,12 @@ export function createInboxSubagents(options: InboxSubagentsOptions) {
       return { subagents: out, more_finished: all - out.length, placed: true, open: shown, work: made || report ? { checklist: [], sent: [], ...made, ...(report ? { report } : {}) } : null, now: now() };
     },
 
+    /** When this one ended; null while it is unfinished or not known. */
+    endedAt(session: string, id: string): number | null {
+      const one = sessions.get(session)?.get(id);
+      return one && !inboxSubagentUnfinished(one.state) ? (one.ended_at ?? null) : null;
+    },
+
     /** The thread this one belongs to: where its words go when it names none. Null: not known here. */
     threadOf(session: string, id: string): string | null {
       place(session);

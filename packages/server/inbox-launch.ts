@@ -449,6 +449,8 @@ export function createInboxLaunch(options: {
   /** Folders agents install themselves in (Claude Code's), searched after the Inbox's PATH (none in a sandboxed test). */
   installDirs: readonly string[];
   displayFolder: (path: string) => string;
+  /** When a session's subagent ended (ms); null while it goes on or is not known (inbox-subagents.ts). */
+  subagentEndedAt?: (session: string, subagent: string) => number | null;
   /** Commands the person allowed, remembered as rule lines (inbox-permission-scope.ts). */
   rememberedPermissions?: { lines: () => readonly string[]; remember: (line: string) => void };
   readBody: (req: Request) => Promise<Record<string, unknown>>;
@@ -1088,6 +1090,10 @@ export function createInboxLaunch(options: {
           const session = (roots().find((root) => root.launch!.id === launchId && mine(root)))?.to?.session;
           const live = session ? options.live.runStateOf(session) : null;
           return live ? live.busy === false : null;
+        },
+        subagentEndedAt: (launchId, subagent) => {
+          const session = sessionIndex().byLaunch.get(launchId)?.find(mine)?.to?.session;
+          return session ? (options.subagentEndedAt?.(session, subagent) ?? null) : null;
         },
         onChange: options.onChange,
         turnOver: () => options.lookAgain?.(),
