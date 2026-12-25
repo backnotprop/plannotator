@@ -89,7 +89,7 @@ export interface ThreadSlotHost {
   pinsOn: boolean;
   machines: MachinesModel;
   setPin: (row: Pick<InboxListRow, 'thread_id' | 'subject'>, pinned: boolean) => Promise<unknown>;
-  setPriority: (thread: InboxThread, on: boolean) => unknown;
+  clearRanking: (thread: InboxThread) => unknown;
   snoozeOn: boolean;
   snooze: (thread: InboxThread, until: string) => unknown;
   unsnooze: (thread: InboxThread) => unknown;

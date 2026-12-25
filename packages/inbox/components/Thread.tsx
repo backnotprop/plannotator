@@ -239,7 +239,7 @@ import { OpenQuestionsButton } from './OpenQuestions';
 import { fitWholeFootRowForms, footRowOpenQuestionsForm, footRowTokens, laidOutChildren, markFootClose, markFootWraps, pillHitsButtons, type OpenQuestionsLabelForm } from '../footFit';
 import { useTextUnderFoot } from '../footLine';
 import { usePhoneFootFit } from '../thread/phoneFootFit';
-import { useThreadHeadFit } from '../thread/useThreadHeadFit';
+import { useThreadHeadFit } from '../thread/useThreadHeadFit'; import { useThreadFind } from '../find/useThreadFind';
 import { useInboxTypeKey } from '../inboxFont';
 import { openCounts, openQuestionsShown, reaskItemLabel, skipToggledAnswer, stillAnswerable, threadOpenActions, threadOpenQuestions, type OpenQuestion } from '../openQuestions';
 import { newUuid } from '../uuid';
@@ -4294,8 +4294,8 @@ export function ThreadPane({ coordinatorChat = false, showSubagents, fileHost, f
   const snoozeProps = snoozeBlocked && !resolved ? { snoozed: false, onPick: () => {}, onUnsnooze: () => {}, blocked: snoozeBlocked } : onSnooze && onUnsnooze && !resolved ? { snoozed: !!row?.snoozed, onPick: onSnooze, onUnsnooze } : undefined;
 
   const worker = useContext(WorkerHeader), titleFace = !phone /* a phone's bar draws none: its buttons keep their room */, bare = titleFace && !coordinatorChat && !worker;
-  const headSig = [phone, artifactsOn, artifactsButton, artifactCount, linkList.count, linksOn, one, !!sketchHeader, sketchHeaderKey, markReadOffered, markUnreadOffered, readAt !== null, backLabel, typeKey, sidePane.sig, questionsOnly.sig(openCounts(openQ.questions, openActions).total + (planWaiting ? 1 : 0) + (questionsExtra?.open ?? 0))].join('|');
-  const headRef = useThreadHeadFit(headSig, phone, !!worker);
+  const find = useThreadFind({ thread, bodyRef, launchOn: promptsOn, unfold, stopHold, loadHistory, folds: [foldRef, setFoldState], earlier: [hiddenEarlier, earlierShownIn, setEarlierShownIn] }, { offered: !one && !artifactsOn && !questionsOnly.on, phone, tab: !!worker });
+  const headSig = [phone, artifactsOn, artifactsButton, artifactCount, linkList.count, linksOn, one, !!sketchHeader, sketchHeaderKey, markReadOffered, markUnreadOffered, readAt !== null, backLabel, typeKey, sidePane.sig, questionsOnly.sig(openCounts(openQ.questions, openActions).total + (planWaiting ? 1 : 0) + (questionsExtra?.open ?? 0))].join('|'), headRef = useThreadHeadFit(headSig, phone, !!worker);
 
   /** What a message's body draws from (parts/MessageBodyView.tsx); `only`: one question's card (the questions view). */
   const bodyData = (message: InboxMessageWire, name: string, only?: string): MessageBodyData => {
@@ -4639,8 +4639,8 @@ export function ThreadPane({ coordinatorChat = false, showSubagents, fileHost, f
                 </button>
               </Tip>
             )}
-            <ThreadMore
-              {...copyHost}
+            {find.inBar}<ThreadMore
+              {...copyHost} find={find.inMenu}
               chatActions={worker || (phone && coordinatorChat) ? {
                 steps: worker ? { lists: stepLists, pane: sectionRef } : undefined,
                 artifacts: artifactsButton ? { label: linksOnly ? `Links, ${linkList.count}` : `Artifacts, ${artifactCount}`, open: () => onArtifacts?.(!artifactsOn) } : null,
@@ -4958,7 +4958,7 @@ export function ThreadPane({ coordinatorChat = false, showSubagents, fileHost, f
               <MessageView
                 data={{
                   message, coordinatorReply: ownReply,
-                  phone, bare,
+                  phone, bare, menuReply: phone && !coordinatorChat,
                   one,
                   isNew,
                   revealed,

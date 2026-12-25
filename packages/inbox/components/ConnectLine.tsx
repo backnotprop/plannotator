@@ -1,4 +1,4 @@
-import { Fragment } from 'react';
+import { Fragment, useEffect } from 'react';
 import type { InboxConnectReport, InboxNoteAutoAdd } from '@plannotator/core/inbox-types';
 import { bandLines, notesAddedParts } from '../agents';
 import { Icon } from '../icons';
@@ -11,21 +11,30 @@ import { Tip } from './Tip';
  * entry is someone else's, and the notes Plannotator wrote by itself ("Added
  * the Inbox note to Claude Code's instructions.", the file in each name's
  * tooltip). No popup, nothing to confirm: Got it hides it, and so does the
- * way to Settings → Agents. App.tsx tells the Inbox it was said
- * (`POST /api/inbox/agents/seen`) when it shows, so the next load is clear.
+ * way to Settings → Agents. `onShown`: it is on screen, so App.tsx
+ * tells the Inbox it was said (`POST /api/inbox/agents/seen`) and the next load is clear.
  */
 export function ConnectLine({
   report,
   notes,
+  covered,
+  onShown,
   onDismiss,
   onSettings,
 }: {
   report: InboxConnectReport | null;
   notes: readonly InboxNoteAutoAdd[];
+  /** Drawn where nobody sees it: the tab is hidden, or a thread is over the list. */
+  covered: boolean;
+  onShown: () => void;
   onDismiss: () => void;
   /** Settings → Agents (the line hides too). */
   onSettings: () => void;
 }) {
+  useEffect(() => {
+    if (!covered) onShown();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [covered]);
   const band = report ? bandLines(report) : null;
   const added = notes.length > 0 ? notesAddedParts(notes) : null;
   const toSettings = (

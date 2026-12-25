@@ -2621,6 +2621,9 @@
             }
           ]
         },
+        "current_sha256": {
+          "type": "string"
+        },
         "sent_reply_id": {
           "anyOf": [
             {

@@ -269,9 +269,9 @@ test.skipIf(!hasDom)('no section when nothing is pinned; Star thread leads the r
   await until(() => rowMenu()?.getAttribute('data-row-menu') === ids.stopped, 'the row menu');
   const items = [...rowMenu()!.querySelectorAll('[role="menuitem"]')].map((el) => el.textContent?.trim());
   // No tag used yet in this Inbox: Add tag waits in the thread's ⋯ (tagsHiddenUntilUsed.test.tsx), not here.
-  expect(items.slice(0, 5)).toEqual(['Open in its own tab', 'Select', 'Star thread', 'Add to Priority', 'Rename thread…']);
-  // Its own group with Add to Priority: a separator right after them.
-  expect(rowMenu()!.querySelector('[data-row-action="pin"] + [data-row-action="priority-add"] + [role="separator"]')).not.toBeNull();
+  expect(items.slice(0, 4)).toEqual(['Open in its own tab', 'Select', 'Star thread', 'Rename thread…']);
+  // Its own group: a separator right after it.
+  expect(rowMenu()!.querySelector('[data-row-action="pin"] + [role="separator"]')).not.toBeNull();
   await act(async () => {
     rowMenu()!.querySelector<HTMLElement>('[data-row-action="pin"]')!.click();
   });
@@ -330,14 +330,13 @@ test.skipIf(!hasDom)("the header ⋯ menu's Star thread pins and Unstar thread u
   await renderApp(`#thread=${ids.waiting}`);
   await until(() => !!document.querySelector('[data-thread-more]'), 'the header ⋯');
   expect(document.querySelector('[data-pin-toggle]')).toBeNull();
-  // In its own group with Add to Priority and Add tag, after the read actions and Snooze (which lead the menu), with a separator on each side.
+  // In its own group with Add tag, after the read actions and Snooze (which lead the menu), with a separator on each side.
   // The thread is open, so its questions still wait but it was looked at: it offers Mark unread too (owner, 2026-11-25).
   const first = await openThreadMenu();
-  expect([...threadMenu()!.querySelectorAll('[role="menuitem"]')].slice(0, 8).map((el) => el.textContent?.trim())).toEqual(['Mark read', 'Mark unread', 'Snooze', 'Star thread', 'Add to Priority', 'Add tag', 'Rename thread…', 'Copy thread']);
+  expect([...threadMenu()!.querySelectorAll('[role="menuitem"]')].slice(0, 7).map((el) => el.textContent?.trim())).toEqual(['Mark read', 'Mark unread', 'Snooze', 'Star thread', 'Add tag', 'Rename thread…', 'Copy thread']);
   expect(first.previousElementSibling?.getAttribute('role')).toBe('separator');
-  expect(first.nextElementSibling?.hasAttribute('data-thread-priority-item')).toBe(true);
-  expect(first.nextElementSibling?.nextElementSibling?.hasAttribute('data-add-tag-item')).toBe(true);
-  expect(first.nextElementSibling?.nextElementSibling?.nextElementSibling?.getAttribute('role')).toBe('separator');
+  expect(first.nextElementSibling?.hasAttribute('data-add-tag-item')).toBe(true);
+  expect(first.nextElementSibling?.nextElementSibling?.getAttribute('role')).toBe('separator');
   await act(async () => first.click());
   await until(() => !threadMenu(), 'the menu to close');
   await until(() => pinnedOrder().includes(ids.waiting), 'the pinned row');

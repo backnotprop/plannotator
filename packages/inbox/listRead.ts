@@ -23,6 +23,7 @@
 
 import { applyInboxListDelta, inboxListVersionOf, type InboxListDelta, type InboxListDeltaModel, type InboxListFrame } from '@plannotator/core/inbox-list-delta';
 import { readableList } from './listReadable';
+import { withoutMarks } from './priority';
 
 /** What a list read answers: the whole model, or (`delta`) the model without its rows and what changed. */
 export type ListReadAnswer<M> = M | (Omit<M, keyof InboxListDeltaModel> & { delta: InboxListDelta });
@@ -71,7 +72,7 @@ export function createListReader<M extends InboxListDeltaModel & { list_version?
   const drawn = new WeakMap<object, M>();
   const shown = (asGiven: M): M => {
     let model = drawn.get(asGiven);
-    if (!model) drawn.set(asGiven, (model = readableList(asGiven)));
+    if (!model) drawn.set(asGiven, (model = withoutMarks(readableList(asGiven))));
     return model;
   };
 
