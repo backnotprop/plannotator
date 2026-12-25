@@ -201,12 +201,13 @@ describe("every agent, whatever the person's Checklist switch says", () => {
     const send = (args: Record<string, unknown>) => w.call("send_message", { ...w.agent, project_path: w.project, body: "On it.", reply_to: w.thread, ...args });
     const text = (result: ToolResult) => result.content.map((part) => part.text ?? "").join("\n");
 
-    const mixed = text(await send({ thread: "retry-worker", asks: [{ key: "retry", name: "Retry the failed charges", state: "in-progress", now: null }, { key: "cost", name: "What they cost", state: "blocked" }, { key: "two words", name: "No key" }, { key: "unnamed" }] }));
+    const mixed = text(await send({ asks: [{ key: "retry", name: "Retry the failed charges", state: "in-progress", now: null }, { key: "cost", name: "What they cost", state: "blocked" }, { key: "two words", name: "No key" }, { key: "unnamed" }] }));
     expect(mixed).toContain("Asks saved: 0 of 1 complete.");
     for (const key of ["cost", "two words", "unnamed"]) expect(mixed).toContain(`${key}`);
     expect(w.server.store.threadAsks(w.thread).map((ask) => ask.key)).toEqual(["retry"]);
     expect(text(await send({ asks: "retry is done" }))).toStartWith("Sent to");
 
+    expect((await w.call("rename_thread", { thread_id: w.thread, name: "retry-worker", agent_session: "ses_a" })).isError).not.toBe(true);
     await w.personReplies("Also export the list.");
     const updated = text(await send({ reply_to: undefined, thread: "retry-worker", asks: [{ key: "retry", state: "complete" }] }));
     expect(updated).toContain("Asks saved: 1 of 1 complete.");

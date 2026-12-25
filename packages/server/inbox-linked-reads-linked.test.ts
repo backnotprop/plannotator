@@ -405,7 +405,7 @@ describe("a linked computer's reads of the other's threads, two real Inboxes lin
       const kept = () => there.server.store.threadAsks(thread).find((ask) => ask.key === "chart");
       expect(kept()).toMatchObject({ state: "complete", agent: { session: agent.agent_session } });
       there.server.store.markThreadAsk(thread, "chart", false);
-      expect(await callTool(here, "read_thread", { ...agent, thread_id: thread })).toContain("the person marked it not done");
+      expect(await callTool(here, "read_thread", { agent_session: agent.agent_session, thread_id: thread })).toContain("the person marked it not done");
       await asks("complete");
       expect(kept()!.state).toBe("complete");
     }
@@ -413,10 +413,11 @@ describe("a linked computer's reads of the other's threads, two real Inboxes lin
 
   test("a message held for a computer that is away arrives, whatever that computer makes of its asks", async () => {
     const agent = { agent_session: "ses_far_held", agent_host: "claude-code", agent_name: "Claude Code" };
+    let said = "";
     await whileAway(laptop, studio, async () => {
-      const said = await callTool(studio, "send_message", { ...agent, project_path: studio.project, reply_to: laptop.review.thread, body: "The budget is five now.", idempotency_key: "held-asks", asks: [{ key: "unheard-of", state: "blocked" }] });
-      expect(said).toContain("Waiting for Laptop");
+      said = await callTool(studio, "send_message", { ...agent, project_path: studio.project, reply_to: laptop.review.thread, body: "The budget is five now.", idempotency_key: "held-asks", asks: [{ key: "unheard-of", state: "blocked" }] });
     });
+    expect(said).toContain("your message goes into thread");
     await waitFor("the held message on Laptop", () => laptop.server.store.thread(laptop.review.thread)!.messages.some((m) => m.body === "The budget is five now."), 30_000);
   }, 120_000);
 
