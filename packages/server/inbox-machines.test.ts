@@ -31,6 +31,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { Client, StreamableHTTPClientTransport } from "@modelcontextprotocol/client";
 import type { TailscaleRunner } from "@plannotator/shared/tailscale";
+import type { InboxListRow } from "@plannotator/core/inbox-types";
 import { INBOX_WAKES_META_KEY } from "@plannotator/shared/inbox/connection";
 import { InboxStore } from "@plannotator/shared/inbox/store";
 import { InboxLinks } from "./inbox-links";
@@ -135,6 +136,14 @@ async function agentOn(m: Machine) {
 }
 
 const QUESTION = (n: number) => [`Refund webhook, question ${n}.`, "", ":::question", `Retry the 409, case ${n}?`, "", "- [ ] Retry", "- [ ] Alert", ":::"].join("\n");
+
+/** A row as 0.29.53 lists it. */
+const LINKED_ROW = {
+  thread_id: "msg_01K0000000000000000000000S", project_id: "prj_x", project: { id: "prj_x", name: "x" }, subject: "Old", thread_name: null, latest_preview: null,
+  author: { kind: "agent", host: "codex", session: "ses_x", name: null }, created_at: "2026-10-30T00:00:00Z", last_at: "2026-10-30T00:00:00Z", last_author: "agent",
+  message_count: 1, resolved_at: null, questions: { open: 0, picked: 0, stopped: false, holds_up: [], prompt: null }, waiting_on_person: false,
+  section: "new", unread: true, answered_not_sent: false, waiting_since: null, unseen: 1, sent: null, guide: false,
+} satisfies InboxListRow;
 
 /** Read the merged event stream of a machine until `want` is seen. `subscribed`: called at its first `machines` snapshot (sent once the stream listens). */
 async function streamUntil(
@@ -2102,7 +2111,7 @@ describe("a star or Priority on a linked machine's thread lives on that machine 
           const route = new URL(req.url).pathname.replace("/api/inbox/device/", "");
           if (route === "health") return Response.json({ ok: true, inbox_id: id, machine_links: 1, version: "0.28.62" });
           if (route === "events") return new Response(new ReadableStream({ start: (c) => c.enqueue(new TextEncoder().encode(`event: hello\ndata: {"cursor":0}\n\n`)) }), { headers: { "Content-Type": "text/event-stream" } });
-          const row = { thread_id: thread, project: { id: "prj_x" }, resolved_at: null, priority: { person: true, at: "2026-10-30T00:00:00Z", ask: null }, ...(marks ? { ranked: true } : {}) };
+          const row = { ...LINKED_ROW, thread_id: thread, priority: { person: true, at: "2026-10-30T00:00:00Z", ask: null }, ...(marks ? { ranked: true } : {}) };
           const ranking = [{ thread_id: thread, name: "Old", project: "x", pinned: true, since: "2026-10-30T00:00:00Z", why: null, urgency: null, blocks: [], blocked_by: [] }];
           if (route === "threads") return Response.json({ cursor: 0, sections: [{ id: "new", threads: [row] }], projects: [], pins: [row], ...(marks ? { marks, ranking } : {}) });
           return Response.json({ code: "device_route_not_found", error: "Not a phone route." }, { status: 404 });
@@ -2117,6 +2126,7 @@ describe("a star or Priority on a linked machine's thread lives on that machine 
         await waitFor("that machine's list", async () => typeof (await view())?.list_cursor === "number");
         expect((await view())!.marks).toEqual(marks ?? []);
         expect(await starred(inbox.port)).toEqual(marks ? [[thread, id]] : []);
+        await waitFor("the linked row", async () => JSON.stringify((await list(inbox.port)).sections).includes(thread));
         const read = await list(inbox.port);
         const far = (read.sections as Json[]).flatMap((s) => s.threads as Json[]).find((row) => row.thread_id === thread)!;
         expect([far.priority, far.ranked, read.ranking]).toEqual([null, undefined, []]);

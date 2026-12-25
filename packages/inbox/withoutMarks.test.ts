@@ -3,6 +3,7 @@ import { expect, test } from 'bun:test';
 import type { InboxListRow, InboxListSection, InboxRankedThread } from '@plannotator/core/inbox-types';
 import type { ListModel } from './api';
 import { listGroups } from './held';
+import { createListReader, listReadOrder } from './listRead';
 import { clearsRanking, withoutMarks } from './priority';
 import { entriesOf, priorityInfos, priorityKeys, prioritySections } from './priorityView/model';
 
@@ -48,4 +49,11 @@ test('a marked thread is grouped, and read, as any other: Done and the list take
 test('a list with no marks is the same object', () => {
   const read = model([row('a', 1), row('b', 2, 'waiting', { ranked: true })], [item('b', 'high')]);
   expect(withoutMarks(read)).toBe(read);
+});
+
+test('every list the window reads is clean, and still known as the read it was', async () => {
+  const read = await createListReader(async () => model([row('news', 5, 'new', { ...MARK, ranked: true })], [mark('news')])).read();
+  expect(read.sections.flatMap((s) => s.threads).map((r) => [r.thread_id, r.priority, r.ranked])).toEqual([['news', null, undefined]]);
+  expect(read.ranking).toEqual([]);
+  expect(listReadOrder(read)).toBeGreaterThan(0);
 });
