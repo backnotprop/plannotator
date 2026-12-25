@@ -144,6 +144,8 @@ export function staleBefore(client: QueryClient, threadId: string, seq: number):
 /** Every held copy of a linked machine's threads, stale (its records were not heard here, or it is away). */
 export function staleMachineThreads(client: QueryClient, machine: string): void {
   mark(machineKey(machine));
+  // The mark covers what was missed before it, and that machine's numbers may start lower (its data put back from a backup).
+  for (const threadId of missed.keys()) if (machineOf(threadId) === machine) missed.delete(threadId);
   void client.invalidateQueries({ queryKey: inboxKeys.threads(), refetchType: 'none', predicate: (query) => typeof query.queryKey[2] === 'string' && machineOf(query.queryKey[2]) === machine });
 }
 

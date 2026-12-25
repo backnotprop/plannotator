@@ -156,6 +156,31 @@ test('a read on its way that answers with the record is current, and so is a cop
   expect(isThreadStale(w.client, 'thr_m')).toBe(true);
 });
 
+test("that machine's data put back from a backup: its numbers start lower, and its records still make the copy stale and a read current", async () => {
+  rememberMachine(['thr_m'], MAC);
+  const w = window(listOf('thr_m'), { thr_m: 5000 });
+  const said = (state: MachineView['state']) => hearMachines(w.client, [{ id: MAC, self: false, state } as MachineView]);
+  said('online');
+  // Noted and never read before the restore.
+  staleMachineRecord(w.client, MAC, 5001, message('thr_m', 5001));
+  said('offline');
+  said('online');
+  const readAt = async (cursor: number) => {
+    const read = w.reads.refreshThread('thr_m');
+    w.pending.shift()!.answer(cursor, threadOf('thr_m', [2, cursor]));
+    await read;
+  };
+  w.open('thr_m');
+  w.pending.shift()!.answer(4200, threadOf('thr_m', [2, 4200]));
+  await settle();
+  expect(isThreadStale(w.client, 'thr_m')).toBe(false);
+  staleMachineRecord(w.client, MAC, 4201, message('thr_m', 4201));
+  expect(isThreadStale(w.client, 'thr_m')).toBe(true);
+  await readAt(4201);
+  expect(isThreadStale(w.client, 'thr_m')).toBe(false);
+  expect(heldThread(w.client, 'thr_m')?.thread.messages.map((m) => m.id)).toEqual(['thr_m', 'thr_m_4201']);
+});
+
 test("after a Send the delivery's own read is waited for; the thread is read again only when that lacks the reply", async () => {
   rememberMachine(['thr_m'], MAC);
   const w = window(listOf('thr_m'), { thr_m: 4 });
