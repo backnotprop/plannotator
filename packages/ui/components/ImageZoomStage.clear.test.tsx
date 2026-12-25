@@ -36,7 +36,7 @@ afterEach(async () => {
 const CLEAR: ZoomClear = { top: 100, bottom: 200 };
 const CLEAR_BOTTOM = 600 - 200;
 
-function Stage({ start, clear, onMode, fitAxis, onDraw }: { start: ZoomMode; clear?: ZoomClear; onMode?: (mode: ZoomMode) => void; fitAxis?: 'width'; onDraw?: (draw: ZoomDraw) => void }) {
+function Stage({ start, clear, onMode, fitAxis, onDraw, overlay }: { overlay?: React.ReactNode; start: ZoomMode; clear?: ZoomClear; onMode?: (mode: ZoomMode) => void; fitAxis?: 'width'; onDraw?: (draw: ZoomDraw) => void }) {
   const [mode, setMode] = React.useState<ZoomMode>(start);
   return (
     <ImageZoomStage
@@ -53,7 +53,9 @@ function Stage({ start, clear, onMode, fitAxis, onDraw }: { start: ZoomMode; cle
       fitAxis={fitAxis}
       drawing={!!onDraw}
       onDraw={onDraw}
-    />
+    >
+      {overlay}
+    </ImageZoomStage>
   );
 }
 
@@ -291,5 +293,22 @@ describe.if(hasDom)('a tall picture read down at Fit stays where it is', () => {
     await narrow(600);
     expect(view(img).scale).toBeCloseTo(0.6);
     expect((CLEAR.top - view(img).y) / 0.6).toBeCloseTo(top);
+  });
+
+  test('when the finger goes down on a comment: a drag moves the picture, a tap picks the comment', async () => {
+    const { stage, img } = await mount('fit', CLEAR, 1000, 5000, 'width');
+    const picks: string[] = [];
+    await act(async () => root!.render(<Stage start="fit" clear={CLEAR} fitAxis="width" overlay={<div data-region-box="a" onClick={() => picks.push('a')} />} />));
+    const mark = stage.querySelector<HTMLElement>('[data-region-box]')!;
+    const click = () => act(async () => mark.click());
+    const top = view(img).y;
+    await panBy(mark, 0, -200);
+    await click();
+    expect(view(img).y).toBeLessThan(top - 150);
+    expect(picks).toEqual([]);
+    await pointer(mark, 'pointerdown', 1, 500, 300);
+    await pointer(mark, 'pointerup', 1, 500, 300);
+    await click();
+    expect(picks).toEqual(['a']);
   });
 });

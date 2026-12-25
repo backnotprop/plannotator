@@ -171,7 +171,7 @@ export const RegionBoxLayer: React.FC<{
   draft: NaturalBox | null;
   /** The box waiting for its comment, and its number. */
   pending: { box: NaturalBox; n: number } | null;
-  /** Saved boxes take a click; with the Comment tool on, a press draws through them (a pin's marker always takes one). */
+  /** Saved boxes take a click (a drag that starts on one moves the image: the stage's); with the Comment tool on, a press draws through them (a pin's marker always takes one). */
   interactive: boolean;
   onPick: (id: string) => void;
   /** The pending box's element, the comment box's anchor. */
@@ -197,7 +197,7 @@ export const RegionBoxLayer: React.FC<{
               data-region-sent=""
               data-region-selected={selected ? '' : undefined}
               aria-hidden="true"
-              onPointerDown={(e) => e.stopPropagation()}
+              onPointerDown={interactive ? undefined : (e) => e.stopPropagation()}
               onClick={(e) => { e.stopPropagation(); onPick(r.id); }}
               className={`group/pin absolute left-0 top-0 -ml-2 -mt-2 size-4 cursor-pointer hover:z-[3] ${interactive ? "pointer-events-auto [@media(pointer:coarse)]:before:absolute [@media(pointer:coarse)]:before:-inset-2 [@media(pointer:coarse)]:before:content-['']" : ''} ${selected ? 'z-[1]' : ''}`}
               style={{ transform: `translate(${x}px, ${y}px)`, transition: eased ? 'transform 180ms cubic-bezier(0.2, 0, 0, 1)' : undefined }}
@@ -216,7 +216,7 @@ export const RegionBoxLayer: React.FC<{
               data-region-pin=""
               data-region-selected={selected ? '' : undefined}
               aria-hidden="true"
-              onPointerDown={(e) => e.stopPropagation()}
+              onPointerDown={interactive ? undefined : (e) => e.stopPropagation()}
               onClick={(e) => { e.stopPropagation(); onPick(r.id); }}
               className={`group/pin pointer-events-auto cursor-pointer hover:z-[3] ${marker} ${selected ? 'z-[1] outline-2 outline-offset-1 outline-primary' : ''} ${interactive ? "[@media(pointer:coarse)]:before:absolute [@media(pointer:coarse)]:before:-inset-[11px] [@media(pointer:coarse)]:before:content-['']" : ''}`}
               style={pinPlace(view, r.box, stage, eased)}
@@ -233,7 +233,6 @@ export const RegionBoxLayer: React.FC<{
             data-region-box={r.id}
             data-region-selected={selected ? '' : undefined}
             aria-hidden="true"
-            onPointerDown={interactive ? (e) => e.stopPropagation() : undefined}
             onClick={interactive ? (e) => { e.stopPropagation(); onPick(r.id); } : undefined}
             className={
               selected

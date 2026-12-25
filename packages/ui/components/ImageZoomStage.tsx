@@ -149,6 +149,8 @@ interface Press {
   moved: boolean;
   /** `drawing`: this press draws a box instead of panning. */
   draw?: boolean;
+  /** Went down on a mark over the image (`data-region-box`): still, the mark takes the click; moved, it pans. */
+  mark?: boolean;
 }
 
 /** A drawn box smaller than this on screen (either side) is a tap, not a box. */
@@ -544,8 +546,8 @@ export const ImageZoomStage = forwardRef<ImageZoomStageHandle, {
         const grown = scale / view.scale;
         apply(clampViewport({ scale, x: view.x * grown, y: view.y * grown }, dimsRef.current!, boxRef.current!, limits()));
       } else if (modeRef.current === 'fit' || !view) applyMode('fit', false);
-      else if (modeRef.current === 'zoom') gesture(clampViewport(viewRef.current, dimsRef.current!, boxRef.current!, limits()));
-      else apply(clampViewport(viewRef.current, dimsRef.current!, boxRef.current!, limits()));
+      else if (modeRef.current === 'zoom') gesture(clampViewport(view, dimsRef.current!, boxRef.current!, limits()));
+      else apply(clampViewport(view, dimsRef.current!, boxRef.current!, limits()));
     });
     observer.observe(stage);
     return () => observer.disconnect();
@@ -738,19 +740,33 @@ export const ImageZoomStage = forwardRef<ImageZoomStageHandle, {
     return { dist: Math.max(1, Math.hypot(a!.x - b!.x, a!.y - b!.y)), midX: (a!.x + b!.x) / 2, midY: (a!.y + b!.y) / 2 };
   };
 
+  const capture = (event: React.PointerEvent<HTMLDivElement>) => {
+    try {
+      event.currentTarget.setPointerCapture?.(event.pointerId);
+    } catch {
+      // A synthetic pointer (tests) has nothing to capture.
+    }
+  };
+
+  const draggedMark = useRef(false);
+  /** The click some browsers still give a mark after a drag that began on it. */
+  const onClickCapture = (event: React.MouseEvent<HTMLDivElement>) => {
+    if (!draggedMark.current) return;
+    draggedMark.current = false;
+    event.preventDefault();
+    event.stopPropagation();
+  };
+
   const onPointerDown = (event: React.PointerEvent<HTMLDivElement>) => {
     closeArmed.current = 0;
     hideHint();
     if (event.pointerType === 'mouse' && event.button !== 0) return;
     measure();
     pointers.current.set(event.pointerId, { x: event.clientX, y: event.clientY });
-    if (typeof event.currentTarget.setPointerCapture === 'function') {
-      try {
-        event.currentTarget.setPointerCapture(event.pointerId);
-      } catch {
-        // A synthetic pointer (tests) has nothing to capture.
-      }
-    }
+    draggedMark.current = false;
+    const mark = !!(event.target as Element).closest?.('[data-region-box]');
+    // Captured at once, the click would be the stage's and never the mark's.
+    if (!mark) capture(event);
     if (pointers.current.size === 2) {
       pinch.current = pinchState();
       if (press.current) {
@@ -773,6 +789,7 @@ export const ImageZoomStage = forwardRef<ImageZoomStageHandle, {
       slop: event.pointerType === 'touch' ? TAP_SLOP_TOUCH_PX : TAP_SLOP_MOUSE_PX,
       moved: false,
       draw: drawingRef.current && onImageAt(event.clientX, event.clientY),
+      mark,
     };
   };
 
@@ -814,6 +831,7 @@ export const ImageZoomStage = forwardRef<ImageZoomStageHandle, {
     if (!p.moved) {
       if (Math.hypot(event.clientX - p.startX, event.clientY - p.startY) < p.slop) return;
       p.moved = true;
+      if (p.mark) capture(event);
       if (!p.draw && overflows(viewRef.current, image, box)) setPanning(true);
     }
     if (p.draw) {
@@ -851,7 +869,8 @@ export const ImageZoomStage = forwardRef<ImageZoomStageHandle, {
       callbacks.current.onDraw?.(drawn ? { box: drawn, phase: 'end' } : { box: null, phase: 'cancel' });
       return;
     }
-    if (!cancelled && !p.moved) tap(event.clientX, event.clientY);
+    if (p.mark) draggedMark.current = p.moved;
+    else if (!cancelled && !p.moved) tap(event.clientX, event.clientY);
   };
 
   const onClick = (event: React.MouseEvent<HTMLDivElement>) => {
@@ -887,6 +906,7 @@ export const ImageZoomStage = forwardRef<ImageZoomStageHandle, {
       role="group"
       aria-label={label}
       aria-describedby={description ? descriptionId : undefined}
+      onClickCapture={onClickCapture}
       onClick={onClick}
       onPointerDown={onPointerDown}
       onPointerMove={onPointerMove}

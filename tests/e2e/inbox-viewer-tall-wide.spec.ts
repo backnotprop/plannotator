@@ -23,6 +23,8 @@ const WIDE = { width: 6000, height: 900 };
 
 let world: { url: string; thread: string; agent: SimAgent };
 
+test.describe.configure({ mode: 'serial' });
+
 test.beforeAll(async ({ browser }) => {
   expect(existsSync(binary), `build the binary first: ${binary}`).toBe(true);
   const root = inboxScratch('plannotator-inbox-tall-wide-');
@@ -158,6 +160,8 @@ test('a phone: a tall screenshot fills the width; a finger reads it down and bac
   const at = await picture(page);
   await shot(page, 'phone-tall');
   expect(at.width).toBeGreaterThan(380);
+  // The finger goes down on the comment left above (its pin): the picture still moves.
+  await expect(viewer(page).locator('[data-region-pin]')).toHaveCount(1);
   const touch = await finger(page, 'chromium');
   await touch.down(200, 600, 6, -350);
   await touch.up();
