@@ -3297,12 +3297,7 @@ export function ThreadPane({ coordinatorChat = false, showSubagents, fileHost, f
       if (handedReply && phone) requestAnimationFrame(() => here() && revealMoveLine(bodyRef.current));
       await swarmAdd.sent(sendMode); // the add line's Make this a swarm: the thread becomes one now that the agents are in
       await reloadSentFiles();
-      requestAnimationFrame(() => {
-        if (!here()) return;
-        if (!focusSent.current) return;
-        focusSent.current = false;
-        focusSentReply(bodyRef.current, sectionRef.current, byChord);
-      });
+      focusSentReply(focusSent, () => (here() ? [bodyRef.current, sectionRef.current] : null), byChord);
     } catch (cause) {
       failure = cause;
       if (isSuperseded(cause)) {

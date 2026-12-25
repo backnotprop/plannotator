@@ -141,7 +141,7 @@ async function settle() {
   });
 }
 
-test.skipIf(!hasDom)('from the Artifacts view, Open in viewer on A and B of the question asked again opens its set, on their choice', async () => {
+test.skipIf(!hasDom)('from the Artifacts view, A and B of the question asked again open with its set, on their choice', async () => {
   const opened: { id: string; set: string | null | undefined }[] = [];
   host = document.createElement('div');
   host.className = 'pn-inbox';
@@ -166,13 +166,10 @@ test.skipIf(!hasDom)('from the Artifacts view, Open in viewer on A and B of the 
   const tile = (id: string) => host!.querySelector<HTMLButtonElement>(`[data-artifact-tile="${id}"]`);
   for (let i = 0; i < 60 && !tile(A2.id); i += 1) await settle();
   for (const id of [A2.id, B2.id, A1.id]) {
-    const before = opened.length;
-    const more = () => document.querySelector<HTMLButtonElement>('[data-lightbox-more] > button');
     await act(async () => tile(id)!.click());
-    for (let i = 0; i < 200 && !more(); i += 1) await settle();
-    await act(async () => more()!.click());
+    await act(async () => document.querySelector<HTMLButtonElement>('[data-lightbox-more] > button')!.click());
     await act(async () => document.querySelector<HTMLButtonElement>('[data-lightbox-open-viewer]')!.click());
-    for (let i = 0; i < 200 && opened.length === before; i += 1) await settle();
+    for (let i = 0; i < 60 && opened.at(-1)?.id !== id; i += 1) await settle();
   }
   expect(opened).toEqual([
     { id: A2.id, set: optionSetAddress({ id: AGAIN_SET }, 0) },

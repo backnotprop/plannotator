@@ -262,6 +262,32 @@ export function goneRows(shown: readonly InboxListSection[] | null, latest: read
   return out;
 }
 
+/**
+ * The rows that left the list on screen because their thread was archived elsewhere (`goneRows`), until it settles.
+ * One whose archive is undone there comes back at once, as it left: nothing else says it is back. An agent's message
+ * since waits behind "N new" as any does.
+ */
+export function createLeftRows() {
+  const left = new Map<string, InboxListRow>();
+  return {
+    read(shown: readonly InboxListSection[] | null, latest: readonly InboxListSection[], open: string | null): { gone: Set<string>; back: string[] } {
+      const listed = rowsById(latest);
+      const back: string[] = [];
+      for (const [id, row] of left) {
+        const now = listed.get(id);
+        if (!now) continue;
+        left.delete(id);
+        if (!hasNewAgentActivity(row, now)) back.push(id);
+      }
+      const gone = goneRows(shown, latest, open);
+      const drawn = rowsById(shown ?? []);
+      for (const id of gone) left.set(id, drawn.get(id)!);
+      return { gone, back };
+    },
+    clear: () => left.clear(),
+  };
+}
+
 /** Rows the person reads in place: the folded Snoozed band alone holds nothing still, so a read is adopted whole. */
 export function hasRows(sections: readonly InboxListSection[] | null): boolean {
   return !!sections && sections.some((s) => !foldedBand(s.id) && s.threads.length > 0);
@@ -584,10 +610,11 @@ export function waitingCount(sections: readonly InboxListSection[], projectId?: 
  * (an action, Show), the whole list, the open thread's row kept where it is (`keep`); else held, each row's own
  * state following at once and the rows `gone` (archived or deleted elsewhere) left out.
  */
-export function shownAfter(shown: InboxListSection[] | null, latest: InboxListSection[], how: { adopt: boolean; keep: string | null; open: OpenThread | null; gone: ReadonlySet<string> }): InboxListSection[] {
+export function shownAfter(shown: InboxListSection[] | null, latest: InboxListSection[], how: { adopt: boolean; keep: string | null; open: OpenThread | null; gone: ReadonlySet<string>; back?: readonly string[] }): InboxListSection[] {
   if (shown === null || !hasRows(shown)) return latest;
   if (how.adopt) return how.keep ? adoptKeepingOpen(shown, latest, how.keep) : latest;
-  return laterRowsFollow(routineRunsEnter(withoutRows(refreshHeldRows(shown, latest, how.open), how.gone), latest, how.open), latest);
+  const kept = withoutRows(refreshHeldRows(shown, latest, how.open), how.gone);
+  return laterRowsFollow(routineRunsEnter(how.back?.length ? addOwnThreads(kept, latest, how.back) : kept, latest, how.open), latest);
 }
 
 /**

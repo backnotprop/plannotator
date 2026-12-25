@@ -124,11 +124,16 @@ export async function openRoute(page: Page, world: ControlsWorld, hash: string, 
   }
 }
 
+/** The thread's picture in the file viewer: a press opens it large first, and the viewer is in its ⋯. */
+export async function openInViewer(page: Page): Promise<void> {
+  await page.locator('.ib-att-t').first().click();
+  await openInFileViewer(page);
+}
+
 /** The picture of the thread, opened and taken to full screen (a phone opens it there at once). */
 export async function openFullScreenFile(page: Page, world: ControlsWorld, threadId: string): Promise<void> {
   await openRoute(page, world, `#thread=${threadId}`);
-  await page.locator('.ib-att-t').first().click();
-  await openInFileViewer(page);
+  await openInViewer(page);
   await page.locator('[data-attachment-pane]').waitFor();
   if ((await page.locator('.ib-view.ib-full').count()) === 0) await page.locator('[data-attachment-pane] [data-full-screen-toggle]').click();
   await page.locator('.ib-view.ib-full').waitFor();
