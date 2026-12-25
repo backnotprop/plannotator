@@ -358,6 +358,9 @@ export const INBOX_FOLLOW_THROUGH_CORE_RULE =
 /** The follow-through rule where the `steps` action is offered: the core rule, then the checklist sentence. */
 export const INBOX_FOLLOW_THROUGH_RULE = `${INBOX_FOLLOW_THROUGH_CORE_RULE} Keep the checklist (steps) current, and log everything the person asks for (asks), each one's state kept true.`
 
+/** The same in the tool's lead and the server's instructions, which Claude Code cuts at 2,048 characters: the `asks` field beside them says the rest. */
+export const INBOX_TOOL_FOLLOW_THROUGH_RULE = `${INBOX_FOLLOW_THROUGH_CORE_RULE} Keep checklist (steps) and asks current.`
+
 /** The follow-through rule for words that list `steps` only when `steps` (InboxAgentWords.action("steps")) says so. */
 export function inboxFollowThroughRule(steps: boolean): string {
   return steps ? INBOX_FOLLOW_THROUGH_RULE : INBOX_FOLLOW_THROUGH_CORE_RULE
@@ -394,7 +397,7 @@ export function inboxSubagentNote(tool: string, direct: boolean): string {
  * the agent tool's lead and the Inbox's server instructions carry it whole,
  * so the two can never word them differently.
  */
-export const INBOX_AGENT_RULES = `${INBOX_USE_RULE} ${INBOX_THREAD_RULE} ${INBOX_CHANNEL_RULE} ${INBOX_FOLLOW_THROUGH_RULE} ${INBOX_SUBAGENT_RULE}`
+export const INBOX_AGENT_RULES = `${INBOX_USE_RULE} ${INBOX_THREAD_RULE} ${INBOX_CHANNEL_RULE} ${INBOX_TOOL_FOLLOW_THROUGH_RULE} ${INBOX_SUBAGENT_RULE}`
 
 /**
  * What the agent tool says, before the per-action lines. Fixed text. Room for

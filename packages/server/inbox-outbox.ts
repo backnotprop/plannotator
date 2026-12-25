@@ -375,6 +375,8 @@ export const DOOR_WRITES: Readonly<Record<string, DoorWriteKind>> = {
   "POST open-in/file/attach": "now",
   // A thread's PRs live on the thread's machine: an add of one it holds, or a remove of one it does not, changes nothing.
   "POST threads/:id/pulls": "set",
+  // The person's mark on one of a thread's asks: the same one again changes nothing.
+  "POST threads/:id/asks": "set",
   // A pinned artifact lives on its thread's machine (mark `artifact-pins`): a pin or an unpin puts a state there.
   "POST artifact-pins": "set",
   // Key, archive and trash live on the thread's machine (mark `artifact-marks`): each puts a state there; an Empty
