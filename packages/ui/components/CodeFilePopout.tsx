@@ -130,10 +130,13 @@ function buildPierreCSS(mode: 'dark' | 'light', bg: string, fg: string): string 
  */
 function wrapLinesCss(contents: string): string {
   const columns = alignedColumns(contents, PIERRE_TAB_SIZE);
+  const width = columns > 0 ? `${columns + PIERRE_LINE_PADDING}ch` : '0px';
+  // The width sits on the grid's column (a subgrid ignores its own `min-width`). Pierre's one-line `min-height` on a
+  // line would let a file taller than its box squeeze a wrapped row to it.
   return `
-    [data-file] > [data-code], [data-code] > [data-gutter], [data-code] > [data-content] { display: grid !important; }
-    [data-line] { white-space: pre-wrap !important; overflow-wrap: anywhere; }
-    ${columns > 0 ? `[data-code] > [data-content] { min-width: ${columns + PIERRE_LINE_PADDING}ch !important; }` : ''}
+    [data-file] > [data-code] { display: grid !important; grid-template-columns: var(--diffs-grid-number-column-width) minmax(${width}, 1fr) !important; }
+    [data-code] > [data-gutter], [data-code] > [data-content] { display: grid !important; }
+    [data-line] { white-space: pre-wrap !important; overflow-wrap: anywhere; min-height: auto !important; }
   `;
 }
 
