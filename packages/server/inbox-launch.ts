@@ -118,6 +118,7 @@ import { claudeWithBoat, createClaudeBoatLaunchHost } from "./inbox-launch-claud
 import { createPiLaunchHost } from "./inbox-launch-pi";
 import { createOhMyPiLaunchHost } from "./inbox-launch-omp";
 import { BOAT_FROM_NAME, boatBranch, BoatNotLinked, type LaunchBoat } from "./inbox-launch-boat";
+import { BOAT_NOT_LINKED_START } from "./inbox-launch-boat-linked";
 import { boatFrom } from "./inbox-launch-boat-work";
 import { createConductorLaunchHost, type ConductorHostOptions } from "./inbox-launch-conductor";
 import { createCodexLaunchHost } from "./inbox-launch-codex";
@@ -2553,10 +2554,18 @@ ${result.text}`);
       memo.respawn = { for: failed.for, connected: false, failed: failed.text };
       options.onChange();
     }
+    // boat not linked, or cloud agents switched off: nothing starts, and its line says so. Linked again, it goes in.
+    if (launch.boat && options.boatLinked?.() === false) {
+      if (memo.respawn?.for !== newest.id && !store.message(root.thread_id)?.resolved_at) {
+        memo.respawn = { for: newest.id, connected: false, failed: BOAT_NOT_LINKED_START };
+        options.onChange();
+      }
+      return waiting();
+    }
     // Once per reply: one that did not take waits for Try again or the person's next reply. On boat a start fails for
     // what passes (a machine slow to wake, a line that dropped), so there it is tried again for as long as one waits.
     if ((memo.respawn?.for ?? failed?.for) === newest.id) {
-      if (!launch.boat || store.message(root.thread_id)?.resolved_at || options.boatLinked?.() === false) return waiting();
+      if (!launch.boat || store.message(root.thread_id)?.resolved_at) return waiting();
       if (failed && !startRetries.due(launch.id)) return waiting();
     }
     // What waited before this Inbox started: not every machine at once, and none for an archived thread.

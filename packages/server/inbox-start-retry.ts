@@ -3,7 +3,7 @@
  * tried next. One failed start used to leave every waiting message there until a newer one came or the Inbox restarted
  * (2026-12-25: 44 hours). The pauses double to an hour and stay there for as long as something waits.
  *
- * One that failed for what no pause mends (signed out, no account linked) has no next try of its own: `lasting`.
+ * When in doubt a failure passes. One that surely does not (Codex signed out, no account linked) has no next try of its own: `lasting`.
  *
  * Kept in the launch's own folder, so a restart goes on with it. After one each is tried soon, whatever pause it was
  * in, but one after the other (`BOOT_APART_MS`), and those that failed together drift apart (`random`).

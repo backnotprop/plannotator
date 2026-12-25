@@ -1035,6 +1035,8 @@ export function createCodexLaunchHost(
    * One app-server for a launch's thread (`thread`: resume it; null: start a new one), in the launch's folder;
    * resolves once the thread is loaded on it (or it could not be). Nothing is spawned once `cancelled()`.
    */
+  /** The launches on boat whose last start found no such thread there: a second one in a row is believed. */
+  const lostBefore = new Set<string>();
   const spawnCodex = async (launch: InboxLaunchRecord, thread: string | null, name: string, login: Readonly<LaunchEnv>, cancelled: () => boolean): Promise<SpawnResult> => {
     const { env, path } = launch.boat ? { env: {}, path: "codex" } : await codexOf(login);
     if (!path) return { ok: false, cancelled: false, missing: true, text: "codex is not on the login PATH.", output: "codex not found" };
@@ -1134,11 +1136,15 @@ export function createCodexLaunchHost(
         fullRefusedNoted.add(launch.id);
         note(launch.id, id, codexFullRefusedNote(refusedFull), `codex-full-refused-${launch.id}-${++notes}`);
       }
+      lostBefore.delete(launch.id);
       return { ok: true, thread: id, ...(refusedFull !== undefined ? { refusedFull } : {}) };
     } catch (error) {
       const message = error instanceof Error ? error.message : String(error);
       if (/active writer/i.test(message)) return await fail(CODEX_HELD_ELSEWHERE);
-      return await fail(p.exited ? "" : message, NO_THREAD.test(message));
+      const lost = !!seat && NO_THREAD.test(message);
+      const lasts = lost && (seat!.filled || lostBefore.has(launch.id));
+      if (lost) lostBefore.add(launch.id);
+      return await fail(p.exited ? "" : message, lasts);
     }
   };
 

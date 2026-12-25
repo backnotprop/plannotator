@@ -23,6 +23,7 @@ test("a woken machine is handed on only once boat has filled its home again", as
   expect(await fleet.up(id, "harbor")).toBe(id);
   expect(boat.calls.some((c) => c.path === `/sandboxes/${id}/resume`)).toBe(true);
   expect(boat.machines.get(id)!.hydrated).toBe(true);
+  expect(fleet.filled(id)).toBe(true);
 });
 
 test("one another woke whose home is still being filled is waited for too, but never for good", async () => {
@@ -38,6 +39,7 @@ test("one another woke whose home is still being filled is waited for too, but n
   // Never filled: it goes on after three minutes all the same, as it did before.
   expect(clock - from).toBeGreaterThanOrEqual(3 * 60_000);
   expect(clock - from).toBeLessThan(4 * 60_000);
+  expect(fleet.filled(id)).toBe(false);
   machine.hydrated = true;
   const again = clock;
   expect(await fleet.up(id, "harbor")).toBe(id);
