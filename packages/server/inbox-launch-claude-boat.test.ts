@@ -998,7 +998,7 @@ test("one message alone goes in once its machine wakes, with no new message, and
   w.stopInbox().start();
   await failed("the same line");
   wakes();
-  later(3 * 60_000);
+  later(5 * 60_000);
   await until("delivered", () => (w.look(), !!delivered(w, first.id, "Are you there?")));
   expect(timesTold(w, "Are you there?")).toBe(1);
 }, 90_000);

@@ -480,6 +480,7 @@ export async function claudeWorld(options: ClaudeWorldOptions) {
     launched: () => new Set(store.launchedRoots().filter((m) => m.launch?.agent === "claude-code" && m.launch.boat && !m.launch.deleted_at && m.to?.host === "claude-code").map((m) => m.to!.session)),
     agent: { host: "claude-code", name: "Claude Code", claimDir: "claude-boat-deliver" },
     confirms: true,
+    ...(options.now ? { now: options.now } : {}),
     log: () => {},
   });
   wake = makeWake();
