@@ -15,7 +15,7 @@ import { notSavedWords, ownWrites, saveFirst, unsavedOf, waitingWords, type Show
 import { useInboxQueryClient } from '../data/client';
 import { keepSavedQuestions, skipCloses, unskipAnswer, usePickSave } from '../data/actions/picks';
 import { rereadThreadFiles } from '../data/queries/files';
-import { heldThread, putThread, readThread } from '../data/queries/thread';
+import { heldThread, putSentAnswer, putThread, readThread } from '../data/queries/thread';
 import { farMachine, heldSendLine, outboxNotApplied } from '../decisions/farThread';
 import { createDecisionSaves } from '../decisions/saves';
 import { threadOfMessage } from '../forwardThread';
@@ -249,7 +249,7 @@ export function usePassedUpAnswers(items: readonly PassedUpItem[]): PassedUpAnsw
             if (picked) keepHeldSends(new Map([...live.current.heldSends, [id, { outboxKey: result.held.key, messageId, revision, lost: false }]]));
             return { left: false };
           }
-          if (result.thread_read) putThread(client, threadId, result.thread_read);
+          if (result.thread_read) putSentAnswer(client, threadId, result.thread_read);
           else keepSavedQuestions(client, messageId, result.questions);
           if (carried.records.length > 0) await rereadThreadFiles(threadId);
           return { left: false };

@@ -97,6 +97,20 @@ export function putThread(client: QueryClient, threadId: string, read: ThreadMod
   return heldThread(client, threadId) ?? held;
 }
 
+/** The held copy is this answer, or one from further in the same Inbox's records. */
+export function heldAsNew(client: QueryClient, threadId: string, answer: ThreadModel): boolean {
+  const held = heldThread(client, threadId);
+  return !!held && held.serverSession === answer.serverSession && held.cursor >= answer.cursor;
+}
+
+/**
+ * A Send's own answer (`thread_read`), taken as the reply was written: stored unless the held copy is as new. At the
+ * same place the held one stays, since a run line moves with no record.
+ */
+export function putSentAnswer(client: QueryClient, threadId: string, answer: ThreadModel, sentAt?: number): HeldThread {
+  return heldAsNew(client, threadId, answer) ? heldThread(client, threadId)! : putThread(client, threadId, answer, sentAt);
+}
+
 export function changeThread(client: QueryClient, threadId: string, change: (held: HeldThread) => HeldThread): void {
   const key = inboxKeys.thread(threadId);
   const state = client.getQueryState<HeldThread>(key);

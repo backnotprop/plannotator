@@ -15,7 +15,7 @@ import { InboxApiError, type ThreadModel } from '../api';
 import { createKeyedSignal } from '../signal';
 import { focusPane, open as openIn, singlePane, split, type PaneSet } from './model';
 import { createPaneReads, type PaneOpenView } from './paneReads';
-import { heldThread } from '../data/queries/thread';
+import { heldThread, putSentAnswer } from '../data/queries/thread';
 import { noteDeletedHere } from '../data/deletedHere';
 import { setPageLinkRetry } from '../linkRetry';
 import { INBOX_UNREACHABLE } from '../toastError';
@@ -203,6 +203,11 @@ describe('two panes, one open each', () => {
   const run = (state: 'starting' | 'working') => ({ state }) as unknown as ThreadModel['run'];
   const working = threadOf('thr_a', [2, 20]);
   const sendAnswer: ThreadModel = { serverSession: 's', cursor: 20, thread: threadOf('thr_a', [2, 20]), run: run('starting') };
+  /** As the window does it: the Send stores its answer (data/actions/send.ts), then the pane takes it. */
+  const landSend = (h: ReturnType<typeof harness>) => {
+    putSentAnswer(h.client, 'thr_a', sendAnswer);
+    void h.reads.refreshThread('thr_a', sendAnswer);
+  };
   for (const { order, cursor } of [
     { order: ['send', 'read'], cursor: 22 },
     { order: ['send', 'read'], cursor: 20 },
@@ -217,7 +222,7 @@ describe('two panes, one open each', () => {
       await settle();
       void h.reads.refreshThread('thr_a');
       for (const one of order) {
-        if (one === 'send') void h.reads.refreshThread('thr_a', sendAnswer);
+        if (one === 'send') landSend(h);
         else h.take('thr_a').answer(working, { cursor, run: run('working') });
         await settle();
       }
@@ -233,7 +238,7 @@ describe('two panes, one open each', () => {
     h.take('thr_a').answer(threadOf('thr_a', [2]), { cursor: 18 });
     await settle();
     void h.reads.refreshThread('thr_a');
-    void h.reads.refreshThread('thr_a', sendAnswer);
+    landSend(h);
     await settle();
     h.take('thr_a').answer(threadOf('thr_a', [2]), { cursor: 19 });
     await settle();

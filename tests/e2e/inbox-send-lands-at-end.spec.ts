@@ -267,6 +267,32 @@ const CASES = [
   { what: 'a thread of a linked computer', of: () => laptop, at: 'thread' as const },
 ];
 
+test("a first reply that starts an agent shows it working, in a thread no agent was started in", async ({ browser, browserName }) => {
+  const subject = `The mirror is stale (${browserName})`;
+  await say(studio, { subject, body: 'The package mirror is two days old. Shall I rebuild it?', agent_session: `ses-gone-${browserName}` });
+  const context = await browser.newContext({ viewport: { width: 1280, height: 800 } });
+  const page = await context.newPage();
+  page.setDefaultTimeout(30_000);
+  try {
+    await page.goto(studio.url);
+    await page.getByText(subject).first().click();
+    const pane = page.locator('section.ib-pane[data-thread-id]:not(.ib-co-page)').filter({ hasText: 'Shall I rebuild it?' });
+    studio.fake.configure({ hold: true, answer: 'Rebuilt.' });
+    const { press } = await write(pane, 'Yes, rebuild it.', false);
+    await pane.locator('[data-recipient]').click();
+    await page.locator('[data-recipient-list] [data-recipient-start="pi"]').click();
+    await press();
+    await expect(pane.locator('[data-work-strip]').last()).toBeVisible();
+    await expect(pane.locator('article[data-author="person"]').last()).toContainText('Yes, rebuild it.');
+    studio.fake.configure({ hold: false });
+    await expect(pane.locator('article[data-author="agent"]').last()).toContainText('Rebuilt.');
+    await expect(pane.locator('[data-work-strip]')).toHaveCount(0);
+  } finally {
+    studio.fake.configure({ hold: false });
+    await context.close();
+  }
+});
+
 for (const phone of [false, true]) {
   for (const { what, of, at } of CASES) {
     const name = `${phone ? 'phone' : 'desktop'}: ${what}`;
