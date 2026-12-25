@@ -208,7 +208,7 @@ describe.skipIf(!hasDom)('the pane polls', () => {
       return () => {};
     };
     const seen: InboxStepsWire[][] = [];
-    render(<Hook use={() => seen.push(useThreadSteps(THREAD, true, subscribe, read))} />);
+    render(<Hook use={() => seen.push(useThreadSteps(THREAD, true, subscribe, read).lists)} />);
     await settle();
     expect(seen.at(-1)![0]!.presence).toBe('working');
     emit({ runs: new Set(), steps: { [THREAD]: { stp_1: 'idle' } } });

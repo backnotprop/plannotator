@@ -1,13 +1,13 @@
 /**
- * A thread's steps, kept current (approval "inbox-thread-steps"): read when the thread opens, again when a
+ * A thread's steps and asks, kept current (approval "inbox-thread-steps"): read when the thread opens, again when a
  * steps line names it, when the live sessions move (a turn starts or ends, a session stops polling: presence; an Inbox
  * that sends the presence with it needs no read),
  * after a reconnect's catch-up, and once a minute while a list shows (an idle bar passing moves presence with
  * no event). Nothing while the switch is off: the server would answer none anyway.
  */
 
-import { useEffect } from 'react';
-import type { InboxStepsPresence, InboxStepsWire } from '@plannotator/core/inbox-types';
+import { useEffect, useRef, useState } from 'react';
+import type { InboxAsk, InboxStepsPresence, InboxStepsWire } from '@plannotator/core/inbox-types';
 import { inboxApi } from '../api';
 import { shownStepLists } from './model';
 import { useKeptState } from '../data/keptState';
@@ -25,6 +25,7 @@ export interface StepsCarried {
   steps: Record<string, Record<string, InboxStepsPresence>>;
   runs: ReadonlySet<string>;
 }
+interface Held { thread: string; lists: InboxStepsWire[]; asks: InboxAsk[] }
 export type StepsSubscribe = (listener: (change: StepsChange) => void) => () => void;
 
 /** How often a shown list is read again with no event (presence crosses its 10 min and 2 h bars by time alone). */
@@ -48,11 +49,14 @@ export function createStepsBus(): { subscribe: StepsSubscribe; emit: (change: St
  * `parked`: the pane is kept off the page. Nothing is read while it is, nor while the tab is hidden: what would have
  * read then (an event, the timer) reads once when it shows again. A read that brings the same lists draws nothing.
  */
-export function useThreadSteps(threadId: string, on: boolean, subscribe: StepsSubscribe | null, read: (threadId: string) => Promise<{ on: boolean; steps: InboxStepsWire[] }> = inboxApi.threadSteps, parked = false): InboxStepsWire[] {
-  const [lists, keepLists, setLists] = useKeptState<{ thread: string; lists: InboxStepsWire[] }>({ thread: threadId, lists: [] });
+export function useThreadSteps(threadId: string, on: boolean, subscribe: StepsSubscribe | null, read: (threadId: string) => Promise<{ on: boolean; steps: InboxStepsWire[]; asks?: InboxAsk[] }> = inboxApi.threadSteps, parked = false): { lists: InboxStepsWire[]; asks: InboxAsk[]; mark: (key: string, done: boolean) => Promise<void> } {
+  const [held, keep, setHeld] = useKeptState<Held>({ thread: threadId, lists: [], asks: [] });
+  /** The person's marks on their way to the server, by ask key: drawn at once. */
+  const [marking, setMarking] = useState<Readonly<Record<string, boolean>>>({});
+  const reload = useRef(() => {});
   useEffect(() => {
     if (!on) {
-      setLists({ thread: threadId, lists: [] });
+      setHeld({ thread: threadId, lists: [], asks: [] });
       return;
     }
     // Parked: no reads; coming back runs this again, which reads once.
@@ -61,6 +65,7 @@ export function useThreadSteps(threadId: string, on: boolean, subscribe: StepsSu
     let seq = 0;
     let landed = 0;
     let drawn: InboxStepsWire[] = [];
+    let asks: InboxAsk[] = [];
     let timer: ReturnType<typeof setTimeout> | null = null;
     /** Whether the last read showed a list: presence moving reads again only then. */
     let showing = false;
@@ -80,7 +85,8 @@ export function useThreadSteps(threadId: string, on: boolean, subscribe: StepsSu
           const shown = answer.on ? shownStepLists(answer.steps) : [];
           showing = shown.length > 0;
           drawn = shown;
-          keepLists({ thread: threadId, lists: shown });
+          asks = answer.on ? (answer.asks ?? []) : [];
+          keep({ thread: threadId, lists: shown, asks });
           if (timer) clearTimeout(timer);
           timer = shown.length > 0 ? setTimeout(load, STEPS_REFRESH_MS) : null;
         })
@@ -91,6 +97,7 @@ export function useThreadSteps(threadId: string, on: boolean, subscribe: StepsSu
           timer = setTimeout(load, STEPS_REFRESH_MS);
         });
     };
+    reload.current = load;
     load();
     const unsubscribe = subscribe?.((change) => {
       if (typeof change === 'object') {
@@ -99,7 +106,7 @@ export function useThreadSteps(threadId: string, on: boolean, subscribe: StepsSu
         // A read on its way may have been answered before this: it is made again, and only the last one lands.
         if (landed !== seq) return load();
         drawn = drawn.map((list) => (presence[list.id] ? { ...list, presence: presence[list.id]! } : list));
-        keepLists({ thread: threadId, lists: drawn });
+        keep({ thread: threadId, lists: drawn, asks });
         return;
       }
       if (change === 'presence' && showing && tabShown()) noteDeliveriesReads('steps');
@@ -119,5 +126,17 @@ export function useThreadSteps(threadId: string, on: boolean, subscribe: StepsSu
     };
   }, [threadId, on, subscribe, read, parked]);
   // Another thread's lists never show while the new one's first read is out.
-  return lists.thread === threadId ? lists.lists : [];
+  const mine = held.thread === threadId;
+  const mark = async (key: string, done: boolean) => {
+    setMarking((was) => ({ ...was, [key]: done }));
+    try {
+      const ask = await inboxApi.markAsk(threadId, key, done);
+      if (ask) setHeld((was) => (was.thread === threadId ? { ...was, asks: was.asks.map((one) => (one.key === key ? ask : one)) } : was));
+    } finally {
+      setMarking(({ [key]: _landed, ...rest }) => rest);
+      // A read that left before the mark must not land after it.
+      reload.current();
+    }
+  };
+  return { lists: mine ? held.lists : [], asks: mine ? held.asks.map((ask) => (Object.hasOwn(marking, ask.key) ? { ...ask, state: marking[ask.key] ? 'complete' : 'open' } : ask)) : [], mark };
 }

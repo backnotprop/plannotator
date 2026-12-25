@@ -3,8 +3,8 @@
  * the whole page down. Such a field reads as absent; what reads well stays the same object.
  */
 import type { InboxAnnotationRecord, InboxAttachment, InboxAttachmentState } from '@plannotator/core/inbox-attachments';
-import type { InboxAuthor, InboxDecision, InboxMessage, InboxMessageWire, InboxQuestion, InboxQuestionState, InboxStepsWire, InboxThread } from '@plannotator/core/inbox-types';
-import { INBOX_STEP_STATUSES, readInboxQuestionKind } from '@plannotator/core/inbox-types';
+import type { InboxAsk, InboxAuthor, InboxDecision, InboxMessage, InboxMessageWire, InboxQuestion, InboxQuestionState, InboxStepsWire, InboxThread } from '@plannotator/core/inbox-types';
+import { INBOX_ASK_STATES, INBOX_STEP_STATUSES, readInboxQuestionKind } from '@plannotator/core/inbox-types';
 import { parseInboxQuestionBlocks } from '@plannotator/core/inbox-questions';
 import { QUESTION_ANSWER_FIELDS } from '@plannotator/core/question-block';
 import type { ThreadModel } from '@plannotator/core/inbox-wire-models';
@@ -366,6 +366,12 @@ const steps = record<InboxStepsWire>({
   steps: always(list(record<InboxStepsWire['steps'][number]>({ step: needed(text), status: always(oneOf(...INBOX_STEP_STATUSES), 'todo'), note: words, at: time })), []),
 });
 export const readableSteps = (value: unknown): InboxStepsWire[] => list(steps as Read<InboxStepsWire>)(value) ?? [];
+
+const ask = record<InboxAsk>({
+  id: needed(text), project_id: line, thread_id: line, key: needed(text), name: needed(text), state: always(oneOf(...INBOX_ASK_STATES), 'open'),
+  now: text, message_id: text, answer_id: text, agent: always(agent, NOBODY), created_at: time, updated_at: time,
+});
+export const readableAsks = (value: unknown): InboxAsk[] => list(ask as Read<InboxAsk>)(value) ?? [];
 
 /** A live record of a thread; null when it cannot be placed, and its thread is read again. */
 export function readableEvent(event: InboxEvent): InboxEvent | null {

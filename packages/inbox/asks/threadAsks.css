@@ -1,0 +1,51 @@
+/* The thread's panel: Asks, Checklist, Questions (ThreadAsks.tsx). The line and the sheet are the checklist's (inbox.css). */
+.ib-ask-n { font-variant-numeric: tabular-nums; }
+.ib-st-words > .ib-ask-n { color: var(--muted-foreground); }
+.pn-inbox .ib-ask-line[data-asks-line="done"] .ib-st-name { color: var(--muted-foreground); }
+
+.ib-stp.ib-ask-pop { width: min(480px, calc(100vw - 32px)); }
+.ib-ask-head { flex: none; display: flex; align-items: center; gap: 8px; padding: 6px 14px 0; }
+.ib-ask-tabs { flex: 1 1 auto; min-width: 0; display: flex; align-items: center; gap: 18px; }
+.pn-inbox .ib-ask-tabs > [role="tab"] { display: inline-flex; align-items: baseline; gap: 5px; height: 34px; padding: 0; border: 0; border-radius: 4px; background: none; font: inherit; font-size: var(--ib-fs-13, 13px); line-height: 34px; color: var(--muted-foreground); white-space: nowrap; cursor: pointer; }
+.pn-inbox .ib-ask-tabs > [role="tab"][aria-selected="true"] { color: var(--foreground); }
+.ib-ask-tabs [aria-selected="true"] .ib-ask-tl { font-weight: 600; }
+/* The bold width is kept, so choosing a tab moves none. */
+.ib-ask-tl { display: inline-flex; flex-direction: column; }
+.ib-ask-tl::after { content: attr(data-label); height: 0; overflow: hidden; visibility: hidden; font-weight: 600; }
+.ib-ask-tabs .ib-ask-n { font-size: var(--ib-fs-12, 12px); color: var(--muted-foreground); }
+
+.ib-ask-stack { display: grid; flex: 1 1 auto; align-content: start; min-height: 0; overflow-y: auto; overscroll-behavior: contain; padding: 0 4px 6px; }
+.ib-ask-stack > div { grid-area: 1 / 1; min-width: 0; }
+.ib-ask-stack > div:not([data-on]) { visibility: hidden; }
+
+.ib-ask-list { list-style: none; margin: 0; padding: 0; }
+.ib-ask-row { display: flex; align-items: flex-start; border-radius: 6px; font-size: var(--ib-fs-13-5, 13.5px); line-height: 20px; }
+.ib-ask-row[data-gap] { margin-top: 10px; }
+.pn-inbox .ib-ask-row > button { font: inherit; border: 0; background: none; cursor: pointer; }
+.pn-inbox .ib-ask-row > .ib-ask-mark { flex: none; display: grid; place-items: center; width: 34px; height: 34px; padding: 0; }
+.pn-inbox .ib-ask-row > .ib-ask-name { flex: 1 1 0; min-width: 0; padding: 7px 0; text-align: start; white-space: normal; overflow-wrap: anywhere; color: var(--foreground); }
+.pn-inbox .ib-ask-row[data-ask-state="complete"] > .ib-ask-name { color: var(--ib-st-mut); }
+.ib-ask-name > span { display: block; }
+.ib-ask-now { font-size: var(--ib-fs-12-5, 12.5px); line-height: 18px; color: var(--ib-st-mut); }
+.pn-inbox .ib-ask-row > .ib-ask-go { flex: none; display: grid; place-items: center; width: 40px; height: 34px; padding: 0; color: var(--ib-st-mut); }
+.pn-inbox .ib-ask-pop :is([role="tab"], .ib-ask-row > button):focus-visible { outline: 2px solid var(--ring); outline-offset: -2px; border-radius: 6px; }
+
+.ib-ask-stack .ib-st-row { min-height: 34px; padding: 7px 10px; }
+/* The open questions' items are a menu's elsewhere; here they are buttons. */
+:where(.ib-ask-questions button) { border: 0; background: none; font: inherit; color: inherit; cursor: pointer; }
+.pn-inbox .ib-ask-questions :is(.ib-oq-row, .ib-oq-skipmode, .ib-oq-reask, .ib-oq-decide) { cursor: pointer; }
+@media (hover: hover) {
+  .ib-ask-row:hover, .ib-ask-questions :is(.ib-oq-row, .ib-oq-skipmode, .ib-oq-reask, .ib-oq-decide):hover { background: var(--ib-hover); }
+  .pn-inbox .ib-ask-tabs > [role="tab"]:hover { color: var(--foreground); }
+}
+
+.ib-oq-pos[data-phone] .ib-stp.ib-ask-pop { width: auto; }
+.ib-oq-pos[data-phone] .ib-ask-head { padding: 2px 6px 4px 18px; }
+.ib-oq-pos[data-phone] .ib-ask-tabs { gap: 20px; }
+.ib-oq-pos[data-phone] .ib-ask-tabs > [role="tab"] { height: 44px; line-height: 44px; font-size: var(--ib-fs-15, 15px); }
+.ib-oq-pos[data-phone] .ib-ask-tabs .ib-ask-n { font-size: var(--ib-fs-13, 13px); }
+.ib-oq-pos[data-phone] .ib-ask-stack { padding: 0 8px; }
+.ib-oq-pos[data-phone] .ib-ask-row { font-size: var(--ib-fs-15, 15px); line-height: 22px; }
+.ib-oq-pos[data-phone] .ib-ask-row > .ib-ask-name { min-height: 44px; padding-block: 11px; }
+.ib-oq-pos[data-phone] .ib-ask-now { font-size: var(--ib-fs-13, 13px); line-height: 19px; }
+.ib-oq-pos[data-phone] .ib-ask-row > :is(.ib-ask-mark, .ib-ask-go) { height: 44px; }

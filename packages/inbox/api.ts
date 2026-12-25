@@ -24,7 +24,7 @@ import { object, readableRow, readableRows, text } from './listReadable';
 import { listAsked, listGridAsked } from './listAsked';
 import { createListReader, LIST_READ_MS, type ListReadAnswer } from './listRead';
 import { readThread, type ThreadReadOptions } from './threadUpdates';
-import { readableDecisions, readableFiles, readableQuestions, readableSteps, readableThread, withUnreadMarks } from './threadReadable';
+import { readableDecisions, readableFiles, readableQuestions, readableAsks, readableSteps, readableThread, withUnreadMarks } from './threadReadable';
 import { attachmentUrl, messageUrl, projectUrl, threadUrl, inboxUrl, isContested, localRoute, machineOf, rememberArtifactMachines, rememberDecisionMachines, rememberLocal, rememberMachine, rememberSearchMachines, selfMachineId } from './inboxUrl';
 import { farRead, readsServedFor } from './linkedReads';
 import { threadPullsOf } from './threadPulls/model';
@@ -103,6 +103,7 @@ import type {
   InboxCardHistoryEntry,
   InboxCardRef,
   InboxCardWire,
+  InboxAsk,
   InboxStepsWire,
   InboxThreadPullsAnswer,
   InboxAttachmentState,
@@ -1214,17 +1215,21 @@ export const inboxApi = {
    * own machine. A linked machine without `linked-reads` is not asked, and an Inbox older than steps answers 404: off.
    * `signal` and THREAD_PULLS_READ_MS end it as `threadPulls` is ended: a stalled read never holds a connection open.
    */
-  threadSteps: async (threadId: string, signal?: AbortSignal): Promise<{ on: boolean; steps: InboxStepsWire[] }> => {
+  threadSteps: async (threadId: string, signal?: AbortSignal): Promise<{ on: boolean; steps: InboxStepsWire[]; asks?: InboxAsk[] }> => {
     if (!readsServedFor(threadId)) return { on: false, steps: [] };
     const within = signalWithin(THREAD_PULLS_READ_MS, signal);
     try {
-      const answer = await farRead(threadId, () => get<{ on?: unknown; steps?: unknown }>(threadUrl(threadId, '/steps'), within.signal)).finally(within.done);
-      return { on: answer.on === true, steps: readableSteps(answer.steps) };
+      const answer = await farRead(threadId, () => get<{ on?: unknown; steps?: unknown; asks?: unknown }>(threadUrl(threadId, '/steps'), within.signal)).finally(within.done);
+      const asks = readableAsks(answer.asks);
+      return { on: answer.on === true, steps: readableSteps(answer.steps), ...(asks.length ? { asks } : {}) };
     } catch (cause) {
       if (cause instanceof InboxApiError && cause.status === 404) return { on: false, steps: [] };
       throw cause;
     }
   },
+  /** The person's mark on an ask, on the thread's own machine. */
+  markAsk: async (threadId: string, key: string, done: boolean): Promise<InboxAsk | null> =>
+    readableAsks([(await post<{ ask: unknown }>(threadUrl(threadId, '/asks'), { key, done })).ask])[0] ?? null,
   /**
    * A thread's PRs (approval "inbox-pr-binding"): the live list with stack groups and state, and what was removed
    * lately, read on the thread's own machine. An Inbox older than PRs on threads, or a linked machine older than

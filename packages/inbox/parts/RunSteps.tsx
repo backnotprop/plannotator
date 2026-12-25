@@ -55,7 +55,7 @@ export function StepList({ steps, now, id }: { steps: InboxRunSteps; now: number
  * Inside an open chat panel: the panel grows up from its line, so a shrink would move every row above. While steps
  * stream in it keeps its tallest height; a press inside lets it fit again (the person folded something).
  */
-export function KeepHeight() {
+export function KeepHeight({ firm = false }: { firm?: boolean }) {
   const ref = useRef<HTMLSpanElement>(null);
   useLayoutEffect(() => {
     const el = ref.current?.parentElement;
@@ -64,8 +64,10 @@ export function KeepHeight() {
     const fit = () => { el.style.minHeight = ''; };
     const observer = new ResizeObserver(hold);
     observer.observe(el);
-    el.addEventListener('pointerdown', fit);
-    el.addEventListener('keydown', fit);
+    if (!firm) {
+      el.addEventListener('pointerdown', fit);
+      el.addEventListener('keydown', fit);
+    }
     return () => {
       observer.disconnect();
       el.removeEventListener('pointerdown', fit);
