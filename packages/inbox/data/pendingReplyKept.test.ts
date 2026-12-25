@@ -2,7 +2,7 @@
 import { afterEach, expect, jest, test } from 'bun:test';
 import { createInboxQueryClient, THREAD_KEEP_MS } from './client';
 import { inboxKeys } from './keys';
-import { trimThreads } from './queries/thread';
+import { trimThreads } from './queries/threadKeep';
 
 afterEach(() => {
   jest.useRealTimers();

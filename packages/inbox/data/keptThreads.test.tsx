@@ -6,7 +6,8 @@ import { QueryClientProvider, QueryObserver, type QueryClient } from '@tanstack/
 import { createInboxQueryClient, THREAD_KEEP, THREAD_KEEP_BYTES, THREAD_KEEP_LOW, THREAD_KEEP_MS } from './client';
 import { inboxKeys } from './keys';
 import { putList } from './queries/list';
-import { heldThread, putThread, showableThread, trimThreads, useHeldThread } from './queries/thread';
+import { heldThread, putThread, showableThread, useHeldThread } from './queries/thread';
+import { trimThreads } from './queries/threadKeep';
 
 const model = (id: string, words = 10, extra: object = {}) =>
   ({ serverSession: 's', cursor: 1, thread: { thread_id: id, project: { id: 'prj' }, subject: id, resolved_at: null, messages: [{ id, body: 'x'.repeat(words) }] }, ...extra }) as never;
@@ -38,42 +39,48 @@ test('the least recently read go first, by count, by size and by age; the one on
   for (let i = 0; i < 4; i++) put(big, `b${i}`, t + i, THREAD_KEEP_BYTES * 0.4);
   expect(ids(big)).toEqual(['b2', 'b3']);
 
+  const one = createInboxQueryClient();
+  put(one, 'small', t);
+  put(one, 'huge', t + 1, THREAD_KEEP_BYTES + 1);
+  expect(ids(one)).toEqual(['small']);
+
   const old = createInboxQueryClient();
   put(old, 'o', t);
   trimThreads(old, false, t + THREAD_KEEP_MS + 1);
   expect(ids(old)).toEqual([]);
 });
 
-test("a launched thread's copy is drawn only while the list's row says of its agent what the copy says", () => {
+test("a launched thread's copy is drawn only while the list's row and the copy say the same work; at rest the row hides a failure", () => {
   const client = createInboxQueryClient();
   const now = Date.now();
   put(client, 'rests', now, 10, { run: null });
   put(client, 'works', now, 10, { run: { state: 'working', since: null } });
   put(client, 'failed', now, 10, { run: { state: 'failed', since: null } });
   const drawn = (id: string, run: string | null) => (listed(client, id, run), showableThread(client, id) !== null);
-  expect([drawn('rests', null), drawn('rests', 'working'), drawn('works', 'working'), drawn('works', null), drawn('failed', null)]).toEqual([true, false, true, false, false]);
+  expect([drawn('rests', null), drawn('rests', 'working'), drawn('works', 'working'), drawn('works', null), drawn('failed', null)]).toEqual([false, false, true, false, false]);
 });
 
-test.skipIf(typeof document === 'undefined')("an old copy's Working line has no time until the open's read lands, also a read that changes nothing", async () => {
+test.skipIf(typeof document === 'undefined')("an old copy's Working line has no time and no silence until the open's read lands, also a read that changes nothing", async () => {
   const client = createInboxQueryClient();
-  const run = { state: 'working', since: '2026-12-23T09:00:00.000Z' };
+  const run = { state: 'working', since: '2026-12-23T09:00:00.000Z', silent: true, silent_since: '2026-12-23T09:01:00.000Z' };
   put(client, 'w', Date.now() - 3_600_000, 10, { run });
   listed(client, 'w', 'working');
-  const drawn: (string | null | undefined)[] = [];
+  const drawn: unknown[] = [];
   function Pane() {
-    drawn.push(useHeldThread('w')?.run?.since);
+    const line = useHeldThread('w')?.run;
+    drawn.push(line && [line.since, line.silent, line.silent_since]);
     return null;
   }
   const root = createRoot(document.createElement('div'));
   act(() => root.render(<QueryClientProvider client={client}><Pane /></QueryClientProvider>));
-  expect(drawn.at(-1)).toBeNull();
+  expect(drawn.at(-1)).toEqual([null, undefined, undefined]);
   const before = heldThread(client, 'w');
   await act(async () => {
     putThread(client, 'w', model('w', 10, { run }));
     await new Promise((r) => setTimeout(r, 0));
   });
   expect(heldThread(client, 'w')).toBe(before!);
-  expect(drawn.at(-1)).toBe(run.since);
+  expect(drawn.at(-1)).toEqual([run.since, true, run.silent_since]);
   act(() => root.unmount());
 });
 

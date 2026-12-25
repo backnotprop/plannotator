@@ -2,7 +2,7 @@ import { QueryClient, QueryClientContext } from '@tanstack/react-query';
 import { useContext } from 'react';
 import { inboxKeys } from './keys';
 
-/** Read threads the window keeps to draw at once: at most this many, this long, and this much text (data/queries/thread.ts `trimThreads`). */
+/** Read threads the window keeps to draw at once: at most this many, this long, and this much text (data/queries/threadKeep.ts `trimThreads`). */
 export const THREAD_KEEP = 30;
 export const THREAD_KEEP_MS = 12 * 60 * 60_000;
 export const THREAD_KEEP_BYTES = 20_000_000;

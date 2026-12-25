@@ -3,17 +3,23 @@ import { skipToken, useQuery, useQueryClient, type QueryClient } from '@tanstack
 import { afterPaint } from '../../afterPaint';
 import { inboxApi, type ThreadModel } from '../../api';
 import { reconcileRead, type HeldThread } from '../apply/record';
-import { THREAD_KEEP, THREAD_KEEP_BYTES, THREAD_KEEP_BYTES_LOW, THREAD_KEEP_BYTES_PHONE, THREAD_KEEP_LOW, THREAD_KEEP_MS } from '../client';
+import { THREAD_KEEP_MS } from '../client';
 import { heardAll, noteThreadRead, writeTurn } from '../heard';
 import { inboxKeys } from '../keys';
-import { forgetThreadMessages, type ThreadReadOptions } from '../../threadUpdates';
+import type { ThreadReadOptions } from '../../threadUpdates';
 import { listGroups } from '../../held';
-import { isPhone } from '../../phone';
 import { heldList } from './list';
+import { copyIsHeld, dropAllUnshown, dropUnshown, threadBytes, trimThreads } from './threadKeep';
 import { machineOf } from '../../inboxUrl';
+
+export { pruneThreads } from './threadKeep';
 
 /** A run line's time is trusted this long after its read. */
 const RUN_TIME_MS = 60_000;
+/** About 1,000 messages. */
+const SLOW_DRAW_BYTES = 2_000_000;
+/** A worker's run line is drawn from a copy this young while its read is out, whatever the list says. */
+const RUN_SHOWN_MS = 5 * 60_000;
 
 const readsOut = new Map<string, number>();
 /** Each answer `readThread` gave, with `readMark()` as it was sent: `putThread` checks it whoever stores the answer. */
@@ -100,10 +106,11 @@ function markedSince(threadId: string, sentAt: number): boolean {
 export function putThread(client: QueryClient, threadId: string, read: ThreadModel, sentAt: number | undefined = sentMarks.get(read)): HeldThread {
   const held = reconcileRead(heldThread(client, threadId), read);
   client.setQueryData<HeldThread>(inboxKeys.thread(threadId), held);
+  copyIsHeld(client, threadId);
   trimThreads(client);
   noteThreadRead(threadId, sentTurns.get(read) ?? -1);
   const unknown = sentAt === undefined && machineOf(threadId) !== null;
-  if (read.cursor < (missed.get(threadId) ?? 0) || unknown || (sentAt !== undefined && markedSince(threadId, sentAt))) staleThread(client, threadId);
+  if (read.cursor < (missed.get(threadId) ?? 0) || unknown || (sentAt !== undefined && markedSince(threadId, sentAt))) markThread(client, threadId);
   else missed.delete(threadId);
   return heldThread(client, threadId) ?? held;
 }
@@ -117,24 +124,30 @@ export function changeThread(client: QueryClient, threadId: string, change: (hel
 }
 
 /**
- * A launched thread's run line moves with no record, so a held one is as old as the last read. The list's row says
- * what the agent does now: the copy is drawn when both say it rests, or both say the same word.
+ * A launched thread's run line moves with no record, so a held one is as old as the last read. The list's row says only
+ * that the agent starts, clones or works; stopped, failed, missing and waiting read there as at rest. So the copy is
+ * drawn only when both say the same of those words.
  */
 function runAsListed(client: QueryClient, threadId: string, run: NonNullable<HeldThread['run']> | null): boolean {
   const list = heldList(client);
   const row = list && listGroups(list).flatMap((group) => group.threads).find((r) => r.thread_id === threadId);
-  return !!row && (row.run ?? null) === (run?.state ?? null);
+  return !!row?.run && row.run === run?.state;
 }
 
-/** The copy to draw at once, or null: only one that is current (data/heard.ts) and in its limits. */
-export function showableThread(client: QueryClient, threadId: string, now: number = Date.now()): HeldThread | null {
+/** The held copy when it is current (data/heard.ts), whole and in its limits. */
+export function currentThread(client: QueryClient, threadId: string, now: number = Date.now()): HeldThread | null {
   const state = client.getQueryState<HeldThread>(inboxKeys.thread(threadId));
   if (!state?.data || state.isInvalidated || now - state.dataUpdatedAt > THREAD_KEEP_MS) return null;
   if (state.data.thread.message_window) return null;
   const owner = machineOf(threadId);
   if (!heardAll(owner, state.data.cursor, owner ? 0 : heldList(client)?.cursor, threadId)) return null;
-  if (state.data.run !== undefined && !runAsListed(client, threadId, state.data.run)) return null;
   return state.data;
+}
+
+/** The copy an opening thread draws at once, or null: a current one whose run line is so now. */
+export function showableThread(client: QueryClient, threadId: string, now: number = Date.now()): HeldThread | null {
+  const held = currentThread(client, threadId, now);
+  return held && (held.run === undefined || runAsListed(client, threadId, held.run)) ? held : null;
 }
 
 export function isThreadStale(client: QueryClient, threadId: string): boolean {
@@ -142,6 +155,11 @@ export function isThreadStale(client: QueryClient, threadId: string): boolean {
 }
 
 export function staleThread(client: QueryClient, threadId: string): void {
+  dropUnshown(client, threadId);
+  markThread(client, threadId);
+}
+
+function markThread(client: QueryClient, threadId: string): void {
   if (machineOf(threadId)) {
     forgetOnRemove(client);
     mark(threadId);
@@ -150,12 +168,14 @@ export function staleThread(client: QueryClient, threadId: string): void {
 }
 
 export function staleThreads(client: QueryClient): void {
+  dropAllUnshown(client);
   mark(ALL);
   void client.invalidateQueries({ queryKey: inboxKeys.threads(), refetchType: 'none' });
 }
 
 /** Every held copy of a linked machine's threads, stale (its records were not heard here, or it is away). */
 export function staleMachineThreads(client: QueryClient, machine: string): void {
+  dropAllUnshown(client, machine);
   mark(machineKey(machine));
   void client.invalidateQueries({ queryKey: inboxKeys.threads(), refetchType: 'none', predicate: (query) => typeof query.queryKey[2] === 'string' && machineOf(query.queryKey[2]) === machine });
 }
@@ -169,74 +189,44 @@ export function resetThreadReadsForTests(): void {
   floor = 0;
 }
 
-/** `reads`: the next read may still ask only for what changed since this copy. */
-export function dropThread(client: QueryClient, threadId: string, reads = false): void {
-  if (!reads) forgetThreadMessages(threadId);
-  client.removeQueries({ queryKey: inboxKeys.thread(threadId), exact: true });
-}
-
-export function pruneThreads(client: QueryClient, keep: (threadId: string) => boolean): void {
-  for (const query of client.getQueryCache().findAll({ queryKey: inboxKeys.threads() })) {
-    const threadId = query.queryKey[2];
-    if (typeof threadId === 'string' && !keep(threadId) && query.getObserversCount() === 0) dropThread(client, threadId);
-  }
-}
-
-const weights = new WeakMap<object, number>();
-/** About what a held thread takes in memory: its words, and each message's own fields. */
-export function threadBytes(held: HeldThread): number {
-  const { messages } = held.thread;
-  let bytes = weights.get(messages);
-  if (bytes === undefined) {
-    bytes = messages.reduce((sum, m) => sum + m.body.length + MESSAGE_BYTES + ((m.questions?.length ?? 0) + (m.attachments?.length ?? 0) + (m.inline_images?.length ?? 0)) * PART_BYTES, 0);
-    weights.set(messages, bytes);
-  }
-  return bytes;
-}
-const MESSAGE_BYTES = 1_500;
-/** About 1,000 messages. */
-const SLOW_DRAW_BYTES = 2_000_000;
-const PART_BYTES = 800;
-
-/** Chromium alone says how full the page's memory is. */
-function memoryLow(): boolean {
-  const memory = (globalThis.performance as { memory?: { usedJSHeapSize: number; jsHeapSizeLimit: number } } | undefined)?.memory;
-  return !!memory && memory.usedJSHeapSize > memory.jsHeapSizeLimit * 0.6;
-}
-
-/** The least recently read go first; a thread on screen never does. */
-export function trimThreads(client: QueryClient, low = memoryLow(), now = Date.now()): void {
-  const keep = low ? THREAD_KEEP_LOW : THREAD_KEEP;
-  let left = low ? THREAD_KEEP_BYTES_LOW : isPhone() ? THREAD_KEEP_BYTES_PHONE : THREAD_KEEP_BYTES;
-  const idle = client
-    .getQueryCache()
-    .findAll({ queryKey: inboxKeys.threads() })
-    .filter((query) => query.getObserversCount() === 0)
-    .sort((a, b) => b.state.dataUpdatedAt - a.state.dataUpdatedAt);
-  for (const [i, query] of idle.entries()) {
-    const held = query.state.data as HeldThread | undefined;
-    left -= held ? threadBytes(held) : 0;
-    if (i >= keep || left < 0 || now - query.state.dataUpdatedAt > THREAD_KEEP_MS) dropThread(client, query.queryKey[2] as string);
-  }
-}
-
 /**
  * `onScreen`: the caller already shows this thread (another pane did, or this pane before it stopped being the active
  * one), so what the cache holds stays drawn; only an opening waits for a fresh read instead of drawing an old copy.
  */
 export function useHeldThread(threadId: string | null, onScreen = false): HeldThread | null {
+  return useCopy(threadId, onScreen, showableThread);
+}
+
+/**
+ * For a view outside the panes that reads the thread itself (Decide, a worker beside the coordinator): a copy that is
+ * not current is not drawn. `run`: the view shows the run line, so one not as listed is drawn only just after its read.
+ */
+export function useCurrentThread(threadId: string | null, run = false): HeldThread | null {
+  const client = useQueryClient();
+  const shown = () => threadId !== null && !!client.getQueryCache().find({ queryKey: inboxKeys.thread(threadId), exact: true })?.getObserversCount() && currentThread(client, threadId) !== null;
+  const draws = (_: QueryClient, id: string) => {
+    const held = currentThread(client, id);
+    if (!held || !run || showableThread(client, id)) return held;
+    return Date.now() - client.getQueryState(inboxKeys.thread(id))!.dataUpdatedAt <= RUN_SHOWN_MS ? held : null;
+  };
+  return useCopy(threadId, shown, draws);
+}
+
+function useCopy(threadId: string | null, onScreen: boolean | (() => boolean), draws: (client: QueryClient, threadId: string) => HeldThread | null): HeldThread | null {
   const client = useQueryClient();
   const opening = () => {
     const state = threadId ? client.getQueryState<HeldThread>(inboxKeys.thread(threadId)) : undefined;
     const held = state?.data ?? null;
     const run = held?.run;
+    const at = state?.dataUpdatedAt ?? 0;
+    const fresh = held && !(typeof onScreen === 'function' ? onScreen() : onScreen);
     return {
       threadId,
-      hidden: held && !onScreen && !showableThread(client, threadId!) ? held : null,
+      hidden: fresh && !draws(client, threadId!) ? { of: held, at } : null,
       // A big copy takes long to draw: the press shows first, the copy in the next frame.
-      after: held && !onScreen && threadBytes(held) > SLOW_DRAW_BYTES ? held : null,
-      // A kept copy's run line is drawn without its time: the turn may be a newer one, and the open's read brings it.
-      timeless: held && run?.since && !onScreen && Date.now() - state!.dataUpdatedAt > RUN_TIME_MS ? { of: held, at: state!.dataUpdatedAt, as: { ...held, run: { ...run, since: null } } } : null,
+      after: fresh && threadBytes(held) > SLOW_DRAW_BYTES ? held : null,
+      // A kept copy's run line is drawn without its times: the turn may be a newer one, and the open's read brings them.
+      timeless: fresh && run && (run.since || run.silent) && Date.now() - at > RUN_TIME_MS ? { of: held, at, as: { ...held, run: { ...run, since: null, silent: undefined, silent_since: undefined } } } : null,
     };
   };
   const [opened, setOpened] = useState(opening);
@@ -245,10 +235,11 @@ export function useHeldThread(threadId: string | null, onScreen = false): HeldTh
     now = opening();
     setOpened(now);
   }
-  const { after } = now;
+  const { after, hidden, timeless } = now;
   useEffect(() => (after ? afterPaint(() => setOpened((was) => (was.after === after ? { ...was, after: null } : was))) : undefined), [after]);
-  // A read that brings the very same thread changes no `data`: only its time says the line's is known again.
-  const { data, dataUpdatedAt } = useQuery<HeldThread>({ queryKey: inboxKeys.thread(threadId ?? ''), queryFn: skipToken, notifyOnChangeProps: now.timeless ? ['data', 'dataUpdatedAt'] : ['data'] });
-  if (!threadId || !data || data === now.hidden || data === now.after) return null;
-  return now.timeless && data === now.timeless.of && dataUpdatedAt === now.timeless.at ? now.timeless.as : data;
+  // A read that brings the very same thread changes no `data`: only its time says the copy is current again.
+  const { data, dataUpdatedAt } = useQuery<HeldThread>({ queryKey: inboxKeys.thread(threadId ?? ''), queryFn: skipToken, notifyOnChangeProps: timeless || hidden ? ['data', 'dataUpdatedAt'] : ['data'] });
+  const asOpened = (copy: { of: HeldThread; at: number } | null) => !!copy && data === copy.of && dataUpdatedAt === copy.at;
+  if (!threadId || !data || asOpened(hidden) || data === after) return null;
+  return timeless && asOpened(timeless) ? timeless.as : data;
 }

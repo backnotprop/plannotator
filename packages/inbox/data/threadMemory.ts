@@ -2,7 +2,7 @@ import { useEffect, useState } from 'react';
 import type { QueryClient } from '@tanstack/react-query';
 import { THREAD_HIDDEN_MS } from './client';
 import { probedInboxQueryClient } from './heldProbe';
-import { trimThreads } from './queries/thread';
+import { trimThreads } from './queries/threadKeep';
 
 /** A tab nobody looks at gives up most of its kept threads: after a while, or as the browser freezes it. */
 export function trimThreadsWhileHidden(client: QueryClient, doc: Document = document): () => void {

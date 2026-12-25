@@ -15,12 +15,14 @@
  *  - a held copy drawn as current while its machine is away or not heard yet, after a gap, or past THREAD_KEEP_MS.
  */
 import { afterEach, beforeEach, expect, jest, spyOn, test } from 'bun:test';
-import { QueryClient } from '@tanstack/react-query';
+import { QueryClient, QueryObserver } from '@tanstack/react-query';
 import type { InboxListRow, InboxMessageWire, InboxProject, InboxThread } from '@plannotator/core/inbox-types';
 import { InboxApiError, inboxApi, type InboxEvent, type ListModel, type MachineView, type ThreadModel } from '../api';
 import { THREAD_KEEP_MS } from '../data/client';
 import { hearMachines, resetMachineStates } from '../data/machineStates';
-import { dropThread, heldThread, isThreadStale, marksKept, putThread, readMark, readThread, resetThreadReadsForTests, showableThread, staleThread, staleThreads } from '../data/queries/thread';
+import { inboxKeys } from '../data/keys';
+import { heldThread, isThreadStale, marksKept, putThread, readMark, readThread, resetThreadReadsForTests, showableThread, staleThread, staleThreads } from '../data/queries/thread';
+import { dropThread } from '../data/queries/threadKeep';
 import { staleMachineRecord } from '../data/apply/stream';
 import { rememberMachine, resetMachineRoutes } from '../inboxUrl';
 import { newRecordBatch, noteRecord } from '../openThreadReads';
@@ -347,9 +349,11 @@ test("marking this Inbox's own threads keeps nothing; a linked machine's marks a
   // A linked thread's copy read, then marked: its mark goes with the copy, and the read sent before it is still stale.
   const sent = readMark();
   putThread(client, 'thr_m', { serverSession: 's', cursor: 4, thread: threadOf('thr_m', [2, 4]) }, sent);
+  const shown = new QueryObserver(client, { queryKey: inboxKeys.thread('thr_m'), enabled: false }).subscribe(() => {});
   staleThread(client, 'thr_m');
   const withIt = marksKept();
   dropThread(client, 'thr_m');
+  shown();
   expect(marksKept()).toBe(withIt - 1);
   putThread(client, 'thr_m', { serverSession: 's', cursor: 4, thread: threadOf('thr_m', [2, 4]) }, sent);
   expect(isThreadStale(client, 'thr_m')).toBe(true);

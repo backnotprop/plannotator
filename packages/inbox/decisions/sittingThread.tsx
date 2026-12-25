@@ -8,7 +8,7 @@ import { useCallback, useEffect, useMemo, useState } from 'react';
 import type { QuestionAnswer } from '@plannotator/core/question-block';
 import { inboxStillAnswerable } from '@plannotator/core/inbox-questions';
 import { useInboxQueryClient } from '../data/client';
-import { putThread, readThread, useHeldThread } from '../data/queries/thread';
+import { isThreadStale, putThread, readThread, useCurrentThread } from '../data/queries/thread';
 import { useThreadAttachments } from '../data/queries/files';
 import type { HeldThread } from '../data/apply/record';
 import { PrototypeWindow } from '../components/prototypeWindowLazy';
@@ -33,13 +33,21 @@ export interface SittingThread {
 
 export function useSittingThread(threadId: string | null): SittingThread {
   const client = useInboxQueryClient();
-  const held = useHeldThread(threadId, true);
+  const held = useCurrentThread(threadId);
   const missing = threadId !== null && held === null;
   const [failed, setFailed] = useState(false);
-  /** Bumped by Try again: the tries start over. */
+  /** Bumped by Try again, and by the copy shown going stale: the tries start over. */
   const [round, setRound] = useState(0);
   useEffect(() => {
-    if (!missing || !threadId) return;
+    if (!threadId) return;
+    return client.getQueryCache().subscribe((event) => {
+      if (event.type !== 'updated' || event.action.type !== 'invalidate') return;
+      const [, kind, key] = event.query.queryKey;
+      if (kind === 'thread' && key === threadId) setRound((n) => n + 1);
+    });
+  }, [threadId, client]);
+  useEffect(() => {
+    if (!threadId || (!missing && !isThreadStale(client, threadId))) return;
     setFailed(false);
     return readWithRetries(() => readThread(threadId, READ_MS), { onRead: (model) => putThread(client, threadId, model), onFailed: () => setFailed(true) }, { tries: SITTING_READ_TRIES, waitMs: RETRY_MS });
   }, [missing, threadId, client, round]);
