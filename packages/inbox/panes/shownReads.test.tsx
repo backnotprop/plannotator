@@ -79,7 +79,7 @@ async function mountOne(address: { thread: string | null }, list: ListModel) {
   return w;
 }
 
-async function mountWith(panes: PaneSet, splitOn: boolean, address: { thread: string | null }, list: ListModel, threads: Record<string, InboxThread>, runs: Record<string, InboxRun> = {}) {
+async function mountWith(panes: PaneSet, splitOn: boolean, address: { thread: string | null }, list: ListModel, threads: Record<string, InboxThread>, runs: Record<string, InboxRun> = {}, first: Promise<void> | null = null) {
   const client = new QueryClient();
   const asked: string[] = [];
   const out: { reads: PaneReads | null; shown: ShownReads | null } = { reads: null, shown: null };
@@ -87,6 +87,7 @@ async function mountWith(panes: PaneSet, splitOn: boolean, address: { thread: st
     client,
     read: async (threadId: string): Promise<ThreadModel> => {
       asked.push(threadId);
+      if (asked.length === 1) await first;
       return { serverSession: 's', cursor: 1, thread: threads[threadId] ?? threadOf(threadId), ...(runs[threadId] ? { run: runs[threadId] } : {}) };
     },
     drawReady: async () => {},
@@ -190,6 +191,39 @@ describe.skipIf(!hasDom)('reads that follow every thread on screen', () => {
     const w = await mountTwo('thr_a', 'thr_b', listOf('thr_a', 'thr_b'), { thr_b: launched });
     await settle(() => w.shown().launched());
     expect(w.asked).toEqual(['thr_b']);
+  });
+
+  test('a started thread named while its first read is out is read again once that lands: the read may be from before the move', async () => {
+    const launched = threadOf('thr_b', { launch: { id: 'lch_1' } as never });
+    let land = () => {};
+    const w = await mountWith(singlePane('thr_b'), true, { thread: 'thr_b' }, listOf('thr_a', 'thr_b'), { thr_b: launched }, {}, new Promise<void>((done) => (land = done)));
+    expect(w.asked).toEqual(['thr_b']);
+    await settle(() => w.shown().launched(new Set(['thr_a'])));
+    await settle(() => land());
+    expect(w.asked).toEqual(['thr_b']);
+
+    const again = await mountWith(singlePane('thr_b'), true, { thread: 'thr_b' }, listOf('thr_a', 'thr_b'), { thr_b: launched }, {}, new Promise<void>((done) => (land = done)));
+    await settle(() => again.shown().launched(new Set(['thr_b'])));
+    await settle(() => land());
+    expect(again.asked).toEqual(['thr_b', 'thr_b']);
+
+    // A frame that names none: an older linked computer's move came in the same one.
+    const unnamed = await mountWith(singlePane('thr_b'), true, { thread: 'thr_b' }, listOf('thr_a', 'thr_b'), { thr_b: launched }, {}, new Promise<void>((done) => (land = done)));
+    await settle(() => unnamed.shown().launched());
+    await settle(() => land());
+    expect(unnamed.asked).toEqual(['thr_b', 'thr_b']);
+  });
+
+  test("a linked computer's started thread is read for any record of that computer, though this one names its own moves", async () => {
+    rememberMachine(['thr_far'], MACHINE);
+    const launched = (id: string) => threadOf(id, { launch: { id: `lch_${id}` } as never });
+    const w = await mountTwo('thr_a', 'thr_far', listOf('thr_a', 'thr_far'), { thr_a: launched('thr_a'), thr_far: launched('thr_far') });
+    await settle(() => w.shown().launched(new Set()));
+    expect(w.asked).toEqual([]);
+    jest.useFakeTimers();
+    w.shown().machineFrame(MACHINE, { seq: 4, kind: 'message', message: { id: 'msg_x', thread_id: 'thr_elsewhere' } } as never);
+    await settle(() => jest.advanceTimersByTime(MACHINE_THREAD_WAIT_MS));
+    expect(w.asked).toEqual(['thr_far']);
   });
 
   test("the live sessions moving read the swarm's thread on screen (its members' states), not the other", async () => {

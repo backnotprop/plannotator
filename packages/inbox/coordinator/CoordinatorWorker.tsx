@@ -10,10 +10,11 @@ import { inboxApi } from '../api';
 import { latestAgentSeq } from '../seenOnSight';
 import { DiagramThreadScope } from '../ask/DiagramThreadScope';
 import { ThreadPane } from '../components/Thread';
-import { putThread, readThread, useHeldThread } from '../data/queries/thread';
+import { putSentAnswer, putThread, readThread, useHeldThread } from '../data/queries/thread';
 import { threadStepsRead } from '../linkedReads';
 import { threadOutbox } from '../machines';
 import { withReviewTies } from '../thread/reviewTies';
+import { useReposPending } from '../thread/useReposPending';
 import type { ThreadSlotHost } from '../thread/slotHost';
 import { OpenThread } from './CoordinatorPeek';
 import { reasonOf } from './rowReason';
@@ -173,6 +174,7 @@ interface WorkerProps {
 /** A worker owns its draft, attachments, answers and keys. Guides open in the full Inbox. */
 export function CoordinatorWorker({ host, line, phone, target, active, visible, onFocus, close, file, namedFile, openFile, openNamedFile }: WorkerProps) {
   const { client, held, retry, notice } = useWorker(line, visible);
+  useReposPending(visible ? line.id : null, held?.thread.repos_pending === true, retry);
   const [landed, setLanded] = useState<WorkerTarget | null>(null);
   const landing = useMemo(() => target?.messageId && target !== landed
     ? { messageId: target.messageId, questionKey: target.questionKey ?? null, terms: [], focus: 'prompt' as const } : null, [target, landed]);
@@ -186,14 +188,16 @@ export function CoordinatorWorker({ host, line, phone, target, active, visible, 
   const id = line.id;
   const scope = useMemo(() => ({ paneId: 'coordinator-' + id, active }), [id, active]);
   const { through, poster } = useWorkerLook(host, id, held?.thread, !!target, active);
+  const swarm = !!(held?.thread.swarm || held?.run?.own);
   const launched = !!(held?.run || held?.thread.swarm || held?.thread.messages.some((m) => m.launch));
   useEffect(() => {
     if (!visible) return;
     return host.stepsBus.subscribe((change) => {
-      if (change === 'presence' && launched) noteDeliveriesReads('launched');
-      if (change === '*' || (change === 'presence' && launched)) retry();
+      const moved = launched && (typeof change === 'object' ? swarm || change.runs.has(id) : change === 'presence');
+      if (moved) noteDeliveriesReads('launched');
+      if (change === '*' || moved) retry();
     });
-  }, [visible, launched, host.stepsBus, retry]);
+  }, [visible, launched, swarm, id, host.stepsBus, retry]);
   if (!held) return notice;
   const thread = held.thread;
   const steps = threadStepsRead(id, host.settings?.steps);
@@ -209,9 +213,8 @@ export function CoordinatorWorker({ host, line, phone, target, active, visible, 
           onChanged={async () => { retry(); await host.afterWrite(); }}
           onSentRead={async (model) => {
             if (model.thread.thread_id !== id) return false;
-            putThread(client, id, model);
-            because('own-act');
-            void host.refreshList(false);
+            putSentAnswer(client, id, model);
+            void host.listOfSend(id, model.cursor);
             return true;
           }}
           seenThrough={through} onSeen={(seq) => { if (visible && seq > (through ?? 0)) poster.post(id, seq); }}

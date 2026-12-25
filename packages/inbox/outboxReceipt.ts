@@ -24,6 +24,30 @@ export function heldWords(machine: Pick<MachineView, 'name' | 'state'> | null): 
     : `Sending to ${name}: this applies once ${name} confirms.`;
 }
 
+export const MOVED_ON = 'An agent just wrote there, so the thread stays.';
+
+/** An Archive or Mark read its Inbox left out, since an agent wrote what this window had not shown: not done, and said so. */
+export function notMovedOn<T>(answer: T): T {
+  if ((answer as { skipped?: unknown } | null)?.skipped === 'thread_moved_on') throw new InboxApiError(409, 'thread_moved_on', MOVED_ON);
+  return answer;
+}
+
+/** A write that landed (null) or is held (the computer it waits for): made either way, and the list draws it. A refused one throws. */
+export async function madeOrHeld(write: Promise<unknown>): Promise<string | null> {
+  try {
+    await write;
+    return null;
+  } catch (cause) {
+    if (cause instanceof InboxHeldError) return cause.machine?.name ?? 'the other machine';
+    throw cause;
+  }
+}
+
+/** A toast with what it still waits for, in the picks' words (bulkWrites.ts `bulkToast`). */
+export function heldCopy<T extends { detail?: string }>(copy: T, held: string | null): T {
+  return held ? { ...copy, detail: [copy.detail, `when ${held} is back`].filter(Boolean).join(' · ') } : copy;
+}
+
 /** Read a forwarded write that the local Inbox answered from its outbox. */
 export async function outboxResult<T>(entry: OutboxView, machine: MachineView | null, diagramPin: boolean): Promise<T> {
   if (entry.state === 'queued' || entry.state === 'sending') throw new InboxHeldError(entry, machine);

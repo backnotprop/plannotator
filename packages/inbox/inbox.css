@@ -5201,6 +5201,8 @@ dialog.ib-sp:not([data-phone]) .ib-sp-filters > .ib-sp-end { padding-left: 10px;
 :root.light .ib-sp-row[aria-selected="true"] { background: color-mix(in oklch, var(--foreground) 10%, transparent); }
 .ib-sp-row[aria-selected="true"] :is(.ib-sp-s, .ib-sp-time) { color: color-mix(in oklch, var(--muted-foreground) 65%, var(--foreground)); }
 .ib-sp-row[aria-selected="true"] .ib-sp-mark { color: var(--foreground); }
+/* Rows of the words before, still up while the index builds: no lit row. Late, so a fast answer never blinks. */
+.ib-sp-list[data-dim] .ib-sp-row[aria-selected="true"] { background: transparent; transition: background-color 120ms 400ms; }
 /* The row's leading mark: the agent's for a message, an outline for what the row is otherwise. Muted, at the
    sidebar's icon size (the owner, "search improvements": "The icons here and the results are big"). */
 .ib-sp-mark { width: 16px; flex: none; display: inline-flex; justify-content: center; align-self: flex-start; margin-top: 2px; color: var(--muted-foreground); }

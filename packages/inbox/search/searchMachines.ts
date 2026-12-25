@@ -16,6 +16,8 @@ export function searchPasses(filters: Pick<SearchFilters, 'project' | 'tags'>): 
   return 'both';
 }
 
+export const hasRows = (model: SearchModel): boolean => Boolean(model.recent?.length || Object.values(model.groups ?? {}).some((rows) => rows?.length));
+
 export function optionKey(option: SearchOption): string {
   switch (option.kind) {
     case 'row':

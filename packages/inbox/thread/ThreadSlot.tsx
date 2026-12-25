@@ -34,7 +34,7 @@ import { withCoordinator } from '../coordinator/CoordinatorScreen';
 import { markedCoordinatorChat, useCoordinatorChatReady } from '../coordinator/chatReady';
 import type { ThreadSlotProps } from './slotHost';
 import { useThreadSpace } from '../spaces/ThreadSpaceLink';
-import { LaterSlot } from '../compose/LaterThread'; import { isInboxLaterId } from '@plannotator/core/inbox-later'; import { laterOnEditedReply } from '../data/later'; import { because } from '../readCauses';
+import { LaterSlot } from '../compose/LaterThread'; import { isInboxLaterId } from '@plannotator/core/inbox-later'; import { laterOnEditedReply } from '../data/later'; import { useReposPending } from './useReposPending';
 
 /**
  * One thread pane: the "opening…" place until the thread's read lands, then the thread. Its keys, its seen-on-sight
@@ -61,7 +61,7 @@ function ThreadSlotOf({ paneId, threadId, active, shown: onPage = true, held: gi
   useEffect(() => void (ready && (shown.current = threadId)));
   useEffect(() => laterOnEditedReply((id) => (host.setReplyFor(id), setTimeout(() => host.draftSignals.emit(id), 100))), [host]);
   // The skill list adds this thread's project skills while its pane is the active one (data/skillScope.ts).
-  useSkillScope(active ? threadId : null);
+  useSkillScope(active ? threadId : null); useReposPending(threadId, thread?.thread_id === threadId && thread.repos_pending === true, host.refreshThread);
   const scope = useMemo(() => ({ paneId, active }), [paneId, active]);
   const activeRef = useRef(active);
   activeRef.current = active;
@@ -226,7 +226,7 @@ function ThreadSlotOf({ paneId, threadId, active, shown: onPage = true, held: gi
             if (routeRef.current.thread !== model.thread.thread_id) return false;
             const drawn = await host.refreshThread(model.thread.thread_id, model);
             if (!drawn) return false;
-            because('own-act'); void host.refreshList(false);
+            void host.listOfSend(model.thread.thread_id, model.cursor);
             return true;
           }}
           onClose={onClose}
