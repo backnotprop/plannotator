@@ -831,6 +831,27 @@ test('at rest nothing in the list changes', async () => {
   expect(seen.moved.scrolls).toBeGreaterThan(0);
 });
 
+test('a scroll heard only as the list comes to rest: the next row that leaves does not take the view back', async () => {
+  await open();
+  await body().evaluate((el) => void (el.scrollTop = el.scrollHeight * 0.3));
+  await rested();
+  await finger(page, 'touchstart');
+  await leave(page, (await around(page)).above);
+  await body().evaluate((el) => {
+    // The page hidden ends the touch at once, before the scroll's event.
+    el.scrollTop = el.scrollHeight * 0.7;
+    Object.defineProperty(document, 'hidden', { value: true, configurable: true });
+    document.dispatchEvent(new Event('visibilitychange'));
+    delete (document as { hidden?: boolean }).hidden;
+  });
+  await rested();
+  const { id, top, above } = await around(page);
+  expect(above).toHaveLength(3);
+  await leave(page, above);
+  await rested();
+  expect(Math.abs((await topIn(page, id)) - top)).toBeLessThanOrEqual(1);
+});
+
 test('random steps: never a blank, never more than a few screens, and the row being read stays where it is', async () => {
   test.setTimeout(300_000);
   const seed = Number(process.env.LIST_SEED ?? Math.floor(Math.random() * 1e9));

@@ -65,10 +65,25 @@ const load = async (hash = '') => {
   await page.goto(url + hash);
   await expect(body().locator('[data-row]').first()).toBeVisible({ timeout: 30_000 });
 };
-const middle = async () => {
-  await body().evaluate((el) => void (el.scrollTop = 6_000));
-  await page.waitForTimeout(600);
+/** Once the scroll's event came, which a busy machine can hold back for seconds, the view is full within two frames. */
+const scrollTo = async (to: number) => {
+  const blank = await body().evaluate(async (el, to) => {
+    const heard = new Promise((done) => el.addEventListener('scroll', done, { once: true }));
+    el.scrollTop = to;
+    await heard;
+    for (let i = 0; i < 2; i++) await new Promise((done) => requestAnimationFrame(done));
+    const view = el.getBoundingClientRect();
+    let blank = 0;
+    for (let y = view.top + 5; y < view.bottom - 5; y += 10) {
+      const hit = document.elementFromPoint(view.left + 80, y);
+      if (hit === el || hit?.closest('.ib-gap')) blank++;
+    }
+    return blank;
+  }, to);
+  expect(blank, 'blank after the scroll was heard').toBe(0);
+  await page.waitForTimeout(300);
 };
+const middle = () => scrollTo(6_000);
 const archived = (ids: string[]) => page.evaluate(async (ids) => {
   const { threads } = await (await fetch('/api/inbox/threads/archived?limit=100')).json();
   return (threads as { thread_id: string }[]).map((t) => t.thread_id).filter((id) => ids.includes(id));
@@ -130,8 +145,7 @@ const tagged = async () => {
   let tag = '';
   for (const id of ids) tag = (await post(`/threads/${id}/tags`, { name: 'Release', on: true })).tags[0];
   await load(`/#tag=${tag}`);
-  await body().evaluate((el) => void (el.scrollTop = 1_200));
-  await page.waitForTimeout(600);
+  await scrollTo(1_200);
 };
 const news = () => Promise.all([1, 2, 3].map((n) => agent.send({ project_path: project, subject: `News ${n}`, body: `Ready.\n\n${QUESTION}` })));
 interface Way { at: string; places: number[]; act: (ids: string[]) => Promise<unknown>; picking?: true; from?: () => Promise<void> }
@@ -198,6 +212,26 @@ for (const { at, places, act, picking, from = plain } of ways)
     await act(gone);
     await closedUp(before, gone, at, listTop);
   });
+
+test('Shift+E in an open thread: the list comes back with the next thread in its place', async () => {
+  for (const place of [3, 9, 15]) {
+    await plain();
+    const before = await seen();
+    const { id } = before[place]!;
+    await rowOf(id).click();
+    await expect(page.locator('section.ib-pane[data-thread-id]')).toHaveCount(1);
+    await page.waitForTimeout(600);
+    const was = (await seen()).find((row) => row.id === id)!.top;
+    await page.evaluate(() => (document.activeElement as HTMLElement | null)?.blur());
+    await page.keyboard.press('Shift+E');
+    await expect.poll(() => archived([id]), { timeout: 15_000 }).toEqual([id]);
+    await expect(body().locator(`.ib-group [data-row="${id}"]`)).toHaveCount(0);
+    await page.waitForTimeout(600);
+    const next = (await seen()).find((row) => row.id === before[place + 1]!.id);
+    console.log(`SHIFTE ${test.info().project.name} place ${place} was ${Math.round(was)} next ${next && Math.round(next.top)}`);
+    expect(Math.abs((next?.top ?? NaN) - was), `from row ${place}`).toBeLessThanOrEqual(1);
+  }
+});
 
 test('the Agents view: an agent’s whole group archived, its heading with it: the rows above stay and the next group comes up', async () => {
   await context.addCookies([{ name: 'plannotator-inbox-list-view', value: 'agents', url }]);
