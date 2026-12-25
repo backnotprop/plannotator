@@ -7,7 +7,7 @@ import type { InboxThread } from '@plannotator/core/inbox-types';
 import { InboxApiError, inboxApi, type ListModel, type ThreadModel } from '../api';
 import { FIRST_LIST_WAIT_MS, THREAD_READ_QUIET_MS, THREAD_READ_RETRY_MS, THREAD_READ_TIMEOUT_MS, UNLISTED_WAIT_MS, type ThreadLoad } from '../app/constants';
 import { machineOnline } from '../data/machineStates';
-import { dropThread, heldThread, isThreadStale, putThread, readMark, showableThread, staleThread } from '../data/queries/thread';
+import { dropThread, heldAsNew, heldThread, isThreadStale, putThread, readMark, showableThread, staleThread } from '../data/queries/thread';
 import { deletedHere } from '../data/deletedHere';
 import { sameThreadFiles } from '../data/queries/files';
 import { lookBoundary } from '../folding';
@@ -132,14 +132,12 @@ export function createPaneReads(deps: PaneReadsDeps) {
   };
   const shownIn = (threadId: string): PaneId | null => paneOf(deps.panes(), threadId);
   /**
-   * Which of two answers is the newer: the one from further in its Inbox's records, whichever was asked for or landed
-   * first. From the same place, the read asked for last; a Send's own answer (`given`) is never newer than a read there,
-   * since a run line moves with no record and that answer was taken as the reply was written.
+   * Whether a read is newer than the held copy, whoever stored that: the one from further in its Inbox's records,
+   * whichever was asked for or landed first; from the same place, the read asked for last.
    */
-  const newerThanShown = (threadId: string, next: ThreadModel, mine: number, applied: number, given: boolean): boolean => {
-    const shown = heldThread(client, threadId);
-    if (!shown || shown.serverSession !== next.serverSession) return mine > applied;
-    return next.cursor === shown.cursor ? !given && mine > applied : next.cursor > shown.cursor;
+  const newerThanHeld = (threadId: string, next: ThreadModel, latest: boolean): boolean => {
+    const held = heldThread(client, threadId);
+    return !held || held.serverSession !== next.serverSession || held.cursor === next.cursor ? latest : next.cursor > held.cursor;
   };
   const stopLive = (paneId: PaneId) => {
     const r = record(paneId);
@@ -187,11 +185,15 @@ export function createPaneReads(deps: PaneReadsDeps) {
       }
       if (pane !== null && record(pane).unlisted?.threadId === threadId) record(pane).unlisted = null;
       const r = pane === null ? null : record(pane);
-      if (pane !== null && r && newerThanShown(threadId, next, mine, r.applied, !!given)) {
+      // A Send's answer is numbered as it lands, not as it was taken: the held copy alone says whether it is new.
+      const latest = !!r && mine > r.applied;
+      const newer = given ? !heldAsNew(client, threadId, given) : newerThanHeld(threadId, next, latest);
+      if (pane !== null && r && (newer || latest)) {
         if (!given) r.applied = Math.max(r.applied, mine);
         const before = r.loaded;
         const reread = before?.thread_id === threadId;
-        const read = putThread(client, threadId, next, sentAt).thread;
+        // Not newer (the Send stored its answer itself, or another read landed): the pane goes on from the held copy.
+        const read = (newer ? putThread(client, threadId, next, sentAt) : heldThread(client, threadId)!).thread;
         // Every real read reads the thread's files again too (a file edited on disk, an image captured since): the
         // pane reads them by itself when the read changed a message's files (data/queries/files.ts), so a read that
         // did not says so here.
