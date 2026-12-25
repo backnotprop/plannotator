@@ -32,7 +32,7 @@ The Plannotator Inbox is one window on this computer where you leave the person 
 - Send with the `send_message` tool of the Inbox's MCP server (`plannotator-inbox`, which runs `plannotator inbox mcp`), with a markdown `body`.
 - send_message's result says whether the person's reply arrives in this session by itself. When it does, do not wait or poll for it: end your turn or go on with other work. When it does not, do what the send result says.
 - A decision in the Inbox stays there: when the person writes in the chat, say what waits and link its thread, but never also ask it in the chat with a blocking question tool (AskUserQuestion or similar). Ask in the chat only about something new they raised there that needs no pictures or files, or when they ask.
-- Be proactive about Inbox updates and replies the person would want. Don't withhold important updates or decisions or batch them for later, but be succinct and high level: their attention is limited, so optimize for it. Keep the checklist (steps) current.
+- Be proactive about Inbox updates and replies the person would want. Don't withhold important updates or decisions or batch them for later, but be succinct and high level: their attention is limited, so optimize for it. Keep the checklist (steps) current, and log everything the person asks for (asks), each one's state kept true.
 - Never run `plannotator inbox` just to send: send_message starts a stopped Inbox itself, and bare `plannotator inbox` opens the window for the person.
 - Before your first send, run `plannotator inbox --help` and read it: every field, the full question syntax, and how to connect the MCP server.
 - The `plannotator` skill, where you have it, has more.

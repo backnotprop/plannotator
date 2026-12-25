@@ -401,7 +401,7 @@ export const INBOX_FOLLOW_THROUGH_CORE_RULE =
   "Be proactive about Inbox updates and replies the person would want. Don't withhold important updates or decisions or batch them for later, but be succinct and high level: their attention is limited, so optimize for it."
 
 /** The follow-through rule where the `steps` action is offered: the core rule, then the checklist sentence. */
-export const INBOX_FOLLOW_THROUGH_RULE = `${INBOX_FOLLOW_THROUGH_CORE_RULE} Keep the checklist (steps) current.`
+export const INBOX_FOLLOW_THROUGH_RULE = `${INBOX_FOLLOW_THROUGH_CORE_RULE} Keep the checklist (steps) current, and log everything the person asks for (asks), each one's state kept true.`
 
 /** The follow-through rule for words that list `steps` only when `steps` (InboxAgentWords.action("steps")) says so. */
 export function inboxFollowThroughRule(steps: boolean): string {
@@ -577,6 +577,15 @@ export const INBOX_TOOL_BOARD_OFF_NOTE = "The Board (cards for work that outlast
  */
 export const INBOX_STEPS_LEAD =
   "The person's checklist for this thread, only for multi-step work you're both aligned on. Start one when the person gives the go-ahead on work with several steps. High-level steps, a few plain words each; never your own to-do list. The whole list each call. status: todo, doing, done, waiting (on the person), dropped (say why in note). Update each step as it starts and ends; notifies no one."
+
+/**
+ * Asks, taught beside the checklist (the owner, 2026-12-25: "you're supposed to be also logging everything a user asks
+ * for"). The `asks` field of send_message and `steps`, `--help` and `inbox steps --help`.
+ */
+export const INBOX_ASKS_LEAD =
+  "Log everything the person asks for in this thread, from their first request, and keep each one's state true: they read this to see what is happening with what they asked. One per request or question, not their answers or comments. Send only the ones that changed. key: a short name you pick. name: what they asked, in a few plain words. state: open, in-progress, complete. now: where it stands, in one short plain line."
+
+export const INBOX_ASKS_FIELD_DESCRIPTION = `asks: ${INBOX_ASKS_LEAD}`
 
 /** The agent tool's line for the `steps` action (the owner, 2026-11-07): short, so the description stays under 2,048. */
 export const INBOX_STEPS_ACTION_LINE = "person's checklist for multi-step work you're aligned on (see the steps field)."

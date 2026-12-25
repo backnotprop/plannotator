@@ -86,6 +86,7 @@ test("every version's block is frozen: a released note's bytes never change with
     "ce3ffe3b87ce12f19534b5944b04efa66cc34cc390a0b6959edc4afe44a055f1",
     "1984ae0cf3cc9730f784336f62cdb7e81797856ade1c5a0f8d30d048d40322fe",
     "4b449d8dfb43d1a2d27f190b22f95cc5f4a7839c4e160b554144387986ef3278",
+    "f7d5f91368464912cd998c05a98c225fc0e2c3e336c59a0fd1b4a2e8545b54af",
   ]);
   expect(INBOX_NOTE_EARLIER_BLOCKS[0]).toBe(V1_BLOCK);
 });

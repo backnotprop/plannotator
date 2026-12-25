@@ -105,6 +105,7 @@ export function keptAgainstToday(store: InboxStore): { kept: Record<string, unkn
         return store.message(line.record.message_id)?.thread_id ?? null;
       case "annotation":
       case "steps":
+      case "ask":
       case "thread_pull":
       case "swarm":
         return line.record.thread_id;

@@ -480,6 +480,8 @@ const ALLOWLIST: readonly DoorRoute[] = [
   { method: "POST", route: /^messages\/([^/]+)\/guide\/viewed$/, window: (m) => `/api/inbox/messages/${m[1]}/guide/viewed`, machineOnly: true },
   // A thread's steps (approval "inbox-thread-steps"), read only, for a linked machine's window (mark `linked-reads`).
   { method: "GET", route: /^threads\/([^/]+)\/steps$/, window: (m) => `/api/inbox/threads/${m[1]}/steps`, machineOnly: true },
+  // The person's mark on one of a thread's asks (done, or not done), from a linked machine's window.
+  { method: "POST", route: /^threads\/([^/]+)\/asks$/, window: (m) => `/api/inbox/threads/${m[1]}/asks`, machineOnly: true },
   // A comment on the text of an agent's message (7.59), new or edited (same annotation id); removed through annotations/:id/remove.
   { method: "POST", route: /^messages\/([^/]+)\/annotations$/, window: (m) => `/api/inbox/messages/${m[1]}/annotations` },
   { method: "GET", route: /^threads\/([^/]+)\/sessions$/, window: (m) => `/api/inbox/threads/${m[1]}/sessions` },

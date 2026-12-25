@@ -110,6 +110,7 @@ export function createInboxStepsRoute(options: {
   /** The person's switch, read on every request. */
   stepsOn: () => boolean;
   json: (data: unknown, status?: number) => Response;
+  readBody: (req: Request) => Promise<Record<string, unknown>>;
   now?: () => number;
 }) {
   const { store, json } = options;
@@ -155,8 +156,22 @@ export function createInboxStepsRoute(options: {
     const on = options.stepsOn();
     const steps = on ? threadSteps(message.thread_id) : [];
     if (steps.length > 0) noteRead(message.thread_id, steps);
-    return json({ serverSession: options.serverSession, on, steps });
+    return json({ serverSession: options.serverSession, on, steps, asks: store.threadAsks(message.thread_id) });
   };
 
-  return { route, threadSteps, presenceMoved };
+  /** The person's mark on an ask: `{ key, done }`. */
+  const mark = async (req: Request, path: string): Promise<Response | null> => {
+    const match = /^\/api\/inbox\/threads\/([A-Za-z0-9_]+)\/asks$/.exec(path);
+    if (!match) return null;
+    if (req.method !== "POST") return json({ error: "Use POST." }, 405);
+    const message = store.message(match[1]!);
+    if (!message) return json({ error: `No thread ${match[1]}.`, code: "thread_not_found" }, 404);
+    const body = await options.readBody(req);
+    if (typeof body.key !== "string" || typeof body.done !== "boolean") return json({ error: "Send { key, done }.", code: "validation_error" }, 422);
+    const ask = store.threadAsks(message.thread_id).find((one) => one.key === body.key);
+    if (!ask) return json({ error: `No ask ${body.key} in this thread.`, code: "ask_not_found" }, 404);
+    return json({ ask: store.markThreadAsk(message.thread_id, body.key, body.done) });
+  };
+
+  return { route, mark, threadSteps, presenceMoved };
 }

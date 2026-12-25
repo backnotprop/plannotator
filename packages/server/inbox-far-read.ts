@@ -29,6 +29,7 @@ import { inboxAgentFetchCommand, inboxAgentFilesOf, openInboxAgentFile, type Age
 import { inboxFullReadLines, windowedThread, windowedThreadText, type ThreadWindowResult } from "./inbox-mcp-read";
 import { FAR_READ_SHOWN_AS, inboxMessageForReader, inboxSentFromReader } from "./inbox-sent-from-reader";
 import { threadPullsText, type InboxPullsMcpContext } from "./inbox-mcp-pulls";
+import { threadAsksText } from "./inbox-mcp-asks";
 import { threadStepsText } from "./inbox-mcp-steps";
 import { approvalReadLines } from "./inbox-attachment-approval";
 
@@ -162,7 +163,7 @@ export function agentReadDoorAnswer(host: AgentReadHost, url: URL, reader = ""):
     }
     const filesOf = (message: Parameters<typeof inboxAgentFilesOf>[1]) => inboxAgentFilesOf(store.dir, message);
     const { result, order, whole } = windowedThread(store, threadId, { ...ask, caller: null, names: host.sessionName, filesOf, farReader, heldBack: true }, "");
-    const steps = host.stepsOn?.() ? threadStepsText(store, threadId, null, host.sessionName) : [];
+    const steps = host.stepsOn?.() ? threadStepsText(store, threadId, null, host.sessionName).concat(threadAsksText(store, threadId)) : [];
     const pulls = threadPullsText(host, threadId, null);
     // The files the person is asked to approve, read on this computer (it owns the bytes).
     const approvals = approvalReadLines(store, threadId);

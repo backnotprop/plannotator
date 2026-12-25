@@ -37,6 +37,7 @@ import { correctionWords, type StepCorrection } from "@plannotator/shared/inbox/
 import type { InboxStore } from "@plannotator/shared/inbox/store";
 import { sessionWho, shortTime, type SessionNameOf } from "./inbox-mcp-read";
 import { guarded, okComplete } from "./inbox-mcp-result";
+import { ASKS_FIELD, type AskThreadHolder, checkAsksInput, saveAsks } from "./inbox-mcp-asks";
 
 /** What a `steps` call gets while agents have no steps (code review only): nothing is written. */
 export const INBOX_STEPS_OFF_TEXT =
@@ -51,8 +52,8 @@ export const INBOX_STEPS_OFF_TEXT =
 export function withoutOffSteps(body: unknown, stepsOn: boolean): unknown | null {
   if (stepsOn || !body || typeof body !== "object" || Array.isArray(body)) return null;
   const call = body as { method?: unknown; params?: { name?: unknown; arguments?: Record<string, unknown> } };
-  if (call.method !== "tools/call" || call.params?.name !== "send_message" || !call.params.arguments || !("steps" in call.params.arguments)) return null;
-  const { steps: _dropped, ...rest } = call.params.arguments;
+  if (call.method !== "tools/call" || call.params?.name !== "send_message" || !call.params.arguments || !("steps" in call.params.arguments || "asks" in call.params.arguments)) return null;
+  const { steps: _dropped, asks: _asks, ...rest } = call.params.arguments;
   return { ...call, params: { ...call.params, arguments: rest } };
 }
 
@@ -72,6 +73,8 @@ export interface InboxStepsMcpContext {
   store: InboxStore;
   /** Whether agents have steps (every agent, but none while code review only), read on every request. Absent: off. */
   stepsOn?: () => boolean;
+  /** Whose thread it is, when a coordinator is in it (inbox-mcp-asks.ts). */
+  askHolder?: AskThreadHolder;
   /** The `subagents` switch, and the thread a session's subagent belongs to (inbox-mcp.ts). */
   subagentsOn?: () => boolean;
   subagentThread?: (session: string, id: string) => string | null;
@@ -159,7 +162,8 @@ export function registerInboxStepsTool(server: McpServer, context: InboxStepsMcp
         .object({
           // A subagent may leave it out: its list goes in its session's thread.
           thread_id: context.subagentsOn?.() ? threadId.optional() : threadId,
-          steps: STEPS_FIELD,
+          steps: STEPS_FIELD.optional(),
+          asks: ASKS_FIELD.optional(),
           agent_session: z.string().optional().describe("Your session id; the `plannotator inbox mcp` shim fills it. The list is your session's."),
           agent_name: z.string().optional().describe("How the person sees you, e.g. \"Claude Code\"."),
           agent_host: z.string().optional().describe("Your agent host, e.g. claude-code, codex, cursor."),
@@ -176,7 +180,15 @@ export function registerInboxStepsTool(server: McpServer, context: InboxStepsMcp
         // Its session wrote in no thread yet: an error would have it start one only to hold its list.
         if (!named && subagent) return okComplete(INBOX_SUBAGENT_NO_THREAD_TEXT, { changed: false });
         if (!named) throw new InboxError("validation_error", "thread_id: name the thread the steps belong to.", { field: "thread_id" });
-        const { record, changed } = context.store.setThreadSteps({ thread_id: named, agent: stepsAgent(input, subagent), steps: input.steps });
+        if (input.steps === undefined && input.asks === undefined) throw new InboxError("validation_error", "steps: pass steps (the whole list), asks (the ones that changed), or both.", { field: "steps" });
+        const agent = stepsAgent(input, subagent);
+        if (input.asks) checkAsksInput(context.store, named, input.asks);
+        if (input.steps === undefined) {
+          const root = context.store.message(named)?.thread_id;
+          if (!root) throw new InboxError("thread_not_found", `No thread or message ${named}.`, { field: "thread_id" });
+          return okComplete(`${saveAsks(context.store, context.askHolder, { thread_id: root, agent, asks: input.asks }).trim() || "No asks given."} Nothing was sent to the person.`, { thread_id: root, asks: context.store.threadAsks(root) });
+        }
+        const { record, changed } = context.store.setThreadSteps({ thread_id: named, agent, steps: input.steps });
         // No record: an empty list from a session that never had one here; nothing written.
         const steps = record?.steps ?? [];
         const threadId = record?.thread_id ?? context.store.message(named)?.thread_id ?? named;
@@ -184,7 +196,8 @@ export function registerInboxStepsTool(server: McpServer, context: InboxStepsMcp
         const verb = record?.kept ? `${keptWords(record.kept)} ${saved}` : saved;
         const progress = steps.length > 0 ? `: ${stepsProgressText({ steps })}` : "";
         if (record?.kept) context.store.acknowledgeStepCorrections(record.id, record.kept);
-        return okComplete(`${verb} in thread ${threadId}${progress}. Nothing was sent to the person.${waitingAloneLine(context.store, threadId, steps)}`, {
+        const asked = saveAsks(context.store, context.askHolder, { thread_id: threadId, agent, asks: input.asks });
+        return okComplete(`${verb} in thread ${threadId}${progress}.${asked} Nothing was sent to the person.${waitingAloneLine(context.store, threadId, steps)}`, {
           thread_id: threadId,
           changed,
           ...(record?.kept ? { kept: record.kept } : {}),

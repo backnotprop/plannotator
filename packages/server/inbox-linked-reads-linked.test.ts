@@ -7,6 +7,7 @@
  *
  * What regresses:
  *  - a thread's steps read under this computer's Steps switch instead of the thread's machine's;
+ *  - a thread's asks not reaching this window, or the person's mark on one not landing on the thread's machine;
  *  - a guided review's whole file, image sides, a changed Markdown file's picture or package changes not read there,
  *    or read by an agent's bare call on this computer, or by a phone's token at the far door;
  *  - a code span's hover or the file check refused for the window (the window's mark lost on the way), or answered
@@ -368,6 +369,19 @@ describe("a linked computer's reads of the other's threads, two real Inboxes lin
       [studio, laptop],
       [laptop, studio],
     ] as const;
+
+  test("a thread's asks read, and marked not done, on the machine that keeps them, both ways", async () => {
+    for (const [here, there] of [[studio, laptop], [laptop, studio]] as const) {
+      const agent = { kind: "agent" as const, host: "claude-code", session: `ses_${there.name.toLowerCase()}`, name: "Claude Code" };
+      there.server.store.setThreadAsks({ thread_id: there.review.thread, agent, asks: [{ key: "budget", name: "Raise the retry budget", state: "complete", now: "Five tries now" }] });
+      const read = async () => ((await (await windowGet(here, `/api/inbox/m/${there.id}/threads/${there.review.thread}/steps`)).json()) as Json).asks as Json[];
+      expect(await read()).toMatchObject([{ key: "budget", state: "complete", now: "Five tries now" }]);
+      const marked = await windowPost(here, `/api/inbox/m/${there.id}/threads/${there.review.thread}/asks`, { key: "budget", done: false });
+      expect(marked.status).toBe(200);
+      expect(there.server.store.threadAsks(there.review.thread)[0]).toMatchObject({ state: "open", mark: { done: false, pending: true } });
+      expect(await read()).toMatchObject([{ key: "budget", state: "open" }]);
+    }
+  });
 
   test("a thread's steps read under its own machine's Steps switch, whatever this computer's", async () => {
     // Laptop's switch on (Studio's off): Studio's window reads Laptop's checklist.

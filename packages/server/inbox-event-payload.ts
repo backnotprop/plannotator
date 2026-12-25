@@ -47,6 +47,9 @@ export function inboxEventPayload(store: InboxStore, line: InboxLine) {
       // A session's steps in a thread (approval "inbox-thread-steps"): silent, never a notification or unread.
       // `thread_id` so a window reads the open thread's steps again only for its own. A reader that does not know the kind skips it.
       return { seq: line.seq, kind: line.kind, id: line.id, thread_id: line.record.thread_id };
+    case "ask":
+      // Told as steps are: the window reads a thread's asks with its steps, and an older one reads the same line.
+      return { seq: line.seq, kind: "steps" as const, id: line.id, thread_id: line.record.thread_id };
     case "initiative":
       // A Board initiative (approval "board-initiatives"): silent. A reader that does not know the kind skips it.
       return { seq: line.seq, kind: line.kind, id: line.id, initiative: line.record };
