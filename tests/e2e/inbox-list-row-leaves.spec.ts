@@ -311,6 +311,34 @@ test('Undo shows the row it brings back, though another came back above the view
   await undoAfterAnArrival((id) => menu(id, 'archive'), () => page.locator('[data-toast-undo]').click());
 });
 
+test('the Agents view: Undo shows the first two threads of a group archived together, the first cut by the edge', async () => {
+  await context.addCookies([{ name: 'plannotator-inbox-list-view', value: 'agents', url }]);
+  try {
+    await load();
+    await expect(body().locator('.ib-ag').first()).toBeVisible();
+    await middle();
+    const rows = await seen();
+    // The first of its group: its agent's heading leaves a wider gap over it than between two threads.
+    const gap = rows.slice(1).map((row, i) => row.top - rows[i]!.top);
+    const at = gap.indexOf(Math.max(...gap)) + 1;
+    const [first, second, next] = rows.slice(at).map((row) => row.id) as [string, string, string];
+    expect(Math.max(...gap)).toBeGreaterThan(Math.min(...gap) + 20);
+    await pick([first, second]);
+    await cutBy(first, 20);
+    const place = await topOf(second);
+    await page.locator('[data-pick-bar] [aria-label="Archive"]').click();
+    await inList(first, 0);
+    await stays(next, place, 'the next row at the second one’s place');
+    await page.locator('[data-toast-undo]').click();
+    await inList(second, 1);
+    await page.waitForTimeout(600);
+    expect(await topOf(first), 'the first is back in view').toBeGreaterThanOrEqual(-1);
+    expect(await topOf(second)).toBeLessThan(400);
+  } finally {
+    await context.addCookies([{ name: 'plannotator-inbox-list-view', value: 'list', url }]);
+  }
+});
+
 test('on a phone: a short row under a tall one cut by the edge, a row that grows and one that arrives above the view, and Undo', async ({ browser }) => {
   const phone = await browser.newContext({ viewport: { width: 390, height: 844 }, hasTouch: true, isMobile: true, deviceScaleFactor: 3, reducedMotion: 'reduce' });
   const desk = page;
