@@ -133,7 +133,7 @@ function seven(options: { lookAt?: number } = {}): InboxThread {
     message('msg_P1', PERSON, 5, `Answered 2 questions.\n\nPagefind is fine. Keep the blog out for now.\n\n${ANSWERS_SECTION}`),
     message('msg_A2', AGENT, 7, ONE_OPEN, {
       questions: [sentAs(shortcut!, ['/ and Cmd K'], 'msg_P2')],
-      attachments: [{ id: 'att_1', path: '/work/docs-site/plan.md', named_path: null, kind: 'markdown', sent_sha256: '0'.repeat(64), size: 10, sent_at: '2026-10-10T12:00:00.000Z', sent_mtime: '2026-10-10T12:00:00.000Z' } as never],
+      attachments: [{ id: 'att_1', path: '/work/docs-site/plan.md', named_path: null, name: 'plan.md', kind: 'markdown', sent_sha256: '0'.repeat(64), size: 10, sent_at: '2026-10-10T12:00:00.000Z', sent_mtime: '2026-10-10T12:00:00.000Z' }],
     }),
     message('msg_P2', PERSON, 9, 'Answered 1 question. The plan is close. Two notes on the file.', { sent_annotations: 2 }),
     message('msg_A3', AGENT, 11, 'Both notes are in: **results** show the [section path](https://example.com). Ready for a read.'),

@@ -13,8 +13,8 @@
  * `PLANNOTATOR_SESSION_TAG`, a Pi bash call's `PI_SESSION_ID`) the card is
  * that session's, as its `plannotator_inbox` tool would make it, and in that
  * session's project (`PLANNOTATOR_SESSION_PROJECT`) unless `--project` names
- * one; otherwise it is nobody's in particular, the project is the shell's
- * folder, and `list` lists every card in the project.
+ * one; otherwise it belongs to no session (it still carries the agent's name when
+ * the shell is an agent's, `inboxShellAgentOf`), the project is the shell's folder, and `list` lists every card in the project.
  *
  * A paired cloud agent (`PLANNOTATOR_PAIRING`) has no Inbox on its machine: its
  * card call goes through the agent door, as `plannotator inbox call card` does,
@@ -26,12 +26,12 @@
  */
 
 import { resolve } from "node:path";
-import { mcpAnswerOf } from "@plannotator/shared/inbox/connection";
+import { INBOX_CALL_TIMEOUT_MS, inboxKeyedCall, inboxNoAnswerText, mcpAnswerOf } from "@plannotator/shared/inbox/connection";
 import { inboxEnsureFailedWords, type InboxRegistryEntry } from "@plannotator/shared/inbox/registry";
 import { CARD_COMMAND_USAGE } from "./cli";
-import { runInboxCallCommand, type CallCommandDeps } from "./inbox-call-command";
+import { inboxShellAgentOf, runInboxCallCommand, type CallCommandDeps } from "./inbox-call-command";
 import { writeWholeToStdout } from "./write-whole-stdout";
-import { inboxHostSessionFromEnv, inboxProjectFolderFor, inboxSessionProjectFromEnv } from "./inbox-mcp-shim";
+import { inboxShellSessionFromEnv, inboxProjectFolderFor, inboxSessionProjectFromEnv } from "./inbox-mcp-shim";
 
 export { CARD_COMMAND_USAGE };
 
@@ -136,13 +136,18 @@ export async function runCardCommand(argv: readonly string[], deps: CardCommandD
   }
   // Inside an agent host session the card is that session's, as its plannotator_inbox tool would make it, in that
   // session's project when --project names none (PLANNOTATOR_SESSION_PROJECT), wherever the shell stands.
-  const host = inboxHostSessionFromEnv(deps.env);
+  const host = inboxShellSessionFromEnv(deps.env);
   const project = parsed.project !== null ? resolve(deps.cwd, parsed.project) : inboxProjectFolderFor(inboxSessionProjectFromEnv(deps.env), host, deps.cwd);
   const args: Record<string, unknown> = { ...parsed.args, project_path: project };
   if (host) {
     args.agent_session = host.session;
     args.agent_host = host.host;
     args.agent_name = host.name;
+  } else {
+    // An agent's own shell that names no session (Claude Code without the mod, OpenCode, Cursor…): signed as `inbox call` signs it.
+    const shell = inboxShellAgentOf(deps.env);
+    if (shell) args.agent_name = shell.name;
+    if (shell?.host) args.agent_host = shell.host;
   }
   let entry: InboxRegistryEntry;
   try {
@@ -151,23 +156,25 @@ export async function runCardCommand(argv: readonly string[], deps: CardCommandD
     err(`${inboxEnsureFailedWords(error)}\n`);
     return 1;
   }
+  const keyed = inboxKeyedCall("card", args, crypto.randomUUID());
   let text: string;
   try {
     const response = await fetch(`http://127.0.0.1:${entry.port}/mcp`, {
       method: "POST",
       headers: { "Content-Type": "application/json", Accept: "application/json, text/event-stream" },
-      body: JSON.stringify({ jsonrpc: "2.0", id: 1, method: "tools/call", params: { name: "card", arguments: args } }),
+      body: JSON.stringify({ jsonrpc: "2.0", id: 1, method: "tools/call", params: { name: "card", arguments: keyed.args } }),
+      signal: AbortSignal.timeout(INBOX_CALL_TIMEOUT_MS),
     });
     text = await response.text();
-  } catch (error) {
-    err(`Plannotator Inbox did not answer: ${error instanceof Error ? error.message : String(error)}\n`);
+  } catch {
+    err(`${inboxNoAnswerText(keyed.key, "--key")}\n`);
     return 1;
   }
   const answer = mcpAnswerOf(text);
   // The card action held back (INBOX_CARD_ACTION_ON), or an Inbox older than the Board: no card tool.
   const noCards = (text: string) => /tool card not found|unknown tool/i.test(text);
   if (!answer || answer.error) {
-    const message = answer?.error?.message ?? "Plannotator Inbox gave no answer.";
+    const message = answer?.error?.message ?? inboxNoAnswerText(keyed.key, "--key");
     err(noCards(message) ? "This Plannotator Inbox does not offer cards yet.\n" : `${message}\n`);
     return 1;
   }

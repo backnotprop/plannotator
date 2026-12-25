@@ -30,6 +30,7 @@ import { constants, existsSync, lstatSync, mkdirSync, readdirSync, readFileSync,
 import { lstat, open, readFile, realpath, type FileHandle } from "node:fs/promises";
 import { basename, dirname, isAbsolute, join, resolve, sep } from "node:path";
 import { getPlannotatorDataDir } from "../data-dir";
+import { folderHeld } from "./folder-asks";
 import { inboxOwnSecretRefusal } from "./own-secrets";
 import { isShapeProjectPath } from "@plannotator/core/shape";
 import { isNetworkPath } from "./network-paths";
@@ -49,7 +50,7 @@ import {
 import { isLfsPointer, readImageDimensions, sniffImageContentType } from "../review-image";
 import { InboxError } from "./schema";
 import { INBOX_BLOB_COPY_RE, inboxBlobCopiesDir, inboxImageBlobStored, removeOrphanInboxBlobCopies } from "./blob-copies";
-import { readMp4VideoMetadata, sniffInboxVideo, type InboxVideoMetadata } from "./video";
+import { readMp4VideoMetadata, readWebmVideoMetadata, sniffInboxVideo, type InboxVideoMetadata } from "./video";
 import { audioDurationMsFromHead, inboxAudioServedType, OGG_TAIL_BYTES, oggDurationMs, sniffInboxAudio } from "./audio";
 
 export const BLOBS_DIR = "blobs";
@@ -156,8 +157,8 @@ export function decideInboxAttachmentKind(name: string, head: Uint8Array, isText
     return {
       kind: "video",
       media_type: film,
-      ...(film !== "video/webm" && video?.duration_ms ? { duration_ms: video.duration_ms } : {}),
-      ...(film !== "video/webm" && video?.width && video.height ? { width: video.width, height: video.height } : {}),
+      ...(video?.duration_ms ? { duration_ms: video.duration_ms } : {}),
+      ...(video?.width && video.height ? { width: video.width, height: video.height } : {}),
     };
   }
   // A recording; or an MP4/MOV whose tracks hold no video (audio named `.mp4`).
@@ -189,9 +190,10 @@ export async function readInboxVideoMetadata(handle: FileHandle, size: number, h
       return null;
     }
   }
-  if (film !== "video/mp4" && film !== "video/quicktime" && sound !== "audio/mp4") return null;
+  const webm = film === "video/webm" && !sound;
+  if (!webm && film !== "video/mp4" && film !== "video/quicktime" && sound !== "audio/mp4") return null;
   try {
-    return await readMp4VideoMetadata(async (position, length) => {
+    return await (webm ? readWebmVideoMetadata : readMp4VideoMetadata)(async (position, length) => {
       const buffer = Buffer.alloc(Math.max(0, Math.min(length, size - position)));
       if (buffer.length === 0) return buffer;
       const { bytesRead } = await handle.read(buffer, 0, buffer.length, position);
@@ -601,8 +603,8 @@ export async function checkInboxProjectFile(places: readonly InboxProjectFilePla
     let real: string;
     let realRoot: string;
     try {
-      realRoot = realpathSync(root);
-      real = realpathSync(join(realRoot, relative));
+      realRoot = await realpath(root);
+      real = await realpath(join(realRoot, relative));
     } catch {
       continue;
     }
@@ -783,6 +785,8 @@ function primeCurrentInfo(attachment: InboxAttachment, stat: Stats, result: Curr
  * so a growing log is not re-read on every listing.
  */
 export async function inboxAttachmentCurrentInfo(attachment: InboxAttachment, options: { hash?: "always" | "small" } = {}): Promise<CurrentResult> {
+  // Its folder hasn't answered: nothing is known of the file now, so it is as it was sent.
+  if (folderHeld(attachment.path)) return { ok: true, sha256: attachment.sent_sha256, size: attachment.size, mtime: attachment.sent_mtime };
   const check = await checkCurrentAsync(attachment);
   if (!check.ok) return check;
   const key = cacheKey(attachment, check.stat);
@@ -899,7 +903,7 @@ export async function openInboxAttachmentVersion(
   options: { hash?: "always" | "none" } = {},
 ): Promise<InboxAttachmentOpen> {
   const fail = (code: InboxAttachmentUnavailable["code"], message: string): InboxAttachmentOpen => ({ ok: false, code, message });
-  if (version === "sent") {
+  if (version === "sent" || folderHeld(attachment.path)) {
     let handle: FileHandle;
     try {
       handle = await open(inboxBlobPath(inboxDirPath, attachment.sent_sha256), OPEN_FLAGS);

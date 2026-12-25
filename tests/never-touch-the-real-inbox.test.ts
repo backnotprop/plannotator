@@ -343,7 +343,7 @@ describe("a pid is signalled only once it is proven to be the test's own Inbox",
   function fakeInbox(cwd: string, bin: string): { pid: number; kill: (signal?: NodeJS.Signals) => boolean; exited: Promise<void> } {
     mkdirSync(bin, { recursive: true });
     const script = join(bin, "plannotator");
-    writeFileSync(script, "#!/bin/sh\nwhile :; do sleep 1; done\n");
+    writeFileSync(script, "#!/bin/sh\nfor _ in $(seq 300); do sleep 1; done\n");
     chmodSync(script, 0o755);
     const child = spawn(script, ["inbox"], { cwd, stdio: "ignore" });
     const exited = new Promise<void>((done) => child.on("exit", () => done()));
@@ -450,7 +450,7 @@ describe("a pid is signalled only once it is proven to be the test's own Inbox",
   function standInBinary(root: string): string {
     mkdirSync(join(root, "bin"), { recursive: true });
     const script = join(root, "bin", "plannotator");
-    writeFileSync(script, "#!/bin/sh\nwhile :; do sleep 1; done\n");
+    writeFileSync(script, "#!/bin/sh\nfor _ in $(seq 300); do sleep 1; done\n");
     chmodSync(script, 0o755);
     return script;
   }

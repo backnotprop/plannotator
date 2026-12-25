@@ -79,6 +79,8 @@ export interface FakeAgyLaunchState {
   chunk?: number;
   /** Before the reply, ask permission for these tool calls (kind, title, raw input), one at a time, each logged with its answer. */
   askTools?: { kind?: string; title: string; rawInput?: Record<string, unknown>; kindOnlyInUpdate?: boolean }[];
+  /** As agy 1.6.2: a refused call ends the turn at once with no message; the next prompt gets the reply. */
+  stopsAtRefusal?: boolean;
   /** Then run these tool calls without asking (as the real agy was seen to): `in_progress`, then `completed`. */
   unaskedTools?: { kind?: string; title: string }[];
   /** The turn's stopReason (default `end_turn`). */
@@ -150,6 +152,7 @@ function finish(turn, result) {
   active = null;
   send({ id: turn.rpcId, result });
 }
+let refusedOnce = false;
 async function runTurn(turn) {
   active = turn;
   const s = state();
@@ -159,13 +162,15 @@ async function runTurn(turn) {
     await ask("fs/read_text_file", { sessionId: session, path: file });
     if (turn.cancelled) return finish(turn, { stopReason: "cancelled" });
   }
-  for (const t of s.askTools || []) {
+  for (const t of refusedOnce ? [] : s.askTools || []) {
     const toolCallId = "call-" + hex(8);
     update({ sessionUpdate: "tool_call", toolCallId, title: t.title, kind: t.kind, status: "pending", rawInput: t.rawInput });
     const call = t.kindOnlyInUpdate ? { toolCallId } : { toolCallId, title: t.title, kind: t.kind, rawInput: t.rawInput };
     const result = await ask("session/request_permission", { sessionId: session, toolCall: call, options: s.permissionOptions || [{ optionId: "allow", name: "Allow", kind: "allow_once" }, { optionId: "always", name: "Always allow", kind: "allow_always" }, { optionId: "deny", name: "Deny", kind: "reject_once" }] });
     if (turn.cancelled) return finish(turn, { stopReason: "cancelled" });
-    update({ sessionUpdate: "tool_call_update", toolCallId, status: result && result.outcome && result.outcome.optionId === "allow" ? "completed" : "failed" });
+    const allowed = !!(result && result.outcome && result.outcome.optionId === "allow");
+    update({ sessionUpdate: "tool_call_update", toolCallId, status: allowed ? "completed" : "failed" });
+    if (!allowed && s.stopsAtRefusal) { refusedOnce = true; return finish(turn, { stopReason: "end_turn" }); }
   }
   for (const t of s.unaskedTools || []) {
     const toolCallId = "call-" + hex(8);

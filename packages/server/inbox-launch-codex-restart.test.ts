@@ -8,10 +8,11 @@
  * (tests/helpers/fake-codex-launch.ts), never the real one; the real launch engine and wake. No Inbox server is started.
  */
 import { afterEach, describe, expect, test } from "bun:test";
-import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, renameSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { InboxStore } from "@plannotator/shared/inbox/store";
+import { pacedLook } from "../../tests/helpers/paced-look";
 import { installFakeCodexLaunch, type FakeCodexLaunchState } from "../../tests/helpers/fake-codex-launch";
 import { createAgentEnvironmentFor } from "./inbox-agents";
 import { createInboxCodexWake } from "./inbox-codex-wake";
@@ -112,10 +113,9 @@ function setup(options: { full?: boolean } = {}) {
     /** The person's reply, driven in as the Inbox's sweeps would (past a start's first minute). */
     const reply = async (rootId: string, words: string) => {
       const id = store.sendReply(rootId, { words, idempotency_key: words }).reply!.id;
+      const look = pacedLook(clock, () => (launch.sweep(true), void wake.sweep()));
       await until(`"${words}" went in`, () => {
-        clock.ahead += 31_000;
-        launch.sweep(true);
-        void wake.sweep();
+        look();
         return !!store.message(id)!.delivery && sent(words) > 0;
       });
     };
@@ -142,13 +142,10 @@ function setup(options: { full?: boolean } = {}) {
   /** How many turns with these words Codex started (handed over and queued is not started). */
   const ran = (words: string) => fake.began().filter((turn) => turn.text.includes(words)).length;
   /** The Inbox's sweeps, until `check` holds. */
-  const sweepUntil = (run: ReturnType<typeof inbox>, what: string, check: () => boolean) =>
-    until(what, () => {
-      clock.ahead += 31_000;
-      run.launch.sweep(true);
-      void run.wake.sweep();
-      return check();
-    }, 20_000);
+  const sweepUntil = (run: ReturnType<typeof inbox>, what: string, check: () => boolean) => {
+    const look = pacedLook(clock, () => (run.launch.sweep(true), void run.wake.sweep()));
+    return until(what, () => (look(), check()), 20_000);
+  };
   return { store, fake, first, inbox, send, sent, ran, sweepUntil, resumesOf, turnsOf, goOns, pidOf, clock, set: (state: FakeCodexLaunchState) => fake.set({ turnMs: 100, ...state }) };
 }
 
@@ -207,6 +204,35 @@ describe("an Inbox restart during a Codex turn", () => {
     await Bun.sleep(1_000);
     expect([t.resumesOf(cut.ref).length, t.goOns(cut.ref)]).toEqual([1, 1]);
   }, 40_000);
+
+  test("who stopped it, for its cards: nobody after a restart while idle, then or later; a pickup cut again, or Codex dying in a turn, did; the person's Stop is theirs", async () => {
+    const t = setup();
+    const by = (run: ReturnType<typeof t.inbox>, root: { id: string }) => run.launch.agents().find((agent) => agent.thread_id === root.id)!.stopped;
+    const idle = await t.send("Idle job.");
+    const cut = await t.send("Cut SLOW job.");
+    const mine = await t.send("Mine SLOW job.");
+    await t.first.press(mine.launchId, "stop");
+    await until("the idle one's turn ended", () => !existsSync(idle.record));
+    await t.first.exit();
+    t.set({ turnMs: 600_000 });
+    const second = t.inbox();
+    await until("it went on", () => t.goOns(cut.ref) === 1);
+    expect([by(second, idle.root), by(second, mine.root)]).toEqual([null, "you"]);
+    t.clock.ahead += 120_000;
+    expect([by(second, idle.root), by(second, cut.root)]).toEqual([null, null]);
+    await second.exit();
+    for (let start = 0; start < 2; start += 1) {
+      const next = t.inbox();
+      await until("the cut one reads stopped", () => by(next, cut.root) === "other");
+      expect([by(next, idle.root), by(next, mine.root)]).toEqual([null, "you"]);
+      await next.exit();
+    }
+    const last = t.inbox();
+    await last.reply(idle.root.id, "Another SLOW job.");
+    process.kill(t.pidOf("Another SLOW job."), "SIGKILL"); // inbox-guard: own child (the fake codex)
+    t.clock.ahead += 120_000;
+    await until("the dead one reads stopped", () => by(last, idle.root) === "other");
+  }, 60_000);
 
   test("two restarts in a row and a crash loop: the pickup's own turn, cut again, is not picked up by itself; the person's reply continues it", async () => {
     const t = setup();
@@ -562,3 +588,71 @@ describe("the cut turn's record, read at the next start", () => {
     expect([stranger.exitCode, stranger.signalCode, t.fake.alive(stranger.pid)]).toEqual([null, null, true]);
   }, 40_000);
 });
+
+test("a reply that may have gone starts no ended Codex again at an Inbox restart; the next reply does, once", async () => {
+  const { store, first, inbox, send, sent, resumesOf, clock } = setup();
+  const { root, ref } = await send("begin the work");
+  await until("its turn ended", () => store.message(root.id)!.delivery);
+  await Bun.sleep(300);
+  await first.exit();
+  const session = store.message(root.id)!.to!.session;
+  const said = store.sendMessage({ project_id: root.project_id, reply_to: root.id, body: "Done. Next?", wakes: true, author: { kind: "agent", host: "codex", session, name: null } }).message;
+  const unsure = store.sendReply(said.id, { words: "may have gone", idempotency_key: "u" }).reply;
+  mkdirSync(join(store.dir, "codex-queue", `${unsure.id}.${session}`), { recursive: true });
+  const restart = () => {
+    const run = inbox();
+    store.setDeliveryPresence({ connection: () => null, askerLive: () => false, uncertain: (s, id) => run.wake.uncertain(s, id) });
+    return run;
+  };
+  const before = resumesOf(ref).length;
+  const second = restart();
+  for (let i = 0; i < 8; i++) {
+    clock.ahead += 61_000;
+    second.launch.sweep(true);
+    await second.wake.sweep();
+    await Bun.sleep(40);
+  }
+  expect(resumesOf(ref)).toHaveLength(before);
+  expect(second.wake.uncertain(session, unsure.id)).toBe(true);
+  await second.reply(said.id, "later one");
+  expect(resumesOf(ref)).toHaveLength(before + 1);
+  expect([sent("later one"), sent("may have gone")]).toEqual([1, 0]);
+}, 60_000);
+
+for (const left of ["gone", "archived", "unmounted"] as const) {
+  test(`Codex has no rollout of the thread any more (${{ gone: "a new thread takes over, told to read this one, and what waits goes in once", archived: "one is archived: the same thread stays", unmounted: "its sessions are a link to a disk that is not there: the same thread stays" }[left]})`, async () => {
+    const { store, fake, first, inbox, send, sent, clock, set } = setup();
+    const codexHome = join(store.dir, "../../home/.codex");
+    const disk = join(codexHome, "../disk");
+    mkdirSync(join(disk, "2026/12/01"), { recursive: true });
+    symlinkSync(disk, join(codexHome, "sessions"));
+    const { root, ref } = await send("begin the work");
+    await until("its turn ended", () => store.message(root.id)!.delivery);
+    await Bun.sleep(300);
+    await first.exit();
+    if (left === "unmounted") renameSync(disk, `${disk}-away`);
+    if (left === "archived") {
+      mkdirSync(join(codexHome, "archived_sessions"));
+      writeFileSync(join(codexHome, "archived_sessions", `rollout-2026-12-01T00-00-00-${ref}.jsonl`), "{}\n");
+    }
+    const second = inbox();
+    set({ noThread: true });
+    const replies = ["first words", "second words"].map((words) => store.sendReply(root.id, { words, idempotency_key: words }).reply!.id);
+    const started = () => fake.rpc("thread/resume").length > 0;
+    const look = pacedLook(clock, () => (second.launch.sweep(true), void second.wake.sweep()));
+    await until("asked again", () => (look(), started()), 20_000);
+    if (left !== "gone") {
+      for (let i = 0; i < 40; i++) look(), await Bun.sleep(50);
+      expect(store.message(root.id)!.launch!.session_ref).toBe(ref);
+      expect(fake.rpc("thread/start")).toHaveLength(1);
+      return;
+    }
+    await until("both went in", () => (look(), replies.every((id) => store.message(id)!.delivery)), 20_000);
+    const now = store.message(root.id)!.launch!;
+    expect(now.session_ref).not.toBe(ref);
+    expect(now.lost_sessions).toEqual([ref]);
+    expect([sent("first words"), sent("second words")]).toEqual([1, 1]);
+    expect(replies.map((id) => store.message(id)!.delivery!.session)).toEqual([now.session!, now.session!]);
+    expect(fake.rpc("thread/start")).toHaveLength(2);
+  }, 60_000);
+}

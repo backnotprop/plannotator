@@ -50,6 +50,7 @@ import { SimAgent, scratchProject } from '../../scripts/inbox-sim';
 import { InboxStore } from '../../packages/shared/inbox/store';
 import { TITLE_FILTER_LABEL } from '../../packages/inbox/listTitleFilter';
 import { NO_BROWSER } from '../helpers/no-browser';
+import { noonZone } from './noon-zone';
 import { E2E_LAUNCH_OFF, inboxScratch, removeInboxScratch } from './inbox-scratch';
 
 const repo = resolve(__dirname, '../..');
@@ -152,17 +153,6 @@ function seed(dataDir: string, project: string): World['seeded'] {
   reply(ada.id, 'Thanks, these read well.', 'seed-ada');
   for (const id of [ada.thread_id, bob.thread_id, charlie.thread_id, again.thread_id]) store.markSeen(id);
   return { ada: ada.thread_id, bob: bob.thread_id, charlie: charlie.thread_id };
-}
-
-/**
- * A time zone where it is about noon now (12:00 to 12:59), so every seeded act (three hours back at most) and the
- * whole run fall on one day there, and each row writes its time as a time of day. Run near midnight in the runner's
- * zone, Charlie Dunn's act (41 min ago) and his agent's message (30 min ago) both fell on the day before: both read
- * "Nov 23", and the row could not show which of the two it draws.
- */
-function noonZone(now = new Date()): string {
-  const east = 12 - now.getUTCHours();
-  return east === 0 ? 'Etc/GMT' : `Etc/GMT${east > 0 ? '-' : '+'}${Math.abs(east)}`;
 }
 
 const ask = (prompt: string) => ['The draft is ready for a look.', '', ':::question', prompt, '', '- [ ] Yes', '- [ ] Not yet', ':::'].join('\n');
@@ -594,7 +584,7 @@ test('the chips: in the first paint with the rows, New lit; a pick, New, Last se
   await expect(page.locator('[data-pn-tooltip]:not([data-closed])')).toHaveText(/^(\d+ threads?|Threads) with news you haven’t opened$/);
   await page.keyboard.press('Shift+Tab');
   await page.keyboard.press('Shift+Tab');
-  await expect(page.locator('[data-pn-tooltip]:not([data-closed])')).toHaveText('Threads waiting on you, ranked');
+  await expect(page.locator('[data-pn-tooltip]:not([data-closed])')).toHaveText('Threads agents ranked for you');
   await page.evaluate(() => (document.activeElement as HTMLElement | null)?.blur());
   for (const beside of [false, true]) {
     if (beside) {

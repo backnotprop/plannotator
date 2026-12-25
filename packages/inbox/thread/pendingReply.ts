@@ -1,6 +1,7 @@
 import type { InboxAttachmentState, InboxMessageWire, InboxThread, InboxUpload } from '@plannotator/core/inbox-types';
 import { isQuestionAnswerEmpty, type QuestionAnswer } from '@plannotator/core/question-block';
 import type { SendDrawn } from '../data/actions/sendDraw';
+import { fileNowSha } from '../data/artifactMarks';
 import { sentAnswersOf } from '../sentReply';
 import { latestBy } from '../replyRecipients';
 import { wordsMessage } from '../sendTargets';
@@ -48,10 +49,13 @@ export function pendingReply(thread: InboxThread, words: string, picks: Readonly
   return { key, words, message, answers, writing };
 }
 
-/** The attachments read can arrive after the thread read. The message already has the sent metadata. */
-export function replyTiles(message: InboxMessageWire, files: readonly InboxAttachmentState[]): InboxAttachmentState[] {
+/**
+ * A message's files as its tiles draw them. The thread's files are read after the thread, and after a new message: until
+ * then the message's own record of each stands in, at the same height, with what this window last heard of the file on disk.
+ */
+export function messageTiles(message: InboxMessageWire, files: readonly InboxAttachmentState[]): InboxAttachmentState[] {
   return (message.attachments ?? []).map(a => files.find(file => file.id === a.id) ?? {
-    ...a, message_id: message.id, current: { sha256: a.sent_sha256, size: a.size, mtime: a.sent_mtime },
+    ...a, message_id: message.id, current: { sha256: fileNowSha(a.id, a.sent_sha256) ?? a.sent_sha256, size: a.size, mtime: a.sent_mtime },
     changed_since_sent: false, unavailable: null,
   });
 }

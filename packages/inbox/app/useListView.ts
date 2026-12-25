@@ -4,6 +4,7 @@
  * project names and counts, the list's title, and the held "N new" line. Reads only; App holds the state.
  */
 
+import { bringRow } from '../listRows';
 import { beforeDrafts } from '../data/apply/draft';
 import { useCallback, useMemo } from 'react';
 import { flushSync } from 'react-dom';
@@ -160,9 +161,9 @@ export function useListShown({ latest, projects, route, thread, threadRow, rowPa
   useSentViewLeaves(viewPlace);
   const sentView = useSentView(viewPlace);
   const lastSent = useLastSent(sentView, listSort, route.page === 'inbox' ? (route.thread ?? null) : null, listCovered);
-  // Priority (priorityView/): what waits on the person, ranked, within the filter's picks. Recent and Last sent win:
+  // Priority (priorityView/): what agents ranked, within the filter's picks. Recent and Last sent win:
   // they are this page's, Priority is remembered.
-  const priority = usePriorityView(listFilterPicks.priority === true && !recentView && !sentView, latest?.ranking, listSort, latestRows, machines);
+  const priority = usePriorityView(listFilterPicks.priority === true && !recentView && !sentView, latest?.ranking, listSort, latestRows);
   const recentHeld = (listed: InboxListSection[], live: boolean) => {
     const kept = filterListSections(listed, listFilterApplied, Date.now(), heldRead, filterTagsOfRow, routineTest);
     if (lastSent.held) return lastSent.held(listed, kept);
@@ -204,8 +205,8 @@ export function useListShown({ latest, projects, route, thread, threadRow, rowPa
     const drawn = listShown ?? shown;
     return (recentView || sentView) && drawn && !listHeld ? filterListSections(filterList(drawn), listFilterApplied, Date.now(), heldRead, filterTagsOfRow, routineTest) : null;
   }, [recentView, sentView, listShown, shown, listHeld, filterList, listFilterApplied, heldRead, filterTagsOfRow, routineTest]);
-  /** The filter left no row where the list holds some (the Snoozed band aside): "No threads match". */
-  const listFilterEmpty = !curated && !listHeld && pickCount(listFilterApplied) > 0 && listSections !== null && noRows(pickedSections ?? listSections) && listFilterRows.some((row) => !row.snoozed);
+  /** The filter left no row where the list (or Priority) holds some (the Snoozed band aside): "No threads match". */
+  const listFilterEmpty = !curated && !listHeld && pickCount(listFilterApplied) > 0 && listSections !== null && noRows(pickedSections ?? listSections) && listFilterRows.some((row) => !row.snoozed && (!priority || priority.holds(row)));
   /** Either view left no row (the filter's picks did): its own words (ListFilter.tsx `RecentViewEmpty`). */
   const recentEmpty = (recentView || sentView) && !listHeld && !listFilterEmpty && listSections !== null && noRows(listSections);
   const priorityEmpty = !!priority && !listHeld && !listFilterEmpty && listSections !== null && noRows(listSections);
@@ -291,6 +292,7 @@ export function leaveRecentViewOnEscape(event: KeyboardEvent, route: Route): voi
   // Drawn now, so focus can follow before the frame paints.
   flushSync(() => (leaveRecentView(), leaveSentView()));
   if (!column || (from?.isConnected && document.activeElement === from)) return;
+  if (row) bringRow(column.querySelector('.ib-lbody')!, row);
   // The list draws some rows twice (the wide and the three-line row), one hidden: the one on screen.
   const rows = row ? [...column.querySelectorAll<HTMLElement>(`.ib-lbody [data-thread-id="${CSS.escape(row)}"]`)] : [];
   const again = rows.find((el) => el.getClientRects().length > 0) ?? rows.find((el) => getComputedStyle(el).display !== 'none');

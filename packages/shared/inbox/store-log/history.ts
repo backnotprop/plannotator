@@ -13,6 +13,7 @@ import {
   inboxThreadNameKey,
   isInboxCardSeenOnlyChange,
   isInboxCardPriorityOnlyChange,
+  isInboxCardRouteOnlyChange,
   readInboxCard,
   type InboxCard,
   type InboxMessage,
@@ -99,7 +100,12 @@ export function cardAfter(prev: InboxCard | undefined, raw: InboxCard): { card: 
   else if (card.done_prs === undefined && prev?.done_prs) card = { ...card, done_prs: prev.done_prs };
   if (raw.initiative === undefined && prev?.initiative) card = { ...card, initiative: prev.initiative };
   if (raw.priority === undefined && prev?.priority) card = { ...card, priority: prev.priority };
-  return { card, heard: !prev || !(isInboxCardSeenOnlyChange(prev, card) || isInboxCardPriorityOnlyChange(prev, card)) };
+  // The history a moved card brought is read from its line on disk when the card is opened, never held.
+  if (card.moved_from?.history) {
+    const { history: _history, ...from } = card.moved_from;
+    card = { ...card, moved_from: from };
+  }
+  return { card, heard: !prev || !(isInboxCardSeenOnlyChange(prev, card) || isInboxCardPriorityOnlyChange(prev, card) || isInboxCardRouteOnlyChange(prev, card)) };
 }
 
 /** The PR event a thread-pull line is (an add, a remove, a re-add), or null for a state line, which is no event. */

@@ -22,19 +22,19 @@ import { VISIT_PANE } from '../panes/coordinatorPane';
 import { MAIN_PANE } from '../panes/model';
 import type { PaneOnScreen } from '../panes/onScreen';
 import { DiagramThreadScope } from '../ask/DiagramThreadScope';
-import { priorityAction } from '../priority';
+import { CLEAR_RANKING, clearsRanking } from '../priority';
 import { threadLink } from '../rowMenu';
 import { threadBoardCard } from '../steps/model';
 import { openTakenBack } from '../takenBackCompose';
 import { pageOffersUpdates } from '../updateNotice';
 import { fileOpener } from './openFile';
 import { useFocusSubject } from './focusSubject';
+import { withReviewTies } from './reviewTies';
 import { withCoordinator } from '../coordinator/CoordinatorScreen';
 import { markedCoordinatorChat, useCoordinatorChatReady } from '../coordinator/chatReady';
 import type { ThreadSlotProps } from './slotHost';
 import { useThreadSpace } from '../spaces/ThreadSpaceLink';
-import { LaterSlot } from '../compose/LaterThread'; import { isInboxLaterId } from '@plannotator/core/inbox-later'; import { laterOnEditedReply } from '../data/later';
-export type { ThreadSlotProps } from './slotHost';
+import { LaterSlot } from '../compose/LaterThread'; import { isInboxLaterId } from '@plannotator/core/inbox-later'; import { laterOnEditedReply } from '../data/later'; import { useReposPending } from './useReposPending';
 
 /**
  * One thread pane: the "opening…" place until the thread's read lands, then the thread. Its keys, its seen-on-sight
@@ -61,7 +61,7 @@ function ThreadSlotOf({ paneId, threadId, active, shown: onPage = true, held: gi
   useEffect(() => void (ready && (shown.current = threadId)));
   useEffect(() => laterOnEditedReply((id) => (host.setReplyFor(id), setTimeout(() => host.draftSignals.emit(id), 100))), [host]);
   // The skill list adds this thread's project skills while its pane is the active one (data/skillScope.ts).
-  useSkillScope(active ? threadId : null);
+  useSkillScope(active ? threadId : null); useReposPending(threadId, thread?.thread_id === threadId && thread.repos_pending === true && !load?.gone, host.refreshThread);
   const scope = useMemo(() => ({ paneId, active }), [paneId, active]);
   const activeRef = useRef(active);
   activeRef.current = active;
@@ -140,7 +140,7 @@ function ThreadSlotOf({ paneId, threadId, active, shown: onPage = true, held: gi
           }
           // No list beside it either: the list's "Reconnecting…" line (and its Reload) is at the thread's foot instead.
           footNote={(phone || stack.thread || full || fromCard || fileOpen) && host.reconnectLine}
-          thread={thread}
+          thread={withReviewTies(thread, settings?.code_review?.on)}
           onNewMessageWith={(source) => host.openCompose({ reuse: [source] })}
           onMessageAgent={{ open: (session, opener) => host.openCompose({ session }, opener) }}
           codeReview={settings?.code_review?.on === true}
@@ -186,14 +186,11 @@ function ThreadSlotOf({ paneId, threadId, active, shown: onPage = true, held: gi
           onMarkRead={(read) => void host.markRead(thread.thread_id, read)}
           onMarkUnread={() => void host.markUnread(thread.thread_id)}
           onAck={(messageId, on, agent, reaction, was) => void host.acknowledge(thread.thread_id, messageId, on, agent, reaction, was)}
-          onAction={(messageId, key, mark) => host.markAction(messageId, key, mark)}
+          onAction={(messageId, key, mark, threadId) => host.markAction(messageId, key, mark, threadId)}
           onArchive={(next) => void host.archive(thread.thread_id, thread.messages[0]!.id, next)}
           pinned={host.pinnedIds.has(thread.thread_id)}
           onPin={host.pinsOn && machineTakes({ machine: machineOf(thread.thread_id) ?? undefined }, machines, 'star') ? (next) => host.setPin(thread, next) : undefined}
-          priority={(() => {
-            const action = host.openThreadRow && machineTakes(host.openThreadRow, machines, 'priority') ? priorityAction(host.openThreadRow) : null;
-            return action ? { on: action === 'priority-remove', onToggle: () => void host.setPriority(thread, action === 'priority-add') } : undefined;
-          })()}
+          priority={host.openThreadRow && clearsRanking(host.openThreadRow) && machineTakes(host.openThreadRow, machines, 'priority') ? { label: CLEAR_RANKING, onToggle: () => void host.clearRanking(thread) } : undefined}
           onSnooze={host.snoozeOn && rowSnoozes({ machine: machineOf(thread.thread_id) ?? undefined }, machines) ? (until) => void host.snooze(thread, until) : undefined}
           onUnsnooze={host.snoozeOn && rowSnoozes({ machine: machineOf(thread.thread_id) ?? undefined }, machines) ? () => void host.unsnooze(thread) : undefined}
           snoozeBlocked={(() => {
@@ -223,13 +220,13 @@ function ThreadSlotOf({ paneId, threadId, active, shown: onPage = true, held: gi
           onReplyWordsTaken={() => host.setAskReply(null)}
           onQuestions={host.patchQuestions}
           onPickSaves={(ids, paneClosed) => host.onPickSaves(ids, paneClosed, threadId)}
-          onChanged={host.afterWrite}
+          onChanged={host.afterWrite} onSentThere={(id) => host.readReply(thread.thread_id, id).then(() => void host.listOfSend(thread.thread_id, 0))}
           onTakenBack={(draft) => (onClose(), openTakenBack(draft, host.openCompose, host.afterWrite))}
           onSentRead={async (model) => {
             if (routeRef.current.thread !== model.thread.thread_id) return false;
             const drawn = await host.refreshThread(model.thread.thread_id, model);
             if (!drawn) return false;
-            void host.refreshList(false);
+            void host.listOfSend(model.thread.thread_id, model.cursor);
             return true;
           }}
           onClose={onClose}

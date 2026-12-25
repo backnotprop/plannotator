@@ -24,6 +24,8 @@ export interface FakeCodexLaunchState {
   version?: string;
   /** `codex login status` and `account/read`: signed in with ChatGPT (the default), an API key, or not at all. */
   login?: "chatgpt" | "apikey" | "none";
+  /** How long `codex login status` takes (ms). */
+  loginMs?: number;
   /** Whether the selected provider requires an OpenAI account. */
   requiresOpenaiAuth?: boolean;
   /** Reject the account read while leaving the CLI status available. */
@@ -57,6 +59,8 @@ export interface FakeCodexLaunchState {
   refuseSecondTurn?: boolean;
   /** `thread/resume` is refused as another Codex holding the thread. */
   heldElsewhere?: boolean;
+  /** `thread/resume` finds no such thread on the machine. */
+  noThread?: boolean;
   /** `thread/start` and `thread/resume` with `approvalPolicy: "never"` are refused (a company-managed Codex). */
   refuseNever?: boolean;
   /** `thread/start` and `thread/resume` whose config sets the Inbox MCP server's tools approval are refused (an older Codex). */
@@ -131,11 +135,14 @@ if (args[0] === "--version" && s.versionMs) { log({ event: "cli", argv: args });
 if (args[0] === "--version") { process.stdout.write((s.version || "codex-cli 0.165.0") + "\n"); process.exit(0); }
 if (args[0] === "login" && args[1] === "status") {
   log({ event: "cli", argv: args });
+  if (s.loginMs) Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, s.loginMs);
   const login = s.login || "chatgpt";
   if (login === "none") { process.stderr.write("Not logged in\n"); process.exit(1); }
   process.stderr.write(login === "apikey" ? "API key configured - sk-***abcd\n" : "Logged in using ChatGPT\n");
   process.exit(0);
 }
+// Nobody is left to end it: the test process that installed it, or its folder, is gone.
+setInterval(() => { try { process.kill(OWNER, 0); fs.accessSync(__filename); } catch { process.exit(0); } }, 1000).unref();
 if (args[0] !== "app-server") { log({ event: "cli", argv: args }); process.exit(0); }
 
 const env = {};
@@ -336,6 +343,7 @@ function handle(msg) {
     case "thread/start": if (now.refuseNever && p.approvalPolicy === "never") return fail("approval policy never is not allowed here");
       config = p.config || {}; thread = uuid7(); fs.writeFileSync(writerOf(thread), String(process.pid)); reply({ thread: { id: thread, cwd: p.cwd } }); return send({ method: "thread/started", params: { thread: { id: thread } } });
     case "thread/resume": if (now.refuseNever && p.approvalPolicy === "never") return fail("approval policy never is not allowed here");
+      if (now.noThread) return fail("no rollout found for thread id " + p.threadId);
       if (now.heldElsewhere || otherWriter(p.threadId)) return fail("thread " + p.threadId + " already has an active writer"); config = p.config || {}; thread = p.threadId; fs.writeFileSync(writerOf(thread), String(process.pid));
       { const turns = []; for (const one of history(thread)) { const at = turns.find((turn) => turn.id === one.id) || (turns.push({ id: one.id, items: [], status: "completed" }), turns.at(-1)); at.items.push(userItem("user-" + at.items.length + "-" + one.id, one.text)); }
       return reply({ thread: { id: thread, turns } }); }
@@ -378,7 +386,7 @@ export function installFakeCodexLaunch(root: string, state: FakeCodexLaunchState
   const file = (name: string) => join(bin, name);
   const set = (next: FakeCodexLaunchState) => writeFileSync(file("state.json"), JSON.stringify(next));
   set(state);
-  writeFileSync(file("fake-codex-launch.cjs"), SCRIPT);
+  writeFileSync(file("fake-codex-launch.cjs"), `const OWNER = ${process.pid};\n${SCRIPT}`);
   writeFileSync(file("codex"), `#!/bin/sh\nexec "${process.execPath}" "${file("fake-codex-launch.cjs")}" "$@"\n`);
   chmodSync(file("codex"), 0o755);
   const calls = (): FakeCodexLaunchCall[] =>

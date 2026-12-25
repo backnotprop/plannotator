@@ -27,8 +27,9 @@ export function markInboxPage(el: HTMLElement | null): (() => void) | undefined 
   };
 }
 
-/** A ref for an element a `.pn-inbox:has(…)` rule keys on: each `.pn-inbox` above it carries `name`. */
-const aboveInbox = (name: string) => (el: HTMLElement | null) => (el ? holdPageMarkAbove(el, '.pn-inbox', name) : undefined);
+/** A ref for an element a `scope:has(…)` rule keys on: each `scope` above it carries `name`. */
+const above = (scope: string, name: string) => (el: HTMLElement | null) => (el ? holdPageMarkAbove(el, scope, name) : undefined);
+const aboveInbox = (name: string) => above('.pn-inbox', name);
 
 /** `.ib-dm-pill`: `.pn-inbox:has(.ib-dm-pill)`. */
 export const markDecisionPill = aboveInbox('data-ib-dm-pill');
@@ -36,3 +37,17 @@ export const markDecisionPill = aboveInbox('data-ib-dm-pill');
 export const markImageComposer = aboveInbox('data-ib-imgcompose');
 /** `.ib-rpick`: `.pn-inbox:has(.ib-rpick)`; with the recipient list, in ui (inbox-thread/reply/recipients/recipientListMark.ts). */
 export { markRecipientList } from '@plannotator/ui/components/inbox-thread/reply';
+
+/** `.ib-notice-stick`: `.ib-listcol:has(…)` and `.ib-lbody:has(…)`. */
+export const markHeldBar = above('.ib-listcol, .ib-lbody', 'data-ib-held-bar');
+/** `.ib-notice-stick[data-lines="2"]`: the same, and `.ib-listcol:has(.ib-notice-stick[data-lines="2"])`. */
+export function markHeldBarTwo(el: HTMLElement | null): (() => void) | undefined {
+  const bar = markHeldBar(el);
+  const two = above('.ib-listcol', 'data-ib-held-two')(el);
+  return () => {
+    bar?.();
+    two?.();
+  };
+}
+/** `.ib-relink`: `.ib-listcol:has(> .ib-relink)`. */
+export const markReconnecting = above('.ib-listcol', 'data-ib-relink');

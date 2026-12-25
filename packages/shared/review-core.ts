@@ -2698,6 +2698,42 @@ export async function readDiffSideBytes(
   return { kind: "ok", bytes, etag: `W/"${info.size}-${Math.trunc(info.mtimeMs)}"` };
 }
 
+interface RepoLook {
+  readers: number;
+  answers: Map<string, Promise<GitCommandResult>>;
+}
+const repoLooks = new WeakMap<ReviewGitRuntime, RepoLook>();
+const isRepoQuestion = (args: string[]): boolean => args[0] === "merge-base" || args[0] === "rev-parse";
+
+/**
+ * Side reads that overlap (the pictures of one diff) share one look at the
+ * repository: its root and merge base are asked once, not once per side.
+ * Nothing outlives the last of them, so a later read sees a new commit.
+ */
+async function withRepoLook<T>(
+  runtime: ReviewGitRuntime,
+  read: (runtime: ReviewGitRuntime) => Promise<T>,
+): Promise<T> {
+  const look = repoLooks.get(runtime) ?? { readers: 0, answers: new Map() };
+  repoLooks.set(runtime, look);
+  look.readers++;
+  try {
+    return await read({
+      ...runtime,
+      runGit: (args, options) => {
+        if (!isRepoQuestion(args)) return runtime.runGit(args, options);
+        const question = JSON.stringify([options?.cwd, args]);
+        const answer = look.answers.get(question) ?? runtime.runGit(args, options);
+        look.answers.set(question, answer);
+        return answer;
+      },
+    });
+  } finally {
+    look.readers--;
+    if (look.readers === 0) repoLooks.delete(runtime);
+  }
+}
+
 /** Resolve and read one side of a git diff as bytes (see `readDiffSideBytes`). */
 export async function getFileBytesForDiff(
   runtime: ReviewGitRuntime,
@@ -2709,11 +2745,13 @@ export async function getFileBytesForDiff(
   maxBytes: number,
   cwd?: string,
 ): Promise<FileBytesRead> {
-  const sources = await resolveDiffSideSources(runtime, diffType, defaultBranch, filePath, oldPath, cwd);
-  if (!sources) return { kind: "unavailable" };
-  const source = side === "old" ? sources.old : sources.new;
-  if (!source) return { kind: "missing" };
-  return readDiffSideBytes(runtime, source, maxBytes, sources.cwd);
+  return withRepoLook(runtime, async (look) => {
+    const sources = await resolveDiffSideSources(look, diffType, defaultBranch, filePath, oldPath, cwd);
+    if (!sources) return { kind: "unavailable" };
+    const source = side === "old" ? sources.old : sources.new;
+    if (!source) return { kind: "missing" };
+    return readDiffSideBytes(look, source, maxBytes, sources.cwd);
+  });
 }
 
 // --- Since-base sections -----------------------------------------------------

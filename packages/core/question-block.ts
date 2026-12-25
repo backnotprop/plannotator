@@ -163,6 +163,7 @@ import {
   codeFenceCloseIndex,
   directiveCloseIndex,
   htmlBlockEndAt,
+  htmlCommentEndAt,
   resolveReferenceLinks,
   scanDisplayMath,
   splitFrontmatter,
@@ -2330,9 +2331,10 @@ export interface DirectiveBlockLocation {
 /**
  * Every top-level directive of a markdown document, of any kind, in document
  * order, found exactly as `findQuestionBlocks` finds question blocks (the
- * block splitter's code fences, display math, directives and raw HTML blocks
- * hide a `:::` opener). For a host with directives of its own (the
- * Plannotator Inbox's `:::action`): it adds no grammar to plan review.
+ * block splitter's code fences, display math, directives, raw HTML blocks and
+ * comments over several lines hide a `:::` opener). For a host with
+ * directives of its own (the Plannotator Inbox's `:::action`): it adds no
+ * grammar to plan review.
  */
 export const findDirectiveBlocks = (
   markdown: string,
@@ -2346,10 +2348,11 @@ export const findDirectiveBlocks = (
 /**
  * Every top-level line of a markdown document that the block splitter reads
  * as an ordinary line: not inside a code fence, display math, a directive's
- * body or a raw HTML block, and not a directive's opener (the walk
- * `findDirectiveBlocks` makes, so the two cannot differ). `lineNumber` is
- * the line's 1-based line in `markdown`. For a host that checks lines the
- * parser leaves as text (the Plannotator Inbox's `:::question {#x}` warning).
+ * body, a raw HTML block or a comment over several lines, and not a
+ * directive's opener (the walk `findDirectiveBlocks` makes, so the two cannot
+ * differ). `lineNumber` is the line's 1-based line in `markdown`. For a host
+ * that checks lines the parser leaves as text (the Plannotator Inbox's
+ * `:::question {#x}` warning).
  *
  * `line` is the parser's processed text, not the source line: link
  * references are resolved, and after a display math block that closes
@@ -2385,6 +2388,11 @@ function walkTopLevelLines(
   // paragraphs) is one line here and cannot hide a `:::` opener: those lines
   // start with a different character, and the splitter tests them first.
   for (let i = 0; i < lines.length; i++) {
+    const commentEnd = htmlCommentEndAt(lines, i);
+    if (commentEnd > i) {
+      i = commentEnd;
+      continue;
+    }
     const trimmed = lines[i].trim();
     if (trimmed.startsWith('```')) {
       i = codeFenceCloseIndex(lines, i);

@@ -201,7 +201,25 @@ function byId(left: InboxListRow, right: InboxListRow): number {
   return left.thread_id.localeCompare(right.thread_id);
 }
 
-function newestFirst(left: InboxListRow, right: InboxListRow): number {
+/**
+ * A listed row after a draft edit heard live (the `drafts` event's own row): the draft's marks alone. When the edit
+ * moves the row to another section, what that section's row says comes with it: a sent row with no delivery reads "Saved for …".
+ */
+export function inboxRowAfterDraft<R extends InboxListRow>(row: R, heard: InboxListRow): R {
+  const { unsent, section, unread, session_ended, acted_at } = heard;
+  const moved = section !== row.section;
+  return {
+    ...row,
+    unsent,
+    section,
+    unread,
+    session_ended,
+    acted_at,
+    ...(moved && { sent: heard.sent, delivery: heard.delivery, reask_pending: heard.reask_pending }),
+  };
+}
+
+export function newestFirst(left: InboxListRow, right: InboxListRow): number {
   return right.last_at.localeCompare(left.last_at) || byId(left, right);
 }
 

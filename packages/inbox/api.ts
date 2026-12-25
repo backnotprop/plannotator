@@ -11,7 +11,7 @@ export type { StartThreadInput };
 import type { InboxExperimentalSettings } from './data/experimentalSettings';
 import type { InboxCloudAgentView, InboxCloudPreset, InboxCloudSetup } from '@plannotator/core/inbox-cloud';
 import type { InboxSidebarLayout } from '@plannotator/core/inbox-sidebar';
-import { inboxCommentPicture, type DecisionDataSummary, type InboxActionOutcome, type InboxAgentFaceChange, type InboxComposeSession, type InboxPriorityBefore, type InboxPullAsk, type InboxPullRiskAuto, type InboxFileContents, type InboxPullDetailsAnswer, type InboxPullDiffAnswer, type InboxPullDiffScope, type InboxPullRiskAnswer, type InboxPullRiskModels, type InboxPullsAnswer, type InboxReviewChanges, type InboxReviewChangesAnswer, type InboxReviewLinkAnswer, type InboxReviewsAnswer, type InboxTidyPlan, type InboxTidyRun, type InboxActivityModel, type InboxAskReasonField } from '@plannotator/core/inbox-types';
+import { inboxCommentPicture, type DecisionDataSummary, type InboxActionOutcome, type InboxAgentFaceChange, type InboxComposeSession, type InboxPriorityBefore, type InboxPullAsk, type InboxRecipientTag, type InboxPullRiskAuto, type InboxFileContents, type InboxPullDetailsAnswer, type InboxPullDiffAnswer, type InboxPullDiffScope, type InboxPullRiskAnswer, type InboxPullRiskModels, type InboxPullsAnswer, type InboxReviewChanges, type InboxReviewChangesAnswer, type InboxReviewLinkAnswer, type InboxReviewsAnswer, type InboxTidyPlan, type InboxTidyRun, type InboxActivityModel, type InboxAskReasonField } from '@plannotator/core/inbox-types';
 import type { InboxAttachmentVerdictReply, InboxAttachmentViewDigest, InboxShowMeTarget } from '@plannotator/core/inbox-review';
 import type { SystemSetup, SystemSetupAnswer, SystemSetupInput } from '@plannotator/core/inbox-system-setup';
 import type { SystemDrawingAnswer, SystemProjectsAnswer, SystemPullsAnswer } from '@plannotator/core/inbox-system';
@@ -21,19 +21,17 @@ import type { CloudflareAccessSettings, TailscaleSettings } from './data/reach';
 import { isActionRecord, questionsOnly, splitThreadActions } from './actions';
 import { earlyLoad, listPath, readResponse } from './earlyList';
 import { object, readableRow, readableRows, text } from './listReadable';
-import { createListReader, LIST_READ_MS, listGridAsked, type ListReadAnswer } from './listRead';
+import { listAsked, listGridAsked } from './listAsked';
+import { createListReader, LIST_READ_MS, type ListReadAnswer } from './listRead';
 import { readThread, type ThreadReadOptions } from './threadUpdates';
 import { readableDecisions, readableFiles, readableQuestions, readableSteps, readableThread, withUnreadMarks } from './threadReadable';
-import { attachmentUrl, messageUrl, projectUrl, threadUrl, inboxUrl, isContested, localRoute, machineOf, rememberArtifactMachines, rememberDecisionMachines, rememberLocal, rememberMachine, rememberSearchMachines, selfMachineId, setSelfMachine } from './inboxUrl';
+import { attachmentUrl, messageUrl, projectUrl, threadUrl, inboxUrl, isContested, localRoute, machineOf, rememberArtifactMachines, rememberDecisionMachines, rememberLocal, rememberMachine, rememberSearchMachines, selfMachineId } from './inboxUrl';
 import { farRead, readsServedFor } from './linkedReads';
 import { threadPullsOf } from './threadPulls/model';
 import { learnPullMachines, pullMachine, pullUrl } from './pulls/pullMachines';
-import { learnProjects } from './projectPictures';
-import { learnDefaultRefHost } from './defaultRefHost';
-import { learnWhatsNewSeen } from './whatsNewSeen';
 import type { ReplyViewing } from './replyViewing';
 import type { InboxLaunchSettings } from './launchSettingsModel';
-import { inboxAgentsTogether } from '@plannotator/core/inbox-list-delta';
+import type { InboxListFrame } from '@plannotator/core/inbox-list-delta';
 import type { ArchivedModel, ListModel, MachineUpdateView, MachineView, OutboxView, ProjectFolder, ReplyResult, ThreadModel, UpdateCheckFailing } from '@plannotator/core/inbox-wire-models';
 // The read envelopes live in core, so the native app's contract reads them without the window.
 export type { ArchivedModel, ListModel, MachineUpdateView, MachineView, OutboxView, ProjectFolder, ReplyResult, ThreadModel, UpdateCheckFailing } from '@plannotator/core/inbox-wire-models';
@@ -72,14 +70,14 @@ import type {
   InboxVoiceSettings,
   InboxVoiceStatus,
 } from '@plannotator/core/inbox-types';
-import { settingsRead, settingsSave } from './data/settingsTurn'; import { pageSessionRead, resetPageSessionReadForTests, waitPageSessionOn } from './data/pageSessionWait';
+import { takenAfterRefusal } from './sessionAdopt'; import { settingsRead, settingsSave } from './data/settingsTurn'; import { pageSessionRead, resetPageSessionReadForTests, waitPageSessionOn } from './data/pageSessionWait';
 import type { QuestionAnswer } from '@plannotator/core/question-block';
 import { inboxPickBody } from '@plannotator/core/inbox-answers';
-import { inboxSectionsAsOf } from '@plannotator/core/inbox-snooze';
+import { listTaken } from './data/listTaken';
 import { NO_FILE_OPS, type ReplyDraftFileOps, type ReplyDraftNotLanded } from '@plannotator/core/inbox-reply-draft';
 import { FEEDBACK_UNAVAILABLE } from '@plannotator/core/product-feedback';
 import type { ForgeRefCardResult } from '@plannotator/core/forge-ref-card';
-import { learnDebugLog, resumeDebugLog } from './debugLog';
+import { learnDebugLog, resumeDebugLog } from './debugLog'; import { listReadSent } from './readCauses';
 import type { RecipientConnection } from './deliveryLine';
 export { dispatchInboxFrame, INBOX_EVENT_FRAMES, openInboxEventFrames, subscribeInboxEvents, type InboxEventFrame, type InboxEventFrameName, type InboxEventHandlers, type InboxEventWindow, type MachineRecordFrame } from './eventFrames';
 import type { PatchBlobIds } from '@plannotator/core/diff-files';
@@ -89,7 +87,7 @@ export type { CardsModel } from './cardsWire';
 import type { InboxAskChat } from './askChatWire';
 export type { InboxAskChat } from './askChatWire';
 import { gzipped, wholeBody } from './apiBody';
-import { WITHIN, fetchFor, sendReadMs, watchUpload, withinFor } from './apiWrite';
+import { SEND, WITHIN, fetchFor, sendReadMs, watchUpload, withinFor } from './apiWrite';
 import { referencedFileUrl, type OpenInFileCode, type OpenInFileScope, type ReferencedFileScope, type ReferencedFileView } from './openInWire';
 export { InboxApiError };
 import type { InboxSearchAnswer, InboxSearchFrom, InboxSearchGroupId, InboxSearchSort, InboxSearchStatus } from '@plannotator/core/inbox-search';
@@ -101,7 +99,7 @@ import type {
   InboxMachineAccountsRead,
   InboxAgentsModel,
   InboxAnnotationRecord,
-  InboxCardColumn,
+  InboxCardColumn, InboxCardGive,
   InboxCardHistoryEntry,
   InboxCardRef,
   InboxCardWire,
@@ -119,8 +117,8 @@ import type {
 import { newUuid } from './uuid';
 import type { CloneReach, CloneTargetAnswer, HomeFoldersAnswer } from './data/launchFolders';
 import { annotationBody, trackCommentWrite } from './commentSaves';
-import { InboxHeldError, outboxResult, waitForPinReceipt } from './outboxReceipt';
-export { InboxHeldError, heldWords } from './outboxReceipt';
+import { InboxHeldError, notMovedOn, outboxResult, waitForPinReceipt } from './outboxReceipt';
+export { heldCopy, InboxHeldError, heldWords, madeOrHeld } from './outboxReceipt';
 import { threadHeader, threadOfMessage } from './forwardThread';
 
 /**
@@ -501,11 +499,10 @@ export interface LiveSessionsModel {
      * person's message reads it ("Queued", "Sending", Send now).
      */
     connection?: RecipientConnection | null;
-    /**
-     * The thread's items that session's connection took and will never deliver (its wake stopped mid-delivery):
-     * their line says not delivered, and they may move. Absent when none, and from an older Inbox.
-     */
+    /** Items its connection took and will never deliver (its wake stopped mid-delivery): not delivered; they may move. */
     stuck?: string[];
+    /** The thread's items Claude Code took for it and never ran: not delivered, with Try again. Absent when none. */
+    no_turn?: string[];
   };
   /**
    * Asked for with `?recipients=a,b` (approval "inbox-tag-agents"): how each
@@ -662,11 +659,7 @@ function forwardedTo(path: string): string | null {
   return /^\/api\/inbox\/m\/(ibx_[0-9A-HJKMNP-TV-Z]{26})\//.exec(path)?.[1] ?? null;
 }
 
-/**
- * Every id in another machine's answer belongs to that machine (ids are ULIDs or UUIDs, one record each): an
- * `id` or `…_id` field long enough to be one. Remembered, so the routes of its messages, files and comments go
- * there too (inboxUrl.ts).
- */
+/** Routed record ids let the window send later reads and writes to the machine that owns them (inboxUrl.ts). */
 const ROUTED_ID_KEYS = new Set(['id', 'thread_id', 'message_id', 'attachment_id', 'annotation_id', 'project_id', 'upload_id', 'markup_id']);
 
 export function idsIn(value: unknown, out: Set<string> = new Set(), depth = 0, onlyLocal = false): Set<string> {
@@ -675,11 +668,15 @@ export function idsIn(value: unknown, out: Set<string> = new Set(), depth = 0, o
     for (const item of value) idsIn(item, out, depth + 1, onlyLocal);
     return out;
   }
-  // In this Inbox's own answer, a record another machine sent (a merged row or project, an outbox entry) is that
-  // machine's: its ids are not this Inbox's.
-  const owner = (value as { machine?: unknown }).machine;
+  // A merged row, project or outbox entry from a linked machine cannot establish local ownership.
+  const { machine: owner, id } = value as { machine?: unknown; id?: unknown };
   if (onlyLocal && typeof owner === 'string' && owner !== selfMachineId()) return out;
   for (const [key, item] of Object.entries(value as Record<string, unknown>)) {
+    // Draft mentions and questions asked for a worker can point to another machine's thread.
+    if (key === 'mentions' || key === 'stand_in') continue;
+    // A coordinator owns its chat, a Combine its result. Their workers and input threads can live elsewhere.
+    if (typeof id === 'string' && key === 'threads' && id.startsWith('cmb_')) continue;
+    if (typeof id === 'string' && id.startsWith('coo_') && typeof item === 'object' && key !== 'files') continue;
     if (typeof item === 'string') {
       if (ROUTED_ID_KEYS.has(key) && /^[A-Za-z0-9_-]{16,80}$/.test(item) && !item.startsWith('ibx_')) out.add(item);
       else if (key === 'path') {
@@ -876,12 +873,12 @@ export { get as apiGet, post as apiPost, waitPageSessionOn };
  * `keepalive`: the request outlives the page (a save made as the page hides or goes). The answer is read as ever when
  * the page stays. The fetch starts before this function first waits, so a caller in a `pagehide` handler gets it out.
  */
-export async function post<T>(path: string, body: Record<string, unknown>, init: { keepalive?: boolean; gzip?: boolean; within?: boolean | 'launch'; about?: string } = {}): Promise<T> {
+export async function post<T>(path: string, body: Record<string, unknown>, init: { keepalive?: boolean; gzip?: boolean; within?: boolean | 'launch'; about?: string; resend?: boolean } = {}): Promise<T> {
   refuseContested(path); if (pageSession === null && !init.keepalive && pageSessionRead()) await pageSessionRead(); // a press before the first list read waits for the page session (a keepalive save goes at once)
   const machine = forwardedTo(path);
   // A write to another machine is keyed end to end (rule 1): the window's own key, or one made for it here.
   const sent = machine && typeof body.idempotency_key !== 'string' ? { ...body, idempotency_key: newUuid() } : body;
-  const text = JSON.stringify(pageSession ? { ...sent, serverSession: pageSession } : sent);
+  const session = pageSession, text = JSON.stringify(session ? { ...sent, serverSession: session } : sent);
   const zipped = init.gzip && !machine ? await gzipped(text) : null;
   const response = await settingsSave(path, () => fetchFor(init.within)(path, {
     method: 'POST',
@@ -889,7 +886,7 @@ export async function post<T>(path: string, body: Record<string, unknown>, init:
     body: zipped ?? text,
     ...(init.keepalive && (zipped ? zipped.byteLength : new TextEncoder().encode(text).length) <= KEEPALIVE_BODY_MAX ? { keepalive: true } : {}), // the bytes sent count (compressed, when it is)
   }), sent);
-  if (machine && (await localInstead(response))) return post<T>(localRoute(path), body, init);
+  if (init.resend && (await takenAfterRefusal(response, session))) return post<T>(path, body, { ...init, resend: false }); if (machine && (await localInstead(response))) return post<T>(localRoute(path), body, init); // a keyed send refused only for the Inbox's restart goes once more (sessionAdopt.ts)
   if (machine && response.status === 202) {
     const held = (await response.clone().json().catch(() => ({}))) as { outbox?: OutboxView; machine?: MachineView | null };
     if (held.outbox) {
@@ -906,10 +903,10 @@ export async function post<T>(path: string, body: Record<string, unknown>, init:
 }
 
 /** A native pin keeps its editor open through a held write. Other threads' Sends need not wait for that machine. */
-function saveAnnotationAt(path: string, on: string, annotation: object, target: Record<string, unknown> = {}, init: Parameters<typeof post>[2] = {}) {
+function saveAnnotationAt(path: string, on: string, annotation: object, target: Record<string, unknown> = {}, init: Parameters<typeof post>[2] = {}, kept = false) {
   type Saved = { annotation: InboxAnnotationRecord };
   const body = annotationBody(withUnreadMarks(annotation));
-  const how = { on, id: (annotation as { id?: unknown }).id, annotation };
+  const how = { on, id: (annotation as { id?: unknown }).id, annotation, kept };
   const write = trackCommentWrite(post<Saved>(path, { ...target, ...body }, init), how);
   if (!body.diagram_annotation) return write;
   return write.catch(async cause => {
@@ -924,23 +921,6 @@ function saveAnnotationAt(path: string, on: string, annotation: object, target: 
 
 /** The cursor of the last read of another machine's thread: a reply there says what the person saw (rule 11). */
 const remoteThreadCursor = new Map<string, number>();
-
-/** The merged list names each row's and project's machine: their routes go there from now on (inboxUrl.ts). */
-function learnMachines(model: ListModel): void {
-  setSelfMachine(model.self, model.machines);
-  // Archived stars and coordinator workers can be outside the ordinary sections.
-  const rows = [...model.sections.flatMap((section) => section.threads), ...(model.snoozed ?? []), ...(model.pins ?? []), ...(model.coordinator_rows ?? [])];
-  // Restore each agent's machine before claiming local ids: in agents_more only the map key says whose first thread and project these are. The ranking names no machine; the rows do.
-  rememberLocal(localIdsIn({ ...model, ranking: undefined, ...(model.agents_more ? { agents_more: undefined, agents: inboxAgentsTogether(model) } : {}) }));
-  for (const row of rows) rememberMachine([row.thread_id], row.machine);
-  for (const project of model.projects) rememberMachine([project.id], project.machine);
-  // Letter marks (letterMarks.tsx): the projects' names, their pictures' keys, and each agent session's project.
-  learnProjects(model.projects, rows);
-  // The host an owner/repo#123 links on in a thread with no repo: the one most projects use (defaultRefHost.ts).
-  learnDefaultRefHost(model.projects);
-  // The newest release whose What's new the person opened, on any window of this Inbox: the Help menu's dot (whatsNewSeen.ts).
-  learnWhatsNewSeen(model);
-}
 
 /** A file's query: the page session, and for another machine the key its door asks of every write. */
 function fileQuery(machine: string | null | undefined, query = new URLSearchParams()): string | undefined {
@@ -1115,7 +1095,8 @@ export function saveRecentSearch(input: { q: string } | { clear: true }): Promis
 }
 
 const listReader = createListReader<ListModel>((since) =>
-  getWithin<ListReadAnswer<ListModel>>(listPath(since, listGridAsked()), LIST_READ_MS),
+  listReadSent(getWithin<ListReadAnswer<ListModel>>(listPath(since, listGridAsked()), LIST_READ_MS)),
+  listAsked,
 );
 
 /** Tests only: the next list read is a whole one. */
@@ -1153,11 +1134,14 @@ export const inboxApi = {
   // runs here again with this window's clock, which is the one the person reads the time on.
   // Only the rows changed since the list this window holds, and one read for calls close together (listRead.ts).
   list: () =>
-    listReader.read().then((read) => {
-      const model = read.snoozed ? { ...read, ...inboxSectionsAsOf(read.sections, read.snoozed) } : read;
-      learnMachines(model);
-      return model;
-    }),
+    listReader.read().then(listTaken),
+  /** The list an event's frame carries (listRead.ts `take`); `held`: the window has it already; null: it must read. */
+  takeList: (frame: InboxListFrame) => {
+    const taken = listReader.take(frame);
+    return taken === null || taken === 'held' ? taken : listTaken(taken);
+  },
+  /** The list read out now (listRead.ts `out`). */
+  listOut: (): Promise<unknown> | null => listReader.out(),
   /** `machines`: the list's Archived group, every linked machine's too (each of its rows with `machine`). */
   archived: (input: { project?: string | null; offset?: number; limit?: number; machines?: boolean } = {}) => {
     const query = new URLSearchParams(Object.entries({ project: input.project ?? '', offset: input.offset ? String(input.offset) : '', limit: input.limit ? String(input.limit) : '', machines: input.machines ? '1' : '' }).filter(([, v]) => v));
@@ -1281,7 +1265,7 @@ export const inboxApi = {
     ).then(withReadableRow(threadId)),
   /** Mark read (the thread leaves the top for Quiet, its waiting questions closed) or its Undo. */
   markRead: (threadId: string, read: boolean) =>
-    post<{ thread: InboxListRow }>(threadUrl(threadId, `/${read ? 'read' : 'unread'}`), {}).then(withReadableRow(threadId)),
+    post<{ thread: InboxListRow }>(threadUrl(threadId, `/${read ? 'read' : 'unread'}`), {}).then(notMovedOn).then(withReadableRow(threadId)),
   /** Mark unread: the thread's latest agent message is new again (bold; New unless its questions wait). Nothing is sent to the agent. */
   markUnread: (threadId: string) => post<{ thread: InboxListRow; wrote: boolean; through_seq: number }>(threadUrl(threadId, '/mark-unread'), {}).then(withReadableRow(threadId)),
   /**
@@ -1292,13 +1276,13 @@ export const inboxApi = {
     post<{ message: InboxMessageWire; thread: InboxListRow }>(messageUrl(messageId, `/ack`), on && reaction !== undefined ? { ack: on, reaction } : { ack: on }).then((answer) => withReadableRow(answer.message?.thread_id)(answer)),
   /** The project menu's Mark all as read: Mark read on every thread waiting on the person. */
   markProjectRead: (projectId: string, batchId: string) =>
-    post<ProjectBatchAnswer<{ read: string[]; looked?: string[] }>>(projectUrl(projectId, `/read`), { batch_id: batchId }),
+    post<ProjectBatchAnswer<{ read: string[]; looked?: string[]; skipped?: string[] }>>(projectUrl(projectId, `/read`), { batch_id: batchId }),
   /** Its Undo: exactly the threads the batch took (`looked`: those whose Mark read stood, which go back to unread). */
   unmarkProjectRead: (projectId: string, threads: readonly string[], looked: readonly string[] = []) =>
     post<{ threads: InboxListRow[]; skipped: string[] }>(projectUrl(projectId, `/unread`), { threads, looked }).then(withReadableRows),
   /** The project menu's Archive all: every listed thread resolved (one that came back is marked read instead). */
   archiveProject: (projectId: string, batchId: string) =>
-    post<ProjectBatchAnswer<{ resolved: string[]; read: string[] }>>(projectUrl(projectId, `/resolve`), { resolved: true, batch_id: batchId }),
+    post<ProjectBatchAnswer<{ resolved: string[]; read: string[]; skipped?: string[] }>>(projectUrl(projectId, `/resolve`), { resolved: true, batch_id: batchId }),
   /** Its Undo: exactly the threads the batch took. */
   unarchiveProject: (projectId: string, threads: { resolved: readonly string[]; read: readonly string[] }) =>
     post<{ threads: InboxListRow[]; skipped: string[] }>(projectUrl(projectId, `/resolve`), { resolved: false, threads }).then(withReadableRows),
@@ -1364,7 +1348,7 @@ export const inboxApi = {
       /** Files pasted into the reply box (upload ids): attachments on this reply. */
       uploads?: string[];
       /** The sessions the person tagged with `@` (approval "inbox-tag-agents"): each one gets this reply too. */
-      tags?: { host?: string | null; session: string; label?: string; mode?: TagMode }[];
+      tags?: { host?: string | null; session: string; label?: string; mode?: TagMode }[]; recipient_tag?: InboxRecipientTag;
       /**
        * This reply carries the reply box's words: their draft goes (approval "inbox-reply-drafts"),
        * named by the `updated_at` they were saved as ('' when not known), or holding exactly these
@@ -1397,14 +1381,14 @@ export const inboxApi = {
    * session, because the one that asked has ended.
    */
   reask: (messageId: string, input: { idempotency_key: string; to?: { host: string; session: string } }) =>
-    post<ReplyResult>(messageUrl(messageId, `/reask`), input, WITHIN).then((result) => ({
+    post<ReplyResult>(messageUrl(messageId, `/reask`), input, SEND).then((result) => ({
       ...result,
       questions: questionsOnly(readableQuestions(result.questions)),
     }), heldReply),
   /** Take a hand-off back inside its Undo window (approval "inbox-tag-handoff"): the reply goes as an Ask instead. */
   undoHandoff: (messageId: string) => post<{ message: InboxMessageWire }>(messageUrl(messageId, `/handoff/undo`), {}),
   resolve: (messageId: string, resolved: boolean) =>
-    post<unknown>(messageUrl(messageId, `/resolve`), { resolved }),
+    post<unknown>(messageUrl(messageId, `/resolve`), { resolved }).then(notMovedOn),
   health: () => get<InboxHealth>(inboxUrl('/health')),
   /** The health, or InboxReadTimeout past `timeoutMs` (the stale page notice's checks and its Reload). */
   healthWithin: (timeoutMs: number) => getWithin<InboxHealth>(inboxUrl('/health'), timeoutMs),
@@ -1424,8 +1408,8 @@ export const inboxApi = {
   saveGuideAnnotation: (messageId: string, annotation: object) =>
     trackCommentWrite(post<{ annotation: InboxAnnotationRecord }>(messageUrl(messageId, `/guide/annotations`), { annotation: withUnreadMarks(annotation) }, WITHIN), { on: messageId, id: (annotation as { id?: unknown }).id, annotation }),
   /** A comment on the text of an agent's message (the words selected), new or edited; removed through `removeAnnotation`. */
-  saveMessageAnnotation: (messageId: string, annotation: object) =>
-    saveAnnotationAt(messageUrl(messageId, '/annotations'), messageId, annotation, {}, WITHIN),
+  saveMessageAnnotation: (messageId: string, annotation: object, kept = false) =>
+    saveAnnotationAt(messageUrl(messageId, '/annotations'), messageId, annotation, {}, WITHIN, kept),
   // A question choice's running-app prototype, through the live proxy (packages/server/inbox-live.ts). `probe`: the
   // app is asked first, so a stopped one answers 422 live_not_answering instead of the proxy framing its error.
   liveSite: (threadId: string, siteId: string, probe = false) =>
@@ -1457,7 +1441,7 @@ export const inboxApi = {
    * restarted under this tab (whose serverSession is new) so the count of
    * windows that may notify is right again.
    */
-  reportWindow: async (report: { window: string; permission: Exclude<InboxWindowPermission, 'unknown'>; origin: string; served_by?: string | null; used?: boolean; thread_tab?: string | null; at?: number }) =>
+  reportWindow: async (report: { window: string; permission: Exclude<InboxWindowPermission, 'unknown'>; origin: string; served_by?: string | null; used?: boolean; thread_tab?: string | null; list?: string; list_agents?: boolean; at?: number }) =>
     readJson<{ notify_reach: InboxNotifyReach }>(
       await fetch(inboxUrl('/window'), {
         method: 'POST',
@@ -1509,13 +1493,13 @@ export const inboxApi = {
    * `row`: a comment that may be held (heldRowComment.ts, heldFileComment.ts). Its key makes a press again the same
    * write, and its message (a row's) names the thread the write is about (forwardThread.ts).
    */
-  saveAnnotation: (attachmentId: string, version: string, annotation: object, row?: { key: string; message?: string }) => {
+  saveAnnotation: (attachmentId: string, version: string, annotation: object, row?: { key: string; message?: string; kept?: boolean }) => {
     const machine = machineOf(attachmentId);
     const target = { attachment_id: attachmentId, version, ...(row && machine ? { idempotency_key: row.key } : {}) };
-    return saveAnnotationAt(inboxUrl('/annotations', undefined, machine), attachmentId, annotation, target, { ...WITHIN, about: row?.message });
+    return saveAnnotationAt(inboxUrl('/annotations', undefined, machine), attachmentId, annotation, target, { ...WITHIN, about: row?.message }, row?.kept);
   },
-  removeAnnotation: (id: string) =>
-    trackCommentWrite(post<{ annotation: InboxAnnotationRecord }>(inboxUrl(`/annotations/${encodeURIComponent(id)}/remove`, undefined, machineOf(id)), {}, WITHIN), { on: id, id, remove: true }),
+  removeAnnotation: (id: string, kept = false) =>
+    trackCommentWrite(post<{ annotation: InboxAnnotationRecord }>(inboxUrl(`/annotations/${encodeURIComponent(id)}/remove`, undefined, machineOf(id)), {}, WITHIN), { on: id, id, remove: true, kept }),
   /** "Open in": the file as it is now, in a catalog app or the default app, by the attachment's id (on this computer only). */
   openIn: (attachmentId: string, appId: string) =>
     post<{ ok: boolean; error?: string }>(inboxUrl('/open-in'), { attachment_id: attachmentId, app_id: appId }),
@@ -1571,7 +1555,7 @@ export const inboxApi = {
     get<{ reach: CloneReach }>(inboxUrl('/launch/clone-check', new URLSearchParams({ url }).toString(), machine), signal),
   /** `machine`: start the agent on that linked machine (remote launch), through the forward; a `202` is `InboxHeldError`. */
   startThread: (input: StartThreadInput, machine?: string | null) =>
-    post<{ coordinator_error?: string; coordinator?: InboxCoordinator; thread_id: string; message: InboxMessage; project?: { id: string; name: string; root: string }; replayed: boolean; launch?: { id: string; state: 'starting' | 'failed' } }>(inboxUrl('/messages', undefined, machine), { ...input }, withinFor(input.to)),
+    post<{ coordinator_error?: string; coordinator?: InboxCoordinator; thread_id: string; message: InboxMessage; project?: { id: string; name: string; root: string }; replayed: boolean; launch?: { id: string; state: 'starting' | 'failed' }; card?: InboxCardWire }>(inboxUrl('/messages', undefined, machine), { ...input }, withinFor(input.to)),
   // Launch (behind `inboxLaunch.enabled`, on unless false): the run line's buttons and Settings → Agents' switches.
   launchStop: (launchId: string, machine?: string | null) => post<{ run: InboxRun | null }>(inboxUrl(`/launch/${encodeURIComponent(launchId)}/stop`, undefined, machine), {}),
   launchOpen: (launchId: string, machine?: string | null) => post<{ ok: true; command: string }>(inboxUrl(`/launch/${encodeURIComponent(launchId)}/open`, undefined, machine), {}),
@@ -1621,20 +1605,19 @@ export const inboxApi = {
   /** The Board's cards (approval "inbox-board", step 2): every card, the agents' unseen drops, the person's last look. */
   cards: () => get<CardsModel>(inboxUrl('/cards', 'machines=1')).then((model) => learnCards(model, localIdsIn(model))),
   /**
-   * The person's New card: a title, notes and links, in Backlog (or Todo); or sent: `thread_id` is
-   * the thread compose's Send just started for it (the card lands in Todo, in that thread's project).
+   * The person's New card: a title, notes and links, in any column but Cancelled. `id`: a `crd_` id the window made.
+   * `session`: in the project of that running session.
+   * `machine`: made on that linked computer. `initiative`: the tag it starts in, `{ name }` when that computer has none of the name yet.
    */
   createCard: (input: {
     project?: string | null;
     title: string;
     notes?: string | null;
-    column?: 'backlog' | 'todo';
+    column?: InboxCardColumn;
     refs?: string[];
-    thread_id?: string;
+    id?: string; session?: string;
     idempotency_key?: string;
-    /** The initiative the Board is filtered to: the new card starts in it. */
-    initiative?: string | null;
-  }) => post<{ card: InboxCardWire; replayed: boolean }>(inboxUrl('/cards'), { ...input }),
+  }, machine?: string | null, initiative?: string | null | { name: string }) => post<{ card: InboxCardWire; replayed: boolean }>(inboxUrl('/cards', undefined, machine), { ...input, initiative }),
   /** The card's initiative (an `ini_` id), or none (null); on a linked machine's card, `{ name }` when that machine has no tag of the name yet. */
   setCardInitiative: (id: string, initiative: string | null | { name: string }) =>
     post<{ card: InboxCardWire }>(cardUrl(id), initiative !== null && typeof initiative === 'object' ? { op: 'initiative', name: initiative.name } : { op: 'initiative', initiative }),
@@ -1805,7 +1788,7 @@ export const inboxApi = {
     if (query.cursor) params.set('cursor', query.cursor);
     if (query.limit) params.set('limit', String(query.limit));
     if (query.threads?.length) params.set('threads', query.threads.join(','));
-    return get<InboxArtifactsPage & { serverSession: string }>(inboxUrl('/artifacts', params.toString()), signal).then(rememberArtifactMachines);
+    return get<InboxArtifactsPage & { serverSession: string; machines?: Record<string, { away: boolean }> }>(inboxUrl('/artifacts', params.toString()), signal).then(rememberArtifactMachines);
   },
   /** Star or unstar, on the thread's own machine (approval "inbox-linked-marks"). */
   pin: (threadId: string, pinned: boolean) => post<{ pins: { thread_id: string; pinned_at: string }[] }>(threadUrl(threadId, '/pin'), { pinned }),
@@ -1850,8 +1833,8 @@ export const inboxApi = {
   sendNow: (messageId: string, session?: string | null) =>
     post<{ message: InboxMessage }>(messageUrl(messageId, `/send-now`), session ? { session } : {}),
   takeBack: (messageId: string) => post<{ message: InboxMessage; draft: InboxReplyDraft | null; compose: InboxDraft | null }>(messageUrl(messageId, '/take-back'), {}),
-  newMessage: (threadId: string, input: { session: string; body: string; idempotency_key: string }) =>
-    post<{ message: InboxMessage | null; replayed: boolean; held?: OutboxView }>(threadUrl(threadId, `/message`), input, WITHIN).catch((cause) => {
+  newMessage: (threadId: string, input: { session: string; body: string; idempotency_key: string; card?: InboxCardGive }) =>
+    post<{ message: InboxMessage | null; replayed: boolean; held?: OutboxView; card?: InboxCardWire }>(threadUrl(threadId, `/message`), input, SEND).catch((cause) => {
       // To another machine: held in the outbox, as a reply is; the thread shows it waiting.
       if (cause instanceof InboxHeldError) return { message: null, replayed: false, held: cause.outbox };
       throw cause;
@@ -1979,7 +1962,8 @@ export type InboxNoteResult = { ok: true; agent: InboxNoteAgentId; action: strin
 export type InboxEvent =
   | { seq: number; kind: 'project'; id: string; project: InboxProject }
   /** `first`: the message's first line, not a later rewrite of it (a look, an archive, an Unarchive). Absent from an older Inbox. */
-  | { seq: number; kind: 'message'; id: string; first?: boolean; message: InboxMessage }
+  /** `approval_waits`: every message of its thread whose file waits for approval as of this record; absent while none does. */
+  | { seq: number; kind: 'message'; id: string; first?: boolean; message: InboxMessage; approval_waits?: string[] }
   /** `thread_id`: its message's thread (null when that message is gone); absent from an older Inbox. */
   | { seq: number; kind: 'question'; id: string; thread_id?: string | null; question: InboxQuestion }
   | { seq: number; kind: 'annotation'; id: string; annotation: InboxAnnotationRecord }

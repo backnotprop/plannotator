@@ -15,6 +15,7 @@ bun scripts/inbox-perf/seed.ts --preset medium --out /tmp/inbox-perf/seed-medium
 | large | 2,000 | 20,000 | 150 | 12 |
 | steady | 1,500 | 15,000 | 120 | 12 |
 | busy | 2,000 | 20,000 | 120 | 12 |
+| sweep | 2,460 | 24,600 | 120 | 12 |
 | huge | 5,000 | 60,000 | 400 | 20 |
 | lopsided | 1,750 | 48,000 | 550 | 80 |
 
@@ -83,6 +84,8 @@ bun scripts/inbox-perf/loop.ts --repo <checkout> --root /tmp/inbox-perf/busy --f
 
 `--window` then opens a real window on the checkout's built page under the same load (`loop-window.ts`): five presses of Refresh, each with an agent's new thread held back, and four first opens of the 400-message thread.
 
+`--updates` stops the load's own writers instead (the polls and the two reading windows go on) and times one real window (`loop-updates.ts`) on updates that come alone, on messages with two questions, on bursts of 40 in 0.8 s and on steady writing. `wait` is a record heard to the next list read's start, `ms` is the window's own `pn:record-refresh`, `reads` its list reads, `gap*` the time between records under 500 ms apart. It fails when the last record is left unread. Results: `scripts/inbox-bench/results/2026-12-22-lone-update.md`.
+
 ### The list after one change
 
 `list-rows.ts` makes one change at a time (nothing, a turn, a message, a read, a pin, a PR) and prints the median ms of the list read's `rows` phase after each kind, and the mean of one look of the coordinators' watch. Three coordinators hold 100 threads each; `--record` is their record's size in KB, as months of use make it. Give both revisions the same machine and take turns. Results: `scripts/inbox-bench/results/2026-12-22-list-rows.md`.
@@ -130,6 +133,21 @@ The release is driven by the same selectors and routes as this build. When one o
 
 `bun scripts/inbox-perf/start.ts --root <seed root> --far <smaller seed root>` starts one sandboxed Inbox as an update does and measures each of its first `--minutes` (15) from the process's first moment: time blocked, longest block, when the list first answered, and what the index and compaction children did. `--index older` (the default) leaves another version's saved index on disk, `own` this build's, `none` none. Seed it with `--preset lopsided`, the shape months of use leave: most of the history in one project, a 2,000-message thread, about 90 MB of typed answers, 810 ghost-thread messages nobody took. The even `huge` preset hides what such a store does and overstates per-launch work.
 
+## Compaction's memory
+
+```sh
+bun scripts/inbox-perf/compact-memory.ts make 130 /tmp/compact-130   # 40, 40-agents or 130
+bun scripts/inbox-perf/compact-memory.ts run /tmp/compact-130
+```
+
+One `inbox-compact` child, start to end (2026-12-25, #6398; 16-core cloud machines, 32 GB, Bun 1.4.4, one run each, before and after on two machines of the same size):
+
+| History | Before | One value at a time |
+| --- | --- | --- |
+| `40`: 38 MB of messages, at most 5 agent sessions in a thread | 776 MB, 10 s | 321 MB, 4 s |
+| `40-agents`: 36 MB, threads of 1,800 messages and 80 sessions, 1,100 and 44 | 7,038 MB, 26 s | 355 MB, 7 s |
+| `130`: 124 MB, 375 sessions, 80 and 44 in two threads | 4,344 MB, 49 s | 718 MB, 23 s |
+
 ## The upload sweep
 
 ```sh
@@ -145,7 +163,28 @@ It adds 8,000 expired uploads (half named by a draft), 4,000 drafts, 20,000 blob
 | nothing to delete: longest block | 198 to 234 ms | 62 to 75 ms | 17 to 18 ms |
 | the same: whole sweep | 0.2 s | 0.3 s | 0.2 s |
 
-## 4. Tables
+## 4. Actions: what a person does in the window
+
+```sh
+bun scripts/inbox-perf/actions/run.ts --out /tmp/actions --build before=<checkout> --build after=<checkout> --rounds 10
+```
+
+Each click, tap, key and wheel of `actions/table.ts`, done for real in Chromium or WebKit (`--engine`), on a computer or a phone's size (`--size phone`), at full or slowed CPU (`--slow 4`, Chromium). Every checkout is installed and has `apps/inbox` built. Two builds are both open and take turns press by press. The world is the `sweep` preset (about 1,600 rows) with one thread of each kind on top (`actions/world.ts`), one of them over 3.6 MB. Each round starts from a fresh copy, so nothing a round sends or archives reaches the next.
+
+**Add an action:** one entry in `actions/table.ts`: where it starts, what gets it ready (not timed), the one input that is timed, and what must then be on screen. `--only <id or group>` runs just that.
+
+**What is said of each press:** the first change on screen, the moment what was asked for is there, and the moment nothing moves any more (nothing for 600 ms after it), all in ms from the input and read at the end of the frame that shows it; the longest pause and the frames dropped; every box that moved, by how much, and what came, went or grew in the same frame; a list or thread that stood empty; what the page asked the server for, how big, what it asked twice and what came back unchanged. `presses.jsonl` has every press, and long tasks with the script that ran (Chromium). `table.md` has medians and worsts.
+
+- An action whose result was there before it, whose target is covered, or whose result never comes is a failure with a picture in `failed/`, never a time.
+- Before 2026-12-24 WebKit times (first change, content there) could read about 80 ms too long after the page had idled some seconds: they were noted by a message sent after the frame, which WebKit delivers late. Now they are noted at the frame's end, right before its paint. The moment nothing moves any more still comes from that message, so in WebKit it can read late.
+- Looking costs time in every frame (`lookMs`). It is the same for every build. A scroll is looked at every sixth frame.
+- `--trace` keeps a Chromium trace of each press; use it for shares, never for times. `--delay '/threads/msg_[^/]+$:150'` holds a request back: what then comes later was waiting for it.
+- No press before its window has been open 10 s (`settled`): builds open one after another, and each would else meet what a window still gets in its first seconds at another action.
+- `--holds` times what is held while news arrives: a person reads, scrolls or types for `--seconds 24` while an agent sends a message, starts and ends a turn and opens a thread, one each 2 s, beside the same with no news (`quiet`). `holds.jsonl` has each key (press to the end of the frame that shows it), each gap between frames, each jump of what is under the eyes, and Chromium's long frames with their scripts. `--linked` sends the news from a linked computer. The frames around the script's own stop are left out. `--block 120` puts a 120 ms stall in every 2 s: run it after changing `holds.ts`; keys and frames must both show it.
+- WebKit: run on the Mini (a Mac). On the rented Linux machines its page closes partway through `--prove`.
+- `--prove` puts in a 50 ms delay, a 10 px shift and a press that does nothing, and fails unless all three are seen. Run it after changing `recorder.ts` or `drive.ts`.
+
+## 5. Tables
 
 ```sh
 bun scripts/inbox-perf/summary.ts <results dir> > summary.md

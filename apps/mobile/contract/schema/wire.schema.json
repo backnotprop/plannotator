@@ -846,6 +846,12 @@
         "message": {
           "$ref": "#/$defs/InboxMessageWire"
         },
+        "approval_waits": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
         "thread_id": {
           "type": "string"
         },
@@ -962,6 +968,33 @@
             ],
             "additionalProperties": true
           }
+        },
+        "recipient_tag": {
+          "type": "object",
+          "properties": {
+            "host": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "session": {
+              "type": "string"
+            },
+            "label": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "host",
+            "session",
+            "label"
+          ],
+          "additionalProperties": true
         },
         "to": {
           "type": "object",
@@ -1966,6 +1999,14 @@
               "type": "boolean",
               "const": true
             },
+            "stopped": {
+              "type": "string",
+              "enum": [
+                "other",
+                "you"
+              ],
+              "x-open": true
+            },
             "scratch": {
               "anyOf": [
                 {
@@ -2456,6 +2497,9 @@
         "ended_today": {
           "type": "number"
         },
+        "sessions_rev": {
+          "type": "integer"
+        },
         "faces": {
           "type": "object",
           "properties": {},
@@ -2507,6 +2551,12 @@
             }
           },
           "additionalProperties": true
+        },
+        "cards_ended": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
         }
       },
       "required": [
@@ -2570,6 +2620,9 @@
               "type": "null"
             }
           ]
+        },
+        "current_sha256": {
+          "type": "string"
         },
         "sent_reply_id": {
           "anyOf": [
@@ -3496,6 +3549,10 @@
         "inbox_off": {
           "type": "boolean",
           "const": true
+        },
+        "reads_now": {
+          "type": "boolean",
+          "const": true
         }
       },
       "required": [
@@ -3564,6 +3621,7 @@
         "inbox_off",
         "link",
         "next_turn",
+        "no_turn",
         "reads",
         "sending_now",
         "stopped",
@@ -4132,6 +4190,27 @@
         "project_root",
         "project_name",
         "started_at"
+      ],
+      "additionalProperties": true,
+      "x-source": "packages/core/inbox-types.ts"
+    },
+    "InboxFilmSize": {
+      "type": "object",
+      "properties": {
+        "ref": {
+          "type": "string"
+        },
+        "width": {
+          "type": "number"
+        },
+        "height": {
+          "type": "number"
+        }
+      },
+      "required": [
+        "ref",
+        "width",
+        "height"
       ],
       "additionalProperties": true,
       "x-source": "packages/core/inbox-types.ts"
@@ -5283,7 +5362,6 @@
         "holding",
         "landed",
         "new",
-        "priority",
         "quiet",
         "sent",
         "shipping",
@@ -5358,6 +5436,9 @@
         },
         "session_ended": {
           "type": "boolean"
+        },
+        "decide_key": {
+          "type": "string"
         },
         "unread": {
           "type": "boolean"
@@ -6120,6 +6201,16 @@
         "seq": {
           "type": "integer"
         },
+        "approval_waits": {
+          "type": "boolean",
+          "const": true
+        },
+        "no_turn": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
         "sent_annotations": {
           "type": "number"
         },
@@ -6495,6 +6586,12 @@
           "type": "array",
           "items": {
             "$ref": "#/$defs/InboxInlineImage"
+          }
+        },
+        "film_sizes": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/InboxFilmSize"
           }
         },
         "combine_left": {
@@ -7127,6 +7224,9 @@
             "$ref": "#/$defs/InboxTag"
           }
         },
+        "recipient_tag": {
+          "$ref": "#/$defs/InboxRecipientTag"
+        },
         "handoff": {
           "anyOf": [
             {
@@ -7479,6 +7579,10 @@
               "type": "null"
             }
           ]
+        },
+        "boat": {
+          "type": "boolean",
+          "const": true
         },
         "window": {
           "anyOf": [
@@ -8225,13 +8329,6 @@
         "project": {
           "type": "string"
         },
-        "pinned": {
-          "type": "boolean"
-        },
-        "by_person": {
-          "type": "boolean",
-          "const": true
-        },
         "since": {
           "type": "string"
         },
@@ -8282,7 +8379,6 @@
         "thread_id",
         "name",
         "project",
-        "pinned",
         "since",
         "why",
         "urgency",
@@ -8307,6 +8403,34 @@
       },
       "required": [
         "emoji"
+      ],
+      "additionalProperties": true,
+      "x-source": "packages/core/inbox-types.ts"
+    },
+    "InboxRecipientTag": {
+      "type": "object",
+      "properties": {
+        "host": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "session": {
+          "type": "string"
+        },
+        "label": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "host",
+        "session",
+        "label"
       ],
       "additionalProperties": true,
       "x-source": "packages/core/inbox-types.ts"
@@ -8874,6 +8998,12 @@
             }
           ]
         },
+        "lost": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
         "another_session": {
           "type": "boolean"
         },
@@ -8945,6 +9075,9 @@
             "sign_in_again"
           ],
           "x-open": true
+        },
+        "may_have_gone": {
+          "type": "boolean"
         }
       },
       "required": [
@@ -9235,6 +9368,10 @@
             "codex"
           ],
           "x-open": true
+        },
+        "usage_limit_boat": {
+          "type": "boolean",
+          "const": true
         },
         "no_retry": {
           "type": "boolean",
@@ -10458,6 +10595,9 @@
         "wakes": {
           "type": "boolean"
         },
+        "ended": {
+          "type": "boolean"
+        },
         "delivery": {
           "anyOf": [
             {
@@ -10684,6 +10824,10 @@
             "created_at"
           ],
           "additionalProperties": true
+        },
+        "repos_pending": {
+          "type": "boolean",
+          "const": true
         },
         "subject": {
           "anyOf": [

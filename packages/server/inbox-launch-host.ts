@@ -54,9 +54,10 @@ export interface LaunchHostResult {
 /**
  * A turn's words, asked for at the moment the turn begins (a host that holds a hand-off until the running turn ends):
  * everything waiting by then goes in as one turn (approval "inbox-send-all"). `item` is the last item's id, `items` all of them. Null:
- * nothing is left to send (the person took it back meanwhile), so no turn starts.
+ * nothing is left to send (the person took it back meanwhile), so no turn starts. `without`: the words of the others, for
+ * an agent that has these already.
  */
-export type LaunchTurnText = () => { text: string; item: string; items?: string[] } | null;
+export type LaunchTurnText = () => { text: string; item: string; items?: string[]; without?: (had: readonly string[]) => string } | null;
 
 /**
  * What a host did with the Inbox's wake text for one of its sessions (`deliver`): it went in as a turn
@@ -135,6 +136,8 @@ export interface LaunchTurnError {
   noted?: boolean;
   /** The turn stopped on a usage limit of the plan this computer's agent is signed in to (`InboxRun.usage_limit`). */
   limit?: boolean;
+  /** With `limit`: when it ends, as the host heard it (ISO); null: not said. Absent: read from `text`. */
+  resets_at?: string | null;
   /** The run line's words in place of "couldn't answer" (an agent signed out at its first turn), with no note. */
   line?: string;
   /** Only then may a Claude plan refusal use the bridge's delivery in place of the prompt. */
@@ -372,6 +375,8 @@ export interface LaunchPermissionContext {
    */
   sessionIdle?: (launchId: string) => boolean | null;
   onChange: () => void;
+  /** A session's turn is over and it can take its next one. */
+  turnOver?: () => void;
   now?: () => number;
   log?: (line: string) => void;
   /** The person's rule lines, and how a command they allowed is added to them (inbox-permission-scope.ts). */
@@ -559,8 +564,10 @@ export interface LaunchHost {
    * Start a session that is not live again (a reply to it, Try again). `failure` when it did not take. `session`: it
    * goes on under that id now (Oh My Pi resumed a newer copy of the conversation), and the thread moves to it.
    * `notFull`: as `start`'s, the agent refused full permissions on this resume; the record says not full from then on.
+   * `lasting` (on boat): the same again until the person does something (signed out, no account), so no clock tries it.
+   * `lost` (on boat): its conversation was not found there, though its home may not be filled yet; `gone`: it is not there for sure.
    */
-  resume(launch: InboxLaunchRecord): Promise<LaunchHostResult & { failure: { code: "untrusted" | "failed"; text: string } | null; session?: string; notFull?: true }>;
+  resume(launch: InboxLaunchRecord): Promise<LaunchHostResult & { failure: { code: "untrusted" | "failed" | "lasting" | "lost" | "gone"; text: string } | null; session?: string; notFull?: true }>;
   stop(ref: string): Promise<LaunchHostResult>;
   /** Delete, after stop: the host forgets the session. */
   remove(ref: string): Promise<LaunchHostResult>;
@@ -589,6 +596,8 @@ export interface LaunchHost {
   processEnded?(ref: string): boolean;
   /** An earlier Inbox's exit cut a turn of the launch's session short: its next `resume` tells it to go on (ACP agents). */
   turnCut?(launch: InboxLaunchRecord): boolean;
+  /** Its last turn was cut short and nothing goes on with it by itself. */
+  turnLost?(launch: InboxLaunchRecord): boolean;
   /** Its permission transport, made once. */
   permissions(context: LaunchPermissionContext): LaunchHostPermissions;
   /**

@@ -27,6 +27,7 @@ import { expect, test, type Browser, type BrowserContext, type Page } from './in
 import { existsSync, mkdirSync, rmSync } from 'node:fs';
 import { spawnSync } from 'node:child_process';
 import { join, resolve } from 'node:path';
+import { openInFileViewer } from './option-viewer';
 import { LiveSessions, seedWorstCase, type WorstCaseWorld } from '../../scripts/inbox-worst-case';
 import { inboxScratch, rememberInboxOf, removeInboxScratch } from './inbox-scratch';
 import { NO_BROWSER } from '../helpers/no-browser';
@@ -569,6 +570,9 @@ test('a panorama shows whole, a 1×1 image stays one pixel, a minified file wrap
     await shot(page, 'images-1440');
     // The panorama in the viewer: its own height, scrolling sideways.
     await page.locator(`section.ib-pane [data-gallery-image][data-attachment-name="${world.seed.kinds.pano}"]`).first().click();
+    const large = page.locator('[data-image-lightbox] [data-lightbox-image]').first();
+    await expect.poll(async () => { const r = await large.boundingBox(); return !!r && r.width > 1440 && r.height >= 120; }).toBe(true);
+    await openInFileViewer(page);
     await page.waitForSelector('section.ib-view .ib-imgstage[data-wide="true"] img');
     await page.waitForTimeout(500);
     // The image is moved with a transform (ui's ImageZoomStage): wider than the stage means there is more to pan to.

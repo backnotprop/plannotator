@@ -6,36 +6,33 @@
  * closes (`settleOwn`; when that happens and how it moves: settle.ts). Pure.
  */
 
-import { INBOX_PRIORITY_GROUP, inboxGroupWaitsOnPerson, inboxRowInPriority, type InboxListGroupId, type InboxListRow, type InboxListSection } from '@plannotator/core/inbox-types';
+import { inboxGroupWaitsOnPerson, type InboxListGroupId, type InboxListRow, type InboxListSection } from '@plannotator/core/inbox-types';
 import { INBOX_SNOOZED_BAND } from '@plannotator/core/inbox-snooze';
 import { INBOX_SHIPPING_BAND } from '@plannotator/core/inbox-ship-it';
 import { INBOX_DONE_BAND, inboxDoneOrder, inboxRowInDone } from '@plannotator/core/inbox-types';
 
 /**
- * What the list draws from a read: the Priority group, the sections without
- * the rows Priority took, then the Snoozed band under Quiet. Only the list
- * goes through here: neither group is a section, so what counts sections (the
+ * What the list draws from a read: the sections, then the Snoozed and Done bands under Quiet. Only the list
+ * goes through here: neither band is a section, so what counts sections (the
  * sidebar, the tab, notifications) counts a row wherever it is drawn. The
  * held rules below treat both as more groups, so a row in either settles,
  * holds and comes back as any other row does.
  */
 export function listGroups(model: { sections: readonly InboxListSection[]; snoozed?: readonly InboxListRow[] }): InboxListSection[] {
-  const first: InboxListRow[] = [];
   const done: InboxListRow[] = [];
   const sections = model.sections.map((section) => {
-    if (!section.threads.some((row) => inboxRowInPriority(row) || inboxRowInDone(row))) return section;
-    first.push(...section.threads.filter(inboxRowInPriority));
+    if (!section.threads.some(inboxRowInDone)) return section;
     done.push(...section.threads.filter(inboxRowInDone));
-    return { ...section, threads: section.threads.filter((row) => !inboxRowInPriority(row) && !inboxRowInDone(row)) };
+    return { ...section, threads: section.threads.filter((row) => !inboxRowInDone(row)) };
   });
-  return [{ ...INBOX_PRIORITY_GROUP, threads: first.sort(newestFirst) }, ...sections, { ...INBOX_SNOOZED_BAND, threads: [...(model.snoozed ?? [])] }, { ...INBOX_DONE_BAND, threads: done.sort(inboxDoneOrder) }];
+  return [...sections, { ...INBOX_SNOOZED_BAND, threads: [...(model.snoozed ?? [])] }, { ...INBOX_DONE_BAND, threads: done.sort(inboxDoneOrder) }];
 }
 
 /** The group a row's state puts it in. */
 function groupOf(row: InboxListRow): InboxListGroupId {
   if (row.snoozed) return INBOX_SNOOZED_BAND.id;
   if (inboxRowInDone(row)) return INBOX_DONE_BAND.id;
-  return inboxRowInPriority(row) ? INBOX_PRIORITY_GROUP.id : row.section;
+  return row.section;
 }
 
 /** A folded band under the groups (Snoozed, Simple list's Shipping, Done): Simple list and Agents draw it as the groups do, and it holds nothing the person reads in place. */
@@ -265,6 +262,34 @@ export function goneRows(shown: readonly InboxListSection[] | null, latest: read
   return out;
 }
 
+/**
+ * What changed elsewhere (another window, the phone, a linked computer) that no "N new" tells of, so the held list
+ * takes it at once. `gone`: archived or deleted there (`goneRows`). `back`: an archive undone there, the row as it left,
+ * and a thread the list lacks with no agent news in it, as `settleOwn` would put it in: a New message the person sent
+ * there, say. An agent's message waits behind "N new" as any does.
+ */
+export function createLeftRows() {
+  const left = new Map<string, InboxListRow>();
+  return {
+    read(shown: readonly InboxListSection[] | null, latest: readonly InboxListSection[], open: string | null): { gone: Set<string>; back: string[] } {
+      const listed = rowsById(latest);
+      const back: string[] = [];
+      for (const [id, row] of left) {
+        const now = listed.get(id);
+        if (!now) continue;
+        left.delete(id);
+        if (!hasNewAgentActivity(row, now)) back.push(id);
+      }
+      const gone = goneRows(shown, latest, open);
+      const drawn = rowsById(shown ?? []);
+      for (const id of gone) left.set(id, drawn.get(id)!);
+      if (hasRows(shown)) for (const [id, row] of listed) if (!drawn.has(id) && !row.snoozed && !back.includes(id) && !hasNewAgentActivity(undefined, row)) back.push(id);
+      return { gone, back };
+    },
+    clear: () => left.clear(),
+  };
+}
+
 /** Rows the person reads in place: the folded Snoozed band alone holds nothing still, so a read is adopted whole. */
 export function hasRows(sections: readonly InboxListSection[] | null): boolean {
   return !!sections && sections.some((s) => !foldedBand(s.id) && s.threads.length > 0);
@@ -303,9 +328,8 @@ export function settleOwn(
 ): InboxListSection[] {
   const before = rowsById(shown);
   const known = new Set<string>(latest.map((section) => section.id));
-  // A row held in the band or in Priority stays there: its own `section` says where it was, not where it is drawn.
+  // A row held in a band stays there: its own `section` says where it was, not where it is drawn.
   const inBand = new Set(shown.find((section) => section.id === INBOX_SNOOZED_BAND.id)?.threads.map((row) => row.thread_id));
-  const inPriority = new Set(shown.find((section) => section.id === INBOX_PRIORITY_GROUP.id)?.threads.map((row) => row.thread_id));
   const inDone = new Set(shown.find((section) => section.id === INBOX_DONE_BAND.id)?.threads.map((row) => row.thread_id));
   const buckets = new Map<string, InboxListRow[]>();
   const put = (sectionId: string, row: InboxListRow) => {
@@ -330,13 +354,11 @@ export function settleOwn(
         put(
           inBand.has(old.thread_id) && known.has(INBOX_SNOOZED_BAND.id)
             ? INBOX_SNOOZED_BAND.id
-            : inPriority.has(old.thread_id) && known.has(INBOX_PRIORITY_GROUP.id)
-              ? INBOX_PRIORITY_GROUP.id
-              : inDone.has(old.thread_id) && known.has(INBOX_DONE_BAND.id)
-                ? INBOX_DONE_BAND.id
-                : known.has(old.section)
-                  ? old.section
-                  : section.id,
+            : inDone.has(old.thread_id) && known.has(INBOX_DONE_BAND.id)
+              ? INBOX_DONE_BAND.id
+              : known.has(old.section)
+                ? old.section
+                : section.id,
           old,
         );
     }
@@ -409,33 +431,13 @@ export function snoozeChangedRows(shown: readonly InboxListSection[], latest: re
 }
 
 /**
- * The rows on screen a Priority change moves by itself (`event: priority` with no thread open, as
- * `snoozeChangedRows` for a snooze): each row drawn in Priority that the read no longer puts there, or drawn
- * elsewhere and now in it (another tab or a phone added or removed it). Rows with agent activity wait behind "N new".
- * The person's own add and remove in this window have moved their row already, so it is not here.
- */
-export function priorityChangedRows(shown: readonly InboxListSection[], latest: readonly InboxListSection[]): string[] {
-  const fresh = rowsById(latest);
-  const out: string[] = [];
-  for (const section of shown) {
-    if (section.id === INBOX_SNOOZED_BAND.id) continue;
-    for (const row of section.threads) {
-      const next = fresh.get(row.thread_id);
-      if (!next || next.snoozed || (section.id === INBOX_PRIORITY_GROUP.id) === inboxRowInPriority(next)) continue;
-      if (!hasNewAgentActivity(row, next)) out.push(row.thread_id);
-    }
-  }
-  return out;
-}
-
-/**
  * Where the thread covers the list, does Back move the thread just closed
  * (`settleThread`) instead of showing it as left? Yes when an agent message
  * there is still unseen (it comes back unread), and when the thread now waits
  * on the person (Stopped, Holding, Waiting: an agent asked while it was open,
  * seen or not) and is drawn in another group, so it is never left folded in
  * Quiet with questions open. A thread only read stays where it was left. A
- * thread snoozed or unsnoozed, or added to or removed from Priority, while it
+ * thread snoozed or unsnoozed while it
  * was open goes to its place: that is what the person just asked for. A
  * routine's run that started while it was open (`scheduled_running`) and is
  * drawn in Quiet or Sent comes up under New, as `routineRunsEnter` brings it in
@@ -445,11 +447,9 @@ export function settlesOnBack(shown: readonly InboxListSection[], row: InboxList
   const drawn = shown.find((section) => section.threads.some((other) => other.thread_id === row.thread_id));
   if (drawn && (drawn.id === INBOX_SNOOZED_BAND.id) !== !!row.snoozed) return true;
   if (row.snoozed) return false;
-  if (drawn && (drawn.id === INBOX_PRIORITY_GROUP.id) !== inboxRowInPriority(row)) return true;
   if (drawn?.id === INBOX_DONE_BAND.id && !inboxRowInDone(row)) return true;
   if (row.scheduled_running === true && (drawn?.id === 'quiet' || drawn?.id === 'sent')) return true;
   if (row.unseen > 0) return true;
-  if (drawn?.id === INBOX_PRIORITY_GROUP.id) return false;
   const onYou = inboxGroupWaitsOnPerson;
   if (!onYou(row.section)) return onYou(drawn?.id);
   return drawn?.id !== row.section;
@@ -612,10 +612,11 @@ export function waitingCount(sections: readonly InboxListSection[], projectId?: 
  * (an action, Show), the whole list, the open thread's row kept where it is (`keep`); else held, each row's own
  * state following at once and the rows `gone` (archived or deleted elsewhere) left out.
  */
-export function shownAfter(shown: InboxListSection[] | null, latest: InboxListSection[], how: { adopt: boolean; keep: string | null; open: OpenThread | null; gone: ReadonlySet<string> }): InboxListSection[] {
+export function shownAfter(shown: InboxListSection[] | null, latest: InboxListSection[], how: { adopt: boolean; keep: string | null; open: OpenThread | null; gone: ReadonlySet<string>; back?: readonly string[] }): InboxListSection[] {
   if (shown === null || !hasRows(shown)) return latest;
   if (how.adopt) return how.keep ? adoptKeepingOpen(shown, latest, how.keep) : latest;
-  return laterRowsFollow(routineRunsEnter(withoutRows(refreshHeldRows(shown, latest, how.open), how.gone), latest, how.open), latest);
+  const kept = withoutRows(refreshHeldRows(shown, latest, how.open), how.gone);
+  return laterRowsFollow(routineRunsEnter(how.back?.length ? addOwnThreads(kept, latest, how.back) : kept, latest, how.open), latest);
 }
 
 /**
@@ -636,7 +637,7 @@ export function laterRowsFollow(shown: readonly InboxListSection[], latest: read
  * person's message, not agent activity, so the held rules would leave it out (a thread not on screen) or folded where
  * it was (Quiet, Sent) until a reload; a run going is shown, not news held back. Only a row the read places in New
  * for its run (`scheduled_running`, shared/inbox/list.ts) moves, and only from Quiet or Sent or from off screen: a row
- * the person put in Priority or snoozed, or one drawn in New or above, stays; the open thread's row never moves under
+ * the person snoozed, or one drawn in New or above, stays; the open thread's row never moves under
  * the reader (it settles when it closes); and a row with agent words the list on screen does not show still waits
  * behind "N new", so nothing else comes out of hold this way. When the run ends the row stays where it is on screen
  * until the list settles, as every row does.

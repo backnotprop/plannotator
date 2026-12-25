@@ -515,8 +515,8 @@ export interface ReplyBoxParts<Scope extends ReplyMentionsScope = ReplyMentionsS
   PlusMenu?(props: { phone: boolean; iconSize: number; onFiles: (files: FileList) => void; onCanvas: (() => void) | null; onSkills?: () => void }): ReactNode;
   /** Around Send (a chat's own Send too): the host's Send later (its hold, its right-click, its picked time). Absent: Send alone. */
   SendWrap?(props: { send: ReactNode; phone: boolean }): ReactNode;
-  /** `compact`: two or more rows stand behind one line that opens them (a coordinator's box on a phone). `chat`: a coordinator's box. */
-  Answers?(props: { answers: readonly DraftAnswer[]; onJump: (target: JumpTarget) => void; compact?: boolean; chat?: boolean }): ReactNode;
+  /** `chat`, `compact`: a coordinator's box, where two or more rows stand behind one line that opens them. */
+  Answers?(props: { answers: readonly DraftAnswer[]; onJump: (target: JumpTarget) => void; chat?: boolean }): ReactNode;
   Actions?(props: { actions: readonly ActionRow[]; onJump?: (target: JumpTarget) => void; compact?: boolean }): ReactNode;
   QuoteLine?(props: { message: InboxMessageWire; words?: string; phone: boolean; onRemove: () => void }): ReactNode;
   Summary?(props: { skip: FootSkip; dropped: number; comments: ReplyBoxComments | null }): ReactNode;
@@ -867,6 +867,8 @@ export interface ReplyBoxWords {
   recipientHandOffThread: string;
   /** The one quiet line the ended rows fold behind ("12 ended"). */
   recipientEndedFold: (count: number) => string;
+  /** The list's line while the reply goes to an agent whose session has ended: it can be sent, and waits for it. */
+  recipientHeld: (name: string) => string;
   /** A row's ⋯ (with `rename`): its accessible name, and its menu's one item. */
   recipientOptions: (name: string) => string;
   recipientRename: string;

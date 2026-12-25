@@ -121,7 +121,10 @@ const openerSelector = (opener: Opener, file: string) => {
 async function throughLightbox(p: Page) {
   const box = p.locator('[data-image-lightbox]');
   await expect(pane(p).or(box)).toBeVisible();
-  if (await box.count()) await p.locator('[data-lightbox-open-viewer]').click();
+  if (await box.count()) {
+    await p.locator('[data-lightbox-more] > button').click();
+    await p.locator('[data-lightbox-open-viewer]').click();
+  }
 }
 
 /** Where the opener sits in the thread's view, the view's scrollTop, and whether it has focus. */

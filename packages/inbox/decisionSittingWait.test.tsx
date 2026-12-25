@@ -69,6 +69,7 @@ const ALL = [decision('q-1'), decision('q-2'), decision('q-9', 'msg_other')];
 const settings = { decision_mode: { on: true } } as unknown as SettingsModel;
 type Answer = () => Promise<{ decisions: InboxDecision[] }>;
 
+const NO_ROWS = new Map();
 let root: Root | null = null;
 let host: HTMLElement | null = null;
 let realFetch: typeof fetch;
@@ -125,6 +126,8 @@ function Harness({ paneOpen }: { paneOpen: boolean }) {
     refreshDecisions,
     refreshList: async () => null,
     route: { page: 'inbox', thread: paneOpen ? T : null, file: null, ref: null },
+    rows: NO_ROWS,
+    back: 0,
   });
   observeWorker = decideQuestion?.watch;
   const entry = paneOpen ? decideInThread(T) : null;

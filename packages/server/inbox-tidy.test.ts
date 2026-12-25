@@ -562,6 +562,18 @@ describe("Tidy: asking", () => {
     expect(await read()).not.toContain(INBOX_TIDY_INSTRUCTION);
   });
 
+  test("a Tidy at the end of a tool result leaves the person's reply the agent has not read waiting for it", async () => {
+    const { server, client, billing, clock } = await setup();
+    clock.behind = 3 * HOUR;
+    const asked = await send(client, billing, "ses-cursor", { subject: "Keys", thread: "Keys", body: block("Rebind keys?") }, "cursor");
+    await post(server, `/api/inbox/messages/${asked.message_id}/reply`, { idempotency_key: "r1", words: "Not yet, wait for the audit." });
+    clock.behind = 0;
+    expect((await tidy(server, { sessions: ["ses-cursor"], idempotency_key: "t1" })).status).toBe(200);
+    const other = await call(client, "send_message", { project_path: billing, agent_session: "ses-cursor", agent_host: "cursor", thread: "Audit", body: "The audit began." });
+    expect(other.content.map((c) => c.text).join("\n")).toContain(INBOX_TIDY_INSTRUCTION);
+    expect(server.store.pendingReplies("ses-cursor").map((m) => m.own_words)).toEqual(["Not yet, wait for the audit."]);
+  });
+
   test("a read from the shell of a session its connection wakes leaves the wake to the connection", async () => {
     const { server, client, billing, clock } = await setup();
     clock.behind = 3 * HOUR;

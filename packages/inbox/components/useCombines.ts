@@ -6,7 +6,7 @@
  * was archived, and the machine is read each minute for a day in case the thread still comes (then it is done after
  * all, and told so). Each ending is told once (`TOLD_KEY`), on the next load when no window was open.
  * Its toasts name the agent as the dialog did (`label`). An Undo that waits for a computer asleep (held, or `waiting_on`)
- * says so, gives back snooze and Priority only to the rows that are back, and is followed until it lands everywhere: only
+ * says so, gives back the snooze only to the rows that are back, and is followed until it lands everywhere: only
  * then does it say "Combine undone.".
  */
 import { useCallback, useEffect, useRef, useState } from 'react';
@@ -32,11 +32,11 @@ const TOLD_KEPT = 40;
 interface Tracked {
   record: InboxCombineRecord;
   machine: string | null;
-  /** The picked rows as they were, for Undo's snooze and Priority (a Combine started in this window). */
+  /** The picked rows as they were, for Undo's snooze (a Combine started in this window). */
   rows?: readonly InboxListRow[];
   /** The chosen agent as the dialog named it; else the record's own name. */
   label?: string;
-  /** Undo pressed and still on its way somewhere: the rows whose snooze and Priority are back already. */
+  /** Undo pressed and still on its way somewhere: the rows whose snooze is back already. */
   undoing?: Set<string>;
   /** Its Undo landed everywhere and was said: a later answer or read of it says nothing more. */
   landed?: true;
@@ -112,7 +112,7 @@ export function useCombines(bulk: BulkWrites | undefined, machines: MachinesMode
 
   /**
    * Undo's answer, or a later read of it: the rows on a computer it still waits for keep what they have; the others get
-   * their snooze and Priority back. True once it landed everywhere (said, and no longer followed).
+   * their snooze back. True once it landed everywhere (said, and no longer followed).
    */
   const landUndo = useCallback(async (t: Tracked, record: InboxCombineRecord): Promise<boolean> => {
     const host = bulkRef.current?.host;
@@ -129,7 +129,6 @@ export function useCombines(bulk: BulkWrites | undefined, machines: MachinesMode
       if (restored.has(row.thread_id) || (on !== null && waits.has(on))) continue;
       restored.add(row.thread_id);
       await host?.restoreSnooze(row.thread_id, row.snoozed);
-      await host?.restorePriority(row.thread_id, row.priority);
     }
     // Still waiting somewhere; or another read of it told it already.
     if (waits.size > 0 || t.undoing !== restored) return false;

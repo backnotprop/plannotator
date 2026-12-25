@@ -19,7 +19,7 @@ import { endedWithoutAnswer } from '../endedElsewhere';
 
 /** An unsent pick's tag on its card (statusLabel). */
 // A pick saved and not sent is part of the person's draft (approval "inbox-reply-drafts": "Draft" replaces "Not sent").
-const NOT_SENT_STATUS = { label: 'Draft', tone: 'open' } as const;
+const NOT_SENT_STATUS = { label: 'Draft', tone: 'open', mark: 'picked' } as const;
 
 /** What the body's question cards, action items and context notes draw from the host. */
 export function useQuestionCards({
@@ -145,7 +145,7 @@ export function useQuestionCards({
     (indexed: IndexedQuestion) => {
       // "Try prototypes" when the window steps between several options' pages.
       const pages = prototypePageCount(indexed.question, message, projectRoot);
-      return pages > 0 ? <TryPrototypeTab pages={pages} onOpen={() => tryRef.current?.(indexed.question.key)} /> : null;
+      return pages > 0 ? <TryPrototypeTab pages={pages} onOpen={() => tryRef.current?.(indexed.question.key, indexed.question)} /> : null;
     },
     [message, projectRoot],
   );
@@ -168,12 +168,12 @@ export function useQuestionCards({
       const wire = message.questions?.find((q) => q.key === question.question.key);
       const ended = endedOf(question);
       if ((movedThread || wire?.stand_in?.settled) && closedByArchive(wire)) return { ...ARCHIVE_CLOSED_STATUS, ended };
-      if (ended) return { label: 'Skipped', tone: 'skip' as const, ended };
+      if (ended) return { label: 'Skipped', tone: 'skip' as const, mark: 'skipped' as const, ended };
       // Answered, with nothing of the answer that reads (threadReadable.ts): never "Open".
       const answered = status === 'answered' || status === 'skipped' || (wire?.state !== 'open' && !!wire?.answer && (!!wire.answer.unread || isQuestionAnswerEmpty(wire.answer)));
       if (!answered || !wire) return undefined;
       if (wire.state === 'open' || wire.state === 'picked') return NOT_SENT_STATUS;
-      return status === 'answered' || status === 'skipped' ? undefined : { label: 'Answered', tone: 'ok' as const };
+      return status === 'answered' || status === 'skipped' ? undefined : { label: 'Answered', tone: 'ok' as const, mark: 'answered' as const };
     },
     [message.questions, movedThread],
   );

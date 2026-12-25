@@ -1088,7 +1088,7 @@ export const AGENTS: Agent[] = [
         fix: 'Use the same `PLANNOTATOR_DATA_DIR` for the sign-in and the Inbox and the hook.',
         src: 'packages/t3-code/README.md (data directory)',
       },
-      { symptom: 'A Codex or OpenCode or Pi thread in T3 isn’t woken', fix: 'A Codex thread wakes only when T3 runs on the same computer as the Inbox, and not on Windows. OpenCode and Pi threads aren’t woken. They see your reply when they read the thread.', src: 'packages/server/inbox-codex-wake.ts (sendToT3); packages/server/inbox-t3-local.ts (installed: no t3 command, or Windows)' },
+      { symptom: 'A Codex or OpenCode or Pi thread in T3 isn’t woken', fix: 'A Codex thread wakes only when T3 runs on the same computer as the Inbox. OpenCode and Pi threads aren’t woken. They see your reply when they read the thread.', src: 'packages/server/inbox-codex-wake.ts (sendToT3); packages/server/inbox-t3-local.ts (installed: no t3 command)' },
       {
         symptom: 'Your reply says `Waiting for T3 Code`',
         fix: 'In a Claude thread, T3 stopped the thread’s Claude and no sign-in can put your reply in. Run the sign-in the line shows. If it says T3 isn’t answering, open T3. The reply goes in by itself after that.',
@@ -1108,7 +1108,7 @@ export const AGENTS: Agent[] = [
       },
       { text: 'Plannotator doesn’t review plans in T3: T3 shows its own plan card.', src: 'packages/t3-code/README.md:70' },
       { text: 'The review hook adds about 320 ms to each Bash call in any Agent SDK session.', src: 'packages/t3-code/README.md:17' },
-      { text: 'No Send now. No row in Settings → Agents yet. Not on Windows yet.', src: 'packages/inbox/components/AgentsSettings.tsx (no t3 row); scripts/install.ps1 (no T3 flag)' },
+      { text: 'No Send now. No row in Settings → Agents yet. On Windows the installer has no T3 option yet.', src: 'packages/inbox/components/AgentsSettings.tsx (no t3 row); scripts/install.ps1 (no T3 flag)' },
       { text: 'Tested on T3 Nightly 0.0.46.', src: 'packages/t3-code/README.md' },
     ],
     examples: ['Ask Claude in a T3 thread to run `plannotator review`. Your comments go back to that thread.'],
@@ -1984,10 +1984,10 @@ export const AGENTS: Agent[] = [
       {
         do: 'Open the Inbox. In Settings → Cloud agents press Pair a cloud agent, pick Claude Code and give it a name.',
         code: 'plannotator inbox',
-        see: 'Three things to add to the routine, under the name you gave it. The environment variable is shown only this once.',
+        see: 'Four things to add to the routine, under the name you gave it. The environment variable is shown only this once.',
       },
       {
-        do: 'In the routine: Edit → Advanced settings → Cloud environment → its settings icon. Paste the variable under Environment variables, set Network access to Limited and paste the allowed domains. Then Save changes. Add the last line to the routine’s instructions.',
+        do: 'In the routine press Edit and find Cloud environment, below Trigger or under Advanced settings → General. Press it, point at the environment and press its settings icon. Paste the variable under Environment variables, set Network access to Limited and paste the allowed domains, and paste the script under Setup script (if it has one already, add these lines to it). Save changes. Then add the last line to the routine’s instructions and save the routine.',
       },
       {
         do: 'In the routine on claude.ai/code: Edit → add an API trigger → Generate token. In Settings → Cloud agents press Done, then Add wake address and paste the Fire URL and the token.',
@@ -2016,6 +2016,11 @@ export const AGENTS: Agent[] = [
         symptom: 'The routine says `relay_unreachable`',
         fix: 'Its cloud environment blocks the relay. Add the hosts Settings showed under Network access, Allowed domains, and Save changes. Or press New pairing to see them again, and paste its new `PLANNOTATOR_PAIRING` line too: the old one stops working.',
         src: 'CA:48; CL:237-242',
+      },
+      {
+        symptom: 'The routine says `plannotator` is not installed, or its install was refused',
+        fix: 'Claude’s auto mode refuses to run the installer during a run, so the cloud environment’s Setup script installs it before the run. Paste the script and the allowed domains from Settings into the environment, Save changes and run the routine again. If you no longer have them press New pairing, and paste its new `PLANNOTATOR_PAIRING` line too: the old one stops working.',
+        src: 'packages/core/inbox-cloud.ts inboxCloudSetup; code.claude.com/docs/en/cloud-environments (Setup scripts)',
       },
       {
         symptom: 'The routine says `PLANNOTATOR_PAIRING` is not set',
@@ -2591,7 +2596,7 @@ export const AGENTS: Agent[] = [
           {
             do: 'Send a test posts `"test": true` and no message. The agent has nothing to do.',
             file: 'Body',
-            code: '{ "text": "Plannotator Inbox: a test from Settings, to check that Nightly fixer can be woken. There is no message and nothing to do. End the run.", "source": "plannotator-inbox", "agent": "Nightly fixer", "test": true }',
+            code: '{ "text": "Plannotator Inbox: a test from Settings, to check that Nightly fixer can be woken. There is no message. Run plannotator inbox call whoami once, so Settings shows you connected, then end the run.", "source": "plannotator-inbox", "agent": "Nightly fixer", "test": true }',
           },
           {
             do: 'Any 2xx answer counts as woken. A 429 waits for its `Retry-After`. A 5xx or no connection is tried again later. A 401 or 403 means the key was refused. No answer in 15 seconds, or a connection that breaks mid-request, is never sent again, because a run may have started. Any other answer is not tried again.',

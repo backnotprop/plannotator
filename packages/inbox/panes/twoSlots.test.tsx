@@ -24,7 +24,7 @@
  */
 import { afterEach, beforeEach, describe, expect, jest, test } from 'bun:test';
 import { act, type ReactNode } from 'react';
-import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
+import { QueryClient, QueryClientProvider, QueryObserver } from '@tanstack/react-query';
 import { createRoot, type Root } from 'react-dom/client';
 import type { InboxAuthor, InboxListRow, InboxMessageWire, InboxProject, InboxThread } from '@plannotator/core/inbox-types';
 import type { Route } from '../app/route';
@@ -38,6 +38,7 @@ import { NO_OPEN, type PaneReads } from './paneReads';
 import { useActiveHeld, type WindowPanes } from './useRoutePanes';
 import { singlePane, type PaneSet } from './model';
 import * as L from './layoutModel';
+import { inboxKeys } from '../data/keys';
 import { changeThread, putThread, staleThread } from '../data/queries/thread';
 import { parseInboxQuestionBlocks } from '@plannotator/core/inbox-questions';
 import type { HeldThread } from '../data/apply/record';
@@ -179,8 +180,8 @@ function hostFor(threadId: string, seen: (threadId: string, through: number) => 
     fileOpen: false, staleNotice: null, notifyAgainIn: null, notifications: {} as ThreadSlotHost['notifications'], soundOn: false, settings: null,
     saveTour: noop, go: noop, leave: noop, close: noop, openCompose: noop, pullReviewOf: null, reviewView: null, pullsShown: false,
     stepsBus: createStepsBus(), boardEnabled: null, cards: null, backToCard: noop, openThreadRow: null, snoozeBack: null,
-    refreshThread: none, refreshList: none, shown: null, markRead: none, markUnread: none, acknowledge: none,
-    markAction: none, archive: none, pinnedIds: new Set(), pinsOn: false, machines: machinesModel([]), setPin: none, setPriority: noop,
+    refreshThread: none, readReply: none, refreshList: none, listOfSend: none, shown: null, markRead: none, markUnread: none, acknowledge: none,
+    markAction: none, archive: none, pinnedIds: new Set(), pinsOn: false, machines: machinesModel([]), setPin: none, clearRanking: noop,
     snoozeOn: false, snooze: noop, unsnooze: noop, setMachineUpdateOpen: noop, threadAgentContext: null, replyFor: null, setReplyFor: noop,
     draftSignals: createKeyedSignal(), filesSignals: createKeyedSignal(),
     ask: { side: undefined, sideWords: undefined }, askReply: null, setAskReply: noop, canvasReply: null, setCanvasReply: noop,
@@ -213,6 +214,35 @@ function draw(active: 'a' | 'b', arrived: boolean, seen: [string, number][]) {
   }
   act(() => root!.render(panes));
 }
+
+test.skipIf(!hasDom)("a thread shown before its folder answered is read again until its links' repo is known, then no more", async () => {
+  const reads: string[] = [];
+  const host = { ...hostFor(A, noop), refreshThread: async (id: string) => (reads.push(id), null) };
+  const show = (pending: boolean) => {
+    const held = heldOf(A, false);
+    act(() => root!.render(<QueryClientProvider client={queries}><div className="pn-inbox"><ThreadSlot paneId="a" threadId={A} active held={{ ...held, thread: { ...held.thread, ...(pending ? { repos_pending: true as const } : {}) } }} host={host} /></div></QueryClientProvider>));
+  };
+  el = document.createElement('div');
+  document.body.appendChild(el);
+  root = createRoot(el);
+  show(true);
+  await wait(2_000);
+  expect(reads).toEqual([A]);
+  // A read that says the same waits twice as long, not again from the start.
+  show(true);
+  await wait(3_900);
+  expect(reads).toEqual([A]);
+  await wait(200);
+  expect(reads).toEqual([A, A]);
+  show(false);
+  await wait(300_000);
+  expect(reads).toEqual([A, A]);
+  // One that never answers is not read for as long as the thread stays open.
+  reads.length = 0;
+  show(true);
+  await wait(3_600_000);
+  expect(reads).toHaveLength(6);
+});
 
 const paneOf = (thread: string) => el!.querySelector<HTMLElement>(`section.ib-pane[data-thread-id="${thread}"]`)!;
 const box = (thread: string) => paneOf(thread).querySelector('textarea');
@@ -464,9 +494,11 @@ describe.skipIf(!hasDom)('two thread slots: only the active pane takes keys and 
     await wait(0);
     const section = paneOf(A);
     expect(section.querySelector('h2.ib-subject')).not.toBeNull();
-    // A record the stream missed: A's copy is stale, which an opening would not draw.
+    // A record the stream missed: A's copy is stale, which an opening would not draw. App reads the active pane's copy.
+    const app = new QueryObserver(queries, { queryKey: inboxKeys.thread(A), enabled: false }).subscribe(() => {});
     act(() => staleThread(queries, A));
     drawPanes(windowOf(pair('p1')), hostFor(B, noop), heldOf(B, false));
+    app();
     await wait(0);
     expect(paneOf(A)?.querySelector('h2.ib-subject')).not.toBeNull();
     // The same pane, never mounted again: its scroll and its reply box stay.
@@ -871,6 +903,7 @@ describe.skipIf(!hasDom)('two thread slots: only the active pane takes keys and 
     const C = 'msg_C1';
     for (const id of [A, B, C]) {
       putThread(queries, id, heldOf(id, false));
+      if (id !== C) new QueryObserver(queries, { queryKey: inboxKeys.thread(id), enabled: false }).subscribe(() => {});
       act(() => staleThread(queries, id));
     }
     const got: (string | null)[] = [];

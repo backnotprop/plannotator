@@ -1,6 +1,7 @@
 import { existsSync } from "node:fs";
 import type { InboxMessage } from "@plannotator/core/inbox-types";
-import { inboxClaimDirs } from "./claims";
+import { inboxLaunchedSession } from "@plannotator/core/inbox-run-line";
+import { inboxClaimDirs, inboxWakeClaimed } from "./claims";
 import type { InboxHolder } from "./take-back";
 
 export const INBOX_ASK_HOLD_MS = 10_000;
@@ -15,6 +16,8 @@ interface Hand {
 export interface InboxHandoverStore {
   readonly dir: string;
   message(id: string): InboxMessage | null;
+  /** This message is held now: a Board card it gave goes by that. */
+  messageHeld(id: string): void;
   recipientOf(message: InboxMessage): { host: string | null; session: string } | null;
 }
 
@@ -37,7 +40,8 @@ export function createInboxHandover(store: InboxHandoverStore, now: () => number
     hands.set(id, [...(hands.get(id) ?? []).filter((h) => h.session !== hand.session || h.way !== hand.way), hand]);
     (sessions.get(id) ?? sessions.set(id, new Set()).get(id)!).add(hand.session);
   };
-  const claimed = (id: string, session: string) => inboxClaimDirs(store.dir, id, session).some((dir) => existsSync(dir));
+  // On disk, so a restart of the Inbox still knows it: the wakes' own claims too.
+  const claimed = (id: string, session: string) => inboxClaimDirs(store.dir, id, session).some((dir) => existsSync(dir)) || inboxWakeClaimed(store.dir, id, session);
   const taken = (id: string, session: string) => {
     const message = store.message(id);
     return !message || !!message.delivery || !!message.tags?.some((t) => t.session === session && t.delivery) || claimed(id, session);
@@ -56,9 +60,10 @@ export function createInboxHandover(store: InboxHandoverStore, now: () => number
 
   const hand = (item: InboxMessage, session: string, way: string) => {
     const fresh = store.message(item.id);
-    if (!fresh || fresh.taken_back_at) return false;
+    if (!fresh || fresh.taken_back_at || fresh.passed_on || (fresh.launch?.deleted_at && inboxLaunchedSession(fresh) === session)) return false;
     if (!hands.get(item.id)?.some((h) => h.session === session && h.until === null)) version++;
     record(item.id, { session, way, until: null, batch: null });
+    store.messageHeld(item.id);
     return true;
   };
 
@@ -70,6 +75,7 @@ export function createInboxHandover(store: InboxHandoverStore, now: () => number
       const batch = new Set(open.map((item) => item.id));
       const until = now() + INBOX_ASK_HOLD_MS;
       for (const item of open) record(item.id, { session, way: "ask", until, batch });
+      for (const item of open) store.messageHeld(item.id);
     },
     giveBack(messageId, session) {
       const before = hands.get(messageId);

@@ -47,7 +47,7 @@ describe('listGroups: the Done band', () => {
         [row('z', 'quiet', { snoozed: { until: at(600), at: T } })],
       ),
     );
-    expect(groups.map((g) => g.id)).toEqual(['priority', 'new', 'sent', 'quiet', 'snoozed', 'done']);
+    expect(groups.map((g) => g.id)).toEqual(['new', 'sent', 'quiet', 'snoozed', 'done']);
     expect(ids(groups, 'done')).toEqual(['b', 'a']);
     expect(ids(groups, 'quiet')).toEqual(['c']);
     expect(ids(groups, 'sent')).toEqual([]);

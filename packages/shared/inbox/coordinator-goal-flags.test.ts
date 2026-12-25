@@ -93,6 +93,48 @@ describe("coordinatorGoalFlags", () => {
     expect(later[0]!.kind).toBe("quiet");
   });
 
+  test("a kept landed or stopped goal comes back as quiet after a day, and repeats daily until settled or paused", () => {
+    for (const end of ["done", "let_go"] as const) {
+      const fact = work("msg_A", { end });
+      const first = flags([ask("x", { threads: ["msg_A"] })], [fact])[0]!;
+      expect(first.kind).toBe(end === "done" ? "landed" : "stopped");
+      const keptAt = AT;
+      const kept = ask("x", { threads: ["msg_A"], kept: [{ fact: first.fact, why: "waiting on follow-up", at: new Date(keptAt).toISOString() }] });
+      // Quiet before a day has passed.
+      expect(coordinatorGoalFlags({ asks: [kept], fact: () => fact, askedAt: () => AT - H, at: keptAt + GOAL_QUIET_MS - 60_000 })).toEqual([]);
+      // Flagged as quiet once GOAL_QUIET_MS elapses.
+      const dayOne = coordinatorGoalFlags({ asks: [kept], fact: () => fact, askedAt: () => AT - H, at: keptAt + GOAL_QUIET_MS });
+      expect(dayOne).toHaveLength(1);
+      expect(dayOne[0]!.kind).toBe("quiet");
+      expect(dayOne[0]!.fact).toBe(`quiet:${keptAt}`);
+      // Keeping the quiet flag silences it for another day, then flags it again.
+      const keptAgainAt = keptAt + GOAL_QUIET_MS + H;
+      const keptAgain = ask("x", {
+        threads: ["msg_A"],
+        kept: [
+          ...kept.kept!,
+          { fact: dayOne[0]!.fact, why: "still waiting", at: new Date(keptAgainAt).toISOString() },
+        ],
+      });
+      expect(coordinatorGoalFlags({ asks: [keptAgain], fact: () => fact, askedAt: () => AT - H, at: keptAgainAt + GOAL_QUIET_MS - 1 })).toEqual([]);
+      const dayTwo = coordinatorGoalFlags({ asks: [keptAgain], fact: () => fact, askedAt: () => AT - H, at: keptAgainAt + GOAL_QUIET_MS });
+      expect(dayTwo[0]!.kind).toBe("quiet");
+      expect(dayTwo[0]!.fact).toBe(`quiet:${keptAgainAt}`);
+      // Pausing suppresses the quiet check.
+      const paused = { ...kept, paused: { why: "parked", at: new Date(keptAt).toISOString() } };
+      expect(coordinatorGoalFlags({ asks: [paused], fact: () => fact, askedAt: () => AT - H, at: keptAt + 2 * GOAL_QUIET_MS })).toEqual([]);
+    }
+  });
+
+  test("a goal waiting on a release stays unflagged even if it has an older keep", () => {
+    const fact = work("msg_A", { end: "merged", shipped: null, since: AT - 2 * D });
+    const goal = ask("x", {
+      threads: ["msg_A"],
+      kept: [{ fact: "quiet:0", why: "earlier keep", at: new Date(AT - 3 * D).toISOString() }],
+    });
+    expect(flags([goal], [fact])).toEqual([]);
+  });
+
   test("a goal kept for one flag is still named for another", () => {
     const pair = [ask("old", { name: "Fix Back", threads: ["msg_A"] }), ask("new", { name: "Fix Back", threads: ["msg_A"] })];
     const twice = flags(pair, [work("msg_A", { end: "merged" })], { msg_old: AT - 2 * H, msg_new: AT - H }).find((f) => f.key === "new")!;

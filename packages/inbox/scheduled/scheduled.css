@@ -248,7 +248,7 @@ button.st-foot-mark:hover { background: var(--muted); }
 .st-runspanel { margin-top: 14px; }
 .st-norun { padding: 22px 0 8px; font-size: var(--ib-fs-13-5, 13.5px); }
 .st-norun p { margin: 0; }
-.st-norun p + p { margin-top: 4px; }
+.st-norun > p:where(:not(:first-of-type)) { margin-top: 4px; }
 @media (max-width: 760px) {
   /* The tabs span the screen, a thumb's height each half (Feedback's sheet); the last run is under them. */
   .st-tabs.ib-seg { display: flex; flex-wrap: nowrap; align-self: stretch; }

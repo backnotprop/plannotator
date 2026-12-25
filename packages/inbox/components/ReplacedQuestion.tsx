@@ -171,6 +171,7 @@ export function ReplacedQuestionCard({
       data-question-state="superseded"
       data-question-key={question.key}
       data-message-id={question.message_id}
+      data-replaced-by={replacement.by ? `${replacement.by.message_id}/${replacement.by.key}` : undefined}
     >
       <div className="ib-q-top">
         <span className="ib-q-eye">

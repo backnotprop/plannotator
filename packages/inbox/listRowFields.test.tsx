@@ -97,7 +97,10 @@ beforeAll(async () => {
     if (list) url.searchParams.delete('since');
     const answer = await call(url.pathname + url.search, init?.method ?? 'GET', init?.body ? String(init.body) : undefined);
     const model = list || url.pathname.endsWith('/threads/archived') ? JSON.parse(answer.text) : null;
-    if (list) model.sections = [{ id: 'waiting', label: 'Waiting on you', threads: rows }];
+    if (list) {
+      model.sections = [{ id: 'waiting', label: 'Waiting on you', threads: rows }];
+      model.ranking = rows.map((row) => ({ thread_id: (row as Said).thread_id, name: '', project: '', since: AT, why: null, urgency: 'high', blocks: [], blocked_by: [] }));
+    }
     else if (model) Object.assign(model, { threads: archived, total: archived.length });
     return new Response(model ? JSON.stringify(model) : answer.text, { status: answer.status, headers: { 'Content-Type': 'application/json' } });
   }) as typeof fetch;

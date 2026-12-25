@@ -1,16 +1,12 @@
 /**
  * Playback speed for a video or a recording: a small "1x" button that opens a
- * short list of speeds (1x, 1.2x, 1.5x, 1.7x, 2x). The film's button sits at
- * the right end of the line under the film (beside its comments' rail; on a
- * phone, in the line that names its length), never over the browser's own
- * controls, whose layout differs by browser; its list opens upward. The
- * recording's sits after its time, and its list opens downward. On a phone the
- * list is the Inbox's bottom sheet.
+ * short list of speeds (1x, 1.2x, 1.5x, 1.7x, 2x). The film's is in its row of
+ * controls, and its list opens upward. The recording's sits after its time, and
+ * its list opens downward. On a phone the list is the Inbox's bottom sheet.
  *
  * The speed picked holds for every video and recording opened in this tab
  * until it closes (sessionStorage), so a person who watches at 1.5x does not
- * pick it again for each file. A speed set from the browser's own player menu
- * shows here too.
+ * pick it again for each file.
  */
 import { Menu } from '@base-ui/react/menu';
 import { useLayoutEffect, useRef, useState } from 'react';
@@ -68,7 +64,10 @@ function useInboxRoot() {
   const ref = useRef<HTMLButtonElement>(null);
   const [root, setRoot] = useState<HTMLElement | null>(null);
   useLayoutEffect(() => {
-    const found = ref.current?.closest<HTMLElement>('.pn-inbox') ?? null;
+    // In full screen only what is inside its element is drawn.
+    const screen = document.fullscreenElement;
+    const button = ref.current;
+    const found = screen instanceof HTMLElement && button && screen.contains(button) ? screen : (button?.closest<HTMLElement>('.pn-inbox') ?? null);
     if (found !== root) setRoot(found);
   });
   return { ref, root };

@@ -23,14 +23,17 @@ import { getIdentity } from '../utils/identity';
 import { annotationOwnsHighlight } from '../utils/annotationOwnsHighlight';
 import { transformPlainText } from '../utils/inlineTransforms';
 import { quoteVariantsAsRendered } from '../utils/footnotes';
-import type { RichCopySource } from '../utils/richClipboard';
-import { markdownCopy, markdownCopySourceFromRange, rangeOverMarks, useSelectionMarkdownCopy } from '../utils/selectionMarkdown';
+import { richCopySourceFromRange, type RichCopySource } from '../utils/richClipboard';
+import { marksCopy, useSelectionCopy } from '../utils/selectionCopy';
 import { useHighlightCopy } from '../utils/highlightCopy';
 import { TOUCH_PRIMARY_QUERY, touchHighlightDueAt } from '../utils/touchSelection';
 import { restoreSelection, sameSelection, saveSelection, type SavedSelection } from '../utils/selectionTextOffsets';
 import type { ShelvedCommentDraft } from '../utils/commentDraftShelf';
 import { onCommentDraftsReset } from '../utils/commentDraftStore';
 import { unionToolbarRect, type ToolbarRect } from '../utils/touchToolbarPlacement';
+import { codeBlockMarkClassName } from '../utils/codeBlockMark';
+import { positionsInCode } from '../utils/pendingCodeMark';
+import { ANNOTATION_EXCLUDED_SELECTOR, isAnnotationExcludedTextNode, textRunsIn, unwrapMark, wrapTextRuns } from '../utils/quoteMarks';
 import { useCodeMarksAcrossSwaps } from './useCodeMarksAcrossSwaps';
 
 // --- Exported state types ---
@@ -63,10 +66,8 @@ export interface CommentPopoverState {
   /** `data-block-id`s of the blocks the pending selection covers, in
    *  document order (a host maps them to source lines for Ask AI). */
   blockIds?: string[];
-  /** Where the selection starts in its first block's text. Set only when
-   *  that block marks its text as its source (`data-content-start-line`, a
-   *  whole-file code document), so a repeated line names the copy that was
-   *  selected. */
+  /** Where the selection starts in its first block's text: of words the
+   *  block has twice, the copy that was selected. */
   startOffset?: number;
 }
 
@@ -251,9 +252,6 @@ const escapeAttrValue = (value: string): string => {
   return value.replace(/\\/g, '\\\\').replace(/"/g, '\\"');
 };
 
-// web-highlighter 0.8.x accepts only class, ID, and tag exclusions.
-const ANNOTATION_EXCLUDED_SELECTOR = '.annotation-exclude';
-
 /** Everything the highlighter's painter skips (its `exceptSelectors`). */
 const PAINT_SKIPPED_SELECTORS = [
   '.annotation-toolbar',
@@ -263,9 +261,6 @@ const PAINT_SKIPPED_SELECTORS = [
   ANNOTATION_EXCLUDED_SELECTOR,
 ];
 const PAINT_SKIPPED_SELECTOR = PAINT_SKIPPED_SELECTORS.join(',');
-
-const isAnnotationExcludedTextNode = (node: Node): boolean =>
-  Boolean(node.parentElement?.closest(ANNOTATION_EXCLUDED_SELECTOR));
 
 /**
  * Content-only comparison: the painted highlight and the browser's selection
@@ -405,13 +400,11 @@ const blockElementOf = (dom: Node | null | undefined): HTMLElement | null => {
   return parent;
 };
 
-/** Where a painted node starts in its block's text, measured from the DOM.
- *  Only a block that marks its text as its source (`data-content-start-line`,
- *  set by a whole-file code document) is measured, so its offset names the
- *  copy that was painted when the same line appears twice. `undefined` for
- *  every other block, which keeps the first-match offset it always stored. */
+/** Where a painted node starts in its block's text (a fence's or a code
+ *  document's: in its code), measured from the DOM, so the offset names the
+ *  copy that was painted when the block has the same words twice. */
 const sourceOffsetOf = (blockEl: HTMLElement | null, firstDom: Node | null | undefined): number | undefined => {
-  if (!blockEl || !firstDom || blockEl.dataset.contentStartLine === undefined) return undefined;
+  if (!blockEl || !firstDom) return undefined;
   if (!blockEl.contains(firstDom)) return undefined;
   const code = blockEl.querySelector('code');
   const base = code && code.contains(firstDom) ? code : blockEl;
@@ -1107,28 +1100,28 @@ export function useAnnotationHighlighter({
   /** Paint the shelf's waiting drafts as draft marks (the highlighter has just started). */
   const paintShelvedDraftsRef = useRef<() => void>(() => {});
   const [quickLabelPicker, setQuickLabelPicker] = useState<QuickLabelPickerState | null>(null);
-  const annotationsRef = useRef(annotations);
-  annotationsRef.current = annotations;
   // Highlights inside fenced code and code documents, painted back after a
   // syntax-highlight swap replaced the code's contents (the colours arriving
   // while a selection waits in the comment box, a palette change).
   const codeMarks = useCodeMarksAcrossSwaps(
     containerRef,
     highlighterRef,
+    annotations,
     (id) => pendingSourceRef.current?.id === id
-      || commentDraftsRef.current.some((draft) => draft.source?.id === id)
-      || annotationsRef.current.some((annotation) => annotation.id === id),
+      || commentDraftsRef.current.some((draft) => draft.source?.id === id),
+    (id) => onSelectAnnotationRef.current?.(id),
     (id, first) => {
       setCommentPopover((prev) => (prev?.source?.id === id ? { ...prev, anchorEl: first } : prev));
       setQuickLabelPicker((prev) => (prev?.source?.id === id ? { ...prev, anchorEl: first } : prev));
       setToolbarState((prev) => (prev?.source?.id === id ? { ...prev, element: first } : prev));
     },
+    commentPopover?.anchorEl ?? quickLabelPicker?.anchorEl ?? toolbarState?.element ?? null,
   );
 
   // Ctrl+C / Cmd+C while the highlight stands in for the selection: the
   // toolbar is up (web-highlighter cleared the selection on mouseup), or that
   // selection's composer is open (its textarea has the focus). The words go
-  // into the copy event as plain text (`utils/highlightCopy`); the person's
+  // into the copy event (`utils/highlightCopy`); the person's
   // own selection, in a field or in the page, copies natively. Every host of
   // this hook gets it (the Viewer, code review's markdown preview, PR
   // description and PR artifacts). A host that composes elsewhere
@@ -1142,9 +1135,9 @@ export function useAnnotationHighlighter({
       || (commentPopover && onHostDraft === undefined ? commentPopover.selectedText : null),
     // The pending highlight's marks: the copy shimmer plays over them.
     pendingMarks,
-    () => { const range = rangeOverMarks(pendingMarks()); return range ? markdownCopy(range) : null; },
+    () => marksCopy(pendingMarks()),
   );
-  useSelectionMarkdownCopy(containerRef);
+  useSelectionCopy(containerRef);
 
   // Keep refs in sync
   useEffect(() => { modeRef.current = mode; }, [mode]);
@@ -1434,9 +1427,7 @@ export function useAnnotationHighlighter({
       }
       if (parent?.dataset.blockId) {
         blockId = parent.dataset.blockId;
-        const blockText = parent.textContent || '';
-        const beforeText = blockText.split(source.text)[0];
-        startOffset = sourceOffsetOf(parent, el) ?? (beforeText?.length || 0);
+        startOffset = sourceOffsetOf(parent, el) ?? quoteOffsetIn(parent.textContent ?? '', source.text);
       }
     }
 
@@ -1633,7 +1624,9 @@ export function useAnnotationHighlighter({
       moved.push({
         id: ann.id,
         blockId,
-        startOffset: sourceOffsetOf(blockEl, firstDom) ?? quoteOffsetIn(blockEl.textContent ?? '', ann.originalText),
+        // The text search hands over the text node its first match is in, not a mark that starts at the words.
+        startOffset: (firstDom instanceof Element ? sourceOffsetOf(blockEl, firstDom) : undefined)
+          ?? quoteOffsetIn(blockEl.textContent ?? '', ann.originalText),
         positionsStale,
       });
     };
@@ -1772,85 +1765,13 @@ export function useAnnotationHighlighter({
       }
 
       try {
-        const textNodes: { node: Text; start: number; end: number }[] = [];
-        // Excluded chrome is rejected by the search that produced this range,
-        // so a run of it inside the range is not part of the quote; wrapping it
-        // anyway would paint a list marker the reviewer never selected (and,
-        // on the next reload, make the painted text disagree with the quote).
-        const walker = document.createTreeWalker(
-          range.commonAncestorContainer.nodeType === Node.TEXT_NODE
-            ? range.commonAncestorContainer.parentNode!
-            : range.commonAncestorContainer,
-          NodeFilter.SHOW_TEXT,
-          {
-            acceptNode: (node) => isAnnotationExcludedTextNode(node)
-              ? NodeFilter.FILTER_REJECT
-              : NodeFilter.FILTER_ACCEPT,
-          },
-        );
-
-        let node: Text | null;
-        let inRange = false;
-
-        while ((node = walker.nextNode() as Text | null)) {
-          if (node === range.startContainer) {
-            inRange = true;
-            const start = range.startOffset;
-            const end = node === range.endContainer ? range.endOffset : node.length;
-            if (end > start) {
-              textNodes.push({ node, start, end });
-            }
-            if (node === range.endContainer) break;
-            continue;
-          }
-
-          if (node === range.endContainer) {
-            if (inRange) {
-              const end = range.endOffset;
-              if (end > 0) {
-                textNodes.push({ node, start: 0, end });
-              }
-            }
-            break;
-          }
-
-          if (inRange && node.length > 0) {
-            textNodes.push({ node, start: 0, end: node.length });
-          }
-        }
-
-        if (textNodes.length === 0) {
+        const runs = textRunsIn(range);
+        if (runs.length === 0) {
           console.warn(`No text nodes found for annotation ${ann.id}`);
           return;
         }
-
-        if (!paintedMath) noteAnchor(ann, textNodes[0].node, true);
-
-        textNodes.reverse().forEach(({ node, start, end }) => {
-          try {
-            const nodeRange = document.createRange();
-            nodeRange.setStart(node, start);
-            nodeRange.setEnd(node, end);
-
-            const mark = document.createElement('mark');
-            mark.className = 'annotation-highlight';
-            mark.dataset.bindId = ann.id;
-
-            if (ann.type === AnnotationType.DELETION) {
-              mark.classList.add('deletion');
-            } else if (ann.type === AnnotationType.COMMENT) {
-              mark.classList.add('comment');
-            }
-
-            nodeRange.surroundContents(mark);
-
-            mark.addEventListener('click', () => {
-              onSelectAnnotationRef.current?.(ann.id);
-            });
-          } catch (e) {
-            console.warn(`Failed to wrap text node for annotation ${ann.id}:`, e);
-          }
-        });
+        if (!paintedMath) noteAnchor(ann, runs[0]!.node, true);
+        codeMarks.foundByText(ann, wrapTextRuns(runs, ann.id, codeBlockMarkClassName(ann.type), (id) => onSelectAnnotationRef.current?.(id)));
       } catch (e) {
         console.warn(`Failed to apply highlight for annotation ${ann.id}:`, e);
       }
@@ -1859,9 +1780,10 @@ export function useAnnotationHighlighter({
     if (attempted.length > 0) {
       onRestoreReportRef.current?.({ attempted, unanchored, ...(moved.length > 0 ? { moved } : {}) });
     }
-  }, [findMathElementsForAnnotation, findTextInDOM, verifyRestoredContent]);
+  }, [codeMarks, findMathElementsForAnnotation, findTextInDOM, verifyRestoredContent]);
 
   const removeHighlight = useCallback((id: string) => {
+    codeMarks.removed(id);
     highlighterRef.current?.remove(id);
 
     const mathHighlights = containerRef.current?.querySelectorAll(
@@ -1872,38 +1794,27 @@ export function useAnnotationHighlighter({
     const manualHighlights = containerRef.current?.querySelectorAll(`[data-bind-id="${id}"]`);
     manualHighlights?.forEach(el => {
       if ((el as HTMLElement).dataset.mathAnnotation === 'true') return;
-      const parent = el.parentNode;
-      while (el.firstChild) {
-        parent?.insertBefore(el.firstChild, el);
-      }
-      el.remove();
+      unwrapMark(el);
     });
-  }, []);
+  }, [codeMarks]);
 
   const clearAllHighlights = useCallback(() => {
+    codeMarks.forgetAll();
     const mathHighlights = containerRef.current?.querySelectorAll('[data-math-annotation="true"]');
     mathHighlights?.forEach(clearMathAnnotationClass);
 
     const manualHighlights = containerRef.current?.querySelectorAll('[data-bind-id]');
     manualHighlights?.forEach(el => {
       if ((el as HTMLElement).dataset.mathAnnotation === 'true') return;
-      const parent = el.parentNode;
-      while (el.firstChild) {
-        parent?.insertBefore(el.firstChild, el);
-      }
-      el.remove();
+      unwrapMark(el);
     });
 
     const webHighlights = containerRef.current?.querySelectorAll('.annotation-highlight');
     webHighlights?.forEach(el => {
       if ((el as HTMLElement).dataset.mathAnnotation === 'true') return;
-      const parent = el.parentNode;
-      while (el.firstChild) {
-        parent?.insertBefore(el.firstChild, el);
-      }
-      el.remove();
+      unwrapMark(el);
     });
-  }, []);
+  }, [codeMarks]);
 
   // --- Effects ---
 
@@ -1956,15 +1867,16 @@ export function useAnnotationHighlighter({
 
     highlighter.on(Highlighter.event.REMOVE, ({ ids }: { ids: string[] }) => codeMarks.forget(ids));
     highlighter.on(Highlighter.event.CREATE, ({ sources, type }: { sources: any[]; type?: string }) => {
-      codeMarks.remember(highlighter, sources.map((created) => created?.id));
+      for (const created of sources) if (created?.id) codeMarks.painted(created.id, highlighter.getDoms(created.id) ?? []);
       if (type === 'from-store') return;
       // Store positions as if a host's `belowTitle` slot were not there, so
       // its contents never renumber a comment's parent element (identity
       // when the document has no slot). See utils/belowTitleSlot.
       // A selection in the opened table is stored against the inline table's same words (it is gone on reload).
       for (const created of sources) {
-        const startMeta = metaWithoutBelowTitle(containerRef.current, metaOutOfTablePopout(containerRef.current, created.startMeta), 'start');
-        const endMeta = metaWithoutBelowTitle(containerRef.current, metaOutOfTablePopout(containerRef.current, created.endMeta), 'end');
+        const placed = positionsInCode(containerRef.current, highlighter.getDoms(created.id) ?? [], created);
+        const startMeta = metaWithoutBelowTitle(containerRef.current, metaOutOfTablePopout(containerRef.current, placed.startMeta), 'start');
+        const endMeta = metaWithoutBelowTitle(containerRef.current, metaOutOfTablePopout(containerRef.current, placed.endMeta), 'end');
         if (startMeta !== created.startMeta) created.startMeta = startMeta;
         if (endMeta !== created.endMeta) created.endMeta = endMeta;
       }
@@ -2058,7 +1970,7 @@ export function useAnnotationHighlighter({
                 const range = document.createRange();
                 range.setStartBefore(first);
                 range.setEndAfter(last);
-                return markdownCopySourceFromRange(range, selectionText);
+                return richCopySourceFromRange(range, selectionText);
               },
               // The marks split at every text node: the touch toolbar goes
               // below all of them, not under the first.

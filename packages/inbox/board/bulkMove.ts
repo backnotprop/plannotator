@@ -112,7 +112,7 @@ export function bulkMoveRefusal(picks: readonly InboxCardWire[], machineNames: R
 /** The card a `card_not_found` answer names, among `cards`. */
 function goneCard(cards: readonly InboxCardWire[], cause: unknown): InboxCardWire | null {
   if (!(cause instanceof InboxApiError) || cause.code !== 'card_not_found') return null;
-  return cards.find((card) => cause.message.includes(card.id)) ?? null;
+  return cards.find((card) => cause.raw.includes(card.id)) ?? null;
 }
 
 /**
@@ -148,6 +148,13 @@ export function bulkMovePartial(
   if (gone && left.length === 1) return `${head} “${gone.title}” is no longer on the Board.`;
   if (gone) return `${head} ${left.length} did not: “${gone.title}” is no longer on the Board.${again}`;
   return `${head} ${left.length === 1 ? `“${left[0]!.title}” did not.` : `${left.length} did not.`}${again}`;
+}
+
+/** The cards that stayed where they are because their agents keep them, by name, each with why. */
+export function cardsStayed(stayed: readonly { card: InboxCardWire; why: string }[]): string {
+  const names = stayed.map(({ card }) => `“${card.title}”`);
+  const all = names.length < 2 ? names.join('') : `${names.slice(0, -1).join(', ')} and ${names.at(-1)}`;
+  return `${all} did not move. ${[...new Set(stayed.map(({ why }) => why))].join(' ')}`;
 }
 
 /** The toast after a bulk move, with Undo: "Moved to In review · 3 cards". `name`: the person's column's. */

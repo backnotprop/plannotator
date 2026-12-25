@@ -155,7 +155,7 @@ const launch = record<Launch>({
   from: record<Of<Launch, 'from'>>({ machine: needed(text), name: line }),
   rex: record<Of<Launch, 'rex'>>({ line: text, unavailable: flag, why: text, refused: flag, session: text, block: text, place: text }),
   t3: record<Of<Launch, 't3'>>({ unavailable: flag, refused: flag, why: text, declined: text, declined_effort: text, worktree: text }),
-  boat: flag, boat_branch: text, boat_from: record<Of<Launch, 'boat_from'>>({ commit: line, says: line }),
+  boat: flag, lost_sessions: texts, boat_branch: text, boat_from: record<Of<Launch, 'boat_from'>>({ commit: line, says: line }),
   orca: record<Of<Launch, 'orca'>>({ unavailable: flag, refused: flag, missing: flag, workspace: text }),
 });
 
@@ -190,6 +190,8 @@ const messageFields = record<InboxMessageWire>({
   ghost_of: text, reopened: texts, reopen_held_at: text, not_marked: texts, ack_of: text, ack_reaction: reaction, reask: texts, tidy: record<Message<'tidy'>>({ id: needed(text), wake: always(flag, false) }),
   agent_checked_seq: orNull(number), agent_checked_at: orNull(text), agent_checked_by: orNull(text),
   attachments: list(attachment), inline_images: list(record<Message<'inline_images'>[number]>({ ...attachmentRules, ref: needed(text), captured: text, captured_at: text })),
+  film_sizes: list(record<Message<'film_sizes'>[number]>({ ref: needed(text), width: needed(number), height: needed(number) })), approval_waits: flag, no_turn: texts,
+  recipient_tag: record<Message<'recipient_tag'>>({ host: words, session: needed(text), label: line }),
   combine_left: record<Message<'combine_left'>>({ open: list(record<Of<Message<'combine_left'>, 'open'>[number]>({ machine: line, subject: line })), files: texts }),
   live_sites: list(record<Message<'live_sites'>[number]>({ id: needed(text), url: needed(text), opened_by: always(text, 'agent'), opened_at: time, web: flag, framed: flag })),
   picture_it: record<Message<'picture_it'>>({ attachment_id: needed(text), title: line }),
@@ -227,7 +229,7 @@ const messageFields = record<InboxMessageWire>({
   })),
   tags: list(record<Tag>({
     host: words, session: needed(text), name: orNull(text), label: orNull(text), wakes: always(flag, false), delivery: orNull(delivery), deliver_now_at: orNull(text), deliver_now_by: orNull(text), wait_started_at: orNull(text), read_at: orNull(text),
-    joined: flag, handed_away: flag, machine: text, cloud_wake: orNull(cloudWake),
+    joined: flag, handed_away: flag, ended: flag, machine: text, cloud_wake: orNull(cloudWake),
   })),
   handoff: orNull(record<Message<'handoff'>>({
     from: nullable(record<Of<Message<'handoff'>, 'from'>>({ host: words, session: needed(text) })), as: record<Of<Message<'handoff'>, 'as'>>({ host: words, session: needed(text) }), label: orNull(text), at: time, settled_at: orNull(text), undone_at: orNull(text),

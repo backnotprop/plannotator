@@ -130,6 +130,7 @@ export function ForgeMedia({ layer, children }: { layer: InboxPull; children: Re
         <PullMediaViewer
           pullKey={key}
           item={open}
+          from={opener.current}
           onClose={() => {
             setOpen(null);
             opener.current?.focus({ preventScroll: true });

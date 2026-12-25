@@ -14,6 +14,8 @@ import { piInboxReminder, piReminderFollower } from "./inbox.ts";
 const RULES = "Ask me before you delete any file.";
 // The Inbox tool on for Pi (the reminder goes only with it).
 const config = { inboxTool: true, prompts: { inbox: { rules: RULES } } };
+// Oh My Pi's shell answers `plannotator inbox --help` with the plannotator tool's help, nothing about the Inbox.
+const OMP_LINE = inboxReminderText().replace("`plannotator inbox --help`", "`plannotator_inbox --help`");
 let root: string;
 let place: { env: Record<string, string>; homeDir: string };
 
@@ -43,13 +45,13 @@ test("the reminder switched off: none, rules or not", () => {
 test("Oh My Pi: Pi's note holds the rules, but OMP reads its own folder, so its reminder carries them", () => {
 	writeFileSync(join(root, "agent", "AGENTS.md"), `Mine.\n\n${inboxNoteBlockWith(RULES)}\n`);
 	expect(piInboxReminder(config, { env: {}, place })).toBe(inboxReminderText());
-	expect(piInboxReminder(config, { host: "oh-my-pi", env: {}, place })).toBe(`${inboxReminderText()}\n\n${INBOX_RULES_LEAD}\n${RULES}`);
+	expect(piInboxReminder(config, { host: "oh-my-pi", env: {}, place })).toBe(`${OMP_LINE}\n\n${INBOX_RULES_LEAD}\n${RULES}`);
 	expect(piInboxReminder({ ...config, inboxReminder: false }, { host: "oh-my-pi", env: {}, place })).toBeNull();
 });
 
 test("nothing set: the tool is on by default in Oh My Pi, so its reminder (with the rules) goes; Pi's stays off", () => {
 	const unset = { prompts: { inbox: { rules: RULES } } };
-	expect(piInboxReminder(unset, { host: "oh-my-pi", env: {}, place })).toBe(`${inboxReminderText()}\n\n${INBOX_RULES_LEAD}\n${RULES}`);
+	expect(piInboxReminder(unset, { host: "oh-my-pi", env: {}, place })).toBe(`${OMP_LINE}\n\n${INBOX_RULES_LEAD}\n${RULES}`);
 	expect(piInboxReminder(unset, { env: {}, place })).toBeNull();
 	// The person's own switch still decides in Oh My Pi.
 	expect(piInboxReminder({ ...unset, inboxTool: false }, { host: "oh-my-pi", env: {}, place })).toBeNull();

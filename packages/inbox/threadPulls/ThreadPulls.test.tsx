@@ -546,7 +546,7 @@ describe.skipIf(!hasDom)("the thread's button and its card", () => {
       await act(async () => threadPullsBus.emit(THREAD));
       await settle();
       const untrusted = popover()!.querySelector('[data-problem="tool.unsupported"]')!;
-      expect([untrusted.querySelector('[data-problem-command]'), untrusted.textContent!.includes('auth login'), !!untrusted.querySelector('[data-problem-retry]')]).toEqual([null, false, true]);
+      expect([!!untrusted.querySelector('[data-problem-command]'), untrusted.textContent!.includes('auth login'), !!untrusted.querySelector('[data-problem-retry]')]).toEqual([false, false, true]);
     } finally {
       if (clipboard) Object.defineProperty(navigator, 'clipboard', clipboard);
       else delete (navigator as { clipboard?: unknown }).clipboard;

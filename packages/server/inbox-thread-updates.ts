@@ -4,8 +4,14 @@ import type { InboxThread } from "@plannotator/core/inbox-types";
 // always gives the reader a complete thread. No message content survives here.
 type Snapshot = { stamp: string; hashes: string[] };
 
+/** Shared by every window and linked computer that reads here; one window keeps 30 (packages/inbox/data/client.ts). */
+const THREADS_REMEMBERED = 64;
+/** Messages of them all together: about 70 bytes each. */
+const MESSAGES_REMEMBERED = 50_000;
+
 export function createThreadUpdates() {
   const recent = new Map<string, Snapshot>();
+  let kept = 0;
 
   return <T extends { thread: InboxThread }>(read: T, known: string | null) => {
     const { thread_id: id, messages } = read.thread;
@@ -20,7 +26,12 @@ export function createThreadUpdates() {
     const next = same ? previous : { stamp: crypto.randomUUID(), hashes };
     recent.delete(id);
     recent.set(id, next);
-    if (recent.size > 8) recent.delete(recent.keys().next().value!);
+    kept += hashes.length - (previous?.hashes.length ?? 0);
+    while (recent.size > THREADS_REMEMBERED || (kept > MESSAGES_REMEMBERED && recent.size > 1)) {
+      const [oldest, { hashes: gone }] = recent.entries().next().value!;
+      recent.delete(oldest);
+      kept -= gone.length;
+    }
 
     if (!previous || known !== previous.stamp) return { ...read, message_stamp: next.stamp };
 

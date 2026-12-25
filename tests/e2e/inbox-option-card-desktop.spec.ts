@@ -26,7 +26,7 @@ import { spawnSync } from 'node:child_process';
 import { existsSync, mkdirSync, writeFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import { SimAgent, scratchProject } from '../../scripts/inbox-sim';
-import { openOptionInFileViewer } from './option-viewer';
+import { openInFileViewer, openOptionInFileViewer } from './option-viewer';
 import { inboxScratch, removeInboxScratch } from './inbox-scratch';
 import { NO_BROWSER } from '../helpers/no-browser';
 import { png } from './phone-touch';
@@ -305,6 +305,7 @@ test('a plain picture on a desktop keeps its Fit on the whole pane', async () =>
     const page = await context.newPage();
     await page.goto(`${url}#thread=${thread}`);
     await page.getByRole('button', { name: /plain\.png/ }).first().click();
+    await openInFileViewer(page);
     await pane(page).locator('[data-full-screen-toggle]').click();
     await expect(pane(page)).toHaveAttribute('data-full-view', '');
     await expect(pane(page).locator('[data-image-zoom]')).toBeVisible();

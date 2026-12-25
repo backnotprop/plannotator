@@ -304,7 +304,7 @@ export interface ReviewState {
   /** Viewable attachments harvested from the current hosted PR/MR context. */
   prArtifacts: readonly PRArtifact[];
   openPRArtifact: (artifactId: string) => void;
-  prArtifactFocus: { readonly id: string; readonly seq: number } | null;
+  prArtifactFocus: { readonly id: string; readonly seq: number; /** A comment on it was picked: it only plays. */ readonly comment?: boolean } | null;
   onPRArtifactFocusHandled: (seq: number) => void;
   isPRContextLoading: boolean;
   prContextError: string | null;

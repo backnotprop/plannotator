@@ -17,6 +17,7 @@ import { useProjectTags } from './useProjectTags';
 import { tagWrites } from './tagWrites';
 import { tagActivity } from './tagSort';
 import type { ProjectFolder } from './api';
+import { because } from './readCauses';
 
 const NO_PROJECTS: readonly ProjectFolder[] = [];
 
@@ -116,7 +117,7 @@ const [tagPatches, setTagPatches] = useState<ReadonlyMap<string, readonly string
     }
     if (on) setSidebarSectionOpen('tags', true);
     // A thread the list leaves out (archived) is not read again with it: its write stays drawn.
-    await refreshList(false).finally(() => {
+    because('own-act'); await refreshList(false).finally(() => {
       if (rowOf(threadId)) unpatch();
     });
     if (!undo) {
@@ -137,7 +138,7 @@ const [tagPatches, setTagPatches] = useState<ReadonlyMap<string, readonly string
     const outcomes = await eachRow(rows, (row) => inboxApi.setThreadTag(row.thread_id, tagWrite(tag, machineOf(row.thread_id), machines.self), on));
     const made = outcomes.filter((o) => o.ok).map((o) => o.row.thread_id);
     if (on && made.length > 0) setSidebarSectionOpen('tags', true);
-    await refreshList(false);
+    because('own-act'); await refreshList(false);
     if (!undo) {
       const refused = outcomes.find((o) => !o.ok);
       if (refused && !refused.ok) showError(refused.cause);
@@ -205,7 +206,7 @@ const [tagPatches, setTagPatches] = useState<ReadonlyMap<string, readonly string
         onCreate: async (name: string) => {
           const tag = await createTag(name);
           if (!tag) return null;
-          await refreshList(false);
+          because('own-act'); await refreshList(false);
           return tag.id;
         },
         onRename: async (tagId: string, name: string) => {
@@ -217,7 +218,7 @@ const [tagPatches, setTagPatches] = useState<ReadonlyMap<string, readonly string
             return false;
           }
           const { refused, held } = await across.change(tag, { op: 'rename', name });
-          await refreshList(false);
+          because('own-act'); await refreshList(false);
           if (refused) showError(refused);
           else if (held) showError(held);
           return !refused;
@@ -229,11 +230,11 @@ const [tagPatches, setTagPatches] = useState<ReadonlyMap<string, readonly string
     const { refused } = await across.change(tag, { op: 'delete' });
     if (refused) {
       showError(refused);
-      await refreshList(false);
+      because('own-act'); await refreshList(false);
       return;
     }
     tagGone(tag);
-    await refreshList(false);
+    because('own-act'); await refreshList(false);
     showToast({ icon: 'check', ...initiativeDeletedToast([tag]), onUndo: () => void undoDeleteTag(tag) });
   };
   const undoDeleteTag = async (tag: ListTag) => {
@@ -242,7 +243,7 @@ const [tagPatches, setTagPatches] = useState<ReadonlyMap<string, readonly string
     const { left, line, refused } = await across.restore([tag]);
     if (line) showToast({ icon: 'warn', wrap: true, lead: line, ...(left.length > 0 ? { onUndo: () => void undoDeleteTag(tag) } : {}) });
     else if (refused) showError(refused);
-    await refreshList(false);
+    because('own-act'); await refreshList(false);
   };
   // Tag colours (tagColours.ts): what this window just picked shows at once, until the list read after the write has
   // it; a colour being tried (the hue strip, a typed code) shows over it until it is kept or the menu closes.
@@ -281,7 +282,7 @@ const [tagPatches, setTagPatches] = useState<ReadonlyMap<string, readonly string
     setColourPreviews((current) => withEntry<string | null>(current, tag.id, undefined));
     setColourPatches((current) => withEntry(current, tag.id, look));
     const { refused, held } = await across.colour(tag, colour, at, kept);
-    await refreshList(false);
+    because('own-act'); await refreshList(false);
     setColourPatches((current) => (current.get(tag.id) === look ? withEntry<InboxTagLook>(current, tag.id, undefined) : current));
     if (refused) showError(refused);
     else if (held) showError(held);
@@ -308,7 +309,7 @@ const [tagPatches, setTagPatches] = useState<ReadonlyMap<string, readonly string
     async (on: boolean) => {
       setShowPatch(on);
       const { refused, held } = await showTagColoursAcross(on, new Date().toISOString(), machines);
-      await refreshList(false);
+      because('own-act'); await refreshList(false);
       setShowPatch(null);
       if (refused) showError(refused);
       else if (held) showError(held);
