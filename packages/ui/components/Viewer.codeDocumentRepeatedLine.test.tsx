@@ -227,6 +227,39 @@ describe.if(hasDom)('Viewer: a whole-file code document names the commented copy
   });
 });
 
+// A fence in a document is labelled with its whole span, so the order of the
+// entries is all that says which copy a comment is on.
+describe.if(hasDom)('Viewer: comments in one fence reach the agent in the order of the code', () => {
+  const FENCED = `# Flags\n\n\`\`\`yaml\n${YAML}\`\`\`\n`;
+
+  async function secondCopyThenTheKeyAboveIt() {
+    const blocks = parserModule!.parseMarkdownToBlocks(FENCED);
+    const fence = blocks.find((block) => block.type === 'code')!;
+    const { container, added } = await mountViewer(blocks, FENCED);
+    const code = () => container.querySelector(`[data-block-id="${fence.id}"] code`)!;
+    await selectAt(code(), YAML.lastIndexOf(QUOTE), QUOTE.length);
+    await comment('Turn this one off.');
+    await selectAt(code(), YAML.indexOf('b:'), 2);
+    await comment('Rename this key.');
+    expect(added.map((ann) => ann.startOffset)).toEqual([YAML.lastIndexOf(QUOTE), YAML.indexOf('b:')]);
+    return { blocks, added };
+  }
+  const inCodeOrder = (text: string) => {
+    expect(text).toContain('Turn this one off.');
+    expect(text.indexOf('Rename this key.')).toBeLessThan(text.indexOf('Turn this one off.'));
+  };
+
+  test('plan review and annotate', async () => {
+    const { blocks, added } = await secondCopyThenTheKeyAboveIt();
+    inCodeOrder(parserModule!.exportAnnotations(blocks, added));
+  });
+
+  test('an Inbox file', async () => {
+    const { blocks, added } = await secondCopyThenTheKeyAboveIt();
+    inCodeOrder(parserModule!.exportLinkedDocAnnotations(new Map([['docs/flags.md', { annotations: added, globalAttachments: [], blocks }]])));
+  });
+});
+
 // A draft saved while config files still rendered as markdown points at a
 // markdown block (`block-N`) with positions in that markdown DOM. Opened as a
 // code document, the comment must re-attach by its quote and be reported as

@@ -26,6 +26,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import type { InboxAnnotationRecord, InboxMessageWire } from '@plannotator/core/inbox-types';
 import { drawMermaidFencesWithMermaid } from '@plannotator/ui/test-setup/mermaidEngine';
+import { messageFeedback } from './attachments';
 import { SERVER_SCRIPT } from '../../tests/helpers/inbox-dom-server-script';
 
 // A stand-in Mermaid runtime draws here; Pele is DiagramBlock.engine.test.tsx's.
@@ -106,7 +107,7 @@ async function agentWrites(body = BODY, replyTo?: string): Promise<{ id: string;
 const DIAGRAM_BODY = ['The review flow as it runs today.', '', '```mermaid', 'flowchart LR', '  U([Reviewer]) --> D{Approve?}', '  D -->|Yes| M[(Merge)]', '  D -->|No| R[Revise]', '```', ''].join('\n');
 const DIAGRAM_D_LINE = 5;
 
-const TESTS = 7;
+const TESTS = 8;
 
 // The diagram is Chromium's own render of DIAGRAM_BODY's fence, through the host runtime slot (DiagramBlock.askAI.test.tsx's fixture).
 const FIXTURES = join(import.meta.dir, '..', 'ui', 'test-setup', 'fixtures', 'diagrams');
@@ -252,13 +253,13 @@ const messageBody = (id: string) => host!.querySelector<HTMLElement>(`[data-mess
 const toolbarButtons = () => [...document.querySelectorAll<HTMLButtonElement>('.annotation-toolbar button')].map((b) => b.getAttribute('aria-label') ?? b.title ?? b.textContent?.trim());
 const popoverBox = () => document.querySelector<HTMLTextAreaElement>('[data-comment-popover] textarea');
 
-/** Select `phrase` inside `scope` the way a drag does, and let the viewer hear the pointer go up. */
+/** Select the last `phrase` inside `scope` the way a drag does, and let the viewer hear the pointer go up. */
 async function select(scope: HTMLElement, phrase: string) {
   const walker = document.createTreeWalker(scope, NodeFilter.SHOW_TEXT);
   let node: Text | null = null;
   for (let n = walker.nextNode(); n; n = walker.nextNode()) if (n.textContent?.includes(phrase)) node = n as Text;
   if (!node) throw new Error(`"${phrase}" is not in the message`);
-  const at = node.textContent!.indexOf(phrase);
+  const at = node.textContent!.lastIndexOf(phrase);
   const range = document.createRange();
   range.setStart(node, at);
   range.setEnd(node, at + phrase.length);
@@ -351,6 +352,18 @@ test.skipIf(!hasDom)("words selected in an agent's message: the toolbar, the com
   expect(body).toMatch(new RegExp(`## Feedback on your message from .+ \\(${message.id}\\)`));
   expect(body).toContain('Feedback on: "two, four and eight seconds"');
   expect(body).toContain('> Cap the total wait too.');
+}, 30_000);
+
+test.skipIf(!hasDom)('comments in one code block reach the agent in the order of the code, one on the second copy of its words too', async () => {
+  const message = await agentWrites(['The limits:', '', '```ts', 'const card = { retries: 3 };', 'const bank = { retries: 5 };', '```'].join('\n'));
+  await renderApp(`#thread=${message.id}`);
+  await until(() => messageBody(message.id)?.querySelector('code') != null, 'the message');
+  await commentOn(message.id, 'retries', 'Banks need more.');
+  await commentOn(message.id, 'bank', 'Say which bank.');
+  await until(async () => (await pending(message.id)).length === 2, 'both saved');
+  const text = messageFeedback(await pending(message.id));
+  expect(text).toContain('Banks need more.');
+  expect(text.indexOf('Say which bank.')).toBeLessThan(text.indexOf('Banks need more.'));
 }, 30_000);
 
 test.skipIf(!hasDom)('👍 on selected words is a comment too; a reload draws the saved highlight again, and Remove in the chip takes it away', async () => {
