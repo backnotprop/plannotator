@@ -6,6 +6,7 @@ import { expect, test, type Browser, type Page } from './inbox-test';
 import { existsSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { SimAgent, scratchProject } from '../../scripts/inbox-sim';
+import { inboxEntryOf, mustSignalInbox } from '../helpers/inbox-process';
 import { rememberInboxOf, stopScratchInbox } from './inbox-scratch';
 import { base, binary, cli, computer, link, read, stateOf, stopComputers, type Computer } from './linked-computers';
 
@@ -205,4 +206,71 @@ for (const where of ['its own computer', 'a linked computer'] as const) {
     await expect(page.locator('[data-comment-not-saved]')).toHaveCount(0);
     await page.context().close();
   });
+
+  test(`${where}: a comment removed while no answer comes stays removed`, async ({ browser }) => {
+    const at = await thread(browser, on());
+    const { page, sent } = at;
+    await at.open();
+    const isSave = (url: URL) => url.pathname.endsWith(`/messages/${sent.message_id}/annotations`);
+    const isRemoval = (url: URL) => /\/annotations\/[^/]+\/remove$/.test(url.pathname);
+    await page.route(isSave, async (route) => {
+      await route.fetch();
+      await route.abort();
+    });
+    await page.route(isRemoval, (route) => route.abort());
+    await page.route((url) => url.pathname.endsWith(`/threads/${sent.thread_id}/attachments`), (route) => route.abort());
+    await comment(page, message(page, sent), 'Say why in the docs.');
+    await popover(page).press('ControlOrMeta+Enter');
+    await expect.poll(() => saved(sent), { timeout: 30_000 }).toEqual(['Say why in the docs.']);
+    await page.locator('section.ib-pane').getByText('1 comment', { exact: true }).click();
+    await page.locator('[data-comments-list]').getByRole('button', { name: 'Remove' }).click();
+    await expect(page.locator(`[data-message-id="${sent.message_id}"] mark.annotation-highlight`)).toHaveCount(0);
+    await page.waitForTimeout(1_000);
+    expect(await saved(sent)).toEqual(['Say why in the docs.']);
+    await page.unrouteAll();
+    await expect.poll(() => saved(sent), { timeout: 30_000 }).toEqual([]);
+    await at.open();
+    await page.waitForTimeout(1_500);
+    await expect(page.locator(`[data-message-id="${sent.message_id}"] mark.annotation-highlight`)).toHaveCount(0);
+    await page.context().close();
+  });
 }
+
+test('a Send pressed while its comment waits for a linked computer that stopped answering says the comment waits', async ({ browser }) => {
+  const at = await thread(browser, studio);
+  const { page, sent } = at;
+  await at.open();
+  if (!(await reply(page).isVisible())) await page.locator('section.ib-pane .ib-pfoot').getByRole('button', { name: 'Reply' }).click();
+  await reply(page).fill('Ship it on Friday.');
+  await comment(page, message(page, sent), 'Say why in the docs.');
+  const paused = await mustSignalInbox(inboxEntryOf(laptop.dataDir), laptop.root, 'SIGSTOP');
+  try {
+    await popover(page).press('ControlOrMeta+Enter');
+    await page.locator('section.ib-pane').getByRole('button', { name: 'Send', exact: true }).click();
+    await page.waitForTimeout(12_000);
+  } finally {
+    await mustSignalInbox(paused, laptop.root, 'SIGCONT');
+  }
+  await expect.poll(() => mine(sent), { timeout: 60_000 }).toEqual(['Ship it on Friday.']);
+  await expect(page.locator('section.ib-pane').getByText('1 comment waits for your next reply')).toBeVisible({ timeout: 30_000 });
+  await expect.poll(() => saved(sent), { timeout: 30_000 }).toEqual(['Say why in the docs.']);
+  await page.context().close();
+});
+
+test('why a comment was refused goes once Try again saves it', async ({ browser }) => {
+  const at = await thread(browser, laptop);
+  const { page, sent } = at;
+  await at.open();
+  const isSave = (url: URL) => url.pathname.endsWith(`/messages/${sent.message_id}/annotations`);
+  await page.route(isSave, (route) => route.fulfill({ status: 422, json: { code: 'validation_error', error: 'No room for this comment.' } }));
+  await comment(page, message(page, sent), 'Say why in the docs.');
+  await popover(page).press('ControlOrMeta+Enter');
+  const why = page.locator('section.ib-pane .ib-pfoot').getByText('No room for this comment.');
+  await expect(why).toBeVisible();
+  await page.unroute(isSave);
+  await page.locator('section.ib-pane').getByText('1 comment', { exact: true }).click();
+  await page.locator('[data-comment-try-again]').click();
+  await expect.poll(() => saved(sent), { timeout: 30_000 }).toEqual(['Say why in the docs.']);
+  await expect(why).toHaveCount(0);
+  await page.context().close();
+});

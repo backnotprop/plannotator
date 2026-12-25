@@ -197,7 +197,7 @@ import type { FullScreenComposerValue } from './FullScreenComposer';
 import type { ActionRow } from './ReplyAnswers';
 import { actionSavesPending, actionSavesSettled } from '../actionSaves';
 import { failedCommentWrite, noteLeftBehind, watchCommentWrites, withCommentWrites, withLeftBehind } from '../commentSaves';
-import { notSavedWords, editUnsaved, saveEdit, saveMessageComment, removeUnsaved, ownWrites, saveFirst, savedOnly, unsavedOf, useThreadComments, waitingWords } from '../unsavedComments';
+import { notSavedWords, editUnsaved, saveEdit, saveMessageComment, removeUnsaved, ownWrites, saveFirst, savedOnly, notRemoved, unsavedOf, useUnsavedLine, useThreadComments, waitingWords } from '../unsavedComments';
 import { createPickQueue, keepSavedQuestions } from '../pickQueue';
 import { draftAnswersOf, messageAnswersOf } from '../thread/draftAnswers';
 import { optionPick, optionSetOpener } from '../thread/optionSetOpener';
@@ -1335,7 +1335,7 @@ export function ThreadPane({ coordinatorChat = false, showSubagents, fileHost, f
       const line = `${machine?.name ?? 'That machine'} needs an update to delete words`;
       setError(line);
       setErrorUpdate({ for: line, machine: home });
-    } else footHeld.say(refused.cause, 'The comment was not saved.');
+    } else sayUnsaved(refused, footHeld.say);
     return refused.kept;
   };
   /** Something here takes annotations: an attached file, or a guided review's diffs. */
@@ -2353,6 +2353,7 @@ export function ThreadPane({ coordinatorChat = false, showSubagents, fileHost, f
   const outboxNow = useRef(outbox);
   outboxNow.current = outbox;
   const footHeld = useHeldWrite(setError, { entries: outboxAll, shown: outbox, machine, thread: thread.thread_id }); // a comment held for that machine: a status on the foot's line
+  const sayUnsaved = useUnsavedLine(records, setError);
   const machineNow = useRef(machine);
   machineNow.current = machine;
   const onToastNow = useRef(onToast);
@@ -3149,7 +3150,7 @@ export function ThreadPane({ coordinatorChat = false, showSubagents, fileHost, f
         fail(failed.remove ? 'The comment was not removed.' : 'The comment was not saved.');
         return;
       }
-      const pendingAnnotations = withCommentWrites(savedOnly(records), writes, current.thread_id);
+      const pendingAnnotations = notRemoved(withCommentWrites(savedOnly(records), writes, current.thread_id));
       const carries = words !== '' || pendingAnnotations.length > 0 || uploads.length > 0 || shipping !== null || !!handingTo; // a hand-off goes with no words too
       // One reply per session, its picks, skips and action items in the draft. The latest agent message rides
       // last only to carry the words, the annotations and the pasted files; with none, a target with nothing to

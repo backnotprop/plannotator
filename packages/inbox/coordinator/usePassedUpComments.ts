@@ -14,7 +14,7 @@ import { farMachine } from '../decisions/farThread';
 import { agentName, whenTime } from '../format';
 import { linkedMachineFacts, machineOf } from '../inboxUrl';
 import type { MessageBodyProps } from '../parts/MessageBody/types';
-import { notSavedWords, editUnsaved, removeUnsaved, saveEdit, saveMessageComment, useThreadComments, type ShownComment } from '../unsavedComments';
+import { notSavedWords, editUnsaved, removeUnsaved, saveEdit, saveMessageComment, useUnsavedLine, useThreadComments, type ShownComment } from '../unsavedComments';
 import { commentsWithQuestion } from './passedUpComments';
 import { choiceSetOfPicture } from '../optionSets';
 
@@ -57,6 +57,7 @@ export function usePassedUpComments({ thread, message, q, also, card, openFile }
   const [line, setLine] = useState<string | null>(null);
   const home = machineOf(thread.thread_id);
   const held = useHeldWrite(setLine, { machine: home ? farMachine(home) : null, thread: thread.thread_id, shown: [] });
+  const sayUnsaved = useUnsavedLine(records, setLine);
   const [list, setList] = useState<CommentsListAt | null>(null);
   const [editing, setEditing] = useState<CommentEdit | null>(null);
   const [revealed, setRevealed] = useState<string | null>(null);
@@ -73,7 +74,7 @@ export function usePassedUpComments({ thread, message, q, also, card, openFile }
     if (!refused) return true;
     const far = home ? linkedMachineFacts(home) : null;
     if (far && annotation.type === AnnotationType.DELETION && refused.cause.status === 422) setLine(`${far.name} needs an update to delete words`);
-    else held.say(refused.cause, 'The comment was not saved.');
+    else sayUnsaved(refused, held.say);
     return refused.kept;
   };
   const edit = async (record: InboxAnnotationRecord, text: string) => {

@@ -29,6 +29,7 @@ export type CommentPlace = Pick<CommentWay, 'thread' | 'attachment' | 'version' 
 export type ShownComment = InboxAnnotationRecord & { unsaved?: CommentWay['state']; why?: string; closed?: boolean };
 
 export const NOT_SAVED = 'The comment was not saved.';
+const REMOVE_AGAIN_MS = 5_000;
 const ALREADY_SENT = 'This comment was already sent.';
 
 const nameOf = (thread: string) => `thread:${thread}`;
@@ -109,6 +110,11 @@ async function send(one: Unsaved): Promise<unknown> {
   return null;
 }
 
+/** The removals that got no answer. Their comments stay off the screen and out of every Send meanwhile. */
+function removeAgain(thread: string): void {
+  for (const one of unsavedIn(thread)) if (one.way.gone && one.way.state === 'failed') void takeOff(one);
+}
+
 async function takeOff(one: Unsaved): Promise<void> {
   const { key: id } = keep(one, { state: 'saving', gone: true, again: false });
   flying.add(id);
@@ -121,6 +127,13 @@ async function takeOff(one: Unsaved): Promise<void> {
       heldAt.set(id, performance.now());
       keep(one, { state: 'held', gone: true, write: cause.outbox.key });
       answer(id, true);
+      return;
+    }
+    if (!(cause instanceof InboxApiError) || cause.status === 0 || cause.status >= 500) {
+      flying.delete(id);
+      keep(one, { state: 'failed', gone: true, again: false });
+      answer(id, true);
+      setTimeout(() => removeAgain(one.way.thread), REMOVE_AGAIN_MS);
       return;
     }
     const there = shownThreadFiles(one.way.thread)?.annotations.some((record) => record.id === id);
@@ -137,13 +150,13 @@ export function saveComment(place: CommentPlace, annotation: Annotation, edited 
 }
 
 /**
- * Save a comment on a message's words, as `saveComment`. Answers why its computer refused it, or that it is held for
- * it (`kept` false: the outbox has a held one, and a refused deletion has no words to keep), or null.
+ * Save a comment on a message's words, as `saveComment`. Answers why its computer refused it (`kept` false: a refused
+ * deletion has no words to keep), or that it is held for it, or null.
  */
 export async function saveMessageComment(thread: string, message: { id: string; created_at: string }, annotation: Annotation, edited = false): Promise<{ cause: InboxApiError; kept: boolean } | null> {
   const cause = await saveComment({ thread, message: message.id, messageAt: message.created_at, attachment: '', path: message.id, version: 'current' }, annotation, edited);
   if (!(cause instanceof InboxApiError) || cause.status >= 500) return null;
-  const kept = !(cause instanceof InboxHeldError) && annotation.type !== AnnotationType.DELETION;
+  const kept = cause instanceof InboxHeldError || annotation.type !== AnnotationType.DELETION;
   const one = find(annotation.id);
   if (one && !kept) forget(one);
   return { cause, kept };
@@ -184,7 +197,7 @@ export function takeFromBoxes(place: CommentPlace): void {
   if (outbox) settleHeld(place.thread, outbox);
 }
 
-/** The file viewer's red line for a comment not saved: it goes once none is. */
+/** A place's own red line for a comment not saved: it goes once none is. */
 export function useNotSavedLine(records: readonly ShownComment[], setLine: Dispatch<SetStateAction<string | null>>): (text: string) => void {
   const said = useRef<string | null>(null);
   const failed = records.some((record) => record.unsaved === 'failed');
@@ -194,6 +207,15 @@ export function useNotSavedLine(records: readonly ShownComment[], setLine: Dispa
   return (text) => {
     said.current = text;
     setLine(text);
+  };
+}
+
+/** What `saveMessageComment` answers, on the place's line: held as `say` has it, a refusal until no comment is unsaved. */
+export function useUnsavedLine(records: readonly ShownComment[], setLine: Dispatch<SetStateAction<string | null>>) {
+  const sayNotSaved = useNotSavedLine(records, setLine);
+  return ({ cause, kept }: { cause: InboxApiError; kept: boolean }, say: (cause: unknown, fallback: string) => unknown): void => {
+    if (kept && !(cause instanceof InboxHeldError)) sayNotSaved(cause.message);
+    else say(cause, NOT_SAVED);
   };
 }
 
@@ -254,17 +276,20 @@ export async function saveFirst(thread: string, goes: (records: readonly ShownCo
   return goes(unsavedOf(thread)).find((record) => record.unsaved === 'failed') ?? null;
 }
 
+/** Of `records`, those the person has not removed here: a removal still on its way, or tried again, counts. */
+export const notRemoved = <R extends { id: string }>(records: readonly R[]): R[] => records.filter((record) => !find(record.id)?.way.gone);
+
 /** Why such a comment stops a Send. */
 export const notSavedWords = (record: ShownComment): string => (record.closed ? ALREADY_SENT : NOT_SAVED);
 
 /**
  * The writes a Send judges by itself. A save this file made (`kept`), or one it made again after, is judged by
- * `saveFirst`; its removal only while the comment is still there.
+ * `saveFirst`; its removal only while the comment is still there and is not being removed again.
  */
 export const ownWrites = (writes: readonly CommentWrite[], thread: string): CommentWrite[] =>
   writes.filter((write, i) => {
     if (write.kind !== 'failed' || write.id === null) return true;
-    if (write.kept) return write.remove && !!shownThreadFiles(thread)?.annotations.some((record) => record.id === write.id);
+    if (write.kept) return write.remove && !find(write.id)?.way.gone && !!shownThreadFiles(thread)?.annotations.some((record) => record.id === write.id);
     return !writes.slice(i + 1).some((next) => next.kind === 'failed' && next.kept && next.id === write.id);
   });
 
@@ -311,9 +336,10 @@ export function useThreadComments(thread: string, saved: readonly InboxAnnotatio
   // One whose save got no answer had landed: the thread's own read has it.
   useEffect(() => {
     for (const one of unsavedIn(thread)) {
-      if (one.way.state === 'failed' && saved.some((record) => record.id === one.key && sameComment(annotationOf(record), one.annotation))) forget(one);
+      if (one.way.state === 'failed' && !one.way.gone && saved.some((record) => record.id === one.key && sameComment(annotationOf(record), one.annotation))) forget(one);
     }
   }, [thread, saved, version]);
+  useEffect(() => removeAgain(thread), [thread, saved]);
   return useMemo(() => withUnsaved(thread, saved), [thread, saved, version]); // eslint-disable-line react-hooks/exhaustive-deps
 }
 
