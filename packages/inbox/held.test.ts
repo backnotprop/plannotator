@@ -264,6 +264,19 @@ test('an archive undone on another computer: the row that left the open list is 
   expect(read(sections(at('c', '2026-12-25T10:09:00Z', 'agent'), a, b))).toEqual(['a b', 1]);
 });
 
+test("a New message the person sent in another window or on a linked computer is in the open list at once; an agent's new thread waits", () => {
+  const a = row('a', 'harbor', '2026-12-25T10:00:00Z', 'agent');
+  const mine = row('mine', 'harbor', '2026-12-25T10:05:00Z', 'person');
+  const theirs = row('theirs', 'harbor', '2026-12-25T10:06:00Z', 'agent');
+  const answered = { ...row('answered', 'harbor', '2026-12-25T10:07:00Z', 'agent'), last_agent_at: '2026-12-25T10:07:00Z', sent: null } as InboxListRow;
+  const asleep = { ...row('asleep', 'harbor', '2026-12-25T10:04:00Z', 'person'), snoozed: { until: '2026-12-26T10:00:00Z' } } as InboxListRow;
+  const shown = sections(a);
+  const latest = sections(answered, theirs, mine, asleep, a);
+  const next = shownAfter(shown, latest, { adopt: false, keep: null, open: null, ...createLeftRows().read(shown, latest, null) });
+  expect(next[0]!.threads.map((r) => r.thread_id)).toEqual(['mine', 'a']);
+  expect(heldNotice(next, latest).count).toBe(2);
+});
+
 describe('goneRows', () => {
   // The failure this guards: a thread archived in another window, on the phone or by its agent stayed on screen
   // here until the list settled; or the open thread's row vanished under the reader.
