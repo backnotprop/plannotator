@@ -492,9 +492,8 @@ test.skipIf(!hasDom)('a record the list held already has reads no list; a newer 
   const real = (JSON.parse((await loopback(threadRoute())).text) as { thread: { messages: { id: string }[] } }).thread.messages[0]!;
   const message = (at: number) => ({ seq: at, kind: 'message', id: real.id, thread_id: world.waiting, message: real });
   frame('record', message(cursor));
-  await until(() => count(threadRoute()) > 0, "the open thread's read");
-  await wait(200);
-  expect(count('/api/inbox/threads')).toBe(0);
+  await wait(1_000);
+  expect([count('/api/inbox/threads'), count(threadRoute())]).toEqual([0, 0]);
 
   const far = `ibx_01K${'0'.repeat(22)}M`;
   const machines = (at: number) => ({
