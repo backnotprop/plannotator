@@ -196,7 +196,7 @@ function prefersReducedMotion(): boolean {
  * ease over 180 ms unless the reader prefers reduced motion; gestures never
  * animate.
  *
- * Host seams (all optional; the lightbox passes none of them): `fitAxis`
+ * Host seams (all optional; the lightbox passes only `fitAxis`): `fitAxis`
  * (Fit fills the width or height, the smallest scale stays the whole
  * image), `padding` (Fit leaves that many pixels on every side), `overlay`
  * (drawn over the image in the same transform, e.g. a marked-up copy, so it
