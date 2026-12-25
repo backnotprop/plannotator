@@ -2630,8 +2630,8 @@ export const isQuestionAnswered = (answer: QuestionAnswer): boolean =>
 
 /**
  * The unread fields a save of this answer leaves as stored: all but those the person has written since. A choice, Other
- * or words write the whole pick (on a pick-any question only their own part), a skip everything but the note; files are
- * added to the stored ones.
+ * or words write the whole pick (where several choices may be picked, each writes only itself), a skip everything but the
+ * note; files are added to the stored ones.
  */
 export const answerKeeps = (answer: QuestionAnswer): QuestionAnswerField[] => {
   if (!answer.unread) return [];
