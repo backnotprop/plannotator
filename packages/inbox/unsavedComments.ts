@@ -11,6 +11,7 @@
 import { useEffect, useMemo, useRef, useSyncExternalStore, type Dispatch, type SetStateAction } from 'react';
 import { AnnotationType, type Annotation } from '@plannotator/ui/types';
 import type { InboxAnnotationRecord } from '@plannotator/core/inbox-types';
+import { SERVER_SESSION_MISMATCH_CODE } from '@plannotator/core/server-session';
 import { idsIn, inboxApi, InboxApiError, InboxHeldError, type OutboxView } from './api';
 import type { CommentWrite } from './commentSaves';
 import { annotationOf } from './attachments';
@@ -60,6 +61,8 @@ const answer = (id: string, gone: boolean) => {
 };
 /** Of a refusal, as it was thrown or as the outbox keeps it. */
 const isClosed = (cause: unknown) => (cause as { code?: unknown } | null | undefined)?.code === 'annotation_closed';
+/** Nothing said about the comment itself: no answer, a failing server, or one restarted under the page (it refuses every write until the page follows). */
+const unanswered = (cause: unknown) => !(cause instanceof InboxApiError) || cause.status === 0 || cause.status >= 500 || cause.code === SERVER_SESSION_MISMATCH_CODE;
 const whyOf = (cause: unknown) => (cause instanceof InboxApiError ? cause.message : NOT_SAVED);
 
 /** What the person did while the write that just ended was on its way. True when there was something. */
@@ -115,6 +118,15 @@ function removeAgain(thread: string): void {
   for (const one of unsavedIn(thread)) if (one.way.gone && one.way.state === 'failed') void takeOff(one);
 }
 
+const removing = new Map<string, ReturnType<typeof setTimeout>>();
+function removeLater(thread: string): void {
+  if (removing.has(thread)) return;
+  removing.set(thread, setTimeout(() => {
+    removing.delete(thread);
+    removeAgain(thread);
+  }, REMOVE_AGAIN_MS));
+}
+
 async function takeOff(one: Unsaved): Promise<void> {
   const { key: id } = keep(one, { state: 'saving', gone: true, again: false });
   flying.add(id);
@@ -129,15 +141,14 @@ async function takeOff(one: Unsaved): Promise<void> {
       answer(id, true);
       return;
     }
-    if (!(cause instanceof InboxApiError) || cause.status === 0 || cause.status >= 500) {
+    if (unanswered(cause)) {
       flying.delete(id);
       keep(one, { state: 'failed', gone: true, again: false });
       answer(id, true);
-      setTimeout(() => removeAgain(one.way.thread), REMOVE_AGAIN_MS);
+      removeLater(one.way.thread);
       return;
     }
-    const there = shownThreadFiles(one.way.thread)?.annotations.some((record) => record.id === id);
-    gone = !there || isClosed(cause) || (cause instanceof InboxApiError && cause.code === 'annotation_not_found');
+    gone = isClosed(cause) || (cause instanceof InboxApiError && cause.code === 'annotation_not_found');
   }
   flying.delete(id);
   if (gone) dropShownRecord(one.way.thread, id);
@@ -156,7 +167,7 @@ export function saveComment(place: CommentPlace, annotation: Annotation, edited 
 export async function saveMessageComment(thread: string, message: { id: string; created_at: string }, annotation: Annotation, edited = false): Promise<{ cause: InboxApiError; kept: boolean } | null> {
   const cause = await saveComment({ thread, message: message.id, messageAt: message.created_at, attachment: '', path: message.id, version: 'current' }, annotation, edited);
   if (!(cause instanceof InboxApiError) || cause.status >= 500) return null;
-  const kept = cause instanceof InboxHeldError || annotation.type !== AnnotationType.DELETION;
+  const kept = cause instanceof InboxHeldError || unanswered(cause) || annotation.type !== AnnotationType.DELETION;
   const one = find(annotation.id);
   if (one && !kept) forget(one);
   return { cause, kept };
@@ -278,6 +289,13 @@ export async function saveFirst(thread: string, goes: (records: readonly ShownCo
 
 /** Of `records`, those the person has not removed here: a removal still on its way, or tried again, counts. */
 export const notRemoved = <R extends { id: string }>(records: readonly R[]): R[] => records.filter((record) => !find(record.id)?.way.gone);
+
+/** How many of the thread's comments its computer still has though the person removed them here. */
+export async function removedStillThere(thread: string): Promise<number> {
+  if (!unsavedIn(thread).some((one) => one.way.gone)) return 0;
+  const there = (await inboxApi.attachments(thread).catch(() => null))?.annotations ?? [];
+  return there.length - notRemoved(there).length;
+}
 
 /** Why such a comment stops a Send. */
 export const notSavedWords = (record: ShownComment): string => (record.closed ? ALREADY_SENT : NOT_SAVED);

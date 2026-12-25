@@ -228,7 +228,10 @@ for (const where of ['its own computer', 'a linked computer'] as const) {
     await page.waitForTimeout(1_000);
     expect(await saved(sent)).toEqual(['Say why in the docs.']);
     await page.unrouteAll();
+    let refused = 0;
+    await page.route(isRemoval, (route) => (refused++ === 0 ? route.fulfill({ status: 409, json: { code: 'session_mismatch', error: 'The Inbox restarted.' } }) : route.continue()));
     await expect.poll(() => saved(sent), { timeout: 30_000 }).toEqual([]);
+    expect(refused).toBeGreaterThan(1);
     await at.open();
     await page.waitForTimeout(1_500);
     await expect(page.locator(`[data-message-id="${sent.message_id}"] mark.annotation-highlight`)).toHaveCount(0);
