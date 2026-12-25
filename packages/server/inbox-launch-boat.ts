@@ -18,7 +18,7 @@ import type { InboxCloudFacts, InboxLaunchRecord } from "@plannotator/core/inbox
 import { writeAgentFileAtomic } from "./agent-files";
 import { boatFolderSwap } from "./inbox-boat-paths";
 import type { BoatFleet } from "./inbox-boat-fleet";
-import { boatCall, BoatError, BoatLineError, boatMachine } from "./inbox-boat-machine";
+import { boatCall, BoatError, BoatLineError, boatMachine, BoatNotLinked, boatUnlinked } from "./inbox-boat-machine";
 import { attachBoatProcess, boatChannels, endBoatProcesses, startBoatProcess, type BoatCalls, type BoatProcess, type BoatProcessEvents, type BoatProcessRef } from "./inbox-boat-process";
 import type { LaunchChild } from "./inbox-launch-host";
 import type { BoatFiles } from "./inbox-launch-boat-files";
@@ -139,11 +139,10 @@ export interface LaunchBoat {
   close(): void;
 }
 
-/** Nothing can be done for a launch until the account that has its machine is linked. */
-export class BoatNotLinked extends Error {}
+export { BoatNotLinked };
 
 /** A start on boat that fails the same way until the person does something: no account or another one, its key refused, its credit gone. */
-export const boatStartLasts = (error: unknown): boolean => error instanceof BoatNotLinked || (error instanceof BoatError && (error.status === 401 || error.status === 402));
+export const boatStartLasts = (error: unknown): boolean => error instanceof BoatNotLinked || boatUnlinked(error) || (error instanceof BoatError && (error.status === 401 || error.status === 402));
 
 export function createLaunchBoat(options: {
   calls: BoatCalls;

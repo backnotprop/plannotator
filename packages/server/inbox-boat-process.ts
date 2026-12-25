@@ -17,7 +17,7 @@
  * what `stderr` hears and handed to `channel` whole, at whatever place in the stream they come.
  */
 import { randomBytes } from "node:crypto";
-import { BoatError, BoatLineError, boatCall, type BoatFetch } from "./inbox-boat-machine";
+import { BoatError, BoatLineError, boatCall, boatUnlinked, type BoatFetch } from "./inbox-boat-machine";
 import type { BoatStreams } from "./inbox-boat-streams";
 
 const DIR = "$HOME/.plannotator/proc";
@@ -368,7 +368,7 @@ export function attachBoatProcess(calls: BoatCalls, from: BoatProcessRef, on: Bo
         state = (await boatCall(calls.fetch, calls.key, "GET", `/sandboxes/${ref.machine}`)).sandbox?.state ?? "";
         break;
       } catch (error) {
-        if (error instanceof BoatError && error.status === 404) return "gone";
+        if (boatUnlinked(error) || (error instanceof BoatError && error.status === 404)) return "gone";
         await pause(error, tries);
       }
     }
@@ -460,6 +460,7 @@ export function attachBoatProcess(calls: BoatCalls, from: BoatProcessRef, on: Bo
         return;
       } catch (error) {
         if (refused(error) && (await up().catch(() => "up")) === "woke") continue;
+        if (boatUnlinked(error)) gone();
         if (over) throw ENDED();
         // Nothing the same write sent again could change.
         if (!(error instanceof BoatLineError) && !(error instanceof BoatError && (error.status >= 500 || [401, 402, 403, 404, 408, 409, 429].includes(error.status)))) throw error;
@@ -474,6 +475,7 @@ export function attachBoatProcess(calls: BoatCalls, from: BoatProcessRef, on: Bo
         await boatCall(calls.fetch, calls.key, "DELETE", `${base}/${ref.id}`);
         return hear();
       } catch (error) {
+        if (boatUnlinked(error)) return gone();
         // Asleep it is not woken to be ended: whoever wakes the machine ends it first (inbox-launch-boat.ts).
         if (refused(error) && ((error as BoatError).status === 404 || (await machineIs()) !== "up")) return gone();
         await pause(error, tries);

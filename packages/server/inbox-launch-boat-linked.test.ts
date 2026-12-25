@@ -169,9 +169,10 @@ test("boat unlinked: nothing uses the old key, no clock tries it, and linked aga
   t.clock.ahead += 3 * 60 * 60_000;
   for (let j = 0; j < 20; j++) t.look(), await Bun.sleep(30);
   expect(t.auths.length).toBe(used);
-  key = "boat_first_key";
+  key = "boat_renewed_key";
   t.launch.boatLinkedNow();
   await t.said("WAITS2");
+  expect(t.auths.slice(used).filter((auth) => auth.endsWith("boat_first_key"))).toEqual([]);
 }, 60_000);
 
 test("a start boat holds back reads as starting past the minute to connect, and answers once boat lets it through", async () => {
