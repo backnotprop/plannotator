@@ -254,7 +254,8 @@ test.beforeAll(async ({ browser }: { browser: Browser }) => {
   const context = await browser.newContext({ viewport: WIDE, deviceScaleFactor: 2, colorScheme: 'light' });
   await context.grantPermissions(['clipboard-read', 'clipboard-write', 'notifications'], { origin: new URL(world.url).origin });
   const page = await context.newPage();
-  page.on('pageerror', (error) => world.errors.push(error.message));
+  // WebKit reports what a reload cuts off as these two: not an error of the page.
+  page.on('pageerror', (error) => void (/due to access control checks|^Importing a module script failed/.test(error.message) || world.errors.push(error.message)));
   world.context = context;
   world.page = page;
 });
