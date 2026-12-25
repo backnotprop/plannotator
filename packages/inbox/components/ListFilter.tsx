@@ -502,7 +502,7 @@ function FilterMenu({
  * list all but the Tag picks: they stepped aside there and come back on Inbox.
  */
 export function clearedFrom(filter: ListFilter, scoped: boolean, tagScoped = false): ListFilter {
-  const kept = filter.priority ? { ...NO_LIST_FILTER, priority: true } : NO_LIST_FILTER;
+  const kept = filter.priority ? { ...NO_LIST_FILTER, priority: true, viewIn: filter.viewIn } : NO_LIST_FILTER;
   if (!scoped && !tagScoped) return kept;
   return { ...kept, ...(scoped ? { projects: filter.projects } : {}), ...(tagScoped ? { tags: filter.tags } : {}) };
 }

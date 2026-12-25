@@ -1,8 +1,8 @@
 /**
  * The list's three views as one choice (approval "inbox-list-view-switch", 2026-12-04): Recent activity
- * (listRecentView.ts), Not seen (the filter's `notSeen`, listFilter.ts, remembered across reloads in its cookie as
- * before) and Last sent (listSentView.ts; both still end at a reload). Turning one on turns the other two off; picking
- * the one that is on goes back to the whole list.
+ * (listRecentView.ts), Not seen (the filter's `notSeen`, listFilter.ts) and Last sent (listSentView.ts). Turning one on
+ * turns the others off; picking the one that is on goes back to the whole list. Every one, Priority too, ends at a reload
+ * and on leaving the list it was turned on in, so a list always opens on New.
  *
  * Switched from three places, all through `switchListView`: the funnel's hover list (components/ViewPeekMenu.tsx), the
  * chips above the list (components/ViewSwitchBar.tsx; Last sent's only while it is on) and the filter menu's rows
@@ -11,7 +11,7 @@
 import { useSyncExternalStore } from 'react';
 import { storage } from '@plannotator/ui/utils/storage';
 import type { ListFilterSource } from './components/ListFilter';
-import { appliedFilter, countWhere, rowNotSeen } from './listFilter';
+import { appliedFilter, countWhere, rowNotSeen, withoutView } from './listFilter';
 import { withLiveTagPicks } from './listFilterTags';
 import { routineIdsOf, useRoutineThreads } from './listFilterRoutines';
 import { leaveRecentView, showRecentView, useRecentView } from './listRecentView';
@@ -28,7 +28,7 @@ export const LIST_VIEWS: { key: ListViewKey; label: string; short: string; icon:
   { key: 'notSeen', label: 'Not seen', short: 'Not seen', icon: 'envelope' },
   { key: 'sent', label: 'Last sent', short: 'Sent', icon: 'send' },
 ];
-/** Priority (priorityView/): what agents ranked. Remembered in the filter's cookie, as Not seen is. */
+/** Priority (priorityView/): what agents ranked. In the filter on this page, as Not seen is; never in its cookie. */
 export const PRIORITY_LABEL = 'Priority';
 
 /** Which views are on in this list. */
@@ -41,7 +41,7 @@ export const anyViewOn = (on: ViewsOn): boolean => on.recent || on.notSeen || on
 
 /**
  * How many times Not seen has been switched on on this page: its live region speaks once per turn
- * (components/ListViewSaid.tsx), never for a Not seen read back from the cookie as the page loads.
+ * (components/ListViewSaid.tsx).
  */
 let notSeenTurns = 0;
 const listeners = new Set<() => void>();
@@ -64,8 +64,8 @@ export function switchListView(key: ListViewKey | null, source: ListFilterSource
   if (next !== 'recent') leaveRecentView();
   if (next !== 'sent') leaveSentView();
   if ((next === 'notSeen') !== source.filter.notSeen || (next === 'priority') !== (source.filter.priority === true)) {
-    const { priority: _, ...rest } = source.filter;
-    source.onChange({ ...rest, notSeen: next === 'notSeen', ...(next === 'priority' ? { priority: true } : {}) });
+    const rest = withoutView(source.filter);
+    source.onChange(next === 'notSeen' ? { ...rest, notSeen: true, viewIn: place } : next === 'priority' ? { ...rest, priority: true, viewIn: place } : rest);
   }
   if (next === 'notSeen') {
     notSeenTurns += 1;

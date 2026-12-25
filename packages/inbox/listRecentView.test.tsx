@@ -35,7 +35,7 @@ const { SidebarCustomizer } = (hasDom ? await import('./components/SidebarCustom
 const { drawnSidebarItems } = await import('./sidebarItems');
 const { openSidebarCustomizer, resetSidebarLayoutForTests } = await import('./sidebarLayout');
 const { listGroups } = await import('./held');
-const { LIST_FILTER_COOKIE, NO_LIST_FILTER, resetListFilterForTests } = await import('./listFilter');
+const { LIST_FILTER_COOKIE, resetListFilterForTests } = await import('./listFilter');
 const { resetRecentViewForTests } = await import('./listRecentView');
 const { resetActedHereForTests } = await import('./listFilterRecent');
 const { resetRecentActsForTests } = await import('./recentActs');
@@ -303,13 +303,13 @@ describe.skipIf(!hasDom)('Recent activity is a view, not a filter', () => {
     expect(rowIds().sort()).toEqual(['t-fern', 't-harbor', 't-ledger', 't-old']);
   });
 
-  test('a saved Not seen beside it comes back as the Not seen view: its rows, the bar with Not seen on (the way out), the colour and no badge', () => {
+  test('a saved Not seen beside it is ignored too: the whole list, New lit, the funnel at rest', () => {
     stored.set(LIST_FILTER_COOKIE, JSON.stringify({ notSeen: true, recent: true }));
     draw();
-    expect(bar()?.querySelector('[aria-pressed="true"]')?.getAttribute('data-view-switch-to')).toBe('notSeen');
-    expect(badge()).toBeNull();
-    expect(funnel().hasAttribute('data-set')).toBe(true);
-    expect(rowIds()).toEqual(['t-fern', 't-harbor']);
+    expect(bar()).toBeNull();
+    expect($('[data-view-switch-new]')!.getAttribute('aria-pressed')).toBe('true');
+    expect(funnel().hasAttribute('data-set')).toBe(false);
+    expect(rowIds().sort()).toEqual(['t-fern', 't-harbor', 't-ledger', 't-old']);
   });
 
   test('it holds while a thread opens and closes; leaving the list for another place ends it, and coming back finds it off', async () => {
@@ -347,7 +347,7 @@ describe.skipIf(!hasDom)('Recent activity is a view, not a filter', () => {
     expect(rowIds()).toEqual(['t-harbor']);
     expect(badge()).toBe('2');
     expect(bar()).not.toBeNull();
-    expect(JSON.parse(stored.get(LIST_FILTER_COOKIE)!)).toEqual({ ...NO_LIST_FILTER, projects: ['prj_fern-api', 'prj_harbor'] });
+    expect(JSON.parse(stored.get(LIST_FILTER_COOKIE)!)).toEqual({ projects: ['prj_fern-api', 'prj_harbor'], updated: null, agents: [], pulls: [], tags: [], routines: [] });
     await act(async () => $('[data-view-switch-to][aria-pressed="true"]')!.click());
     expect(rowIds()).toEqual(['t-fern', 't-harbor']);
     expect(badge()).toBe('2');
