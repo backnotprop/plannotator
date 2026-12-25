@@ -586,11 +586,10 @@ test.skipIf(!hasDom)('the thread chip follows the message until typed in; typed,
   expect(dialog()!.querySelector('[data-compose-thread-row] .ib-cp-tol')!.textContent).toBe('Thread');
   expect(dialog()!.querySelector('[data-compose-subject]')).toBeNull();
 
-  // It follows the message, a short name, live, marked "auto" (seen, and heard through aria-describedby).
+  // It follows the message, a short name, live, marked as following (muted, and heard through aria-describedby).
   type('can you fix the paste bug in the reply box');
   await until(() => chipInput().value === 'Paste bug', 'the chip named from the message');
   expect(chip().hasAttribute('data-auto')).toBe(true);
-  expect(chip().querySelector('.ib-cp-tname-auto')?.textContent).toBe('auto');
   const described = () => chipInput().getAttribute('aria-describedby')!.split(' ').map((id) => document.getElementById(id)?.textContent).join(' ');
   expect(described()).toContain('Named from your message until you type here.');
   expect(chipInput().hasAttribute('title')).toBe(false);
