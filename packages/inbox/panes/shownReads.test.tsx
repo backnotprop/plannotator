@@ -14,7 +14,8 @@
 import { afterEach, describe, expect, jest, test } from 'bun:test';
 import { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
-import { QueryClient } from '@tanstack/react-query';
+import { QueryClient, QueryObserver } from '@tanstack/react-query';
+import { inboxKeys } from '../data/keys';
 import type { InboxListRow, InboxMessageWire, InboxRun, InboxThread } from '@plannotator/core/inbox-types';
 import type { ListModel, ThreadModel } from '../api';
 import { putThread, readMark, staleThread } from '../data/queries/thread';
@@ -282,6 +283,7 @@ describe.skipIf(!hasDom)('reads that follow every thread on screen', () => {
   test('a stale copy of either thread on screen is read after the wait; one no pane shows is not', async () => {
     const w = await mountTwo('thr_a', 'thr_b', listOf('thr_a', 'thr_b'));
     putThread(w.client, 'thr_z', { serverSession: 's', cursor: 1, thread: threadOf('thr_z') });
+    for (const id of ['thr_a', 'thr_b']) new QueryObserver(w.client, { queryKey: inboxKeys.thread(id), enabled: false }).subscribe(() => {});
     jest.useFakeTimers();
     staleThread(w.client, 'thr_z');
     staleThread(w.client, 'thr_b');
@@ -378,6 +380,7 @@ describe.skipIf(!hasDom)('without the switch, the open thread is read as main re
     await settle(() => w.shown().afterRecords(newRecordBatch(), Promise.resolve(listOf())));
     expect(w.asked).toEqual(['thr_a']);
     w.asked.length = 0;
+    new QueryObserver(w.client, { queryKey: inboxKeys.thread('thr_a'), enabled: false }).subscribe(() => {});
     jest.useFakeTimers();
     staleThread(w.client, 'thr_a');
     await settle(() => jest.advanceTimersByTime(STALE_OPEN_MS));
