@@ -1062,7 +1062,7 @@ test('a window with its own stream (no Web Locks): the same watch reopens it fro
   const got: number[] = [];
   const events = { catchUps: 0, live: [] as boolean[] };
   const frame = (name: InboxEventFrame['name'], seq?: number): InboxEventFrame =>
-    seq === undefined ? { name, data: '{}', id: null } : { name, id: String(seq), data: JSON.stringify({ seq, kind: 'message', id: `m${seq}`, message: {} }) };
+    seq === undefined ? { name, data: '{}', id: null } : { name, id: String(seq), data: JSON.stringify({ seq, kind: 'message', id: `m${seq}`, message: { id: `m${seq}` } }) };
   const unsubscribe = subscribeOwnInboxEvents(
     0,
     { onRecord: (event) => event && got.push(event.seq), onStatus: () => {}, onCatchUp: () => (events.catchUps += 1), onLive: (live) => events.live.push(live) },

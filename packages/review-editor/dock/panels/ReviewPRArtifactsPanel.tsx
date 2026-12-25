@@ -809,7 +809,12 @@ export const ReviewPRArtifactsPanel: React.FC<IDockviewPanelProps> = () => {
       selected.provenance.authorLogin,
       selected.sourceMarkdown,
       text,
-      { id, artifact: meta },
+      {
+        id,
+        // The source falls back to the PR's own link when the comment has none.
+        commentUrl: meta.sourceUrl === prMetadata.url ? undefined : meta.sourceUrl,
+        artifact: meta,
+      },
     );
   };
 

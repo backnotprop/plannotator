@@ -13,6 +13,7 @@ import { TryPrototypeTab } from '../../components/prototypeOptions';
 import { prototypePageCount } from '../../prototypes';
 import type { MessageBodyProps } from './types';
 import { useAcceptedUndo } from '../../useAcceptedUndo';
+import { isQuestionAnswerEmpty } from '@plannotator/core/question-block';
 import { ARCHIVE_CLOSED_STATUS, closedByArchive } from '../../fileQuestions';
 import { endedWithoutAnswer } from '../endedElsewhere';
 
@@ -168,8 +169,11 @@ export function useQuestionCards({
       const ended = endedOf(question);
       if ((movedThread || wire?.stand_in?.settled) && closedByArchive(wire)) return { ...ARCHIVE_CLOSED_STATUS, ended };
       if (ended) return { label: 'Skipped', tone: 'skip' as const, mark: 'skipped' as const, ended };
-      if (status !== 'answered' && status !== 'skipped') return undefined;
-      return wire && (wire.state === 'open' || wire.state === 'picked') ? NOT_SENT_STATUS : undefined;
+      // Answered, with nothing of the answer that reads (threadReadable.ts): never "Open".
+      const answered = status === 'answered' || status === 'skipped' || (wire?.state !== 'open' && !!wire?.answer && (!!wire.answer.unread || isQuestionAnswerEmpty(wire.answer)));
+      if (!answered || !wire) return undefined;
+      if (wire.state === 'open' || wire.state === 'picked') return NOT_SENT_STATUS;
+      return status === 'answered' || status === 'skipped' ? undefined : { label: 'Answered', tone: 'ok' as const, mark: 'answered' as const };
     },
     [message.questions, movedThread],
   );

@@ -43,7 +43,7 @@ export async function sendOverSameAnswers<T>(
       const now = find(latest, id, q.key);
       const was = find(shown, id, q.key);
       if (!now || !was || now.state !== 'picked' || !sameAnswer(now.answer, was.answer)) throw cause;
-      fresh.push({ ...q, revision: now.revision });
+      fresh.push({ ...q, revision: now.answer?.unread?.includes('revision') ? null : now.revision });
     }
     return send({ ...input, questions: fresh });
   }
