@@ -5341,7 +5341,6 @@
         "holding",
         "landed",
         "new",
-        "priority",
         "quiet",
         "sent",
         "shipping",
@@ -8303,13 +8302,6 @@
         "project": {
           "type": "string"
         },
-        "pinned": {
-          "type": "boolean"
-        },
-        "by_person": {
-          "type": "boolean",
-          "const": true
-        },
         "since": {
           "type": "string"
         },
@@ -8360,7 +8352,6 @@
         "thread_id",
         "name",
         "project",
-        "pinned",
         "since",
         "why",
         "urgency",

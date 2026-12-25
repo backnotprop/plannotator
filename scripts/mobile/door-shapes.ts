@@ -196,7 +196,7 @@ export interface DoorSnoozeAnswer {
   snoozed: InboxRowSnooze | null;
 }
 
-/** `POST threads/:id/priority`: one of `priority` (add or remove) or `restore` (an Undo puts back what was). */
+/** `POST threads/:id/priority`: one of `priority` (false: Clear its ranking; true: an older app's Add to Priority) or `restore` (an Undo puts back what was). */
 export interface DoorPriorityBody {
   idempotency_key: string;
   priority?: boolean;

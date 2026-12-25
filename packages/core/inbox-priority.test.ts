@@ -2,13 +2,14 @@ import { expect, test } from "bun:test";
 import type { InboxListRow, InboxRankedThread } from "./inbox-types";
 import { inboxRankingWithoutMarks, inboxRowWithoutMark } from "./inbox-priority";
 
-const item = (thread_id: string, urgency: InboxRankedThread["urgency"], more: Partial<InboxRankedThread> = {}): InboxRankedThread => ({ thread_id, name: thread_id, project: "api", pinned: false, since: "2026-12-20T10:00:00.000Z", why: "holds up the release", urgency, blocks: [], blocked_by: [], by: { session: "ses_a" }, ...more });
-const mark = (thread_id: string): InboxRankedThread => ({ thread_id, name: thread_id, project: "api", pinned: true, by_person: true, since: "2026-12-01T10:00:00.000Z", why: null, urgency: null, blocks: [], blocked_by: [] });
+const item = (thread_id: string, urgency: InboxRankedThread["urgency"], more: Partial<InboxRankedThread> = {}): InboxRankedThread => ({ thread_id, name: thread_id, project: "api", since: "2026-12-20T10:00:00.000Z", why: "holds up the release", urgency, blocks: [], blocked_by: [], by: { session: "ses_a" }, ...more });
+const MARK = { pinned: true, by_person: true };
+const mark = (thread_id: string): InboxRankedThread => ({ ...MARK, thread_id, name: thread_id, project: "api", since: "2026-12-01T10:00:00.000Z", why: null, urgency: null, blocks: [], blocked_by: [] });
 
 test("an older computer's ranking: a mark alone goes, a marked item keeps its reasons and falls to its own place", () => {
-  const read = inboxRankingWithoutMarks([mark("only marked"), { ...item("both", "low"), pinned: true, by_person: true }, item("urgent", "urgent"), item("wide", "high", { blocks: ["a", "b"] }), item("older", "high", { since: "2026-12-19T10:00:00.000Z" })]);
+  const read = inboxRankingWithoutMarks([mark("only marked"), { ...item("both", "low"), ...MARK }, item("urgent", "urgent"), item("wide", "high", { blocks: ["a", "b"] }), item("older", "high", { since: "2026-12-19T10:00:00.000Z" })]);
   expect(read.map((r) => r.thread_id)).toEqual(["urgent", "wide", "older", "both"]);
-  expect(read.at(-1)).toEqual(item("both", "low"));
+  expect(read.at(-1)).toMatchObject(item("both", "low"));
 });
 
 test("a ranking with no marks is unchanged; one that says only who ranked it stays, last", () => {

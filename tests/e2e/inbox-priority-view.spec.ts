@@ -70,7 +70,7 @@ async function marks(m: Machine, threads: object[]) {
   await start(m);
 }
 
-type Ranked = { thread_id: string; pinned: boolean };
+type Ranked = { thread_id: string };
 const ranking = async () => ((await read<{ ranking?: Ranked[] }>(desk, '/api/inbox/threads?machines=1')).ranking ?? []).map((r) => r.thread_id);
 
 async function open(browser: Browser, width = 1900, height = 1000, scheme: 'dark' | 'light' = 'dark', filter: object | null = { priority: true }, touch = false): Promise<Page> {

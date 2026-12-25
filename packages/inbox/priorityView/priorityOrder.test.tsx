@@ -32,7 +32,7 @@ function row(id: string, at: number, section = 'waiting', more: object = {}): In
     sent: null, resolved_at: null, priority: null, latest_preview: `Words in ${id}`, ...more,
   } as unknown as InboxListRow;
 }
-const ranked = (id: string): InboxRankedThread => ({ thread_id: id, name: id, project: 'harbor', pinned: false, since: T(0), why: 'holds up the deploy', urgency: 'high', blocks: [], blocked_by: [] });
+const ranked = (id: string): InboxRankedThread => ({ thread_id: id, name: id, project: 'harbor', since: T(0), why: 'holds up the deploy', urgency: 'high', blocks: [], blocked_by: [] });
 const model = (rows: InboxListRow[], ranking: InboxRankedThread[]): ListModel => {
   const sections = ['waiting', 'new', 'quiet'].map((id) => ({ id, label: id, threads: rows.filter((r) => r.section === id) })) as InboxListSection[];
   return { sections, snoozed: [], projects: [], ranking } as unknown as ListModel;
