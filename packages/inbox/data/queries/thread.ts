@@ -173,13 +173,16 @@ export function showableThread(client: QueryClient, threadId: string, now: numbe
   return held && (held.run === undefined || runAsListed(client, threadId, held.run)) ? held : null;
 }
 
-/** A linked machine is back: its copies are unchecked, and marked anew, so a view that read in vain while it slept reads again. */
-export function staleMachineBack(client: QueryClient, machine: string): void {
+/** A linked machine is back: its copies are unchecked, and marked anew, so a view that read in vain while it slept reads again. `onItsWay`: a pick (`message/key`) that computer has not answered yet. */
+export function staleMachineBack(client: QueryClient, machine: string, onItsWay: (mark: string) => boolean): void {
   for (const query of client.getQueryCache().findAll({ queryKey: inboxKeys.threads() })) {
     const threadId = query.queryKey[2] as string;
     if (machineOf(threadId) !== machine) continue;
-    // The next read has all its records, and their numbers may start lower (data put back from a backup).
-    changeThread(client, threadId, (held) => (held.applied ? { ...held, applied: undefined } : held));
+    // The next read has all its records and picks, and their numbers may start lower (data put back from a backup).
+    changeThread(client, threadId, (held) => {
+      const saved = Object.entries(held.saved ?? {}).filter(([mark]) => onItsWay(mark));
+      return held.applied || held.saved ? { ...held, applied: undefined, saved: saved.length > 0 ? Object.fromEntries(saved) : undefined } : held;
+    });
     if (query.state.isInvalidated) query.setState({ isInvalidated: false });
   }
   staleMachineThreads(client, machine);

@@ -108,7 +108,7 @@ export function staleMachineRecord(client: QueryClient, machine: string, seq: nu
 }
 
 /** A held write's state (an `outbox` frame): delivered or not. Its thread's copy waits for its record (data/heard.ts). */
-export function outboxDelivered(client: QueryClient, entry: Pick<OutboxView, 'key' | 'state' | 'machine'> & { thread?: string | null }): boolean {
+export function outboxDelivered(client: QueryClient, entry: Pick<OutboxView, 'key' | 'state' | 'machine'> & { thread?: string | null; route?: string }): boolean {
   if (noteWrite(entry)) staleMachineThreads(client, entry.machine);
   return entry.state === 'delivered';
 }

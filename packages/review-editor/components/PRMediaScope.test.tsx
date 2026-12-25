@@ -7,7 +7,7 @@ import { ReviewStateProvider, type ReviewState } from '../dock/ReviewStateContex
 import { buildPRArtifacts } from '../utils/prArtifacts';
 import { artifactContentProxyUrl } from '../dock/panels/artifactDocument';
 import { mediaArtifact } from '../utils/prMediaTarget';
-import { expectFocusOn } from '../../../tests/helpers/focus';
+import { expectFocusOn, expectFocusWithin } from '../../../tests/helpers/focus';
 
 const hasDom = typeof document !== 'undefined';
 
@@ -168,20 +168,47 @@ describe.if(hasDom)('PR text pictures and videos open in Artifacts (DOM)', () =>
     expect(openPRArtifact.mock.calls).toEqual([[tableArtifacts.find((a) => a.url === SHOT)!.id]]);
   });
 
-  test('the panel opens at the clicked item, un-hides it, and puts focus on its row', async () => {
-    localStorage.setItem(`plannotator-pr-artifacts:hidden:${metadata.url}`, JSON.stringify([idOf(CLIP)]));
-    const onPRArtifactFocusHandled = mock((_seq: number) => {});
-    const host = await render(
-      <ReviewStateProvider value={state({ prArtifactFocus: { id: idOf(CLIP), seq: 7 }, onPRArtifactFocusHandled })}>
-        <ReviewPRArtifactsPanel {...({} as React.ComponentProps<typeof ReviewPRArtifactsPanel>)} />
-      </ReviewStateProvider>,
-    );
+  const panel = (overrides: Partial<ReviewState>) => (
+    <ReviewStateProvider value={state(overrides)}>
+      <ReviewPRArtifactsPanel {...({} as React.ComponentProps<typeof ReviewPRArtifactsPanel>)} />
+    </ReviewStateProvider>
+  );
+  const viewer = () => document.querySelector<HTMLElement>('[data-image-lightbox]');
 
-    const row = host.querySelector<HTMLElement>(`[data-artifact-row="${idOf(CLIP)}"]`)!;
-    expect(row).not.toBeNull();
+  test('the panel opens at the clicked item and un-hides it; a picture puts focus on its row', async () => {
+    localStorage.setItem(`plannotator-pr-artifacts:hidden:${metadata.url}`, JSON.stringify([idOf(SHOT)]));
+    const onPRArtifactFocusHandled = mock((_seq: number) => {});
+    const host = await render(panel({ prArtifactFocus: { id: idOf(SHOT), seq: 7 }, onPRArtifactFocusHandled }));
+    const row = host.querySelector<HTMLElement>(`[data-artifact-row="${idOf(SHOT)}"]`)!;
     expect(row.getAttribute('aria-current')).toBe('true');
     expectFocusOn(row, 'the clicked item\'s row');
-    expect(host.querySelector('video')).not.toBeNull();
     expect(onPRArtifactFocusHandled.mock.calls).toEqual([[7]]);
+  });
+
+  // Regresses: Tab walks the page behind the viewer.
+  test('a video opens in the viewer, which keeps focus until it closes; then its row has it', async () => {
+    const focus = { id: idOf(CLIP), seq: 1 };
+    const host = await render(panel({ prArtifactFocus: focus }));
+    const row = host.querySelector<HTMLElement>(`[data-artifact-row="${idOf(CLIP)}"]`)!;
+    expect(row.getAttribute('aria-current')).toBe('true');
+    expectFocusWithin(viewer(), 'the viewer');
+    await act(async () => roots[0]!.render(panel({ prArtifactFocus: null })));
+    await act(async () => void viewer()!.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true })));
+    expect(viewer()).toBeNull();
+    expectFocusOn(row, 'the video\'s row');
+  });
+
+  // Regresses: redo opens the viewer by itself.
+  test('a comment on a video opens the viewer when it is picked, not when redo selects it', async () => {
+    const commentAnnotations = [{
+      id: 'n1', commentId: 'c1', commentAuthor: 'hubot', commentBody: '', text: 'Here.', createdAt: 1,
+      artifact: { artifactId: idOf(CLIP), artifactName: 'clip', artifactUrl: CLIP, artifactKind: 'video' as const, sourceUrl: '', anchor: { kind: 'video' as const, timestamp: 3 } },
+    }];
+    const selected = { commentAnnotations, selectedCommentAnnotationId: 'n1' };
+    const host = await render(panel(selected));
+    expect(host.querySelector(`[data-artifact-row="${idOf(CLIP)}"]`)!.getAttribute('aria-current')).toBe('true');
+    expect(viewer() === null).toBe(true);
+    await act(async () => roots[0]!.render(panel({ ...selected, prArtifactFocus: { id: idOf(CLIP), seq: 1, comment: true } })));
+    expect(viewer() === null).toBe(false);
   });
 });
