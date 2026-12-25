@@ -599,7 +599,7 @@ export function ListFilterEmpty({ onClear }: { onClear: () => void }) {
 export function PriorityViewEmpty() {
   return (
     <div className="ib-empty-list" data-priority-view-empty="">
-      Nothing waits on you.
+      Nothing ranked here.
     </div>
   );
 }

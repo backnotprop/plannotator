@@ -1,10 +1,7 @@
 /** Priority in the window: a list without marks, and which item a row offers. Pure. */
 
 import { inboxRankingWithoutMarks, inboxRowWithoutMark } from '@plannotator/core/inbox-priority';
-import { inboxRowArchived, inboxSectionWaitsOnPerson, type InboxListRow, type InboxListSection, type InboxRankedThread } from '@plannotator/core/inbox-types';
-
-/** The row is in Priority with no rank: it waits on the person. */
-export const waitsInPriority = (row: Pick<InboxListRow, 'section' | 'snoozed' | 'resolved_at' | 'back_from_archive'>): boolean => !row.snoozed && !inboxRowArchived(row) && inboxSectionWaitsOnPerson(row.section);
+import type { InboxListRow, InboxListSection, InboxRankedThread } from '@plannotator/core/inbox-types';
 
 /** Whether Clear its ranking is offered: the only way a row leaves the ranking, and nothing puts one in by hand. */
 export const clearsRanking = (row: Pick<InboxListRow, 'ranked'>): boolean => row.ranked === true;

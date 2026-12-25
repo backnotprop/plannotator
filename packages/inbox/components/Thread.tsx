@@ -3140,10 +3140,10 @@ export function ThreadPane({ coordinatorChat = false, showSubagents, fileHost, f
       // `records` is the list as this Send was pressed: a comment whose save had not answered yet is not in it. Every
       // comment write on its way is answered first and the reply names what the server holds. One that failed stops
       // the Send, so the reply never goes without a comment the person made (or with one they removed).
-      const writes = await commentWrites.settled();
-      const ours = new Set([current.thread_id, ...current.messages.map((m) => m.id), ...allFiles.map((a) => a.id), ...records.map((r) => r.id)]);
       const blocked = await savedFirst;
       if (blocked) return fail(notSavedWords(blocked));
+      const writes = await commentWrites.settled(); // after `savedFirst`: a film's comment is written only once its frames are read
+      const ours = new Set([current.thread_id, ...current.messages.map((m) => m.id), ...allFiles.map((a) => a.id), ...records.map((r) => r.id)]);
       const failed = failedCommentWrite(ownWrites(writes, current.thread_id), ours);
       if (failed) {
         fail(failed.remove ? 'The comment was not removed.' : 'The comment was not saved.');

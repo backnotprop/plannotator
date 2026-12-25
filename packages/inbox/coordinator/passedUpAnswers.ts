@@ -215,7 +215,6 @@ export function usePassedUpAnswers(items: readonly PassedUpItem[]): PassedUpAnsw
       // Held for a linked computer: the reply waits behind it there, and names the revision it makes.
       const heldPick = saves.heldPicks().find((pick) => pick.id === id && pick.answer === unsaved.get(id));
       try {
-        const writes = await comments.settled();
         const picked = answered(item, card);
         if (picked && unsaved.has(id) && !heldPick) return { left: true };
         // Its thread may never have been read here: this names the computer it lives on.
@@ -226,6 +225,7 @@ export function usePassedUpAnswers(items: readonly PassedUpItem[]): PassedUpAnsw
         const files = (thread?.messages ?? []).flatMap((m) => [...(m.attachments ?? []), ...(m.inline_images ?? [])].map((file) => file.id));
         const blocked = await savedFirst;
         if (blocked) return { left: true, line: notSavedWords(blocked) };
+        const writes = await comments.settled();
         if (failedCommentWrite(ownWrites(writes, threadId), new Set([messageId, threadId, ...files]))) return { left: true };
         const carried = await carriedComments(thread, messageId, [key], writes);
         const waiting = goes(unsavedOf(threadId));
