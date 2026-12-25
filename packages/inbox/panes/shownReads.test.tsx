@@ -17,7 +17,7 @@ import { createRoot, type Root } from 'react-dom/client';
 import { QueryClient } from '@tanstack/react-query';
 import type { InboxListRow, InboxMessageWire, InboxRun, InboxThread } from '@plannotator/core/inbox-types';
 import type { ListModel, ThreadModel } from '../api';
-import { putThread, staleThread } from '../data/queries/thread';
+import { putThread, readMark, staleThread } from '../data/queries/thread';
 import { rememberMachine } from '../inboxUrl';
 import { newRecordBatch } from '../openThreadReads';
 import { createKeyedSignal } from '../signal';
@@ -184,6 +184,30 @@ describe.skipIf(!hasDom)('reads that follow every thread on screen', () => {
     w.shown().machineFrame(MACHINE, { seq: 5, kind: 'swarm', id: 'swm_2', thread_id: 'thr_far' } as never);
     await settle(() => jest.advanceTimersByTime(MACHINE_THREAD_WAIT_MS));
     expect(w.asked).toEqual(['thr_far']);
+  });
+
+  test.each([true, false])("a linked thread whose copy has the record by then is not read for it (two panes: %p); one behind it, or a started one, is", async (two) => {
+    rememberMachine(['thr_far', 'thr_far2'], MACHINE);
+    const list = listOf('thr_far', 'thr_far2');
+    const started = threadOf('thr_far', { launch: { id: 'lch_1' } as never });
+    const mount = (threads: Record<string, InboxThread> = {}) =>
+      mountWith(two ? focusPane(split(singlePane('thr_far'), 'main', { id: 'p2', thread: 'thr_far2' }, 'right'), 'main') : singlePane('thr_far'), two, { thread: 'thr_far' }, list, threads);
+    const record = (seq: number) => ({ seq, kind: 'message', message: { id: `msg_${seq}`, thread_id: 'thr_far' } }) as never;
+    const lands = (w: { client: QueryClient }, cursor: number, thread = threadOf('thr_far')) => putThread(w.client, 'thr_far', { serverSession: 's', cursor, thread }, readMark());
+    const after = async (w: Awaited<ReturnType<typeof mountWith>>, frames: number[], cursor: number, thread?: InboxThread) => {
+      jest.useFakeTimers();
+      w.asked.length = 0;
+      for (const seq of frames) w.shown().machineFrame(MACHINE, record(seq));
+      lands(w, cursor, thread);
+      await settle(() => jest.advanceTimersByTime(MACHINE_THREAD_WAIT_MS));
+      jest.useRealTimers();
+      return [...w.asked];
+    };
+    const w = await mount();
+    expect(await after(w, [4, 5], 5)).toEqual([]);
+    expect(await after(w, [6, 7], 6)).toEqual(['thr_far']);
+    act(() => root!.unmount());
+    expect(await after(await mount({ thr_far: started }), [4], 5, started)).toEqual(['thr_far']);
   });
 
   test('the live sessions moving read the launched thread on screen, not the other', async () => {

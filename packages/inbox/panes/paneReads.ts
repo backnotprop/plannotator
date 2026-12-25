@@ -323,6 +323,13 @@ export function createPaneReads(deps: PaneReadsDeps) {
     }, (id) => shownIn(id) !== null && isThreadStale(client, id));
   };
 
+  /** After a Send to a linked thread: the read its delivery started has the reply, else the thread is read. */
+  const readReply = async (threadId: string, messageId: string): Promise<void> => {
+    const has = () => !isThreadStale(client, threadId) && !!heldThread(client, threadId)?.thread.messages.some((m) => m.id === messageId);
+    if (!has()) await flights.get(threadId)?.promise;
+    if (!has() && shownIn(threadId) !== null) await refreshThread(threadId);
+  };
+
   /** The reads of a thread no pane shows any more are given up: only the ones the person landed on are read. */
   const dropUnshown = () => {
     for (const reading of [...out]) {
@@ -433,6 +440,7 @@ export function createPaneReads(deps: PaneReadsDeps) {
   return {
     view,
     refreshThread,
+    readReply,
     open,
     close,
     remove,

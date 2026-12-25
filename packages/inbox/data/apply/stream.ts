@@ -2,7 +2,7 @@ import type { QueryClient } from '@tanstack/react-query';
 import type { InboxEvent } from '../../api';
 import { threadOfRecord } from '../../openThreadReads';
 import { threadDrawReady } from '../../threadDrawReady';
-import { changeThread, heldThread, isThreadStale, noteMissed, staleMachineThreads, staleThread, staleThreads } from '../queries/thread';
+import { changeThread, heldThread, isThreadStale, noteMissed, staleBefore, staleMachineThreads, staleThread, staleThreads } from '../queries/thread';
 import { drawSoon } from './drawGap';
 import { machineOf } from '../../inboxUrl';
 import { applyRecord, recordMovesFiles, type HeldThread } from './record';
@@ -71,9 +71,10 @@ export function applyStreamRecord(client: QueryClient, event: InboxEvent | null)
 
 /**
  * A linked machine's record (an `event: machine` frame). It is never applied to a held copy here (its seq and cursor are
- * that machine's, and the frame says nothing of the thread's run line), so the copy it names is stale until read again,
+ * that machine's, and the frame says nothing of the thread's run line), so the copy it names is stale until read again
+ * (one that already answers from this record on is not),
  * and so is every copy of that machine's threads when it names none (a project, a card, a kind this build does not
- * know). A read already on its way that answers from before this record is stale as it lands (`noteMissed`): the
+ * know). A read already on its way that answers from before this record is stale as it lands, one from it on is current (`staleBefore`): the
  * thread read through the forward carries that machine's cursor.
  */
 export function staleMachineRecord(client: QueryClient, machine: string, seq: number, record: InboxEvent | null): void {
@@ -82,8 +83,8 @@ export function staleMachineRecord(client: QueryClient, machine: string, seq: nu
     staleMachineThreads(client, machine);
     return;
   }
-  if (Number.isSafeInteger(seq)) noteMissed(threadId, seq);
-  staleThread(client, threadId);
+  if (Number.isSafeInteger(seq)) staleBefore(client, threadId, seq);
+  else staleThread(client, threadId);
 }
 
 export { staleMachineThreads };
