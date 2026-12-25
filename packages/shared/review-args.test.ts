@@ -67,6 +67,12 @@ describe("parseReviewArgs", () => {
     expect("gate" in parseReviewArgs("")).toBe(false);
   });
 
+  // A dropped flag would open a review that can post to the pull request.
+  test("--agent-only is accepted beside a PR URL and absent otherwise", () => {
+    expect(parseReviewArgs("--agent-only https://github.com/acme/repo/pull/12")).toMatchObject({ agentOnly: true, prUrl: "https://github.com/acme/repo/pull/12", errors: [] });
+    expect("agentOnly" in parseReviewArgs("https://github.com/acme/repo/pull/12")).toBe(false);
+  });
+
   test("--no-git-remote-check sets the opt-out bit and is absent otherwise", () => {
     // #1553: every host (CLI, OpenCode, Pi) forwards this bit to the review
     // server. It must be absent — not `true` — when the flag is not typed, or

@@ -68,7 +68,8 @@ describe("the Priority route", () => {
     const section = (await rowOf(server, a.thread_id))!.section;
     expect(await before({ priority: true })).toEqual({ at: null, off_at: null });
     const [entry] = await ranking();
-    expect(entry).toMatchObject({ thread_id: a.thread_id, why: null, urgency: null, added: expect.any(String) });
+    expect(entry).toMatchObject({ thread_id: a.thread_id, why: null, urgency: null });
+    expect(Number.isNaN(Date.parse(entry!.added))).toBe(false);
     expect(await rowOf(server, a.thread_id)).toMatchObject({ priority: null, ranked: true, section });
     const removed = await before({ priority: false });
     expect(removed).toEqual({ at: entry!.added, off_at: null });

@@ -72,7 +72,7 @@ const TryAgain = ({ busy, press }: { busy: boolean; press: () => void }) => (
 export function OwnerLine({ host, session, name, delivered, takeBackLast, takingBack, sendingNow, sendNow }: Pick<DeliveryProps, 'name' | 'delivered' | 'takeBackLast' | 'takingBack' | 'sendingNow' | 'sendNow'> & { host: string | null; session: string | null }) {
   return (
     <li data-tag-line={session ?? ''} data-delivery={delivered.state} data-owner="">
-      <HostMark host={host} agent={session} noStatus />
+      <HostMark host={host} agent={session} />
       <DeliveryLineText line={delivered} words={delivered.wait && <UndeliveredText wait={delivered.wait} name={name} />}>
         {takeBackLast && <TakeBackButton busy={takingBack} onPress={takeBackLast} />}
         {delivered.sendNow && <button type="button" className="ib-sendnow" data-send-now="" disabled={sendingNow} onClick={() => void sendNow()}>Send now</button>}

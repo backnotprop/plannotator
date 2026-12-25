@@ -43,6 +43,10 @@ export const INBOX_PRIORITY_LIST_DESCRIPTION =
 export const INBOX_PRIORITY_COMMAND_LINE =
   "`plannotator inbox threads priority <thread> on --why \"…\" --urgency high --blocks \"a; b\"` ranks a thread without a new message, another agent's too (what you leave out stays as they wrote it), and `off` takes it back; `plannotator inbox call read_thread '{\"priority_list\":true}'` reads the list.";
 
+/** On a send that holds up work in a thread nobody ranked. */
+export const inboxNotRankedText = (threadId: string): string =>
+  `This holds up work and isn't ranked in Priority. Read the list (read_thread with \`priority_list\`: true); if this belongs in it, rank this thread, no new message needed: \`plannotator inbox threads priority ${threadId} on --why "<why it matters>" --urgency "<${INBOX_PRIORITY_URGENCIES.join("|")}>"\`.`;
+
 /** Why an agent's `off` leaves another session's item where it is. */
 export const INBOX_PRIORITY_NOT_YOURS = "The item there is another agent's, not yours, so it stays. You can re-rank it instead.";
 

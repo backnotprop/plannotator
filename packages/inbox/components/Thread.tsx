@@ -75,7 +75,7 @@ import { takeArrivalFocus } from '../threadStep';
 import { AnnotationsChip, AnnotationsList, type AnnotationsListProps, type CommentEdit, type CommentsListAt } from './AnnotationsChip';
 import { agentName, formatCount, fullTime, plural, whenTime } from '../format';
 import { inboxRowSnoozed, inboxSnoozeWhen } from '@plannotator/core/inbox-snooze';
-import { foldSnippet, holdingsOf, isDelivered, isPersonLook, isPersonReply, keptFirstWords, lastNonNote, lookBoundary, newSinceLook, planFolds, snippetText, startWithdrawn } from '../folding';
+import { foldSnippet, holdingsOf, isDelivered, isPersonReply, keptFirstWords, lastNonNote, lookBoundary, newSinceLook, personLookSeq, planFolds, snippetText, startWithdrawn } from '../folding';
 import { highlightSearchHits } from '../search/highlight';
 import { HostMark, Icon } from '../icons';
 import { createCountStore, NewPill } from '../parts/NewPill';
@@ -140,7 +140,7 @@ import { labelOf, useSessionLabels } from '../sessionLabels';
 import { useAgentPlaces } from '../agents/placeMark';
 import { placeSaid, pickedIn } from '../thread/foldedLine';
 import { givenName, useAgentNames } from '../agents/agentNames';
-import { pickAs, usePickSave } from '../data/actions/picks';
+import { pickAs, usePickSave } from '../data/actions/picks'; import { pickAwayWords, pickFailedWords, pickKept } from '../data/actions/keptPicks';
 import { sameThreadFiles, useThreadAttachments } from '../data/queries/files';
 import { MessageView } from '../parts/MessageView';
 import { drawMessageHead, HeadMark } from '../parts/MessageHead';
@@ -669,7 +669,7 @@ export function ThreadPane({ coordinatorChat = false, showSubagents, fileHost, f
   // A reply the person sends during this visit is a look at everything before
   // it (the list's rule), so what it answers stops being new at once.
   const boundary = useMemo(
-    () => (opened === null ? null : Math.max(opened, ...thread.messages.filter(isPersonLook).map((m) => m.seq ?? 0))),
+    () => (opened === null ? null : Math.max(opened, personLookSeq(thread.messages))),
     [opened, thread.messages],
   );
   const fresh = useMemo(() => newSinceLook(thread.messages, boundary), [thread.messages, boundary]);
@@ -2373,7 +2373,7 @@ export function ThreadPane({ coordinatorChat = false, showSubagents, fileHost, f
   /** An answer left unsaved with no pane to show why: the toast outlives it. Names the thread, as the pane is gone. */
   const unsavedWhenGone = () => {
     const subject = threadRef.current.subject ?? 'this thread';
-    onToastNow.current?.({ icon: 'warn', lead: `Pick not saved. Your answer in "${subject}" did not reach the Inbox.`, wrap: true });
+    onToastNow.current?.({ icon: 'warn', lead: pickAwayWords(subject, threadRef.current.messages.some((m) => pickKept(m.id))), wrap: true });
   };
   useEffect(() => {
     paneGone.current = false;
@@ -2483,7 +2483,7 @@ export function ThreadPane({ coordinatorChat = false, showSubagents, fileHost, f
         kept = true;
         if (!newer) {
           if (paneGone.current) unsavedWhenGone();
-          else setError(cause instanceof InboxApiError ? cause.message : 'The pick was not saved.');
+          else setError(pickFailedWords(cause, messageId, key));
         }
         await onChanged();
         return false;
@@ -4763,7 +4763,7 @@ export function ThreadPane({ coordinatorChat = false, showSubagents, fileHost, f
         {handedOff && (
           // The thread was handed to another session (approval "inbox-tag-handoff"): who has it now.
           <div className="ib-tmeta" data-thread-owner="">
-            <HostMark host={handedOff.to!.host} agent={handedOff.to!.session} noStatus />
+            <HostMark host={handedOff.to!.host} agent={handedOff.to!.session} />
             <span>
               Now with <b>{handoffName(handedOff)}</b>
             </span>
@@ -5074,7 +5074,7 @@ export function ThreadPane({ coordinatorChat = false, showSubagents, fileHost, f
                     {delivered && <OwnerLine host={ownerHost} session={replySession} name={ownerLineName} delivered={delivered} takeBackLast={takeBackLast} takingBack={takingBack} sendingNow={sendingNow} sendNow={sendNow} />}
                     {tagLines.map(({ tag, name, line }) => (
                       <li key={tag.session} data-tag-line={tag.session} data-delivery={line.state}>
-                        <HostMark host={tag.host} agent={tag.session} noStatus />
+                        <HostMark host={tag.host} agent={tag.session} />
                         {line.wait ? <UndeliveredText wait={line.wait} name={name} /> : <DeliveryLineText line={line} />}
                         {(line.sendNow || line.noTurn) && (
                           <button

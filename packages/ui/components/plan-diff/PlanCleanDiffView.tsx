@@ -8,7 +8,7 @@
 
 import React, { useEffect, useRef, useState, useCallback, createContext, useContext, useMemo } from "react";
 import { parseMarkdownToBlocks, computeListIndices } from "../../utils/parser";
-import { applyHighlight, codeBlockClassName, codeBlockKeepsLayout, ensureHighlight, highlightToRuns, type HighlightRun } from "../../utils/codeHighlight";
+import { applyHighlight, codeBlockClassName, codeBlockStyle, ensureHighlight, highlightToRuns, type HighlightRun } from "../../utils/codeHighlight";
 import { chunkSegments, codeSegmentsToHtml, wordDiffSegments } from "../../utils/codeDiffSegments";
 import { useFenceTheme } from "../../hooks/useFenceTheme";
 import { ListItemBody } from "../ListItemBody";
@@ -1086,6 +1086,7 @@ const SimpleBlockRenderer: React.FC<{ block: Block; orderedIndex?: number | null
 const SimpleCodeBlock: React.FC<{ block: Block }> = ({ block }) => {
   const codeRef = useRef<HTMLElement>(null);
   const fenceTheme = useFenceTheme();
+  const codeStyle = useMemo(() => codeBlockStyle(block.content), [block.content]);
 
   useEffect(() => {
     if (codeRef.current) {
@@ -1101,7 +1102,7 @@ const SimpleCodeBlock: React.FC<{ block: Block }> = ({ block }) => {
         <code
           ref={codeRef}
           className={codeBlockClassName(block.language)}
-          data-keep-layout={codeBlockKeepsLayout(block.content) ? "" : undefined}
+          style={codeStyle}
         >
           {block.content}
         </code>
@@ -1225,7 +1226,7 @@ const InlineMarkdown: React.FC<{ text: string }> = ({ text }) => {
 
     // Images resolve as the document view's do: a host resolver first
     // (a placeholder for `unavailable`), then the image URL seam.
-    match = remaining.match(/^!\[([^\]]*)\]\(([^)]+)\)/);
+    match = scan.image(text.length - remaining.length);
     if (match) {
       const { url, title } = splitLinkDestination(match[2]);
       const resolvedImage = resolveImage?.(url) ?? null;
@@ -1246,13 +1247,17 @@ const InlineMarkdown: React.FC<{ text: string }> = ({ text }) => {
       continue;
     }
 
-    match = remaining.match(/^\[([^\]]+)\]\(([^)]+)\)/);
-    const { url: linkUrl, title: linkTitle } = splitLinkDestination(match?.[2] ?? "");
-    const localLink = match && resolveLocalLink && matchLocalLink(linkUrl) ? resolveLocalLink(linkUrl) : null;
-    if (match && localLink) {
+    // Links as the document view reads them: brackets and the url's parentheses nest.
+    const linkAt = text.length - remaining.length;
+    const link = scan.link(linkAt);
+    const linkText = link ? text.slice(linkAt + 1, link.textEnd) : "";
+    const { url: linkUrl, title: linkTitle } = splitLinkDestination(link ? text.slice(link.textEnd + 2, link.urlEnd) : "");
+    const isLink = link !== null && linkText !== "" && linkUrl !== "";
+    const localLink = isLink && resolveLocalLink && matchLocalLink(linkUrl) ? resolveLocalLink(linkUrl) : null;
+    if (isLink && localLink) {
       // A host's answer for this link: inert text with its tooltip, or a link
       // whose click the host handles (the browser never follows it).
-      const label = <InlineMarkdown text={match[1]} />;
+      const label = <InlineMarkdown text={linkText} />;
       if (localLink.kind === "unavailable") {
         const inert = (
           <span className="text-muted-foreground underline decoration-dotted underline-offset-2" data-local-link="unavailable">
@@ -1268,7 +1273,7 @@ const InlineMarkdown: React.FC<{ text: string }> = ({ text }) => {
         );
         if (localLink.after) parts.push(<React.Fragment key={key++}>{localLink.after}</React.Fragment>);
       } else {
-        const link = (
+        const anchor = (
           <a
             href={localLink.href ?? linkUrl}
             title={localLink.wrap ? undefined : localLink.title}
@@ -1281,13 +1286,13 @@ const InlineMarkdown: React.FC<{ text: string }> = ({ text }) => {
             {label}
           </a>
         );
-        parts.push(<React.Fragment key={key++}>{localLink.wrap ? localLink.wrap(link) : link}</React.Fragment>);
+        parts.push(<React.Fragment key={key++}>{localLink.wrap ? localLink.wrap(anchor) : anchor}</React.Fragment>);
       }
-      remaining = remaining.slice(match[0].length);
-      previousChar = match[0][match[0].length - 1] || previousChar;
+      remaining = text.slice(link.urlEnd + 1);
+      previousChar = ")";
       continue;
     }
-    if (match) {
+    if (isLink) {
       // Recursively parse the anchor text so <ins>/<del> diff tags (and
       // other inline markdown) inside the link render correctly instead of
       // showing up as literal HTML tag text. Sanitize the href: dangerous
@@ -1297,7 +1302,7 @@ const InlineMarkdown: React.FC<{ text: string }> = ({ text }) => {
       if (safeHref === null) {
         parts.push(
           <span key={key++}>
-            <InlineMarkdown text={match[1]} />
+            <InlineMarkdown text={linkText} />
           </span>
         );
       } else {
@@ -1310,12 +1315,12 @@ const InlineMarkdown: React.FC<{ text: string }> = ({ text }) => {
             title={linkTitle}
             className="text-primary underline underline-offset-2 hover:text-primary/80"
           >
-            <InlineMarkdown text={match[1]} />
+            <InlineMarkdown text={linkText} />
           </a>
         );
       }
-      remaining = remaining.slice(match[0].length);
-      previousChar = match[0][match[0].length - 1] || previousChar;
+      remaining = text.slice(link.urlEnd + 1);
+      previousChar = ")";
       continue;
     }
 

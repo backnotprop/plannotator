@@ -62,6 +62,12 @@ export interface ParsedReviewArgs {
    */
   gate?: boolean;
   /**
+   * `true` when the invocation carried `--agent-only`: a PR review goes back
+   * to the agent only. Hosts forward it to the review server, which refuses to
+   * post to the platform and tells the page to offer no destination choice.
+   */
+  agentOnly?: boolean;
+  /**
    * Argument-shape problems the host must surface before starting a session.
    * Always present; empty means the invocation parsed cleanly. Hosts differ in
    * how they surface these (CLI exits 1, Pi/OpenCode notify), which is why the
@@ -82,6 +88,7 @@ export function parseReviewArgs(input: string | string[]): ParsedReviewArgs {
   let gitRemoteCheck: boolean | undefined;
   let guide: string | undefined;
   let gate = false;
+  let agentOnly = false;
   const errors: string[] = [];
   const positional: string[] = [];
 
@@ -122,6 +129,9 @@ export function parseReviewArgs(input: string | string[]): ParsedReviewArgs {
         break;
       case "--gate":
         gate = true;
+        break;
+      case "--agent-only":
+        agentOnly = true;
         break;
       case "--local":
         useLocal = true;
@@ -233,6 +243,7 @@ export function parseReviewArgs(input: string | string[]): ParsedReviewArgs {
     ...(gitRemoteCheck === undefined ? {} : { gitRemoteCheck }),
     ...(guide === undefined ? {} : { guide }),
     ...(gate ? { gate } : {}),
+    ...(agentOnly ? { agentOnly } : {}),
     errors,
   };
 }

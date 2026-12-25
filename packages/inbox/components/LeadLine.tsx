@@ -1,7 +1,6 @@
 import type { InboxListRow } from '@plannotator/core/inbox-types';
 import { scheduledOf, ScheduledTile, SuperCount, superOf, SuperTile } from '../scheduled/rowLook';
 import { RowAgentTiles, rowScriptOf } from './RowAgents';
-import { rowHasBadge } from './RowBadge';
 import { leadParts } from './rowLead';
 import { RowProjectMark } from './rowMarks';
 import { rowAgent, slotSession } from './rowParts';
@@ -23,7 +22,7 @@ export function LeadLine({ row, project, filtered, tip = true }: { row: InboxLis
     <span className="ib-from ib-lead">
       {withProject && <RowProjectMark row={row} />}
       {(withProject || !!scheduledOf(row) || !!superOf(row)) && <RowSlot row={row} session={slotSession(row)} project={project} tip={tip} />}
-      {scheduledOf(row) ? <ScheduledTile /> : superOf(row) ? <><SuperTile row={row} /><SuperCount row={row} /></> : <RowAgentTiles participants={row.participants} agent={rowAgent(row)} lastAgent={row.last_agent} tip={tip} script={rowScriptOf(row, rowAgent(row), project)} card={rowHasBadge(row)} />}
+      {scheduledOf(row) ? <ScheduledTile /> : superOf(row) ? <><SuperTile row={row} /><SuperCount row={row} /></> : <RowAgentTiles participants={row.participants} agent={rowAgent(row)} lastAgent={row.last_agent} tip={tip} script={rowScriptOf(row, rowAgent(row), project)} />}
     </span>
   );
 }

@@ -91,6 +91,7 @@ import { notSavedWords, removedStillThere, saveFirst, unsavedOf, type ShownComme
 import { carriedComments, commentsWithQuestion, type CarriedComments } from '../coordinator/passedUpComments';
 import { SENT_SHOWN_MS, noteOpenOn, singleOf } from './singleDecision';
 import { skipCloses } from '../data/actions/picks';
+import { pickKept } from '../data/actions/keptPicks';
 import { newUuid } from '../uuid';
 import { useOtherFieldVoice } from '../components/FieldVoice';
 import { isImeCompositionKey } from '@plannotator/ui/utils/commentSubmitKey';
@@ -160,6 +161,8 @@ export interface DecisionSent {
 export interface DecisionAwayNotice {
   /** `send`: a reply did not go (its answers are drafts in the thread); `save`: an answer; `reason`: a Can't do it's reason. */
   kind: 'send' | 'save' | 'reason';
+  /** An answer of the thread is kept in this browser and saves at the next load. */
+  kept?: boolean;
   threadId: string;
   /** The thread's subject, when known. */
   subject: string | null;
@@ -287,7 +290,7 @@ export function DecisionMode(props: DecisionModeProps) {
   const away = (kind: DecisionAwayNotice['kind']) => {
     if (kind === 'save') savesToldAway.current += 1;
     const threadId = threadIdRef.current;
-    if (threadId) propsRef.current.onAway?.({ kind, threadId, subject: heldRef.current?.thread.subject ?? propsRef.current.scope ?? null });
+    if (threadId) propsRef.current.onAway?.({ kind, kept: !!heldRef.current?.thread.messages.some((m) => pickKept(m.id)), threadId, subject: heldRef.current?.thread.subject ?? propsRef.current.scope ?? null });
   };
 
   /** Answers given here and not yet saved (drawn at once; the saved copy replaces them). Kept when a save fails. */
@@ -673,6 +676,7 @@ export function DecisionMode(props: DecisionModeProps) {
           idempotency_key: sendKeys.current.get(keyId)!,
           words: '',
           questions: target.questions,
+          from_card: true,
           ...(target.skip.length > 0 ? { skip: target.skip } : {}),
           // The session's Done and Can't do it waiting in the thread's draft go with its answers, as picks do.
           ...(target.actions.length > 0 ? { actions: target.actions } : {}),

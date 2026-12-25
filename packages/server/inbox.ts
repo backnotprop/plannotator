@@ -370,12 +370,13 @@ import { inboxAgentsEndedSince, inboxAgentsGroup, inboxFolderProject, inboxMerge
 import { createInboxFirstSeen } from "./inbox-first-seen";
 import { codexQueueMessage, createInboxCodexWake, type InboxCodexWake } from "./inbox-codex-wake";
 import { codexReachable } from "./inbox-codex-reachable";
+import { t3Reachable } from "./inbox-t3-reachable";
 import { combineInboxVibeWakes, createInboxVibeWake } from "./inbox-vibe-wake";
 import { createConductorApi } from "./inbox-conductor-api";
 import { createInboxConductorWake } from "./inbox-conductor-wake";
 import { antigravityLaunchOn } from "./inbox-launch-antigravity";
 import { createT3Local, INBOX_T3_PROBE_MS, type T3Route } from "./inbox-t3-local";
-import { createT3CodexThreads, createT3Turns, t3SessionBusyOf, t3ThreadRuns, t3TurnsHomeOf } from "./inbox-t3-turns";
+import { createT3CodexThreads, createT3ThreadStates, createT3Turns, T3_TURNS_READ_MS, t3AgentListed, t3SessionBusyOf, t3ThreadOfSession, t3ThreadRuns, t3TurnsHomeOf, t3WarmSessions } from "./inbox-t3-turns";
 import { t3SettingsStatus } from "./inbox-t3-settings";
 import { createInboxVoice } from "./inbox-voice";
 import { createInboxQwenWake, type InboxQwenWake } from "./inbox-qwen-wake";
@@ -581,6 +582,7 @@ import { createInboxCoordinatorRoutes } from "./inbox-coordinator-routes";
 import { createCoordinatorBrought } from "./inbox-coordinator-brought";
 import { createCoordinatorMadeNotes, type CoordinatorMadeNotes } from "./inbox-coordinator-made";
 import { createCoordinatorSwitch, type CoordinatorSwitch } from "./inbox-coordinator-switch";
+import { createCoordinatorSettle } from "./inbox-coordinator-settle";
 import { createCoordinatorSteps } from "./inbox-coordinator-steps";
 import { coordinatorThreadReader, createCoordinatorAgentRoute } from "./inbox-coordinator-agent";
 import { coordinatorWakeOf } from "@plannotator/shared/inbox/coordinator-words";
@@ -3382,6 +3384,11 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
       launches: launch.agents(),
       waits,
       archived,
+      t3Settled: (thread) => t3ThreadStates.stateOf(thread) === "settled",
+      t3FactsOf: (session, host) => {
+        const thread = t3ThreadOfSession(session, host, codexInT3);
+        return t3ThreadStates.factsOf(thread ?? session);
+      },
       projectOf: (root, session) => {
         if (root !== null) {
           const known = store.projectByRoot(root);
@@ -6898,6 +6905,7 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
   // OpenCode 2's configured spec: `opencode2 plugin update` takes it as its target (only Plannotator), and a pinned one never moves.
   const openCodeSpec = createOpenCodeSpecReader(agentEnvironment);
   let offWakeStatus: (session: string) => "alive" | "dead" | null = () => null;
+  let t3Reach: ReturnType<typeof t3Reachable> | null = null;
   /** The launch's `orca` and its env (`launch.orcaCall`), for the Orca wake: set once the launch is made below. */
   let orcaCallOfLaunch: (() => Promise<{ command: string; env: Record<string, string> } | null>) | null = null;
   const sessionsOff = createInboxSessionsOff({
@@ -6908,6 +6916,8 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
   const offHold = inboxOffHold(sessionsOff, (session) => live.keepsOwnOff(session));
   // Whether a turn runs in a T3 Code thread, from T3's own state (inbox-t3-turns.ts): its agents that say nothing of it.
   const t3Turns = createT3Turns({ home: () => t3TurnsHomeOf(agentEnvironment) });
+  // Whether a T3 Code thread is open or settled (inbox-t3-turns.ts), so Claude, Codex and launched agents match in the sidebar.
+  const t3ThreadStates = createT3ThreadStates({ home: () => t3TurnsHomeOf(agentEnvironment) });
   const live = createInboxLiveSessions({
     ...(options.sessionsNow ? { now: options.sessionsNow } : {}),
     reloadsOnlyWhenWritten: (session) =>
@@ -6944,9 +6954,11 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
     // A Claude Code session in an Orca chat that Orca put to sleep: there while Orca has the chat (inbox-orca-chat-wake.ts).
     wakeOnlyStatus: (session) => codexWake.status(session) ?? qwenWake.status(session) ?? t3Wake.status(session) ?? antigravityWake.status(session) ?? vibeWake.status(session) ?? antigravityStartedWake.status(session) ?? museStartedWake.status(session) ?? grokStartedWake.status(session) ?? acpTableStartedWake.status(session) ?? claudeBoatWake.status(session) ?? cloudWake.status(session) ?? orcaWake.status(session),
     // An agy CLI conversation stays listed while an agy has it open, or its hand-over stands and its agy runs, however long since its last call.
-    // A Codex thread a reply reaches through its own queue, too (inbox-codex-reachable.ts).
-    wakeOnlyHeld: (session) => antigravityOpen.holds(session) || antigravityHandovers.holds(session) || codexReach.holds(session),
+    // A Codex thread a reply reaches through its own queue, and a reachable T3 Code thread, too (inbox-codex-reachable.ts, inbox-t3-reachable.ts).
+    wakeOnlyHeld: (session) => antigravityOpen.holds(session) || antigravityHandovers.holds(session) || codexReach.holds(session) || (t3Reach?.holds(session) ?? false),
     wakeOnlyBusy: (session, host) => t3SessionBusyOf(session, host, t3Turns, codexInT3) ?? (host === INBOX_CODEX_HOST ? codexRollouts.busyOf(session) : null),
+    prepareAgentListed: (entries) => t3WarmSessions(entries, t3ThreadStates, codexInT3),
+    agentListed: (session, host, liveNow, busy) => t3AgentListed(session, host, liveNow, busy, t3ThreadStates, codexInT3, (id) => t3Reach?.holds(id) ?? false),
     turnWaitsOf: (session) => vibeWake.waits(session) ?? antigravityStartedWake.waits(session) ?? museStartedWake.waits(session) ?? grokStartedWake.waits(session) ?? acpTableStartedWake.waits(session) ?? claudeBoatWake.waits(session),
     pollsItself: (session) => cloudPollsItself(session),
     reopen: async (threadId, sessions) => {
@@ -7017,6 +7029,7 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
     hold: offHold,
     // A Codex thread T3 Code runs: its items go into the T3 thread with T3's own `t3` command (inbox-t3-local.ts).
     t3: t3Local,
+    t3Delivers: (thread, item) => t3Wake.delivers(thread, item),
     route: noteT3Route,
     ...(options.codexWake?.extraClis ? { extraClis: options.codexWake.extraClis } : {}),
     ...(options.codexWake?.now ? { now: options.codexWake.now } : {}),
@@ -7236,12 +7249,47 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
     commandOf: wakeCommandOf,
     // A steps-only Tidy wake with steps off is withdrawn, never handed (a switch turned off in config.json by hand).
     skip: (item, session) => withdrawnTidy(item) || t3ModDelivers(item, session),
-    hold: offHold,
+    hold: orcaWakeHold(offHold, live),
     local: t3Local,
     route: noteT3Route,
     ...options.t3Wake,
   });
   offWakeStatus = (session) => codexWake.status(session) ?? qwenWake.status(session) ?? t3Wake.status(session) ?? antigravityWake.status(session);
+  let t3ReachStopped = false;
+  const seedT3Reach = async () => {
+    if (t3ReachStopped || !t3Reach) return;
+    const reached = t3Reach.sessions();
+    // One read of T3's state answers for every thread it has; only the others are asked one by one.
+    t3ThreadStates.prime([...reached.keys()]);
+    for (const [session, { root, at }] of reached) {
+      if (t3ReachStopped || t3Wake.status(session) === "dead") continue;
+      if (t3ThreadStates.stateOf(session) !== null || (await t3Wake.wakes(INBOX_T3_HOST, session))) {
+        if (!t3ReachStopped) await live.seenWakeOnly(session, INBOX_T3_HOST, root, { at });
+      }
+    }
+  };
+  t3Reach = t3Reachable(store, t3Wake, live.clock, {
+    onEligible: (session, root) => {
+      if (t3ReachStopped || t3Wake.status(session) === "dead") return;
+      if (live.allLive().some((entry) => entry.host === INBOX_T3_HOST && entry.session === session)) {
+        void live.seenWakeOnly(session, INBOX_T3_HOST, root).catch(() => {});
+        return;
+      }
+      void (async () => {
+        if (t3ReachStopped) return;
+        if (await t3Wake.wakes(INBOX_T3_HOST, session)) {
+          if (!t3ReachStopped) await live.seenWakeOnly(session, INBOX_T3_HOST, root);
+        }
+      })().catch(() => {});
+    },
+  });
+  void seedT3Reach().catch(() => {});
+  // If T3 Code opens after Inbox starts, re-seed startup T3 threads once it comes up.
+  if (t3Reach.sessions().size > 0 && !t3Local.running()) {
+    t3Local.onceRunning(() => {
+      if (!t3ReachStopped) void seedT3Reach().catch(() => {});
+    });
+  }
 
   const cloudAgents = createInboxCloudAgents({
     store,
@@ -7451,12 +7499,47 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
   let askRecheck: () => void = () => {};
   // Moves to boat and back (inbox-cloud-move.ts): each change of one is news to the Agents list.
   let cloudMovesVersion = 0;
+  let lastT3Launched = "";
+  let lastT3Stamp: string | null | undefined;
+  let lastT3RetryAt = 0;
+  let lastT3Settled = "";
+  /** The launches whose T3 thread is settled there, read again only when T3 wrote or a launch moved. */
+  const t3SettledOf = (launched: string) => syncSection("timer:delivery:t3-settled", () => {
+    const stamp = t3ThreadStates.stamp();
+    const nowMs = live.clock();
+    if (stamp !== null && nowMs < lastT3RetryAt) return lastT3Settled;
+    if (launched === lastT3Launched && stamp === lastT3Stamp) return lastT3Settled;
+    if (stamp === null) {
+      lastT3Launched = launched;
+      lastT3Stamp = null;
+      lastT3RetryAt = 0;
+      return (lastT3Settled = "");
+    }
+    const agents = launch.agents();
+    const threads = [...new Set(agents.flatMap((a) => (a.t3_thread ? [a.t3_thread] : [])))];
+    if (threads.length === 0) {
+      lastT3Launched = launched;
+      lastT3Stamp = stamp;
+      lastT3RetryAt = 0;
+      lastT3Settled = "";
+      return lastT3Settled;
+    }
+    if (!t3ThreadStates.prime(threads)) {
+      lastT3RetryAt = nowMs + T3_TURNS_READ_MS;
+      return lastT3Settled;
+    }
+    lastT3Launched = launched;
+    lastT3Stamp = t3ThreadStates.cachedStamp();
+    lastT3RetryAt = nowMs + T3_TURNS_READ_MS;
+    lastT3Settled = agents.flatMap((a) => (a.t3_thread && t3ThreadStates.stateOf(a.t3_thread) === "settled" ? [a.launch_id] : [])).join();
+    return lastT3Settled;
+  });
   /** What the windows are told of that no store line says: the watch below tells them when a part of it moves, and a list made with the same has it (`listFrames`). */
   const liveState = () => {
     const launched = syncSection("timer:delivery:launch-signature", () => launch.signature());
     // Swarm: a linked computer's agents as last read here are its members' states there (inbox-swarm-context.ts).
     const signature = syncSection("timer:delivery:signature", () => live.deliverySignature()) + launched + (swarmOn() ? `#${syncSection("timer:delivery:far-tags", () => farTags.liveSignature())}` : "");
-    const agents = `${syncSection("timer:delivery:agents-signature", () => live.agentsSignature(inboxAgentsEndedSince(live.clock())))}#${launched}#${rexVersion()}#${agentStatus.on() ? 1 : 0}#${launchTitleVersion}#${cloudMovesVersion}#${syncSection("timer:delivery:cards-ended", () => cardSessions().flatMap((card) => (card.ended ? [card.session] : [])).join())}`;
+    const agents = `${syncSection("timer:delivery:agents-signature", () => live.agentsSignature(inboxAgentsEndedSince(live.clock())))}#${launched}#${rexVersion()}#${agentStatus.on() ? 1 : 0}#${launchTitleVersion}#${cloudMovesVersion}#${syncSection("timer:delivery:cards-ended", () => cardSessions().flatMap((card) => (card.ended ? [card.session] : [])).join())}#${t3SettledOf(launched)}#${t3ThreadStates.factsSignature()}`;
     return { signature, agents, presence: live.presenceSignature(), alerts: syncSection("timer:delivery:alerts", () => store.listDeliveryAlerts()), labels: `${live.labelVersion()}#${cardReposVersion}` };
   };
   const liveStateText = (state: ReturnType<typeof liveState>) => Object.values(state).join("\n");
@@ -7777,6 +7860,7 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
     version,
     displayFolder: (path) => displayPath(path, agentEnvironment) ?? path,
     // Commands the person allowed, kept as lines of their own rules (inbox-permission-scope.ts).
+    subagentEndedAt: (session, subagent) => subagents.endedAt(session, subagent),
     rememberedPermissions: { lines: rememberedLines, remember: (line) => void dontAsk.addRule(line) },
     readBody: (req) => readBody(req),
     json,
@@ -8195,8 +8279,11 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
   const unsubscribeBrought = coordinatorBrought.subscribe(() => {
     for (const listener of heldStoppedListeners) listener();
   });
+  /** Its finished threads archived as it ends; made below, with its commands' reads. */
+  let settleCoordinator: ReturnType<typeof createCoordinatorSettle> | null = null;
   const coordinatorRoutes = createInboxCoordinatorRoutes({
     on: coordinatorOn,
+    settle: async (c) => settleCoordinator?.(c),
     coordinators,
     brought: (c) => coordinatorBrought.withNow(c),
     root: (threadId) => store.message(threadId),
@@ -8499,6 +8586,18 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
     const held = c.managed.filter(isLiveEntry);
     return held.map(coordinatorThreadReader(withLinked(commandReads), list, held.map((m) => m.thread_id)));
   };
+  settleCoordinator = createCoordinatorSettle({
+    threads: (entries) => {
+      const ids = entries.map((m) => m.thread_id);
+      const reads = withLinked(commandReads);
+      return inCoordinatorPass(() => entries.map(coordinatorThreadReader(reads, reads.list(new Set(ids)), ids)));
+    },
+    drafted: (threadId) => store.replyDraft(threadId) !== null,
+    heldByAnother: (threadId, id) => coordinators.list().some((one) => one.id !== id && !one.ended_at && one.managed.some((m) => m.thread_id === threadId && isLiveEntry(m))),
+    archiveHere: (threadId) => void store.resolveThread(threadId, true, "person"),
+    archiveThere: (threadId) => machines.resolveThread(threadId, true, null),
+    log: (line) => process.stderr.write(`${line}\n`),
+  });
   /** Which of them are stuck, and why, for the windows (`stuck_threads`): the same reading as the commands'. */
   let stuckList: { at: number; list: ReturnType<typeof coordinatorReads.list> } | null = null;
   stuckThreads = (c, list) => {
@@ -13136,6 +13235,7 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
                 ...(goal ? { goal_key: goal.ask.key, quote: { of: goal.ask.message_id } } : body.quote !== undefined ? { quote: body.quote } : {}),
                 // New thread from this message: no #tag read from the words, and no "still open" line under them.
                 ...(body.author_only === true ? { author_only: true } : {}),
+                ...(body.from_card === true ? { from_card: true } : {}),
                 // A skill emoji pressed in the reaction tray: kept on the reply; the words are the window's `/<skill>` reply.
                 ...(body.skill_reaction !== undefined ? { skill_reaction: body.skill_reaction } : {}),
                 // Nudge pressed on Grid's stale line: kept on the reply; the words are the window's.
@@ -13839,6 +13939,8 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
     combine.close();
     codexWake.stop();
     qwenWake.stop();
+    t3ReachStopped = true;
+    t3Reach?.stop();
     t3Wake.stop();
     t3Local.stop();
     antigravityWake.stop();

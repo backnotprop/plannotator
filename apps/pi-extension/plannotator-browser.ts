@@ -53,6 +53,7 @@ import {
 	getPRHeadFetchSpec,
 	getPRCloneCommand,
 } from "./generated/pr-provider.ts";
+import type { PRNoteLists } from "./generated/pr-types.ts";
 import { parseRemoteUrl } from "./generated/repo.ts";
 import { fetchRef, createWorktree, removeWorktree, ensureObjectAvailable } from "./generated/worktree.ts";
 import { loadConfig, resolveDefaultDiffType, resolveDefaultDiffTypeFor, resolveSharingEnabled, resolveShareBaseUrl, resolvePasteApiUrl } from "./generated/config.ts";
@@ -163,11 +164,13 @@ type CodeReviewOptions = {
 	gitRemoteCheck?: boolean;
 	/** `--guide <id>`: the page opens on that saved guide (checked by the server at start). */
 	guide?: string;
+	/** `--agent-only`: a PR review is never posted to the platform. */
+	agentOnly?: boolean;
 	/** The caller shows the URL in its own in-turn message (`sessionOpenedMessage`). */
 	announcedInTurn?: boolean;
 };
 
-export type CodeReviewDecision = {
+export type CodeReviewDecision = PRNoteLists & {
 	approved: boolean;
 	feedback?: string;
 	reviewDirectory?: string;
@@ -904,6 +907,7 @@ async function createCodeReviewBrowserSession(
 		initialBaseExplicit,
 		openStatePinned: openStateFromFlags,
 		gitRemoteCheck: options.gitRemoteCheck,
+		agentOnly: options.agentOnly,
 		initialFingerprint,
 		initialFileIdentities,
 		prMetadata,

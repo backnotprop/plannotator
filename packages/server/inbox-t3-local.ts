@@ -45,6 +45,8 @@
 import type { Database } from "bun:sqlite";
 import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { isAbsolute, join, resolve } from "node:path";
+import { INBOX_T3_HOST, isT3ThreadId, type InboxMessage } from "@plannotator/core/inbox-types";
+import type { InboxStore } from "@plannotator/shared/inbox/store";
 import { inboxT3ClaimName } from "@plannotator/shared/inbox/claims";
 import { agentHomeAllowed, type AgentEnvironment } from "./inbox-agents";
 import { appCliOf, type AppCli } from "./inbox-windows-app-cli";
@@ -435,9 +437,24 @@ export interface T3Claims {
   /** When the claim was made, null when there is none. */
   madeAt(itemId: string, session: string): number | null;
   make(itemId: string, session: string, t3Thread: string): boolean;
+  /** The T3 thread the claimed send went into, null when there is no claim. */
+  threadOf(itemId: string, session: string): string | null;
   drop(itemId: string, session: string): void;
   /** Every claim on disk, as `<item>.<session>` keys. */
   keys(): string[];
+}
+
+/** The claim folder of the T3 wake's own sends. */
+export const INBOX_T3_CLAIMS = "t3-send";
+/** The claim folder of the Codex wake's sends into T3 threads; the T3 wake reads it, so one item starts one turn. */
+export const INBOX_T3_CODEX_CLAIMS = "t3-send-codex";
+
+/** Whether the item goes to the T3 thread `session` through a wake: a waking tag, addressed to it, or a reply to what it wrote (whether or not that was promised a wake). */
+export function t3WakesItem(store: Pick<InboxStore, "isOwner" | "message">, item: InboxMessage, session: string): boolean {
+  if (!store.isOwner(item, session)) return item.tags?.some((tag) => tag.session === session && tag.host === INBOX_T3_HOST && tag.wakes) ?? false;
+  if (item.to) return item.to.host === INBOX_T3_HOST && isT3ThreadId(item.to.session);
+  const asked = item.reply_to ? store.message(item.reply_to) : null;
+  return asked?.author.kind === "agent" && asked.author.host === INBOX_T3_HOST && isT3ThreadId(asked.author.session);
 }
 
 export function createT3Claims(root: string, now: () => number = Date.now): T3Claims {
@@ -473,6 +490,13 @@ export function createT3Claims(root: string, now: () => number = Date.now): T3Cl
         // The folder alone holds the claim.
       }
       return true;
+    },
+    threadOf: (itemId, session) => {
+      try {
+        return (JSON.parse(readFileSync(join(dirOf(itemId, session), "claim.json"), "utf8")) as { thread?: string }).thread ?? null;
+      } catch {
+        return null;
+      }
     },
     drop: (itemId, session) => {
       try {

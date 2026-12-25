@@ -1,15 +1,17 @@
 /**
  * The words of a comment box closed with Escape or a click beside it wait in ui's own memory (`utils/commentDraftStore`),
  * under the file or message they are on; so do those of a box still open on a message's words, and those of the media
- * viewer's box, open or closed, with its spot or moment. A reload of this tab keeps them there, as it keeps the file's
- * drafts (fileCommentDrafts.ts).
+ * viewer's box, open or closed, with its spot or moment. A reload or a closed tab keeps them, as it keeps the file's
+ * drafts (tabKept.ts).
  */
-import { draftsWaitOn, keptCommentDrafts, moveCommentDrafts, putBackCommentDrafts, type KeptCommentDrafts } from '@plannotator/ui/utils/commentDraftStore';
+import { draftsWaitOn, joinWords, keptCommentDrafts, moveCommentDrafts, putBackCommentDrafts, type KeptCommentDrafts } from '@plannotator/ui/utils/commentDraftStore';
 import type { InboxAttachmentState } from '@plannotator/core/inbox-types';
 import type { AttachmentView } from './api';
 import { draftHasWords, draftMoves, fileDraftKey, moveFileDrafts, peekFileDrafts, readRowWords } from './fileCommentDrafts';
 import { mediaBoxPlace } from '@plannotator/ui/utils/commentDraftShelf';
+import './heldComments';
 import { onTabHidden } from './pageLeave';
+import { keepOverClosing, onTakenOver, readKept, writeKept } from './tabKept';
 
 const SCOPE = 'inbox-file:';
 const MESSAGE = 'inbox-message:';
@@ -60,30 +62,48 @@ function store(open: ReadonlySet<string>): void {
     const inViewer = (key: string) => places.some(([scope]) => key.startsWith(scope));
     const messages = keptCommentDrafts(MESSAGE);
     const onMessages = messages.boxes.filter(([key]) => key.startsWith(`plan:${MESSAGE}`));
-    window.sessionStorage.setItem(STORED, JSON.stringify({
+    const kept = {
       marks: [...marks, ...messages.marks],
       places,
       on: [...shaOf].filter(([scope]) => draftsWaitOn(scope)),
       boxes: [...boxes.filter(([key, draft]) => inViewer(key) || !open.has(draft.text)), ...onMessages],
-    }));
+    };
+    writeKept(STORED, kept.boxes.length > 0 ? JSON.stringify(kept) : null);
   } catch {
     // Full, or none.
   }
 }
 
+/** In a box with words here too, both: this page's first. */
+function putBack(text: string): boolean {
+  try {
+    const { on = [], boxes, ...rest } = JSON.parse(text) as KeptCommentDrafts & { on?: [string, string][] };
+    const here = new Map([SCOPE, MESSAGE].flatMap((scope) => keptCommentDrafts(scope).boxes));
+    putBackCommentDrafts({
+      ...rest,
+      boxes: boxes.map(([key, draft]) => {
+        const own = here.get(key);
+        return [key, own ? { text: joinWords(own.text, draft.text), images: [...own.images, ...draft.images] } : draft];
+      }),
+    });
+    for (const [scope, sha] of on) if (!shaOf.has(scope)) shaOf.set(scope, sha);
+  } catch {
+    // Not of this shape: nothing to put back.
+  }
+  return true;
+}
+onTakenOver(STORED, (_, text) => putBack(text));
+
 /** Once, as the window loads. */
 export function keepBoxDraftsOverReload(): void {
   try {
-    const kept = window.sessionStorage.getItem(STORED);
-    window.sessionStorage.removeItem(STORED);
-    if (kept) {
-      const { on = [], ...drafts } = JSON.parse(kept) as KeptCommentDrafts & { on?: [string, string][] };
-      putBackCommentDrafts(drafts);
-      for (const [scope, sha] of on) shaOf.set(scope, sha);
-    }
+    const kept = readKept(STORED);
+    writeKept(STORED, null);
+    if (kept) putBack(kept);
   } catch {
-    // No storage here, or not of this shape: nothing to put back.
+    // No storage here.
   }
+  keepOverClosing();
   // After AttachmentPane's own (capture), which takes the words of the boxes still open.
   let gone = false;
   window.addEventListener('pagehide', () => {
@@ -97,7 +117,7 @@ export function keepBoxDraftsOverReload(): void {
     () => {
       gone = false;
       try {
-        window.sessionStorage.removeItem(STORED);
+        writeKept(STORED, null);
       } catch {
         // No storage here.
       }
