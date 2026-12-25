@@ -43,6 +43,15 @@ export function ViewerIcon({ name, size = 16 }: { name: keyof typeof LINES; size
   );
 }
 
+/** The media is still on its way: seen only when that takes a while. */
+export function Waiting() {
+  return (
+    <span className="pointer-events-none absolute inset-0 flex items-center justify-center opacity-100 transition-opacity delay-400 duration-200 starting:opacity-0 [:has(>[data-media-waiting]):has([data-lightbox-failed])>&]:hidden" role="status" aria-label="Loading" data-media-waiting="">
+      <span className="size-8 animate-spin rounded-full border-2 border-white/85 border-r-white/25 bg-clip-padding drop-shadow-[0_0_2px_rgb(0_0_0/0.6)] motion-reduce:animate-pulse" />
+    </span>
+  );
+}
+
 const ITEM = 'flex h-9 w-full items-center gap-6 whitespace-nowrap rounded-lg px-3 text-left text-[13.5px] text-white/90 outline-none hover:bg-white/10 focus-visible:bg-white/10 [@media(pointer:coarse)]:h-11';
 
 /** The viewer's ⋯: `children` are the rows of what is open, the host's own actions come after them. */

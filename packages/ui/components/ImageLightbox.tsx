@@ -9,7 +9,7 @@ import { AnnotationPanel } from './AnnotationPanel';
 import { CommentPopover, hasCommentDraft, type CommentAskAIHandler } from './CommentPopover';
 import { ImagePeek, type ImagePeekHandle, type ImagePeekRow } from './ImagePeek';
 import { ImageCommentTools, RegionBoxLayer, regionOf, type RegionBoxItem } from './ImageRegions';
-import { FADES, MenuRow, MoreMenu, PILL, PILL_PRESS, round, ViewerIcon } from './media-viewer/chrome';
+import { FADES, MenuRow, MoreMenu, PILL, PILL_PRESS, round, ViewerIcon, Waiting } from './media-viewer/chrome';
 import { useFilmComments, useFilmStage, type LightboxMoment } from './media-viewer/filmComments';
 import type { FilmStageHandle } from './media-viewer/FilmStage';
 import { growFrom } from './media-viewer/openMotion';
@@ -1009,6 +1009,8 @@ export const ImageLightbox: React.FC<{
             </ImageZoomStage>
           ))}
         </div>
+
+        {(film ? !Film : !dims && !current.stage) && <Waiting />}
 
         <div className={`pointer-events-none absolute inset-x-0 top-0 z-20 flex items-center gap-2 px-3 pt-[calc(12px+env(safe-area-inset-top))] md:px-4 ${FADES}`} data-lightbox-top="">
           <div className="pointer-events-auto relative flex min-w-0 md:max-w-[42%]">

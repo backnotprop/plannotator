@@ -8,7 +8,7 @@ import { FilmIcon } from '../video-timeline/icons';
 import { clock } from '../video-timeline/scale';
 import { pressFilm } from '../video-timeline/VideoTimeline';
 import { VideoMarkLayer, type MarkedMoment } from '../video-marks';
-import { FADES, MenuRow, MoreMenu, ON_DARK } from './chrome';
+import { FADES, MenuRow, MoreMenu, ON_DARK, Waiting } from './chrome';
 
 export interface FilmStageHandle {
   video: HTMLVideoElement | null;
@@ -76,6 +76,8 @@ export function FilmStage({ ref, film, name, touch, comments, marks, draft, mark
   const [span, setSpan] = useState<number | null>(film.span ?? null);
   const [ratio, setRatio] = useState(film.ratio ?? 16 / 9);
   const [failed, setFailed] = useState(false);
+  const [waiting, setWaiting] = useState(true);
+  const arrived = () => setWaiting(false);
   const [height, setHeight] = useState(0);
   const [kept, setKept] = useState(framesKept);
   const tenths = span !== null && span < 10;
@@ -342,6 +344,12 @@ export function FilmStage({ ref, film, name, touch, comments, marks, draft, mark
               if (Number.isFinite(duration) && duration > 0) setSpan(duration);
             }}
             onError={() => setFailed(true)}
+            onWaiting={() => setWaiting(true)}
+            onLoadedData={arrived}
+            onCanPlay={arrived}
+            onPlaying={arrived}
+            // A phone may stop at the film's facts until it is played: that is not a wait.
+            onSuspend={arrived}
             onClick={(event) => {
               if (woken.current) woken.current = false;
               else if (!writing) togglePlay(event.currentTarget);
@@ -350,6 +358,7 @@ export function FilmStage({ ref, film, name, touch, comments, marks, draft, mark
               if (!writing && !touch) wide();
             }}
           />
+          {waiting && !failed && <Waiting />}
           <VideoMarkLayer videoRef={video} ratio={ratio} marks={marks} draft={mark} initial={number} commenting={commenting && !failed} area draftRef={mark ? (draftRef as Ref<HTMLDivElement>) : undefined} onMark={onMark} onSelect={onComment} />
           {failed && (
             <div className="absolute inset-0 flex flex-col items-center justify-center gap-3 rounded-2xl bg-[#161618] px-6 text-center text-[14px] text-white/75" data-video-unplayable="">
