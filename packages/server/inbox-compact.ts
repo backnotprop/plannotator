@@ -5,12 +5,12 @@
  * since it was last tried. The copy and its check (a replay of the project before and after, both read whole) run in
  * a child of this binary at background priority, so the Inbox's memory and loop never carry them; only the swap runs
  * here, on the store's one write path, and appends whatever was written meanwhile. A file swapped is not compacted
- * again until the next start, whose first pass removes the kept originals. A try that brings no answer (a child killed
- * for its memory, which under systemd's `OOMPolicy=stop` takes the Inbox with it) is remembered across starts
+ * again until the next start, whose first pass removes the kept originals. A try whose child is killed (for its
+ * memory, which under systemd's `OOMPolicy=stop` takes the Inbox with it) is remembered across starts
  * (`UNANSWERED_FILE`), so it is not made again and again at the same size. The child is whatever binary is installed
  * now: after an update it is a newer one, whose copies this Inbox does not take until it restarts.
  */
-import { readFileSync, rmSync, writeFileSync } from "node:fs";
+import { readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { setPriority, constants as osConstants } from "node:os";
 import { childEnv } from "@plannotator/shared/child-env";
@@ -28,9 +28,9 @@ const QUIET_MS = 30_000;
 const MIN_BYTES = 1024 * 1024;
 const REGROW = 1.25;
 
-/** In the inbox folder: per project, the tries that brought no answer. Written before a child starts, so a try that ends the Inbox too is in it. */
+/** In the inbox folder: per project, the tries that ended with no word from the child. Written before a child starts, so a try that ends the Inbox too is in it. */
 export const UNANSWERED_FILE = "compact-unanswered.json";
-/** A stop of the Inbox mid-try leaves one too, so one is tried again; a child seen to die is not. */
+/** A stop of the Inbox mid-try leaves one too, so one is tried again; a child seen killed is not. */
 const MOST_UNANSWERED = 2;
 
 /** Tries at these bytes by this version; more bytes (`REGROW`) or another version start over. */
@@ -48,6 +48,12 @@ function readUnanswered(path: string): Record<string, Unanswered> {
     return {};
   }
 }
+
+/** The child was killed or crashed, as when memory runs out; any other failure is an ordinary error, tried again at the next start. */
+export class InboxCompactDied extends Error {}
+
+/** Signals that ask a process to stop (a shutdown, the Inbox's own stop): no sign of a cleanup too big to do. */
+const STOP_SIGNALS: ReadonlySet<string> = new Set(["SIGTERM", "SIGINT", "SIGHUP"]);
 
 export type InboxCompactRun = (job: InboxCompactJob, signal: AbortSignal) => Promise<InboxCompactResult>;
 
@@ -86,7 +92,10 @@ export function startInboxCompaction(store: InboxStore, options: InboxCompaction
   const noteTries = (key: string, bytes: number, tries: number) => {
     if (tries > 0) unanswered[key] = { bytes, version, tries };
     else delete unanswered[key];
-    writeFileSync(unansweredPath, JSON.stringify(unanswered), { mode: 0o600 });
+    // Removed rather than written empty, and renamed into place: a full disk neither keeps a note nor loses one.
+    if (Object.keys(unanswered).length === 0) return rmSync(unansweredPath, { force: true });
+    writeFileSync(`${unansweredPath}.tmp`, JSON.stringify(unanswered), { mode: 0o600 });
+    renameSync(`${unansweredPath}.tmp`, unansweredPath);
   };
   const abort = new AbortController();
   let timer: ReturnType<typeof setTimeout> | undefined;
@@ -138,9 +147,13 @@ export function startInboxCompaction(store: InboxStore, options: InboxCompaction
         result = await run({ snapshot, now: new Date().toISOString(), pid: process.pid, version, ...(options.worth ? { worth: options.worth } : {}) }, abort.signal);
         noteTries(project.key, bytes, 0);
       } catch (error) {
+        try {
+          noteTries(project.key, bytes, error instanceof InboxCompactDied ? MOST_UNANSWERED : 0);
+        } catch {
+          // The note from before the try stays: one more try.
+        }
         if (stopped()) return;
         dropCopies(snapshot, process.pid);
-        noteTries(project.key, bytes, MOST_UNANSWERED);
         options.log?.("compact_failed", { project: project.key, error: String(error).slice(0, 200) });
         continue;
       }
@@ -213,7 +226,12 @@ async function runInChild(job: InboxCompactJob, signal: AbortSignal, invocation:
     child.stdin.write(JSON.stringify(job));
     await child.stdin.end();
     const [out, exit] = await Promise.all([new Response(child.stdout).text(), child.exited]);
-    if (exit !== 0) throw new Error(`inbox-compact ended with ${exit}`);
+    if (exit !== 0) {
+      const ended = child.signalCode ?? exit - 128;
+      const signal = typeof ended === "string" ? ended : Object.entries(osConstants.signals).find(([, number]) => number === ended)?.[0];
+      const what = `inbox-compact ended with ${signal ?? exit}`;
+      throw signal && !STOP_SIGNALS.has(signal) ? new InboxCompactDied(what) : new Error(what);
+    }
     return JSON.parse(out) as InboxCompactResult;
   } finally {
     signal.removeEventListener("abort", kill);
