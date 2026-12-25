@@ -34,6 +34,7 @@ export function SidebarShell({
 	navigation,
 	className,
 	toggleNotice = null,
+	edgeSwipe = false,
 	lead,
 	children,
 }: {
@@ -47,6 +48,8 @@ export function SidebarShell({
 	toggleShortcut?: string;
 	/** A dot on the sidebar toggle while the sidebar is closed (an update waiting). */
 	toggleNotice?: SidebarToggleNotice | null;
+	/** On a phone, a touch from the screen's left edge pulls the sheet out (edgeSwipe.ts). */
+	edgeSwipe?: boolean;
 	/** The sidebar's contents, drawn docked, in the peek and in the phone sheet. */
 	navigation: ReactNode;
 	className?: string;
@@ -102,7 +105,7 @@ export function SidebarShell({
 			style={{ "--sidebar-width": `${sidebarResize.width}px` } as CSSProperties}
 		>
 			{lead}
-			<Sidebar id={panelId}>{navigation}</Sidebar>
+			<Sidebar id={panelId} edgeSwipe={edgeSwipe}>{navigation}</Sidebar>
 			<SidebarPeek>{navigation}</SidebarPeek>
 			<SidebarEdge sidebarResize={sidebarResize} sidebarWidth={sidebarWidth} panelId={panelId} />
 			{children}
