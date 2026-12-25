@@ -11,8 +11,9 @@ export type PriorityAction = 'priority-add' | 'priority-remove';
  * on an archived or snoozed row that is not in it, and on one from an Inbox that keeps no Priority.
  */
 export function priorityAction(row: Pick<InboxListRow, 'priority' | 'ranked' | 'snoozed' | 'resolved_at' | 'back_from_archive'>): PriorityAction | null {
+  if (row.priority === undefined) return null;
   if (row.ranked === true) return 'priority-remove';
-  return row.priority === undefined || row.snoozed || inboxRowArchived(row) ? null : 'priority-add';
+  return row.snoozed || inboxRowArchived(row) ? null : 'priority-add';
 }
 
 export const PRIORITY_ITEMS: Record<PriorityAction, { label: string; icon: IconName }> = {
