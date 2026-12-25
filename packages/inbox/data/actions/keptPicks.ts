@@ -7,12 +7,14 @@
  */
 import { SERVER_SESSION_MISMATCH_CODE } from '@plannotator/core/server-session';
 import { InboxApiError, InboxHeldError } from '../../api';
+import { machineOf, rememberMachine } from '../../inboxUrl';
 import type { PickSave } from './picks';
 
 const KEY = 'plannotator-inbox-picks-kept';
 const MAX = 50;
 const MAX_AGE_MS = 14 * 24 * 60 * 60_000;
-type Kept = Record<string, { save: PickSave; at: number }>;
+/** `machine`: the linked computer its thread lives on. A page just loaded has not learned that yet, and would ask this one. */
+type Kept = Record<string, { save: PickSave; at: number; machine?: string }>;
 
 const idOf = (save: Pick<PickSave, 'messageId' | 'key'>) => `${save.messageId}/${save.key}`;
 
@@ -36,7 +38,8 @@ function write(kept: Kept): void {
 }
 
 export function keepPick({ keepalive: _k, ...save }: PickSave): void {
-  write({ ...read(), [idOf(save)]: { save, at: Date.now() } });
+  const machine = machineOf(save.messageId);
+  write({ ...read(), [idOf(save)]: { save, at: Date.now(), ...(machine ? { machine } : {}) } });
 }
 
 export function letPickGo(save: Pick<PickSave, 'messageId' | 'key'>): void {
@@ -47,7 +50,7 @@ export function letPickGo(save: Pick<PickSave, 'messageId' | 'key'>): void {
 /** The Inbox has the pick, or will never take it: a refusal of the pick itself. Not one of the page, the sign-in or the moment. */
 export function pickSettledBy(cause: unknown): boolean {
   if (cause instanceof InboxHeldError) return true;
-  return cause instanceof InboxApiError && cause.status >= 400 && cause.status < 500 && cause.code !== SERVER_SESSION_MISMATCH_CODE && ![401, 403, 408, 425, 429].includes(cause.status);
+  return cause instanceof InboxApiError && cause.status >= 400 && cause.status < 500 && cause.code !== SERVER_SESSION_MISMATCH_CODE && cause.code !== 'machine_not_linked' && ![401, 403, 408, 425, 429].includes(cause.status);
 }
 
 /** A pick of this message (of its question `key`) is kept for the next load. */
@@ -63,5 +66,9 @@ export function pickFailedWords(cause: unknown, messageId: string, key: string):
 export const pickAwayWords = (subject: string, kept: boolean): string =>
   kept ? `Pick not saved yet. Your answer in "${subject}" is kept, and saves when you reload the page.` : `Pick not saved. Your answer in "${subject}" did not reach the Inbox.`;
 
-/** What an earlier load kept, oldest first. */
-export const keptPicks = (): PickSave[] => Object.values(read()).sort((a, b) => a.at - b.at).map(({ save }) => save);
+/** What an earlier load kept, oldest first, each routed to its own computer. */
+export function keptPicks(): PickSave[] {
+  const kept = Object.values(read()).sort((a, b) => a.at - b.at);
+  for (const { save, machine } of kept) rememberMachine([save.messageId], machine);
+  return kept.map(({ save }) => save);
+}

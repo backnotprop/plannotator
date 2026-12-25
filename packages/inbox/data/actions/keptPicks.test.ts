@@ -6,6 +6,7 @@ import { afterEach, beforeEach, expect, test } from 'bun:test';
 import { MutationObserver, QueryClient } from '@tanstack/react-query';
 import type { QuestionAnswer } from '@plannotator/core/question-block';
 import { InboxApiError } from '../../api';
+import { rememberMachine, resetMachineRoutes } from '../../inboxUrl';
 import { pickFailedWords, pickKept } from './keptPicks';
 import { pickSaveOptions, saveKeptPicks, type PickSave } from './picks';
 
@@ -18,6 +19,7 @@ const saved = () => answer(200, { questions: [] });
 
 const realFetch = globalThis.fetch;
 const realStorage = Object.getOwnPropertyDescriptor(globalThis, 'localStorage');
+let urls: string[];
 let posts: { questions: { key: string; revision: number; answer: QuestionAnswer | null }[] }[];
 let next: () => Response | Promise<Response>;
 
@@ -28,12 +30,15 @@ function storage(): Storage {
 beforeEach(() => {
   Object.defineProperty(globalThis, 'localStorage', { configurable: true, value: storage() });
   posts = [];
-  globalThis.fetch = (async (_url: unknown, init?: RequestInit) => {
+  urls = [];
+  globalThis.fetch = (async (url: unknown, init?: RequestInit) => {
+    urls.push(String(url));
     posts.push(JSON.parse(String(init?.body)));
     return next();
   }) as unknown as typeof fetch;
 });
 afterEach(() => {
+  resetMachineRoutes();
   globalThis.fetch = realFetch;
   if (realStorage) Object.defineProperty(globalThis, 'localStorage', realStorage);
   else delete (globalThis as { localStorage?: unknown }).localStorage;
@@ -66,6 +71,23 @@ test('the page gone, or the Inbox away, before the answer: kept', async () => {
   next = () => Promise.reject(new TypeError('Failed to fetch'));
   await press();
   expect(pickKept(M, 'q1')).toBe(true);
+});
+
+test("a linked computer's thread: the next load sends it there before the list names its owner, and keeps it while that computer is not linked", async () => {
+  const laptop = 'ibx_01M7KEPTKEPTKEPTKEPTKEPTKE';
+  rememberMachine([M], laptop);
+  next = refusal('session_mismatch');
+  await press();
+  resetMachineRoutes();
+  next = refusal('machine_not_linked', 404);
+  await reload();
+  expect(urls.at(-1)).toContain(`/api/inbox/m/${laptop}/messages/${M}/picks`);
+  expect(pickKept(M, 'q1')).toBe(true);
+  resetMachineRoutes();
+  next = saved;
+  await reload();
+  expect(urls.at(-1)).toContain(`/m/${laptop}/`);
+  expect(pickKept(M)).toBe(false);
 });
 
 test('the newest answer of a question is the one kept, and one that lands leaves nothing', async () => {
