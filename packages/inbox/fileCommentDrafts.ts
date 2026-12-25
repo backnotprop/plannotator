@@ -4,47 +4,99 @@
  * going to another one, never asks; the words (and what they were on) wait
  * here, and are back in the comment box when that same file opens again.
  *
- * Kept in this window's memory, as Plannotator's own comment drafts are
- * (CommentPopover's `draftKey` store): a reload starts clean, but for a film's
- * row, whose words, moment and files a reload in this tab keeps (`keepRowWords`). A file is one
- * attachment at one version (`fileDraftKey`); attachment ids are unique, so
- * the thread needs no part of the key.
+ * Kept in this window's memory and in sessionStorage, as the held comments are
+ * (heldComments.ts): a reload in this tab closes the file the same way
+ * (AttachmentPane's `pagehide`), so it keeps all but an upload still on its way
+ * and a film's frame, which is read again. A hidden tab, which a phone may end
+ * without a `pagehide`, stores what its open file holds (`storeOpenFile`). A film's row is also kept as it is
+ * typed (`keepRowWords`). A file is one attachment at one version
+ * (`fileDraftKey`); attachment ids are unique, so the thread needs no part of
+ * the key.
  */
 import { createContext, useContext, useLayoutEffect, useRef, useState } from 'react';
 import type { Annotation, ImageAttachment } from '@plannotator/ui/types';
-import { readInboxVideoMark, type InboxUpload, type InboxVideoMark } from '@plannotator/core/inbox-types';
+import { joinWords } from '@plannotator/ui/utils/commentDraftStore';
+import type { NaturalBox } from '@plannotator/ui/components/ImageZoomStage';
+import { readInboxVideoMark, type InboxAttachmentState, type InboxUpload, type InboxVideoMark } from '@plannotator/core/inbox-types';
 
-export type FileCommentDraft =
+/** `sha`: the bytes it was written on (absent: a draft kept before that was). */
+export type FileCommentDraft = { sha?: string } & (
   /** A comment composer of the viewer (a selection's, a pin's, code lines', a diagram part's): its anchor, its words as `text`; a phone page's pin card, the files added to it (`late`: still uploading as it closed). */
   | { kind: 'comment'; annotation: Annotation; files?: readonly InboxUpload[]; late?: readonly Promise<InboxUpload | null>[] }
   /** A saved comment's edit box, its words changed and not saved. */
   | { kind: 'edit'; id: string; text: string }
-  /** The file's own comment row (an image's, a film's): its words, a drawing not yet added, a film's pinned moment, its mark and frame, the files added to it (`late`: still uploading as it closed). */
-  | { kind: 'row'; text: string; markup: ImageAttachment | null; time?: number | null; end?: number | null; mark?: InboxVideoMark | null; frame?: Blob | null; files?: readonly InboxUpload[]; late?: readonly Promise<InboxUpload | null>[] };
+  /** The file's own comment row (an image's, a film's): its words, a drawing not yet added, the image's spot or area it is on (`box`), a film's pinned moment, its mark and frame, the files added to it (`late`: still uploading as it closed). */
+  | { kind: 'row'; text: string; markup: ImageAttachment | null; box?: NaturalBox | null; time?: number | null; end?: number | null; mark?: InboxVideoMark | null; frame?: Blob | null; files?: readonly InboxUpload[]; late?: readonly Promise<InboxUpload | null>[] }
+);
 
 const drafts = new Map<string, FileCommentDraft[]>();
+const STORED = 'plannotator-inbox-file-drafts:';
+
+function isDraft(one: unknown): one is FileCommentDraft {
+  if (typeof one !== 'object' || one === null) return false;
+  const { kind, id, text, annotation, files } = one as Record<string, unknown>;
+  if (files !== undefined && !Array.isArray(files)) return false;
+  if (kind === 'comment') return typeof annotation === 'object' && annotation !== null && typeof (annotation as Annotation).id === 'string';
+  return typeof text === 'string' && (kind === 'row' || (kind === 'edit' && typeof id === 'string'));
+}
+
+/** Read once: whoever asks again gets the same objects, by which the pane knows a draft its row took. */
+function waitingFor(key: string): FileCommentDraft[] {
+  const kept = drafts.get(key) ?? stored(key);
+  if (kept.length > 0) drafts.set(key, kept);
+  return kept;
+}
+
+function stored(key: string): FileCommentDraft[] {
+  try {
+    const kept: unknown = JSON.parse(window.sessionStorage.getItem(STORED + key) ?? '[]');
+    return Array.isArray(kept) ? kept.filter(isDraft).map((one) => (one.kind === 'row' ? { ...one, markup: one.markup ?? null, mark: readInboxVideoMark(one.mark) } : one)) : [];
+  } catch {
+    return [];
+  }
+}
+
+function store(key: string, kept: readonly FileCommentDraft[]): void {
+  try {
+    const plain = kept.map((one) => ({ ...one, late: undefined, frame: undefined })).filter((one) => draftHasWords(one as FileCommentDraft));
+    if (plain.length > 0) window.sessionStorage.setItem(STORED + key, JSON.stringify(plain));
+    else window.sessionStorage.removeItem(STORED + key);
+  } catch {
+    // No storage here, or it is full: this window's memory has them.
+  }
+}
 
 export const fileDraftKey = (attachmentId: string, version: string) => `${attachmentId}\u0000${version}`;
 
 /** What waits for this file now (nothing removed). */
 export function peekFileDrafts(key: string): readonly FileCommentDraft[] {
-  return drafts.get(key) ?? [];
+  return waitingFor(key);
 }
 
 /** Take what waits for this file: it is the open file's again until it closes. */
 export function takeFileDrafts(key: string): FileCommentDraft[] {
-  const kept = drafts.get(key) ?? [];
+  const kept = waitingFor(key);
   drafts.delete(key);
+  store(key, []);
   return kept;
 }
 
-/** What the file held as it closed, in place of what waited before (nothing typed: nothing waits). */
-export function keepFileDrafts(key: string, kept: readonly FileCommentDraft[]): void {
+const writtenOn = (kept: readonly FileCommentDraft[], sha: string | undefined) => (sha ? kept.map((one) => (one.sha ? one : { ...one, sha })) : kept);
+
+/** What the file held as it closed, in place of what waited before (nothing typed: nothing waits). `sha`: the bytes it showed. */
+export function keepFileDrafts(key: string, held: readonly FileCommentDraft[], sha?: string): void {
+  const kept = writtenOn(held, sha);
   if (kept.length === 0) drafts.delete(key);
   else drafts.set(key, [...kept]);
+  store(key, kept);
 }
 
-/** Whether a comment written in a file waits here for it (a reload would lose it: this window's memory only). */
+/** The tab is hidden and may be ended there: what the open file holds, stored while its boxes keep it. */
+export const storeOpenFile = (key: string, held: readonly FileCommentDraft[], sha: string): void => store(key, writtenOn(held, sha));
+/** The tab is shown again: the boxes have it, and only they know what is sent or discarded from now on. */
+export const forgetOpenFile = (key: string): void => store(key, drafts.get(key) ?? []);
+
+/** Whether a comment written in a file waits here for it. */
 export function fileDraftsWaiting(): boolean {
   for (const kept of drafts.values()) if (kept.some(draftHasWords)) return true;
   return false;
@@ -103,8 +155,55 @@ export function readRowWords(key: string): (RowDraft & { files: readonly InboxUp
   }
 }
 
+/** A file's two versions, as its drafts are kept: the file as it is now, and the one sent. */
+type Versions = Pick<InboxAttachmentState, 'id' | 'sent_sha256' | 'current' | 'changed_since_sent' | 'unavailable'>;
+
+/**
+ * Which of a file's drafts change version before it opens at `shown`: those written on the version sent go there once
+ * the file is another; with one version only, all go to the one shown.
+ */
+export function draftMoves(file: Versions, shown: 'current' | 'sent'): { from: string; to: string; mine: (sha: string | undefined) => boolean } | null {
+  const [now, sent] = ['current', file.sent_sha256] as const;
+  if (file.unavailable) return { from: now, to: sent, mine: () => true };
+  // Not read yet.
+  if (!file.current) return null;
+  if (file.changed_since_sent) return { from: now, to: sent, mine: (sha) => sha === file.sent_sha256 };
+  return shown === 'sent' ? { from: now, to: sent, mine: () => true } : { from: sent, to: now, mine: () => true };
+}
+
+/** The words of two rows of one film in its one row, at the first one's moment. */
+const joinRows = (first: RowDraft, then: RowDraft): RowDraft => ({
+  ...first,
+  text: joinWords(first.text, then.text),
+  files: [...(first.files ?? []), ...(then.files ?? [])],
+});
+
+/** `older`: those moved were written on the older version. */
+export function moveFileDrafts(from: string, to: string, mine: (sha: string | undefined) => boolean, older: boolean): void {
+  const kept = waitingFor(from);
+  const going = kept.filter((one) => mine(one.sha));
+  if (going.length > 0) {
+    keepFileDrafts(from, kept.filter((one) => !mine(one.sha)));
+    keepFileDrafts(to, [...waitingFor(to), ...going]);
+  }
+  const row = readRowWords(from);
+  if (!row || !mine(row.sha)) return;
+  const there = readRowWords(to);
+  const joined = !there ? row : older ? joinRows(row, there) : joinRows(there, row);
+  keepRowWords(to, joined);
+  keepRowWords(from, null);
+  if (!there) return;
+  // The row takes what this window's memory has before the stored words: that has both too.
+  const held = waitingFor(to);
+  const rows = held.filter((one): one is RowDraft => one.kind === 'row');
+  if (rows.length === 0) return;
+  const frame = rows.find((one) => one.time === joined.time)?.frame ?? null;
+  keepFileDrafts(to, [...held.filter((one) => one.kind !== 'row'), { ...joined, frame, late: rows.flatMap((one) => one.late ?? []) }]);
+}
+
 /** For tests: forget every kept draft. */
 export function clearFileDrafts(): void {
+  for (const key of drafts.keys()) store(key, []);
   drafts.clear();
 }
 

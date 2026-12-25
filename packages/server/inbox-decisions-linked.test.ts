@@ -270,6 +270,27 @@ describe("decision mode on a linked computer's thread", () => {
         // Decide's queue index (summary=1, built bare): the queue's cards in its order, the other computer's included.
         expect(await indexMatchesQueue(port)).toBe(6);
       }
+      // The key that says when to read them again is on the row on both computers, stays through the agent's progress and
+      // moves with an answer picked.
+      const keyOn = async (port: number, thread: string) => {
+        const { sections } = await get(port, "/api/inbox/threads?machines=1");
+        const row = (sections as Json[]).flatMap((s) => s.threads as Json[]).find((r) => r.thread_id === thread);
+        return { key: row?.decide_key as string | undefined, last: row?.last_at as string };
+      };
+      for (const [here, there, asks] of [[laptop, studio, onLaptop], [studio, laptop, onStudio]] as const) {
+        const was = await keyOn(here.port, asks.thread_id);
+        expect(was.key).toBeTruthy();
+        await waitFor("the key on the other computer", async () => (await keyOn(there.port, asks.thread_id)).key === was.key, 15_000);
+        const asked = here.store.message(asks.message_id)!;
+        here.store.sendMessage({ project_id: asked.project_id, reply_to: asks.message_id, author: asked.author, body: "Still indexing the harbor files." } as never);
+        await waitFor("the progress heard there", async () => (await keyOn(there.port, asks.thread_id)).last !== was.last, 15_000);
+        expect((await keyOn(there.port, asks.thread_id)).key).toBe(was.key);
+        const [, second] = here.store.questionsOf(asks.message_id);
+        const save = (revision: number, value: Json | null) => here.store.savePicks(asks.message_id, [{ key: second!.key, revision, answer: value as never }]);
+        save(second!.revision, answer(second!.key, second!.prompt, second!.choices[0]!.label));
+        await waitFor("the pick heard there", async () => (await keyOn(there.port, asks.thread_id)).key !== was.key, 15_000);
+        save(second!.revision + 1, null);
+      }
       // After an answer sent on Laptop, and a thread deleted on Studio: each index still the queue's, on both computers,
       // the answered question gone from both once the other computer has heard.
       const [first] = laptop.store.questionsOf(onLaptop.message_id);
@@ -282,6 +303,56 @@ describe("decision mode on a linked computer's thread", () => {
         expect((await get(port, "/api/inbox/decisions?machines=1&queue=1&summary=1")).decisions.some((d: Json) => d.id === `${onLaptop.message_id}/${first!.key}`)).toBe(false);
       }
     } finally {
+      studio.stop();
+      laptop.stop();
+    }
+  });
+
+  test("the other computer's folder does not answer: its thread opens here at once, says so, and has its repo once the folder answers", async () => {
+    let answer = () => {};
+    const folder = new Promise<void>((done) => (answer = done));
+    const studio = await start(dataDir("studio-thread-repo"));
+    const laptop = await startInboxServer({ dataDir: dataDir("laptop-thread-repo"), binaryPath: null, phones: false, tailscale: scriptedTailscale(), readProjectRepo: async () => (await folder, { display: "acme/harbor", host: "github.com" }) });
+    try {
+      const offered = (await (await fetch(`${at(laptop.port)}/api/inbox/machines/offer`, { method: "POST", headers: { "Content-Type": "application/json" }, body: "{}" })).json()) as Json;
+      expect((await fetch(`${at(studio.port)}/api/inbox/machines/link`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ link: offered.link, address: at(laptop.port), back: at(studio.port) }) })).status).toBe(201);
+      const laptopId = (JSON.parse(readFileSync(join(root, "studio-thread-repo", "inbox", "machines.json"), "utf8")) as Json).links[0].id as string;
+      const first = await ask(laptop, "ses_laptop_thread");
+      const asked = laptop.store.message(first.message_id)!;
+      laptop.store.sendMessage({ project_id: asked.project_id, reply_to: asked.id, author: asked.author, body: "Fixed in #7.", from_project: { name: "tide", root: join(root, "tide") } } as never);
+      const read = async () => (await get(studio.port, `/api/inbox/m/${laptopId}/threads/${first.thread_id}`)).thread as Json;
+      const started = performance.now();
+      expect((await read()).repos_pending).toBe(true);
+      expect(performance.now() - started).toBeLessThan(1_500);
+      answer();
+      await waitFor("the repos on Studio", async () => !(await read()).repos_pending, 15_000);
+      expect((await read()).messages.at(-1).from_project.repo).toEqual({ display: "acme/harbor", host: "github.com" });
+    } finally {
+      answer();
+      studio.stop();
+      laptop.stop();
+    }
+  });
+
+  test("the other computer's folder does not answer: its card comes at once without its repo, and again with it once the repo is found", async () => {
+    let answer = () => {};
+    const folder = new Promise<void>((done) => (answer = done));
+    const studio = await start(dataDir("studio-repo"));
+    const laptop = await startInboxServer({ dataDir: dataDir("laptop-repo"), binaryPath: null, phones: false, tailscale: scriptedTailscale(), readProjectRepo: async () => (await folder, { display: "acme/harbor", host: "github.com" }) });
+    try {
+      const offered = (await (await fetch(`${at(laptop.port)}/api/inbox/machines/offer`, { method: "POST", headers: { "Content-Type": "application/json" }, body: "{}" })).json()) as Json;
+      expect((await fetch(`${at(studio.port)}/api/inbox/machines/link`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ link: offered.link, address: at(laptop.port), back: at(studio.port) }) })).status).toBe(201);
+      const onLaptop = await ask(laptop, "ses_laptop_repo");
+      const card = async () => ((await get(studio.port, `/api/inbox/decisions?machines=1&counts=1&fresh=1&thread=${onLaptop.thread_id}`)).decisions as Json[])[0];
+      const key = async () => ((await get(studio.port, "/api/inbox/threads?machines=1")).sections as Json[]).flatMap((s) => s.threads as Json[]).find((row) => row.thread_id === onLaptop.thread_id)?.decide_key as string | undefined;
+      await waitFor("Laptop's question on Studio", async () => !!(await card()) && !!(await key()), 15_000);
+      expect((await card())!.thread.project.repo).toBeNull();
+      const was = await key();
+      answer();
+      await waitFor("the key moved on Studio", async () => (await key()) !== was, 15_000);
+      expect((await card())!.thread.project.repo).toEqual({ display: "acme/harbor", host: "github.com" });
+    } finally {
+      answer();
       studio.stop();
       laptop.stop();
     }

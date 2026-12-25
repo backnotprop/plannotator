@@ -5201,6 +5201,8 @@ dialog.ib-sp:not([data-phone]) .ib-sp-filters > .ib-sp-end { padding-left: 10px;
 :root.light .ib-sp-row[aria-selected="true"] { background: color-mix(in oklch, var(--foreground) 10%, transparent); }
 .ib-sp-row[aria-selected="true"] :is(.ib-sp-s, .ib-sp-time) { color: color-mix(in oklch, var(--muted-foreground) 65%, var(--foreground)); }
 .ib-sp-row[aria-selected="true"] .ib-sp-mark { color: var(--foreground); }
+/* Rows of the words before, still up while the index builds: no lit row. Late, so a fast answer never blinks. */
+.ib-sp-list[data-dim] .ib-sp-row[aria-selected="true"] { background: transparent; transition: background-color 120ms 400ms; }
 /* The row's leading mark: the agent's for a message, an outline for what the row is otherwise. Muted, at the
    sidebar's icon size (the owner, "search improvements": "The icons here and the results are big"). */
 .ib-sp-mark { width: 16px; flex: none; display: inline-flex; justify-content: center; align-self: flex-start; margin-top: 2px; color: var(--muted-foreground); }
@@ -13895,7 +13897,6 @@ button.ib-ctxn-chip:focus-visible { outline: 2px solid color-mix(in oklch, var(-
 .ib-tslot[data-refused] .ib-tslot-ic { opacity: 0.55; }
 @media (prefers-reduced-motion: no-preference) {
   .ib-tedge { animation: ib-tedge-in 200ms cubic-bezier(0.23, 1, 0.32, 1); }
-  .ib-tedge-top { --ib-tedge-from: -8px; }
   .ib-tedge-bottom { --ib-tedge-from: 10px; }
   @keyframes ib-tedge-in { from { opacity: 0; translate: 0 var(--ib-tedge-from); } }
 }
@@ -14002,6 +14003,13 @@ button.ib-ctxn-chip:focus-visible { outline: 2px solid color-mix(in oklch, var(-
 /* A verdict held for the linked computer that owns the thread: its held line, not yet Approved. */
 .ib-apv-held { display: inline-flex; align-items: center; gap: 6px; flex-shrink: 1; min-width: 0; color: var(--muted-foreground); font-size: var(--ib-fs-13, 13px); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .ib-apv-err { flex-shrink: 1; min-width: 0; color: var(--destructive); font-size: var(--ib-fs-12, 12px); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+/* A newer version arrived: nothing went wrong. */
+.ib-apv-err[data-approval-error="newer"] { color: var(--muted-foreground); }
+[data-image-lightbox] .ib-apv-err[data-approval-error="newer"] { color: rgb(255 255 255 / 0.7); }
+/* A phone: over the bar, on the float a tab's own lines have, so no button moves. */
+.ib-fvdock-phone :is(.ib-fvbar, .ib-tab-verdict) > .ib-apv-err { position: absolute; right: 0; bottom: calc(100% + 8px); width: max-content; max-width: calc(100vw - 24px - env(safe-area-inset-left) - env(safe-area-inset-right)); box-sizing: border-box; padding: 8px 12px; border-radius: 10px; background: var(--popover); box-shadow: var(--ib-float-s, var(--card-shadow)); white-space: normal; overflow-wrap: anywhere; }
+/* The file's name, shown for a moment as it opens, has the same place. */
+.ib-view.ib-fullview.ib-phone:has(> .ib-fvdock .ib-apv-err) .ib-fvchip { visibility: hidden; }
 .pn-inbox .ib-apv-phone { display: inline-flex; align-items: center; gap: 6px; flex-shrink: 0; height: 40px; padding: 0 14px; border: 0; border-radius: 10px; background: var(--success); color: var(--success-foreground, #fff); font-size: var(--ib-fs-15, 15px); font-weight: 500; }
 .pn-inbox .ib-apv-phone:disabled { opacity: 0.6; }
 

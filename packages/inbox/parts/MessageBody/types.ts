@@ -77,12 +77,6 @@ export interface MessageBodyProps {
    * question's choices, on that choice (`choice`, its place: a picture two choices share opens as the one zoomed).
    */
   onOpenChoiceFile?: (key: string, image: InboxInlineImage, choice: number) => void;
-  /**
-   * An image the body shows whose file the store has not captured yet (no `inline_images` record) was opened: the
-   * host shows it (decision mode: its own viewer, inside its modal dialog, so the picture is never behind it).
-   * Absent: the plain lightbox over the page.
-   */
-  onOpenUncapturedImage?: (src: string, alt: string) => void;
   /** A host whose own lightbox shows the body's pictures (decision mode's, inside its modal dialog). Absent: the body's. */
   onOpenPictures?: (set: LightboxPictures) => void;
   /** The body's pictures take comments in the lightbox (an agent's message that can still be answered). */

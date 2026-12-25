@@ -339,6 +339,7 @@ function AnnotatableMarkdownStage({
     onSelectAnnotation,
     selectedAnnotationId,
     mode: 'comment',
+    verifyRestoredContent: true,
   });
   const previousIdsRef = useRef<Set<string>>(new Set());
   useEffect(() => {

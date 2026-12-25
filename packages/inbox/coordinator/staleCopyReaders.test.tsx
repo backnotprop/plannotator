@@ -10,7 +10,7 @@ import { createInboxQueryClient } from '../data/client';
 import { staleMachineRecord } from '../data/apply/stream';
 import { hearFrom, noteMachine, resetHeardForTests } from '../data/heard';
 import { putList } from '../data/queries/list';
-import { heldThread, noteMissed, putThread, readMark, resetThreadReadsForTests, staleMachineThreads, staleThreads, useCurrentThread } from '../data/queries/thread';
+import { changeThread, heldThread, noteMissed, putThread, readMark, resetThreadReadsForTests, staleMachineThreads, staleThreads, useCurrentThread } from '../data/queries/thread';
 import { hearMachines } from '../data/machineStates';
 import { machineOf, rememberMachine, resetMachineRoutes } from '../inboxUrl';
 
@@ -288,6 +288,10 @@ for (const [name, state, row] of [['its agent worked', 'working', false], ['its 
     const other = createRoot(el2);
     await act(async () => other.render(<QueryClientProvider client={client}><Run /></QueryClientProvider>));
     expect(el2.textContent).toBe(state === 'working' ? 'drawn no line' : 'drawn stopped');
+    // A record changes the copy without a read: the line stays away.
+    await act(async () => changeThread(client, 'thr_far', (held) => ({ ...held, thread: { ...held.thread } })));
+    await pass(1_000);
+    expect(el2.textContent).toBe(state === 'working' ? 'drawn no line' : 'drawn stopped');
     await say('online');
     await act(async () => void putThread(client, 'thr_far', { ...(model('thr_far', 'q', 2) as object), run: { state, since: null } } as never, readMark()));
     await pass(1_000);
@@ -303,8 +307,10 @@ for (const [view, node] of VIEWS) test.skipIf(!hasDom)(`${view}: reads that keep
   await pass(1_000);
   fastTime();
   const before = reads.length;
-  noteMissed('thr_far', 50);
-  await goStale(THREADS[1][2]);
+  await act(async () => {
+    staleMachineThreads(client, THREADS[1][2]);
+    noteMissed('thr_far', 50);
+  });
   await pass(4_000);
   expect(reads.length - before).toBeLessThanOrEqual(4);
   await pass(12_000);

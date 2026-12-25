@@ -6,10 +6,10 @@
 
 import { inboxRowArchived, type InboxListGroupId, type InboxListRow } from '@plannotator/core/inbox-types';
 import { canMarkUnread, offersRowMarkRead } from './markRead';
-import { priorityAction } from './priority';
+import { clearsRanking } from './priority';
 
 /** `rename` is not one of `rowMenuActions`: RowMenu.tsx offers Rename… where the thread's machine takes it. */
-export type RowMenuAction = 'pin' | 'unpin' | 'priority-add' | 'priority-remove' | 'rename' | 'copy-thread' | 'copy-link' | 'copy-id' | 'snooze' | 'unsnooze' | 'read' | 'mark-unread' | 'hide-pulls' | 'archive' | 'unarchive';
+export type RowMenuAction = 'pin' | 'unpin' | 'priority-remove' | 'rename' | 'copy-thread' | 'copy-link' | 'copy-id' | 'snooze' | 'unsnooze' | 'read' | 'mark-unread' | 'hide-pulls' | 'archive' | 'unarchive';
 
 /**
  * The thread's address: the Inbox's one address on this computer
@@ -40,10 +40,8 @@ export function threadLink(threadId: string, base: { url?: string | null; via?: 
  * screen (a seen update the list still holds in New keeps Mark read).
  * `canSnooze` (an Inbox that keeps snoozes, approval "inbox-snooze"): Snooze
  * leads the writes on a thread not archived, with Unsnooze on a snoozed one.
- * Add to Priority (Remove from Priority on a row in it) follows the star, in
- * its group, on a row whose Inbox keeps priority (`priority` absent: none)
- * and whose machine takes it from this one (`canPrioritize`); an archived row
- * offers only Remove. A row of the Archived group (`drawn` "archived", approval "inbox-archived-group") offers
+ * Clear its ranking follows the star, in its group, on a ranked row whose
+ * machine takes it from this one (`canPrioritize`). A row of the Archived group (`drawn` "archived", approval "inbox-archived-group") offers
  * Unarchive where Archive goes, and none of the read actions. Hide pull request (or Hide N pull requests) comes before
  * Archive on a thread not archived with open PRs not hidden (`hide_pulls`, the server's inbox-pull-hidden.ts): the
  * thread leaves the list while they stay hidden; nothing is done on the forge or to the thread.
@@ -51,8 +49,7 @@ export function threadLink(threadId: string, base: { url?: string | null; via?: 
 export function rowMenuActions(row: InboxListRow, canMarkRead: boolean, pinned: boolean | null = null, drawn: InboxListGroupId | null = null, canSnooze = false, canPrioritize = true): RowMenuAction[] {
   const actions: RowMenuAction[] = [];
   if (pinned !== null) actions.push(pinned ? 'unpin' : 'pin');
-  const priority = canPrioritize ? priorityAction(row) : null;
-  if (priority) actions.push(priority);
+  if (canPrioritize && clearsRanking(row)) actions.push('priority-remove');
   actions.push('copy-thread', 'copy-link', 'copy-id');
   if (canSnooze && !inboxRowArchived(row)) actions.push(...(row.snoozed ? (['snooze', 'unsnooze'] as const) : (['snooze'] as const)));
   if (canMarkRead && drawn !== 'archived') {

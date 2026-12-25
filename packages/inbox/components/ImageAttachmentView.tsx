@@ -121,7 +121,7 @@ export function ImageAttachmentView({
   selectedId: string | null;
   readOnly: boolean;
   /** `row`: a press of the row's own box (its comment may wait for another computer: heldRowComment.ts). */
-  onSave: (annotation: Annotation, row?: RowSave) => Promise<boolean>;
+  onSave: (annotation: Annotation, row?: RowSave) => Promise<boolean | 'not-saved'>;
   onError: (message: string) => void;
   /** Fit or Actual size when it opens (the pane's memory of this file). */
   initialFit?: 'fit' | 'actual';
@@ -164,7 +164,7 @@ export function ImageAttachmentView({
   const waiting = useRowDraft(() => {
     const files = commentFiles.kept();
     const late = commentFiles.flying();
-    return readOnly || (sentWords.current === text && files.length === 0 && late.length === 0) ? null : { kind: 'row', text, markup, files, late };
+    return readOnly || (sentWords.current === text && files.length === 0 && late.length === 0) ? null : { kind: 'row', text, markup, box: boxPending, files, late };
   });
   // A comment of this row on its way to another computer is back in it after a reload too.
   const file = fileDraftKey(attachment.id, version === 'sent' ? attachment.sent_sha256 : 'current');
@@ -200,9 +200,10 @@ export function ImageAttachmentView({
   }, [annotating]);
   const [saving, setSaving] = useState(false);
   // The spot tool (approval "image-region-comments", the lightbox's Comment): a click pins a spot, a drag draws a box, and the comment goes there.
-  const [boxing, setBoxing] = useState(false);
+  const startBox = start && 'box' in start ? (start.box ?? null) : null;
+  const [boxing, setBoxing] = useState(startBox !== null);
   const [boxDraft, setBoxDraft] = useState<NaturalBox | null>(null);
-  const [boxPending, setBoxPending] = useState<NaturalBox | null>(null);
+  const [boxPending, setBoxPending] = useState<NaturalBox | null>(startBox);
   const [boxView, setBoxView] = useState<{ view: ZoomViewport; stage: ZoomSize; eased: boolean } | null>(null);
   const boxed = annotations.some((a) => a.imageRegion != null);
   const boxesReady = usePartReady(Boxes, boxing || boxed);
@@ -450,7 +451,7 @@ export function ImageAttachmentView({
     setKept(words ? null : { id, image });
     onSelect?.(id);
     // A new comment says so, with Undo; a redraw only replaced the picture (Undo would take the whole comment).
-    if (!redraw) onNotice?.(markupAddedToast(() => removeKept(id)));
+    if (!redraw && ok === true) onNotice?.(markupAddedToast(() => removeKept(id)));
   };
 
   // The comment row: at the image's foot beside the thread, inside the full-screen composer's Comment tab in full screen.

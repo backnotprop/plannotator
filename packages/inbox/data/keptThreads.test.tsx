@@ -6,7 +6,7 @@ import { QueryClientProvider, QueryObserver, type QueryClient } from '@tanstack/
 import { createInboxQueryClient, THREAD_KEEP, THREAD_KEEP_BYTES, THREAD_KEEP_LOW, THREAD_KEEP_MS } from './client';
 import { inboxKeys } from './keys';
 import { putList } from './queries/list';
-import { heldThread, putThread, showableThread, useHeldThread } from './queries/thread';
+import { changeThread, heldThread, putThread, showableThread, useHeldThread } from './queries/thread';
 import { trimThreads } from './queries/threadKeep';
 
 const model = (id: string, words = 10, extra: object = {}) =>
@@ -74,6 +74,12 @@ test.skipIf(typeof document === 'undefined')("an old copy's Working line has no 
   const root = createRoot(document.createElement('div'));
   act(() => root.render(<QueryClientProvider client={client}><Pane /></QueryClientProvider>));
   expect(drawn.at(-1)).toEqual([null, undefined, undefined]);
+  const record = () => act(async () => {
+    changeThread(client, 'w', (held) => ({ ...held, thread: { ...held.thread } }));
+    await new Promise((r) => setTimeout(r, 0));
+  });
+  await record();
+  expect(drawn.at(-1)).toEqual([null, undefined, undefined]);
   const before = heldThread(client, 'w');
   await act(async () => {
     putThread(client, 'w', model('w', 10, { run }));
@@ -81,6 +87,28 @@ test.skipIf(typeof document === 'undefined')("an old copy's Working line has no 
   });
   expect(heldThread(client, 'w')).toBe(before!);
   expect(drawn.at(-1)).toEqual([run.since, true, run.silent_since]);
+  act(() => root.unmount());
+});
+
+test.skipIf(typeof document === 'undefined')('a copy not drawn as the thread opened stays so when a record changes it, until a read lands', async () => {
+  const client = createInboxQueryClient();
+  put(client, 'w', Date.now() - 60_000, 10, { run: { state: 'working', since: null } });
+  listed(client, 'w', null);
+  let drawn = false;
+  function Pane() {
+    drawn = useHeldThread('w') !== null;
+    return null;
+  }
+  const root = createRoot(document.createElement('div'));
+  act(() => root.render(<QueryClientProvider client={client}><Pane /></QueryClientProvider>));
+  const then = (write: () => void) => act(async () => {
+    write();
+    await new Promise((r) => setTimeout(r, 0));
+  });
+  await then(() => changeThread(client, 'w', (held) => ({ ...held, thread: { ...held.thread } })));
+  expect(drawn).toBe(false);
+  await then(() => putThread(client, 'w', model('w', 10, { run: null })));
+  expect(drawn).toBe(true);
   act(() => root.unmount());
 });
 

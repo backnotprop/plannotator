@@ -30,6 +30,7 @@ import {
   type ZoomSize,
   type ZoomViewport,
 } from './imageZoom';
+import { COMMENT_CURSOR } from './commentCursor';
 import { modKey, modKeySpoken } from '../utils/platform';
 
 export type { FitAxis, NaturalBox } from './imageZoom';
@@ -358,7 +359,8 @@ export const ImageZoomStage = forwardRef<ImageZoomStageHandle, {
     const r = stage.getBoundingClientRect();
     // The box every viewport is worked out in: the stage between the clear rows, its corner where the viewport's 0, 0 is drawn (`paint`).
     const { top, bottom } = clearRef.current;
-    boxRef.current = { width: r.width, height: r.height - top - bottom, left: r.left, top: r.top + top };
+    // Its laid-out size: a viewer growing open is drawn smaller for a moment.
+    boxRef.current = { width: stage.offsetWidth || r.width, height: (stage.offsetHeight || r.height) - top - bottom, left: r.left, top: r.top + top };
     return boxRef.current;
   }, []);
 
@@ -372,7 +374,10 @@ export const ImageZoomStage = forwardRef<ImageZoomStageHandle, {
     (el: HTMLElement, view: ZoomViewport, animate: boolean) => {
       el.style.transition = animate && !prefersReducedMotion() ? 'transform 180ms cubic-bezier(0.2, 0, 0, 1)' : 'none';
       el.style.transform = `translate(${view.x}px, ${view.y + clearRef.current.top}px) scale(${view.scale})`;
-      el.style.borderRadius = `${radius / view.scale}px`;
+      const image = dimsRef.current;
+      // A 16 px picture stays a square.
+      const shown = image ? Math.min(image.width, image.height) * view.scale : Infinity;
+      el.style.borderRadius = `${Math.min(radius, shown / 8) / view.scale}px`;
     },
     [radius],
   );
@@ -857,9 +862,9 @@ export const ImageZoomStage = forwardRef<ImageZoomStageHandle, {
     transformOrigin: '0 0',
     opacity,
     // Beside the image a click closes (zoom-out); on it, a click does nothing.
-    cursor: drawing ? 'crosshair' : onBackgroundTap && !overflowing ? 'default' : undefined,
+    cursor: drawing ? COMMENT_CURSOR : onBackgroundTap && !overflowing ? 'default' : undefined,
   });
-  const cursor = drawing ? 'crosshair' : panning ? 'grabbing' : overflowing ? 'grab' : onBackgroundTap ? 'zoom-out' : 'default';
+  const cursor = drawing ? COMMENT_CURSOR : panning ? 'grabbing' : overflowing ? 'grab' : onBackgroundTap ? 'zoom-out' : 'default';
   return (
     <div
       ref={stageRef}

@@ -59,50 +59,29 @@ const rows = async (server: InboxServer, query = "?archived=include") =>
 const rowOf = async (server: InboxServer, threadId: string, query?: string): Promise<InboxListRow | undefined> => (await rows(server, query)).find((r) => r.thread_id === threadId);
 const ASK = ":::question\nWhich index?\n\n- [ ] Pagefind\n- [ ] Orama\n:::";
 
-describe("the person's Priority", () => {
-  test("Add, Remove and the Undo: the row's `priority`, its section unchanged, the first time kept", async () => {
+describe("the Priority route", () => {
+  test("an older window's Add is answered, no row ever shows it and nothing is written; its Remove, Undo and an archive answer too", async () => {
     const { server, send } = await setup();
     const a = await send(ASK, "ses_a");
-    const b = await send("Bundle size report", "ses_b");
-    // Every row of an Inbox that keeps priority carries the key: it is how the window knows to offer the item.
-    for (const row of await rows(server)) expect(row.priority).toBeNull();
     const section = (await rowOf(server, a.thread_id))!.section;
-
+    const plain = async () => {
+      const row = (await rowOf(server, a.thread_id))!;
+      expect(row.priority).toBeNull();
+      expect(row.ranked).toBeUndefined();
+      expect(row.section).toBe(section);
+    };
+    await plain();
     const added = await priority(server, a.thread_id, { priority: true });
-    expect(added.status).toBe(200);
     expect(((await added.json()) as Json).before).toEqual({ at: null, off_at: null });
-    const row = (await rowOf(server, a.thread_id))!;
-    expect(row.priority).toEqual({ person: true, at: expect.any(String), ask: null });
-    expect(row.section).toBe(section);
-    expect((await rowOf(server, b.thread_id))!.priority).toBeNull();
-    const first = row.priority!.at;
-
+    await plain();
     const removed = (await (await priority(server, a.thread_id, { priority: false })).json()) as Json;
-    expect(removed.before).toEqual({ at: first, off_at: null });
-    expect((await rowOf(server, a.thread_id))!.priority).toBeNull();
-
-    // Undo writes back exactly the `before` it was handed.
-    expect((await priority(server, a.thread_id, { restore: removed.before })).status).toBe(200);
-    expect((await rowOf(server, a.thread_id))!.priority).toEqual({ person: true, at: first, ask: null });
-    // The person writes in the thread: the add stays.
-    expect((await post(server, `/api/inbox/messages/${a.message_id}/reply`, { idempotency_key: "r1", words: "Pagefind." })).status).toBe(200);
-    expect((await rowOf(server, a.thread_id))!.priority).toEqual({ person: true, at: first, ask: null });
-  });
-
-  test("an archive drops the add (an archived row carries none); Archive's Undo puts it back with its first time", async () => {
-    const { server, send } = await setup();
-    const a = await send(ASK, "ses_a");
-    await priority(server, a.thread_id, { priority: true });
-    const first = (await rowOf(server, a.thread_id))!.priority!.at;
+    expect(removed.before).toEqual({ at: null, off_at: null });
+    // The Undo of a Remove made before the update still holds the mark's time.
+    expect((await priority(server, a.thread_id, { restore: { at: "2026-11-12T09:00:00.000Z", off_at: null } })).status).toBe(200);
+    expect(server.store.priorities()).toEqual({ threads: [], off: [], items: [] });
+    await plain();
     expect((await post(server, `/api/inbox/messages/${a.thread_id}/resolve`, { resolved: true })).status).toBe(200);
-    expect((await rowOf(server, a.thread_id))!.priority).toBeNull();
-    expect(server.store.priorities().threads).toEqual([]);
-    // An archived thread takes no new add.
     expect(((await (await priority(server, a.thread_id, { priority: true })).json()) as Json).code).toBe("thread_resolved");
-    // The window's Undo: unarchive, then the restore.
-    expect((await post(server, `/api/inbox/messages/${a.thread_id}/resolve`, { resolved: false })).status).toBe(200);
-    expect((await priority(server, a.thread_id, { restore: { at: first, off_at: null } })).status).toBe(200);
-    expect((await rowOf(server, a.thread_id))!.priority).toEqual({ person: true, at: first, ask: null });
   });
 
   test("an add drops an `off` the file holds; a remove keeps it; read again at a restart", async () => {
@@ -117,7 +96,7 @@ describe("the person's Priority", () => {
     expect((await rowOf(again, threadId))!.priority).toBeNull();
     const before = (await (await priority(again, threadId, { priority: true })).json()) as Json;
     expect(before.before).toEqual({ at: null, off_at: "2026-11-12T09:00:00.000Z" });
-    expect(JSON.parse(readFileSync(file, "utf8")).off).toEqual([]);
+    expect(again.store.priorities().off).toEqual([]);
     // Undo of that add writes the `off` back.
     await priority(again, threadId, { restore: before.before });
     expect(JSON.parse(readFileSync(file, "utf8"))).toEqual({ v: 1, threads: [], off: [{ thread_id: threadId, at: "2026-11-12T09:00:00.000Z" }] });
@@ -161,9 +140,10 @@ describe("the person's Priority", () => {
       controller.abort();
       return text;
     };
-    expect(await read("&window=window-priority-1&permission=granted", () => priority(server, a.thread_id, { priority: true }))).toContain("event: priority\ndata: {}");
-    expect(await read("", () => priority(server, a.thread_id, { priority: false }))).not.toContain("event: priority");
-    expect(await read("&priority=1", () => priority(server, a.thread_id, { priority: true }))).toContain("event: priority\ndata: {}");
+    server.store.rankPriority(a.thread_id, { why: "w" });
+    expect(await read("&window=window-priority-1&permission=granted", () => priority(server, a.thread_id, { priority: false }))).toContain("event: priority\ndata: {}");
+    expect(await read("", () => priority(server, a.thread_id, { priority: true }))).not.toContain("event: priority");
+    expect(await read("&priority=1", () => priority(server, a.thread_id, { priority: false }))).toContain("event: priority\ndata: {}");
   });
 
   test("agents never see it, and an add writes no store line", async () => {
@@ -179,40 +159,22 @@ describe("the person's Priority", () => {
     expect(server.store.listRow(a.thread_id)!.priority).toBeUndefined();
   });
 
-  test("the ranking switched off, an agent's mark is the person's own: true puts the row in Priority, the person's Remove takes it out, false unmarks; agents read none of it", async () => {
+  test("true ranks the thread, false takes it back; a config that still names the old switch changes nothing", async () => {
     process.env.PLANNOTATOR_EXPERIMENTAL = "-priority-ranking";
     const { dataDir, server, client } = await setup();
-    const project = join(dataDir, "..", "docs");
-    const send = async (body: string, extra: Record<string, unknown>) =>
-      (await client.callTool({ name: "send_message", arguments: { project_path: project, agent_session: "ses_r", agent_name: "Reviewer", body, ...extra } })) as {
-        content: { text: string }[];
-        structuredContent: { thread_id: string; priority?: boolean };
-      };
-    const first = await send("Re-review done: checks green, 2 approvals.", { subject: "PR #88", priority: true });
-    expect(first.structuredContent.priority).toBe(true);
-    expect(first.content[0]!.text).toContain("In the person's Priority.");
+    const send = async (extra: Record<string, unknown>) =>
+      (await client.callTool({ name: "send_message", arguments: { project_path: join(dataDir, "..", "docs"), agent_session: "ses_r", agent_name: "Reviewer", body: ASK, ...extra } })) as { content: { text: string }[]; structuredContent: { thread_id: string } };
+    const first = await send({ subject: "PR #88", priority: true });
     const threadId = first.structuredContent.thread_id;
-    expect((await rowOf(server, threadId))!.priority).toMatchObject({ person: true, ask: null });
-
-    const removed = (await (await priority(server, threadId, { priority: false })).json()) as Json;
-    expect(removed.before.at).not.toBeNull();
-    expect((await rowOf(server, threadId))!.priority).toBeNull();
-    await send("New push; checks running.", { reply_to: threadId });
-    expect((await rowOf(server, threadId))!.priority).toBeNull();
-
-    await send("Green after a rebase.", { reply_to: threadId, priority: true });
-    expect((await rowOf(server, threadId))!.priority).toMatchObject({ person: true });
-    const out = await send("Merged.", { reply_to: threadId, priority: false });
-    expect(out.content[0]!.text).toContain("Out of the person's Priority.");
-    expect((await rowOf(server, threadId))!.priority).toBeNull();
-
-    const read = await client.callTool({ name: "read_thread", arguments: { thread_id: threadId, agent_session: "ses_r" } });
-    const listed = await client.callTool({ name: "read_thread", arguments: { project_path: project, agent_session: "ses_r", asked_by: "anyone" } });
-    const searched = await client.callTool({ name: "search", arguments: { query: "rebase", agent_session: "ses_r" } });
-    for (const answer of [read, listed, searched]) expect(JSON.stringify(answer)).not.toMatch(/\\?"priority\\?"/);
+    expect(first.content[0]!.text).toContain("In the Priority list, place 1");
+    expect(await rowOf(server, threadId)).toMatchObject({ priority: null, ranked: true });
+    expect(server.store.priorities().threads).toEqual([]);
+    const out = await send({ reply_to: threadId, body: "Merged.", priority: false });
+    expect(out.content[0]!.text).toContain("Your item is out of the Priority list.");
+    expect((await rowOf(server, threadId))!.ranked).toBeUndefined();
   });
 
-  test("a phone adds through its door; a repeated key is answered from the door's log", async () => {
+  test("a phone clears a ranking through its door, and an older one's Add is answered; a repeated key is answered from the door's log", async () => {
     const { server, send } = await setup({ phones: true });
     const a = await send("Add me", "ses_a");
     const made = (await (await fetch(url(server, "/api/inbox/pairing"), { method: "POST", body: "{}" })).json()) as Json;
@@ -232,20 +194,19 @@ describe("the person's Priority", () => {
     const doorRow = async () => ((await (await door("threads")).json()) as { sections: InboxListSection[] }).sections.flatMap((s) => s.threads).find((r) => r.thread_id === a.thread_id)!;
     expect((await doorRow()).priority).toBeNull();
 
-    const added = await door(`threads/${a.thread_id}/priority`, { method: "POST", body: { priority: true, idempotency_key: "k1" } });
-    expect(added.status).toBe(200);
-    const first = (await doorRow()).priority!.at;
-    expect(server.store.priorities().threads).toEqual([{ thread_id: a.thread_id, at: first, by_person: true }]);
-
-    const removed = (await (await door(`threads/${a.thread_id}/priority`, { method: "POST", body: { priority: false, idempotency_key: "k2" } })).json()) as Json;
-    expect(removed.before.at).toBe(first);
-    expect((await door(`threads/${a.thread_id}/priority`, { method: "POST", body: { restore: removed.before, idempotency_key: "k3" } })).status).toBe(200);
-    expect((await doorRow()).priority!.at).toBe(first);
+    server.store.rankPriority(a.thread_id, { why: "w" });
+    const write = (body: Json) => door(`threads/${a.thread_id}/priority`, { method: "POST", body });
+    const ranked = () => server.store.ranked(a.thread_id);
+    const cleared = (await (await write({ priority: false, idempotency_key: "k1" })).json()) as Json;
+    expect([cleared.before, ranked()]).toEqual([{ at: null, off_at: null }, false]);
+    expect((await write({ restore: cleared.before, idempotency_key: "k2" })).status).toBe(200);
+    expect(ranked()).toBe(true);
+    expect((await write({ priority: true, idempotency_key: "k3" })).status).toBe(200);
+    expect((await doorRow()).priority).toBeNull();
 
     // A command sent twice (a retry) is answered from the door's log and writes nothing again.
-    const replay = await door(`threads/${a.thread_id}/priority`, { method: "POST", body: { priority: false, idempotency_key: "k2" } });
-    expect(replay.headers.get("Idempotent-Replayed")).toBe("true");
-    expect((await doorRow()).priority!.at).toBe(first);
+    expect((await write({ priority: false, idempotency_key: "k1" })).headers.get("Idempotent-Replayed")).toBe("true");
+    expect(ranked()).toBe(true);
     const noKey = await door(`threads/${a.thread_id}/priority`, { method: "POST", body: { priority: false } });
     expect(noKey.status).toBe(422);
   });

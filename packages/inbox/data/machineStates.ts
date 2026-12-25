@@ -1,6 +1,7 @@
 import type { QueryClient } from '@tanstack/react-query';
 import type { MachineView } from '../api';
 import { machineAsleep, machineState, noteMachine, resetHeardForTests } from './heard';
+import { dropWaiting } from './apply/stream';
 import { currentOfMachine, staleMachineBack, staleMachineThreads } from './queries/thread';
 import { runStepsMachineBack } from './runSteps';
 
@@ -34,8 +35,10 @@ export function hearMachines(client: QueryClient, next: readonly MachineView[]):
     else if (before !== undefined && before !== 'online') {
       // Back: its server says so before it replays the records missed meanwhile, so a copy read while it was away (the
       // forward still sends) is not drawn until a read after this frame (`machineBack` reads the ones on screen).
+      dropWaiting(machine.id);
       staleMachineBack(client, machine.id);
       runStepsMachineBack(machine.id);
+      void client.invalidateQueries({ queryKey: ['coordinator-artifacts'], predicate: (query) => query.state.status === 'error' });
       back.push(machine.id);
     }
   }

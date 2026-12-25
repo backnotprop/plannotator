@@ -216,7 +216,7 @@ export interface ListModel extends ListTagsFields {
    * machine's on the merged view. Absent from an older Inbox.
    */
   agents?: InboxAgentsGroup[];
-  /** With `apart=1`: the agents past each group's first 40, apart from them (inbox-list-delta.ts `InboxAgentsApart`). */
+  /** With `apart=2`: the agents, apart from their groups; with `apart=1`: only the ones past each group's first 40 (inbox-list-delta.ts `InboxAgentsApart`). */
   agents_more?: Record<string, InboxAgent>;
   boats?: string[];
   places?: InboxAgentsGroup["places"];

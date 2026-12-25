@@ -27,6 +27,18 @@ test("a computer's own last number, past what was heard and read, says something
   expect([heardAll(null, 3), heardAll(null, 4), heardAll(null, 4, 5)]).toEqual([false, true, false]);
 });
 
+test("a computer back with lower numbers (its data put back from a backup): the old ones do not stand for the new", () => {
+  noteMachine({ id: 'mac', state: 'online', list_cursor: 5000 });
+  noteHeard('mac', 5001);
+  noteMachine({ id: 'mac', state: 'offline', list_cursor: null });
+  noteMachine({ id: 'mac', state: 'online', list_cursor: 4200 });
+  expect(heardAll('mac', 4200)).toBe(true);
+  noteMachine({ id: 'mac', state: 'online', list_cursor: 4201 });
+  expect(heardAll('mac', 4200)).toBe(false);
+  noteHeard('mac', 4201);
+  expect(heardAll('mac', 4200)).toBe(true);
+});
+
 test("a delivered write leaves its own thread's copy not current until its record comes, before or after the notice, or a later read lands", () => {
   noteMachine({ id: 'mac', state: 'online', list_cursor: 5 });
   const current = (thread: string) => heardAll('mac', 9, 0, thread);

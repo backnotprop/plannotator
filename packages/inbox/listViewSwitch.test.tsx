@@ -565,24 +565,24 @@ describe.skipIf(!hasDom)('the bar above the list', () => {
   const ranked = (id: string, over: Record<string, unknown> = {}) => ({ thread_id: id, name: id, project: 'ledger', pinned: false, since: hoursAgo(1), why: 'The release waits on it.', urgency: 'high', blocks: [], blocked_by: [], ...over });
   const places = () => $$('[data-priority-place]').map((n) => n.getAttribute('data-priority-place'));
 
-  test('a filter saved as "Needs you" opens Priority: the pin, the ranked, then what waits unranked; an answered thread leaves', async () => {
+  test('a filter saved as "Needs you" opens Priority: the ranked, then what waits unranked; an answered thread leaves', async () => {
     stored.set(LIST_FILTER_COOKIE, JSON.stringify({ projects: [], updated: null, agents: [], pulls: [], notSeen: false, needsYou: true, tags: [], routines: [] }));
     freshPage();
-    latest = { ...LIST, ranking: [ranked('t-quill', { pinned: true, why: null, urgency: null }), ranked('t-ledger', { blocks: ['Docs release'] })] } as unknown as ListModel;
+    latest = { ...LIST, ranking: [ranked('t-ledger', { blocks: ['Docs release'] })] } as unknown as ListModel;
     draw();
     await settle();
     expect(pressed()).toEqual(['priority']);
     expect(funnel().getAttribute('aria-label')).toBe('Filter, Priority on');
-    expect(rowIds()).toEqual(['t-quill', 't-ledger', 't-fern', 't-harbor']);
-    expect(places()).toEqual(['pin', '1', '2', '3']);
+    expect(rowIds()).toEqual(['t-ledger', 't-fern', 't-harbor']);
+    expect(places()).toEqual(['1', '2', '3']);
     const reasons = $$('[data-priority-reason]').map((n) => n.textContent);
-    expect(reasons[1]).toBe('Blocks 1 piece of work·The release waits on it.');
+    expect(reasons[0]).toBe('Blocks 1 piece of work·The release waits on it.');
     // No agent said why: how long it has waited, and nothing made up.
-    expect(reasons[2]).toBe('Waiting 5h');
+    expect(reasons[1]).toBe('Waiting 5h');
     latest = { ...latest, sections: [{ ...LIST.sections[0]!, threads: [LIST.sections[0]!.threads[0]!] }, { ...LIST.sections[1]!, threads: [{ ...LIST.sections[0]!.threads[1]!, section: 'sent' }, ...LIST.sections[1]!.threads] }] } as unknown as ListModel;
     draw();
     await settle();
-    expect(rowIds()).toEqual(['t-quill', 't-ledger', 't-fern']);
+    expect(rowIds()).toEqual(['t-ledger', 't-fern']);
   });
 
   test('two threads that block each other, one unknown: each row opens its own details and stops there', async () => {

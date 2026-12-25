@@ -9,7 +9,7 @@ import type { ReviewPane as Review } from './components/ReviewPane';
 import type { DecisionMode as Decisions } from './decisions/DecisionMode';
 import type { ActivityChart as Activity } from './components/ActivityChart';
 
-export const ComposeDialog = pressPart<ComponentProps<typeof Compose>>(() => import('./compose/ComposeDialog').then((mod) => ({ default: mod.ComposeDialog })));
+export const ComposeDialog = pressPart<ComponentProps<typeof Compose>>(() => import('./compose/ComposeDialog').then((mod) => ({ default: mod.ComposeDialog })), { label: 'New message', onEscape: (props) => props.onClose() });
 export const ReviewPane = pressPart<ComponentProps<typeof Review>>(() => import('./components/ReviewPane').then((mod) => ({ default: mod.ReviewPane })));
 export const DecisionMode = pressPart<ComponentProps<typeof Decisions>>(() => import('./decisions/DecisionMode').then((mod) => ({ default: mod.DecisionMode })));
 export const ActivityChart = pressPart<ComponentProps<typeof Activity>>(() => import('./components/ActivityChart').then((mod) => ({ default: mod.ActivityChart })));

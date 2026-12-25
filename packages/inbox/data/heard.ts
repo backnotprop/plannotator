@@ -46,6 +46,11 @@ export const noteLast = (owner: Owner, seq: number | null | undefined): void => 
 export function noteMachine(machine: Pick<MachineView, 'id' | 'state'> & { list_cursor?: number | null }): MachineView['state'] | undefined {
   const before = states.get(machine.id);
   states.set(machine.id, machine.state);
+  // Back: its copies are all unchecked now, and its numbers may start lower (its data put back from a backup).
+  if (before !== undefined && before !== 'online' && machine.state === 'online') {
+    heard.delete(machine.id);
+    last.delete(machine.id);
+  }
   noteLast(machine.id, machine.list_cursor);
   return before;
 }

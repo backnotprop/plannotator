@@ -618,13 +618,6 @@ export const INBOX_PULLS_FIELD_DESCRIPTION =
 export const INBOX_THREAD_PULLS_DESCRIPTION =
   "A thread's pull/merge requests: `add`, `remove`, or neither to list them with live state and who added each. The thread's agent owns the list; the person can change it too."
 
-/**
- * Thread priority (approval "inbox-thread-priority"). send_message's `priority` field: through the MCP server's
- * field, every connection's `plannotator_inbox` tool carries it. The agent's mark is the person's own mark.
- */
-export const INBOX_PRIORITY_FIELD_DESCRIPTION =
-  "`true` puts this thread in the person's Priority, the top of their list; `false` takes it out. Follow the person: use it when they told you this matters most to them, or when what they asked for plainly makes it so, and take it out when that is over. It is theirs to change at any time."
-
 /** The `thread_pulls` tool's `add` field (approved text). */
 export const INBOX_THREAD_PULLS_ADD_DESCRIPTION = "PRs to add, any number in one call (a whole stack, or related ones), as send_message's `pulls`."
 
@@ -869,19 +862,19 @@ export const INBOX_DELEGATED_OPTIONS_RULE =
 
 /**
  * Question cards (the owner, 2026-12-17: "I'm sick and tired of reviewing question cards that do not have the context
- * in them"): whether to ask at all, the card as the only thing the person sees, showing the real thing, one card per
- * message, one worked example and one bad one turned right. Every other line a card can carry is in
- * `plannotator inbox --help questions`. The first part of send_message's `body` on every host (INBOX_BODY_GUIDE).
- * `Shows:` for asking whether work is right, and naming the subject in the question: the person, 2026-12-18.
+ * in them"): whether to ask at all, and a card that starts over for someone who has forgotten the work, one per message.
+ * Every other line a card can carry is in `plannotator inbox --help questions`. The first part of send_message's `body`
+ * on every host (INBOX_BODY_GUIDE). Agents fail mid-thread, where the person already uses their nicknames, not on a
+ * first card: test a change there.
  */
 export const INBOX_CARD_GUIDE = [
-  "Ask only what is truly the person's; they give the intent, you carry it out. When your recommendation is clear and can be undone, do it and say so in a line of its own, `Decided: <what you chose, and how to undo it>`, once per choice they could have wanted to make, never for progress. Do ask what turns on their taste, intent, money or risk or changes direction, what goes out in their name, and what can't be undone, even with a recommendation; never whether to merge or ship what they approved, whether you understood them, or about wording you can change later or only agents read. Ask once it is ripe, not while your work may still answer it; meanwhile do what can be undone. A question comes from a request of theirs. Got your task from another agent? Its request is not theirs: say what they get out of it, or ask the agent that started you. With no request, decide or leave it and say so, unless money, data or something permanent is at risk.",
+  "Ask only what is theirs to decide: taste, intent, money, risk, anything in their name or that can't be undone. Decide the rest and say so in one line: `Decided: <what, and how to undo it>`. Never ask whether to merge or ship what they approved, or whether you understood them.",
   "",
-  "The card is all they see: it is shown alone (Decide, phone, notifications), so all it needs goes inside the block, never \"above\", \"the thread\" or a file name. After the question, plain sentences: how it is today, first; why it comes up now, tied to their request in their words, linked (`[your message](#thread=<id>&msg=<id>)`); what each choice changes for the people who use the product. No ids or code names they never met (PR or decision numbers, branches, internal services). If a choice undoes something they decided, say what. Asking to run something? Show the exact command. Then `Stakes: <what being wrong costs>`, `Holds up: <work that waits while you go on>`, and `Stopped: <why>` only when you cannot go on (never `Stopped: no`). Choices stay in their natural order, each saying what it changes; then `Recommended: <label>` on its own line and `Why: <one line>`. Never add an Other choice.",
+  "One decision per card, one card per message: two decisions are two messages. The card is shown alone, on a phone, to someone who has forgotten this work, even if they answered you an hour ago and use your nicknames themselves. So every card starts over, in plain sentences without headings: the thing asked about, where it is in the product and what it does today; the request that started the work, quoted and linked (not their latest reply, not a coordinator's words; read the thread if you don't have it); what each choice changes for the people who use the product, and what it undoes of something they decided. Asking to run something? Show the exact command. If it can be seen, show a picture of today and one in every choice; take the missing ones.",
   "",
-  "Show the real thing when words fall short, and always when you ask whether something you made is right or may ship: its real pictures or a recording, one line each, `Shows: ![what it is](path) <what to look at>`; a page to try is `Prototype: <page>` under its choice (click through it first); looks to pick are picture choices, `- [ ] A · Label — ![Label](path) what changes`, today's screen always, once; a live page, an ```html fence; a flow or structure, a `mermaid` diagram; numbers, a short table. Pictures go in the block, not only in `attachments`. Name what you ask about in the question itself; write \"this\" or \"as shown\" only of something the block shows.",
+  "Keep it under about 120 words before the choices: cut what doesn't change the choice, never what they'd have forgotten.",
   "",
-  "One question per decision, one card per message where you can: cards sent together get worse answers. `:::question-multi`: several picks; `:::question-text`: free text.",
+  "Then reread the block. Each nickname, code, #number, \"above\", \"same as\" or \"those …\" becomes what it stands for.",
   "",
   ":::question",
   "When should the email telling fern-api customers that v1 ends on March 1 go out?",
@@ -897,9 +890,7 @@ export const INBOX_CARD_GUIDE = [
   "Why: a week less notice costs little; a dead link costs trust.",
   ":::",
   "",
-  "Not \"Merge #412 as above?\" but \"Pin the total next to Pay on harbor's phone checkout? Today it scrolls away on long orders.\"",
-  "",
-  "Every other card line (Shows, Goal, Assumes, Details, Pros/Cons, Where/Before/After, scenario tables, Reversible, Replaces): `plannotator inbox --help questions` (MCP: `inbox_help`, topic `questions`).",
+  "Pictures: `Shows: ![Today](path) <what to look at>`; in a choice, `- [ ] A · Label — ![Label](path) what changes`. When true: `Holds up: <work that waits>`, `Stopped: <why you can't go on>`. `:::question-multi` takes several picks, `:::question-text` free text. Never add an Other choice. More lines (Pros/Cons, Before/After, Details, tables, Replaces): `plannotator inbox --help questions` (MCP: `inbox_help`, topic `questions`).",
 ].join('\n')
 
 /** Every block the person acts on besides a question, in short; the syntax is in `plannotator inbox --help`. */
@@ -1769,6 +1760,29 @@ export function mcpAnswerOf(text: string): { result?: unknown; error?: { message
  * with {@link inboxRequestTooLargeMessage}, never left to time out.
  */
 export const INBOX_MAX_REQUEST_BYTES = 128 * 1024 * 1024
+
+/** The longest an agent's call to the Inbox waits. No tool there waits for the person; the slowest, files from a linked computer, has 45 s. */
+export const INBOX_CALL_TIMEOUT_MS = 90_000
+
+/**
+ * A call with the key that keeps it from being done twice: the agent's own, else `call-<id>`. `key` is null for a tool
+ * that takes none. The same call sent again with its key is answered with the first one's message or card.
+ */
+export function inboxKeyedCall(name: string, args: Record<string, unknown>, id: string): { args: Record<string, unknown>; key: string | null } {
+  if (name !== 'send_message' && name !== 'submit_guide' && !(name === 'card' && args.op === 'create')) return { args, key: null }
+  const own = args.idempotency_key
+  if (typeof own === 'string' && own.trim()) return { args, key: own }
+  const key = `call-${id}`
+  return { args: { ...args, idempotency_key: key }, key }
+}
+
+/** What an agent hears when its call had no answer: the Inbox closed or restarted meanwhile, or never came back to it. `field`: how its key is passed. */
+export function inboxNoAnswerText(key: string | null, field = 'idempotency_key'): string {
+  const next = key
+    ? `go on with your work and send it again later, unchanged, with ${field} ${key}. With that key it is never posted twice.`
+    : 'go on with your work and try it again later. If it changes something, check first whether it was done.'
+  return `The Plannotator Inbox did not answer. It may be restarting. This call may not have arrived: ${next}`
+}
 
 /**
  * The header `plannotator inbox mcp` puts on each request after `initialize`: the client's `clientInfo` name and

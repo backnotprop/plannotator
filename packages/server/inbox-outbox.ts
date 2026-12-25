@@ -143,6 +143,8 @@ export interface OutboxEntry {
    * on another answer made there meanwhile, the agent reading what the person never sent. Kept here only, never sent on.
    */
   after?: string[];
+  /** A mark on threads there: each one's newest message time this Inbox knew at the press, sent on as `newest_at` (inbox-held-marks.ts). */
+  row_at?: Record<string, string>;
   /**
    * This Inbox's own write the person is told about when it does not land (an agent's answer in another computer's
    * thread, held while that computer was away; inbox-mcp-far-reply.ts): its refusal is a notice, as a window's write's.
@@ -163,6 +165,12 @@ export interface OutboxEntry {
   files_try?: number;
   /** Its files went again once already, after that machine forgot their ids. */
   files_again?: true;
+  /** An agent's answer: the key the agent sends it again with, its words as it wrote them (a hash), and the pictures they show that were files here. Kept here only. */
+  asked?: { key: string; body: string; pictures?: string[] };
+  /** Its agent heard that it did not land, as the answer of its call. */
+  told?: true;
+  /** How many times it was sent again after it was given up: each goes under a new request key, as that machine keeps its refusal under the old one. */
+  again?: number;
 }
 
 /** Whether a settled entry may have been applied there: delivered (and not skipped there by its guard), given up after 5xx, or taken back after it left. */
@@ -170,6 +178,9 @@ export function outboxMayHaveApplied(entry: OutboxEntry): boolean {
   if (entry.state === "delivered") return typeof (entry.answer as { skipped?: unknown } | null)?.skipped !== "string";
   return entry.state === "parked" || ((entry.state === "dropped" || entry.state === "cancelled") && entry.left);
 }
+
+/** Whether it ended without a sign that it landed: only its maker sends it again. */
+export const outboxGivenUp = (entry: OutboxEntry): boolean => entry.state === "refused" || entry.state === "parked" || entry.state === "dropped";
 
 /** What one try got back: the owner's status and JSON body, or `null` when the machine could not be reached. */
 export type OutboxAnswer = { status: number; body: unknown } | null;
@@ -804,15 +815,20 @@ export class InboxOutbox {
     return [...this.entries.values()].filter((e) => e.machine === machine && (only === "all" || pending(e))).sort((a, b) => a.n - b.n);
   }
 
+  /** Every agent's answer held or ended here, a machine's no longer linked too. */
+  answers(): OutboxEntry[] {
+    return [...this.entries.values()].filter((e) => e.route === "agent-reply").sort((a, b) => a.n - b.n);
+  }
+
   /** Every entry the person has not been told about yet, or not dismissed: refusals and losses (rules 3, 4). */
   notices(): OutboxEntry[] {
     return [...this.entries.values()].filter((e) => e.notice !== null && !e.dismissed && (!e.auto || e.notify)).sort((a, b) => (a.notice!.at < b.notice!.at ? -1 : 1));
   }
 
-  dismiss(key: string): OutboxEntry | null {
+  dismiss(key: string, told = false): OutboxEntry | null {
     const entry = this.entries.get(key);
     if (!entry || entry.dismissed || entry.notice === null) return entry ?? null;
-    return this.save({ ...entry, dismissed: true });
+    return this.save({ ...entry, dismissed: true, ...(told ? { told: true as const } : {}) });
   }
 
   /**
@@ -821,6 +837,7 @@ export class InboxOutbox {
    * whatever state it is in, and queues nothing. The same key on another
    * route or machine is refused, as the door refuses it. A `draft` route is
    * refused before anything is written: draft text is never held here.
+   * `again`: one given up (`outboxGivenUp`) is sent again, with this body and these files.
    */
   submit(
     machine: string,
@@ -830,7 +847,7 @@ export class InboxOutbox {
     window = false,
     sentFrom: InboxSentFromPlace | null = null,
     auto = false,
-    own: { follows?: string; send_by?: string; notify?: boolean; files?: readonly OutboxFile[] } = {},
+    own: { follows?: string; send_by?: string; notify?: boolean; files?: readonly OutboxFile[]; asked?: OutboxEntry["asked"]; again?: boolean; row_at?: Record<string, string> } = {},
   ): { entry: OutboxEntry; fresh: boolean } {
     if (doorWriteKind(route) === "draft") throw new InboxError("draft_not_held", "A draft is never held in the outbox.", { field: "route" });
     if (!MACHINE_FILE.test(machine)) throw new InboxError("validation_error", "machine: an ibx_ id.", { field: "machine" });
@@ -844,21 +861,22 @@ export class InboxOutbox {
       if (existing.machine !== machine || existing.route !== route) {
         throw new InboxError("idempotency_key_reused", "This idempotency_key was already used on another route.", { field: "idempotency_key" });
       }
-      return { entry: existing, fresh: false };
+      if (!own.again || !outboxGivenUp(existing)) return { entry: existing, fresh: false };
     }
     auto ||= passive({ route, body });
     const n = Math.max(0, ...this.list(machine).map((e) => e.n)) + 1;
+    const again = existing ? (existing.again ?? 0) + 1 : 0;
     const after = auto ? [] : reliedOn(this.list(machine, "pending"), route, body);
     const entry = this.save({
       v: 1,
       key,
       machine,
       route,
-      body: { ...body, idempotency_key: key },
+      body: { ...body, idempotency_key: again > 0 ? `${key}:${again}` : key },
       n,
       queued_at: this.now().toISOString(),
       state: "queued",
-      left: false,
+      left: !!existing && existing.state !== "refused" && existing.left,
       errors: 0,
       status: null,
       answer: null,
@@ -874,6 +892,9 @@ export class InboxOutbox {
       ...(auto && own.notify ? { notify: true as const } : {}),
       ...(own.files && own.files.length > 0 ? { files: own.files.map((file) => ({ ...file })) } : {}),
       ...(after.length > 0 ? { after } : {}),
+      ...(own.row_at ? { row_at: own.row_at } : {}),
+      ...(own.asked ? { asked: own.asked } : {}),
+      ...(again > 0 ? { again, files_try: (existing!.files_try ?? 0) + 1 } : {}),
     });
     return { entry, fresh: true };
   }
