@@ -366,6 +366,7 @@ import { inboxAgentsEndedSince, inboxAgentsGroup, inboxFolderProject, inboxMerge
 import { createInboxFirstSeen } from "./inbox-first-seen";
 import { codexQueueMessage, createInboxCodexWake, type InboxCodexWake } from "./inbox-codex-wake";
 import { codexReachable } from "./inbox-codex-reachable";
+import { t3Reachable } from "./inbox-t3-reachable";
 import { combineInboxVibeWakes, createInboxVibeWake } from "./inbox-vibe-wake";
 import { createConductorApi } from "./inbox-conductor-api";
 import { createInboxConductorWake } from "./inbox-conductor-wake";
@@ -6756,6 +6757,7 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
   // OpenCode 2's configured spec: `opencode2 plugin update` takes it as its target (only Plannotator), and a pinned one never moves.
   const openCodeSpec = createOpenCodeSpecReader(agentEnvironment);
   let offWakeStatus: (session: string) => "alive" | "dead" | null = () => null;
+  let t3Reach: ReturnType<typeof t3Reachable> | null = null;
   /** The launch's `orca` and its env (`launch.orcaCall`), for the Orca wake: set once the launch is made below. */
   let orcaCallOfLaunch: (() => Promise<{ command: string; env: Record<string, string> } | null>) | null = null;
   const sessionsOff = createInboxSessionsOff({
@@ -6802,8 +6804,8 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
     // A Claude Code session in an Orca chat that Orca put to sleep: there while Orca has the chat (inbox-orca-chat-wake.ts).
     wakeOnlyStatus: (session) => codexWake.status(session) ?? qwenWake.status(session) ?? t3Wake.status(session) ?? antigravityWake.status(session) ?? vibeWake.status(session) ?? antigravityStartedWake.status(session) ?? museStartedWake.status(session) ?? grokStartedWake.status(session) ?? acpTableStartedWake.status(session) ?? claudeBoatWake.status(session) ?? cloudWake.status(session) ?? orcaWake.status(session),
     // An agy CLI conversation stays listed while an agy has it open, or its hand-over stands and its agy runs, however long since its last call.
-    // A Codex thread a reply reaches through its own queue, too (inbox-codex-reachable.ts).
-    wakeOnlyHeld: (session) => antigravityOpen.holds(session) || antigravityHandovers.holds(session) || codexReach.holds(session),
+    // A Codex thread a reply reaches through its own queue, and a reachable T3 Code thread, too (inbox-codex-reachable.ts, inbox-t3-reachable.ts).
+    wakeOnlyHeld: (session) => antigravityOpen.holds(session) || antigravityHandovers.holds(session) || codexReach.holds(session) || (t3Reach?.holds(session) ?? false),
     wakeOnlyBusy: (session, host) => t3SessionBusyOf(session, host, t3Turns, codexInT3) ?? (host === INBOX_CODEX_HOST ? codexRollouts.busyOf(session) : null),
     turnWaitsOf: (session) => vibeWake.waits(session) ?? antigravityStartedWake.waits(session) ?? museStartedWake.waits(session) ?? grokStartedWake.waits(session) ?? acpTableStartedWake.waits(session) ?? claudeBoatWake.waits(session),
     pollsItself: (session) => cloudPollsItself(session),
@@ -7100,6 +7102,38 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
     ...options.t3Wake,
   });
   offWakeStatus = (session) => codexWake.status(session) ?? qwenWake.status(session) ?? t3Wake.status(session) ?? antigravityWake.status(session);
+  let t3ReachStopped = false;
+  const seedT3Reach = async () => {
+    if (t3ReachStopped || !t3Reach) return;
+    for (const [session, { root, at }] of t3Reach.sessions()) {
+      if (t3ReachStopped || t3Wake.status(session) === "dead") continue;
+      if (await t3Wake.wakes(INBOX_T3_HOST, session)) {
+        if (!t3ReachStopped) await live.seenWakeOnly(session, INBOX_T3_HOST, root, { at });
+      }
+    }
+  };
+  t3Reach = t3Reachable(store, t3Wake, live.clock, {
+    onEligible: (session, root) => {
+      if (t3ReachStopped || t3Wake.status(session) === "dead") return;
+      if (live.allLive().some((entry) => entry.host === INBOX_T3_HOST && entry.session === session)) {
+        void live.seenWakeOnly(session, INBOX_T3_HOST, root).catch(() => {});
+        return;
+      }
+      void (async () => {
+        if (t3ReachStopped) return;
+        if (await t3Wake.wakes(INBOX_T3_HOST, session)) {
+          if (!t3ReachStopped) await live.seenWakeOnly(session, INBOX_T3_HOST, root);
+        }
+      })().catch(() => {});
+    },
+  });
+  void seedT3Reach().catch(() => {});
+  // If T3 Code opens after Inbox starts, re-seed startup T3 threads once it comes up.
+  if (t3Reach.sessions().size > 0 && !t3Local.running()) {
+    t3Local.onceRunning(() => {
+      if (!t3ReachStopped) void seedT3Reach().catch(() => {});
+    });
+  }
 
   const cloudAgents = createInboxCloudAgents({
     store,
@@ -13639,6 +13673,8 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
     combine.close();
     codexWake.stop();
     qwenWake.stop();
+    t3ReachStopped = true;
+    t3Reach?.stop();
     t3Wake.stop();
     t3Local.stop();
     antigravityWake.stop();
