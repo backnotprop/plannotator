@@ -256,7 +256,7 @@ import { useChatSendLine } from '../coordinator/useChatSendLine';
 import { useThreadWork } from '../parts/ThreadWork';
 import '../parts/workFoot.css'; import { useThreadBrowser } from '../browser/useThreadBrowser'; import { OpenBesideContext } from '../linkCards';
 import { stepsButtonSig, stepsWaitTarget } from '../steps/model';
-import { useThreadSteps } from '../steps/useThreadSteps';
+import { useStepsAfterStop, useThreadSteps } from '../steps/useThreadSteps';
 import { sentCommentWordsOf, useSentReplies } from '../thread/useSentReplies';
 import { useKeptScroll } from '../thread/keptScroll';
 import { paneOverThread, useThreadSidePane } from '../threadPane/useThreadSidePane';
@@ -302,8 +302,6 @@ export function ThreadPane({ coordinatorChat = false, showSubagents, fileHost, f
   const thread = keptRead.current.thread;
   // "Open in" (OpenIn.tsx): apps on this computer; a new tab only through the tailnet or on a phone.
   const openIn: OpenInSurface | undefined = phone || remote === true ? 'tab' : remote === null ? undefined : 'apps';
-  // Thread steps (approval "inbox-thread-steps"): the lists with steps, newest first; none while the switch is off.
-  const stepLists = useThreadSteps(thread.thread_id, threadSteps?.on ?? false, threadSteps?.subscribe ?? null, undefined, parked);
   // The person answered since a list (a reply or a 👍): that list no longer waits, by the row's rule (`steps_waiting`).
   const stepsAnswered = (since: string) => inboxPersonAnsweredSince(thread.messages, since);
   const root = thread.messages[0]!;
@@ -316,6 +314,8 @@ export function ThreadPane({ coordinatorChat = false, showSubagents, fileHost, f
   // Launch: the person started this agent from New message, or a reply started a new session (packages/server/inbox-launch.ts). A saved reply's Resume not taken yet is no launch here: the saved line speaks for it.
   const { launchedAt, switched, otherPrompts } = launchedAtOf(thread.messages);
   const [launched, startedAs] = [launchedAt.launch ?? null, (switched ? root : launchedAt).launch ?? null]; // startedAs: the top line's; a coordinator given to another agent says that further down
+  // Thread steps (approval "inbox-thread-steps"): the lists with steps, newest first; none while the switch is off.
+  const stepLists = useStepsAfterStop(useThreadSteps(thread.thread_id, threadSteps?.on ?? false, threadSteps?.subscribe ?? null, undefined, parked), !coordinatorChat && runLine?.state === 'stopped' ? inboxLaunchedSession(launchedAt) : null);
   // Launch is on for this thread (a launched thread whose read carries a run line).
   const launchOn = !!launched && runLine !== undefined, promptsOn = launchOn || (!launched && otherPrompts.size > 0);
   const [confirmDelete, setConfirmDelete] = useState(false);

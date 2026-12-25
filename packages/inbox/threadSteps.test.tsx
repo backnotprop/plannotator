@@ -19,7 +19,7 @@ import { afterEach, beforeEach, describe, expect, jest, setSystemTime, test } fr
 import { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { parseInboxQuestionBlocks } from '@plannotator/core/inbox-questions';
-import type { InboxAuthor, InboxListRow, InboxMessageWire, InboxProject, InboxQuestion, InboxStepsWire, InboxThread } from '@plannotator/core/inbox-types';
+import type { InboxAuthor, InboxListRow, InboxMessageWire, InboxProject, InboxQuestion, InboxRun, InboxStepsWire, InboxThread } from '@plannotator/core/inbox-types';
 import type { OpenActionItem, OpenQuestion } from '@plannotator/core/inbox-open-questions';
 import { dispatchInboxFrame, type InboxEventHandlers } from './api';
 import { pieGeometry } from '@plannotator/ui/components/inbox-thread/StepsMarks';
@@ -354,16 +354,17 @@ async function until(check: () => boolean, what: string) {
   throw new Error(`timed out waiting for ${what}`);
 }
 
-async function render(options: { on?: boolean; phone?: boolean; bus?: ReturnType<typeof createStepsBus>; boardCard?: ((session: string | null) => { title: string; onOpen: () => void } | null) | null; thread?: InboxThread; onAck?: () => void } = {}) {
+async function render(options: { on?: boolean; phone?: boolean; bus?: ReturnType<typeof createStepsBus>; boardCard?: ((session: string | null) => { title: string; onOpen: () => void } | null) | null; thread?: InboxThread; run?: InboxRun | null; onAck?: () => void } = {}) {
   const bus = options.bus ?? createStepsBus();
   host = document.createElement('div');
   host.className = 'pn-inbox';
   document.body.appendChild(host);
-  act(() => {
-    root = createRoot(host!);
-    root.render(
+  root = createRoot(host);
+  const draw = (run = options.run) => act(() => {
+    root!.render(
       <ThreadPane
         thread={options.thread ?? THREAD}
+        run={run}
         onAck={options.onAck}
         threadSteps={{ on: options.on ?? true, subscribe: bus.subscribe, boardCard: options.boardCard ?? null }}
         sent={null}
@@ -378,8 +379,9 @@ async function render(options: { on?: boolean; phone?: boolean; bus?: ReturnType
       />,
     );
   });
+  draw();
   await settle();
-  return { el: host, bus };
+  return { el: host, bus, draw };
 }
 
 const button = () => document.querySelector<HTMLButtonElement>('[data-steps-button]');
@@ -406,6 +408,26 @@ test.skipIf(!hasDom)('off: no button, and the steps are never read', async () =>
   await settle();
   expect(button()).toBeNull();
   expect(stepsReads).toBe(0);
+});
+
+// The Inbox wakes a stopped Codex itself, so its session never reads ended: only the thread's run says it stopped.
+test.skipIf(!hasDom)('a stopped agent\'s unfinished checklist leaves the foot, another session\'s stays, and it is back when the agent starts again', async () => {
+  const run = (state: InboxRun['state']) => ({ state, launch_id: 'lch_b', agent: 'codex', project: 'billing-svc', folder: '/work/billing', since: NOW.toISOString(), again: false, stopped_by_person: state === 'stopped', cause: null, untrusted: false, attach_command: null }) as InboxRun;
+  const started = { ...message(1, { kind: 'person' } as InboxAuthor, 'Retry the failed charges.'), started_by_person: true, to: { host: 'codex', session: 'ses_b' }, launch: { id: 'lch_b', agent: 'codex', session: 'ses_b', session_ref: 'ses_b', folder: '/work/billing', scratch: false, started_at: at(14, 0) } } as unknown as InboxMessageWire;
+  const steps = (...lists: InboxStepsWire[]) => async () => Response.json({ serverSession: 's', on: true, steps: lists });
+  answer = steps({ ...withStatuses(['done', 'doing', 'todo'], 'idle'), id: 'stp_b', agent: B });
+  const bus = createStepsBus();
+  const { draw } = await render({ bus, thread: { ...THREAD, messages: [started] }, run: run('working') });
+  await until(() => !!button(), 'the checklist');
+  draw(run('stopped'));
+  expect(button()).toBeNull();
+  draw(run('starting'));
+  expect(button()).not.toBeNull();
+  draw(run('stopped'));
+  answer = steps({ ...withStatuses(['done', 'doing', 'todo'], 'idle'), id: 'stp_b', agent: B }, withStatuses(['done', 'doing', 'todo'], 'working'));
+  act(() => bus.emit('*'));
+  await until(() => !!button(), 'the other session\'s checklist');
+  expect(button()!.getAttribute('aria-label')).toStartWith("Claude Code's checklist");
 });
 
 const lineText = () => [...button()!.querySelectorAll('.ib-st-at:not(.ib-st-dot), .ib-st-name, [data-steps-tail]')].map((n) => n.textContent);

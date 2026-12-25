@@ -6,10 +6,10 @@
  * no event). Nothing while the switch is off: the server would answer none anyway.
  */
 
-import { useEffect } from 'react';
+import { useEffect, useMemo } from 'react';
 import type { InboxStepsPresence, InboxStepsWire } from '@plannotator/core/inbox-types';
 import { inboxApi } from '../api';
-import { shownStepLists } from './model';
+import { shownStepLists, stepsAfterStop } from './model';
 import { useKeptState } from '../data/keptState';
 import { tabShown } from '../data/shownPoll';
 import { noteDeliveriesReads } from '../readCauses';
@@ -26,6 +26,8 @@ export interface StepsCarried {
   runs: ReadonlySet<string>;
 }
 export type StepsSubscribe = (listener: (change: StepsChange) => void) => () => void;
+
+const NO_LISTS: InboxStepsWire[] = [];
 
 /** How often a shown list is read again with no event (presence crosses its 10 min and 2 h bars by time alone). */
 export const STEPS_REFRESH_MS = 60_000;
@@ -119,5 +121,9 @@ export function useThreadSteps(threadId: string, on: boolean, subscribe: StepsSu
     };
   }, [threadId, on, subscribe, read, parked]);
   // Another thread's lists never show while the new one's first read is out.
-  return lists.thread === threadId ? lists.lists : [];
+  return lists.thread === threadId ? lists.lists : NO_LISTS;
+}
+
+export function useStepsAfterStop(lists: InboxStepsWire[], stopped: string | null): InboxStepsWire[] {
+  return useMemo(() => stepsAfterStop(lists, stopped), [lists, stopped]);
 }
