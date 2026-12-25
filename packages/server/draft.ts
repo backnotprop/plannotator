@@ -1,1 +1,1 @@
-export { getDraftDir, contentHash, saveDraft, loadDraft, deleteDraft, getDraftGeneration, missingDraftHeaders, DRAFT_GENERATION_HEADER } from "@plannotator/shared/draft";
+export { getDraftDir, contentHash, saveDraft, loadDraft, deleteDraft, getDraftGeneration, missingDraftHeaders, draftKeyOf, draftKeyRefusal, DRAFT_GENERATION_HEADER, DRAFT_KEY_HEADER, type DraftIdentity } from "@plannotator/shared/draft";
