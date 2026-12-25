@@ -291,7 +291,6 @@ export function boatFleet(
     let filled: unknown;
     // Up already, boat's `hydrated` may still be the sleep before's: believed only of a wake seen filled that still lasts.
     const lasts = whole.has(id) && now() < (awakeUntil.get(id) ?? 0);
-    whole.delete(id);
     // One that is falling asleep wakes only once it is.
     for (const since = now(); ; await wait(1_000)) {
       try {
@@ -307,8 +306,9 @@ export function boatFleet(
     }
     // Woken by another just now, its home still being filled.
     if (UP.has(state)) {
+      // Never cleared while it is known: another start may be reading it (`filled`).
+      if (filled !== true || !lasts) whole.delete(id);
       if (filled === false) await hydrated(id, null);
-      else if (filled === true && lasts) whole.add(id);
       return id;
     }
     if (state === "error" || state === "cancelled") {
@@ -316,6 +316,7 @@ export function boatFleet(
       await remove(id);
       return fresh;
     }
+    whole.delete(id);
     const woke = now();
     const o = await owe({ rest: id }, true);
     if (state === "archived") {

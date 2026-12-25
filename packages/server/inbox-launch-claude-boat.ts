@@ -338,6 +338,17 @@ export function createClaudeBoatLaunchHost(ctx: LaunchHostContext) {
   const refusedItems = (launchId: string, p: ClaudeProcess | undefined): string[] => [
     ...new Set([...(p?.unanswered ?? []), ...(threads?.rootOf(launchId)?.launch?.limit_pause?.items ?? []).map((item) => item.id)]),
   ];
+  /** Its first message was refused and it wrote nothing: it had no conversation to lose, and begins under its own id. */
+  const neverBegan = (launch: InboxLaunchRecord, p: ClaudeProcess | undefined): boolean => {
+    const root = threads?.rootOf(launch.id);
+    const pause = root?.launch?.limit_pause;
+    if (!root || ![...(p?.unanswered ?? []), ...(pause && pause.phase !== "cancelled" ? pause.items.map((item) => item.id) : [])].includes(root.id)) return false;
+    const { store } = threads!;
+    return !store.threadMessageIds(root.thread_id).some((id) => {
+      const author = store.message(id)?.author;
+      return author?.kind === "agent" && author.session === launch.session_ref;
+    });
+  };
   /** Its login has no room and nothing runs on it: a process started now has the login boat has now. */
   const spent = (p: ClaudeProcess): boolean => p.failed?.limit === true && !p.turn && p.pending.size === 0 && p.background === 0;
   const write = (p: ClaudeProcess, message: Json): boolean => writeToChild(p.child.stdin, `${JSON.stringify(message)}\n`);
@@ -653,7 +664,8 @@ export function createClaudeBoatLaunchHost(ctx: LaunchHostContext) {
       filled = seat.filled;
       refused = resume ? refusedItems(launch.id, was) : [];
       if (refused.length > 0) {
-        const has = ((await asks(seat, ["sh", "-c", HAS_MESSAGES, "sh", session, ...refused])) ?? "").trim().split("\n");
+        if (lostBefore && filled && neverBegan(launch, was)) resume = false;
+        const has = (resume ? ((await asks(seat, ["sh", "-c", HAS_MESSAGES, "sh", session, ...refused])) ?? "") : "ok").trim().split("\n");
         if (has.at(-1) === "ok") missing = refused.filter((id) => !has.includes(id));
       }
       if (check && (await stillRefused(seat))) return { ok: false, text: SIGN_IN_STILL_REFUSED, later: true };
@@ -670,6 +682,7 @@ export function createClaudeBoatLaunchHost(ctx: LaunchHostContext) {
     // A refusal comes at once (a flag, a session id in use, no such session to resume).
     const code = await Promise.race([p.ended, Bun.sleep(resume && lostBefore ? LOST_SETTLE_MS : START_SETTLE_MS).then(() => null)]);
     if (code !== null) {
+      if (resume && filled && NO_CONVERSATION.test(p.stderr) && neverBegan(launch, p)) return spawnClaude(launch, session, true, check);
       const said = p.stderr.trim().split("\n").filter(Boolean).at(-1)?.slice(0, 300);
       return { ok: false, text: said || `claude exited with code ${code}.`, ...(NO_CONVERSATION.test(p.stderr) ? { code: filled ? ("gone" as const) : ("lost" as const) } : {}) };
     }

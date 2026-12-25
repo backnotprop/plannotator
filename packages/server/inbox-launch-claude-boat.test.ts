@@ -617,6 +617,10 @@ for (const back of [true, false]) {
     expect(startsOn(w, "--session-id")).toEqual([session]);
     if (back) renameSync(`${kept}.away`, kept);
     ahead += 5 * 60_000;
+    // The words themselves are the store's and the bridge's: whether the new one is told to read the thread first.
+    const told: boolean[] = [];
+    const lint = () => w.store.threadMessageIds(first.id).map((id) => w.store.message(id)!).find((m) => m.body === "And the lint." && m.to?.session !== session);
+    w.store.subscribe(() => void (told.length === 0 && lint() && told.push(w.store.continuesThread(lint()!))));
     await pressTryAgain(w, first.launch!.id).catch(() => {});
     await until("the answer", () => (w.look(), threadOf(w, first.id).filter((m) => m.body.startsWith("Done:")).length >= 2), 40_000);
     await idle(w, first.id);
@@ -625,7 +629,7 @@ for (const back of [true, false]) {
     expect(w.store.message(first.id)!.launch!.lost_sessions).toEqual(back ? undefined : [session]);
     expect(timesTold(w, "And the lint.")).toBe(back ? 1 : 2);
     if (back) expect(now).toBe(session);
-    else expect(w.stream.turns().filter((t) => t.session === now)[0]!.text).toContain("This continues a thread");
+    else expect(told).toEqual([true]);
   }, 90_000);
 }
 
