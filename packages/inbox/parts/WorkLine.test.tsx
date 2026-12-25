@@ -105,7 +105,7 @@ test.skipIf(!dom)('a coordinator waiting in its terminal says so in words where 
   const root = createRoot(host);
   const run = { state: 'working', agent: 'claude-code', launch_id: 'launch', since: new Date().toISOString() } as InboxRun;
   function Foot({ waiting, working }: { waiting: string | null; working: boolean }) {
-    const work = useThreadWork({ threadId: 'chat', machine: null, feed: [], hidden: true, inFoot: true, launched: true, onJump: () => {} });
+    const work = useThreadWork({ threadId: 'chat', machine: null, feed: [], hidden: true, inFoot: true, launched: true, coordinator: true, onJump: () => {} });
     return <>{work.strip({ run: working ? run : null, waiting, phone: false, lists: [], onWaiting: () => null })}</>;
   }
   try {
@@ -127,7 +127,7 @@ test.skipIf(!dom)('a coordinator waiting in its terminal says so in words where 
   }
 });
 
-test.skipIf(!dom)('a checklist over before this turn began stays beside Reply; one of this turn heads the work', async () => {
+test.skipIf(!dom)('an ordinary thread draws no working line and no Stop; its checklist shows beside Reply only while under way', async () => {
   const { useThreadWork } = await import('./ThreadWork');
   const host = document.createElement('div');
   host.className = 'pn-inbox';
@@ -142,21 +142,17 @@ test.skipIf(!dom)('a checklist over before this turn began stays beside Reply; o
   function Foot({ lists, working }: { lists: InboxStepsWire[]; working: InboxRun | null }) {
     const work = useThreadWork({ threadId: 'thread', machine: null, feed: [], hidden: true, inFoot: true, launched: true, onJump: () => {} });
     const props = { phone: false, lists, onWaiting: () => null };
-    return <>{work.strip({ ...props, run: working, stop: () => {} })}<div data-row="">{work.steps(props, working)}</div></>;
+    return <>{work.strip({ ...props, run: working })}<div data-row="">{work.steps(props, working)}</div></>;
   }
   const at = (lists: InboxStepsWire[], working: InboxRun | null = run) => {
     act(() => root.render(<Foot lists={lists} working={working} />));
     return { line: host.querySelector('[data-work-strip]')?.textContent ?? null, row: host.querySelector('[data-row]')!.textContent, stop: !!host.querySelector('[data-run-stop-slot]') };
   };
   try {
-    const before = at([list('done', turn - 60_000)]);
-    expect(before.line).toStartWith('Working');
-    expect(before.row).toContain('1 step done');
+    expect(at([list('done', turn - 60_000)])).toEqual({ line: null, row: '', stop: false });
     const now = at([list('doing', turn + 1_000)]);
-    expect(now.line).toContain('Check the ledger');
-    expect(now.row).toBe('');
-    // It works in other threads too: no line, and no Stop that says nothing of what it stops.
-    expect(at([list('doing', turn + 1_000)], { ...run, quiet: true })).toMatchObject({ line: null, stop: false });
+    expect(now).toMatchObject({ line: null, stop: false });
+    expect(now.row).toContain('Check the ledger');
   } finally {
     act(() => root.unmount());
     host.remove();
