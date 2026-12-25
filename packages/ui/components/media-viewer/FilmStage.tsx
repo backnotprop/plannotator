@@ -39,7 +39,7 @@ function framesKept(): boolean {
 /** The film's whole screen is the page's, so the comment box and the viewer's own controls stay over it. */
 const screen = () => document.documentElement;
 
-export function FilmStage({ ref, film, name, touch, comments, marks, draft, mark, number, commenting, docked, actions, onMark, onComment, onStretch, onScrub, onReady, onOutside, draftRef }: {
+export function FilmStage({ ref, film, name, touch, comments, marks, draft, mark, number, commenting, docked, actions, onMark, onComment, onStretch, onScrub, onReady, onFailed, onOutside, draftRef }: {
   ref?: Ref<FilmStageHandle>;
   film: LightboxFilm;
   name: string;
@@ -62,6 +62,7 @@ export function FilmStage({ ref, film, name, touch, comments, marks, draft, mark
   onScrub?: () => void;
   /** The film's frame is laid out: the viewer grows it out of the small one. */
   onReady?: (frame: HTMLElement) => void;
+  onFailed?: () => void;
   onOutside?: () => void;
   draftRef: Ref<HTMLElement>;
 }) {
@@ -343,7 +344,10 @@ export function FilmStage({ ref, film, name, touch, comments, marks, draft, mark
               const { duration } = event.currentTarget;
               if (Number.isFinite(duration) && duration > 0) setSpan(duration);
             }}
-            onError={() => setFailed(true)}
+            onError={() => {
+              setFailed(true);
+              onFailed?.();
+            }}
             onWaiting={() => setWaiting(true)}
             onLoadedData={arrived}
             onCanPlay={arrived}

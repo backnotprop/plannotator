@@ -7777,6 +7777,7 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
     version,
     displayFolder: (path) => displayPath(path, agentEnvironment) ?? path,
     // Commands the person allowed, kept as lines of their own rules (inbox-permission-scope.ts).
+    subagentEndedAt: (session, subagent) => subagents.endedAt(session, subagent),
     rememberedPermissions: { lines: rememberedLines, remember: (line) => void dontAsk.addRule(line) },
     readBody: (req) => readBody(req),
     json,
@@ -9441,7 +9442,11 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
       return !thread ? "gone" : thread.resolved_at ? "archived" : "open";
     },
     threadOf: (messageId) => store.message(messageId)?.thread_id ?? null,
-    putBack: (record) => laterPutBack(store, record, undefined, (id) => store.project(id)),
+    putBack: (record) => {
+      const draft = laterPutBack(store, record, undefined, (id) => store.project(id));
+      if (record.kind === "reply" && record.thread_id) tellDraft(record.thread_id);
+      return draft;
+    },
     facts: (record) => inboxLaterFacts(record, laterRowsDeps, (id) => readInboxUpload(store.dir, id)),
     changed: () => {
       for (const listener of laterListeners) listener();

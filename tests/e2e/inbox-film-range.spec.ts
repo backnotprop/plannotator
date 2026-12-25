@@ -157,7 +157,28 @@ for (const wrote of [true, false]) {
     expect(held, 'the frames were held').toBeGreaterThan(0);
     expect(body).toContain('Hold this part longer.');
     if (wrote) expect(body).toContain('Two things.');
-    await page.unrouteAll({ behavior: 'wait' });
+    await page.unrouteAll({ behavior: 'ignoreErrors' });
+    await page.context().close();
+  });
+}
+
+for (const lost of [1, 2]) {
+  test(`a stretch goes with ${lost === 1 ? 'the frame that could be kept' : 'its words when no frame could be kept'}, and the viewer says so`, async ({ browser }) => {
+    const sent = (await claude.send({ project_path: project, subject: 'The clip', thread: `lost-${lost}`, body: 'Look.', attachments: ['walkthrough.mp4'] })) as { thread_id: string };
+    const page = await open(browser, sent.thread_id);
+    let asked = 0;
+    await page.route('**/markups**', (route) => (++asked <= lost ? route.abort() : route.continue()));
+    await page.locator('.ib-att-t[data-attachment-name="walkthrough.mp4"]').first().click();
+    await expect.poll(() => viewer(page).locator('video').evaluate((v: HTMLVideoElement) => v.readyState)).toBeGreaterThan(1);
+    await viewer(page).getByRole('button', { name: 'Comment', exact: true }).click();
+    await page.waitForTimeout(600);
+    await draw(page);
+    await words(page).fill('Hold this part longer.');
+    await words(page).press('ControlOrMeta+Enter');
+    await expect(viewer(page).locator('[data-picture-comment-line]')).toContainText('The frame was not kept');
+    if (shots) await page.screenshot({ path: join(shots, `lost-${lost}.png`) });
+    const { annotations } = await read<{ annotations?: { annotation: { text: string; images?: unknown[] } }[] }>(laptop, `/api/inbox/threads/${sent.thread_id}/attachments`);
+    expect(annotations?.map(({ annotation }) => [annotation.text, annotation.images?.length ?? 0])).toEqual([['Hold this part longer.', 2 - lost]]);
     await page.context().close();
   });
 }

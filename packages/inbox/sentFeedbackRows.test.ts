@@ -211,6 +211,15 @@ describe('rows from fields', () => {
     ]);
   });
 
+  test("a sent comment's picture is the reply's attachment, its upload being gone; two of one name are never swapped", () => {
+    const path = (n: number, name: string) => `upl_${String(n).padStart(26, '0')}/${name}`;
+    const records = [onText('c1', 'the tide table', 'This.', { images: [{ path: path(1, 'wanted.png'), name: 'wanted' }] }), onText('c2', 'at startup', 'That.', { images: [{ path: path(2, 'image.png'), name: 'image' }] })];
+    const attachments = [{ id: 'att_1', name: 'image.png' }, { id: 'att_2', name: 'wanted.png' }, { id: 'att_3', name: 'image.png' }] as InboxMessageWire['attachments'];
+    const pictures = (messages: InboxMessageWire[]) => commentGroups(records, messages, []).flatMap((g) => g.rows.flatMap((r) => r.pictures));
+    expect(pictures([A, reply('msg_r', 2, { attachments })])).toEqual([{ path: 'att_2/wanted.png', file: false }, { path: path(2, 'image.png'), file: true }]);
+    expect(pictures([A])).toEqual([{ path: path(1, 'wanted.png'), file: false }, { path: path(2, 'image.png'), file: false }]);
+  });
+
   test('a selection or comment the files read cut for the row ends with an ellipsis; the jump still finds the selection by its start', () => {
     const cut = { ...onText('c1', 'the tide table we load', 'Use the actual arrival'), shown_cut: { words: true as const, quote: true as const } };
     const whole = { ...onText('c2', 'at startup', 'Reload it.'), shown_cut: { words: true as const } };

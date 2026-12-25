@@ -25,7 +25,7 @@ function whoOf(message: InboxMessageWire): string {
  * `tip` false: the line has its own tooltip (`SentQuoteLine`).
  */
 function QuoteMark({ message, tip }: { message: InboxMessageWire; tip?: boolean }) {
-  return message.author.kind === 'agent' ? <AuthorMark author={message.author} tip={tip} noStatus /> : null;
+  return message.author.kind === 'agent' ? <AuthorMark author={message.author} tip={tip} /> : null;
 }
 
 /** The reply box's quote line, with its ×. */

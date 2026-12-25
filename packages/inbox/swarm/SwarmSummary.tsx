@@ -75,7 +75,7 @@ export function SwarmSummary({
         <span className="ib-ss-pile" aria-hidden="true">
           {marks.map((m) => (
             // No status marks in the pile: its words say how many work and wait, the open list says whose.
-            <HostMark key={m.session} host={m.host} agent={m.session} noStatus tip={false} />
+            <HostMark key={m.session} host={m.host} agent={m.session} tip={false} />
           ))}
         </span>
         <span className="ib-swarm-sum" aria-hidden="true">
