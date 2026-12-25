@@ -756,6 +756,13 @@ export function inboxCombineLeftLine(left: InboxCombineLeft): string {
   return parts.join(" · ");
 }
 
+/** A video a message's body plays, by the source the body names it with, and its size in pixels as drawn. */
+export interface InboxFilmSize {
+  ref: string;
+  width: number;
+  height: number;
+}
+
 /** A message or reply. A thread is its root message's id. */
 export interface InboxMessage {
   id: string;
@@ -976,6 +983,11 @@ export interface InboxMessage {
    * (kind `video` / `audio`, `captured: "on_open"`), never the send's.
    */
   inline_images?: InboxInlineImage[];
+  /**
+   * On an agent's message: the frame size of each video its body plays, read as it was sent, so the video has its
+   * place before the thread's first read captures it. Absent when none could be read, and on older messages.
+   */
+  film_sizes?: InboxFilmSize[];
   /**
    * On a Combine's new thread's first message (approval "inbox-combine-across-computers"): what of the picked threads
    * it does not hold, written by the Inbox as it learns it. Absent when everything came along.

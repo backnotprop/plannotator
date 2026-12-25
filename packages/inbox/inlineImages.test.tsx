@@ -17,6 +17,7 @@ import type { InboxInlineImage, InboxMessageWire } from '@plannotator/core/inbox
 import { resetImageSrcResolver, setImageSrcResolver } from '@plannotator/ui/components/ImageThumbnail';
 import { inboxImageSrcResolver, inlineImageRefFromSrc, fitMessageImageElement } from './images';
 import { noteThreadMarks } from './data/artifactMarks';
+import { forgetFilmSizesInMemory } from './parts/MessageBody/filmPlace';
 
 const hasDom = typeof document !== 'undefined';
 const { MessageBody } = (hasDom ? await import('./components/Thread') : {}) as typeof import('./components/Thread');
@@ -392,8 +393,8 @@ test.skipIf(!hasDom)('a video the Inbox keeps has "Open" under its player, into 
   const opened: InboxInlineImage[] = [];
   const body = ['The walkthrough:', '', '![Walkthrough](media/walkthrough.webm)', '', 'Listen: ![Standup](media/standup.wav)'].join('\n');
   await render(body, [B], opened);
-  // Not captured yet: the player only.
-  expect(host!.querySelectorAll('[data-ib-media-open]')).toHaveLength(0);
+  // Not captured yet: the button's place, nothing to press.
+  expect(host!.querySelectorAll('[data-ib-media-open]:not([data-waiting])')).toHaveLength(0);
 
   const film: InboxInlineImage = { ...image('att_01K7FFFFFFFFFFFFFFFFFFFFFF', 'media/walkthrough.webm'), kind: 'video', media_type: 'video/webm' };
   await redraw(body, [B, film], opened);
@@ -407,7 +408,7 @@ test.skipIf(!hasDom)('a video the Inbox keeps has "Open" under its player, into 
   expect(button.getAttribute('aria-label')).toBe('Open walkthrough.webm');
   expect(button.getAttribute('data-label')).toBe('Open');
   // The sound has no record: no button.
-  expect(host!.querySelectorAll('[data-ib-media-open]')).toHaveLength(1);
+  expect(host!.querySelectorAll('[data-ib-media-open]:not([data-waiting])')).toHaveLength(1);
 
   await act(async () => video.click());
   expect(opened).toEqual([]);
@@ -417,8 +418,37 @@ test.skipIf(!hasDom)('a video the Inbox keeps has "Open" under its player, into 
   await act(async () => document.querySelector<HTMLButtonElement>('[data-lightbox-close]')!.click());
   // Across a redraw: one button, still under its player.
   await redraw(body, [B, film], opened);
-  expect(host!.querySelectorAll('[data-ib-media-open]')).toHaveLength(1);
+  expect(host!.querySelectorAll('[data-ib-media-open]:not([data-waiting])')).toHaveLength(1);
   expect(host!.querySelector('video[data-inline-media]')!.nextElementSibling!.hasAttribute('data-ib-media-open')).toBe(true);
+});
+
+// Regresses: the film's box grows when its size arrives, under a press on "Open" and with the text below it.
+test.skipIf(!hasDom)('a film has its place from the first draw, keeps it when its own size arrives, and has the right one the next time', async () => {
+  window.localStorage.clear();
+  forgetFilmSizesInMemory();
+  const body = '![Walkthrough](media/walkthrough.webm)\n\nAfter it.';
+  const film: InboxInlineImage = { ...image('att_01K7FFFFFFFFFFFFFFFFFFFFFF', 'media/walkthrough.webm'), kind: 'video', media_type: 'video/webm' };
+  const player = () => host!.querySelector<HTMLVideoElement>('video[data-inline-media]')!;
+  const place = () => [player().style.getPropertyValue('--ib-nw'), player().style.getPropertyValue('--ib-nh'), player().getAttribute('data-ib-fit')];
+  const again = async (records: InboxInlineImage[]) => {
+    act(() => root!.unmount());
+    host!.remove();
+    await render(body, records, []);
+  };
+
+  await render(body, [{ ...film, width: 1280, height: 720 }], []);
+  expect(place()).toEqual(['1280', '720', '']);
+
+  await again([film]);
+  expect(place()).toEqual(['16', '9', 'unknown']);
+  Object.defineProperties(player(), { videoWidth: { value: 600 }, videoHeight: { value: 800 } });
+  await act(async () => void player().dispatchEvent(new Event('loadedmetadata')));
+  await redraw(body, [film], []);
+  expect(place()).toEqual(['16', '9', 'unknown']);
+
+  forgetFilmSizesInMemory();
+  await again([film]);
+  expect(place()).toEqual(['600', '800', '']);
 });
 
 test.skipIf(!hasDom)('a raw <img> naming a sound or a video draws the player in place, the same element across a redraw; one that fails to load is the chip', async () => {

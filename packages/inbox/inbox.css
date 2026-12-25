@@ -5039,9 +5039,13 @@ label.ib-anote-r:hover { background: color-mix(in oklch, var(--muted) 40%, trans
 .ib-body .ib-imgmore > button::before { content: ""; position: absolute; inset: -8px; }
 .ib-body .ib-imgmore[data-open] { height: auto; margin-top: 6px; }
 .ib-body .ib-imgmore[data-open] > button { position: relative; left: auto; bottom: auto; transform: none; box-shadow: none; }
+/* A film the text plays: its box from the first frame (parts/MessageBody/filmPlace.ts), the film fitted inside it. */
+.ib-body video[data-ib-fit] { width: min(100%, calc(var(--ib-nw) * 1px), calc(70vh * var(--ib-nw) / var(--ib-nh))); height: auto; aspect-ratio: var(--ib-nw) / var(--ib-nh); object-fit: contain; }
+.ib-body video[data-ib-fit="unknown"] { width: min(100%, calc(70vh * 16 / 9)); }
 /* "Open" under a sound or video the text plays (parts/MessageBody/mediaOpen.ts): the viewer, where a comment takes
    its moment and a frame can be drawn on. The same button as "Show less"; its word from `data-label`. */
 .ib-body .ib-mediaopen { display: block; margin: -2px 0 8px; user-select: none; -webkit-user-select: none; }
+.ib-body .ib-mediaopen[data-waiting] { visibility: hidden; }
 .ib-body .ib-mediaopen > button { position: relative; }
 .ib-body .ib-mediaopen > button::after { content: attr(data-label); }
 .ib-body .ib-mediaopen > button::before { content: ""; position: absolute; inset: -8px; }
