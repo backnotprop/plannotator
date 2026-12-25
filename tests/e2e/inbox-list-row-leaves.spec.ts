@@ -228,7 +228,6 @@ test('Shift+E in an open thread: the list comes back with the next thread in its
     await expect(body().locator(`.ib-group [data-row="${id}"]`)).toHaveCount(0);
     await page.waitForTimeout(600);
     const next = (await seen()).find((row) => row.id === before[place + 1]!.id);
-    console.log(`SHIFTE ${test.info().project.name} place ${place} was ${Math.round(was)} next ${next && Math.round(next.top)}`);
     expect(Math.abs((next?.top ?? NaN) - was), `from row ${place}`).toBeLessThanOrEqual(1);
   }
 });

@@ -344,7 +344,7 @@ function makeWindow(body: RefObject<HTMLElement | null>) {
     if (change?.at) hear(root);
     // A change still waiting for its rows' final shape takes the next one in, and what it holds stays.
     const one = (change ??= begin('change'));
-    if (now.open) lastOpen = now.open;
+    if (now.open && (now.open !== was.open || rowTop(now.open))) lastOpen = now.open;
     const { reshaped, learnt } = measure(root, one);
     one.fresh ||= learnt;
     if (now.beside !== was.beside && !one.turning) {
