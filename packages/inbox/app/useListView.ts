@@ -163,7 +163,7 @@ export function useListShown({ latest, projects, route, thread, threadRow, rowPa
   const lastSent = useLastSent(sentView, listSort, route.page === 'inbox' ? (route.thread ?? null) : null, listCovered);
   // Priority (priorityView/): what waits on the person, ranked, within the filter's picks. Recent and Last sent win:
   // they are this page's, Priority is remembered.
-  const priority = usePriorityView(listFilterPicks.priority === true && !recentView && !sentView, latest?.ranking, listSort, latestRows, machines);
+  const priority = usePriorityView(listFilterPicks.priority === true && !recentView && !sentView, latest?.ranking, listSort, latestRows);
   const recentHeld = (listed: InboxListSection[], live: boolean) => {
     const kept = filterListSections(listed, listFilterApplied, Date.now(), heldRead, filterTagsOfRow, routineTest);
     if (lastSent.held) return lastSent.held(listed, kept);

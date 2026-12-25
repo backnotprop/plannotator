@@ -2037,7 +2037,7 @@ describe("a star or Priority on a linked machine's thread lives on that machine 
     }
   }, 120_000);
 
-  test("added to Priority from A, it is stored on B and drawn on both; removed on B, A follows; B away, it waits and lands", async () => {
+  test("a mark an older window sends to a linked thread is stored on B and drawn on neither; B away, it waits and lands", async () => {
     const dataA = scratch("plannotator-priority-linked-a-");
     const dataB = scratch("plannotator-priority-linked-b-");
     const a = await start(dataA);
@@ -2066,13 +2066,11 @@ describe("a star or Priority on a linked machine's thread lives on that machine 
       expect(b.store.priorities().threads.map((e) => e.thread_id)).toEqual([one]);
       expect(a.store.priorities().threads).toEqual([]);
       expect(existsSync(join(dataA, "inbox", "priority.json"))).toBe(false);
-      const first = b.store.priorities().threads[0]!.at;
-      expect(await priorityOn(a.port, one)).toEqual({ person: true, at: first, ask: null });
-      expect(await priorityOn(b.port, one)).toEqual({ person: true, at: first, ask: null });
+      expect(await priorityOn(a.port, one)).toBeNull();
+      expect(await priorityOn(b.port, one)).toBeNull();
 
-      // Removed in B's own window: A's list follows (`event: priority` on B's stream), with no write of A's.
       expect((await post(b.port, `/api/inbox/threads/${one}/priority`, { priority: false })).status).toBe(200);
-      await waitFor("Priority gone on A", async () => (await priorityOn(a.port, one)) === null);
+      expect(b.store.priorities().threads).toEqual([]);
 
       // B away: the add waits (202, nothing drawn here) and lands when B is back.
       await client.close();
@@ -2084,7 +2082,7 @@ describe("a star or Priority on a linked machine's thread lives on that machine 
       expect(a.store.priorities().threads).toEqual([]);
       b = await start(dataB);
       await waitFor("the held add on B", () => b.store.priorities().threads.some((e) => e.thread_id === two), 45_000);
-      await waitFor("the add on A", async () => (await priorityOn(a.port, two)) !== null, 15_000);
+      expect(await priorityOn(a.port, two)).toBeNull();
     } finally {
       await client?.close().catch(() => {});
       a.stop();
@@ -2092,7 +2090,7 @@ describe("a star or Priority on a linked machine's thread lives on that machine 
     }
   }, 120_000);
 
-  test("an older machine (its list names no marks): its stars are not drawn here and it is not offered a star; one that names `star` is", async () => {
+  test("an older machine (its list names no marks): its stars are not drawn here and it is not offered a star; one that names `star` is; its Priority marks count for nothing", async () => {
     const thread = "msg_01K0000000000000000000000S";
     for (const marks of [undefined, ["star"]]) {
       const id = "ibx_01K0000000000000000000000S";
@@ -2104,8 +2102,9 @@ describe("a star or Priority on a linked machine's thread lives on that machine 
           const route = new URL(req.url).pathname.replace("/api/inbox/device/", "");
           if (route === "health") return Response.json({ ok: true, inbox_id: id, machine_links: 1, version: "0.28.62" });
           if (route === "events") return new Response(new ReadableStream({ start: (c) => c.enqueue(new TextEncoder().encode(`event: hello\ndata: {"cursor":0}\n\n`)) }), { headers: { "Content-Type": "text/event-stream" } });
-          const row = { thread_id: thread, project: { id: "prj_x" }, resolved_at: null };
-          if (route === "threads") return Response.json({ cursor: 0, sections: [{ id: "new", threads: [row] }], projects: [], pins: [row], ...(marks ? { marks } : {}) });
+          const row = { thread_id: thread, project: { id: "prj_x" }, resolved_at: null, priority: { person: true, at: "2026-10-30T00:00:00Z", ask: null }, ...(marks ? { ranked: true } : {}) };
+          const ranking = [{ thread_id: thread, name: "Old", project: "x", pinned: true, since: "2026-10-30T00:00:00Z", why: null, urgency: null, blocks: [], blocked_by: [] }];
+          if (route === "threads") return Response.json({ cursor: 0, sections: [{ id: "new", threads: [row] }], projects: [], pins: [row], ...(marks ? { marks, ranking } : {}) });
           return Response.json({ code: "device_route_not_found", error: "Not a phone route." }, { status: 404 });
         },
       });
@@ -2118,6 +2117,9 @@ describe("a star or Priority on a linked machine's thread lives on that machine 
         await waitFor("that machine's list", async () => typeof (await view())?.list_cursor === "number");
         expect((await view())!.marks).toEqual(marks ?? []);
         expect(await starred(inbox.port)).toEqual(marks ? [[thread, id]] : []);
+        const read = await list(inbox.port);
+        const far = (read.sections as Json[]).flatMap((s) => s.threads as Json[]).find((row) => row.thread_id === thread)!;
+        expect([far.priority, far.ranked, read.ranking]).toEqual([null, undefined, []]);
       } finally {
         inbox.stop();
         door.stop(true);
