@@ -182,22 +182,23 @@ async function undo() {
 }
 
 async function priorityView() {
-  // The page keeps the view, so an earlier test may have left it on.
   const button = document.querySelector<HTMLElement>('[data-view-switch-to="priority"]')!;
   if (button.getAttribute('aria-pressed') !== 'true') await act(async () => button.click());
-  await until(() => document.querySelector('[data-priority-list]') !== null, 'the Priority view');
+  await until(() => button.getAttribute('aria-pressed') === 'true', 'the Priority view');
 }
 
-test.skipIf(!hasDom)('a mark already in priority.json shows nowhere: the thread sits in its own place, and its menu offers nothing of Priority', async () => {
+test.skipIf(!hasDom)('a mark already in priority.json shows nowhere: a thread that only waits is in the list, never in the Priority view, and its menu offers nothing of Priority', async () => {
   await addOnServer(ids.waiting);
   await renderApp();
-  await priorityView();
-  const rows = [...document.querySelectorAll('[data-priority-list] [data-thread-id]')].map((el) => el.getAttribute('data-thread-id'));
-  expect(rows.indexOf(ids.stopped)).toBeLessThan(rows.indexOf(ids.waiting));
-  expect([...document.querySelectorAll('[data-priority-place]')].map((el) => el.getAttribute('data-priority-place'))).toEqual(rows.map((_, i) => String(i + 1)));
   await openMenu(ids.waiting);
   expect(items().slice(0, 4)).toEqual(['Open in its own tab', 'Select', 'Star thread', 'Rename thread…']);
   expect(menu()!.querySelector('[data-row-action^="priority-"]')).toBeNull();
+  await priorityView();
+  expect(document.querySelector('[data-priority-view-empty]')?.textContent).toBe('Nothing ranked here.');
+  expect(rowButton(ids.waiting)).toBeNull();
+  // Left on the plain list for the next test: the page keeps the view.
+  await act(async () => document.querySelector<HTMLElement>('[data-view-switch-new]')!.click());
+  await until(() => rowButton(ids.waiting) !== null, 'the list');
 });
 
 test.skipIf(!hasDom)('Clear its ranking is offered on a waiting thread an agent ranked, and takes it out of the ranking; Undo ranks it again', async () => {
@@ -209,20 +210,16 @@ test.skipIf(!hasDom)('Clear its ranking is offered on a waiting thread an agent 
   expect(items()).toContain('Clear its ranking');
   await choose('priority-remove');
   await until(async () => !(await ranked()).includes(ids.waiting), 'it out of the ranking');
-  await until(() => toast()?.textContent?.includes('Back in its usual place') === true, 'the toast');
+  await until(() => toast()?.textContent?.includes('Ranking cleared') === true, 'the toast');
   await undo();
   await until(async () => (await ranked()).includes(ids.waiting), 'it ranked again');
 });
 
-test.skipIf(!hasDom)('an older Inbox (no `priority` key on rows): no item, and the thread still in the Priority view', async () => {
+test.skipIf(!hasDom)('an older Inbox (no `priority` key on rows): no item', async () => {
   // Added on this Inbox, read as an older one answers: nothing of it shows.
   await addOnServer(ids.waiting);
   older = true;
   await renderApp();
   await openMenu(ids.waiting);
   expect(menu()!.querySelector('[data-row-action^="priority-"]')).toBeNull();
-  await act(async () => void (menu()!.contains(document.activeElement) ? document.activeElement! : menu()!).dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true })));
-  await until(() => !menu(), 'the menu closed');
-  await priorityView();
-  expect(rowButton(ids.waiting)).not.toBeNull();
 });

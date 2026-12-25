@@ -19,10 +19,10 @@ import type { FilmStageHandle } from './media-viewer/FilmStage';
 import { growFrom } from './media-viewer/openMotion';
 import { SentComments, type SentComment } from './media-viewer/SentComments';
 import { ImageZoomStage, type ImageZoomStageHandle, type WheelHintGate, type ZoomDraw, type ZoomMode } from './ImageZoomStage';
-import { aroundPin, canPanToward, type NaturalBox, type ZoomSize, type ZoomViewport } from './imageZoom';
+import { aroundPin, canPanToward, imageFitAxis, type NaturalBox, type ZoomSize, type ZoomViewport } from './imageZoom';
 import { useIsMobile } from '../hooks/useIsMobile';
 import { useSwipeStep } from '../hooks/useSwipeStep';
-import type { LightboxAction, LightboxImage } from './lightboxImages';
+import type { LightboxAction, LightboxFilm, LightboxImage } from './lightboxImages';
 import { FilmIcon } from './video-timeline/icons';
 
 export { collectDocumentImages, type LightboxImage } from './lightboxImages';
@@ -77,6 +77,31 @@ function regionDraftKey(scope: string, box: NaturalBox): string {
 
 /** Where the box open on an image or a film stands (`mediaBoxPlace`), and what a film's own draft is kept under. */
 const boxScope = (image: LightboxImage) => `${image.film ? 'film-comment' : 'image-region'}:${imageRegionDraftScope(image)}`;
+
+/** A film's picture for the list, from what is drawn already: the small one on the page, the open one, a frame of its strip. */
+function filmThumb(film: LightboxFilm, open: HTMLVideoElement | null, held: HTMLCanvasElement | null): string | null {
+  const small = film.from?.() ?? null;
+  for (const from of [small, open, held]) {
+    if (!(from instanceof HTMLVideoElement || from instanceof HTMLCanvasElement)) continue;
+    const [width, height] = from instanceof HTMLVideoElement ? [from.readyState >= 2 ? from.videoWidth : 0, from.videoHeight] : [from.width, from.height];
+    if (!width || !height) continue;
+    try {
+      const canvas = document.createElement('canvas');
+      canvas.width = Math.min(320, width);
+      canvas.height = Math.max(1, Math.round((canvas.width * height) / width));
+      const context = canvas.getContext('2d');
+      context?.drawImage(from, 0, 0, canvas.width, canvas.height);
+      // Some of Safari's builds draw nothing of a film that is out of sight.
+      if (context?.getImageData(0, 0, 1, 1).data[3]) return canvas.toDataURL('image/jpeg', 0.8);
+    } catch {
+      // Another origin's film gives no picture.
+    }
+  }
+  return null;
+}
+
+/** What stands for a film with no picture: its type. */
+const filmTile = (name: string) => (/\.([a-z0-9]{1,5})$/i.exec(name)?.[1] ?? 'video').toUpperCase();
 
 function newRegionAnnotationId(): string {
   const c = globalThis.crypto;
@@ -241,6 +266,8 @@ export const ImageLightbox: React.FC<{
   const stepping = !!list && (list.length > 1 || gone);
   const [zoomMode, setZoomMode] = useState<ZoomMode>('fit');
   const [scale, setScale] = useState<number | null>(null);
+  /** A very tall or very wide picture shown whole, by the zoom control, instead of the way it reads. */
+  const [whole, setWhole] = useState(false);
   const [peekOpen, setPeekOpen] = useState(false);
   const [endNote, setEndNote] = useState<string | null>(null);
   const [announced, setAnnounced] = useState('');
@@ -510,16 +537,16 @@ export const ImageLightbox: React.FC<{
   /** The film stops where the comment is; its frame is read there and then. */
   const placeMoment = (at: { time?: number; end?: number | null; mark?: LightboxMoment['mark'] }) => {
     const video = filmRef.current?.video;
-    if (!video || !filmStage) return;
+    if (!video || !filmStage || !film) return;
     video.pause();
     const time = filmStage.momentOf(at.time ?? video.currentTime);
     // A mark belongs to the frame it was made on.
     const mark = at.mark ?? (moment && moment.time === time ? moment.mark : null);
-    const end = at.mark ? (moment?.end != null && moment.end > time ? moment.end : null) : (at.end ?? null);
+    const end = at.mark ? (moment?.end != null && moment.end > time ? moment.end : null) : at.end == null ? null : filmStage.momentOf(at.end);
     const same = moment?.time === time && moment.frame;
-    const frame = same || filmStage.frameOf(video, time);
+    const frame = same || filmStage.frameOf(video, film.src, time);
     setSelectedId(null);
-    setMoment({ time, end, mark: mark ?? null, frame, endFrame: () => (end === null ? Promise.resolve(null) : filmStage.lastFrame(video, end, time)) });
+    setMoment({ time, end, mark: mark ?? null, frame, endFrame: () => (end === null ? Promise.resolve(null) : filmStage.frameApart(film.src, end)) });
     setAnnounced('Pinned. Write the comment.');
   };
 
@@ -595,6 +622,7 @@ export const ImageLightbox: React.FC<{
     // when it had focus (its scroll keys, and Tab staying inside the dialog).
     refocusStage.current = !!stageRef.current?.element && document.activeElement === stageRef.current.element;
     setOpenKey(keys[next]!);
+    setWhole(false);
     setZoomMode('fit');
     setScale(null);
     setDims(null);
@@ -633,6 +661,7 @@ export const ImageLightbox: React.FC<{
   zoomModeRef.current = zoomMode;
   useSwipeStep(swipeAreaRef, {
     enabled: !!swipe && !(canDraw && commenting) && !peekOpen && !drawerOpen,
+    owners: '[data-film-bar]',
     canStep: (dir) => stepping && (dir > 0 ? following < list!.length : index > 0),
     move: () => [swipeTrackRef.current],
     onStep: (dir) => stepRef.current(dir),
@@ -803,7 +832,7 @@ export const ImageLightbox: React.FC<{
   }, []);
 
   const rows = useMemo<ImagePeekRow[]>(() => {
-    if (!stepping) return [];
+    if (!stepping || !peekOpen) return [];
     const out: ImagePeekRow[] = [];
     list!.forEach((image, i) => {
       const label = image.section ?? 'Document';
@@ -812,10 +841,18 @@ export const ImageLightbox: React.FC<{
         row = { key: `row-${i}`, label, items: [] };
         out.push(row);
       }
-      row.items.push({ key: String(i), name: lightboxImageName(image), thumb: image.src });
+      const called = lightboxImageName(image);
+      const { film: reel } = image;
+      row.items.push({
+        key: String(i),
+        name: called,
+        ...(reel ? { thumb: filmThumb(reel, reel.src === film?.src ? (filmRef.current?.video ?? null) : null, filmStage?.heldFrame(reel.key ?? reel.src) ?? null), tile: filmTile(called) } : { thumb: image.src }),
+      });
     });
     return out;
-  }, [stepping, list]);
+    // The films' pictures as the list opens.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [stepping, list, peekOpen]);
 
   // The next and the previous are read once this one is drawn, so a step shows its picture at once.
   useEffect(() => {
@@ -971,12 +1008,20 @@ export const ImageLightbox: React.FC<{
     overlayRef.current?.setAttribute('data-leaving', '');
     back.onfinish = back.oncancel = () => onCloseRef.current();
   };
+  const shape = current.size ?? dims;
+  const reads = shape && !film && !current.stage ? imageFitAxis(shape, phone) : 'contain';
+  const fitAxis = whole ? 'contain' : reads;
+  const shownWhole = zoomMode === 'fit' && fitAxis === 'contain';
+  const fitWhole = () => {
+    setWhole(true);
+    setZoomMode('fit');
+  };
   const besideCloses = (!stepping || closeBeside) && !drawing && !hasPending;
   const Film = filmStage?.FilmStage;
   const menu = film ? null : (
     <MoreMenu trigger={{ className: round(), icon: <FilmIcon name="more" /> }} actions={current.actions}>
       {(close) => (
-        <MenuRow attributes={{ 'data-lightbox-fit': '' }} onSelect={() => { close(); setZoomMode((m) => (m === 'fit' ? 'actual' : 'fit')); }}>
+        <MenuRow attributes={{ 'data-lightbox-fit': '' }} onSelect={() => { close(); if (zoomMode === 'fit') setZoomMode('actual'); else fitWhole(); }}>
           {zoomMode === 'fit' ? 'Actual size' : 'Fit'}
         </MenuRow>
       )}
@@ -1054,6 +1099,7 @@ export const ImageLightbox: React.FC<{
               description={drawing ? 'Click to pin a comment, or drag to mark an area. Or frame the spot with Actual size and the scroll keys, then press Enter to comment on what is on screen.' : undefined}
               mode={zoomMode}
               onModeChange={setZoomMode}
+              fitAxis={fitAxis}
               onScaleChange={setScale}
               onImageLoad={setDims}
               inset={phone ? undefined : { x: 0.88, y: 1 }}
@@ -1141,8 +1187,8 @@ export const ImageLightbox: React.FC<{
           </div>
           <span className="flex-1" />
           <div className="pointer-events-auto flex flex-none items-center gap-2">
-            {scale !== null && zoomMode !== 'fit' && !film && (
-              <button type="button" className={`${round()} px-3.5`} onClick={() => setZoomMode('fit')} aria-label={`Zoom ${Math.round(scale * 100)}%, back to Fit`} data-lightbox-zoom="">
+            {scale !== null && !film && (!shownWhole || reads !== 'contain') && (
+              <button type="button" className={`${round()} px-3.5`} onClick={shownWhole ? () => setWhole(false) : fitWhole} aria-label={`Zoom ${Math.round(scale * 100)}%, ${shownWhole ? 'back to reading size' : 'fit the whole picture'}`} data-lightbox-zoom="">
                 {Math.round(scale * 100)}%
               </button>
             )}

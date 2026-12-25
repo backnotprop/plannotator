@@ -570,6 +570,8 @@ test('a panorama shows whole, a 1×1 image stays one pixel, a minified file wrap
     await shot(page, 'images-1440');
     // The panorama in the viewer: its own height, scrolling sideways.
     await page.locator(`section.ib-pane [data-gallery-image][data-attachment-name="${world.seed.kinds.pano}"]`).first().click();
+    const large = page.locator('[data-image-lightbox] [data-lightbox-image]').first();
+    await expect.poll(async () => { const r = await large.boundingBox(); return !!r && r.width > 1440 && r.height >= 120; }).toBe(true);
     await openInFileViewer(page);
     await page.waitForSelector('section.ib-view .ib-imgstage[data-wide="true"] img');
     await page.waitForTimeout(500);

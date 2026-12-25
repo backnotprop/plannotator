@@ -28,7 +28,7 @@ export const LIST_VIEWS: { key: ListViewKey; label: string; short: string; icon:
   { key: 'notSeen', label: 'Not seen', short: 'Not seen', icon: 'envelope' },
   { key: 'sent', label: 'Last sent', short: 'Sent', icon: 'send' },
 ];
-/** Priority (priorityView/): what waits on the person, ranked. Remembered in the filter's cookie, as Not seen is. */
+/** Priority (priorityView/): what agents ranked. Remembered in the filter's cookie, as Not seen is. */
 export const PRIORITY_LABEL = 'Priority';
 
 /** Which views are on in this list. */
