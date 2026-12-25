@@ -72,9 +72,9 @@ export function usePassedUpComments({ thread, message, q, also, card, openFile }
     const refused = await saveMessageComment(thread.thread_id, message, annotation, records.some((record) => record.id === annotation.id));
     if (!refused) return true;
     const far = home ? linkedMachineFacts(home) : null;
-    if (far && annotation.type === AnnotationType.DELETION && refused.status === 422) setLine(`${far.name} needs an update to delete words`);
-    else held.say(refused, 'The comment was not saved.');
-    return annotation.type !== AnnotationType.DELETION;
+    if (far && annotation.type === AnnotationType.DELETION && refused.cause.status === 422) setLine(`${far.name} needs an update to delete words`);
+    else held.say(refused.cause, 'The comment was not saved.');
+    return refused.kept;
   };
   const edit = async (record: InboxAnnotationRecord, text: string) => {
     if (editUnsaved(record.id, { text })) return;

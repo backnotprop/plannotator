@@ -74,7 +74,7 @@ function closedBefore(one: Unsaved): void {
   threadFilesStale.emit();
 }
 
-/** Answers why it is not saved, or null. */
+/** Answers why it is not saved (or held), or null. */
 async function send(one: Unsaved): Promise<unknown> {
   const { key: id, annotation } = keep(one, { state: 'saving', again: false, why: undefined, closed: undefined, write: undefined });
   const { attachment, version, message, messageAt, thread } = one.way;
@@ -97,7 +97,7 @@ async function send(one: Unsaved): Promise<unknown> {
   } else if (cause instanceof InboxHeldError) {
     heldAt.set(id, performance.now());
     const waits = keep(now, { state: 'held', write: cause.outbox.key });
-    carryOn(waits);
+    if (!carryOn(waits)) return cause;
   } else if (now.way.gone) void takeOff(now);
   else if (isClosed(cause)) closedBefore(now);
   else {
@@ -135,15 +135,16 @@ export function saveComment(place: CommentPlace, annotation: Annotation, edited 
 }
 
 /**
- * Save a comment on a message's words, as `saveComment`. Answers why its computer refused it, or null. A refused
- * deletion has no words to keep, so it is not kept.
+ * Save a comment on a message's words, as `saveComment`. Answers why its computer refused it, or that it is held for
+ * it (`kept` false: the outbox has a held one, and a refused deletion has no words to keep), or null.
  */
-export async function saveMessageComment(thread: string, message: { id: string; created_at: string }, annotation: Annotation, edited = false): Promise<InboxApiError | null> {
+export async function saveMessageComment(thread: string, message: { id: string; created_at: string }, annotation: Annotation, edited = false): Promise<{ cause: InboxApiError; kept: boolean } | null> {
   const cause = await saveComment({ thread, message: message.id, messageAt: message.created_at, attachment: '', path: message.id, version: 'current' }, annotation, edited);
   if (!(cause instanceof InboxApiError) || cause.status >= 500) return null;
-  const refused = find(annotation.id);
-  if (refused && annotation.type === AnnotationType.DELETION) forget(refused);
-  return cause;
+  const kept = !(cause instanceof InboxHeldError) && annotation.type !== AnnotationType.DELETION;
+  const one = find(annotation.id);
+  if (one && !kept) forget(one);
+  return { cause, kept };
 }
 
 /** Edit a saved comment on a message's words or a file. */

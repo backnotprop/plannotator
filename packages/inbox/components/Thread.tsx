@@ -1331,12 +1331,12 @@ export function ThreadPane({ coordinatorChat = false, showSubagents, fileHost, f
     if (!refused) return true;
     // Offer Update when a linked Inbox predates message deletions (approval "inbox-toolbar-delete").
     const home = machineOf(messageId) ?? machineOf(thread.thread_id);
-    if (home !== null && annotation.type === AnnotationType.DELETION && refused.status === 422 && machine?.message_deletions !== true) {
+    if (home !== null && annotation.type === AnnotationType.DELETION && refused.cause.status === 422 && machine?.message_deletions !== true) {
       const line = `${machine?.name ?? 'That machine'} needs an update to delete words`;
       setError(line);
       setErrorUpdate({ for: line, machine: home });
-    } else footHeld.say(refused, 'The comment was not saved.');
-    return annotation.type !== AnnotationType.DELETION;
+    } else footHeld.say(refused.cause, 'The comment was not saved.');
+    return refused.kept;
   };
   /** Something here takes annotations: an attached file, or a guided review's diffs. */
   const takesAnnotations = allFiles.length > 0 || records.length > 0 || thread.messages.some((m) => m.guide);
