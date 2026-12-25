@@ -169,7 +169,12 @@ test('the ranked list, a linked computer\'s rows in it; what only waits, here or
   await page.mouse.move(5, 995);
   await page.screenshot({ path: join(shots, 'priority-list.png') });
 
+  const arrow = listRow(page, ids.linked).locator('[data-priority-open]');
+  const still = await listRow(page, ids.linked).boundingBox();
+  await expect(arrow).toHaveCSS('opacity', '0');
   await listRow(page, ids.linked).hover();
+  await expect(arrow).toHaveCSS('opacity', '1');
+  expect(await listRow(page, ids.linked).boundingBox()).toEqual(still);
   await page.waitForTimeout(300);
   await page.screenshot({ path: join(shots, 'priority-row-hover.png') });
   await page.mouse.move(5, 995);
@@ -223,7 +228,12 @@ test('Add to Priority on a thread here and on a linked computer: each in its pla
   await page.locator('[data-view-switch-to="priority"]').click();
   await page.reload();
   await expect.poll(() => drawn(page), { timeout: 15_000 }).toEqual([...whole, ...added]);
-  for (const id of added) await expect(listRow(page, id).locator('[data-priority-reason]')).toContainText('You added it');
+  for (const id of added) {
+    await expect(listRow(page, id).locator('[data-priority-reason]')).toHaveCount(0);
+    await listRow(page, id).locator('[data-priority-open]').click();
+    await expect(listRow(page, id).locator('[data-priority-details]')).toContainText('You added this thread.');
+    await listRow(page, id).locator('[data-priority-open]').click();
+  }
   // The linked computer's own window has it too: one copy, kept there.
   expect(((await read<{ ranking?: Ranked[] }>(tower, '/api/inbox/threads')).ranking ?? []).map((r) => r.thread_id)).toContain(ids.waits);
   await page.mouse.move(5, 995);
@@ -262,7 +272,9 @@ test('every width, light too: nothing spills, and a phone opens a row', async ({
     for (const width of [320, 390, 700, 1024, 1440]) {
       const page = await open(browser, width, 844, scheme, { priority: true }, width < 500);
       await expect.poll(async () => (await drawn(page)).length, { timeout: 15_000 }).toBe(3);
-      await listRow(page, ids.linked).locator('[data-priority-open]').click();
+      const arrow = listRow(page, ids.linked).locator('[data-priority-open]');
+      if (width < 500) await expect(arrow).toHaveCSS('opacity', '1');
+      await arrow.click();
       await page.waitForTimeout(200);
       await page.screenshot({ path: join(shots, `width-${width}-${scheme}.png`) });
       const spill = await page.locator('.ib-lbody').evaluate((el) => el.scrollWidth - el.clientWidth);

@@ -125,6 +125,14 @@ describe.skipIf(!hasDom)('the Priority view', () => {
     expect(rowIds()).toEqual(['a', 'ship', 'b']);
   });
 
+  test('a thread the person added has no reason line, unless its agent is stopped', () => {
+    const added = (id: string): InboxRankedThread => ({ ...ranked(id), why: null, urgency: null, added: T(0) });
+    const world = model([row('stopped', 9, 'waiting', { questions: { open: 1, picked: 0, stopped: true, holds_up: [], prompt: 'Approve the key?' } }), row('asks', 8), row('news', 7, 'quiet')], [added('stopped'), added('asks'), added('news')]);
+    draw({ latest: world, shown: world, sort: { epoch: 1, keep: null } });
+    expect(rowIds()).toEqual(['stopped', 'asks', 'news']);
+    expect([...host!.querySelectorAll('[data-priority-reason]')].map((n) => n.textContent)).toEqual(['Stopped·Approve the key?']);
+  });
+
   test('a thread opened here that an agent ranked since, already read elsewhere, is said to be new', () => {
     const shown = model([row('wait', 9), row('opened', 1, 'quiet')], [ranked('wait')]);
     draw({ latest: shown, shown, sort: { epoch: 1, keep: null }, opened: ['opened'] });

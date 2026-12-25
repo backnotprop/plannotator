@@ -1,5 +1,5 @@
 /**
- * A row of the Priority view: its place, the agents and the project, the title, why it is there, and at the
+ * A row of the Priority view: its place, the agents and the project, the title, why an agent ranked it, and at the
  * right end the arrow that opens its details in the list. The rest is a list row's: a `data-thread-id` button in a
  * `.ib-rw[data-row]` (a click opens the thread; keys, the row menu, hover actions, a phone's swipe and long press find it).
  */
@@ -202,7 +202,7 @@ export function PriorityRow({ row, info, phone, picking, picked, ...props }: Pri
       <div className="ib-l2">
         <RowTitle row={row} className="ib-title" pill={false} tip={!phone} />
       </div>
-      <Reason info={info} />
+      {!info.quiet && <Reason info={info} />}
     </button>
   );
   const after: ReactNode = (

@@ -203,7 +203,9 @@ test.skipIf(!hasDom)('Add to Priority puts a thread in the view, saying the pers
   await until(async () => (await inPriority()).includes(ids.waiting), 'it in Priority');
   await priorityView();
   await until(() => !!rowButton(ids.waiting), 'its row in the view');
-  expect(document.querySelector('[data-priority-reason]')?.textContent).toContain('You added it');
+  expect(document.querySelector('[data-priority-reason]')).toBeNull();
+  await act(async () => document.querySelector<HTMLElement>('[data-priority-open]')!.click());
+  expect(document.querySelector('[data-priority-details]')?.textContent).toContain('You added this thread.');
   await openMenu(ids.waiting);
   expect(items()).toContain('Remove from Priority');
   await choose('priority-remove');
