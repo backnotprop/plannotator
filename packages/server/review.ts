@@ -115,6 +115,7 @@ import { CallFlowInstallCoordinator, callFlowInstallOriginAllowed } from "@plann
 import type { CallFlowInstallCoordinatorOptions } from "@plannotator/shared/call-flow-install";
 import { parseCallFlowInstallRequest, resolveCallFlowInstallTargets } from "@plannotator/shared/call-flow-languages";
 import type { CallFlowResponse } from "@plannotator/shared/call-flow-types";
+import { readPRNoteLists, type PRNoteLists } from "@plannotator/shared/pr-types";
 import {
   getPRDiffScopeOptions,
   getPRFullStackFingerprint,
@@ -186,6 +187,7 @@ import { agentSwitchConfigToSave, agentToolSaveFailed, cookieHostConfigWrite, lo
 import { getAutoUpdateAdvert, getUpdateAdvert, handleUpdateRoute } from "./auto-update";
 import { appendFeedbackRecord, countChangedFiles, deriveFeedbackProject, type FeedbackDecision, type FeedbackReviewTarget } from "@plannotator/shared/feedback-archive";
 import { type PRMetadata, type PRRef, type PRReviewFileComment, type PRStackTree, type PRListItem, fetchPR, fetchPRFileContent, fetchPRFileBytes, fetchPRTree, fetchPRContext, submitPRReview, parseFileLevelComments, parsePRReviewAction, fetchPRViewedFiles, markPRFilesViewed, fetchPRStack, fetchPRList, getPRUser, parsePRUrl, prRefFromMetadata, isSameProject, getDisplayRepo, getMRLabel, getMRNumberLabel, getPRNumber, prCommandRuntime } from "./pr";
+import { AGENT_ONLY_REFUSAL } from "@plannotator/shared/pr-types";
 import {
   PR_CONTEXT_HEARTBEAT_COMMENT,
   PR_CONTEXT_HEARTBEAT_INTERVAL_MS,
@@ -356,6 +358,8 @@ export interface ReviewServerOptions {
   prMetadata?: PRMetadata;
   /** Platform review writer override used by isolated runtime tests. */
   prReviewSubmitter?: typeof submitPRReview;
+  /** `review --agent-only`: never post this PR review to the platform; `/api/diff` tells the page. */
+  agentOnly?: boolean;
   /** In-place PR switch fetcher override used by isolated runtime tests. */
   prFetcher?: typeof fetchPR;
   /**
@@ -413,7 +417,7 @@ export interface ReviewServerResult {
   /** Whether running in remote mode */
   isRemote: boolean;
   /** Wait for user review decision */
-  waitForDecision: () => Promise<{
+  waitForDecision: () => Promise<PRNoteLists & {
     approved: boolean;
     feedback: string;
     reviewDirectory?: string;
@@ -2028,7 +2032,7 @@ export async function startReviewServer(
   // Decision promise
   let reviewDecided = false;
   const reviveAgent = options.reviveAgent ? oneReviveAtATime(options.reviveAgent) : undefined;
-  let resolveDecision: (result: {
+  let resolveDecision: (result: PRNoteLists & {
     approved: boolean;
     feedback: string;
     reviewDirectory?: string;
@@ -2049,7 +2053,7 @@ export async function startReviewServer(
      */
     target?: string;
   }) => void;
-  const decisionPromise = new Promise<{
+  const decisionPromise = new Promise<PRNoteLists & {
     approved: boolean;
     feedback: string;
     reviewDirectory?: string;
@@ -2703,6 +2707,7 @@ export async function startReviewServer(
               ...(isPRMode && {
                 prMetadata,
                 platformUser,
+                ...(options.agentOnly && { agentOnly: true }),
                 prStackInfo,
                 prStackTree,
                 prDiffScope: servedPRDiffScope,
@@ -4461,6 +4466,8 @@ export async function startReviewServer(
                 agentSwitch?: string;
                 draftGeneration?: number;
                 platform?: unknown;
+                descriptionAnnotations?: unknown;
+                commentAnnotations?: unknown;
               };
               if (checkServerSession(body, serverSession) === "mismatch") {
                 return Response.json(serverSessionMismatchBody(), { status: 409 });
@@ -4502,11 +4509,12 @@ export async function startReviewServer(
                 ...(options.includeReviewDirectory && !isPRMode && !isStaticPatchMode
                   ? { reviewDirectory: resolveAgentCwd() } : {}),
                 annotations: annotationsValue,
+                ...readPRNoteLists(body),
                 agentSwitch: body.agentSwitch,
                 // The platform path's status post marks itself; only a real
                 // boolean true counts, so consumers never infer it from an
                 // empty annotation list (PR description, PR comment and
-                // editor comments ride only in `feedback`).
+                // editor comments are never in it).
                 ...(body.platform === true && { platform: true as const }),
               });
 
@@ -4536,6 +4544,7 @@ export async function startReviewServer(
               if (checkServerSession(body, serverSession) === "mismatch") {
                 return Response.json(serverSessionMismatchBody(), { status: 409 });
               }
+              if (options.agentOnly) return Response.json(AGENT_ONLY_REFUSAL, { status: 403 });
               const action = parsePRReviewAction(body.action);
               if (!action) {
                 return Response.json(

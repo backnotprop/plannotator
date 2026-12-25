@@ -28,11 +28,11 @@ const M2 = 'msg_01M4H6G73M9H3Z32T859E72DPZ';
 const BODY = ['Overnight work on retries.', '', ':::question', 'Retry failed charges automatically?', '', '- [ ] Yes, three times over 24 h', '- [ ] No, email the customer', ':::'].join('\n');
 
 /** `picked`: a pick saved, not sent. `sent`: an answer (or a skip) the person sent before the archive. */
-type Given = boolean | 'sent-answer' | 'sent-skip';
+type Given = boolean | 'sent-answer' | 'sent-skip' | 'sent-unread';
 
 function questions(state: InboxQuestion['state'], given: Given = false): InboxQuestion[] {
   const picked = given !== false;
-  const sent = given === 'sent-answer' || given === 'sent-skip';
+  const sent = given === 'sent-answer' || given === 'sent-skip' || given === 'sent-unread';
   return parseInboxQuestionBlocks(BODY).map((q) => ({
     key: q.key,
     position: q.position,
@@ -50,6 +50,8 @@ function questions(state: InboxQuestion['state'], given: Given = false): InboxQu
     answer:
       given === 'sent-skip'
         ? { v: 1, key: q.key, kind: 'single', prompt: q.prompt, selected: [], skipped: true, by_reply: true }
+        : given === 'sent-unread'
+          ? { v: 1, key: q.key, kind: 'single', prompt: q.prompt, selected: [] }
         : picked
           ? { v: 1, key: q.key, kind: 'single', prompt: q.prompt, selected: ['Yes, three times over 24 h'] }
           : null,
@@ -192,4 +194,14 @@ test.skipIf(!hasDom)('a skip sent before the archive keeps its Skipped tag', asy
   const sent = card(el);
   expect(sent.text).toContain('Skipped');
   expect(sent.text).not.toContain('Closed');
+});
+
+test.skipIf(!hasDom)('an answered question whose answer cannot be read says Answered and takes no other answer', async () => {
+  const sent = thread(false, 'sent-unread');
+  for (const q of sent.messages[0]!.questions!) Object.assign(q, { state: 'sent', answer: { ...q.answer!, note: 'Only on weekdays.', unread: ['selected'] } });
+  const el = await render(sent);
+  const shown = card(el);
+  expect(shown.text).toContain('Answered');
+  expect(shown.text).not.toContain('Open');
+  expect(shown.enabled).toBe(0);
 });

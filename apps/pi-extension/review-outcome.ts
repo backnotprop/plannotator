@@ -15,7 +15,7 @@ export type ClassifiedReviewOutcome =
 /**
  * How `/plannotator-review` delivers a decision. Request-changes feedback
  * gets the verification suffix, including feedback with no code annotations
- * (PR description, PR comment and editor comments ride only in `feedback`).
+ * (PR description, PR comment and editor comments are never in `annotations`).
  * The one exception is the platform path's status post, which the review
  * server marks `platform: true`: it only says where the review went, so it is
  * delivered verbatim. Never inferred from an empty annotation list.

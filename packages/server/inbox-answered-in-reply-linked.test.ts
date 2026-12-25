@@ -6,6 +6,7 @@
  * Reopen from this window not reaching the computer the thread lives on, or landing here instead. And, here because CI
  * is at its cap for test files that import ./inbox: the person's words sent from this computer to a linked one's
  * coordinator not read there as their own (no check would ever name them), or still named once an ask points at them.
+ * And a pick lost because the window that saves a note on it could not read it.
  */
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
 import { mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
@@ -13,8 +14,13 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { Client, StreamableHTTPClientTransport } from "@modelcontextprotocol/client";
 import { coordinatorAskCheck } from "@plannotator/shared/inbox/coordinator-asks";
+import { inboxPickBody } from "@plannotator/core/inbox-answers";
+import type { ThreadModel } from "@plannotator/core/inbox-wire-models";
+import type { QuestionAnswer } from "@plannotator/core/question-block";
 import type { TailscaleRunner } from "@plannotator/shared/tailscale";
 import { waitFor } from "../../tests/helpers/inbox-world";
+import { sendTargetsOf } from "../inbox/sendTargets";
+import { readableThread } from "../inbox/threadReadable";
 import { startInboxServer, type InboxServer } from "./inbox";
 import { realProcessTimeout } from "../../tests/helpers/real-process-timeout";
 realProcessTimeout();
@@ -41,6 +47,7 @@ function scriptedTailscale(): TailscaleRunner {
   };
 }
 
+const PNG = Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==", "base64");
 const ASK = [
   "The new build runner is up for harbor.",
   "",
@@ -153,6 +160,53 @@ describe("answered in the person's reply, on a linked computer's thread", () => 
         const replaced = owner.store.questionsOf(asked.message_id)[0]!;
         expect(replaced.state).toBe("superseded");
         expect(replaced.answer?.selected).toEqual(["Top"]);
+      }
+    } finally {
+      studio.stop();
+      laptop.stop();
+    }
+  }, 60_000);
+
+  test("a pick this window cannot read is not cleared by a note, a file or a Send, here or on the linked computer", async () => {
+    const studio = await start(dataDir("damaged-studio"));
+    const laptop = await start(dataDir("damaged-laptop"));
+    try {
+      const post = (url: string, body: Json) => fetch(url, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) });
+      const offer = (await (await post(`${at(laptop.port)}/api/inbox/machines/offer`, {})).json()) as Json;
+      expect((await post(`${at(studio.port)}/api/inbox/machines/link`, { link: offer.link, address: at(laptop.port), back: at(studio.port) })).status).toBe(201);
+      const laptopId = (await get(studio.port, "/api/inbox/machines")).machines.find((m: Json) => m.id !== "local" && !m.self).id as string;
+      const hurts: [string, (q: Json) => void][] = [["selected", (q) => delete q.answer.selected], ["answer", (q) => (q.answer = 5)], ["revision", (q) => (q.revision = null)], ["state", (q) => (q.state = {})]];
+      for (const [owner, base] of [[studio, "/api/inbox"], [laptop, `/api/inbox/m/${laptopId}`]] as const) {
+        for (const [name, hurt] of hurts) {
+          const project = owner.store.ensureProject({ name: "harbor", root: `/work/harbor-${owner.port}` });
+          const id = owner.store.sendMessage({ project_id: project.id, author: { kind: "agent", host: "claude-code", session: `ses_${name}`, name: null }, body: ASK }).message.id;
+          const stored = () => owner.store.questionsOf(id)[0]!;
+          const { key, kind, prompt } = stored();
+          owner.store.savePicks(id, [{ key, revision: 0, answer: { v: 1, key, kind, prompt, selected: ["eu-west-1"] } }]);
+          const read = async () => {
+            const model = (await get(studio.port, `${base}/threads/${id}`)) as ThreadModel;
+            hurt(model.thread.messages[0]!.questions![0]!);
+            return readableThread(id, model).thread;
+          };
+          const save = async (change: Partial<QuestionAnswer>) => {
+            const question = (await read()).messages[0]!.questions![0]!;
+            const send = (revision: number) => press(studio.port, `${base}/messages/${id}/picks`, inboxPickBody(key, revision, { ...question.answer!, ...change }, { unsentOnly: true }));
+            let saved = await send(question.revision);
+            if (saved.status === 409) saved = await send(((await saved.json()) as Json).current_revision);
+            expect(saved.status, `${name} ${await saved.clone().text()}`).toBe(200);
+          };
+          await save({ note: "By Friday." });
+          expect(stored().answer).toMatchObject({ selected: ["eu-west-1"], note: "By Friday." });
+          const upload = (await (await fetch(`${at(owner.port)}/api/inbox/uploads?name=map.png&serverSession=${(await get(owner.port, "/api/inbox/health")).serverSession}`, { method: "POST", headers: { Origin: at(owner.port) }, body: PNG })).json()) as Json;
+          await save({ images: [{ path: `${upload.upload.upload_id}/map.png`, name: "map.png" }] });
+          expect(stored().answer).toMatchObject({ selected: ["eu-west-1"], note: "By Friday.", images: [{ name: "map.png" }] });
+          await save({ selected: ["us-east-1"] });
+          expect(stored().answer).toMatchObject({ selected: ["us-east-1"], note: "By Friday." });
+          const [target] = sendTargetsOf(await read());
+          const sent = await press(studio.port, `${base}/messages/${id}/reply`, { words: "", questions: target!.questions, seen_through_seq: (await get(studio.port, `${base}/threads/${id}`)).cursor });
+          expect(sent.status, `${name} ${await sent.clone().text()}`).toBe(200);
+          expect(stored()).toMatchObject({ state: "sent", answer: { selected: ["us-east-1"], note: "By Friday." } });
+        }
       }
     } finally {
       studio.stop();

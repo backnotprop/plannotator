@@ -3,6 +3,7 @@ import type { InboxListFrame } from '@plannotator/core/inbox-list-delta';
 import { idsIn, localIdsIn, type InboxEvent, type InboxExperimentalSettings, type MachineView, type OutboxView, type TailscaleSettings, type UpdateCheckFailing } from './api';
 import { tellListAsked } from './listAsked';
 import { inboxUrl, rememberLocal, rememberMachine } from './inboxUrl';
+import { readableEvent } from './threadReadable';
 import { browserSharedEventsEnv, sharedInboxEventsSupported, subscribeOwnInboxEvents, subscribeSharedInboxEvents } from './sharedEvents';
 import { parseRestartAgents } from './restartAgents';
 import { readHello, type RestartHello } from './sessionAdopt';
@@ -377,7 +378,7 @@ export function dispatchInboxFrame(frame: InboxEventFrame, handlers: InboxEventH
     case 'record': {
       let parsed: InboxEvent | null = null;
       try {
-        parsed = JSON.parse(frame.data) as InboxEvent;
+        parsed = readableEvent(JSON.parse(frame.data) as InboxEvent);
       } catch {
       }
       noteHeard(null, frame.id === null ? null : Number(frame.id));

@@ -2055,6 +2055,7 @@ if (args[0] === "sessions") {
     gitRemoteCheck: reviewArgs.gitRemoteCheck,
     // `--guide <id>`: checked at start; only the reader's URL carries it.
     guide: reviewArgs.guide,
+    agentOnly: reviewArgs.agentOnly,
     initialFingerprint,
     initialFileIdentities,
     prMetadata,
@@ -2102,11 +2103,11 @@ if (args[0] === "sessions") {
 
   // Once its agent is gone the page says so and keeps every comment; a local
   // review ends when no tab has had it open for a while, keeping its draft.
-  // A PR review never ends that way: it can still post to GitHub/GitLab.
+  // A PR review never ends that way, unless it is agent-only: it can still post to GitHub/GitLab.
   // In a T3 thread the page is not told (a Send wakes the thread), but the
   // review still ends with no tab open (review-t3-wake.ts `endServer`).
   const stopAgentWatch = agentWatch
-    ? endReviewWhenAgentGone(agentWatch, t3Wake ? t3Wake.endServer(server) : server, { noTabMs: isPRMode ? Infinity : noTabMsFromEnv(process.env) })
+    ? endReviewWhenAgentGone(agentWatch, t3Wake ? t3Wake.endServer(server) : server, { noTabMs: isPRMode && !reviewArgs.agentOnly ? Infinity : noTabMsFromEnv(process.env) })
     : () => {};
 
   // Wait for user feedback
@@ -3158,6 +3159,7 @@ if (args[0] === "sessions") {
     // undefined leaves PLANNOTATOR_GIT_REMOTE_CHECK / config.gitRemoteCheck deciding.
     gitRemoteCheck: reviewArgs.gitRemoteCheck,
     guide: reviewArgs.guide,
+    agentOnly: reviewArgs.agentOnly,
     initialFingerprint,
     initialFileIdentities,
     prMetadata,
@@ -3196,7 +3198,7 @@ if (args[0] === "sessions") {
   });
 
   const stopAgentWatch = agentWatch
-    ? endReviewWhenAgentGone(agentWatch, server, { noTabMs: isPRMode ? Infinity : noTabMsFromEnv(process.env) })
+    ? endReviewWhenAgentGone(agentWatch, server, { noTabMs: isPRMode && !reviewArgs.agentOnly ? Infinity : noTabMsFromEnv(process.env) })
     : () => {};
 
   const result = await server.waitForDecision();
