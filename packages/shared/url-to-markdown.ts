@@ -140,17 +140,29 @@ export async function urlToMarkdown(
   return { markdown, source: "fetch+turndown" };
 }
 
-/** A decoder for the charset the Content-Type declares; UTF-8 when it declares none or one the runtime does not know. */
-function decoderFor(res: Response): TextDecoder {
-  const label = /;\s*charset\s*=\s*"?([^";\s]+)/i.exec(res.headers.get("content-type") ?? "")?.[1];
-  if (label) {
+/**
+ * The body as text, in the charset its Content-Type declares; UTF-8 when it declares none or one the runtime does not
+ * know. A UTF-8 byte order mark wins, as in a browser, and so does text that is valid UTF-8 under a Latin-1 label:
+ * servers send that label by default, whatever the file holds.
+ */
+function decodeBody(bytes: Buffer, contentType: string | null): string {
+  const label = /;\s*charset\s*=\s*"?([^";\s]+)/i.exec(contentType ?? "")?.[1];
+  let declared = new TextDecoder();
+  try {
+    if (label) declared = new TextDecoder(label);
+  } catch {
+    // Unknown label: UTF-8.
+  }
+  const marked = bytes[0] === 0xef && bytes[1] === 0xbb && bytes[2] === 0xbf;
+  if (marked) return new TextDecoder().decode(bytes);
+  if (declared.encoding === "windows-1252") {
     try {
-      return new TextDecoder(label);
+      return new TextDecoder("utf-8", { fatal: true }).decode(bytes);
     } catch {
-      // Unknown label: read it as UTF-8, as before.
+      // Not UTF-8: as declared.
     }
   }
-  return new TextDecoder();
+  return declared.decode(bytes);
 }
 
 /** Read response body with a size limit. Throws if the body exceeds MAX_BODY_BYTES. */
@@ -186,7 +198,7 @@ async function readBodyWithLimit(res: Response): Promise<string> {
     }
     chunks.push(value);
   }
-  return decoderFor(res).decode(Buffer.concat(chunks));
+  return decodeBody(Buffer.concat(chunks), res.headers.get("content-type"));
 }
 
 /**
