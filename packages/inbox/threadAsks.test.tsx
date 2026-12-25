@@ -122,6 +122,23 @@ describe.skipIf(!hasDom)('the panel', () => {
     expect($('[data-ask-tab="questions"]')!.getAttribute('aria-selected')).toBe('true');
   });
 
+  test('with no checklist under way the asks still have their line, and it opens', async () => {
+    const asks = [ask('a', 'complete', 1), ask('b', 'open', 2)];
+    for (const [lists, headers] of [[[], ['asks', 'questions']], [[checklist('done', 'done')], ['asks', 'checklist', 'questions']]] as const) {
+      steps = { steps: [...lists], asks };
+      await render();
+      await until(() => !!line(), 'the panel');
+      await press(line()!);
+      expect(tabs()).toEqual([...headers]);
+      await press($('[data-ask-tab="asks"]')!);
+      expect(document.querySelectorAll('[data-ask]')).toHaveLength(2);
+      if (!lists.length) {
+        act(() => root.unmount());
+        host.remove();
+      }
+    }
+  });
+
   test('asks that arrive while the person has the questions open wait until they close them', async () => {
     steps = { steps: [], asks: [] };
     await render();
