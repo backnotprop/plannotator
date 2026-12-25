@@ -305,11 +305,36 @@ export function boatFleet(
         if (!(error instanceof BoatError) || error.status !== 409) throw error;
       });
     }
-    await ready(id);
+    await ready(id).catch((error) => {
+      void restOnceUp(id);
+      throw error;
+    });
     await hydrated(id, woke);
     // Its agent was in the middle of a turn.
     if (busy.has(id)) live(id, WORKING_S);
     return id;
+  };
+  /**
+   * A wake that gave up on a machine still starting: it comes up later with nobody there, for as long as its last agent's
+   * work would have kept it (`WORKING_S`), and boat takes no time for one that is not up. So its time is set once it is.
+   */
+  const resting = new Set<string>();
+  const restOnceUp = async (id: string): Promise<void> => {
+    if (resting.has(id)) return;
+    resting.add(id);
+    for (const since = now(); now() - since < WORKING_S * 1000; ) {
+      await wait(15_000);
+      // Woken again meanwhile: that one's to settle.
+      if (closed || busy.has(id) || waking.has(id)) break;
+      try {
+        const state = (await call("GET", `/sandboxes/${id}`)).sandbox?.state ?? "";
+        if (UP.has(state)) live(id, IDLE_S);
+        if (UP.has(state) || DOWN.has(state)) break;
+      } catch (error) {
+        if (gone(error)) break;
+      }
+    }
+    resting.delete(id);
   };
   /** One wake per machine: everyone who asks meanwhile gets the same one. */
   const waking = new Map<string, Promise<string>>();

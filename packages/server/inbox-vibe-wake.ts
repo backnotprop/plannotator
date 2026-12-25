@@ -135,6 +135,8 @@ export function createInboxVibeWake(options: {
   /** Sessions whose chain is handing items now. */
   const chains = new Set<string>();
   const retryAt = new Map<string, { at: number; wait: number }>();
+  /** Why each session took nothing the last time: an agent that fails for days says it once. */
+  const failedSaid = new Map<string, string>();
   let retryTimer: ReturnType<typeof setTimeout> | null = null;
   const retryClock = createWakeRetryClock(now);
   const scheduleRetry = () => {
@@ -275,6 +277,7 @@ export function createInboxVibeWake(options: {
     };
     const result = await options.deliver(session, compose, store.deliveryIdOf(first, session)).catch((error: unknown): LaunchDelivery => ({ failed: error instanceof Error ? error.message : String(error) }));
     if (result === "delivered") {
+      failedSaid.delete(session);
       record(went, session, false);
       return went.length > 0;
     }
@@ -297,7 +300,8 @@ export function createInboxVibeWake(options: {
     const head = went[0] ?? store.deliveryIdOf(first, session);
     const wait = Math.min((retryAt.get(`${head}.${session}`)?.wait ?? RETRY_FIRST_MS / 2) * 2, RETRY_MAX_MS);
     retryAt.set(`${head}.${session}`, { at: now() + wait, wait });
-    log(`the ${NAME} launch could not deliver ${head} to ${session}: ${result.failed}. Trying again later.`);
+    if (failedSaid.get(session) !== result.failed) log(`the ${NAME} launch could not deliver ${head} to ${session}: ${result.failed}. Trying again later.`);
+    failedSaid.set(session, result.failed);
     return false;
   };
 

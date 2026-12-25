@@ -240,10 +240,15 @@ export function createLaunchBoat(options: {
    */
   const stopFile = (place: BoatPlace) => join(place.dir, BOAT_STOPPED);
   const stopping = new Map<string, Promise<void>>();
+  let notEndedSaid = "";
+  const notEnded = (line: string) => {
+    if (line !== notEndedSaid) options.log?.(`Inbox: ${line}`);
+    notEndedSaid = line;
+  };
   const stopped = (place: BoatPlace): Promise<void> => {
     let one = stopping.get(place.launchId);
     if (one || !existsSync(stopFile(place))) return one ?? Promise.resolve();
-    one = endBoatProcesses(calls, place.machine)
+    one = endBoatProcesses(calls, place.machine, notEnded)
       .then(() => {
         rmSync(join(place.dir, LEFT_FILE), { force: true });
         rmSync(stopFile(place), { force: true });
@@ -365,7 +370,7 @@ export function createLaunchBoat(options: {
     // An agent this Inbox lost hold of (it was killed) may still run there: one at a time writes the conversation.
     await stopping.get(launch.id)?.catch(() => {});
     for (const file of [LEFT_FILE, BOAT_STOPPED]) rmSync(join(place.dir, file), { force: true });
-    await endBoatProcesses(calls, machine);
+    await endBoatProcesses(calls, machine, notEnded);
     await boatMachine(machine, calls.key, calls.fetch).run(`mkdir -p '${place.there}'`);
     await meet(place);
     const inbox = tools ? await tools.ready(place, launch) : null;

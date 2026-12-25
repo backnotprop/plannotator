@@ -36,7 +36,8 @@
  * at most every 10 s and only while a window watches and a line could
  * change (a turn runs, or the host last said it waits on a prompt). A
  * person's reply to a launched session that is not live restarts it (the
- * host's `resume`), once per reply; one that does not take reads failed.
+ * host's `resume`), once per reply; one that does not take reads failed, and
+ * on boat is tried again for as long as a message waits (inbox-start-retry.ts).
  *
  * The person's login shell is read once when the Inbox starts, ahead each
  * time the composer picks "Start Claude Code" and for Settings → Agents when
@@ -132,6 +133,7 @@ import { INBOX_ORCA_AGENTS, INBOX_RUN_IN_ORCA_AGAIN, INBOX_RUN_IN_ORCA_OPEN, INB
 import { LOGIN_ENV_FALLBACKS, launchPlainEnv, launchSpawnEnv, type LaunchEnv } from "./inbox-launch-env";
 import { pathFoldersOf } from "./env-path";
 import type { LaunchAvailability, LaunchDelivery, LaunchHost, LaunchHostDelivery, LaunchHostContext, LaunchHostPermissions, LaunchHostResult, LaunchLive, LaunchSessions, LaunchStartFailure, LaunchStartWhy, LaunchSuperReader, LaunchTrustOffer, LaunchTurnError, LaunchTurnText } from "./inbox-launch-host";
+import { createStartRetries } from "./inbox-start-retry";
 import { openPermissionSince } from "./inbox-launch-permission";
 import { INBOX_CROSS_SITE_BODY, INBOX_FULL_WINDOW_ONLY_BODY, INBOX_MACHINE_WINDOW_ONLY_BODY, INBOX_OPEN_WINDOW_ONLY_BODY, INBOX_WINDOW_ONLY_BODY, isCrossSiteRequest, isWindowRequest } from "./inbox-cross-site";
 import { samePlace } from "./agent-files";
@@ -152,6 +154,7 @@ import type { CoordinatorWorkerOffers } from "@plannotator/shared/inbox/coordina
 
 /** The run line's words after a Stop by command (`stopped_by_command`), after "<agent> stopped.". */
 const INBOX_STOPPED_BY_COMMAND = "Stopped by command, not by you. A reply starts it again.";
+const START_LOG_MAX = 256 * 1024;
 
 /** A Super Thread reader's launch, kept in its launch folder until it is stopped (`startEphemeral`, `stopEphemeral`). */
 type EphemeralReader = { via: "own" | "rex" | "t3" | "orca"; ref: string; launch: InboxLaunchRecord; project_id: string; session?: string; assistant?: true };
@@ -304,7 +307,7 @@ interface Memo {
   /**
    * The respawn a person's reply caused: once per reply (`for`, the newest
    * pending reply's id). `connected` once it polled again; `failed` when it
-   * exited non-zero. Never retried by itself: Try again or a new reply.
+   * exited non-zero. Retried by itself on boat alone (`startRetries`); here, Try again or a new reply.
    */
   respawn: { for: string; connected: boolean; failed: string | null; untrusted?: boolean } | null;
   /**
@@ -781,14 +784,23 @@ export function createInboxLaunch(options: {
     });
 
   const launchDir = (id: string) => join(store.dir, "launch", id);
+  /** An agent that fails for days never fills the disk: past `START_LOG_MAX` the older half goes. */
+  const trimLog = (file: string) => {
+    if (!existsSync(file) || statSync(file).size <= START_LOG_MAX) return;
+    const text = readFileSync(file, "utf8").slice(-START_LOG_MAX / 2);
+    writeFileSync(file, text.slice(text.indexOf("── ")), { mode: 0o600 });
+  };
   const startLog = (id: string, text: string) => {
     try {
       mkdirSync(launchDir(id), { recursive: true, mode: 0o700 });
+      trimLog(join(launchDir(id), "start.log"));
       appendFileSync(join(launchDir(id), "start.log"), `── ${new Date(now()).toISOString()}\n${text.trimEnd()}\n`, { mode: 0o600 });
     } catch {
       // Best effort: the log is for the person reading it by hand.
     }
   };
+
+  const startRetries = createStartRetries({ launchDir, now });
 
   // ── The hosts: one per agent ──
   const context: LaunchHostContext = {
@@ -2264,6 +2276,7 @@ ${result.text}`);
     forgetStop(root.id);
     memo.quietPolls = host.live(root.to!.session)?.polls ?? memo.quietPolls;
     memo.respawn = { for: forReply, connected: false, failed: null };
+    if (launch.boat) startRetries.begins(launch.id, forReply);
     memo.busySeen = false;
     memo.heldReply = null;
     memo.openReply = null;
@@ -2291,7 +2304,8 @@ ${result.text}`);
       .catch((error: unknown) => ({ exitCode: 1, text: `error: ${error instanceof Error ? error.message : String(error)}`, failure: { code: "failed" as const, text: "It did not start again." } }))
       .then(async (result) => {
         if (!result) return;
-        startLog(launch.id, `respawn ${launch.session_ref}: exit ${result.exitCode}\n${result.text}`);
+        const news = !result.failure || !launch.boat || startRetries.failed(launch.id, result.failure.text);
+        if (news) startLog(launch.id, `respawn ${launch.session_ref}: exit ${result.exitCode}\n${result.text}`);
         const movedTo = !result.failure && "session" in result && typeof result.session === "string" ? result.session : null;
         if (movedTo && movedTo !== launch.session_ref) moveLaunch(root, launch.session_ref, movedTo);
         // The agent refused full permissions on this resume (Codex): the record stops saying Full permissions, as for a start.
@@ -2499,6 +2513,7 @@ ${result.text}`);
     const newest = personPending(root.to.session)
       .filter((reply) => !(stoppedByPerson && isInboxAssistantRelay(reply)))
       .at(-1);
+    if (!newest && launch.boat) startRetries.clear(launch.id);
     const early = now() - startedFor(launch, memo) < INBOX_RUN_START_GRACE_MS;
     if (live || (early && !memo.paneClosed)) {
       // In Rex, its own pane closed (by the person, or Rex's API): the program went with it, while its last polls
@@ -2526,8 +2541,19 @@ ${result.text}`);
       }
       return live ? waiting() : undefined;
     }
-    // Once per reply: one that did not take waits for Try again or the person's next reply.
-    if (!newest || memo.respawn?.for === newest.id || heldBy(memo, newest)) return waiting();
+    if (!newest || heldBy(memo, newest)) return waiting();
+    const failed = launch.boat ? startRetries.of(launch.id) : null;
+    // An Inbox before this one tried it: the line says why it failed, as it did then.
+    if (failed?.text && !memo.respawn) {
+      memo.respawn = { for: failed.for, connected: false, failed: failed.text };
+      options.onChange();
+    }
+    // Once per reply: one that did not take waits for Try again or the person's next reply. On boat a start fails for
+    // what passes (a machine slow to wake, a line that dropped), so there it is tried again for as long as one waits.
+    if ((memo.respawn?.for ?? failed?.for) === newest.id) {
+      if (!launch.boat || (launch.limit_pause && launch.limit_pause.phase !== "cancelled")) return waiting();
+      if (failed && !startRetries.due(launch.id)) return waiting();
+    }
     // Never a second process on the session. In Rex, not before its connection could have come back since this Inbox
     // started, and never while a process still runs it (its tab's). In the background, the same wait after a boot, as
     // a hand-resumed `claude --resume` has no id in `ps`. The reply waits, looked at every few seconds without
