@@ -213,7 +213,7 @@ export function AttachmentApproval({ files, onOpenNewer, waitedBefore = false, t
   const newer = waited.current && !readOnly && went === null && !attachment.approval && files?.filter((one) => one.needs_approval && one.path === attachment.path && one.sent_at > attachment.sent_at).pop();
   if (newer && onOpenNewer) {
     return (
-      <span className="ib-apv-err" role="alert" data-approval-error="">
+      <span className="ib-apv-err" role="alert" data-approval-error="newer">
         A newer version arrived.{' '}
         <button type="button" className="ib-vlink" onClick={() => onOpenNewer(newer)} data-approval-newer="">Open it</button>
       </span>
