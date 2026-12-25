@@ -57,13 +57,13 @@ interface Seen { id: string; top: number }
 /** The rows whole in view, from the top. */
 const seen = (): Promise<Seen[]> => body().evaluate((el) => {
   const view = el.getBoundingClientRect();
-  return [...el.querySelectorAll('.ib-group [data-row]')].map((row) => ({ id: row.getAttribute('data-row')!, box: row.getBoundingClientRect() })).filter(({ box }) => box.top >= view.top && box.bottom <= view.bottom).map(({ id, box }) => ({ id, top: box.top }));
+  return [...el.querySelectorAll('.ib-group [data-item]')].map((row) => ({ id: row.getAttribute('data-item')!, box: row.getBoundingClientRect() })).filter(({ box }) => box.top >= view.top && box.bottom <= view.bottom).map(({ id, box }) => ({ id, top: box.top }));
 });
 const top = () => body().evaluate((el) => el.getBoundingClientRect().top);
 const load = async (hash = '') => {
   await page.goto('about:blank');
   await page.goto(url + hash);
-  await expect(body().locator('[data-row]').first()).toBeVisible({ timeout: 30_000 });
+  await expect(body().locator('.ib-group [data-item]').first()).toBeVisible({ timeout: 30_000 });
 };
 /** Once the scroll's event came, which a busy machine can hold back for seconds, the view is full within two frames. */
 const scrollTo = async (to: number) => {
@@ -262,5 +262,73 @@ test('a thread in view that gets news and jumps to the top: the rows above stay 
     await expect.poll(async () => (await seen()).some((row) => row.id === id), { timeout: 15_000 }).toBe(false);
     await page.waitForTimeout(400);
     await closedUp(before, [id], `lifted from row ${place}`);
+  }
+});
+
+const resolved = (id: string, on: boolean) => post(`/messages/${id}/resolve`, { resolved: on });
+/** Where a row is from the view's top; NaN when it is not drawn. */
+const topOf = (id: string) => body().evaluate((el, id) => (el.querySelector(`.ib-group [data-item="${id}"]`)?.getBoundingClientRect().top ?? NaN) - el.getBoundingClientRect().top, id);
+const inList = (id: string, count: number) => expect(body().locator(`.ib-group [data-item="${id}"]`)).toHaveCount(count, { timeout: 15_000 });
+/** The row's top `hidden` pixels above the view's, to the pixel. */
+const cutBy = async (id: string, hidden: number) => {
+  const by = Math.ceil((await topOf(id)) + hidden);
+  if (by) await body().evaluate((el, by) => void (el.scrollTop += by), by);
+  await page.waitForTimeout(400);
+  expect(Math.abs((await topOf(id)) + hidden), 'the start').toBeLessThanOrEqual(1);
+};
+const grow = async (id: string, to: number) => {
+  await page.addStyleTag({ content: `.ib-lbody .ib-group [data-item="${id}"] { min-height: ${to}px; }` });
+  await expect.poll(() => rowHeight(id)).toBeGreaterThanOrEqual(to - 0.5);
+  await page.waitForTimeout(400);
+};
+const rowHeight = (id: string) => body().locator(`.ib-group [data-item="${id}"]`).evaluate((el) => el.getBoundingClientRect().height);
+const stays = async (id: string, at: number, what: string) => {
+  await page.waitForTimeout(600);
+  expect(Math.abs((await topOf(id)) - at), what).toBeLessThanOrEqual(1);
+};
+/** The first in view goes, the row above grows, one that left before comes back above the view: nothing moves. Undo shows the first again. */
+const undoAfterAnArrival = async (archive: (id: string) => Promise<unknown>, undo: (id: string) => Promise<unknown>) => {
+  const [above, first, under, next] = (await seen()).map((row) => row.id) as [string, string, string, string];
+  await cutBy(first, 0);
+  await resolved(under, true);
+  await inList(under, 0);
+  await stays(first, 0, 'the row under the first left');
+  await archive(first);
+  await inList(first, 0);
+  await stays(next, 0, 'the first left');
+  await grow(above, Math.ceil(await rowHeight(above)) + 30);
+  await stays(next, 0, 'the row above grew');
+  await resolved(under, false);
+  await inList(under, 1);
+  await stays(next, 0, 'a row arrived above the view');
+  await undo(first);
+  await inList(first, 1);
+  await stays(first, 0, 'the first is back in view');
+};
+
+test('Undo shows the row it brings back, though another came back above the view first', async () => {
+  await plain();
+  await undoAfterAnArrival((id) => menu(id, 'archive'), () => page.locator('[data-toast-undo]').click());
+});
+
+test('on a phone: a short row under a tall one cut by the edge, a row that grows and one that arrives above the view, and Undo', async ({ browser }) => {
+  const phone = await browser.newContext({ viewport: { width: 390, height: 844 }, hasTouch: true, isMobile: true, deviceScaleFactor: 3, reducedMotion: 'reduce' });
+  const desk = page;
+  try {
+    page = await phone.newPage();
+    await plain();
+    const [tall, short] = (await seen()).slice(1).map((row) => row.id) as [string, string];
+    await grow(tall, 260);
+    await cutBy(tall, 200);
+    expect(await rowHeight(short)).toBeLessThan(180);
+    const at = await topOf(short);
+    await resolved(tall, true);
+    await inList(tall, 0);
+    await stays(short, at, 'the short row');
+    await plain();
+    await undoAfterAnArrival((id) => resolved(id, true), (id) => resolved(id, false));
+  } finally {
+    page = desk;
+    await phone.close();
   }
 });

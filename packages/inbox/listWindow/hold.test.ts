@@ -66,7 +66,10 @@ test('the rows in view stay by the topmost that kept its order over the whole li
   expect(rowToHold(before, new Map([...'abcefghij'].map((id, i) => [id, i])), 3, 8, { cut: true, fits: () => false })).toEqual({ index: 4, place: 4, above: null });
   // It comes back (Undo): into view, unless the row the view was left by went elsewhere itself.
   const back = (after: string, out = ['d']) => rowToHold([...'abcefghij'], new Map([...after].map((id, i) => [id, i])), 3, 8, { hangs: { id: 'c', out } });
-  expect(back('abcdefghij')).toEqual({ index: 2, place: 2, above: [] });
+  expect(back('abcdefghij')).toEqual({ index: 2, place: 2, above: [], shows: 'd' });
+  // One that came in under it first is above the view: what comes back shows, not the distance to the row above.
+  expect(back('abcxdefghij')).toEqual({ index: 2, place: 2, above: [], shows: 'd' });
+  expect(back('abcdxefghij', ['x', 'd'])).toEqual({ index: 2, place: 2, above: [], shows: 'd' });
   expect(back('cabdefghij')).toEqual({ index: 3, place: 3, above: null });
   // Another row that arrives there moves nothing; the next one taken out joins those that may come back.
   expect(back('abcxefghij')).toEqual({ index: 3, place: 3, above: null });

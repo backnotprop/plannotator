@@ -52,6 +52,8 @@ export interface Held {
   place: number;
   /** The rows taken out, when it is the row right above the view: one that comes back between the two comes into view. */
   above: readonly string[] | null;
+  /** The topmost row that came back there: wherever the held row leaves it, never above the view. */
+  shows?: string;
 }
 /** The row right above the view an earlier change left it by, and the rows taken out under it since. */
 export interface Hangs {
@@ -78,7 +80,10 @@ export function rowToHold(before: readonly string[], after: ReadonlyMap<string, 
   if (hangs && hung >= 0 && kept(hung)) {
     const [from, to] = [after.get(hangs.id)!, next < before.length ? after.get(before[next]!)! : Infinity];
     const back = hangs.out.filter((id) => after.get(id)! > from && after.get(id)! < to);
-    if (back.length) return at(hung, hung, hangs.out.filter((id) => !back.includes(id)));
+    if (back.length) {
+      const shows = back.reduce((top, id) => (after.get(id)! < after.get(top)! ? id : top));
+      return { ...at(hung, hung, hangs.out.filter((id) => !back.includes(id))), shows };
+    }
   }
   if (next === first) return at(first);
   const place = next < end ? after.get(before[next]!)! : -1;

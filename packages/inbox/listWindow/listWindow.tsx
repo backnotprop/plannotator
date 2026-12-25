@@ -311,7 +311,7 @@ function makeWindow(body: RefObject<HTMLElement | null>) {
     return holdOf({ had, otherView: now.scope !== was.scope, covered, turned, opened: lands ? { id: id!, y: row!.y, stays: lands.top + lands.height <= at.view } : null, atTop: at.atTop, drawsEnd: at.atEnd && from !== 'change', keepsRows });
   };
   /** The row that is held, and the one whose place it takes (hold.ts `rowToHold`). */
-  const stayer = ({ rows, was: before, hung }: Change): { id: string; place: string } | undefined => {
+  const stayer = ({ rows, was: before, hung }: Change): { id: string; place: string; shows?: string } | undefined => {
     if (!rows.length || (before.length === placed.length && before.every(({ ids }, i) => ids === placed[i]!.ids))) {
       const same = rows[0]?.id;
       return same === undefined ? undefined : { id: same, place: same };
@@ -323,7 +323,7 @@ function makeWindow(body: RefObject<HTMLElement | null>) {
     const held = rowToHold(ids, after, first, first + rows.length, { cut: y < -END_PX, fits: (i) => y + rowTop(ids[i]!)!.height > END_PX, hangs: hung });
     // The first row in view stayed: what is above it is as it was.
     hangs = held?.above ? { id: ids[held.index]!, out: held.above } : held?.index === first ? hung : null;
-    return held ? { id: ids[held.index]!, place: ids[held.place]! } : undefined;
+    return held ? { id: ids[held.index]!, place: ids[held.place]!, shows: held.shows } : undefined;
   };
   /** Where the view goes so that what is held is where it was. */
   const target = (root: HTMLElement, hold: Hold, one: Change, at: Reader): number => {
@@ -335,7 +335,9 @@ function makeWindow(body: RefObject<HTMLElement | null>) {
     if (row) return row.top - Math.max(0, Math.min((hold as { y: number }).y, at.view - row.height));
     const held = stayer(one);
     const next = held && rowTop(held.id);
-    return next ? at.S + next.top - rowTop(held!.place, one.was)!.top : at.S;
+    if (!next) return at.S;
+    const to = at.S + next.top - rowTop(held.place, one.was)!.top;
+    return held.shows ? Math.min(to, rowTop(held.shows)!.top) : to;
   };
 
   const settle = () => {
