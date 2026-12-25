@@ -58,6 +58,10 @@ test('letters typed right after opening, and more while an answer is out: the ro
   });
   await page.goto(url);
   await expect(page.locator('.ib-listcol [data-thread-id]')).toHaveCount(4);
+  if (process.env.FIRST_SEARCH_SHOTS) {
+    await page.getByRole('button', { name: 'Hide', exact: true }).click();
+    await page.keyboard.press('ControlOrMeta+b');
+  }
 
   const search = page.locator('dialog[data-search-palette][open]');
   const field = search.getByRole('combobox');
