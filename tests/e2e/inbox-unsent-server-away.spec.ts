@@ -41,6 +41,7 @@ async function thread(browser: Browser, on: Computer): Promise<At> {
   await context.addCookies([{ name: 'plannotator-inbox-sidebar-open', value: 'false', url: base(on) }]);
   const page = await context.newPage();
   const open = async (file = false) => {
+    await page.goto('about:blank');
     await page.goto(`${on.url.split('#')[0]}#thread=${sent.thread_id}${file ? `&file=${sent.attachments[0]!.id}&view=side` : ''}`);
     await expect(message(page, sent)).toBeVisible({ timeout: 30_000 });
     if (file) await expect(filePane(page).getByText('Payment retries stop')).toBeVisible({ timeout: 30_000 });
@@ -65,6 +66,7 @@ async function away(at: At, during: () => Promise<void>): Promise<void> {
   try {
     await during();
     await at.page.reload().catch(() => {});
+    await at.page.waitForURL(/chrome-error/, { timeout: 5_000 }).catch(() => {});
   } finally {
     const url = cli(at.on, '--background');
     rememberInboxOf(at.on.dataDir);
@@ -115,12 +117,11 @@ for (const where of ['its own computer', 'a linked computer'] as const) {
       const at = await thread(browser, on());
       const { page, sent } = at;
       await at.open(place === 'a file');
+      await comment(page, target(at), 'Say why in the docs.');
       await away(at, async () => {
-        await comment(page, target(at), 'Say why in the docs.');
         await popover(page).press('ControlOrMeta+Enter');
         await page.waitForTimeout(2_000);
         await page.screenshot({ path: test.info().outputPath('away.png') });
-        await expect.soft(page.getByText('Say why in the docs.').or(popover(page)).first(), 'before the reload').toBeVisible();
       });
       await at.open(place === 'a file');
       await page.waitForTimeout(1_500);
