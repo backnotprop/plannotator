@@ -59,6 +59,7 @@ export const CODEX_LAUNCH_MIN_VERSION = INBOX_CODEX_QUEUE_MIN_VERSION;
 /** The run line's cause when Codex has no login (Codex's own `account/read`, or `codex login status`). */
 export const CODEX_SIGNED_OUT = "Codex isn't signed in. Run codex login in Terminal, then try again.";
 /** Codex's refusal to resume a thread whose rollout it does not have. */
+type StartCode = "failed" | "lasting" | "lost";
 const NO_THREAD = /no rollout found|thread not found/i;
 /** The run line's cause when another Codex holds the thread (Codex's "active writer" refusal). */
 export const CODEX_HELD_ELSEWHERE = "This Codex thread is open in another Codex. Quit it there, then try again.";
@@ -1030,13 +1031,11 @@ export function createCodexLaunchHost(
   /** What of the Inbox's own a thread opens with: full permissions (`full`), its tools needing no approval (`tools`). */
   type CodexAdditions = { full: boolean; tools: boolean };
   /** `refusedFull`: the launch wanted full permissions, Codex refused them, and the thread runs in the person's own settings. */
-  type SpawnResult = { ok: true; thread: string; refusedFull?: string } | { ok: false; cancelled: boolean; missing: boolean; text: string; output: string; /** The same again until the person does something. */ lasting?: true };
+  type SpawnResult = { ok: true; thread: string; refusedFull?: string } | { ok: false; cancelled: boolean; missing: boolean; text: string; output: string; /** Absent: it may well pass. */ code?: StartCode };
   /**
    * One app-server for a launch's thread (`thread`: resume it; null: start a new one), in the launch's folder;
    * resolves once the thread is loaded on it (or it could not be). Nothing is spawned once `cancelled()`.
    */
-  /** The launches on boat whose last start found no such thread there: a second one in a row is believed. */
-  const lostBefore = new Set<string>();
   const spawnCodex = async (launch: InboxLaunchRecord, thread: string | null, name: string, login: Readonly<LaunchEnv>, cancelled: () => boolean): Promise<SpawnResult> => {
     const { env, path } = launch.boat ? { env: {}, path: "codex" } : await codexOf(login);
     if (!path) return { ok: false, cancelled: false, missing: true, text: "codex is not on the login PATH.", output: "codex not found" };
@@ -1055,14 +1054,14 @@ export function createCodexLaunchHost(
       }
     } catch (error) {
       const text = error instanceof Error ? error.message : String(error);
-      return { ok: false, cancelled: false, missing: false, text: codexCause(text), output: text, ...(boatStartLasts(error) ? { lasting: true as const } : {}) };
+      return { ok: false, cancelled: false, missing: false, text: codexCause(text), output: text, ...(boatStartLasts(error) ? { code: "lasting" as const } : {}) };
     }
     const key = thread ?? `pending-${launch.id}`;
     const p: CodexProcess = { launchId: launch.id, thread: key, proc, exited: false, exitCode: null, ending: null, ready: false, turn: null, openItems: new Set(), waiters: new Map(), stderr: "", ended: null as never, turnError: null, lines: 0, startedAt: Date.now(), ...(launch.boat ? {} : { ran: { path, version: checked?.path === path ? checked.version : null, file: codexFileOf(path) } }) };
     if (thread) procs.set(thread, p);
     follow(p);
 
-    const fail = async (why: string, lasting = false): Promise<SpawnResult> => {
+    const fail = async (why: string, code: StartCode = "failed"): Promise<SpawnResult> => {
       const endedItself = p.exited;
       if (!p.exited) {
         closeChildInput(p.proc.stdin);
@@ -1071,14 +1070,14 @@ export function createCodexLaunchHost(
       await Promise.race([p.ended, Bun.sleep(2_000)]);
       if (thread && procs.get(thread) === p) procs.delete(thread);
       const said = endedItself ? p.stderr.trim().split("\n").filter(Boolean).at(-1)?.slice(0, 200) : undefined;
-      return { ok: false, cancelled: false, missing: false, text: codexCause(said && !why ? said : why || said || "It exited before it answered"), output: `codex app-server\n${p.stderr.trim().slice(-2000)}`, ...(lasting ? { lasting: true as const } : {}) };
+      return { ok: false, cancelled: false, missing: false, text: codexCause(said && !why ? said : why || said || "It exited before it answered"), output: `codex app-server\n${p.stderr.trim().slice(-2000)}`, code };
     };
     try {
       await request(p, "initialize", { clientInfo: { name: "plannotator", title: "Plannotator", version: "1.0.0" } }, readyMs);
       write(p, { method: "initialized" });
       // No login: say how to sign in now, before a thread exists (Codex itself would only fail the first turn).
       const account = await request(p, "account/read", {}, readyMs).catch((): null => null);
-      if (account && codexSignedOut(account)) return await fail(CODEX_SIGNED_OUT, true);
+      if (account && codexSignedOut(account)) return await fail(CODEX_SIGNED_OUT, "lasting");
       const model = codexThreadChoice(launch).model;
       // The Inbox's additions: full permissions when the launch has them, and its own tools needing no approval. A
       // Codex that refuses them gets the thread again with less: the tools' approval dropped first (an older Codex may
@@ -1136,15 +1135,11 @@ export function createCodexLaunchHost(
         fullRefusedNoted.add(launch.id);
         note(launch.id, id, codexFullRefusedNote(refusedFull), `codex-full-refused-${launch.id}-${++notes}`);
       }
-      lostBefore.delete(launch.id);
       return { ok: true, thread: id, ...(refusedFull !== undefined ? { refusedFull } : {}) };
     } catch (error) {
       const message = error instanceof Error ? error.message : String(error);
       if (/active writer/i.test(message)) return await fail(CODEX_HELD_ELSEWHERE);
-      const lost = !!seat && NO_THREAD.test(message);
-      const lasts = lost && (seat!.filled || lostBefore.has(launch.id));
-      if (lost) lostBefore.add(launch.id);
-      return await fail(p.exited ? "" : message, lasts);
+      return await fail(p.exited ? "" : message, !!seat && NO_THREAD.test(message) ? (seat.filled ? "lasting" : "lost") : "failed");
     }
   };
 
@@ -1222,7 +1217,7 @@ export function createCodexLaunchHost(
   });
 
   /** `notFull`: Codex refused full permissions on this resume and runs without them; the record says so from now on. */
-  type ResumeResult = LaunchHostResult & { failure: { code: "failed" | "lasting"; text: string } | null; notFull?: true; /** Open in Terminal called it off. */ handoff?: true };
+  type ResumeResult = LaunchHostResult & { failure: { code: StartCode; text: string } | null; notFull?: true; /** Open in Terminal called it off. */ handoff?: true };
   const nothing = (text: string): ResumeResult => ({ exitCode: 0, text, failure: null });
 
   /**
@@ -1252,7 +1247,7 @@ export function createCodexLaunchHost(
         if (p) await end(p, mark.cancel);
         return calledOff(p ? "ended as it came up" : "nothing started");
       }
-      if (!result.ok) return { exitCode: 1, text: result.output, failure: { code: result.lasting ? "lasting" : "failed", text: result.text } };
+      if (!result.ok) return { exitCode: 1, text: result.output, failure: { code: result.code ?? "failed", text: result.text } };
       const done = { ...nothing(`codex app-server, thread/resume ${thread}: ready`), ...(result.refusedFull !== undefined ? { notFull: true as const } : {}) };
       // Its turn was cut short by the Inbox's exit: it goes on, as the first turn here (a waiting reply comes after).
       const p = running(thread);

@@ -1870,7 +1870,7 @@ export function createInboxLaunch(options: {
     const session = launch.session_ref!;
     const resumed = await host.resume(launch);
     startLog(launch.id, `resume ${session}: exit ${resumed.exitCode}\n${resumed.text}`);
-    return resumed.failure ? { ok: false, code: resumed.failure.code === "lasting" ? "failed" : resumed.failure.code, text: resumed.failure.text } : { ok: true, session, ref: session, ...(resumed.notFull ? { notFull: true as const } : {}) };
+    return resumed.failure ? { ok: false, code: resumed.failure.code === "lasting" || resumed.failure.code === "lost" ? "failed" : resumed.failure.code, text: resumed.failure.text } : { ok: true, session, ref: session, ...(resumed.notFull ? { notFull: true as const } : {}) };
   };
 
   /** The name a launch's agent starts under: its thread's (a reply's launch takes its thread's name). */
@@ -2308,7 +2308,7 @@ ${result.text}`);
       .catch((error: unknown) => ({ exitCode: 1, text: `error: ${error instanceof Error ? error.message : String(error)}`, failure: { code: "failed" as const, text: "It did not start again." } }))
       .then(async (result) => {
         if (!result) return;
-        const news = !result.failure || !launch.boat || startRetries.failed(launch.id, result.failure.text, result.failure.code !== "failed");
+        const news = !result.failure || !launch.boat || startRetries.failed(launch.id, result.failure.text, result.failure.code === "failed" ? "passes" : result.failure.code === "lost" ? "lost" : "lasts");
         if (news) startLog(launch.id, `respawn ${launch.session_ref}: exit ${result.exitCode}\n${result.text}`);
         const movedTo = !result.failure && "session" in result && typeof result.session === "string" ? result.session : null;
         if (movedTo && movedTo !== launch.session_ref) moveLaunch(root, launch.session_ref, movedTo);
