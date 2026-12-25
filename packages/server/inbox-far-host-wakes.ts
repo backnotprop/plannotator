@@ -75,7 +75,13 @@ export function farWakeStore(store: InboxStore, farWakes: InboxFarWakes, deliver
 
   const overrides: Partial<Record<keyof InboxStore, unknown>> = {
     handover,
-    message: (id: string) => store.message(id) ?? (farWakes.find(id)[0] ? farWakeItem(farWakes.find(id)[0]!) : null),
+    // Every session here it was sent to, each as a tag: a wake asks whether another of them has it.
+    message: (id: string) => {
+      const real = store.message(id);
+      if (real) return real;
+      const items = farWakes.find(id).map(farWakeItem);
+      return items[0] ? { ...items[0], tags: items.flatMap((item) => item.tags ?? []) } : null;
+    },
     pendingRepliesFor: (sessions: ReadonlySet<string>, options?: { tags?: boolean }) => {
       const out = store.pendingRepliesFor(sessions, options);
       if (options?.tags !== true) return out;

@@ -80,7 +80,7 @@ import { INBOX_ROWS_ASK_CLOSE, INBOX_ROWS_ASK_OPEN } from "@plannotator/core/inb
 import { existsSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { lstat, open, readdir, type FileHandle } from "node:fs/promises";
 import { isAbsolute, join } from "node:path";
-import { INBOX_CODEX_HOST, codexCallWakes, codexCliQueues, codexThreadOfCall, isCodexThreadId, parseCodexCliVersion, type InboxMessage } from "@plannotator/core/inbox-types";
+import { INBOX_CODEX_HOST, INBOX_T3_HOST, codexCallWakes, codexCliQueues, codexThreadOfCall, isCodexThreadId, parseCodexCliVersion, type InboxMessage } from "@plannotator/core/inbox-types";
 import { INBOX_TOOL_NAME, inboxWakeCommand, inboxWakeText, inboxWakeTogetherText, type InboxReplyCommand } from "@plannotator/shared/inbox/connection";
 import { INBOX_BOARD_REQUEST_CLOSE, INBOX_BOARD_REQUEST_OPEN, INBOX_DECISION_ASK_CLOSE, INBOX_DECISION_ASK_OPEN } from "@plannotator/core/inbox-types";
 import type { InboxStore } from "@plannotator/shared/inbox/store";
@@ -130,6 +130,8 @@ const DEAD_DIR = "dead";
 /** Items an app-server of a launched thread held unstarted when it ended: their next delivery asks `again`. */
 const AGAIN_DIR = "again";
 const RETRY_FIRST_MS = 30_000;
+/** How soon an item its T3 thread gets itself is looked at again. */
+const T3_ITSELF_LOOK_MS = 1_000;
 /** Whole or not at all: an Inbox killed mid-write leaves the old file (or none), never half of the new one. */
 const writeWhole = (file: string, text: string) => {
   const temp = `${file}.${process.pid}.tmp`;
@@ -615,11 +617,11 @@ export function createInboxCodexWake(options: {
   };
 
   /** Whether the item goes to `session` through a wake: its owner's message woke, it is addressed to it, or a waking tag. */
-  const wakesItem = (item: InboxMessage, session: string): boolean => {
-    if (!store.isOwner(item, session)) return item.tags?.some((tag) => tag.session === session && tag.host === INBOX_CODEX_HOST && tag.wakes) ?? false;
-    if (item.to) return item.to.host === INBOX_CODEX_HOST;
+  const wakesItem = (item: InboxMessage, session: string, host = INBOX_CODEX_HOST): boolean => {
+    if (!store.isOwner(item, session)) return item.tags?.some((tag) => tag.session === session && tag.host === host && tag.wakes) ?? false;
+    if (item.to) return item.to.host === host;
     const asked = item.reply_to ? store.message(item.reply_to) : null;
-    return asked?.author.kind === "agent" && asked.author.host === INBOX_CODEX_HOST && asked.wakes === true;
+    return asked?.author.kind === "agent" && asked.author.host === host && asked.wakes === true;
   };
 
   const retryAt = new Map<string, WakeRetry>();
@@ -787,6 +789,13 @@ export function createInboxCodexWake(options: {
   const t3Claims = createT3Claims(join(store.dir, "t3-send-codex"), now);
   /** Items saved for the agent's next read while T3 cannot be reached here, or while a send that may have gone is read back. */
   const t3Saved = new Set<string>();
+  /** The T3 thread is a recipient of the item itself: that delivery (the T3 wake's or the mod's) is this session's too, or the one turn comes twice. */
+  const sentToThreadItself = (item: InboxMessage, thread: string): "delivered" | "waits" | null => {
+    const fresh = store.message(item.id);
+    if (!fresh || !wakesItem(fresh, thread, INBOX_T3_HOST)) return null;
+    if (store.isOwner(fresh, thread) ? fresh.delivery : fresh.tags?.some((tag) => tag.session === thread && tag.delivery)) return "delivered";
+    return store.pendingRepliesFor(new Set([thread]), { tags: true }).get(thread)?.some((one) => one.id === item.id) ? "waits" : null;
+  };
   const sendToT3 = async (item: InboxMessage, session: string): Promise<boolean> => {
     const id = store.deliveryIdOf(item, session);
     const key = `${id}.${session}`;
@@ -845,6 +854,18 @@ export function createInboxCodexWake(options: {
       t3Saved.add(key);
       later(INBOX_T3_READ_BACK_AFTER_MS, `T3 Code runs Codex thread ${session}, and its T3 thread could not be found`, false);
       return false;
+    }
+    const itself = held ? null : sentToThreadItself(item, thread);
+    if (itself) {
+      t3Saved.delete(key);
+      waits(null);
+      if (itself === "waits") {
+        retryAt.set(key, nextWakeRetry(undefined, now(), T3_ITSELF_LOOK_MS, T3_ITSELF_LOOK_MS, false));
+        return false;
+      }
+      retryAt.delete(key);
+      delivered(id, session);
+      return true;
     }
     if (!held && id === item.id && !store.handover.hand(item, session, "t3")) return false;
     const command = options.commandOf(item, session);
