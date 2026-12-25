@@ -69,6 +69,10 @@ function agentOf(thread: InboxThread, owner: { host: string | null; session: str
 
 /** The linked windows' far-read threads kept for `recheck`: the most recent ones. */
 const FAR_READ_KEPT = 256;
+/** The same for this computer's windows: each is looked at whenever a session moves, so only the threads just opened. */
+export const OWN_READ_KEPT = 64;
+/** A thread told as it left those, and read again within this, is open in a window. */
+const OPEN_AGAIN_MS = 10_000;
 
 export function createInboxAsk(options: {
   store: InboxStore;
@@ -122,8 +126,41 @@ export function createInboxAsk(options: {
    * The threads a linked computer's window read the chat of (mark `side-chat`), with what it was told of their
    * askability. That window reads a far chat only on its `ask` event, never on this Inbox's every-second deliveries, so
    * a change here (the owner's agent connecting, leaving, ending) is told as the thread's `ask` (`recheck`).
+   * This computer's windows are told the same way (`ownRead`), so none reads a chat again because some session moved.
    */
   const farRead = new Map<string, string>();
+  const ownRead = new Map<string, string>();
+  /**
+   * One past `OWN_READ_KEPT` is told as it leaves: a window that has it open reads it again, and it stays here from
+   * then on, so an open thread is never forgotten, however many are.
+   */
+  const openRead = new Map<string, string>();
+  const left = new Map<string, number>();
+  /**
+   * Another window's read may be older than this one's, so what was told is not replaced by it: when the two differ,
+   * this one matches nothing (`""`) and the next look tells the thread again.
+   */
+  const toldWith = (told: string | undefined, key: string): string => (told === undefined || told === key ? key : "");
+  const noteRead = (read: Map<string, string>, limit: number, threadId: string, key: string): string | null => {
+    const told = toldWith(read.get(threadId), key);
+    read.delete(threadId);
+    read.set(threadId, told);
+    if (read.size <= limit) return null;
+    const oldest = read.keys().next().value!;
+    read.delete(oldest);
+    return oldest;
+  };
+  const noteOwnRead = (threadId: string, key: string) => {
+    if (openRead.has(threadId)) return void openRead.set(threadId, toldWith(openRead.get(threadId), key));
+    const at = left.get(threadId);
+    left.delete(threadId);
+    if (at !== undefined && performance.now() - at <= OPEN_AGAIN_MS) return void openRead.set(threadId, key);
+    const gone = noteRead(ownRead, OWN_READ_KEPT, threadId, key);
+    if (gone === null) return;
+    for (const [id, when] of left) if (performance.now() - when > OPEN_AGAIN_MS) left.delete(id);
+    left.set(gone, performance.now());
+    options.onChange(gone);
+  };
 
   /** A file is read again only when it changed: every list would otherwise read them all, on the server's one thread. */
   const summaries = new Map<string, { mtimeMs: number; size: number; summary: InboxAskSummary }>();
@@ -163,11 +200,8 @@ export function createInboxAsk(options: {
       const thread = store.thread(threadId);
       if (!thread) return json({ error: `No thread ${threadId}.`, code: "thread_not_found" }, 404);
       const { owner, canAsk, reason, key } = askability(thread);
-      if (options.linkedWindow?.(req)) {
-        farRead.delete(threadId);
-        farRead.set(threadId, key);
-        for (const old of farRead.keys()) if (farRead.size > FAR_READ_KEPT) farRead.delete(old);
-      }
+      if (options.linkedWindow?.(req)) noteRead(farRead, FAR_READ_KEPT, threadId, key);
+      else noteOwnRead(threadId, key);
       // Not a refusal: the window needs its icon and a word to the person, or the question that sets the file aside can't be asked.
       let conversation: ReturnType<typeof readInboxAsk> = null;
       let damaged = false;
@@ -311,17 +345,21 @@ export function createInboxAsk(options: {
     waits: (session: string) => live.waits(session),
     /** The live sessions moved: each thread a linked computer's window reads whose askability changed says `ask`. */
     recheck(): void {
-      for (const [threadId, said] of farRead) {
-        const thread = store.thread(threadId);
-        if (!thread) {
-          farRead.delete(threadId);
-          continue;
+      const moved = new Set<string>();
+      for (const read of [farRead, ownRead, openRead]) {
+        for (const [threadId, said] of read) {
+          const thread = store.thread(threadId);
+          if (!thread) {
+            read.delete(threadId);
+            continue;
+          }
+          const { key } = askability(thread);
+          if (key === said) continue;
+          read.set(threadId, key);
+          moved.add(threadId);
         }
-        const { key } = askability(thread);
-        if (key === said) continue;
-        farRead.set(threadId, key);
-        options.onChange(threadId);
       }
+      for (const threadId of moved) options.onChange(threadId);
     },
     onWaits: live.onWaits,
     hostRoute: live.hostRoute,

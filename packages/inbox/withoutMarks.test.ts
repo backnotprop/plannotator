@@ -57,3 +57,18 @@ test('every list the window reads is clean, and still known as the read it was',
   expect(read.ranking).toEqual([]);
   expect(listReadOrder(read)).toBeGreaterThan(0);
 });
+
+test('an older linked computer’s mark that an event’s frame carries draws none, nor does the frame after it', async () => {
+  const plain = [row('a', 1), row('b', 2, 'new')];
+  const reader = createListReader<ListModel>(async () => ({ ...model(plain, [item('a', 'high')]), list_version: 'a.1.1' }) as ListModel);
+  const first = await reader.read();
+  const frame = (n: number, rows: InboxListRow[], ranking: InboxRankedThread[]) =>
+    reader.take({ asked: '', cursor: n, list_version: `a.1.${n}`, projects: [], ranking, delta: { since: `a.1.${n - 1}`, rows, sections: first.sections.map((s) => ({ id: s.id, label: s.label, threads: s.threads.map((r) => r.thread_id) })), lists: { snoozed: [] } } } as never) as ListModel;
+  const marks = (list: ListModel) => list.sections.flatMap((s) => s.threads).filter((r) => r.priority).map((r) => r.thread_id);
+  for (const list of [frame(2, [{ ...plain[1]!, ...MARK }], [item('a', 'high'), mark('b')]), frame(3, [{ ...plain[0]!, unseen: 1 }], [item('a', 'high'), mark('b')])]) {
+    expect(marks(list)).toEqual([]);
+    expect(list.ranking!.map((entry) => entry.thread_id)).toEqual(['a']);
+    expect(view(list)).toEqual(view(first));
+    expect(listReadOrder(list)).toBeGreaterThan(listReadOrder(first));
+  }
+});
