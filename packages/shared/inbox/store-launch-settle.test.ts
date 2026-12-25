@@ -163,3 +163,19 @@ test("a message its limit refused waits for the new session as any other, which 
   expect(store.message(root.id)!.launch!.limit_pause).toBeUndefined();
   expect(store.continuesThread(store.message(next.id)!)).toBe(true);
 });
+
+test("an answer in another thread the lost session wrote in: the new one is told that it has not seen that thread, until it writes there", () => {
+  const { store, root } = starting();
+  store.settleLaunch(root.id, { to: SESSION, session_ref: "ref" });
+  store.recordDelivery(root.id, SESSION);
+  const project_id = store.message(root.id)!.project_id;
+  const write = (session: string, over: object) => store.sendMessage({ author: { kind: "agent", host: "claude-code", name: "Claude Code", session }, body: "Which one?", wakes: true, ...over } as never).message;
+  const asked = write(SESSION.session, { project_id, subject: "Side question", idempotency_key: "side" });
+  const answer = store.sendReply(asked.id, { words: "The first.", idempotency_key: "first" }).reply;
+  store.settleLaunch(root.id, { to: { host: "claude-code", session: "ses_new" }, session_ref: "new", lost: true });
+  const moved = store.message(answer.id)!;
+  expect(moved.to?.session).toBe("ses_new");
+  expect(store.startedOverFor(moved)?.id).toBe(root.id);
+  write("ses_new", { reply_to: asked.id, idempotency_key: "read" });
+  expect(store.startedOverFor(moved)).toBeNull();
+});
