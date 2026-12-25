@@ -11,7 +11,8 @@ import { canRetrySend, decisionSendSignal, describeSendFailure, sendFailureOf, t
 const never = Bun.serve({ hostname: "127.0.0.1", port: 0, fetch: () => new Promise<Response>(() => {}) });
 afterAll(() => never.stop(true));
 
-describe("decision send deadline (#4218)", () => {
+// happy-dom's fetch follows neither the native abort signal nor Bun's answers: the plain run holds these.
+describe.skipIf(typeof document !== "undefined")("decision send deadline (#4218)", () => {
   test("a decision that is never answered fails as unreachable instead of waiting forever", async () => {
     const sent = fetch(`http://127.0.0.1:${never.port}/api/approve`, { method: "POST", body: "{}", signal: decisionSendSignal(100) })
       .catch(throwUnreachable);
