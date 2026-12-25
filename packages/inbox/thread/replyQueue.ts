@@ -64,3 +64,12 @@ export function replyFeed(messages: InboxMessageWire[], sends: SendDrawn[]) {
   }
   return feed;
 }
+
+/**
+ * The send at the feed's end: whether it is queued, and whether it is on its way (not failed). The reply above one on
+ * its way takes its "Delivered to" line from the press: coming as the send lands, that line would push it down.
+ */
+export function tailSend(feed: readonly InboxMessageWire[], sends: readonly SendDrawn[]): { queuedTail: boolean; sendTail: boolean } {
+  const send = sends.find((one) => !one.failed && one.message === feed.at(-1));
+  return { queuedTail: !!send?.queued, sendTail: !!send };
+}

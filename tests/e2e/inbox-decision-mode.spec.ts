@@ -284,13 +284,14 @@ async function walk(page: Page, run: Run, tag: 'desktop' | 'phone'): Promise<voi
   await shot(page, tag, '03-picture-choices');
 
   // 04 · A picture choice opened from inside the dialog: a computer's lightbox over its choices, above the dialog, then
-  // the thread's full screen viewer on that choice (a phone's at once); a zoom answers nothing.
+  // the thread's full screen viewer on that choice (a phone's too); a zoom answers nothing.
   await tiles.nth(1).locator('[data-question-zoom]').click();
-  if (tag === 'desktop') {
+  {
     const box = page.locator('[data-image-lightbox]');
     await expect(box).toHaveAttribute('aria-label', /, image 2 of 2$/);
     await expect.poll(() => onTop(page, '[data-image-lightbox]')).toBe(true);
     await shot(page, tag, '04a-picture-in-the-lightbox');
+    await box.locator('[data-lightbox-more] > button').click();
     await box.locator('[data-lightbox-open-viewer]').click();
   }
   const viewer = page.locator('[data-attachment-pane].ib-full');
@@ -448,6 +449,8 @@ test('a named thread shows choices below its picture and opens from the title', 
   await page.setViewportSize({ width: 390, height: 844 });
   await expect(last).toBeInViewport({ ratio: 1 });
   await picture.click();
+  await page.locator('[data-lightbox-more] > button').click();
+  await page.locator('[data-lightbox-open-viewer]').click();
   await expect(page.locator('[data-attachment-pane].ib-full')).toBeVisible();
   await page.keyboard.press('Escape');
   await expect(dialog).toBeVisible();

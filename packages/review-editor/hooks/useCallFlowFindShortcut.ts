@@ -34,6 +34,8 @@ export function useCallFlowFindShortcut({
       ) return;
       if (document.visibilityState === 'hidden') return;
       if (surface === 'dock' && document.querySelector('[data-call-flow-lens="true"]')) return;
+      // The media viewer covers the page, and listens too late to keep this key.
+      if (document.querySelector('[data-image-lightbox]')) return;
 
       event.preventDefault();
       event.stopImmediatePropagation();

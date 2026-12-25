@@ -61,8 +61,6 @@ test("urgency, how much it blocks, and age", async () => {
   await c.send("new high", { why: "w", urgency: "high", blocks: ["a"] });
   await c.send("wide high", { why: "w", urgency: "high" }, question("wide?", "Holds up: b; c; B"));
   await c.send("urgent", { why: "w", urgency: "urgent" });
-  const marked = await c.send("marked");
-  c.store.setPriority(marked, true);
   expect(await c.names()).toEqual(["urgent", "wide high", "old high", "new high"]);
   expect((await c.list())[1]!.blocks).toEqual(["b", "c"]);
 });
@@ -81,8 +79,7 @@ test("an agent that re-ranks another's item keeps the reasons it leaves out, and
 test("an agent never puts back what they took out until something new waits", async () => {
   const c = computer();
   const thread = await c.send("release", { why: "w", urgency: "low" });
-  c.store.setPriority(thread, true);
-  expect(await c.list()).toMatchObject([{ thread_id: thread, pinned: false, urgency: "low" }]);
+  expect(await c.list()).toMatchObject([{ thread_id: thread, urgency: "low" }]);
   await c.call("send_message", { reply_to: thread, body: "Never mind.", priority: false });
   expect(await c.list()).toEqual([]);
 
@@ -152,9 +149,8 @@ test("a linked computer's thread: the item is written there, never as the person
   here.context.findOnMachines = () => find;
   expect((await here.list()).map((r) => [r.name, r.machine?.id ?? null, r.why])).toEqual([["on mini", MINI, "the release"], ["here", null, "w"]]);
 
-  mini.store.setPriority(thread, true);
   await reply(false, "k2");
-  expect(mini.store.priorities().threads.map((e) => e.thread_id)).toEqual([thread]);
+  expect(mini.store.priorityRanking()).toEqual([]);
 
   marks.splice(1, 1);
   const older = await reply({ why: "w", urgency: "high" }, "k3");
@@ -247,12 +243,12 @@ test("marks of every kind rank nothing; a marked thread an agent ranked sits by 
   const store = InboxStore.open(c.root);
   const names = () => store.priorityRanking().map((r) => r.name);
   expect(names()).toEqual(["urgent", "both"]);
-  expect(store.priorityRanking().some((r) => r.pinned || r.by_person)).toBe(false);
   expect(JSON.parse(readFileSync(file, "utf8")).threads).toEqual(threads);
   const before = store.setPriority(both, false);
   expect(names()).toEqual(["urgent"]);
   store.restorePriority(both, before);
   expect(names()).toEqual(["urgent", "both"]);
+  expect(JSON.parse(readFileSync(file, "utf8")).threads).toEqual(threads);
 });
 
 test("`priority: true` ranks the thread with no details, from an agent here and from a linked computer that sends only that", async () => {
@@ -270,7 +266,6 @@ test("with every thread out of memory, an unrelated message costs no thread read
   const named = await c.send("named", undefined, "Working.");
   const ranked: string[] = [];
   for (let i = 0; i < 20; i++) ranked.push(await c.send(`ranked ${i}`, { why: "w", urgency: "high", blocks: i === 0 ? [named] : [] }));
-  c.store.setPriority(await c.send("pinned", undefined, "Look."), true);
   const elsewhere = await c.send("elsewhere", undefined, "Working.");
   const { cache } = c.store.kept();
   expect(c.store.priorityRanking()).toHaveLength(20);

@@ -5039,9 +5039,13 @@ label.ib-anote-r:hover { background: color-mix(in oklch, var(--muted) 40%, trans
 .ib-body .ib-imgmore > button::before { content: ""; position: absolute; inset: -8px; }
 .ib-body .ib-imgmore[data-open] { height: auto; margin-top: 6px; }
 .ib-body .ib-imgmore[data-open] > button { position: relative; left: auto; bottom: auto; transform: none; box-shadow: none; }
+/* A film the text plays: its box from the first frame (parts/MessageBody/filmPlace.ts), the film fitted inside it. */
+.ib-body video[data-ib-fit] { width: min(100%, calc(var(--ib-nw) * 1px), calc(70vh * var(--ib-nw) / var(--ib-nh))); height: auto; aspect-ratio: var(--ib-nw) / var(--ib-nh); object-fit: contain; }
+.ib-body video[data-ib-fit="unknown"] { width: min(100%, calc(70vh * 16 / 9)); }
 /* "Open" under a sound or video the text plays (parts/MessageBody/mediaOpen.ts): the viewer, where a comment takes
    its moment and a frame can be drawn on. The same button as "Show less"; its word from `data-label`. */
 .ib-body .ib-mediaopen { display: block; margin: -2px 0 8px; user-select: none; -webkit-user-select: none; }
+.ib-body .ib-mediaopen[data-waiting] { visibility: hidden; }
 .ib-body .ib-mediaopen > button { position: relative; }
 .ib-body .ib-mediaopen > button::after { content: attr(data-label); }
 .ib-body .ib-mediaopen > button::before { content: ""; position: absolute; inset: -8px; }
@@ -14003,6 +14007,9 @@ button.ib-ctxn-chip:focus-visible { outline: 2px solid color-mix(in oklch, var(-
 /* A verdict held for the linked computer that owns the thread: its held line, not yet Approved. */
 .ib-apv-held { display: inline-flex; align-items: center; gap: 6px; flex-shrink: 1; min-width: 0; color: var(--muted-foreground); font-size: var(--ib-fs-13, 13px); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .ib-apv-err { flex-shrink: 1; min-width: 0; color: var(--destructive); font-size: var(--ib-fs-12, 12px); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+/* A newer version arrived: nothing went wrong. */
+.ib-apv-err[data-approval-error="newer"] { color: var(--muted-foreground); }
+[data-image-lightbox] .ib-apv-err[data-approval-error="newer"] { color: rgb(255 255 255 / 0.7); }
 /* A phone: over the bar, on the float a tab's own lines have, so no button moves. */
 .ib-fvdock-phone :is(.ib-fvbar, .ib-tab-verdict) > .ib-apv-err { position: absolute; right: 0; bottom: calc(100% + 8px); width: max-content; max-width: calc(100vw - 24px - env(safe-area-inset-left) - env(safe-area-inset-right)); box-sizing: border-box; padding: 8px 12px; border-radius: 10px; background: var(--popover); box-shadow: var(--ib-float-s, var(--card-shadow)); white-space: normal; overflow-wrap: anywhere; }
 /* The file's name, shown for a moment as it opens, has the same place. */

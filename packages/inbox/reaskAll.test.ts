@@ -22,7 +22,7 @@ const row = (id: string, section: InboxListGroupId, over: Partial<InboxListRow> 
 describe('which rows Re-ask all takes', () => {
   test('only rows of the sections of open questions: Stopped, Holding up work, Waiting on you', () => {
     for (const id of ['stopped', 'holding', 'waiting'] as const) expect(offersRowReask(row('a', id), id)).toBe(true);
-    for (const id of ['new', 'sent', 'quiet', 'priority', 'snoozed'] as const) expect(offersRowReask(row('a', id), id)).toBe(false);
+    for (const id of ['new', 'sent', 'quiet', 'snoozed'] as const) expect(offersRowReask(row('a', id), id)).toBe(false);
   });
 
   test('a row with no question open, or one already asked again, is left out', () => {

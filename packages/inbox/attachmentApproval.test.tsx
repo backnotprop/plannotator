@@ -110,6 +110,24 @@ test.skipIf(!hasDom)('Approve sends the verdict on the bytes the pane drew, with
   expect(host!.querySelector('[data-approval-done]')?.textContent).toBe('Approved');
 });
 
+test.skipIf(!hasDom)('Approve on a file a newer version replaced says so, with the way to open it', async () => {
+  globalThis.fetch = (async () =>
+    new Response(JSON.stringify({ error: 'The file changed since you opened it. Read this version, then approve.', code: 'attachment_version_changed', field: 'attachment_verdict' }), { status: 409, headers: { 'Content-Type': 'application/json' } })) as unknown as typeof fetch;
+  const file = spec({ approval: 'waiting' });
+  const newer = spec({ approval: 'waiting', id: 'att_01K7CCCCCCCCCCCCCCCCCCCCCC', sent_at: '2026-12-09T19:00:00.000Z' });
+  const opened: string[] = [];
+  const at = (attachment: InboxAttachmentState) => (
+    <AttachmentApproval files={[attachment, newer]} onOpenNewer={(one) => opened.push(one.id)} thread="msg_01K7ZZZZZZZZZZZZZZZZZZZZZZ" attachment={attachment} version="current" view={view(attachment)} records={[]} projectRoot="/work/harbor" readOnly={false} />
+  );
+  await render(at(file));
+  await act(async () => host!.querySelector<HTMLButtonElement>('[data-decision-primary]')!.click());
+  // The refusal reads the thread's files again: this one waits no longer.
+  await act(async () => root!.render(at({ ...file, approval: undefined })));
+  expect(host!.querySelector('[role="alert"]')?.textContent ?? '').toContain('A newer version arrived');
+  act(() => host!.querySelector<HTMLButtonElement>('[role="alert"] button')!.click());
+  expect(opened).toEqual([newer.id]);
+});
+
 test.skipIf(!hasDom)('a comment on the file turns Approve into Send Feedback, and its comment rides the verdict', async () => {
   const posts: Record<string, any>[] = [];
   globalThis.fetch = (async (_url: string, init?: RequestInit) => {

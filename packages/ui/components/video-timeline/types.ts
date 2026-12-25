@@ -11,6 +11,8 @@ export interface FilmComment {
   label: string;
   text?: string;
   active?: boolean;
+  /** When it was sent: a small quiet dot. */
+  sent?: string;
 }
 
 /** The moment a comment being written is on, and where its stretch ends when it has one. */

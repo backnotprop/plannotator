@@ -35,12 +35,12 @@ function applyPatch(base: Snapshot | undefined, read: Read) {
 }
 
 /** Keep the server's messages before splitting actions or applying optimistic changes.
- * As many threads as the window keeps copies of (the server remembers 8 too), so going back
+ * As many threads as the window keeps copies of (the server remembers more), so going back
  * to a long thread after a few others asks for its changes. A miss is a normal GET. */
 export function createThreadReader() {
   const recent = new Map<string, Snapshot>();
 
-  return async (path: string, get: (url: string) => Promise<Read>, resolvedPath = () => path, options?: ThreadReadOptions): Promise<ThreadModel> => {
+  const read = async (path: string, get: (url: string) => Promise<Read>, resolvedPath = () => path, options?: ThreadReadOptions): Promise<ThreadModel> => {
     // Hold the exact base this request advertised, even if another read finishes first.
     // A cold ?machines=1 lookup must learn the thread's owner before asking for patches.
     const base = recent.get(path);
@@ -65,6 +65,7 @@ export function createThreadReader() {
     }
     return model;
   };
+  return Object.assign(read, { forget: (path: string) => void recent.delete(path) });
 }
 
 const read = createThreadReader();
@@ -73,3 +74,6 @@ const read = createThreadReader();
 export function readThread(threadId: string, get: (url: string) => Promise<ThreadModel>, options?: ThreadReadOptions) {
   return read(threadReadUrl(threadId), get, () => threadUrl(threadId), options);
 }
+
+/** The window let go of its copy: the next read brings the whole thread. */
+export const forgetThreadMessages = (threadId: string): void => read.forget(threadUrl(threadId));

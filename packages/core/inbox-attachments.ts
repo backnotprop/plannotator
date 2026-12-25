@@ -107,7 +107,7 @@ export interface InboxAttachment {
   sent_mtime: string;
   /** The sniffed content type of the sent bytes (images: `image/png`, ...; PDF: `application/pdf`; video: `video/mp4`, `video/quicktime`, `video/webm`; audio: `audio/mpeg`, `audio/mp4`, `audio/wav`, `audio/ogg`, `audio/flac`, `audio/aac`, `audio/webm`). Added with the image and pdf kinds. */
   media_type?: string;
-  /** An image's size in pixels, from its header, when it parses; a video's first video track (MP4/MOV only). */
+  /** An image's size in pixels, from its header, when it parses; a video's first video track, as it is drawn. */
   width?: number;
   height?: number;
   /** A video's length in milliseconds, from `moov/mvhd` (MP4/MOV only, when it parses); a recording's from its header (M4A, WAV, FLAC, MP3, Ogg, when it parses). Additive. */
@@ -569,7 +569,13 @@ export function inboxVideoMarkWords(mark: InboxVideoMark): string {
   if (mark.shape === "pin") return `pinned ${percent(mark.x)} from the left, ${percent(mark.y)} from the top`;
   const xs = mark.points.filter((_, i) => i % 2 === 0);
   const ys = mark.points.filter((_, i) => i % 2 === 1);
-  return `a line drawn ${percent(Math.min(...xs))} to ${percent(Math.max(...xs))} from the left, ${percent(Math.min(...ys))} to ${percent(Math.max(...ys))} from the top`;
+  return `${isInboxVideoArea(mark) ? "an area marked" : "a line drawn"} ${percent(Math.min(...xs))} to ${percent(Math.max(...xs))} from the left, ${percent(Math.min(...ys))} to ${percent(Math.max(...ys))} from the top`;
+}
+
+/** A path that is the closed outline of an upright rectangle: the area a drag marks in the large viewer. */
+function isInboxVideoArea(mark: { points: number[] }): boolean {
+  const p = mark.points;
+  return p.length === 10 && p[0] === p[8] && p[1] === p[9] && p[1] === p[3] && p[2] === p[4] && p[5] === p[7] && p[6] === p[0];
 }
 
 /** A video's length and frame size as its header gave them: "7:41 · 1920 × 1080"; a recording's length, "1:23" (empty when nothing parsed). */

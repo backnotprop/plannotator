@@ -5,6 +5,7 @@ import type { InboxQuestion } from '@plannotator/core/inbox-types';
 import type { QuestionAnswer } from '@plannotator/core/question-block';
 import { InboxHeldError, inboxApi } from '../../api';
 import { withSavedQuestions, type HeldThread } from '../apply/record';
+import { picksWait } from '../heard';
 import { inboxKeys } from '../keys';
 import { changeThread } from '../queries/thread';
 
@@ -136,6 +137,12 @@ export function pickSaveOptions(client: QueryClient) {
       keepSavedQuestions(client, save.messageId, result.questions);
     },
   };
+}
+
+/** A pick of this question (`message/key`) has not reached its computer yet: pressed, being saved, or held for it. */
+export function pickOnItsWay(client: QueryClient, mark: string): boolean {
+  const saving = client.getMutationCache().findAll({ mutationKey: inboxKeys.pickSave(), status: 'pending' }).map((m) => m.state.variables as PickSave | undefined);
+  return pressesOf(client).has(mark) || saving.some((save) => save && `${save.messageId}/${save.key}` === mark) || picksWait(mark.split('/')[0]!);
 }
 
 export function usePickSave() {

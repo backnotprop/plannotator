@@ -4,3 +4,4 @@ export { VideoTimeline, type VideoTimelineProps } from './VideoTimeline';
 export { filmTime, playStretch, seekFilm, showsItsMoment, togglePlay } from './film';
 export { FRAMES_MAX_BYTES, framesHeldBytes } from './frames';
 export type { FilmComment, FilmDraft } from './types';
+export { captureVideoFrame, frameAt, momentOf } from './frameGrab';

@@ -60,7 +60,7 @@ function rowOf(id: string, subject: string, extra: Partial<InboxListRow> = {}): 
 const FLAKY = rowOf('msg_FLAKY', 'Flaky login test on CI', { section: 'waiting', questions: { open: 1, picked: 0, stopped: false, holds_up: [] } as unknown as InboxListRow['questions'] });
 const RATE = rowOf('msg_RATE', 'Rate limit for the public API');
 const SEARCH = rowOf('msg_SEARCH', 'Search index rebuild');
-const BILLING = rowOf('msg_BILLING', 'Billing migration cutover', { priority: { at: NOW } as unknown as InboxListRow['priority'] });
+const BILLING = rowOf('msg_BILLING', 'Billing migration cutover');
 const OLD = rowOf('msg_OLD', 'Cookie domains in staging', { section: 'quiet', unread: false, unseen: 0, resolved_at: NOW, read_at: NOW });
 /** Live rows, in the list's order (one per 100 px down the list); OLD is the Archived group's, under them. */
 const LIVE = [FLAKY, RATE, SEARCH, BILLING];
@@ -129,7 +129,7 @@ function bulk(): BulkWrites {
     say: () => {},
     warnSetAside: async () => warnGoesOn,
     restoreSnooze: async () => {},
-    restorePriority: async () => {},
+    sortPriority: () => {},
     leave: { leave: () => null, done: () => {}, back: () => {}, closeOpen: () => {} },
     closeThread: () => {},
     openThread: () => {},

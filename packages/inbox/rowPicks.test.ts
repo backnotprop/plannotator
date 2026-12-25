@@ -72,12 +72,6 @@ describe('bulkTargets', () => {
     expect(bulkTargets(rows, 'star', r).map((x) => x.thread_id)).toEqual(['a']);
     expect(bulkTargets(rows, 'unstar', r).map((x) => x.thread_id)).toEqual(['b']);
   });
-  test('Priority: Add on the rows out of it, Remove on the rows in it, neither where the machine does not take it', () => {
-    const rows = [row('a'), row('b', { priority: { at: '2026-11-01T00:00:00.000Z', person: true } as InboxListRow['priority'] }), row('c')];
-    const r = rules({ prioritizes: (x) => x.thread_id !== 'c' });
-    expect(bulkTargets(rows, 'priority-add', r).map((x) => x.thread_id)).toEqual(['a']);
-    expect(bulkTargets(rows, 'priority-remove', r).map((x) => x.thread_id)).toEqual(['b']);
-  });
   test('Hide takes only the rows with open PRs not hidden (never an archived one, nor a linked machine\'s, which carries none)', () => {
     const rows = [row('a', { hide_pulls: ['github.com/o/r#1'] }), row('b'), row('c', { hide_pulls: ['github.com/o/r#2'], resolved_at: '2026-11-01T00:00:00.000Z' }), row('d', { hide_pulls: [] })];
     expect(bulkTargets(rows, 'hide-pulls', rules()).map((x) => x.thread_id)).toEqual(['a']);

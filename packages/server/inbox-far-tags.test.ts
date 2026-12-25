@@ -61,6 +61,7 @@ function studio(peers: PeerLink[]) {
   const held: { machine: string; route: string; body: Record<string, unknown> }[] = [];
   const keys = new Set<string>();
   const sentAs: FarReplyInput[] = [];
+  const arrived: string[] = [];
   const far = createInboxFarTags({
     store,
     now: () => clock.at,
@@ -92,8 +93,9 @@ function studio(peers: PeerLink[]) {
       return { text: "Sent.", structured: { message_id: sent.message.id, thread_id: sent.message.thread_id } };
     },
     ownSession: (session) => session === "ses_live_here",
+    arrived: (message) => void arrived.push(message.id),
   });
-  return { store, project, asked, far, held, sentAs };
+  return { store, project, asked, far, held, sentAs, arrived };
 }
 
 describe("the @ list on the thread's computer", () => {
@@ -370,6 +372,16 @@ describe("the tagged agent's answer, written on the thread's computer", () => {
     laptopWakes.receive(STUDIO, held.at(-1)!.body, url);
     expect(laptopWakes.pendingFor(FAR).map((w) => w.reply_id)).toEqual([first.id]);
   });
+});
+
+test("a message taken back while its agent's computer was away, and taken there already: said once when that computer reports it", () => {
+  const { store, project, far, arrived } = studio([]);
+  const theirs = store.sendMessage({ project_id: project.id, author: { kind: "agent", host: "claude-code", session: FAR, name: null, machine: LAPTOP, machine_name: "Laptop" }, body: "The PR is up.", wakes: true }).message;
+  const tell = (body: string) => store.tellAsCoordinator(theirs.thread_id, { body, to: { host: "claude-code", session: FAR }, coordinator_note: { coordinator: "coo_1", name: "Desk", host: "pi", kind: "tell" } })!;
+  const [kept, back] = [tell("Rename the flag."), tell("Bump the version.")];
+  store.takeBackAsCoordinator(back.id, "coo_1");
+  for (const message of [kept, back, back]) far.delivered(LAPTOP, { reply_id: message.id, id: message.id, session: FAR });
+  expect(arrived).toEqual([back.id]);
 });
 
 test("a reply too big to send to the agent's computer stays owed when a later one is delivered there", async () => {

@@ -149,6 +149,17 @@ export { BoatNotLinked };
  */
 export const boatStartLasts = (error: unknown): boolean => error instanceof BoatNotLinked || boatUnlinked(error);
 
+// Both are tried again by the clock too: the words never say that only the person's press goes on.
+export const BOAT_KEY_REFUSED = "boat no longer accepts your key. Replace it in Settings → Cloud agents.";
+export const BOAT_NO_CREDIT = "boat has no credit left. Add money or start a plan on boat.dev.";
+
+/** Why a start on boat failed, as its line says it. A 402 is also a member's cap in an organization, so only boat's own code for no credit is said as that. */
+export const boatStartWords = (error: unknown): string => {
+  if (error instanceof BoatError && error.status === 401) return BOAT_KEY_REFUSED;
+  if (error instanceof BoatError && error.status === 402 && error.code === "billing_required") return BOAT_NO_CREDIT;
+  return error instanceof Error ? error.message : String(error);
+};
+
 export function createLaunchBoat(options: {
   calls: BoatCalls;
   fleet: BoatFleet;

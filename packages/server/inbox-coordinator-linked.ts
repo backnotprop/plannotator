@@ -13,7 +13,9 @@
  *   the computers linked to it (`createLinkedComputers`), what its "Looks after" ticks.
  * - `op: "run"`: one command (`start`, `tell`, `steps`, `stop`, `restart`, `close`, `answer`, `plan`), run by that Inbox's own
  *   coordinator code (`createCoordinatorRun`, `createCoordinatorAnswer`) on its own threads: its trust, its sign-ins, its
- *   launch switch, its words. `pass-up` and `take-back` write only the coordinator's record, so they stay with it.
+ *   launch switch, its words. `pass-up` writes only the coordinator's record, so it stays with it, as
+ *   does `take-back` of one. `take-back` of a message it sent (`message`) is done there; with `thread` it only lists
+ *   those its agent has not had.
  * - `op: "command"`: someone there reads a coordinator that lives here (`--of`, inbox-coordinator-named.ts), answered by
  *   this Inbox's own commands' route. Reading needs no pass and reaches any of this computer's coordinators. An agent
  *   there that acts on one (`acts`, with `by`) carries a pass, as `run` does.
@@ -47,13 +49,14 @@ import { InboxError } from "@plannotator/shared/inbox/schema";
 import type { InboxCoordinatorStore } from "./inbox-coordinators";
 import { answeredLine, type CoordinatorAnswerAsk } from "./inbox-coordinator-answer";
 import type { CoordinatorRunAsk } from "./inbox-coordinator-run";
+import type { CoordinatorUnread } from "./inbox-coordinator-unread";
 import { SUBAGENT_ENDS_PER_THREAD, subagentEndOf, type SubagentEnds, type SubagentEndsCursor } from "./inbox-subagent-ends";
 import type { InboxSubagentEnd } from "./inbox-subagents";
 
 export const COORDINATOR_LINKED_ROUTE = "coordinator-linked";
 
 /** The commands that act on a thread where its agent runs. */
-export const LINKED_VERBS = ["steps", "start", "tell", "stop", "restart", "close", "answer", "plan"] as const;
+export const LINKED_VERBS = ["steps", "start", "tell", "stop", "restart", "close", "answer", "plan", "take-back"] as const;
 export type LinkedVerb = (typeof LINKED_VERBS)[number];
 /** How long the asker waits for one answer (inbox-machines.ts `askCoordinatorLinked`), and so how long a pass is good. */
 export const COORDINATOR_LINKED_WAIT_MS = 25_000;
@@ -127,6 +130,7 @@ export interface LinkedDoorDeps {
   /** Its `answer` and `plan` over `store`. */
   answer: (store: InboxCoordinatorStore, host: string | null) => (ask: CoordinatorAnswerAsk, c: InboxCoordinator) => Promise<{ text: string; json: Record<string, unknown> }>;
   threadOfMessage: (messageId: string) => string | null;
+  unread?: Pick<CoordinatorUnread, "takeBack" | "waitingHere">;
   checklists: CoordinatorSteps;
   readings: (threadIds: readonly string[]) => Map<string, LinkedThreadReading>;
   /** A coordinator of this computer read for someone on that one, or acted on by an agent there (inbox-coordinator-agent.ts `fromLinked`). */
@@ -204,7 +208,7 @@ export function createLinkedCoordinatorDoor(deps: LinkedDoorDeps) {
       const pass = randomUUID();
       passes.set(pass, { machine, until: now() + COORDINATOR_LINKED_WAIT_MS });
       // `only`: a start here keeps to the ticked projects it carries. A build that does not say so is never sent one.
-      return { pass, only: true, steps: true };
+      return { pass, only: true, steps: true, takeBack: !!deps.unread };
     }
     if (body.op === "cancel") {
       // One already being done stays: it came in time.
@@ -273,6 +277,12 @@ export function createLinkedCoordinatorDoor(deps: LinkedDoorDeps) {
     if (!(LINKED_VERBS as readonly unknown[]).includes(body.verb)) throw bad("verb", `one of ${LINKED_VERBS.join(", ")}.`);
     // A restart, and words for a stopped agent: the commands refuse those themselves, as on this computer (`mayWake`).
     if (body.verb === "start" && !deps.launchOn()) throw launchOff();
+    if (body.verb === "take-back") {
+      const message = textOr(body.message);
+      const threadId = message ? deps.threadOfMessage(message) : textOr(body.thread);
+      if (!deps.unread || !mine(threadId)) throw new InboxError("message_not_found", `${message ?? body.thread ?? "That"} is not in a thread this coordinator started there.`);
+      return message ? { ...deps.unread.takeBack(message, who.id) } : { json: { thread: threadId, waiting: deps.unread.waitingHere(threadId, who.id) } };
+    }
     if (body.verb === "answer" || body.verb === "plan") {
       const ask: CoordinatorAnswerAsk = { verb: body.verb };
       for (const field of ["question", "why", "words", "message", "comments"] as const) if (typeof body[field] === "string") ask[field] = body[field] as string;
@@ -507,8 +517,34 @@ export function createLinkedAnswers(deps: {
   nameOf: (machine: string) => string | null;
   host: (c: InboxCoordinator) => string | null;
   ask: LinkedReadingsDeps["ask"];
+  /** Whether a message is on this computer. */
+  isHere?: (messageId: string) => boolean;
 }) {
+  /** A message it sent on a linked computer: where it is may be unknown here (its thread is done and read no more), so each of its computers is asked. */
+  const takeBackThere = async (item: string, c: InboxCoordinator): Promise<{ text: string; json: Record<string, unknown> } | null> => {
+    if (questionParts(item) || !deps.isHere || deps.isHere(item) || c.managed.some((m) => m.passed_up?.some((p) => p.id === item || p.id.startsWith(`${item}/`)))) return null;
+    const threadId = deps.readings.threadOfMessage(item);
+    const known = threadId ? c.managed.find((m) => m.thread_id === threadId && m.machine)?.machine : undefined;
+    let failed: unknown = null;
+    for (const machine of known ? [known] : new Set(c.managed.flatMap((m) => (m.machine ? [m.machine] : [])))) {
+      try {
+        const answer = await deps.ask(machine, { op: "run", coordinator: { id: c.id, name: c.name ?? null, host: deps.host(c) }, verb: "take-back", message: item });
+        await deps.readings.refresh(c.id);
+        return { text: `On ${deps.nameOf(machine) ?? "the linked computer"}: ${typeof answer.text === "string" ? answer.text : "Done."}`, json: (answer.json ?? {}) as Record<string, unknown> };
+      } catch (error) {
+        if (!(error instanceof InboxError)) throw error;
+        if (error.code === "agent_has_it" || error.code === "cannot_take_back") throw error;
+        if (error.code !== "message_not_found") failed = error;
+      }
+    }
+    if (failed) throw failed;
+    return null;
+  };
   return async (ask: CoordinatorAnswerAsk, c: InboxCoordinator): Promise<{ text: string; json: Record<string, unknown> }> => {
+    if (ask.verb === "take-back") {
+      const there = await takeBackThere(ask.item!, c);
+      if (there) return there;
+    }
     const message = ask.verb === "plan" ? ask.message : ask.verb === "answer" ? questionParts(ask.question ?? "")?.message : undefined;
     const threadId = message ? deps.readings.threadOfMessage(message) : null;
     const entry = threadId ? c.managed.find((m) => m.thread_id === threadId && m.machine && isLiveEntry(m)) : undefined;

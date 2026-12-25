@@ -44,7 +44,7 @@ import { writeAgentFileAtomic } from "./agent-files";
 import { closeChildInput, writeToChild } from "./child-input";
 import { powerShellLiteral } from "./inbox-launch-windows";
 import { RESTART_WORDS } from "./inbox-coordinator-stop";
-import { boatStartLasts, type BoatSeat } from "./inbox-launch-boat";
+import { boatStartLasts, boatStartWords, type BoatSeat } from "./inbox-launch-boat";
 import { CLAUDE_PLAN_LIMIT } from "./inbox-launch-claude";
 import { CLAUDE_NAME, claudePermissionTerms } from "./inbox-launch-claude-permission";
 import type { LaunchChild, LaunchHost, LaunchHostContext, LaunchHostDelivery, LaunchHostPermissions, LaunchHostResult, LaunchLive, LaunchPermissionContext, LaunchTurnError, LaunchTurnText } from "./inbox-launch-host";
@@ -662,7 +662,10 @@ export function createClaudeBoatLaunchHost(ctx: LaunchHostContext) {
       if (check && (await stillRefused(seat))) return { ok: false, text: SIGN_IN_STILL_REFUSED, later: true };
       child = await seat.spawn(claudeBoatArgv(launch, session, resume, seat, ctx.config().model ?? null));
     } catch (error) {
-      return { ok: false, text: error instanceof Error ? error.message : String(error), later: true, ...(boatStartLasts(error) ? { code: "lasting" as const } : {}) };
+      const said = error instanceof Error ? error.message : String(error);
+      const text = boatStartWords(error);
+      if (text !== said) ctx.startLog(launch.id, said);
+      return { ok: false, text, later: true, ...(boatStartLasts(error) ? { code: "lasting" as const } : {}) };
     }
     const p: ClaudeProcess = { ...newProcess(launch.id, session, child), polls: was?.polls ?? 0, taken: was?.taken ?? 0, tookId: was?.tookId ?? null, tookAt: was?.tookAt ?? null, run: (was?.run ?? 0) + 1, idleSince: Date.now(), ...(refused.length > 0 ? { unanswered: refused } : {}), ...(missing?.length ? { missing } : {}) };
     procs.set(session, p);

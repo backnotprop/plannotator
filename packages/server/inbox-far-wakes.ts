@@ -34,6 +34,8 @@ export interface FarWake {
   host: string | null;
   command: InboxReplyCommand;
   received_at: string;
+  /** When its words were written, by the thread's computer. Absent: from an older one. */
+  written_at?: string;
   delivered_at: string | null;
   /** Taken back on the thread's computer before the session took it. */
   withdrawn?: true;
@@ -177,7 +179,7 @@ export function createInboxFarWakes(options: { dataDir: string; now?: () => Date
   };
 
   /** `POST far-wake` from `machine` (its token said so): kept once per reply and session. */
-  const receive = (machine: string, body: Record<string, unknown>, threadUrl: (threadId: string) => string): { kept: boolean } => {
+  const receive = (machine: string, body: Record<string, unknown>, threadUrl: (threadId: string) => string): { kept: boolean; had?: true } => {
     if (!MACHINE_ID.test(machine)) throw new InboxError("validation_error", "machine: an ibx_ id.");
     const { reply_id, thread_id, session, host: said } = body;
     if (!isInboxId("msg", reply_id) || !isInboxId("msg", thread_id)) throw new InboxError("validation_error", "reply_id and thread_id: message ids.", { field: "reply_id" });
@@ -189,13 +191,13 @@ export function createInboxFarWakes(options: { dataDir: string; now?: () => Date
     // Taken back on the thread's computer before the session took it: it is not handed.
     if (body.withdrawn === true) {
       if (known && !known.delivered_at) save({ ...known, delivered_at: now().toISOString(), withdrawn: true });
-      return { kept: false };
+      return { kept: false, ...(known?.delivered_at && !known.withdrawn ? { had: true as const } : {}) };
     }
     const command = farWakeCommand(body.command, { reply_id, thread_id }, threadUrl(thread_id));
     if (!command) throw new InboxError("validation_error", "command: a reply's wake.", { field: "command" });
     // The same wake again (a retried push) is kept once; a newer one before the session took it (Send now) replaces it.
     if (known && (known.delivered_at || body.replaces !== true)) return { kept: false };
-    save({ v: 1, machine, reply_id, thread_id, session, host, command, received_at: known?.received_at ?? now().toISOString(), delivered_at: null });
+    save({ v: 1, machine, reply_id, thread_id, session, host, command, received_at: known?.received_at ?? now().toISOString(), ...(typeof body.written_at === "string" && Number.isFinite(Date.parse(body.written_at)) ? { written_at: body.written_at } : {}), delivered_at: null });
     sessions.note(session, host);
     for (const listener of listeners) listener(session);
     return { kept: true };

@@ -47,7 +47,7 @@ describe('bulkToast', () => {
   test('every write made: the count, with Undo by the caller', () => {
     expect(bulkToast('archive', [made('a'), made('b'), made('c')])).toEqual({ icon: 'archive', lead: 'Archived 3 threads', phoneLead: 'Archived 3' });
     expect(bulkToast('read', [made('a')])!.lead).toBe('Marked 1 thread read');
-    expect(bulkToast('priority-remove', [made('a'), made('b')])!.lead).toBe('Removed 2 threads from Priority');
+    expect(bulkToast('priority-remove', [made('a'), made('b')])!.lead).toBe('Cleared the ranking of 2 threads');
   });
   test('a snooze names its time; writes held for an away machine say when they apply', () => {
     const copy = bulkToast('snooze', [made('a'), made('b', 'Mac mini')], 'Sat 8:00 AM');
@@ -90,10 +90,7 @@ describe('one Undo', () => {
         restored.push(`snooze ${id} ${snoozed ? 'on' : 'off'}`);
         if (id === 'b') throw held('Mac mini');
       },
-      restorePriority: async (id: string, priority: unknown) => {
-        restored.push(`priority ${id} ${priority ? 'on' : 'off'}`);
-        if (id === 'b') throw held('Mac mini');
-      },
+      sortPriority: () => void restored.push('sorted'),
       leave: { leave: () => null, done: () => {}, back: () => {}, closeOpen: () => {} },
       closeThread: () => {},
       openThread: () => {},
@@ -102,7 +99,24 @@ describe('one Undo', () => {
   }
   const flush = () => new Promise((done) => setTimeout(done, 10));
 
-  test('an Archive’s Undo unarchives only what was archived, held ones too, and brings back their snooze and Priority', async () => {
+  test('Clear their ranking sorts Priority again, and so does its Undo, each thread as it was', async () => {
+    const { toasts, restored, bulk } = harness();
+    const calls: unknown[] = [];
+    const real = inboxApi.priority;
+    inboxApi.priority = (async (id: string, change: unknown) => (calls.push([id, change]), restored.push('written'), { before: { at: null, off_at: null } })) as typeof inboxApi.priority;
+    try {
+      await bulk.clearRanking([row('a'), row('d')] as unknown as InboxListRow[]);
+      expect(restored).toEqual(['written', 'written', 'sorted']);
+      toasts[0]!.onUndo!();
+      await flush();
+      expect(restored).toEqual(['written', 'written', 'sorted', 'written', 'written', 'sorted']);
+      expect(calls.slice(2)).toEqual(['a', 'd'].map((id) => [id, { restore: { at: null, off_at: null } }]));
+    } finally {
+      inboxApi.priority = real;
+    }
+  });
+
+  test('an Archive’s Undo unarchives only what was archived, held ones too, and brings back their snooze', async () => {
     const { toasts, restored, bulk } = harness();
     const calls: string[] = [];
     const real = inboxApi.resolve;
@@ -115,17 +129,17 @@ describe('one Undo', () => {
     }) as typeof inboxApi.resolve;
     try {
       const rows = [
-        { ...row('a'), snoozed: { until: '2099-01-01T00:00:00.000Z', at: '2026-11-01T00:00:00.000Z' }, priority: { at: '2026-11-01T00:00:00.000Z' } },
-        { ...row('b'), snoozed: { until: '2099-01-01T00:00:00.000Z', at: '2026-11-01T00:00:00.000Z' }, priority: { at: '2026-11-01T00:00:00.000Z' } },
-        { ...row('c'), priority: { at: '2026-11-01T00:00:00.000Z' } },
+        { ...row('a'), snoozed: { until: '2099-01-01T00:00:00.000Z', at: '2026-11-01T00:00:00.000Z' } },
+        { ...row('b'), snoozed: { until: '2099-01-01T00:00:00.000Z', at: '2026-11-01T00:00:00.000Z' } },
+        row('c'),
       ] as unknown as InboxListRow[];
       await bulk.archive(rows);
       expect(toasts).toHaveLength(1);
       toasts[0]!.onUndo!();
       await flush();
       expect(calls.filter((c) => c.startsWith('unarchive')).sort()).toEqual(['unarchive a', 'unarchive b']);
-      // b's unarchive was held: its snooze and Priority are still asked for, in order, after it.
-      expect(restored.sort()).toEqual(['priority a on', 'priority b on', 'snooze a on', 'snooze b on']);
+      // b's unarchive was held: its snooze is still asked for, after it.
+      expect(restored.sort()).toEqual(['snooze a on', 'snooze b on']);
     } finally {
       inboxApi.resolve = real;
     }
@@ -251,7 +265,7 @@ describe('Mark all as read and the picks’ Mark read read each thread as it is 
       say: (text: string) => void state.said.push(text),
       warnSetAside: async (count: unknown) => (state.asked.push(count), true),
       restoreSnooze: async () => {},
-      restorePriority: async () => {},
+      sortPriority: () => {},
       leave: archiveLeave({ shownRef, setShown, armSlide: () => {}, leaving: new Set(), routeRef: { current: {} }, closeThread: () => {}, panesBeside: () => false }),
       closeThread: () => {},
       openThread: () => {},

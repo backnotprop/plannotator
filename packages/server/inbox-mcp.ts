@@ -42,7 +42,7 @@ import { withAntigravityLink, type AntigravityLinkNeeded } from "./inbox-mcp-ant
 import { bodyShowsLocalImages, captureInboxInlineImages, INBOX_INLINE_IMAGES_MAX, type InlineImageFailure } from "@plannotator/shared/inbox/inline-images";
 import { inboxMessageImageRefsInOrder, inboxMessageRemoteImageRefsInOrder } from "@plannotator/shared/inbox/message-images";
 import { inboxInlineMediaKind } from "@plannotator/core/inbox-inline-media";
-import { MEDIA_NOT_SHOWN_MAX, mediaNotShown, mediaNotShownText, type MediaNotShown } from "./inbox-media-not-shown";
+import { MEDIA_NOT_SHOWN_MAX, lookAtMedia, mediaNotShownText, type MediaNotShown } from "./inbox-media-not-shown";
 import { LINKS_NOT_FOUND_MAX, linksNotFound, linksNotFoundText, type InboxSendLinkPulls, type LinkNotFound } from "./inbox-links-not-found";
 import { SEND_WARNINGS_MAX, pagesNotShown, pagesNotShownText, questionMediaNotShown, questionMediaNotShownText, unaskedFileQuestionsText, type PageNotShown, type QuestionMediaNotShown } from "./inbox-send-warnings";
 import { questionsWithoutPictureChoices } from "./inbox-picture-choices";
@@ -713,7 +713,7 @@ export type AgentSendInput = {
   look?: unknown;
   look_name?: unknown;
   answered_in_reply?: { question: string; reply?: string; quote?: string }[];
-  /** send_message only: mark (`true`) or unmark (`false`) the thread in the person's Priority, or the agent's item in the ranking (inbox-mcp-priority.ts). */
+  /** send_message only: the agent's item in the Priority ranking, or `false` to take it back (inbox-mcp-priority.ts). */
   priority?: boolean | InboxPriorityItemInput;
   agent_session?: string;
   agent_name?: string;
@@ -1078,6 +1078,7 @@ export async function sendAgentMessage(
   const fromBytes = uploaded && uploaded.pictures.size > 0 ? [...uploaded.pictures.keys()] : null;
   // A session on another computer (inbox-far-send.ts) or a cloud agent (noLocalReads): only the pictures it sent as bytes, never a path on this disk.
   const farAuthor = input.agent_machine ?? context.farAuthor, sealed = !!farAuthor || cloud;
+  const { notShown: notPlayed, filmSizes } = cloud ? { notShown: [], filmSizes: [] } : await lookAtMedia(input.body, { root: project.root, base: basePath });
   const captured = !first && (sealed ? !!fromBytes : bodyShowsLocalImages(input.body))
     ? await captureInboxInlineImages(store.dir, {
         body: input.body,
@@ -1125,6 +1126,7 @@ export async function sendAgentMessage(
       attachments,
       ...(attachmentQuestions.length > 0 ? { attachment_questions: attachmentQuestions } : {}),
       inline_images: captured?.images,
+      ...(!sealed && filmSizes.length > 0 ? { film_sizes: filmSizes } : {}),
       ...(prototypes.liveSites.length > 0 ? { live_sites: prototypes.liveSites } : {}),
       ...(pictureIt ? { picture_it: pictureIt } : {}),
       guide: guide ?? null,
@@ -1159,7 +1161,6 @@ export async function sendAgentMessage(
   const markedDone = result.done ?? [];
   const markedAnswered = result.answered_in_reply ?? [];
   const notShown = imagesNotShown(input.body, captured?.failures ?? []);
-  const notPlayed = cloud ? [] : await mediaNotShown(input.body, { root: project.root, base: basePath });
   // Links to a file that opens nothing in the window (a session on another computer names its own disk, a cloud agent none here: not checked).
   // The message is already stored: a check that fails is left out, never an error for a sent message.
   const notFound = sealed ? [] : await linksNotFound(store, message, undefined, context.linkPulls).catch(() => []);

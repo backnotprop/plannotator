@@ -26,6 +26,8 @@ const shown = new Set<ShownFiles>();
 const placesOf = (threadId: string) => [...shown].filter((place) => place.threadId === threadId);
 /** The thread's files and comments as this window has them, or null when nothing here shows them. */
 export const shownThreadFiles = (threadId: string): AttachmentsModel | null => placesOf(threadId).map((place) => place.model()).find((model) => model !== null) ?? null;
+/** A place here has new files or comments of its thread (`shownThreadFiles`). */
+export const shownFilesChanged: Signal = createSignal();
 /** Something a read could find moved: a file or image (it may have changed on disk), a comment waiting for a Send. Not read yet: yes. */
 const canMove = (model: AttachmentsModel | null): boolean =>
   model === null || model.attachments.length > 0 || (model.inline_images?.length ?? 0) > 0 || model.annotations.length > 0;
@@ -118,6 +120,7 @@ export function useThreadAttachments(threadId: string, revision: unknown, again:
     };
   }, [signal, load]);
   useEffect(() => threadFilesStale.subscribe(() => void load()), [load]);
+  useEffect(() => shownFilesChanged.emit(), [model]);
   useEffect(() => {
     const place: ShownFiles = {
       threadId,

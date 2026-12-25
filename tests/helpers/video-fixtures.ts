@@ -38,17 +38,20 @@ function mvhd(timescale: number, duration: number, version: 0 | 1): Buffer {
   return fullBox("mvhd", version, times, u32(0x00010000), Buffer.from([1, 0]), Buffer.alloc(10), MATRIX, Buffer.alloc(24), u32(2));
 }
 
-function tkhd(id: number, width: number, height: number, version: 0 | 1): Buffer {
+/** A quarter turn, as a phone held upright writes it. */
+const TURNED = Buffer.concat([u32(0), u32(0x00010000), u32(0), u32(0xffff0000), u32(0), u32(0), u32(0), u32(0), u32(0x40000000)]);
+
+function tkhd(id: number, width: number, height: number, version: 0 | 1, turned = false): Buffer {
   const times = version === 1 ? Buffer.concat([u64(0), u64(0), u32(id), u32(0), u64(0)]) : Buffer.concat([u32(0), u32(0), u32(id), u32(0), u32(0)]);
-  return fullBox("tkhd", version, times, Buffer.alloc(8), Buffer.alloc(2), Buffer.alloc(2), Buffer.alloc(2), Buffer.alloc(2), MATRIX, u32(width * 65536), u32(height * 65536));
+  return fullBox("tkhd", version, times, Buffer.alloc(8), Buffer.alloc(2), Buffer.alloc(2), Buffer.alloc(2), Buffer.alloc(2), turned ? TURNED : MATRIX, u32(width * 65536), u32(height * 65536));
 }
 
 function hdlr(handler: string): Buffer {
   return fullBox("hdlr", 0, u32(0), Buffer.from(handler, "latin1"), Buffer.alloc(12), Buffer.from("\0"));
 }
 
-function trak(id: number, handler: "vide" | "soun", width: number, height: number, version: 0 | 1): Buffer {
-  return box("trak", tkhd(id, handler === "vide" ? width : 0, handler === "vide" ? height : 0, version), box("mdia", hdlr(handler)));
+function trak(id: number, handler: "vide" | "soun", width: number, height: number, version: 0 | 1, turned: boolean): Buffer {
+  return box("trak", tkhd(id, handler === "vide" ? width : 0, handler === "vide" ? height : 0, version, turned), box("mdia", hdlr(handler)));
 }
 
 export interface Mp4Options {
@@ -66,6 +69,8 @@ export interface Mp4Options {
   /** Write the `mdat` with a 64-bit size. */
   largeMdat?: boolean;
   version?: 0 | 1;
+  /** Stored on its side, shown a quarter turned. */
+  turned?: boolean;
   /** Tracks: an audio track first, then the video one; `["soun"]` makes an audio-only file. */
   tracks?: ("vide" | "soun")[];
 }
@@ -83,10 +88,11 @@ export function mp4(options: Mp4Options = {}): Buffer {
     mdatBytes = 4096,
     largeMdat = false,
     version = 0,
+    turned = false,
     tracks = ["soun", "vide"],
   } = options;
   const ftyp = box("ftyp", Buffer.from(major, "latin1"), u32(0x200), ...compatible.map((brand) => Buffer.from(brand, "latin1")));
-  const moov = box("moov", mvhd(timescale, Math.round(duration * timescale), version), ...tracks.map((handler, i) => trak(i + 1, handler, width, height, version)));
+  const moov = box("moov", mvhd(timescale, Math.round(duration * timescale), version), ...tracks.map((handler, i) => trak(i + 1, handler, width, height, version, turned)));
   const payload = Buffer.alloc(mdatBytes, 0x5a);
   const mdat = largeMdat ? Buffer.concat([u32(1), Buffer.from("mdat"), u64(16 + mdatBytes), payload]) : box("mdat", payload);
   return Buffer.concat(moovAtEnd ? [ftyp, mdat, moov] : [ftyp, moov, mdat]);

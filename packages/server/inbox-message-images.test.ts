@@ -4,7 +4,7 @@
  * the agent and real `fetch` for the window.
  */
 import { afterEach, beforeEach, expect, test } from "bun:test";
-import { chmodSync, mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync, truncateSync, writeFileSync } from "node:fs";
+import { chmodSync, copyFileSync, mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync, truncateSync, writeFileSync } from "node:fs";
 import { createHash } from "node:crypto";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -634,6 +634,17 @@ test("a sound or a video the message shows serves by Range from the same route a
   writeFileSync(join(project, "other.wav"), wav);
   expect((await image(server, id, "other.wav")).status).toBe(403);
   expect((await image(server, id, ".walkthrough/voice.wav", { "Sec-Fetch-Site": "cross-site" })).status).toBe(403);
+});
+
+// Regresses: a video grows under the reader the first time a thread opens, before its file is captured.
+test("a message says the size of the video its text plays from the moment it is sent", async () => {
+  const { project, dataDir } = world();
+  copyFileSync(join(import.meta.dir, "../review-editor/assets/edit-mode-demo.webm"), join(project, "demo.webm"));
+  const server = await start(dataDir);
+  const client = await agent(server);
+  const { structured } = await sendResult(client, { project_path: project, body: "![demo](demo.webm)" });
+  const answer = (await (await fetch(`http://127.0.0.1:${server.port}/api/inbox/threads/${structured.thread_id}`)).json()) as { thread: { messages: { film_sizes?: unknown }[] } };
+  expect(answer.thread.messages[0]!.film_sizes).toEqual([{ ref: "demo.webm", width: 1100, height: 700 }]);
 });
 
 test("send_message says which sounds and videos will not play, by the route's own rules, and names a remote video once", async () => {
