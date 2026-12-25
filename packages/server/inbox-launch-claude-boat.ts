@@ -61,6 +61,8 @@ export const CLAUDE_BOAT_MCP_SERVER = "plannotator";
 const ALLOWED = [`mcp__${CLAUDE_BOAT_MCP_SERVER}`, "Read(~/.plannotator/files/**)"];
 /** How long a start waits for the process to fail at once (a flag refused, a session id taken) before it is started. */
 const START_SETTLE_MS = 300;
+/** The same for one whose last process found no conversation there, after that wait: so its next is known to have failed. */
+const LOST_SETTLE_MS = 15_000;
 const STOP_MS = 5_000;
 /** The times one message wakes or starts an agent that does not last until it has it. */
 const WAKES = 2;
@@ -642,13 +644,16 @@ export function createClaudeBoatLaunchHost(ctx: LaunchHostContext) {
     let child: LaunchChild;
     let missing: string[] | undefined;
     let refused: string[] = [];
+    let filled = false;
     const was = procs.get(session);
+    const lostBefore = NO_CONVERSATION.test(was?.stderr ?? "");
     try {
       const seat = await ctx.boat.open(launch);
+      filled = seat.filled;
       refused = resume ? refusedItems(launch.id, was) : [];
       if (refused.length > 0) {
         // Claude Code itself said there is none: its first message was refused before one was kept.
-        if (NO_CONVERSATION.test(was?.stderr ?? "")) resume = false;
+        if (lostBefore) resume = false;
         const has = resume ? ((await asks(seat, ["sh", "-c", HAS_MESSAGES, "sh", session, ...refused])) ?? "").trim().split("\n") : ["ok"];
         if (has.at(-1) === "ok") missing = refused.filter((id) => !has.includes(id));
       }
@@ -664,11 +669,11 @@ export function createClaudeBoatLaunchHost(ctx: LaunchHostContext) {
     procs.set(session, p);
     follow(p);
     // A refusal comes at once (a flag, a session id in use, no such session to resume).
-    const code = await Promise.race([p.ended, Bun.sleep(START_SETTLE_MS).then(() => null)]);
+    const code = await Promise.race([p.ended, Bun.sleep(resume && lostBefore ? LOST_SETTLE_MS : START_SETTLE_MS).then(() => null)]);
     if (code !== null) {
       if (resume && NO_CONVERSATION.test(p.stderr) && refusedItems(launch.id, p).length > 0) return spawnClaude(launch, session, true, check);
       const said = p.stderr.trim().split("\n").filter(Boolean).at(-1)?.slice(0, 300);
-      return { ok: false, text: said || `claude exited with code ${code}.`, ...(NO_CONVERSATION.test(p.stderr) || signInRefused(p.stderr) ? { lasting: true as const } : {}) };
+      return { ok: false, text: said || `claude exited with code ${code}.`, ...(NO_CONVERSATION.test(p.stderr) && (filled || lostBefore) ? { lasting: true as const } : {}) };
     }
     ctx.startLog(launch.id, `claude -p (stream-json) on boat, ${resume ? "resumed" : "new"} session ${session}${launch.model ? `, model ${launch.model}` : ""}${launch.effort ? `, effort ${launch.effort}` : ""}`);
     return { ok: true, p };

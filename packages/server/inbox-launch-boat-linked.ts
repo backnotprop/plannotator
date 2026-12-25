@@ -60,12 +60,13 @@ export interface LinkedLaunchBoat {
 }
 
 const LOOK_MS = 30_000;
+const KEY_AGAIN_MS = [5_000, 30_000, 60_000, 300_000];
 /** How long one of its requests may take: past it, the look is over and a later one asks again. */
 const LOOK_WAIT_MS = 15_000;
 
 export function linkedLaunchBoat(options: {
   dataDir: string;
-  /** The linked key, null when none (`cloudAccounts.keyOf("boat")`): read at each new start, never sent anywhere but boat. */
+  /** The linked key, null when none (`cloudAccounts.keyOf("boat")`): read at each new start, never sent anywhere but boat. Rejects when its store does not answer (a locked Keychain): that says nothing of the account. */
   keyOf: () => Promise<string | null>;
   fetch: BoatFetch;
   /** Tests: the fake boat's stream server. */
@@ -101,6 +102,7 @@ export function linkedLaunchBoat(options: {
   /** Each launch's own, once it opened (or is opening) there. */
   const of = new Map<string, Made>();
   let making: Promise<Made | null> | null = null;
+  let closed = false;
   /** Each launch's last open, while this Inbox runs: one entry per launch, gone with it. */
   const seated = new Map<string, number | "seating">();
 
@@ -148,8 +150,7 @@ export function linkedLaunchBoat(options: {
     // Two starts at once read the key once.
     making ??= options
       .keyOf()
-      .catch(() => null)
-      .then((key) => (key ? make(key) : (unlinked(), null)))
+      .then((key) => (key ? make(key) : null))
       .finally(() => (making = null));
     return making;
   };
@@ -165,13 +166,27 @@ export function linkedLaunchBoat(options: {
   const keptMachine = (launchId: string): string | null => kept(launchId)?.machine ?? null;
   /** The launch's own, else the one for the key linked now, when that key's account has its machine (a new key of the same account does). */
   const onAccount = async (launchId: string): Promise<Made | null> => {
-    const one = await current();
-    if (one && of.get(launchId) === one) return one;
+    const own = of.get(launchId);
+    const mine = own && !dropped.has(own.key) ? own : null;
+    const one = (await current().catch((error) => mine ?? Promise.reject(error))) ?? mine;
+    if (one && own === one) return one;
     const place = kept(launchId);
     if (!one || !place?.machine || !place.key || place.key === boatKeyMark(one.key)) return one;
     const there = await options.fetch(`https://boat.dev/api/v1/sandboxes/${place.machine}`, { method: "GET", headers: { Authorization: `Bearer ${one.key}` } });
     if (there.status === 404) throw new BoatNotLinked(BOAT_OTHER_ACCOUNT);
     return one;
+  };
+  /** A turn still runs there: a store that does not answer (locked until the person signs in) is asked until it does. */
+  const onAccountInTime = async (launchId: string): Promise<Made | null> => {
+    for (let tries = 0; !closed; tries++) {
+      try {
+        await current();
+        break;
+      } catch {
+        await (options.wait ?? Bun.sleep)(KEY_AGAIN_MS[Math.min(tries, KEY_AGAIN_MS.length - 1)]!);
+      }
+    }
+    return onAccount(launchId);
   };
   /** The turns an earlier Inbox left running that are being reached now. */
   const attaching = new Set<string>();
@@ -203,7 +218,7 @@ export function linkedLaunchBoat(options: {
     async attach(launch) {
       attaching.add(launch.id);
       try {
-        const one = await onAccount(launch.id);
+        const one = await onAccountInTime(launch.id);
         if (!one) throw new BoatNotLinked(BOAT_NOT_LINKED_START);
         of.set(launch.id, one);
         return await one.boat.attach(launch);
@@ -316,6 +331,7 @@ export function linkedLaunchBoat(options: {
     },
     unlinked,
     close() {
+      closed = true;
       options.landing?.close();
       for (const one of made.values()) one.close();
       made.clear();

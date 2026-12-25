@@ -5,7 +5,7 @@
  * conversation's comparison is in inbox-launch-boat.test.ts.
  */
 import { afterEach, expect, test } from "bun:test";
-import { readFileSync, realpathSync, renameSync, writeFileSync } from "node:fs";
+import { readFileSync, realpathSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { INBOX_PERMISSION_DENY, inboxPermissionDenyMessage } from "@plannotator/core/inbox-permission";
 import { answerCard, claudeWorld, pressStop, threadOf, until, type ClaudeWorld } from "../../tests/helpers/fake-claude-stream";
@@ -1015,6 +1015,31 @@ test("an archived thread's agent is not tried by the clock; unarchived, it goes 
   w.store.resolveThread(first.id, false);
   await until("delivered", () => (w.look(), !!delivered(w, first.id, "Are you there?")));
   expect(timesTold(w, "Are you there?")).toBe(1);
+}, 90_000);
+
+test("no conversation there: believed at once where boat said the home was filled, else only at the second failure in a row", async () => {
+  for (const filled of [true, false]) {
+    let ahead = 0;
+    const w = await claudeWorld({ onBoat: true, cleanup: push, now: () => Date.now() + ahead });
+    const first = w.begin();
+    await answered(w, first.id, 1);
+    await idle(w, first.id);
+    const [id, machine] = [...w.boat.machines][0]!;
+    // A boat that says nothing of the home.
+    if (!filled) Object.defineProperty(machine, "hydrated", { get: () => undefined, set: () => {} });
+    w.boat.sleepLost(id);
+    rmSync(join(machine.home, ".fake-claude", sessionOf(w, first.id)));
+    await Bun.sleep(300);
+    ahead += 5 * 60_000;
+    reply(w, first.id, "Are you there?");
+    await until("the failure", async () => (w.look(), (await runOf(w, first.id))?.state === "failed"));
+    const tried = startsOn(w, "--resume").length;
+    for (let i = 0; i < 4; i++) {
+      ahead += 2 * 60 * 60_000;
+      for (let j = 0; j < 40; j++) w.look(), await Bun.sleep(30);
+    }
+    expect(startsOn(w, "--resume").length - tried).toBe(filled ? 0 : 1);
+  }
 }, 90_000);
 
 test("the person's Stop holds an agent whose start failed: it is not tried again", async () => {

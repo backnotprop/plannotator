@@ -14,6 +14,7 @@ import { afterAll, beforeAll, describe, expect, test, setDefaultTimeout } from "
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { INBOX_RUN_START_GRACE_MS } from "@plannotator/core/inbox-run-line";
 import { INBOX_BRIDGE_POLL_PATH } from "@plannotator/shared/inbox/connection";
 import { InboxStore } from "@plannotator/shared/inbox/store";
 import type { TailscaleRunner } from "@plannotator/shared/tailscale";
@@ -567,6 +568,26 @@ describe("starting Codex on boat, on a sandboxed Inbox with the fake boat linked
       expect((await windowPost(studio, "/api/inbox/launch/settings", { start_in: "inbox" })).status).toBe(200);
     }
   }, 60_000);
+
+  test("a message written while the switch is off starts nothing, and goes in by itself once it is on again", async () => {
+    const sent = await windowPost(studio, "/api/inbox/messages", send(project.id, "Before OFF1", { start_in: "boat" }));
+    const { thread_id } = (await sent.json()) as Json;
+    await answered(thread_id, "Before OFF1");
+    const machine = JSON.parse(readFileSync(join(studio.data, "inbox", "launch", launchOf(thread_id).id, "boat.json"), "utf8")).machine as string;
+    // A reply starts it again only past the minute its own start had.
+    await Bun.sleep(INBOX_RUN_START_GRACE_MS + 1_000);
+    switchOn = false;
+    try {
+      boat.sleepLost(machine);
+      await waitFor("nothing is open to boat", () => boat.openStreams() === 0, 40_000);
+      expect((await windowPost(studio, `/api/inbox/messages/${thread_id}/reply`, { words: "While off OFF2", idempotency_key: "off-2" })).status).toBe(200);
+      await waitFor("its line says so", async () => (await getJson(studio, `/api/inbox/threads/${thread_id}`)).run?.state === "failed", 20_000);
+      expect(boat.machines.get(machine)!.state).toBe("archived");
+    } finally {
+      switchOn = true;
+    }
+    await waitFor("it went in", () => fake.turnTexts().some((text) => text.includes("OFF2")), 30_000);
+  }, 180_000);
 
   // A machine whose thread is gone costs the person money and no window shows it.
   describe("a deleted thread leaves no machine on the account", () => {

@@ -100,6 +100,8 @@ export type BoatLaunch = Pick<InboxLaunchRecord, "id" | "agent" | "folder" | "bo
 export interface BoatSeat {
   /** The Inbox's MCP server for the agent's config; null: none. */
   inbox: BoatInbox | null;
+  /** Its home is known to be whole: a new machine's, or boat said it was filled. Else what is missing there may still come. */
+  filled: boolean;
   /** The agent's process, in the launch's folder there, used as a local child. One at a time. */
   spawn(argv: readonly string[], env?: Record<string, string>): Promise<LaunchChild>;
 }
@@ -141,8 +143,11 @@ export interface LaunchBoat {
 
 export { BoatNotLinked };
 
-/** A start on boat that fails the same way until the person does something: no account or another one, its key refused, its credit gone. */
-export const boatStartLasts = (error: unknown): boolean => error instanceof BoatNotLinked || boatUnlinked(error) || (error instanceof BoatError && (error.status === 401 || error.status === 402));
+/**
+ * A start on boat no try by the clock can mend: no account, or another one. Everything else passes when in doubt, boat
+ * refusing the key or the credit too: a try it refuses starts no machine and costs nothing.
+ */
+export const boatStartLasts = (error: unknown): boolean => error instanceof BoatNotLinked || boatUnlinked(error);
 
 export const BOAT_KEY_REFUSED = "boat no longer accepts your key. Replace it in Settings → Cloud agents, then try again.";
 export const BOAT_NO_CREDIT = "boat has no credit left. Add money or start a plan on boat.dev, then try again.";
@@ -388,6 +393,7 @@ export function createLaunchBoat(options: {
     const inbox = tools ? await tools.ready(place, launch) : null;
     return {
       inbox,
+      filled: fleet.filled(machine),
       spawn: async (argv, env) => {
         // A new process has no background work yet; one the old process held ends here, whenever that one's end is heard.
         unhold(launch.id);

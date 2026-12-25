@@ -7445,9 +7445,16 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
     return { signature, agents, presence: live.presenceSignature(), alerts: syncSection("timer:delivery:alerts", () => store.listDeliveryAlerts()), labels: `${live.labelVersion()}#${cardReposVersion}` };
   };
   const liveStateText = (state: ReturnType<typeof liveState>) => Object.values(state).join("\n");
+  let cloudWasOn = cloudAgentsOn();
   const deliveryWatch = setInterval(() => syncSection("timer:delivery", () => {
     // Launched threads: respawn a stopped session someone wrote to; read the CLI only while a window watches.
-    syncSection("timer:delivery:launch-sweep", () => launch.sweep(deliveryListeners.size > 0));
+    syncSection("timer:delivery:launch-sweep", () => {
+      // The switch has no event of its own (config.json, or an env): what waited for boat goes on as after linking it.
+      const on = cloudAgentsOn();
+      if (on && !cloudWasOn && cloudAccounts.isLinked("boat")) boatBack();
+      cloudWasOn = on;
+      launch.sweep(deliveryListeners.size > 0);
+    });
     syncSection("timer:delivery:sessions-off", () => sessionsOff.check());
     syncSection("timer:delivery:cards", () => store.returnUnsentCards((root) => launch.notStarted(root), (session) => launch.stoppedAt(session)));
     syncSection("timer:delivery:cards-given", () => {
@@ -7668,7 +7675,12 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
   const launchBoat = linkedLaunchBoat({
     dataDir,
     // A turn an earlier Inbox left running is taken up as the launches are made, before the accounts are.
-    keyOf: () => cloudReady.promise.then(() => cloudAccounts.keyOf("boat")),
+    keyOf: async () => {
+      await cloudReady.promise;
+      const key = await cloudAccounts.keyOf("boat");
+      if (key === null && cloudAccounts.isLinked("boat")) throw new Error("boat: your key could not be read on this computer.");
+      return key;
+    },
     fetch: (url, init) => cloudAccounts.fetch(url, init),
     ...(options.boatOrigin ? { origin: options.boatOrigin } : {}),
     ...(options.boatHome ? { home: options.boatHome } : {}),
@@ -7856,8 +7868,9 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
   // A machine an earlier run of this Inbox still owed boat (a create with no answer, a delete not taken), and one whose
   // thread went while no account was linked: deleted now.
   const settleBoat = () => void launchBoat.settleLeft().then(() => launch.boatIsLinked());
+  const boatBack = () => (launch.boatLinkedNow(), settleBoat());
   const cloudAccounts = createCloudAccounts({
-    onLinked: (provider) => (provider === "boat" ? (launch.boatLinkedNow(), settleBoat()) : void launch.threadsGone()),
+    onLinked: (provider) => (provider === "boat" ? boatBack() : void launch.threadsGone()),
     onUnlinked: (provider) => {
       if (provider === "boat") launchBoat.unlinked();
     },
