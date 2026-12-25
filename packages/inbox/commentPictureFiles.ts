@@ -8,7 +8,7 @@ export function commentPictureUrl(path: string): string | null {
   return picture ? inboxUrl(`/uploads/${picture.upload_id}/image`, undefined, machineOf(picture.upload_id)) : null;
 }
 
-/** A picture in a question's answer: its pending upload's bytes, or once sent the reply's attachment it became. */
+/** A picture in a question's answer or a comment: its pending upload's bytes, or once sent the reply's attachment it became. */
 export function answerPictureUrl(path: string): string | null {
   const [id] = path.split('/');
   return id && isInboxAttachmentId(id) ? attachmentUrl(id, '/image') : commentPictureUrl(path);

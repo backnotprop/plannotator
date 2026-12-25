@@ -326,6 +326,8 @@ export const KEY_BRIDGE_SOURCE = `function(win,doc,post){
     }
     return (win.getSelection&&win.getSelection().toString())||"";
   }
+  // A cut or a paste is its own undo step: setting the selection ends the browser's open typing step.
+  function ownStep(){var el=doc.activeElement;if(el&&el.setSelectionRange&&el.selectionStart!=null)el.setSelectionRange(el.selectionStart,el.selectionEnd);}
   win.addEventListener("message",function(e){var d=e.data;if(d&&d.type==="plannotator-clipboard-data"){var cb=readPending[d.id];if(cb){delete readPending[d.id];cb(d.text||"");}}});
   win.addEventListener("keydown",function(e){
     var k=(e.key||"").toLowerCase();
@@ -335,13 +337,13 @@ export const KEY_BRIDGE_SOURCE = `function(win,doc,post){
         if(sel){
           e.preventDefault();
           write(sel);
-          if(k==="x")doc.execCommand("delete");
+          if(k==="x"){ownStep();doc.execCommand("delete");ownStep();}
         }
         return;
       }
       if(k==="v"){
         e.preventDefault();
-        read().then(function(text){if(text)doc.execCommand("insertText",false,text);});
+        read().then(function(text){if(text){ownStep();doc.execCommand("insertText",false,text);ownStep();}});
         return;
       }
       if(k==="a"){
