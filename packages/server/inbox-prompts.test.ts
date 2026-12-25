@@ -10,7 +10,14 @@ import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSy
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { InboxPromptsSettings } from "@plannotator/core/inbox-types";
-import { INBOX_BRO_LINE, INBOX_REMINDER_MAX_CHARS, INBOX_REMINDER_TEXT, INBOX_REMINDER_TEXT_NO_WAKE } from "@plannotator/shared/inbox/connection";
+import {
+  INBOX_BACKGROUND_PROMPT_DEFAULT,
+  INBOX_BACKGROUND_PROMPT_MAX,
+  INBOX_BRO_LINE,
+  INBOX_REMINDER_MAX_CHARS,
+  INBOX_REMINDER_TEXT,
+  INBOX_REMINDER_TEXT_NO_WAKE,
+} from "@plannotator/shared/inbox/connection";
 import { INBOX_WRITING_STYLE_MAX } from "@plannotator/shared/inbox/writing-style";
 import { DEFAULT_PLAN_APPROVED_PROMPT, DEFAULT_REVIEW_DENIED_SUFFIX } from "@plannotator/shared/prompts";
 import { startInboxServer, type InboxServer } from "./inbox";
@@ -398,5 +405,44 @@ describe("Settings → Prompts", () => {
     const next = await instructions("codex-mcp-client");
     expect(next).toContain("Keep messages short.");
     expect(next).not.toContain("Ask me before you delete any file.");
+  });
+
+  test("background sessions prompt: default until set, custom saved, blank turns it off, null resets, over cap refused", async () => {
+    const { server, onDisk } = await world({ displayName: "Ann" });
+    const ok = (response: Response) => {
+      expect(response.status).toBe(200);
+      return response.json() as Promise<{ prompts: InboxPromptsSettings }>;
+    };
+    expect((await read(server)).background_prompt).toEqual({
+      text: INBOX_BACKGROUND_PROMPT_DEFAULT,
+      own: false,
+      default: INBOX_BACKGROUND_PROMPT_DEFAULT,
+      max: INBOX_BACKGROUND_PROMPT_MAX,
+    });
+    const custom = "Inbox only; end with 'Sent to Inbox'.";
+    const saved = await ok(await post(server, { serverSession: server.serverSession, prompts: { background_prompt: custom } }));
+    expect(saved.prompts.background_prompt).toEqual({
+      text: custom,
+      own: true,
+      default: INBOX_BACKGROUND_PROMPT_DEFAULT,
+      max: INBOX_BACKGROUND_PROMPT_MAX,
+    });
+    expect(onDisk().inboxBackgroundPrompt).toBe(custom);
+    await ok(await post(server, { serverSession: server.serverSession, prompts: { background_prompt: "   " } }));
+    expect([onDisk().inboxBackgroundPrompt, (await read(server)).background_prompt!.text]).toEqual(["", ""]);
+    const over = await post(server, {
+      serverSession: server.serverSession,
+      prompts: { background_prompt: "x".repeat(INBOX_BACKGROUND_PROMPT_MAX + 1) },
+    });
+    expect(over.status).toBe(422);
+    expect(onDisk().inboxBackgroundPrompt).toBe("");
+    await ok(await post(server, { serverSession: server.serverSession, prompts: { background_prompt: null } }));
+    expect("inboxBackgroundPrompt" in onDisk()).toBe(false);
+    expect((await read(server)).background_prompt).toEqual({
+      text: INBOX_BACKGROUND_PROMPT_DEFAULT,
+      own: false,
+      default: INBOX_BACKGROUND_PROMPT_DEFAULT,
+      max: INBOX_BACKGROUND_PROMPT_MAX,
+    });
   });
 });

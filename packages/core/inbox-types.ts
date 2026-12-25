@@ -5839,6 +5839,11 @@ export interface InboxPromptsSettings {
    * an older Inbox.
    */
   writing_style?: { text: string; own: boolean; default: string; max: number };
+  /**
+   * Prompt for background sessions only (config.json `inboxBackgroundPrompt`): `text` the text in effect ('' off),
+   * `own` whether the person chose it, `default` Plannotator's default text, `max` the cap. Absent from an older Inbox.
+   */
+  background_prompt?: { text: string; own: boolean; default: string; max: number };
 }
 
 /** Who saved a rule: the rule's text as the lists hold it, the saving session, its agent host, and when (ISO). */
@@ -5878,6 +5883,8 @@ export interface InboxPromptsChange {
   guide?: string | null;
   /** How agents write to you: a string sets it ('' or blank: off), null goes back to the default. */
   writing_style?: string | null;
+  /** Prompt for background sessions only: a string sets it ('' or blank: off), null goes back to the default. */
+  background_prompt?: string | null;
 }
 
 /** Who turns a voice clip into text: Codex's ChatGPT login, an OpenAI API key, or the person's own server. */

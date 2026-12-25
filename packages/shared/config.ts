@@ -674,6 +674,12 @@ export interface PlannotatorConfig {
    */
   inboxWritingStyle?: string;
   /**
+   * Prompt for background sessions only (Settings -> Prompts; issue #6131): added to the Inbox reminder only when
+   * the session runs in the background (for example `claude --bg`). An empty string is off; unset uses the default.
+   * Written by `POST /api/inbox/settings` `{ prompts: { background_prompt } }`, read on session start.
+   */
+  inboxBackgroundPrompt?: string;
+  /**
    * Agent status (owner, 2026-11-18; off by default): the status mark on every agent's icon in the Inbox (working,
    * waiting on you in the Inbox or in the agent; no idle mark). Off or unset: only agents in a Rex pane
    * carry one, as before. Written by Settings → General → Appearance and the list's ⋮ menu

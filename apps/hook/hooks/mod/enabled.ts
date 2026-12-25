@@ -16,7 +16,7 @@
  * may import only its own files); `enabled.test.ts` keeps the two in step.
  */
 
-import { inboxAgentWords, inboxNoteHoldsRules, inboxReminderCustomText, inboxReminderRulesText, type InboxAgentWords } from './inbox-contract'
+import { inboxAgentWords, inboxBackgroundPromptOfConfigText, inboxNoteHoldsRules, inboxReminderCustomText, inboxReminderRulesText, type InboxAgentWords } from './inbox-contract'
 
 /** The env override: true/false, or undefined when it does not decide (unset, empty, unrecognized). */
 export function parseClaudeModEnv(value: string | undefined): boolean | undefined {
@@ -247,6 +247,15 @@ export function resolveInboxReminderRules(configText: string | null | undefined)
   } catch {
     return null
   }
+}
+
+/**
+ * The prompt added only when a session runs in the background (for example `claude --bg`, issue #6131):
+ * returns null when the person cleared it to turn it off, else the custom or default text.
+ */
+export function resolveInboxBackgroundPrompt(configText: string | null | undefined): string | null {
+  const text = inboxBackgroundPromptOfConfigText(configText)
+  return text === '' ? null : text
 }
 
 /**
