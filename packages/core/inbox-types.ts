@@ -3395,6 +3395,8 @@ export interface InboxThread {
    * again on each of its records, as before).
    */
   project: InboxProject & { repo?: InboxProjectRepo | null; repo_known?: true; root_shown?: string };
+  /** The window's read only: the repo of its project, or of a project a message was written from, is not known yet (its folder has not answered). */
+  repos_pending?: true;
   subject: string | null;
   /** The thread's name, or null for an unnamed thread. */
   thread_name: string | null;

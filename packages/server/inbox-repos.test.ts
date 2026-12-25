@@ -268,3 +268,45 @@ test("the cache answers without waiting, dedupes a running resolve, and refreshe
   await cache.refresh("/r");
   expect(cache.get("/r")).toEqual({ display: "acme/two", host: "github.com" });
 });
+
+test("a folder that does not answer never holds up a thread, nor the Send that brings it back; its repos come once the folder answers", async () => {
+  const root = tempRoot();
+  const home = join(root, "home");
+  const project = gitProject(root, "tide", "git@github.com:acme/tide.git");
+  const other = gitProject(join(home, "Documents"), "harbor", "git@github.com:acme/harbor.git");
+  let answer = () => {};
+  const folder = new Promise<void>((done) => (answer = done));
+  const server = await startInboxServer({ dataDir: join(root, "data"), folderGate: { home, probe: () => ({ answered: folder, kill: () => {} }) } });
+  servers.push(server);
+  const at = `http://127.0.0.1:${server.port}`;
+  const { message } = server.store.sendMessage({
+    project_id: server.store.ensureProject({ name: "tide", root: project }).id,
+    author: { kind: "agent", host: "claude-code", session: "ses-tide", name: null },
+    body: "Fixed in #7.",
+    from_project: { name: "harbor", root: other },
+  } as never);
+  type Read = { repos_pending?: true; project: { repo?: InboxProjectRepo | null }; messages: { from_project?: { repo?: InboxProjectRepo | null } | null }[] };
+  const quick = async <T>(ask: () => Promise<Response>): Promise<T> => {
+    const started = performance.now();
+    const body = (await (await ask()).json()) as T;
+    // A folder has 3 s to answer: the read must not wait for it.
+    expect(performance.now() - started).toBeLessThan(1_000);
+    return body;
+  };
+  const read = async () => {
+    const { thread } = await quick<{ thread: Read }>(() => fetch(`${at}/api/inbox/threads/${message.id}`));
+    return [thread.repos_pending, thread.project.repo, thread.messages[0]!.from_project?.repo];
+  };
+  expect((await read())[0]).toBe(true);
+  // Its own project is not in that folder: only the one the message was written from still waits.
+  const tide = { display: "acme/tide", host: "github.com" };
+  for (let i = 0; i < 100 && !(await read())[1]; i++) await Bun.sleep(30);
+  expect(await read()).toEqual([true, tide, undefined]);
+  const sent = await quick<{ thread_read?: { thread: Read } }>(() =>
+    fetch(`${at}/api/inbox/messages/${message.id}/reply`, { method: "POST", headers: { "Content-Type": "application/json", Origin: at }, body: JSON.stringify({ serverSession: server.serverSession, idempotency_key: "go-on", words: "Go on.", with_thread: true }) }));
+  expect(sent.thread_read?.thread.repos_pending).toBe(true);
+
+  answer();
+  for (let i = 0; i < 100 && (await read())[0]; i++) await Bun.sleep(30);
+  expect(await read()).toEqual([undefined, tide, { display: "acme/harbor", host: "github.com" }]);
+});
