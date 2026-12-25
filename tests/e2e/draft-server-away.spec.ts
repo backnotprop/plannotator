@@ -107,12 +107,19 @@ async function open(browser: Browser, url: string): Promise<Page> {
   return page;
 }
 
-async function comment(page: Page, words: string): Promise<void> {
-  const inReview = page.locator('[data-add-general-comment]').first();
+/** Code review keeps its comments in a panel; the other two have the button on the document. */
+async function commentButton(page: Page) {
   const button = page.getByTitle('Add global comment', { exact: true }).first();
-  if (!(await button.isVisible())) await page.locator('button[data-review-panel-toggle]').first().click();
-  await button.click();
-  if (await inReview.count()) {
+  const panel = page.locator('button[data-review-panel-toggle]').first();
+  await expect(button.or(panel).first()).toBeVisible();
+  if (!(await button.isVisible())) await panel.click();
+  await expect(button).toBeVisible();
+  return button;
+}
+
+async function comment(page: Page, words: string): Promise<void> {
+  await (await commentButton(page)).click();
+  if (await page.locator('[data-add-general-comment]').count()) {
     await page.getByPlaceholder('Add a global comment...').fill(words);
     await page.locator('[data-general-comment-add]').click();
   } else {
@@ -129,6 +136,7 @@ const draft = async (page: Page) => (await page.request.get(new URL('/api/draft'
 async function restored(page: Page, words: string[]): Promise<void> {
   await expect(page.getByText('Draft Recovered')).toBeVisible();
   await page.getByRole('button', { name: 'Restore' }).click();
+  await commentButton(page);
   for (const each of words) await expect(page.getByText(each).first()).toBeVisible();
 }
 
@@ -217,6 +225,9 @@ for (const reload of [false, true]) {
       await at.start();
       if (reload) {
         await page.goto(at.url);
+        const offer = page.getByRole('button', { name: 'Restore' });
+        await page.waitForTimeout(2_000);
+        if (await offer.isVisible()) await offer.click();
         await notes();
         for (const words of ['On the notes before', 'On the notes while away']) await expect(page.getByText(words).first()).toBeVisible();
       }
