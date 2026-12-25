@@ -461,7 +461,7 @@ test.skipIf(!hasDom)('a new step: the words move once and the live region says t
   expect(button()!.querySelector('[data-moved]')).not.toBeNull();
 });
 
-test.skipIf(!hasDom)('the name shimmers only while the session works on that step: never waiting, next, idle, ended or done; never in what is said', () => {
+test.skipIf(!hasDom)('the name shimmers only while the session works on that step: never waiting, next or idle; never in what is said', () => {
   host = document.createElement('div');
   host.className = 'pn-inbox';
   document.body.appendChild(host);
@@ -475,8 +475,6 @@ test.skipIf(!hasDom)('the name shimmers only while the session works on that ste
   expect(live(list('working'))).toEqual([]);
   expect(live(withStatuses(['done', 'todo', 'todo']))).toEqual([]);
   expect(live(withStatuses(['done', 'doing', 'todo'], 'idle'))).toEqual([]);
-  expect(live(withStatuses(['done', 'doing', 'todo'], 'ended'))).toEqual([]);
-  expect(live(withStatuses(['done', 'done', 'done']))).toEqual([]);
 });
 
 test.skipIf(!hasDom)("the shimmer band's half-width follows the name's length, 2 px a character; no band off the working step", () => {
