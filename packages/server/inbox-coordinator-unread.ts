@@ -1,128 +1,88 @@
 /**
- * A coordinator's words its agent has not had yet (docs/agent-guides/inbox-coordinator.md, "Words not read yet"): taken
- * back on request, and ended with the thread when it is marked done, so nothing of it starts that agent days later. Only
- * a coordinator's `tell`: the person's own replies always arrive. For a thread on a linked computer that computer does
- * both (`take-back` of its door).
+ * A coordinator's messages their agent has not had (docs/agent-guides/inbox-coordinator.md, "Words not read yet"): named
+ * when their thread is marked done, and taken back on request. Never ended by themselves: a `tell` may carry the
+ * person's own words, and nothing marks those. For a thread on a linked computer that computer answers (`take-back` of
+ * its door).
  */
 import type { InboxMessage } from "@plannotator/core/inbox-types";
 import type { InboxCoordinator, InboxCoordinatorThread } from "@plannotator/shared/inbox/coordinator-types";
 import { InboxError } from "@plannotator/shared/inbox/schema";
-import { isLiveEntry } from "@plannotator/shared/inbox/coordinator";
 
-const ids = (list: readonly string[]) => list.join(", ");
-const it = (list: readonly string[]) => (list.length === 1 ? "it" : "they");
+export interface UnreadTell {
+  id: string;
+  at: string;
+}
+
+const when = (iso: string) => `${iso.slice(0, 16).replace("T", " ")} UTC`;
 
 /** Agent-facing words. */
 export const COORDINATOR_UNREAD_WORDS = {
-  tookBack: (id: string) => `Took back ${id}. Its agent had not got it and never will.`,
-  already: (id: string) => `${id} was taken back already. Its agent never got it.`,
-  ended: (list: readonly string[]) => `Its agent had not got ${ids(list)} yet, so ${it(list)} ended with the thread and will not reach it.`,
-  going: (list: readonly string[]) => `${ids(list)} ${list.length === 1 ? "is" : "are"} being handed to its agent right now.`,
-  away: (computer: string) => `${computer} is away: what its agent there has not got yet ends when ${computer} is back.`,
-  older: (computer: string) => `Plannotator on ${computer} is too old to end what its agent there has not got yet, so that can still reach it.`,
-  endedLate: (thread: string, list: readonly string[]) => `${thread} is done, and its agent never got ${ids(list)} from you: ${it(list)} ended with the thread and will not reach it. Nothing to do, unless it still matters: then send it again.`,
+  tookBack: (id: string) => `Took back ${id} before it was delivered. Its agent will not be handed it.`,
+  /** The agent runs on a computer that is away: what it took there is not known here. */
+  tookBackAway: (id: string, computer: string, told: boolean) => `Took back ${id} here, but its agent runs on ${computer}, which is away: the agent may already have it.${told ? ` If so, you are told once ${computer} is back.` : ""}`,
+  already: (id: string) => `${id} was taken back already.`,
+  waiting: (list: readonly UnreadTell[]) =>
+    `Still waiting for its agent, and delivered when it runs again: ${list.map((one) => `${one.id} (written ${when(one.at)})`).join(", ")}. If one no longer applies, take it back: plannotator inbox coordinator take-back <message>.`,
+  mayHave: (computer: string) => `Its agent runs on ${computer}, which is away: it may already have what is listed.`,
+  notKnown: (computer: string, why: "away" | "older" | "refused") =>
+    `${why === "away" ? `${computer} is away` : why === "older" ? `Plannotator on ${computer} is too old to say` : `${computer} did not say`}${why === "older" ? "" : ", so it is not known"} which of your messages still wait for its agent. Any that do can still arrive.`,
+  /** To the coordinator, in its chat. */
+  arrived: (id: string, thread: string) => `The agent in ${thread} had already got ${id} when you took it back: its computer was away and says so now. If it no longer applies, tell the agent.`,
 };
-
-export interface CoordinatorUnreadStore {
-  message: (id: string) => InboxMessage | null;
-  takeBackAsCoordinator: (messageId: string, coordinator: string) => InboxMessage;
-  /** This coordinator's tells there that no agent has: ended now. `going`: being handed over at this moment. */
-  endCoordinatorTells: (threadId: string, coordinator: string) => { ended: string[]; going: string[] };
-}
 
 export type CoordinatorUnread = ReturnType<typeof createCoordinatorUnread>;
 
 export function createCoordinatorUnread(deps: {
-  store: CoordinatorUnreadStore;
-  list: () => readonly InboxCoordinator[];
-  /** Keeps with a done entry that its computer has still to end what waits there. */
-  owe: (coordinator: string, threadId: string, owed: boolean) => void;
-  ask: (machine: string, c: InboxCoordinator, body: { thread?: string; message?: string }) => Promise<Record<string, unknown>>;
-  online: (machine: string) => boolean;
+  store: {
+    message: (id: string) => InboxMessage | null;
+    takeBackAsCoordinator: (messageId: string, coordinator: string) => InboxMessage;
+    coordinatorWaiting: (threadId: string, coordinator: string) => UnreadTell[];
+  };
+  coordinator: (id: string) => InboxCoordinator | null;
+  ask: (machine: string, c: InboxCoordinator, body: { thread: string }) => Promise<Record<string, unknown>>;
+  /** The computer the message's agent runs on, by name, when it is another one and is away now. */
+  awayOf: (message: InboxMessage) => string | null;
   nameOf: (machine: string) => string;
   /** Tells the coordinator, in its chat. */
   tell: (c: InboxCoordinator, body: string) => void;
 }) {
   const W = COORDINATOR_UNREAD_WORDS;
-  /** Being handed over when their thread was done: a hand-over that fails leaves them waiting again. */
-  const going = new Map<string, { coordinator: string; thread: string }>();
-  let started = false;
-  const asking = new Set<string>();
-
-  const here = (thread: string, coordinator: string) => {
-    const said = deps.store.endCoordinatorTells(thread, coordinator);
-    const key = `${coordinator} ${thread}`;
-    if (said.going.length) going.set(key, { coordinator, thread });
-    else going.delete(key);
-    return said;
-  };
-  const listOf = (value: unknown) => (Array.isArray(value) ? value.filter((one): one is string => typeof one === "string") : []);
-  const there = async (c: InboxCoordinator, machine: string, thread: string) => {
+  const waitingIn = async (c: InboxCoordinator, machine: string, thread: string): Promise<UnreadTell[]> => {
     const json = ((await deps.ask(machine, c, { thread })).json ?? {}) as Record<string, unknown>;
-    return { ended: listOf(json.ended), going: listOf(json.going) };
+    if (!Array.isArray(json.waiting)) throw new InboxError("validation_error", "No list came back.");
+    return json.waiting.filter((one): one is UnreadTell => typeof one?.id === "string" && typeof one.at === "string");
   };
-  const stillDone = (coordinator: string, thread: string) => {
-    const c = deps.list().find((one) => one.id === coordinator);
-    return c && !c.managed.some((m) => m.thread_id === thread && isLiveEntry(m)) ? c : null;
-  };
-  const isTooOld = (error: unknown) => error instanceof InboxError && error.code === "machine_needs_update";
 
   return {
-    /** For this Inbox's own door: a linked computer's coordinator marked the thread done. */
-    endHere: here,
+    /** For this Inbox's own door. */
+    waitingHere: deps.store.coordinatorWaiting,
     takeBack(messageId: string, coordinator: string): { text: string; json: Record<string, unknown> } {
       const was = deps.store.message(messageId)?.taken_back_at;
       const message = deps.store.takeBackAsCoordinator(messageId, coordinator);
-      return { text: was ? W.already(messageId) : W.tookBack(messageId), json: { thread: message.thread_id, taken_back: [messageId] } };
+      const away = was ? null : deps.awayOf(message);
+      return {
+        text: was ? W.already(messageId) : away ? W.tookBackAway(messageId, away, deps.coordinator(coordinator) !== null) : W.tookBack(messageId),
+        json: { thread: message.thread_id, taken_back: [messageId], ...(away ? { may_have_it: true } : {}) },
+      };
     },
     /** The thread was just marked done: what the answer adds. */
     async done(c: InboxCoordinator, entry: Pick<InboxCoordinatorThread, "thread_id" | "machine">): Promise<{ text: string; json: Record<string, unknown> }> {
-      let said: { ended: string[]; going: string[] };
+      let waiting: UnreadTell[];
       try {
-        said = entry.machine ? await there(c, entry.machine, entry.thread_id) : here(entry.thread_id, c.id);
+        waiting = entry.machine ? await waitingIn(c, entry.machine, entry.thread_id) : deps.store.coordinatorWaiting(entry.thread_id, c.id);
       } catch (error) {
         if (!entry.machine || !(error instanceof InboxError)) throw error;
-        const computer = deps.nameOf(entry.machine);
-        if (isTooOld(error)) return { text: W.older(computer), json: {} };
-        if (error.code !== "machine_offline") return { text: "", json: {} };
-        deps.owe(c.id, entry.thread_id, true);
-        return { text: W.away(computer), json: {} };
+        return { text: W.notKnown(deps.nameOf(entry.machine), error.code === "machine_offline" ? "away" : error.code === "machine_needs_update" ? "older" : "refused"), json: { waiting: null } };
       }
-      const text = [said.ended.length ? W.ended(said.ended) : "", said.going.length ? W.going(said.going) : ""].filter(Boolean).join(" ");
-      return { text, json: said.ended.length ? { ended: said.ended } : {} };
+      if (!waiting.length) return { text: "", json: {} };
+      const first = entry.machine ? null : deps.store.message(waiting[0]!.id);
+      const away = first && deps.awayOf(first);
+      return { text: [W.waiting(waiting), away ? W.mayHave(away) : ""].filter(Boolean).join(" "), json: { waiting, ...(away ? { may_have_it: true } : {}) } };
     },
-    /** Looked at with the delivery timer: what waits again after its thread was done, and what a computer that was away owes. */
-    sweep(): void {
-      const late = (c: InboxCoordinator, thread: string, ended: readonly string[]) => {
-        if (ended.length) deps.tell(c, W.endedLate(thread, ended));
-      };
-      if (!started) {
-        started = true;
-        for (const c of deps.list()) for (const m of c.managed) if (m.done_at && !m.released_at && !m.machine && stillDone(c.id, m.thread_id)) late(c, m.thread_id, here(m.thread_id, c.id).ended);
-      }
-      for (const [key, one] of going) {
-        const linked = !deps.list().some((c) => c.id === one.coordinator);
-        const c = stillDone(one.coordinator, one.thread);
-        if (!linked && !c) going.delete(key);
-        else {
-          const { ended } = here(one.thread, one.coordinator);
-          if (c) late(c, one.thread, ended);
-        }
-      }
-      for (const c of deps.list())
-        for (const m of c.managed) {
-          const key = `${c.id} ${m.thread_id}`;
-          if (!m.tells_owed || !m.machine || asking.has(key) || !deps.online(m.machine)) continue;
-          asking.add(key);
-          void there(c, m.machine, m.thread_id)
-            .then(
-              (said) => (deps.owe(c.id, m.thread_id, false), late(c, m.thread_id, said.ended)),
-              (error) => {
-                if (!(error instanceof InboxError) || error.code !== "machine_offline") deps.owe(c.id, m.thread_id, false);
-              },
-            )
-            .finally(() => asking.delete(key));
-        }
+    /** A linked computer says its agent took a message that was taken back here meanwhile. */
+    arrived(message: InboxMessage): void {
+      const c = message.coordinator_note && !message.coordinator_note.agent ? deps.coordinator(message.coordinator_note.coordinator) : null;
+      if (c) deps.tell(c, W.arrived(message.id, message.thread_id));
     },
   };
 }

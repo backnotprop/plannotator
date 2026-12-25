@@ -160,7 +160,7 @@ export interface CoordinatorRunDeps {
   /** New message's Send with a new session in To, marked as the coordinator's; `replayed`: its key had written the thread already. */
   start: (body: Record<string, unknown>, note: NonNullable<InboxMessage["coordinator_note"]>) => Promise<{ thread_id: string; project?: { name: string }; replayed?: boolean; launch?: { state: string; branch?: string; starts_from?: string } }>;
   tell: (threadId: string, input: { body: string; to: { host: string; session: string; machine?: string } | null; answers?: string; coordinator_note: NonNullable<InboxMessage["coordinator_note"]> }) => InboxMessage | null;
-  /** Ends what a done thread's agent has not had of the coordinator's words. Absent: it still arrives. */
+  /** Names what a done thread's agent has not had of the coordinator's words. */
   unread?: Pick<CoordinatorUnread, "done">;
   /** The newest message the coordinator's agent wrote in its chat: a thread it starts hangs under it. */
   newestChatMessage: (chatId: string, session: string) => string | null;

@@ -14,8 +14,8 @@
  * - `op: "run"`: one command (`start`, `tell`, `steps`, `stop`, `restart`, `close`, `answer`, `plan`), run by that Inbox's own
  *   coordinator code (`createCoordinatorRun`, `createCoordinatorAnswer`) on its own threads: its trust, its sign-ins, its
  *   launch switch, its words. `pass-up` writes only the coordinator's record, so it stays with it, as
- *   does `take-back` of one. `take-back` of a message it sent (`message`), and of all its agent has not had when the
- *   thread is done (`thread`), is done there.
+ *   does `take-back` of one. `take-back` of a message it sent (`message`) is done there; with `thread` it only lists
+ *   those its agent has not had.
  * - `op: "command"`: someone there reads a coordinator that lives here (`--of`, inbox-coordinator-named.ts), answered by
  *   this Inbox's own commands' route. Reading needs no pass and reaches any of this computer's coordinators. An agent
  *   there that acts on one (`acts`, with `by`) carries a pass, as `run` does.
@@ -130,7 +130,7 @@ export interface LinkedDoorDeps {
   /** Its `answer` and `plan` over `store`. */
   answer: (store: InboxCoordinatorStore, host: string | null) => (ask: CoordinatorAnswerAsk, c: InboxCoordinator) => Promise<{ text: string; json: Record<string, unknown> }>;
   threadOfMessage: (messageId: string) => string | null;
-  unread?: Pick<CoordinatorUnread, "takeBack" | "endHere">;
+  unread?: Pick<CoordinatorUnread, "takeBack" | "waitingHere">;
   checklists: CoordinatorSteps;
   readings: (threadIds: readonly string[]) => Map<string, LinkedThreadReading>;
   /** A coordinator of this computer read for someone on that one, or acted on by an agent there (inbox-coordinator-agent.ts `fromLinked`). */
@@ -281,7 +281,7 @@ export function createLinkedCoordinatorDoor(deps: LinkedDoorDeps) {
       const message = textOr(body.message);
       const threadId = message ? deps.threadOfMessage(message) : textOr(body.thread);
       if (!deps.unread || !mine(threadId)) throw new InboxError("message_not_found", `${message ?? body.thread ?? "That"} is not in a thread this coordinator started there.`);
-      return message ? { ...deps.unread.takeBack(message, who.id) } : { json: { thread: threadId, ...deps.unread.endHere(threadId, who.id) } };
+      return message ? { ...deps.unread.takeBack(message, who.id) } : { json: { thread: threadId, waiting: deps.unread.waitingHere(threadId, who.id) } };
     }
     if (body.verb === "answer" || body.verb === "plan") {
       const ask: CoordinatorAnswerAsk = { verb: body.verb };

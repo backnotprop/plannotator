@@ -584,7 +584,7 @@ import { coordinatorThreadReader, createCoordinatorAgentRoute } from "./inbox-co
 import { coordinatorWakeOf } from "@plannotator/shared/inbox/coordinator-words";
 import { coordinatorNoteName, createCoordinatorRun, type CoordinatorRunDeps } from "./inbox-coordinator-run";
 import { inboxHostName } from "@plannotator/core/inbox-types";
-import { createCoordinatorUnread, type CoordinatorUnread } from "./inbox-coordinator-unread";
+import { createCoordinatorUnread } from "./inbox-coordinator-unread";
 import { inboxLateLine } from "@plannotator/shared/inbox/late-words";
 import { createLinkedAnswers, createLinkedComputers, createLinkedCoordinatorDoor, createLinkedReadings, startedByLinked } from "./inbox-coordinator-linked";
 import { createInboxThreadAgents } from "./inbox-thread-agent";
@@ -6322,7 +6322,7 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
     const told = withRulesChanged(reply, command, session);
     if (command.tidy || command.ack_of || command.handed_away) return told;
     const late = inboxLateLine(reply.created_at, Date.now());
-    return late ? { ...told, body: `${late}\n\n${told.body}` } : told;
+    return late ? { ...told, late } : told;
   };
   /**
    * The person keeps answering this kind of question the same way (shared/inbox/habit.ts): what the wake says of it, ""
@@ -7441,7 +7441,6 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
   let askRecheck: () => void = () => {};
   // Moves to boat and back (inbox-cloud-move.ts): each change of one is news to the Agents list.
   let cloudMovesVersion = 0;
-  let coordinatorUnread: CoordinatorUnread | null = null;
   /** What the windows are told of that no store line says: the watch below tells them when a part of it moves, and a list made with the same has it (`listFrames`). */
   const liveState = () => {
     const launched = syncSection("timer:delivery:launch-signature", () => launch.signature());
@@ -7452,8 +7451,6 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
   };
   const liveStateText = (state: ReturnType<typeof liveState>) => Object.values(state).join("\n");
   const deliveryWatch = setInterval(() => syncSection("timer:delivery", () => {
-    // Before the launch sweep: what ended with its thread never starts its agent.
-    syncSection("timer:delivery:unread", () => coordinatorUnread?.sweep());
     // Launched threads: respawn a stopped session someone wrote to; read the CLI only while a window watches.
     syncSection("timer:delivery:launch-sweep", () => launch.sweep(deliveryListeners.size > 0));
     syncSection("timer:delivery:sessions-off", () => sessionsOff.check());
@@ -7499,6 +7496,7 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
     heldWrite: (key) => machines?.heldWrite(key) ?? null,
     commandFor: (reply, session, now) => replyCommandWorded(reply, now, session),
     sendAs: (input) => farSendMessage(mcpContext, input),
+    arrived: (message) => coordinatorUnread.arrived(message),
     ownSession: (session) => live.allLive().some((entry) => entry.session === session),
     knownHere: (session) => live.allLive().some((entry) => entry.session === session) || (store.sessionMachine(session) === null && live.mcpAgents().some((agent) => agent.session === session)),
   });
@@ -8708,21 +8706,22 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
     await Promise.race([launchBoat.look().then(() => Promise.all(loads.map((id) => launchBoat.load(id)))), Bun.sleep(loads.length > 0 ? 3_000 : 2_000)]);
   };
   const coordinatorSteps = createCoordinatorSteps(store, agentStepsOn);
-  coordinatorUnread = createCoordinatorUnread({
+  const coordinatorUnread = createCoordinatorUnread({
     store,
-    list: () => coordinators.list(),
-    owe: (id, threadId, owed) => coordinators.oweTells(id, threadId, owed),
+    coordinator: (id) => coordinators.get(id),
     ask: (machine, c, body) => machines.askCoordinatorLinked(machine, { op: "run", verb: "take-back", coordinator: { id: c.id, name: c.name ?? null, host: store.threadOwner(c.thread_id)?.host ?? null }, ...body }),
-    online: (machine) => machines.isOnline(machine),
+    awayOf: (message) => {
+      const far = store.farSessions(message.thread_id).get(message.to?.session ?? "");
+      return far && !machines.isOnline(far.machine) ? (machines.nameOf(far.machine) ?? "another computer") : null;
+    },
     nameOf: (machine) => machines.nameOf(machine) ?? "the linked computer",
     tell: (c, body) => {
       const to = c.ended_at ? null : store.threadOwner(c.thread_id);
       if (to?.host) store.tellAsCoordinator(c.thread_id, { body, to: { host: to.host, session: to.session }, coordinator_note: { coordinator: c.id, name: coordinatorNoteName(c), host: to.host, kind: "watch" } });
     },
   });
-  const coordinatorUnreadHere = coordinatorUnread;
   coordinatorDoor = createLinkedCoordinatorDoor({
-    unread: coordinatorUnreadHere,
+    unread: coordinatorUnread,
     cloudLook,
     checklists: coordinatorSteps,
     threadOfMessage: coordinatorAnswerDeps.threadOfMessage,
@@ -8936,7 +8935,7 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
       isHere: (messageId) => store.message(messageId) !== null,
       local: createCoordinatorAnswer({
         ...coordinatorAnswerDeps,
-        unread: { isOwn: (id, coordinator) => store.message(id)?.coordinator_note?.coordinator === coordinator, takeBack: coordinatorUnreadHere.takeBack },
+        unread: { isOwn: (id, coordinator) => store.message(id)?.coordinator_note?.coordinator === coordinator, takeBack: coordinatorUnread.takeBack },
         coordinators,
         thread: (threadId) => linkedThreads.get(threadId)?.thread ?? store.windowThread(threadId),
         threadOfMessage: (messageId) => coordinatorAnswerDeps.threadOfMessage(messageId) ?? linkedThreads.threadOfMessage(messageId),
@@ -8951,7 +8950,7 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
     // start, tell, adopt, release, done (inbox-coordinator-run.ts): New message's own start and Ship's kind of note.
     run: createCoordinatorRun({
       ...coordinatorRunDeps,
-      unread: coordinatorUnreadHere,
+      unread: coordinatorUnread,
       coordinators,
       linkedHolder: async (root) => {
         const [machine, id] = [root.launch?.from?.machine, root.coordinator_note?.coordinator];

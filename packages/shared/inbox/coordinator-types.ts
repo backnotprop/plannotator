@@ -52,8 +52,6 @@ export interface InboxCoordinatorThread {
   from_message_id: string | null;
   added_at: string;
   done_at?: string | null;
-  /** Done while its linked computer was away: what its agent there has not had is still to end (inbox-coordinator-unread.ts). */
-  tells_owed?: true;
   /** Folded by the coordinator, independently of an Inbox snooze. */
   quiet_at?: string;
   /**

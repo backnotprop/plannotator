@@ -1,4 +1,5 @@
 
+import { inboxLateLine } from "@plannotator/shared/inbox/late-words";
 import {
   INBOX_CLOUD_WAKE_GAP_MS,
   inboxCloudAnswer,
@@ -143,7 +144,8 @@ export function createInboxCloudWake(options: {
     const words = relayed ? assistantRelayBody(item.body, item.id) : item.body;
     const body = from ? `${words}\n\n${from}` : words;
     const coordinator = coordinatorNoticeOf(item);
-    return { id: item.id, at: item.created_at, body: notice ? `${notice}\n\n${body}` : body, files: item.attachments?.length ?? 0, ...(coordinator ? { coordinator } : {}), ...(relayed ? { relayed } : {}) };
+    const late = item.ack_of || item.tidy ? null : inboxLateLine(item.created_at, now());
+    return { id: item.id, at: item.created_at, body: notice ? `${notice}\n\n${body}` : body, files: item.attachments?.length ?? 0, ...(late ? { late } : {}), ...(coordinator ? { coordinator } : {}), ...(relayed ? { relayed } : {}) };
   };
 
   const wakeThread = async (agent: InboxCloudWakeAgent, threadId: string, listed: InboxMessage[]): Promise<number | null> => {

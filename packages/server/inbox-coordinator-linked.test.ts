@@ -780,7 +780,7 @@ describe("a coordinator's agents on a linked computer", () => {
     }
   }, 120_000);
 
-  test("words its agent there has not had: taken back, ended with a done thread, and said when an older computer cannot", async () => {
+  test("words its agent there has not had: taken back, named by done, and said when an older computer cannot", async () => {
     for (const [here, there] of pairs()) {
       const line = lines.get(there.id)!;
       const begin = async (name: string) => {
@@ -790,15 +790,17 @@ describe("a coordinator's agents on a linked computer", () => {
       };
       const one = await begin("Taken back");
       expect((await command(here, { verb: "take-back", item: one.message })).json).toMatchObject({ taken_back: [one.message] });
-      const two = await begin("Ended");
-      expect((await command(here, { verb: "done", thread: two.thread })).json).toMatchObject({ state: "done", ended: [two.message] });
+      const two = await begin("Named");
+      expect((await command(here, { verb: "done", thread: two.thread })).json).toMatchObject({ state: "done", waiting: [{ id: two.message }] });
+      // Done already, and still its own to take back.
+      expect((await command(here, { verb: "take-back", item: two.message })).status).toBe(200);
       const three = await begin("Older");
       line.older = true;
       try {
         expect((await command(here, { verb: "take-back", item: three.message })).code).toBe("machine_needs_update");
         const done = await command(here, { verb: "done", thread: three.thread });
         expect([done.status, done.json.state]).toEqual([200, "done"]);
-        expect(done.text).toContain("too old");
+        expect(done.text).toContain("can still arrive");
       } finally {
         line.older = false;
       }

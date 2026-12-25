@@ -56,6 +56,8 @@ export interface FarTagsDeps {
   commandFor: (reply: InboxMessage, session: string, now: boolean) => InboxReplyCommand;
   /** An agent's send_message run here as a far session, the tool's own answer (inbox-far-send.ts). */
   sendAs: (input: FarReplyInput) => Promise<{ text: string; structured: Record<string, unknown> }>;
+  /** Its session had already taken a message that was taken back here meanwhile. */
+  arrived?: (message: InboxMessage) => void;
   /** Whether `session` is one of this computer's own (live here, or it wrote here with no other computer). */
   ownSession: (session: string) => boolean;
   /** Whether a tag naming no computer is for `session` here: live here, or an agent of this computer's that reads the Inbox. Absent: `ownSession`. */
@@ -351,7 +353,9 @@ export function createInboxFarTags(deps: FarTagsDeps) {
     const { host } = asSession(machine, message, body.session);
     // A hand-off's notice to the former owner is delivered by its own id (`<reply>-stop`).
     const id = body.id === `${message.id}-stop` ? body.id : message.id;
+    const news = id === message.id && message.taken_back_at && !message.delivery;
     const reply = store.recordDelivery(id, { host: host ?? "agent", session: body.session as string });
+    if (news && reply.delivery) deps.arrived?.(reply);
     return { ok: true, delivered: true, reply_id: reply.id };
   };
 

@@ -12204,23 +12204,33 @@ export class InboxStore {
     const message = this.messages.get(messageId);
     const note = message?.coordinator_note;
     if (!message || !note || note.coordinator !== coordinator || note.agent) throw new InboxError("message_not_found", `${messageId} is no message of yours.`);
-    return this.takeBack(messageId, note.kind === "tell" ? this.agentHasIt(message) : undefined);
+    return this.takeBack(messageId, note.kind === "tell" ? this.tellHeld(message) : undefined);
   }
 
-  /** A done thread's tells of this coordinator that no agent has are taken back; `going` are being handed over now. */
-  endCoordinatorTells(threadId: string, coordinator: string): { ended: string[]; going: string[] } {
-    const out = { ended: [] as string[], going: [] as string[] };
-    for (const m of this.threadMessages(threadId)) {
-      if (m.coordinator_note?.kind !== "tell" || m.coordinator_note.coordinator !== coordinator || m.coordinator_note.agent || m.delivery) continue;
-      const holder = this.heldBy(m) ?? this.handover.holder(m);
-      if (!holder) out.ended.push(this.takeBackAsCoordinator(m.id, coordinator).id);
-      else if (holder.by === "handing" || holder.by === "handed") out.going.push(m.id);
-    }
-    return out;
+  /** This coordinator's messages in the thread that it can still take back, oldest first. */
+  coordinatorWaiting(threadId: string, coordinator: string): { id: string; at: string }[] {
+    return this.threadMessages(threadId).flatMap((m) => {
+      const note = m.coordinator_note;
+      if (!note || note.coordinator !== coordinator || note.agent || m.delivery) return [];
+      return (note.kind === "tell" ? this.tellHeld(m) : this.takeBackBlock(m)) ? [] : [{ id: m.id, at: m.created_at }];
+    });
   }
 
-  private agentHasIt(message: InboxMessage): InboxError | null {
-    const holder = this.heldBy(message) ?? this.handover.holder(message);
+  /**
+   * Whether a tell's own agent has it. The thread's read mark says nothing of one addressed to a session (`settledByMark`):
+   * another agent's read, or a later message delivered first, moves it too.
+   */
+  private tellHeld(message: InboxMessage): InboxError | null {
+    const to = message.to?.session;
+    const read = message.read_by_agent;
+    const own: InboxHolder | null = message.delivery
+      ? { by: "delivered", session: message.delivery.session, host: message.delivery.host }
+      : read && (!read.session || read.session === to)
+        ? { by: "read", session: read.session, host: null }
+        : to && this.unsure(message.id, to)
+          ? { by: "handed", session: to, host: message.to!.host }
+          : null;
+    const holder = (to ? own : this.heldBy(message)) ?? this.handover.holder(message);
     return holder ? new InboxError("agent_has_it", "The agent already has this message.", { ...holder }) : null;
   }
 
