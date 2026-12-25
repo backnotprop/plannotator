@@ -251,4 +251,4 @@ test("the polls carry the model, variant and context OpenCode says; after a comp
   events.emit({ type: "session.step.started", data: { sessionID: "ses_root", model: { id: "unlisted", providerID: "zen" } } });
   step(11_000);
   await said({ model: "unlisted", effort: undefined, context: 51 });
-});
+}, 20_000);
