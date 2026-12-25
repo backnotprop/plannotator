@@ -177,6 +177,7 @@ test("that machine's data put back from a backup: its numbers start lower, and i
   said('online');
   // Noted and never read before the restore.
   staleMachineRecord(w.client, MAC, 5001, message('thr_m', 5001));
+  staleMachineRecord(w.client, MAC, 5002, swarm('thr_m'));
   said('offline');
   said('online');
   const readAt = async (cursor: number) => {

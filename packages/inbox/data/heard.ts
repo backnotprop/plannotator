@@ -14,7 +14,7 @@ const states = new Map<string, MachineView['state']>();
 const heard = new Map<Owner, number>();
 const last = new Map<Owner, number>();
 /** Writes on their way to a linked computer, and whether a record of their thread was heard since. */
-const writes = new Map<string, { thread: string | null; heard: boolean }>();
+const writes = new Map<string, { thread: string | null; route: string; heard: boolean }>();
 /** Threads a write reached whose record is not here yet (its `delivered` frame often comes milliseconds before), by turn. */
 const landed = new Map<string, number>();
 let turn = 0;
@@ -62,9 +62,9 @@ export const machineState = (machine: string): MachineView['state'] | undefined 
  * the record comes or a read sent after this lands (`noteThreadRead`). True when it names no thread: any copy of that
  * computer may lack it.
  */
-export function noteWrite({ key, state, thread }: Pick<OutboxView, 'key' | 'state'> & { thread?: string | null }): boolean {
+export function noteWrite({ key, state, thread, route = '' }: Pick<OutboxView, 'key' | 'state'> & { thread?: string | null; route?: string }): boolean {
   if (state === 'queued' || state === 'sending') {
-    if (!writes.has(key)) writes.set(key, { thread: thread ?? null, heard: false });
+    if (!writes.has(key)) writes.set(key, { thread: thread ?? null, route, heard: false });
     return false;
   }
   const write = writes.get(key);
@@ -74,6 +74,9 @@ export function noteWrite({ key, state, thread }: Pick<OutboxView, 'key' | 'stat
   landed.set(thread, ++turn);
   return false;
 }
+
+/** Picks of this message wait for its computer. */
+export const picksWait = (messageId: string): boolean => [...writes.values()].some((write) => write.route === `messages/${messageId}/picks`);
 
 /** The order of the latest write that landed: a thread read takes it as it is sent. */
 export const writeTurn = (): number => turn;
