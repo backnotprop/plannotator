@@ -82,18 +82,28 @@ class PluginTest(unittest.TestCase):
             self.assertEqual(json.loads(result)["signed"], f"ses_{surface}")
         self.assertEqual([c["session"] for c in self.calls()], ["ses_cli", "ses_tui", "ses_desktop"])
 
-    def test_only_the_owner_direct_messages_reach_the_inbox(self):
+    def test_only_the_owner_turns_reach_the_inbox_in_a_dm_channel_or_thread(self):
         host.platform("telegram", allow_admin_from=["111"])
         hermes = self.start()
         self.assertEqual(json.loads(self.call(hermes, "agent:main:telegram:dm:111", "telegram", "dm", "111"))["signed"], "agent.main.telegram.dm.111")
+        self.assertIn("signed", json.loads(self.call(hermes, "agent:main:telegram:group:9", "telegram", "group", "111")))
+        self.assertIn("signed", json.loads(self.call(hermes, "agent:main:telegram:thread:9:7", "telegram", "thread", "111")))
         for key, chat_type, actor in (
             ("agent:main:telegram:dm:222", "dm", "222"),
-            ("agent:main:telegram:group:9", "group", "111"),
+            ("agent:main:telegram:group:9", "group", "222"),
             ("agent:main:telegram:dm:111", "dm", ""),
         ):
             refused = json.loads(self.call(hermes, key, "telegram", chat_type, actor))
             self.assertIn("only available in their own sessions", refused["error"])
-        self.assertEqual(len(self.calls()), 1)
+        self.assertEqual(len(self.calls()), 3)
+
+    def test_a_reply_wakes_the_owner_channel_thread_that_asked(self):
+        host.platform("slack", allow_admin_from=["U1"])
+        hermes = self.start()
+        key = "agent:main:slack:group:C1:1797.1"
+        self.call(hermes, key, "slack", "group", "U1")
+        self.assertTrue(hermes.injected_event.wait(5))
+        self.assertEqual(hermes.injected[0][0], key)
 
     def test_a_single_allowlisted_user_is_the_owner_and_a_shared_bot_has_none(self):
         hermes = self.start()

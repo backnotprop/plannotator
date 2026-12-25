@@ -265,7 +265,7 @@ hermes plugins install backnotprop/plannotator/apps/hermes-plugin --enable
 hermes config set plugins.entries.plannotator.allow_gateway_injection true
 ```
 
-The tool is off by default, since Hermes sends every tool's definition with each request; the switch in **Settings → Agents** turns it on or off, and it applies to new Hermes sessions without restarting Hermes. Only your own sessions get it: the terminal, the TUI, the Desktop app, and your own direct messages to the bot (you are on that platform's DM admin list, `allow_admin_from`, or its allowlist names only you). Anywhere else the tool refuses. When the session is idle, a reply arrives as a new turn, and the thread shows "Delivered to Hermes Agent". It never goes into a running turn.
+The tool is off by default, since Hermes sends every tool's definition with each request; the switch in **Settings → Agents** turns it on or off, and it applies to new Hermes sessions without restarting Hermes. Only your own sessions get it: the terminal, the TUI, the Desktop app, and any chat where you wrote the message: a direct message to the bot, a channel or a thread (you are on that platform's admin list, `allow_admin_from`, or its allowlist names only you). A turn someone else started gets a refusal. Your reply comes back into the chat that asked. When the session is idle, a reply arrives as a new turn, and the thread shows "Delivered to Hermes Agent". It never goes into a running turn.
 
 ### The same session in two windows
 

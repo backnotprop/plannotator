@@ -7,7 +7,6 @@ import re
 HOST = "hermes"
 GRANT_COMMAND = "hermes config set plugins.entries.plannotator.allow_gateway_injection true"
 LOCAL_SURFACES = frozenset({"cli", "tui", "desktop", "acp"})
-DIRECT_CHAT_TYPES = frozenset({"dm", "direct", "private"})
 
 
 def session_value(name: str) -> str:
@@ -55,7 +54,9 @@ def owner_session(ctx) -> bool:
     surface = (ctx.session_surface() or "").strip().lower()
     if surface in LOCAL_SURFACES:
         return True
-    if not surface or session_value("HERMES_SESSION_CHAT_TYPE").lower() not in DIRECT_CHAT_TYPES:
+    # Any chat on the platform (a DM, a channel, a thread) counts when the person who wrote this turn
+    # is the owner: the reply comes back into that same chat, where the owner asked.
+    if not surface:
         return False
     actor = session_value("HERMES_SESSION_ACTOR_ID")
     return bool(actor) and actor in owner_ids(surface)
