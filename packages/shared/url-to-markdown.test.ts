@@ -246,3 +246,21 @@ test("public URL: a redirect to a local host is still refused", async () => {
   );
   expect(fetchCalls.some((call) => call.url.startsWith("http://127.0.0.1"))).toBe(false);
 });
+
+// A body is decoded with the charset its Content-Type declares; with none, or
+// one the runtime does not know, it is read as UTF-8. UTF-8 under a wrong label
+// stays readable: with a byte order mark, or under a server's default Latin-1.
+test.each([
+  ["https://example.com/page", "text/html; charset=ISO-8859-1", Buffer.from("<p>Café crème</p>", "latin1"), "Café crème"],
+  ["http://localhost:3000/docs", 'text/html; charset="Shift_JIS"', Buffer.from([0x3c, 0x70, 0x3e, 0x93, 0xfa, 0x96, 0x7b, 0x8c, 0xea, 0x3c, 0x2f, 0x70, 0x3e]), "日本語"],
+  ["https://example.com/notes.md", "text/plain; charset=windows-1252", Buffer.from("Caf\xe9 \x93quoted\x94", "latin1"), "Café “quoted”"],
+  ["https://example.com/page", "text/html", Buffer.from("<p>Café 日本語</p>"), "Café 日本語"],
+  ["https://example.com/page", "text/html; charset=x-not-a-charset", Buffer.from("<p>Café</p>"), "Café"],
+  ["https://example.com/notes.md", "text/plain; charset=Shift_JIS", Buffer.from("\ufeffCafé 日本語"), "Café 日本語"],
+  ["https://example.com/notes.md", "text/plain; charset=ISO-8859-1", Buffer.from("Café 日本語"), "Café 日本語"],
+])("decodes %s served as %s", async (url, contentType, body, expected) => {
+  globalThis.fetch = mock(async () => new Response(body, { headers: { "content-type": contentType } })) as typeof fetch;
+
+  const result = await urlToMarkdown(url, { useJina: false });
+  expect(result.markdown).toBe(expected);
+});
