@@ -483,8 +483,10 @@ test.skipIf(!hasDom)('a diagram in the person\'s own message opens the composer 
   await settle();
   await type(el.querySelector('.ib-rbox textarea') as HTMLTextAreaElement, DIAGRAM_BODY);
   act(() => button(el, 'Send').click());
-  await until(() => el.querySelector('article[data-author="person"] [id$="-flowchart-D-1"]') !== null, 'my diagram drawn');
-  await clickNodeD(el.querySelector('article[data-author="person"]')!);
+  // The reply on its way draws the diagram too, and takes no comments until it is the saved message.
+  const mine = 'article[data-author="person"] [data-text-comments]';
+  await until(() => el.querySelector(`${mine} [id$="-flowchart-D-1"]`) !== null, 'my diagram drawn');
+  await clickNodeD(el.querySelector(mine)!);
   await settle();
   expect(composerBox(el)).not.toBeNull();
   await act(async () => composerBox(el)!.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true })));
@@ -529,8 +531,9 @@ test.skipIf(!hasDom)("two sessions wrote: a comment on A's message reaches A, no
   await settle();
   await type(el.querySelector('.ib-rbox textarea') as HTMLTextAreaElement, 'Jitter is fine.');
   act(() => button(el, 'Send').click());
-  await until(async () => (await pending(a.id)).length === 0, 'the Send');
-  const replies = posted.filter((p) => p.path.endsWith('/reply'));
+  const sent = () => posted.filter((p) => p.path.endsWith('/reply'));
+  await until(async () => sent().length >= 2 && (await pending(a.id)).length === 0, 'both replies sent');
+  const replies = sent();
   expect(replies.map((p) => p.path)).toEqual([`/api/inbox/messages/${a.id}/reply`, `/api/inbox/messages/${b.id}/reply`]);
   expect(replies[0]!.body).toMatchObject({ words: '' });
   expect(replies[1]!.body).toMatchObject({ words: 'Jitter is fine.' });

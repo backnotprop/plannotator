@@ -270,6 +270,32 @@ test.skipIf(!hasDom)('a worker’s copy minutes old: no Working line while the l
   }
 });
 
+for (const [name, state, row] of [['its agent worked', 'working', false], ['its agent worked, the row open beside it', 'working', true], ['its agent rested', 'stopped', false]] as const) {
+  test.skipIf(!hasDom)(`a computer that fell asleep while ${name}: hours later the worker's tab opens from the copy, with no working line`, async () => {
+    function Run() {
+      const held = useCurrentThread('thr_far', true);
+      return <p>{held ? `drawn ${held.run?.state ?? 'no line'}` : 'none'}</p>;
+    }
+    start('thr_far', FAR);
+    const now = Date.now;
+    Date.now = () => now() - 5 * 3_600_000;
+    putThread(client, 'thr_far', { ...(model('thr_far', 'q', 2) as object), run: { state, since: null } } as never, readMark());
+    Date.now = now;
+    putList(client, { serverSession: 's', cursor: 1, sections: [{ id: 'new', title: 'New', threads: [{ thread_id: 'thr_far', run: state === 'working' ? state : null }] }] } as never);
+    if (row) await watched(<Worker id="thr_far" visible={false} />);
+    await say('offline');
+    const el2 = document.createElement('div');
+    const other = createRoot(el2);
+    await act(async () => other.render(<QueryClientProvider client={client}><Run /></QueryClientProvider>));
+    expect(el2.textContent).toBe(state === 'working' ? 'drawn no line' : 'drawn stopped');
+    await say('online');
+    await act(async () => void putThread(client, 'thr_far', { ...(model('thr_far', 'q', 2) as object), run: { state, since: null } } as never, readMark()));
+    await pass(1_000);
+    expect(el2.textContent).toBe(`drawn ${state}`);
+    await act(async () => other.unmount());
+  });
+}
+
 for (const [view, node] of VIEWS) test.skipIf(!hasDom)(`${view}: reads that keep landing stale do not follow each other without end`, async () => {
   start('thr_far', THREADS[1][2]);
   answer.resolve();

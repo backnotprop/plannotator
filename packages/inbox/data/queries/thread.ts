@@ -241,7 +241,8 @@ export function useHeldThread(threadId: string | null, onScreen = false): HeldTh
 /**
  * For a view outside the panes that reads the thread itself (Decide, a worker beside the coordinator): a copy that is
  * not current is not drawn. `run`: the view shows the run line, so one the list contradicts is not drawn, and
- * one at rest in both only just after its read or while its computer sleeps.
+ * one at rest in both only just after its read or while another view shows it. While its computer sleeps it is drawn
+ * with no working line: nobody knows whether the agent still works.
  */
 export function useCurrentThread(threadId: string | null, run = false): HeldThread | null {
   const client = useQueryClient();
@@ -249,10 +250,11 @@ export function useCurrentThread(threadId: string | null, run = false): HeldThre
   const draws = (_: QueryClient, id: string) => {
     const held = currentThread(client, id);
     if (!held || !run || showableThread(client, id)) return held;
-    const rests = !LISTED_RUNS.includes(held.run?.state) && listedRun(client, id) === null;
-    return rests && (machineAsleep(machineOf(id)) || Date.now() - client.getQueryState(inboxKeys.thread(id))!.dataUpdatedAt <= RUN_SHOWN_MS) ? held : null;
+    const works = LISTED_RUNS.includes(held.run?.state);
+    if (machineAsleep(machineOf(id))) return works ? { ...held, run: null } : held;
+    return !works && listedRun(client, id) === null && (shown() || Date.now() - client.getQueryState(inboxKeys.thread(id))!.dataUpdatedAt <= RUN_SHOWN_MS) ? held : null;
   };
-  return useCopy(threadId, shown, draws);
+  return useCopy(threadId, run ? false : shown, draws);
 }
 
 function useCopy(threadId: string | null, onScreen: boolean | (() => boolean), draws: (client: QueryClient, threadId: string) => HeldThread | null): HeldThread | null {
@@ -260,16 +262,18 @@ function useCopy(threadId: string | null, onScreen: boolean | (() => boolean), d
   const opening = () => {
     const state = threadId ? client.getQueryState<HeldThread>(inboxKeys.thread(threadId)) : undefined;
     const held = state?.data ?? null;
-    const run = held?.run;
     const at = state?.dataUpdatedAt ?? 0;
     const fresh = held && !(typeof onScreen === 'function' ? onScreen() : onScreen);
+    const drawn = fresh ? draws(client, threadId!) : null;
+    const run = drawn?.run;
+    // A kept copy's run line is drawn without its times: the turn may be a newer one, and the open's read brings them.
+    const as = drawn && run && (run.since || run.silent) && Date.now() - at > RUN_TIME_MS ? { ...drawn, run: { ...run, since: null, silent: undefined, silent_since: undefined } } : drawn;
     return {
       threadId,
-      hidden: fresh && !draws(client, threadId!) ? { of: held, at } : null,
+      hidden: fresh && !drawn ? { of: held, at } : null,
       // A big copy takes long to draw: the press shows first, the copy in the next frame.
       after: fresh && threadBytes(held) > SLOW_DRAW_BYTES ? held : null,
-      // A kept copy's run line is drawn without its times: the turn may be a newer one, and the open's read brings them.
-      timeless: fresh && run && (run.since || run.silent) && Date.now() - at > RUN_TIME_MS ? { of: held, at, as: { ...held, run: { ...run, since: null, silent: undefined, silent_since: undefined } } } : null,
+      altered: fresh && as && as !== held ? { of: held, at, as } : null,
     };
   };
   const [opened, setOpened] = useState(opening);
@@ -278,11 +282,11 @@ function useCopy(threadId: string | null, onScreen: boolean | (() => boolean), d
     now = opening();
     setOpened(now);
   }
-  const { after, hidden, timeless } = now;
+  const { after, hidden, altered } = now;
   useEffect(() => (after ? afterPaint(() => setOpened((was) => (was.after === after ? { ...was, after: null } : was))) : undefined), [after]);
   // A read that brings the very same thread changes no `data`: only its time says the copy is current again.
-  const { data, dataUpdatedAt } = useQuery<HeldThread>({ queryKey: inboxKeys.thread(threadId ?? ''), queryFn: skipToken, notifyOnChangeProps: timeless || hidden ? ['data', 'dataUpdatedAt'] : ['data'] });
+  const { data, dataUpdatedAt } = useQuery<HeldThread>({ queryKey: inboxKeys.thread(threadId ?? ''), queryFn: skipToken, notifyOnChangeProps: altered || hidden ? ['data', 'dataUpdatedAt'] : ['data'] });
   const asOpened = (copy: { of: HeldThread; at: number } | null) => !!copy && data === copy.of && dataUpdatedAt === copy.at;
   if (!threadId || !data || asOpened(hidden) || data === after) return null;
-  return timeless && asOpened(timeless) ? timeless.as : data;
+  return altered && asOpened(altered) ? altered.as : data;
 }
