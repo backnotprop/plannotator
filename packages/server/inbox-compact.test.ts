@@ -129,3 +129,45 @@ test("a child of another version (the binary updated under a running Inbox) does
   expect(kept(dataDir)).toEqual([]);
   expect(everyRead(InboxStore.open(dataDir, { now }), { sessions: SESSIONS, bytes: false })).toEqual(expected);
 }, 60_000);
+
+test("a try whose child died is not made again after a restart, until the files grew or the version changed; one cut short by a stop is made once more", async () => {
+  const dataDir = mkdtempSync(join(tmpdir(), "plannotator-inbox-compact-died-"));
+  roots.push(dataDir);
+  const { now } = writeInboxWorld({ dataDir, seed: 23, steps: 200 });
+  const store = InboxStore.open(dataDir, { now });
+  const projects = store.allProjects().length;
+  /** One start of the Inbox: how many projects it tried, each ending as `run` says. */
+  const start = async (version: string, run: () => Promise<never>) => {
+    let runs = 0;
+    const stop = startInboxCompaction(store, {
+      firstAfterMs: 0,
+      everyMs: 5,
+      quietMs: 1,
+      minBytes: 1,
+      version,
+      run: () => {
+        runs++;
+        return run();
+      },
+    });
+    await Bun.sleep(400);
+    stop();
+    await Bun.sleep(20);
+    return runs;
+  };
+  const died = () => Promise.reject(new Error("inbox-compact ended with 137"));
+  const cut = () => new Promise<never>(() => {});
+  expect(await start("1", died)).toBe(projects);
+  expect(await start("1", died)).toBe(0);
+  // Another version may do it in less; its Inbox stops while the first child runs, twice.
+  expect(await start("2", cut)).toBe(1);
+  expect(await start("2", cut)).toBe(1);
+  // That project is left alone now; the pass goes on to the next.
+  expect(await start("2", died)).toBe(projects - 1);
+  expect(await start("2", died)).toBe(0);
+  for (const project of store.allProjects()) {
+    const path = join(dataDir, "inbox", "projects", project.key, "messages.jsonl");
+    appendFileSync(path, " ".repeat(readFileSync(path).length * 4));
+  }
+  expect(await start("2", died)).toBeGreaterThan(0);
+}, 30_000);
