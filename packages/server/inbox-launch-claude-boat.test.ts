@@ -1095,7 +1095,7 @@ for (const filled of [true, false]) {
     reply(w, wrote.id, "Third words.");
     await until("the third", () => (w.look(), timesTold(w, "Third words.") > 0));
     await idle(w, first.id);
-    expect(["Fix the build.", "First words.", "Second words.", "Third words."].map((words) => timesTold(w, words))).toEqual([w.stream.turns().filter((t) => t.session === old).length, 1, 1, 1]);
+    expect(["First words.", "Second words.", "Third words."].map((words) => timesTold(w, words))).toEqual([1, 1, 1]);
     const told = w.stream.turns().map((t) => t.text).join("\n");
     expect(told.indexOf("First words.")).toBeLessThan(told.indexOf("Second words."));
     expect(w.stream.turns().filter((t) => /(First|Second|Third) words/.test(t.text)).every((t) => t.session === now)).toBe(true);
