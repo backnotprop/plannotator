@@ -10,7 +10,7 @@
  */
 import { Database } from "bun:sqlite";
 import { afterAll, beforeAll, expect, test } from "bun:test";
-import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import { chmodSync, mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { TailscaleRunner } from "@plannotator/shared/tailscale";
@@ -79,6 +79,10 @@ beforeAll(async () => {
     for (const dir of [folder, rollouts]) mkdirSync(dir, { recursive: true });
     writeFileSync(join(rollouts, `rollout-2026-12-25T10-00-00-${codex}.jsonl`), `${JSON.stringify({ type: "session_meta", payload: { id: codex, source: "vscode", originator: "T3 Code", cwd: folder } })}\n`);
     const t3 = makeFakeT3Home(home, { [codex]: thread }, { t3Threads: [thread] });
+    // A Codex is offered only where a Codex CLI is.
+    const cli = join(t3.dir, "bin", "codex");
+    writeFileSync(cli, '#!/bin/sh\necho "codex-cli 0.160.0"\n');
+    chmodSync(cli, 0o755);
     const db = new Database(join(t3.dir, "userdata", "statev2.sqlite"));
     db.run("CREATE TABLE orchestration_v2_projection_threads (thread_id TEXT PRIMARY KEY, active_provider_thread_id TEXT, archived_at TEXT, deleted_at TEXT, payload_json TEXT NOT NULL)");
     db.query("INSERT INTO orchestration_v2_projection_threads VALUES (?, 'p-claude', NULL, NULL, ?)").run(thread, JSON.stringify({ ...ON_CLAUDE, id: thread, settledAt: null, settledOverride: null }));
@@ -127,7 +131,8 @@ test("its T3 thread is in the sidebar and can be picked; a reply there with its 
 
     const words = `Go on, from ${here.name}.`;
     const newest = there.server.store.threadMessageIds(there.root).at(-1)!;
-    const sent = await fromWindow(here, `/api/inbox/m/${there.id}/messages/${newest}/reply`, { idempotency_key: `r-${here.name}`, words, to: { host: "t3", session: there.thread }, tags: [{ host: "codex", session: there.codex }] });
+    const seen = (await getJson(here, `/api/inbox/m/${there.id}/threads/${there.root}`)).cursor as number;
+    const sent = await fromWindow(here, `/api/inbox/m/${there.id}/messages/${newest}/reply`, { idempotency_key: `r-${here.name}`, seen_through_seq: seen, words, to: { host: "t3", session: there.thread }, tags: [{ host: "codex", session: there.codex }] });
     expect(sent.status, await sent.clone().text()).toBe(200);
     const reply = ((await sent.json()) as Json).reply.id as string;
     await waitFor("delivered to both", () => { const now = there.server.store.message(reply)!; return !!now.delivery && now.tags?.every((tag) => tag.delivery) === true; });
