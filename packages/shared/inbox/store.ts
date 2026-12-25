@@ -1452,6 +1452,7 @@ const INDEX_SKIP = new Set([
   "usageRefs",
   "rowsMemo",
   "rankedMemo",
+  "addedMemo",
   "standingItems",
   "summaryPool",
   "rowCommentWords",
@@ -1823,6 +1824,8 @@ export class InboxStore {
   private priorityState: InboxPriorityState = { threads: [], off: [], items: [], added: [] };
   /** The last `priorityRanking()`: every list read asks for it, and only a store line, the Priority file or a snooze moves it. */
   private rankedMemo: { seq: number; changes: number; state: InboxPriorityState; snoozed: string; rows: InboxRankedThread[] } | null = null;
+  /** `priorityState.added` by thread. */
+  private addedMemo: { list: readonly InboxPriorityEntry[]; at: ReadonlyMap<string, string> } | null = null;
   /** Per item of the ranking, whether it stands, and the threads that says it from (`standingItem`). */
   private readonly standingItems = new Map<InboxPriorityItem, { standing: StandingItem | null; reads: ReadonlySet<string> }>();
   /** Told when the Priority ranking changes (no store line is written for it). */
@@ -3562,9 +3565,12 @@ export class InboxStore {
 
   /** When the person added the thread to Priority; null once they took it out or it was archived since. */
   private personAdded(threadId: string): string | null {
-    const at = this.priorityState.added.find((e) => e.thread_id === threadId)?.at;
-    const archived = at === undefined ? null : (this.messages.get(threadId)?.resolved_at ?? null);
-    return at === undefined || (archived !== null && archived >= at) ? null : at;
+    const list = this.priorityState.added;
+    if (this.addedMemo?.list !== list) this.addedMemo = { list, at: new Map(list.map((e) => [e.thread_id, e.at])) };
+    const at = this.addedMemo.at.get(threadId);
+    if (at === undefined) return null;
+    const archived = this.summaryOf(threadId)?.row.resolved_at ?? null;
+    return archived !== null && archived >= at ? null : at;
   }
 
   private threadClosed(root: InboxMessage): boolean {
@@ -3596,8 +3602,9 @@ export class InboxStore {
     const root = this.messages.get(item.thread_id);
     if (!root || this.threadClosed(root)) return null;
     const holds: string[] = [];
-    // Ranked with nothing waiting, on a thread the person added: it stands as long as their add does.
-    let newest: string | null = item.waits.length === 0 && this.personAdded(item.thread_id) !== null ? item.at : null;
+    // Ranked with nothing waiting, on a thread the person added: it stands as long as that add does, and not under a later one.
+    const added = item.waits.length === 0 ? this.personAdded(item.thread_id) : null;
+    let newest: string | null = added !== null && item.at >= added ? item.at : null;
     for (const ref of item.waits) {
       const question = ref.includes("/") ? this.waitingQuestion(ref, reads) : null;
       const message = this.messages.get(question?.message_id ?? ref);
@@ -3619,8 +3626,14 @@ export class InboxStore {
     return !!off && off.at >= newest;
   }
 
+  /** An item with nothing waiting stands by the person's add alone, so the Undo of their Remove needs it: it stays in the file until the thread is archived. */
+  private undoCanBringBack(item: InboxPriorityItem): boolean {
+    const row = item.waits.length === 0 ? this.summaryOf(item.thread_id)?.row : undefined;
+    return !!row && (row.resolved_at === null || row.agent_after_archive === true);
+  }
+
   private commitItem(threadId: string, item: InboxPriorityItem | null): void {
-    const others = this.priorityState.items.filter((e) => e.thread_id !== threadId && this.standingItem(e) !== null);
+    const others = this.priorityState.items.filter((e) => e.thread_id !== threadId && (this.standingItem(e) !== null || this.undoCanBringBack(e)));
     const state: InboxPriorityState = { ...this.priorityState, items: item ? [...others, item] : others };
     writeInboxPriority(this.dir, state);
     this.priorityState = state;
@@ -3647,14 +3660,17 @@ export class InboxStore {
     const kept = this.priorityState.items.find((e) => e.thread_id === threadId);
     const was = kept && this.standingItem(kept) ? kept : undefined;
     const owner = was?.owner ?? was?.by?.session;
+    const added = this.personAdded(threadId);
+    const waits = questions.length > 0 ? questions.map((q) => `${q.message_id}/${q.key}`) : last && added === null ? [last] : [];
+    const at = was?.at ?? this.now().toISOString();
     const item: InboxPriorityItem = {
       thread_id: threadId,
-      at: was?.at ?? this.now().toISOString(),
+      at: waits.length === 0 && added !== null && added > at ? added : at,
       why: input.why ?? was?.why ?? questions[0]?.prompt ?? displayInboxSubject(root.subject ?? ""),
       urgency: input.urgency ?? was?.urgency ?? "medium",
       blocks: input.blocks ?? was?.blocks ?? [],
       blocked_by: input.blocked_by ?? was?.blocked_by ?? [],
-      waits: questions.length > 0 ? questions.map((q) => `${q.message_id}/${q.key}`) : last && this.personAdded(threadId) === null ? [last] : [],
+      waits,
       ...(by ? { by } : {}),
       ...(owner && owner !== by?.session ? { owner } : {}),
     };
@@ -3675,7 +3691,8 @@ export class InboxStore {
     const standing = item && this.standingItem(item) ? item : undefined;
     const owner = standing?.owner ?? standing?.by?.session;
     if (by && owner !== undefined && owner !== by.session) throw new InboxError("priority_not_yours", INBOX_PRIORITY_NOT_YOURS);
-    if (item) this.commitItem(threadId, null);
+    // Another session's item that only the Undo of the person's Remove brings back stays for it.
+    if (item && (standing || !by || (item.owner ?? item.by?.session) === by.session)) this.commitItem(threadId, null);
     return { had: standing !== undefined, ...(this.personAdded(threadId) !== null ? { added: true as const } : {}) };
   }
 
@@ -3709,7 +3726,7 @@ export class InboxStore {
         if (!standing && added === null) return [];
         const row = snoozed.has(threadId) ? null : this.listRow(threadId);
         if (!row || inboxRowArchived(row)) return [];
-        const since = [standing ? item!.at : null, added].filter((at) => at !== null).sort()[0]!;
+        const since = added ?? item!.at;
         return [{
           thread_id: threadId,
           name: row.thread_name || row.subject || threadId,
@@ -3724,8 +3741,8 @@ export class InboxStore {
   }
 
   /**
-   * The person's Add to Priority (`on`; adding again keeps its first time) and Remove from Priority, which also holds
-   * out what agents ranked there until something newer waits. Answers the state before, for the Undo. Writes no store line.
+   * The person's Add to Priority (`on`; adding again keeps its first time) and Remove from Priority, which also keeps
+   * agents from ranking the thread there until something newer waits. Answers the state before, for the Undo. Writes no store line.
    */
   setPriority(threadId: string, on: boolean): InboxPriorityBefore {
     const root = this.messages.get(threadId);
@@ -3735,7 +3752,7 @@ export class InboxStore {
     const now = this.now().toISOString();
     const item = this.priorityState.items.find((e) => e.thread_id === threadId);
     if (on) this.commitPerson(threadId, { at: this.personAdded(threadId) ?? now, off_at: null });
-    else this.commitPerson(threadId, { at: null, off_at: item && this.standingItem(item) ? now : before.off_at });
+    else this.commitPerson(threadId, { at: null, off_at: this.personAdded(threadId) !== null || (item && this.standingItem(item)) ? now : before.off_at });
     return before;
   }
 

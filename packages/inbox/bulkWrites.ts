@@ -379,7 +379,8 @@ export function bulkWrites(host: BulkHost) {
       outcomes,
       undoWith(outcomes, (o) => {
         const before = (o.value as { before?: InboxPriorityBefore } | undefined)?.before;
-        // Held for a computer that is away: it answered nothing, so what this list held goes back.
+        // Held for a computer that is away, it answered nothing: an Add goes back by a Remove, which keeps an earlier one there; a Remove by the add this list held.
+        if (!before && on) return inboxApi.priority(o.row.thread_id, false);
         return inboxApi.priority(o.row.thread_id, { restore: before ?? { at: added.get(o.row.thread_id) ?? null, off_at: null } });
       }, host.sortPriority),
     );

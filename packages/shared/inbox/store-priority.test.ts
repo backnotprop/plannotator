@@ -26,6 +26,14 @@ function open(now?: () => Date) {
   return { dir, store, project };
 }
 
+/** A store whose every look at the clock is a minute on, so no two writes share a time. */
+function ticking() {
+  let clock = Date.parse("2026-12-20T10:00:00.000Z");
+  const opened = open(() => new Date((clock += 60_000)));
+  const row = (id: string) => opened.store.priorityRanking().find((r) => r.thread_id === id);
+  return { ...opened, row, by: { host: "claude-code", session: "ses_a" } as never };
+}
+
 const agent = (session: string) => ({ kind: "agent" as const, host: "claude-code", session, name: "Claude Code" });
 const ASK = ":::question\nWhich index?\n\n- [ ] Pagefind\n- [ ] Orama\n:::";
 const file = (dir: string) => join(dir, "inbox", "priority.json");
@@ -77,7 +85,7 @@ describe("the Priority file in the store", () => {
     expect(row()).toMatchObject({ why: "again", added: at });
     const before = store.setPriority(a.thread_id, false);
     expect([before, row(), store.ranked(a.thread_id)]).toEqual([{ at, off_at: null }, undefined, false]);
-    expect(code(() => store.rankPriority(a.thread_id, { why: "w" }))).not.toBeNull();
+    expect(code(() => store.rankPriority(a.thread_id, { why: "w" }))).toBe("priority_nothing_waits");
     store.restorePriority(a.thread_id, before);
     expect(row()).toMatchObject({ why: "again", added: at });
     expect(store.cursor()).toBeGreaterThanOrEqual(cursor);
@@ -91,6 +99,57 @@ describe("the Priority file in the store", () => {
 
     expect(code(() => store.setPriority(reply.id, true))).toBe("thread_not_found");
     for (const bad of [null, "x", { at: "soon", off_at: null }, { at: null }, ["2026-11-12T09:00:00.000Z", null]]) expect(code(() => store.restorePriority(a.thread_id, bad))).toBe("validation_error");
+  });
+
+  test("Undo of a Remove brings back an agent's reason after another agent ranked elsewhere; an archive lets it go from the file", () => {
+    const { store, project, by, row } = ticking();
+    const [a, b] = ["ses_a", "ses_b"].map((s) => store.sendMessage({ project_id: project.id, author: agent(s), body: "Working." }).message.thread_id) as [string, string];
+    store.setPriority(a, true);
+    store.rankPriority(a, { why: "the release waits", urgency: "urgent" }, by);
+    const before = store.setPriority(a, false);
+    store.rankPriority(b, { why: "x" }, by);
+    expect(store.unrankPriority(a, { host: "codex", session: "ses_b" } as never)).toEqual({ had: false });
+    store.restorePriority(a, before);
+    expect(row(a)).toMatchObject({ why: "the release waits", urgency: "urgent", added: before.at });
+
+    store.resolveThread(a, true, "person");
+    store.rankPriority(b, { why: "y" }, by);
+    expect(store.priorities().items.map((e) => e.thread_id)).toEqual([b]);
+  });
+
+  test("after the person's Remove of their own add no agent puts the thread back until something new waits", () => {
+    const { store, project, by, row } = ticking();
+    const a = store.sendMessage({ project_id: project.id, author: agent("ses_a"), body: ASK }).message.thread_id;
+    store.setPriority(a, true);
+    store.setPriority(a, false);
+    expect(code(() => store.rankPriority(a, { why: "w" }, by))).toBe("priority_taken_out");
+    store.sendMessage({ project_id: project.id, author: agent("ses_a"), body: ASK, reply_to: a });
+    store.rankPriority(a, { why: "new" }, by);
+    expect(row(a)?.why).toBe("new");
+  });
+
+  test("Add after a Remove counts from the new Add; an agent's old reason returns only while what it ranked still waits", () => {
+    const { store, project, by, row } = ticking();
+    const [asks, quiet] = [ASK, "Working."].map((body) => store.sendMessage({ project_id: project.id, author: agent("ses_a"), body }).message.thread_id) as [string, string];
+    store.setPriority(quiet, true);
+    for (const id of [asks, quiet]) {
+      store.rankPriority(id, { why: "old", urgency: "low" }, by);
+      store.setPriority(id, false);
+      store.setPriority(id, true);
+      expect(row(id)?.since).toBe(row(id)!.added!);
+    }
+    expect([row(asks)?.why, row(quiet)?.why]).toEqual(["old", null]);
+    store.rankPriority(quiet, { why: "again" }, by);
+    expect(row(quiet)).toMatchObject({ why: "again", since: row(quiet)!.added });
+  });
+
+  test("an agent's item from before the person's Add can be ranked again and stands with it", () => {
+    const { store, project, by, row } = ticking();
+    const a = store.sendMessage({ project_id: project.id, author: agent("ses_a"), body: "Look at the draft." }).message.thread_id;
+    store.rankPriority(a, { why: "first" }, by);
+    store.setPriority(a, true);
+    store.rankPriority(a, { why: "second" }, by);
+    expect(row(a)?.why).toBe("second");
   });
 
   test("what an older version wrote never comes back: a mark in `threads` is no item, whatever is added or removed after", () => {

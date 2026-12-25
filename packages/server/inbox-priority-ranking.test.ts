@@ -284,19 +284,23 @@ test("with every thread out of memory, an unrelated message costs no thread read
   const ranked: string[] = [];
   for (let i = 0; i < 20; i++) ranked.push(await c.send(`ranked ${i}`, { why: "w", urgency: "high", blocks: i === 0 ? [named] : [] }));
   const elsewhere = await c.send("elsewhere", undefined, "Working.");
+  const added: string[] = [];
+  for (let i = 0; i < 20; i++) added.push(await c.send(`added ${i}`, undefined, "Working."));
+  for (const id of added) c.store.setPriority(id, true);
+  for (const id of added.slice(10)) c.store.resolveThread(id, true);
   const { cache } = c.store.kept();
-  expect(c.store.priorityRanking()).toHaveLength(20);
+  expect(c.store.priorityRanking()).toHaveLength(30);
 
   await c.call("send_message", { reply_to: elsewhere, body: "Still working." });
   c.store.sweepThreads({ pressure: true });
   const before = cache.stats().reads;
-  expect(c.store.priorityRanking()).toHaveLength(20);
+  expect(c.store.priorityRanking()).toHaveLength(30);
   expect(cache.stats().reads - before).toBe(0);
 
   c.answer(ranked[1]!);
   c.store.resolveThread(named, true);
   expect(c.store.priorityRanking().map((r) => r.thread_id)).not.toContain(ranked[0]);
-  expect(c.store.priorityRanking()).toHaveLength(18);
+  expect(c.store.priorityRanking()).toHaveLength(28);
 });
 
 test("a file from before items: its marks stay in it and rank nothing, and items survive a restart", async () => {
