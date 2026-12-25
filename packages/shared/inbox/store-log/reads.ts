@@ -263,21 +263,59 @@ export function everyRead(store: InboxStore, options: EveryReadOptions): Record<
  */
 export function everyReadDigest(store: InboxStore, options: EveryReadOptions): string {
   const hash = createHash("sha256");
+  // A single thread can contain megabytes of text and several agent views of it. Do not clone that whole
+  // read or join its canonical form into one string: feed the same representation to the hash in chunks.
+  let pending = "";
+  const write = (text: string) => {
+    if (pending.length + text.length >= 64 * 1024) {
+      if (pending) hash.update(pending);
+      pending = "";
+      if (text.length >= 64 * 1024) hash.update(text);
+      else pending = text;
+    } else pending += text;
+  };
   for (const [name, value] of everyReadParts(store, options)) {
-    const read = plain(value);
+    const read = value instanceof Map || value instanceof Set ? plain(value) : value;
     if (!Array.isArray(read)) {
-      hash.update(`${name}\n${canonical(read)}\n`);
+      write(`${name}\n`);
+      canonical(write, read);
+      write("\n");
       continue;
     }
-    hash.update(`${name}[${read.length}]\n`);
-    for (const item of read) hash.update(`${canonical(item)}\n`);
+    write(`${name}[${read.length}]\n`);
+    for (const item of read) {
+      canonical(write, item);
+      write("\n");
+    }
   }
+  if (pending) hash.update(pending);
   return hash.digest("hex");
 }
 
-function canonical(value: unknown): string {
-  if (value === null || typeof value !== "object") return JSON.stringify(value) ?? "null";
-  if (Array.isArray(value)) return `[${value.map((item) => (item === undefined ? "null" : canonical(item))).join(",")}]`;
-  const entries = Object.entries(value as Record<string, unknown>).filter(([, v]) => v !== undefined).sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0));
-  return `{${entries.map(([k, v]) => `${JSON.stringify(k)}:${canonical(v)}`).join(",")}}`;
+/** The canonical representation of plain(value), without building a copy or a full serialized string. */
+function canonical(write: (text: string) => void, value: unknown): void {
+  if (value instanceof Map || value instanceof Set) {
+    canonical(write, plain(value));
+  } else if (value === null || typeof value !== "object") {
+    write(JSON.stringify(value) ?? "null");
+  } else if (Array.isArray(value)) {
+    write("[");
+    for (let i = 0; i < value.length; i++) {
+      if (i > 0) write(",");
+      if (i in value) canonical(write, value[i]);
+    }
+    write("]");
+  } else {
+    const entries = Object.entries(value as Record<string, unknown>)
+      .filter(([, v]) => v !== undefined && typeof v !== "function")
+      .sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0));
+    write("{");
+    for (let i = 0; i < entries.length; i++) {
+      if (i > 0) write(",");
+      const [key, item] = entries[i]!;
+      write(`${JSON.stringify(key)}:`);
+      canonical(write, item);
+    }
+    write("}");
+  }
 }
