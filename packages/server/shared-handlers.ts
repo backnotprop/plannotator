@@ -23,7 +23,7 @@ import { readCappedText } from "./capped-body";
 import { isLocalOnlyAdvertisedUrl } from "@plannotator/shared/advertised-url";
 import { writeUrlQr } from "./qr";
 import { validateImagePath, validateUploadExtension, UPLOAD_DIR } from "./image";
-import { saveDraft, loadDraft, deleteDraft, getDraftGeneration, missingDraftHeaders } from "./draft";
+import { saveDraft, loadDraft, deleteDraft, getDraftGeneration, missingDraftHeaders, draftKeyOf, draftKeyRefusal, DRAFT_KEY_HEADER, type DraftIdentity } from "./draft";
 import { faviconBody, faviconIcoBody } from "@plannotator/shared/favicon";
 import { getPlannotatorDataDir } from "@plannotator/shared/data-dir";
 import { customThemesAnswer, pageWithCustomThemes } from "@plannotator/shared/theme-files";
@@ -175,6 +175,18 @@ export async function handleDraftSave(req: Request, contentKey: string): Promise
     console.error(`[draft] save failed: ${message}`);
     return Response.json({ error: message }, { status: 500 });
   }
+}
+
+/** A save or delete a page left open on this address means for another review's draft (draft.ts `draftKeyRefusal`). */
+export function draftKeyRefused(url: URL, keys: DraftIdentity): Response | null {
+  const refusal = draftKeyRefusal(url, keys);
+  return refusal && Response.json(refusal, { status: 409 });
+}
+
+/** A GET /api/draft answer, saying which draft it is. */
+export function withDraftKey(response: Response, keys: DraftIdentity): Response {
+  response.headers.set(DRAFT_KEY_HEADER, draftKeyOf(keys));
+  return response;
 }
 
 /** Load annotation draft. Used by all 3 servers. */

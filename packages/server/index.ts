@@ -62,7 +62,7 @@ import { getAutoUpdateAdvert, getUpdateAdvert, handleUpdateRoute } from "./auto-
 import { appendFeedbackRecord, type FeedbackDecision } from "@plannotator/shared/feedback-archive";
 import { readImprovementHook, getImprovementHookExpectedPath } from "@plannotator/shared/improvement-hooks";
 import { composeImproveContext } from "@plannotator/shared/pfm-reminder";
-import { handleAnnotateMedia, handleImage, handleStarAsk, handleUsageCount, handleLaunchSwitch, handleUpload, handleAgents, handleServerReady, handleDraftSave, handleDraftLoad, handleDraftDelete, missingDraftResponse, handleApiNotFound, handleFavicon, handleCustomThemesScript, customThemesPage, handleReferenceSkills, handleReferenceSkillContent, handleSaveNotes, readDraftGenerationFromBody, type OpencodeClient } from "./shared-handlers";
+import { handleAnnotateMedia, handleImage, handleStarAsk, handleUsageCount, handleLaunchSwitch, handleUpload, handleAgents, handleServerReady, handleDraftSave, handleDraftLoad, handleDraftDelete, missingDraftResponse, draftKeyRefused, withDraftKey, handleApiNotFound, handleFavicon, handleCustomThemesScript, customThemesPage, handleReferenceSkills, handleReferenceSkillContent, handleSaveNotes, readDraftGenerationFromBody, type OpencodeClient } from "./shared-handlers";
 import { launchSwitchService } from "@plannotator/shared/launch-switch";
 import { contentHash, deleteDraft, loadDraft } from "./draft";
 import { handleDoc, handleDocExists, handleObsidianVaults, handleObsidianFiles, handleObsidianDoc, handleFileBrowserFiles } from "./reference-handlers";
@@ -790,14 +790,16 @@ export async function startPlannotatorServer(
 
           // API: Annotation draft persistence
           if (url.pathname === "/api/draft") {
+            const keys = { patchKey: draftKey };
+            const refused = draftKeyRefused(url, keys);
+            if (refused) return refused;
             if (req.method === "POST") return handleDraftSave(req, draftKey);
             if (req.method === "DELETE") return handleDraftDelete(draftKey, req);
             // The plan's draft, plus every linked document's saved comments
             // by path (`documents`) when the index lists any.
-            if (!planDocumentDrafts) return handleDraftLoad(draftKey);
-            const loaded = loadSessionDraftWithDocuments({ patchKey: draftKey }, planDocumentDrafts);
-            if (loaded.found) return Response.json(loaded.draft);
-            return missingDraftResponse(loaded.draftGeneration);
+            if (!planDocumentDrafts) return withDraftKey(handleDraftLoad(draftKey), keys);
+            const loaded = loadSessionDraftWithDocuments(keys, planDocumentDrafts);
+            return withDraftKey(loaded.found ? Response.json(loaded.draft) : missingDraftResponse(loaded.draftGeneration), keys);
           }
 
           // API: per-document draft copies of the plan's linked documents

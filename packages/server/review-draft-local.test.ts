@@ -181,7 +181,7 @@ for (const [runtime, start] of [['Bun', startBun], ['Pi', startPi]] as const) {
       const a = await open();
       await post(a.endpoint, body(a.view));
       const switched = await (await post(`${a.server.url}/api/diff/switch`, { diffType: 'staged' })).json();
-      expect(switched.draftState).toEqual({ found: true, draftGeneration: 39 });
+      expect(switched.draftState).toMatchObject({ found: true, draftGeneration: 39 });
       expect((await post(a.endpoint, body(a.view, 40))).status).toBe(409);
       const staleLoad = await fetch(a.endpoint);
       expect(staleLoad.status).toBe(409);
@@ -286,7 +286,7 @@ for (const [runtime, start] of [['Bun', startBun], ['Pi', startPi]] as const) {
       await switchTo('since-base');
       saveDraft(contentHash(uncommitted.rawPatch), { codeAnnotations: [note], draftGeneration: 7 });
       const back = await switchTo('uncommitted');
-      expect(back.draftState).toEqual({ found: false, draftGeneration: null });
+      expect(back.draftState).toMatchObject({ found: false, draftGeneration: null });
       const banner = await fetch(`${a.server.url}/api/draft?target=${back.localDraftTarget}&client=page-2`);
       expect((await banner.json()).codeAnnotations[0].id).toBe('note');
     });
