@@ -77,7 +77,7 @@ function machine(name: string): Machine {
 const cli = (m: Machine, ...args: string[]) => spawnSync(binary, ['inbox', ...args], { env: m.env, cwd: m.root, encoding: 'utf8', timeout: 60_000 });
 const read = async <T,>(m: Machine, path: string): Promise<T> => (await (await fetch(`${m.base}${path}`)).json()) as T;
 
-type Wire = { id: string; body: string; author: { kind: string; host?: string; session?: string } };
+type Wire = { id: string; body: string; delivery?: object; author: { kind: string; host?: string; session?: string } };
 const messages = async (m: Machine, thread: string) => (await read<{ thread: { messages: Wire[] } }>(m, `/api/inbox/threads/${thread}`)).thread.messages;
 
 /** An agent on `m` writes (its `send_message`); the thread it is in. */
@@ -438,7 +438,11 @@ test('no page error in any case', () => {
   expect(errors).toEqual([]);
 });
 
-for (const { what, of, at } of CASES) {
+for (const { what, of, at, second } of [
+  ...CASES.map((c) => ({ ...c, second: false })),
+  { ...CASES[1]!, what: 'a thread of this computer whose agent works on the reply before it', second: true },
+  { ...CASES[3]!, what: 'a thread of a linked computer whose agent works on the reply before it', second: true },
+]) {
   test(`slow Send keeps one message in place in ${what}`, async ({ browser, browserName }) => {
     const m = of();
     const thread = m[at];
@@ -456,6 +460,15 @@ for (const { what, of, at } of CASES) {
     try {
       m.fake.configure({ hold: true });
       await page.goto(`${studio.url}#thread=${thread}`);
+      if (second) {
+        const first = await write(pane, 'Before that, one more thing.', phone);
+        await first.press();
+        await expect.poll(async () => { const sent = (await messages(m, thread)).at(-1)!; return sent.author.kind === 'person' && !!sent.delivery; }, { timeout: 30_000 }).toBe(true);
+        // Opened again its history is folded: a thread too short to scroll, where a line more above moves what is below.
+        await page.goto('about:blank');
+        await page.goto(`${studio.url}#thread=${thread}`);
+        await expect(pane.locator('[data-work-strip]')).toBeVisible();
+      }
       const field = pane.locator('.ib-rbox textarea');
       const restingHeight = at === 'chat' ? await restingChat(pane, phone) : 0;
       const send = await write(pane, words, phone);

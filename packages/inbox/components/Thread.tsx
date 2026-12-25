@@ -157,7 +157,7 @@ import { forgetLateCopy, forgetUnlessLate, gaveUp, landedRecord, lateKeysOf, rep
 import { refusalWords } from '../apiError';
 import { outboxLine, quotedPrompt } from '../machines';
 import { messageTiles, noteOpenIn, pendingReply, previewPicks } from '../thread/pendingReply';
-import { beginReply, carriedBy, replyFeed } from '../thread/replyQueue';
+import { beginReply, carriedBy, replyFeed, tailSend } from '../thread/replyQueue';
 import { useNextEditor } from '../thread/sendNextReply';
 import { sendable, sendFilesOf } from '../thread/sendFiles';
 import { focusCardAgain, useSendMarks, useThreadSends } from '../thread/useThreadSends';
@@ -3449,7 +3449,7 @@ export function ThreadPane({ coordinatorChat = false, showSubagents, fileHost, f
   // person started, the thread's (the server hands it to that session), unless it answers another
   // session that wrote in it (that session takes it, as any plain reply).
   const earlierDelivered = (message: InboxMessageWire): string | null => {
-    if (message === last || !isPersonAuthor(message.author) || (isInboxNote(message) && !isInboxAssistantRelay(message)) || !isDelivered(message, root) || inboxTagsOnly(message, askedBy(message))) return null;
+    if ((message === last && !lastIsEarlier) || !isPersonAuthor(message.author) || (isInboxNote(message) && !isInboxAssistantRelay(message)) || !isDelivered(message, root) || inboxTagsOnly(message, askedBy(message))) return null;
     const name = message.delivery ? toName(message, message.delivery) : message.to ? toName(message, message.to) : recipientName(askedBy(message));
     return message.delivery?.at ? `Delivered to ${name}, ${whenTime(message.delivery.at)}` : `Delivered to ${name}`;
   };
@@ -4336,7 +4336,9 @@ export function ThreadPane({ coordinatorChat = false, showSubagents, fileHost, f
     const named = (names: typeof speakerNames) => authors.speakerOf(m, names, m.author.kind === 'agent' ? (labelOf(sessionLabels, m.author.session) ?? null) : null);
     return coordinatorChat ? coordinatorChatSpeaker(m, speakerNames, named) : named(speakerNames);
   };
-  const queuedTail = sendsDrawn.some(reply => reply.queued && !reply.failed && reply.message === feed.at(-1));
+  const { queuedTail, sendTail } = tailSend(feed, sendsDrawn);
+  const lastOwnLine = (last === feed.at(-1) || (!coordinatorChat && (!queuedTail || delivered?.wait || delivered?.stuck || delivered?.noTurn || delivered?.sendNow))) && (!shownRun || (shownRun.state === 'working' && (delivered?.wait || delivered?.noTurn))) && !t3Wait && tagLines.length === 0 && (delivered?.wait || !savedCard) ? delivered : null;
+  const lastIsEarlier = sendTail && !lastOwnLine && !cloudLast && (!!shownRun || tagLines.length === 0);
   const visibleOutbox = outbox.filter(entry => (questionsOnly.on || !sendsDrawn.some(d => d.key === entry.key)) && !thread.messages.some(m => m.idempotency_key === entry.key));
   const chatSend = useChatSendLine(coordinatorChat && listHome && launchResumes && !footWork && !shownRun?.own && !questionsOnly.on,
     sendsDrawn.at(-1), last.idempotency_key ?? '', delivered, machine);
@@ -5103,10 +5105,8 @@ export function ThreadPane({ coordinatorChat = false, showSubagents, fileHost, f
                 {message === last && !shownRun && t3Wait && !delivered?.wait && tagLines.length === 0 && (
                   <T3WaitLine reason={t3Wait}>{takeBackLast && <TakeBackButton busy={takingBack} onPress={takeBackLast} />}</T3WaitLine>
                 )}
-                {message === last && (message === feed.at(-1) || (!coordinatorChat && (!queuedTail || delivered?.wait || delivered?.stuck || delivered?.noTurn || delivered?.sendNow))) && (!shownRun || (shownRun.state === 'working' && (delivered?.wait || delivered?.noTurn))) && delivered && !t3Wait && tagLines.length === 0 && (delivered.wait || !savedCard) && (
-                  <ReplyDelivery name={ownerLineName} delivered={delivered} takeBackLast={takeBackLast} takingBack={takingBack} sendingNow={sendingNow}
-                    sendNow={sendNow} restart={restart} restartName={restartName} underRun={!!shownRun} />
-                )}
+                {message === last && lastOwnLine && <ReplyDelivery name={ownerLineName} delivered={lastOwnLine} takeBackLast={takeBackLast} takingBack={takingBack} sendingNow={sendingNow}
+                  sendNow={sendNow} restart={restart} restartName={restartName} underRun={!!shownRun} />}
                 {takeBack.state?.id === message.id && <TakeBackLine state={takeBack.state} id={message.id} held={takeBack.held} />}
                 {message === last && delivered?.state !== 'delivered' && sendHeld.now.view(sendNowError, (text) => <p className="ib-error" role="alert" data-send-now-error="">{text}</p>)}
                 {message === last && savedFor && delivered && (
