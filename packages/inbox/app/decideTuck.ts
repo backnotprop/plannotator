@@ -9,6 +9,7 @@ import type { FileRef } from '../fileRefs';
 import { InboxHeldError } from '../api';
 import { postTakeBack } from '../data/actions/takeBack';
 import type { DecisionAwayNotice, DecisionSent } from '../decisions/DecisionMode';
+import { pickAwayWords } from '../data/actions/keptPicks';
 import { TAKE_BACK_LABEL, takeBackRefusal } from '../takeBack';
 import type { Route } from './route';
 import type { DecideSitting } from './useDecideSitting';
@@ -59,7 +60,7 @@ export function decideAwayToast(notice: DecisionAwayNotice): Omit<InboxToastMode
       ? 'A reply was not sent. Your answers wait as drafts in the thread.'
       : notice.kind === 'reason'
         ? `Reason not saved. Your reason in "${subject}" did not reach the Inbox.`
-        : `Pick not saved. Your answer in "${subject}" did not reach the Inbox.`;
+        : pickAwayWords(subject, !!notice.kept);
   return { icon: 'warn', lead, wrap: true, action: { label: 'Open the thread', onPress: () => writeRoute({ page: 'inbox', project: null, thread: notice.threadId }) } };
 }
 

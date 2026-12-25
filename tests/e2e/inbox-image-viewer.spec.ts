@@ -78,6 +78,9 @@ interface World {
 
 let world: World;
 
+// They share the first test's thread: run after a failure's fresh start, or alone, the rest would fail for want of it.
+test.describe.configure({ mode: 'serial' });
+
 async function shot(page: Page, name: string): Promise<void> {
   for (const scheme of ['light', 'dark'] as const) {
     await page.emulateMedia({ colorScheme: scheme, reducedMotion: 'reduce' });
@@ -1141,6 +1144,8 @@ test('#2127: in annotate, a plain wheel zooms in, a pause, then the wheel scroll
       const image = overlay.locator('[data-lightbox-image]');
       await expect.poll(() => image.evaluate((img: HTMLImageElement) => img.naturalWidth)).toBe(1640);
       await expect(stage).toHaveAttribute('data-lightbox-stage', 'fit');
+      // Its size is known before it is placed (unseen until then).
+      await expect(image).toHaveAttribute('style', /scale\(/);
       const fit = await scaleOf(image);
       // The pointer near the image's centre, away from the toolbar.
       await page.mouse.move(720, 500);

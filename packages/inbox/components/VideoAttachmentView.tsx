@@ -5,8 +5,7 @@ import { filmTime, playStretch, seekFilm, VideoPlayer, type FilmComment } from '
 import { useShortcutScope } from '@plannotator/ui/shortcuts';
 import { getIdentity } from '@plannotator/ui/utils/identity';
 import type { Annotation, ImageAttachment } from '@plannotator/ui/types';
-import { InboxApiError } from '../api';
-import { useInboxFileSource, type FileSuggestion } from '../fileSource';
+import { frameNotKept, useInboxFileSource, type FileSuggestion } from '../fileSource';
 import { compareVideoTimes, shownSha as bytesShown, videoCommentAnnotation, videoFrameName, videoTimeOf } from '../attachments';
 import { formatBytes } from '../format';
 import { Icon } from '../icons';
@@ -476,7 +475,7 @@ export const VideoAttachmentView = forwardRef<VideoAttachmentViewHandle, {
       if (last) endImage = { path: (await source.keepMarkup(last, attachment)).path, name: videoFrameName(attachment.name, end!) };
     } catch (cause) {
       // The comment still goes; only the frame is missing.
-      onError(cause instanceof InboxApiError ? `The frame was not kept: ${cause.message}` : 'The frame was not kept; the comment was saved without it.');
+      onError(frameNotKept(cause));
     }
     const made = videoCommentAnnotation({ id: newId(), name: attachment.name, time, end, text: text.trim(), frame: image, endFrame: endImage, mark });
     const added = files.images();
