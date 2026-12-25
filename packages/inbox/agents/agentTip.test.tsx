@@ -75,6 +75,9 @@ test.skipIf(!hasDom)('one thing opens over an agent\'s icon: its own tooltip whe
   const to = el.querySelector('#to')!;
   hover(to);
   hover(hit(to)!);
+  await settle(0);
+  // The pointer goes on moving over the icon.
+  hover(hit(to)!);
   await settle();
   expect(openTooltips()).toEqual(['Fix login redirectClaude Code · Opus 5.5 · highbilling-svcIn a terminal (Ghostty)Idle']);
   unhover(hit(to)!);
