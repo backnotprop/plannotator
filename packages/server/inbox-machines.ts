@@ -93,9 +93,6 @@ import type { LinkThroughView } from "@plannotator/core/inbox-link-through";
 /** A far tag's door routes (inbox-far-tags.ts): this Inbox sends them itself; the forward never does. */
 const FAR_TAG_OWN_ROUTES = new Set([FAR_TAGGABLE_ROUTE, FAR_WAKE_ROUTE, FAR_AGENT_REPLY_ROUTE, FAR_DELIVERED_ROUTE, "agent-close", "agent-look", "coordinator-linked", "swarm"]);
 
-/** The most rows a linked machine's door gives in one archived page (its `INBOX_ARCHIVED_PAGE_MAX`). */
-const FAR_ARCHIVED_LIMIT_MAX = 200;
-
 /** How long a write to a machine that is online waits for its answer before the window is told "Sending…" (rule 12). */
 export const MACHINE_WRITE_WAIT_MS = 4_000;
 /** A reset on a linked machine: past that machine's own wait for Codex, so its word arrives. */
@@ -2218,11 +2215,11 @@ export function createInboxMachines(context: InboxMachinesContext) {
     return [...peers.values()].flatMap((peer) => (peer.cards && peer.list?.marks.includes("cards") ? [{ machine: peer.id, cards: peer.cards }] : []));
   };
   /**
-   * Each linked machine's archived page for the list's Archived group (inbox-archived-merged.ts): its first `count`
+   * Each linked machine's archived page for the list's Archived group and Settings (inbox-archived-merged.ts): its first `count`
    * rows, of `project` only from `owner`, the machine that project lives on. Read when a window asks, never before.
    */
   const archivedPages = (count: number, project: string | null, owner: string | null): Promise<FarArchived[]> => {
-    const search = `?limit=${Math.min(count, FAR_ARCHIVED_LIMIT_MAX)}${project ? `&project=${encodeURIComponent(project)}` : ""}`;
+    const search = `?limit=${count}${project ? `&project=${encodeURIComponent(project)}` : ""}`;
     return Promise.all([...peers.values()].filter((peer) => !owner || peer.id === owner).map((peer) => peer.archivedPage(search)));
   };
   /** The linked machines whose list takes artifact pins (inbox-artifacts-merged.ts): an older one is never asked. */
