@@ -36,8 +36,12 @@ export function SentComments({ comments, selectedId, onPick, thumbSrc }: { comme
             className={`flex w-full items-start gap-2.5 rounded-lg px-2 py-2 text-left outline-none transition-colors duration-150 focus-visible:ring-2 focus-visible:ring-ring ${on ? 'bg-muted' : '[@media(hover:hover)]:hover:bg-muted/60'}`}
             data-sent-comment={annotation.id}
           >
-            {src && <RegionThumb src={src} region={region} maxWidth={56} maxHeight={40} />}
-            {frame && <img src={getImageSrc(frame.path)} alt="" className="h-10 w-auto max-w-[72px] flex-none rounded-[5px] object-cover ring-1 ring-border/80" onError={(event) => { event.currentTarget.hidden = true; }} />}
+            {(src || frame) && (
+              <span className="flex h-10 w-16 flex-none items-center justify-center overflow-hidden rounded-[5px] bg-foreground/[0.06]">
+                {src && <RegionThumb src={src} region={region} maxWidth={64} maxHeight={40} />}
+                {frame && <img src={getImageSrc(frame.path)} alt="" className="size-full object-contain" onError={(event) => { event.currentTarget.hidden = true; }} />}
+              </span>
+            )}
             <span className="min-w-0 flex-1">
               <span className="line-clamp-4 break-words text-[13px] leading-snug text-foreground/80">{annotation.text || 'Drawing'}</span>
               <span className="mt-0.5 block text-[11.5px] tabular-nums text-muted-foreground">{moment === null ? '' : `${moment} · `}{when}</span>

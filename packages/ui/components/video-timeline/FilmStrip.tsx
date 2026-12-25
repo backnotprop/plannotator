@@ -693,13 +693,13 @@ export function FilmStrip({ videoRef, src, frameKey, span, ratio, name, comments
       {!touch && (
         <div
           ref={preview}
-          className="pointer-events-none absolute left-0 z-30 overflow-hidden rounded-lg bg-popover text-popover-foreground shadow-xl ring-1 ring-foreground/10"
+          className={`pointer-events-none absolute left-0 z-30 overflow-hidden rounded-lg text-popover-foreground shadow-xl ring-1 ring-foreground/10 ${previewWidth.current > previewSize.width ? 'bg-black' : ''}`}
           style={{ bottom: '100%', marginBottom: line ? 12 : CONTROLS, width: previewWidth.current, opacity: 0 }}
           aria-hidden="true"
           data-film-preview=""
         >
           <canvas ref={previewCanvas} width={previewSize.width * 2} height={previewSize.height * 2} className="mx-auto block bg-black data-empty:hidden" style={previewSize} />
-          <span className="flex items-baseline gap-2 px-2 py-1.5 text-xs">
+          <span className="flex items-baseline gap-2 bg-popover px-2 py-1.5 text-xs">
             <span ref={previewTime} className="font-medium tabular-nums" />
             {quoted?.text && <span className="line-clamp-2 min-w-0 break-words text-muted-foreground">{quoted.text}</span>}
             {quoted?.sent && <span className="ml-auto flex-none whitespace-nowrap text-muted-foreground/70">Sent</span>}
