@@ -49,6 +49,9 @@ import {
   INBOX_PLACE_POLL_FIELD,
   INBOX_RULES_CHANGED_POLL_FIELD,
   INBOX_CONTEXT_SINCE_POLL_FIELD,
+  INBOX_CONTEXT_POLL_FIELD,
+  INBOX_EFFORT_POLL_FIELD,
+  INBOX_MODEL_POLL_FIELD,
   INBOX_RUNS_ON_POLL_FIELD,
   INBOX_SEND_NOW_POLL_FIELD,
   INBOX_STEER_POLLS_POLL_FIELD,
@@ -536,6 +539,8 @@ export interface InboxWakeTarget {
    * Never a key. Null: no model, or it cannot tell. Optional: a host without it sends none.
    */
   runsOn?(): { provider: string; name: string; signed_in: boolean } | null;
+  /** Live session metadata, not launch choices. Leave out what the host cannot tell on this poll. */
+  sessionFacts?(): { model?: string; effort?: string; context?: number };
   /**
    * The session ids this conversation continues under a new id, nearest first
    * (Pi: a handed-off session's `parentSession` line), read by the host from
@@ -907,6 +912,12 @@ export class InboxWake {
     } catch {
       runsOn = null;
     }
+    let facts: ReturnType<NonNullable<typeof this.target.sessionFacts>> = {};
+    try {
+      facts = this.target.sessionFacts?.() ?? {};
+    } catch {
+      // A host unable to report metadata can still receive replies.
+    }
     let plugin: InboxLoadedPluginReport | { version: string } | null = null;
     try {
       plugin = this.target.plugin?.() ?? null;
@@ -929,6 +940,9 @@ export class InboxWake {
         // The host's title for the session (additive): the To picker's name for it; empty clears it.
         ...(this.target.label ? { label: this.lastLabel } : {}),
         ...(runsOn ? { [INBOX_RUNS_ON_POLL_FIELD]: runsOn } : {}),
+        ...(facts.model !== undefined ? { [INBOX_MODEL_POLL_FIELD]: facts.model } : {}),
+        ...(facts.effort !== undefined ? { [INBOX_EFFORT_POLL_FIELD]: facts.effort } : {}),
+        ...(facts.context !== undefined ? { [INBOX_CONTEXT_POLL_FIELD]: facts.context } : {}),
         // The sessions this one continues (a hand-off): their replies come here while they do not poll.
         ...(continues.length > 0 ? { [INBOX_CONTINUES_POLL_FIELD]: [...continues] } : {}),
         started_at: this.startedAt,
