@@ -35,7 +35,7 @@ export interface LinkedLaunchBoat {
   boat: (launchDir: (id: string) => string) => LaunchBoat;
   /**
    * The engine's `boatSeating`: "seating" while a launch's machine is being made or woken (boat may hold starts back
-   * for as long as its limits say), then when it was ready; null when this Inbox never opened it. A start's time to
+   * for as long as its limits say), then when it was ready; null when this Inbox never opened it, or what it started there has ended. A start's time to
    * connect counts from then, so a start boat made wait reads as one that takes longer, never as one that failed.
    */
   seating: (launchId: string) => number | "seating" | null;
@@ -201,8 +201,18 @@ export function linkedLaunchBoat(options: {
         if (!one) throw new BoatNotLinked(BOAT_NOT_LINKED_START);
         of.set(launch.id, one);
         const seat = await one.boat.open(launch);
-        seated.set(launch.id, Date.now());
-        return seat;
+        const at = Date.now();
+        seated.set(launch.id, at);
+        return {
+          ...seat,
+          // Its process over, nothing connects any more: a delivery's own failed try would else hold the next start for a minute.
+          spawn: async (argv, env) => {
+            const child = await seat.spawn(argv, env);
+            const over = () => void (seated.get(launch.id) === at && seated.delete(launch.id));
+            void child.exited.then(over, over);
+            return child;
+          },
+        };
       } catch (error) {
         seated.delete(launch.id);
         throw error;

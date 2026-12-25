@@ -604,9 +604,10 @@ describe("starting Codex on boat, on a sandboxed Inbox with the fake boat linked
         const sent = await windowPost(laptop, `${forward}/messages/${thread_id}/reply`, { words, questions: [], seen_through_seq: cursor, idempotency_key: key });
         expect([200, 202]).toContain(sent.status);
       }
+      // Well inside a minute: the delivery's own failed try is no start under way.
       const told = (word: string) => fake.turnTexts().filter((text) => text.includes(word));
-      await waitFor("both went in", () => told("LOST2").length > 0 && told("LOST3").length > 0, 60_000);
-      expect([told("LOST1").length, told("LOST2").length, told("LOST3").length]).toEqual([1, 1, 1]);
+      await waitFor("both went in", () => told("LOST2").length > 0 && told("LOST3").length > 0, 30_000);
+      expect([told("LOST2").length, told("LOST3").length]).toEqual([1, 1]);
       expect(told("LOST2")[0]).toContain("you have not seen it. Read it first with read_thread");
       const all = fake.turnTexts().join("\n");
       expect(all.indexOf("LOST2")).toBeLessThan(all.indexOf("LOST3"));
