@@ -381,7 +381,7 @@ function Inbox() {
     return () => void questionListeners.current.delete(listener);
   }, []);
   // Only the watched threads' decisions are held (the read lists the whole store's): decisions/keptRead.ts.
-  const refreshDecisions = useCallback((fresh?: boolean) => readKeptDecisions((workers, threads) => inboxApi.decisions(workers, threads, fresh === true), decisionWatch.current, setDecisions), []);
+  const refreshDecisions = useCallback((fresh?: boolean) => readKeptDecisions(inboxApi.decisions, decisionWatch.current, setDecisions, fresh === true), []);
   /** The latest list read's sections, for the event stream's `deliveries` (which reads again only while a delivery can move). */
   const latestSectionsRef = useRef<ListModel['sections'] | null>(null);
   latestSectionsRef.current = latest?.sections ?? null;
@@ -939,9 +939,8 @@ function Inbox() {
   const refreshSnoozes = useCallback(async () => {
     because('snoozes'); const next = await refreshList(false);
     if (next) flushNotifications(next);
-    void refreshDecisions();
     settleChanged(next, snoozeChangedRows);
-  }, [refreshList, flushNotifications, refreshDecisions, settleChanged]);
+  }, [refreshList, flushNotifications, settleChanged]);
   const refreshPriority = useCallback(async () => settleChanged(await (because('priority'), refreshList(false)), priorityChangedRows), [refreshList, settleChanged]); useEffect(() => onOwnLaterNew((id) => void refreshList(false).then((next) => { if (!next) return; armSlide(); const groups = listGroups(next); setShown((current) => (current === null ? groups : addOwnThreads(current, groups, [id]))); })), [refreshList, armSlide]); // A New message scheduled here (Send later) is the person's own act: its row comes in at once, never behind "N new" (held.ts addOwnThreads).
 
   /** Each pane's thread reads and open (panes/paneReads.ts). Seen on sight: a look's `through` rises once the server took it. */

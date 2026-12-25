@@ -59,6 +59,9 @@ export interface DecisionWatch {
   /** The reads sent and the newest one applied (keptRead.ts): an answer older than the one applied is dropped. */
   sent?: number;
   applied?: number;
+  /** Fresh reads on their way, and whether the last one failed or was behind (keptRead.ts). */
+  freshOut: number;
+  freshOwed: boolean;
   /** The key a thread's row has now (`decideKeyOf`); null: no row here, so only a record says its decisions moved. */
   keyOf?: (threadId: string) => string | null;
   /** The key each thread had as the last read of its decisions went out. */
@@ -79,7 +82,7 @@ export function decideKeyOf(row: Pick<InboxListRow, 'decide_key' | 'questions' |
 }
 
 export function newDecisionWatch(): DecisionWatch {
-  return { on: false, threads: new Set(), workers: new Map(), counts: new Map(), readFor: new Set(), readAt: new Map() };
+  return { on: false, threads: new Set(), workers: new Map(), counts: new Map(), readFor: new Set(), readAt: new Map(), freshOut: 0, freshOwed: false };
 }
 
 /**

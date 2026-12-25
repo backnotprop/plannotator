@@ -28,8 +28,10 @@ let root: Root;
 let realFetch: typeof fetch;
 let kept: boolean[];
 let queue: number;
-let answer: () => Promise<{ decisions: InboxDecision[]; behind?: boolean }>;
-let show: (row: InboxListRow, back?: number) => Promise<void>;
+let answer: (fresh?: boolean) => Promise<{ decisions: InboxDecision[]; behind?: boolean }>;
+let show: (row: InboxListRow | null, back?: number) => Promise<void>;
+/** The number on the thread's "Decide these N"; null: not offered. */
+let offered: number | null;
 let watch: DecisionWatch;
 
 const settle = () => act(async () => { for (let i = 0; i < 6; i++) await Promise.resolve(); });
@@ -54,16 +56,17 @@ afterEach(() => {
 });
 
 async function open(first: InboxListRow) {
-  function Window({ row, back }: { row: InboxListRow; back: number }) {
+  const id = first.thread_id;
+  function Window({ row, back }: { row: InboxListRow | null; back: number }) {
     const [decisions, setDecisions] = useState<InboxDecision[] | null>(null);
     const [decide, setDecide] = useState<DecideSitting | null>(null);
     const decideOpener = useRef<HTMLElement | null>(null);
     const decisionWatch = useRef(newDecisionWatch());
     watch = decisionWatch.current;
-    const rows = new Map([[row.thread_id, row]]);
-    const refreshDecisions = useCallback((fresh?: boolean) => readKeptDecisions(() => (kept.push(fresh === true), answer()), decisionWatch.current, setDecisions), []);
-    const { decideInThread, decisionsTouched } = useDecideSitting({ settings, decisions, setDecisions, decide, setDecide, decideOpener, decisionWatch, refreshDecisions, refreshList, route: { page: 'inbox', thread: row.thread_id, file: null, ref: null }, rows, back });
-    decideInThread(row.thread_id);
+    const rows = new Map(row ? [[id, row]] : []);
+    const refreshDecisions = useCallback((fresh?: boolean) => readKeptDecisions((_workers, _threads, fresh) => (kept.push(fresh), answer(fresh)), decisionWatch.current, setDecisions, fresh === true), []);
+    const { decideInThread, decisionsTouched } = useDecideSitting({ settings, decisions, setDecisions, decide, setDecide, decideOpener, decisionWatch, refreshDecisions, refreshList, route: { page: 'inbox', thread: id, file: null, ref: null }, rows, back });
+    offered = decideInThread(id)?.count ?? null;
     touched = decisionsTouched;
     read = refreshDecisions;
     useDecisionQueue(true, false, rows, openQueue, back);
@@ -78,8 +81,9 @@ async function open(first: InboxListRow) {
   kept.length = 0;
   queue = 0;
 }
-let read: () => Promise<boolean>;
+let read: (fresh?: boolean) => Promise<boolean>;
 let touched: (records: { any: boolean; threads: Set<string>; applied: Set<string>; own: Set<string> }) => boolean;
+const card = (thread: string, key: string) => ({ id: `${thread}/${key}`, thread: { id: thread }, ...(thread === 'msg_far' ? { machine: FAR } : {}) }) as unknown as InboxDecision;
 const recordOf = (id: string) => ({ any: false, threads: new Set([id]), applied: new Set<string>(), own: new Set<string>() });
 
 for (const [where, id, far] of [['own', 'msg_own', false], ['linked', 'msg_far', true]] as const) {
@@ -140,4 +144,110 @@ test.skipIf(!hasDom)('a watched thread with no row here (archived) still follows
   await open(rowOf('msg_own', { decide_key: 'k1' }));
   watch.threads.add('msg_archived');
   expect(touched(recordOf('msg_archived'))).toBe(true);
+});
+
+/** As the Inbox answers: a plain read has what the linked computer last gave, at once; a fresh one asks it, and lands when `lands` is called. */
+function linkedComputer() {
+  const far = { now: [] as InboxDecision[], gave: [] as InboxDecision[], own: [] as InboxDecision[], lands: [] as (() => void)[] };
+  answer = async (fresh) => {
+    if (fresh) {
+      const own = far.own;
+      await new Promise<void>((done) => far.lands.push(done));
+      far.gave = far.now;
+      return { decisions: [...own, ...far.gave] };
+    }
+    return { decisions: [...far.own, ...far.gave] };
+  };
+  return far;
+}
+
+test.skipIf(!hasDom)("a plain read beside a linked computer's fresh one brings this computer's cards at once, and never costs the fresh answer", async () => {
+  rememberMachine(['msg_far'], FAR);
+  await open(rowOf('msg_far', { decide_key: 'k1' }));
+  const far = linkedComputer();
+  far.now = [card('msg_far', 'q-1')];
+  await show(rowOf('msg_far', { decide_key: 'k2' }));
+  expect(kept).toEqual([true]);
+  watch.threads.add('msg_own');
+  far.own = [card('msg_own', 'q-1')];
+  await act(async () => void (await read()));
+  expect([watch.counts.get('msg_own'), offered]).toEqual([1, null]);
+  far.lands.shift()!();
+  await settle();
+  expect([watch.counts.get('msg_own'), offered]).toEqual([1, 1]);
+});
+
+test.skipIf(!hasDom)('a plain read sent beside a fresh one that lands after it does not bring the old cards back', async () => {
+  rememberMachine(['msg_far'], FAR);
+  await open(rowOf('msg_far', { decide_key: 'k1' }));
+  const far = linkedComputer();
+  far.now = [card('msg_far', 'q-1')];
+  const plain = answer;
+  let late = () => {};
+  await show(rowOf('msg_far', { decide_key: 'k2' }));
+  answer = async (fresh) => { const got = await plain(fresh); await new Promise<void>((done) => (late = done)); return got; };
+  void read();
+  await settle();
+  answer = plain;
+  far.lands.shift()!();
+  await settle();
+  late();
+  await settle();
+  expect(offered).toBe(1);
+});
+
+test.skipIf(!hasDom)('a plain read that lands leaves the retry a fresh one owes', async () => {
+  rememberMachine(['msg_far'], FAR);
+  await open(rowOf('msg_far', { decide_key: 'k1' }));
+  answer = async () => { throw new Error('offline'); };
+  await show(rowOf('msg_far', { decide_key: 'k2' }));
+  answer = async () => ({ decisions: [] });
+  await act(async () => void (await read()));
+  expect(kept).toEqual([true, false]);
+  await act(async () => void jest.advanceTimersByTime(5_000));
+  await settle();
+  expect(kept).toEqual([true, false, true]);
+});
+
+test.skipIf(!hasDom)('a plain read does not count as the read a linked thread owes for its new key', async () => {
+  rememberMachine(['msg_far'], FAR);
+  await open(rowOf('msg_far', { decide_key: 'k1' }));
+  watch.keyOf = () => 'k2/';
+  await act(async () => void (await read()));
+  await show(rowOf('msg_far', { decide_key: 'k2' }));
+  expect(kept).toEqual([false, true]);
+});
+
+test.skipIf(!hasDom)('a snooze that ends on a linked thread brings its questions back', async () => {
+  rememberMachine(['msg_far'], FAR);
+  await open(rowOf('msg_far', { decide_key: 'k1', snoozed: { until: '2026-12-26T09:00:00.000Z' } }));
+  const far = linkedComputer();
+  far.now = [card('msg_far', 'q-1')];
+  await show(rowOf('msg_far', { decide_key: 'k1', snoozed: null }));
+  far.lands.shift()?.();
+  await settle();
+  expect(offered).toBe(1);
+});
+
+for (const [where, id] of [['own', 'msg_own'], ['linked', 'msg_far']] as const) {
+  test.skipIf(!hasDom)(`${where} thread that leaves the list loses its "Decide these N"`, async () => {
+    if (id === 'msg_far') rememberMachine([id], FAR);
+    answer = async () => ({ decisions: [card(id, 'q-1')] });
+    await open(rowOf(id, { decide_key: 'k1' }));
+    expect(offered).toBe(1);
+    answer = async () => ({ decisions: [] });
+    await show(null);
+    expect(offered).toBeNull();
+    expect(kept).toEqual([id === 'msg_far']);
+  });
+}
+
+test.skipIf(!hasDom)("this computer's own card never waits for a linked computer that hangs", async () => {
+  rememberMachine(['msg_far'], FAR);
+  await open(rowOf('msg_own', { decide_key: 'k1' }));
+  const far = linkedComputer();
+  void read(true);
+  far.own = [card('msg_own', 'q-1')];
+  await show(rowOf('msg_own', { decide_key: 'k2' }));
+  expect(offered).toBe(1);
 });
