@@ -12,7 +12,7 @@
  */
 
 import { inboxLaunchedSession } from "@plannotator/core/inbox-run-line";
-import { randomUUID } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
 import { parseImageRegion } from "@plannotator/core/image-region";
 import type { InboxApprovalLinks } from "@plannotator/core/inbox-approvals";
 import { INBOX_LOOK_SHIP_WORDS, type InboxLooked, type InboxLookMark } from "@plannotator/core/inbox-looks";
@@ -5097,7 +5097,7 @@ export class InboxStore {
 
   private decideKey(row: InboxListRow, f: InboxThreadFacts): string {
     const waiting = f.decide ? this.decideWaiting(f) : [];
-    return waiting.length > 0 ? Bun.hash(JSON.stringify(this.decisionCards(row, waiting, false))).toString(36) : "";
+    return waiting.length > 0 ? createHash("sha1").update(JSON.stringify(this.decisionCards(row, waiting, false))).digest("base64url") : "";
   }
 
   /**
