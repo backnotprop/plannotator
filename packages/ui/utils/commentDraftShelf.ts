@@ -8,7 +8,9 @@
  * (sent, binned, taken by a host) is dropped as the shelf is read. Kept in this window's memory, like the draft
  * store: a reload starts clean, unless the host keeps them over it (`keptCommentDrafts` in commentDraftStore).
  */
+import type { InboxVideoMark } from '@plannotator/core/inbox-types';
 import type { AnnotationTextMeta } from '../types';
+import type { NaturalBox } from '../components/imageZoom';
 
 export interface ShelvedCommentDraft {
   /** The composer's own `draftKey` (the hook's; a host prefixes it with its scope for the draft store). */
@@ -50,7 +52,20 @@ export function shelvedCommentDrafts(scope: string, waits: (draftKey: string) =>
 export const keptShelves = (mine: (scope: string) => boolean): [string, ShelvedCommentDraft[]][] =>
   [...shelves].filter(([scope]) => mine(scope)).map(([scope, shelf]) => [scope, [...shelf.values()]]);
 
+/** Where a comment box of the media viewer stands: a spot or an area of a picture, a moment or a stretch of a film. */
+export type MediaBoxPlace = { box: NaturalBox } | { time: number; end: number | null; mark: InboxVideoMark | null };
+
+/** By the box's scope in the draft store: a viewer closed, or reloaded, with a box open brings it back there. */
+const places = new Map<string, MediaBoxPlace>();
+export const mediaBoxPlace = (scope: string): MediaBoxPlace | undefined => places.get(scope);
+export function keepMediaBoxPlace(scope: string, place: MediaBoxPlace | null): void {
+  if (place) places.set(scope, place);
+  else places.delete(scope);
+}
+export const keptMediaBoxPlaces = (mine: (scope: string) => boolean): [string, MediaBoxPlace][] => [...places].filter(([scope]) => mine(scope));
+
 /** For tests: forget every shelved draft. */
 export function resetCommentDraftShelf(): void {
   shelves.clear();
+  places.clear();
 }

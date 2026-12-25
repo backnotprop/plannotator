@@ -5,6 +5,7 @@ import type { MentionSource } from '../utils/mentions';
 import { getIdentity } from '../utils/identity';
 import { THUMBS_UP_LABEL } from '../utils/quickLabels';
 import { hashDraftScope } from '../utils/draftScopeHash';
+import { keepMediaBoxPlace, mediaBoxPlace, type MediaBoxPlace } from '../utils/commentDraftShelf';
 import { AnnotationPanel } from './AnnotationPanel';
 import { CommentPopover, hasCommentDraft, type CommentAskAIHandler } from './CommentPopover';
 import { ImagePeek, type ImagePeekHandle, type ImagePeekRow } from './ImagePeek';
@@ -50,6 +51,8 @@ export interface LightboxRegionComments {
   mentionSource?: MentionSource;
   /** Comments on a whole image (by its `writtenSrc`), listed and counted with those on its parts. Additive: absent, none. */
   wholeImage?: (writtenSrc: string) => readonly Annotation[];
+  /** Whether this image (by its `writtenSrc`) takes new ones now. A box already open stays. Additive: absent, all do. */
+  takes?: (writtenSrc: string) => boolean;
   /** The comments on it a reply already carried, in the version shown: quiet pins, read only. Additive: absent, none. */
   sent?: (writtenSrc: string) => readonly SentComment[];
   /** A line under the image about the comments (one waiting for another computer, or not saved). Additive: absent, none. */
@@ -58,17 +61,19 @@ export interface LightboxRegionComments {
   cardFoot?: (id: string) => React.ReactNode;
 }
 
-/** The image a region draft is kept for: its src as written, or a hash of a data URL (which can be megabytes long). */
-function imageRegionDraftScope(writtenSrc: string): string {
+/** The image a region draft is kept for: the host's own name for it, its src as written, or a hash of a data URL (which can be megabytes long). */
+function imageRegionDraftScope({ draftScope, writtenSrc = '' }: LightboxImage): string {
+  if (draftScope) return draftScope;
   return writtenSrc.startsWith('data:') ? `data:${hashDraftScope(writtenSrc)}` : writtenSrc;
 }
 
 /** The unsent words' key: a box keeps its own; the pins of an image share one, so they come back at the next pin wherever it lands. */
 function regionDraftKey(scope: string, box: NaturalBox): string {
-  return `image-region:${scope}:${isImagePin(box) ? 'pin' : `${box.x},${box.y},${box.w},${box.h}`}`;
+  return `${scope}:${isImagePin(box) ? 'pin' : `${box.x},${box.y},${box.w},${box.h}`}`;
 }
 
-const regionScopeKey = (writtenSrc: string) => `image-region:${imageRegionDraftScope(writtenSrc)}`;
+/** Where the box open on an image or a film stands (`mediaBoxPlace`), and what a film's own draft is kept under. */
+const boxScope = (image: LightboxImage) => `${image.film ? 'film-comment' : 'image-region'}:${imageRegionDraftScope(image)}`;
 
 function newRegionAnnotationId(): string {
   const c = globalThis.crypto;
@@ -132,8 +137,27 @@ const NO_ANNOTATIONS: readonly Annotation[] = [];
 const NO_SENT: readonly SentComment[] = [];
 const NO_ACTIONS: readonly LightboxAction[] = [];
 
-/** Where a comment box closed with words in it stood, by its draft key: opening that image or film again brings it back. */
-const leftOpen = new Map<string, { box?: NaturalBox; at?: Omit<LightboxMoment, 'src' | 'id' | 'text'> }>();
+/** Each image's own name in the list: the same picture twice is two. */
+function keysOf(list: readonly LightboxImage[]): string[] {
+  const times = new Map<string, number>();
+  return list.map((image) => {
+    const key = image.id ?? image.writtenSrc ?? image.src;
+    const n = times.get(key) ?? 0;
+    times.set(key, n + 1);
+    return n ? `${key} ${n}` : key;
+  });
+}
+
+/** The place an image that left the list had in it: after the nearest one before it that is still there. */
+function gapOf(before: readonly string[], keys: readonly string[]): number {
+  for (let i = before.length - 1; i >= 0; i--) {
+    const at = keys.indexOf(before[i]!);
+    if (at >= 0) return at + 1;
+  }
+  return 0;
+}
+
+const sameMedia = (a: LightboxImage, b: LightboxImage) => a.src === b.src && a.film?.key === b.film?.key && a.writtenSrc === b.writtenSrc;
 
 /**
  * The one large viewer of a picture or a film (docs/agent-guides/guides-and-shared-ui.md, "The media viewer"): one, or
@@ -174,16 +198,24 @@ export const ImageLightbox: React.FC<{
   const overlayRef = useRef<HTMLDivElement>(null);
   const onCloseRef = useRef(onClose);
   onCloseRef.current = onClose;
-  const list = images && images.length > 0 && (images.length > 1 || images[0]!.src === src) ? images : undefined;
-  const stepping = !!list && list.length > 1;
-  const [index, setIndex] = useState(() => {
-    if (!list) return 0;
+  // The one open is followed by its key, never its place: the list can change under it. One that leaves the list stays
+  // open as it was last seen, between its neighbours.
+  const seen = useRef<{ image: LightboxImage; before: string[] } | null>(null);
+  const list = images && images.length > 0 && (images.length > 1 || images[0]!.src === src || seen.current) ? images : undefined;
+  const keys = useMemo(() => keysOf(list ?? []), [list]);
+  const [openKey, setOpenKey] = useState<string | null>(() => {
+    if (!list) return null;
     const focus = regions?.focusId ? regions.annotations.find((a) => a.id === regions.focusId) : undefined;
     const focusSrc = focus ? regionOf(focus)?.src : undefined;
     const byFocus = focusSrc ? list.findIndex((i) => i.writtenSrc === focusSrc) : -1;
     const named = at !== undefined && list[at]?.src === src ? at : -1;
-    return Math.max(0, byFocus >= 0 ? byFocus : named >= 0 ? named : list.findIndex((i) => i.src === src));
+    return keys[Math.max(0, byFocus >= 0 ? byFocus : named >= 0 ? named : list.findIndex((i) => i.src === src))]!;
   });
+  const found = openKey === null ? -1 : keys.indexOf(openKey);
+  const gone = found < 0 && seen.current !== null;
+  const index = found >= 0 ? found : gone ? gapOf(seen.current!.before, keys) : 0;
+  const following = gone ? index : index + 1;
+  const stepping = !!list && (list.length > 1 || gone);
   const [zoomMode, setZoomMode] = useState<ZoomMode>('fit');
   const [scale, setScale] = useState<number | null>(null);
   const [peekOpen, setPeekOpen] = useState(false);
@@ -196,28 +228,30 @@ export const ImageLightbox: React.FC<{
   const refocusStage = useRef(false);
   const pillRef = useRef<HTMLButtonElement>(null);
   const endTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
-  const current: LightboxImage = list ? list[index]! : { src, alt, section: null };
+  const [draft, setDraft] = useState<NaturalBox | null>(null);
+  const [pending, setPending] = useState<NaturalBox | null>(null);
+  const [moment, setMoment] = useState<Omit<LightboxMoment, 'src' | 'id' | 'text'> | null>(null);
+  const hasPending = pending !== null || moment !== null;
+  const live: LightboxImage = found >= 0 ? list![found]! : gone ? seen.current!.image : list ? list[0]! : { src, alt, section: null };
+  // A comment being written stays on the version it was started on.
+  const onStage = useRef(live);
+  const current = hasPending && !sameMedia(live, onStage.current) ? onStage.current : live;
+  onStage.current = current;
+  if (found >= 0) seen.current = { image: current, before: keys.slice(0, found) };
   const name = list ? lightboxImageName(current) : alt || lightboxImageName(current);
   const film = current.film;
 
   // --- Region comments (#2100) -------------------------------------------
   const phone = useIsMobile();
   const regionsOn = !!regions && !!current.writtenSrc && !!current.blockId && !current.stage;
-  const canDraw = regionsOn && regions!.canCreate && (!film || !!regions!.onAddMoment);
+  const canDraw = regionsOn && regions!.canCreate && (!film || !!regions!.onAddMoment) && (hasPending || regions!.takes?.(current.writtenSrc!) !== false);
   /** The Comment tool: on, a press comments; off, it moves the image. */
   const [commenting, setCommenting] = useState(false);
-  const [draft, setDraft] = useState<NaturalBox | null>(null);
-  const [pending, setPending] = useState<NaturalBox | null>(null);
   const [pendingEl, setPendingEl] = useState<HTMLDivElement | null>(null);
-  // Taken only while a box waits for its comment, and once per image (not on every zoom or pan).
-  const [moment, setMoment] = useState<Omit<LightboxMoment, 'src' | 'id' | 'text'> | null>(null);
-  const hasPending = pending !== null || moment !== null;
   const filmStage = useFilmStage(!!film);
   const filmRef = useRef<FilmStageHandle>(null);
-  const regionDraftScope = useMemo(
-    () => (hasPending && current.writtenSrc ? imageRegionDraftScope(current.writtenSrc) : null),
-    [hasPending, current.writtenSrc],
-  );
+  // Taken only while a box waits for its comment, and once per image (not on every zoom or pan).
+  const boxKey = useMemo(() => (current.writtenSrc ? boxScope(current) : null), [current.writtenSrc, current.draftScope, !film]); // eslint-disable-line react-hooks/exhaustive-deps
   const [drawerOpen, setDrawerOpen] = useState(() => !!regions?.focusId);
   const [scope, setScope] = useState<'image' | 'all'>('image');
   const [selectedId, setSelectedId] = useState<string | null>(() => regions?.focusId ?? null);
@@ -244,7 +278,7 @@ export const ImageLightbox: React.FC<{
   // The images of this viewer whose src as written another image of the list shows, for "All" and its crops.
   const writtenToLoaded = useMemo(() => {
     const map = new Map<string, string>();
-    for (const image of list ?? [current]) if (image.writtenSrc && !map.has(image.writtenSrc)) map.set(image.writtenSrc, image.src);
+    for (const image of [...(list ?? []), current]) if (image.writtenSrc && !map.has(image.writtenSrc)) map.set(image.writtenSrc, image.src);
     return map;
   }, [list, current]);
   const wholeImage = regions?.wholeImage;
@@ -438,11 +472,9 @@ export const ImageLightbox: React.FC<{
     setAnnounced(`Comment ${n} saved.`);
   };
 
-  const filmKey = film && current.writtenSrc ? `film-comment:${imageRegionDraftScope(current.writtenSrc)}` : null;
   const saveMoment = (text: string, attachments?: ImageAttachment[], mentions?: readonly string[], quick = false) => {
     if (!moment || !current.writtenSrc) return;
     regions?.onAddMoment?.({ ...moment, src: current.writtenSrc, id: newRegionAnnotationId(), text, ...(attachments?.length ? { attachments } : {}), ...(mentions?.length ? { mentions } : {}), ...(quick ? { quick } : {}) });
-    if (filmKey) leftOpen.delete(filmKey);
     setMoment(null);
     setAnnounced(`Comment ${wholeHere.length + 1} saved.`);
   };
@@ -456,32 +488,36 @@ export const ImageLightbox: React.FC<{
     const mark = at.mark ?? (moment && moment.time === time ? moment.mark : null);
     const end = at.mark ? (moment?.end != null && moment.end > time ? moment.end : null) : (at.end ?? null);
     const same = moment?.time === time && moment.frame;
-    const frame = same || filmStage.frameAt(video, time, 4000);
+    const frame = same || filmStage.frameOf(video, time);
     setSelectedId(null);
     setMoment({ time, end, mark: mark ?? null, frame, endFrame: () => (end === null ? Promise.resolve(null) : filmStage.lastFrame(video, end, time)) });
     setAnnounced('Pinned. Write the comment.');
   };
 
-  // The box a closed viewer left with words in it comes back where it stood.
+  // The box a closed or reloaded viewer left with words in it comes back where it stood.
   const restoredFor = useRef<string | null>(null);
-  const boxKey = film ? filmKey : current.writtenSrc ? regionScopeKey(current.writtenSrc) : null;
   const ready = film ? !!filmStage : !!dims;
   useEffect(() => {
     if (!boxKey || !canDraw || !ready || restoredFor.current === boxKey) return;
     restoredFor.current = boxKey;
-    const left = leftOpen.get(boxKey);
-    if (!left) return;
-    leftOpen.delete(boxKey);
-    if (left.box && hasCommentDraft(regionDraftKey(imageRegionDraftScope(current.writtenSrc!), left.box))) setPending(left.box);
-    else if (left.at && hasCommentDraft(boxKey)) {
-      setMoment(left.at);
-      filmRef.current?.goTo(left.at.time);
-    } else return;
+    const left = mediaBoxPlace(boxKey);
+    if (!left || hasPending) return;
+    if ('box' in left && hasCommentDraft(regionDraftKey(boxKey, left.box))) setPending(left.box);
+    else if ('time' in left && hasCommentDraft(boxKey)) {
+      filmRef.current?.goTo(left.time);
+      placeMoment(left);
+    } else return keepMediaBoxPlace(boxKey, null);
     setCommenting(true);
-  }, [boxKey, canDraw, ready, current.writtenSrc]);
-  const openBox = useRef<(() => void) | null>(null);
-  openBox.current = boxKey && hasPending ? () => leftOpen.set(boxKey, pending ? { box: pending } : { at: moment! }) : null;
-  useEffect(() => () => openBox.current?.(), []);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [boxKey, canDraw, ready]);
+  // Kept while the box is open, not as it closes: a reload never tells.
+  const stood = useRef<string | null>(null);
+  useEffect(() => {
+    const place: MediaBoxPlace | null = pending ? { box: pending } : moment ? { time: moment.time, end: moment.end, mark: moment.mark } : null;
+    if (place && boxKey) keepMediaBoxPlace(boxKey, place);
+    else if (stood.current) keepMediaBoxPlace(stood.current, null);
+    stood.current = place && boxKey;
+  }, [boxKey, pending, moment]);
 
   const askAI: CommentAskAIHandler | undefined = regions?.onAskAI
     ? async (question, context) => {
@@ -505,7 +541,7 @@ export const ImageLightbox: React.FC<{
   };
   const step = (dir: 1 | -1) => {
     if (!stepping) return;
-    const next = index + dir;
+    const next = dir > 0 ? following : index - 1;
     if (next < 0 || next >= list!.length) {
       showNote(dir > 0 ? 'This is the last one' : 'This is the first one');
       return;
@@ -517,7 +553,7 @@ export const ImageLightbox: React.FC<{
     // The stage is keyed by image, so stepping remounts it: keep focus on it
     // when it had focus (its scroll keys, and Tab staying inside the dialog).
     refocusStage.current = !!stageRef.current?.element && document.activeElement === stageRef.current.element;
-    setIndex(next);
+    setOpenKey(keys[next]!);
     setZoomMode('fit');
     setScale(null);
     setDims(null);
@@ -533,7 +569,7 @@ export const ImageLightbox: React.FC<{
     if (!refocusStage.current) return;
     refocusStage.current = false;
     stageRef.current?.element?.focus({ preventScroll: true });
-  }, [index]);
+  }, [openKey]);
   const stepRef = useRef(step);
   stepRef.current = step;
   // A touch screen's swipe (`swipe`): heard on the image area, which stays put (so a finger that comes back while the
@@ -556,7 +592,7 @@ export const ImageLightbox: React.FC<{
   zoomModeRef.current = zoomMode;
   useSwipeStep(swipeAreaRef, {
     enabled: !!swipe && !(canDraw && commenting) && !peekOpen && !drawerOpen,
-    canStep: (dir) => stepping && index + dir >= 0 && index + dir < (list?.length ?? 0),
+    canStep: (dir) => stepping && (dir > 0 ? following < list!.length : index > 0),
     move: () => [swipeTrackRef.current],
     onStep: (dir) => stepRef.current(dir),
     wouldAsk: () => hasPending,
@@ -576,8 +612,6 @@ export const ImageLightbox: React.FC<{
       },
     },
   });
-  const indexRef = useRef(index);
-  indexRef.current = index;
   const steppingRef = useRef(stepping);
   steppingRef.current = stepping;
   const peekOpenRef = useRef(peekOpen);
@@ -742,13 +776,13 @@ export const ImageLightbox: React.FC<{
   // The next and the previous are read once this one is drawn, so a step shows its picture at once.
   useEffect(() => {
     if (!list || !(dims || film)) return;
-    for (const near of [list[index + 1], list[index - 1]]) {
+    for (const near of [list[following], list[index - 1]]) {
       if (!near || near.film || near.stage) continue;
       const image = new Image();
       image.decoding = 'async';
       image.src = near.src;
     }
-  }, [dims, film, index, list]);
+  }, [dims, film, following, index, list]);
   // A comment picked while its film was not open yet.
   useEffect(() => {
     const at = zoomOnLoad.current && filmStage ? filmed.timeOf(zoomOnLoad.current) : null;
@@ -766,7 +800,8 @@ export const ImageLightbox: React.FC<{
 
   const total = list?.length ?? 1;
   const first = index === 0;
-  const last = index === total - 1;
+  const last = following >= total;
+  const place = gone ? null : `${index + 1} of ${total}`;
   const drawing = canDraw && commenting;
   const pendingNumber = here.length + 1;
   /** A phone's comment box docks at the foot, over the keyboard: the image has the room above it. */
@@ -906,7 +941,7 @@ export const ImageLightbox: React.FC<{
   const title = (
     <>
       <span className="min-w-0 truncate" data-lightbox-name="">{name}</span>
-      {stepping && <span className="flex-none whitespace-nowrap tabular-nums text-white/55" data-lightbox-count="">{index + 1} of {total}</span>}
+      {stepping && place && <span className="flex-none whitespace-nowrap tabular-nums text-white/55" data-lightbox-count="">{place}</span>}
     </>
   );
 
@@ -917,7 +952,7 @@ export const ImageLightbox: React.FC<{
       tabIndex={-1}
       role="dialog"
       aria-modal="true"
-      aria-label={stepping ? `${name}, ${film ? 'video' : 'image'} ${index + 1} of ${total}` : name}
+      aria-label={stepping && place ? `${name}, ${film ? 'video' : 'image'} ${place}` : name}
       data-image-lightbox=""
       data-image-lightbox-stepping={stepping ? '' : undefined}
       data-lightbox-film={film ? '' : undefined}
@@ -932,7 +967,7 @@ export const ImageLightbox: React.FC<{
           {tracked(film ? (
             Film && (
               <Film
-                key={`${index}:${film.src}`}
+                key={`${openKey} ${film.key ?? ''} ${film.src}`}
                 ref={filmRef}
                 film={film}
                 name={name}
@@ -959,13 +994,13 @@ export const ImageLightbox: React.FC<{
               />
             )
           ) : current.stage ? (
-            <div key={index} className={`absolute inset-x-3 md:inset-x-[5%] ${phone ? 'bottom-[calc(76px+env(safe-area-inset-bottom))] top-[calc(64px+env(safe-area-inset-top))]' : 'bottom-10 top-[72px]'}`}>
+            <div key={openKey} className={`absolute inset-x-3 md:inset-x-[5%] ${phone ? 'bottom-[calc(76px+env(safe-area-inset-bottom))] top-[calc(64px+env(safe-area-inset-top))]' : 'bottom-10 top-[72px]'}`}>
               {current.stage({ stageRef, mode: zoomMode, onModeChange: setZoomMode, onScaleChange: setScale, onImageLoad: setDims, wheelHint })}
             </div>
           ) : (
             <ImageZoomStage
               ref={stageRef}
-              key={`${index}:${current.src}`}
+              key={`${openKey} ${current.src}`}
               src={current.src}
               alt={current.alt}
               preview={preview}
@@ -1021,7 +1056,7 @@ export const ImageLightbox: React.FC<{
                 className={`${PILL} ${PILL_PRESS}`}
                 aria-haspopup="grid"
                 aria-expanded={peekOpen}
-                aria-label={`${index + 1} of ${total}, ${name}${current.section ? `, in “${current.section}”` : ''}. Show all`}
+                aria-label={`${place ? `${place}, ` : ''}${name}${current.section ? `, in “${current.section}”` : ''}. Show all`}
                 onClick={() => setPeekOpen((v) => !v)}
                 data-peek-opener=""
                 data-lightbox-pill=""
@@ -1037,7 +1072,7 @@ export const ImageLightbox: React.FC<{
                 <ImagePeek
                   ref={peekRef}
                   rows={rows}
-                  current={String(index)}
+                  current={gone ? null : String(index)}
                   label="Everything in this set"
                   onPick={(key) => {
                     setPeekOpen(false);
@@ -1092,7 +1127,7 @@ export const ImageLightbox: React.FC<{
         </div>
       </div>
       {drawer}
-      {moment && filmKey && pendingEl && canDraw && (
+      {moment && boxKey && pendingEl && canDraw && (
         <CommentPopover
           key="moment"
           anchorEl={pendingEl}
@@ -1102,7 +1137,7 @@ export const ImageLightbox: React.FC<{
           placement="side"
           zIndex={210}
           allowImages={false}
-          draftKey={filmKey}
+          draftKey={boxKey}
           mentionSource={regions!.mentionSource}
           onSubmit={(text, attachments, mentions) => saveMoment(text, attachments, mentions)}
           onQuickLookGood={() => saveMoment(`${THUMBS_UP_LABEL.emoji} ${THUMBS_UP_LABEL.text}`, undefined, undefined, true)}
@@ -1120,7 +1155,7 @@ export const ImageLightbox: React.FC<{
           zIndex={210}
           allowImages={false}
           // The words typed survive a close (Escape, X) and come back with the same box, or the next pin.
-          draftKey={regionDraftKey(regionDraftScope!, pending)}
+          draftKey={regionDraftKey(boxKey!, pending)}
           mentionSource={regions!.mentionSource}
           onAskAI={askAI}
           askAIContext={askAI ? {

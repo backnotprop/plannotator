@@ -1,6 +1,7 @@
 /**
  * The words of a comment box closed with Escape or a click beside it wait in ui's own memory (`utils/commentDraftStore`),
- * under the file they are on. A reload of this tab keeps them there, as it keeps the file's drafts (fileCommentDrafts.ts).
+ * under the file they are on, and so do those of the media viewer's box, open or closed, with its spot or moment. A
+ * reload of this tab keeps them there, as it keeps the file's drafts (fileCommentDrafts.ts).
  */
 import { keptCommentDrafts, putBackCommentDrafts, type KeptCommentDrafts } from '@plannotator/ui/utils/commentDraftStore';
 import type { AttachmentView } from './api';
@@ -13,14 +14,18 @@ const STORED = 'plannotator-inbox-box-drafts';
 /** The file and version on screen, as `draftScope`. */
 export const boxDraftScope = ({ attachment, version }: AttachmentView): string => `${SCOPE}${fileDraftKey(attachment.id, version)}`;
 
+/** A picture or a film in the media viewer, as `LightboxImage.draftScope`. */
+export const mediaDraftScope = (id: string, sent = false): string => `${SCOPE}${fileDraftKey(id, sent ? 'sent' : 'current')}`;
+
 /** The pictures of an open box with these words. */
 export const boxImages = (text: string) => keptCommentDrafts(SCOPE).boxes.find(([, draft]) => draft.text === text)?.[1].images ?? [];
 
-/** `open`: the words of the boxes still open, which AttachmentPane stores itself. */
+/** `open`: the words of the boxes still open, which AttachmentPane stores itself (never the media viewer's). */
 function store(open: ReadonlySet<string>): void {
   try {
-    const { boxes, marks } = keptCommentDrafts(SCOPE);
-    window.sessionStorage.setItem(STORED, JSON.stringify({ marks, boxes: boxes.filter(([, draft]) => !open.has(draft.text)) }));
+    const { boxes, marks, places = [] } = keptCommentDrafts(SCOPE);
+    const inViewer = (key: string) => places.some(([scope]) => key.startsWith(scope));
+    window.sessionStorage.setItem(STORED, JSON.stringify({ marks, places, boxes: boxes.filter(([key, draft]) => inViewer(key) || !open.has(draft.text)) }));
   } catch {
     // Full, or none.
   }

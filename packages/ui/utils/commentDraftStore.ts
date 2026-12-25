@@ -13,7 +13,7 @@
  * same key across mounts and reloads. A short key's text could be guessed by trying candidates: it is not encryption.
  */
 import type { ImageAttachment } from '../types';
-import { keptShelves, resetCommentDraftShelf, shelveCommentDraft, type ShelvedCommentDraft } from './commentDraftShelf';
+import { keepMediaBoxPlace, keptMediaBoxPlaces, keptShelves, resetCommentDraftShelf, shelveCommentDraft, type MediaBoxPlace, type ShelvedCommentDraft } from './commentDraftShelf';
 
 /** A comment's unsent words and the pictures or files attached to it. A diagram card's draft has no images. */
 export interface StoredCommentDraft {
@@ -149,18 +149,25 @@ export const diagramCardDrafts: DraftBin<string> = draftBin('diagram', diagramMe
 export interface KeptCommentDrafts {
   boxes: [string, StoredCommentDraft][];
   marks: [string, ShelvedCommentDraft[]][];
+  /** The media viewer's boxes still open: their words are in `boxes`, under a key that starts with this one. */
+  places?: [string, MediaBoxPlace][];
 }
+
+/** The media viewer's drafts: `<kind>:<scope>` (`LightboxImage.draftScope`). */
+const MEDIA = ['image-region:', 'film-comment:'];
 
 /** Those of the documents whose `draftScope` starts with `scope`. */
 export const keptCommentDrafts = (scope: string): KeptCommentDrafts => ({
-  boxes: [...popoverMemory].filter(([key]) => key.startsWith(`plan:${scope}`) || key.startsWith(`html:${scope}`) || key.startsWith('code-file:')),
+  boxes: [...popoverMemory].filter(([key]) => key.startsWith(`plan:${scope}`) || key.startsWith(`html:${scope}`) || key.startsWith('code-file:') || MEDIA.some((kind) => key.startsWith(kind + scope))),
   marks: keptShelves((one) => one.startsWith(scope)),
+  places: keptMediaBoxPlaces((one) => MEDIA.some((kind) => one.startsWith(kind + scope))),
 });
 
 /** Put them back as the window loads, before a document mounts. */
-export function putBackCommentDrafts({ boxes, marks }: KeptCommentDrafts): void {
+export function putBackCommentDrafts({ boxes, marks, places = [] }: KeptCommentDrafts): void {
   for (const [key, draft] of boxes) popoverMemory.set(key, draft);
   for (const [scope, drafts] of marks) for (const draft of drafts) shelveCommentDraft(scope, draft);
+  for (const [scope, place] of places) keepMediaBoxPlace(scope, place);
 }
 
 // The comment boxes whose words were sent, by `draftKey`, with the reset count then: a save that fails after a reset

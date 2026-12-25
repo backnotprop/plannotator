@@ -3,7 +3,7 @@
  * lightbox"; films too since 2026-12-24): a question's choices, a card's pictures, a message's own, its files
  * (mediaLightbox.tsx), each with the Comment tool and, in ⋯, Open in viewer.
  */
-import { useEffect, useMemo, useRef, type ReactNode } from 'react';
+import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import type { InboxAttachment, InboxInlineImage, InboxMessageWire } from '@plannotator/core/inbox-types';
 import { attachmentVideoUrl } from './attachments';
 import type { QuestionPictureSet } from '@plannotator/ui/components/blocks/QuestionChange';
@@ -11,6 +11,7 @@ import { useIsMobile } from '@plannotator/ui/hooks/useIsMobile';
 import { ImageLightbox } from './viewerParts';
 import { cloudMediaNotSent, inboxMessageImageUrl, namedImageUrl } from './images';
 import { fileAwayOf, fileNowSha, useMarksVersion } from './data/artifactMarks';
+import { mediaDraftScope } from './boxDraftsReload';
 import { inboxUrl, machineOf } from './inboxUrl';
 import { choiceName } from './optionSets';
 import { backBy } from './history';
@@ -22,6 +23,8 @@ import { readPlaybackRate, writePlaybackRate } from './components/PlaybackSpeed'
 
 /** A picture the lightbox shows, with the name it is called by. */
 export interface LightboxPicture {
+  /** What it is, in a set that changes while it is open. */
+  id?: string;
   name: string;
   src: string;
   /** The picture's own alt text, where its name is something else (a picture choice is named by its choice). */
@@ -111,15 +114,18 @@ export function cardPictures({ steps, index, labels }: QuestionPictureSet, fileO
 
 /** ui's lightbox over those pictures. A finger swipes through them (approval "inbox-image-swipe"). */
 export function PicturesLightbox(props: LightboxPictures & { onClose: () => void }) {
-  // One in the Trash or removed takes no comments, as in the file viewer.
-  const marks = useMarksVersion();
-  const pictures = useMemo(() => props.pictures.map((p) => (p.file && fileAwayOf(p.file.id) ? { ...p, file: undefined } : p)), [props.pictures, marks]); // eslint-disable-line react-hooks/exhaustive-deps
-  const files = useMemo(() => [...new Map(pictures.flatMap((p) => (p.file ? [[pictureKey(p.file), p.file] as const] : []))).values()], [pictures]);
-  return files.length > 0 ? <Commented {...props} pictures={pictures} files={files} /> : <Lightbox {...props} pictures={pictures} />;
+  // One that leaves the set, or changes, stays among them: the comment being written on it is saved there.
+  const files = useRef(new Map<string, PictureFile>()).current;
+  for (const { file } of props.pictures) if (file) files.set(pictureKey(file), file);
+  const all = useMemo(() => [...files.values()], [props.pictures]); // eslint-disable-line react-hooks/exhaustive-deps
+  return all.length > 0 ? <Commented {...props} files={all} /> : <Lightbox {...props} />;
 }
 
 function Commented({ files, ...props }: LightboxPictures & { onClose: () => void; files: readonly PictureFile[] }) {
-  return <Lightbox {...props} regions={usePictureComments(files)} />;
+  useMarksVersion();
+  // One in the Trash or removed takes no new ones, as in the file viewer.
+  const takes = (key: string) => !files.some((file) => pictureKey(file) === key && fileAwayOf(file.id));
+  return <Lightbox {...props} regions={{ ...usePictureComments(files), takes }} />;
 }
 
 /** On a phone what is open large is a screen of its own: Back closes it, and its own close is that Back. */
@@ -150,7 +156,7 @@ function usePhoneBack(phone: boolean, onClose: () => void): (then?: () => void) 
 }
 
 function Lightbox({ pictures, index, onClose, regions }: LightboxPictures & { onClose: () => void; regions?: LightboxRegionComments }) {
-  const shown = pictures[index]!;
+  const [shown] = useState(() => pictures[index]!);
   const phone = useIsMobile();
   const leave = usePhoneBack(phone, onClose);
   const actions = (p: LightboxPicture): LightboxAction[] => [
@@ -173,6 +179,7 @@ function Lightbox({ pictures, index, onClose, regions }: LightboxPictures & { on
       images={
         pictures.length > 1 || shown.before || shown.open || shown.file || shown.film || shown.download
           ? pictures.map((p) => ({
+              id: p.id,
               src: p.src,
               alt: p.alt ?? p.name,
               name: p.name,
@@ -181,7 +188,7 @@ function Lightbox({ pictures, index, onClose, regions }: LightboxPictures & { on
               verdict: p.verdict,
               actions: actions(p),
               ...(p.film ? { film: { rate: readPlaybackRate(), onRate: writePlaybackRate, from: p.from, ...p.film } } : {}),
-              ...(p.file ? { writtenSrc: pictureKey(p.file), blockId: p.film ? 'video' : 'image' } : {}),
+              ...(p.file ? { writtenSrc: pictureKey(p.file), draftScope: mediaDraftScope(p.file.id, p.file.sent), blockId: p.film ? 'video' : 'image' } : {}),
               ...(p.before ? pairOf(p.before, p.src, p.name, phone) : {}),
             }))
           : undefined

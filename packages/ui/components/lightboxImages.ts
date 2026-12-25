@@ -43,6 +43,8 @@ export interface LightboxFilm {
 
 /** One image of a document, for the lightbox's stepping (`images`). */
 export interface LightboxImage {
+  /** What it is, whatever its place in `images` and its `src`: a list that changes while the viewer is open keeps it open. Absent: its `writtenSrc`, else its `src`. */
+  id?: string;
   src: string;
   alt: string;
   /** What the viewer calls the image (a picture choice: "B · Quiet hover menu"). Absent: the file name its src names. */
@@ -69,6 +71,8 @@ export interface LightboxImage {
    * image records (#2100). Absent: the image takes no region comments.
    */
   writtenSrc?: string;
+  /** What its unsent comment is kept under. Absent: `writtenSrc`. */
+  draftScope?: string;
   line?: number | null;
   blockId?: string;
 }

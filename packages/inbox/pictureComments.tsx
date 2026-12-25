@@ -29,19 +29,24 @@ export interface PictureFile {
   threadId: string;
   /** The lightbox shows the version sent, not the file as it is now (a goal's result). */
   sent?: boolean;
+  /** The bytes on screen, where the host names them: a comment stays on them when the file changes under it. */
+  sha?: string;
   /** Comments on it are over (an archived thread): what there is shows, nothing is added. */
   readOnly?: boolean;
 }
 
-/** What the lightbox knows the picture by: its file's id, then its name (which the cards show). */
-export const pictureKey = (file: PictureFile): string => `${file.id}/${encodeURIComponent(file.name)}`;
+/** What the lightbox knows the picture by: its file's id and bytes, then its name (which the cards show). */
+export const pictureKey = (file: PictureFile): string => `${file.id}/${file.sha ? `${file.sha}/` : ''}${encodeURIComponent(file.name)}`;
 
 const NONE: readonly InboxAnnotationRecord[] = [];
+
+/** The version sent is on screen, and the file on disk is another by now. */
+const movedOn = (file: PictureFile, now: InboxAttachmentState): boolean => now.changed_since_sent && file.sha === now.sent_sha256;
 
 /** The version a comment is kept under, as the file viewer opens the file. */
 function versionOf(file: PictureFile, now: InboxAttachmentState | undefined): string {
   if (!now) return 'current';
-  return now.unavailable || (file.sent && now.changed_since_sent) ? now.sent_sha256 : 'current';
+  return now.unavailable || (file.sent && now.changed_since_sent) || movedOn(file, now) ? now.sent_sha256 : 'current';
 }
 
 /** `files`: one thread's. */
@@ -69,7 +74,7 @@ export function usePictureComments(files: readonly PictureFile[]): LightboxRegio
     const waiting = new Map<string, ShownComment>();
     for (const { key, state, version, file } of places) {
       for (const record of records) {
-        if (!(state && record.path ? record.path === state.path : record.attachment_id === file.id) || record.version !== version) continue;
+        if (!(state && record.path ? record.path === state.path : record.attachment_id === file.id) || (record.version !== version && !(state && record.version === 'current' && movedOn(file, state)))) continue;
         const one = annotationOf(record);
         if (record.unsaved) waiting.set(record.id, record);
         if (one.imageRegion) annotations.push({ ...one, imageRegion: { ...one.imageRegion, src: key } });
