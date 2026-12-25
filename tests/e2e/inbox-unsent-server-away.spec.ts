@@ -252,7 +252,7 @@ test('a Send pressed while its comment waits for a linked computer that stopped 
     await mustSignalInbox(paused, laptop.root, 'SIGCONT');
   }
   await expect.poll(() => mine(sent), { timeout: 60_000 }).toEqual(['Ship it on Friday.']);
-  await expect(page.locator('section.ib-pane').getByText('1 comment waits for your next reply')).toBeVisible({ timeout: 30_000 });
+  await expect(page.locator('section.ib-pane .ib-dl-text').getByText('1 comment waits for your next reply')).toBeVisible({ timeout: 30_000 });
   await expect.poll(() => saved(sent), { timeout: 30_000 }).toEqual(['Say why in the docs.']);
   await page.context().close();
 });
