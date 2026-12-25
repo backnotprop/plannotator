@@ -3939,3 +3939,8 @@ Pinned by `components/blocks/QuestionGroups.test.tsx` and core's `question-block
 - **`ImageZoomStage` with `drawing`**: a press that goes nowhere ends as `onDraw({ box: { w: 1, h: 1, … }, phase: 'end' })`. It used to be a tap.
 - **A host's `exportLocation`** now prints on a picture comment too, over its `Image:` line. A host that sets none sees no change.
 - **`LightboxRegionComments`**, additive: `cardFoot(id)` draws under a comment's card in the drawer (its save failed, say), `wholeImage(writtenSrc)` lists comments on the whole image in the drawer and the count, `notice` is a line over the image's foot.
+
+## Long lines wrap by themselves; a grid's rows stay whole (next ui release; every host, one export replaced)
+
+- **Fences and code documents (`CodeBlock`, the plan diff's fences).** One aligned row used to stop the whole block wrapping (`data-keep-layout`, `codeBlockKeepsLayout`; both are gone). Now every line wraps and the `<code>` is at least as wide as its widest grid row (a diagram, aligned columns), set as an inline `min-width`; a narrower view scrolls sideways to it. `utils/codeHighlight` exports `alignedColumns(content, tabSize?)` and `codeBlockStyle(content)`. A host's own copy of the `[data-keep-layout]` rule can go.
+- **`CodeFilePopout`** wraps the same way, and opens at its line without sliding sideways. `CodeFileView` is unchanged.

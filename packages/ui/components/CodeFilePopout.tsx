@@ -13,6 +13,7 @@ import { ImageThumbnail } from './ImageThumbnail';
 import type { CodeAnnotation, ImageAttachment } from '../types';
 import { copyTextToClipboard } from '../utils/clipboard';
 import { useHighlightCopy } from '../utils/highlightCopy';
+import { alignedColumns } from '../utils/codeHighlight';
 import { findCodeLineElement, scrollCodeLineIntoView, whenCodeLineRendered, whenCodeLineScrolls } from '../utils/codeLineScroll';
 import { hashDraftScope } from '../utils/draftScopeHash';
 import { usePrefersReducedMotion } from '../hooks/usePrefersReducedMotion';
@@ -63,6 +64,10 @@ interface PendingComment {
   /** The words it opens with: a comment the host kept and put back (`reopenComment`). */
   initialText?: string;
 }
+
+/** Pierre's `--diffs-tab-size`, and the characters of padding beside a line. */
+const PIERRE_TAB_SIZE = 2;
+const PIERRE_LINE_PADDING = 2;
 
 const gutterButtonStyle: React.CSSProperties = {
   appearance: 'none',
@@ -116,6 +121,22 @@ function buildPierreCSS(mode: 'dark' | 'light', bg: string, fg: string): string 
     [data-file] { height: 100% !important; }
     [data-code] { height: 100% !important; overflow-y: auto !important; align-content: start; }
     [data-line] { cursor: pointer; }
+  `;
+}
+
+/**
+ * Pierre's file with its long lines wrapped and its grid rows whole (`alignedColumns`). In Pierre's `scroll` layout, as
+ * the server prerendered it, so the line numbers and comment cards stay in sight when a wide grid scrolls sideways.
+ */
+function wrapLinesCss(contents: string): string {
+  const columns = alignedColumns(contents, PIERRE_TAB_SIZE);
+  const width = columns > 0 ? `${columns + PIERRE_LINE_PADDING}ch` : '0px';
+  // The width sits on the grid's column: a subgrid ignores its own `min-width`. Rows as tall as their content: the box
+  // has a set height, and `auto` rows of a taller file would be squeezed to it, a comment's over the lines below.
+  return `
+    [data-file] > [data-code] { display: grid !important; grid-template-columns: var(--diffs-grid-number-column-width) minmax(${width}, 1fr) !important; grid-auto-rows: max-content; }
+    [data-code] > [data-gutter], [data-code] > [data-content] { display: grid !important; }
+    [data-line] { white-space: pre-wrap !important; overflow-wrap: anywhere; }
   `;
 }
 
@@ -1347,6 +1368,7 @@ export const CodeFilePopout: React.FC<CodeFilePopoutProps> = ({
   const displayName = basenameFromPath(filepath);
   const relativePath = normalizeBrowserPath(filepath).replace(/.*\/(?=.*\/)/, '');
   const lineCount = useMemo(() => contents.split('\n').length, [contents]);
+  const wrapCss = useMemo(() => wrapLinesCss(contents), [contents]);
 
   const handleCopy = async () => {
     if (await copyTextToClipboard(contents)) {
@@ -1438,6 +1460,8 @@ export const CodeFilePopout: React.FC<CodeFilePopoutProps> = ({
         lineEnd={lineEnd}
         revealKey={revealKey}
         prerenderedHTML={prerenderedHTML}
+        extraCss={wrapCss}
+        lineScroll="vertical"
         annotations={annotations}
         selectedAnnotationId={selectedAnnotationId}
         onAddAnnotation={onAddAnnotation}

@@ -1052,6 +1052,8 @@ export interface InboxMessage {
    * another and the message can't leave its thread. Additive.
    */
   passed_on?: true;
+  /** The person answered from a card, not the thread: the message they had seen last. Their look reaches it, not this reply. Additive. */
+  read_to?: string;
   /**
    * The Inbox's note for a launched session's turn that ended in an error ("<Agent>'s turn ended with an error: …",
    * Claude Code, Codex and Pi): the window notifies for it ("<project>: <agent> couldn't answer"). Written only by
@@ -5301,6 +5303,11 @@ export interface InboxAgent {
   context?: number;
   /** Pi: what its model runs on, as its latest poll said (live only). Absent: not said. Additive. */
   runs_on?: InboxRunsOn;
+  /**
+   * It runs in T3 Code, on this agent now, as T3 says (live only): `agent` is its id here (`claude-code`, `codex`, …),
+   * null for one this Inbox has none for. Its model, effort and context are in their own fields. Additive.
+   */
+  in_t3?: { agent: string | null; name: string };
   /** Where it lives (`InboxAgentPlace`): a Rex pane Rex confirmed for this read. Absent when none. Additive. */
   place?: InboxAgentPlace;
   /** What it runs in now (`InboxRunsIn`). Conductor in every list for its badge, other places on linked and coordinator reads. Absent: not known, or not running. Additive. */
