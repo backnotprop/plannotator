@@ -76,8 +76,9 @@ for (const [press, run] of [["Archive all", archiveProject], ["Mark all as read"
     add(quiet, ASK);
     const fresh = start("new since");
     add(fresh, ASK);
-    const taken = Object.values(run(store, project, batchMovedOn(store, known))).flat() as string[];
-    expect(taken.sort()).toEqual([loud, plain].sort());
+    const { skipped, ...took } = run(store, project, batchMovedOn(store, known));
+    expect((Object.values(took).flat() as string[]).sort()).toEqual([loud, plain].sort());
+    expect(skipped!.sort()).toEqual([quiet, fresh].sort());
     for (const id of [quiet, fresh]) expect(store.listRow(id)).toMatchObject({ resolved_at: null, read_at: null, questions: { open: id === quiet ? 2 : 1 } });
   });
 }

@@ -3042,7 +3042,7 @@ function Inbox() {
   const projectAction = async (projectId: string, action: ProjectAction) => {
     const name = latestRef.current?.projects.find((p) => p.id === projectId)?.name ?? 'the project';
     const before = (latestRef.current?.sections ?? []).flatMap((section) => section.threads).filter((row) => row.project.id === projectId);
-    let taken: string[];
+    let taken: string[], stayed = 0;
     let undo: () => Promise<unknown>;
     /** The batch stopped partway: Undo still covers what it changed, and the toast says the rest did not change. */
     let incomplete: string | null = null;
@@ -3054,13 +3054,13 @@ function Inbox() {
         if (!(await warnSetAside(setAsideCount(before.filter((row) => offersRowMarkRead(row)), { skipSnoozed: true }), true))) return;
         const answer = await inboxApi.markProjectRead(projectId, newBatchId());
         const looked = answer.batch.looked ?? [];
-        taken = [...answer.batch.read, ...looked];
+        taken = [...answer.batch.read, ...looked]; stayed = answer.batch.skipped?.length ?? 0;
         incomplete = answer.error?.message ?? null;
         undo = () => inboxApi.unmarkProjectRead(projectId, answer.batch.read, looked);
       } else {
         drawnBefore = shownRef.current;
         const answer = await inboxApi.archiveProject(projectId, newBatchId());
-        taken = [...answer.batch.resolved, ...answer.batch.read];
+        taken = [...answer.batch.resolved, ...answer.batch.read]; stayed = answer.batch.skipped?.length ?? 0;
         incomplete = answer.error?.message ?? null;
         undo = () => inboxApi.unarchiveProject(projectId, answer.batch);
         archiveLeaves.leave(taken);
@@ -3074,10 +3074,10 @@ function Inbox() {
     archiveLeaves.done(taken);
     if (taken.length === 0) {
       if (incomplete) showToast({ icon: 'warn', lead: `${name} did not change`, detail: incomplete, wrap: true });
-      else say(action === 'read' ? `Nothing in ${name} waits on you.` : `Nothing in ${name} to archive.`);
+      else if (stayed) showToast(projectBatchToast(action, name, 0, [], stayed)); else say(action === 'read' ? `Nothing in ${name} waits on you.` : `Nothing in ${name} to archive.`);
       return;
     }
-    const copy = projectBatchToast(action, name, taken.length, before.filter((row) => taken.includes(row.thread_id)));
+    const copy = projectBatchToast(action, name, taken.length, before.filter((row) => taken.includes(row.thread_id)), stayed);
     showToast({
       ...copy,
       // Stopped partway: the warning, and why, whole (it may wrap); Undo still covers what did apply.

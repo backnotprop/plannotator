@@ -247,3 +247,38 @@ for (const press of ['Archive', 'Archive all', 'Mark all as read'] as const) {
     await page.context().close();
   });
 }
+
+test('Archive all on a project with news from after the press: the toast says what stayed, and says so too when all did', async ({ browser }) => {
+  test.setTimeout(120_000);
+  const { ids } = await threadsOn(studio, studio, 3, 'harbor-api');
+  const page = await (await browser.newContext({ viewport: { width: 1900, height: 1000 }, colorScheme: 'dark' })).newPage();
+  await page.goto(base(studio));
+  for (const id of ids) await expect(row(page, id)).toBeVisible();
+  // The press as a linked computer sends it: the time it knew of each thread; one it does not name is newer.
+  let known = Object.fromEntries(rowsIn(await model(studio)).filter((t) => ids.slice(0, 2).includes(t.thread_id)).map((t) => [t.thread_id, t.last_at]));
+  await page.route('**/api/inbox/projects/*/resolve', (route) => route.continue({ postData: JSON.stringify({ ...route.request().postDataJSON(), newest_at: known }) }));
+  const archiveAll = async () => {
+    await page.locator('.ib-projrow', { has: page.locator('.ib-name', { hasText: /^harbor-api$/ }) }).locator('.ib-proj').click({ button: 'right' });
+    await page.locator('[data-project-menu] [data-project-action="archive"]').click();
+  };
+  const toast = page.locator('[data-inbox-toast]');
+  await archiveAll();
+  await expect(toast).toContainText('Archived 2 of 3 threads');
+  await expect(toast).toContainText('1 did not change: An agent just wrote there, so the thread stays.');
+  await expect(row(page, ids[2]!)).toBeVisible();
+  for (const id of ids.slice(0, 2)) await expect(row(page, id)).toHaveCount(0);
+  if (process.env.HELD_ROWS_SHOTS) {
+    await page.getByRole('button', { name: 'Hide', exact: true }).click();
+    await page.keyboard.press('ControlOrMeta+b');
+    await page.waitForTimeout(700);
+    await page.screenshot({ path: join(process.env.HELD_ROWS_SHOTS, 'stayed.png') });
+    await page.keyboard.press('ControlOrMeta+b');
+    await page.waitForTimeout(700);
+  }
+  known = {};
+  await archiveAll();
+  await expect(toast).toContainText('An agent just wrote there, so the thread stays.');
+  await expect(toast).not.toContainText('Archived');
+  await expect(row(page, ids[2]!)).toBeVisible();
+  await page.context().close();
+});

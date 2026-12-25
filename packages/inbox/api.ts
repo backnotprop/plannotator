@@ -1278,13 +1278,13 @@ export const inboxApi = {
     post<{ message: InboxMessageWire; thread: InboxListRow }>(messageUrl(messageId, `/ack`), on && reaction !== undefined ? { ack: on, reaction } : { ack: on }).then(withReadableRow),
   /** The project menu's Mark all as read: Mark read on every thread waiting on the person. */
   markProjectRead: (projectId: string, batchId: string) =>
-    post<ProjectBatchAnswer<{ read: string[]; looked?: string[] }>>(projectUrl(projectId, `/read`), { batch_id: batchId }),
+    post<ProjectBatchAnswer<{ read: string[]; looked?: string[]; skipped?: string[] }>>(projectUrl(projectId, `/read`), { batch_id: batchId }),
   /** Its Undo: exactly the threads the batch took (`looked`: those whose Mark read stood, which go back to unread). */
   unmarkProjectRead: (projectId: string, threads: readonly string[], looked: readonly string[] = []) =>
     post<{ threads: InboxListRow[]; skipped: string[] }>(projectUrl(projectId, `/unread`), { threads, looked }).then(withReadableRows),
   /** The project menu's Archive all: every listed thread resolved (one that came back is marked read instead). */
   archiveProject: (projectId: string, batchId: string) =>
-    post<ProjectBatchAnswer<{ resolved: string[]; read: string[] }>>(projectUrl(projectId, `/resolve`), { resolved: true, batch_id: batchId }),
+    post<ProjectBatchAnswer<{ resolved: string[]; read: string[]; skipped?: string[] }>>(projectUrl(projectId, `/resolve`), { resolved: true, batch_id: batchId }),
   /** Its Undo: exactly the threads the batch took. */
   unarchiveProject: (projectId: string, threads: { resolved: readonly string[]; read: readonly string[] }) =>
     post<{ threads: InboxListRow[]; skipped: string[] }>(projectUrl(projectId, `/resolve`), { resolved: false, threads }).then(withReadableRows),

@@ -1512,7 +1512,8 @@ export function createInboxMachines(context: InboxMachinesContext) {
     const deleted = THREAD_DELETE_ROUTE.exec(route)?.[1];
     const knownNewest = deleted && body.newest_at === undefined ? peer.list?.rows.find((r) => r.thread_id === deleted)?.last_at : undefined;
     if (typeof knownNewest === "string") body.newest_at = knownNewest;
-    const rowAt = isMarkRoute(route) ? markSeenAt(route, peer.list?.rows ?? [], peer.state === "online" ? peer.heardNewest : undefined) : undefined;
+    // Before its first list nothing is known: no time, never an empty map (every thread there would count as newer).
+    const rowAt = peer.list && isMarkRoute(route) ? markSeenAt(route, peer.list.rows, peer.state === "online" ? peer.heardNewest : undefined) : undefined;
     const named = req.headers.get("X-Plannotator-Thread")?.trim() || nudge?.thread || "";
     // Where the person was, when not at this window, said on so that machine's agent reads where they wrote it.
     const place = inboxForwardedPlace(context.sentFrom?.(req, via) ?? null);

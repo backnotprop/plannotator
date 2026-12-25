@@ -24,9 +24,11 @@ export function heldWords(machine: Pick<MachineView, 'name' | 'state'> | null): 
     : `Sending to ${name}: this applies once ${name} confirms.`;
 }
 
+export const MOVED_ON = 'An agent just wrote there, so the thread stays.';
+
 /** An Archive or Mark read its Inbox left out, since an agent wrote what this window had not shown: not done, and said so. */
 export function notMovedOn<T>(answer: T): T {
-  if ((answer as { skipped?: unknown } | null)?.skipped === 'thread_moved_on') throw new InboxApiError(409, 'thread_moved_on', 'An agent just wrote there, so the thread stays.');
+  if ((answer as { skipped?: unknown } | null)?.skipped === 'thread_moved_on') throw new InboxApiError(409, 'thread_moved_on', MOVED_ON);
   return answer;
 }
 
