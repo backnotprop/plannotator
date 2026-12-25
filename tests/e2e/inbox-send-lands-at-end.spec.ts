@@ -81,11 +81,11 @@ type Wire = { id: string; body: string; author: { kind: string; host?: string; s
 const messages = async (m: Machine, thread: string) => (await read<{ thread: { messages: Wire[] } }>(m, `/api/inbox/threads/${thread}`)).thread.messages;
 
 /** An agent on `m` writes (its `send_message`). */
-async function say(m: Machine, args: Record<string, unknown>): Promise<void> {
+async function say(m: Machine, args: Record<string, unknown>, meta?: Record<string, unknown>): Promise<void> {
   const res = await fetch(`${m.base}/mcp`, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json', Accept: 'application/json, text/event-stream' },
-    body: JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'tools/call', params: { name: 'send_message', arguments: { project_path: m.project, agent_host: 'pi', ...args } } }),
+    body: JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'tools/call', params: { name: 'send_message', arguments: { project_path: m.project, agent_host: 'pi', ...args }, ...(meta ? { _meta: meta } : {}) } }),
   });
   expect(res.ok).toBe(true);
 }
@@ -118,7 +118,7 @@ async function startWith(page: Page, m: Machine, coordinator: boolean): Promise<
 }
 
 const GONE = 'The mirror is stale';
-/** An agent the Inbox did not start: connected once, it asks, and is not heard from again. */
+/** An agent the Inbox did not start: connected once, it asks as a session a reply wakes (only such a one is ever called ended), and is not heard from again. */
 async function askAndLeave(m: Machine): Promise<void> {
   const { port, token } = JSON.parse(readFileSync(join(m.dataDir, 'inbox', 'inbox.json'), 'utf8')) as { port: number; token: string };
   const session = 'pi-session-gone';
@@ -129,7 +129,7 @@ async function askAndLeave(m: Machine): Promise<void> {
   });
   expect(poll.status).toBe(200);
   await poll.text();
-  await say(m, { subject: GONE, body: 'The package mirror is two days old. Shall I rebuild it?', agent_session: session });
+  await say(m, { subject: GONE, body: 'The package mirror is two days old. Shall I rebuild it?', agent_session: session }, { 'ai.plannotator/inbox-wakes': true });
 }
 
 test.describe.configure({ mode: 'serial' });
