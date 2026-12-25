@@ -2315,6 +2315,8 @@ ${result.text}`);
         }
         if (!result.failure) return;
         attempt.failed = result.failure.text;
+        // Its host reads live while its machine wakes: that was no connection.
+        if (launch.boat) attempt.connected = false;
         // The agent may check trust before a restart too (a scratch folder that became its own repository needs its own).
         attempt.untrusted = result.failure.code === "untrusted";
         const fresh = await available(host, true);

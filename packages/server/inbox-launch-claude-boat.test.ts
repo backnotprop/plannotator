@@ -974,8 +974,12 @@ test("a start that fails twice and then works: what waits goes in by itself, in 
   await looks();
   expect(resumes()).toBe(once);
   later(3 * 60_000);
-  await until("the second try", () => (w.look(), resumes() === 2 * once));
+  await until("the second try", () => (w.look(), resumes() > once));
   await failed("the second failure");
+  await looks();
+  const twice = resumes();
+  await looks();
+  expect(resumes()).toBe(twice);
   w.store.sendReply(first.id, { idempotency_key: `reply-${++replies}`, words: "Second words." });
   wakes();
   later(5 * 60_000);
