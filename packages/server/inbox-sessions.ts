@@ -79,6 +79,7 @@ const MORE_EFFORTS: Record<string, readonly string[]> = {
   pi: ["off", "minimal"],
   codex: ["minimal", "ultra", "persistent"],
   opencode: ["minimal"],
+  dsh: ["off", "minimal"],
 };
 
 export function effortLevelOf(value: unknown, host: string | null): string | null {

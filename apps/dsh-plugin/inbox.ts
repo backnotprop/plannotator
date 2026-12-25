@@ -68,6 +68,8 @@ export interface DshInboxAgent {
   readonly status?: "idle" | "running" | string;
   readonly session?: {
     header?: { id?: string; cwd?: string; parentSession?: string; origin?: string; delegationDepth?: number };
+    /** What its latest model request used. */
+    requestHeader?(): { config?: { model?: unknown; reasoningEffort?: unknown } } | undefined;
   };
   readonly inbox?: { readonly nextTurn?: readonly unknown[]; readonly nextStep?: readonly unknown[] };
   followup?(message: DshUserMessage): void;
@@ -235,6 +237,24 @@ function titleOf(ctx: DshInboxContext, agent: DshInboxAgent | undefined): string
   }
 }
 
+/** The model and effort of the session's latest request, and how full DSH's own meter (`ctx.tokenMeter`) says its context is. */
+function factsOf(ctx: DshInboxContext, agent: DshInboxAgent | undefined): { model?: string; effort?: string; context?: number } {
+  const config = agent?.session?.requestHeader?.()?.config;
+  if (typeof config?.model !== "string") return {};
+  const meter = service<{ contextPressure?(session: unknown): { pressureTokens?: number; contextWindow?: number } }>(ctx, "tokenMeter");
+  let used: { pressureTokens?: number; contextWindow?: number } | undefined;
+  try {
+    used = meter?.contextPressure?.(agent!.session);
+  } catch {
+    // The model and effort still stand.
+  }
+  return {
+    model: config.model,
+    ...(typeof config.reasoningEffort === "string" ? { effort: config.reasoningEffort } : {}),
+    ...(used?.pressureTokens !== undefined && used.contextWindow ? { context: Math.min(100, Math.round((used.pressureTokens / used.contextWindow) * 100)) } : {}),
+  };
+}
+
 /**
  * Start the Inbox connection for this DSH process, or return null (the switch
  * is off, the Inbox never ran here, a profile that takes no turns of ours, or
@@ -363,6 +383,7 @@ export async function setupDshInbox(ctx: DshInboxContext, deps: DshInboxDeps = {
     projectPath: () => sessionCwd(ctx as DshContext, agentOf(sessionId) as never) ?? null,
     label: () => titleOf(ctx, agentOf(sessionId)),
     pluginVersion: () => version ?? null,
+    sessionFacts: () => factsOf(ctx, agentOf(sessionId)),
   });
 
   /** The wake of a top-level session, made once; null for a subagent or after unload. */
