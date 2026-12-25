@@ -34,13 +34,15 @@ export function stubBridge(dataDir: string, store: InboxStore) {
         return Response.json({ ok: true });
       }
       if (pathname !== "/api/inbox/bridge/poll") return Response.json({});
-      const { session, host, continues } = (await req.json()) as { session: string; host: string; continues?: unknown };
+      const { session, host, waitMs, continues } = (await req.json()) as { session: string; host: string; waitMs?: number; continues?: unknown };
       const entry = polls.get(session) ?? { count: 0, last: 0 };
       entry.count += 1;
       entry.last = Date.now();
       polls.set(session, entry);
       continuations.claim(session, parseInboxContinues(continues, session));
-      await Bun.sleep(100);
+      // `waitMs` 0 asks what still waits, listed before or not, as the Inbox answers it.
+      const asksNow = waitMs === 0;
+      if (!asksNow) await Bun.sleep(100);
       const inherited = continuations.inheritedBy(session).flatMap((old) => store.pendingReplies(old, { tags: true }).map((message) => ({ message, old })));
       const commands = store
         .threadIds()
@@ -48,7 +50,7 @@ export function stubBridge(dataDir: string, store: InboxStore) {
         .filter((root): root is InboxMessage => !!root && root.to?.host === host && root.to.session === session)
         .concat(store.pendingReplies(session, { tags: true }))
         .concat(inherited.map(({ message, old }) => (handedAs.set(message.id, old), message)))
-        .filter((message) => !handed.has(message.id) || (!store.message(message.id)?.delivery && Date.now() - handed.get(message.id)! > 1_000))
+        .filter((message) => !handed.has(message.id) || (!store.message(message.id)?.delivery && (asksNow || Date.now() - handed.get(message.id)! > 1_000)))
         .map((message) => (handed.set(message.id, Date.now()), { id: message.id, body: message.body }));
       return Response.json({ commands });
     },
