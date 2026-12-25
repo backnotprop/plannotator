@@ -59,13 +59,19 @@ test('the rows in view stay by the topmost that kept its order over the whole li
   expect(held('')).toBe(null);
   // The first in view is cut by the view's top: alone, the next one takes its place; with the one under it, that one's.
   const cut = (after: string) => rowToHold(before, new Map([...after].map((id, i) => [id, i])), 3, 8, { cut: true });
-  expect(cut('abcefghij')).toEqual({ index: 2, place: 2, above: true });
-  expect(cut('abcfghij')).toEqual({ index: 5, place: 4, above: false });
-  expect(cut('afghij')).toEqual({ index: 5, place: 4, above: false });
+  expect(cut('abcefghij')).toEqual({ index: 2, place: 2, above: ['d'] });
+  expect(cut('abcfghij')).toEqual({ index: 5, place: 4, above: null });
+  expect(cut('afghij')).toEqual({ index: 5, place: 4, above: null });
+  // The next one is so short that it would end above the view there: it stays where it is.
+  expect(rowToHold(before, new Map([...'abcefghij'].map((id, i) => [id, i])), 3, 8, { cut: true, fits: () => false })).toEqual({ index: 4, place: 4, above: null });
   // It comes back (Undo): into view, unless the row the view was left by went elsewhere itself.
-  const back = (after: string) => rowToHold([...'abcefghij'], new Map([...after].map((id, i) => [id, i])), 3, 8, { hung: 2 });
-  expect(back('abcdefghij')).toEqual({ index: 2, place: 2, above: true });
-  expect(back('cabdefghij')).toEqual({ index: 3, place: 3, above: false });
+  const back = (after: string, out = ['d']) => rowToHold([...'abcefghij'], new Map([...after].map((id, i) => [id, i])), 3, 8, { hangs: { id: 'c', out } });
+  expect(back('abcdefghij')).toEqual({ index: 2, place: 2, above: [] });
+  expect(back('cabdefghij')).toEqual({ index: 3, place: 3, above: null });
+  // Another row that arrives there moves nothing; the next one taken out joins those that may come back.
+  expect(back('abcxefghij')).toEqual({ index: 3, place: 3, above: null });
+  expect(back('abcfghij')).toEqual({ index: 2, place: 2, above: ['d', 'e'] });
+  expect(back('abcefghij', ['d', 'x'])).toEqual({ index: 3, place: 3, above: null });
 });
 
 test('the rows in view move by what most of them share; with few, by the topmost that stayed', () => {
