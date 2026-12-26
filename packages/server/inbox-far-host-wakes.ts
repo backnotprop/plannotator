@@ -111,7 +111,7 @@ export function farWakeStore(store: InboxStore, farWakes: InboxFarWakes, deliver
     recordT3Wait: (id: string, wait: InboxT3Held | null, session: string) => {
       const far = farOf(id, session);
       // A linked computer's agent: that computer says what its reply waits on, never a wake here.
-      if (!far) return store.sessionMachine(session) !== null ? null : store.recordT3Wait(id, wait, session);
+      if (!far) return (store.sessionMachine(session) ?? "here") === "here" ? store.recordT3Wait(id, wait, session) : null;
       const changed = farWakes.recordT3Wait(session, id, wait);
       if (!changed) return null;
       for (const asked of changed.asked) waits?.(changed.wake, asked, wait);
