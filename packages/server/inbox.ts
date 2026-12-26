@@ -9603,7 +9603,7 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
           const { threadId, turnId } = turn();
           const turns = readInboxAsk(store.dir, threadId)?.turns ?? [];
           const at = turns.findIndex((one) => one.id === turnId);
-          return { folder: antigravityLaunchOf(session)?.folder ?? store.thread(threadId)!.project.root, earlier: turns.slice(0, at < 0 ? turns.length : at).filter((one) => one.host === INBOX_ANTIGRAVITY_HOST) };
+          return { folder: antigravityLaunchOf(session)?.folder ?? live.workFolderOf(session), earlier: turns.slice(0, at < 0 ? turns.length : at).filter((one) => one.host === INBOX_ANTIGRAVITY_HOST) };
         }),
     },
     // A linked machine's window, through the door (mark `side-chat`): the person's own window there.

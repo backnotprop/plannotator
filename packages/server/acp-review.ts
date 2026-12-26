@@ -394,6 +394,10 @@ export class AcpReviewProcess extends EventEmitter {
   readonly stderr = new PassThrough();
   readonly stdin = null;
   pid: number | undefined = undefined;
+  /** When the agent last sent anything (`Date.now()`), thinking included. */
+  heardAt = Date.now();
+  /** Why the run failed, in the words `stderr` ends with; null when it was stopped or did not fail. */
+  failure: string | null = null;
   exitCode: number | null = null;
   readonly exited: Promise<number>;
   private resolveExit!: (code: number) => void;
@@ -434,6 +438,7 @@ export class AcpReviewProcess extends EventEmitter {
   }
 
   private onUpdate(notification: SessionNotification): void {
+    this.heardAt = Date.now();
     const update = notification.update as Record<string, unknown> & { sessionUpdate: string };
     if (update.sessionUpdate === "agent_message_chunk") {
       const content = update.content as { type?: string; text?: string } | undefined;
@@ -556,14 +561,16 @@ export class AcpReviewProcess extends EventEmitter {
         {
           onUpdate: (n) => this.onUpdate(n),
           requestPermission: (r) => this.requestPermission(r),
-          onStderr: (text) => this.stderr.write(text),
+          onStderr: (text) => {
+            this.heardAt = Date.now();
+            this.stderr.write(text);
+          },
         },
         CLIENT_INFO,
         // Files it asks this client for are served from the review's folder only.
-        { env: spawnEnv, augmentPath: false, initializeTimeoutMs: this.options.initializeTimeoutMs ?? ACP_REVIEW_INITIALIZE_MS, signal: this.controller.signal, readRoot: cwd },
+        { env: spawnEnv, augmentPath: false, initializeTimeoutMs: this.options.initializeTimeoutMs ?? ACP_REVIEW_INITIALIZE_MS, signal: this.controller.signal, readRoot: cwd, onSpawn: (pid) => (this.pid = pid) },
       );
       this.client = client;
-      this.pid = client.pid;
       if (this.killed) throw new Error("stopped");
       const sessionMs = this.options.sessionTimeoutMs ?? ACP_REVIEW_SESSION_MS;
       const session = await withTimeout(this.options.session?.(client) ?? client.newSession(cwd, []), sessionMs, `Antigravity did not start a session within ${Math.round(sessionMs / 1000)} s.`);
@@ -589,6 +596,7 @@ export class AcpReviewProcess extends EventEmitter {
           : this.client
             ? await this.client.describeFailure(err)
             : err instanceof Error ? err.message : String(err);
+        this.failure = words;
         this.stderr.write(`\n${words}\n`);
       }
       exitCode = 1;

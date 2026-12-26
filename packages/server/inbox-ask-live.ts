@@ -242,7 +242,7 @@ export function createInboxAskLive(options: {
       host: inner.host,
       modes: inner.modes,
       status: () => inner.status(),
-      interrupt: () => inner.interrupt!(),
+      ...(inner.interrupt ? { interrupt: () => inner.interrupt!() } : {}),
       get interruptible() {
         return inner.interruptible;
       },

@@ -97,6 +97,10 @@ export interface FakeAgyLaunchState {
   forks?: boolean;
   /** Before the reply, ask the client for these files (`fs/read_text_file`), one at a time, each logged with its answer. */
   readFiles?: string[];
+  /** It ignores a cancel and SIGTERM: only SIGKILL ends it. */
+  stubborn?: boolean;
+  /** A line it writes to stderr as it starts. */
+  noise?: string;
   /** The `start` event records agy's whole environment, not only the names above. */
   recordEnv?: boolean;
 }
@@ -128,7 +132,9 @@ let started = false;
 const logStart = () => { if (!started) { started = true; log({ event: "start", cwd: process.cwd(), argv: args, env }); } };
 let stopped = false;
 const stop = (why) => { if (stopped) return; stopped = true; if (started) log({ event: "stop", why }); process.exit(0); };
-process.on("SIGTERM", () => stop("SIGTERM"));
+if (state().noise) process.stderr.write(state().noise + "\n");
+const stubborn = !!state().stubborn;
+process.on("SIGTERM", () => { if (!stubborn) stop("SIGTERM"); });
 process.stdin.on("end", () => stop("stdin"));
 const send = (msg) => process.stdout.write(JSON.stringify({ jsonrpc: "2.0", ...msg }) + "\n");
 const hex = (n) => Array.from({ length: n }, () => Math.floor(Math.random() * 16).toString(16)).join("");
@@ -241,6 +247,7 @@ function handle(msg) {
   const now = state();
   const p = msg.params || {};
   if (msg.method === "session/cancel") {
+    if (stubborn) return;
     if (active) { active.cancelled = true; if (asked.size === 0) finish(active, { stopReason: "cancelled" }); }
     return;
   }

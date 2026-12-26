@@ -162,6 +162,10 @@ export function sessionBridgeLabel(
 export const SESSION_ASK_HEADER =
 	"[Plannotator Ask AI] A question from the reviewer in Plannotator. Answer it briefly, here in the session. Do not edit files or start new work unless the question asks you to.";
 
+/** The same for a host that can't make a change for a question (Antigravity's side chat: a copy answers). */
+export const SESSION_ASK_HEADER_READ_ONLY =
+	"[Plannotator Ask AI] A question from the reviewer in Plannotator. Answer it briefly. Do not edit files or start new work.";
+
 /**
  * Added to a transient (quick-answer) question. The host answers from the
  * session's context in one completion: a tool call there yields no answer at

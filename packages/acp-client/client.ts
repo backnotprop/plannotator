@@ -106,6 +106,8 @@ export interface AcpStartOptions {
    * SIGKILL after a grace period.
    */
   signal?: AbortSignal;
+  /** The process is running, before it answered `initialize`. */
+  onSpawn?: (pid: number | undefined) => void;
   /**
    * Serve `fs/read_text_file` only for files inside this folder (symlinks
    * resolved); a read outside it is refused. Default: any file (Guides).
@@ -383,6 +385,7 @@ export class AcpClient {
       child.once("spawn", () => resolve(null));
     });
     if (startError) throw new Error(`Could not start ${launch.command}: ${startError.message}`);
+    options.onSpawn?.(child.pid);
     const client = new AcpClient(child, handlers, launch.startHint, options.readRoot);
     // An agent that hangs in `initialize` (a self-update, a sign-in waiting on a prompt) can still be stopped:
     // by a time limit, or by the caller's signal.

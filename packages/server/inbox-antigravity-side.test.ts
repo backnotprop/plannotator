@@ -1,17 +1,19 @@
 /**
  * The side chat on an Antigravity thread, through a running Inbox on a temp data dir and a fake `agy acp`
  * (tests/helpers/fake-agy-launch.ts). Guards: the question goes to a copy and never into the session, the copy reads
- * what agy has only in its write-ahead log, it changes nothing, and it leaves nothing behind.
+ * what agy has only in its write-ahead log, reads the session's own checkout, changes nothing, and leaves nothing behind;
+ * Stop frees the next question at once, and a failure never shows agy's own log lines.
  */
 import { Database } from "bun:sqlite";
 import { afterEach, expect, test } from "bun:test";
 import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { pathToFileURL } from "node:url";
 import { installFakeAgyLaunch, type FakeAgyLaunchState } from "../../tests/helpers/fake-agy-launch";
 import { aiSession, fromWindow, postAsk, readAsk, runQuery, type AskAnswer } from "../../tests/helpers/inbox-ask-window";
 import { startInboxServer, type InboxServer } from "./inbox";
-import { ANTIGRAVITY_SIDE_NO_AGY, ANTIGRAVITY_SIDE_NOTE, conversationModel, copyConversation, INBOX_ANTIGRAVITY_SIDE_DIR } from "./inbox-antigravity-side";
+import { ANTIGRAVITY_SIDE_NO_AGY, ANTIGRAVITY_SIDE_NO_ANSWER, ANTIGRAVITY_SIDE_NO_FOLDER, ANTIGRAVITY_SIDE_NOTE, ANTIGRAVITY_SIDE_SILENT, ANTIGRAVITY_SIDE_TOO_OLD, conversationModel, copyConversation, createAntigravitySide, INBOX_ANTIGRAVITY_SIDE_DIR } from "./inbox-antigravity-side";
 
 const CONVERSATION = "0f1e2d3c-4b5a-4678-9abc-def012345678";
 const undo: (() => void)[] = [];
@@ -34,7 +36,14 @@ function setEnv(name: string, value: string): void {
   });
 }
 
-async function setup(agyState: FakeAgyLaunchState | null) {
+/** agy's own record of the folder a conversation works in, as agy 1.6.4 writes it (protobuf, folder first). */
+function folderRecord(folder: string): Buffer {
+  const field = (bytes: Buffer) => Buffer.concat([Buffer.from([0x0a, (bytes.length & 0x7f) | 0x80, bytes.length >> 7]), bytes]);
+  return field(field(Buffer.from(pathToFileURL(folder).href)));
+}
+
+/** `worksIn`: the folder agy's record names, when it is not the project the message names. */
+async function setup(agyState: FakeAgyLaunchState | null, worksIn?: string) {
   const root = tempRoot();
   const dataDir = join(root, "data");
   const home = join(dataDir, "agents-home");
@@ -43,7 +52,8 @@ async function setup(agyState: FakeAgyLaunchState | null) {
   for (const dir of [project, conversations]) mkdirSync(dir, { recursive: true });
   const saved = join(conversations, `${CONVERSATION}.db`);
   const db = new Database(saved);
-  db.run("CREATE TABLE steps (idx INTEGER)");
+  db.run("CREATE TABLE trajectory_metadata_blob (id TEXT, data BLOB)");
+  db.query("INSERT INTO trajectory_metadata_blob VALUES ('main', ?)").run(folderRecord(worksIn ? join(root, worksIn) : project));
   db.close();
   const agy = agyState && installFakeAgyLaunch(root, { forks: true, turnMs: 0, ...agyState });
   setEnv("PLANNOTATOR_TEST_SANDBOX", root);
@@ -106,6 +116,53 @@ test("what the copy may not do is refused, it answers all the same, and its fold
   for (let n = 0; n < 200 && readdirSync(copies).length > 0; n++) await Bun.sleep(20);
   expect(readdirSync(copies)).toEqual([]);
 });
+
+test("a session in a git worktree is answered from that worktree, never from the main checkout", async () => {
+  const t = await setup({ reply: "Nine." }, "api-fix");
+  expect(await t.ask("What is the cap?")).toMatchObject({ told: [{ type: "error", error: ANTIGRAVITY_SIDE_NO_FOLDER }] });
+  expect(t.agy!.execs()).toEqual([]);
+  mkdirSync(join(t.root, "api-fix"));
+  expect(await t.ask("What is the cap?")).toMatchObject({ answer: "Nine." });
+  expect(t.agy!.rpc("session/fork").map((c) => c.params.cwd)).toEqual([join(t.root, "api-fix")]);
+  expect(t.agy!.starts().map((c) => c.cwd)).toEqual([join(t.root, "api-fix")]);
+});
+
+for (const [when, state] of [["answering", {}], ["starting", { hangInitialize: true }]] as const) {
+  test.skipIf(process.platform === "win32")(`Stop while agy is ${when} frees the next question at once, and the folder waits for agy to go`, async () => {
+    const t = await setup({ reply: "Five.", stubborn: true, turnMs: 600_000, ...state });
+    const turnId = crypto.randomUUID();
+    const claimed = (await (await postAsk(t.server, t.threadId, turnId, "And the queue?")).json()) as AskAnswer;
+    const query = runQuery(t.server, await aiSession(t.server, claimed.provider_id!, t.threadId), "And the queue?");
+    while (t.agy!.rpc(when === "answering" ? "session/prompt" : "initialize").length === 0) await Bun.sleep(10);
+    const { pid } = t.agy!.execs()[0]!;
+    await fromWindow(t.server, `/api/inbox/threads/${t.threadId}/ask/stop`, { turn_id: turnId });
+    await query.finished;
+    t.agy!.set({ forks: true, turnMs: 0, reply: "Five." });
+    expect(await t.ask("What is the cap?")).toMatchObject({ answer: "Five." });
+    const copies = join(t.dataDir, "inbox", INBOX_ANTIGRAVITY_SIDE_DIR);
+    // The stopped agy took no hint: it is still there, and so is its folder.
+    expect([t.agy!.alive(pid), readdirSync(copies).length > 0]).toEqual([true, true]);
+    while (readdirSync(copies).length > 0) await Bun.sleep(20);
+    expect(t.agy!.alive(pid)).toBe(false);
+  }, 15_000);
+}
+
+test("a failure never shows agy's own lines, and an agy without `acp` is too old", async () => {
+  const noise = "I1225 12:00:00 server.go:88] listening /home/x/.plannotator/inbox/antigravity-side/copy-abc/app/log";
+  const t = await setup({ reply: "", noise });
+  expect(await t.ask("q")).toMatchObject({ told: [{ type: "error", error: ANTIGRAVITY_SIDE_NO_ANSWER }] });
+  t.agy!.set({ forks: true, failPrompt: { code: -32603, message: `open ${t.home}/x: no such file` } });
+  expect(await t.ask("q")).toMatchObject({ told: [{ type: "error", error: ANTIGRAVITY_SIDE_NO_ANSWER }] });
+  t.agy!.set({ noAcp: true });
+  expect(await t.ask("q")).toMatchObject({ told: [{ type: "error", error: ANTIGRAVITY_SIDE_TOO_OLD }] });
+});
+
+test("only an agy that sends nothing at all is given up on", async () => {
+  const t = await setup({ reply: "Five." });
+  const side = createAntigravitySide({ dir: join(t.dataDir, "inbox"), environment: { platform: process.platform, homeDir: t.home, env: process.env }, loginEnv: async () => ({ PATH: `${t.agy!.bin}:${process.env.PATH}`, HOME: t.home }), conversationOf: (session) => session, silentMs: 1_500 });
+  const told = await new Promise((resolve) => side.bridge(CONVERSATION, () => ({ folder: null, earlier: [] })).ask({ askId: "1", text: "SLOW", mode: "turn" }, { delta() {}, done: resolve, error: (_code, message) => resolve(message) }, new AbortController().signal));
+  expect(told).toBe(ANTIGRAVITY_SIDE_SILENT);
+}, 15_000);
 
 test("with no agy command it says so", async () => {
   const t = await setup(null);
