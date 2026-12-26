@@ -1,5 +1,6 @@
 import { useCallback, useState, type SetStateAction } from 'react';
 import { inboxSavedResume, type InboxDraft, type InboxMessageWire, type InboxReplyDraft, isPersonAuthor } from '@plannotator/core/inbox-types';
+import { bringsBack } from './broughtBack';
 import { InboxApiError, InboxHeldError, inboxApi } from './api';
 import { useHeldWrite, type HeldScope } from './components/heldWrite';
 import { deliveredRefusal } from './machines';
@@ -68,6 +69,7 @@ export function lateTakenBack(offered: string, from: string, typed: string): str
 }
 
 export function useTakeBack(host: {
+  threadId: string;
   settle: () => Promise<boolean>;
   reload: () => Promise<InboxReplyDraft | null | undefined>;
   /** `late`: it landed after the box may have changed (files attached meanwhile stay, as Restore draft keeps them). */
@@ -104,7 +106,7 @@ export function useTakeBack(host: {
       return;
     }
     try {
-      const answer = await inboxApi.takeBack(id);
+      const answer = await bringsBack(host.threadId, inboxApi.takeBack(id));
       // An online response can also arrive after typing has resumed.
       await took(id, name, answer, from, false);
     } catch (error) {
