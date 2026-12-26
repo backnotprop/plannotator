@@ -51,6 +51,8 @@ export const DECISION_NOTIFICATION_TAG = 'plannotator-inbox-decisions';
 interface NoticeQueue {
   items: readonly { id: string; thread: { id: string }; command_preview?: string }[];
   count: number;
+  /** A linked computer did not answer this read in time: its questions may be missing without having ended. */
+  behind?: boolean;
 }
 
 /**
@@ -205,15 +207,19 @@ export async function claimNotices(keys: readonly string[], now: number = Date.n
     }
     return mine;
   };
+  return withClaimsLock(claim);
+}
+
+async function withClaimsLock<T>(change: () => T): Promise<T> {
   const locks = typeof navigator !== 'undefined' ? navigator.locks : undefined;
   if (locks?.request) {
     try {
-      return await locks.request(NOTICE_CLAIMS_KEY, async () => claim());
+      return await locks.request(NOTICE_CLAIMS_KEY, async () => change());
     } catch {
       // Fall through.
     }
   }
-  return claim();
+  return change();
 }
 
 const readClaims = (): Record<string, number> => {
@@ -241,8 +247,9 @@ function forgetClaims(keys: readonly string[]): void {
   }
 }
 
-const outOfReachNow = (threadId: string): boolean => {
+const outOfReachNow = (threadId: string, behind = false): boolean => {
   const machine = machineOf(threadId);
+  if (machine !== null && behind) return true;
   return machine !== null && machineState(machine) !== undefined && machineState(machine) !== 'online';
 };
 
@@ -551,7 +558,7 @@ export function useInboxNotifications(options: {
   const previewId = useRef<string | null>(null);
   const queue = useRef<NoticeQueue | undefined>(undefined);
   const leftQueue = useRef(new Set<string>());
-  const outOfReach = useRef(new Set<string>());
+  const outOfReach = useRef(new Map<string, string>());
   const queueNotice = useRef<Notification | null>(null);
   const noticeThread = useRef<string | null>(null);
   const queueBurst = useRef<{ front: boolean; at: number } | null>(null);
@@ -571,15 +578,14 @@ export function useInboxNotifications(options: {
     const before = queue.current;
     queue.current = next;
     const waiting = new Set(next?.items.map((d) => d.id));
-    if (next) {
-      const gone = (before?.items ?? []).filter((d) => !waiting.has(d.id));
-      const ended = gone.filter((d) => !outOfReachNow(d.thread.id));
-      for (const { id } of gone) outOfReach.current.add(id);
-      for (const { id } of ended) {
+    if (next && next !== before) {
+      for (const d of before?.items ?? []) if (!waiting.has(d.id)) outOfReach.current.set(d.id, d.thread.id);
+      const ended = [...outOfReach.current].filter(([id, thread]) => !waiting.has(id) && !outOfReachNow(thread, next.behind)).map(([id]) => id);
+      for (const id of ended) {
         outOfReach.current.delete(id);
         leftQueue.current.add(id);
       }
-      forgetClaims(ended.map((d) => d.id));
+      if (ended.length) void withClaimsLock(() => forgetClaims(ended));
     }
     if (!next?.count) return closeQueueNotice();
     if (!before || before.items === next.items) return;
