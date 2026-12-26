@@ -161,6 +161,36 @@ for (const width of [390, 430]) {
     } finally { await context.close(); }
   });
 
+  test(`${width} px: Show earlier, then a swing up at once: the thread only goes where the swing takes it`, async ({ browser }) => {
+    test.setTimeout(180_000);
+    for (const k of [1, 2, 3, 4]) {
+      const { context, page, go } = await open(browser, width);
+      try {
+        await go();
+        const shown = await page.locator('.ib-pbody [data-message-article]').count();
+        await page.locator('[data-fold-step]').first().tap();
+        await expect.poll(() => page.locator('.ib-pbody [data-message-article]').count()).toBeGreaterThan(shown);
+        await toEnd(page);
+        await page.waitForTimeout(400);
+        const back = await page.evaluate(async () => {
+          const b = document.querySelector<HTMLElement>('.ib-pbody')!;
+          const back: number[] = [];
+          b.dispatchEvent(new Event('touchstart', { bubbles: true }));
+          for (let i = 0, was = b.scrollTop; i < 120 && b.scrollTop > 60; i++) {
+            b.scrollTop -= 45;
+            for (let f = 0; f < 2; f++) {
+              await new Promise((done) => requestAnimationFrame(done));
+              if (b.scrollTop > was + 2) back.push(Math.round(b.scrollTop - was));
+              was = b.scrollTop;
+            }
+          }
+          return back;
+        });
+        expect.soft(back, `thrown back, time ${k}`).toEqual([]);
+      } finally { await context.close(); }
+    }
+  });
+
   test(`${width} px: slow pictures move nothing under a swing, and neither does an arrival`, async ({ browser }) => {
     const { context, page, go } = await open(browser, width);
     try {
