@@ -1010,6 +1010,35 @@ describe('Claude Code ↔ Plannotator Inbox (real Inbox, real processes)', () =>
     expect(session.host.submits).toHaveLength(1)
   }, 120_000)
 
+  test('the Inbox fails to answer that the reply is in the turn: it is asked again until it does, and Delivered still comes with the read', async () => {
+    const w = world('13-send-now-no-answer')
+    startInbox(w)
+    const session = await open(w, 'session-no-answer')
+    const real = session.host.fetch
+    const events: string[] = []
+    session.host.fetch = async (url, init) => {
+      const type = url.endsWith('/bridge/event') ? (JSON.parse(init.body ?? '{}') as { type?: string }).type : undefined
+      if (type) events.push(type)
+      const asked = events.filter((one) => one === 'into_turn').length
+      if (type === 'into_turn' && asked === 1) return { status: 500, ok: false, text: '' }
+      if (type === 'into_turn' && asked === 2) throw new Error('no answer')
+      return real(url, init)
+    }
+    const asked = await send(session, w, QUESTION)
+    await session.startTurn('Write the summary.')
+    const replyId = await personSends(w, asked.message_id, 'Fail the job and alert.')
+    await busyKnown(w, asked.thread_id, 'session-no-answer')
+    await pressSendNow(w, replyId)
+    await waitFor('asked a third time', () => events.filter((type) => type === 'into_turn').length === 3)
+    await Bun.sleep(4_000)
+    expect(events.filter((type) => type === 'into_turn')).toHaveLength(3)
+    expect(events).not.toContain('delivered')
+    session.step()
+    await waitFor('Delivered', async () => (await thread(w, asked.thread_id)).messages.find((m) => m.id === replyId)?.delivery)
+    session.endTurn()
+    expect(events.filter((type) => type === 'delivered')).toHaveLength(1)
+  }, 120_000)
+
   test('Send now, and the turn ends just before the row would go in (after the claim): it goes in as a turn, never as a row in an idle conversation', async () => {
     const w = world('14-send-now-turn-ends-before-the-append')
     startInbox(w)

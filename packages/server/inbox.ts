@@ -6773,24 +6773,30 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
     // the thread knows (`continues`, inbox-continuations.ts).
     // The acknowledgement names those ids again (`continues`), so it lands even after the stand-in changed.
     const acting = typeof body.id === "string" ? live.actingFor(session, body.id, parseInboxContinues(body[INBOX_CONTINUES_POLL_FIELD], session)) : session;
-    // Send now could not go into the running turn: the reply reads as queued again and waits for idle.
+    // A linked computer's reply in this session's running turn, or no longer: its line there says the same. False when none there could be told.
+    const tellFarInTurn = (id: string, handed: boolean): boolean => {
+      let told = false;
+      for (const far of farWakes.find(id)) if (far.session === session && !far.delivered_at && machines?.takes(far.machine, INBOX_INTO_TURN_MARK)) {
+        told = true;
+        for (const asked of far.asked_as ?? [session]) void machines.holdWrite(far.machine, FAR_DELIVERED_ROUTE, { idempotency_key: `far-handed:${far.reply_id}:${asked}:${Date.now()}`, message_id: far.reply_id, session: asked, handed }, far.thread_id, 0);
+      }
+      return told;
+    };
+    // Send now could not go into the running turn, or did not stay in it: the reply reads as queued again and waits for idle.
     if (body.type === "send_now_failed" && typeof body.id === "string") {
       live.steerDone(session);
+      if (!store.message(body.id) && tellFarInTurn(body.id, false)) return json({ ok: true });
+      store.handover.giveBack(body.id, acting);
       store.clearDeliverNow(body.id, acting);
       return json({ ok: true });
     }
     // In the running turn, not read yet (a running tool holds back the request that carries it): handed over, not delivered.
+    // `handed: false`: nobody could be told (an older app there), so the plugin says Delivered now.
     if (body.type === INBOX_BRIDGE_INTO_TURN_EVENT && typeof body.id === "string") {
       live.steerDone(session);
       const item = store.message(body.id);
       if (item) store.handover.hand(item, acting, host);
-      // A linked computer's reply: its line there says the same. `handed: false`: nobody could be told (an older app there), so the plugin says Delivered now.
-      let handed = !!item;
-      if (!item) for (const far of farWakes.find(body.id)) if (far.session === session && !far.delivered_at && machines?.takes(far.machine, INBOX_INTO_TURN_MARK)) {
-        handed = true;
-        for (const asked of far.asked_as ?? [session]) void machines?.holdWrite(far.machine, FAR_DELIVERED_ROUTE, { idempotency_key: `far-handed:${far.reply_id}:${asked}`, message_id: far.reply_id, session: asked, handed: true }, far.thread_id, 0);
-      }
-      return json({ ok: true, handed });
+      return json({ ok: true, handed: !!item || tellFarInTurn(body.id, true) });
     }
     if (body.type !== "delivered" || typeof body.id !== "string") {
       throw new InboxError("validation_error", 'type: "delivered" with the reply id, or "state" with busy.', { field: "type" });
