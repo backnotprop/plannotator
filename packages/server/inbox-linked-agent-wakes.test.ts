@@ -14,7 +14,7 @@ import { createAgentEnvironmentFor } from "./inbox-agents";
 realProcessTimeout();
 
 type Json = Record<string, any>;
-type Codex = "queues" | "too old" | "none";
+type Codex = "queues" | "too old" | "slow and too old" | "none";
 interface Machine {
   server: InboxServer;
   restart: () => Promise<void>;
@@ -71,7 +71,7 @@ async function linked(offers: "agent" | "thread", ran: { source: string; origina
       codex: (state) => {
         rmSync(cli, { force: true });
         if (state !== "none") {
-          writeFileSync(cli, `#!/bin/sh\ncase "$1" in\n  --version) echo "codex-cli ${state === "queues" ? "0.178.0" : "0.140.0"}" ;;\n  queue) printf '%s\\036' "$*" >> "${log}"; echo "Queued message fq-$$ for thread ${THREAD}." ;;\n  *) exit 1 ;;\nesac\n`);
+          writeFileSync(cli, `#!/bin/sh\ncase "$1" in\n  --version) ${state === "slow and too old" ? "sleep 6; " : ""}echo "codex-cli ${state === "queues" ? "0.178.0" : "0.140.0"}" ;;\n  queue) printf '%s\\036' "$*" >> "${log}"; echo "Queued message fq-$$ for thread ${THREAD}." ;;\n  *) exit 1 ;;\nesac\n`);
           chmodSync(cli, 0o755);
         }
         clock += 10 * 60_000;
@@ -121,7 +121,17 @@ async function linked(offers: "agent" | "thread", ran: { source: string; origina
     const wakes = home.server.store.message(home.server.store.message(id)!.reply_to!)!.wakes === true || asker.connection != null;
     return !wakes || asker.connection?.uncertain?.includes(id) === true;
   };
-  return { away, restartHome: home.restart, writes, reply, bothSay, savedInThread };
+  /** Another agent, new to the thread, reads it on its own computer. */
+  const readByAnother = async () => {
+    const other = new Client({ name: "cursor", version: "1.0.0" });
+    await other.connect(new StreamableHTTPClientTransport(new URL(`${at(home)}/mcp`)));
+    undo.push(() => other.close());
+    const said = (await other.callTool({ name: "read_thread", arguments: { thread_id: thread, agent_session: "ses-new" } })) as { content: { text: string }[]; isError?: boolean };
+    expect(said.isError, said.content[0]?.text).toBeFalsy();
+    return said.content.map((part) => part.text).join("\n");
+  };
+  const saidToWake = (id: string) => home.server.store.message(id)!.wakes === true;
+  return { away, readByAnother, saidToWake, restartHome: home.restart, writes, reply, bothSay, savedInThread };
 }
 
 for (const offers of ["agent", "thread"] as const) {
@@ -175,4 +185,29 @@ test("an Inbox that starts again with such a reply waiting still lists its threa
   await w.bothSay(id, "saved");
   await w.restartHome();
   await w.bothSay(id, "saved");
+}, 90_000);
+
+test("a send never waits for a slow `codex --version`: it goes as an older computer's, and the next one has the answer", async () => {
+  const w = await linked("agent");
+  w.away.codex("slow and too old");
+  const started = Date.now();
+  const first = await w.writes("Shall I start?");
+  expect(Date.now() - started).toBeLessThan(3_000);
+  expect(w.saidToWake(first.id)).toBe(true);
+  await Bun.sleep(7_000);
+  expect(w.saidToWake((await w.writes("Or wait?")).id)).toBe(false);
+}, 90_000);
+
+test("another agent's read of a reply its computer cannot hand over yet does not make it delivered: that Codex still gets it", async () => {
+  const w = await linked("agent");
+  w.away.codex("none");
+  const asked = await w.writes("Shall I start?");
+  const id = await w.reply(asked.id, "Yes, start.");
+  await w.bothSay(id, "saved");
+  expect(await w.readByAnother()).toContain("Yes, start.");
+  await Bun.sleep(1_500);
+  await w.bothSay(id, "saved");
+  w.away.codex("queues");
+  await w.reply(asked.id, "And the tests too.");
+  await waitFor("both queued on its computer", () => w.away.queued("Yes, start.") === 1 && w.away.queued("And the tests too.") === 1);
 }, 90_000);

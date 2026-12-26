@@ -7717,7 +7717,8 @@ export class InboxStore {
     const asked = message.reply_to ? this.messages.get(message.reply_to) : undefined;
     if (asked?.author.kind !== "agent") return false;
     if ((asked.author.session ?? null) === reader) return false;
-    if (asked.wakes === true) return true;
+    // Its own computer may still hand it over, whatever it said when it wrote.
+    if (asked.wakes === true || asked.author.machine) return true;
     if (wakesLater(asked.author) && this.deliveryPresence?.wakeGone?.(asked.author.session) !== true) return true;
     return !isNewcomer();
   }

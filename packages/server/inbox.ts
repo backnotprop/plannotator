@@ -630,7 +630,7 @@ import { inboxFarBranchReviewRow } from "@plannotator/core/inbox-branch-reports"
 import { runtime as gitRuntime } from "./git";
 import { isInboxBoardSeq, readInboxBoardSeen, writeInboxBoardSeen } from "@plannotator/shared/inbox/board-seen";
 import { createInboxTagsRoute } from "./inbox-tags";
-import { createInboxFarTags, FAR_DELIVERED_ROUTE, farWakeKey, farWakeOfKey } from "./inbox-far-tags";
+import { createInboxFarTags, FAR_DELIVERED_ROUTE, FAR_WAKE_ANSWER_WAIT_MS, farWakeKey, farWakeOfKey } from "./inbox-far-tags";
 import { farSendMessage } from "./inbox-far-send";
 import { createInboxFarWakes, type FarWake } from "./inbox-far-wakes";
 import { isInboxCloudSession } from "@plannotator/core/inbox-cloud";
@@ -646,7 +646,7 @@ import { doorHealth } from "./inbox-door-version";
 import { createInboxMachines, type InboxMachines, type MachineFrame, type MachineLinkTimings } from "./inbox-machines";
 import { agentFileDoorAnswer, agentReadDoorAnswer } from "./inbox-far-read";
 import { agentSearchDoorAnswer, agentThreadsDoorAnswer } from "./inbox-far-find";
-import { farRemoteOf } from "./inbox-machine-agent-find";
+import { farRemoteOf, within } from "./inbox-machine-agent-find";
 import { archivedAskOf, farRowTags, mergeArchived } from "./inbox-archived-merged";
 import { createShowArchived, type InboxShowArchived } from "./inbox-show-archived";
 import { createRulesShared, rulesOfConfig, savedByKept, savedByOf, type RulesStampFile, type SharedRules } from "./inbox-rules-shared";
@@ -13854,7 +13854,7 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
           const kept = farWakes.receive(machine, body, (threadId) => threadPageUrl(threadId));
           const session = body.session as string;
           if (body.withdrawn === true || (body.host || store.hostOfSession(session)) !== INBOX_CODEX_HOST) return kept;
-          const wakes = await codexWake.wakesNow(store.sessionInPlaceOf(session) ?? session).catch(() => null);
+          const wakes = await within(codexWake.wakesNow(store.sessionInPlaceOf(session) ?? session), FAR_WAKE_ANSWER_WAIT_MS);
           return wakes === null ? kept : { ...kept, wakes };
         },
         reply: (machine, body) => farTags.agentReply(machine, body),
