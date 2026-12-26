@@ -305,8 +305,9 @@ describe("a reply its session's wake took and never delivered", () => {
       const sent = w.sendTo(CC, "cc-pid");
       const claim = w.modClaim(sent.id, "ses-cc", { by: "instance-1", alive: String(Date.now()), in_turn: `${pid}\n` });
       inboxNoteHolder(w.store.dir, sent.id, "ses-cc", pid);
-      await w.poll("ses-cc", "claude-code", Date.now());
+      // Before the first look at it, which is kept for a few seconds.
       await change(claim);
+      await w.poll("ses-cc", "claude-code", Date.now());
       w.later(31_000);
       await w.poll("ses-b", "claude-code", Date.now());
       return { stuck: await w.reading(sent, "ses-cc"), move: await w.move(sent.id, { host: "claude-code", session: "ses-b" }) };
