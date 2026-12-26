@@ -73,7 +73,7 @@ async function marks(m: Machine, threads: object[]) {
 type Ranked = { thread_id: string };
 const ranking = async () => ((await read<{ ranking?: Ranked[] }>(desk, '/api/inbox/threads?machines=1')).ranking ?? []).map((r) => r.thread_id);
 
-async function open(browser: Browser, width = 1900, height = 1000, scheme: 'dark' | 'light' = 'dark', touch = false): Promise<Page> {
+async function open(browser: Browser, { width = 1900, height = 1000, scheme = 'dark', touch = false, priority = true }: { width?: number; height?: number; scheme?: 'dark' | 'light'; touch?: boolean; priority?: boolean } = {}): Promise<Page> {
   const context = await browser.newContext({ viewport: { width, height }, colorScheme: scheme, deviceScaleFactor: 2, ...(touch ? { hasTouch: true, isMobile: true } : {}) });
   await context.addInitScript(
     (mode) => {
@@ -88,7 +88,7 @@ async function open(browser: Browser, width = 1900, height = 1000, scheme: 'dark
   contexts.push(context);
   const page = await context.newPage();
   await page.goto(base(desk));
-  await toPriority(page);
+  if (priority) await toPriority(page);
   return page;
 }
 /** Every page load opens on New: Priority is picked. */
@@ -274,7 +274,7 @@ test('a ranked thread with nothing to answer, here and on a linked computer: Rem
 test('every width, light too: nothing spills, and a phone opens a row', async ({ browser }) => {
   for (const scheme of ['dark', 'light'] as const)
     for (const width of [320, 390, 700, 1024, 1440]) {
-      const page = await open(browser, width, 844, scheme, width < 500);
+      const page = await open(browser, { width, height: 844, scheme, touch: width < 500 });
       await expect.poll(async () => (await drawn(page)).length, { timeout: 15_000 }).toBe(3);
       const arrow = listRow(page, ids.linked).locator('[data-priority-open]');
       if (width < 500) await expect(arrow).toHaveCSS('opacity', '1');
@@ -324,8 +324,42 @@ test('picking shows its marks in the place\'s stead; archived threads leave; not
     await expect.poll(() => drawn(page), { timeout: 15_000 }).not.toContain(id);
   }
   await expect(page.getByText('Nothing in Priority. Add a thread from its menu.')).toBeVisible();
-  await page.goto(base(desk));
-  await toPriority(page);
-  await expect(page.getByText('Nothing in Priority. Add a thread from its menu.')).toBeVisible();
   await page.screenshot({ path: join(shots, 'priority-empty.png') });
+  await page.goto(base(desk));
+  await expect(page.locator('[data-view-switch-to="recent"]')).toBeVisible();
+  await expect(page.locator('[data-view-switch-to="priority"]')).toHaveCount(0);
+  await page.mouse.move(1500, 960);
+  await page.screenshot({ path: join(shots, 'button-nothing-in-priority.png') });
+});
+
+test('a thread only on the linked computer brings the button here, keeps it while that computer is away, and takes it with it', async ({ browser }) => {
+  test.setTimeout(120_000);
+  const codex = agents[1]!;
+  const button = (page: Page) => page.locator('[data-view-switch-to="priority"]');
+  const page = await open(browser, { priority: false });
+  await expect(page.locator('[data-view-switch-to="recent"]')).toBeVisible();
+  await expect(button(page)).toHaveCount(0);
+  const far = String((await codex.send({ project_path: scratchProject(join(tower.root, 'code'), 'harbor-far'), subject: 'Cache keys: rotate them tonight?', body: ask('Rotate the cache keys tonight?'), agent_session: 'ses_far_only', priority: { why: 'the nightly run waits on it', urgency: 'high' } } as Parameters<SimAgent['send']>[0])).thread_id);
+  await expect(button(page)).toBeVisible({ timeout: 30_000 });
+  await button(page).click();
+  await page.waitForTimeout(500);
+  await page.screenshot({ path: join(shots, 'button-held-news.png') });
+  await page.reload();
+  await expect(button(page)).toBeVisible({ timeout: 15_000 });
+  await expect(page.locator('[data-machine-away]')).toHaveCount(0, { timeout: 30_000 });
+  await page.mouse.move(1500, 960);
+  await page.screenshot({ path: join(shots, 'button-one-in-priority.png') });
+  await button(page).click();
+  await expect.poll(() => drawn(page), { timeout: 15_000 }).toEqual([far]);
+  expect(cli(tower, 'stop').status).toBe(0);
+  await page.waitForTimeout(3000);
+  await page.reload();
+  await expect(button(page)).toBeVisible({ timeout: 15_000 });
+  await start(tower);
+  const { serverSession } = await read<{ serverSession: string }>(tower, '/api/inbox/health');
+  await expect(async () => {
+    const put = await fetch(`${base(tower)}/api/inbox/threads/${far}/priority`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ serverSession, priority: false }) });
+    expect(put.status).toBe(200);
+  }).toPass({ timeout: 15_000 });
+  await expect(button(page)).toHaveCount(0, { timeout: 45_000 });
 });

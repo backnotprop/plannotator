@@ -37,6 +37,9 @@ export function useViewsOn(source: ListFilterSource): ViewsOn {
   return { recent: useRecentView(place), notSeen: source.filter.notSeen, sent: useSentView(place), priority: source.filter.priority === true };
 }
 
+/** Priority is offered while something is in it, and while it is on: its last thread leaving never takes the person out. */
+export const priorityOffered = (source: ListFilterSource, on: ViewsOn): boolean => source.inPriority === true || on.priority;
+
 export const anyViewOn = (on: ViewsOn): boolean => on.recent || on.notSeen || on.sent || on.priority;
 
 /**

@@ -634,7 +634,7 @@ test('another view starts at its top', async () => {
   await open();
   await body().evaluate((el) => void (el.scrollTop = 20_000));
   await rested();
-  await page.locator('.ib-listcol').getByText('Priority', { exact: true }).first().click();
+  await page.locator('.ib-listcol [data-view-switch-to="notSeen"]').click();
   await expect.poll(() => body().evaluate((el) => el.scrollTop)).toBe(0);
   await rested();
   expect(await body().evaluate((el) => el.scrollTop)).toBe(0);

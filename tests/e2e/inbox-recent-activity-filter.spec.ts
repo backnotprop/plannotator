@@ -557,12 +557,17 @@ test("the funnel's hover list leaves a reply being typed alone: a click on its r
 });
 
 test('the chips: in the first paint with the rows, New lit; a pick, New, Last sent joining from the menu move no chip; no number drawn; tooltips; "Filter row" hides them', async () => {
-  const { page, threads } = world;
+  const { page, threads, url } = world;
+  const inPriority = async (priority: boolean) => {
+    const { serverSession } = await (await page.request.get(`${url}/api/inbox/health`)).json();
+    expect((await page.request.post(`${url}/api/inbox/threads/${threads.untouched}/priority`, { data: { serverSession, priority } })).status()).toBe(200);
+  };
+  await inPriority(true);
   await page.addInitScript(() => {
     const seen = window as unknown as { chipsWithRows?: boolean };
     new MutationObserver((_, observer) => {
       if (!document.querySelector('.ib-lbody [data-thread-id]')) return;
-      seen.chipsWithRows = !!document.querySelector('.ib-listcol [data-view-bar] [data-view-switch-to]');
+      seen.chipsWithRows = !!document.querySelector('.ib-listcol [data-view-bar] [data-view-switch-to="priority"]');
       observer.disconnect();
     }).observe(document, { childList: true, subtree: true });
   });
@@ -634,6 +639,8 @@ test('the chips: in the first paint with the rows, New lit; a pick, New, Last se
   await expect(page.locator('.ib-listcol [data-view-bar]')).toHaveCount(1);
   await page.keyboard.press('Escape');
   expect(await top()).toBe(shownTop);
+  await inPriority(false);
+  await expect(chip('priority')).toHaveCount(0);
   expect(world.errors).toEqual([]);
 });
 
