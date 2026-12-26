@@ -49,6 +49,27 @@ export function answersAwayAtOnce(peer: AwayPeer, method: string, route: string,
   return true;
 }
 
+/** A line that drops and comes straight back ends no read: still offline this long after it left, and they end. */
+export const MACHINE_LEFT_GRACE_MS = 1_000;
+
+/**
+ * The signal of a read sent while that machine was online: it ends once the machine is marked offline, before the
+ * read's own limit. A frozen computer is marked only after 20 s of silence, and a window has six connections in all:
+ * reads left open there keep a Save waiting in the browser. `started`: its answer began, which this never ends.
+ */
+export function untilAway(peer: AwayPeer & { whenAway(listener: () => void): () => void }, outer: AbortSignal, timers: SilenceTimers = REAL_TIMERS): { signal: AbortSignal; started: () => void } {
+  const away = new AbortController();
+  let timer: unknown = null;
+  const forget = peer.whenAway(() => (timer = timers.set(() => peer.state === "offline" && away.abort(), MACHINE_LEFT_GRACE_MS)));
+  return {
+    signal: AbortSignal.any([outer, away.signal]),
+    started: () => {
+      forget();
+      if (timer !== null) timers.clear(timer);
+    },
+  };
+}
+
 /** The link to a machine as a forwarded thread read uses it (`PeerLink`). */
 export interface ThreadReadPeer extends AwayPeer {
   request(route: string, search: string, init: { method: "GET"; headers: Record<string, string>; signal?: AbortSignal; timeoutMs?: number }): Promise<Response>;
