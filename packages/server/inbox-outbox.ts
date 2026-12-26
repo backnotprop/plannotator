@@ -17,9 +17,10 @@
  *                              been delivered" for one that had left.
  *   7  Atomic file             append-only lines; `compact` writes a temp file
  *                              then renames it. Never a rewrite in place.
- *  10  Left is never "not sent" `left` is written before the request goes;
- *                              only an entry that never left reads "not
- *                              delivered".
+ *  10  Left is never "not sent" `left` is written before the request goes,
+ *                              and taken back only when the machine was not
+ *                              reached (`OutboxNotSent`); only an entry that
+ *                              never left reads "not delivered".
  *  11  Late words refused      `replyIsStale`, run by the owning machine's
  *                              reply route on `seen_through_seq`.
  *  12  "Sending…" until known  states `queued` and `sending` until the owner
@@ -183,6 +184,8 @@ export function outboxMayHaveApplied(entry: OutboxEntry): boolean {
 export const outboxGivenUp = (entry: OutboxEntry): boolean => entry.state === "refused" || entry.state === "parked" || entry.state === "dropped";
 
 /** What one try got back: the owner's status and JSON body, or `null` when the machine could not be reached. */
+/** Thrown by a drain's `send`: the machine was not reached, so nothing of the write left. */
+export class OutboxNotSent extends Error {}
 export type OutboxAnswer = { status: number; body: unknown } | null;
 
 /** A held answer still sending its files (inbox-outbox-file-lane.ts): the write queue passes it by until they are all there. */
@@ -1078,11 +1081,13 @@ export class InboxOutbox {
       // Rule 10: on disk as having left before a byte goes out.
       const leaving = head.left ? head : this.save({ ...head, state: "sending", left: true });
       let answer: OutboxAnswer;
+      let notSent = false;
       this.inFlight.add(leaving.key);
       try {
         answer = await send(leaving);
-      } catch {
+      } catch (error) {
         answer = null;
+        notSent = error instanceof OutboxNotSent;
       } finally {
         this.inFlight.delete(leaving.key);
       }
@@ -1101,6 +1106,7 @@ export class InboxOutbox {
         return "revoked";
       }
       // No answer, or a proxy's answer for an owner that never got the request: not counted toward parking.
+      if (notSent && !head.left) this.save({ ...current, state: "queued", left: false });
       if (answer === null || GATEWAY_STATUSES.has(answer.status)) return "unreachable";
       // A 5xx: counted, and parked once it keeps happening, so the queue moves on.
       const errors = current.errors + 1;
