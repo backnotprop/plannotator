@@ -25,6 +25,7 @@ import { createRoot, type Root } from 'react-dom/client';
 import type { InboxAnnotationRecord, InboxAttachmentState, InboxMessageWire } from '@plannotator/core/inbox-types';
 import { drawMermaidFencesWithMermaid } from '@plannotator/ui/test-setup/mermaidEngine';
 import { CommentUploadContext, type UploadTransport } from '@plannotator/ui/utils/upload';
+import { commentBoxDrafts, joinDrafts, keptCommentDrafts } from '@plannotator/ui/utils/commentDraftStore';
 import type { OutboxView } from './api';
 import { rememberMachine, resetMachineRoutes } from './inboxUrl';
 import { attachmentSequence } from './stepping';
@@ -1019,6 +1020,20 @@ async function changedClosedReopened() {
 test.skipIf(!hasDom)('other words typed in a held comment\'s box, closed unpressed, the file closed and opened: the box shows them, is its own, and their press replaces it', async () => {
   await mount();
   await changedClosedReopened();
+});
+
+test.skipIf(!hasDom)("file-level comment held, a closed tab's words on the same thing: the box has only those, and each is saved once", async () => {
+  await mount();
+  await holdGlobal(WORDS);
+  await closeBox();
+  const [key, held] = keptCommentDrafts('inbox-file:').boxes.find(([, draft]) => draft.text === WORDS)!;
+  commentBoxDrafts.set(key, joinDrafts(held, { text: OTHER, images: [], mark: { ids: ['theirs.1'], over: [] } }));
+  await closeAndOpen();
+  await waitFor(() => expect(popoverBox()?.value).toBe(OTHER));
+  await press(popoverBox()!);
+  await waitFor(() => expect(posts.length).toBe(2));
+  await landAll();
+  await waitFor(() => expect(laptopWords()).toEqual(['Five is fine.', WORDS, OTHER].sort()));
 });
 
 test.skipIf(!hasDom)('threads side by side: another pane never takes this pane\'s box as its held comment\'s own', async () => {

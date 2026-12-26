@@ -23,7 +23,9 @@ class Link:
     def __init__(self, argv: list, on_event, wakes: bool = False):
         self._argv = argv
         self.wakes = wakes
-        self._on_event = on_event
+        self.on_event = on_event
+        self._delivering = 0
+        self._calling = 0
         self._write_lock = threading.Lock()
         self._answers: dict = {}
         self._answered = threading.Condition()
@@ -73,6 +75,11 @@ class Link:
         except subprocess.TimeoutExpired:
             process.terminate()
 
+    def retire(self, wait: float = 30.0) -> None:
+        with self._answered:
+            self._answered.wait_for(lambda: not (self._delivering or self._calling) or not self.alive(), wait)
+        self.stop()
+
     def send(self, message: dict) -> bool:
         process = self._process
         if process is None or process.stdin is None:
@@ -88,7 +95,16 @@ class Link:
     def call(self, session: str, cwd: str, arguments: dict, wakes: bool, timeout: float = 180.0):
         with self._answered:
             self._ids += 1
+            self._calling += 1
             call_id = self._ids
+        try:
+            return self._call(call_id, session, cwd, arguments, wakes, timeout)
+        finally:
+            with self._answered:
+                self._calling -= 1
+                self._answered.notify_all()
+
+    def _call(self, call_id: int, session: str, cwd: str, arguments: dict, wakes: bool, timeout: float):
         if not self.send({"type": "call", "id": call_id, "session": session, "cwd": cwd, "input": arguments, "wakes": wakes}):
             return "The Plannotator Inbox connection is not running.", True
         with self._answered:
@@ -117,8 +133,18 @@ class Link:
                     self._answers[event.get("id")] = event
                     self._answered.notify_all()
             else:
-                threading.Thread(target=self._on_event, args=(self, event), daemon=True).start()
+                with self._answered:
+                    self._delivering += 1
+                threading.Thread(target=self._handle, args=(event,), daemon=True).start()
         self._process.stdout.close()
         self._ready.set()
         with self._answered:
             self._answered.notify_all()
+
+    def _handle(self, event: dict) -> None:
+        try:
+            self.on_event(self, event)
+        finally:
+            with self._answered:
+                self._delivering -= 1
+                self._answered.notify_all()

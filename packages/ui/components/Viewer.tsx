@@ -112,6 +112,7 @@ import { type AnnotationRestoreReport, type CommentDraftShelf } from '../hooks/u
 import { pickAnnotationHighlighter } from '../hooks/pickAnnotationHighlighter';
 import { getVisibleCommentDrafts } from '../utils/commentCardPolicy';
 import { shelveCommentDraft, shelvedCommentDrafts } from '../utils/commentDraftShelf';
+import { joinCommentBoxDraft, returningMark } from '../utils/commentDraftStore';
 import { CommentDraftBadges } from './CommentDraftBadges';
 import { CommentDraftScopeContext } from '../utils/commentDraftScope';
 import { useVimSelection } from '../hooks/useVimSelection';
@@ -1356,6 +1357,8 @@ export const Viewer = forwardRef<ViewerHandle, ViewerProps>(({
   // Shared annotation infrastructure via hook. Today's `useAnnotationHighlighter`
   // unless the hidden touch-select switch picked the second way for this page
   // (hooks/pickAnnotationHighlighter: decided once, never changes between renders).
+  /** A comment the host puts back opens with the words waiting on the same thing too (`draftKey` without the document). */
+  const joinReturning = useCallback((draftKey: string, comment: Annotation) => joinCommentBoxDraft(`plan:${draftScopeRef.current}:${draftKey}`, { text: comment.text ?? '', images: comment.images ?? [], mark: returningMark(comment) }), []);
   const useHighlighter = pickAnnotationHighlighter();
   const {
     toolbarState,
@@ -1382,6 +1385,7 @@ export const Viewer = forwardRef<ViewerHandle, ViewerProps>(({
     peekComment: peekSelectionComment,
     touchSelectionOffer,
   } = useHighlighter({
+    onReturning: joinReturning,
     containerRef,
     annotations,
     // `commentsReadOnly`: a selection only ever opens the Copy-only toolbar
@@ -1721,6 +1725,7 @@ export const Viewer = forwardRef<ViewerHandle, ViewerProps>(({
       if (readOnlyRef.current) return false;
       const anchorEl = globalAnchor ?? globalCommentButtonRef.current;
       if (!anchorEl) return false;
+      joinReturning('global', annotation);
       setViewerCommentPopover({ anchorEl, contextText: '', isGlobal: true, initialText: words });
       return true;
     }
@@ -1743,6 +1748,7 @@ export const Viewer = forwardRef<ViewerHandle, ViewerProps>(({
         missing();
         return true;
       }
+      joinReturning(`code-block:${block.id}`, annotation);
       setViewerCommentPopover({
         anchorEl: element,
         contextText: codeText.slice(0, 80),

@@ -26,8 +26,8 @@ export function Switch({ on, labelledBy, label, disabled, busy, onClick }: { on:
  * 2026-11-18 and 2026-11-19; the second is the default), each with what it rings for under the choice.
  */
 export const SOUND_WHEN_CHOICES: readonly { id: InboxSoundWhen; label: string; desc: string }[] = [
-  { id: 'asks', label: 'questions and new threads', desc: 'While no Inbox tab is in front' },
-  { id: 'messages', label: 'every agent message', desc: 'A reply, a new thread or a question, while no Inbox tab is in front' },
+  { id: 'asks', label: 'questions and new threads', desc: 'Replies in a thread you have stay quiet' },
+  { id: 'messages', label: 'every agent message', desc: 'Replies only while no Inbox tab is in front' },
 ];
 
 export function SoundRow({ sound }: { sound: InboxSound }) {

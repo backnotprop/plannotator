@@ -3,7 +3,7 @@ import { useState, useEffect, useLayoutEffect, useCallback, useRef, type RefObje
 import { AnnotationType, type Annotation, type EditorMode, type HostDraft, type HtmlAnnotationTarget, type HtmlElementAnchor, type HtmlElementContext, type ImageAttachment } from "../../types";
 import { THUMBS_UP_LABEL, type QuickLabel } from "../../utils/quickLabels";
 import { openingId, openTyped } from "../../utils/typedOpening";
-import { joinCommentBoxDraft } from "../../utils/commentDraftStore";
+import { joinCommentBoxDraft, returningMark, type DraftMark } from "../../utils/commentDraftStore";
 import { htmlCommentDraftKey } from "./htmlCommentDraft";
 import { getIdentity } from "../../utils/identity";
 import type {
@@ -854,7 +854,7 @@ export function useHtmlAnnotation({
   const hostDraftIdRef = useRef<string | null>(null);
   // A host's reopenComment waiting for the bridge's answer to restore-draft:
   // the selection stamped with its id opens the composer holding its words.
-  const reopenRef = useRef<{ id: string; text: string; images: ImageAttachment[]; displayedContext?: HtmlDisplayedContext; onMissing?: () => void } | null>(null);
+  const reopenRef = useRef<{ id: string; text: string; images: ImageAttachment[]; mark?: DraftMark; displayedContext?: HtmlDisplayedContext; onMissing?: () => void } | null>(null);
   // The effective cap and whether the host set one: only an explicit cap
   // rides on arm-multi-select, so an unconfigured viewer posts today's message.
   const maxTargetsRef = useRef(resolveMaxAdditionalTargets(maxAdditionalTargets));
@@ -1140,7 +1140,7 @@ export function useHtmlAnnotation({
           iframeRef.current?.blur();
           const draftKey = draftKeyRef.current(message.text, message.anchor);
           // The box opens with what waits under its key: the host's words join it once, here.
-          if (reopen) joinCommentBoxDraft(draftKey, { text: reopen.text, images: reopen.images });
+          if (reopen) joinCommentBoxDraft(draftKey, { text: reopen.text, images: reopen.images, mark: reopen.mark });
           setCommentPopover({
             anchorEl: anchor,
             contextText: message.text,
@@ -1654,6 +1654,7 @@ export function useHtmlAnnotation({
       id,
       text: annotation.text ?? "",
       images: annotation.images ?? [],
+      mark: returningMark(annotation),
       displayedContext: parseHtmlDisplayedContext(annotation.displayedContext),
       onMissing,
     };
