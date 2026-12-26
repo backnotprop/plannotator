@@ -128,3 +128,17 @@ test("on a linked computer: the member's sub-agent joins for it, and its leave k
   expect((await run(ctx, { action: "say", text: "Still on it.", by: FAR })).status).toBe(200);
   expect(names(a.store, a.thread)).toEqual(["Claude Code", "Codex", "far-ops"]);
 });
+
+test("a new sub-agent in the same shell cannot inherit a departed member's say receipt", async () => {
+  const { ctx, thread } = world();
+  await run(ctx, { action: "join", thread, as: "parent", by: OPS });
+  const receipts = new Set<string>();
+  for (const as of ["first", "second"]) {
+    await run(ctx, { action: "join", thread, as, for: "parent", by: OPS });
+    const said = await run(ctx, { action: "say", thread, as, by: OPS, key: "ready", text: "Ready" });
+    expect(said.json.message_id).toBeString();
+    receipts.add(said.json.message_id);
+    await run(ctx, { action: "leave", thread, as, by: OPS });
+  }
+  expect(receipts.size).toBe(2);
+});

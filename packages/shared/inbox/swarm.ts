@@ -161,8 +161,15 @@ export function joinSwarm(store: InboxStore, threadId: string, caller: SwarmCall
   if (shared) {
     const subs = swarm.members.filter((m) => m.session.startsWith(`${caller.session}${SUB_SEP}`));
     const again = asked ? subs.find((m) => sameName(m.name, asked)) : subs.find((m) => m.for && sameName(m.for, of!.name));
+    // A departed sub-agent's keyed messages still own its receipt namespace.
+    const used = new Set(subs.map((m) => m.session));
+    if (!again && swarm.ghost_id) {
+      for (const m of store.ghostMessages(swarm.ghost_id)) {
+        if (m.swarm_say && m.author.kind === "agent" && m.author.session) used.add(m.author.session);
+      }
+    }
     let n = 1;
-    while (swarm.members.some((m) => m.session === `${caller.session}${SUB_SEP}${n}`)) n++;
+    while (used.has(`${caller.session}${SUB_SEP}${n}`)) n++;
     session = again?.session ?? `${caller.session}${SUB_SEP}${n}`;
   }
   if (shared && store.swarmRemoved(threadId).has(session)) throw refuse("removed_from_swarm", SWARM_WORDS.removed);
