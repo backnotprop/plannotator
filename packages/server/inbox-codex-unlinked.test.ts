@@ -1,0 +1,129 @@
+/**
+ * A Codex agent on another computer, once the two are unlinked: two real Inboxes, each with a stand-in `codex` that
+ * queues for the threads in its own sessions folder. What regresses: a reply the linked computer's Codex already holds
+ * going into the same thread here too (its file on both: a synced ~/.codex), or an agent read as ended there because
+ * Codex here does not know its thread.
+ */
+import { afterAll, beforeAll, expect, test } from "bun:test";
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { waitFor } from "../../tests/helpers/inbox-world";
+import { realProcessTimeout } from "../../tests/helpers/real-process-timeout";
+import { startInboxServer, type InboxServer } from "./inbox";
+import { createAgentEnvironmentFor } from "./inbox-agents";
+realProcessTimeout();
+
+type Json = Record<string, any>;
+interface Machine {
+  server: InboxServer;
+  id: string;
+  thread: string;
+  /** What its `codex queue` took. */
+  queued: (words: string) => number;
+}
+const ON_BOTH = "019a7c00-0000-7000-8000-0000000000d1";
+const THERE_ONLY = "019a7c00-0000-7000-8000-0000000000a1";
+const at = (m: Machine) => `http://127.0.0.1:${m.server.port}`;
+const getJson = async (m: Machine, path: string) => (await (await fetch(`${at(m)}${path}`, { headers: { "Sec-Fetch-Site": "same-origin" } })).json()) as Json;
+const post = (m: Machine, path: string, body: object) =>
+  fetch(`${at(m)}${path}`, { method: "POST", headers: { "Content-Type": "application/json", Authorization: `Bearer ${m.server.token}` }, body: JSON.stringify(body) });
+const fromWindow = (m: Machine, path: string, body: object) =>
+  fetch(`${at(m)}${path}`, { method: "POST", headers: { "Content-Type": "application/json", Origin: at(m), "Sec-Fetch-Site": "same-origin" }, body: JSON.stringify({ serverSession: m.server.serverSession, ...body }) });
+
+const undo: (() => unknown)[] = [];
+let here: Machine;
+let there: Machine;
+
+beforeAll(async () => {
+  const root = realpathSync(mkdtempSync(join(tmpdir(), "plannotator-codex-unlinked-")));
+  undo.push(() => rmSync(root, { recursive: true, force: true }));
+  for (const [key, value] of [["PLANNOTATOR_TEST_SANDBOX", "1"], ["PLANNOTATOR_DATA_DIR", root]] as const) {
+    const before = process.env[key];
+    process.env[key] = value;
+    undo.push(() => (before === undefined ? delete process.env[key] : (process.env[key] = before)));
+  }
+  const made: Machine[] = [];
+  for (const [name, threads] of [["studio", [ON_BOTH]], ["laptop", [ON_BOTH, THERE_ONLY]]] as const) {
+    const home = join(root, name, "home");
+    const folder = join(root, name, "harbor");
+    const bin = join(root, name, "bin");
+    const day = join(home, ".codex", "sessions", "2026", "12", "25");
+    for (const dir of [folder, bin, day]) mkdirSync(dir, { recursive: true });
+    for (const id of threads) writeFileSync(join(day, `rollout-2026-12-25T10-00-00-${id}.jsonl`), `${JSON.stringify({ type: "session_meta", payload: { id, source: "cli", originator: "codex_cli_rs", cwd: folder } })}\n`);
+    const log = join(root, name, "queue.log");
+    const cli = join(bin, "codex");
+    writeFileSync(
+      cli,
+      `#!/bin/sh
+case "$1" in
+  --version) echo "codex-cli 0.178.0" ;;
+  queue)
+    t=$(printf '%s' "$*" | sed -n 's/.*--thread=\\([^ ]*\\).*/\\1/p' | head -1)
+    if ! ls "${day}" | grep -q "$t"; then echo "Error: no rollout found for thread $t" >&2; exit 1; fi
+    printf '%s\\036' "$*" >> "${log}"
+    echo "Queued message fq-$$ for thread $t." ;;
+  *) exit 1 ;;
+esac
+`,
+    );
+    chmodSync(cli, 0o755);
+    const server = await startInboxServer({
+      dataDir: join(root, name, "data"), binaryPath: null, phones: false, windowGraceMs: 200,
+      tailscale: (args) => ({ status: 0, stdout: args[1] === "status" ? "{}" : "", stderr: "" }),
+      agentEnvironment: createAgentEnvironmentFor({ homeDir: home, env: { PATH: `${bin}:/usr/bin:/bin`, HOME: home, CODEX_HOME: join(home, ".codex"), PLANNOTATOR_TEST_SANDBOX: "1" } }),
+    });
+    undo.push(() => server.stop());
+    const project = server.store.ensureProject({ name: "harbor", root: folder });
+    const thread = server.store.sendMessage({ project_id: project.id, author: { kind: "agent", host: "claude-code", session: `ses-${name}`, name: "Claude Code" }, subject: "Desk", body: "Who can check this?", wakes: true }).message.thread_id;
+    const m: Machine = { server, id: "", thread, queued: (words) => (existsSync(log) ? readFileSync(log, "utf8").split("\x1e").filter((one) => one.includes(words)).length : 0) };
+    m.id = (await getJson(m, "/api/inbox/health")).inbox_id as string;
+    made.push(m);
+  }
+  [here, there] = made as [Machine, Machine];
+  // Known on its own computer: each wrote in a thread there.
+  for (const session of [ON_BOTH, THERE_ONLY]) there.server.store.sendMessage({ project_id: there.server.store.message(there.thread)!.project_id, author: { kind: "agent", host: "codex", session, name: "Codex" }, body: "Hello.", wakes: true });
+  await link();
+}, 120_000);
+
+afterAll(async () => {
+  for (const one of undo.splice(0).reverse()) await one();
+});
+
+const link = async () => {
+  const offered = (await (await post(there, "/api/inbox/machines/offer", {})).json()) as Json;
+  expect((await post(here, "/api/inbox/machines/link", { link: offered.link, address: at(there), back: at(here) })).status).toBe(201);
+  for (const [a, b] of [[here, there], [there, here]] as const)
+    await waitFor("the other computer is online", async () => ((await getJson(a, "/api/inbox/machines")).machines as Json[]).find((x) => x.id === b.id)?.state === "online");
+};
+const unlink = async () => expect((await fromWindow(here, `/api/inbox/machines/${there.id}/unlink`, {})).status).toBe(200);
+
+/** The person answers a question the Codex on the other computer asked in a thread here. */
+const reply = async (session: string, words: string): Promise<void> => {
+  const { store } = here.server;
+  const asked = store.sendMessage({ project_id: store.message(here.thread)!.project_id, reply_to: here.thread, author: { kind: "agent", host: "codex", session, name: "Codex", machine: there.id }, body: "Shall I?", wakes: true }).message;
+  const sent = await fromWindow(here, `/api/inbox/messages/${asked.id}/reply`, { idempotency_key: words, words, seen_through_seq: (await getJson(here, `/api/inbox/threads/${here.thread}`)).cursor });
+  expect(sent.status, await sent.clone().text()).toBe(200);
+};
+
+test("a reply the linked computer's Codex holds does not go into the same thread here once the two are unlinked; one written after that does", async () => {
+  await reply(ON_BOTH, "Held on the laptop.");
+  await waitFor("queued there", () => there.queued("Held on the laptop.") === 1);
+  await Bun.sleep(1_000);
+  await unlink();
+  await reply(ON_BOTH, "Written after the unlink.");
+  await waitFor("the later one is queued here", () => here.queued("Written after the unlink.") === 1);
+  expect(here.queued("Held on the laptop.")).toBe(0);
+  await link();
+}, 60_000);
+
+test("Codex here refused a thread of an unlinked computer: linked again, its agent there is not read as ended", async () => {
+  await unlink();
+  await reply(THERE_ONLY, "Nobody here has it.");
+  await waitFor("Codex here refused it", () => here.server.codexWake.status(THERE_ONLY) === "dead");
+  await link();
+  await reply(THERE_ONLY, "Linked again.");
+  await waitFor("queued there", () => there.queued("Linked again.") === 1);
+  const { asker } = await getJson(here, `/api/inbox/threads/${here.thread}/sessions?asker=${THERE_ONLY}`);
+  expect(asker.live).toBe(true);
+}, 60_000);

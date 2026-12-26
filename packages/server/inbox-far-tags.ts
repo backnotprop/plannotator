@@ -37,6 +37,8 @@ export const FAR_WAKE_ROUTE = "far-wake";
 export const FAR_AGENT_REPLY_ROUTE = "agent-reply";
 export const FAR_DELIVERED_ROUTE = "far-delivered";
 
+export const farWakeKey = (reply: string, session: string) => `far-wake:${reply}:${session}`;
+
 /** A computer's agents read within this long are not read again for the `@` list. */
 const FAR_AGENTS_FRESH_MS = 5_000;
 /** How long the `@` list waits for a computer's agents before it answers with what it has. */
@@ -259,7 +261,6 @@ export function createInboxFarTags(deps: FarTagsDeps) {
     return [...near, ...far].sort((a, b) => order.indexOf(a.session) - order.indexOf(b.session));
   };
 
-  const farWakeKey = (reply: string, session: string) => `far-wake:${reply}:${session}`;
 
   /** Whether `session`'s computer answered that a message taken back here will not be handed to it, and was not. */
   const withdrawn = (reply: string, session: string): boolean => {
