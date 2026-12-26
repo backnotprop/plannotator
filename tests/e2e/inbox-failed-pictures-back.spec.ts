@@ -5,11 +5,11 @@
 import { expect, test } from './inbox-test';
 import { execFile } from 'node:child_process';
 import { request, createServer, type Server, type ServerResponse } from 'node:http';
-import { copyFileSync, statSync } from 'node:fs';
+import { copyFileSync, readFileSync, statSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { promisify } from 'node:util';
 import { SimAgent, scratchProject } from '../../scripts/inbox-sim';
-import { base, binary, cli, computer, stateOf, stopComputers, type Computer } from './linked-computers';
+import { base, binary, cli, computer, press, stateOf, stopComputers, type Computer } from './linked-computers';
 
 let laptop: Computer;
 let studio: Computer;
@@ -24,9 +24,14 @@ const drop = () => {
   for (const one of streams) one.destroy();
 };
 
+const withReview = ({ dataDir }: { dataDir: string }) => {
+  const config = join(dataDir, 'config.json');
+  writeFileSync(config, JSON.stringify({ ...(JSON.parse(readFileSync(config, 'utf8')) as object), experimental: { coordinator: true } }));
+};
+
 test.beforeAll(async () => {
-  laptop = await computer('Laptop', { project: 'harbor', subject: 'Hello', body: 'Ready.' });
-  studio = await computer('Studio', { project: 'quill', subject: 'Hello', body: 'Ready.' });
+  laptop = await computer('Laptop', { project: 'harbor', subject: 'Hello', body: 'Ready.' }, withReview);
+  studio = await computer('Studio', { project: 'quill', subject: 'Hello', body: 'Ready.' }, withReview);
   const to = new URL(laptop.url);
   line = createServer((req, res) => {
     if (away) return void res.destroy();
@@ -99,7 +104,17 @@ test('pictures that failed while their linked computer was away are shown once i
   await page.close();
 });
 
-for (const place of ['message', 'viewer', 'side pane'] as const) {
+const say = async (session: string, project: string, subject: string, body: string): Promise<string> => {
+  const res = await fetch(`${base(laptop)}/mcp`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', Accept: 'application/json, text/event-stream' },
+    body: JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'tools/call', params: { name: 'send_message', arguments: { project_path: project, agent_host: 'claude-code', agent_session: session, agent_name: 'Claude Code', subject, body } } }),
+  });
+  const text = await res.text();
+  return (JSON.parse(text.startsWith('{') ? text : text.split('\n').find((l) => l.startsWith('data: '))!.slice(6)) as { result: { structuredContent: { thread_id: string } } }).result.structuredContent.thread_id;
+};
+
+for (const place of ['message', 'viewer', 'side pane', 'Review'] as const) {
   test(`a film that failed as its linked computer went away is back at its moment, paused, once it is back: ${place}`, async ({ browser }) => {
     test.setTimeout(180_000);
     const project = scratchProject(join(laptop.root, 'code'), 'harbor');
@@ -116,10 +131,20 @@ for (const place of ['message', 'viewer', 'side pane'] as const) {
     const sent = (await claude.send({ project_path: project, subject: `A film, ${place}`, body: 'Look.\n\n![Clip](clip.webm)', attachments: ['clip.webm'] })) as unknown as { thread_id: string };
     await expect.poll(() => stateOf(studio, laptop), { timeout: 60_000 }).toBe('online');
     const page = await browser.newPage({ viewport: { width: 1900, height: 1000 } });
+    if (place === 'Review') {
+      const root = await say('ses-review', project, 'Coordinator', 'The clip is new.');
+      await press(laptop, '/api/inbox/coordinators', { thread_id: root, name: 'Coordinator' });
+      await page.screenshot({ path: join(project, 'old.png') });
+      const worker = await say('ses-review-clip', project, 'The clip', 'Moved.\n\n![Before](old.png)\n\n![After](clip.webm)');
+      cli(laptop, 'coordinator', 'adopt', worker, '--session', 'ses-review');
+      cli(laptop, 'coordinator', 'review', 'add', worker, '--why', 'The clip changed.', '--session', 'ses-review');
+      sent.thread_id = root;
+    }
     await page.goto(`${studio.url.split('#')[0]}#thread=${sent.thread_id}`);
+    if (place === 'Review') await page.locator('[data-co-chat] .ib-review-icon').click({ timeout: 40_000 });
     const inline = page.locator('video[data-inline-media]');
-    await expect.poll(() => inline.evaluate((v: HTMLVideoElement) => v.readyState), { timeout: 40_000 }).toBeGreaterThan(0);
-    const film = place === 'message' ? inline : place === 'viewer' ? page.locator('[data-film-stage] video') : page.locator('[data-attachment-pane] video[data-video-player]');
+    if (place !== 'Review') await expect.poll(() => inline.evaluate((v: HTMLVideoElement) => v.readyState), { timeout: 40_000 }).toBeGreaterThan(0);
+    const film = place === 'message' ? inline : place === 'viewer' ? page.locator('[data-film-stage] video') : place === 'Review' ? page.locator('.ib-look-media video') : page.locator('[data-attachment-pane] video[data-video-player]');
     if (place === 'viewer') await page.locator('[data-ib-media-open] button').first().click();
     if (place === 'side pane') {
       const id = (await (await fetch(`${base(studio)}/api/inbox/m/${laptop.id}/threads/${sent.thread_id}/attachments`)).json() as { attachments: { id: string }[] }).attachments[0]!.id;
@@ -143,12 +168,16 @@ for (const place of ['message', 'viewer', 'side pane'] as const) {
     drop();
     if (place === 'viewer') await film.evaluate((v: HTMLVideoElement) => void v.load());
     const failed = place === 'message' ? page.locator('[data-image-unavailable]') : page.locator('[data-video-unplayable]');
-    await expect(failed.first(), place).toBeVisible({ timeout: 60_000 });
+    // Review's player says nothing of its own.
+    const broken = () => film.evaluate((v: HTMLVideoElement) => v.error !== null);
+    if (place === 'Review') await expect.poll(broken, { timeout: 60_000 }).toBe(true);
+    else await expect(failed.first(), place).toBeVisible({ timeout: 60_000 });
     await expect.poll(() => stateOf(studio, laptop), { timeout: 60_000 }).toBe('offline');
     away = false;
     filmRate = 0;
     await expect.poll(() => stateOf(studio, laptop), { timeout: 60_000 }).toBe('online');
-    await expect(failed, place).toHaveCount(0, { timeout: 15_000 });
+    if (place === 'Review') await expect.poll(broken, { timeout: 15_000 }).toBe(false);
+    else await expect(failed, place).toHaveCount(0, { timeout: 15_000 });
     await expect.poll(() => film.evaluate((v: HTMLVideoElement) => (v.seeking ? 0 : v.readyState)), { timeout: 20_000 }).toBeGreaterThan(1);
     const now = await film.evaluate((v: HTMLVideoElement) => ({ at: v.currentTime, paused: v.paused }));
     console.log('FILM', test.info().project.name, place, JSON.stringify({ moment, ...now }));
