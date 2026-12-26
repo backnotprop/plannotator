@@ -1,5 +1,5 @@
 import { isPersonLook } from '@plannotator/core/inbox-folding';
-import { inboxQuestionWaitsForList } from '@plannotator/core/inbox-types';
+import { inboxQuestionWaitsForList } from '@plannotator/core/inbox-questions';
 import type { InboxEvent, ListModel } from './api';
 
 /** The catch-up's lines come together; its end is not marked. */
@@ -44,7 +44,7 @@ export function createAwayQuestions() {
         for (const { messageId, key, askedAt } of c.asked) {
           const threadId = threadOf(messageId);
           const row = threadId === undefined ? undefined : rows.get(threadId);
-          if (threadId === undefined || (c.passed.get(threadId) ?? 0) >= askedAt || row?.unread === false || row?.questions?.open === 0) continue;
+          if (threadId === undefined || !row || row.resolved_at !== null || row.unread === false || row.questions.open === 0 || (c.passed.get(threadId) ?? 0) >= askedAt) continue;
           taken.push({ messageId, key });
         }
       }

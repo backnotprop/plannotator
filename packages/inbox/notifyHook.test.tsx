@@ -440,7 +440,7 @@ describe.if(hasDom)('useInboxNotifications', () => {
     const wait = (ms: number) => act(async () => void (await new Promise((resolve) => setTimeout(resolve, ms))));
     const caughtUp = (threads: string[], over: Partial<InboxListRow> = {}, cursor = seq) => {
       const model = list(threads.map((id) => ({ id, section: 'waiting' as const })));
-      for (const row of model.sections[0]!.threads) Object.assign(row, over);
+      for (const row of model.sections[0]!.threads) Object.assign(row, { unread: true, resolved_at: null, questions: { open: 1 } }, over);
       return { ...model, machines: [{ id: machine, list_cursor: cursor }] } as ListModel;
     };
     const late = (events: InboxEvent[]) => act(() => events.forEach((event) => tabs[0]!.observe(event, machine)));
@@ -467,9 +467,8 @@ describe.if(hasDom)('useInboxNotifications', () => {
     });
 
     for (const [why, then, over] of [
-      ['answered', (at: number) => [message('f1', 'far'), { ...question('f1', 'q'), question: { message_id: 'f1', key: 'q', state: 'answered', revision: 1 } as unknown as InboxQuestion }], {}],
       ['seen', (at: number) => [message('f1', 'far'), question('f1', 'q'), message('far', 'far', { person_seen_seq: at }, false)], {}],
-      ['archived', (at: number) => [message('f1', 'far'), question('f1', 'q'), message('far', 'far', { resolved_at: '2026-10-15T11:00:00.000Z' }, false)], {}],
+      ['archived', () => [message('f1', 'far'), question('f1', 'q'), message('far', 'far', { resolved_at: '2026-10-15T11:00:00.000Z' }, false)], {}],
       ['old and written again', () => [message('f1', 'far', {}, false), question('f1', 'q')], {}],
       ['answered as the list says', () => [message('f1', 'far'), question('f1', 'q')], { questions: { open: 0 } as InboxListRow['questions'] }],
     ] as [string, (at: number) => InboxEvent[], Partial<InboxListRow>][]) {

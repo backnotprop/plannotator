@@ -779,12 +779,20 @@ export function useInboxNotifications(options: {
   }, []);
 
   const flushRef = useRef<(list: ListModel) => void>(() => {});
+  const takeAway = useCallback((list: ListModel): boolean => {
+    const late = away.current!.take(list, (id) => messages.current.get(id)?.threadId).filter(({ key }) => !counted.current.has(key));
+    for (const { key } of late) counted.current.add(key);
+    pending.current.push(...late);
+    return late.length > 0;
+  }, []);
   const observe = useCallback((event: InboxEvent | null, caughtUp: string | null = null) => {
     if (!event) return;
     if (caughtUp) {
       away.current!.hear(caughtUp, event);
       clearTimeout(awayTimer.current);
-      awayTimer.current = setTimeout(() => lastList.current && flushRef.current(lastList.current), AWAY_QUIET_MS + 50);
+      awayTimer.current = setTimeout(() => {
+        if (lastList.current && takeAway(lastList.current)) flushRef.current(lastList.current);
+      }, AWAY_QUIET_MS + 50);
     }
     if (event.kind === 'message' && event.message.author.kind === 'agent') {
       const message = event.message;
@@ -935,11 +943,7 @@ export function useInboxNotifications(options: {
         return;
       }
       waitingList.current = null;
-      for (const late of away.current!.take(list, (id) => messages.current.get(id)?.threadId)) {
-        if (counted.current.has(late.key)) continue;
-        counted.current.add(late.key);
-        pending.current.push(late);
-      }
+      takeAway(list);
       const questions = pending.current;
       const fresh = pendingThreads.current;
       const failures = pendingFailed.current;
