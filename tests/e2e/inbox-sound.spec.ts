@@ -14,7 +14,7 @@
  * check is off and points at a dead port, so nothing asks GitHub.
  *
  * Proves: a question while the tab is hidden rings once; a burst of three
- * rings once; a visible tab rings nothing; a plain reply rings under the
+ * rings once; a visible tab rings once for a question on the list; a plain reply rings under the
  * default ("every agent message") and not under "questions and new threads";
  * a question right after agent chatter still rings;
  * the sound off rings nothing (and notifications stop being silent); two tabs
@@ -318,12 +318,13 @@ test('by default three new threads seconds apart ring once, and every notice of 
   expect(raised.map((n) => n.silent)).toEqual(raised.map(() => true));
 });
 
-test('with the tab visible and focused nothing rings', async () => {
+test('with the tab visible and focused a question on the list rings once, its notice silent', async () => {
   await setFront(page, true, true);
   const before = await rings(page);
   const sent = await fresh.agents[0]!.send({ project_path: fresh.project, body: question('Keep the old retry window?') });
   await settled(page, sent.thread_id);
-  expect(await rings(page)).toBe(before);
+  await expect.poll(() => rings(page)).toBe(before + 1);
+  await expect.poll(() => page.evaluate(() => window.__notified.at(-1))).toMatchObject({ silent: true });
 });
 
 test('by default a plain reply rings once; a question right after it still rings (chatter never swallows a question)', async () => {
@@ -353,7 +354,7 @@ test('by default a plain reply rings once; a question right after it still rings
   expect(await page.evaluate(() => window.__notified.at(-1)?.silent)).toBe(true);
 });
 
-test('two Inbox tabs ring once between them; any tab in front keeps both quiet', async () => {
+test('two Inbox tabs ring once between them, away or with one in front', async () => {
   const second = await openPage(fresh);
   await expect(second.locator('.ib-lbody [data-thread-id]').first()).toBeVisible();
   await second.locator('.ib-main h1').first().click();
@@ -368,14 +369,14 @@ test('two Inbox tabs ring once between them; any tab in front keeps both quiet',
   await quietFor(page);
   expect((await rings(page)) + (await rings(second))).toBe(before + 1);
 
-  // The second tab comes to the front: the first, hidden, stays quiet too.
+  // The second tab comes to the front: it rings, and the first, hidden, stays quiet.
   await setFront(second, true, true);
   await page.waitForTimeout(300);
   const quiet = (await rings(page)) + (await rings(second));
   const more = await fresh.agents[1]!.send({ project_path: fresh.project, body: question('Then resume it at noon?') });
   await settled(page, more.thread_id);
   await quietFor(page);
-  expect((await rings(page)) + (await rings(second))).toBe(quiet);
+  expect((await rings(page)) + (await rings(second))).toBe(quiet + 1);
   // It goes to the back before it closes, as a tab does when the person moves on: a tab still
   // "in front" (the page's last word, if its goodbye is lost in a headless close) keeps the other
   // tab's notifications for itself for up to 15 s.
@@ -390,7 +391,7 @@ test('Settings: the row, Play always plays, "questions and new threads" rings a 
   const row = block.locator('[data-settings-sound]');
   await expect(row).toContainText('Play a sound');
   await expect(row.getByRole('radio', { name: 'every agent message' })).toBeChecked();
-  await expect(row).toContainText('A reply, a new thread or a question, while no Inbox tab is in front');
+  await expect(row).toContainText('Replies only while no Inbox tab is in front');
   await expect(row.getByRole('slider', { name: 'Volume' })).toHaveValue('60');
   await page.locator('.ib-spage').evaluate((el) => el.scrollTo(0, el.scrollHeight));
   await shot(page, 'settings-sound-row');
@@ -401,7 +402,7 @@ test('Settings: the row, Play always plays, "questions and new threads" rings a 
 
   await row.getByRole('radio', { name: 'questions and new threads' }).check();
   await expect.poll(() => config(fresh).inboxSound?.when).toBe('asks');
-  await expect(row.locator('.ib-desc')).toHaveText('While no Inbox tab is in front');
+  await expect(row.locator('.ib-desc')).toHaveText('Replies in a thread you have stay quiet');
   await awayAgain(page);
   const asks = await rings(page);
   const started = await fresh.agents[0]!.send({ project_path: fresh.project, body: 'Backups rotated. Nothing needed from you.' });
@@ -515,7 +516,7 @@ test('after an update the dialog shows once: in one of two tabs opened together,
   await other.close();
   const dialog = shown.locator('dialog[data-dialog="sound-intro"]');
   await expect(dialog.getByRole('heading', { name: 'The Inbox can ring now' })).toBeVisible();
-  await expect(dialog).toContainText('A soft doorbell when an agent sends you something and this tab is hidden.');
+  await expect(dialog).toContainText('A soft doorbell when an agent asks you something or starts a thread, and for replies while this tab is hidden.');
   // This browser has not decided about notifications: the one line says so.
   await expect(dialog.locator('[data-sound-nline="not-allowed"]')).toHaveText("Notifications aren't allowed yet.Allow");
   await expect(dialog.getByRole('button', { name: 'Keep it on' })).toBeFocused();

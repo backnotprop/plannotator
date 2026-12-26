@@ -57,11 +57,15 @@ function popoverOpen(doc: Document): boolean {
   }
 }
 
-/** Something is typed or open: a focused field, or an overlay (`PAGE_OVERLAYS`, an open popover). */
+export function overlayOpen(doc: Document = document): boolean {
+  return doc.querySelector(PAGE_OVERLAYS) !== null || popoverOpen(doc);
+}
+
+/** Something is typed or open: a focused field, or an overlay. */
 export function pageBusy(doc: Document = document): boolean {
   const active = doc.activeElement as HTMLElement | null;
   if (active && (active.tagName === 'INPUT' || active.tagName === 'TEXTAREA' || active.tagName === 'SELECT' || active.isContentEditable)) return true;
-  return doc.querySelector(PAGE_OVERLAYS) !== null || popoverOpen(doc);
+  return overlayOpen(doc);
 }
 
 export interface IdleClockInput {
