@@ -202,7 +202,7 @@ const isOver = (one: DraftMark | undefined, other: DraftMark | undefined): boole
 
 /** Words a host keeps itself and sends (no ids): shown in a box, never joined with others there, or they would be sent twice. */
 export const KEPT_BY_HOST: DraftMark = { ids: [], over: [] };
-const isKeptByHost = (draft: StoredCommentDraft): boolean => draft.mark?.ids.length === 0;
+export const isKeptByHost = (draft: Pick<StoredCommentDraft, 'mark'>): boolean => draft.mark?.ids.length === 0;
 
 /** Two drafts of one box in one: the later writing of the two when one was made from the other, else the words of both. */
 export function joinDrafts(first: StoredCommentDraft | undefined, then: StoredCommentDraft | undefined): StoredCommentDraft {

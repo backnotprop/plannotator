@@ -32,6 +32,8 @@ export interface CommentWay {
   message: string;
   /** On the message's own words, not a file: when that message was made. */
   messageAt?: string;
+  /** The linked computer its thread is on (null: this one), for a page that has not read its list yet. */
+  machine?: string | null;
   /** The outbox key of its last write, while held for a linked computer. */
   write?: string;
   /** The person changed a comment that was saved, or whose save had been tried. */
@@ -44,6 +46,14 @@ export interface CommentWay {
   gone?: boolean;
   /** Why it was not saved. */
   why?: string;
+  /** The file viewer waits for this save and says how it goes: shown here only once that page is gone. */
+  viewer?: boolean;
+  /** The key of its last write, while nobody said how that ended: the same words go again under it. */
+  sending?: string;
+  /** That write got no answer: the next page sends it again by itself. */
+  cut?: boolean;
+  /** Pictures it had still to bring, which a reload loses: the person sends it again. */
+  frames?: boolean;
 }
 
 const KEEP_MS = 7 * 24 * 3600_000;
@@ -199,6 +209,7 @@ onTakenOver(PREFIX, (name, text) => {
   const list = heldComments(file);
   const theirs = readHeld(text).filter((one) => !list.some((own) => own.key === one.key || own.annotation.id === one.annotation.id));
   if (theirs.length > 0) write(file, [...list, ...theirs]);
+  if (file.startsWith('thread:')) void import('./unsavedComments').then(({ sendCutOff }) => sendCutOff(file.slice(7)));
   return true;
 });
 

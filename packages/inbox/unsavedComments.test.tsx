@@ -12,7 +12,10 @@ import { createRoot, type Root } from 'react-dom/client';
 import { inboxApi, type OutboxView } from './api';
 import { failedCommentWrite, watchCommentWrites } from './commentSaves';
 import { clearHeldComments, forgetHeldCommentsInMemory } from './heldComments';
-import { notRemoved, ownWrites, removeUnsaved, saveAgain, saveComment, saveMessageComment, unsavedOf } from './unsavedComments';
+import { keepNotSaved, keepWhileSaving, notRemoved, ownWrites, removeUnsaved, saveAgain, saveComment, saveFirst, saveMessageComment, unsavedOf } from './unsavedComments';
+import { waitPageSessionOn } from './data/pageSessionWait';
+import { newPageForTests } from './pageAlive';
+import { takeClosedTabs } from './tabKept';
 import { rememberMachine, resetMachineRoutes } from './inboxUrl';
 import { publishWindowOutbox } from './windowOutbox';
 
@@ -362,3 +365,58 @@ test.skipIf(!hasDom)('two comments removed while no answer comes are each asked 
     expect(saves).toHaveLength(0);
   });
 }
+
+const PLACE = { thread: THREAD, attachment: FILE.id, version: 'current', path: FILE.path, message: THREAD };
+const typed = (id: string) => ({ id, type: 'COMMENT', text: id }) as unknown as Parameters<typeof keepWhileSaving>[1];
+/** The page goes while the file viewer's save is on its way; the next one takes over what it kept. */
+async function goneWhileSaving(id: string): Promise<string> {
+  const save = keepWhileSaving(PLACE, typed(id), false);
+  expect(unsavedOf(THREAD)).toEqual([]);
+  const kept = Object.entries(localStorage);
+  save.ended();
+  for (const [key, value] of kept) if (!key.startsWith('plannotator-inbox-reply-kept-alive:')) localStorage.setItem(key, value);
+  for (const key of Object.keys(localStorage)) if (key.startsWith('plannotator-inbox-reply-kept-alive:')) localStorage.removeItem(key);
+  newPageForTests();
+  sessionStorage.clear();
+  forgetHeldCommentsInMemory();
+  waitPageSessionOn(Promise.resolve());
+  await takeClosedTabs();
+  await settle();
+  return save.key;
+}
+
+test.skipIf(!hasDom)('a comment whose page went before its save was answered goes again by itself, once, as the same write', async () => {
+  rememberMachine([THREAD, FILE.id], LAPTOP);
+  const key = await goneWhileSaving('cut');
+  expect(saves.map((save) => [save.annotation.id, save.key])).toEqual([['cut', key]]);
+  await saves[0]!.answer('lost');
+  await takeClosedTabs();
+  await settle();
+  expect(saves).toHaveLength(1);
+  expect(unsavedOf(THREAD).map((one) => one.unsaved)).toEqual(['failed']);
+});
+
+test.skipIf(!hasDom)('one this computer had already is not sent again; when that cannot be read, it is kept as not saved', async () => {
+  store.set('landed', typed('landed') as unknown as Save['annotation']);
+  await goneWhileSaving('landed');
+  expect([saves.length, unsavedOf(THREAD).length]).toEqual([0, 0]);
+  const answers = globalThis.fetch;
+  globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
+    if (String(input).includes('/attachments')) throw new TypeError('Failed to fetch');
+    return answers(input, init);
+  }) as typeof fetch;
+  await goneWhileSaving('unknown');
+  expect(saves).toHaveLength(0);
+  expect(unsavedOf(THREAD).map((one) => [one.id, one.unsaved])).toEqual([['unknown', 'failed']]);
+});
+
+test.skipIf(!hasDom)('a Send first saves a comment kept as not saved, as the same write', async () => {
+  rememberMachine([THREAD, FILE.id], LAPTOP);
+  keepNotSaved(PLACE, typed('kept'), new TypeError('Failed to fetch'), false, 'its-key');
+  const sent = saveFirst(THREAD, (records) => records);
+  await settle();
+  expect(saves.map((save) => [save.annotation.id, save.key])).toEqual([['kept', 'its-key']]);
+  await saves[0]!.answer('saved');
+  expect(await sent).toBeNull();
+  expect(unsavedOf(THREAD)).toEqual([]);
+});

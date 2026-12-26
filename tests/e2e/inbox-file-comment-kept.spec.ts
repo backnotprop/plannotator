@@ -7,7 +7,8 @@ import { expect, test, type Browser, type Page } from './inbox-test';
 import { existsSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { SimAgent, scratchProject } from '../../scripts/inbox-sim';
-import { base, binary, computer, link, read, stopComputers, type Computer } from './linked-computers';
+import { inboxEntryOf, mustSignalInbox } from '../helpers/inbox-process';
+import { base, binary, computer, link, read, stateOf, stopComputers, type Computer } from './linked-computers';
 
 const FILES = {
   'SCOPE.md': '# Scope\n\nPayment retries stop after five attempts.\n\nPartial refunds stay out of the first version.\n',
@@ -614,3 +615,90 @@ test('a phone: a verdict held back says so above the bar, and nothing in the bar
     await context.close();
   }
 });
+
+const landed = async (sent: Sent) =>
+  ((await read<{ annotations?: { annotation: { text?: string }; removed_at: string | null }[] }>(laptop, `/api/inbox/threads/${sent.thread_id}/attachments`)).annotations ?? []).filter((one) => !one.removed_at).map((one) => one.annotation.text);
+/** The page goes; answers the one the person has next, on `next`. */
+const leave = async (page: Page, how: 'reload' | 'close', next: string): Promise<Page> => {
+  if (how === 'reload') {
+    await page.reload();
+    return page;
+  }
+  const { origin } = new URL(page.url());
+  const context = page.context();
+  await page.goto('about:blank');
+  await page.close();
+  const other = await context.newPage();
+  await other.goto(next || origin);
+  return other;
+};
+const ON = ['worker.ts', 'SCOPE.md', 'checkout.html'] as const;
+
+for (const where of ['its own computer', 'a linked computer'] as const) {
+  for (const how of ['reload', 'close'] as const) {
+    test(`${where}, ${how}: a comment whose page goes before its save is answered arrives, once`, async ({ browser }) => {
+      const on = where === 'its own computer' ? laptop : studio;
+      for (const name of ON) for (const reached of [false, true]) {
+        const say = `${name}, ${reached ? 'saved, not answered' : 'never left the browser'}`;
+        const at = await thread(browser, on, { attachments: [name] });
+        let going = 0;
+        let hold = true;
+        await at.page.route(/\/annotations(\?|$)/, async (route) => {
+          if (route.request().method() !== 'POST' || !hold) return route.fallback();
+          if (reached) await route.fetch();
+          going += 1;
+        });
+        await open(at, name);
+        await write(at.page, name, 'Solo');
+        await box(at.page, name).press('ControlOrMeta+Enter');
+        await expect.poll(() => going, say).toBe(1);
+        hold = false;
+        const page = await leave(at.page, how, on.url.split('#')[0]!);
+        await expect.poll(() => landed(at.sent), { message: say, timeout: 20_000 }).toEqual(['Solo']);
+        await expect.poll(() => copies(page, 'Solo'), { message: say, timeout: 20_000 }).toBe(0);
+        await open({ page, url: at.url }, name);
+        await page.waitForTimeout(1_000);
+        await expect(popover(page), say).toHaveCount(0);
+        await expect(page.getByText('Not saved'), say).toHaveCount(0);
+        expect(await landed(at.sent), say).toEqual(['Solo']);
+        await page.context().close();
+      }
+    });
+  }
+}
+
+for (const how of ['reload', 'close'] as const) {
+  test(`a linked computer away, ${how}: once the comment arrived its words are not in the box again`, async ({ browser }) => {
+    for (const name of ['worker.ts', 'checkout.html'] as const) {
+      const signal = (what: NodeJS.Signals) => mustSignalInbox(inboxEntryOf(laptop.dataDir), laptop.root, what);
+      const at = await thread(browser, studio, { attachments: [name] });
+      await open(at, name);
+      await signal('SIGSTOP');
+      let page = at.page;
+      try {
+        await expect.poll(() => stateOf(studio, laptop), { timeout: 60_000 }).toBe('offline');
+        await write(page, name, 'Solo');
+        await box(page, name).press('ControlOrMeta+Enter');
+        await expect(page.getByText(/Waiting for Laptop/).first(), name).toBeVisible({ timeout: 20_000 });
+        page = await leave(page, how, studio.url.split('#')[0]!);
+        await page.waitForTimeout(1_500);
+      } finally {
+        await signal('SIGCONT');
+      }
+      await expect.poll(() => landed(at.sent), { message: name, timeout: 60_000 }).toEqual(['Solo']);
+      await open({ page, url: at.url }, name);
+      await expect(page.getByText('Solo').first(), name).toBeVisible();
+      if (name === 'checkout.html') {
+        const pen = pane(page).locator('[data-html-annotate-toggle]');
+        if ((await pen.getAttribute('aria-pressed')) !== 'true') await pen.click();
+        // The comment's own mark lies over the button.
+        await pane(page).frameLocator('iframe').first().locator('#pay').evaluate((el) => {
+          for (const type of ['pointerdown', 'mousedown', 'pointerup', 'mouseup', 'click']) el.dispatchEvent(new (type.startsWith('pointer') ? PointerEvent : MouseEvent)(type, { bubbles: true, cancelable: true, composed: true, view: window, button: 0 }));
+        });
+      } else await openBox(page, name);
+      await expect(popover(page), name).toHaveValue('');
+      expect(await copies(page, 'Solo'), name).toBe(0);
+      await page.context().close();
+    }
+  });
+}
