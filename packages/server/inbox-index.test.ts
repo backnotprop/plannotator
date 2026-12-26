@@ -3,7 +3,7 @@
  * index while the Inbox keeps writing, and the next start reads it and shows what a start from the files shows.
  */
 import { afterAll, expect, test } from "bun:test";
-import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { InboxStore } from "@plannotator/shared/inbox/store";
@@ -47,6 +47,28 @@ test("the child writes the index as the Inbox writes, and the next start reads i
   const usageFrom = usageComparedFrom(restarted, rebuilt);
   expect(everyRead(restarted, { sessions: SESSIONS, bytes: true, usageFrom })).toEqual(everyRead(rebuilt, { sessions: SESSIONS, bytes: true, usageFrom }));
 }, 120_000);
+
+test("an entry that ignores the subcommand and starts an Inbox again starts no helper of its own", async () => {
+  const dir = mkdtempSync(join(tmpdir(), "plannotator-inbox-helper-"));
+  roots.push(dir);
+  const entry = join(dir, "entry.ts");
+  const started = join(dir, "started.txt");
+  writeFileSync(started, "");
+  writeFileSync(entry, `import { appendFileSync, readFileSync } from "node:fs";
+import { startInboxIndexSaves } from ${JSON.stringify(resolve(import.meta.dir, "inbox-index.ts"))};
+appendFileSync(${JSON.stringify(started)}, "x");
+if (readFileSync(${JSON.stringify(started)}, "utf8").length > 2) process.exit(1);
+await new Promise((done) => {
+  startInboxIndexSaves({ indexStatus: () => ({ restored: false, seqsSince: 0, failed: null }), noteIndexWritten() {} }, "/nowhere", { afterRebuildMs: 0, log: done });
+  setTimeout(done, 1000);
+});
+process.exit(1);
+`);
+  await new Promise<void>((done) => {
+    startInboxIndexSaves({ indexStatus: () => ({ restored: false, seqsSince: 0, failed: null }), noteIndexWritten() {} }, "/nowhere", { afterRebuildMs: 0, invocation: { binary: process.execPath, entry }, log: () => done() });
+  });
+  expect(readFileSync(started, "utf8")).toBe("x");
+}, 30_000);
 
 function fakeStore(seqsSince: { value: number }) {
   return {
