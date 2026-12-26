@@ -12528,6 +12528,11 @@ export class InboxStore {
     }
   }
 
+  /** The questions `reply` sent, by the index: a read asks this of every reply in a long thread, so never from the thread. */
+  private sentWith(reply: InboxMessage): InboxQuestionRecord[] {
+    return [...(this.questionsByReply.get(reply.id) ?? [])].flatMap((id) => this.questions.get(id) ?? []).filter((r) => r.sent_reply_id === reply.id || this.sentBefore.get(r.id)?.has(reply.id));
+  }
+
   /**
    * The earlier replies whose sent answers `reply`'s answers section repeats (a Send writes the answers already sent
    * on each message it answers on: `earlier`). Whoever reads or gets `reply` has those answers, so each such reply is
@@ -12538,13 +12543,11 @@ export class InboxStore {
   private repliesRepeatedBy(reply: InboxStoredMessage): string[] {
     if (reply.repeats) return [...new Set(Object.values(reply.repeats))];
     const seq = this.messageSeq.get(reply.id) ?? 0;
-    const records = this.threadMessages(reply.thread_id).flatMap((m) => (m.author.kind === "agent" ? this.questionRecords(m.id) : []));
-    const touched = new Set(records.filter((r) => r.sent_reply_id === reply.id || this.sentBefore.get(r.id)?.has(reply.id)).map((r) => r.message_id));
-    if (touched.size === 0) return [];
+    const touched = this.inLogOrder(new Set(this.sentWith(reply).map((r) => r.message_id))).filter((m) => m.author.kind === "agent" && m.thread_id === reply.thread_id && !m.taken_back_at);
     const out = new Set<string>();
-    for (const r of records) {
+    for (const r of touched.flatMap((m) => this.questionRecords(m.id))) {
       const by = r.sent_reply_id;
-      if (!by || by === reply.id || r.answer === null || !touched.has(r.message_id) || (this.messageSeq.get(by) ?? 0) >= seq) continue;
+      if (!by || by === reply.id || r.answer === null || (this.messageSeq.get(by) ?? 0) >= seq) continue;
       // Picked again before `reply` and not sent with it: `reply` left that answer out.
       if (r.revision !== r.sent_revision && (r.picked_at ?? "") < reply.created_at) continue;
       out.add(by);
@@ -12561,10 +12564,7 @@ export class InboxStore {
   private answersHad(reply: InboxMessage, session: string, changed: "reached" | "sent"): boolean {
     if (!isPersonAuthor(reply.author) || reply.own_words !== "" || hasTags(reply) || reply.sent_again_to === session) return false;
     if (reply.handoff || reply.launch || reply.plan_result || reply.review_verdict || reply.attachment_verdict || (reply.review_comments_of?.length ?? 0) > 0) return false;
-    const sent = [...(this.questionsByReply.get(reply.id) ?? [])].flatMap((id) => {
-      const record = this.questions.get(id);
-      return record && (record.sent_reply_id === reply.id || this.sentBefore.get(id)?.has(reply.id)) ? [record] : [];
-    });
+    const sent = this.sentWith(reply);
     if (sent.length === 0) return false;
     // An answer's own file is named in the answers section by its path.
     if (reply.attachments?.some((file) => !reply.body.includes(file.path)) || inboxHeldReplyBody(reply.body) !== "") return false;

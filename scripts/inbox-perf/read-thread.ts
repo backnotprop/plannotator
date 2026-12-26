@@ -27,8 +27,19 @@ const prof = flag("--prof");
 const CALLS = 4;
 const manifest = JSON.parse(readFileSync(join(root, "manifest.json"), "utf8")) as PerfManifest;
 
+// The seed's long threads are spread over its 60 days; people write in theirs. A last message in each of the first project's
+// 100 longest open threads puts those first in its list. Made once per seed, so two checkouts read the same ids.
+const world = join(root, "recent");
+if (!existsSync(world)) {
+  cpSync(manifest.dataDir, world, { recursive: true });
+  refuseRealDataDir(world, "scripts/inbox-perf/read-thread.ts");
+  const seeded = InboxStore.open(world);
+  const longest = seeded.listRows({ projectId: manifest.projects[0]!.id }).filter((row) => row.resolved_at === null).sort((a, b) => b.message_count - a.message_count).slice(0, 100);
+  for (const row of longest) seeded.sendMessage({ project_id: row.project.id, author: { kind: "agent", host: "claude-code", session: "ses_recent", name: null }, body: "The queue is in.", reply_to: row.thread_id });
+  console.log(JSON.stringify({ hundred_longest: longest.reduce((n, row) => n + row.message_count, 0) }));
+}
 const look = realpathSync(mkdtempSync(join(tmpdir(), "inbox-perf-read-look-")));
-cpSync(manifest.dataDir, look, { recursive: true });
+cpSync(world, look, { recursive: true });
 refuseRealDataDir(look, "scripts/inbox-perf/read-thread.ts");
 const store = InboxStore.open(look);
 const rows = store.listRows().sort((a, b) => b.message_count - a.message_count);
@@ -55,6 +66,7 @@ const FORMS: Record<string, Record<string, unknown>> = {
   "list, anyone, no session": { project_path: project },
   "list, anyone, limit 100": { project_path: project, asked_by: "anyone", limit: 100, agent_session: stranger },
   "list, anyone, archived too, limit 100": { project_path: project, asked_by: "anyone", include_resolved: true, limit: 100, agent_session: stranger },
+  "list, anyone, archived too, no session, limit 100": { project_path: project, asked_by: "anyone", include_resolved: true, limit: 100 },
   "after, no thread (refused)": { project_path: project, after: cursor - 50, agent_session: stranger },
   "long thread, its writer": { thread_id: long, agent_session: writer.session },
   "long thread, stranger": { thread_id: long, agent_session: stranger },
@@ -79,7 +91,7 @@ for (const [name, args] of Object.entries(FORMS)) {
   if (flag("--only") && flag("--only") !== name) continue;
   const scratch = realpathSync(mkdtempSync(join(tmpdir(), "inbox-perf-read-")));
   const dataDir = join(scratch, "data");
-  cpSync(manifest.dataDir, dataDir, { recursive: true });
+  cpSync(world, dataDir, { recursive: true });
   refuseRealDataDir(dataDir, "scripts/inbox-perf/read-thread.ts");
   for (const dir of ["home", "bin", "gh"]) mkdirSync(join(scratch, dir));
   symlinkSync(process.execPath, join(scratch, "bin", "bun"));
