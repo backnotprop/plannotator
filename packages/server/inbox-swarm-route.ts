@@ -134,7 +134,7 @@ export function swarmAgentAnswer(ctx: SwarmRouteContext, ask: SwarmAsk, caller: 
   const { store } = ctx;
   const wire = (threadId: string) => swarmWire(store, threadId, ctx.live, ctx.far?.nameOf)!;
   // `--as` on any other command: the member of the caller's session it joined as (a sub-agent in its parent's shell).
-  if (ask.action !== "join") caller = swarmCallerAs(store, caller, ask.as);
+  if (ask.action !== "join") caller = swarmCallerAs(store, caller, ask.as, ask.thread);
   switch (ask.action) {
     case "propose": {
       const threadId = callerSwarmThread(store, caller, ask.thread);

@@ -136,13 +136,22 @@ const SUB_SEP = "~";
 const ofSession = (m: InboxSwarmMember, session: string) => m.session === session || m.session.startsWith(`${session}${SUB_SEP}`);
 
 /** Every command but join: with `--as`, the caller is the member of its session (itself or such a sub-agent) of that name. */
-export function swarmCallerAs(store: InboxStore, caller: SwarmCaller, as?: string | null): SwarmCaller {
+export function swarmCallerAs(store: InboxStore, caller: SwarmCaller, as?: string | null, thread?: string): SwarmCaller {
   if (!as?.trim()) return caller;
-  const mine = store.allSwarms().flatMap((swarm) => (swarm.on ? swarm.members.filter((m) => ofSession(m, caller.session)) : []));
+  // Shared-session slots are local to each swarm. The same slot may name someone else in another thread.
+  const id = thread ? swarmThreadOf(store, thread) : null;
+  const mine = store.allSwarms().flatMap((swarm) =>
+    swarm.on && (!id || id === swarm.thread_id)
+      ? swarm.members.filter((m) => ofSession(m, caller.session)).map((member) => ({ member, thread: swarm.thread_id }))
+      : [],
+  );
   if (mine.length === 0) return caller;
-  const me = mine.find((m) => sameName(m.name, as));
-  if (!me) throw refuse("member_not_found", SWARM_WORDS.noSuchMember(as, [...new Set(mine.map((m) => m.name))]));
-  return { ...caller, session: me.session };
+  const matches = mine.filter(({ member }) => sameName(member.name, as));
+  if (matches.length > 1) throw refuse("several_swarms", SWARM_WORDS.several(matches.map((m) => m.thread)));
+  const me = matches[0];
+  if (!me) throw refuse("member_not_found", SWARM_WORDS.noSuchMember(as, [...new Set(mine.map((m) => m.member.name))]));
+  if (store.swarmRemoved(me.thread).has(me.member.session)) throw refuse("removed_from_swarm", SWARM_WORDS.removed);
+  return { ...caller, session: me.member.session };
 }
 
 /** `swarm join`: the caller is in, once (again: its name or parent updated). `shared`: a sub-agent in its parent's session. */
