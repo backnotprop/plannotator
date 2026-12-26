@@ -244,6 +244,7 @@ export function TidyMenu({
   selectTag,
   markAllRead,
   showArchived,
+  threadVisibility,
   tagColours,
   onEditColumns,
   folded,
@@ -277,6 +278,7 @@ export function TidyMenu({
   markAllRead?: { disabled: boolean; onClick: () => void };
   /** "Show archived" (approval "inbox-archived-group"), after it: the Archived group under the list. Absent: no item. */
   showArchived?: { on: boolean; onChange: (on: boolean) => void };
+  threadVisibility?: { visible: import("@plannotator/core/inbox-thread-visibility").ThreadVisibility; set: (kind: import("@plannotator/core/inbox-thread-visibility").ThreadKind, on: boolean) => void };
   /**
    * "Show tag colors" (tagColours.ts), in the Rows group after the look's checkboxes: off, no row is tinted and no row
    * names its tag. The same on every linked machine. Absent (an Inbox before tag colours, the Board, the tour): no item.
@@ -397,6 +399,9 @@ export function TidyMenu({
                     <Menu.Separator className="ib-pm-sep" />
                     <MenuViewChoice view={view.value} onChange={view.onChange} />
                     {starredAbove && <MenuCheckbox label={STARRED_ABOVE_LABEL} checked={starredAbove.on} onChange={starredAbove.onChange} data-starred-above-option="" />}
+                    {threadVisibility && (['quiet', 'sent', 'snoozed', 'shipping', 'done'] as const).map(kind => (
+                      <MenuCheckbox key={kind} label={`Show ${kind}`} data-thread-visibility-option={kind} checked={threadVisibility.visible[kind] !== false} onChange={on => threadVisibility.set(kind, on)} />
+                    ))}
                     {showArchived && <MenuCheckbox label="Show archived" checked={showArchived.on} onChange={showArchived.onChange} data-show-archived-option="" />}
                   </>
                 )}

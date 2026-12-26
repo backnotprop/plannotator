@@ -650,6 +650,8 @@ import { agentSearchDoorAnswer, agentThreadsDoorAnswer } from "./inbox-far-find"
 import { farRemoteOf } from "./inbox-machine-agent-find";
 import { archivedAskOf, farRowTags, mergeArchived } from "./inbox-archived-merged";
 import { createShowArchived, type InboxShowArchived } from "./inbox-show-archived";
+import { createThreadVisibility } from "./inbox-thread-visibility";
+import { isThreadKind, type ThreadKind } from "@plannotator/core/inbox-thread-visibility";
 import { createRulesShared, rulesOfConfig, savedByKept, savedByOf, type RulesStampFile, type SharedRules } from "./inbox-rules-shared";
 import { createRuleChanges } from "./inbox-rules-changes";
 import { createRulesTold, inboxCoordinatorRulesFor, jsonFile } from "./inbox-rules-told";
@@ -4896,6 +4898,19 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
     self: () => machines?.selfId ?? null,
     far: () => machines?.showArchivedCopies() ?? [],
   });
+  const threadVisibility = createThreadVisibility({
+    load: () => loadConfig().inboxThreadVisibility,
+    save: (value) => saveConfig({ inboxThreadVisibility: value }),
+    self: () => machines?.selfId ?? null,
+    far: () => machines?.threadVisibilityCopies() ?? [],
+  });
+  const threadVisibilityChange = (input: unknown): { kind: ThreadKind; on: boolean } => {
+    const value = input as { kind?: unknown; on?: unknown } | null;
+    if (!value || typeof value !== "object" || Array.isArray(value) || !isThreadKind(value.kind) || typeof value.on !== "boolean" || Object.keys(value).some(key => key !== "kind" && key !== "on")) {
+      throw new InboxError("validation_error", "thread_visibility: { kind: quiet|sent|snoozed|shipping|done, on: boolean }.", { field: "thread_visibility" });
+    }
+    return { kind: value.kind, on: value.on };
+  };
   const showArchivedSwitch = (input: unknown): boolean => {
     if (!input || typeof input !== "object" || Array.isArray(input) || typeof (input as { on?: unknown }).on !== "boolean" || Object.keys(input).some((key) => key !== "on")) {
       throw new InboxError("validation_error", "show_archived: { on: boolean }.", { field: "show_archived" });
@@ -5684,7 +5699,7 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
       // artifacts pinned here (mark `artifact-pins`): that machine's windows show them on this Inbox's threads, and the
       // saved reaction emoji (inbox-reactions-shared.ts), the capability switches with their flips (inbox-capability-set.ts),
       // and the computers this one is linked to (link-through).
-      const whole = { ...(phone ? phoneList(rows) : rows), agents, session_labels: labels, session_titles: titles, ...(fromMachine ? { show_archived: showArchived.state(), rules: rulesShared.state(machines.machineOfDevice(door.device_id)?.machine ?? null), artifact_pins: artifactPinsWire(store.artifactPins()), reactions: reactionsState(), capability_set: capabilitySet.wire(), link_through: machines.linkThroughWire() } : {}) };
+      const whole = { ...(phone ? phoneList(rows) : rows), agents, session_labels: labels, session_titles: titles, ...(fromMachine ? { show_archived: showArchived.state(), thread_visibility: threadVisibility.state(), rules: rulesShared.state(machines.machineOfDevice(door.device_id)?.machine ?? null), artifact_pins: artifactPinsWire(store.artifactPins()), reactions: reactionsState(), capability_set: capabilitySet.wire(), link_through: machines.linkThroughWire() } : {}) };
       return { whole, agents, kind: kindNow(gridRead) };
     };
     return {
@@ -5818,6 +5833,7 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
     straight_in: { on: straightInOn() },
     /** The list's "Show archived" (config.json `inboxShowArchived`), the same on every linked machine: off unless turned on. */
     show_archived: { on: showArchived.state().on, rev: showArchived.state().rev },
+    thread_visibility: threadVisibility.state(),
     /** Code review (config.json `inboxCodeReview`): off unless the person turned it on. */
     code_review: { on: codeReviewOn() },
     /** Full Inbox, off while the person uses it for code review only (inbox-review-only.ts); `chosen` once they were. */
@@ -6120,6 +6136,8 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
         // (`show-archived=1`: a switch writes no record, inbox-peer-link.ts).
         const stopShowArchived =
           windowId || url.searchParams.get("show-archived") === "1" ? showArchived.subscribe(({ on, rev }) => send(`event: show-archived\ndata: ${JSON.stringify({ on, rev })}\n\n`)) : () => {};
+        const stopThreadVisibility = windowId || url.searchParams.get("thread-visibility") === "1"
+          ? threadVisibility.subscribe(value => send(`event: thread-visibility\ndata: ${JSON.stringify(value)}\n\n`)) : () => {};
         // The person's rules changed here (a Settings edit writes no record): a linked machine that asks reads this list and
         // merges them, and a window showing the rules a coordinator saved reads them again.
         const stopRules = windowId || url.searchParams.get("rules") === "1" ? rulesShared.subscribe(() => send("event: rules\ndata: {}\n\n")) : () => {};
@@ -6245,6 +6263,7 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
           rowsListeners.delete(onRows);
           soundListeners.delete(onSound);
           stopShowArchived();
+          stopThreadVisibility();
           stopRules();
           stopCapabilitySet();
           sidebarListeners.delete(onSidebar);
@@ -11893,9 +11912,10 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
           body.cookie_host === undefined &&
           body.voice === undefined &&
           body.show_archived === undefined &&
+          body.thread_visibility === undefined &&
           !updateSwitches
         ) {
-          throw new InboxError("validation_error", "body: inbox_tool, notifications, sound, tailscale, theme, text_size, font, reactions, reaction_change, rows, sidebar, diff_style, diff_options, review_analysis, experimental, tour, prompts, board, decision_mode, steps, agent_status, float_drafts, mark_read_warning, straight_in, split_view, thread_ticks, code_review, full_inbox, system, scheduled_threads, chapter_diagrams, canvas, voice, update_check, auto_update, auto_reload, show_archived or cookie_host is required.");
+          throw new InboxError("validation_error", "body: inbox_tool, notifications, sound, tailscale, theme, text_size, font, reactions, reaction_change, rows, sidebar, diff_style, diff_options, review_analysis, experimental, tour, prompts, board, decision_mode, steps, agent_status, float_drafts, mark_read_warning, straight_in, split_view, thread_ticks, code_review, full_inbox, system, scheduled_threads, chapter_diagrams, canvas, voice, update_check, auto_update, auto_reload, show_archived, thread_visibility or cookie_host is required.");
         }
         // System: a malformed value throws here.
         system.check(body);
@@ -11951,6 +11971,7 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
         if (body.cookie_host !== undefined) saveCookieHostSwitch(body.cookie_host, true);
         if (body.voice !== undefined) voice.save(body.voice, true);
         const showArchivedOn = body.show_archived === undefined ? undefined : showArchivedSwitch(body.show_archived);
+        const visibilityChange = body.thread_visibility === undefined ? undefined : threadVisibilityChange(body.thread_visibility);
         const tailnet = tailscaleChange === undefined ? tailscale.state() : await tailscale.set(tailscaleChange.on, { via, replaceExposed: tailscaleChange.replaceExposed });
         // After the tailnet change, so a tailnet refusal saves nothing; the cookie switch can be
         // refused too (the env var, another urlHost), so it comes before the other saves.
@@ -12004,7 +12025,11 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
           }
         }
         const showArchivedNow = showArchivedOn === undefined ? showArchived.state() : saveShowArchived(showArchivedOn);
-        return json({ show_archived: { on: showArchivedNow.on, rev: showArchivedNow.rev }, inbox_tool: inboxTool, notifications, sound, ...(body.sound === undefined ? {} : { sound_rev: soundRev }), tailscale: tailnet, updates: updateState, theme, text_size: textSize, font, ...reactions, ...rows, ...sidebar, diff_style: diffOptions.diff_style, diff_options: diffOptions, review_analysis: reviewAnalysis, experimental, tour, board, decision_mode: decisionMode, steps, agent_status: agentStatusNow, float_drafts: floatDrafts, mark_read_warning: markReadWarning, straight_in: straightIn, split_view: splitView, thread_ticks: threadTicks, code_review: { on: body.full_inbox === undefined ? codeReview.on : codeReviewOn() }, ...reviewOnly.wire(), ...systemAnswer, ...scheduledAnswer, ...chapterDiagrams, voice: voice.settings(via), prompts: promptsState(), cookie_host: cookieHost ?? cookieHostWire() });
+        if (visibilityChange) {
+          try { threadVisibility.set(visibilityChange.kind, visibilityChange.on); }
+          catch (cause) { throw new InboxError("config_not_saved", cause instanceof Error ? cause.message : String(cause)); }
+        }
+        return json({ thread_visibility: threadVisibility.state(), show_archived: { on: showArchivedNow.on, rev: showArchivedNow.rev }, inbox_tool: inboxTool, notifications, sound, ...(body.sound === undefined ? {} : { sound_rev: soundRev }), tailscale: tailnet, updates: updateState, theme, text_size: textSize, font, ...reactions, ...rows, ...sidebar, diff_style: diffOptions.diff_style, diff_options: diffOptions, review_analysis: reviewAnalysis, experimental, tour, board, decision_mode: decisionMode, steps, agent_status: agentStatusNow, float_drafts: floatDrafts, mark_read_warning: markReadWarning, straight_in: straightIn, split_view: splitView, thread_ticks: threadTicks, code_review: { on: body.full_inbox === undefined ? codeReview.on : codeReviewOn() }, ...reviewOnly.wire(), ...systemAnswer, ...scheduledAnswer, ...chapterDiagrams, voice: voice.settings(via), prompts: promptsState(), cookie_host: cookieHost ?? cookieHostWire() });
       }
       // Routines (inbox-scheduled-routes.ts): the window's list, editor, Run now and Stop.
       if (path === "/api/inbox/scheduled" || path.startsWith("/api/inbox/scheduled/")) {
@@ -13935,6 +13960,10 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
         } catch {
           // config.json could not be written: this machine keeps its own switch until the next read.
         }
+      },
+      threadVisibilitySaid: (value) => {
+        try { threadVisibility.adopt(value); }
+        catch { /* An unwritable config keeps the local choice until the next read. */ }
       },
       rulesSaid: (machine: string, value: SharedRules) => {
         try {

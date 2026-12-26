@@ -76,6 +76,7 @@ import { sameTailnetRefusal } from "./inbox-same-tailnet";
 import type { TailscaleRunResult } from "@plannotator/shared/tailscale";
 import { ARTIFACT_PINS_MARK, readFarWall } from "./inbox-artifacts-merged";
 import type { InboxShowArchived } from "./inbox-show-archived";
+import type { ThreadVisibilityState } from "@plannotator/core/inbox-thread-visibility";
 import type { SharedRules } from "./inbox-rules-shared";
 import { createFarRoutines } from "./inbox-scheduled-machines";
 import { createFarSupers } from "./inbox-super-machines";
@@ -200,6 +201,7 @@ export interface InboxMachinesContext {
   ownVersions?: () => { current: string; latest: string | null };
   /** A linked machine's list was read: this Inbox takes its "Show archived" switch when that one is newer. */
   showArchivedSaid?: (value: InboxShowArchived) => void;
+  threadVisibilitySaid?: (value: ThreadVisibilityState) => void;
   /** A linked machine's list was read: this Inbox takes the person's rules there when newer, or merges them (inbox-rules-shared.ts). */
   rulesSaid?: (machine: string, value: SharedRules) => void;
   /** A linked machine's list was read: this Inbox takes its saved reaction emoji when that set is newer. */
@@ -908,6 +910,7 @@ export function createInboxMachines(context: InboxMachinesContext) {
       onRecord: (record) => emit({ event: "machine", data: record }),
       onChange: () => {
         if (peer.list?.show_archived) context.showArchivedSaid?.(peer.list.show_archived);
+        if (peer.list?.thread_visibility) context.threadVisibilitySaid?.(peer.list.thread_visibility);
         if (peer.list?.rules) context.rulesSaid?.(link.id, peer.list.rules);
         if (peer.list?.reactions) context.reactionsSaid?.(peer.list.reactions);
         // An older Plannotator there says no mark: its switches stay its own, and none of its are taken here.
@@ -2239,6 +2242,7 @@ export function createInboxMachines(context: InboxMachinesContext) {
   };
   /** Each linked machine's "Show archived" switch as its list last said: a save here goes past the newest. */
   const showArchivedCopies = (): InboxShowArchived[] => [...peers.values()].flatMap((peer) => (peer.list?.show_archived ? [peer.list.show_archived] : []));
+  const threadVisibilityCopies = (): ThreadVisibilityState[] => [...peers.values()].flatMap(peer => peer.list?.thread_visibility ? [peer.list.thread_visibility] : []);
   /** Each linked machine's saved reaction emoji as its list last said: a save here goes past the newest. */
   const reactionsCopies = (): SharedReactions[] => [...peers.values()].flatMap((peer) => (peer.list?.reactions ? [peer.list.reactions] : []));
   /** A linked machine's card, as its Board last said: the lane marks and a link's site icon are read here for it. */
@@ -2329,6 +2333,7 @@ export function createInboxMachines(context: InboxMachinesContext) {
     /** Pinned artifacts and the Wall on linked machines (mark `artifact-pins`, inbox-artifacts-merged.ts). */
     artifactPins,
     showArchivedCopies,
+    threadVisibilityCopies,
     reactionsCopies,
     /** Each linked machine's PR board (mark `pulls`), for the merged board (inbox-machine-pulls.ts). */
     pullLists: (refresh: boolean) => {

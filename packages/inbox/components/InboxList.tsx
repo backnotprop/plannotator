@@ -68,6 +68,7 @@ import { RegionBoundary } from '@plannotator/ui/components/RegionBoundary';
 import type { ArchivedGroupHost } from '../data/actions/archivedGroup';
 import { ListContext } from '../parts/ListContext';
 import { useShowArchived } from '../showArchived';
+import { filterThreadKinds, type ThreadKind, type ThreadVisibility } from '@plannotator/core/inbox-thread-visibility';
 import { ListWindowContext, useListWindow } from '../listWindow/listWindow';
 import { watchListMinute } from '../listMinute';
 import { RowPullsMark } from '../threadPulls/ThreadPulls';
@@ -85,6 +86,7 @@ export interface InboxListProps {
   /** The project's folder, `~/src/billing-svc`, when one project is shown: in the title's tooltip, never drawn in the header. */
   path: string | null;
   sections: readonly InboxListSection[];
+  threadVisibility?: { visible: ThreadVisibility; set: (kind: ThreadKind, on: boolean) => void };
   filtered: boolean; // One project shown, so rows drop the project label.
   /**
    * The window's name for each project (`windowProjectNames`): its folder, the parent added only when two
@@ -664,7 +666,9 @@ export function InboxList(props: InboxListProps) {
   useCoveredMarks(bodyRef, !!props.covered);
   // Filter by typing (TitleFilter.tsx): the rows narrowed by the typed words, the menu's picks already applied (App).
   // Typing redraws this list, never the window; the field sits under the header, "No threads match" in the body.
-  const { sections, archived, field: titleField, empty: titleEmpty, query: titleQuery } = useTitleFilterList(useListSections(props.sections, asList && !props.sort?.priority), props.archived, props.listFilter !== undefined, props.listFilter?.place ?? '', showArchived ? archivedRows.length : 0);
+  const drawnSections = useListSections(props.sections, asList && !props.sort?.priority);
+  const kindSections = useMemo(() => props.threadVisibility ? filterThreadKinds(drawnSections, props.threadVisibility.visible) : drawnSections, [drawnSections, props.threadVisibility?.visible]);
+  const { sections, archived, field: titleField, empty: titleEmpty, query: titleQuery } = useTitleFilterList(kindSections, props.archived, props.listFilter !== undefined, props.listFilter?.place ?? '', showArchived ? archivedRows.length : 0);
   const pick = useListPicks({ tag: !!props.titleNote, sections, isOpen: (id) => (asList && !foldedBand(id)) || ((!asAgents || id === 'snoozed') && groups.state(id).open), drawn: asAgents ? agentRows : null, body: bodyRef, bulk: props.bulk, phone: props.phone === true, narrow: props.narrow === true, scope: props.scope ?? null, machines: props.machines, pinned: props.pinned, snoozes: props.onSnooze !== undefined, snoozesOf: props.snoozesOf, sectionOf: (id) => sections.find((section) => section.threads.some((r) => r.thread_id === id))?.id ?? null, archived: archivedRows });
   // The rows on screen and a little past them; it holds the reader's row through every change.
   useEffect(watchListMinute, []);
@@ -1012,6 +1016,7 @@ export function InboxList(props: InboxListProps) {
             onSelect={pick.start} selectTag={pick.selectTag}
             markAllRead={markAllRead ? { disabled: listMarkAllRows(sections).length === 0, onClick: () => void markAllRead(listMarkAllRows(sections)) } : undefined}
             showArchived={props.archived && props.rememberLook !== false ? { on: showArchived, onChange: props.archived.setOn } : undefined}
+            threadVisibility={props.rememberLook !== false ? props.threadVisibility : undefined}
             tagColours={props.tagColours?.setShow ? { on: props.tagColours.show, onChange: props.tagColours.setShow } : undefined}
             folded={folded ? { onSearch: props.onSearch, onCompose: props.onCompose } : undefined}
           />

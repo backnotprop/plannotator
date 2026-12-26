@@ -25,6 +25,7 @@ import { filterListSections, NO_LIST_FILTER } from './listFilter';
 import { withLiveTagPicks } from './listFilterTags';
 import { expectFocusOn } from '../../tests/helpers/focus';
 import { hover } from './testing/tooltip';
+import { writeListView } from './listView';
 
 /** The row draws its hover actions while the pointer is on it (rowParts.tsx `RowWithAction`): the pointer goes there first. */
 function pointAt(id: string) {
@@ -127,6 +128,7 @@ interface Opts {
   onSearch?: () => void;
   /** The list's bulk writes: picking rows (rowPicks.ts) is on. */
   bulk?: BulkWrites;
+  threadVisibility?: import("./components/InboxList").InboxListProps["threadVisibility"];
 }
 const ALL = (rows: readonly InboxListRow[]) => rows;
 
@@ -159,6 +161,7 @@ function Harness(opts: Opts) {
       onSearch={opts.onSearch}
       tidy={TIDY}
       archived={archived}
+      threadVisibility={opts.threadVisibility}
       bulk={opts.bulk}
     />
   );
@@ -553,4 +556,34 @@ test.skipIf(!hasDom)("in the Agents view an archived row is the group's own row:
     resetStorageBackend();
     resetListViewForTests();
   }
+});
+
+// The list itself, not just the filter helper, must take the saved choices and update when a preference changes.
+test.skipIf(!hasDom)('the list menu can hide Quiet in place, while New stays and a hidden thread comes back as New', async () => {
+  const live: InboxListSection[] = [
+    { id: 'quiet', label: 'Quiet', threads: [row('quiet_row'), row('remote_quiet', { machine: MINI })] },
+    { id: 'new', label: 'New', threads: [row('new_row', { section: 'new', unseen: 1, unread: true })] },
+  ];
+  let visible = {};
+  const set = (kind: string, on: boolean) => { visible = { ...visible, [kind]: on }; render({ live, threadVisibility: { visible, set } }); };
+  render({ live, threadVisibility: { visible, set } });
+  await settle();
+  const menu = await openMenu();
+  const options = [...menu.querySelectorAll<HTMLElement>('[data-thread-visibility-option]')];
+  expect(options.map(o => o.getAttribute('data-thread-visibility-option'))).toEqual(['quiet','sent','snoozed','shipping','done']);
+  expect(options.every(o => o.getAttribute('aria-checked') === 'true')).toBe(true);
+  await act(async () => options[0]!.click());
+  await settle();
+  expect(document.querySelector('[data-thread-id="quiet_row"]')).toBeNull();
+  expect(document.querySelector('[data-thread-id="remote_quiet"]')).toBeNull();
+  expect(document.querySelector('[data-thread-id="new_row"]')).not.toBeNull();
+  act(() => writeListView('agents'));
+  await settle();
+  expect(document.querySelector('[data-thread-id="quiet_row"]')).toBeNull();
+  expect(document.querySelector('[data-thread-id="new_row"]')).not.toBeNull();
+  act(() => writeListView('list'));
+  await settle();
+  render({ live: [{ id: 'new', label: 'New', threads: [row('quiet_row', { section: 'new', unseen: 1, unread: true })] }], threadVisibility: { visible, set } });
+  await settle();
+  expect(document.querySelector('[data-thread-id="quiet_row"]')).not.toBeNull();
 });

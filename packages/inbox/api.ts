@@ -395,6 +395,7 @@ export interface SettingsModel {
   decision_mode?: { on: boolean; env?: false | null };
   /** The list's "Show archived" (config.json `inboxShowArchived`), the same on every linked machine. Absent from an older Inbox. */
   show_archived?: { on: boolean; rev: number };
+  thread_visibility?: import("@plannotator/core/inbox-thread-visibility").ThreadVisibilityState;
   /** The Checklist shown in the window (config.json `inboxSteps`, approval "inbox-thread-steps"): on unless the person turned it off; agents keep steps either way. Absent from an older Inbox (no steps then). */
   steps?: { on: boolean };
   /** Floating reply drafts (config.json `inboxFloatDrafts`, approval "inbox-reply-floaters"): off unless the person turned it on. Absent from an older Inbox (off then). */
@@ -1156,6 +1157,7 @@ export const inboxApi = {
   },
   /** The list's "Show archived" (⋮ menu): one switch on every linked machine and window. */
   saveShowArchived: (on: boolean) => post<{ show_archived: { on: boolean; rev: number } }>(inboxUrl('/settings'), { show_archived: { on } }),
+  saveThreadVisibility: (kind: import("@plannotator/core/inbox-thread-visibility").ThreadKind, on: boolean) => post<{ thread_visibility: import("@plannotator/core/inbox-thread-visibility").ThreadVisibilityState }>(inboxUrl('/settings'), { thread_visibility: { kind, on } }),
   /** A thread, split for the window after reassembling any message updates. */
   thread: (threadId: string, timeoutMs?: number, signal?: AbortSignal, options?: ThreadReadOptions) =>
     readThread(threadId, (path) => timeoutMs === undefined ? get<ThreadModel>(path, signal) : getWithin<ThreadModel>(path, timeoutMs, signal), options)
