@@ -300,8 +300,9 @@ export interface ReviewView {
  * nothing. A message new since the last look, or holding an open question, a pick not sent or an open action item,
  * always shows.
  */
-/** The message holds something the person still has to act on or send: a question, a pick, an action item, a staged Done. */
+/** The message holds something the person still has to act on or send: a question, a pick, an action item, a staged Done, a file to approve. */
 function waitsOnPerson(message: InboxMessageWire): boolean {
+  if (message.approval_waits || message.no_turn) return true;
   if (holdingsOf(message, { delivered: false }).some((holding) => holding.kind === 'open' || holding.kind === 'picks' || holding.kind === 'todo')) return true;
   return (message.actions ?? []).some(inboxActionInDraft);
 }

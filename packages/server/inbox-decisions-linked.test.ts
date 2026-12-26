@@ -32,6 +32,8 @@ import { INBOX_BRIDGE_EVENT_PATH } from "@plannotator/shared/inbox/connection";
 import type { TailscaleRunner } from "@plannotator/shared/tailscale";
 import { waitFor } from "../../tests/helpers/inbox-world";
 import { startInboxServer, type InboxServer } from "./inbox";
+import { realProcessTimeout } from "../../tests/helpers/real-process-timeout";
+realProcessTimeout();
 
 type Json = Record<string, any>;
 
@@ -268,6 +270,27 @@ describe("decision mode on a linked computer's thread", () => {
         // Decide's queue index (summary=1, built bare): the queue's cards in its order, the other computer's included.
         expect(await indexMatchesQueue(port)).toBe(6);
       }
+      // The key that says when to read them again is on the row on both computers, stays through the agent's progress and
+      // moves with an answer picked.
+      const keyOn = async (port: number, thread: string) => {
+        const { sections } = await get(port, "/api/inbox/threads?machines=1");
+        const row = (sections as Json[]).flatMap((s) => s.threads as Json[]).find((r) => r.thread_id === thread);
+        return { key: row?.decide_key as string | undefined, last: row?.last_at as string };
+      };
+      for (const [here, there, asks] of [[laptop, studio, onLaptop], [studio, laptop, onStudio]] as const) {
+        const was = await keyOn(here.port, asks.thread_id);
+        expect(was.key).toBeTruthy();
+        await waitFor("the key on the other computer", async () => (await keyOn(there.port, asks.thread_id)).key === was.key, 15_000);
+        const asked = here.store.message(asks.message_id)!;
+        here.store.sendMessage({ project_id: asked.project_id, reply_to: asks.message_id, author: asked.author, body: "Still indexing the harbor files." } as never);
+        await waitFor("the progress heard there", async () => (await keyOn(there.port, asks.thread_id)).last !== was.last, 15_000);
+        expect((await keyOn(there.port, asks.thread_id)).key).toBe(was.key);
+        const [, second] = here.store.questionsOf(asks.message_id);
+        const save = (revision: number, value: Json | null) => here.store.savePicks(asks.message_id, [{ key: second!.key, revision, answer: value as never }]);
+        save(second!.revision, answer(second!.key, second!.prompt, second!.choices[0]!.label));
+        await waitFor("the pick heard there", async () => (await keyOn(there.port, asks.thread_id)).key !== was.key, 15_000);
+        save(second!.revision + 1, null);
+      }
       // After an answer sent on Laptop, and a thread deleted on Studio: each index still the queue's, on both computers,
       // the answered question gone from both once the other computer has heard.
       const [first] = laptop.store.questionsOf(onLaptop.message_id);
@@ -280,6 +303,56 @@ describe("decision mode on a linked computer's thread", () => {
         expect((await get(port, "/api/inbox/decisions?machines=1&queue=1&summary=1")).decisions.some((d: Json) => d.id === `${onLaptop.message_id}/${first!.key}`)).toBe(false);
       }
     } finally {
+      studio.stop();
+      laptop.stop();
+    }
+  });
+
+  test("the other computer's folder does not answer: its thread opens here at once, says so, and has its repo once the folder answers", async () => {
+    let answer = () => {};
+    const folder = new Promise<void>((done) => (answer = done));
+    const studio = await start(dataDir("studio-thread-repo"));
+    const laptop = await startInboxServer({ dataDir: dataDir("laptop-thread-repo"), binaryPath: null, phones: false, tailscale: scriptedTailscale(), readProjectRepo: async () => (await folder, { display: "acme/harbor", host: "github.com" }) });
+    try {
+      const offered = (await (await fetch(`${at(laptop.port)}/api/inbox/machines/offer`, { method: "POST", headers: { "Content-Type": "application/json" }, body: "{}" })).json()) as Json;
+      expect((await fetch(`${at(studio.port)}/api/inbox/machines/link`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ link: offered.link, address: at(laptop.port), back: at(studio.port) }) })).status).toBe(201);
+      const laptopId = (JSON.parse(readFileSync(join(root, "studio-thread-repo", "inbox", "machines.json"), "utf8")) as Json).links[0].id as string;
+      const first = await ask(laptop, "ses_laptop_thread");
+      const asked = laptop.store.message(first.message_id)!;
+      laptop.store.sendMessage({ project_id: asked.project_id, reply_to: asked.id, author: asked.author, body: "Fixed in #7.", from_project: { name: "tide", root: join(root, "tide") } } as never);
+      const read = async () => (await get(studio.port, `/api/inbox/m/${laptopId}/threads/${first.thread_id}`)).thread as Json;
+      const started = performance.now();
+      expect((await read()).repos_pending).toBe(true);
+      expect(performance.now() - started).toBeLessThan(1_500);
+      answer();
+      await waitFor("the repos on Studio", async () => !(await read()).repos_pending, 15_000);
+      expect((await read()).messages.at(-1).from_project.repo).toEqual({ display: "acme/harbor", host: "github.com" });
+    } finally {
+      answer();
+      studio.stop();
+      laptop.stop();
+    }
+  });
+
+  test("the other computer's folder does not answer: its card comes at once without its repo, and again with it once the repo is found", async () => {
+    let answer = () => {};
+    const folder = new Promise<void>((done) => (answer = done));
+    const studio = await start(dataDir("studio-repo"));
+    const laptop = await startInboxServer({ dataDir: dataDir("laptop-repo"), binaryPath: null, phones: false, tailscale: scriptedTailscale(), readProjectRepo: async () => (await folder, { display: "acme/harbor", host: "github.com" }) });
+    try {
+      const offered = (await (await fetch(`${at(laptop.port)}/api/inbox/machines/offer`, { method: "POST", headers: { "Content-Type": "application/json" }, body: "{}" })).json()) as Json;
+      expect((await fetch(`${at(studio.port)}/api/inbox/machines/link`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ link: offered.link, address: at(laptop.port), back: at(studio.port) }) })).status).toBe(201);
+      const onLaptop = await ask(laptop, "ses_laptop_repo");
+      const card = async () => ((await get(studio.port, `/api/inbox/decisions?machines=1&counts=1&fresh=1&thread=${onLaptop.thread_id}`)).decisions as Json[])[0];
+      const key = async () => ((await get(studio.port, "/api/inbox/threads?machines=1")).sections as Json[]).flatMap((s) => s.threads as Json[]).find((row) => row.thread_id === onLaptop.thread_id)?.decide_key as string | undefined;
+      await waitFor("Laptop's question on Studio", async () => !!(await card()) && !!(await key()), 15_000);
+      expect((await card())!.thread.project.repo).toBeNull();
+      const was = await key();
+      answer();
+      await waitFor("the key moved on Studio", async () => (await key()) !== was, 15_000);
+      expect((await card())!.thread.project.repo).toEqual({ display: "acme/harbor", host: "github.com" });
+    } finally {
+      answer();
       studio.stop();
       laptop.stop();
     }
@@ -361,10 +434,73 @@ describe("decision mode on a linked computer's thread", () => {
       // Try again shows q again with B (it sends nothing); the person keeps B and presses Send: a new key, from the
       // thread as it is now there. It goes.
       const now = await get(studio.port, `${far}/threads/${onLaptop.thread_id}`);
-      const again = await press(studio.port, `${far}/messages/${onLaptop.message_id}/reply`, { words: "", seen_through_seq: now.cursor, questions: [{ key: q!.key, revision: q!.revision + 1 }] });
+      const again = await press(studio.port, `${far}/messages/${onLaptop.message_id}/reply`, { words: "", from_card: true, seen_through_seq: now.cursor, questions: [{ key: q!.key, revision: q!.revision + 1 }] });
       expect(again.status).toBe(200);
       expect(replies()).toHaveLength(1);
+      // Sent from a card: the look on Laptop reaches the question, not the reply.
+      expect(replies()[0]!.read_to).toBe(onLaptop.message_id);
       expect((await onLaptopNow()).state).toBe("sent");
+    } finally {
+      studio.stop();
+      laptop.stop();
+    }
+  }, 180_000);
+
+  test("a file's verdict held with its comment: the comment lands first and goes with it; a comment refused there keeps its verdict from going", async () => {
+    const dataStudio = dataDir("studio-verdict");
+    const dataLaptop = dataDir("laptop-verdict");
+    const studio = await start(dataStudio);
+    let laptop = await start(dataLaptop);
+    try {
+      const offered = (await (await fetch(`${at(laptop.port)}/api/inbox/machines/offer`, { method: "POST", headers: { "Content-Type": "application/json" }, body: "{}" })).json()) as Json;
+      expect((await fetch(`${at(studio.port)}/api/inbox/machines/link`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ link: offered.link, address: at(laptop.port), back: at(studio.port) }) })).status).toBe(201);
+      const laptopId = (JSON.parse(readFileSync(join(dataStudio, "inbox", "machines.json"), "utf8")) as Json).links[0].id as string;
+      const state = async () => ((await get(studio.port, "/api/inbox/machines")).machines as Json[]).find((m) => m.id === laptopId)?.state;
+      await waitFor("Laptop on Studio", async () => (await state()) === "online", 15_000);
+
+      const client = new Client({ name: "inbox-decisions-linked-test", version: "1.0.0" });
+      await client.connect(new StreamableHTTPClientTransport(new URL(`${at(laptop.port)}/mcp`)));
+      clients.push(client);
+      const project = join(root, "harbor-verdict");
+      mkdirSync(project, { recursive: true });
+      const gated = async (name: string) => {
+        writeFileSync(join(project, name), "# Billing retry\n\nFour tries.\n");
+        const sent = await client.callTool({ name: "send_message", arguments: { project_path: project, agent_session: "ses_verdict", agent_host: "claude-code", body: "The spec is ready.", approval: name } });
+        expect(sent.isError).toBeFalsy();
+        const { message_id, attachments } = sent.structuredContent as { message_id: string; attachments: { id: string }[] };
+        return { message: message_id, file: attachments[0]!.id, sha256: laptop.store.message(message_id)!.attachments![0]!.sent_sha256 };
+      };
+      const [good, bad] = [await gated("spec.md"), await gated("plan.md")];
+      const comment = (file: string, id: string, text: string) => ({ attachment_id: file, version: "current", annotation: { id, type: "COMMENT", originalText: "Four tries", text, blockId: "b1", startOffset: 0, endOffset: 10, createdA: 0 } });
+      // The second file's comment is sent from Laptop's own window; Studio still has it as waiting.
+      expect((await press(laptop.port, "/api/inbox/annotations", comment(bad.file, "ann_bad", "Make it five"))).status).toBe(200);
+      expect((await press(laptop.port, `/api/inbox/messages/${bad.message}/reply`, { words: "One note.", questions: [], annotation_ids: ["ann_bad"] })).status).toBe(200);
+      const people = (of: { message: string }) => laptop.store.threadMessageIds(laptop.store.message(of.message)!.thread_id).map((id) => laptop.store.message(id)!).filter((m) => m.author.kind === "person");
+      expect(people(bad)).toHaveLength(1);
+
+      const seen = async (of: typeof good) => (await get(studio.port, `/api/inbox/m/${laptopId}/threads/${laptop.store.message(of.message)!.thread_id}`)).cursor as number;
+      const [goodSeen, badSeen] = [await seen(good), await seen(bad)];
+      laptop.stop();
+      await waitFor("Laptop offline on Studio", async () => (await state()) === "offline", 30_000);
+      const far = `/api/inbox/m/${laptopId}`;
+      const hold = async (path: string, body: Json) => {
+        const answered = await press(studio.port, `${far}${path}`, body);
+        expect(answered.status).toBe(202);
+        return ((await answered.json()) as Json).outbox.key as string;
+      };
+      const verdict = (of: typeof good, id: string, seen_through_seq: number) => hold(`/messages/${of.message}/reply`, { words: "I am asking for changes.", questions: [], seen_through_seq, feedback: "Make it six", annotation_ids: [id], attachment_verdict: { attachment_id: of.file, sha256: of.sha256, verdict: "changes_requested" } });
+      const refused = [await hold("/annotations", comment(bad.file, "ann_bad", "Make it six")), await verdict(bad, "ann_bad", badSeen)];
+      await hold("/annotations", comment(good.file, "ann_good", "Make it six"));
+      await verdict(good, "ann_good", goodSeen);
+
+      laptop = await start(dataLaptop);
+      await waitFor("Studio's outbox settled", async () => ((await get(studio.port, "/api/inbox/outbox")).waiting as Json[]).length === 0, 45_000);
+      const notices = (await get(studio.port, "/api/inbox/outbox")).notices as Json[];
+      expect(notices.map((n) => [n.key, n.notice.kind, n.answer?.code]).sort()).toEqual(refused.map((key) => [key, "refused", "annotation_closed"]).sort());
+      expect(people(bad)).toHaveLength(1);
+      expect(people(good)).toHaveLength(1);
+      expect(laptop.store.message(good.message)!.attachments).toHaveLength(1);
+      expect(JSON.stringify(people(good)[0])).toContain("Make it six");
     } finally {
       studio.stop();
       laptop.stop();

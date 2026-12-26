@@ -116,9 +116,9 @@ test.skipIf(!hasDom)("the card: the tab under the tray, no ▷ on a picture tile
   const tiles = Array.from(host!.querySelectorAll<HTMLElement>('[data-question-tile]'));
   expect(tiles).toHaveLength(2);
   for (const tile of tiles) {
-    // Only the zoom button: no play, no Try, nothing about a prototype on the tile.
+    // Only the zoom and Open in viewer: no play, no Try, nothing about a prototype on the tile.
     const buttons = Array.from(tile.querySelectorAll('button'));
-    expect(buttons.map((b) => b.hasAttribute('data-question-zoom'))).toEqual([true]);
+    expect(buttons.map((b) => (b.hasAttribute('data-question-zoom') ? 'zoom' : b.hasAttribute('data-question-view') ? 'view' : 'other'))).toEqual(['zoom', 'view']);
     expect(tile.textContent).not.toMatch(/prototype|Prototype:|Pros:|Cons:/);
   }
   const tab = host!.querySelector<HTMLButtonElement>('[data-question-tray-host] > .ib-qtab-row > button[data-try-prototype]')!;

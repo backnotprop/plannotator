@@ -70,7 +70,7 @@ export function useSidebarMenu(aside: RefObject<HTMLElement | null>, enabled = t
  * (sidebarShow.ts `sidebarListedItems`). Not a locked one (sidebarShow.ts: Reviews while code review only).
  */
 export function sidebarMenuItems(layout: InboxSidebarLayout, drawn: ReadonlySet<InboxSidebarItem>, reviewOnly = false): InboxSidebarItem[] {
-  const order: InboxSidebarItem[] = ['logo', ...layout.top, 'starred', 'agents', 'tags', 'projects', ...layout.bottom, 'help', 'theme'];
+  const order: InboxSidebarItem[] = ['logo', ...layout.top, 'starred', 'swarms', 'agents', 'tags', 'projects', ...layout.bottom, 'help', 'theme'];
   const listed = sidebarListedItems(drawn, reviewOnly);
   return order.filter((item) => listed.has(item) && !sidebarItemLocked(item, reviewOnly));
 }

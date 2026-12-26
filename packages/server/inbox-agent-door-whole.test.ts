@@ -6,6 +6,8 @@ import type { InboxListRow } from "@plannotator/core/inbox-types";
 import { decodeInboxAgentPairing } from "@plannotator/shared/inbox/agent-pairing";
 import { cloudAgentsPath } from "./inbox-cloud-agents";
 import { doorCleanups, doorWorld } from "../../tests/helpers/inbox-agent-door-world";
+import { realProcessTimeout } from "../../tests/helpers/real-process-timeout";
+realProcessTimeout();
 
 const cleanups = doorCleanups();
 afterEach(() => cleanups.run());

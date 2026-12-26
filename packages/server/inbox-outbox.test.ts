@@ -191,17 +191,17 @@ describe("Cancel: a write still waiting that never left (a launch held for a mac
 });
 
 describe("remote launch: which forwarded writes start, stop or trust an agent", () => {
-  test("a new message or a reply that starts an agent, and a launch's Stop, Try again, Trust folder and Delete; nothing else", () => {
+  test("a new message or a reply that starts an agent, and a launch's Stop, Try again, Trust folder and Delete, and full permissions; nothing else", () => {
     expect(startsAgentThere("messages", { to: { launch: { agent: "claude-code", project_id: "prj_1" } } })).toBe(true);
     expect(startsAgentThere("messages", { to: { launch: { agent: "claude-code", scratch: true } } })).toBe(true);
     for (const action of ["stop", "retry", "trust", "delete"]) expect(startsAgentThere(`launch/lch_1/${action}`, {})).toBe(true);
+    expect(startsAgentThere("launch/settings", { full_permissions: true })).toBe(true);
     expect(startsAgentThere("messages", { to: { host: "claude-code", session: "ses_1" } })).toBe(false);
     // A reply sent to a new session in place of one that ended starts an agent there; a reply to a session does not.
     expect(startsAgentThere("messages/m1/reply", { to: { launch: { agent: "claude-code", project_id: "prj_1" } } })).toBe(true);
     expect(startsAgentThere("messages/m1/reply", { to: { host: "claude-code", session: "ses_1" } })).toBe(false);
     expect(startsAgentThere("messages/m1/reply/extra", { to: { launch: {} } })).toBe(false);
     expect(startsAgentThere("launch/lch_1/open", {})).toBe(false);
-    expect(startsAgentThere("launch/settings", {})).toBe(false);
   });
 });
 
@@ -275,7 +275,7 @@ describe("rule 3: refused answers leave the outbox", () => {
   });
 });
 
-describe("a held reply goes only on top of the held picks and marks it carries", () => {
+describe("a held reply goes only on top of the held picks, marks and comments it carries", () => {
   const pick = (key: string, question: string, revision: number) => ({ idempotency_key: key, questions: [{ key: question, revision, answer: { selected: ["A"] } }] });
   const answered = (key: string, questions: { key: string; revision: number; message_id?: string }[], actions: { key: string }[] = []) => ({ idempotency_key: key, words: "", questions, ...(actions.length > 0 ? { actions } : {}) });
   const conflict: OutboxAnswer = { status: 409, body: { code: "question_revision_conflict", error: "This question changed on Laptop." } };
@@ -340,6 +340,23 @@ describe("a held reply goes only on top of the held picks and marks it carries",
     expect(answers.sent).toEqual([]);
     const held = outbox.get("k-reply")!;
     expect([held.state, held.notice?.kind]).toEqual(["refused", "refused"]);
+  });
+
+  test("a verdict goes after the held comment it names; that comment refused there, the verdict is never sent and says why", async () => {
+    const comment = (key: string, id: string) => ({ idempotency_key: key, attachment_id: "att_1", version: "current", annotation: { id, type: "COMMENT", text: "Make it five" } });
+    const verdict = (key: string, id: string) => ({ ...reply(key), annotation_ids: [id] });
+    const gone: OutboxAnswer = { status: 404, body: { code: "attachment_not_found", error: "That file is gone." } };
+    const outbox = InboxOutbox.open(dataDir());
+    outbox.submit(B, "annotations", comment("k-lands", "ann_a"));
+    outbox.submit(B, "messages/m1/reply", verdict("k-goes", "ann_a"));
+    outbox.submit(B, "annotations", comment("k-refused", "ann_b"));
+    outbox.submit(B, "messages/m2/reply", verdict("k-stays", "ann_b"));
+    const answers = owner(ok, ok, gone, ok);
+    await outbox.drain(B, answers.send);
+    expect(answers.sent).toEqual(["k-lands", "k-goes", "k-refused"]);
+    const stays = outbox.get("k-stays")!;
+    expect([stays.state, stays.left, stays.answer]).toEqual(["refused", false, gone!.body]);
+    expect(outbox.notices().map((e) => e.key)).toEqual(["k-refused", "k-stays"]);
   });
 });
 
@@ -558,7 +575,8 @@ describe("rule 8: every door write is classified, and only small JSON is held", 
     expect(doorWriteKind("cards/seen")).toBe("set");
     expect(doorWriteKind("cards/dropped/seen")).toBe("set");
     expect(doorWriteKind("cards/marks")).toBeNull();
-    expect(doorWriteKind("cards")).toBeNull();
+    // A New card for an agent there is made now or not at all: never one card later with no message sent for it.
+    expect(doorWriteKind("cards")).toBe("now");
     // A linked machine's PR: closed, reopened or merged by that machine's gh / glab, never held. A thread's PRs are held.
     // A review thread started there keeps its PRs there, never held either.
     for (const verb of ["close", "reopen", "merge", "owner"]) expect(doorWriteKind(`pulls/${verb}`)).toBe("forge");

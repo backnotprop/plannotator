@@ -35,6 +35,11 @@ export class BoatError extends Error {
 export class BoatLineError extends Error {}
 const onLine = <T>(asked: Promise<T>): Promise<T> => asked.catch((error) => Promise.reject(error instanceof BoatLineError ? error : new BoatLineError(error instanceof Error ? error.message : String(error), { cause: error })));
 
+/** Nothing can be done for a launch until the account that has its machine is linked. */
+export class BoatNotLinked extends Error {}
+/** A request the Inbox itself held back: the person unlinked its key (inbox-launch-boat-linked.ts). */
+export const boatUnlinked = (error: unknown): boolean => error instanceof BoatLineError && error.cause instanceof BoatNotLinked;
+
 /** A script ran on the machine and failed there: no dropped line, so the same again fails again. */
 export class BoatScriptError extends Error {}
 /** A file's signed address said no. Each try asks for a new one, so all but a busy or broken server is a no that lasts. */

@@ -234,22 +234,19 @@ test("2. Made a coordinator on Laptop: its workers leave Studio's list, and its 
   // The person read both; then the coordinator writes: its row goes to the top, unread.
   // Return in the same window. Reloading here races the reply against the first linked list read,
   // which adopts everything. A settled list holds new agent activity behind Show.
-  for (const [thread, left] of [[chat, [other]], [other, []]] as const) {
+  for (const thread of [chat, other]) {
     await row(thread).click();
     await expect(page.locator(`section.ib-pane[data-thread-id="${thread}"]`).first()).toBeVisible();
     await page.goBack();
-    await expect(page.locator('.ib-lbody [data-section-id="quiet"] .ib-band')).toBeVisible();
-    await expect.poll(() => drawn(page), { timeout: 30_000 }).toEqual([...left]);
+    await expect.poll(() => drawn(page), { timeout: 30_000 }).toEqual([other, chat]);
   }
   await say(CHAT_SESSION, '', 'The signing fix passed. Alice Moreno still has the changelog.', chat);
   const notice = page.locator('[data-inbox-notice]');
   await expect(notice).toContainText('Release week', { timeout: 20_000 });
-  expect(await drawn(page)).toEqual([]);
+  expect(await drawn(page)).toEqual([other, chat]);
   await notice.click();
-  await expect.poll(() => drawn(page), { timeout: 20_000 }).toEqual([chat]);
+  await expect.poll(() => drawn(page), { timeout: 20_000 }).toEqual([chat, other]);
   await expect(row(chat)).toHaveClass(/\bib-u\b/);
-  await page.locator('.ib-lbody [data-section-id="quiet"] .ib-band').click();
-  await expect.poll(() => drawn(page)).toEqual([chat, other]);
   await expect(row(other)).not.toHaveClass(/\bib-u\b/);
   await shot('02b-the-coordinator-wrote');
 
@@ -414,17 +411,49 @@ test("3. From Studio's window, Laptop's chat sends from the right, and its Tot i
   await more.click();
   await page.getByRole('menuitem', { name: 'Change Tot' }).click();
   const picker = page.locator(`[data-tot-picker="${coordinator}"]`);
-  await expect(picker.getByRole('radio')).toHaveCount(35);
+  await expect(picker.locator('[data-tot]')).toHaveCount(35);
   await expect(picker.getByRole('radio', { checked: true })).toHaveAttribute('data-tot', 'claude-code');
   await picker.locator('[data-tot="codex"]').click();
   await expect(picker).toHaveCount(0);
   await expect(page.locator(`[data-coordinator-nav="${coordinator}"] .ib-co-face`)).toHaveAttribute('data-co-tot', 'codex');
-  await expect
-    .poll(async () => {
-      const res = await fetch(`${base(laptop)}/api/inbox/coordinators`, { headers: { 'Sec-Fetch-Site': 'same-origin' } });
-      return ((await res.json()) as { coordinators: { id: string; tot?: string }[] }).coordinators.find((c) => c.id === coordinator)?.tot;
-    }, { timeout: 20_000 })
-    .toBe('codex');
+  const kept = async () => {
+    const res = await fetch(`${base(laptop)}/api/inbox/coordinators`, { headers: { 'Sec-Fetch-Site': 'same-origin' } });
+    return ((await res.json()) as { coordinators: { id: string; tot?: string }[] }).coordinators.find((c) => c.id === coordinator)?.tot;
+  };
+  await expect.poll(kept, { timeout: 20_000 }).toBe('codex');
+  // Its agent's icons, from the same picker, though Laptop's list carries no agent for this chat: both saves go to
+  // Laptop, and the icon shows in Studio's sidebar and header and in Laptop's own window, after a reload too.
+  await page.locator(`[data-coordinator-nav="${coordinator}"]`).hover();
+  await more.click();
+  await page.getByRole('menuitem', { name: 'Change Tot' }).click();
+  await expect(picker.locator('[data-tot-group="Icons"]')).toBeVisible();
+  await expect(picker.locator('[data-face-choice="own"]')).toHaveCount(0);
+  await picker.locator('[data-face-choice="glass-teal"]').click();
+  await expect.poll(kept, { timeout: 20_000 }).toBe('agent');
+  await expect.poll(async () => {
+    const res = await fetch(`${base(laptop)}/api/inbox/agent-faces`, { headers: { 'Sec-Fetch-Site': 'same-origin' } });
+    const faces = ((await res.json()) as { faces: Record<string, { face: string; sessions: string[] }> }).faces;
+    return Object.entries(faces).find(([key, entry]) => key === CHAT_SESSION || entry.sessions.includes(CHAT_SESSION))?.[1].face;
+  }, { timeout: 20_000 }).toBe('glass-teal');
+  const teal = (on: Page) => [
+    on.locator(`[data-coordinator-nav="${coordinator}"] .ib-co-face [data-agent-face="glass-teal"]`),
+    on.locator(`section.ib-pane[data-thread-id="${chat}"] [data-co-head] .ib-co-face [data-agent-face="glass-teal"]`),
+  ];
+  const own = await context.newPage();
+  try {
+    await own.goto(`${laptop.url}#thread=${chat}`);
+    for (const reload of [false, true]) {
+      if (reload) await Promise.all([page.reload(), own.reload()]);
+      for (const face of [...teal(page), ...teal(own)]) await expect(face).toBeVisible({ timeout: 20_000 });
+    }
+  } finally {
+    await own.close();
+  }
+  await page.locator(`[data-coordinator-nav="${coordinator}"]`).hover();
+  await more.click();
+  await page.getByRole('menuitem', { name: 'Change Tot' }).click();
+  await picker.locator('[data-tot="codex"]').click();
+  await expect.poll(kept, { timeout: 20_000 }).toBe('codex');
   // Renamed from Studio's window (its chat's "…"): the thread's rename goes to Laptop, and its new name shows here at once,
   // over the name it was made with; the reply box says it too.
   await chatPane.locator('[data-thread-more]').first().click();
@@ -527,6 +556,13 @@ test('Back restores a Studio chat on Laptop too', async () => {
     }, { timeout: 30_000 }).toBe(true);
     await reverse.goto(laptop.url);
     await reverse.locator(`[data-coordinator-nav="${made.coordinator.id}"]`).click({ timeout: 20_000 });
+    // And its icons from Laptop's window: kept on Studio's record.
+    await reverse.locator(`[data-coordinator-nav="${made.coordinator.id}"]`).hover();
+    await reverse.locator(`[data-coordinator-more="${made.coordinator.id}"]`).click();
+    await reverse.getByRole('menuitem', { name: 'Change Tot' }).click();
+    await reverse.locator(`[data-tot-picker="${made.coordinator.id}"] [data-face-choice="glass-pink"]`).click();
+    await expect.poll(async () => ((await (await fetch(`${base(studio)}/api/inbox/coordinators`, { headers: { 'Sec-Fetch-Site': 'same-origin' } })).json()) as { coordinators: { id: string; tot?: string }[] }).coordinators.find((c) => c.id === made.coordinator.id)?.tot, { timeout: 20_000 }).toBe('agent');
+    await expect(reverse.locator(`[data-coordinator-nav="${made.coordinator.id}"] .ib-co-face [data-agent-face="glass-pink"]`)).toBeVisible({ timeout: 20_000 });
     await backToCoordinator(reverse);
     await pressOn(`/api/inbox/coordinators/${made.coordinator.id}/end`, {}, studio);
   } finally {
@@ -710,8 +746,15 @@ test('thread mentions across two Inboxes open a worker tab only from its own cha
       await expect(dock.locator(`[role="tab"][data-key="file:${task}"]`)).toHaveAttribute('aria-selected', 'true');
       await expect(dock.locator('.ib-refview')).toContainText('Three months of clusters.', { timeout: 20_000 });
       await expect(on).toHaveURL(new RegExp(`#thread=${root}$`));
-      // A phone folds the thread's tab into the picker behind the file.
-      if (!phone) await dock.locator(`[role="tab"][data-key="${task}"]`).click();
+      // Behind the file the thread's tab is in the open-tabs menu on a phone, and on a computer when the strip has no room.
+      if (!phone) {
+        const tab = dock.locator(`[role="tab"][data-key="${task}"]`);
+        if (await tab.isVisible()) await tab.click();
+        else {
+          await dock.locator('.ib-co-tabs [data-co-pick]').click();
+          await on.locator(`[data-co-option="${task}"]`).click();
+        }
+      }
       if (phone) {
         expect((await dock.boundingBox())!.width).toBeGreaterThan(350);
         continue;
@@ -884,7 +927,7 @@ for (const phone of [false, true]) {
       await pick(long);
       if (!phone) {
         await view.goto(reader.url);
-        await view.locator('.ib-lhead .ib-sb-trigger').click();
+        await view.locator('[data-window-strip] .ib-sb-trigger').click();
       }
       await view.goto(`${reader.url}#thread=${thread}`);
       const pane = view.locator(`[data-co-chat][data-thread-id="${thread}"]`);
@@ -1243,6 +1286,10 @@ for (const phone of [false, true]) {
       await expect.poll(saved).toBe('Back to this');
       await toggle.click();
       await expect(review.locator('[data-decision-close]')).toHaveCount(0);
+      // Where the person is and what is done, on either computer; an answered question stays in the count, done.
+      const where = review.locator('[data-review-where]');
+      await expect(where).toHaveAccessibleName(/^1 of \d+, 0 done$/);
+      const total = (await where.getAttribute('aria-label'))!.split(' of ')[1]!.split(',')[0];
       await expect(review.locator('[data-decision-send]')).toHaveText('Accept recommended');
       await expect(review.getByRole('button', { name: 'Accept recommended', exact: true })).toHaveCount(1);
       await expect(review.getByText('Tuesday', { exact: true }).first()).toBeVisible();
@@ -1264,6 +1311,12 @@ for (const phone of [false, true]) {
       }
       await review.locator('[data-decision-send]').click();
       await expect(review.locator('.ib-look-words')).toContainText(words);
+      await expect(where).toHaveAccessibleName(`2 of ${total}, 1 done`);
+      await where.click();
+      await expect(view.locator('[data-review-list] [data-done][aria-disabled="true"]')).toContainText('Which day for release?');
+      await view.keyboard.press('Escape');
+      await expect(view.locator('[data-review-list]')).toHaveCount(0);
+      await expect(review).toBeVisible();
       const answered = await read<{ thread: { messages: { body: string }[] } }>(owner, `/api/inbox/threads/${root}`);
       const answer = answered.thread.messages.at(-1)!.body;
       expect(answer).toContain(phone ? 'Thursday' : 'Tuesday');
@@ -1280,8 +1333,14 @@ for (const phone of [false, true]) {
       await expect(draft).toHaveValue('Back to this');
       expect(await saved()).toBe('Back to this');
       await expect(chat.locator('[data-review-caption="Redone with your words"]').first()).toBeVisible();
-      // A picture Review also holds opens the viewer, never Review: only its button does.
+      // A picture Review also holds opens the lightbox on a computer, then the viewer, never Review: only its button does.
       await chat.locator('img[alt="Result"]').first().click();
+      {
+        await expect(view.locator('[data-image-lightbox]')).toHaveAttribute('aria-label', 'Result');
+        await expect(review).toHaveCount(0);
+        await view.locator('[data-lightbox-more] > button').click();
+        await view.locator('[data-lightbox-open-viewer]').click();
+      }
       await expect(view.locator('[data-attachment-pane].ib-full')).toBeVisible();
       await expect(review).toHaveCount(0);
       if (phone) await view.goBack();
@@ -1494,15 +1553,18 @@ for (const direction of ['laptop', 'studio']) {
     try {
       await view.goto(reader.url);
       const requests: string[] = [];
+      // Read here: the browser drops an answer's body once the page took it.
+      const refreshed: number[] = [];
       await view.route(url => url.pathname.endsWith('/threads/' + lead), async route => {
         const query = new URL(route.request().url()).searchParams;
         const kind = query.get('newest') ?? (query.has('known_gap') ? 'refresh' : 'all');
         requests.push(kind);
         if (kind === 'all') await held;
-        await route.continue();
+        if (kind !== 'refresh') return route.continue();
+        const response = await route.fetch();
+        refreshed.push((await response.json()).thread.messages.length);
+        await route.fulfill({ response });
       });
-      // Delivery of the linked look refreshes the thread even with no arrivals.
-      const refreshed = view.waitForResponse(response => response.url().includes('/threads/' + lead + '?known_gap='));
       await view.locator(`[data-coordinator-nav="${made.coordinator.id}"]`).click();
       const chat = view.locator('[data-co-chat]');
       const rows = chat.locator('.ib-message:not([data-co-first])');
@@ -1512,7 +1574,8 @@ for (const direction of ['laptop', 'studio']) {
       await expect(rows.first()).toContainText('Update 1.');
       await expect(earlier).toContainText('44 hidden');
       await expect(chat.locator('[data-thread-meta-rest]')).toContainText('48 messages');
-      expect((await (await refreshed).json()).thread.messages).toHaveLength(25);
+      // Delivery of the linked look refreshes the thread even with no arrivals.
+      await expect.poll(() => refreshed[0]).toBe(25);
       expect(requests[0]).toBe('24');
       expect(requests.slice(1).every(kind => kind === 'refresh')).toBe(true);
       await box.fill('Draft during history');
@@ -1526,10 +1589,10 @@ for (const direction of ['laptop', 'studio']) {
       const early = direction === 'studio';
       if (early) await earlier.click();
       const before = (await next.boundingBox())!.y;
-      const history = view.waitForResponse(response => response.url().endsWith('/threads/' + lead));
       release();
-      await (await history).finished();
       if (!early) {
+        // Folded, the history changes nothing on screen: it is there once the page has read all of it.
+        await view.waitForFunction(end => performance.getEntriesByType('resource').some(entry => entry.name.endsWith(end)), '/threads/' + lead);
         await view.evaluate(() => new Promise<void>(resolve => requestAnimationFrame(() => requestAnimationFrame(() => resolve()))));
         await expect(earlier).toContainText('24 hidden');
         expect(Math.abs((await next.boundingBox())!.y - before)).toBeLessThan(2);

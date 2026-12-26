@@ -5,7 +5,7 @@ import { createPortal } from 'react-dom';
 import { collectDocumentImages, ImageLightbox, type LightboxImage, type LightboxRegionComments } from './ImageLightbox';
 import { imageReferenceIndex, imageSourceLine, regionOf } from './ImageRegions';
 import { AnnotationType, type Block, type Annotation, type EditorMode, type InputMethod, type ImageAttachment, type ActionsLabelMode, type HostDraft } from '../types';
-import { applyHighlight, codeBlockClassName, onCodeHighlightSwap } from '../utils/codeHighlight';
+import { applyHighlight, codeBlockClassName } from '../utils/codeHighlight';
 import { paintCodeBlockMark } from '../utils/codeBlockMark';
 import { documentOpenInLine } from '../utils/openInLine';
 import { useFenceTheme } from '../hooks/useFenceTheme';
@@ -112,6 +112,7 @@ import { type AnnotationRestoreReport, type CommentDraftShelf } from '../hooks/u
 import { pickAnnotationHighlighter } from '../hooks/pickAnnotationHighlighter';
 import { getVisibleCommentDrafts } from '../utils/commentCardPolicy';
 import { shelveCommentDraft, shelvedCommentDrafts } from '../utils/commentDraftShelf';
+import { joinCommentBoxDraft, returningMark } from '../utils/commentDraftStore';
 import { CommentDraftBadges } from './CommentDraftBadges';
 import { CommentDraftScopeContext } from '../utils/commentDraftScope';
 import { useVimSelection } from '../hooks/useVimSelection';
@@ -322,15 +323,15 @@ export interface ViewerProps {
   imageLightboxStepping?: boolean;
   /**
    * Comments on part of an image (#2100, approval "image-region-comments"):
-   * the lightbox gets a Move | Region switch over each markdown image, a
-   * drag in Region mode draws a box, and Save adds an ordinary COMMENT through
+   * the lightbox gets a Comment tool for each markdown image, a click pins
+   * a spot and a drag draws a box, and Save adds an ordinary COMMENT through
    * `onAddAnnotation` carrying `imageRegion`. Selecting such a comment from
    * outside (the document's annotations panel) opens the lightbox zoomed to
    * its box. Absent or false: the lightbox is unchanged.
    */
   imageRegionComments?: boolean;
   /** With `imageRegionComments`: false turns off making picture comments
-   *  alone (no Move | Region switch, a drag on the picture draws nothing);
+   *  alone (no Comment tool, a drag on the picture draws nothing);
    *  the boxes and the drawer's list still show and can be picked, and the
    *  rest of the page (marks on words, the selection toolbar, Copy, the
    *  header) is unchanged. It never turns creating on under `readOnly` or
@@ -376,6 +377,8 @@ export interface ViewerProps {
   archiveInfo?: { status: 'approved' | 'denied' | 'unknown'; timestamp: string; title: string } | null;
   /** Source attribution for HTML/URL annotations (e.g. URL or filename) */
   sourceInfo?: string;
+  /** Opt-in: the document a comment's unsent words belong to. Absent: its path, `sourceInfo`, else how its text starts. */
+  draftScope?: string;
   /** Absolute path of the annotated source file for the Open-in-app control. */
   openInAppPath?: string | null;
   /**
@@ -476,6 +479,8 @@ export interface ViewerProps {
    *  `QuestionBlock` `onZoomChoice`). Absent: the zoom opens the picture
    *  through `onImageClick`, as before. */
   onQuestionPictureZoom?: (key: string, index: number, url: string, alt: string) => void;
+  /** A picture tile's second opener, on its hover (see `QuestionBlock` `onViewChoice`). Absent: none. */
+  onQuestionPictureView?: (key: string, index: number, url: string, alt: string) => void;
   /** A picture choice's size in pixels, given the URL its picture loads from,
    *  when the host knows it before the picture loads (see `QuestionBlock`
    *  `pictureSize`). Absent: unknown, and nothing changes. */
@@ -1084,6 +1089,7 @@ export const Viewer = forwardRef<ViewerHandle, ViewerProps>(({
   hideDocumentActions = false,
   archiveInfo,
   sourceInfo,
+  draftScope,
   openInAppPath,
   messagePickerInfo,
   onToggleCheckbox,
@@ -1104,6 +1110,7 @@ export const Viewer = forwardRef<ViewerHandle, ViewerProps>(({
   questionPictureChoices = true,
   questionPictureBadge,
   onQuestionPictureZoom,
+  onQuestionPictureView,
   questionPictureSize,
   questionAcceptBehavior,
   questionLayout,
@@ -1350,6 +1357,8 @@ export const Viewer = forwardRef<ViewerHandle, ViewerProps>(({
   // Shared annotation infrastructure via hook. Today's `useAnnotationHighlighter`
   // unless the hidden touch-select switch picked the second way for this page
   // (hooks/pickAnnotationHighlighter: decided once, never changes between renders).
+  /** A comment the host puts back opens with the words waiting on the same thing too (`draftKey` without the document). */
+  const joinReturning = useCallback((draftKey: string, comment: Annotation) => joinCommentBoxDraft(`plan:${draftScopeRef.current}:${draftKey}`, { text: comment.text ?? '', images: comment.images ?? [], mark: returningMark(comment) }), []);
   const useHighlighter = pickAnnotationHighlighter();
   const {
     toolbarState,
@@ -1376,6 +1385,7 @@ export const Viewer = forwardRef<ViewerHandle, ViewerProps>(({
     peekComment: peekSelectionComment,
     touchSelectionOffer,
   } = useHighlighter({
+    onReturning: joinReturning,
     containerRef,
     annotations,
     // `commentsReadOnly`: a selection only ever opens the Copy-only toolbar
@@ -1445,63 +1455,6 @@ export const Viewer = forwardRef<ViewerHandle, ViewerProps>(({
     window.getSelection()?.removeAllRanges();
   }, []);
 
-  // Live annotation list for the imperative DOM paths below, which run outside
-  // React's render (highlight swaps, the imperative handle).
-  const annotationsRef = useRef(annotations);
-  annotationsRef.current = annotations;
-
-  // `removeHighlight` runs BEFORE the host drops the annotation from state and
-  // re-highlights the block on the way out, so for one tick `annotationsRef`
-  // still lists an annotation whose mark is deliberately gone. Remember those
-  // ids so the swap listener below never paints a removed annotation back in,
-  // whichever tick that block's re-highlight lands in.
-  const removedAnnotationIdsRef = useRef<Set<string>>(new Set());
-  // Retire a tombstone as soon as the host's list agrees the annotation is
-  // gone: the window it guards is only the tick between removeHighlight and
-  // the state update, and keeping it would block a later restore that brings
-  // the same annotation (same id) back from a draft.
-  for (const id of removedAnnotationIdsRef.current) {
-    if (!annotations.some((a) => a.id === id)) removedAnnotationIdsRef.current.delete(id);
-  }
-
-  // A highlight swap replaces a `<code>` element's children — that is how the
-  // palette/mode change repaints tokens, and how the first async grammar
-  // attach lands after load. It also destroys any annotation mark inside the
-  // fence. Re-paint it here, SYNCHRONOUSLY after the write, so the block ends
-  // up with both the new theme's tokens and its mark.
-  //
-  // Being driven by the swap is also what makes the restore race safe without
-  // timing: a share/draft restore that painted before the swap is
-  // re-established in the same task the swap ran in, and one that runs after
-  // it finds the mark already present and leaves it alone.
-  useEffect(() => onCodeHighlightSwap((codeEl) => {
-    const container = containerRef.current;
-    if (!container || !container.contains(codeEl)) return;
-    // The swap always clears the element, so a surviving mark means this write
-    // was not the one that owns this block's contents.
-    if (codeEl.querySelector('[data-bind-id]')) return;
-
-    const codeText = codeEl.textContent ?? '';
-    if (!codeText) return;
-    const blockId = codeEl.closest('[data-block-id]')?.getAttribute('data-block-id') ?? '';
-
-    // Fenced code is annotated all-or-nothing, so this block's annotations are
-    // exactly the ones whose originalText is its full text. Share-restored
-    // annotations arrive with an empty blockId (it is filled in during restore),
-    // so an unset blockId still counts. The last one wins, matching what
-    // annotating the same block twice does.
-    const owner = annotationsRef.current.filter((a) =>
-      a.type !== AnnotationType.GLOBAL_COMMENT
-      && !a.diffContext
-      && a.originalText === codeText
-      && (a.blockId === blockId || !a.blockId)
-      && !removedAnnotationIdsRef.current.has(a.id)
-      && !container.querySelector(`[data-bind-id="${a.id}"], [data-highlight-id="${a.id}"]`)
-    ).at(-1);
-
-    if (owner) paintCodeBlockMark(codeEl, owner.id, owner.type);
-  }), []);
-
   // Pinpoint mode: hover + click to select elements
   const handlePinpointCodeBlockClick = useCallback((blockId: string, element: HTMLElement) => {
     if (readOnlyRef.current) return;
@@ -1557,6 +1510,7 @@ export const Viewer = forwardRef<ViewerHandle, ViewerProps>(({
         clearTimeout(hoverTimeoutRef.current);
         hoverTimeoutRef.current = null;
       }
+      setIsCodeBlockToolbarExiting(false);
       setCodeBlockToolbar({ block, element, activation: 'keyboard' });
       return;
     }
@@ -1771,6 +1725,7 @@ export const Viewer = forwardRef<ViewerHandle, ViewerProps>(({
       if (readOnlyRef.current) return false;
       const anchorEl = globalAnchor ?? globalCommentButtonRef.current;
       if (!anchorEl) return false;
+      joinReturning('global', annotation);
       setViewerCommentPopover({ anchorEl, contextText: '', isGlobal: true, initialText: words });
       return true;
     }
@@ -1793,6 +1748,7 @@ export const Viewer = forwardRef<ViewerHandle, ViewerProps>(({
         missing();
         return true;
       }
+      joinReturning(`code-block:${block.id}`, annotation);
       setViewerCommentPopover({
         anchorEl: element,
         contextText: codeText.slice(0, 80),
@@ -1829,28 +1785,18 @@ export const Viewer = forwardRef<ViewerHandle, ViewerProps>(({
   useImperativeHandle(ref, () => ({
     scrollToAnchor,
     removeHighlight: (id: string) => {
-      // The re-highlight below notifies the swap listener, which would happily
-      // paint this annotation's mark straight back in — the host has not
-      // dropped it from state yet. Tombstone the id first.
-      removedAnnotationIdsRef.current.add(id);
-      // Code block annotations need syntax re-highlighting after removal.
-      // Must run BEFORE hookRemoveHighlight, which removes the <mark> elements.
-      const manualHighlights = containerRef.current?.querySelectorAll(`[data-bind-id="${id}"]`);
-      manualHighlights?.forEach(el => {
-        const parent = el.parentNode;
-        if (parent && parent.nodeName === 'CODE') {
-          const codeEl = parent as HTMLElement;
-          const plainText = el.textContent || '';
-          el.remove();
-          codeEl.textContent = plainText;
-          const block = blocks.find(b => b.id === codeEl.closest('[data-block-id]')?.getAttribute('data-block-id'));
-          codeEl.className = codeBlockClassName(block?.language);
-          // Language-less fences stay plain (#1212) — applyHighlight never guesses.
-          applyHighlight(codeEl, plainText, block?.language, fenceThemeRef.current);
-        }
+      const codes = new Set<HTMLElement>();
+      containerRef.current?.querySelectorAll(`[data-bind-id="${id}"]`).forEach((mark) => {
+        if (mark.parentElement?.nodeName === 'CODE') codes.add(mark.parentElement);
       });
-
       hookRemoveHighlight(id);
+      // Highlighted again without it: another comment on the whole block takes its place.
+      for (const codeEl of codes) {
+        const block = blocks.find(b => b.id === codeEl.closest('[data-block-id]')?.getAttribute('data-block-id'));
+        codeEl.className = codeBlockClassName(block?.language);
+        // Language-less fences stay plain (#1212) — applyHighlight never guesses.
+        applyHighlight(codeEl, codeEl.textContent ?? '', block?.language, fenceThemeRef.current);
+      }
     },
     clearAllHighlights,
     applySharedAnnotations: applyAnnotations,
@@ -1955,7 +1901,7 @@ export const Viewer = forwardRef<ViewerHandle, ViewerProps>(({
     setViewerCommentPopover(null);
   }, []);
 
-  const commentDraftScope = linkedDocInfo?.filepath ?? sourceInfo ?? markdown.slice(0, 120);
+  const commentDraftScope = draftScope ?? linkedDocInfo?.filepath ?? sourceInfo ?? markdown.slice(0, 120);
   draftScopeRef.current = commentDraftScope;
 
   const codePathValidation = useValidatedCodePaths(markdown, codePathBaseDir, disableCodePathValidation);
@@ -2481,7 +2427,7 @@ export const Viewer = forwardRef<ViewerHandle, ViewerProps>(({
                 hoverTimeoutRef.current = setTimeout(() => {
                   setIsCodeBlockToolbarExiting(true);
                   // After exit animation, unmount
-                  setTimeout(() => {
+                  hoverTimeoutRef.current = setTimeout(() => {
                     setCodeBlockToolbar(null);
                     setIsCodeBlockToolbarExiting(false);
                   }, 150);
@@ -2542,6 +2488,7 @@ export const Viewer = forwardRef<ViewerHandle, ViewerProps>(({
                   questionPictureChoices={questionPictureChoices}
                   questionPictureBadge={questionPictureBadge}
                   onQuestionPictureZoom={onQuestionPictureZoom}
+                  onQuestionPictureView={onQuestionPictureView}
                   questionPictureSize={questionPictureSize}
                   questionAcceptBehavior={questionAcceptBehavior}
                   questionLayout={questionLayout}
@@ -2686,7 +2633,7 @@ export const Viewer = forwardRef<ViewerHandle, ViewerProps>(({
                   if (codeBlockToolbar.activation === 'keyboard') return;
                   hoverTimeoutRef.current = setTimeout(() => {
                     setIsCodeBlockToolbarExiting(true);
-                    setTimeout(() => {
+                    hoverTimeoutRef.current = setTimeout(() => {
                       setCodeBlockToolbar(null);
                       setIsCodeBlockToolbarExiting(false);
                     }, 150);

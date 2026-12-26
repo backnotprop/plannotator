@@ -22,8 +22,9 @@ import { createRoot, type Root } from 'react-dom/client';
 import { chmodSync, mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import { request } from 'node:http';
 import { tmpdir } from 'node:os';
-import { join, resolve } from 'node:path';
+import { join } from 'node:path';
 import type { InboxListRow } from '@plannotator/core/inbox-types';
+import { SERVER_SCRIPT } from '../../tests/helpers/inbox-dom-server-script';
 
 const hasDom = typeof document !== 'undefined';
 const { InboxApp } = (hasDom ? await import('./App') : {}) as typeof import('./App');
@@ -32,8 +33,6 @@ const { SIDEBAR_CLOSED_COOKIE } = await import('./sidebarSections');
 const { storage, setStorageBackend, resetStorageBackend } = await import('@plannotator/ui/utils/storage');
 // Which sidebar sections are closed persists through Plannotator's storage (cookies in the app); a map stands in here.
 const stored = new Map<string, string>();
-
-const SERVER_SCRIPT = resolve(import.meta.dir, '../../tests/helpers/inbox-dom-server.ts');
 
 let child: ReturnType<typeof Bun.spawn> | null = null;
 let port = 0;
@@ -256,7 +255,7 @@ test('the order a move makes, the state a pinned row shows, and the toast words'
   expect(pinnedState(row({ section: 'new', resolved_at: 'x', back_from_archive: true }))).toMatchObject({ kind: 'new' });
   expect(pinnedState(row({ section: 'quiet', unread: false, read_at: 'x' }))).toMatchObject({ kind: 'quiet', words: 'Quiet', calm: true });
   expect(pinnedState(row({ section: 'quiet', unread: false, resolved_at: 'x' }))).toMatchObject({ kind: 'archived', words: 'Archived', calm: true });
-  expect(unpinnedWhere(row({}))).toBe('Still in Waiting on you');
+  expect(unpinnedWhere(row({}))).toBe('Still in the Inbox');
   expect(unpinnedWhere(row({ resolved_at: 'x' }))).toBe('Still in Archived');
 });
 
@@ -336,9 +335,10 @@ test.skipIf(!hasDom)("the header ⋯ menu's Star thread pins and Unstar thread u
   const first = await openThreadMenu();
   expect([...threadMenu()!.querySelectorAll('[role="menuitem"]')].slice(0, 8).map((el) => el.textContent?.trim())).toEqual(['Mark read', 'Mark unread', 'Snooze', 'Star thread', 'Add to Priority', 'Add tag', 'Rename thread…', 'Copy thread']);
   expect(first.previousElementSibling?.getAttribute('role')).toBe('separator');
-  expect(first.nextElementSibling?.hasAttribute('data-thread-priority-item')).toBe(true);
-  expect(first.nextElementSibling?.nextElementSibling?.hasAttribute('data-add-tag-item')).toBe(true);
-  expect(first.nextElementSibling?.nextElementSibling?.nextElementSibling?.getAttribute('role')).toBe('separator');
+  const [priority, tag, after] = [first.nextElementSibling, first.nextElementSibling?.nextElementSibling, first.nextElementSibling?.nextElementSibling?.nextElementSibling];
+  expect(priority?.hasAttribute('data-thread-priority-item')).toBe(true);
+  expect(tag?.hasAttribute('data-add-tag-item')).toBe(true);
+  expect(after?.getAttribute('role')).toBe('separator');
   await act(async () => first.click());
   await until(() => !threadMenu(), 'the menu to close');
   await until(() => pinnedOrder().includes(ids.waiting), 'the pinned row');
@@ -351,7 +351,7 @@ test.skipIf(!hasDom)("the header ⋯ menu's Star thread pins and Unstar thread u
   await until(() => pinnedSection() === null, 'the section to go');
   await until(() => !!toast(), 'the Unstarred toast');
   expect(toast()!.textContent).toContain('Unstarred');
-  expect(toast()!.textContent).toContain('Still in Waiting on you');
+  expect(toast()!.textContent).toContain('Still in the Inbox');
 });
 
 test.skipIf(!hasDom)('pinning from the header menu while Pinned is closed opens Pinned, so the new pin is seen', async () => {

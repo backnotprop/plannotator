@@ -1,4 +1,4 @@
-import { isInboxNote, type InboxMessageWire } from '@plannotator/core/inbox-types';
+import { isInboxNote, type InboxMessageWire, isPersonAuthor } from '@plannotator/core/inbox-types';
 
 /**
  * The joined wake asks for one reply to its newest message. Each member carries the size
@@ -34,7 +34,7 @@ export function replyGroups(messages: readonly InboxMessageWire[]): Map<string, 
         const reply = firstReply.get(last.id);
         if (reply?.author.kind !== 'agent' || reply.author.session !== delivery.session || reply.thread_id !== first.thread_id) continue;
         const members = messages.slice(i, i + count);
-        if (members.some(m => m.author.kind !== 'person' || m.taken_back_at || isInboxNote(m) ||
+        if (members.some(m => !isPersonAuthor(m.author) || m.taken_back_at || isInboxNote(m) ||
           m.delivery!.at < last.created_at || (m !== last && firstReply.has(m.id)))) continue;
         groups.set(reply.id, members);
       }

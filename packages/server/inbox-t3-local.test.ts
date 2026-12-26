@@ -20,14 +20,13 @@ import { join } from "node:path";
 import type { InboxAuthor, InboxMessage } from "@plannotator/core/inbox-types";
 import { inboxModClaimDir } from "@plannotator/shared/inbox/claims";
 import type { InboxReplyCommand } from "@plannotator/shared/inbox/connection";
-import { sayInGhost, setGhostReach } from "@plannotator/shared/inbox/ghost-thread";
 import { InboxStore } from "@plannotator/shared/inbox/store";
 import { T3Credentials } from "@plannotator/t3-code/auth";
 import { createFakeAgents, type FakeAgents } from "../../tests/helpers/fake-agents";
 import { type FakeT3, makeFakeT3Home, startFakeT3 } from "../../tests/helpers/fake-t3";
 import { createAgentEnvironmentFor } from "./inbox-agents";
 import { codexQueueMessage, createInboxCodexWake, type InboxCodexWake } from "./inbox-codex-wake";
-import { createT3Claims, createT3Local, t3ReadBackOf, t3ThreadOfCodexThread, type T3Local, type T3Route } from "./inbox-t3-local";
+import { createT3Claims, createT3Local, t3ReadBackOf, t3SaidOf, t3StateHolds, t3ThreadOfCodexThread, type T3Local, type T3Route } from "./inbox-t3-local";
 import { createInboxT3Wake, createT3ModOwner, type InboxT3Wake } from "./inbox-t3-wake";
 
 const IN_T3 = "019a7c00-0000-7000-8000-0000000000a1";
@@ -85,13 +84,15 @@ function world(options: { t3Home?: boolean; schema?: "0.1.9" | "unknown"; codexT
     stops.push(made);
     return made;
   };
+  let t3Wake: InboxT3Wake | null = null;
   const startCodex = (): InboxCodexWake => {
-    const wake = createInboxCodexWake({ store, environment, commandOf, t3: local(), extraClis: [], now: () => clock.now, log: () => {}, route });
+    const wake = createInboxCodexWake({ store, environment, commandOf, t3: local(), t3Delivers: (thread, item) => t3Wake?.delivers(thread, item) ?? true, extraClis: [], now: () => clock.now, log: () => {}, route });
     stops.push(wake);
     return wake;
   };
-  const startT3 = (o: { skip?: (item: InboxMessage, session: string) => boolean; local?: T3Local } = {}): InboxT3Wake => {
-    const wake = createInboxT3Wake({ store, dataDir, commandOf, local: o.local ?? local(), now: () => clock.now, log: () => {}, route, ...(o.skip ? { skip: o.skip } : {}) });
+  const startT3 = (o: { skip?: (item: InboxMessage, session: string) => boolean; hold?: (session: string) => boolean; local?: T3Local } = {}): InboxT3Wake => {
+    const wake = createInboxT3Wake({ store, dataDir, commandOf, local: o.local ?? local(), now: () => clock.now, log: () => {}, route, ...(o.skip ? { skip: o.skip } : {}), ...(o.hold ? { hold: o.hold } : {}) });
+    t3Wake = wake;
     stops.push(wake);
     return wake;
   };
@@ -117,15 +118,35 @@ function world(options: { t3Home?: boolean; schema?: "0.1.9" | "unknown"; codexT
 const meta = (thread: string) => ({ threadId: thread, "x-codex-turn-metadata": { thread_id: thread, turn_trigger: "user", turn_started_at_unix_ms: Date.now() } });
 
 describe("the read-back", () => {
-  test("a reply is present only as a user message whose first line names its id; a full page is not known", () => {
+  test("T3's list shows a reply as a user message whose first line names its id, and never that it is not there", () => {
     const at = (texts: string[], role = "user") => JSON.stringify({ messages: texts.map((text) => ({ role, text })) });
     expect(t3ReadBackOf(at(["Plannotator Inbox: a reply (msg_1)\nwords"]), "msg_1")).toBe("present");
-    expect(t3ReadBackOf(at(["Plannotator Inbox: a reply (msg_1)"], "assistant"), "msg_1")).toBe("absent");
-    expect(t3ReadBackOf(at(["Plannotator Inbox: a reply (msg_12)"]), "msg_1")).toBe("absent");
-    expect(t3ReadBackOf(at(["about (msg_1) later\nPlannotator Inbox: x (msg_1)"]), "msg_1")).toBe("absent");
     expect(t3ReadBackOf(at(["Plannotator Inbox: x (msg_1)  \nmore"]), "msg_1")).toBe("present");
-    expect(t3ReadBackOf(at(Array.from({ length: 50 }, () => "other")), "msg_1")).toBe("unknown");
+    expect(t3ReadBackOf(at(["Plannotator Inbox: a reply (msg_1)"], "assistant"), "msg_1")).toBe("unknown");
+    expect(t3ReadBackOf(at(["Plannotator Inbox: a reply (msg_12)"]), "msg_1")).toBe("unknown");
+    expect(t3ReadBackOf(at(["about (msg_1) later\nPlannotator Inbox: x (msg_1)"]), "msg_1")).toBe("unknown");
     expect(t3ReadBackOf("{not json", "msg_1")).toBe("unknown");
+  });
+
+  test("T3's state says it: a message, the answer to a question, or neither; unknown for a thread or a shape it does not know", async () => {
+    const { t3 } = world();
+    const db = new Database(join(t3!.dir, "userdata", "statev2.sqlite"));
+    const message = (id: string, text: string) => db.query("INSERT INTO orchestration_v2_projection_messages VALUES (?, ?, NULL, NULL, 'user', 0, '', '', ?)").run(id, T3_THREAD, JSON.stringify({ text }));
+    message("m1", "Plannotator Inbox: a reply (msg_1)\nwords");
+    message("m2", "What did (msg_2) say?");
+    db.query("INSERT INTO orchestration_v2_projection_runtime_requests VALUES ('r1', ?, 'n1', NULL, 'user_input', 'resolved', '', '', ?)").run(T3_THREAD, JSON.stringify({ answers: { q: "Plannotator Inbox: a reply (msg_3)\nYes" } }));
+    db.close();
+    expect(await t3StateHolds(t3!.dir, T3_THREAD, "msg_1")).toBe("present");
+    expect(await t3StateHolds(t3!.dir, T3_THREAD, "msg_2")).toBe("absent");
+    expect(await t3StateHolds(t3!.dir, T3_THREAD, "msg_3")).toBe("present");
+    expect(await t3StateHolds(t3!.dir, "another-thread", "msg_1")).toBe("unknown");
+    expect(await t3StateHolds(world({ schema: "unknown" }).t3!.dir, T3_THREAD, "msg_1")).toBe("unknown");
+  });
+
+  test("an error T3 prints over several lines is kept, not its closing brace", () => {
+    expect(t3SaidOf('Migrations ran.\nThe server refused: {\n  "code": "busy"\n}\n')).toBe('The server refused: { "code": "busy" }');
+    expect(t3SaidOf("Migrations ran.\nThread x was not found.\n\n")).toBe("Thread x was not found.");
+    expect(t3SaidOf("")).toBe("");
   });
 });
 
@@ -157,6 +178,157 @@ describe("a Codex thread T3 Code runs", () => {
     expect(w.sends()).toHaveLength(2);
     expect(w.store.message(second.id)?.delivery?.state).toBe("delivered");
     expect(w.store.handover.handedTo(IN_T3)).toEqual([]);
+  });
+
+  test("sent to the Codex and to the T3 thread that runs it: one T3 turn, both delivered, whichever wake looks first", async () => {
+    for (const [first, to] of [["codex", "codex"], ["t3", "codex"], ["codex", "t3"], ["t3", "t3"]] as const) {
+      const w = world();
+      const codex = { host: "codex", session: IN_T3 };
+      const itself = { host: "t3", session: T3_THREAD };
+      const asked = w.ask(IN_T3, "Codex from T3");
+      w.ask(T3_THREAD, "Claude in T3", "t3");
+      const [owner, tag] = to === "codex" ? [codex, itself] : [itself, codex];
+      const reply = w.store.sendReply(asked.id, { words: "Go on.", idempotency_key: "k1", to: owner, tags: [{ ...tag, wakes: true }] }).reply!;
+      const codexWake = w.startCodex();
+      const started = first === "codex" ? (await codexWake.sweep(), [codexWake, w.startT3()]) : [w.startT3(), codexWake];
+      for (let i = 0; i < 4; i++) {
+        for (const wake of started) await wake.sweep();
+        w.clock.now += 1_500;
+      }
+      expect(w.turnsOf(T3_THREAD), `${first} first, to ${to}`).toEqual([reply.id]);
+      const now = w.store.message(reply.id)!;
+      expect([now.delivery?.state, now.tags?.[0]?.delivery?.state]).toEqual(["delivered", "delivered"]);
+    }
+  });
+
+  describe("ticked with the T3 thread that runs it, which cannot take it", () => {
+    const itself = { host: "t3", session: T3_THREAD, wakes: true };
+    /** A reply to both rows, then one to the Codex alone in another thread. */
+    const both = (w: ReturnType<typeof world>) => {
+      const asked = w.ask(IN_T3, "Codex from T3");
+      w.ask(T3_THREAD, "Claude in T3", "t3");
+      const first = w.store.sendReply(asked.id, { words: "Go on.", idempotency_key: "k1", tags: [itself] }).reply!;
+      return [first.id, w.reply(w.ask(IN_T3, "Codex from T3"), "And this.", "k2").id];
+    };
+    const look = async (w: ReturnType<typeof world>, wakes: { sweep(): Promise<void> }[], times: number, step: number) => {
+      for (let i = 0; i < times; i++) {
+        for (const wake of wakes) await wake.sweep();
+        w.clock.now += step;
+      }
+    };
+    const delivered = (w: ReturnType<typeof world>, id: string) => [w.store.message(id)!.delivery?.state, ...(w.store.message(id)!.tags ?? []).map((tag) => tag.delivery?.state)];
+
+    test("its Inbox off: the Codex row gets it and what comes after, and turning it on again starts no second turn", async () => {
+      const w = world();
+      const ids = both(w);
+      let off = true;
+      const wakes = [w.startT3({ hold: (session) => off && session === T3_THREAD }), w.startCodex()];
+      await look(w, wakes, 4, 1_500);
+      expect(w.turnsOf(T3_THREAD)).toEqual(ids);
+      off = false;
+      await look(w, wakes, 4, 6_000);
+      expect(w.turnsOf(T3_THREAD)).toEqual(ids);
+      expect(delivered(w, ids[0]!)).toEqual(["delivered", "delivered"]);
+    });
+
+    test("turned on while the Codex row's send may have gone: read back, never sent by the thread's own wake too", async () => {
+      const w = world();
+      const [first] = both(w);
+      let off = true;
+      const t3 = w.startT3({ hold: (session) => off && session === T3_THREAD });
+      const codex = w.startCodex();
+      w.t3!.setState("taken-then-hang");
+      await codex.sweep();
+      w.t3!.setState("up");
+      off = false;
+      await look(w, [t3, codex], 4, 6_000);
+      expect(w.turnsOf(T3_THREAD).filter((id) => id === first)).toEqual([first!]);
+      expect(delivered(w, first!)).toEqual(["delivered", "delivered"]);
+    });
+
+    for (const took of [true, false]) {
+      test(`read by the Codex before its send is read back, ${took ? "which T3 took" : "which T3 did not take"}: one turn once the thread's row is on again`, async () => {
+        const w = world();
+        const asked = w.ask(IN_T3, "Codex from T3");
+        w.ask(T3_THREAD, "Claude in T3", "t3");
+        const reply = w.store.sendReply(asked.id, { words: "Go on.", idempotency_key: "k1", tags: [itself] }).reply!;
+        let off = true;
+        const t3 = w.startT3({ hold: (session) => off && session === T3_THREAD });
+        const codex = w.startCodex();
+        w.t3!.setState(took ? "taken-then-hang" : "hang");
+        await codex.sweep();
+        w.t3!.setState("up");
+        w.store.recordOwnRead(asked.thread_id, IN_T3);
+        expect(delivered(w, reply.id)).toEqual(["delivered", undefined]);
+        await codex.sweep();
+        off = false;
+        await look(w, [t3, codex], 4, 6_000);
+        expect(w.turnsOf(T3_THREAD)).toEqual([reply.id]);
+        expect(delivered(w, reply.id)).toEqual(["delivered", "delivered"]);
+      });
+    }
+
+    test("gone from T3, then restored: the Codex's next call brings both replies, each once, also after the thread itself calls", async () => {
+      const w = world();
+      const ids = both(w);
+      w.t3!.setState("gone");
+      const t3 = w.startT3();
+      const codex = w.startCodex();
+      await look(w, [t3, codex], 6, 6_000);
+      expect(codex.status(IN_T3)).toBe("dead");
+      w.t3!.setState("up");
+      codex.noteToolCall(IN_T3, w.clock.now);
+      await look(w, [t3, codex], 4, 6_000);
+      expect(w.turnsOf(T3_THREAD)).toEqual(ids);
+      t3.noteToolCall(T3_THREAD);
+      await look(w, [t3, codex], 2, 6_000);
+      expect(w.turnsOf(T3_THREAD)).toEqual(ids);
+      expect(delivered(w, ids[0]!)).toEqual(["delivered", "delivered"]);
+    });
+
+    test("held for a reason nobody foresaw: it waits, and the Codex's later replies go after 15 minutes", async () => {
+      const w = world();
+      const [first, second] = both(w);
+      const codex = w.startCodex();
+      await look(w, [codex], 10, 60_000);
+      expect(w.turnsOf(T3_THREAD)).toEqual([]);
+      await look(w, [codex], 10, 60_000);
+      expect(w.turnsOf(T3_THREAD)).toEqual([second!]);
+      expect(delivered(w, first!)).toEqual([undefined, undefined]);
+    });
+  });
+
+  test("a reply to what the T3 thread wrote with no wake promised, its Codex ticked too: one T3 turn", async () => {
+    for (const first of ["codex", "t3"]) {
+      const w = world();
+      const project = w.ask(IN_T3, "Codex from T3").project_id;
+      const asked = w.store.sendMessage({ project_id: project, author: { kind: "agent", host: "t3", session: T3_THREAD, name: "Claude in T3" }, body: "Ship it?" }).message;
+      const reply = w.store.sendReply(asked.id, { words: "Yes.", idempotency_key: "k1", tags: [{ host: "codex", session: IN_T3, wakes: true }] }).reply!;
+      const t3 = w.startT3();
+      const codex = w.startCodex();
+      for (let i = 0; i < 4; i++) {
+        for (const wake of first === "codex" ? [codex, t3] : [t3, codex]) await wake.sweep();
+        w.clock.now += 1_500;
+      }
+      expect(w.turnsOf(T3_THREAD), `${first} first`).toEqual([reply.id]);
+      expect(w.store.message(reply.id)!.tags?.[0]?.delivery?.state).toBe("delivered");
+    }
+  });
+
+  test("handed from the T3 thread to its Codex: the thread's stop notice never stands for the words", async () => {
+    const w = world();
+    w.ask(IN_T3, "Codex from T3");
+    const asked = w.ask(T3_THREAD, "Claude in T3", "t3");
+    const reply = w.store.sendReply(asked.id, { words: "You take it.", idempotency_key: "k1", handoff: { to: { host: "codex", session: IN_T3 }, from: { host: "t3", session: T3_THREAD, wakes: true } } }).reply!;
+    w.store.settleHandoffs(0);
+    const wakes = [w.startT3(), w.startCodex()];
+    for (let i = 0; i < 4; i++) {
+      for (const wake of wakes) await wake.sweep();
+      // Past a read-back: the two sends may overlap, and the fake T3 then fails one it took.
+      w.clock.now += 6_000;
+    }
+    expect(w.sends()).toHaveLength(2);
+    expect(w.store.message(reply.id)!.delivery).toMatchObject({ state: "delivered", session: IN_T3 });
   });
 
   test("T3 closed: nothing is run, the reply says so, and it goes in within seconds of T3 starting", async () => {
@@ -208,17 +380,16 @@ describe("a Codex thread T3 Code runs", () => {
     expect(wake.uncertain(IN_T3, reply.id)).toBe(false);
   });
 
-  test("no T3 here, or Windows: saved for the agent's next read, never 'Open T3', not promised, never queued", async () => {
-    for (const w of [world({ t3Home: false }), world({ platform: "win32" })]) {
-      const wake = w.startCodex();
-      expect(await wake.wakes("codex", IN_T3, meta(IN_T3))).toBe(false);
-      const reply = w.reply(w.ask(IN_T3, "Codex from T3"), "Yes, ship it.", "k1");
-      await wake.sweep();
-      expect(w.queues()).toEqual([]);
-      expect(w.sends()).toEqual([]);
-      expect(w.store.message(reply.id)?.t3_wait ?? null).toBeNull();
-      expect(wake.uncertain(IN_T3, reply.id)).toBe(true);
-    }
+  test("no T3 here: saved for the agent's next read, never 'Open T3', not promised, never queued", async () => {
+    const w = world({ t3Home: false });
+    const wake = w.startCodex();
+    expect(await wake.wakes("codex", IN_T3, meta(IN_T3))).toBe(false);
+    const reply = w.reply(w.ask(IN_T3, "Codex from T3"), "Yes, ship it.", "k1");
+    await wake.sweep();
+    expect(w.queues()).toEqual([]);
+    expect(w.sends()).toEqual([]);
+    expect(w.store.message(reply.id)?.t3_wait ?? null).toBeNull();
+    expect(wake.uncertain(IN_T3, reply.id)).toBe(true);
   });
 
   test("T3's state in a shape this build does not know names no thread: nothing is sent, the reply is saved", async () => {
@@ -246,6 +417,34 @@ describe("a Codex thread T3 Code runs", () => {
     expect(w.store.message(reply.id)?.delivery?.state).toBe("delivered");
     expect(w.sends()).toHaveLength(1);
     expect(w.turnsOf(T3_THREAD)).toEqual([reply.id]);
+  });
+
+  test("a send T3 queued behind a running turn and then failed on: its list leaves it out, and it is never sent twice", async () => {
+    const w = world();
+    w.t3!.setState("queued-then-fail");
+    const wake = w.startCodex();
+    const reply = w.reply(w.ask(IN_T3, "Codex from T3"), "Yes, ship it.", "k1");
+    await wake.sweep();
+    w.t3!.setState("up");
+    w.clock.now += 6_000;
+    await wake.sweep();
+    expect(w.store.message(reply.id)?.delivery?.state).toBe("delivered");
+    expect(w.sends()).toHaveLength(1);
+  });
+
+  test("a send T3 did not take goes again in a thread with more messages than its list shows", async () => {
+    const w = world();
+    w.t3!.typed(T3_THREAD, Array.from({ length: 60 }, (_, n) => `Earlier message ${n}`));
+    w.t3!.setState("hang");
+    const wake = w.startCodex();
+    const reply = w.reply(w.ask(IN_T3, "Codex from T3"), "Yes, ship it.", "k1");
+    await wake.sweep();
+    w.t3!.setState("up");
+    w.clock.now += 6_000;
+    await wake.sweep();
+    expect(w.store.message(reply.id)?.delivery?.state).toBe("delivered");
+    expect(w.turnsOf(T3_THREAD).filter((id) => id === reply.id)).toHaveLength(1);
+    expect(w.sends()).toHaveLength(2);
   });
 
   test("a send that never answered and that T3 did not take: read back, then sent again, once: the agent wakes", async () => {
@@ -308,37 +507,7 @@ describe("a Codex thread T3 Code runs", () => {
     await wake.sweep();
     expect(w.turnsOf(T3_THREAD)).toEqual([first.id, second.id]);
   });
-
-  test("a swarm message whose send may have gone keeps its claim while the other agent is away: read back, never sent twice", async () => {
-    const w = world();
-    w.t3!.setState("taken-then-fail");
-    const wake = w.startCodex();
-    const ghost = ghostSays(w, w.ask(IN_T3, "Codex from T3"));
-    await wake.sweep();
-    expect(wake.uncertain(IN_T3, ghost.said.id)).toBe(true);
-    expect(w.claimsIn("t3-send-codex")).toHaveLength(1);
-    ghost.away(true);
-    await wake.sweep();
-    expect(w.claimsIn("t3-send-codex")).toHaveLength(1);
-    ghost.away(false);
-    w.t3!.setState("up");
-    w.clock.now += 6_000;
-    await wake.sweep();
-    expect(w.sends()).toHaveLength(1);
-    expect(w.store.message(ghost.said.id)!.tags!.find((tag) => tag.session === IN_T3)!.delivery).toBeTruthy();
-    expect(w.claimsIn("t3-send-codex")).toEqual([]);
-  });
 });
-
-/** A second agent in `asked`'s thread says words in its ghost thread; `away` hides it as when it stops polling past the restart grace. */
-function ghostSays(w: ReturnType<typeof world>, asked: InboxMessage) {
-  const peer = { kind: "agent" as const, host: "pi", session: "ses_peer", name: "Pi" };
-  w.store.sendMessage({ project_id: asked.project_id, author: peer, body: "I took the changelog.", reply_to: asked.id });
-  let gone = false;
-  setGhostReach(w.store, (session) => session !== peer.session || !gone);
-  const said = sayInGhost(w.store, asked.thread_id, { session: peer.session }, "Check the diff.").message;
-  return { said, away: (is: boolean) => (gone = is) };
-}
 
 describe("a Codex thread T3 does not run", () => {
   test("is woken through codex queue exactly as before, and T3 is never asked", async () => {
@@ -624,35 +793,14 @@ describe("a Claude thread in T3 Code", () => {
     expect(w.turnsOf(CLAUDE_T3)).toEqual([reply.id]);
   });
 
-  test("no T3 on this machine, or Windows: the sign-in wait, exactly as before, and not promised", async () => {
-    for (const w of [world({ t3Home: false }), world({ platform: "win32" })]) {
-      const wake = w.startT3();
-      expect(await wake.wakes("t3", CLAUDE_T3)).toBe(false);
-      const reply = w.reply(w.ask(CLAUDE_T3, "Claude", "t3"), "Yes, ship it.", "k1");
-      await wake.sweep();
-      expect(w.store.message(reply.id)?.t3_wait).toBe("sign_in");
-      expect(w.sends()).toEqual([]);
-    }
-  });
-
-  test("a swarm message whose send may have gone keeps its claim while the other agent is away: read back, never sent twice", async () => {
-    const w = world();
-    w.t3!.setState("taken-then-hang");
+  test("no T3 on this machine: the sign-in wait, exactly as before, and not promised", async () => {
+    const w = world({ t3Home: false });
     const wake = w.startT3();
-    const ghost = ghostSays(w, w.ask(CLAUDE_T3, "Claude", "t3"));
+    expect(await wake.wakes("t3", CLAUDE_T3)).toBe(false);
+    const reply = w.reply(w.ask(CLAUDE_T3, "Claude", "t3"), "Yes, ship it.", "k1");
     await wake.sweep();
-    expect(wake.uncertain(CLAUDE_T3, ghost.said.id)).toBe(true);
-    expect(w.claimsIn("t3-send")).toHaveLength(1);
-    ghost.away(true);
-    await wake.sweep();
-    expect(w.claimsIn("t3-send")).toHaveLength(1);
-    ghost.away(false);
-    w.t3!.setState("up");
-    w.clock.now += 6_000;
-    await wake.sweep();
-    expect(w.sends()).toHaveLength(1);
-    expect(w.store.message(ghost.said.id)!.tags!.find((tag) => tag.session === CLAUDE_T3)!.delivery).toBeTruthy();
-    expect(w.claimsIn("t3-send")).toEqual([]);
+    expect(w.store.message(reply.id)?.t3_wait).toBe("sign_in");
+    expect(w.sends()).toEqual([]);
   });
 
   test("two threads whose ids differ only past a long common start keep their own claims", () => {

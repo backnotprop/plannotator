@@ -34,6 +34,7 @@
  * `bunx playwright test -c tests/e2e/playwright.config.ts inbox-launch-pi.spec.ts`.
  */
 import { expect, test, type Browser, type BrowserContext, type Page } from './inbox-test';
+import { expectWorking } from './working-thread';
 import { spawn, spawnSync, type ChildProcess } from 'node:child_process';
 import { existsSync, mkdirSync, readFileSync, realpathSync, writeFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
@@ -78,7 +79,8 @@ async function newPage(browser: Browser): Promise<void> {
   const context = await browser.newContext({ viewport: WIDE, deviceScaleFactor: 1, colorScheme: 'light' });
   await context.grantPermissions(['clipboard-read', 'clipboard-write'], { origin: new URL(world.url).origin });
   const page = await context.newPage();
-  page.on('pageerror', (error) => world.errors.push(error.message));
+  // WebKit reports what a reload cuts off as these two: not an error of the page.
+  page.on('pageerror', (error) => void (/due to access control checks|^Importing a module script failed/.test(error.message) || world.errors.push(error.message)));
   world.context = context;
   world.page = page;
 }
@@ -209,7 +211,7 @@ test('the journey: the Pi row, one RPC process per session, Working → answered
   expect(start.inboxTool).toBe('1');
   expect(start.env.filter((name) => name.startsWith('PLANNOTATOR_'))).toEqual(['PLANNOTATOR_DATA_DIR', 'PLANNOTATOR_INBOX_TOOL']);
 
-  await expect(p.locator('[data-work-strip] .ib-work-current')).toBeVisible({ timeout: 20_000 });
+  await expectWorking(page);
   // While the Inbox's process runs the session, no attach command: a second Pi on it would write the same file.
   const running = await menuItems(page);
   expect(running).toContain('Stop Pi');
@@ -331,7 +333,7 @@ test('Stop, then Copy attach command: the Terminal\'s Pi takes the replies throu
   try {
     await launch(page, 'Profile the startup.');
     const p = pane(page);
-    await expect(p.locator('[data-work-strip]')).toBeVisible({ timeout: 20_000 });
+    await expectWorking(page);
     const start = fake.starts().at(-1)!;
     const session = start.argv[3]!;
     const ours = () => fake.starts().filter((call) => call.argv[3] === session);

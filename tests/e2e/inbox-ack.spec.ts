@@ -70,6 +70,8 @@ const strip = (page: Page) => page.locator('section.ib-pane [data-react-strip] b
 
 /** By keyboard: focus the newest message's face, Enter, then Enter on the 👍 it lands on. */
 async function looksGoodByKeys(page: Page): Promise<void> {
+  // A person gets there by key, and the focus the window places after an address change yields to a key.
+  await page.keyboard.press('Shift');
   await face(page).focus();
   await page.keyboard.press('Enter');
   await expect(strip(page).first()).toBeFocused();
@@ -155,6 +157,8 @@ test('the foot is Reply alone, with no 👍 or New message button; Tab from the 
   await expect(face(page)).toBeFocused();
   await expect(face(page)).toHaveAccessibleName('React');
   await expect(face(page)).toHaveAttribute('aria-expanded', 'false');
+  // The face fades in over 120 ms once focused; read it when that fade has ended.
+  await face(page).evaluate((el) => Promise.all(el.getAnimations().map((motion) => motion.finished)));
   expect(await face(page).evaluate((el) => [getComputedStyle(el).outlineStyle, getComputedStyle(el).opacity])).toEqual(['solid', '1']);
   await face(page).blur();
   await page.mouse.move(0, 0);
@@ -167,7 +171,7 @@ test('the foot is Reply alone, with no 👍 or New message button; Tab from the 
   await shot(page, '02-open-question');
 });
 
-test('by keyboard: the face, Enter, Enter on 👍: the line and no toast, focus back on the face, nothing sent yet; the row moves to Quiet', async () => {
+test('by keyboard: the face, Enter, Enter on 👍: the line and no toast, focus back on the face, nothing sent yet; the row reads as quiet', async () => {
   const { page, threads, claude } = world;
   await page.goto(`${world.url}#thread=${threads.merged}`);
   await looksGoodByKeys(page);
@@ -186,10 +190,8 @@ test('by keyboard: the face, Enter, Enter on 👍: the line and no toast, focus 
   expect((thread.messages as { author: { kind: string } }[]).map((m) => m.author.kind)).toEqual(['agent']);
 
   await page.locator('section.ib-pane [aria-label="Close the thread"]').click();
-  const band = page.locator('[data-section-id="quiet"] .ib-band');
-  await expect(band).toBeVisible();
-  if ((await band.getAttribute('aria-expanded')) !== 'true') await band.click();
-  const quietRow = page.locator(`[data-section-id="quiet"] [data-row="${threads.merged}"]`);
+  const quietRow = page.locator(`.ib-lbody [data-row="${threads.merged}"]`);
+  await expect(quietRow.locator('[data-thread-id]')).toHaveAttribute('data-section', 'quiet');
   await expect(quietRow).toBeVisible();
   await expect(quietRow).not.toContainText('Looks good');
   await shot(page, '04-row-looks-good', ['light']);

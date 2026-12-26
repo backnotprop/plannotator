@@ -20,6 +20,8 @@ import { createAgentEnvironmentFor } from "./inbox-agents";
 import { createInboxCodexWake } from "./inbox-codex-wake";
 import { createInboxLaunch } from "./inbox-launch";
 import { createBoatLanding, launchBoatWork } from "./inbox-launch-boat-work";
+import { BOAT_KEY_REFUSED, BOAT_NO_CREDIT } from "./inbox-launch-boat";
+import { CODEX_SIGNED_OUT_ON_BOAT } from "./inbox-launch-codex";
 import { BOAT_NOT_LINKED_START, BOAT_OTHER_ACCOUNT, boatJournalFile, linkedLaunchBoat } from "./inbox-launch-boat-linked";
 
 // Real git and real processes, many of them, on a busy runner.
@@ -38,7 +40,7 @@ async function until<T>(what: string, check: () => T | null | undefined | false 
   }
 }
 
-async function setup(options: { key?: () => string | null; full?: () => boolean; other?: string } = {}) {
+async function setup(options: { key?: () => string | null; full?: () => boolean; other?: string; isLinked?: () => boolean; refuses?: () => { status: number; code: string } | null } = {}) {
   const root = realpathSync(mkdtempSync(join(tmpdir(), "launch-boat-linked-")));
   cleanup.push(() => rmSync(root, { recursive: true, force: true }));
   const [home, dataDir, folder] = ["home", "data", "project"].map((name) => join(root, name)) as [string, string, string];
@@ -54,8 +56,12 @@ async function setup(options: { key?: () => string | null; full?: () => boolean;
   const boat = await fakeBoat({ path: `${fake.bin}:/usr/bin:/bin` });
   cleanup.push(boat.stop);
   const creates: string[] = [];
+  const auths: string[] = [];
   const fetch = async (url: string, init: RequestInit) => {
     const auth = (init.headers as Record<string, string>).Authorization ?? "";
+    auths.push(auth);
+    const no = options.refuses?.();
+    if (no) return Response.json({ ok: false, code: no.code, message: `refused ${no.status}` }, { status: no.status });
     if (init.method === "POST" && url.endsWith("/sandboxes")) {
       creates.push(auth);
       // boat's limits: no starts now, ask again in a second.
@@ -90,8 +96,12 @@ async function setup(options: { key?: () => string | null; full?: () => boolean;
     selfCommand: ["plannotator"],
     now: () => Date.now() + clock.ahead,
     boat: linked.boat,
-    boatLinked: () => true,
+    boatLinked: options.isLinked ?? (() => true),
     boatSeating: linked.seating,
+    lookAgain: (started) => {
+      if (started) wake.startedAgain(started);
+      void wake.sweep();
+    },
   });
   cleanup.push(() => launch.stop());
   const wake = createInboxCodexWake({
@@ -114,8 +124,108 @@ async function setup(options: { key?: () => string | null; full?: () => boolean;
     return first;
   };
   const said = (words: string) => until(`the turn "${words}"`, () => (look(), fake.turnTexts().some((t) => t.includes(words))), 15_000);
-  return { boat, fake, launch, linked, fetch, dataDir, clock, creates, start, said, look, store };
+  /** Its machine fell asleep and the agent with it; then the person writes `words`, and the start for them fails. */
+  const failsFor = async (first: { id: string }, words: string) => {
+    t.boat.sleepLost([...boat.machines.keys()][0]!);
+    await Bun.sleep(300);
+    clock.ahead += 5 * 60_000;
+    store.sendReply(first.id, { words, idempotency_key: `k${++n}` });
+    return until("the failed start", async () => {
+      look();
+      const line = await launch.runOf(first.id);
+      return line?.state === "failed" ? line : null;
+    });
+  };
+  const t = { boat, fake, launch, linked, fetch, dataDir, clock, creates, auths, start, said, look, store, failsFor };
+  return t;
 }
+
+// Each try woke a paid machine about once an hour, for as long as the message waited.
+test("Codex is signed out there: the message is not tried by the clock again, also after a boat start's longest pause; the next message starts it", async () => {
+  const t = await setup();
+  const first = await t.start("First FIRST2");
+  await t.said(first.body);
+  t.fake.set({ login: "none" });
+  const line = await t.failsFor(first, "Still there WAITS1");
+  expect(line.cause).toBe(CODEX_SIGNED_OUT_ON_BOAT);
+  await Bun.sleep(500);
+  const before = t.auths.length;
+  for (let i = 0; i < 4; i++) {
+    t.clock.ahead += 2 * 60 * 60_000;
+    for (let j = 0; j < 10; j++) t.look(), await Bun.sleep(30);
+  }
+  expect(t.auths.length).toBe(before);
+  t.fake.set({});
+  t.store.sendReply(first.id, { words: "Again AGAIN1", idempotency_key: "again" });
+  await t.said("AGAIN1");
+  expect(t.fake.turnTexts().filter((text) => text.includes("WAITS1"))).toHaveLength(1);
+}, 60_000);
+
+test("boat unlinked: nothing uses the old key, no clock tries it, and linked again what waits goes in at once", async () => {
+  let key: string | null = "boat_first_key";
+  const t = await setup({ key: () => key, isLinked: () => key !== null });
+  const first = await t.start("First FIRST3");
+  await t.said(first.body);
+  key = null;
+  t.linked.unlinked();
+  const used = t.auths.length;
+  expect((await t.failsFor(first, "Still there WAITS2")).cause).toContain(BOAT_NOT_LINKED_START);
+  t.clock.ahead += 3 * 60 * 60_000;
+  for (let j = 0; j < 20; j++) t.look(), await Bun.sleep(30);
+  expect(t.auths.length).toBe(used);
+  key = "boat_renewed_key";
+  t.launch.boatLinkedNow();
+  await t.said("WAITS2");
+  expect(t.auths.slice(used).filter((auth) => auth.endsWith("boat_first_key"))).toEqual([]);
+}, 60_000);
+
+// One failed read of the key counted as an unlink: every agent on boat was cut, and none started again by itself.
+test("the key can't be read while an agent works: that agent goes on, one that has its key starts again, and a new one works once it can be", async () => {
+  let locked = false;
+  const t = await setup({
+    key: () => {
+      if (locked) throw new Error("The Keychain is locked.");
+      return "boat_first_key";
+    },
+  });
+  const first = await t.start("First LOCK1");
+  await t.said(first.body);
+  const other = await t.start("Other LOCK2");
+  await t.said(other.body);
+  locked = true;
+  const third = await t.start("Third LOCK3");
+  const line = await until("the failed line", async () => t.launch.runOf(third.id).then((run) => (run?.state === "failed" ? run : null)));
+  expect(line.cause).toContain("The Keychain is locked");
+  t.store.sendReply(other.id, { words: "Go on LOCK4", idempotency_key: "lock-4" });
+  await t.said("LOCK4");
+  t.boat.sleepLost([...t.boat.machines.keys()][0]!);
+  await Bun.sleep(300);
+  t.clock.ahead += 5 * 60_000;
+  t.store.sendReply(first.id, { words: "And you LOCK5", idempotency_key: "lock-5" });
+  await t.said("LOCK5");
+}, 60_000);
+
+test("boat refuses the key or the credit: the message that waits goes in by itself once boat takes them again", async () => {
+  for (const { status, code, words } of [
+    { status: 401, code: "unauthorized", words: BOAT_KEY_REFUSED },
+    { status: 402, code: "billing_required", words: BOAT_NO_CREDIT },
+    // A member's cap in an organization: not known to be the credit, so boat's own words.
+    { status: 402, code: "team_member_cap_reached", words: "boat: refused 402." },
+  ]) {
+    let no: { status: number; code: string } | null = null;
+    const t = await setup({ refuses: () => no });
+    const first = await t.start(`First REFUSED-${code}`);
+    await t.said(first.body);
+    no = { status, code };
+    expect((await t.failsFor(first, `Waits PAID-${code}`)).cause).toBe(words);
+    // boat's own words stay in the start log.
+    expect(readFileSync(join(t.dataDir, "inbox", "launch", first.launch!.id, "start.log"), "utf8")).toContain(`refused ${status}`);
+    await Bun.sleep(500);
+    no = null;
+    t.clock.ahead += 5 * 60_000;
+    await t.said(`PAID-${code}`);
+  }
+}, 60_000);
 
 test("a start boat holds back reads as starting past the minute to connect, and answers once boat lets it through", async () => {
   let full = true;

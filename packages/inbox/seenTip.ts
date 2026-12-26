@@ -1,14 +1,15 @@
 /**
  * The window's side of a one-time tip that counts as shown only once it was seen (packages/shared/inbox/seen-tip.ts):
- * the message rail tip (thread/tickRailTip.ts) and the Sidebar tip (sidebarTip.ts). The page claims it with
- * `step: "hold"` under this tab's key, and says `step: "seen"` once the card was on screen `seenMs` in a visible,
- * focused page, or the person closed it with its own buttons or Escape. A card that goes unseen leaves the tip owed.
+ * the message rail tip (thread/tickRailTip.ts), the Sidebar tip (sidebarTip.ts) and the Refresh tip (app/refreshTip.ts).
+ * The page claims it with `step: "hold"` under this tab's key, and says `step: "seen"` once the card was on screen
+ * `seenMs` in a visible, focused page, or the person closed it with its own buttons or Escape. A card that goes unseen
+ * leaves the tip owed.
  */
 import { useEffect, useRef } from 'react';
 import type { InboxRevealClaimId } from './api';
 import { claimRevealOnce } from './reveal';
 
-export type SeenTipId = Extract<InboxRevealClaimId, 'rail_tip' | 'sidebar_tip'>;
+export type SeenTipId = Extract<InboxRevealClaimId, 'rail_tip' | 'sidebar_tip' | 'refresh_tip'>;
 
 /** This tab's key for a tip's claims, kept in sessionStorage so a reload of the tab keeps the hold it took as its own. */
 export function seenTipTabKey(storageKey: string, prefix: string): string {

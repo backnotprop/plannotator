@@ -490,7 +490,6 @@ describe("send_message's body teaches the Inbox-only Stopped / Holds up lines", 
   });
 
   test("it states the bare-negative rule the parser applies", () => {
-    expect(SEND_BODY_DESCRIPTION).toContain("never `Stopped: no`");
     expect(INBOX_QUESTIONS_HELP).toContain("never write `Stopped: no`");
     for (const value of ["no", "none", "n/a", "-"]) {
       expect(INBOX_QUESTIONS_HELP).toContain(`\`${value}\``);
@@ -554,7 +553,7 @@ describe("questions end to end: MCP send, window picks and Send, agent reads", (
     const agentTool = inboxAgentTool(inboxToolsWithoutStyle(parseInboxToolList({ tools: tools.tools })))!;
     const agentBody = (agentTool.inputSchema.properties as Record<string, { description: string }>).body!.description;
     expect(agentBody).toContain(INBOX_AGENT_FIELD_DESCRIPTIONS.send_message!.body!);
-    for (const part of [":::question-multi", ":::question-text", "Never add an Other choice", "`Stopped: <why>`", "never `Stopped: no`", "`Holds up: <work that waits while you go on>`", "Recommended:"]) expect(agentBody).toContain(part);
+    for (const part of [":::question-multi", ":::question-text", "`Stopped: <", "`Holds up: <", "`Shows: ![", "Recommended:", "`Decided: <"]) expect(agentBody).toContain(part);
     const [example] = parseInboxQuestionBlocks(agentBody);
     expect(example).toMatchObject({ stopped: null, holds_up: [] });
     expect(example!.parsed.choices.map((choice) => choice.recommended)).toEqual([false, true]);
@@ -801,7 +800,7 @@ describe("the window's routes: settings, restart, favicon", () => {
       expect(settings.mcp_url).toBe(`http://127.0.0.1:${server.port}/mcp`);
       expect(settings.port).toBe(server.port);
       // Nothing set: the defaults, on for the Claude Code mod, off on Pi, OpenCode and DeepSeek Harness.
-      expect(settings.inbox_tool).toEqual({ hosts: { "claude-code": true, pi: false, opencode: false, dsh: false, cline: false, openclaw: false, hermes: false }, env: null });
+      expect(settings.inbox_tool).toEqual({ hosts: { "claude-code": true, pi: false, opencode: false, dsh: false, cline: false, openclaw: false, hermes: false, amp: false }, env: null });
 
       const storage = await fetch(`http://127.0.0.1:${server.port}/api/inbox/settings/storage`);
       expect(storage.status).toBe(200);
@@ -868,7 +867,7 @@ describe("the window's routes: settings, restart, favicon", () => {
 
       const saved = await post(server, "/api/inbox/settings", { serverSession: server.serverSession, inbox_tool: { pi: true } });
       expect(saved.status).toBe(200);
-      expect((await saved.json()).inbox_tool.hosts).toEqual({ "claude-code": true, pi: true, opencode: false, dsh: false, cline: false, openclaw: false, hermes: false });
+      expect((await saved.json()).inbox_tool.hosts).toEqual({ "claude-code": true, pi: true, opencode: false, dsh: false, cline: false, openclaw: false, hermes: false, amp: false });
       await post(server, "/api/inbox/settings", { serverSession: server.serverSession, inbox_tool: { "claude-code": false } });
       // Each host keeps its own choice; an unset host keeps its default.
       expect(JSON.parse(readFileSync(join(dataDir, "config.json"), "utf8")).inboxTool).toEqual({ pi: true, "claude-code": false });

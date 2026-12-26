@@ -7,7 +7,7 @@ section: "Guides"
 ---
 
 > [!NOTE]
-> Open source asynchronous link sharing remains available for compatibility but is moving to deprecated support. [Workspaces](/workspaces/) is the primary direction for team sharing. No removal date has been announced.
+> Open source asynchronous link sharing remains available for compatibility but is moving to deprecated support. [Spaces](/workspaces/) is the primary direction for team sharing. No removal date has been announced.
 
 Plannotator can share plans and annotations with teammates via URL. Small markdown shares put compressed content in the URL fragment, so no backend stores the share payload. Larger markdown shares and raw HTML can use an encrypted short URL backed by the [paste service](/docs/guides/self-hosting/#3-deploy-the-paste-service).
 

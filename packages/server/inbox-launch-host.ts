@@ -24,7 +24,8 @@ import type { ChildInput } from "./child-input";
 import type { CloudFacts } from "./inbox-cloud-facts";
 import type { LaunchBoat } from "./inbox-launch-boat";
 import type { RunStepFeeds } from "./inbox-run-steps-feed";
-import { join } from "node:path";
+import { join, resolve } from "node:path";
+import { getDefaultPlannotatorDataDir } from "@plannotator/shared/data-dir";
 import type { INBOX_ORCA_HOST } from "@plannotator/core/inbox-launch-choice";
 import type { INBOX_T3_HOST, InboxCloudFacts, InboxLaunchAgent, InboxLaunchError, InboxLaunchHeld, InboxLaunchInner, InboxLaunchNotReady, InboxLaunchRecord, InboxMessage } from "@plannotator/core/inbox-types";
 import type { InboxRunHostState } from "@plannotator/core/inbox-run-line";
@@ -34,6 +35,7 @@ import { inboxDir } from "@plannotator/shared/inbox/schema";
 import type { InboxStore } from "@plannotator/shared/inbox/store";
 import { INBOX_UPLOADS_DIR } from "@plannotator/shared/inbox/uploads";
 import type { AgentEnvironment, AgentRunResult } from "./inbox-agents";
+import type { HostFactsSaid } from "./inbox-host-facts";
 import type { LaunchEnv } from "./inbox-launch-env";
 
 /**
@@ -53,9 +55,10 @@ export interface LaunchHostResult {
 /**
  * A turn's words, asked for at the moment the turn begins (a host that holds a hand-off until the running turn ends):
  * everything waiting by then goes in as one turn (approval "inbox-send-all"). `item` is the last item's id, `items` all of them. Null:
- * nothing is left to send (the person took it back meanwhile), so no turn starts.
+ * nothing is left to send (the person took it back meanwhile), so no turn starts. `without`: the words of the others, for
+ * an agent that has these already.
  */
-export type LaunchTurnText = () => { text: string; item: string; items?: string[] } | null;
+export type LaunchTurnText = () => { text: string; item: string; items?: string[]; without?: (had: readonly string[]) => string } | null;
 
 /**
  * What a host did with the Inbox's wake text for one of its sessions (`deliver`): it went in as a turn
@@ -134,6 +137,10 @@ export interface LaunchTurnError {
   noted?: boolean;
   /** The turn stopped on a usage limit of the plan this computer's agent is signed in to (`InboxRun.usage_limit`). */
   limit?: boolean;
+  /** With `limit`: when it ends, as the host heard it (ISO); null: not said. Absent: read from `text`. */
+  resets_at?: string | null;
+  /** The run line's words in place of "couldn't answer" (an agent signed out at its first turn), with no note. */
+  line?: string;
   /** Only then may a Claude plan refusal use the bridge's delivery in place of the prompt. */
   promptOutsideTail?: boolean;
   /**
@@ -276,6 +283,18 @@ export interface LaunchChild {
   kill(signal?: NodeJS.Signals): void;
 }
 
+const DATA_DIR_ARG_MS = 10_000;
+
+/** The Inbox's data dir for an agent it starts or a terminal runs; null when that agent finds it alone. Asked per launch on every list read, so the folders are looked at once per `DATA_DIR_ARG_MS`. */
+export function launchDataDirArg(ctx: Pick<LaunchHostContext, "dataDir" | "homeDir">): () => string | null {
+  let known: { arg: string | null; at: number } | null = null;
+  return () => {
+    const at = Date.now();
+    if (!known || at - known.at >= DATA_DIR_ARG_MS || at < known.at) known = { arg: resolve(ctx.dataDir) === resolve(getDefaultPlannotatorDataDir(ctx.homeDir)) ? null : ctx.dataDir, at };
+    return known.arg;
+  };
+}
+
 export interface LaunchHostContext {
   dataDir: string;
   homeDir: string;
@@ -308,6 +327,8 @@ export interface LaunchHostContext {
   steps?: RunStepFeeds;
   /** Codex said how full its plan is (`account/rateLimits/updated`), on this computer's login (inbox-plan-limits.ts). */
   codexLimits?: (params: unknown) => void;
+  /** What an agent's program said of its own session: model, effort, context (inbox-host-facts.ts). */
+  hostFacts?: (session: string, said: HostFactsSaid) => void;
   /** Where a launch with `boat` runs its process. Absent: no launch has it. */
   boat?: LaunchBoat;
   /** Keeps how full an agent's conversation is (inbox-cloud-facts.ts). */
@@ -349,9 +370,22 @@ export interface LaunchPermissionContext {
   displayFolder: (path: string) => string;
   /** The host's last word on a session (`sessions`, cached) and when it was read. */
   host: { stateOf: (ref: string | null) => InboxRunHostState | null; readAt: () => number };
+  /**
+   * Whether the launch's session is live and idle now, as the mod's bridge poll says: true when live and idle, false
+   * when live and busy, null when it cannot tell (not live, no bridge). An idle session is blocked on nothing, so a
+   * permission question whose hook still holds the lease (Claude Code resolved the prompt by a timeout, its own dialog
+   * or the turn moving on, and left the hook polling) is stale. Absent: the host has no such poll.
+   */
+  sessionIdle?: (launchId: string) => boolean | null;
+  /** When a subagent of the launch's session ended (ms), as its connection's list says; null while it goes on or is not known. */
+  subagentEndedAt?: (launchId: string, subagent: string) => number | null;
   onChange: () => void;
+  /** A session's turn is over and it can take its next one. */
+  turnOver?: () => void;
   now?: () => number;
   log?: (line: string) => void;
+  /** The person's rule lines, and how a command they allowed is added to them (inbox-permission-scope.ts). */
+  remembered?: { lines: () => readonly string[]; remember: (line: string) => void };
 }
 
 /** How a host's permission prompts reach the thread's card (questions written with inbox-launch-permission.ts). */
@@ -371,6 +405,7 @@ export interface LaunchHostPermissions {
   settledAfter?(launchId: string): number | null;
   /** An answer settled since a host read made at `readAt`: one more read says where the session is. */
   readDue?(readAt: number): boolean;
+  limitDue?(readAt: number): boolean;
   /** A deleted launch: nothing kept for it. */
   forget?(launchId: string): void;
 }
@@ -522,8 +557,8 @@ export interface LaunchHost {
   runsNow?(ref: string, session: string): Promise<boolean>;
   /** The session connected to the Inbox now; null when not. `polls` must rise whenever it shows new life (Stop waits for a higher count). */
   live(session: string, launch?: InboxLaunchRecord): LaunchLive | null;
-  /** For a host whose `live` can't tell `lastOutputAt`: when the launch's session last wrote anything (ms), and whether a call is open; null: can't tell (nothing found to read). */
-  output?(launch: InboxLaunchRecord, session: string): { at: number; callOpen: boolean } | null;
+  /** For a host whose `live` can't tell `lastOutputAt`: when the launch's session last wrote anything (ms), and, only when that was at or before `quietBefore` (it may be silent), whether a call is open; null: can't tell (nothing found to read). */
+  output?(launch: InboxLaunchRecord, session: string, quietBefore: number): { at: number; callOpen?: boolean } | null;
   /**
    * Whether `resume` can take a session this Inbox never started (one the person ran in a terminal): `session` is one
    * of this agent's own ids. A reply's Resume row (inbox-reply-launch.ts) is offered and taken only for such a host.
@@ -534,8 +569,10 @@ export interface LaunchHost {
    * Start a session that is not live again (a reply to it, Try again). `failure` when it did not take. `session`: it
    * goes on under that id now (Oh My Pi resumed a newer copy of the conversation), and the thread moves to it.
    * `notFull`: as `start`'s, the agent refused full permissions on this resume; the record says not full from then on.
+   * `lasting` (on boat): the same again until the person does something (signed out, no account), so no clock tries it.
+   * `lost` (on boat): its conversation was not found there, though its home may not be filled yet; `gone`: it is not there for sure.
    */
-  resume(launch: InboxLaunchRecord): Promise<LaunchHostResult & { failure: { code: "untrusted" | "failed"; text: string } | null; session?: string; notFull?: true }>;
+  resume(launch: InboxLaunchRecord): Promise<LaunchHostResult & { failure: { code: "untrusted" | "failed" | "lasting" | "lost" | "gone"; text: string } | null; session?: string; notFull?: true }>;
   stop(ref: string): Promise<LaunchHostResult>;
   /** Delete, after stop: the host forgets the session. */
   remove(ref: string): Promise<LaunchHostResult>;
@@ -564,6 +601,8 @@ export interface LaunchHost {
   processEnded?(ref: string): boolean;
   /** An earlier Inbox's exit cut a turn of the launch's session short: its next `resume` tells it to go on (ACP agents). */
   turnCut?(launch: InboxLaunchRecord): boolean;
+  /** Its last turn was cut short and nothing goes on with it by itself. */
+  turnLost?(launch: InboxLaunchRecord): boolean;
   /** Its permission transport, made once. */
   permissions(context: LaunchPermissionContext): LaunchHostPermissions;
   /**
@@ -577,8 +616,11 @@ export interface LaunchHost {
    * the person pressed Stop or Delete meanwhile (the engine waits for this call before it stops the session): start
    * no turn after it. `item`: the id of the item the text is for, kept with the turn (`LaunchTurnError.item`).
    * `how.now` (Send now, only where `steerable`): into the turn that runs; `hold` when it can't go in now.
+   * `how.queued`: called with the turn the agent holds the text for in memory (`delivered` once it is in the thread).
+   * `how.again`: the turn the last Inbox's agent held the item for when it ended; `delivered` with no new turn if it
+   * is in that turn or a later one.
    */
-  deliver?(launch: InboxLaunchRecord, text: string | LaunchTurnText, signal: AbortSignal, item?: string, how?: { now?: boolean }): Promise<LaunchHostDelivery>;
+  deliver?(launch: InboxLaunchRecord, text: string | LaunchTurnText, signal: AbortSignal, item?: string, how?: { now?: boolean; again?: string; queued?: (turn: string) => void }): Promise<LaunchHostDelivery>;
   /** Whether `deliver` with `how.now` can put an item into the session's running turn now. Absent: never. */
   steerable?(session: string): boolean;
   /**

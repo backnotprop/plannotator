@@ -22,7 +22,10 @@ import { afterEach, beforeEach, describe, expect, test } from 'bun:test';
 import { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import type { InboxAuthor, InboxDecision, InboxListRow, InboxMessage, InboxQuestion, InboxSectionId } from '@plannotator/core/inbox-types';
-import type { InboxEvent, ListModel } from './api';
+import { inboxApi, type InboxEvent, type ListModel } from './api';
+import { bringsBack, resetBroughtBackForTests } from './broughtBack';
+import { noteMachine } from './data/heard';
+import { rememberMachine } from './inboxUrl';
 import type { InboxNotifications } from './notify';
 import { DECISION_NOTIFICATION_TAG, FROZEN_NOTICE_MS, NOTICE_CLAIMS_KEY, TEST_NOTIFICATION_TAG } from './notify';
 import { decideRing, QUIET_GATE, type RingGate } from './soundRing';
@@ -85,6 +88,7 @@ let host: HTMLElement | null = null;
 /** One hook per tab: tabs[0] is this tab; a second Probe stands for another tab (same storage). */
 const tabs: InboxNotifications[] = [];
 let onScreen: string | null = null;
+let sees: string | null = null;
 /** What the sound heard, one entry per list read with agent news: whether a question was among it. */
 let heard: boolean[] = [];
 /** The bell on and armed: the probe's sound decides with the real rules (soundRing.ts) on `clock`. */
@@ -123,6 +127,7 @@ function Probe({ index }: { index: number }) {
     },
     otherTabInFront: () => otherTabInFront,
     threadOnScreen: (threadId) => threadId === onScreen,
+    personSees: (threadId) => threadId === sees,
     onFailedTurn: () => failedTurns++,
   });
   return null;
@@ -221,6 +226,7 @@ describe.if(hasDom)('useInboxNotifications', () => {
   beforeEach(async () => {
     front = { visible: true, focused: true };
     onScreen = null;
+    sees = null;
     heard = [];
     bell = false;
     bellEvery = false;
@@ -252,9 +258,15 @@ describe.if(hasDom)('useInboxNotifications', () => {
 
   const decision = (id: string, thread: string, machine?: string) =>
     ({ id, thread: { id: thread }, machine } as InboxDecision);
-  async function updateQueue(items: InboxDecision[]) {
+  function agedClaims() {
+    const key = NOTICE_CLAIMS_KEY;
+    const claims = JSON.parse(window.localStorage.getItem(key) ?? '{}') as Record<string, number>;
+    window.localStorage.setItem(key, JSON.stringify(Object.fromEntries(Object.entries(claims).map(([id, at]) => [id, at - 60_000]))));
+  }
+
+  async function updateQueue(items: InboxDecision[], behind = false) {
     await act(async () => {
-      for (const tab of tabs) tab.queueChanged({ count: items.length, items });
+      for (const tab of tabs) tab.queueChanged({ count: items.length, items, behind });
       await new Promise((resolve) => setTimeout(resolve, 0));
     });
   }
@@ -338,9 +350,9 @@ describe.if(hasDom)('useInboxNotifications', () => {
     expect(notices[0]!.closed).toBe(true);
   });
 
-  test('an open thread and notifications turned off suppress queue alerts, a same-count replacement still alerts', async () => {
+  test('a question the person sees and notifications turned off suppress queue alerts, a same-count replacement still alerts', async () => {
     await updateQueue([]);
-    onScreen = 'old';
+    sees = 'old';
     await updateQueue([decision('m1/q', 'old')]);
     expect(raised).toHaveLength(0);
     await updateQueue([decision('m2/q', 'elsewhere')]);
@@ -351,6 +363,85 @@ describe.if(hasDom)('useInboxNotifications', () => {
     await updateQueue([decision('m3/q', 'worker')]);
     expect(raised).toHaveLength(1);
     expect(window.localStorage.getItem(NOTICE_CLAIMS_KEY)).not.toContain('m3/q');
+  });
+
+  test('in front, a queued question the person may miss rings once with a silent notice; one they see or bring back themselves does neither, one that comes back otherwise does', async () => {
+    bell = true;
+    await updateQueue([]);
+    onScreen = 'old';
+    const asked = decision('m1/q', 'old');
+    await updateQueue([asked]);
+    expect(bellRings).toBe(1);
+    expect(raised.map((r) => r.silent)).toEqual([true]);
+    clock += 60_000;
+    agedClaims();
+    await updateQueue([]);
+    const realFetch = globalThis.fetch;
+    globalThis.fetch = (async () => Response.json({ snoozed: null })) as unknown as typeof fetch;
+    await inboxApi.snooze('old', null).finally(() => (globalThis.fetch = realFetch));
+    await updateQueue([asked]);
+    expect(bellRings).toBe(1);
+    await updateQueue([]);
+    resetBroughtBackForTests();
+    await bringsBack('another-thread', Promise.resolve());
+    window.dispatchEvent(new Event('pointerdown'));
+    await updateQueue([asked]);
+    expect(bellRings).toBe(2);
+    expect(raised).toHaveLength(2);
+    sees = 'old';
+    clock += 60_000;
+    await updateQueue([asked, decision('m2/q', 'old')]);
+    expect(bellRings).toBe(2);
+  });
+
+  test('a linked question already announced stays quiet when its computer is only out of reach for a while', async () => {
+    const machine = `ibx_${'0'.repeat(25)}1`;
+    rememberMachine(['far'], machine);
+    noteMachine({ id: machine, state: 'online' });
+    bell = true;
+    await updateQueue([]);
+    const asked = decision('m1/q', 'far');
+    await updateQueue([asked]);
+    expect(bellRings).toBe(1);
+    clock += 60_000;
+    window.localStorage.clear();
+    noteMachine({ id: machine, state: 'offline' });
+    await updateQueue([]);
+    noteMachine({ id: machine, state: 'online' });
+    await updateQueue([asked]);
+    expect(bellRings).toBe(1);
+    expect(raised).toHaveLength(1);
+    await updateQueue([asked, decision('m2/q', 'far')]);
+    expect(bellRings).toBe(2);
+  });
+
+  test('a linked question missing from a read that is behind stays quiet as it returns; one a whole read left out is news again', async () => {
+    const machine = `ibx_${'0'.repeat(25)}2`;
+    rememberMachine(['slow'], machine);
+    noteMachine({ id: machine, state: 'online' });
+    bell = true;
+    await updateQueue([]);
+    const asked = decision('m1/q', 'slow');
+    await updateQueue([asked]);
+    expect(bellRings).toBe(1);
+    clock += 60_000;
+    window.localStorage.clear();
+    await updateQueue([], true);
+    await updateQueue([asked]);
+    expect(bellRings).toBe(1);
+    await updateQueue([], true);
+    await updateQueue([]);
+    await updateQueue([asked]);
+    expect(bellRings).toBe(2);
+  });
+
+  test('a question an earlier tab announced neither rings nor notifies again', async () => {
+    bell = true;
+    await updateQueue([]);
+    window.localStorage.setItem(NOTICE_CLAIMS_KEY, JSON.stringify({ 'm1/q': Date.now() - 60_000 }));
+    await updateQueue([decision('m1/q', 'old')]);
+    expect(bellRings).toBe(0);
+    expect(raised).toHaveLength(0);
   });
 
   test('coming back to the tab closes the queue notice, and an answer after raises no new one', async () => {
@@ -366,7 +457,7 @@ describe.if(hasDom)('useInboxNotifications', () => {
 
   test('an answer with the tab in front closes the approval notice instead of raising a smaller count', async () => {
     await updateQueue([]);
-    onScreen = 'old';
+    sees = 'old';
     const open = decision('m1/q', 'old');
     const approval = { ...decision('m2/q', 'checkout'), command_preview: 'git push origin main' };
     await updateQueue([open]);
@@ -460,19 +551,19 @@ describe.if(hasDom)('useInboxNotifications', () => {
     expect(raised).toHaveLength(0);
   });
 
-  test('a question in the thread open and visible raises nothing in front; away, or in another thread, it does', async () => {
+  test('a question the person sees arrive raises nothing in front; away, or unseen in its open thread, it does', async () => {
     onScreen = 'old';
+    sees = 'old';
     await batch([message('m1', 'old'), question('m1', 'q-1')], list([{ id: 'old', section: 'waiting' }]));
     expect(raised).toHaveLength(0);
-    // The sound still hears it (it decides for itself, and rings only with no Inbox tab in front).
-    expect(heard).toEqual([true]);
+    expect(heard).not.toContain(true);
 
     away();
     await batch([message('m2', 'old'), question('m2', 'q-2')], list([{ id: 'old', section: 'waiting' }]));
     expect(raised).toHaveLength(1);
     back();
 
-    onScreen = 'elsewhere';
+    sees = null;
     await batch([message('m3', 'old'), question('m3', 'q-3')], list([{ id: 'old', section: 'waiting' }]));
     expect(raised).toHaveLength(2);
     expect(raised.every((r) => r.body === 'Subject old')).toBe(true);
@@ -552,10 +643,10 @@ describe.if(hasDom)('useInboxNotifications', () => {
     expect(raised[1]!.body).toBe('Subject t2');
   });
 
-  test('silent only when the bell really rang for that news: this tab away, the bell on, and it rang', async () => {
+  test('silent only when the bell really rang for that news, this tab in front or away', async () => {
     bell = true;
-    // In front: the bell never rings here, so the notice keeps the system's sound.
     await batch([message('m1', 'old'), question('m1', 'q-1')], list([{ id: 'old', section: 'waiting' }]));
+    clock += 60_000;
     away();
     // Away, a new thread that asks nothing: the bell rings for it under either choice.
     await batch([message('t1', 't1')], list([{ id: 'old', section: 'waiting' }, { id: 't1', section: 'new' }]));
@@ -571,7 +662,7 @@ describe.if(hasDom)('useInboxNotifications', () => {
     back();
     away();
     await batch([message('t4', 't4')], list([{ id: 't4', section: 'new' }]));
-    expect(raised.map((r) => r.silent)).toEqual([false, true, true, false, true]);
+    expect(raised.map((r) => r.silent)).toEqual([true, true, true, false, true]);
   });
 
   test('three agents ask seconds apart (three list reads): one ring, and every notice of that burst is silent (one sound, as before)', async () => {
@@ -754,7 +845,7 @@ describe.if(hasDom)('useInboxNotifications', () => {
   });
 
   test('every (re)connect of the event stream reports the permission as it is now, not as the stream URL says', async () => {
-    const posted: { window: string; permission: string }[] = [];
+    const posted: { window: string; permission: string; list?: string }[] = [];
     const realFetch = globalThis.fetch;
     const RealEventSource = (globalThis as Record<string, unknown>).EventSource;
     const sources: { url: string; listeners: Map<string, (event: Event) => void> }[] = [];
@@ -793,6 +884,16 @@ describe.if(hasDom)('useInboxNotifications', () => {
       });
       expect(posted.map((p) => p.permission)).toEqual(['granted']);
       expect(posted[0]!.window).toBe(tabs[0]!.windowReport().id);
+      // Grid opens: the stream is told the list this window shows from now on, once.
+      const { setListGrid } = await import('./listAsked');
+      expect(sources[0]!.url).not.toContain('grid');
+      posted.length = 0;
+      await act(async () => {
+        setListGrid(true);
+        await new Promise((resolve) => setTimeout(resolve, 0));
+      });
+      expect(posted.map((p) => p.list?.includes('grid=1'))).toEqual([true]);
+      setListGrid(false);
       stop();
     } finally {
       globalThis.fetch = realFetch;

@@ -1,12 +1,16 @@
 import { useLayoutEffect, useRef, useState, type ReactNode } from 'react';
 import { flushSync } from 'react-dom';
 import type { InboxAttachmentState } from '@plannotator/core/inbox-types';
+import { VideoPlayer } from '@plannotator/ui/components/video-timeline';
 import type { Annotation } from '@plannotator/ui/types';
 import { attachmentImageUrl, attachmentVideoUrl } from '../attachments';
 import { ImageAttachmentView } from '../components/ImageAttachmentView';
 import { FieldVoice } from '../components/FieldVoice';
+import { FileAwayStage } from '../components/FileAway';
+import { useFileAway } from '../data/artifactMarks';
 import { useLookSeen } from './useLookSeen';
 import { Icon } from '../icons';
+import { usePhone } from '../phone';
 import { GoalMediaSwitch } from './GoalResult';
 import { LookText } from '../decisions/DecisionLook';
 import { SourceLink, type Source } from './QuestionSource';
@@ -55,6 +59,7 @@ export interface ReviewItemProps {
 
 /** Only the selected state loads full size. A mark stays with its exact sent file. */
 export function ReviewItem({ item, draft, change, thread, source, send, pending, error, active = true, onSeen, step }: ReviewItemProps) {
+  const phone = usePhone();
   const [loaded, setLoaded] = useState<string>();
   const touch = useRef<{ x: number; y: number } | null>(null);
   const stage = useRef<HTMLDivElement>(null);
@@ -76,7 +81,8 @@ export function ReviewItem({ item, draft, change, thread, source, send, pending,
   }, [index, zoom]);
   const picture = item.pictures[index];
   const file = picture?.file;
-  const ready = !item.pictures.length || (index === item.start && file && loaded === file.id && !failure);
+  const away = useFileAway(file?.id ?? '');
+  const ready = !item.pictures.length || (index === item.start && file && (away || (loaded === file.id && !failure)));
   useLookSeen(stage, item.id, active && ready ? onSeen : undefined);
   useLayoutEffect(() => {
     const img = image.current;
@@ -114,7 +120,7 @@ export function ReviewItem({ item, draft, change, thread, source, send, pending,
   return <article className="ib-look" aria-label={item.title} data-zoom={zoom || undefined} data-text={!item.pictures.length || undefined}
     onTouchStart={e => {
       const finger = e.touches[0];
-      touch.current = !zoom && step && e.touches.length === 1 && !(e.target as Element).closest('textarea,video,.ib-goal-switch,.ib-look-foot')
+      touch.current = !zoom && step && e.touches.length === 1 && !(e.target as Element).closest('textarea,[data-video-box],.ib-goal-switch,.ib-look-foot')
         ? { x: finger.clientX, y: finger.clientY } : null;
     }}
     onTouchEnd={e => {
@@ -145,14 +151,15 @@ export function ReviewItem({ item, draft, change, thread, source, send, pending,
           {item.pictures.length > 1 && <GoalMediaSwitch labels={item.pictures.map(p => p.label)} active={index} choose={choose} />}
           <span className="ib-look-spacer" />
           {!zoom && !editing && <button type="button" className="ib-co-btn" onClick={() => openComment()}><Icon name="comment" size={16} /> Comment</button>}
-          {!zoom && file?.kind === 'image' && <button type="button" ref={enlarge} className="ib-iconbtn" aria-label={'Enlarge ' + picture.label} onClick={() => setZoom(true)}><Icon name="expand" size={16} /></button>}
+          {!zoom && !away && file?.kind === 'image' && <button type="button" ref={enlarge} className="ib-iconbtn" aria-label={'Enlarge ' + picture.label} onClick={() => setZoom(true)}><Icon name="expand" size={16} /></button>}
           {zoom && <button type="button" className="ib-iconbtn" aria-label="Close picture" autoFocus onClick={close}><Icon name="x" size={18} /></button>}
         </div>
       <div className="ib-look-media" ref={stage} onLoadCapture={() => file && setLoaded(file.id)}>
       {item.pictures.length > 0 && <div className="ib-look-view" key={file?.id}>
-        {!file || failure ? <p role="status">{failure || 'Picture unavailable'}</p>
+        {file && away ? <FileAwayStage away={away} attachment={file} />
+          : !file || failure ? <p role="status">{failure || 'Picture unavailable'}</p>
           : file.kind === 'html' ? <LookText file={file} onRead={() => setLoaded(file.id)} />
-          : file.kind === 'video' ? <video onLoadedData={() => setLoaded(file.id)} controls playsInline preload="metadata" src={attachmentVideoUrl(file, 'sent')} />
+          : file.kind === 'video' ? <VideoPlayer name={picture.label} src={attachmentVideoUrl(file, 'sent')} ratio={file.width && file.height ? file.width / file.height : undefined} span={file.duration_ms ? file.duration_ms / 1000 : null} touch={phone} film={{ onLoadedData: () => setLoaded(file.id) }} />
           : zoom ? <ImageAttachmentView attachment={file} version="sent" annotations={marks} selectedId={null} readOnly={pending}
             onSave={async annotation => {
               change({ marks: [...draft.marks.filter(m => m.annotation.id !== annotation.id), { file: file.id, annotation }] });

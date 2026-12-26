@@ -41,10 +41,12 @@
  * and never start a real app.
  */
 
+import { inboxFileTrashState, inboxRefuseRemoved } from "@plannotator/shared/inbox/artifact-marks";
+import { askFolders } from "@plannotator/shared/inbox/folder-asks";
 import { commandByOf } from "./inbox-command-by";
 import { isWindowRequest } from "./inbox-cross-site";
 import { checkServerSession, INBOX_SERVER_SESSION_MISMATCH_ERROR, serverSessionMismatchBody } from "@plannotator/core/server-session";
-import { INBOX_OPEN_IN_DEFAULT_APP, inboxOpenInAllows, inboxOpenInPolicy } from "@plannotator/core/inbox-types";
+import { INBOX_OPEN_IN_DEFAULT_APP, inboxOpenInAllows, inboxOpenInPolicy, isAgentAuthor } from "@plannotator/core/inbox-types";
 import { getOpenInApp, type OpenInApp, type OpenInPlatform } from "@plannotator/core/open-in-apps";
 import { existsSync, realpathSync } from "node:fs";
 import { homedir } from "node:os";
@@ -263,6 +265,13 @@ export function createInboxOpenInRoute(context: InboxOpenInRouteContext) {
   };
 
   /** Open in for a file a reference names: its project-relative path, in a scope; never a root from the request. */
+  /** The folder that hasn't answered of those a path in a message leads into, or null. */
+  const waitsOn = (message: unknown, path: string | null): Promise<string | null> => {
+    const sender = typeof message === "string" ? store.message(message) : null;
+    return askFolders([path && /^~[\\/]/.test(path) ? join(givenHome, path.slice(2)) : path, sender?.base_path, sender && store.project(sender.project_id)?.root, sender?.from_project?.root]);
+  };
+  const notResponding = (folder: string) => json({ error: `${folder} isn't responding.`, code: "folder_slow" }, 504);
+
   const fileRoute = async (req: Request): Promise<Response> => {
     if (!codeReviewOn()) return json({ error: "Code review is off.", code: "code_review_off" }, 409);
     if (req.method === "GET") {
@@ -280,6 +289,8 @@ export function createInboxOpenInRoute(context: InboxOpenInRouteContext) {
     if (checkServerSession(body, serverSession) === "mismatch") return json(serverSessionMismatchBody(INBOX_SERVER_SESSION_MISMATCH_ERROR), 409);
     if (typeof body.path !== "string" || body.path === "") throw new InboxError("validation_error", "path: a path in the project.", { field: "path" });
     if (typeof body.app_id !== "string" || body.app_id === "") throw new InboxError("validation_error", "app_id: an app id.", { field: "app_id" });
+    const waits = await waitsOn(body.message, body.path);
+    if (waits) return notResponding(waits);
     const file = await projectFileOf(body, body.path);
     if (!file.ok) {
       if (file.code === "refused") throw new InboxError("open_not_allowed", `${body.path} is not a file of this project.`);
@@ -302,7 +313,8 @@ export function createInboxOpenInRoute(context: InboxOpenInRouteContext) {
     if (notFromWindow(req)) return json(INBOX_MACHINE_FILE_WINDOW_ONLY_BODY, 403);
     const { scope } = scopeFor(req, url.searchParams);
     const named = url.searchParams.get("path") ?? "";
-    const places = placesOf(scope, named);
+    const waits = await waitsOn(url.searchParams.get("message"), named);
+    const places = waits ? [] : placesOf(scope, named);
     const pulls = typeof scope.pull === "string" ? [scope.pull] : typeof scope.thread === "string" ? threadPulls(scope.thread) : [];
     if (pulls.length > 0) {
       const clean = posix.normalize(named.replace(/\\/g, "/"));
@@ -314,6 +326,7 @@ export function createInboxOpenInRoute(context: InboxOpenInRouteContext) {
         }
       }
     }
+    if (waits) return notResponding(waits);
     const file = await projectFileOf(scope, named);
     if (!file.ok) {
       const held = await heldText(req, scope, named);
@@ -345,7 +358,7 @@ export function createInboxOpenInRoute(context: InboxOpenInRouteContext) {
   const namedBy = (scope: FileScope, named: string): boolean => {
     const message = typeof scope.message === "string" ? store.message(scope.message) : null;
     // Only an agent's message draws file links; the person's words (a reply a linked machine may post) name nothing.
-    if (!message || message.thread_id !== scope.thread || message.author.kind !== "agent" || typeof named !== "string" || named === "") return false;
+    if (!message || message.thread_id !== scope.thread || !isAgentAuthor(message.author) || typeof named !== "string" || named === "") return false;
     const body = message.body ?? "";
     for (const form of new Set([named, encodeURI(named), named.replace(/\//g, "\\")])) {
       for (let at = body.indexOf(form); at !== -1; at = body.indexOf(form, at + 1)) {
@@ -499,7 +512,8 @@ export function createInboxOpenInRoute(context: InboxOpenInRouteContext) {
     if (!held) return null;
     const own = await readableWithin(reachOf(req, scope, named), scope, named, false);
     if (own.ok || own.code !== "missing") return null;
-    const attachment = store.attachment(held)?.attachment;
+    const heldHit = store.attachment(held);
+    const attachment = heldHit && inboxFileTrashState(store, heldHit.message.thread_id, held) !== "removed" ? heldHit.attachment : null;
     if (!attachment || !isInboxTextKind(attachment.kind) || holdsCredentials(attachment.path)) return null;
     for (const version of ["current", "sent"] as const) {
       const read = await readInboxAttachmentText(store.dir, attachment, version);
@@ -637,7 +651,7 @@ export function createInboxOpenInRoute(context: InboxOpenInRouteContext) {
     if (!message || message.thread_id !== scope.thread) throw new InboxError("message_not_found", `No message ${scope.message} in that thread.`);
     if (typeof body.path !== "string" || body.path === "") throw new InboxError("validation_error", "path: the file the message names.", { field: "path" });
     // Refused before any bytes are copied, so a refusal leaves no blob behind.
-    if (message.author.kind !== "agent") throw new InboxError("validation_error", "message_id: only an agent's message takes a file it names.", { field: "message_id" });
+    if (!isAgentAuthor(message.author)) throw new InboxError("validation_error", "message_id: only an agent's message takes a file it names.", { field: "message_id" });
     if (!store.messageAnswerable(message.id)) throw new InboxError("thread_resolved", "This thread is resolved; reopen it to annotate.");
     // Not the person's press (a command, a bare call): only a file the message names, as a relative path inside the
     // thread's project, never a dotfile or a dot-folder, at its realpath there (a link out of the project is not found).
@@ -650,6 +664,8 @@ export function createInboxOpenInRoute(context: InboxOpenInRouteContext) {
       }
       if (!namedBy(scope, body.path)) throw new InboxError("validation_error", "path: the message does not name that file.", { field: "path" });
     }
+    const waits = await waitsOn(scope.message, body.path);
+    if (waits) return notResponding(waits);
     const roots = press ? reachOf(req, scope, body.path) : threadFolders(scope);
     const file = await locate(req, roots, scope, body.path, false);
     if (!file.ok) throw new InboxError("attachment_missing", file.code === "refused" ? `${body.path} does not show here.` : notFoundSentence(req, scope, body.path, away(file)));
@@ -692,6 +708,11 @@ export function createInboxOpenInRoute(context: InboxOpenInRouteContext) {
   return async function handle(req: Request, path: string, via: "local" | "tailnet"): Promise<Response | null> {
     if (path === INBOX_OPEN_IN_CODE_PATH) return codeRoute(req);
     // A file a message names: read only, and attached when commented on.
+    if (path === INBOX_OPEN_IN_VIEW_PATH || path === INBOX_OPEN_IN_RAW_PATH || path === INBOX_OPEN_IN_FILE_PATH) {
+      const params = new URL(req.url).searchParams;
+      const waits = await waitsOn(params.get("message"), params.get("path"));
+      if (waits) return notResponding(waits);
+    }
     if (path === INBOX_OPEN_IN_VIEW_PATH) return viewRoute(req);
     if (path === INBOX_OPEN_IN_RAW_PATH) return rawRoute(req);
     if (path === INBOX_OPEN_IN_ATTACH_PATH) return attachRoute(req);
@@ -721,6 +742,7 @@ export function createInboxOpenInRoute(context: InboxOpenInRouteContext) {
 
     const hit = store.attachment(attachmentId);
     if (!hit) throw new InboxError("attachment_not_found", `No attachment ${attachmentId}.`);
+    inboxRefuseRemoved(store, hit);
     const { attachment } = hit;
 
     // The record's realpath, checked just now: never a path from the request.

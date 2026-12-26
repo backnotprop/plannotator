@@ -4,6 +4,7 @@ import { CommentFilesContext } from '../commentFiles';
 import { AttachFilesButton } from '../compose/ComposeFiles';
 import { InboxComposerField } from '../components/ComposerField';
 import { FullScreenCommentBin } from '../components/FullScreenComposer';
+import { CommentPinIcon } from '@plannotator/ui/components/CommentPinIcon';
 import { Tip } from '../components/Tip';
 import { Icon } from '../icons';
 
@@ -39,7 +40,7 @@ export function CommentRowShell({ kind, name, phone }: { kind: 'image' | 'video'
           destination="your comment"
         />
       </div>
-      {kind !== 'audio' && (
+      {kind !== 'audio' && (timed ? (
         <Tip content={timed ? 'Mark up: draw on this frame (pen, arrow, circle)' : 'Mark up: draw on the image (pen, arrow, circle)'}>
           {/* `disabled` as each view's: a picture's (false until it fails) makes Tip hang the control on a wrapper; a
               film's has none, so the button itself is the row's part and full screen's composer places it as the film's
@@ -48,7 +49,24 @@ export function CommentRowShell({ kind, name, phone }: { kind: 'image' | 'video'
             <Icon name="pen" size={15} />
           </button>
         </Tip>
-      )}
+      ) : (
+        // A picture's row: Mark up and the spot tool, one group, as ImageAttachmentView draws it.
+        <span className="ib-cbtns">
+        <Tip content={timed ? 'Mark up: draw on this frame (pen, arrow, circle)' : 'Mark up: draw on the image (pen, arrow, circle)'}>
+          {/* `disabled` as each view's: a picture's (false until it fails) makes Tip hang the control on a wrapper; a
+              film's has none, so the button itself is the row's part and full screen's composer places it as the film's
+              does (inbox.css `.ib-fcomp-body`: on a line of its own above the field). */}
+          <button type="button" className="ib-btn ib-cbtn" {...(timed ? {} : { disabled: false })} aria-label="Mark up" data-markup-open="">
+            <Icon name="pen" size={15} />
+          </button>
+        </Tip>
+          <Tip content="Comment on a spot or an area of the image">
+            <button type="button" className="ib-btn ib-cbtn" disabled aria-label="Comment on a spot" data-image-box="">
+              <CommentPinIcon />
+            </button>
+          </Tip>
+        </span>
+      ))}
       {clip && <AttachFilesButton className="ib-fvb ib-cclip" iconSize={phone ? 18 : 15} phone={phone} inputData="data-comment-attach" onFiles={noop} />}
       <FullScreenCommentBin />
       <button type="button" className="ib-btn ib-pri ib-csave" disabled>

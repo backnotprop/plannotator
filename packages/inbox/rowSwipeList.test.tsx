@@ -56,7 +56,7 @@ const READ = { section: 'quiet', unread: false, waiting_on_person: false, questi
 function sections(): InboxListSection[] {
   return [
     // The last one opened (not bold): its question still waits (the owner, 2026-11-25: Mark unread there too).
-    // 20 rows, all drawn: a phone draws a group's first 24 at first (phoneRowMount.tsx), and happy-dom lays nothing out.
+    // 20 rows, all drawn: a list of about a screen is, and happy-dom lays nothing out.
     { id: 'waiting', label: 'Waiting on you', threads: [...Array.from({ length: 19 }, (_, i) => row(i)), row(102, { unread: false })] },
     // Read rows (Quiet starts folded, so they are drawn in New here, as the held list can).
     { id: 'new', label: 'New', threads: [row(100, READ), row(101, { ...READ, resolved_at: '2026-10-10T12:00:00.000Z' })] },
@@ -246,7 +246,7 @@ test.skipIf(!hasDom)('a short slow swipe right rests open on Quiet (Mark read); 
   expect(layer().dataset.side).toBe('lead');
   expect(layer().dataset.lead).toBe('read');
   const button = layer().querySelector<HTMLButtonElement>('[data-row-swipe="lead"]')!;
-  expect(button.getAttribute('aria-label')).toBe('Mark read, move to Quiet: Thread 3');
+  expect(button.getAttribute('aria-label')).toBe('Mark read: Thread 3');
   await act(async () => button.click());
   expect(actions).toEqual([['msg_3', 'read']]);
   expect(await settled(el)).toBe('');

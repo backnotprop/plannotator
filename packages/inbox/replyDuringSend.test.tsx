@@ -113,6 +113,20 @@ function holdReplies(landed = false): () => void {
   return () => { setWriteIdleForTests(LIMIT); release(); };
 }
 
+/** Reply to the thread's first message: the arrow in a coordinator chat, else ⋯'s first item (this file's pane is a phone's). */
+async function replyToFirst(el: HTMLElement): Promise<void> {
+  const arrow = el.querySelector<HTMLButtonElement>(`[data-message-reply="${THREAD}"]`);
+  if (arrow) return act(() => arrow.click());
+  const more = el.querySelector<HTMLButtonElement>(`[data-message-more="${THREAD}"]`)!;
+  await act(async () => {
+    more.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true, button: 0, pointerType: 'mouse' }));
+    more.dispatchEvent(new MouseEvent('mousedown', { bubbles: true, button: 0 }));
+    more.click();
+  });
+  await until(() => !!document.querySelector('[data-reply-item]'), LIMIT);
+  await act(async () => document.querySelector<HTMLElement>('[data-reply-item]')!.click());
+}
+
 /** The Draft line's Discard (a phone, above the box; this file's pane is a phone's): null when none is drawn, else whether it can be pressed. */
 function discardable(el: HTMLElement): boolean | null {
   const button = el.querySelector<HTMLButtonElement>('[data-draft-stamp] [data-draft-discard]');
@@ -458,6 +472,44 @@ test.skipIf(!hasDom)('Reply pressed while a Send is out shows an editable empty 
   expect([field().value, field().readOnly, stored.size]).toEqual(['', false, 1]);
 });
 
+for (const refused of [false, true]) {
+  test.skipIf(!hasDom)(`the foot's Send carries the kept draft and its file, Reply, a next reply: the box goes at its press, the file goes once${refused ? ', and the refused draft comes back' : ''}`, async () => {
+    const el = await open();
+    const upload = `upl_kept_${refused}`;
+    const file = attachFile(el, upload);
+    const requests: { words: string; uploads?: string[] }[] = [];
+    try {
+      await until(() => file.added.flat().length === 1, LIMIT * 6);
+      await settle(4);
+      await act(async () => void el.querySelector('.ib-rbox textarea')!.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true })));
+      await until(() => !el.querySelector('.ib-rbox'), LIMIT * 6);
+      const release = holdReplies();
+      const inner = globalThis.fetch;
+      globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
+        if (init?.method === 'POST' && String(input).endsWith('/reply')) requests.push(JSON.parse(String(init.body)));
+        return inner(input, init);
+      }) as typeof fetch;
+      if (refused) inbox.replyModes = ['refuse-4xx'];
+      await act(async () => el.querySelector<HTMLButtonElement>('[data-foot-buttons] button.ib-pri')!.click());
+      await until(() => requests.length === 1, LIMIT * 6);
+      act(() => el.querySelector<HTMLButtonElement>('[data-reply-button]')!.click());
+      await settle(2);
+      expect([boxShown(el), state(el).words]).toEqual([true, '']);
+      type(el, 'Second');
+      await pressSend(el);
+      expect(boxShown(el)).toBe(false);
+      release();
+      await until(() => replyPosts.length === 2 && !sendingNow(el), LIMIT * 8);
+      await settle(3);
+      expect(requests.map((r) => [r.words, r.uploads ?? []])).toEqual([[WORDS, [upload]], ['Second', []]]);
+      if (!refused) return expect([boxShown(el), [...stored.values()].map((r) => r.words)]).toEqual([false, [WORDS, 'Second']]);
+      expect([boxShown(el), state(el).words, inbox.draftNow]).toEqual([true, WORDS, WORDS]);
+    } finally {
+      file.restore();
+    }
+  });
+}
+
 test.skipIf(!hasDom)('Reply pressed as the Send ends (the message has landed, the thread is being read): the box shows at once, and takes words', async () => {
   let read!: () => void;
   const reading = new Promise<void>((done) => (read = done));
@@ -610,7 +662,7 @@ for (const chat of [true, false]) {
     if (!chat) act(() => el.querySelector<HTMLButtonElement>('[data-reply-button]')!.click());
     const lines = ['Second', 'Third', 'Fourth', 'Fifth'];
     try {
-      act(() => el.querySelector<HTMLButtonElement>(`[data-message-reply="${THREAD}"]`)!.click());
+      await replyToFirst(el);
       const file = attachFile(el, `upl_second_${chat}`);
       try {
         await settle(2);
@@ -622,6 +674,7 @@ for (const chat of [true, false]) {
           expect(state(el).words).toBe('');
           expect(el.querySelector('.ib-rbox [data-reply-quote]')).toBeNull();
           expect(el.querySelector('.ib-rbox [data-reply-files]')).toBeNull();
+          if (!chat) act(() => el.querySelector<HTMLButtonElement>('[data-reply-button]')!.click());
         }
       } finally {
         file.restore();
@@ -757,7 +810,7 @@ test.skipIf(!hasDom)('Send at the same spot after reopening with a quote is a fr
     performance.now = () => at;
     clickSend();
     await until(() => stored.size === 1 && !sendingNow(el), LIMIT * 6);
-    act(() => el.querySelector<HTMLButtonElement>(`[data-message-reply="${THREAD}"]`)!.click());
+    await replyToFirst(el);
     type(el, 'Which terms?');
     expect(state(el)).toEqual({ words: 'Which terms?', line: null, sendable: true });
     expect(el.querySelector('[data-reply-quote]')).not.toBeNull();

@@ -92,6 +92,9 @@
               },
               "archived": {
                 "type": "number"
+              },
+              "machine": {
+                "type": "string"
               }
             },
             "required": [
@@ -646,6 +649,12 @@
                     "type": "null"
                   }
                 ]
+              },
+              "keep": {
+                "type": "array",
+                "items": {
+                  "$ref": "#/$defs/QuestionAnswerField"
+                }
               }
             },
             "required": [
@@ -846,6 +855,12 @@
         "message": {
           "$ref": "#/$defs/InboxMessageWire"
         },
+        "approval_waits": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
         "thread_id": {
           "type": "string"
         },
@@ -962,6 +977,33 @@
             ],
             "additionalProperties": true
           }
+        },
+        "recipient_tag": {
+          "type": "object",
+          "properties": {
+            "host": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "session": {
+              "type": "string"
+            },
+            "label": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "host",
+            "session",
+            "label"
+          ],
+          "additionalProperties": true
         },
         "to": {
           "type": "object",
@@ -1966,6 +2008,14 @@
               "type": "boolean",
               "const": true
             },
+            "stopped": {
+              "type": "string",
+              "enum": [
+                "other",
+                "you"
+              ],
+              "x-open": true
+            },
             "scratch": {
               "anyOf": [
                 {
@@ -2122,6 +2172,29 @@
         },
         "runs_on": {
           "$ref": "#/$defs/InboxRunsOn"
+        },
+        "in_t3": {
+          "type": "object",
+          "properties": {
+            "agent": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "name": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "agent",
+            "name"
+          ],
+          "additionalProperties": true
         },
         "place": {
           "$ref": "#/$defs/InboxAgentPlace"
@@ -2456,6 +2529,9 @@
         "ended_today": {
           "type": "number"
         },
+        "sessions_rev": {
+          "type": "integer"
+        },
         "faces": {
           "type": "object",
           "properties": {},
@@ -2507,6 +2583,12 @@
             }
           },
           "additionalProperties": true
+        },
+        "cards_ended": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
         }
       },
       "required": [
@@ -2570,6 +2652,9 @@
               "type": "null"
             }
           ]
+        },
+        "current_sha256": {
+          "type": "string"
         },
         "sent_reply_id": {
           "anyOf": [
@@ -3275,11 +3360,13 @@
         "preset": {
           "type": "string",
           "enum": [
+            "capy",
             "chatgpt-dot",
             "claude-routine",
             "devin",
             "grok-bot",
             "hermes",
+            "manus",
             "muse",
             "openclaw",
             "other"
@@ -3494,6 +3581,10 @@
         "inbox_off": {
           "type": "boolean",
           "const": true
+        },
+        "reads_now": {
+          "type": "boolean",
+          "const": true
         }
       },
       "required": [
@@ -3562,6 +3653,7 @@
         "inbox_off",
         "link",
         "next_turn",
+        "no_turn",
         "reads",
         "sending_now",
         "stopped",
@@ -4134,6 +4226,27 @@
       "additionalProperties": true,
       "x-source": "packages/core/inbox-types.ts"
     },
+    "InboxFilmSize": {
+      "type": "object",
+      "properties": {
+        "ref": {
+          "type": "string"
+        },
+        "width": {
+          "type": "number"
+        },
+        "height": {
+          "type": "number"
+        }
+      },
+      "required": [
+        "ref",
+        "width",
+        "height"
+      ],
+      "additionalProperties": true,
+      "x-source": "packages/core/inbox-types.ts"
+    },
     "InboxGridNudge": {
       "type": "object",
       "properties": {
@@ -4651,6 +4764,11 @@
         "claude-code",
         "codex",
         "conductor",
+        "copilot",
+        "devin",
+        "droid",
+        "grok",
+        "kiro",
         "mistral-vibe",
         "muse",
         "oh-my-pi",
@@ -4834,6 +4952,12 @@
         },
         "session": {
           "type": "string"
+        },
+        "lost_sessions": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
         },
         "folder": {
           "type": "string"
@@ -5276,7 +5400,6 @@
         "holding",
         "landed",
         "new",
-        "priority",
         "quiet",
         "sent",
         "shipping",
@@ -5352,6 +5475,9 @@
         "session_ended": {
           "type": "boolean"
         },
+        "decide_key": {
+          "type": "string"
+        },
         "unread": {
           "type": "boolean"
         },
@@ -5419,6 +5545,10 @@
               "type": "null"
             }
           ]
+        },
+        "ranked": {
+          "type": "boolean",
+          "const": true
         },
         "snooze_back": {
           "anyOf": [
@@ -6109,6 +6239,16 @@
         "seq": {
           "type": "integer"
         },
+        "approval_waits": {
+          "type": "boolean",
+          "const": true
+        },
+        "no_turn": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
         "sent_annotations": {
           "type": "number"
         },
@@ -6486,6 +6626,12 @@
             "$ref": "#/$defs/InboxInlineImage"
           }
         },
+        "film_sizes": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/InboxFilmSize"
+          }
+        },
         "combine_left": {
           "$ref": "#/$defs/InboxCombineLeft"
         },
@@ -6623,6 +6769,9 @@
         "passed_on": {
           "type": "boolean",
           "const": true
+        },
+        "read_to": {
+          "type": "string"
         },
         "turn_error": {
           "type": "boolean",
@@ -7116,6 +7265,9 @@
             "$ref": "#/$defs/InboxTag"
           }
         },
+        "recipient_tag": {
+          "$ref": "#/$defs/InboxRecipientTag"
+        },
         "handoff": {
           "anyOf": [
             {
@@ -7468,6 +7620,10 @@
               "type": "null"
             }
           ]
+        },
+        "boat": {
+          "type": "boolean",
+          "const": true
         },
         "window": {
           "anyOf": [
@@ -8202,6 +8358,80 @@
       "additionalProperties": true,
       "x-source": "packages/core/inbox-types.ts"
     },
+    "InboxRankedThread": {
+      "type": "object",
+      "properties": {
+        "thread_id": {
+          "type": "string"
+        },
+        "name": {
+          "type": "string"
+        },
+        "project": {
+          "type": "string"
+        },
+        "since": {
+          "type": "string"
+        },
+        "why": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "urgency": {
+          "anyOf": [
+            {
+              "type": "string",
+              "enum": [
+                "high",
+                "low",
+                "medium",
+                "urgent"
+              ],
+              "x-open": true
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "blocks": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "blocked_by": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "by": {
+          "$ref": "#/$defs/InboxLineBy"
+        },
+        "added": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "thread_id",
+        "name",
+        "project",
+        "since",
+        "why",
+        "urgency",
+        "blocks",
+        "blocked_by"
+      ],
+      "additionalProperties": true,
+      "x-source": "packages/core/inbox-types.ts"
+    },
     "InboxReaction": {
       "type": "object",
       "properties": {
@@ -8221,10 +8451,39 @@
       "additionalProperties": true,
       "x-source": "packages/core/inbox-types.ts"
     },
+    "InboxRecipientTag": {
+      "type": "object",
+      "properties": {
+        "host": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "session": {
+          "type": "string"
+        },
+        "label": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "host",
+        "session",
+        "label"
+      ],
+      "additionalProperties": true,
+      "x-source": "packages/core/inbox-types.ts"
+    },
     "InboxRecordKind": {
       "type": "string",
       "enum": [
         "annotation",
+        "artifact_mark",
         "card",
         "initiative",
         "message",
@@ -8322,6 +8581,12 @@
           "items": {
             "$ref": "#/$defs/InboxReplyMention"
           }
+        },
+        "tags": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/InboxReplyDraftTag"
+          }
         }
       },
       "required": [
@@ -8330,6 +8595,23 @@
         "body",
         "created_at",
         "updated_at"
+      ],
+      "additionalProperties": true,
+      "x-source": "packages/core/inbox-types.ts"
+    },
+    "InboxReplyDraftTag": {
+      "type": "object",
+      "properties": {
+        "session": {
+          "type": "string"
+        },
+        "label": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "session",
+        "label"
       ],
       "additionalProperties": true,
       "x-source": "packages/core/inbox-types.ts"
@@ -8760,6 +9042,12 @@
             }
           ]
         },
+        "lost": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
         "another_session": {
           "type": "boolean"
         },
@@ -8831,6 +9119,9 @@
             "sign_in_again"
           ],
           "x-open": true
+        },
+        "may_have_gone": {
+          "type": "boolean"
         }
       },
       "required": [
@@ -9121,6 +9412,10 @@
             "codex"
           ],
           "x-open": true
+        },
+        "usage_limit_boat": {
+          "type": "boolean",
+          "const": true
         },
         "no_retry": {
           "type": "boolean",
@@ -9908,6 +10203,12 @@
                 },
                 "at": {
                   "type": "string"
+                },
+                "closed_by": {
+                  "type": "string"
+                },
+                "reason": {
+                  "type": "string"
                 }
               },
               "required": [
@@ -10124,6 +10425,9 @@
               "type": "null"
             }
           ]
+        },
+        "reason": {
+          "type": "string"
         }
       },
       "required": [
@@ -10333,6 +10637,9 @@
           ]
         },
         "wakes": {
+          "type": "boolean"
+        },
+        "ended": {
           "type": "boolean"
         },
         "delivery": {
@@ -10562,6 +10869,10 @@
           ],
           "additionalProperties": true
         },
+        "repos_pending": {
+          "type": "boolean",
+          "const": true
+        },
         "subject": {
           "anyOf": [
             {
@@ -10598,9 +10909,6 @@
         },
         "swarm": {
           "$ref": "#/$defs/InboxThreadSwarm"
-        },
-        "ghost": {
-          "$ref": "#/$defs/InboxThreadGhost"
         },
         "archive_seq": {
           "anyOf": [
@@ -10682,61 +10990,6 @@
       ],
       "additionalProperties": true,
       "x-source": "packages/core/inbox-types.ts"
-    },
-    "InboxThreadGhost": {
-      "type": "object",
-      "properties": {
-        "ghost_id": {
-          "anyOf": [
-            {
-              "type": "string"
-            },
-            {
-              "type": "null"
-            }
-          ]
-        },
-        "members": {
-          "type": "array",
-          "items": {
-            "type": "object",
-            "properties": {
-              "session": {
-                "type": "string"
-              },
-              "host": {
-                "anyOf": [
-                  {
-                    "type": "string"
-                  },
-                  {
-                    "type": "null"
-                  }
-                ]
-              },
-              "name": {
-                "type": "string"
-              }
-            },
-            "required": [
-              "session",
-              "host",
-              "name"
-            ],
-            "additionalProperties": true
-          }
-        },
-        "ghost_unread": {
-          "type": "number"
-        }
-      },
-      "required": [
-        "ghost_id",
-        "members",
-        "ghost_unread"
-      ],
-      "additionalProperties": true,
-      "x-source": "packages/core/inbox-swarm-types.ts"
     },
     "InboxThreadPullState": {
       "type": "string",
@@ -10952,6 +11205,10 @@
         },
         "publishedAt": {
           "type": "string"
+        },
+        "staged": {
+          "type": "boolean",
+          "const": true
         }
       },
       "required": [
@@ -11312,6 +11569,12 @@
           "type": "array",
           "items": {
             "$ref": "#/$defs/InboxListRow"
+          }
+        },
+        "ranking": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/InboxRankedThread"
           }
         },
         "list_version": {
@@ -11973,6 +12236,24 @@
           "items": {
             "$ref": "#/$defs/QuestionAnswerFile"
           }
+        },
+        "unread": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "enum": [
+              "images",
+              "kind",
+              "note",
+              "other",
+              "prompt",
+              "revision",
+              "selected",
+              "skipped",
+              "text"
+            ],
+            "x-open": true
+          }
         }
       },
       "required": [
@@ -11983,6 +12264,21 @@
         "selected"
       ],
       "additionalProperties": true,
+      "x-source": "packages/core/question-block.ts"
+    },
+    "QuestionAnswerField": {
+      "type": "string",
+      "enum": [
+        "images",
+        "kind",
+        "note",
+        "other",
+        "prompt",
+        "selected",
+        "skipped",
+        "text"
+      ],
+      "x-open": true,
       "x-source": "packages/core/question-block.ts"
     },
     "QuestionAnswerFile": {

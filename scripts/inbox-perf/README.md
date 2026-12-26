@@ -13,13 +13,18 @@ bun scripts/inbox-perf/seed.ts --preset medium --out /tmp/inbox-perf/seed-medium
 | small | 200 | 2,000 | 5 | 4 |
 | medium | 1,000 | 10,000 | 40 | 8 |
 | large | 2,000 | 20,000 | 150 | 12 |
+| steady | 1,500 | 15,000 | 120 | 12 |
+| busy | 2,000 | 20,000 | 120 | 12 |
+| sweep | 2,460 | 24,600 | 120 | 12 |
 | huge | 5,000 | 60,000 | 400 | 20 |
+| lopsided | 1,750 | 48,000 | 550 | 80 |
 
 `--out` must be a new folder in the OS temp dir or `/tmp`. Every line is written through the store's own code (`InboxStore`, `recordInboxAttachments`, `captureInboxInlineImages`). The world has:
 
 - agent and person messages, questions and answers, replies (delivered and pending), tags and hand-offs;
 - attachments (small files under `src/`) and images named by path, about a third of them missing;
 - launched-agent threads (two agents in three), Board cards, initiatives, routines (all off), snoozes, pins and archived threads;
+- PRs linked to threads (`--pulls`, the share of threads, default 0.4): one to four each on `acme/<project>-0..2`, a quarter also holding an earlier PR of the same project, most merged and some closed, open, draft or never read; checklists on about one thread in six;
 - projects whose folders do not exist on this machine (`/home/...`, another user's `/Users/...`);
 - one 400-message thread.
 
@@ -44,6 +49,8 @@ It copies the seeded data dir to a new scratch folder first, because the appends
 
 To time a branch, copy `scripts/inbox-perf/` into its worktree and run it there.
 
+`bun scripts/inbox-perf/ghost.ts <seed root> <messages>` times what a wake, a poll and one look at a ghost thread cost with that many undelivered ghost-thread messages, and how often each pass reads the Swarm switch from the config.
+
 ## 3. Live baseline (one sandboxed Inbox)
 
 Build first (`bun run --cwd apps/review build && bun run build:hook`). Then run:
@@ -63,20 +70,122 @@ The script copies the data dir, turns launch and routines off, and pins the port
 
 Run one Inbox at a time.
 
-## 4. Tables
+### Loop under load
+
+`loop.ts` measures what holds the server's event loop while it is in use. It runs one sandboxed Inbox from `--repo` (any checkout, so one driver compares revisions) over a copy of the seed, with three stand-in linked machines, every seeded session polling (one in eight going in and out of a turn), three coordinators of 100 threads each, two windows reading the list once a second each and an agent writing every 1.5 s. The loop is sampled every 5 ms inside the server.
+
+```sh
+bun scripts/inbox-perf/seed.ts --preset busy --launched 0.4 --out /tmp/inbox-perf/busy
+bun scripts/inbox-perf/seed.ts --preset medium --seed 7 --out /tmp/inbox-perf/far
+bun scripts/inbox-perf/loop.ts --repo <checkout> --root /tmp/inbox-perf/busy --far /tmp/inbox-perf/far --label main
+```
+
+`--launched` is the share of threads the Inbox started an agent for. Without it the seed has one launch per agent, and work that grows with launches × rows does not show. The line holds the list read (`list*`), a health read as any other click (`click*`), the share of time in blocks of 20 ms or more (`blockedPct`), the longest block, CPU, and the timers' cost. `--prof <dir>` writes a CPU profile. Interleave the revisions. Results: `scripts/inbox-bench/results/2026-12-21-list-read.md`.
+
+`--window` then opens a real window on the checkout's built page under the same load (`loop-window.ts`): five presses of Refresh, each with an agent's new thread held back, and four first opens of the 400-message thread.
+
+`--updates` stops the load's own writers instead (the polls and the two reading windows go on) and times one real window (`loop-updates.ts`) on updates that come alone, on messages with two questions, on bursts of 40 in 0.8 s and on steady writing. `wait` is a record heard to the next list read's start, `ms` is the window's own `pn:record-refresh`, `reads` its list reads, `gap*` the time between records under 500 ms apart. It fails when the last record is left unread. Results: `scripts/inbox-bench/results/2026-12-22-lone-update.md`.
+
+### The list after one change
+
+`list-rows.ts` makes one change at a time (nothing, a turn, a message, a read, a pin, a PR) and prints the median ms of the list read's `rows` phase after each kind, and the mean of one look of the coordinators' watch. Three coordinators hold 100 threads each; `--record` is their record's size in KB, as months of use make it. Give both revisions the same machine and take turns. Results: `scripts/inbox-bench/results/2026-12-22-list-rows.md`.
+
+```sh
+bun scripts/inbox-perf/seed.ts --preset steady --launched 0.3 --out /tmp/inbox-perf/steady
+bun scripts/inbox-perf/list-rows.ts --root /tmp/inbox-perf/steady --repo <checkout> --label main
+```
+
+### The delivery timer
+
+`delivery-timer.ts` measures the once-a-second `timer:delivery` on an Inbox with 423 started agents: most ended long ago, 24 live (half at work, their transcripts growing), two in three Claude Code ones in Rex, 43 in threads of 300 messages or more, about 30 threads with answered permission questions, 1,340 other threads. It makes the world once (`--world`), serves a copy of it from `--repo` with one window listening, and prints each part's ms a run from the health answer's `timers`. `--change`: an agent also writes once a second. Results: `scripts/inbox-bench/results/2026-12-22-delivery-timer.md`.
+
+```sh
+bun scripts/inbox-perf/delivery-timer.ts --world /tmp/inbox-perf/delivery --repo <checkout> --label main [--change] [--prof <dir>]
+```
+
+### Against the last release
+
+The heavy run's **Inbox speed** lane (`.github/workflows/inbox-speed.yml`) fails when this build's Inbox is clearly slower than the last release's. `release-speed.ts` seeds the `busy` world with the release's own store, then runs `loop.ts --window` for the release and this build in turn on one runner and judges the ratio inside each pair, so the runner's speed cancels out. Each release is compared only with the one before it: small slowdowns over several releases can add up unseen.
+
+```sh
+bun scripts/inbox-perf/release-speed.ts --base <release checkout, installed, apps/inbox built>
+```
+
+It measures two pairs, about 4.5 minutes. When even one pair is past a limit it measures three more, and it is red only if the median of all five is still past it and at least four of the five are slower. A measurement also needs a smallest difference in its own unit (`LIMITS`), so a few ms never count. A request that fails under load, or a missing number, is red too.
+
+The noise, 2026-12-21: 12 pairs of main against v0.29.50 on five GitHub runners (the runners themselves differed by up to 3.5 times), and the limit chosen from it. "Same build" is v0.29.50 against itself, six pairs on a shared cloud machine whose own speed moved 2.5 times during the run: the worst case, and it passed.
+
+| | Ratio in one pair, GitHub | Same build, median of six | Red from |
+|---|---|---:|---:|
+| Refresh pressed → rows drawn | 0.14 to 0.40 (main is faster here) | 0.85 | 1.5 |
+| Long thread opened → drawn | 0.75 to 1.27 | 0.98 | 1.4 |
+| List read p50 | 0.94 to 1.09, once 0.58 | 1.02 | 1.25 |
+| List read p95 | 0.85 to 1.27 | 1.30 | 1.5 |
+| Server loop blocked | 0.94 to 1.14 | 1.06 | 1.25 |
+| Worst stall | 0.90 to 1.15 | 1.27 | 1.4 |
+| Server memory (after a collection, six pairs) | 0.97 to 1.04 | 0.96 (without the collection) | 1.2 |
+
+What it catches, tried on shared cloud machines (not committed): with 30 ms added to each list read (about 60 to 90 ms), this build against itself is red, four runs of four (list p50 1.43, 1.56, 1.52 and 1.32 times), and without them it is green, two of two. Against v0.29.50 it would not be: that release's read took about 100 ms. On a machine whose speed moves during the run a slowdown this small can still pass.
+
+The release is driven by the same selectors and routes as this build. When one of them changes, `loop-window.ts` keeps the old one beside the new until the next release. A slowdown the owner accepts raises that limit in the pull request that brings it, and it goes back after the release.
+
+### After a restart
+
+`bun scripts/inbox-perf/start.ts --root <seed root> --far <smaller seed root>` starts one sandboxed Inbox as an update does and measures each of its first `--minutes` (15) from the process's first moment: time blocked, longest block, when the list first answered, and what the index and compaction children did. `--index older` (the default) leaves another version's saved index on disk, `own` this build's, `none` none. Seed it with `--preset lopsided`, the shape months of use leave: most of the history in one project, a 2,000-message thread, about 90 MB of typed answers, 810 ghost-thread messages nobody took. The even `huge` preset hides what such a store does and overstates per-launch work.
+
+## Compaction's memory
+
+```sh
+bun scripts/inbox-perf/compact-memory.ts make 130 /tmp/compact-130   # 40, 40-agents or 130
+bun scripts/inbox-perf/compact-memory.ts run /tmp/compact-130
+```
+
+One `inbox-compact` child, start to end (2026-12-25, #6398; 16-core cloud machines, 32 GB, Bun 1.4.4, one run each, before and after on two machines of the same size):
+
+| History | Before | One value at a time |
+| --- | --- | --- |
+| `40`: 38 MB of messages, at most 5 agent sessions in a thread | 776 MB, 10 s | 321 MB, 4 s |
+| `40-agents`: 36 MB, threads of 1,800 messages and 80 sessions, 1,100 and 44 | 7,038 MB, 26 s | 355 MB, 7 s |
+| `130`: 124 MB, 375 sessions, 80 and 44 in two threads | 4,344 MB, 49 s | 718 MB, 23 s |
+
+## The upload sweep
+
+```sh
+bun scripts/inbox-perf/upload-sweep.ts --root /tmp/inbox-perf/seed-medium
+```
+
+It adds 8,000 expired uploads (half named by a draft), 4,000 drafts, 20,000 blobs and 13,334 blob copies (half with no blob) to a copy of the seeded world, then times compose's own sweep twice. 2026-12-22, M-series Mac, medium preset, three runs each:
+
+| | main (synchronous) | async, deciding before it deletes (PR 6113) | now |
+|---|---|---|---|
+| 4,000 uploads and 6,667 copies to delete: longest block | 1,507 to 1,635 ms | 69 to 101 ms | 57 to 88 ms |
+| the same: whole sweep | 1.5 to 1.6 s | 1.5 to 1.9 s | 5.6 to 5.8 s |
+| nothing to delete: longest block | 198 to 234 ms | 62 to 75 ms | 17 to 18 ms |
+| the same: whole sweep | 0.2 s | 0.3 s | 0.2 s |
+
+## 4. Actions: what a person does in the window
+
+```sh
+bun scripts/inbox-perf/actions/run.ts --out /tmp/actions --build before=<checkout> --build after=<checkout> --rounds 10
+```
+
+Each click, tap, key and wheel of `actions/table.ts`, done for real in Chromium or WebKit (`--engine`), on a computer or a phone's size (`--size phone`), at full or slowed CPU (`--slow 4`, Chromium). Every checkout is installed and has `apps/inbox` built. Two builds are both open and take turns press by press. The world is the `sweep` preset (about 1,600 rows) with one thread of each kind on top (`actions/world.ts`), one of them over 3.6 MB. Each round starts from a fresh copy, so nothing a round sends or archives reaches the next.
+
+**Add an action:** one entry in `actions/table.ts`: where it starts, what gets it ready (not timed), the one input that is timed, and what must then be on screen. `--only <id or group>` runs just that.
+
+**What is said of each press:** the first change on screen, the moment what was asked for is there, and the moment nothing moves any more (nothing for 600 ms after it), all in ms from the input and read at the end of the frame that shows it; the longest pause and the frames dropped; every box that moved, by how much, and what came, went or grew in the same frame; a list or thread that stood empty; what the page asked the server for, how big, what it asked twice and what came back unchanged. `presses.jsonl` has every press, and long tasks with the script that ran (Chromium). `table.md` has medians and worsts.
+
+- An action whose result was there before it, whose target is covered, or whose result never comes is a failure with a picture in `failed/`, never a time.
+- Before 2026-12-24 WebKit times (first change, content there) could read about 80 ms too long after the page had idled some seconds: they were noted by a message sent after the frame, which WebKit delivers late. Now they are noted at the frame's end, right before its paint. The moment nothing moves any more still comes from that message, so in WebKit it can read late.
+- Looking costs time in every frame (`lookMs`). It is the same for every build. A scroll is looked at every sixth frame.
+- `--trace` keeps a Chromium trace of each press; use it for shares, never for times. `--delay '/threads/msg_[^/]+$:150'` holds a request back: what then comes later was waiting for it.
+- No press before its window has been open 10 s (`settled`): builds open one after another, and each would else meet what a window still gets in its first seconds at another action.
+- `--holds` times what is held while news arrives: a person reads, scrolls or types for `--seconds 24` while an agent sends a message, starts and ends a turn and opens a thread, one each 2 s, beside the same with no news (`quiet`). `holds.jsonl` has each key (press to the end of the frame that shows it), each gap between frames, each jump of what is under the eyes, and Chromium's long frames with their scripts. `--linked` sends the news from a linked computer. The frames around the script's own stop are left out. `--block 120` puts a 120 ms stall in every 2 s: run it after changing `holds.ts`; keys and frames must both show it.
+- WebKit: run on the Mini (a Mac). On the rented Linux machines its page closes partway through `--prove`.
+- `--prove` puts in a 50 ms delay, a 10 px shift and a press that does nothing, and fails unless all three are seen. Run it after changing `recorder.ts` or `drive.ts`.
+
+## 5. Tables
 
 ```sh
 bun scripts/inbox-perf/summary.ts <results dir> > summary.md
 ```
-
-## A budget check in CI (not wired)
-
-A CI job could seed `medium` (about 1 s), run `bench-store.ts --runs 9`, and compare chosen medians with a checked-in budget file. A job fails when a median is over its budget by more than a margin that covers shared-runner noise (for example 2x). The best candidates are the measurements that grow with sessions × messages:
-
-- `pendingReplies x every session`
-- `launch.signature()`
-- `delivery tick`
-- `list read`
-- `listRows memo check (server presence)`
-
-The cheap reads (thread read, `listRow`) are poor candidates because their noise is larger than their size. A second guard is the ratio `large / medium`. It does not depend on the runner's speed. On the first baseline it was about 2 for an O(messages) path and about 8 for an O(sessions × messages) path, because large has 2x the messages and 3.7x the launched agents of medium.

@@ -236,11 +236,13 @@ describe('remembered per browser', () => {
     resetUsageCountsForTests();
   });
 
-  test('picks are written, read back, and removed when cleared', () => {
+  test('picks are written, read back, and removed when cleared; the view on is never written', () => {
     const filter: ListFilter = { projects: ['prj_web'], updated: { from: '2026-10-20', to: '2026-11-01' }, agents: ['Codex'], pulls: ['merged', 'none'], notSeen: true, tags: ['ini_release'], routines: ['other'], swarm: true };
     writeListFilter(filter);
-    expect(parseListFilter(getItem(LIST_FILTER_COOKIE))).toEqual(filter);
-    writeListFilter(NO_LIST_FILTER);
+    expect(parseListFilter(getItem(LIST_FILTER_COOKIE))).toEqual({ ...filter, notSeen: false });
+    writeListFilter({ ...NO_LIST_FILTER, notSeen: true });
+    expect(stored.has(LIST_FILTER_COOKIE)).toBe(false);
+    writeListFilter({ ...NO_LIST_FILTER, priority: true });
     expect(stored.has(LIST_FILTER_COOKIE)).toBe(false);
   });
 
@@ -255,14 +257,14 @@ describe('remembered per browser', () => {
     ['not JSON', '{oops', NO_LIST_FILTER],
     ['wrong shapes are dropped', JSON.stringify({ projects: 'prj_web', updated: 'yesterday', agents: [1, 'Pi', ''] }), { projects: [], updated: null, agents: ['Pi'], pulls: [], notSeen: false, tags: [], routines: [] }],
     ['unknown Pull request picks are dropped', JSON.stringify({ pulls: ['open', 'stale', 3] }), { ...NO_LIST_FILTER, pulls: ['open'] }],
-    ['Not seen is on only for true', JSON.stringify({ notSeen: 'yes' }), NO_LIST_FILTER],
-    ['a cookie from before Not seen loads with it off', JSON.stringify({ projects: ['prj_web'], updated: '7d', agents: [], pulls: ['open'] }), { ...NO_LIST_FILTER, projects: ['prj_web'], updated: '7d', pulls: ['open'] }],
+    ['a saved Not seen or Priority opens on New, the picks beside it kept', JSON.stringify({ notSeen: true, priority: true, pulls: ['open'] }), { ...NO_LIST_FILTER, pulls: ['open'] }],
+    ['a cookie from before Not seen loads', JSON.stringify({ projects: ['prj_web'], updated: '7d', agents: [], pulls: ['open'] }), { ...NO_LIST_FILTER, projects: ['prj_web'], updated: '7d', pulls: ['open'] }],
     ['unknown Routine picks are dropped', JSON.stringify({ routines: ['routine', 'cron', 1] }), { ...NO_LIST_FILTER, routines: ['routine'] }],
     ['a cookie from before Routines loads with no Routine pick', JSON.stringify({ pulls: ['open'], tags: ['ini_release'] }), { ...NO_LIST_FILTER, pulls: ['open'], tags: ['ini_release'] }],
-    ['a cookie from before tags loads with no Tag pick', JSON.stringify({ agents: ['Pi'], notSeen: true }), { ...NO_LIST_FILTER, agents: ['Pi'], notSeen: true }],
+    ['a cookie from before tags loads with no Tag pick', JSON.stringify({ agents: ['Pi'] }), { ...NO_LIST_FILTER, agents: ['Pi'] }],
     // Recent activity was a pick once (0.29's cookie): now a view kept nowhere, so a saved `recent: true` opens no one's Inbox in it.
     ['a saved Recent activity pick is ignored', JSON.stringify({ recent: true }), NO_LIST_FILTER],
-    ['a saved Recent activity pick beside real picks keeps only those', JSON.stringify({ recent: true, notSeen: true, pulls: ['open'] }), { ...NO_LIST_FILTER, notSeen: true, pulls: ['open'] }],
+    ['a saved Recent activity pick beside real picks keeps only those', JSON.stringify({ recent: true, pulls: ['open'] }), { ...NO_LIST_FILTER, pulls: ['open'] }],
     ['a range with a bad day is dropped', JSON.stringify({ updated: { from: '2026-13', to: '2026-11-01' } }), NO_LIST_FILTER],
   ];
   for (const [name, raw, want] of junk) test(name, () => expect(parseListFilter(raw)).toEqual(want));

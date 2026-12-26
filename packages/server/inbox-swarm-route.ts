@@ -196,7 +196,7 @@ export async function swarmRoute(req: Request, url: URL, ctx: SwarmRouteContext,
     const caller = callerOf(ask);
     const far = await farPlace(ctx, ask, caller.session);
     if (far && ctx.far) {
-      const body = { ask: { ...ask, thread: ask.thread ?? far.thread, by: undefined }, session: caller.session, host: caller.host, name: caller.name };
+      const body = { ask: { ...ask, thread: ask.thread ?? far.thread, by: undefined }, session: caller.session, host: caller.host ?? ctx.store.hostOfSession(caller.session), name: caller.name };
       // `say` waits for an away computer, as a far reply does, and goes once when it is back.
       const held = ask.action === "say" && ctx.far.holdSay ? await ctx.far.holdSay(far.machine, far.thread, body) : null;
       if (held?.kind === "waiting") return Response.json({ text: FAR_REPLY_WORDS.held(far.thread, ctx.far.nameOf(far.machine) ?? "the other computer"), held: true, thread_id: far.thread });

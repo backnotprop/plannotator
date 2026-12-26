@@ -5,7 +5,7 @@
 import { useMemo, useState, type RefObject } from 'react';
 import { AnnotationType, type Annotation } from '@plannotator/ui/types';
 import type { InboxAnnotationRecord, InboxMessageWire, InboxQuestion, InboxThread } from '@plannotator/core/inbox-types';
-import { InboxApiError, inboxApi } from '../api';
+import { inboxApi } from '../api';
 import { annotationOf, questionOfComment } from '../attachments';
 import type { AnnotationsListProps, CommentEdit, CommentsListAt } from '../components/AnnotationsChip';
 import { useHeldWrite } from '../components/heldWrite';
@@ -14,13 +14,15 @@ import { farMachine } from '../decisions/farThread';
 import { agentName, whenTime } from '../format';
 import { linkedMachineFacts, machineOf } from '../inboxUrl';
 import type { MessageBodyProps } from '../parts/MessageBody/types';
+import { notSavedWords, editUnsaved, removeUnsaved, saveEdit, saveMessageComment, useUnsavedLine, useThreadComments, type ShownComment } from '../unsavedComments';
 import { commentsWithQuestion } from './passedUpComments';
+import { choiceSetOfPicture } from '../optionSets';
 
 const NONE: readonly InboxAnnotationRecord[] = [];
 
 export interface PassedUpComments {
   /** The thread's waiting comments, whichever message they are on. */
-  records: readonly InboxAnnotationRecord[];
+  records: readonly ShownComment[];
   /** The question's words take comments, and show those made. */
   body: NonNullable<MessageBodyProps['comments']>;
   /** "N comments" beside Send: those that go with it, and their list. */
@@ -29,18 +31,25 @@ export interface PassedUpComments {
   line: string | null;
 }
 
-export function usePassedUpComments({ thread, message, q, card, openFile }: {
+export function usePassedUpComments({ thread, message, q, also, card, openFile }: {
   thread: InboxThread;
   message: InboxMessageWire;
   q: InboxQuestion;
+  /** The other questions the card's Send answers. */
+  also?: readonly InboxQuestion[];
   card: RefObject<HTMLElement | null>;
-  openFile?: (file: { id: string; name: string }, focus: string | null) => void;
+  openFile?: (file: { id: string; name: string }, focus: string | null, set: string | null) => void;
 }): PassedUpComments {
   // Read again when the thread is: a Send from its pane or another device took some.
   const { model, saveRecord, removeComment } = useThreadAttachments(thread.thread_id, thread, 0);
-  const records = model?.annotations ?? NONE;
+  const records = useThreadComments(thread.thread_id, model?.annotations ?? NONE);
   const files = useMemo(() => [...(model?.attachments ?? []), ...(model?.inline_images ?? [])], [model]);
-  const going = useMemo(() => commentsWithQuestion(records, thread, message.id, q.key), [records, thread, message.id, q.key]);
+  const keys = [q.key, ...(also ?? []).map((x) => x.key)].join('\n');
+  const going = useMemo(() => {
+    const ids = new Set(keys.split('\n').flatMap((key) => commentsWithQuestion(records, thread, message.id, key).map((record) => record.id)));
+    return records.filter((record) => ids.has(record.id));
+  }, [records, thread, message.id, keys]);
+  const notSaved = going.find((record) => record.unsaved === 'failed');
   const onWords = useMemo(
     () => records.filter((record) => record.message && record.message_id === message.id && questionOfComment(annotationOf(record), message.body)?.question.key === q.key).map(annotationOf),
     [records, message.id, message.body, q.key],
@@ -48,32 +57,31 @@ export function usePassedUpComments({ thread, message, q, card, openFile }: {
   const [line, setLine] = useState<string | null>(null);
   const home = machineOf(thread.thread_id);
   const held = useHeldWrite(setLine, { machine: home ? farMachine(home) : null, thread: thread.thread_id, shown: [] });
+  const sayUnsaved = useUnsavedLine(records, setLine);
   const [list, setList] = useState<CommentsListAt | null>(null);
   const [editing, setEditing] = useState<CommentEdit | null>(null);
   const [revealed, setRevealed] = useState<string | null>(null);
 
   const save = async (annotation: Annotation): Promise<boolean> => {
-    try {
+    setLine(null);
+    if (editUnsaved(annotation.id, annotation)) return true;
+    // A native diagram's editor keeps the words and explains the refusal.
+    if (annotation.diagramAnchor?.family === 'plannotator-diagram') {
       saveRecord((await inboxApi.saveMessageAnnotation(message.id, annotation)).annotation);
-      setLine(null);
       return true;
-    } catch (cause) {
-      if (annotation.diagramAnchor?.family === 'plannotator-diagram') throw cause; // Its editor keeps the words and explains the refusal.
-      const far = home ? linkedMachineFacts(home) : null;
-      if (far && annotation.type === AnnotationType.DELETION && cause instanceof InboxApiError && cause.status === 422) setLine(`${far.name} needs an update to delete words`);
-      else held.say(cause, 'The comment was not saved.');
-      return false;
     }
+    const refused = await saveMessageComment(thread.thread_id, message, annotation, records.some((record) => record.id === annotation.id));
+    if (!refused) return true;
+    const far = home ? linkedMachineFacts(home) : null;
+    if (far && annotation.type === AnnotationType.DELETION && refused.cause.status === 422) setLine(`${far.name} needs an update to delete words`);
+    else sayUnsaved(refused, held.say);
+    return refused.kept;
   };
   const edit = async (record: InboxAnnotationRecord, text: string) => {
+    if (editUnsaved(record.id, { text })) return;
+    if (!record.live) return saveEdit(record, text);
     try {
-      const next = { ...annotationOf(record), text };
-      const saved = record.message
-        ? await inboxApi.saveMessageAnnotation(record.message_id, next)
-        : record.live
-          ? await inboxApi.saveLiveAnnotation(thread.thread_id, record.live.site_id, next)
-          : await inboxApi.saveAnnotation(record.attachment_id, record.version, next);
-      saveRecord(saved.annotation);
+      saveRecord((await inboxApi.saveLiveAnnotation(thread.thread_id, record.live.site_id, { ...annotationOf(record), text })).annotation);
       setLine(null);
     } catch (cause) {
       held.say(cause, 'The comment was not saved.');
@@ -81,7 +89,9 @@ export function usePassedUpComments({ thread, message, q, card, openFile }: {
   };
   const remove = async (id: string): Promise<boolean> => {
     try {
-      return await removeComment(id);
+      const gone = await (removeUnsaved(id) ?? removeComment(id));
+      if (!gone) setLine('The comment was not removed.');
+      return gone;
     } catch (cause) {
       held.say(cause, 'The comment was not removed.');
       return false;
@@ -90,7 +100,7 @@ export function usePassedUpComments({ thread, message, q, card, openFile }: {
   const open = (record: InboxAnnotationRecord) => {
     if (!record.message) {
       const file = files.find((f) => f.id === record.attachment_id);
-      if (file) openFile?.(file, record.id);
+      if (file) openFile?.(file, record.id, choiceSetOfPicture(thread.messages, file.id));
       return;
     }
     const id = CSS.escape(record.id);
@@ -101,7 +111,7 @@ export function usePassedUpComments({ thread, message, q, card, openFile }: {
 
   return {
     records,
-    line,
+    line: line ?? (notSaved ? notSavedWords(notSaved) : null),
     body: {
       annotations: onWords,
       onSave: save,
@@ -112,6 +122,7 @@ export function usePassedUpComments({ thread, message, q, card, openFile }: {
     },
     chip: {
       records: going,
+      all: records,
       attachments: files,
       onEdit: edit,
       onRemove: async (record) => void (await remove(record.id)),

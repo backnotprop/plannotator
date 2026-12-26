@@ -17,6 +17,7 @@ import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import { LONG_TITLE, SESSION_NAMES, seedSessionNamesWorld, type SessionNamesWorld } from '../helpers/inbox-session-names-world';
 import { NO_BROWSER } from '../helpers/no-browser';
+import { listByReads } from './list-by-reads';
 import { E2E_LAUNCH_OFF, inboxScratch, rememberInboxOf, removeInboxScratch } from './inbox-scratch';
 
 const binary = resolve(process.env.PLANNOTATOR_E2E_BINARY ?? join(resolve(__dirname, '../..'), '.local/plannotator'));
@@ -114,12 +115,17 @@ test("an agent with a status mark: the title's face, mark included, names the ag
   // the window reads gets the record a Rex pane would put on the billing session (server/inbox-rex-status.ts).
   await page.route('**/api/inbox/**', async (route) => {
     if (route.request().method() !== 'GET' || route.request().url().includes('events')) return route.continue();
-    const response = await route.fetch();
+    // Whole, each agent in its group.
+    const url = new URL(route.request().url());
+    url.searchParams.delete('since');
+    url.searchParams.delete('apart');
+    const response = await route.fetch({ url: url.href });
     if (!(response.headers()['content-type'] ?? '').includes('json')) return route.fulfill({ response });
     const body = (await response.json()) as { agents?: { agents?: { session: string; rex_mark?: unknown }[] }[] };
     for (const group of Array.isArray(body.agents) ? body.agents : []) for (const a of group.agents ?? []) if (a.session === SESSION_NAMES.billing) a.rex_mark = { state: 'blocked', kind: 'permission' };
     return route.fulfill({ response, json: body });
   });
+  await listByReads(page);
   await open(page, world!.three);
   const pane = page.locator('section.ib-pane');
   const article = pane.locator('[data-message-article]').filter({ has: page.locator('[data-open-head] [data-fold-head]') }).last();

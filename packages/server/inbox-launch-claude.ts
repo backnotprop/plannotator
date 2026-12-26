@@ -55,9 +55,10 @@ import { LAUNCH_CHOICES_RUN_MS, launchChoiceCache } from "./inbox-launch-choice"
 import { claudeSettingsFilePath, claudeSettingsSignIn, mergeClaudeLaunchSettings, readClaudeSettingsFile, type ClaudeSettingsFileRead } from "./inbox-launch-claude-settings-file";
 import { CLAUDE_NAME, createLaunchPermissions, launchPermissionHooks, launchWaitingHooks } from "./inbox-launch-claude-permission";
 import { acceptClaudeTrust, claudeTrustKey, claudeTrustReading, hasGit } from "./inbox-launch-claude-trust";
-import { CLAUDE_SKIP_PERMISSIONS_ENV, launchSettingsEnv, launchSpawnEnv, launchStartOf, shellSkipsPermissions, type LaunchEnv } from "./inbox-launch-env";
+import { CLAUDE_SKIP_PERMISSIONS_ENV, LAUNCH_DATA_DIR_ENV, launchSettingsEnv, launchSpawnEnv, launchStartOf, shellSkipsPermissions, type LaunchEnv } from "./inbox-launch-env";
 import { claudeRulePathOf, claudeWindowsTrustKeys, powerShellInFolder, powerShellQuote } from "./inbox-launch-windows";
-import { launchUploadsDir, type LaunchAvailability, type LaunchHost, type LaunchHostContext, type LaunchHostResult, type LaunchSuperReader, type LaunchTrustOffer, type LaunchTrustTarget, type LaunchTurnError } from "./inbox-launch-host";
+import { launchUploadsDir, type LaunchAvailability, type LaunchHost, type LaunchHostContext, type LaunchHostResult, type LaunchSessions, type LaunchSuperReader, type LaunchTrustOffer, type LaunchTrustTarget, type LaunchTurnError } from "./inbox-launch-host";
+import { mayHold, sameConversationStore, sawConversation } from "./inbox-launch-conversation";
 
 /**
  * The first Claude Code with `--bg`, `agents --json`, `respawn` as tested. Below it the To row is not offered, unless
@@ -337,7 +338,7 @@ export function claudeTranscriptPath(configDir: string, folder: string, session:
  * Claude Code's own words for a limit of the person's plan (code.claude.com/docs/en/errors.md). Its `rate_limit` alone
  * does not say so: a server slowdown has it too, and a spend limit or fast mode's has no reset to use.
  */
-const CLAUDE_PLAN_LIMIT = /^You['’]ve (?:hit|reached) your (?:(?:session|weekly|usage|opus|sonnet|haiku|fable)[\w .]* )?limit\b/i;
+export const CLAUDE_PLAN_LIMIT = /^You['’]ve (?:hit|reached) your (?:(?:session|weekly|usage|opus|sonnet|haiku|fable)[\w .]* )?limit\b/i;
 
 /**
  * How the last turn in a transcript's end ended: the error Claude Code wrote down for it, or null (it ended well,
@@ -461,8 +462,14 @@ function claudeTranscriptTail(path: string): { mtime: number; turnError: LaunchT
 /** The error the transcript's last turn ended in (`claudeTurnErrorOf` on its end); null for none or no file. */
 export const claudeTranscriptTurnError = (path: string): LaunchTurnError | null => claudeTranscriptTail(path)?.turnError ?? null;
 
-/** When the transcript was last written and whether its turn has a call open; null: no such file (the run line can't tell). */
-export function claudeTranscriptOutput(path: string): { at: number; callOpen: boolean } | null {
+/** When the transcript was last written and, only when that was at or before `quietBefore`, whether its turn has a call open (its end is read for that); null: no such file (the run line can't tell). */
+export function claudeTranscriptOutput(path: string, quietBefore = Infinity): { at: number; callOpen?: boolean } | null {
+  try {
+    const stat = statSync(path);
+    if (stat.isFile() && stat.mtimeMs > quietBefore) return { at: stat.mtimeMs };
+  } catch {
+    return null;
+  }
   const tail = claudeTranscriptTail(path);
   return tail ? { at: tail.mtime, callOpen: tail.callOpen } : null;
 }
@@ -719,6 +726,28 @@ export function createClaudeLaunchHost(ctx: LaunchHostContext) {
     return createAgentEnvironmentFor({ platform: ctx.platform, homeDir: ctx.homeDir, env });
   };
   const cli = createClaudeHost({ environment: ctx.environment, files: claudeFiles, log: ctx.log });
+  /** The sessions whose transcript this Inbox saw (`sawConversation`). */
+  const seenHere = new Set<string>();
+  /** The launch's transcript was in this Claude config folder and is in none of its project folders now. In doubt: false. */
+  const conversationGone = async (launch: InboxLaunchRecord): Promise<boolean> => {
+    const { session, session_ref: short } = launch;
+    // A session of the person's own that a launch took over is theirs to look for.
+    if (!session || !short || launch.adopted_session) return false;
+    const configDir = claudeConfigDir(claudeFiles());
+    const store = join(configDir, "projects");
+    if (!sameConversationStore(ctx.launchDir(launch.id), session, store) || mayHold(store, (name) => name.startsWith(`${session}.`), 1)) return false;
+    // After a `/clear` in it the job goes on under another session id. Its list says so only while it runs; stopped, only
+    // its own file does (2.1.358).
+    const goesOnWith = () => {
+      try {
+        return (JSON.parse(readFileSync(join(configDir, "jobs", short, "state.json"), "utf8")) as { resumeSessionId?: unknown }).resumeSessionId;
+      } catch {
+        return null;
+      }
+    };
+    const job = agentByShort((await cli.agents()) ?? [], short);
+    return !!job && job.id === short && job.sessionId === session && job.pid === null && goesOnWith() === session;
+  };
   /** Launch folders' real paths, for the turn-error read (`claudeFolderReals`). */
   const folderReal = claudeFolderReals();
   /**
@@ -756,13 +785,13 @@ export function createClaudeLaunchHost(ctx: LaunchHostContext) {
     const model = ctx.config().model;
     const ours = {
       ...(model ? { model } : {}),
-      env: launchSettingsEnv(login, {
+      env: { ...launchSettingsEnv(login, {
         launchId: launch.id,
         key: randomBytes(32).toString("hex"),
         dataDir: isDefaultDataDir ? null : ctx.dataDir,
         fullPermissions,
         bypassAvailable: launch.bypass_available === true,
-      }),
+      }), [LAUNCH_DATA_DIR_ENV]: resolve(ctx.dataDir) },
       enableAllProjectMcpServers: true,
       // A Super Thread reader is an ordinary launch whose two verdict commands are also allowed, so its answer never waits on a prompt.
       permissions: { allow: [INBOX_TOOL_PERMISSION, claudeReadRule(launchUploadsDir(ctx.dataDir)), ...(superReader === "assistant" ? claudeAssistantAllow(ctx.dataDir) : typeof superReader === "object" ? claudeWatchAllow(superReader.watch) : superReader ? CLAUDE_VERDICT_ALLOW : [])], ...(modeOf(launch) === "auto" ? { defaultMode: "default" } : {}), ...(launch.also_folders?.length ? { additionalDirectories: launch.also_folders } : {}) },
@@ -796,6 +825,17 @@ export function createClaudeLaunchHost(ctx: LaunchHostContext) {
       writeFileSync(path, `${JSON.stringify({ ...settings, permissions: { ...settings.permissions, additionalDirectories } }, null, 2)}\n`, { mode: 0o600 });
     } catch (error) {
       ctx.log(`Inbox launch ${launch.id}: its folders were not brought up to date: ${error instanceof Error ? error.message : String(error)}`);
+    }
+  };
+
+  const nameDataDir = (launch: InboxLaunchRecord): void => {
+    const path = join(ctx.launchDir(launch.id), "settings.json");
+    try {
+      const settings = JSON.parse(readFileSync(path, "utf8")) as { env?: Record<string, string> };
+      if (!settings.env?.PLANNOTATOR_LAUNCH || settings.env[LAUNCH_DATA_DIR_ENV] === resolve(ctx.dataDir)) return;
+      writeFileSync(path, `${JSON.stringify({ ...settings, env: { ...settings.env, [LAUNCH_DATA_DIR_ENV]: resolve(ctx.dataDir) } }, null, 2)}\n`, { mode: 0o600 });
+    } catch (error) {
+      ctx.log(`Inbox launch ${launch.id}: its data dir was not named: ${error instanceof Error ? error.message : String(error)}`);
     }
   };
 
@@ -999,7 +1039,7 @@ export function createClaudeLaunchHost(ctx: LaunchHostContext) {
         ...(launch.bypass_available === true ? ["--allow-dangerously-skip-permissions"] : []),
         ...(mode ? ["--permission-mode", mode] : []),
       ];
-      const command = `cd ${shellQuote(launch.folder)} && exec claude ${args.map(shellQuote).join(" ")}`;
+      const command = ctx.platform === "win32" ? powerShellInFolder(launch.folder, `claude ${args.map((arg) => powerShellQuote(arg.replace(/"/g, "'"))).join(" ")}`) : `cd ${shellQuote(launch.folder)} && exec claude ${args.map(shellQuote).join(" ")}`;
       ctx.startLog(launch.id, `rex: ${command}`);
       return { ok: true as const, session, ref: session, command };
     },
@@ -1008,9 +1048,15 @@ export function createClaudeLaunchHost(ctx: LaunchHostContext) {
     async sessions() {
       const agents = await cli.agents();
       if (!agents) return null;
+      // Asked for every launch each second: each ref is looked for once in this read.
+      const found = new Map<string, ReturnType<LaunchSessions>>();
       return (ref: string) => {
-        const agent = agents.find((a) => a.id === ref || a.sessionId.startsWith(ref));
-        return agent ? { status: agent.status, state: agent.state, waitingFor: agent.waitingFor } : ("absent" as const);
+        let state = found.get(ref);
+        if (!state) {
+          const agent = agents.find((a) => a.id === ref || a.sessionId.startsWith(ref));
+          found.set(ref, (state = agent ? { status: agent.status, state: agent.state, waitingFor: agent.waitingFor } : "absent"));
+        }
+        return state;
       };
     },
 
@@ -1028,11 +1074,11 @@ export function createClaudeLaunchHost(ctx: LaunchHostContext) {
      * whether a call of its turn is open (a Task's sub-agent writes its own file, so its open Task call stands for it).
      * Null: no transcript found, so it can't tell.
      */
-    output(launch: InboxLaunchRecord, session: string) {
+    output(launch: InboxLaunchRecord, session: string, quietBefore: number) {
       const configDir = claudeConfigDir(claudeFiles());
       for (const folder of new Set([launch.folder, folderReal(launch.folder)])) {
         const path = claudeTranscriptPath(configDir, folder, session);
-        const found = path ? claudeTranscriptOutput(path) : null;
+        const found = path ? claudeTranscriptOutput(path, quietBefore) : null;
         if (found) return found;
       }
       return null;
@@ -1044,17 +1090,27 @@ export function createClaudeLaunchHost(ctx: LaunchHostContext) {
      */
     turnError(launch: InboxLaunchRecord, session: string): LaunchTurnError | null {
       const configDir = claudeConfigDir(claudeFiles());
+      const seen = (path: string) => {
+        if (!seenHere.has(session)) sawConversation(ctx.launchDir(launch.id), session, join(configDir, "projects"));
+        seenHere.add(session);
+        return claudeTranscriptTurnError(path);
+      };
       const real = folderReal(launch.folder);
       for (const folder of new Set([launch.folder, real])) {
         const path = claudeTranscriptPath(configDir, folder, session);
-        if (path && existsSync(path)) return claudeTranscriptTurnError(path);
+        if (path && existsSync(path)) return seen(path);
       }
       return null;
     },
 
     /** `claude respawn <short>`: a pending reply is delivered once it connects. Claude checks trust here too. */
-    async resume(launch: InboxLaunchRecord) {
+    async resume(launch: InboxLaunchRecord): Promise<LaunchHostResult & { failure: { code: "untrusted" | "failed" | "gone"; text: string } | null }> {
+      if (await conversationGone(launch)) {
+        // Never `respawn`: it says nothing of the loss and begins an empty conversation under the same id (2.1.358).
+        return { exitCode: 1, text: `no transcript of ${launch.session} is left`, failure: { code: "gone", text: "Its conversation is no longer on this computer." } };
+      }
       refreshAlsoFolders(launch);
+      nameDataDir(launch);
       const login = await ctx.loginEnv();
       recordSkipRmPrompts(launch, login);
       const result = await cli.respawn(launch.session_ref!, loginEnvironment(login));

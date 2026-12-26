@@ -16,6 +16,8 @@ import { realpathSync } from "node:fs";
 import { basename, isAbsolute } from "node:path";
 import { McpServer } from "@modelcontextprotocol/server";
 import * as z from "zod";
+import { applySendArtifactMarks, ARTIFACT_MARK_FIELDS } from "./inbox-mcp-artifact-marks";
+import type { InboxArtifactMarkBook } from "@plannotator/shared/inbox/artifact-marks";
 import { QUESTION_AUTHORING_GUIDE } from "@plannotator/core/question-block";
 import { inboxStoredAgentName } from "@plannotator/core/inbox-format";
 import { inboxStepText } from "@plannotator/core/inbox-run-steps";
@@ -29,7 +31,7 @@ import { questionsToCheckFields, questionsToCheckText } from "@plannotator/share
 import { INBOX_DONE_DESCRIPTION } from "@plannotator/core/inbox-actions";
 import { INBOX_ANSWERED_IN_REPLY_DESCRIPTION } from "@plannotator/shared/inbox/answered-words";
 import { INBOX_NOTE_BLOCK_LINE } from "@plannotator/core/inbox-review";
-import { antigravityConversationOfCall, antigravityPrintRun, checkInboxSubject, INBOX_ANTIGRAVITY_HOST, INBOX_CARD_ACTION_ON, INBOX_MCP_WAKING_HOSTS, INBOX_T3_HOST, inboxTidyMcpLine, isInboxCombineRun, INBOX_NAME_THIS_THREAD_HINT, isInboxAssistantRelay, isInboxNote, INBOX_THREAD_NAME_MAX, type InboxGuideRef, type InboxMessage, type InboxProject } from "@plannotator/core/inbox-types";
+import { antigravityConversationOfCall, antigravityPrintRun, checkInboxSubject, INBOX_ANTIGRAVITY_HOST, INBOX_CARD_ACTION_ON, INBOX_MCP_WAKING_HOSTS, INBOX_T3_HOST, inboxTidyMcpLine, isInboxCombineRun, INBOX_NAME_THIS_THREAD_HINT, isInboxAssistantRelay, isInboxNote, INBOX_THREAD_NAME_MAX, type InboxGuideRef, type InboxMessage, type InboxProject, isPersonAuthor } from "@plannotator/core/inbox-types";
 import { INBOX_APPROVAL_FIELD_DESCRIPTION, INBOX_LOOK_DESCRIPTION, INBOX_LOOK_NAME_DESCRIPTION } from "@plannotator/shared/inbox/connection";
 import { INBOX_LOOK_WORDS, readInboxLook } from "@plannotator/core/inbox-looks";
 import { approvalReadLines, approvalRefusal, approvalSendLine, markApproval, withApprovalPath } from "./inbox-attachment-approval";
@@ -40,7 +42,7 @@ import { withAntigravityLink, type AntigravityLinkNeeded } from "./inbox-mcp-ant
 import { bodyShowsLocalImages, captureInboxInlineImages, INBOX_INLINE_IMAGES_MAX, type InlineImageFailure } from "@plannotator/shared/inbox/inline-images";
 import { inboxMessageImageRefsInOrder, inboxMessageRemoteImageRefsInOrder } from "@plannotator/shared/inbox/message-images";
 import { inboxInlineMediaKind } from "@plannotator/core/inbox-inline-media";
-import { MEDIA_NOT_SHOWN_MAX, mediaNotShown, mediaNotShownText, type MediaNotShown } from "./inbox-media-not-shown";
+import { MEDIA_NOT_SHOWN_MAX, lookAtMedia, mediaNotShownText, type MediaNotShown } from "./inbox-media-not-shown";
 import { LINKS_NOT_FOUND_MAX, linksNotFound, linksNotFoundText, type InboxSendLinkPulls, type LinkNotFound } from "./inbox-links-not-found";
 import { SEND_WARNINGS_MAX, pagesNotShown, pagesNotShownText, questionMediaNotShown, questionMediaNotShownText, unaskedFileQuestionsText, type PageNotShown, type QuestionMediaNotShown } from "./inbox-send-warnings";
 import { questionsWithoutPictureChoices } from "./inbox-picture-choices";
@@ -54,11 +56,11 @@ import { readInboxPictureItPage } from "@plannotator/shared/inbox/picture-it-pag
 import { INBOX_TIDY_WITHDRAWN_HOST, inboxTidyBodyStepsOff, inboxTidyIsStepsOnly } from "@plannotator/shared/inbox/tidy";
 import { QUESTION_OPENERS_WITH_TEXT_MAX, questionOpenersWithText, questionOpenersWithTextText, type QuestionOpenerWithText } from "@plannotator/shared/inbox/question-openers";
 import { InboxError } from "@plannotator/shared/inbox/schema";
+import { inboxFirstSendText } from "@plannotator/shared/inbox/send-same";
 import type { InboxSendResult, InboxStore } from "@plannotator/shared/inbox/store";
 import { inboxSupersedeSkipsText, type InboxSupersedeSkip } from "@plannotator/shared/inbox/supersede-skips";
 import { SWARM_GHOST_SEND_REFUSED } from "@plannotator/shared/inbox/swarm-start";
-import { GHOST_WORDS } from "@plannotator/shared/inbox/ghost-thread";
-import type { InboxAttachment, InboxListRow, InboxLiveSiteRef, InboxMessageWire } from "@plannotator/core/inbox-types";
+import type { InboxAttachment, InboxListRow, InboxLiveSiteRef, InboxMessageWire, InboxPriorityItemInput } from "@plannotator/core/inbox-types";
 import { inboxAgentFilesOf, inboxCloudReadMessage } from "./inbox-agent-files";
 import { registerInboxGuideTools } from "./inbox-guides";
 import { inboxSendUploadPictures, type InboxSendUpload } from "./inbox-cloud-pictures";
@@ -75,7 +77,7 @@ import { fail, guarded, ok, okComplete, PROJECT_PATH_DESCRIPTION, type ToolResul
 // The result helpers live in inbox-mcp-result.ts (no import cycle for the tool modules); re-exported for older importers.
 export { fail, guarded, ok, okComplete, PROJECT_PATH_DESCRIPTION, type ToolResult };
 import type { InboxSearchIndex } from "@plannotator/shared/inbox/search";
-import { isInsideFolder, type InboxProjectRoot } from "./inbox-project-root";
+import { isInsideFolder, projectUnresolved, type InboxProjectRoot } from "./inbox-project-root";
 import { registerInboxSnoozeTool, type InboxSnoozeMcpContext } from "./inbox-mcp-snooze";
 import { registerInboxRenameTool, type InboxRenameMcpContext } from "./inbox-mcp-rename";
 import { registerInboxAddRuleTool, withRulesChanged, type InboxAddRuleMcpContext } from "./inbox-dont-ask";
@@ -87,7 +89,8 @@ import { notePullFoundLater, pullsToLookUp, quietHint, type InboxKnownPulls } fr
 import { registerInboxScheduledTool, type InboxScheduledMcpContext } from "./inbox-mcp-scheduled";
 import type { InboxSpacesMcpContext } from "./inbox-mcp-spaces";
 import { forgejoUrl, type ProjectHostOf } from "./inbox-thread-pulls";
-import { applyAgentPriority, priorityLine, PRIORITY_FIELD } from "./inbox-mcp-priority";
+import { INBOX_PRIORITY_LIST_DESCRIPTION, inboxNotRankedText } from "@plannotator/shared/inbox/priority";
+import { applyPriorityItem, holdsUpUnranked, PRIORITY_ITEM_FIELD, readPriorityList } from "./inbox-mcp-priority";
 import { BRANCH_FIELD, branchReportOf, checkBranchSend, planBranchSend, type BranchSendPlan, type InboxBranchMcpContext } from "./inbox-mcp-branch";
 import { inboxBranchReportedLine, inboxBranchSameLine } from "@plannotator/core/inbox-branch-reports";
 import { changePullsAsAgent, checkProjectPullRefs, checkPullRefs, pullsActor, pullsChangeText, PULLS_FIELD, registerInboxThreadPullsTool, threadPullsText, type InboxPullsMcpContext, type InboxPullsMcpLive } from "./inbox-mcp-pulls";
@@ -257,6 +260,7 @@ export const SEND_ROUTING_FIELDS = {
     .array(z.string())
     .optional()
     .describe(SUPERSEDES_DESCRIPTION),
+  reason: z.string().optional().describe("With supersedes: when you take a question back, say why in a few words (one line, up to 160 characters); the person sees it on the closed card."),
   done: z.array(z.string()).optional().describe(INBOX_DONE_DESCRIPTION),
   idempotency_key: z.string().optional().describe("Pass an idempotency_key so a retry never posts twice. Any unique string; sending again with the same key answers the first message."),
   agent_session: z.string().optional().describe(AGENT_SESSION_DESCRIPTION),
@@ -265,6 +269,10 @@ export const SEND_ROUTING_FIELDS = {
 };
 
 export interface InboxMcpContext extends InboxSnoozeMcpContext, InboxRenameMcpContext, InboxAddRuleMcpContext, InboxScheduledMcpContext, InboxBranchMcpContext, InboxFarReadMcpContext, InboxFarFindMcpContext, InboxHelpMcpContext, InboxAssistantMcpContext, InboxSpacesMcpContext {
+  /** The send-time check (inbox-asked-before.ts): what a question about to be sent was already answered by. */
+  askedBefore?: (threadId: string | null, body: string, base: string) => Promise<import("./inbox-asked-before").AskedBefore | null>;
+  /** Key, archive and trash (inbox-artifact-marks.ts): send_message's `key` and `archive`. */
+  artifactMarks?: InboxArtifactMarkBook;
   store: InboxStore;
   /** Sessions whose reads change nothing in the person's Inbox (the Inbox assistant's runs): no read marks, no "saw it", nothing settled. */
   quietReaders?: () => ReadonlySet<string>;
@@ -312,9 +320,9 @@ export interface InboxMcpContext extends InboxSnoozeMcpContext, InboxRenameMcpCo
    * the project at its root, plus the one an older Inbox kept for the very
    * worktree it lies in. `unresolved` when git did not answer in time and no
    * existing repository project holds the folder. Absent: search finds no
-   * project for a path.
+   * project for a path. `known`: the path's root, when the caller has it.
    */
-  findProjects?: (path: string) => Promise<{ projects: InboxProject[]; unresolved: boolean; every?: boolean }>;
+  findProjects?: (path: string, known?: InboxProjectRoot) => Promise<{ projects: InboxProject[]; unresolved: boolean; every?: boolean }>;
   /**
    * A cloud agent's call (inbox-agent-door.ts): the files it attached as bytes in this send. A picture the body names
    * by one of their names shows that file (inbox-cloud-pictures.ts); every other picture is read as for any agent.
@@ -697,14 +705,16 @@ export type AgentSendInput = {
   subagent?: { id: string; name: string };
   /** Earlier questions of the thread this message supersedes (`<message id>` or `<message id>/<key>`). */
   supersedes?: string[];
+  /** Why, in a few words: kept on each question this message supersedes. */
+  reason?: string;
   /** Its own action items of the thread the agent saw done (`<message id>/<key>`, or `<message id>`). */
   done?: string[];
   /** send_message only: the word on the pictures it shows, and what changed (inbox-looks.ts). */
   look?: unknown;
   look_name?: unknown;
   answered_in_reply?: { question: string; reply?: string; quote?: string }[];
-  /** send_message only: mark (`true`) or unmark (`false`) the thread in the person's Priority (inbox-mcp-priority.ts). */
-  priority?: boolean;
+  /** send_message only: the agent's item in the Priority ranking, or `false` to take it back (inbox-mcp-priority.ts). */
+  priority?: boolean | InboxPriorityItemInput;
   agent_session?: string;
   agent_name?: string;
   agent_host?: string;
@@ -729,8 +739,7 @@ export async function sendProject(
     if (far) throw new InboxError("thread_on_other_machine", farReplyRefusal(input.reply_to, far));
     if (!parent) throw new InboxError("message_not_found", `No message ${input.reply_to}.`);
     // Before attachments are kept: the store refuses it too (store.ts `sendMessage`).
-    const ghostOf = context.store.ghostParentOf(parent.thread_id);
-    if (ghostOf) throw new InboxError("validation_error", context.store.ghostIsSwarm(ghostOf) ? SWARM_GHOST_SEND_REFUSED : GHOST_WORDS.sendRefused(ghostOf), { field: "reply_to" });
+    if (context.store.ghostParentOf(parent.thread_id)) throw new InboxError("validation_error", SWARM_GHOST_SEND_REFUSED, { field: "reply_to" });
     return context.store.project(parent.project_id)!;
   }
   if (!input.project_path) {
@@ -799,7 +808,7 @@ export function listScopedRows(store: InboxStore, projectIds: ReadonlySet<string
  * or when it is the folder the connection says the agent works in (`working`,
  * `callerWorkingFolder`).
  */
-async function sendBasePath(context: InboxMcpContext, projectPath: string | undefined, project: InboxProject, working = false, senderRoot?: string): Promise<string | null> {
+async function sendBasePath(context: InboxMcpContext, projectPath: string | undefined, project: InboxProject, resolved: InboxProjectRoot | null, working = false, senderRoot?: string): Promise<string | null> {
   if (!projectPath || !isAbsolute(projectPath)) return null;
   let real: string;
   try {
@@ -811,10 +820,9 @@ async function sendBasePath(context: InboxMcpContext, projectPath: string | unde
   // The folder the connection says the agent works in, wherever it is: before the project
   // stopped following a shell `cd`, that folder was the project_path, so its paths resolved there.
   if (working || isInsideFolder(real, project.root)) return real;
-  const resolved = await context.projectRootOf?.(projectPath).catch(() => null);
   // A linked worktree, of this project or of the sender's own when it replies from another: that copy is the agent's.
   if (resolved && resolved.worktree !== null && (resolved.root === project.root || resolved.root === senderRoot)) return real;
-  const found = await context.findProjects?.(projectPath).catch(() => null);
+  const found = await context.findProjects?.(projectPath, resolved ?? undefined).catch(() => null);
   return found?.projects.some((other) => context.store.sameProject(other.id, project.id)) ? real : null;
 }
 
@@ -827,9 +835,7 @@ async function sendBasePath(context: InboxMcpContext, projectPath: string | unde
  * with it or folded into it, or a root git could not settle. Never makes a
  * project.
  */
-async function senderProject(context: InboxMcpContext, projectPath: string | undefined, project: InboxProject): Promise<{ name: string; root: string } | null> {
-  if (!projectPath || !isAbsolute(projectPath) || !context.projectRootOf) return null;
-  const resolved = await context.projectRootOf(projectPath).catch(() => null);
+function senderProject(context: InboxMcpContext, resolved: InboxProjectRoot | null, project: InboxProject): { name: string; root: string } | null {
   if (!resolved || !resolved.settled || resolved.root === project.root) return null;
   const known = context.store.projectByRoot(resolved.root);
   if (known && context.store.sameProject(known.id, project.id)) return null;
@@ -1012,14 +1018,19 @@ export async function sendAgentMessage(
   input: AgentSendInput,
   guide?: InboxGuideRef,
   wakes = false,
-): Promise<{ structured: Record<string, unknown>; replayed: boolean; notFramed: string[]; questions: number; asked: { key: string; prompt: string }[]; attachments: number; superseded: number; actions: number; done: number; answered: number; imagesNotShown: ImageNotShown[]; mediaNotShown: MediaNotShown[]; linksNotFound: LinkNotFound[]; questionMediaNotShown: QuestionMediaNotShown[]; pagesNotShown: PageNotShown[]; attachedImagesNotInBody: string[]; questionOpenersWithText: QuestionOpenerWithText[]; noStakes: number; recommendedInLabel: number; questionsToCheck: InboxQuestionToCheck[]; choicesWithoutPictures: { keys: string[]; pictures: number }; withoutPictures: QuestionWithoutPictures[]; aboutLooks: string[]; pointsOut: QuestionPointsOut[]; unaskedFiles: string[]; naming: InboxSendResult["naming"] | null; priority: boolean | null }> {
+): Promise<{ structured: Record<string, unknown>; replayed: boolean; notFramed: string[]; questions: number; asked: { key: string; prompt: string }[]; attachments: number; superseded: number; actions: number; done: number; answered: number; imagesNotShown: ImageNotShown[]; mediaNotShown: MediaNotShown[]; linksNotFound: LinkNotFound[]; questionMediaNotShown: QuestionMediaNotShown[]; pagesNotShown: PageNotShown[]; attachedImagesNotInBody: string[]; questionOpenersWithText: QuestionOpenerWithText[]; noStakes: number; recommendedInLabel: number; questionsToCheck: InboxQuestionToCheck[]; choicesWithoutPictures: { keys: string[]; pictures: number }; withoutPictures: QuestionWithoutPictures[]; aboutLooks: string[]; pointsOut: QuestionPointsOut[]; unaskedFiles: string[]; naming: InboxSendResult["naming"] | null; priority: boolean | null; priorityText: string }> {
   const { store } = context;
   refuseIdShapedThread(input.thread, input.reply_to);
   refuseBadSubject(input.subject);
   const look = readInboxLook(input.look, input.look_name);
   if (!look.ok) throw new InboxError("validation_error", `${look.field}: ${look.reason}`, { field: look.field });
   // Before anything is copied: a question that says it stands for another's must be able to. A replay was checked when it was sent.
-  const replayed = !!input.idempotency_key && !!store.agentMessageByKey(project.id, input.idempotency_key);
+  const first = input.idempotency_key ? store.agentMessageByKey(project.id, input.idempotency_key) : null;
+  const replayed = !!first;
+  // Asked once: a git that doesn't answer is not remembered, so each ask would wait for it again.
+  const from = (input.project_path && isAbsolute(input.project_path) && (await context.projectRootOf?.(input.project_path).catch(() => null))) || null;
+  // A reply names its thread, so nothing above asked where its sender's repository is: unanswered, its folder would be lost.
+  if (from?.waits && !replayed) throw projectUnresolved(from.folder);
   const into = input.reply_to ? (store.message(ownMessageId(store, input.reply_to))?.thread_id ?? null) : input.thread?.trim() ? store.threadRoutedBy(project.id, input.thread) : null;
   const standsFor = replayed ? [] : (context.standIn?.()?.check({ body: input.body, session: input.agent_session?.trim() || null, thread_id: into, supersedes: input.supersedes }) ?? []);
   // Where relative paths start: the folder the agent works in, when its connection says (a cd away from its project).
@@ -1029,10 +1040,11 @@ export async function sendAgentMessage(
   // The one file the person approves (`approval`): in the list, added at its end when the agent did not name it there.
   const gated = withApprovalPath(input.attachments, input.approval, base);
   // Pictures sent as bytes in this send (a cloud agent's, inbox-cloud-pictures.ts): each shows in the body, not again below it.
-  const uploaded = context.inlineImageFiles?.length ? inboxSendUploadPictures(input.body, context.inlineImageFiles, gated.attachments) : null;
+  const uploaded = !first && context.inlineImageFiles?.length ? inboxSendUploadPictures(input.body, context.inlineImageFiles, gated.attachments) : null;
   const attachmentInput = uploaded ? uploaded.attachments : gated.attachments;
-  let attachments: InboxAttachment[] | undefined;
-  if (attachmentInput && attachmentInput.length > 0) {
+  // A replay keeps the first send's files, and reads none: they may be gone from where they were.
+  let attachments: InboxAttachment[] | undefined = first?.attachments;
+  if (!first && attachmentInput && attachmentInput.length > 0) {
     if (!context.recordAttachments) throw new InboxError("validation_error", "attachments: not taken by this Inbox.");
     try {
       const gateAt = gated.index === null || !uploaded ? gated.index : attachmentInput.indexOf(gated.attachments![gated.index]!);
@@ -1045,8 +1057,8 @@ export async function sendAgentMessage(
   // Only from a file that says to ask, or the one to approve; the others are just read.
   const { asked: attachmentQuestions, unasked } = await readInboxAttachmentQuestions(store.dir, attachments ?? []);
   const pictureIt = attachments && attachments.length > 0 ? await readInboxPictureItPage(store.dir, attachments) : null;
-  const fromProject = await senderProject(context, input.project_path, project);
-  const basePath = await sendBasePath(context, here, project, working, fromProject?.root);
+  const fromProject = senderProject(context, from, project);
+  const basePath = await sendBasePath(context, here, project, from, working, fromProject?.root);
   // A question's prototypes (`Prototype:` lines): each file one of these attachments, each running app checked and
   // probed, before anything is written. A replay of a message already sent probes nothing: an app stopped since the
   // first send must not make a retry read as "not sent".
@@ -1057,7 +1069,7 @@ export async function sendAgentMessage(
     attachments: attachments ?? [],
     bases: [here && isAbsolute(here) ? here : project.root, basePath ?? "", project.root],
     checkApps: cloud ? contentOnlyPrototypeApps(input.body, context.checkPrototypeApps) : context.checkPrototypeApps,
-    probing: !(input.idempotency_key && store.agentMessageByKey(project.id, input.idempotency_key)),
+    probing: !first,
   });
   // The images the body shows, copied now under the message-image route's rules (inline-images.ts):
   // files of the thread, with a sent version. One that cannot be read is captured on a later read.
@@ -1066,7 +1078,8 @@ export async function sendAgentMessage(
   const fromBytes = uploaded && uploaded.pictures.size > 0 ? [...uploaded.pictures.keys()] : null;
   // A session on another computer (inbox-far-send.ts) or a cloud agent (noLocalReads): only the pictures it sent as bytes, never a path on this disk.
   const farAuthor = input.agent_machine ?? context.farAuthor, sealed = !!farAuthor || cloud;
-  const captured = (sealed ? !!fromBytes : bodyShowsLocalImages(input.body))
+  const { notShown: notPlayed, filmSizes } = cloud ? { notShown: [], filmSizes: [] } : await lookAtMedia(input.body, { root: project.root, base: basePath });
+  const captured = !first && (sealed ? !!fromBytes : bodyShowsLocalImages(input.body))
     ? await captureInboxInlineImages(store.dir, {
         body: input.body,
         root: project.root,
@@ -1113,12 +1126,14 @@ export async function sendAgentMessage(
       attachments,
       ...(attachmentQuestions.length > 0 ? { attachment_questions: attachmentQuestions } : {}),
       inline_images: captured?.images,
+      ...(!sealed && filmSizes.length > 0 ? { film_sizes: filmSizes } : {}),
       ...(prototypes.liveSites.length > 0 ? { live_sites: prototypes.liveSites } : {}),
       ...(pictureIt ? { picture_it: pictureIt } : {}),
       guide: guide ?? null,
       base_path: basePath,
       from_project: fromProject,
       supersedes: input.supersedes ?? null,
+      ...(input.reason ? { reason: input.reason } : {}),
       done: input.done ?? null,
       ...(look.mark ? { look: look.mark } : {}),
       ...(input.answered_in_reply ? { answered_in_reply: input.answered_in_reply } : {}),
@@ -1136,8 +1151,8 @@ export async function sendAgentMessage(
   if (!result.replayed) context.standIn?.()?.link(message, standsFor);
   const notLinked = result.replayed ? [] : (context.standIn?.()?.forgotten(message) ?? []);
   const contextHint = !result.replayed && context.standIn?.()?.threadContextHint(message);
-  // The person's Priority, marked or unmarked as the agent said; a replay sets the same again.
-  const priority = applyAgentPriority(store, message.thread_id, input.priority);
+  const listed = input.priority !== undefined && !result.replayed ? applyPriorityItem(store, message, input.priority) : { priority: null, line: "" };
+  const notRanked = input.priority === undefined && !result.replayed && holdsUpUnranked(store, message) ? inboxNotRankedText(message.thread_id) : null;
   const landed = store.project(message.project_id)!;
   // A question inside an attached file (issue #2828) names the file it is in.
   const questions = (message.questions ?? []).filter((q) => q.kind !== "action").map((q) => ({ key: q.key, kind: q.kind, prompt: q.prompt, ...(q.attachment ? { file: q.attachment.name } : {}) }));
@@ -1147,7 +1162,6 @@ export async function sendAgentMessage(
   const markedDone = result.done ?? [];
   const markedAnswered = result.answered_in_reply ?? [];
   const notShown = imagesNotShown(input.body, captured?.failures ?? []);
-  const notPlayed = cloud ? [] : await mediaNotShown(input.body, { root: project.root, base: basePath });
   // Links to a file that opens nothing in the window (a session on another computer names its own disk, a cloud agent none here: not checked).
   // The message is already stored: a check that fails is left out, never an error for a sent message.
   const notFound = sealed ? [] : await linksNotFound(store, message, undefined, context.linkPulls).catch(() => []);
@@ -1222,7 +1236,8 @@ export async function sendAgentMessage(
     answered: markedAnswered.length,
     replayed: result.replayed,
     naming: result.naming ?? null,
-    priority,
+    priority: listed.priority,
+    priorityText: notRanked ? ` ${notRanked}` : listed.line,
     questions: questions.length,
     asked: (message.questions ?? []).map((q) => ({ key: q.key, prompt: q.prompt })),
     attachments: message.attachments?.length ?? 0,
@@ -1252,7 +1267,11 @@ export async function sendAgentMessage(
       ...(result.naming?.status === "refused" ? { naming_refused: result.naming.code } : {}),
       ...(result.naming && result.naming.status !== "named" ? { name_this_thread: true } : {}),
       /** The thread's Priority after this send (inbox-mcp-priority.ts): absent when it passed no `priority`. */
-      ...(priority !== null ? { priority } : {}),
+      ...(listed.priority !== null ? { priority: listed.priority } : {}),
+      /** Its item taken back, the thread stays in Priority: the person added it. */
+      ...(listed.added ? { stays_added_by_person: true } : {}),
+      /** The words themselves: Claude Code shows its model the structured result alone. */
+      ...(notRanked ? { not_ranked: notRanked } : {}),
       /** Images the body shows that the window will not (missing, not an image, too large, hidden, remote). */
       ...(notShown.length > 0 ? { images_not_shown: notShown.slice(0, IMAGES_NOT_SHOWN_MAX) } : {}),
       ...(notShown.length > IMAGES_NOT_SHOWN_MAX ? { images_not_shown_more: notShown.length - IMAGES_NOT_SHOWN_MAX } : {}),
@@ -1392,7 +1411,7 @@ function personFacts(store: InboxStore, threadId: string, caller: string | null)
   let unread = false;
   let last: InboxMessage | null = null;
   for (const message of store.thread(threadId)?.messages ?? []) {
-    if (message.author.kind !== "person") continue;
+    if (!isPersonAuthor(message.author)) continue;
     // The Inbox's own notes are not the person's words. Their assistant's words passed on to this caller
     // (inbox-assistant-relay.ts) are unread for it until it took them, as a reply addressed to it is.
     if (isInboxNote(message)) {
@@ -1518,13 +1537,14 @@ export function createInboxMcpServer(context: InboxMcpContext): McpServer {
             ),
           // One file the person approves (inbox-attachment-approval.ts): added to attachments when missing.
           approval: z.string().optional().describe(INBOX_APPROVAL_FIELD_DESCRIPTION),
+          ...ARTIFACT_MARK_FIELDS,
           // Review (inbox-looks.ts): the pictures are what the person gets.
           ...(context.looksOn?.() ? { look: z.enum(INBOX_LOOK_WORDS).optional().describe(INBOX_LOOK_DESCRIPTION), look_name: z.string().optional().describe(INBOX_LOOK_NAME_DESCRIPTION) } : {}),
           answered_in_reply: z.array(z.object({ question: z.string(), reply: z.string().optional(), quote: z.string().optional() }).strict()).optional().describe(INBOX_ANSWERED_IN_REPLY_DESCRIPTION),
           // A thread's PRs (approval "inbox-pr-binding"): added to the thread the message lands in. Always on.
           pulls: PULLS_FIELD.optional(),
-          // The person's Priority: the agent marks or unmarks the thread (inbox-mcp-priority.ts). Always on.
-          priority: PRIORITY_FIELD.optional(),
+          // The Priority ranking: the agent ranks the thread, or takes its item back (inbox-mcp-priority.ts).
+          priority: PRIORITY_ITEM_FIELD.optional(),
           // Thread steps (approval "inbox-thread-steps"): a message and its list together, for every agent (not while code review only).
           ...(context.stepsOn?.() ? { steps: STEPS_FIELD.optional() } : {}),
           // Branch reviews (inbox-mcp-branch.ts): the agent reports its branch ready for review, only while it is on.
@@ -1576,7 +1596,7 @@ export function createInboxMcpServer(context: InboxMcpContext): McpServer {
         }
         if (pullRefs.length > 0 || pullsLater) pullRefs = await checkProjectPullRefs(context, input.pulls, "pulls", project.id);
         const wakes = await senderWakes(context, ctx, input);
-        const { steps: _steps, pulls: _pulls, branch: _branch, ...message } = input as typeof input & { steps?: unknown; branch?: unknown };
+        const { steps: _steps, pulls: _pulls, branch: _branch, key: _key, archive: _archive, ...message } = input as typeof input & { steps?: unknown; branch?: unknown };
         // A report goes in its branch's thread, or (detached) starts its own: the agent's reply_to and thread then go.
         const placed = branchPlan && (branchPlan.replyTo || branchPlan.detach) ? { reply_to: branchPlan.replyTo ?? undefined, thread: undefined } : {};
         // A subagent's words go in its session's thread, never in a new one of its own (inbox-subagents.md).
@@ -1584,6 +1604,13 @@ export function createInboxMcpServer(context: InboxMcpContext): McpServer {
         // A report's own new thread with no subject (a detached reply, say) is titled with its branch.
         const startsThread = !!branchPlan && !branchPlan.replyTo && (branchPlan.detach || (!input.reply_to && !input.thread?.trim()));
         const titled = startsThread && !input.subject?.trim() ? { subject: branchPlan!.field.name } : {};
+        // Asked already, or a merge of a look the person approved: not posted; the agent gets the answer (inbox-asked-before.ts).
+        const target = { ...message, ...placed, ...own };
+        if (context.askedBefore && !(target.supersedes && target.supersedes.length > 0) && !(target.idempotency_key && context.store.agentMessageByKey(project.id, target.idempotency_key))) {
+          const into = target.reply_to ? (context.store.message(ownMessageId(context.store, target.reply_to))?.thread_id ?? null) : target.thread?.trim() ? context.store.threadRoutedBy(project.id, target.thread) : null;
+          const before = await context.askedBefore(into, target.body, callerWorkingFolder(ctx) ?? (target.project_path && isAbsolute(target.project_path) ? target.project_path : project.root));
+          if (before) return ok(before.text, { thread_id: into, posted: false, asked_before: before.questions, kind: before.kind });
+        }
         const sent = await sendAgentMessage(context, project, { ...message, ...placed, ...own, ...titled, working_folder: callerWorkingFolder(ctx), ...(subagent ? { subagent: { id: subagent.id, name: subagent.name } } : {}) }, undefined, wakes);
         // The report is kept once it is in its thread (a replay keeps the first one's record).
         let branchLine = "";
@@ -1669,6 +1696,10 @@ export function createInboxMcpServer(context: InboxMcpContext): McpServer {
           sent.structured.long_message = true;
         }
         if (stale) hints.push(`\n${staleThreadText(stale, shortTime)}`);
+        const sentMessage = store.message(String(sent.structured.message_id));
+        const marked = applySendArtifactMarks(context.artifactMarks, { thread_id: String(sent.structured.thread_id), session: input.agent_session?.trim() || null, files: [...(sentMessage?.attachments ?? []), ...(sentMessage?.inline_images ?? [])].map((a) => a.id) }, input, callerWorkingFolder(ctx) ?? input.project_path ?? project.root);
+        if (marked.line) hints.push(marked.line);
+        Object.assign(sent.structured, marked.structured);
         hints.push(askedRefsText(String(sent.structured.message_id), sent.asked));
         // The quiet hints (inbox-mcp-hints.ts): one kind at most, last and on lines of their own.
         // The project's host only for a body that may name a short `group/project!45`; what the Inbox knows of
@@ -1711,9 +1742,10 @@ export function createInboxMcpServer(context: InboxMcpContext): McpServer {
             }
           }, 0);
         }
+        const firstSend = sent.replayed ? inboxFirstSendText(input) : "";
         const result = ok(
           // The link ends its line: a terminal links up to the next space, so a `).` after it would be part of the link.
-          `${sent.replayed ? "Already sent" : "Sent"} to the Plannotator Inbox${asked}, thread ${sent.structured.thread_id}: ${sent.structured.url}\n${`${branchLine}${stepsLine}${pullsLine}${priorityLine(sent.priority)}${namingLine(sent.naming)} ${subagent ? (context.subagentDirect?.(input.agent_session?.trim() ?? "") ? INBOX_SUBAGENT_DIRECT_TEXT : INBOX_SUBAGENT_REPLY_TEXT) : replyNextStepText(wakes, input.agent_host, await t3WokenOnlyWhileRunning(context, wakes, input), antigravityHandsOver(ctx, wakes, input, context.antigravityLinkNeeded), noticeMissed(context, String(sent.structured.message_id)))}${!subagent && input.agent_host?.trim() === "claude-code" ? inboxSubagentThreadText(String(sent.structured.thread_id)) : ""}`.trimStart()}${hints.join("")}`,
+          `${sent.replayed ? "Already sent" : "Sent"} to the Plannotator Inbox${asked}, thread ${sent.structured.thread_id}: ${sent.structured.url}\n${firstSend ? `${firstSend}\n` : ""}${`${branchLine}${stepsLine}${pullsLine}${sent.priorityText}${namingLine(sent.naming)} ${subagent ? (context.subagentDirect?.(input.agent_session?.trim() ?? "") ? INBOX_SUBAGENT_DIRECT_TEXT : INBOX_SUBAGENT_REPLY_TEXT) : replyNextStepText(wakes, input.agent_host, await t3WokenOnlyWhileRunning(context, wakes, input), antigravityHandsOver(ctx, wakes, input, context.antigravityLinkNeeded), noticeMissed(context, String(sent.structured.message_id)))}${!subagent && input.agent_host?.trim() === "claude-code" ? inboxSubagentThreadText(String(sent.structured.thread_id)) : ""}`.trimStart()}${hints.join("")}`,
           stale ? { ...sent.structured, not_read_since: lastContactOf(stale) } : sent.structured,
         );
         if (checklist?.kept) store.acknowledgeStepCorrections(checklist.id, checklist.kept);
@@ -1738,6 +1770,7 @@ export function createInboxMcpServer(context: InboxMcpContext): McpServer {
           before: z.union([z.string(), z.number().min(0)]).optional().describe("Only messages before this message id or cursor."),
           after: z.union([z.string(), z.number().min(0)]).optional().describe("Only messages after this message id or cursor (what is new)."),
           format: z.enum(["full"]).optional().describe("Every message as its full record (large)."),
+          priority_list: z.boolean().optional().describe(INBOX_PRIORITY_LIST_DESCRIPTION),
           agent_session: z.string().optional().describe(AGENT_SESSION_DESCRIPTION),
         })
         .strict(),
@@ -1745,6 +1778,7 @@ export function createInboxMcpServer(context: InboxMcpContext): McpServer {
     },
     async (asked, ctx) =>
       guarded(async () => {
+        if ((asked as { priority_list?: boolean }).priority_list) return readPriorityList(context, asked.agent_session?.trim() || null);
         const input = {
           ...asked,
           message_id: ownMessageId(store, asked.message_id),
@@ -1791,7 +1825,7 @@ export function createInboxMcpServer(context: InboxMcpContext): McpServer {
             // A paired cloud agent: without a person's pictures read from this disk (inbox-agent-files.ts).
             // The person's assistant's passed-on words carry the windowed read's author, never counted as the person's.
             const thread = { ...records, messages: records.messages.map((m) => inboxFullReadAuthor(inboxFullReadLines(context.noLocalReads ? inboxCloudReadMessage(store.dir, m) : m))) };
-            const replies = thread.messages.filter((m) => m.author.kind === "person").length;
+            const replies = thread.messages.filter((m) => isPersonAuthor(m.author)).length;
             return ok(
               `Thread ${threadId}${thread.subject ? ` (${thread.subject})` : ""}: ${thread.messages.length} message${thread.messages.length === 1 ? "" : "s"}, ${replies} from the person${thread.resolved_at ? ", resolved" : ""}.${naming?.line ?? ""}`,
               { thread, url, ...(naming?.structured ?? {}) },

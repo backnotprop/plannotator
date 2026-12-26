@@ -8,6 +8,8 @@ import { waitFor } from "../../tests/helpers/inbox-world";
 import { createAgentEnvironmentFor } from "./inbox-agents";
 import { createInboxCodexAccount } from "./inbox-codex-account";
 import { createCodexAccounts } from "./inbox-codex-accounts";
+import { realProcessTimeout } from "../../tests/helpers/real-process-timeout";
+realProcessTimeout();
 
 const MAIN = { email: "main@fake.test", userId: "user-main", plan: "pro", used: [30, 60] as [number, number] };
 const SPARE = { email: "spare@fake.test", userId: "user-spare", plan: "plus", used: [5, 8] as [number, number] };

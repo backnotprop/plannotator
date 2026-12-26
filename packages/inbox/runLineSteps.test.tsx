@@ -110,6 +110,15 @@ async function press(target: Element) {
 const pop = () => document.querySelector<HTMLElement>('[data-run-steps-pop]');
 const escape = () => act(async () => void (document.activeElement ?? document.body).dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true })));
 
+test.skipIf(!hasDom)("an agent that keeps its own checklist (Antigravity's update_steps) shows it in the popover, in its order", async () => {
+  const el = render(<RunLine run={run} canOpen={false} onChanged={() => {}} />);
+  frame(turn([step(1, 'Read a.ts')], { plan: [{ content: 'Read the notes', status: 'completed' }, { content: 'Fix the upload', status: 'in_progress' }, { content: 'Run the tests', status: 'pending' }] }));
+  await press(el.querySelector<HTMLButtonElement>('[data-run-steps-reel]')!);
+  const rows = [...pop()!.querySelectorAll('[data-work-plan] li')].map((li) => [li.textContent, li.getAttribute('data-step-status')]);
+  expect(rows).toEqual([['Read the notes', 'done'], ['Fix the upload', 'doing'], ['Run the tests', 'todo']]);
+  await escape();
+});
+
 test.skipIf(!hasDom)('pressing the lines opens every step held in a popover on the line, never a panel under it; the lines close it again, and so does Escape', async () => {
   const el = render(<RunLine run={run} canOpen={false} onChanged={() => {}} />);
   frame(turn([step(46, 'Read a.ts', { end: T0 + 47_000 }), step(47, 'Ran bun test', { end: T0 + 60_000, failed: true, detail: '3 failed' }), step(48, 'Edited a.ts')], { count: 48 }));
@@ -330,6 +339,11 @@ test.skipIf(!hasDom)('frames merge: a burst adds up, a late frame of an older tu
   expect(mergeRunSteps(ended, turn([step(2, 'B')], { heard_at: T0 + 4000 })).steps[1]).toMatchObject({ end: T0 + 2500, failed: true });
   const next = turn([step(1, 'D')], { turn_at: T0 + 60_000 });
   expect(mergeRunSteps(merged, next).steps.map((s) => s.label)).toEqual(['D']);
+  // A frame carries the agent's checklist only when it changed: one without it keeps the last, a new turn has none.
+  const plan = [{ content: 'Cap the delay', status: 'in_progress' as const }];
+  const planned = mergeRunSteps(merged, turn([step(3, 'C', { end: T0 + 3000 })], { heard_at: T0 + 6000, plan }));
+  expect(mergeRunSteps(planned, turn([step(4, 'E')], { heard_at: T0 + 7000 })).plan).toEqual(plan);
+  expect(mergeRunSteps(planned, next).plan).toBeUndefined();
 });
 
 test.skipIf(!hasDom)('a window whose clock runs ahead of the Inbox’s (a phone’s): a step’s clock counts from the Inbox’s time, not the window’s', () => {

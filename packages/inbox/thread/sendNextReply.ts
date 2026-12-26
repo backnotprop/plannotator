@@ -1,3 +1,4 @@
+import { isPersonAuthor } from '@plannotator/core/inbox-types';
 import { useLayoutEffect } from 'react';
 import { forgetReply, keepReply, keptReplies, pressOrder, type KeptReply } from './keptReplies';
 import type { InboxMessageWire, InboxReplyQuote, InboxThread } from '@plannotator/core/inbox-types';
@@ -14,7 +15,7 @@ import { latestBy } from '../replyRecipients';
 import { sendFailure } from '../sendFailure';
 import { sendTargetsOf, wordsMessage } from '../sendTargets';
 import { INBOX_REPLY_SKILL_AUDIENCE, inboxSkillsBlock, withSkillsBlock } from '../skills';
-import { sendTagsByTarget, type TagOption } from '../tags';
+import { recipientTag, sendTagsByTarget, type TagOption } from '../tags';
 import { replyWordsWithMentions } from '../threadMentions';
 import { newUuid } from '../uuid';
 import { pendingReply } from './pendingReply';
@@ -32,6 +33,8 @@ interface NextReply {
   pending: ReadonlyMap<string, QuestionAnswer | null>;
   saves: PickQueue;
   tags: readonly string[];
+  /** The picks that stand in the words, the reply's own agent among them. */
+  typedTags: readonly string[];
   tagOptions: readonly TagOption[] | null;
   mode: TagMode;
   skillFilter: Parameters<typeof inboxSkillsBlock>[3];
@@ -39,6 +42,7 @@ interface NextReply {
   draw: ReturnType<typeof useSendsDrawn>['drawSend'];
   post: ReturnType<typeof useSendReply>['mutateAsync'];
   onSentRead?: (read: ThreadModel) => Promise<boolean>;
+  onSentThere?: (messageId: string) => Promise<void>;
   onChanged: () => Promise<void>;
 }
 
@@ -60,7 +64,9 @@ export function sendNextReply(next: NextReply) {
   const plain = targets.at(-1)!;
   if (carries && (!plain.questions.length || to)) parts.push({ ...plain, questions: [] });
   const owner = target.author.kind === 'agent' ? target.author.session : null;
-  const tags = sendTagsByTarget([{ id: preview.key, owner: recipient?.session ?? owner ?? null }], next.tags, new Map(), next.tagOptions, next.mode).get(preview.key);
+  const tagTargets = [{ id: preview.key, owner: recipient?.session ?? owner ?? null }];
+  const ownTag = recipientTag(tagTargets, next.typedTags, new Map(), next.tagOptions);
+  const tags = sendTagsByTarget(tagTargets, next.tags, new Map(), next.tagOptions, next.mode).get(preview.key);
   const expanded = replyWordsWithMentions(shown.thread_id, words);
   const requests = parts.map(({ message, questions }, index) => {
     const last = index === parts.length - 1;
@@ -77,6 +83,7 @@ export function sendNextReply(next: NextReply) {
       ...(last && quote ? { quote } : {}),
       ...(last && uploads.length && !files.waiting.length ? { uploads: uploads.map(f => f.upload_id) } : {}),
       ...(last && tags?.length ? { tags } : {}),
+      ...(last ? ownTag : {}),
       ...(last && carries && to ? { to } : {}),
       ...(last && !next.linked ? { with_thread: true } : {}),
     };
@@ -93,7 +100,7 @@ export function sendNextReply(next: NextReply) {
   return true;
 }
 
-type Delivery = Pick<NextReply, 'linked' | 'draw' | 'post' | 'onChanged' | 'onSentRead' | 'saves' | 'skillFilter'>;
+type Delivery = Pick<NextReply, 'linked' | 'draw' | 'post' | 'onChanged' | 'onSentRead' | 'onSentThere' | 'saves' | 'skillFilter'>;
 
 /** A page that went took the files still uploading with it: the reply it kept is shown, and sent, without them. */
 function withoutLostFiles(saved: KeptReply): KeptReply {
@@ -172,7 +179,7 @@ function deliver(next: Delivery, kept: KeptReply, shown: InboxThread, recovered:
           if (written) drawing.written(written.id);
           drawing.went();
           if (next.linked) {
-            void next.onChanged().then(drawing.read, drawing.read);
+            void (written && next.onSentThere ? next.onSentThere(written.id) : next.onChanged()).then(drawing.read, drawing.read);
             return;
           }
           if (!(result.thread_read && await next.onSentRead?.(result.thread_read))) await next.onChanged();
@@ -206,6 +213,8 @@ export function useNextEditor(host: Omit<NextReply, 'words' | 'files' | 'quote' 
   carried: ReturnType<typeof import('./replyQueue').carriedBy>;
   answers: readonly { id: string }[];
   toEnd: () => void;
+  /** Its press left the box with nothing in it: the host closes it, as after any Send (a chat's box stays). */
+  emptied: () => void;
   sending: boolean;
   blocked: boolean;
   setError: (line: string) => void;
@@ -217,7 +226,7 @@ export function useNextEditor(host: Omit<NextReply, 'words' | 'files' | 'quote' 
     for (const saved of keptReplies(thread.thread_id)) {
       const { key } = saved.preview;
       if (host.hasSend(key)) continue;
-      if (thread.messages.some(m => m.author.kind === 'person' && m.idempotency_key === key) ||
+      if (thread.messages.some(m => isPersonAuthor(m.author) && m.idempotency_key === key) ||
           host.outbox.some(entry => entry.key === key)) {
         forgetReply(thread.thread_id, key);
         continue;
@@ -249,5 +258,6 @@ export function useNextEditor(host: Omit<NextReply, 'words' | 'files' | 'quote' 
     files.forget(going);
     draft.clear();
     host.toEnd();
+    if ([...keys].every(key => going.has(key))) host.emptied();
   } };
 }

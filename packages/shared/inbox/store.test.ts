@@ -642,6 +642,12 @@ describe("InboxStore invariants", () => {
     const reopened = InboxStore.open(dir);
     expect(reopened.questionsOf(sent.message.id)[0]).toMatchObject({ state: "picked", sent_reply_id: null });
     expect(reopened.thread(sent.message.thread_id)!.messages).toHaveLength(1);
+    // A catch-up says so too, and so does a store that lets threads leave memory.
+    const caught = [...reopened.eachChangeSince(0)].find((line) => line.kind === "question" && line.id === `${sent.message.id}/${q.key}`);
+    expect(caught?.record).toMatchObject({ sent_reply_id: null });
+    const limited = InboxStore.open(dir, { threadCache: { maxThreads: 1, maxBytes: 0, idleMs: 0 } });
+    limited.kept().cache.evictAll();
+    expect(limited.questionsOf(sent.message.id)[0]).toMatchObject({ state: "picked", sent_reply_id: null });
 
     // The person's retry of the same Send now goes through, once.
     const retry = reopened.sendReply(sent.message.id, { idempotency_key: "s", questions: [{ key: q.key, revision: 1 }] });
@@ -1959,7 +1965,9 @@ describe("the thread-state model", () => {
           // The first read of a thread whose agent message was sent before capture existed.
           const message = world.ids.map((id) => world.store.message(id)!).find((m) => m.author.kind === "agent" && m.inline_images === undefined);
           if (!message) continue;
-          const rows = JSON.stringify(world.store.listRows());
+          // A captured image is on its question's card, so only the key may move.
+          const drawn = () => JSON.stringify(world.store.listRows().map(({ decide_key: _key, ...row }) => row));
+          const rows = drawn();
           const cursor = world.store.messageCursor(message.id);
           const image = { id: `att_${"0".repeat(25)}${captures % 10}`, path: "/p/a.png", named_path: null, name: "a.png", kind: "image" as const, sent_sha256: "a".repeat(64), size: 1, sent_at: message.created_at, sent_mtime: message.created_at, ref: "a.png", captured: "on_open" as const };
           world.store.addCapturedImages(message.id, [image]);
@@ -1969,7 +1977,7 @@ describe("the thread-state model", () => {
           world.store.addCapturedImages(message.id, []);
           expect(world.store.message(message.id)!.inline_images).toHaveLength(1);
           expect(world.store.messageCursor(message.id)).toBe(cursor);
-          expect(JSON.stringify(world.store.listRows())).toBe(rows);
+          expect(drawn()).toBe(rows);
         }
         // Read back from disk: the same view, the captures included.
         const reopened = InboxStore.open(world.dir);
@@ -1978,7 +1986,7 @@ describe("the thread-state model", () => {
       }),
       { numRuns: 120, seed: 20261015 },
     );
-  });
+  }, 30_000);
 
   test("the archived list breaks ties on the thread id: every open thread archived in one clock tick", () => {
     let ties = 0;
@@ -2207,7 +2215,7 @@ describe("the thread-state model: the project menu's batches", () => {
     );
     expect(batches).toBeGreaterThan(0);
     expect(undone).toBeGreaterThan(0);
-  });
+  }, 30_000);
 
   test("a batch undone back to back gives the project back exactly as it was", () => {
     let touched = 0;

@@ -49,7 +49,7 @@ configurePlannotatorUI({
   refCardAction,               // (ref, result) => { label, open } | null: the host's own link on a ref card, left of "Open on GitHub", asked when a card draws, on refreshRefCardAction() and on the press (default: none, the forge's link alone). The Inbox's "Open in Reviews"
   refCardClick,                // true: a plain click / tap / Enter / Space on a ref written in prose (InlineMarkdown's #12, owner/repo#12, a bare URL to the page itself) opens its card pinned instead of following it (default false: a click follows the link). Any other link follows its href either way
   deferOffscreenCodeHighlight, // true: a code fence off screen stays plain until it comes near (highlighted before it shows), the rest in idle time (default false)
-  codeHighlightWorker,         // { html(code, lang, theme) }: with deferOffscreenCodeHighlight, a waiting fence's markup made off the main thread (default: none)
+  codeHighlightWorker,         // { html(code, lang, theme) }: with deferOffscreenCodeHighlight, every fence's markup made off the main thread, plain text until it answers; always answer, null = the page makes it (default: none)
   loadSettingsFromBackend,     // true: re-hydrate settings from your (synchronous) storageBackend after install, applied last
   pageMarks,                   // true: <body data-pn-popout> while a PopoutDialog is open, <html data-pn-selection-chooser> while the code review's selection chooser shows, so a host's build can key theme.css's / comments.css's html:has(…) / body:has(…) on them (default false)
   clickAWord,                  // false: a click on a word in the Viewer's Select input method makes nothing, as before (default true: it highlights the word); the Viewer's own clickAWord prop wins
@@ -872,7 +872,7 @@ See HANDOFF.md § "Decision toggle on any question, and an opener for the host's
 
 **Answers without comments (ui 0.53.0).** `Viewer` `answerOnly`: annotation authoring and the document actions (Global comment, Copy) are off as under `readOnly`, while question cards and checkboxes keep their handlers, for a host that shows a message to answer, not a document to annotate. See HANDOFF.md § "Viewer `answerOnly` (ui 0.53.0)".
 
-**Picture comments a reader may see but not make (unreleased).** `Viewer` `imageRegionCreate={false}`, with `imageRegionComments`: the large-picture view keeps the comment boxes and their list (pickable) and drops the Move | Region switch, while marks on words, the selection toolbar, Copy and the header stay. Default true. See HANDOFF.md § "`Viewer` `imageRegionCreate`".
+**Picture comments a reader may see but not make (unreleased).** `Viewer` `imageRegionCreate={false}`, with `imageRegionComments`: the large-picture view keeps the comment boxes and their list (pickable) and drops the Comment tool, while marks on words, the selection toolbar, Copy and the header stay. Default true. See HANDOFF.md § "`Viewer` `imageRegionCreate`".
 
 **A page and its comments a reader may see but not comment on (ui 0.70.1).** `Viewer` `commentsReadOnly`: every way to start a comment is off (the selection toolbar's Comment, Delete and labels, click-a-word, pinpoint, the code-block toolbar, Global comment, attachments, picture regions, diagram parts, an html block's pen, Vim, the annotation header) and the package's own cards (the picture drawer's, a native diagram's note) offer no Edit or Delete, while the marks of existing comments and their click-to-select, text selection with a Copy-only toolbar, Copy, question cards and checkboxes stay. Default false. See HANDOFF.md § "`Viewer` `commentsReadOnly`".
 
@@ -1075,6 +1075,16 @@ const store = new ChatWindowStore({ initialGeometry: saved, onGeometryChange: sa
   `data-text-part`, `data-message-id`, `data-message-role`, `data-part-index` and `data-annotatable` on its root are written by this code alone.
 - **Name row.** `agentBadge` draws after the name on the agent's turns, before the Stopped label. `ChatPendingTurn` does not draw it.
 - **Styles.** Nine tokens are not in `theme.css`; `components/chat/index.ts` lists them, and a host defines them in its own `@theme`. Add this folder and `components/ui/{button,textarea}.tsx` to your `@source`. Recipes live in `chatRecipes.tsx` so a `*.tsx` glob reaches them.
+
+### Video viewer (`components/video-timeline`; next ui)
+
+`VideoPlayer` is a film over its timeline: controls, ruler, a strip of the film's frames, comments at their moments and stretches. `VideoTimeline` is the timeline alone, under a `<video>` of the host's own. Props are plain data; nothing is fetched but the film at `src`, read again by a second muted `<video>` for the strip.
+
+- `fit="fill"` needs a parent with a height; `fit="flow"` takes the film's own, up to `tallest`. `VideoPlayerShell` is the same shape before there is a film.
+- Pass `frameKey` when the address can stay while the film changes: frames are kept under it (24 MB in all, `FRAMES_MAX_BYTES`).
+- `comments` and `onComment`, `draft` and `onStretch` (absent: no stretches), `onScrub`; `seekFilm` and `playStretch` to open one.
+- The film's address needs HTTP Range. One the page may not read pixels from still shows its frames.
+- Styles are Tailwind classes in the `.tsx` files: the host's `@source` for `components/**/*.tsx` covers them.
 
 ### Inbox thread parts (`components/inbox-thread`; ui 0.56.0, in progress)
 

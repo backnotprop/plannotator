@@ -195,7 +195,7 @@ export async function terminalTypedAt(pid: number): Promise<number | null | unde
 }
 
 /** The session each running Claude Code process says it runs (its `sessions/<pid>.json`), by process. */
-async function claudeSessions(dirs: readonly string[]): Promise<Map<number, string>> {
+export async function claudeSessions(dirs: readonly string[]): Promise<Map<number, string>> {
   return new Map((await Promise.all([...new Set(dirs)].map(claudeSessionsIn))).flatMap((found) => [...found]));
 }
 async function claudeSessionsIn(dir: string): Promise<Map<number, string>> {

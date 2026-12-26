@@ -10,7 +10,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { ebml, encodeWithFfmpeg, ffmpegCan, mp4 } from "../../../tests/helpers/video-fixtures";
 import { decideInboxAttachmentKind, INBOX_ATTACHMENT_HEAD_BYTES } from "./attachments";
-import { readMp4VideoMetadata, sniffInboxVideo } from "./video";
+import { readMp4VideoMetadata, readWebmVideoMetadata, sniffInboxVideo } from "./video";
 
 /** A reader over bytes that counts what it read: the walk must seek, never read the film. */
 function reader(bytes: Buffer) {
@@ -134,6 +134,30 @@ describe("decideInboxAttachmentKind for films", () => {
     expect(decideInboxAttachmentKind("/x/cut.mov", mp4({ major: "qt  ", compatible: ["qt  "] }), false, 0, null)).toEqual({ kind: "video", media_type: "video/quicktime" });
     const avif = mp4({ major: "avif", compatible: ["avif", "mif1", "miaf"] });
     expect(decideInboxAttachmentKind("/x/photo.avif", avif, false, avif.length, null).kind).not.toBe("video");
+  });
+});
+
+// Regresses: a film's place in a message is the wrong shape until the film itself loads, so the text under it jumps.
+describe("the frame size a film is drawn at", () => {
+  test("a film filmed upright on a phone is tall, though its track is stored on its side", async () => {
+    for (const version of [0, 1] as const) {
+      const film = mp4({ width: 1920, height: 1080, turned: true, version });
+      expect(await readMp4VideoMetadata(reader(film).read, film.length)).toMatchObject({ width: 1080, height: 1920 });
+    }
+  });
+
+  test("a real WebM's, without reading the film", async () => {
+    const film = readFileSync(join(import.meta.dir, "../../review-editor/assets/edit-mode-demo.webm"));
+    const { read, reads } = reader(film);
+    const meta = await readWebmVideoMetadata(read, film.length);
+    expect(meta).toEqual({ hasVideoTrack: true, width: 1100, height: 700 });
+    expect(reads.reduce((sum, one) => sum + one.length, 0)).toBeLessThan(4096);
+    expect(decideInboxAttachmentKind("/x/demo.webm", film.subarray(0, INBOX_ATTACHMENT_HEAD_BYTES), false, film.length, meta)).toMatchObject({ kind: "video", width: 1100, height: 700 });
+  });
+
+  test("a WebM that says none stays a film without a size", async () => {
+    const film = ebml("webm");
+    expect(await readWebmVideoMetadata(reader(film).read, film.length)).toBeNull();
   });
 });
 

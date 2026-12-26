@@ -66,6 +66,10 @@ import {
   INBOX_MUSE_NAME,
   INBOX_MUSE_SESSION_ENV,
   INBOX_MUSE_LAUNCH_SESSION_ENV,
+  INBOX_GROK_HOST,
+  INBOX_GROK_NAME,
+  INBOX_GROK_LAUNCH_SESSION_ENV,
+  INBOX_ACP_TABLE_AGENTS,
   INBOX_QWEN_HOST,
   INBOX_QWEN_NAME,
   INBOX_QWEN_SESSION_ENV,
@@ -90,8 +94,9 @@ import { inboxEnsureFailedWords, inboxStatus, type InboxRegistryEntry } from "@p
 import { isInboxTurnedOn } from "@plannotator/shared/inbox/turned-on";
 import { qwenHome, qwenSessionOfProcess } from "@plannotator/shared/inbox/qwen-sessions";
 import { piSessionClaimFileOfPid, piSessionClaimOfPid } from "@plannotator/shared/inbox/pi-session-claim";
-import { INBOX_MAX_REQUEST_BYTES, INBOX_MCP_CLIENT_HEADER, INBOX_OFF_LINE, INBOX_OFF_TOOL_TEXT, inboxMcpClientHeaderValue, inboxOffRefuses, inboxRequestTooLargeMessage } from "@plannotator/shared/inbox/connection";
+import { INBOX_CALL_TIMEOUT_MS, INBOX_MAX_REQUEST_BYTES, INBOX_MCP_CLIENT_HEADER, INBOX_OFF_LINE, INBOX_OFF_TOOL_TEXT, inboxKeyedCall, inboxMcpClientHeaderValue, inboxNoAnswerText, inboxOffRefuses, inboxRequestTooLargeMessage } from "@plannotator/shared/inbox/connection";
 import { isInboxSessionOffOnFile } from "@plannotator/shared/inbox/session-off-file";
+import { AUTHOR_TOOLS } from "@plannotator/shared/inbox/author-tools";
 import { INBOX_SPACE_TOOLS } from "@plannotator/shared/inbox/spaces/tools";
 import { spawnSync } from "node:child_process";
 import { readFileSync, statSync } from "node:fs";
@@ -108,8 +113,7 @@ const FILLED_TOOLS = new Set(["send_message", "read_thread", "submit_guide", "ca
 const NO_PROJECT_TOOLS = new Set(["steps", "resolve_message", "rename_thread", "add_rule", ...INBOX_SPACE_TOOLS]);
 /** The tools that take the project but no session: search (its schema is strict, so no `agent_session`). */
 const PROJECT_ONLY_TOOLS = new Set(["search"]);
-/** The tools that record an author, and so take `agent_host` / `agent_name` (their schemas are strict). A card records who made and moved it; a thread's PRs, who added each. */
-export const AUTHOR_TOOLS = new Set(["send_message", "submit_guide", "card", "steps", "thread_pulls", "routine", ...INBOX_SPACE_TOOLS]);
+export { AUTHOR_TOOLS };
 
 /**
  * The hosts whose sessions a reply wakes, with the name each one's
@@ -138,7 +142,8 @@ export interface InboxHostSession {
  * `CODEX_THREAD_ID`, which Codex sets in the commands its shell runs; Qwen's;
  * `PLANNOTATOR_MUSE_SESSION`, which the Inbox puts in the env of a Muse Code
  * session it launched (inbox-launch-muse.ts), before Muse's own
- * `MUSE_SESSION_ID`; `PLANNOTATOR_VIBE_SESSION`, which the Inbox puts only in the env of the MCP
+ * `MUSE_SESSION_ID`; `PLANNOTATOR_GROK_SESSION`, the same for a Grok Build session it launched
+ * (inbox-launch-grok.ts), and each `sessionEnv` of INBOX_ACP_TABLE_AGENTS for Kiro, Copilot CLI, Devin CLI and Droid; `PLANNOTATOR_VIBE_SESSION`, which the Inbox puts only in the env of the MCP
  * server of a Mistral Vibe session it launched (inbox-launch-vibe.ts);
  * last `DSH_SESSION_ID`, DeepSeek Harness's, only beside `DSH_SHELL=1` (its
  * MCP client strips every `DSH_*` variable, so this is a DSH model shell's
@@ -182,6 +187,11 @@ export function inboxHostSessionFromEnv(env: Record<string, string | undefined>)
   if (isInboxSessionId(museStarted)) return { host: INBOX_MUSE_HOST, session: museStarted, name: INBOX_MUSE_NAME };
   const muse = env[INBOX_MUSE_SESSION_ENV];
   if (isInboxSessionId(muse)) return { host: INBOX_MUSE_HOST, session: muse, name: INBOX_MUSE_NAME };
+  // A Grok Build session the Inbox started (inbox-launch-grok.ts). One the person started sets nothing read here.
+  const grok = env[INBOX_GROK_LAUNCH_SESSION_ENV];
+  if (isInboxSessionId(grok)) return { host: INBOX_GROK_HOST, session: grok, name: INBOX_GROK_NAME };
+  // Kiro, Copilot CLI, Devin CLI or Droid sessions the Inbox started (inbox-launch-acp-agents.ts), the same way.
+  for (const agent of INBOX_ACP_TABLE_AGENTS) if (isInboxSessionId(env[agent.sessionEnv])) return { host: agent.host, session: env[agent.sessionEnv]!, name: agent.name };
   const vibe = env[INBOX_VIBE_SESSION_ENV];
   if (isInboxSessionId(vibe)) return { host: INBOX_VIBE_HOST, session: vibe, name: INBOX_VIBE_NAME };
   const agy = env[INBOX_ANTIGRAVITY_SESSION_ENV];
@@ -199,6 +209,20 @@ export function inboxHostSessionFromEnv(env: Record<string, string | undefined>)
     if (isInboxSessionId(dsh)) return { host: INBOX_DSH_HOST, session: dsh, name: INBOX_SESSION_HOST_NAMES[INBOX_DSH_HOST]! };
   }
   return null;
+}
+
+/**
+ * The session a command run in an agent's shell belongs to: `inboxHostSessionFromEnv`, else the Antigravity
+ * conversation agy names in every command its agent runs (`ANTIGRAVITY_CONVERSATION_ID`), unless another agent's
+ * marker is there: one started from that shell inherits the id. Only for commands, never for the MCP shim: agy gives
+ * its MCP servers no such variable, so one there was inherited by another agent.
+ */
+export function inboxShellSessionFromEnv(env: Record<string, string | undefined>): InboxHostSession | null {
+  const named = inboxHostSessionFromEnv(env);
+  if (named) return named;
+  const conversation = env.ANTIGRAVITY_CONVERSATION_ID;
+  if (!isAntigravityConversationId(conversation) || [...INBOX_NON_DSH_MARKERS, "DSH_SHELL", "VIBE_SESSION", "VIBE_CLI"].some((key) => !!env[key])) return null;
+  return { host: INBOX_ANTIGRAVITY_HOST, session: conversation, name: INBOX_ANTIGRAVITY_NAME };
 }
 
 export const INBOX_DSH_HOST = "dsh";
@@ -468,6 +492,8 @@ export interface InboxMcpShimOptions {
   dataDir: string;
   cwd: string;
   ensureRunning: () => Promise<InboxRegistryEntry>;
+  /** Tests: shorter than INBOX_CALL_TIMEOUT_MS. */
+  callTimeoutMs?: number;
   /** The agent host session the shim runs inside (`inboxHostSessionFromEnv`); absent: one `ses_` id per process. */
   hostSession?: InboxHostSession | null;
   /** The shim serves an Antigravity session New message started (INBOX_ANTIGRAVITY_SESSION_ENV): `dropStartedAntigravityMeta`. */
@@ -758,10 +784,13 @@ export async function runInboxMcpShim(options: InboxMcpShimOptions): Promise<voi
       return;
     }
     const incoming = dropStartedAntigravityMeta(message, options.antigravityStarted === true);
-    const outgoing = markAgyPrintRun(
+    let outgoing = markAgyPrintRun(
       fillInboxToolArguments(incoming, options.cwd, own, callHost, clientName, options.sessionProject, options.t3Here ?? true),
       agyPrint,
     );
+    const tool = outgoing.method === "tools/call" ? outgoing.params?.name : undefined;
+    const keyed = typeof tool === "string" ? inboxKeyedCall(tool, (outgoing.params?.arguments as Record<string, unknown> | undefined) ?? {}, crypto.randomUUID()) : null;
+    if (keyed?.key) outgoing = { ...outgoing, params: { ...outgoing.params, arguments: keyed.args } };
     let target: InboxRegistryEntry;
     try {
       target = await entry();
@@ -786,18 +815,21 @@ export async function runInboxMcpShim(options: InboxMcpShimOptions): Promise<voi
     if (clientName !== null && outgoing.method !== "initialize") headers[INBOX_MCP_CLIENT_HEADER] = inboxMcpClientHeaderValue(clientName, clientVersion);
 
     let response: Response;
+    let text: string;
     try {
       response = await fetch(`http://127.0.0.1:${target.port}/mcp`, {
         method: "POST",
         headers,
         body,
+        signal: AbortSignal.timeout(options.callTimeoutMs ?? INBOX_CALL_TIMEOUT_MS),
       });
-    } catch (error) {
-      if (isRequest) write(rpcError(message.id, `Plannotator Inbox did not answer: ${error instanceof Error ? error.message : String(error)}`));
+      if (response.status === 202) return;
+      // An Inbox that closes after its headers breaks off here.
+      text = await response.text();
+    } catch {
+      if (isRequest) write(rpcError(message.id, inboxNoAnswerText(keyed?.key ?? null)));
       return;
     }
-    if (response.status === 202) return;
-    const text = await response.text();
     const type = response.headers.get("content-type") ?? "";
     const bodies = type.includes("text/event-stream") ? sseMessages(text) : text.trim() ? [text] : [];
     let wrote = false;
@@ -829,7 +861,7 @@ export async function runInboxMcpShim(options: InboxMcpShimOptions): Promise<voi
       write(
         response.status === 413
           ? rpcError(message.id, inboxRequestTooLargeMessage(bytes), -32600)
-          : rpcError(message.id, `Plannotator Inbox answered HTTP ${response.status}.`),
+          : rpcError(message.id, response.ok ? inboxNoAnswerText(keyed?.key ?? null) : `HTTP ${response.status}. ${inboxNoAnswerText(keyed?.key ?? null)}`),
       );
     }
   };

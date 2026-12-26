@@ -68,6 +68,7 @@ const TOOL_HOSTS: { host: AgentToolHost; name: string }[] = [
   { host: 'cline', name: 'Cline' },
   { host: 'openclaw', name: 'OpenClaw' },
   { host: 'hermes', name: 'Hermes Agent' },
+  { host: 'amp', name: 'Amp' },
 ];
 
 const SECTION_ICON: Record<SettingsSection, IconName> = {
@@ -815,7 +816,7 @@ function StoreTable({
   return (
     <table className="ib-stbl">
       <tbody>
-        {shown.map((project) => {
+        {shown.flatMap((project) => {
           const isOpen = open === project.id;
           return [
             // The whole row opens and closes it; its Delete keeps its own click.
@@ -1390,29 +1391,29 @@ export function SettingsPage(props: SettingsPageProps) {
   return (
     <div className="ib-spage ib-sframe" aria-label="Settings">
       <div className="ib-sframe-in">
-        {!phone && (
-          <button type="button" className="ib-sback" onClick={onBack} data-settings-back="">
-            <Icon name="back" size={15} /> {reviewOnlyOf(settings) ? 'Reviews' : 'Inbox'}
-          </button>
-        )}
         <div className="ib-scols">
           {!phone && (
-            <nav className="ib-snav" aria-label="Settings sections">
-              <div className="ib-eyebrow" aria-hidden="true">
-                Settings
-              </div>
-              <ul>
-                {sections.map((id) => (
-                  <li key={id}>
-                    <a href={`#${settingsHash({ section: id })}`} aria-current={id === section ? 'page' : undefined} onClick={go(id)} data-settings-link={id}>
-                      <Icon name={SECTION_ICON[id]} />
-                      {SETTINGS_SECTION_LABEL[id]}
-                      {badge(id)}
-                    </a>
-                  </li>
-                ))}
-              </ul>
-            </nav>
+            <div className="ib-sside" data-settings-side="">
+              <button type="button" className="ib-sback" onClick={onBack} data-settings-back="">
+                <Icon name="back" size={15} /> {reviewOnlyOf(settings) ? 'Reviews' : 'Inbox'}
+              </button>
+              <nav className="ib-snav" aria-label="Settings sections">
+                <div className="ib-eyebrow" aria-hidden="true">
+                  Settings
+                </div>
+                <ul>
+                  {sections.map((id) => (
+                    <li key={id}>
+                      <a href={`#${settingsHash({ section: id })}`} aria-current={id === section ? 'page' : undefined} onClick={go(id)} data-settings-link={id}>
+                        <Icon name={SECTION_ICON[id]} />
+                        {SETTINGS_SECTION_LABEL[id]}
+                        {badge(id)}
+                      </a>
+                    </li>
+                  ))}
+                </ul>
+              </nav>
+            </div>
           )}
           {page}
         </div>

@@ -31,6 +31,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { Client, StreamableHTTPClientTransport } from "@modelcontextprotocol/client";
 import type { TailscaleRunner } from "@plannotator/shared/tailscale";
+import type { InboxListRow } from "@plannotator/core/inbox-types";
 import { INBOX_WAKES_META_KEY } from "@plannotator/shared/inbox/connection";
 import { InboxStore } from "@plannotator/shared/inbox/store";
 import { InboxLinks } from "./inbox-links";
@@ -51,6 +52,8 @@ import {
   worldEnv,
   type InboxWorld,
 } from "../../tests/helpers/inbox-world";
+import { realProcessTimeout } from "../../tests/helpers/real-process-timeout";
+realProcessTimeout();
 
 type Json = Record<string, any>;
 
@@ -133,6 +136,14 @@ async function agentOn(m: Machine) {
 }
 
 const QUESTION = (n: number) => [`Refund webhook, question ${n}.`, "", ":::question", `Retry the 409, case ${n}?`, "", "- [ ] Retry", "- [ ] Alert", ":::"].join("\n");
+
+/** A row as 0.29.53 lists it. */
+const LINKED_ROW = {
+  thread_id: "msg_01K0000000000000000000000S", project_id: "prj_x", project: { id: "prj_x", name: "x" }, subject: "Old", thread_name: null, latest_preview: null,
+  author: { kind: "agent", host: "codex", session: "ses_x", name: null }, created_at: "2026-10-30T00:00:00Z", last_at: "2026-10-30T00:00:00Z", last_author: "agent",
+  message_count: 1, resolved_at: null, questions: { open: 0, picked: 0, stopped: false, holds_up: [], prompt: null }, waiting_on_person: false,
+  section: "new", unread: true, answered_not_sent: false, waiting_since: null, unseen: 1, sent: null, guide: false,
+} satisfies InboxListRow;
 
 /** Read the merged event stream of a machine until `want` is seen. `subscribed`: called at its first `machines` snapshot (sent once the stream listens). */
 async function streamUntil(
@@ -1992,7 +2003,7 @@ describe("a star or Priority on a linked machine's thread lives on that machine 
       await waitFor("B's threads on A", async () => JSON.stringify((await list(a.port)).sections).includes(two));
       const view = async () => (((await (await fetch(`${at(a.port)}/api/inbox/machines`)).json()) as Json).machines as Json[]).find((m) => m.id === bId)!;
       expect((await view()).marks).toContain("star");
-      expect((await view()).marks).toContain("priority");
+      expect((await view()).marks).toEqual(expect.arrayContaining(["priority", "priority-add"]));
 
       // Starred from A: one copy, on B. A's answer comes after its list of B was read, so its next read shows the star.
       expect((await forward(a.port, bId, `threads/${one}/pin`, { pinned: true })).status).toBe(200);
@@ -2035,7 +2046,7 @@ describe("a star or Priority on a linked machine's thread lives on that machine 
     }
   }, 120_000);
 
-  test("added to Priority from A, it is stored on B and drawn on both; removed on B, A follows; B away, it waits and lands", async () => {
+  test("Add to and Remove from Priority on a linked thread are kept on B and drawn on both; B away, a Remove waits and lands", async () => {
     const dataA = scratch("plannotator-priority-linked-a-");
     const dataB = scratch("plannotator-priority-linked-b-");
     const a = await start(dataA);
@@ -2057,32 +2068,30 @@ describe("a star or Priority on a linked machine's thread lives on that machine 
       /** A thread's `priority` as a merged list draws it. */
       const priorityOn = async (port: number, id: string) => ((await list(port)).sections as Json[]).flatMap((s) => s.threads as Json[]).find((row) => row.thread_id === id)?.priority ?? null;
 
-      // Added from A: one copy, on B, and A's answer comes after its list of B was read.
-      const added = await forward(a.port, bId, `threads/${one}/priority`, { priority: true });
-      expect(added.status).toBe(200);
-      expect(((await added.json()) as Json).before).toEqual({ at: null, off_at: null });
-      expect(b.store.priorities().threads.map((e) => e.thread_id)).toEqual([one]);
-      expect(a.store.priorities().threads).toEqual([]);
+      for (const id of [one, two]) b.store.rankPriority(id, { why: "Holds up the release" });
+      const cleared = (id: string) => b.store.priorities().off.some((e) => e.thread_id === id);
+      expect((await forward(a.port, bId, `threads/${one}/priority`, { priority: false })).status).toBe(200);
+      expect([cleared(one), b.store.ranked(one)]).toEqual([true, false]);
+      const add = await forward(a.port, bId, `threads/${one}/priority`, { priority: true });
+      expect(add.status).toBe(200);
+      expect([cleared(one), b.store.ranked(one)]).toEqual([false, true]);
+      expect(b.store.priorities()).toMatchObject({ threads: [], added: [{ thread_id: one }] });
       expect(existsSync(join(dataA, "inbox", "priority.json"))).toBe(false);
-      const first = b.store.priorities().threads[0]!.at;
-      expect(await priorityOn(a.port, one)).toEqual({ person: true, at: first, ask: null });
-      expect(await priorityOn(b.port, one)).toEqual({ person: true, at: first, ask: null });
+      const added = async (port: number) => ((await list(port)).ranking as Json[]).filter((r) => r.added).map((r) => r.thread_id);
+      await waitFor("the add on A", async () => (await added(a.port)).includes(one));
+      expect(await added(b.port)).toEqual([one]);
+      expect(await priorityOn(a.port, one)).toBeNull();
+      expect(await priorityOn(b.port, one)).toBeNull();
 
-      // Removed in B's own window: A's list follows (`event: priority` on B's stream), with no write of A's.
-      expect((await post(b.port, `/api/inbox/threads/${one}/priority`, { priority: false })).status).toBe(200);
-      await waitFor("Priority gone on A", async () => (await priorityOn(a.port, one)) === null);
-
-      // B away: the add waits (202, nothing drawn here) and lands when B is back.
+      // B away: the Remove waits (202, nothing drawn here) and lands when B is back.
       await client.close();
       client = null;
       b.stop();
       await waitFor("B offline on A", async () => (await view()).state === "offline", 30_000);
-      const held = await forward(a.port, bId, `threads/${two}/priority`, { priority: true });
+      const held = await forward(a.port, bId, `threads/${two}/priority`, { priority: false });
       expect(held.status).toBe(202);
-      expect(a.store.priorities().threads).toEqual([]);
       b = await start(dataB);
-      await waitFor("the held add on B", () => b.store.priorities().threads.some((e) => e.thread_id === two), 45_000);
-      await waitFor("the add on A", async () => (await priorityOn(a.port, two)) !== null, 15_000);
+      await waitFor("the held Remove on B", () => cleared(two), 45_000);
     } finally {
       await client?.close().catch(() => {});
       a.stop();
@@ -2090,7 +2099,7 @@ describe("a star or Priority on a linked machine's thread lives on that machine 
     }
   }, 120_000);
 
-  test("an older machine (its list names no marks): its stars are not drawn here and it is not offered a star; one that names `star` is", async () => {
+  test("an older machine (its list names no marks): its stars are not drawn here and it is not offered a star; one that names `star` is; its Priority marks count for nothing", async () => {
     const thread = "msg_01K0000000000000000000000S";
     for (const marks of [undefined, ["star"]]) {
       const id = "ibx_01K0000000000000000000000S";
@@ -2102,8 +2111,9 @@ describe("a star or Priority on a linked machine's thread lives on that machine 
           const route = new URL(req.url).pathname.replace("/api/inbox/device/", "");
           if (route === "health") return Response.json({ ok: true, inbox_id: id, machine_links: 1, version: "0.28.62" });
           if (route === "events") return new Response(new ReadableStream({ start: (c) => c.enqueue(new TextEncoder().encode(`event: hello\ndata: {"cursor":0}\n\n`)) }), { headers: { "Content-Type": "text/event-stream" } });
-          const row = { thread_id: thread, project: { id: "prj_x" }, resolved_at: null };
-          if (route === "threads") return Response.json({ cursor: 0, sections: [{ id: "new", threads: [row] }], projects: [], pins: [row], ...(marks ? { marks } : {}) });
+          const row = { ...LINKED_ROW, thread_id: thread, priority: { person: true, at: "2026-10-30T00:00:00Z", ask: null }, ...(marks ? { ranked: true } : {}) };
+          const ranking = [{ thread_id: thread, name: "Old", project: "x", pinned: true, since: "2026-10-30T00:00:00Z", why: null, urgency: null, blocks: [], blocked_by: [] }];
+          if (route === "threads") return Response.json({ cursor: 0, sections: [{ id: "new", threads: [row] }], projects: [], pins: [row], ...(marks ? { marks, ranking } : {}) });
           return Response.json({ code: "device_route_not_found", error: "Not a phone route." }, { status: 404 });
         },
       });
@@ -2116,6 +2126,10 @@ describe("a star or Priority on a linked machine's thread lives on that machine 
         await waitFor("that machine's list", async () => typeof (await view())?.list_cursor === "number");
         expect((await view())!.marks).toEqual(marks ?? []);
         expect(await starred(inbox.port)).toEqual(marks ? [[thread, id]] : []);
+        await waitFor("the linked row", async () => JSON.stringify((await list(inbox.port)).sections).includes(thread));
+        const read = await list(inbox.port);
+        const far = (read.sections as Json[]).flatMap((s) => s.threads as Json[]).find((row) => row.thread_id === thread)!;
+        expect([far.priority, far.ranked, read.ranking]).toEqual([null, undefined, []]);
       } finally {
         inbox.stop();
         door.stop(true);
@@ -2874,13 +2888,14 @@ describe("linked machines through the forward, over the tailnet", () => {
       const again = await fetch(`${base}${route}`, { method: "POST", body: JSON.stringify({ serverSession: await w.sessionOf(w.a.port) }) });
       expect(await again.json()).toEqual({ ok: true, outcome: "joined" });
       expect(launches).toHaveLength(1);
-      // The binary is swapped and the install script runs on (skills, plugins): that machine reads ready, this window still says Updating, and nothing restarts.
+      // The binary is swapped and the install script runs on (skills, plugins): both machines still say Updating past the
+      // far machine's 2 s look at the binary, and nothing restarts.
       onDisk = "0.28.42";
       writeFileSync(binary, "new");
-      await waitFor("the far machine ready", async () => ((await (await fetch(`http://127.0.0.1:${w.b.port}/api/inbox/health`)).json()) as Json).update?.state === "ready", 6_000);
-      for (let i = 0; i < 10; i++) {
+      for (let i = 0; i < 25; i++) {
+        expect(((await (await fetch(`http://127.0.0.1:${w.b.port}/api/inbox/health`)).json()) as Json).update?.state).toBe("updating");
         expect((await row()).update).toMatchObject({ phase: "updating", target: "0.28.42", from: "0.28.40" });
-        await Bun.sleep(50);
+        await Bun.sleep(100);
       }
       expect(restarts).toBe(0);
       // The install ends: the far Inbox restarts itself, once, with no window of its own open, and this window says so.

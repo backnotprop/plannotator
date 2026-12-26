@@ -6,6 +6,7 @@
  * - a pick that does not reach the request as "Add instead" makes it (`tags: [{ host, session, label, mode: "add" }]`
  *   on the reply), or that sends the words to the added agent alone instead of beside the agent they go to;
  * - "Tag another agent" coming back, or typing `@` no longer opening the `@` list;
+ * - the thread's own agent picked with @ and gone from the list before Send: the reply losing its name;
  * - the list's keys (↓ ↑ between rows, Enter picks, Escape closes) and a phone's sheet.
  *
  * DOM-gated: runs under DOM_TESTS=1 (happy-dom), from tests/dom-test-list.txt.
@@ -13,60 +14,27 @@
 import { afterEach, beforeEach, expect, test } from 'bun:test';
 import { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
-import type { InboxMessageWire, InboxProject, InboxThread } from '@plannotator/core/inbox-types';
-import type { TaggableSession } from '../api';
 import { setSessionLabels } from '../sessionLabels';
 import { expectFocusOn } from '../../../tests/helpers/focus';
+import { M1, M2, PROJECT, TAGGABLE, TWO_AGENTS } from './replyAgentsSample';
 
 const hasDom = typeof document !== 'undefined';
 const { ThreadPane } = (hasDom ? await import('../components/Thread') : {}) as typeof import('../components/Thread');
 const { replyDraftUnsaved } = (hasDom ? await import('../replyDraft') : {}) as typeof import('../replyDraft');
 
-const PROJECT: InboxProject = { id: 'prj_1', key: 'harbor-abcdef', name: 'harbor', root: '/work/harbor', created_at: '2026-11-01T10:00:00.000Z' };
-const FERN = { id: 'prj_2', name: 'fern-api', root: '/work/fern-api' };
-const CLAUDE = { kind: 'agent' as const, host: 'claude-code', session: 'ses_claude', name: null };
-const PI = { kind: 'agent' as const, host: 'pi', session: 'ses_pi', name: null };
-const M1 = 'msg_01M4H6G73M9H3Z32T859E72DPY';
-const M2 = 'msg_01M4H7AAAAAAAAAAAAAAAAAAAA';
-
-function agentMessage(id: string, author: InboxMessageWire['author'], minute: number): InboxMessageWire {
-  return {
-    id,
-    project_id: PROJECT.id,
-    thread_id: M1,
-    reply_to: id === M1 ? null : M1,
-    author,
-    subject: id === M1 ? 'Retry queue' : null,
-    body: `Message ${id.slice(-4)}.`,
-    created_at: `2026-11-01T10:${String(minute).padStart(2, '0')}:00.000Z`,
-    resolved_at: null,
-    idempotency_key: null,
-    wakes: true,
-  };
-}
-const TWO_AGENTS = (): InboxThread => ({ thread_id: M1, project: PROJECT, subject: 'Retry queue', thread_name: null, resolved_at: null, messages: [agentMessage(M1, CLAUDE, 41), agentMessage(M2, PI, 45)] });
-
-function session(id: string, host: string, extra: Partial<TaggableSession> = {}): TaggableSession {
-  return { session: id, host, kind: 'live', name: null, project: { id: PROJECT.id, name: PROJECT.name, root: PROJECT.root }, started_at: null, last_at: '2026-11-01T10:50:00.000Z', busy: false, idle_since: null, taggable: true, owner: false, wrote_thread: false, ...extra };
-}
-/** The thread's two agents; a running Claude Code in fern-api; an MCP reader; a session on an older Plannotator. */
-const TAGGABLE = [
-  session('ses_claude', 'claude-code', { owner: true, wrote_thread: true }),
-  session('ses_pi', 'pi', { wrote_thread: true }),
-  session('ses_fern', 'claude-code', { project: FERN }),
-  session('ses_reader', 'codex', { kind: 'mcp' }),
-  session('ses_old', 'opencode', { taggable: false }),
-];
-
 let root: Root | null = null;
 let host: HTMLElement | null = null;
 let savedFetch: typeof fetch;
 let posted: { path: string; body: Record<string, unknown> }[] = [];
+let taggable = TAGGABLE;
+let taggableReads = 0;
 
 beforeEach(() => {
   if (!hasDom) return;
   savedFetch = globalThis.fetch;
   posted = [];
+  taggable = TAGGABLE;
+  taggableReads = 0;
   setSessionLabels({});
   globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
     const path = String(input);
@@ -78,7 +46,7 @@ beforeEach(() => {
       return Response.json({ questions: [] });
     }
     if (path.endsWith('/draft')) return Response.json({ draft: null });
-    if (path.includes('/taggable')) return Response.json({ serverSession: 's', owner: { host: 'claude-code', session: 'ses_claude' }, sessions: TAGGABLE });
+    if (path.includes('/taggable')) return (taggableReads++, Response.json({ serverSession: 's', owner: { host: 'claude-code', session: 'ses_claude' }, sessions: taggable }));
     if (path.includes('/attachments')) return Response.json({ serverSession: 's', attachments: [], annotations: [] });
     if (path.includes('/sessions')) {
       const sessions = TAGGABLE.filter((t) => t.kind === 'live').map((t) => ({ session: t.session, host: t.host, started_at: t.last_at, last_seen_at: t.last_at, busy: false, idle_since: null, wrote_thread: t.wrote_thread }));
@@ -204,6 +172,42 @@ test.skipIf(!hasDom)('a computer: typing @ still opens the @ list', async () => 
   const text = await openReply(false);
   type(text, 'Take the dead-letter page. @');
   await until(() => q('[data-tag-picker]') !== null, 'the @ list');
+});
+
+/** Its session ends: the window, looked at again, reads the `@` list without it. */
+async function leavesTheList(session: string) {
+  taggable = TAGGABLE.filter((t) => t.session !== session);
+  const reads = taggableReads;
+  for (const state of ['hidden', 'visible']) {
+    Object.defineProperty(document, 'visibilityState', { configurable: true, value: state });
+    act(() => void document.dispatchEvent(new Event('visibilitychange')));
+  }
+  delete (document as { visibilityState?: unknown }).visibilityState;
+  await until(() => taggableReads > reads, 'the list read again');
+  await settle(20);
+}
+
+test.skipIf(!hasDom)('the agent the reply goes to picked with @, gone from the list before Send: the reply keeps its name, and goes to it once', async () => {
+  const text = await openReply(false);
+  type(text, '@Pi');
+  await until(() => q('[data-tag-option="ses_pi"]') !== null, 'its row in the @ list');
+  for (const name of ['ArrowDown', 'Enter']) await key(text, name);
+  type(text, `${text.value}take the dead-letter page.`);
+  await leavesTheList('ses_pi');
+  await send();
+  expect(posted.filter((p) => p.path.endsWith('/reply')).map(({ path, body }) => [path.includes(M2), body.recipient_tag, body.tags ?? []])).toEqual([[true, { host: 'pi', session: 'ses_pi', label: 'Pi' }, []]]);
+});
+
+test.skipIf(!hasDom)('another agent picked with @, its session ended before Send: the reply goes out once, and still says which agent', async () => {
+  const text = await openReply(false);
+  type(text, '@Claude');
+  await until(() => q('[data-tag-option="ses_fern"]') !== null, 'its row in the @ list');
+  while (q('[data-tag-option][aria-selected="true"]')?.dataset.tagOption !== 'ses_fern') await key(text, 'ArrowDown');
+  await key(text, 'Enter');
+  type(text, `${text.value}look too.`);
+  await leavesTheList('ses_fern');
+  await send();
+  expect(posted.filter((p) => p.path.endsWith('/reply')).map(({ body }) => body.tags)).toEqual([[{ host: 'claude-code', session: 'ses_fern', label: 'Claude Code (fern-api)' }]]);
 });
 
 test.skipIf(!hasDom)('a computer: ↓ ↑ move between the list\'s rows, Enter on the add row picks it, Escape closes the list', async () => {

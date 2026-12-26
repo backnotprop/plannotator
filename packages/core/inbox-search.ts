@@ -820,6 +820,8 @@ export const INBOX_SEARCH_SORTS: readonly InboxSearchSort[] = ['best', 'newest']
 
 export interface InboxSearchQuery {
   q: string;
+  /** Only this thread's messages: their text and their questions. */
+  thread?: string;
   project?: string | null;
   status?: InboxSearchStatus | null;
   from?: InboxSearchFrom | null;
@@ -873,8 +875,10 @@ export interface InboxSearchMessageRow extends RowBase {
    * Who wrote it. `host` (additive): an agent's host as the store has it
    * (`claude-code`, `codex`, ...; null when unknown), so the window draws
    * that agent's mark; null for the person. An older Inbox omits it.
+   * `unknown`: a kind this build does not know, shown by its record's name,
+   * which an agent is never told.
    */
-  author: { kind: 'agent' | 'me'; name: string; host?: string | null; session?: string };
+  author: { kind: 'agent' | 'me'; name: string; host?: string | null; session?: string; unknown?: true };
   /** The thread's subject. */
   title: string;
   /** The thread's name (`thread_name`), null for an unnamed thread. Additive. */
@@ -917,6 +921,10 @@ export type InboxSearchRow = InboxSearchThreadRow | InboxSearchMessageRow | Inbo
 
 export interface InboxSearchAnswer {
   q: string;
+  /** Present only when the owner actually applied the thread scope. */
+  thread?: string;
+  /** With `thread`: every message that matches, oldest first. */
+  hits?: string[];
   /** The terms searched for (the window highlights them where it lands). */
   terms: string[];
   took_ms: number;

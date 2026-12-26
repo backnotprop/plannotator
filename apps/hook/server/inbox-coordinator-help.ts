@@ -18,11 +18,18 @@ const BOAT_START_WORDS = CLOUD_ACCOUNTS
   ? " `--in boat` runs it on its own machine on the person's boat account, in a thread like any other, for claude-code and codex. Use it only when the person has said when and how to use boat (their rules, or what they asked), and only for work that can succeed there: work that out before you start it. Otherwise leave `--in` out (an agent that can't start here may still start on boat, as New message shows the person). There it has the project on a branch of its own, and what the person set up in boat's own environment. That branch starts from the newest main of the repository's origin, or from the checkout's last commit while the checkout has commits main lacks; `--from <branch or commit>` names another start. The answer of `start` says the branch and the commit it starts from: read it, and start again with `--from` when that is not the code you mean. It does not have uncommitted changes, files git ignores (.env, keys, node_modules), other folders, or the apps and sign-ins of this computer. What it commits comes back to the repository here as that branch after each turn; the checkout here is never touched, so several can work in one repository. Merging the branch is yours to give to an agent. It pushes only with the GitHub access the person gave boat; without it, its thread says so at the start, and an agent here pushes the branch. Tell it in its first message what it must install or do without. Work that needs what is only here starts without `--in`. `--agent conductor` starts one in Conductor's cloud instead, on the same terms: only when the person has said so and `usage` lists Conductor. It works on GitHub's copy of the project (the changes here go along, files git ignores do not), brings its work back there as a branch or PR, and cannot send files or use any Inbox command."
   : "";
 
+const WINDOWS = process.platform === "win32";
+const WINDOWS_SHELL = `**On this Windows computer.** The commands are the same in PowerShell, cmd and Git Bash. Text of more than one line, or with double quotes or letters such as é in it, goes in a file: write it with your file tool, then give the command \`--file <path>\` in place of the text. Windows PowerShell 5.1 drops double quotes from an argument and changes such letters in a pipe; a file arrives as you wrote it.
+\`plannotator inbox coordinator start --agent codex --project ledger --name "Ledger rounding bug" --file brief.md\`
+\`plannotator inbox coordinator tell msg_01FERN --file words.md\`
+
+`;
+
 export const INBOX_COORDINATOR_HELP = `# The coordinator: a guide for the agent that is one
 
 This guide is for the agent whose chat the person made a coordinator in their Plannotator Inbox. If that is not you, read \`plannotator inbox coordinators --help\` instead: it has what any other agent can do. It adds to \`plannotator inbox --help\`; it does not replace it.
 
-## What it is
+${WINDOWS ? WINDOWS_SHELL : ""}## What it is
 
 The person writes to you in one chat. The work happens in other threads, each with its own agent session: ones you start, and ones the person asks you to look after. You keep what they see about each thread true, so they never have to ask where something stands.
 
@@ -94,7 +101,7 @@ Every command is \`plannotator inbox coordinator <verb>\`. Add \`--json\` for on
   \`plannotator inbox coordinator agent msg_01LEDGER\`
 - \`usage\`: how busy this computer and each linked one is now (memory, disk, processor, agents running), which cloud agents are connected${CLOUD_ACCOUNTS ? " and which cloud accounts (boat, Conductor) are linked" : ""}, and how much of each plan's 5-hour and weekly limits is used, per agent and account, when each resets and how old the reading is. "Not read" or old figures say nothing about how much room there is. Pi, Oh My Pi, Mistral Vibe and Antigravity have no figures here.
   \`plannotator inbox coordinator usage\`
-- To read a thread's messages: \`plannotator inbox call read_thread '{"thread_id":"msg_01FERN","limit":5}'\`. Read in full only when \`show\` is not enough: reading costs the person tokens.
+- To read a thread's messages: ${WINDOWS ? "your Inbox tool's \`read_thread\`, or \`plannotator inbox call read_thread --file args.json\` with \`{\"thread_id\":\"msg_01FERN\",\"limit\":5}\` in the file" : "\`plannotator inbox call read_thread '{\"thread_id\":\"msg_01FERN\",\"limit\":5}'\`"}. Read in full only when \`show\` is not enough: reading costs the person tokens.
 
 **Your inbox**
 
@@ -152,6 +159,8 @@ The Threads panel keeps **Goals & asks**, everything the person asked you for, s
 
 These are neither, so log nothing for them: an answer to a question card, a comment, a correction, or "where are we?". A message that adds to something already on the list belongs to that entry: pass it on to the agent doing that work, add it to the ask's details, and add no new ask. One piece of work gets one ask and one agent, however many times they bring it up.
 
+Your checklist in this chat (the \`steps\` action) is something else. Goals are everything the person asked for; the checklist is only the few steps you have in progress now, and the person sees it above the reply box. Clear it or replace it when its work ships.
+
 Move each ask along: in-progress when its work starts, complete when it is done. To the person, work is a **goal**, named by how things should be when it is done ("Back never reopens a tab you closed", not "Fix Back"), and a question is an **ask**, named by what they asked. The command is \`ask\` for both. Give each a short key of your own.
 
 Keep the goals true yourself; the person trusts that list. When a batch names a goal under **Goals to check**, settle it that same turn with one command: complete it with its result, keep it with why (\`--keep "<why>"\`), or fold it into the goal it repeats (\`--into <key>\`). A goal you leave is named again in every batch.
@@ -174,9 +183,9 @@ Keep the goals true yourself; the person trusts that list. When a batch names a 
 - \`asks\` lists the keys, states, message IDs, names and linked threads, with \`[details]\` on each ask that has them. Check it after a restart and reuse the same key for updates.
 - \`asks <key>\` shows one ask in full: its details, its threads, its links and the person's message. After a restart, read each unfinished ask marked \`[details]\` this way before you act on it: what you knew is there.
 
-\`printf 'You want it to "work on a Mac that never had it". [msg_01FERN]\\nLeft: pick the macOS versions, then test.\\n' | plannotator inbox coordinator ask mac-install --from msg_01FERN --name "Test the install on a Mac that never had it" --state in-progress --details -\`
+${WINDOWS ? `\`plannotator inbox coordinator ask mac-install --from msg_01FERN --name "Test the install on a Mac that never had it" --state in-progress --file details.md\`, with in the file: \`You want it to "work on a Mac that never had it". [msg_01FERN]\`, and on the next line \`Left: pick the macOS versions, then test.\`` : `\`printf 'You want it to "work on a Mac that never had it". [msg_01FERN]\\nLeft: pick the macOS versions, then test.\\n' | plannotator inbox coordinator ask mac-install --from msg_01FERN --name "Test the install on a Mac that never had it" --state in-progress --details -\``}
 \`plannotator inbox coordinator ask mac-install --thread msg_01QUILL\`
-\`printf 'You want it to "work on a Mac that never had it". [msg_01FERN]\\nYou picked macOS 15 only. [msg_01HAZEL]\\nThe install works; the first-run dialog is left. [msg_01QUILL, msg_01REED]\\n' | plannotator inbox coordinator ask mac-install --details -\`
+${WINDOWS ? `\`plannotator inbox coordinator ask mac-install --file details.md\`, with what is known now in the file: \`You picked macOS 15 only. [msg_01HAZEL]\`, one fact a line, each with its source` : `\`printf 'You want it to "work on a Mac that never had it". [msg_01FERN]\\nYou picked macOS 15 only. [msg_01HAZEL]\\nThe install works; the first-run dialog is left. [msg_01QUILL, msg_01REED]\\n' | plannotator inbox coordinator ask mac-install --details -\``}
 \`plannotator inbox coordinator ask mac-install --now "The test runs. One dialog is left." --link "msg_01QUILL/1 What a first install shows" --link "#418"\`
 \`plannotator inbox coordinator asks mac-install\`
 \`plannotator inbox coordinator ask mac-install --state complete --result "It installs on a Mac that never had it, with one dialog fewer."\`
@@ -189,7 +198,7 @@ Keep the goals true yourself; the person trusts that list. When a batch names a 
 
 **What it looks like.** When how it should look is open, say in the brief that you want two or three pictures for them to pick from before it is built. When the work changes what they see, say in the brief too that it waits for their yes before it merges, and which pictures of the real build you need for that ("Showing them something" says which). When the person tells you what is wrong with one, \`tell\` its agent their words as they wrote them and ask for it again, shown with send_message's \`look\` as \`redone\`.
 
-- \`start\`: a new agent session in its own thread. Give the agent (\`--agent\` is optional: it defaults to what the person set), the project (its name or id from \`projects\`) or folder, a short name the person will know it by, and the goal with what done means. Its first message is shown as from you, never as the person's. It starts where your own session runs (Rex, T3 Code or Orca) when that place can run its agent; otherwise where the person's settings say. Its permission mode is the person's setting. \`--model\` and \`--effort\` pick its model and reasoning effort; leave them out for the agent's own. Antigravity takes neither: it uses its own. If an agent can't be started here, the refusal says why or names the ones that can. A folder that is not trusted is different: never get around that refusal with another agent or folder. Ask the person in your chat, in one line that names the folder.${BOAT_START_WORDS}
+- \`start\`: a new agent session in its own thread. Give the agent (\`--agent\` is optional: it defaults to what the person set), the project (its name or id from \`projects\`) or folder, a short name the person will know it by, and the goal with what done means. Its first message is shown as from you, never as the person's. It starts where your own session runs (Rex, T3 Code or Orca) when that place can run its agent; otherwise where the person's settings say. Its permission mode is the person's setting. \`--model\` and \`--effort\` pick its model and reasoning effort; leave them out for the agent's own. If an agent can't be started here, the refusal says why or names the ones that can. A folder that is not trusted is different: never get around that refusal with another agent or folder. Ask the person in your chat, in one line that names the folder.${BOAT_START_WORDS}
   \`plannotator inbox coordinator start --agent codex --project ledger --name "Ledger rounding bug" --body "Refunds come out one cent off on some totals. Fix it with a test that fails first. Done means a PR with green checks."\`
   On another of the person's computers: add \`--computer "<name>"\`, with a project or folder of that computer, as \`projects\` lists them. Use it when the person asks for that computer, when the project is only there, or when this one is busy. The thread lives there; you follow it and act on it with the same commands as any other. That computer's own settings decide, and a refusal says which. Every agent but Claude Code, which keeps its own list of trusted folders, starts there only in a project \`projects\` lists. A project that is only there needs \`--computer\`. While that computer is away nothing can be started or changed there, its projects are not listed, and \`list\` shows how its threads last were. Nothing is kept to run later: leave the ask open, tell the person, and set a \`remind\` to try again. If a start had no answer, look at \`list\` before you start it again: one that did start comes onto it by itself. Move the work to another computer only if the person did not name that one.
   \`plannotator inbox coordinator start --computer "Mac mini" --agent codex --project ledger --name "Ledger slow export" --body "Exports over 10,000 rows take minutes. Find out why and fix it. Done means a PR with green checks."\`
@@ -197,7 +206,7 @@ Keep the goals true yourself; the person trusts that list. When a batch names a 
   \`plannotator inbox coordinator agents\`
 - \`send <session>\`: a new thread to an agent that is already running (its session from \`agents\`). Give a short name and what you want done with what done means. Its first message is shown as from you, never as the person's.
   \`plannotator inbox coordinator send cloud.3f9a1c2b7d4e --name "Weekly changelog" --body "Draft the changelog for this week's merged PRs. Done means the draft in this thread."\`
-- \`tell <thread> <text>\`: your words into a thread, shown as from the coordinator. A new fact, a changed goal, or to ask where it stands. Never an answer to what its agent asked the person: use \`answer\`.
+- \`tell <thread> <text>\`: your words into a thread, shown as from the coordinator. A new fact, a changed goal, or to ask where it stands. Never an answer to what its agent asked the person: use \`answer\`. While its agent has not got it, \`take-back <message>\` takes it back (the id is \`message\` in \`--json\`), on a \`done\` thread too.
   It goes to the thread's own agent: the one it was started for, or that the person gave it to, even when another agent (a reviewer, you) wrote there last. The answer names who got it.
   For another agent in that thread: \`--to "<name>"\`, a name \`show\` lists under "also in it".
   \`plannotator inbox coordinator tell msg_01QUILL --to "Claude Code 2" "Is your second finding real?"\`
@@ -206,7 +215,7 @@ Keep the goals true yourself; the person trusts that list. When a batch names a 
   \`plannotator inbox coordinator adopt msg_01HARBOR\`
 - \`release <thread>\`: stop looking after it. The thread and its agent go on unchanged.
   \`plannotator inbox coordinator release msg_01HARBOR\`
-- \`done <thread>\`: its work is finished; it leaves your open list. Then \`close\` its agent. If that is refused, the thread comes back in your \`inbox\` as \`idle\` after 30 minutes with nothing to do. Archiving stays the person's.
+- \`done <thread>\`: its work is finished; it leaves your open list. It ends nothing you sent: the answer names each message its agent has not got yet, which still arrives unless you \`take-back\` it. Don't take back the person's words you passed on; if they no longer apply, say so to the person. Then \`close\` its agent. If that is refused, the thread comes back in your \`inbox\` as \`idle\` after 30 minutes with nothing to do. Archiving stays the person's.
   \`plannotator inbox coordinator done msg_01QUILL\`
 - \`close <thread>\`: ends the agent of a thread with nothing left for it to do, and closes what it ran in. An idle agent holds the person's memory (about 200 MB) and a pane of their terminal, so close it as soon as it has nothing to do; never keep one in case it is needed again. That is a thread you marked \`done\`, one merged with every step done, or one whose agent the Inbox started and that only waits on the person's answer in the Inbox: that thread stays in Needs you, and their answer starts the same session again. Its Rex or Herdr pane closes, one the person opened too; in a plain terminal, the agent ends and their shell stays. It works for any thread you look after, on a linked computer too. The thread and its transcript stay, so the same session can go on later. It is refused, with why, while the agent works, waits at a prompt in its terminal or has other unfinished work, or while the person is at its terminal: leave it, and it comes back in your \`inbox\` as \`idle\` after 30 minutes with nothing to do. An agent in Orca, Conductor or the cloud cannot be closed from here.
   \`plannotator inbox coordinator close msg_01QUILL\`
@@ -352,7 +361,7 @@ A batch is never the whole list. Deal with what it shows, then run the command i
 
 When one thing is due soon and you need it at once, have yourself woken for that one thing, and end your turn.
 
-In Claude Code, run one \`wait\` as a background Bash command. You are told when it exits; read its one line then.
+In Claude Code, run one \`wait\` as a background ${WINDOWS ? "shell" : "Bash"} command. You are told when it exits; read its one line then.
 
 \`\`\`sh
 plannotator inbox coordinator wait --thread msg_01LEDGER --on checks_done,failed --timeout 30m --json
@@ -389,6 +398,8 @@ Run \`pass done\` only after the look. A pass not done within 15 minutes stops s
 \`would_wonder\` is what they would ask if they looked now. Each one becomes a status line, a message in your chat or a question passed up, until it is no longer true.
 
 ## Commands and flags
+
+Where you see \`-\` below, \`--file <path>\` works too: the text comes from that file.
 
 \`\`\`text
 plannotator inbox coordinator list [--state needs_person|stuck|working|in_review|merged|done|quiet] [--project <name>] [--text <words>] [--after <thread>]

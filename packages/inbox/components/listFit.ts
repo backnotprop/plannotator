@@ -42,7 +42,7 @@ export function fitCountsColumn(list: HTMLElement, pinColumn: boolean): boolean 
 /**
  * The counts the drawn sections' rows show (`openCountsKey`): `key`, each once, sorted (what `fitCountsColumn` is fitted
  * again on), and `first`, the first row of each. The column is fitted from the cells drawn, so a computer's list draws
- * those rows in its first commit (phoneRowMount.tsx `first`).
+ * those rows in its first commit (listWindow.tsx `first`).
  */
 export function openCountsOf(sections: readonly { threads: readonly InboxListRow[] }[]): { key: string; first: Map<string, string> } {
   const first = new Map<string, string>();

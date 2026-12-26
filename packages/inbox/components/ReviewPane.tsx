@@ -73,6 +73,7 @@ import { InboxApiError, inboxApi } from '../api';
 import type { MachineView, OutboxView } from '@plannotator/core/inbox-wire-models';
 import { heldViewed } from '../guide/heldViewed';
 import { useViewedTicks } from '../guide/useViewedTicks';
+import { withReviewTies } from '../thread/reviewTies';
 import { ownerSwitch, readsServedFor, useLinkedReadsRev } from '../linkedReads';
 import { linkedMachineFacts, machineOf } from '../inboxUrl';
 import { outboxLine } from '../machines';
@@ -287,7 +288,7 @@ export function ReviewPane({ thread, message, onBack, onClose, onSent, onPosted,
     if (!folded) setSheet(false);
   }, [folded]);
   // The PR page's Details, when this thread was handed one PR: one thing over the code at a time.
-  const pullDetails = useThreadPullDetails(thread, postKey ? postPull : undefined, () => setSheet(false));
+  const pullDetails = useThreadPullDetails(withReviewTies(thread, codeReview), postKey ? postPull : undefined, () => setSheet(false));
   useEffect(() => {
     if (sheet) pullDetails.shut();
   }, [sheet]); // eslint-disable-line react-hooks/exhaustive-deps

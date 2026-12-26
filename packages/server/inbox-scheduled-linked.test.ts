@@ -21,6 +21,8 @@ import { FAKE, fakeLaunchHost } from "../../tests/helpers/fake-launch-host";
 import { installFakeVibeLaunch } from "../../tests/helpers/fake-vibe-launch";
 import { waitFor } from "../../tests/helpers/inbox-world";
 import { startInboxServer } from "./inbox";
+import { realProcessTimeout } from "../../tests/helpers/real-process-timeout";
+realProcessTimeout();
 
 type Json = Record<string, any>;
 

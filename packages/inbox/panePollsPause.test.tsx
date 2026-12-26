@@ -195,6 +195,35 @@ describe.skipIf(!hasDom)('the pane polls', () => {
     expect(seen.at(-1)).toBe(held);
   });
 
+  test('the steps lists: an event that brings the presence sets it with no read; a read then on its way is made again', async () => {
+    let presence = 'working';
+    let reads = 0;
+    const read = async () => {
+      reads++;
+      return { on: true, steps: [{ id: 'stp_1', thread_id: THREAD, agent: { host: 'claude-code', session: 'ses_a', name: null }, steps: [{ id: 's1', text: 'Write the retry', status: 'doing' }], presence }] as unknown as InboxStepsWire[] };
+    };
+    let emit: (change: StepsChange) => void = () => {};
+    const subscribe = (listener: (change: StepsChange) => void) => {
+      emit = (change) => act(() => listener(change));
+      return () => {};
+    };
+    const seen: InboxStepsWire[][] = [];
+    render(<Hook use={() => seen.push(useThreadSteps(THREAD, true, subscribe, read))} />);
+    await settle();
+    expect(seen.at(-1)![0]!.presence).toBe('working');
+    emit({ runs: new Set(), steps: { [THREAD]: { stp_1: 'idle' } } });
+    expect(seen.at(-1)![0]!.presence).toBe('idle');
+    emit({ runs: new Set(), steps: { msg_other: { stp_1: 'ended' } } });
+    expect(seen.at(-1)![0]!.presence).toBe('idle');
+    expect(reads).toBe(1);
+    emit(THREAD);
+    presence = 'ended';
+    emit({ runs: new Set(), steps: { [THREAD]: { stp_1: 'ended' } } });
+    await settle();
+    expect(reads).toBe(3);
+    expect(seen.at(-1)![0]!.presence).toBe('ended');
+  });
+
   test('the steps lists: presence moving with the same lists draws nothing; hidden, it reads once when shown', async () => {
     const lists: InboxStepsWire[] = [{ id: 'stp_1', thread_id: THREAD, agent: { host: 'claude-code', session: 'ses_a', name: null }, steps: [{ id: 's1', text: 'Write the retry', state: 'doing' }] } as unknown as InboxStepsWire];
     let reads = 0;

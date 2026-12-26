@@ -27,6 +27,8 @@ import { installFakeVibeLaunch, type FakeVibeLaunchState } from "../../tests/hel
 import { createInboxLaunch } from "./inbox-launch";
 import { createInboxScheduled } from "./inbox-scheduled";
 import { createInboxVibeWake } from "./inbox-vibe-wake";
+import { realProcessTimeout } from "../../tests/helpers/real-process-timeout";
+realProcessTimeout();
 
 const NY = "America/New_York";
 const cleanup: (() => void | Promise<void>)[] = [];

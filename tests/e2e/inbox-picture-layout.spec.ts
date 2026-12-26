@@ -178,7 +178,7 @@ test('nothing moves when the pictures load: two wide pictures share the width, b
   }
 });
 
-test('nothing moves when the "Based on" pictures load, each drawn readable', async () => {
+test('nothing moves when the `Shows:` pictures above the choices load, the first drawn readable', async () => {
   const isPicture = (u: URL) => u.pathname.endsWith('/image');
   let release = () => {};
   const held = new Promise<void>((done) => (release = done));
@@ -189,20 +189,19 @@ test('nothing moves when the "Based on" pictures load, each drawn readable', asy
   try {
     await page.goto(`${url.replace(/#.*$/, '')}#thread=${threads.lead}`);
     const choice = page.locator('section.ib-pane [data-question-option]').first();
-    const preview = page.locator('section.ib-pane [data-question-look-lead] [data-question-look-preview]');
-    const next = page.locator('section.ib-pane [data-question-look-lead] ~ li [data-question-look-preview]');
+    const frame = page.locator('section.ib-pane [data-question-seen-frame]');
     await expect(choice).toBeVisible();
-    await expect(preview).toBeAttached();
-    const before = [await choice.boundingBox(), await preview.boundingBox(), await next.boundingBox()];
+    await expect(frame).toBeAttached();
+    const before = [await choice.boundingBox(), await frame.boundingBox()];
     expect(before[1]!.height).toBeGreaterThanOrEqual(180);
-    expect(before[2]!.height).toBeGreaterThanOrEqual(100);
+    expect(before[1]!.y).toBeLessThan(before[0]!.y);
     release();
-    await expect.poll(() => preview.locator('img').evaluate((img: HTMLImageElement) => img.complete && img.naturalWidth > 0)).toBe(true);
-    expect([await choice.boundingBox(), await preview.boundingBox(), await next.boundingBox()]).toEqual(before);
-    // Its name reads whole under it, never cut beside it.
-    const name = page.locator('section.ib-pane [data-question-look-lead] [data-question-look] .truncate').first();
+    await expect.poll(() => frame.locator('img').first().evaluate((img: HTMLImageElement) => img.complete && img.naturalWidth > 0)).toBe(true);
+    expect([await choice.boundingBox(), await frame.boundingBox()]).toEqual(before);
+    // Its name reads whole beside it, never cut.
+    const name = page.locator('section.ib-pane [data-question-seen-pick][aria-current] > span > span').first();
     expect(await name.evaluate((el) => el.scrollWidth <= el.clientWidth)).toBe(true);
-    expect((await name.boundingBox())!.y).toBeGreaterThan(before[1]!.y + before[1]!.height - 1);
+    expect((await name.boundingBox())!.x).toBeGreaterThan(before[1]!.x + before[1]!.width - 1);
   } finally {
     release();
     await page.unroute(isPicture);

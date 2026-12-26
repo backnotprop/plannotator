@@ -5,10 +5,10 @@
  */
 import { useLayoutEffect, useRef, useState } from 'react';
 import type { InboxCoordinator } from '../../shared/inbox/coordinator-types';
-import { automaticTot, pickedTot } from '../../shared/inbox/coordinator-tot';
 import { useCloudAgentsOn } from '../cloud/cloudAgentsOn';
 import { CoordinatorWelcome, type FirstGoal } from './CoordinatorWelcome';
 import { coordinatorWrites } from './coordinatorStore';
+import { chatFaceOf, StillFace, useChatAgent, useCoordinatorTot } from './CoordinatorStillFace';
 import { useCoordinatorComputers } from './coordinatorComputers';
 import { pendingWelcome, welcomeDrafts, welcomeOf, welcomeWords, type WelcomeDraft } from './welcomeValue';
 import { workerChoices } from './workerChoices';
@@ -18,6 +18,8 @@ export function WelcomeMessage({ coordinator, host, name, goal }: { coordinator:
   const [draft, setDraft] = useState<WelcomeDraft | null>(() => welcomeDrafts.get(coordinator.id) ?? null);
   const [error, setError] = useState<string | null>(null);
   const saving = useRef<Promise<void> | null>(null);
+  const agent = chatFaceOf(useChatAgent(coordinator.thread_id), coordinator);
+  const tot = useCoordinatorTot(coordinator.thread_id, coordinator, agent, host);
   const computers = useCoordinatorComputers(true, coordinator.machine ?? null);
   const before = draft?.before ?? welcomeOf(coordinator);
   const value = draft?.value ?? before;
@@ -55,7 +57,8 @@ export function WelcomeMessage({ coordinator, host, name, goal }: { coordinator:
       <div className="ib-msg">
         <div className="ib-body">
           <CoordinatorWelcome
-            machine={coordinator.machine} computers={computers} tot={pickedTot(coordinator) ?? automaticTot(coordinator.thread_id, host)}
+            machine={coordinator.machine} computers={computers} tot={tot ?? undefined}
+            mark={tot ? undefined : <span className="ib-wc-mark"><StillFace agent={agent} host={host} big /></span>}
             value={value} onChange={(next) => keep({ before, value: next })} error={error}
             goal={goal} settled={!open} onEdit={() => setChanging(true)}
           />

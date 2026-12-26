@@ -35,7 +35,7 @@ import { createPiRefCards, handleRefCards, type RefRunner } from "./ref-cards.ts
 import { createRequestHostGuard } from "./request-host-guard.ts";
 import { refuseCrossOriginWrite } from "./request-origin-guard.ts";
 import { createReviewDraftSession, localGitDraftTargetKey, localReviewDraftKeys, prDraftTargetKey, type ReviewDraftKeys } from "../generated/review-draft.ts";
-import { agentSwitchConfigToSave, agentToolSaveFailed, cookieHostConfigWrite, loadConfig, saveConfig, saveFirstRunSeen, detectGitUser, getServerConfig, parseDisplayOptionsConfig, parsePackageChangesConfig, parseReviewAnalysisConfig, resolveAIEnabled, resolvePackageLookup, resolveSharingEnabled, resolveShareBaseUrl, resolvePasteApiUrl, resolveClaudeSandbox, resolveCursorSandbox, resolveFeedbackHistory, resolveGuideHistory, resolveGuideShareUrl, resolveGitRemoteCheck, resolveReviewProgress } from "../generated/config.ts";
+import { agentSwitchConfigToSave, agentToolSaveFailed, cookieHostConfigWrite, loadConfig, saveConfig, saveFirstRunSeen, detectGitUser, getServerConfig, parseDisplayOptionsConfig, parsePackageChangesConfig, parseReviewAnalysisConfig, resolveAIEnabled, resolvePackageLookup, resolveSharingEnabled, resolveShareBaseUrl, resolvePasteApiUrl, resolveClaudeSandbox, resolveCursorSandbox, resolveFeedbackHistory, resolveGuideHistory, resolveGuideShareUrl, resolveGuideSharingEnabled, resolveGitRemoteCheck, resolveReviewProgress } from "../generated/config.ts";
 import { currentPiHost } from "../pi-host.ts";
 import { appendFeedbackRecord, countChangedFiles, deriveFeedbackProject, type FeedbackDecision, type FeedbackReviewTarget } from "../generated/feedback-archive.ts";
 import { getExtraMarkdownExtensions } from "../generated/resolve-file.ts";
@@ -47,6 +47,7 @@ export type {
 } from "../generated/review-core.ts";
 
 import {
+	AGENT_ONLY_REFUSAL,
 	getDisplayRepo,
 	getMRLabel,
 	getMRNumberLabel,
@@ -56,7 +57,9 @@ import {
 	type PRListItem,
 	type PRRef,
 	type PRReviewFileComment,
+	type PRNoteLists,
 	prRefFromMetadata,
+	readPRNoteLists,
 } from "../generated/pr-types.ts";
 import {
 	PR_CONTEXT_HEARTBEAT_COMMENT,
@@ -166,6 +169,8 @@ import { type AgentJobInfo, REVIEW_OUTPUT_FAILED, getAgentJobAnnotationContext, 
 import { createExternalAnnotationHandler } from "./external-annotations.ts";
 import {
 	handleReviewDraftRequest,
+	refuseDraftKey,
+	sayDraftKey,
 	handleCustomThemesScript,
 	customThemesPage,
 	handleFavicon,
@@ -214,6 +219,7 @@ import {
 } from "../generated/codex-review.ts";
 import { buildAgentReviewUserMessage, buildAgentReviewUserMessageForTarget, type WorkspaceReviewPromptContext } from "../generated/agent-review-message.ts";
 import {
+	CLAUDE_JOB_SHELL_GUIDANCE,
 	composeClaudeReviewPrompt,
 	buildClaudeCommand,
 	parseClaudeStreamOutput,
@@ -322,7 +328,7 @@ export interface ReviewServerResult {
 	/** The URL the reader opens: `url`, with `?guide=<id>` when `guide` was given. */
 	readerUrl: string;
 	isRemote: boolean;
-	waitForDecision: () => Promise<{
+	waitForDecision: () => Promise<PRNoteLists & {
 		approved: boolean;
 		feedback: string;
 		reviewDirectory?: string;
@@ -430,6 +436,8 @@ export async function startReviewServer(options: {
 	prMetadata?: PRMetadata;
 	/** Platform review writer override used by isolated runtime tests. */
 	prReviewSubmitter?: typeof submitPRReview;
+	/** `review --agent-only`: never post this PR review to the platform; `/api/diff` tells the page. */
+	agentOnly?: boolean;
 	/** In-place PR switch fetcher override used by isolated runtime tests. */
 	prFetcher?: typeof fetchPR;
 	/**
@@ -1670,7 +1678,7 @@ export async function startReviewServer(options: {
 				// Per-job nonce embedded in the marker contract; recovered from job.prompt
 				// at parse time so echoed/quoted bare tags can't be mistaken for the payload.
 				const nonce = makeMarkerNonce();
-				const prompt = composeMarkerReviewPrompt(reviewProfile, userMessage, nonce);
+				const prompt = composeMarkerReviewPrompt(reviewProfile, userMessage, nonce, markerEngine.acp ? CLAUDE_JOB_SHELL_GUIDANCE : undefined);
 				const { command, stdinPrompt } = buildMarkerCommand(markerEngine, prompt, model, cwd, { thinking, cursorSandbox: resolveCursorSandbox(loadConfig()) });
 				return { command, ...(stdinPrompt !== undefined && { stdinPrompt }), prompt, cwd, label: jobLabel, captureStdout: true, model, thinking, prUrl: launchPrUrl, diffScope: launchDiffScope, diffContext, reviewProfileId: reviewProfile.id, reviewProfileLabel: reviewProfile.label };
 			}
@@ -2029,7 +2037,7 @@ export async function startReviewServer(options: {
 	const pasteApiUrl = resolvePasteApiUrl(options.pasteApiUrl);
 	let reviewDecided = false;
 	const reviveAgent = options.reviveAgent ? oneReviveAtATime(options.reviveAgent) : undefined;
-	let resolveDecision!: (result: {
+	let resolveDecision!: (result: PRNoteLists & {
 		approved: boolean;
 		feedback: string;
 		reviewDirectory?: string;
@@ -2049,7 +2057,7 @@ export async function startReviewServer(options: {
 		 */
 		target?: string;
 	}) => void;
-	const decisionPromise = new Promise<{
+	const decisionPromise = new Promise<PRNoteLists & {
 		approved: boolean;
 		feedback: string;
 		reviewDirectory?: string;
@@ -2401,7 +2409,7 @@ export async function startReviewServer(options: {
 			const config = loadConfig();
 			const existing = (await guideStore.locateEnvelope(jobId))?.envelope.share;
 			json(res, {
-				enabled: resolveSharingEnabled(config),
+				enabled: resolveGuideSharingEnabled(config),
 				serviceUrl: resolveGuideShareUrl(config),
 				...(existing ? { existing: { url: existing.url, createdAt: existing.createdAt } } : {}),
 			});
@@ -2420,7 +2428,7 @@ export async function startReviewServer(options: {
 			const config = loadConfig();
 			const serviceUrl = resolveGuideShareUrl(config);
 			if (req.method === "POST") {
-				if (!resolveSharingEnabled(config)) {
+				if (!resolveGuideSharingEnabled(config)) {
 					json(res, { error: "sharing disabled" }, 403);
 					return;
 				}
@@ -2692,6 +2700,7 @@ export async function startReviewServer(options: {
 				...(isPRMode && {
 					prMetadata: prMeta,
 					platformUser,
+					...(options.agentOnly && { agentOnly: true }),
 					prStackInfo,
 					prStackTree,
 					prDiffScope: servedPRDiffScope,
@@ -3579,6 +3588,10 @@ export async function startReviewServer(options: {
 					json(res, serverSessionMismatchBody(), 409);
 					return;
 				}
+				if (options.agentOnly) {
+					json(res, AGENT_ONLY_REFUSAL, 403);
+					return;
+				}
 				const action = parsePRReviewAction(body.action);
 				if (!action) {
 					json(res, { error: "action must be one of approve, comment, request_changes" }, 400);
@@ -4181,6 +4194,8 @@ export async function startReviewServer(options: {
 				json(res, { code: "draft_target_changed", error: "Review draft target changed" }, 409);
 				return;
 			}
+			if (refuseDraftKey(url, res, keys)) return;
+			if (keys.targetKey) sayDraftKey(res, keys);
 			await handleReviewDraftRequest(req, res, keys, reviewDrafts);
 		} else if (url.pathname === "/favicon.png" || url.pathname === "/favicon.ico") {
 			handleFavicon(res, url.pathname);
@@ -4349,11 +4364,12 @@ export async function startReviewServer(options: {
 					...(options.includeReviewDirectory && !prMeta && options.diffType !== STATIC_PATCH_DIFF_TYPE
 						? { reviewDirectory: resolveAgentCwd() } : {}),
 					annotations: annotationList,
+					...readPRNoteLists(body),
 					agentSwitch: body.agentSwitch as string | undefined,
 					// The platform path's status post marks itself; only a real
 					// boolean true counts, so consumers never infer it from an
 					// empty annotation list (PR description, PR comment and
-					// editor comments ride only in `feedback`).
+					// editor comments are never in it).
 					...(body.platform === true && { platform: true as const }),
 				});
 				json(res, { ok: true });

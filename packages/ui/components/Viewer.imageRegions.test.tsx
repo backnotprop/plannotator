@@ -21,6 +21,7 @@ import React, { act, useState } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { AnnotationType, type Annotation } from '../types';
 import { expectFocusOn } from '../../../tests/helpers/focus';
+import { resetCommentDrafts } from '../utils/commentDraftStore';
 
 const hasDom = typeof document !== 'undefined';
 const viewerModule = hasDom ? await import('./Viewer') : null;
@@ -49,6 +50,7 @@ afterEach(async () => {
   root = null;
   host?.remove();
   host = null;
+  resetCommentDrafts();
   if (hasDom) document.body.replaceChildren();
 });
 
@@ -153,29 +155,27 @@ async function openViewer() {
   return loadImage();
 }
 
-test.skipIf(!hasDom)('draw a box in Region mode, write the comment, save: one COMMENT with the region in the image\'s own pixels', async () => {
+test.skipIf(!hasDom)('draw a box with the Comment tool, write the comment, save: one COMMENT with the region in the image\'s own pixels', async () => {
   const state = await mountHost(MARKDOWN);
   const { stage } = await openViewer();
   const viewer = document.querySelector<HTMLElement>('[data-image-lightbox]')!;
-  // A single image with region comments gets the framed viewer and the strip.
-  const move = viewer.querySelector<HTMLButtonElement>('[data-region-tool="move"]')!;
-  const region = viewer.querySelector<HTMLButtonElement>('[data-region-tool="region"]')!;
-  expect(move.getAttribute('role')).toBe('radio');
-  expect(move.getAttribute('aria-checked')).toBe('true');
-  expect(viewer.querySelector('[data-region-count]')!.textContent).toBe('0');
+  // A single image with region comments gets the framed viewer and the Comment tool.
+  const region = viewer.querySelector<HTMLButtonElement>('[data-region-tool]')!;
+  expect(region.getAttribute('aria-pressed')).toBe('false');
+  expect(viewer.querySelector('[data-region-count]')).toBeNull();
 
   await act(async () => region.click());
-  expect(region.getAttribute('aria-checked')).toBe('true');
-  expect(stage.getAttribute('data-region-tool-active')).toBe('region');
+  expect(region.getAttribute('aria-pressed')).toBe('true');
+  expect(stage.getAttribute('data-region-tool-active')).toBe('comment');
 
-  // At Fit (50%, the image at y = 50) a drag from (100, 150) to (300, 250)
+  // At Fit (44%, the image's corner at 60, 96 on screen) a drag from (149, 185) to (323, 271)
   // covers image pixels (200, 200) to (400, 400).
-  await pointer(stage, 'pointerdown', 100, 150);
-  await pointer(stage, 'pointermove', 200, 200);
+  await pointer(stage, 'pointerdown', 148.1, 184.1);
+  await pointer(stage, 'pointermove', 235.9, 227.9);
   expect(viewer.querySelector('[data-region-draft]')).not.toBeNull();
   expect(viewer.querySelector('[data-region-size]')!.textContent).toBe('200 × 100');
-  await pointer(stage, 'pointermove', 300, 250);
-  await pointer(stage, 'pointerup', 300, 250);
+  await pointer(stage, 'pointermove', 323.9, 271.9);
+  await pointer(stage, 'pointerup', 323.9, 271.9);
   await settle();
   expect(viewer.querySelector('[data-region-pending]')).not.toBeNull();
 
@@ -216,16 +216,16 @@ test.skipIf(!hasDom)('draw a box in Region mode, write the comment, save: one CO
   expect(card.textContent).toContain('400 × 200 px · line 6');
   expect(card.textContent).not.toContain('"figures/status-colors.png"');
 
-  // Its box is drawn, Region stays on to draw another, and the count says 1.
+  // Its box is drawn, the tool stays on to draw another, and the count says 1.
   expect(viewer.querySelector(`[data-region-box="${saved.id}"]`)).not.toBeNull();
-  expect(region.getAttribute('aria-checked')).toBe('true');
+  expect(region.getAttribute('aria-pressed')).toBe('true');
   expect(viewer.querySelector('[data-region-count]')!.textContent).toBe('1');
   expect(document.querySelector('[data-comment-popover]')).toBeNull();
 
-  // Escape: back to Move first, the viewer stays open; then it closes.
+  // Escape: the tool off first, the viewer stays open; then it closes.
   stage.focus();
   await act(async () => { press('Escape'); });
-  expect(move.getAttribute('aria-checked')).toBe('true');
+  expect(region.getAttribute('aria-pressed')).toBe('false');
   expect(document.querySelector('[data-image-lightbox]')).not.toBeNull();
 
   // The export names the image, its line, and the box.
@@ -261,7 +261,7 @@ test.skipIf(!hasDom)('the count opens the drawer; a card zooms to its box; delet
   // Picking the card zooms to the box (it fills half the stage's tighter axis) and rings it.
   await act(async () => card.click());
   const m = /scale\(([\d.]+)\)/.exec(img.style.transform)!;
-  expect(Number(m[1])).toBeCloseTo(Math.min(500 / 100, 300 / 50), 5);
+  expect(Number(m[1])).toBeCloseTo(Math.min(500 / 100, 244 / 50), 5);
   expect(viewer.querySelector('[data-region-box="r1"]')!.hasAttribute('data-region-selected')).toBe(true);
 
   // Escape from inside the drawer closes it, focus back on the count.
@@ -297,8 +297,8 @@ test.skipIf(!hasDom)('after a reload the saved box is drawn again; it is anchore
   expect(last.unanchored).not.toContain('r1');
   await openViewer();
   const box = document.querySelector<HTMLElement>('[data-region-box="r1"]')!;
-  // At Fit (50%, image at y = 50): left 100, top 150, 200 × 100 on screen.
-  expect([box.style.left, box.style.top, box.style.width, box.style.height]).toEqual(['100px', '150px', '200px', '100px']);
+  // At Fit (44%, the image at x = 60, y = 24 of the space under the top row): 176 × 88 on screen.
+  expect([box.style.left, box.style.top, box.style.width, box.style.height]).toEqual(['148px', '112px', '176px', '88px']);
 
   await act(async () => root?.unmount());
   root = null;
@@ -332,7 +332,7 @@ test.skipIf(!hasDom)('selecting a region card in the document\'s panel opens the
 
 /** Draw a box at Fit from stage (x0, y0) to (x1, y1) and save `text` with Mod+Enter. */
 async function drawAndSave(stage: HTMLElement, from: [number, number], to: [number, number], text: string) {
-  await act(async () => document.querySelector<HTMLButtonElement>('[data-region-tool="region"]')!.click());
+  await act(async () => document.querySelector<HTMLButtonElement>('[data-region-tool]')!.click());
   await pointer(stage, 'pointerdown', ...from);
   await pointer(stage, 'pointermove', (from[0] + to[0]) / 2, (from[1] + to[1]) / 2);
   await pointer(stage, 'pointermove', ...to);
@@ -366,9 +366,10 @@ test.skipIf(!hasDom)('a comment made in the viewer opens it again from its card 
   expect(viewer).not.toBeNull();
   const { img } = await loadImage();
   await settle();
-  // Zoomed to the box (400 × 200 image pixels fill half the stage: 500/400 = 1.25), its card selected.
+  // Zoomed to the box (it fills half the stage's tighter axis), its card selected.
   const scale = Number(/scale\(([\d.]+)\)/.exec(img.style.transform)![1]);
-  expect(scale).toBeCloseTo(Math.min(500 / 400, 300 / 200), 5);
+  const { w, h } = state.annotations.find((a) => a.id === id)!.imageRegion!.box;
+  expect(scale).toBeCloseTo(Math.min(500 / w, 244 / h), 5);
   expect(viewer.querySelector(`[data-region-box="${id}"]`)!.hasAttribute('data-region-selected')).toBe(true);
   expect(viewer.querySelector(`[data-region-drawer] [data-annotation-id="${id}"]`)).not.toBeNull();
 });
@@ -377,10 +378,10 @@ test.skipIf(!hasDom)('a box waiting for its comment keeps the viewer on its imag
   const TWO = `${MARKDOWN}\n![Second](figures/second.png)\n`;
   await mountHost(TWO);
   const { stage } = await openViewer();
-  await act(async () => document.querySelector<HTMLButtonElement>('[data-region-tool="region"]')!.click());
-  await pointer(stage, 'pointerdown', 100, 150);
-  await pointer(stage, 'pointermove', 300, 250);
-  await pointer(stage, 'pointerup', 300, 250);
+  await act(async () => document.querySelector<HTMLButtonElement>('[data-region-tool]')!.click());
+  await pointer(stage, 'pointerdown', 148.1, 184.1);
+  await pointer(stage, 'pointermove', 323.9, 271.9);
+  await pointer(stage, 'pointerup', 323.9, 271.9);
   await settle();
   const textarea = document.querySelector<HTMLTextAreaElement>('[data-comment-popover] textarea')!;
   await typeInto(textarea, 'half written');
@@ -410,7 +411,7 @@ test.skipIf(!hasDom)('a comment is anchored only while the document references i
   expect(reports.filter((r) => r.attempted.includes('r2')).at(-1)!.unanchored).toContain('r2');
 });
 
-test.skipIf(!hasDom)('a single image: in Move a tap beside the image closes the viewer (its click swallowed, #2067); in Region it does not', async () => {
+test.skipIf(!hasDom)('a single image: a tap beside the image closes the viewer (its click swallowed, #2067), not with the Comment tool on', async () => {
   await mountHost(MARKDOWN);
   const { stage } = await openViewer();
   // At Fit the image spans y 50 to 550: (500, 10) is beside it.
@@ -423,13 +424,29 @@ test.skipIf(!hasDom)('a single image: in Move a tap beside the image closes the 
     return click;
   };
 
-  await act(async () => document.querySelector<HTMLButtonElement>('[data-region-tool="region"]')!.click());
+  await act(async () => document.querySelector<HTMLButtonElement>('[data-region-tool]')!.click());
   await tapBeside();
   expect(document.querySelector('[data-image-lightbox]')).not.toBeNull();
 
-  await act(async () => document.querySelector<HTMLButtonElement>('[data-region-tool="move"]')!.click());
+  await act(async () => document.querySelector<HTMLButtonElement>('[data-region-tool]')!.click());
   const click = await tapBeside();
   expect(document.querySelector('[data-image-lightbox]')).toBeNull();
   // The overlay takes the click with it, so nothing beneath receives it.
   expect(click.defaultPrevented).toBe(true);
+});
+
+test.skipIf(!hasDom)('an image with no comments keeps the way to the comments on the other images', async () => {
+  const saved = {
+    id: 'other', blockId: 'b', startOffset: 0, endOffset: 0, type: AnnotationType.COMMENT, text: 'On the second', originalText: 'two.png', createdA: 1,
+    imageRegion: { v: 1, src: 'two.png', sourceLine: 5, box: { x: 0, y: 0, w: 4, h: 4 }, naturalWidth: 10, naturalHeight: 10 },
+  } as Annotation;
+  await mountHost('# Doc\n\n![one](one.png)\n\n![two](two.png)\n', [saved]);
+  await act(async () => document.querySelector<HTMLImageElement>('article img.cursor-zoom-in')!.click());
+  await settle();
+  const count = document.querySelector<HTMLButtonElement>('[data-image-lightbox] [data-region-count]')!;
+  expect(count.textContent).toBe('0');
+  await act(async () => count.click());
+  await settle();
+  await act(async () => document.querySelector<HTMLButtonElement>('[data-region-scope="all"]')!.click());
+  expect(document.querySelector('[data-region-drawer]')!.textContent).toContain('On the second');
 });

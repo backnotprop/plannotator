@@ -226,6 +226,9 @@ function mount(state: State) {
 
 /** The calm moment: the page past its age, msg_a opened and read, then back to the list. `state` applies a blocker. */
 async function leave(state: Partial<State> = {}, options: { early?: boolean; young?: boolean; to?: string } = {}) {
+  // Too young or read too briefly by far: a busy lane's late timers never carry the page or the visit past the limit.
+  if (options.young) reveal.REVEAL_TIMES.pageAgeMs = 30_000;
+  if (options.early) reveal.REVEAL_TIMES.readMs = 30_000;
   const set = mount({ ...BASE, ...state });
   if (!options.young) await wait(TIMES.pageAgeMs + 20);
   set({ thread: 'msg_a' });

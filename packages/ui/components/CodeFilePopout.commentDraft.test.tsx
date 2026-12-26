@@ -54,7 +54,7 @@ afterAll(() => {
 
 const CONTENTS = ['const a = 1;', 'const b = 2;', 'const c = 3;', 'const d = 4;'].join('\n');
 
-async function mount(added: CodeFileAnnotationInput[], filepath = 'src/a.ts', contents = CONTENTS) {
+async function mount(added: CodeFileAnnotationInput[], filepath = 'src/a.ts', contents = CONTENTS, draftScope?: string) {
   const CodeFileView = popoutModule!.CodeFileView;
   if (root) await act(async () => root?.unmount());
   host?.remove();
@@ -62,7 +62,7 @@ async function mount(added: CodeFileAnnotationInput[], filepath = 'src/a.ts', co
   document.body.appendChild(host);
   await act(async () => {
     root = createRoot(host!);
-    root.render(<CodeFileView filepath={filepath} contents={contents} onAddAnnotation={(a) => added.push(a)} />);
+    root.render(<CodeFileView filepath={filepath} draftScope={draftScope} contents={contents} onAddAnnotation={(a) => added.push(a)} />);
   });
 }
 
@@ -113,6 +113,18 @@ describe.if(hasDom)('CodeFileView line composer draft', () => {
     await press(back, 'Enter', { metaKey: true });
     expect(added.map((a) => [a.lineStart, a.lineEnd, a.text])).toEqual([[2, 3, 'b and c should be one line']]);
     expect((await chooseLines(2, 3)).value).toBe('');
+  });
+
+  test('the same file sent in two threads: words typed in one are not in the other', async () => {
+    await mount([], 'index.ts', CONTENTS, 'att_a');
+    await type(await chooseLines(1, 2), 'for thread A');
+    await press(document.querySelector<HTMLTextAreaElement>('[data-comment-popover] textarea')!, 'Escape');
+    await mount([], 'index.ts', CONTENTS, 'att_b');
+    const other = await chooseLines(1, 2);
+    expect(other.value).toBe('');
+    await press(other, 'Escape');
+    await mount([], 'index.ts', CONTENTS, 'att_a');
+    expect((await chooseLines(1, 2)).value).toBe('for thread A');
   });
 
   test('two files with the same name keep separate drafts: the other one opens empty', async () => {

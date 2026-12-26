@@ -38,7 +38,7 @@
  *    - Annotate the last assistant message from a Copilot CLI session
  *    - Parses events.jsonl from session state
  *
- * 8. Goal Setup (`plannotator setup-goal interview|facts <bundle.json>`):
+ * 8. Goal Setup (`plannotator setup-goal interview|facts <bundle.json>`, `plannotator setup-goal dir <slug>`):
  *    - Opens the bundled question or facts acceptance UI
  *    - Outputs structured JSON for setup-goal workflows
  *
@@ -86,6 +86,7 @@
 // First import: the allowed Plannotator settings from the start folder's `.env`
 // files reach process.env before any module reads it (project-env-load.ts).
 import "./project-env-load";
+import "./managed-env-load";
 // Second: loopback requests ignore a proxy from here on (loopback-no-proxy.ts).
 import "./loopback-no-proxy";
 import { postReviewLiveDecision, reviewLiveDecisionWords, reviewLiveSessionOf, reviewLiveTargetOf, reviewLiveTargetOfOpenCode, takeReviewLiveKey } from "@plannotator/shared/review-live";
@@ -104,6 +105,9 @@ import { runGuideCli } from "@plannotator/server/guide-cli";
 import { reviewReaderUrl } from "@plannotator/shared/review-guide-open";
 import { runUpdateCommand } from "./update-command";
 import { runUpdatePrepareCommand } from "@plannotator/server/update-prepare";
+import { runInboxCompactCommand } from "@plannotator/server/inbox-compact";
+import { runInboxIndexCommand } from "@plannotator/server/inbox-index";
+import { runUpdateStageCommand } from "@plannotator/server/update-stage";
 import { takeUpdateHint } from "@plannotator/shared/update-check";
 import { cliDailyPingTool, scheduleDailyPing } from "@plannotator/shared/daily-ping";
 import { noteUsageGroup, scheduleUsageReport, usageGroupOfTool } from "@plannotator/shared/usage-report";
@@ -125,6 +129,7 @@ import {
   normalizeGoalSetupBundle,
   type GoalSetupStage,
 } from "@plannotator/shared/goal-setup";
+import { ensureGoalDir } from "@plannotator/shared/goal-dir";
 import {
   ANNOTATE_BUNDLE_HINT,
   buildAmbiguousAnnotateArgsMessage,
@@ -144,6 +149,8 @@ import { parsePRUrl, checkPRAuth, fetchPR, type PRAuthResult, getCliName, getCli
 import { writeRemoteShareLink } from "@plannotator/server/share-url";
 import { announceTailscaleSession, enableTailscaleServe } from "@plannotator/server/tailscale-serve";
 import { takeEnvPullSessionBridgeConfig } from "@plannotator/server/ai-runtime";
+import { createAntigravityCliSessionBridge, type AntigravitySessionBridge } from "@plannotator/server/antigravity-session-bridge";
+import { agyPrintRunAbove } from "./inbox-antigravity-command";
 import { readTailnetOwners, setSessionTailnetOwners, setSessionTailnetServedUrl } from "@plannotator/server/session-tailnet";
 import { CF_ACCESS_SESSION_LINE, openSessionDoor } from "@plannotator/server/session-cf-access";
 import { resolveCfAccess } from "@plannotator/shared/inbox/cf-access";
@@ -300,20 +307,22 @@ import {
 // when a server first needs one (then kept). Not `type: "text"`: from Bun 1.4
 // that stores each page as its own embedded file, in UTF-16 when it holds any
 // character past Latin-1 (these do), so the three ~20 MB pages cost twice
-// their size in the binary (+64 MB, #2215). As files they are stored as built.
+// their size in the binary (+64 MB, #2215). Stored zstd-compressed
+// (build/compress-embedded.ts): 91 MB of pages embed as 21 MB, which every
+// update downloads, unpacks, checksums and has macOS scan before first run.
 // The read is from the binary's embedded files, which Bun holds from startup:
 // replacing the binary (the installer renames a new one over it) does not
 // change what a running process reads (smoke-binaries checks this).
 // @ts-ignore - Bun import attribute for file
-import planHtmlPath from "../dist/index.html" with { type: "file" };
+import planHtmlPath from "../dist/embedded-pages/index.html.zst" with { type: "file" };
 // @ts-ignore - Bun import attribute for file
-import reviewHtmlPath from "../dist/review.html" with { type: "file" };
+import reviewHtmlPath from "../dist/embedded-pages/review.html.zst" with { type: "file" };
 // @ts-ignore - Bun import attribute for file
-import inboxHtmlPath from "../dist/inbox.html" with { type: "file" };
+import inboxHtmlPath from "../dist/embedded-pages/inbox.html.zst" with { type: "file" };
 
 function embeddedPage(path: unknown): () => string {
   let html: string | undefined;
-  return () => (html ??= readFileSync(path as string, "utf8"));
+  return () => (html ??= Bun.zstdDecompressSync(readFileSync(path as string)).toString("utf8"));
 }
 const planHtmlContent = embeddedPage(planHtmlPath);
 const reviewHtmlContent = embeddedPage(reviewHtmlPath);
@@ -467,6 +476,15 @@ const { args: rawArgs, origin: originFlag } = takeOriginFlag(process.argv.slice(
     process.exit(await runInboxAntigravityCommand(args.slice(2), { env: process.env, dataDir: getPlannotatorDataDir(), cwd: process.env.PLANNOTATOR_CWD || process.cwd() }));
   }
 }
+// `plannotator inbox antigravity-hook <event>`: Antigravity's hooks send its steps while a window shows its thread (inbox-antigravity-hook.ts).
+{
+  const args = rawArgs;
+  if (args[0] === "inbox" && args[1] === "antigravity-hook") {
+    const { antigravityHook } = await import("./inbox-antigravity-hook");
+    await antigravityHook(args[2] ?? "", { stdin: () => new Response(Bun.stdin.stream()).text(), env: process.env, dataDir: args[3] || getPlannotatorDataDir(), print: (text) => process.stdout.write(text) });
+    process.exit(0);
+  }
+}
 // `plannotator routine <command> [options]`: sugar over `inbox call routine` (routine-command.ts). Its --help needs no Inbox.
 {
   const args = rawArgs;
@@ -556,15 +574,6 @@ const { args: rawArgs, origin: originFlag } = takeOriginFlag(process.argv.slice(
         ensureRunning: () => ensureInboxRunning(swarmDataDir),
       }),
     );
-  }
-}
-// `plannotator inbox ghost --thread <id> [--to <name>] "<text>"`: an agent's words in a thread's ghost thread (inbox-ghost-command.ts).
-{
-  const args = rawArgs;
-  if (args[0] === "inbox" && args[1] === "ghost") {
-    const ghostDataDir = getPlannotatorDataDir();
-    const { runInboxGhostCommand } = await import("./inbox-ghost-command");
-    process.exit(await runInboxGhostCommand(args.slice(2), { env: process.env, askAiChild: isAskAiChild(process.env), ensureRunning: () => ensureInboxRunning(ghostDataDir) }));
   }
 }
 // `plannotator inbox bring|quiet <event-id> --why "..."`: Super Threads reading-agent verdicts (inbox-super-verdict-command.ts).
@@ -869,7 +878,7 @@ if (tailscaleFlag) {
  * otherwise (review and non-strict annotate; strict flags only parse on the
  * annotate subcommand, so review sessions always take the exit-1 leg).
  */
-async function handleTailscaleReady(port: number, guide?: string): Promise<void> {
+async function handleTailscaleReady(port: number, guide?: string, hasSessionBridge = false): Promise<void> {
   // Who counts as the owner over the tailnet (the owner of this machine, or
   // the inboxTailscaleAllow logins when Tailscale names no owner), read before
   // the address exists: the session opens over the tailnet for them alone
@@ -891,7 +900,7 @@ async function handleTailscaleReady(port: number, guide?: string): Promise<void>
   }
   if (owners.ignored && owners.logins[0]) process.stderr.write(`[plannotator] ${allowIgnoredLine(owners.logins[0])}\n`);
   setSessionTailnetOwners(owners.logins);
-  const bridged = resolveAIEnabled() && takeEnvPullSessionBridgeConfig() !== undefined;
+  const bridged = resolveAIEnabled() && (hasSessionBridge || takeEnvPullSessionBridgeConfig() !== undefined);
   if (bridged) {
     process.stderr.write(
       `[plannotator] Ask this session: on here, and over your tailnet for ${owners.logins.join(", ")}${owners.source === "allowlist" ? " (inboxTailscaleAllow: Tailscale names no owner for this machine)" : ""}.\n`,
@@ -909,7 +918,7 @@ async function handleTailscaleReady(port: number, guide?: string): Promise<void>
   await announceTailscaleSession(reviewReaderUrl(url, guide), port);
 }
 
-async function handleCloudflareAccessReady(port: number, guide?: string): Promise<void> {
+async function handleCloudflareAccessReady(port: number, guide?: string, hasSessionBridge = false): Promise<void> {
   const failStartup = (line: string): never => {
     process.stderr.write(`${line}\nTo keep working on this computer, run the same command without --cloudflare-access.\n`);
     return process.exit(annotateStartupFailureExitCode({ requireApproval: requireApprovalFlag, resultFile }));
@@ -929,8 +938,23 @@ async function handleCloudflareAccessReady(port: number, guide?: string): Promis
   }
   if (!entry.cloudflare_access?.url) return failStartup(`Cloudflare Access is not open in the running Inbox${entry.cloudflare_access?.error ? `: ${entry.cloudflare_access.error}` : "; restart it with plannotator inbox restart"}.`);
   const { url } = openSessionDoor(dataDir, port, sessionHost);
-  setServerReadyTailnet({ ask: resolveAIEnabled() && takeEnvPullSessionBridgeConfig() !== undefined });
+  setServerReadyTailnet({ ask: resolveAIEnabled() && (hasSessionBridge || takeEnvPullSessionBridgeConfig() !== undefined) });
   await announceTailscaleSession(reviewReaderUrl(url, guide), port, CF_ACCESS_SESSION_LINE);
+}
+
+/**
+ * Build an in-process "Ask this session" bridge for a CLI session (`review`,
+ * `annotate`, `last`) launched from Antigravity (`agy`), when no outer host
+ * pull bridge was passed. Blocking plan review hooks stay unbridged so
+ * standalone Ask AI providers remain available while the hook holds the turn.
+ */
+function createCliSessionBridge(origin: string): AntigravitySessionBridge | undefined {
+  return createAntigravityCliSessionBridge({
+    origin,
+    hasOuterPullBridge: takeEnvPullSessionBridgeConfig() !== undefined,
+    env: process.env,
+    isPrintRun: () => agyPrintRunAbove(process.ppid),
+  });
 }
 
 // Global flag: --no-jina (disables Jina Reader for URL annotation)
@@ -1083,9 +1107,9 @@ if (isVersionInvocation(args)) {
 
 /** The person turned the Inbox's Board on (config.json `inboxBoard`): only then does the top-level help mention cards. */
 const boardOnForHelp = () => INBOX_CARD_ACTION_ON && loadConfig().inboxBoard === true;
-/** The person turned routines on (config.json `inboxScheduledThreads`; never on Windows): only then does the top-level help name them. */
+/** The person turned routines on (config.json `inboxScheduledThreads`): only then does the top-level help name them. */
 // Read quietly: a broken config.json is routines off, and the help's other read already warns once.
-const scheduledOnForHelp = () => process.platform !== "win32" && loadConfig({ quiet: true }).inboxScheduledThreads === true;
+const scheduledOnForHelp = () => loadConfig({ quiet: true }).inboxScheduledThreads === true;
 
 if (isTopLevelHelpInvocation(args)) {
   console.log(formatTopLevelHelp({ board: boardOnForHelp(), scheduled: scheduledOnForHelp() }));
@@ -1250,6 +1274,23 @@ if (args[0] === "update") {
 // checksums into a private temp dir and prints the dir (update-prepare.ts).
 if (args[0] === "update-prepare") {
   process.exit(await runUpdatePrepareCommand(args.slice(1), { platform: process.platform }));
+}
+
+// Internal: the Inbox's compaction of one project's record files, at low
+// priority (inbox-compact.ts). The name is INBOX_COMPACT_COMMAND.
+if (args[0] === "inbox-compact") {
+  process.exit(await runInboxCompactCommand(getCliVersion() ?? "dev"));
+}
+
+// Internal: the Inbox's saved index, written at low priority (inbox-index.ts). The name is INBOX_INDEX_COMMAND.
+if (args[0] === "inbox-index") {
+  process.exit(await runInboxIndexCommand());
+}
+
+// Internal: the Inbox's background download of a newer release, at low
+// priority (update-stage.ts). The name is UPDATE_STAGE_COMMAND.
+if (args[0] === "update-stage") {
+  process.exit(await runUpdateStageCommand(args.slice(1), { platform: process.platform, dataDir: getPlannotatorDataDir() }));
 }
 
 // Internal: the detached Windows update's host. It runs the update wrapper in
@@ -1549,12 +1590,27 @@ if (args[0] === "sessions") {
   // GOAL SETUP MODE
   // ============================================
 
+  if (args[1] === "dir") {
+    // Print the goal folder, made if missing. stdout carries the path alone, for $(...).
+    try {
+      console.log(ensureGoalDir(args[2] ?? ""));
+    } catch (err) {
+      console.error(
+        `plannotator setup-goal dir: ${err instanceof Error ? err.message : String(err)}\n` +
+          "Usage: plannotator setup-goal dir <slug>"
+      );
+      process.exit(1);
+    }
+    process.exit(0);
+  }
+
   const stage = args[1] as GoalSetupStage | undefined;
   const bundlePath = args[2];
 
   if ((stage !== "interview" && stage !== "facts") || !bundlePath) {
     console.error(
-      "Usage: plannotator setup-goal <interview|facts> <bundle.json | -> [--json]"
+      "Usage: plannotator setup-goal <interview|facts> <bundle.json | -> [--json]\n" +
+        "       plannotator setup-goal dir <slug>"
     );
     process.exit(1);
   }
@@ -1992,7 +2048,9 @@ if (args[0] === "sessions") {
   // (review-t3-wake.ts).
   const t3Wake = reviewT3Wake(cliWatch);
   const agentWatch = t3Wake?.watch ?? cliWatch;
+  const cliSessionBridge = createCliSessionBridge(detectedOrigin);
   const server = await startReviewServer({
+    sessionBridge: cliSessionBridge,
     agentPresence: agentWatch ? () => agentWatch.presence() : undefined,
     reviveAgent: t3Wake?.revive,
     liveReviewAgent: reviewLiveTargetOf(process.env.PLANNOTATOR_SESSION_TAG),
@@ -2016,6 +2074,7 @@ if (args[0] === "sessions") {
     gitRemoteCheck: reviewArgs.gitRemoteCheck,
     // `--guide <id>`: checked at start; only the reader's URL carries it.
     guide: reviewArgs.guide,
+    agentOnly: reviewArgs.agentOnly,
     initialFingerprint,
     initialFileIdentities,
     prMetadata,
@@ -2035,11 +2094,11 @@ if (args[0] === "sessions") {
     onCleanup: worktreeCleanup,
     onReady: async (url, isRemote, port) => {
       if (cloudflareAccessFlag) {
-        await handleCloudflareAccessReady(port, reviewArgs.guide);
+        await handleCloudflareAccessReady(port, reviewArgs.guide, !!cliSessionBridge);
         return;
       }
       if (tailscaleFlag) {
-        await handleTailscaleReady(port, reviewArgs.guide);
+        await handleTailscaleReady(port, reviewArgs.guide, !!cliSessionBridge);
         return;
       }
       await handleReviewServerReady(url, isRemote, port);
@@ -2063,11 +2122,11 @@ if (args[0] === "sessions") {
 
   // Once its agent is gone the page says so and keeps every comment; a local
   // review ends when no tab has had it open for a while, keeping its draft.
-  // A PR review never ends that way: it can still post to GitHub/GitLab.
+  // A PR review never ends that way, unless it is agent-only: it can still post to GitHub/GitLab.
   // In a T3 thread the page is not told (a Send wakes the thread), but the
   // review still ends with no tab open (review-t3-wake.ts `endServer`).
   const stopAgentWatch = agentWatch
-    ? endReviewWhenAgentGone(agentWatch, t3Wake ? t3Wake.endServer(server) : server, { noTabMs: isPRMode ? Infinity : noTabMsFromEnv(process.env) })
+    ? endReviewWhenAgentGone(agentWatch, t3Wake ? t3Wake.endServer(server) : server, { noTabMs: isPRMode && !reviewArgs.agentOnly ? Infinity : noTabMsFromEnv(process.env) })
     : () => {};
 
   // Wait for user feedback
@@ -2310,7 +2369,9 @@ if (args[0] === "sessions") {
   setServerReadyTarget(annotateTarget);
 
   // Start the annotate server (reuses plan editor HTML)
+  const cliSessionBridge = createCliSessionBridge(detectedOrigin);
   const server = await startAnnotateServer({
+    sessionBridge: cliSessionBridge,
     markdown,
     filePath: absolutePath,
     origin: detectedOrigin,
@@ -2351,11 +2412,11 @@ if (args[0] === "sessions") {
     tailnetPublished: tailscaleFlag || cloudflareAccessFlag,
     onReady: async (url, isRemote, port) => {
       if (cloudflareAccessFlag) {
-        await handleCloudflareAccessReady(port);
+        await handleCloudflareAccessReady(port, undefined, !!cliSessionBridge);
         return;
       }
       if (tailscaleFlag) {
-        await handleTailscaleReady(port);
+        await handleTailscaleReady(port, undefined, !!cliSessionBridge);
         return;
       }
       await handleAnnotateServerReady(url, isRemote, port);
@@ -2398,6 +2459,7 @@ if (args[0] === "sessions") {
     stopServer: server.stop,
     requireApproval: requireApprovalFlag,
     resultFile,
+    target: annotateTarget,
     emitLegacyOutcome: (outcome) => {
       const hostContext: AnnotateHostContext = bundlePaths
         ? { kind: "bundle", bundlePaths, origin: detectedOrigin }
@@ -2671,10 +2733,13 @@ if (args[0] === "sessions") {
     ? recentMessages.map((m) => ({ messageId: m.messageId, text: m.text, timestamp: m.timestamp }))
     : undefined;
 
+  const lastOrigin = copilotDetected ? "copilot-cli" : detectedOrigin;
+  const cliSessionBridge = createCliSessionBridge(lastOrigin);
   const server = await startAnnotateServer({
+    sessionBridge: cliSessionBridge,
     markdown: annotatedMessage.text,
     filePath: "last-message",
-    origin: copilotDetected ? "copilot-cli" : detectedOrigin,
+    origin: lastOrigin,
     mode: "annotate-last",
     title: sessionTitle,
     sharingEnabled,
@@ -2696,11 +2761,11 @@ if (args[0] === "sessions") {
     tailnetPublished: tailscaleFlag || cloudflareAccessFlag,
     onReady: async (url, isRemote, port) => {
       if (cloudflareAccessFlag) {
-        await handleCloudflareAccessReady(port);
+        await handleCloudflareAccessReady(port, undefined, !!cliSessionBridge);
         return;
       }
       if (tailscaleFlag) {
-        await handleTailscaleReady(port);
+        await handleTailscaleReady(port, undefined, !!cliSessionBridge);
         return;
       }
       await handleAnnotateServerReady(url, isRemote, port);
@@ -3099,7 +3164,9 @@ if (args[0] === "sessions") {
 
   // The OpenCode plugin reads the decision off this process's stdout.
   const agentWatch = cliReviewAgentWatch();
+  const cliSessionBridge = createCliSessionBridge(detectedOrigin);
   const server = await startReviewServer({
+    sessionBridge: cliSessionBridge,
     agentPresence: agentWatch ? () => agentWatch.presence() : undefined,
     rawPatch,
     gitRef,
@@ -3118,6 +3185,7 @@ if (args[0] === "sessions") {
     // undefined leaves PLANNOTATOR_GIT_REMOTE_CHECK / config.gitRemoteCheck deciding.
     gitRemoteCheck: reviewArgs.gitRemoteCheck,
     guide: reviewArgs.guide,
+    agentOnly: reviewArgs.agentOnly,
     initialFingerprint,
     initialFileIdentities,
     prMetadata,
@@ -3156,7 +3224,7 @@ if (args[0] === "sessions") {
   });
 
   const stopAgentWatch = agentWatch
-    ? endReviewWhenAgentGone(agentWatch, server, { noTabMs: isPRMode ? Infinity : noTabMsFromEnv(process.env) })
+    ? endReviewWhenAgentGone(agentWatch, server, { noTabMs: isPRMode && !reviewArgs.agentOnly ? Infinity : noTabMsFromEnv(process.env) })
     : () => {};
 
   const result = await server.waitForDecision();

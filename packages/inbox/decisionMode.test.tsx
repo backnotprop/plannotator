@@ -19,14 +19,13 @@ import { createRoot, type Root } from 'react-dom/client';
 import { chmodSync, mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import { request } from 'node:http';
 import { tmpdir } from 'node:os';
-import { join, resolve } from 'node:path';
+import { join } from 'node:path';
 import type { InboxDecisionsModel, InboxQuestion, InboxThread } from '@plannotator/core/inbox-types';
 import { expectFocusNotOn } from '../../tests/helpers/focus';
+import { SERVER_SCRIPT } from '../../tests/helpers/inbox-dom-server-script';
 
 const hasDom = typeof document !== 'undefined';
 const { InboxApp } = (hasDom ? await import('./App') : {}) as typeof import('./App');
-
-const SERVER_SCRIPT = resolve(import.meta.dir, '../../tests/helpers/inbox-dom-server.ts');
 
 type World = { project: string; root: string; decide: { a: string; b: string; sessionA: string; sessionB: string } };
 let child: ReturnType<typeof Bun.spawn> | null = null;
@@ -331,9 +330,7 @@ test.skipIf(!hasDom)('on by default with no global way in; the Capabilities swit
   expect((await api<InboxDecisionsModel>('/api/inbox/decisions')).decisions).toHaveLength(3);
   await settle();
   expect(el.querySelector('[data-decide-nav]')).toBeNull();
-  // Even folding the only group with waiting questions must not add an entry above the list.
-  act(() => el.querySelector<HTMLButtonElement>('[data-section-id="stopped"] .ib-band')!.click());
-  await settle();
+  // Nor an entry above the list.
   expect(el.querySelector('[data-decide-head], [data-decision-pill]')).toBeNull();
   expect([...el.querySelectorAll('button')].some((b) => /^Decide\b/.test(b.textContent?.trim() ?? ''))).toBe(false);
   unmountApp();
@@ -1149,7 +1146,7 @@ test.skipIf(!hasDom)('Send, then close while the answer is still saving: the thr
   // Nothing replaces it with a Send's line (that answer is not a draft in the thread).
   await sleep(600);
   expect(toasts()).toHaveLength(1);
-  expect(toasts()[0]!.textContent).toContain('Pick not saved.');
+  expect(toasts()[0]!.textContent).toContain('Pick not saved yet.');
   expect(toasts()[0]!.textContent).not.toContain('A reply was not sent');
   expect(toasts()[0]!.querySelector('[data-toast-action]')?.textContent?.trim()).toBe('Open the thread');
   expect(replies()).toHaveLength(0);

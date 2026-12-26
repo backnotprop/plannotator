@@ -21,6 +21,7 @@
  * Keys: 1–9 pick and Enter sends or accepts the recommended choice (decisionKeys.ts); Tab, Space, the arrows inside a
  * choice group, and Escape, which walks out one layer at a time (a field, the overview, then the dialog).
  */
+import type { PrototypePress } from '../prototypes';
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import type { InboxDecision, InboxListRow, InboxMessageWire, InboxQuestion } from '@plannotator/core/inbox-types';
@@ -40,7 +41,9 @@ import { outboxLine, outboxReadAskedAt } from '../machines';
 import { prefersReducedMotion } from '../settle';
 import { registerReloadFlush } from '../stalePage';
 import { Tip } from '../components/Tip';
-import { cardPictures, choicePictures, PicturesLightbox, type LightboxPictures } from '../choicePictures';
+import { choicePictures, PicturesLightbox, type LightboxPictures } from '../choicePictures';
+import { decidePicture, type DecidePicture } from '../app/decideViewer';
+import { choiceSetOfPicture } from '../optionSets';
 import { plainLabel } from '../folding';
 import type { FileRef } from '../fileRefs';
 import { usePickSave } from '../data/actions/picks';
@@ -83,10 +86,12 @@ import {
   type SessionChip,
 } from './model';
 import { EndScreen, agentLabel, chipSend } from './EndScreen';
-import { watchCommentWrites } from '../commentSaves';
-import { carriedComments, type CarriedComments } from '../coordinator/passedUpComments';
+import { noteLeftBehind, watchCommentWrites } from '../commentSaves';
+import { notSavedWords, removedStillThere, saveFirst, unsavedOf, type ShownComment } from '../unsavedComments';
+import { carriedComments, commentsWithQuestion, type CarriedComments } from '../coordinator/passedUpComments';
 import { SENT_SHOWN_MS, noteOpenOn, singleOf } from './singleDecision';
 import { skipCloses } from '../data/actions/picks';
+import { pickKept } from '../data/actions/keptPicks';
 import { newUuid } from '../uuid';
 import { useOtherFieldVoice } from '../components/FieldVoice';
 import { isImeCompositionKey } from '@plannotator/ui/utils/commentSubmitKey';
@@ -131,7 +136,7 @@ export interface DecisionModeProps {
    * (the card's "N files in this message") it lands on the message itself. `file`: an attached file's id, or a file
    * the message names; the dialog comes back once it closes.
    */
-  onTuck: (threadId: string, file?: string | (FileRef & { messageId: string }), question?: { messageId: string; key?: string }) => void;
+  onTuck: (threadId: string, file?: string | (FileRef & { messageId: string }) | DecidePicture, question?: { messageId: string; key?: string }) => void;
   /** The sitting ends. */
   onClose: () => void;
   /** Tells the pill how many are left. */
@@ -156,6 +161,8 @@ export interface DecisionSent {
 export interface DecisionAwayNotice {
   /** `send`: a reply did not go (its answers are drafts in the thread); `save`: an answer; `reason`: a Can't do it's reason. */
   kind: 'send' | 'save' | 'reason';
+  /** An answer of the thread is kept in this browser and saves at the next load. */
+  kept?: boolean;
   threadId: string;
   /** The thread's subject, when known. */
   subject: string | null;
@@ -243,7 +250,7 @@ export function DecisionMode(props: DecisionModeProps) {
   const [busy, setBusy] = useState<Map<string, boolean>>(new Map());
   const [lightbox, setLightbox] = useState<LightboxPictures | null>(null);
   /** The question whose prototypes are open over the dialog (`<message id>/<key>`). */
-  const [proto, setProto] = useState<{ messageId: string; key: string } | null>(null);
+  const [proto, setProto] = useState<PrototypePress | null>(null);
   /** An action item's marks on their way, in order (a pick's answers go through `saves`). */
   const pickChain = useRef<Promise<void>>(Promise.resolve());
   /** Each decision's revision as the projection last said. */
@@ -283,7 +290,7 @@ export function DecisionMode(props: DecisionModeProps) {
   const away = (kind: DecisionAwayNotice['kind']) => {
     if (kind === 'save') savesToldAway.current += 1;
     const threadId = threadIdRef.current;
-    if (threadId) propsRef.current.onAway?.({ kind, threadId, subject: heldRef.current?.thread.subject ?? propsRef.current.scope ?? null });
+    if (threadId) propsRef.current.onAway?.({ kind, kept: !!heldRef.current?.thread.messages.some((m) => pickKept(m.id)), threadId, subject: heldRef.current?.thread.subject ?? propsRef.current.scope ?? null });
   };
 
   /** Answers given here and not yet saved (drawn at once; the saved copy replaces them). Kept when a save fails. */
@@ -292,6 +299,7 @@ export function DecisionMode(props: DecisionModeProps) {
   const [saves] = useState(() =>
     createDecisionSaves({
       pick: (save) => pickSaveRef.current.mutateAsync(save),
+      threadOf: (id) => queueRef.current.cache.get(id)?.thread.id ?? threadIdRef.current ?? id.slice(0, id.indexOf('/')),
       known: (id) => {
         const slash = id.indexOf('/');
         const onThread = heldRef.current?.thread.messages.find((m) => m.id === id.slice(0, slash))?.questions?.find((q) => q.key === id.slice(slash + 1));
@@ -578,6 +586,8 @@ export function DecisionMode(props: DecisionModeProps) {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [props.refresh]);
 
+  /** Why a comment stopped the Send just pressed. */
+  const blockedWhy = useRef<string | null>(null);
   const sendOnce = async (key: string): Promise<SendResult> => {
     const state = queueRef.current;
     const only = state.globalQueue ? key : propsRef.current.only;
@@ -606,19 +616,34 @@ export function DecisionMode(props: DecisionModeProps) {
       }
       const reply = draft.draft !== null && draft.draft !== undefined;
       // The thread's own row is the fresh count; an older Inbox without it falls back to the list's row.
-      const comments = (model.row !== undefined ? model.row?.unsent?.comments : rowsRef.current.get(first.thread.id)?.unsent?.comments) ?? 0;
+      let comments = (model.row !== undefined ? model.row?.unsent?.comments : rowsRef.current.get(first.thread.id)?.unsent?.comments) ?? 0;
       const { thread } = model;
       const targets = groupSendTargets(thread, first.session.key, only);
       // The comments on these questions go with their answers, as the thread's Send takes them (passedUpComments.ts);
       // others waiting in the thread, or a reply's words, send from the thread.
       const none: CarriedComments = { records: [], input: {} };
       let carried: CarriedComments[] = targets.map(() => none);
-      if (comments > 0) {
+      const goesWith = (target: SendTarget) => (records: readonly ShownComment[]) => target.questions.flatMap((q) => commentsWithQuestion(records, thread, target.message.id, q.key));
+      const mine = (records: readonly ShownComment[]) => targets.flatMap((target) => [...goesWith(target)(records)]);
+      const unsaved = mine(unsavedOf(first.thread.id)).length > 0;
+      if (comments > 0 || unsaved) {
         const watch = watchCommentWrites();
+        const blocked = await saveFirst(first.thread.id, mine);
         const writes = await watch.settled();
         watch.stop();
+        if (blocked) {
+          // The question it is on comes back, with the comment in its list.
+          const on = targets.flatMap((target) => target.questions.map((q) => ({ id: `${target.message.id}/${q.key}`, has: commentsWithQuestion([blocked], thread, target.message.id, q.key).length > 0 }))).find((q) => q.has);
+          if (on) setQueue((q) => (q.cache.has(on.id) ? { ...q, current: on.id } : q));
+          blockedWhy.current = notSavedWords(blocked);
+          setSend(key, { kind: 'failed', error: notSavedWords(blocked), why: notSavedWords(blocked) });
+          return 'failed';
+        }
+        // Those just saved are in the thread's count too.
+        if (unsaved) comments = (await inboxApi.thread(first.thread.id, sendReadMs()).catch(() => null))?.row?.unsent?.comments ?? comments;
         carried = await Promise.all(targets.map((target) => carriedComments(thread, target.message.id, target.questions.map((q) => q.key), writes)));
       }
+      if (comments > 0) comments -= await removedStillThere(first.thread.id);
       // Review sends only the visible question. Its chat draft remains in the mounted composer.
       if ((reply && first.thread.id !== propsRef.current.embedded?.chat) || comments > carried.reduce((n, c) => n + c.records.length, 0)) {
         setSend(key, { kind: 'draft' });
@@ -646,10 +671,12 @@ export function DecisionMode(props: DecisionModeProps) {
         const renew = !sendKeys.current.has(keyId) || outboxNotApplied(heldBefore) || (last !== undefined && replyKeysToRenew(new Map([[keyId, last]]), new Map([[keyId, contents]])).length > 0);
         if (renew) sendKeys.current.set(keyId, newUuid());
         sendContents.current.set(keyId, contents);
+        noteLeftBehind(sendKeys.current.get(keyId)!, new Set(goesWith(target)(unsavedOf(first.thread.id)).map((record) => record.id)).size);
         const result = await inboxApi.reply(target.message.id, {
           idempotency_key: sendKeys.current.get(keyId)!,
           words: '',
           questions: target.questions,
+          from_card: true,
           ...(target.skip.length > 0 ? { skip: target.skip } : {}),
           // The session's Done and Can't do it waiting in the thread's draft go with its answers, as picks do.
           ...(target.actions.length > 0 ? { actions: target.actions } : {}),
@@ -748,6 +775,7 @@ export function DecisionMode(props: DecisionModeProps) {
     }
     let results: SendResult[];
     setGoingOut(answeredCount);
+    blockedWhy.current = null;
     try {
       results = await Promise.all(keys.map((key) => sendGroup(key)));
     } finally {
@@ -759,6 +787,7 @@ export function DecisionMode(props: DecisionModeProps) {
     if (awayRef.current) {
       if (failed > 0 || results.includes('draft')) away('send');
     } else if (failed > 0 && !results.includes('failed')) setError(QUESTION_CHANGED_WORDS);
+    else if (failed === 1 && blockedWhy.current) setError(blockedWhy.current);
     else if (failed > 0) setError(`${failed === 1 ? 'A reply was' : `${formatCount(failed)} replies were`} not sent. Your answers wait as drafts in the thread.`);
     else if (results.length && results.every((r) => r === 'sent')) setFinishSend(true);
     // A pointer pick can already have advanced to the draft summary before Send.
@@ -1122,11 +1151,18 @@ export function DecisionMode(props: DecisionModeProps) {
     return <ThreadPermissionCard attachCommand={held.attach_command} message={message} thread={held.thread} machine={decision.machine ?? null} onChanged={sent} />;
   };
 
-  /** A picture choice's zoom: the viewer over that question's choices, on the one zoomed. */
+  /** A captured picture: the thread's full screen viewer over the dialog (app/decideViewer.ts). */
+  const openPicture = (decision: InboxDecision, fileId: string, set?: { messageId: string; key: string; choice: number } | string | null, focus: string | null = null) => {
+    flushTyped();
+    props.onTuck(decision.thread.id, decidePicture(fileId, set ?? choiceSetOfPicture(messageOf(decision.message.id) ? [messageOf(decision.message.id)!] : [], fileId), focus));
+  };
+  /** A picture choice's zoom: the viewer over that question's choices, on the one zoomed (the lightbox for one not captured). */
   const openOptionSet = (decision: InboxDecision, key: string, choice: number) => {
     const message = messageOf(decision.message.id);
     const q = message?.questions?.find((x) => x.key === key) ?? decision.question;
-    setLightbox(choicePictures(message ?? decision.message, q.choices, choice));
+    const kept = message?.inline_images?.find((image) => image.ref === q.choices[choice]?.image?.src);
+    if (kept) openPicture(decision, kept.id, { messageId: decision.message.id, key, choice });
+    else setLightbox(choicePictures(message ?? decision.message, q.choices, choice, undefined, decision.thread.id));
   };
 
   return (
@@ -1288,10 +1324,11 @@ export function DecisionMode(props: DecisionModeProps) {
                 props.onTuck(current.thread.id, { ...ref, messageId: current.message.id });
               }}
               onImage={(pictures, index) => setLightbox({ pictures, index })}
-              onOptionSet={(key, choice, card) => (card ? setLightbox(cardPictures(card)) : openOptionSet(current, key, choice))}
-              onTryPrototype={(key) => {
+              onPicture={(fileId, focus, set) => openPicture(current, fileId, set, focus ?? null)}
+              onOptionSet={(key, choice) => openOptionSet(current, key, choice)}
+              onTryPrototype={(key, question) => {
                 flushTyped();
-                setProto({ messageId: current.message.id, key });
+                setProto({ messageId: current.message.id, key, question });
               }}
             />)}
           </div>

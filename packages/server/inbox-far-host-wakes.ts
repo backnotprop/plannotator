@@ -35,7 +35,7 @@ export function farWakeItem(wake: FarWake): InboxMessage {
     // thread's computer's own cloud wake does (inbox-cloud-wake.ts `wakeItem`). Ship's note goes with its body alone there,
     // so here too.
     body: wake.command.moved && wake.command.notice && wake.command.notice !== SHIP_NOTE_WAKE_INSTRUCTION ? `${wake.command.notice}\n\n${wake.command.body}` : wake.command.body,
-    created_at: wake.received_at,
+    created_at: wake.written_at ?? wake.received_at,
     resolved_at: null,
     idempotency_key: null,
     tags: [{ host: wake.host, session: wake.session, wakes: true, ...(wake.command.handed_away ? { handed_away: true } : {}), ...delivered }],
@@ -75,7 +75,13 @@ export function farWakeStore(store: InboxStore, farWakes: InboxFarWakes, deliver
 
   const overrides: Partial<Record<keyof InboxStore, unknown>> = {
     handover,
-    message: (id: string) => store.message(id) ?? (farWakes.find(id)[0] ? farWakeItem(farWakes.find(id)[0]!) : null),
+    // Every session here it was sent to, each as a tag: a wake asks whether another of them has it.
+    message: (id: string) => {
+      const real = store.message(id);
+      if (real) return real;
+      const items = farWakes.find(id).map(farWakeItem);
+      return items[0] ? { ...items[0], tags: items.flatMap((item) => item.tags ?? []) } : null;
+    },
     pendingRepliesFor: (sessions: ReadonlySet<string>, options?: { tags?: boolean }) => {
       const out = store.pendingRepliesFor(sessions, options);
       if (options?.tags !== true) return out;
@@ -90,6 +96,8 @@ export function farWakeStore(store: InboxStore, farWakes: InboxFarWakes, deliver
       if (FAR_WOKEN_HOSTS.has(host)) for (const wake of farWakes.waiting()) if (wake.host === host) out.add(wake.session);
       return out;
     },
+    // It wrote, or was woken, in a linked computer's thread only: known here as one that wrote in a thread here is.
+    agentSessionsOfHost: (host: string) => new Set([...store.agentSessionsOfHost(host), ...farWakes.sessionsOf(host)]),
     isOwner: (message: InboxMessage, session: string) => (farOf(message.id, session) ? false : store.isOwner(message, session)),
     deliveryIdOf: (message: InboxMessage, session: string) => farOf(message.id, session)?.command.id ?? store.deliveryIdOf(message, session),
     recordDelivery: (id: string, by: { host: string; session: string }) => {

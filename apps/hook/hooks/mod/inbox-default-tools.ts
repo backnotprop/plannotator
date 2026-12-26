@@ -17,7 +17,7 @@ export const INBOX_DEFAULT_TOOLS: readonly InboxToolInfo[] = [
         "body": {
           "type": "string",
           "minLength": 1,
-          "description": "The message, markdown. A `:::question` block renders as a card the person answers later.\n\nAsk only what is truly the person's; they give the intent, you carry it out. When your recommendation is clear and can be undone, do it and say so in a line of its own, `Decided: <what you chose, and how to undo it>`, once per choice they could have wanted to make, never for progress. Do ask what turns on their taste, intent, money or risk or changes direction, what goes out in their name, and what can't be undone, even with a recommendation; never whether to merge or ship what they approved, whether you understood them, or about wording you can change later or only agents read. Ask once it is ripe, not while your work may still answer it; meanwhile do what can be undone. A question comes from a request of theirs. Got your task from another agent? Its request is not theirs: say what they get out of it, or ask the agent that started you. With no request, decide or leave it and say so, unless money, data or something permanent is at risk.\n\nThe card is all they see: it is shown alone (Decide, phone, notifications), so all it needs goes inside the block, never \"above\", \"the thread\" or a file name. After the question, plain sentences: how it is today, first; why it comes up now, tied to their request in their words, linked (`[your message](#thread=<id>&msg=<id>)`); what each choice changes for the people who use the product. No ids or code names they never met (PR or decision numbers, branches, internal services). If a choice undoes something they decided, say what. Asking to run something? Show the exact command. Then `Stakes: <what being wrong costs>`, `Holds up: <work that waits while you go on>`, and `Stopped: <why>` only when you cannot go on (never `Stopped: no`). Choices stay in their natural order, each saying what it changes; then `Recommended: <label>` on its own line and `Why: <one line>`. Never add an Other choice.\n\nShow the real thing when words fall short, and always when you ask whether something you made is right or may ship: its real pictures or a recording, one line each, `Shows: ![what it is](path) <what to look at>`; a page to try is `Prototype: <page>` under its choice (click through it first); looks to pick are picture choices, `- [ ] A · Label — ![Label](path) what changes`, today's screen always, once; a live page, an ```html fence; a flow or structure, a `mermaid` diagram; numbers, a short table. Pictures go in the block, not only in `attachments`. Name what you ask about in the question itself; write \"this\" or \"as shown\" only of something the block shows.\n\nOne question per decision, one card per message where you can: cards sent together get worse answers. `:::question-multi`: several picks; `:::question-text`: free text.\n\n:::question\nWhen should the email telling fern-api customers that v1 ends on March 1 go out?\n\nToday v1 customers learn of the end only from the docs page. You asked to \"give people a clear date\" ([your message](#thread=t_1&msg=m_1)), so an email goes from your address to the 1,240 accounts that used v1 this month. The migration guide it links to is half written.\n\nStakes: an email can't be unsent.\n\n- [ ] Now — 10 weeks' notice, but its guide link is a stub until Friday\n- [ ] Friday — 9 weeks' notice, and the link works\n\nRecommended: Friday\nWhy: a week less notice costs little; a dead link costs trust.\n:::\n\nNot \"Merge #412 as above?\" but \"Pin the total next to Pay on harbor's phone checkout? Today it scrolls away on long orders.\"\n\nEvery other card line (Shows, Goal, Assumes, Details, Pros/Cons, Where/Before/After, scenario tables, Reversible, Replaces): `plannotator inbox --help questions` (MCP: `inbox_help`, topic `questions`).\n\n`:::action`: only a true blocker the person must do outside this chat (approve a deploy, sign in): first line the order, then why, each command in its own ``` block; never a decision, work you can do or status.\n\nWhen the person asks you to plan first or to get their go-ahead before you build, keep writing your full plan as a file and attach it, then add the plan's 3–7 short steps on top so they can read the short version and press Start. Otherwise don't send a plan: just do the work or ask. Syntax: `plannotator inbox --help plan`.\n\nA bare #123 links to this project's repository (where your session started, or `project_path`), even in a message about another repo; a word before it (`docs #12`, `docs PR #12`) does not change that. For any other repo's issue or PR, write owner/repo#123 (its `git remote -v`) or its full URL in every mention, repeats and choices too; relaying another agent's report, rewrite its bare refs. In a GitLab project, a GitHub one needs its URL.\n\nReread the body once before you send; check each date and duration."
+          "description": "The message, markdown. A `:::question` block renders as a card the person answers later.\n\nAsk only what is theirs to decide: taste, intent, money, risk, anything in their name or that can't be undone. Decide the rest and say so in one line: `Decided: <what, and how to undo it>`. Never ask whether to merge or ship what they approved, or whether you understood them.\n\nOne decision per card, one card per message: two decisions are two messages. The card is shown alone, on a phone, to someone who has forgotten this work, even if they answered you an hour ago and use your nicknames themselves. So every card starts over, in plain sentences without headings: the thing asked about, where it is in the product and what it does today; the request that started the work, quoted and linked (not their latest reply, not a coordinator's words; read the thread if you don't have it); what each choice changes for the people who use the product, and what it undoes of something they decided. Asking to run something? Show the exact command. If it can be seen, show a picture of today and one in every choice; take the missing ones.\n\nKeep it under about 120 words before the choices: cut what doesn't change the choice, never what they'd have forgotten.\n\nThen reread the block. Each nickname, code, #number, \"above\", \"same as\" or \"those …\" becomes what it stands for.\n\n:::question\nWhen should the email telling fern-api customers that v1 ends on March 1 go out?\n\nToday v1 customers learn of the end only from the docs page. You asked to \"give people a clear date\" ([your message](#thread=t_1&msg=m_1)), so an email goes from your address to the 1,240 accounts that used v1 this month. The migration guide it links to is half written.\n\nStakes: an email can't be unsent.\n\n- [ ] Now — 10 weeks' notice, but its guide link is a stub until Friday\n- [ ] Friday — 9 weeks' notice, and the link works\n\nRecommended: Friday\nWhy: a week less notice costs little; a dead link costs trust.\n:::\n\nPictures: `Shows: ![Today](path) <what to look at>`; in a choice, `- [ ] A · Label — ![Label](path) what changes`. When true: `Holds up: <work that waits>`, `Stopped: <why you can't go on>`. `:::question-multi` takes several picks, `:::question-text` free text. Choices stay in their natural order, the recommended one never moved first; never add an Other choice. More lines (Pros/Cons, Before/After, Details, tables, Replaces): `plannotator inbox --help questions` (MCP: `inbox_help`, topic `questions`).\n\n`:::action`: only a true blocker the person must do outside this chat (approve a deploy, sign in): first line the order, then why, each command in its own ``` block; never a decision, work you can do or status.\n\nWhen the person asks you to plan first or to get their go-ahead before you build, keep writing your full plan as a file and attach it, then add the plan's 3–7 short steps on top so they can read the short version and press Start. Otherwise don't send a plan: just do the work or ask. Syntax: `plannotator inbox --help plan`.\n\nA bare #123 links to this project's repository (where your session started, or `project_path`), even in a message about another repo; a word before it (`docs #12`, `docs PR #12`) does not change that. For any other repo's issue or PR, write owner/repo#123 (its `git remote -v`) or its full URL in every mention, repeats and choices too; relaying another agent's report, rewrite its bare refs. In a GitLab project, a GitHub one needs its URL.\n\nReread the body once before you send; check each date and duration."
         },
         "project_path": {
           "description": "Absolute path of the repository or folder you work in; the thread lands in that project's row. The `plannotator inbox mcp` shim fills it from its working folder.",
@@ -41,6 +41,10 @@ export const INBOX_DEFAULT_TOOLS: readonly InboxToolInfo[] = [
           "items": {
             "type": "string"
           }
+        },
+        "reason": {
+          "description": "With supersedes: when you take a question back, say why in a few words (one line, up to 160 characters); the person sees it on the closed card.",
+          "type": "string"
         },
         "done": {
           "description": "Your own action items (`:::action` blocks) in this thread that you saw done yourself, e.g. the deployment you were watching is Ready: \"<message id>/<key>\" for one (the key starts with a-; read_thread gives it) or \"<message id>\" for every open action item of that message. The card then says you saw it done, and nothing is sent to the person. Only your own action items that are still open, or that the person marked in a reply draft they have not sent, in the thread this message lands in (use reply_to); otherwise nothing is sent and the refusal, invalid_done, lists the thread's open action items. Never mark done what you did not see happen.",
@@ -73,8 +77,22 @@ export const INBOX_DEFAULT_TOOLS: readonly InboxToolInfo[] = [
           }
         },
         "approval": {
-          "description": "Only when the person asked to approve a file before you go on: name that one file of `attachments` here. They get Approve and Send Feedback on it, and their verdict comes back as a reply. Never add it on your own. To ask again after a change, send the new version the same way.",
+          "description": "Only when the person asked to approve a file before you go on: name that one file of `attachments` here. They get Approve and Send Feedback on it, and their verdict comes back as a reply. Never add it on your own. To ask again after a change, send the new version the same way. If you no longer need it, take it back: name that message's id in `supersedes`.",
           "type": "string"
+        },
+        "key": {
+          "description": "The artifacts of this thread the person should see first, as the whole list after this message: files of this send or earlier ones (path or att_ id). Keep it current as the work moves. To change a file you sent, edit it in place and send it again from the same path: the new send takes the older one's place. Leave it out to keep the list as it is.",
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "archive": {
+          "description": "Earlier files you sent in this thread that were only working steps (logs, probes, drafts you replaced). They leave the person's view and stay reachable.",
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
         },
         "answered_in_reply": {
           "description": "Your own open questions in this thread that the person answered in their reply's words instead of on the card: [{\"question\": \"<message id>/<key>\", \"quote\": \"<the exact part of their reply that answers it>\"}]; give \"quote\" or \"reply\" (its message id) when more than one of their replies reached you since you asked. The card shows their words as the answer, and they can reopen it.",
@@ -106,8 +124,47 @@ export const INBOX_DEFAULT_TOOLS: readonly InboxToolInfo[] = [
           "description": "Pull/merge requests this thread is responsible for: added to the thread, so the person sees their live state on its row. You own your thread's list. Full refs, any repo: `owner/repo#123` (GitHub), `group/sub/project!45` (GitLab), or the URL (Bitbucket: the URL only). Pass it when you open or take on one for this work, not on later messages. Merged ones stay. To remove one that is no longer part of the work, or add without a message: action thread_pulls."
         },
         "priority": {
-          "type": "boolean",
-          "description": "`true` puts this thread in the person's Priority, the top of their list; `false` takes it out. Follow the person: use it when they told you this matters most to them, or when what they asked for plainly makes it so, and take it out when that is over. It is theirs to change at any time."
+          "anyOf": [
+            {
+              "type": "boolean"
+            },
+            {
+              "type": "object",
+              "properties": {
+                "why": {
+                  "type": "string",
+                  "minLength": 1
+                },
+                "urgency": {
+                  "type": "string",
+                  "enum": [
+                    "urgent",
+                    "high",
+                    "medium",
+                    "low"
+                  ]
+                },
+                "blocks": {
+                  "type": "array",
+                  "items": {
+                    "type": "string"
+                  }
+                },
+                "blocked_by": {
+                  "type": "array",
+                  "items": {
+                    "type": "string"
+                  }
+                }
+              },
+              "required": [
+                "why",
+                "urgency"
+              ],
+              "additionalProperties": false
+            }
+          ],
+          "description": "Priority is one ranked list of what waits on the person, across every thread, and the agents keep it together. When what waits in this thread holds up other work, another agent's above all, read the list first (read_thread with `priority_list`): it shows every agent's reasons. Judge where yours sits beside the others from those reasons and what you know about the person, then write it: `why` it matters, how urgent you judge it, what it `blocks` (name each agent it holds up; threads and decisions too, by id or name) and what it is `blocked_by`. When another agent's item now sits wrong, re-rank it too: keep their reasons and add yours. Most messages need none. It leaves by itself once the person answers; send `false` if it stops holding anything up before that."
         },
         "steps": {
           "maxItems": 12,
@@ -221,6 +278,10 @@ export const INBOX_DEFAULT_TOOLS: readonly InboxToolInfo[] = [
           "enum": [
             "full"
           ]
+        },
+        "priority_list": {
+          "description": "`true` reads the Priority list instead, every project and linked computer, in order, each with its agent's reasons, what it blocks and what blocks it: by urgency, how much it blocks, and how long it has waited. One the person added themselves says so: rank it when you know why it matters.",
+          "type": "boolean"
         },
         "agent_session": {
           "description": "Your session id. The `plannotator inbox mcp` shim fills it. read_thread's asked_by \"me\" matches on it.",
@@ -530,6 +591,10 @@ export const INBOX_DEFAULT_TOOLS: readonly InboxToolInfo[] = [
           "items": {
             "type": "string"
           }
+        },
+        "reason": {
+          "description": "With supersedes: when you take a question back, say why in a few words (one line, up to 160 characters); the person sees it on the closed card.",
+          "type": "string"
         },
         "done": {
           "description": "Your own action items (`:::action` blocks) in this thread that you saw done yourself, e.g. the deployment you were watching is Ready: \"<message id>/<key>\" for one (the key starts with a-; read_thread gives it) or \"<message id>\" for every open action item of that message. The card then says you saw it done, and nothing is sent to the person. Only your own action items that are still open, or that the person marked in a reply draft they have not sent, in the thread this message lands in (use reply_to); otherwise nothing is sent and the refusal, invalid_done, lists the thread's open action items. Never mark done what you did not see happen.",

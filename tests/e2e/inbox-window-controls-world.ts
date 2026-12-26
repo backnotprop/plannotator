@@ -12,12 +12,15 @@ import { NO_BROWSER } from '../helpers/no-browser';
 import { markTourDecided } from '../helpers/tour-decided';
 import { fakeForge } from './fake-forge';
 import { inboxScratch, rememberInboxOf } from './inbox-scratch';
+import { openInFileViewer } from './option-viewer';
 import { clearSidebarPeek } from './sidebar-peek';
 
 const repo = resolve(__dirname, '../..');
 
 export interface ControlsWorld {
   url: string;
+  /** The project's folder. */
+  project: string;
   /** The thread with the picture. */
   picture: string;
   /** The thread and message of the guided review. */
@@ -32,7 +35,7 @@ export interface ControlsWorld {
   agents: SimAgent[];
 }
 
-export async function seedControlsWorld(binary: string, prefix: string): Promise<ControlsWorld> {
+export async function seedControlsWorld(binary: string, prefix: string, extra: Record<string, string> = {}): Promise<ControlsWorld> {
   const root = inboxScratch(prefix);
   const home = join(root, 'home');
   const dataDir = join(root, 'data');
@@ -57,6 +60,7 @@ export async function seedControlsWorld(binary: string, prefix: string): Promise
     CLAUDE_CONFIG_DIR: join(root, 'claude'),
     CODEX_HOME: join(root, 'codex'),
     XDG_CONFIG_HOME: join(root, 'xdg'),
+    ...extra,
   };
   const started = spawnSync(binary, ['inbox', '--background'], { env, encoding: 'utf8', timeout: 60_000 });
   if (started.status !== 0) throw new Error(`inbox --background: ${started.stderr}`);
@@ -78,6 +82,7 @@ export async function seedControlsWorld(binary: string, prefix: string): Promise
 
   return {
     url: started.stdout.trim(),
+    project,
     picture: sent.thread_id as string,
     questions: asked.thread_id as string,
     table: tabled.thread_id as string,
@@ -99,11 +104,11 @@ export async function openRoute(page: Page, world: ControlsWorld, hash: string, 
   await settled();
   const docked = page.locator('.ib-sb');
   const isDocked = (await docked.count()) > 0;
-  // The list's own toggle first: a layer on the route may cover the window's.
+  // The window strip's toggle.
   if (isDocked && (await docked.getAttribute('data-state')) !== wanted) {
     // The peek, out over the toggle, would take the click.
     await clearSidebarPeek(page);
-    await page.locator('.ib-lhead .ib-sb-trigger').click({ timeout: 10_000 });
+    await page.locator('[data-window-strip] .ib-sb-trigger').click({ timeout: 10_000 });
     await settled();
   }
   if (hash) {
@@ -119,10 +124,16 @@ export async function openRoute(page: Page, world: ControlsWorld, hash: string, 
   }
 }
 
+/** The thread's picture in the file viewer: a press opens it large first, and the viewer is in its ⋯. */
+export async function openInViewer(page: Page): Promise<void> {
+  await page.locator('.ib-att-t').first().click();
+  await openInFileViewer(page);
+}
+
 /** The picture of the thread, opened and taken to full screen (a phone opens it there at once). */
 export async function openFullScreenFile(page: Page, world: ControlsWorld, threadId: string): Promise<void> {
   await openRoute(page, world, `#thread=${threadId}`);
-  await page.locator('.ib-att-t').first().click();
+  await openInViewer(page);
   await page.locator('[data-attachment-pane]').waitFor();
   if ((await page.locator('.ib-view.ib-full').count()) === 0) await page.locator('[data-attachment-pane] [data-full-screen-toggle]').click();
   await page.locator('.ib-view.ib-full').waitFor();

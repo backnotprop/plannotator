@@ -53,6 +53,23 @@ console.log(JSON.stringify({ decision: "annotated", feedback: "caller feedback" 
       expect(client.session.prompt).not.toHaveBeenCalled();
       expect(client.app.log.mock.calls.map(([entry]) => entry.message).join("\n")).toContain("Update the Plannotator CLI");
       expect(toasts()).toContain("Update the Plannotator CLI");
+      // It would ignore --agent-only too, and open a review that can post.
+      client.tui.showToast.mockClear();
+      await handleCliCommand({ command: "plannotator-review", client, sessionId: "caller", cwd: path.join(root, "caller"), rawArgs: "--agent-only https://github.com/acme/widgets/pull/7" });
+      expect(existsSync(opened)).toBe(false);
+      expect(toasts()).toContain("Update the Plannotator CLI to use --agent-only");
+      // One that has the directory command but not the option.
+      const noOption = path.join(root, "no-option-cli.ts");
+      writeFileSync(noOption, `#!/usr/bin/env bun
+await Bun.stdin.text();
+console.error("Unknown review option: --agent-only");
+process.exit(1);
+`, { mode: 0o755 });
+      process.env.PLANNOTATOR_BIN = noOption;
+      client.tui.showToast.mockClear();
+      await handleCliCommand({ command: "plannotator-review", client, sessionId: "caller", cwd: path.join(root, "caller"), rawArgs: "--agent-only https://github.com/acme/widgets/pull/7" });
+      expect(toasts()).toContain("Update the Plannotator CLI to use --agent-only");
+      process.env.PLANNOTATOR_BIN = binary;
       // Binaries older than 0.27.11 have no unknown-command guard: the stdin
       // JSON reaches the plan hook path, which fails with its own message.
       const ancient = path.join(root, "ancient-cli.ts");

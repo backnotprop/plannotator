@@ -2,6 +2,8 @@ import { describe, expect, test } from "bun:test";
 import { createFakePRRuntime } from "../../tests/helpers/fake-pr-runtime";
 import { fetchPRList, fetchPRStack } from "./pr-provider";
 import type { GitlabMRRef, PRMetadata } from "./pr-types";
+import { realProcessTimeout } from "../../tests/helpers/real-process-timeout";
+realProcessTimeout();
 
 const ref: GitlabMRRef = { platform: "gitlab", host: "gitlab.example.com", projectPath: "northwind/ledger", iid: 12 };
 const base = "projects/northwind%2Fledger/merge_requests?";

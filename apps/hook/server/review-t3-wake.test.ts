@@ -24,6 +24,8 @@ import { createFakeAgents } from "../../../tests/helpers/fake-agents";
 import { makeFakeT3Home, type FakeT3Home } from "../../../tests/helpers/fake-t3";
 import { AGENT_GONE_EXIT_CODE, endReviewWhenAgentGone, modLeaseAgentWatch } from "./review-agent-watch";
 import { REVIEW_T3_WAKE_MESSAGE, reviewT3ThreadOf, reviewT3Wake } from "./review-t3-wake";
+import { realProcessTimeout } from "../../../tests/helpers/real-process-timeout";
+realProcessTimeout();
 
 const THREAD = "thread:project:5b1d2c3e-0f1a-4b2c-8d3e-4f5a6b7c8d9e:7c6d5e4f-3a2b-4c1d-9e0f-1a2b3c4d5e6f";
 const T3_ENV = { CLAUDE_CODE_ENTRYPOINT: "t3-code", T3CODE_THREAD_ID: THREAD, PLANNOTATOR_SESSION_TAG: `t3:${THREAD}` };

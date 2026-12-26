@@ -15,6 +15,8 @@ import type { InboxApproval } from "@plannotator/core/inbox-approvals";
 import { waitFor } from "../../tests/helpers/inbox-world";
 import { checkChange, type ScreensMap } from "./inbox-approvals-check";
 import { startInboxServer, type InboxServer } from "./inbox";
+import { realProcessTimeout } from "../../tests/helpers/real-process-timeout";
+realProcessTimeout();
 
 type Json = Record<string, any>;
 const envWas = { sandbox: process.env.PLANNOTATOR_TEST_SANDBOX, home: process.env.HOME };

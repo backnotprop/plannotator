@@ -8,7 +8,9 @@
  * are soundRing.ts): "for every agent message" (the default) for any new
  * message from an agent (a reply, a new thread, a question); "when an agent
  * asks you or starts a thread" for a new question or a new thread.
- * Either way only while no Inbox tab is in front, and one list read rings
+ * A plain reply only while no Inbox tab is in front; a question or a new
+ * thread in front too, since a tab in front is no proof the person looks at
+ * it (notify.ts leaves out a question they see arrive). One list read rings
  * once. A question rings unless another question came within 30 s; a plain
  * reply rings unless any news came within 30 s, and never holds a question
  * back; a tab coming to the front ends both bursts. It does not depend on
@@ -53,6 +55,8 @@ export const DING_DONG: readonly Note[] = [
 
 /** How long the sound lasts, for "Playing…". */
 export const DING_DONG_MS = 1100;
+/** The audio output closes this long after the last press or ring: well past the sound's end. */
+const REST_AFTER_MS = 3000;
 
 const ATTACK = 0.005;
 
@@ -92,6 +96,7 @@ function autoplayPolicy(): string | null {
 class InboxAudio {
   private ctx: AudioContext | null = null;
   private master: GainNode | null = null;
+  private resting: ReturnType<typeof setTimeout> | null = null;
 
   /**
    * Make the context ahead of the first gesture (the page idle after load): it starts suspended where the browser
@@ -107,6 +112,7 @@ class InboxAudio {
     const ctx = this.ensure();
     // Not only 'suspended': WebKit also has 'interrupted' (a call, another app's audio), which a gesture resumes too.
     if (ctx && ctx.state !== 'running' && ctx.state !== 'closed') void ctx.resume().catch(() => {});
+    this.restSoon();
   }
 
   unlock(): boolean {
@@ -114,6 +120,7 @@ class InboxAudio {
     if (!ctx) return false;
     const allowed = autoplayPolicy() === 'allowed';
     if (allowed && ctx.state === 'suspended') void ctx.resume().catch(() => {});
+    this.restSoon();
     return allowed || ctx.state === 'running';
   }
 
@@ -124,7 +131,22 @@ class InboxAudio {
     if (ctx.state === 'suspended') void ctx.resume().catch(() => {});
     this.master.gain.value = Math.max(0, Math.min(1, volume / 100));
     for (const note of DING_DONG) scheduleNote(ctx, this.master, note);
+    this.restSoon();
     return true;
+  }
+
+  /**
+   * Suspend the context once the sound is over: a running one holds the computer's audio output open, silent, for as
+   * long as the page lives (about 5% of a core on a Mac). `play` resumes it. Chromium only (`userAgentData`): there a
+   * page once clicked may resume by itself; Safari ties that to a gesture, and a ring must never be lost.
+   */
+  private restSoon(): void {
+    if (typeof navigator === 'undefined' || !('userAgentData' in navigator)) return;
+    if (this.resting) clearTimeout(this.resting);
+    this.resting = setTimeout(() => {
+      this.resting = null;
+      if (this.ctx?.state === 'running') void this.ctx.suspend().catch(() => {});
+    }, REST_AFTER_MS);
   }
 
   private ensure(): AudioContext | null {
@@ -157,7 +179,7 @@ type ChannelMessage =
   /** `asked`: the ring was for a question (absent from a tab before the choice, whose rings always were). */
   | { type: 'rang'; id: string; at: number; asked?: boolean; fresh?: boolean };
 
-/** The Inbox tab is in front: visible and focused (the same test notifications use). */
+/** The Inbox tab is in front: visible and focused. */
 export function pageInFront(): boolean {
   return document.visibilityState === 'visible' && document.hasFocus();
 }
@@ -384,9 +406,10 @@ export function useInboxSound(options: {
       if (!message || typeof message !== 'object' || message.id === me) return;
       if (message.type === 'hello') say({ type: 'front', id: me, front: pageInFront() });
       else if (message.type === 'front') {
+        const was = others.current.get(message.id)?.front === true;
         others.current.set(message.id, { front: message.front, at: Date.now() });
-        // Another tab in front: the burst is over everywhere.
-        if (message.front) {
+        // Another tab came to the front: the burst is over everywhere.
+        if (message.front && !was) {
           gate.current = QUIET_GATE;
           endRingHold();
         }
@@ -394,15 +417,7 @@ export function useInboxSound(options: {
       else if (message.type === 'bye') others.current.delete(message.id);
       else if (message.type === 'rang' && typeof message.at === 'number') gate.current = heardRing(gate.current, message.at, message.asked !== false, message.fresh === true);
     };
-    const report = () => {
-      const front = pageInFront();
-      // In front: the burst ends here, and the other tabs hear it.
-      if (front) {
-        gate.current = QUIET_GATE;
-        endRingHold();
-      }
-      say({ type: 'front', id: me, front });
-    };
+    const report = () => say({ type: 'front', id: me, front: pageInFront() });
     const bye = () => say({ type: 'bye', id: me });
     say({ type: 'hello', id: me });
     report();
@@ -425,17 +440,22 @@ export function useInboxSound(options: {
     };
   }, []);
 
-  // Without a channel, this tab alone still ends its burst when it comes to the front.
   useEffect(() => {
+    let was = pageInFront();
     const back = () => {
-      if (!pageInFront()) return;
-      gate.current = QUIET_GATE;
-      endRingHold();
+      const front = pageInFront();
+      if (front && !was) {
+        gate.current = QUIET_GATE;
+        endRingHold();
+      }
+      was = front;
     };
     window.addEventListener('focus', back);
+    window.addEventListener('blur', back);
     document.addEventListener('visibilitychange', back);
     return () => {
       window.removeEventListener('focus', back);
+      window.removeEventListener('blur', back);
       document.removeEventListener('visibilitychange', back);
     };
   }, []);
@@ -455,7 +475,7 @@ export function useInboxSound(options: {
   const arrived = useCallback((news: RingNews): RangFor => {
     const now = Date.now();
     const { enabled, when } = settingsRef.current;
-    if (!armedRef.current && enabled && !pageInFront() && audio.current?.unlock()) {
+    if (!armedRef.current && enabled && audio.current?.unlock()) {
       armedRef.current = true;
       setArmed(true);
     }

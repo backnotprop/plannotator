@@ -1,6 +1,7 @@
 /**
  * Closing Review's enlarged picture gives the focus back at once, never a frame later. What this catches: on a busy
- * computer that frame came after the person was in the words field already, and what they typed went nowhere.
+ * computer that frame came after the person was in the words field already, and what they typed went nowhere. And a
+ * picture whose file is in the trash or removed is drawn no more there, only its line, as everywhere else.
  *
  * DOM-gated: runs under DOM_TESTS=1 (happy-dom), from tests/dom-test-list.txt.
  */
@@ -53,4 +54,25 @@ test.skipIf(!hasDom)('closing the enlarged picture puts the focus on the button 
   await act(async () => button('Enlarge After').click());
   await act(async () => button('Close picture').click());
   expectFocusOn(button('Enlarge After'));
+});
+
+test.skipIf(!hasDom)('a trashed picture reads In trash with Restore, a removed one its date; neither is drawn', async () => {
+  const { noteThreadMarks } = await import('../data/artifactMarks');
+  const { host } = await shown();
+  const mark = { key: 'after.png', ids: ['att_after'], also: [] };
+  expect(host.querySelector('[data-file-away]')).toBeNull();
+  await act(async () => noteThreadMarks('thr_review', { artifact_marks: [{ ...mark, trashed_at: '2026-12-18T10:00:00.000Z' }] }));
+  expect(host.querySelector('.ib-look-view img')).toBeNull();
+  expect(host.querySelector('[data-file-away]')?.getAttribute('data-file-away')).toBe('trashed');
+  expect(host.querySelector('[data-artifact-restore-line]')?.textContent).toBe('Restore');
+  expect(host.querySelector('button[aria-label="Enlarge After"]')).toBeNull();
+  await act(async () => noteThreadMarks('thr_review', { artifact_marks: [{ ...mark, trashed_at: '2026-12-18T10:00:00.000Z', removed_at: '2026-12-18T11:00:00.000Z' }] }));
+  expect(host.querySelector('.ib-look-view img')).toBeNull();
+  const removed = host.querySelector('[data-file-away="removed"] [data-removed-line]')!;
+  expect(removed.querySelector('.ib-nm')?.textContent).toBe('after.png');
+  expect(removed.querySelector('[data-file-mark]')?.textContent).toBe('Removed Dec 18');
+  expect(host.querySelector('[data-artifact-restore-line]')).toBeNull();
+  expect(host.querySelector('button[aria-label="Enlarge After"]')).toBeNull();
+  await act(async () => noteThreadMarks('thr_review', { artifact_marks: [mark] }));
+  expect(host.querySelector('[data-file-away]')).toBeNull();
 });

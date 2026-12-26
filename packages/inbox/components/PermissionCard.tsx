@@ -26,16 +26,19 @@ import {
   INBOX_PERMISSION_FULL,
   INBOX_PERMISSION_SESSION_PREFIX,
   INBOX_PERMISSION_TERMINAL,
+  INBOX_PERMISSION_TIMED_OUT,
   inboxPermissionCodeSpans,
   inboxPermissionHandoffWords,
   inboxPermissionCommandSummary,
   readInboxPermissionBody,
   type InboxPermissionBody,
 } from '@plannotator/core/inbox-permission';
+import { isPermissionAlwaysLabel, PERMISSION_ALWAYS_PREFIX } from '@plannotator/core/inbox-permission-scope';
 import { inboxAgentName, inboxRunInRex, type InboxMessageWire, type InboxQuestion, type InboxRun } from '@plannotator/core/inbox-types';
 import type { QuestionAnswer } from '@plannotator/core/question-block';
 import { InboxHeldError, inboxApi } from '../api';
 import { useAgentPlace } from '../agents/placeMark';
+import { onThisComputer } from '../onThisComputer';
 import { AuthorMark, Icon } from '../icons';
 import { showInRex, useRexShowNote } from '../data/actions/rexShow';
 import { whenTime } from '../format';
@@ -48,7 +51,7 @@ import { holdsImeEscape, isImeCompositionKey } from '@plannotator/ui/utils/comme
 /** How long the answers ignore activation after the card appears or takes focus (not from a pointer). */
 export const ARM_MS = 600;
 
-type Outcome = 'once' | 'session' | 'auto' | 'full' | 'deny' | 'terminal' | 'withdrawn' | 'closed';
+type Outcome = 'once' | 'always' | 'session' | 'auto' | 'full' | 'deny' | 'terminal' | 'withdrawn' | 'closed';
 /** Where the session runs. `opens`: the Inbox there can bring its window to the front; otherwise Copy is the way in. */
 export type PermissionTerminal = { launch: string; rex: boolean; opens: boolean; copyAttach: (() => void) | null };
 type Kind = 'bash' | 'file' | 'fetch' | 'search' | 'other';
@@ -83,7 +86,9 @@ const rel = (path: string, folder: string | null) => (folder && path.startsWith(
 
 /** The session choice: the one label that is none of the fixed ones. */
 const sessionLabelOf = (labels: string[]) =>
-  labels.find((l) => l !== INBOX_PERMISSION_ALLOW_ONCE && l !== INBOX_PERMISSION_DENY && l !== INBOX_PERMISSION_AUTO && l !== INBOX_PERMISSION_FULL && l !== INBOX_PERMISSION_TERMINAL) ?? null;
+  labels.find((l) => l !== INBOX_PERMISSION_ALLOW_ONCE && l !== INBOX_PERMISSION_DENY && l !== INBOX_PERMISSION_AUTO && l !== INBOX_PERMISSION_FULL && l !== INBOX_PERMISSION_TERMINAL && !isPermissionAlwaysLabel(l)) ?? null;
+/** "Always allow … in <repo>": kept in the person's rules (inbox-permission-scope.ts). */
+const alwaysLabelOf = (labels: string[]) => labels.find(isPermissionAlwaysLabel) ?? null;
 
 function outcomeOf(q: InboxQuestion, labels: string[]): Outcome | null {
   if (q.state === 'superseded') return 'withdrawn';
@@ -91,6 +96,7 @@ function outcomeOf(q: InboxQuestion, labels: string[]): Outcome | null {
   if (q.state !== 'sent') return null;
   const picked = q.answer && !q.answer.skipped && q.answer.selected.length === 1 ? q.answer.selected[0] : undefined;
   if (picked === INBOX_PERMISSION_ALLOW_ONCE) return 'once';
+  if (picked && picked === alwaysLabelOf(labels)) return 'always';
   if (picked === INBOX_PERMISSION_AUTO) return 'auto';
   if (picked === INBOX_PERMISSION_FULL) return 'full';
   if (picked === INBOX_PERMISSION_TERMINAL) return 'terminal';
@@ -328,7 +334,7 @@ function Reason({ who, busy, onDeny, onCancel }: { who: string; busy: boolean; o
 /** The asking agent's icon. A prompt is signed with an id of its own (`inboxPermissionSession`): where the agent runs is found by the session in it. */
 function AskerMark({ author }: { author: InboxMessageWire['author'] }) {
   const session = author.kind === 'agent' ? author.session : null;
-  return <AuthorMark author={author} noStatus place={useAgentPlace(session?.startsWith(INBOX_PERMISSION_SESSION_PREFIX) ? session.slice(INBOX_PERMISSION_SESSION_PREFIX.length) : session)} />;
+  return <AuthorMark author={author} place={useAgentPlace(session?.startsWith(INBOX_PERMISSION_SESSION_PREFIX) ? session.slice(INBOX_PERMISSION_SESSION_PREFIX.length) : session)} />;
 }
 
 function Record({ message, q, outcome, read, title, time, kind, followUp, run, terminal, openFailed }: { openFailed: boolean; message: InboxMessageWire; q: InboxQuestion; outcome: Outcome; read: InboxPermissionBody; title: string; time: string; kind: Kind; followUp: string | null; run: InboxRun | null; terminal: PermissionTerminal | null }) {
@@ -341,6 +347,7 @@ function Record({ message, q, outcome, read, title, time, kind, followUp, run, t
   const verb =
     outcome === 'once' ? `${who} approved`
     : outcome === 'session' ? `${who} approved for this session`
+    : outcome === 'always' ? `${who} allowed from now on`
     : outcome === 'auto' ? `${who} approved and switched to Auto mode`
     : outcome === 'full' ? `${who} approved and switched to Full permissions`
     : outcome === 'deny' ? `${who} denied`
@@ -349,16 +356,17 @@ function Record({ message, q, outcome, read, title, time, kind, followUp, run, t
     : (followUp ?? 'No longer waiting').replace(/\.$/, '');
   const notOpened = outcome === 'terminal' && openFailed;
   // The checklist's marks for a finished item, in place of the agent's: a tick, a cross for a no, a dashed ring for none.
-  const mark = outcome === 'deny' ? 'x' : outcome === 'closed' || (outcome === 'withdrawn' && !followUp) ? null : 'check';
+  const mark = outcome === 'deny' || (outcome === 'withdrawn' && followUp === INBOX_PERMISSION_TIMED_OUT) ? 'x' : outcome === 'closed' || (outcome === 'withdrawn' && !followUp) ? null : 'check';
   const reason = outcome === 'deny' ? (q.answer?.other?.trim() || q.answer?.note?.trim() || null) : null;
   const command = kind === 'bash' ? inboxPermissionCommandSummary(read) : null;
+  const kept = outcome === 'always' ? alwaysLabelOf(labels)?.slice(PERMISSION_ALWAYS_PREFIX.length) ?? null : null;
   return (
     <section className="pc-card pc-rec" data-perm-record={outcome} aria-label={`${agentNameOf(message.author)}: ${title}`}>
       <button type="button" className="pc-rec-line" aria-expanded={open} onClick={() => setOpen((v) => !v)}>
         <span className="pc-rec-mark" data-mark={mark ?? 'none'} aria-hidden="true">{mark && <Icon name={mark} size={10} />}</span>
         <span className="pc-rec-verb">{verb}</span>{' '}
-        <span className="pc-rec-what">{command ? <code dir="ltr">{command.start}</code> : whatOf(read, title)}</span>
-        {command?.hidden && <span className="pc-more-lines">{command.hidden}</span>}
+        <span className="pc-rec-what" data-kept={kept ? '' : undefined}>{kept ? <Ticks text={kept} /> : command ? <code dir="ltr">{command.start}</code> : whatOf(read, title)}</span>
+        {!kept && command?.hidden && <span className="pc-more-lines">{command.hidden}</span>}
         <span className="pc-sp" />
         <span className="pc-time">{q.picked_at && q.state === 'sent' ? whenTime(q.picked_at) : time}</span>
         <Icon name={open ? 'chevD' : 'chevR'} size={14} />
@@ -426,6 +434,7 @@ export function PermissionCard({
   const kind = kindOf(prompt);
   const labels = q?.choices.map((c) => c.label) ?? [];
   const session = sessionLabelOf(labels);
+  const always = alwaysLabelOf(labels);
   const fullOn = labels.includes(INBOX_PERMISSION_FULL);
   // The wire label stays as saved on the prompt, including older prompts.
   const toTerminal = labels.includes(INBOX_PERMISSION_TERMINAL);
@@ -489,7 +498,9 @@ export function PermissionCard({
   const rex = terminal?.rex || inboxRunInRex(run);
   const place = rex ? 'Rex' : 'Terminal';
   const on = machine ? ` on ${machine.name}` : '';
-  const handoffLabel = terminal?.opens ? `Continue in ${place}${on}` : `Answer in Claude Code${on}`;
+  const safety = terminalOnly || !!read.note;
+  const here = !machine && onThisComputer();
+  const handoffLabel = terminal?.opens ? `Answer in ${place}${on}` : `Answer in Claude Code${on}`;
   const showDialog = () => {
     if (!terminal?.opens) return;
     if (rex) {
@@ -570,7 +581,7 @@ export function PermissionCard({
         <AskerMark author={message.author} />
         <span className="pc-app">{agentNameOf(message.author)}</span>{' '}
         <span className="pc-sub">
-          {phone ? 'waiting' : terminalOnly ? 'is waiting on a safety check' : 'is waiting for your permission'}
+          {phone ? 'waiting' : safety ? 'is waiting on a safety check' : 'is waiting for your permission'}
           {minutes && minutes >= 1 ? ` · ${minutes} min` : ''}
         </span>
         <span className="pc-sp" />
@@ -660,6 +671,13 @@ export function PermissionCard({
                 Deny with a reason
               </button>
             </div>
+            {always && (
+              <p className="pc-modes">
+                <button type="button" className="pc-link" disabled={busy} onClick={act(() => void answer(always))} data-perm="always">
+                  <Ticks text={always} />
+                </button>
+              </p>
+            )}
             {labels.includes(INBOX_PERMISSION_AUTO) && (
               <p className="pc-modes">
                 <span>{phone ? 'Or allow and switch to' : 'Or allow this and switch the session to'}</span>
@@ -674,13 +692,15 @@ export function PermissionCard({
                 )}
               </p>
             )}
-            {toTerminal && (
+            {(read.note || (toTerminal && here && terminal)) && (
               <p className="pc-modes">
-                <button type="button" className="pc-link pc-quiet" disabled={busy} onClick={handOff} data-perm="terminal">
-                  {handoffLabel}
-                </button>
-                {noWindow && <span>{noWindow}</span>}
-                {copyAttach}
+                {read.note && <span data-perm-note="">{read.note}</span>}
+                {toTerminal && here && terminal?.opens && (
+                  <button type="button" className="pc-link pc-quiet" disabled={busy} onClick={handOff} data-perm="terminal">
+                    {handoffLabel}
+                  </button>
+                )}
+                {toTerminal && here && copyAttach}
               </p>
             )}
           </>

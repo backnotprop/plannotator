@@ -10,9 +10,9 @@
  *
  * An action item keeps decision mode's own card (Open, Copy, Done and Can't do it), as before.
  */
+import type { PrototypeQuestion } from '../prototypes';
 import { useContext, useEffect, useId, useMemo, useRef, useState, type ReactNode } from 'react';
 import { QuestionOtherToolsContext } from '@plannotator/ui/components/QuestionOtherTools';
-import type { QuestionPictureSet } from '@plannotator/ui/components/blocks/QuestionChange';
 import { InlineMarkdown, RefUserLinksContext } from '@plannotator/ui/components/InlineMarkdown';
 import type { InboxAttachment, InboxDecision, InboxMessageWire, InboxProjectRepo, InboxQuestion, InboxThread } from '@plannotator/core/inbox-types';
 import { readInboxQuestionKind } from '@plannotator/core/inbox-types';
@@ -25,14 +25,16 @@ import { useRefRepo } from '../links';
 import { useMentionLink } from '../mentionLinks';
 import { MessageBody } from '../parts/MessageBody/MessageBody';
 import type { MessageBodyProps } from '../parts/MessageBody/types';
+import { QuestionEnlarge } from '../parts/QuestionEnlarge/QuestionEnlarge';
 import { usePassedUpComments } from '../coordinator/usePassedUpComments';
+import { AnnotationsList } from '../components/AnnotationsChip';
 import type { FileRef } from '../fileRefs';
 import { answerWords, isPermissionDecision } from './model';
 import { cardFilesLine, decisionCardFiles } from './cardFiles';
 import { proseParts, questionProse, questionAround } from '@plannotator/core/inbox-question-alone';
 import { DontAskCards } from '../components/DontAsk';
 import { CommentPictures, QuestionPictures } from '../commentPictures';
-import { attachmentPictureUrl, type LightboxPicture } from '../choicePictures';
+import type { LightboxPicture } from '../choicePictures';
 import { DecisionLookPane, useDecisionLook, useLookStacked } from './DecisionLook';
 
 /**
@@ -72,12 +74,21 @@ export interface CardBody {
  * The thread's question part, with the thread's own comments on its words (usePassedUpComments.ts, as a passed-up card
  * and the thread itself have them): selected words open the selection bar, and a comment goes with this Send.
  */
-function CommentedBody({ thread, message, q, children }: { thread: InboxThread; message: InboxMessageWire; q: InboxQuestion; children: (comments: NonNullable<MessageBodyProps['comments']>) => ReactNode }) {
+function CommentedBody({ thread, message, q, onFile, children }: { thread: InboxThread; message: InboxMessageWire; q: InboxQuestion; onFile: (fileId: string, focus: string | null, set: string | null) => void; children: (comments: NonNullable<MessageBodyProps['comments']>) => ReactNode }) {
   const card = useRef<HTMLDivElement | null>(null);
-  const comments = usePassedUpComments({ thread, message, q, card });
+  const comments = usePassedUpComments({ thread, message, q, card, openFile: (file, focus, set) => onFile(file.id, focus, set) });
+  const { list, records } = comments.chip;
   return (
     <div ref={card}>
       <CommentPictures thread={thread.thread_id} records={comments.records}>{children(comments.body)}</CommentPictures>
+      {records.length > 0 && (
+        <div className="ib-dm-comments" data-decision-comments="">
+          <button type="button" className="ib-comments-link" data-draft-comments="" aria-expanded={!!list} onClick={() => comments.chip.onList(list ? null : { at: null })}>
+            {records.length === 1 ? '1 comment' : `${records.length} comments`}
+          </button>
+          {list && <AnnotationsList {...comments.chip} at={list.at} press={list.press} onClose={() => comments.chip.onList(null)} />}
+        </div>
+      )}
     </div>
   );
 }
@@ -112,10 +123,12 @@ export interface DecisionCardProps {
   onOpenFileRef: (ref: FileRef) => void;
   /** A picture opens in the dialog's viewer. */
   onImage: (pictures: LightboxPicture[], index: number) => void;
+  /** A captured picture of the thread: its full screen viewer, with its comments and the pen. */
+  onPicture: (fileId: string, focus?: string | null, set?: string | null) => void;
   /** A picture choice's zoom: the viewer over the question's choices, on the choice zoomed. */
-  onOptionSet: (key: string, choice: number, card?: QuestionPictureSet) => void;
+  onOptionSet: (key: string, choice: number) => void;
   /** "Try prototype": the question's pages open in the prototype window, over the dialog. */
-  onTryPrototype: (key: string) => void;
+  onTryPrototype: (key: string, question: PrototypeQuestion) => void;
   /** Escape walked out of a field the card opened: report it so the dialog does not close too. */
   fieldOpenRef: { current: (() => boolean) | null };
   /** A reply already took this answer (Previous reached it): drawn read only. */
@@ -183,34 +196,45 @@ export function DecisionCard(props: DecisionCardProps) {
     return () => window.removeEventListener('keydown', keyed, true);
   }, []);
   /** The thread's question part (parts/MessageBody), with the thread's comments when it has them (CommentedBody). */
-  const questionPart = (comments: MessageBodyProps['comments']) => props.body && (
-    <MessageBody
-      message={props.body!.message}
-      onlyQuestion={q.key}
-      drawnAbove={prose}
-      hideQuestionStatus={!!props.reviewThread && q.state === 'open'}
-      projectRoot={props.body!.projectRoot}
-      repo={props.body!.repo}
-      readOnly={locked}
-      answers={props.body!.answers}
-      onPick={(key, answer) => props.onPick(key, answer, pointer.current)}
-      footerFor={props.body!.footerFor}
-      onOpenAttachment={(attachment: InboxAttachment) =>
-        attachment.kind === 'image' ? props.onImage([{ name: attachment.name, src: attachmentPictureUrl(attachment.id) }], 0) : props.onOpenThread(attachment.id)
-      }
-      onOpenFileRef={props.onOpenFileRef}
-      onOpenInlineImage={(image) => props.onImage([{ name: image.name, src: attachmentPictureUrl(image.id) }], 0)}
-      // A picture not captured yet (a choice's zoom too) opens in the same viewer, never the page's lightbox behind the dialog.
-      onOpenUncapturedImage={(src, alt) => props.onImage([{ name: alt || 'image', src }], 0)}
-      onOpenOptionSet={props.onOptionSet}
-      onTryPrototype={author.kind === 'agent' ? props.onTryPrototype : undefined}
-      looksHost={looksHost}
-      comments={comments}
-    />
-  );
+  const questionPart = (comments: MessageBodyProps['comments'], leave?: () => void) => {
+    // Enlarged, what opens elsewhere in Decide closes the dialog first, and a pick stays there instead of moving on.
+    const first = <A extends unknown[]>(open: (...args: A) => void) => (leave ? (...args: A) => (leave(), open(...args)) : open);
+    return props.body && (
+      <MessageBody
+        message={props.body!.message}
+        onlyQuestion={q.key}
+        drawnAbove={prose}
+        hideQuestionStatus={!!props.reviewThread && q.state === 'open'}
+        projectRoot={props.body!.projectRoot}
+        repo={props.body!.repo}
+        readOnly={locked}
+        answers={props.body!.answers}
+        onPick={(key, answer) => props.onPick(key, answer, !leave && pointer.current)}
+        footerFor={props.body!.footerFor}
+        onOpenAttachment={first((attachment: InboxAttachment) =>
+          attachment.kind === 'image' ? props.onPicture(attachment.id) : props.onOpenThread(attachment.id)
+        )}
+        onOpenFileRef={first(props.onOpenFileRef)}
+        onOpenInlineImage={first((image: { id: string }) => props.onPicture(image.id))}
+        // A picture not captured yet (a choice's zoom too) opens in the same viewer, never the page's lightbox behind the dialog.
+        pictureComments
+        onOpenPictures={first((set: { pictures: LightboxPicture[]; index: number }) => props.onImage(set.pictures, set.index))}
+        onOpenOptionSet={first(props.onOptionSet)}
+        onTryPrototype={author.kind === 'agent' ? first(props.onTryPrototype) : undefined}
+        looksHost={leave ? { ...looksHost, open: (index, looks) => { const open = looksHost.open?.(index, looks); return open ? first(open) : null; } } : looksHost}
+        comments={comments}
+      />
+    );
+  };
 
   // Escape is one layer at a time: focus in a field lets go of it first (the words stay, saved as the draft).
   props.fieldOpenRef.current = () => {
+    // A phone's back reaches Decide alone: the enlarged question over the card goes first.
+    const enlarged = articleRef.current?.closest('dialog')?.querySelector<HTMLElement>('[data-question-enlarged] [data-question-enlarged-close]');
+    if (enlarged) {
+      enlarged.click();
+      return true;
+    }
     // A thing open in the viewer closes first, focus back on its row; the next Escape is the dialog's.
     if (look) {
       closeLook();
@@ -282,11 +306,12 @@ export function DecisionCard(props: DecisionCardProps) {
                       onPick={noop}
                       footerFor={noFooter}
                       onOpenAttachment={(attachment: InboxAttachment) =>
-                        attachment.kind === 'image' ? props.onImage([{ name: attachment.name, src: attachmentPictureUrl(attachment.id) }], 0) : props.onOpenThread(attachment.id)
+                        attachment.kind === 'image' ? props.onPicture(attachment.id) : props.onOpenThread(attachment.id)
                       }
                       onOpenFileRef={props.onOpenFileRef}
-                      onOpenInlineImage={(image) => props.onImage([{ name: image.name, src: attachmentPictureUrl(image.id) }], 0)}
-                      onOpenUncapturedImage={(src, alt) => props.onImage([{ name: alt || 'image', src }], 0)}
+                      onOpenInlineImage={(image) => props.onPicture(image.id)}
+                      pictureComments
+                      onOpenPictures={(set) => props.onImage(set.pictures, set.index)}
                     />
                   </Part>
                 ))}
@@ -296,13 +321,15 @@ export function DecisionCard(props: DecisionCardProps) {
               <div className="ib-dm-qcard" data-decision-question="">
                 <DontAskCards message={props.body.message} on>
                 <QuestionPictures thread={decision.thread.id}>
+                <QuestionEnlarge draw={(_key, leave) => questionPart(undefined, leave)}>
                 {props.body.thread ? (
-                  <CommentedBody thread={props.body.thread} message={props.body.message} q={q}>
+                  <CommentedBody thread={props.body.thread} message={props.body.message} q={q} onFile={props.onPicture}>
                     {(comments) => questionPart(locked ? undefined : comments)}
                   </CommentedBody>
                 ) : (
                   questionPart(undefined)
                 )}
+                </QuestionEnlarge>
                 </QuestionPictures>
                 </DontAskCards>
               </div>

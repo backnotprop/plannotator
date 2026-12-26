@@ -16,13 +16,12 @@ import { createRoot, type Root } from 'react-dom/client';
 import { chmodSync, mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import { request } from 'node:http';
 import { tmpdir } from 'node:os';
-import { join, resolve } from 'node:path';
+import { join } from 'node:path';
 import type { InboxQuestion } from '@plannotator/core/inbox-types';
+import { SERVER_SCRIPT } from '../../tests/helpers/inbox-dom-server-script';
 
 const hasDom = typeof document !== 'undefined';
 const { InboxApp } = (hasDom ? await import('./App') : {}) as typeof import('./App');
-
-const SERVER_SCRIPT = resolve(import.meta.dir, '../../tests/helpers/inbox-dom-server.ts');
 
 type World = { project: string; waiting: string };
 let child: ReturnType<typeof Bun.spawn> | null = null;
@@ -197,12 +196,12 @@ test.skipIf(!hasDom)('another client saves the same answer between the save and 
     if (bumped.status !== 200) throw new Error(`the other client's save failed: ${bumped.text}`);
   };
   act(() => button(el, 'Send').click());
-  await until(async () => (el.textContent?.includes('changed since you read it') ?? false) || (await readThread(world.waiting)).thread.messages[0]!.questions![0]!.state === 'sent', 'the Send or its refusal');
+  await until(async () => (el.textContent?.includes('changed after you opened it') ?? false) || (await readThread(world.waiting)).thread.messages[0]!.questions![0]!.state === 'sent', 'the Send or its refusal');
   await settle();
   expect(beforeReply).toBeNull();
   const replies = posted.filter((p) => p.path.endsWith('/reply'));
   expect(replies).toHaveLength(2);
-  expect(el.textContent).not.toContain('changed since you read it');
+  expect(el.textContent).not.toContain('changed after you opened it');
   const q = (await readThread(world.waiting)).thread.messages[0]!.questions![0]!;
   expect(q.answer?.selected).toEqual(['Orama']);
   const sent = (await readThread(world.waiting)).thread.messages.filter((m) => m.author.kind === 'person');
@@ -224,7 +223,7 @@ test.skipIf(!hasDom)('another client saves a DIFFERENT answer meanwhile: the ref
     if (bumped.status !== 200) throw new Error(`the other client's save failed: ${bumped.text}`);
   };
   act(() => button(el, 'Send').click());
-  await until(() => el.textContent?.includes('changed since you read it') ?? false, 'the refusal');
+  await until(() => el.textContent?.includes('changed after you opened it') ?? false, 'the refusal');
   expect(posted.filter((p) => p.path.endsWith('/reply'))).toHaveLength(1);
   const model = await readThread(world.waiting);
   expect(model.thread.messages[0]!.questions![0]!.state).toBe('picked');

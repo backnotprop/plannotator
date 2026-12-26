@@ -11,7 +11,7 @@ import { createMcpHandler } from "@modelcontextprotocol/server";
 import { inboxBlobPath, recordInboxAttachments } from "@plannotator/shared/inbox/attachments";
 import { INBOX_MAX_REQUEST_BYTES, mcpAnswerOfResponse } from "@plannotator/shared/inbox/connection";
 import { InboxStore } from "@plannotator/shared/inbox/store";
-import { INBOX_CARD_ACTION_ON, inboxCardAskBody, inboxCardMessageBody, inboxCardStartBody, inboxPullStacks, type InboxPull } from "@plannotator/core/inbox-types";
+import { INBOX_CARD_ACTION_ON, inboxCardAskBody, inboxCardStartBody, inboxPullStacks, type InboxPull } from "@plannotator/core/inbox-types";
 import { pullHandoffMessage, shipMessage } from "@plannotator/core/inbox-pull-handoff";
 import { pullRiskAutoBody } from "./inbox-pull-risk-auto-start";
 import { inboxAgentFilesOf, openInboxAgentFile } from "./inbox-agent-files";
@@ -103,6 +103,9 @@ export function contentWorld(mcp: Partial<InboxMcpContext> = {}, route?: (req: R
   const elsewhereKept = () => existsSync(inboxBlobPath(store.dir, sha(elsewhereBytes))) || existsSync(inboxBlobPath(store.dir, sha(Buffer.from("elsewhere-text\n"))));
   return { root, store, ledger, agent, place, elsewhere, elsewhereBytes, resolved, call, localCall, tools, error, elsewhereKept };
 }
+
+/** As Inboxes up to 0.29.52 sent a card nobody was asked about: those messages stay in people's threads. */
+const oldCardMessageBody = (title: string, notes: string | null, id: string) => `${notes ?? title}\n\n(This is “${title}” on my Board, card ${id}. It is yours now: move it there as the work goes.)`;
 
 describe("a cloud agent's files are the bytes it sent", () => {
   test("a path in attachments is refused before anything is kept, with one answer for every path", async () => {
@@ -218,11 +221,11 @@ describe("a cloud agent's files are the bytes it sent", () => {
     const card = w.store.listCards()[0]!;
     const to = { host: "claude-code", session: "ses-local" };
     const send = (body: string, key: string) => w.store.startPersonThread({ project_id: w.ledger.id, body, to, idempotency_key: key }).message;
-    const sent = send(inboxCardMessageBody(card.title, null, card.id), "k1");
+    const sent = send(oldCardMessageBody(card.title, null, card.id), "k1");
     expect(await w.pictures(sent.id)).toEqual({ kept: [], served: { "src/screen.png": 403, "src/mine.png": 403 } });
     const asked = w.store.sendNewMessage(sent.thread_id, { body: inboxCardAskBody(card), to, idempotency_key: "k2" }).message;
     expect(await w.pictures(asked.id)).toEqual({ kept: [], served: { "src/screen.png": 403, "src/mine.png": 403 } });
-    for (const [body, key] of [[inboxCardMessageBody(card.title, "As drawn: ![mine](src/mine.png)", card.id), "k3"], [inboxCardStartBody({ ...card, notes: "As drawn: ![mine](src/mine.png)" }), "k4"]]) {
+    for (const [body, key] of [[oldCardMessageBody(card.title, "As drawn: ![mine](src/mine.png)", card.id), "k3"], [inboxCardStartBody({ ...card, notes: "As drawn: ![mine](src/mine.png)" }), "k4"]]) {
       expect(await w.pictures(send(body!, key!).id)).toEqual({ kept: ["src/mine.png"], served: { "src/screen.png": 403, "src/mine.png": 200 } });
     }
     expect(w.screenKept()).toBe(false);

@@ -21,6 +21,7 @@ import type { InboxAuthor, InboxMessageWire, InboxQuestion } from '@plannotator/
 import type { QuestionAnswer } from '@plannotator/core/question-block';
 import { agentName, whenTime } from '../format';
 import { plainLabel } from '../folding';
+import { closedByLine } from '../parts/endedElsewhere';
 import { Icon } from '../icons';
 
 /** What replaced a question, read from its thread. */
@@ -158,6 +159,8 @@ export function ReplacedQuestionCard({
   const newsId = `${id}-news`;
   const panelId = `${id}-old`;
   const at = whenTime(replacement.message.created_at);
+  // The agent's few words on why it took the question back or replaced it (an older Inbox keeps none).
+  const why = question.superseded_by?.reason ? closedByLine(agentName(replacement.message.author), question.superseded_by.reason) : null;
   const picked = answer && !answer.skipped ? new Set(answer.selected) : new Set<string>();
   return (
     <fieldset
@@ -168,6 +171,7 @@ export function ReplacedQuestionCard({
       data-question-state="superseded"
       data-question-key={question.key}
       data-message-id={question.message_id}
+      data-replaced-by={replacement.by ? `${replacement.by.message_id}/${replacement.by.key}` : undefined}
     >
       <div className="ib-q-top">
         <span className="ib-q-eye">
@@ -188,10 +192,11 @@ export function ReplacedQuestionCard({
             <JumpLink arrow="↓" onJump={() => onJump({ kind: 'question', messageId: replacement.by!.message_id, key: replacement.by!.key })}>
               {replacement.by.prompt}
             </JumpLink>
+            {why && <span className="ib-q-repl-why" data-replaced-reason="">{why}</span>}
           </span>
         ) : (
           <span>
-            {agentName(replacement.message.author)} said at {at} that this no longer applies.{' '}
+            {why ? `${why} · ${at} ` : `${agentName(replacement.message.author)} said at ${at} that this no longer applies. `}
             <JumpLink arrow="↓" onJump={() => onJump({ kind: 'message', messageId: replacement.message.id })}>
               Read why
             </JumpLink>

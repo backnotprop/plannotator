@@ -13,14 +13,15 @@
  *
  * DOM-gated: runs under DOM_TESTS=1 (happy-dom), from tests/dom-test-list.txt.
  */
-import { afterAll, afterEach, beforeAll, beforeEach, expect, setDefaultTimeout, test } from 'bun:test';
+import { afterAll, afterEach, beforeAll, beforeEach, expect, test } from 'bun:test';
 import { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { chmodSync, mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import { request } from 'node:http';
 import { tmpdir } from 'node:os';
-import { join, resolve } from 'node:path';
+import { join } from 'node:path';
 import { NO_BROWSER } from '../../tests/helpers/no-browser';
+import { SERVER_SCRIPT } from '../../tests/helpers/inbox-dom-server-script';
 
 const hasDom = typeof document !== 'undefined';
 const { InboxApp } = (hasDom ? await import('./App') : {}) as typeof import('./App');
@@ -28,9 +29,7 @@ const { InboxApp } = (hasDom ? await import('./App') : {}) as typeof import('./A
 // Each test renders the whole window over the real server and takes 1-5 s; on
 // a slow runner one went past Bun's 5 s default, Bun killed this file's Inbox
 // as a dangling process, and every later test failed with ECONNREFUSED.
-setDefaultTimeout(30_000);
 
-const SERVER_SCRIPT = resolve(import.meta.dir, '../../tests/helpers/inbox-dom-server.ts');
 const CHROME_COOKIE = 'plannotator-html-chrome';
 const DRAWER_COOKIE = 'plannotator-inbox-file-comments';
 const VIEW_COOKIE = 'plannotator-inbox-file-view';
@@ -174,7 +173,15 @@ const inFullScreen = () => view()?.hasAttribute('data-full-view') === true;
 async function openTile(name: string) {
   const tile = host!.querySelector<HTMLElement>(`.ib-attachments [data-attachment-id="${world.openIn.ids[name]}"], [data-attachment-id="${world.openIn.ids[name]}"]`)!;
   await act(async () => tile.click());
+  if (name.endsWith('.png')) await throughLightbox();
   await until(() => view()?.getAttribute('data-attachment-pane') === world.openIn.ids[name], `${name} open`);
+}
+/** From the large viewer a press on a picture opens, on to the file viewer. */
+async function throughLightbox() {
+  const more = () => document.querySelector<HTMLButtonElement>('[data-lightbox-more] > button');
+  await until(() => more() !== null, 'the large viewer');
+  await act(async () => more()!.click());
+  await act(async () => document.querySelector<HTMLButtonElement>('[data-lightbox-open-viewer]')!.click());
 }
 /** Close the file beside the thread. */
 async function close() {
@@ -327,6 +334,7 @@ test.skipIf(!hasDom)("the owner's path: the image preview under a message opens 
   const preview = () => host!.querySelector<HTMLElement>(`[data-gallery-image="${world.openIn.ids['shot.png']}"]`);
   await until(() => preview() !== null, 'the image preview under the message');
   await act(async () => preview()!.click());
+  await throughLightbox();
   await until(() => view()?.getAttribute('data-attachment-pane') === world.openIn.ids['shot.png'] && inFullScreen(), 'the image full screen');
   const exit = host!.querySelector<HTMLButtonElement>('[data-full-view-close]')!;
   // Named for where it goes: the thread, as on a phone; its tooltip keeps Esc.
@@ -338,6 +346,7 @@ test.skipIf(!hasDom)("the owner's path: the image preview under a message opens 
 
   // The browser's Back from that full screen lands on the thread alone too.
   await act(async () => preview()!.click());
+  await throughLightbox();
   await until(() => inFullScreen(), 'the image full screen again');
   await act(async () => window.history.back());
   await until(() => view() === null, 'Back: the thread as it was');
@@ -345,6 +354,7 @@ test.skipIf(!hasDom)("the owner's path: the image preview under a message opens 
   // Beside the thread first, then the switch: × goes back beside it, and so does Back.
   document.cookie = `${VIEW_COOKIE}=side; path=/`;
   await act(async () => preview()!.click());
+  await throughLightbox();
   await until(() => view() !== null && !inFullScreen(), 'the image beside the thread');
   await act(async () => fullButton()!.click());
   await until(inFullScreen, 'the switch: full screen');

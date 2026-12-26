@@ -209,6 +209,7 @@ export function formatTopLevelHelp(options: { board?: boolean; scheduled?: boole
     "  plannotator annotate-last [--stdin] [--title <text>] [--tailscale | --cloudflare-access] [--gate] [--json] [--hook]",
     "  plannotator copilot-last [--gate] [--json] [--hook]",
     "  plannotator setup-goal <interview|facts> <bundle.json | -> [--json]",
+    "  plannotator setup-goal dir <slug>",
     "  plannotator last",
     "  plannotator archive",
     "  plannotator guide list",
@@ -223,7 +224,7 @@ export function formatTopLevelHelp(options: { board?: boolean; scheduled?: boole
     "  plannotator inbox status [--json] | stop | restart",
     "  plannotator inbox projects <list|show|rename|combine|separate|archive|read|delete|…> ...      (plannotator inbox projects --help)",
     "  plannotator inbox threads <list|show|rename|archive|read|pin|snooze|tag|delete|…> ...      (plannotator inbox threads --help)",
-    "  plannotator inbox call [--session <id>] <action> [<json> | -]",
+    "  plannotator inbox call [--session <id>] <action> [<json> | - | --file <path>]",
   "  plannotator inbox connection --host <host> [--plugin-version <v>] [--no-wake]",
     "  plannotator t3 login | logout --url <T3 MCP URL>",
     ...(options.board === true ? ["  plannotator card <create|move|say|link|ship|drop|list|initiative_delete> ..."] : []),
@@ -299,7 +300,7 @@ export const CARD_COMMAND_USAGE = [
  * `plannotator routine …` (routine-command.ts): the Inbox's routines from a shell, a thin client over the `routine`
  * tool (packages/server/inbox-mcp-scheduled.ts), whose ops these are. `plannotator routine --help` is the overview;
  * each command's own --help (ROUTINE_OP_USAGE) has its options and examples. `plannotator inbox --help` names it in
- * one line whatever the setting (not on Windows, where there are no routines), and in its routine section while the
+ * one line whatever the setting, and in its routine section while the
  * person has routines on, as `plannotator --help` does; its own help answers either way.
  */
 export const ROUTINE_OPS = ["create", "list", "get", "update", "on", "off", "run", "delete"] as const;
@@ -720,7 +721,7 @@ const INBOX_PAIRED_CALL_ACTIONS = INBOX_AGENT_CALL_ACTIONS;
 
 export const INBOX_PAIRED_CALL_USAGE = [
   "Usage, as a paired cloud agent (PLANNOTATOR_PAIRING is set):",
-  "  plannotator inbox call <action> [<json> | -]",
+  "  plannotator inbox call <action> [<json> | - | --file <path>]",
   "",
   "Talks to the person's Plannotator Inbox as the cloud agent the pairing string names, through",
   "the Inbox's relay, sealed end to end. You can read, search and write in every thread of every",
@@ -764,13 +765,13 @@ export const INBOX_CALL_USAGE = [
   // Routines on; `steps` always but code review only, since 2026-12-04), and these words stay as they were.
   `Actions: ${INBOX_CALL_ACTIONS.filter((action) => action !== "steps" && action !== "routine").join(", ")}. The JSON holds the action's fields, as in`,
   "'plannotator inbox --help'; - reads it from stdin (for PowerShell and for loops, where",
-  "quoting JSON is painful). A stopped Inbox starts in the background.",
+  "quoting JSON is painful), --file from a file. A stopped Inbox starts in the background.",
   "",
   "  plannotator inbox call card '{\"op\":\"list\"}'",
   "  plannotator inbox call card '{\"op\":\"ship\",\"card_id\":\"crd_1\"}'",
   "  plannotator inbox call send_message '{\"reply_to\":\"msg_2\",\"body\":\"Settled.\",\"supersedes\":[\"msg_1\"],\"done\":[\"msg_2\"],\"idempotency_key\":\"tidy-1\"}'",
   "  plannotator inbox call send_message - < reply.json",
-  "  Get-Content reply.json -Raw | plannotator inbox call send_message -     (PowerShell)",
+  "  plannotator inbox call send_message --file reply.json     (any shell; best in PowerShell)",
   "",
   "--session <id>  Who is calling, when your Tidy gave you the value. Otherwise the session",
   "                this shell names, else nobody in particular (as a raw MCP client).",
@@ -857,7 +858,6 @@ export const INBOX_COMMAND_USAGE = [
   "                                  message asked you to (its request id starts ia_).",
   "  plannotator inbox call          Run one Inbox action from a script: JSON in, one JSON",
   "                                  result on stdout. See 'Scripting the Inbox'.",
-  "  plannotator inbox ghost         Write to a thread's other agents, only when needed.",
   "  plannotator inbox pulls         A thread's PRs: list them, add or remove some",
   "                                  (owner/repo#123, group/project!45 or the URL).",
   "  plannotator inbox export-decisions",
@@ -1199,7 +1199,7 @@ export const SUBCOMMAND_HELP: Record<string, string> = {
   theme: THEME_COMMAND_USAGE,
   review: [
     "Usage:",
-    "  plannotator review [--git | --gitbutler] [--base <ref>] [--diff-type <type>] [--local | --no-local] [--patch-file <path | ->] [--no-git-remote-check] [--guide <id>] [--title <text>] [--tailscale | --cloudflare-access] [--gate] [--json] [DIRECTORY | PR_URL]",
+    "  plannotator review [--git | --gitbutler] [--base <ref>] [--diff-type <type>] [--local | --no-local] [--agent-only] [--patch-file <path | ->] [--no-git-remote-check] [--guide <id>] [--title <text>] [--tailscale | --cloudflare-access] [--gate] [--json] [DIRECTORY | PR_URL]",
     "",
     "Review local VCS changes or a GitHub, GitLab, Bitbucket Cloud or Forgejo / Gitea pull request in the browser.",
     "",
@@ -1214,6 +1214,8 @@ export const SUBCOMMAND_HELP: Record<string, string> = {
     "                Session-only; never changes your saved defaults. Git only.",
     "  --local       For PR review, prepare a local checkout for full file access (default)",
     "  --no-local    For PR review, skip the local checkout (diff only)",
+    "  --agent-only  For PR review, send the review back to you only: the page offers no",
+    "                way to post it to the pull request, and the server refuses to post it",
     "  --patch-file  Display a static unified diff from a file, or use - for stdin",
     "  --no-git-remote-check",
     "                Never contact the git remote this session: no ls-remote for the",
@@ -1330,9 +1332,14 @@ export const SUBCOMMAND_HELP: Record<string, string> = {
   "setup-goal": [
     "Usage:",
     "  plannotator setup-goal <interview|facts> <bundle.json | -> [--json]",
+    "  plannotator setup-goal dir <slug>",
     "",
     "Open the goal-setup question (interview) or facts-acceptance UI for /goal workflows.",
     "Pass '-' to read the bundle JSON from stdin.",
+    "",
+    "'dir' creates the goal folder <goals root>/<slug> and prints its absolute path.",
+    "The goals root is $PLANNOTATOR_GOALS_DIR, else 'goalsDir' in config.json, else",
+    "'goals'. A relative root resolves against the working directory; '~' is home.",
     "",
     "Options:",
     "  --json        Emit compact JSON instead of pretty-printed output",

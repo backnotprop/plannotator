@@ -175,6 +175,22 @@ test("1. /side in Laptop's thread, from Studio's window: the side chat answers, 
   expect(errors).toEqual([]);
 });
 
+test("1b. Side in the selection bar of Laptop's thread, from Studio's window, asks Laptop's agent", async () => {
+  const again = await context.newPage();
+  again.on('pageerror', (error) => errors.push(error.message));
+  await again.goto(`${studio.url}#thread=${thread}`);
+  const words = again.locator('section.ib-pane .ib-body p').first();
+  const side = again.locator('.annotation-toolbar [data-annotation-side]');
+  await expect(async () => {
+    await words.click({ clickCount: 3 });
+    await expect(side).toBeVisible({ timeout: 1_000 });
+  }).toPass({ timeout: 20_000 });
+  await side.click();
+  await expect(again.locator('[data-chat-window] textarea')).toBeVisible({ timeout: 10_000 });
+  await again.close();
+  expect(errors).toEqual([]);
+});
+
 test("2. Laptop's own window shows the same chat", async () => {
   const there = await context.newPage();
   there.on('pageerror', (error) => errors.push(error.message));

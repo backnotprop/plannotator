@@ -14,8 +14,8 @@
  * block; the pinned block itself changing ends its pin, as a deleted file's.
  *
  * The scan follows the block parser's top level (packages/core/markdown-blocks.ts):
- * a fence inside a quote, a `:::` directive, a raw HTML block, display math or
- * a table is not a block of the message. Pure.
+ * a fence inside a quote, a `:::` directive, a raw HTML block, a comment, display
+ * math or a table is not a block of the message. Pure.
  */
 
 import {
@@ -23,6 +23,7 @@ import {
   codeFenceCloseIndex,
   directiveCloseIndex,
   htmlBlockEndAt,
+  htmlCommentEndAt,
   scanDisplayMath,
   type TagCloseIndex,
 } from "./markdown-structure";
@@ -161,6 +162,9 @@ const SCANNED_MAX = 400;
 const NONE: readonly InboxHtmlBlock[] = Object.freeze([]);
 const HTML_FENCE_HINT = /```[ \t]*html/i;
 
+/** False when the text has no html block for certain (`inboxMessageHtmlBlocks` is empty). */
+export const mayHoldInboxHtmlBlock = (body: string): boolean => body.includes("```") && HTML_FENCE_HINT.test(body);
+
 /** A message text's live html blocks in text order, each source once (its first place). */
 export function inboxMessageHtmlBlocks(body: string): readonly InboxHtmlBlock[] {
   // One pass, no allocation: a text with no html fence (nearly all of them) is never scanned or cached.
@@ -180,6 +184,11 @@ function scan(body: string): readonly InboxHtmlBlock[] {
   const closeCache = new Map<string, TagCloseIndex>();
   let index = 0;
   for (let i = 0; i < lines.length; i++) {
+    const commentEnd = htmlCommentEndAt(lines, i);
+    if (commentEnd > i) {
+      i = commentEnd;
+      continue;
+    }
     const trimmed = lines[i]!.trim();
     if (trimmed.startsWith(">")) {
       // A quote's run: a fence inside it is the quote's.

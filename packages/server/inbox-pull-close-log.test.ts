@@ -18,6 +18,8 @@ import { startInboxServer } from "./inbox";
 import { flushInboxDebugLogs } from "./inbox-debug-log";
 import { PULL_CLOSES_FILE } from "./inbox-pull-closes";
 import { waitFor } from "../../tests/helpers/inbox-world";
+import { realProcessTimeout } from "../../tests/helpers/real-process-timeout";
+realProcessTimeout();
 
 type Json = Record<string, any>;
 const REPO = "northwind/web-app";

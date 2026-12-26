@@ -133,7 +133,7 @@ function seven(options: { lookAt?: number } = {}): InboxThread {
     message('msg_P1', PERSON, 5, `Answered 2 questions.\n\nPagefind is fine. Keep the blog out for now.\n\n${ANSWERS_SECTION}`),
     message('msg_A2', AGENT, 7, ONE_OPEN, {
       questions: [sentAs(shortcut!, ['/ and Cmd K'], 'msg_P2')],
-      attachments: [{ id: 'att_1', path: '/work/docs-site/plan.md', named_path: null, kind: 'markdown', sent_sha256: '0'.repeat(64), size: 10, sent_at: '2026-10-10T12:00:00.000Z', sent_mtime: '2026-10-10T12:00:00.000Z' } as never],
+      attachments: [{ id: 'att_1', path: '/work/docs-site/plan.md', named_path: null, name: 'plan.md', kind: 'markdown', sent_sha256: '0'.repeat(64), size: 10, sent_at: '2026-10-10T12:00:00.000Z', sent_mtime: '2026-10-10T12:00:00.000Z' }],
     }),
     message('msg_P2', PERSON, 9, 'Answered 1 question. The plan is close. Two notes on the file.', { sent_annotations: 2 }),
     message('msg_A3', AGENT, 11, 'Both notes are in: **results** show the [section path](https://example.com). Ready for a read.'),
@@ -985,6 +985,28 @@ function drivenResizeObserver() {
   });
   return (target: Element) => act(() => observers.filter((o) => o.live && o.observed.includes(target)).forEach((o) => o.callback([], {} as ResizeObserver)));
 }
+
+test.skipIf(!hasDom)('Expand all on a long thread opens 20 at a time, from the message in view on; a line pressed meanwhile opens at once; Fold all stops it', async () => {
+  const el = await render(longThread(120));
+  const press = () => act(() => el.querySelector<HTMLButtonElement>('[data-expand-all]')!.click());
+  const opened = () => shown(el).filter((row) => row.endsWith(':open'));
+  press();
+  expect(opened()).toEqual([...range(0, 19).map((i) => `${L(i)}:open`), `${L(119)}:open`]);
+  // Folded lines wait as lines, the rest is not drawn, and no fold row counts down over it.
+  expect(shown(el)).toContain(`${L(118)}:line`);
+  expect(el.querySelector('[data-middle-fold]')).toBeNull();
+  // A line pressed while it waits opens then, not in its turn.
+  act(() => article(el, L(118))!.querySelector<HTMLElement>('[data-fold-head]')!.click());
+  expect(shown(el)).toContain(`${L(118)}:open`);
+  // Pressed again half way: back to lines, and nothing opens after it.
+  press();
+  await waitInAct(300);
+  expect(opened()).toEqual([`${L(119)}:open`]);
+  press();
+  const end = Date.now() + 5_000;
+  while (opened().length < 120 && Date.now() < end) await waitInAct(20);
+  expect(shown(el)).toEqual(range(0, 119).map((i) => `${L(i)}:open`));
+});
 
 test.skipIf(!hasDom)('a long fold opens 20 at a time, the 20 just above the newer messages; focus on the nearest of them, a screen reader hears the count; Show all opens the rest', async () => {
   const el = await render(longThread());

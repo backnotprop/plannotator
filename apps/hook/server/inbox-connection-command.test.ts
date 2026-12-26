@@ -137,6 +137,33 @@ test("a Hermes session's message is signed as that session, and the person's rep
   expect(await done).toBe(0);
 });
 
+test("the model and context a Hermes session says it runs on are its own in the agents list, and one it stops saying goes", async () => {
+  const w = await world();
+  const pipe = new Pipe();
+  const done = run(w.dataDir, pipe);
+  await pipe.next("ready");
+  pipe.send({ type: "open", session: "ses_facts", cwd: w.project });
+  const agent = async () => {
+    const { agents } = (await (await fetch(`http://127.0.0.1:${w.server.port}/api/inbox/threads`)).json()) as { agents: { agents: { session: string; model?: string; context?: number }[] }[] };
+    return agents.flatMap((group) => group.agents).find((one) => one.session === "ses_facts");
+  };
+  const until = async (model: string, context?: number) => {
+    let last: Awaited<ReturnType<typeof agent>>;
+    for (let waited = 0; waited < 40_000; waited += 100) {
+      last = await agent();
+      if (last?.model === model && last.context === context) return;
+      await Bun.sleep(100);
+    }
+    throw new Error(`still ${JSON.stringify(last)}`);
+  };
+  pipe.send({ type: "facts", session: "ses_facts", model: "deepseek/deepseek-v4", context: 41 });
+  await until("deepseek/deepseek-v4", 41);
+  pipe.send({ type: "facts", session: "ses_facts", model: "kimi-k3" });
+  await until("kimi-k3");
+  pipe.close();
+  expect(await done).toBe(0);
+}, 90_000);
+
 test("the switch in Settings → Agents reaches a running connection, and while it is off no session is opened", async () => {
   const w = await world();
   const pipe = new Pipe();
@@ -163,6 +190,30 @@ test("--no-wake: the tool does not promise a wake and a session is never opened"
   await Bun.sleep(300);
   const live = (await (await fetch(`http://127.0.0.1:${w.server.port}/api/inbox/sessions`)).json()) as { projects: { sessions: { session: string }[] }[] };
   expect(live.projects.flatMap((group) => group.sessions).some((s) => s.session === "ses_x")).toBe(false);
+  pipe.close();
+  expect(await done).toBe(0);
+});
+
+test("a reply the host refused stays the person's to send again after the next one is delivered", async () => {
+  const w = await world();
+  const pipe = new Pipe();
+  const done = run(w.dataDir, pipe, ["--host", "amp", "--plugin-version", "0.1.0"]);
+  await pipe.next("ready");
+  pipe.send({ type: "open", session: "ses_owner1", cwd: w.project });
+  pipe.send({ type: "call", id: 1, session: "ses_owner1", cwd: w.project, wakes: true, input: { action: "send_message", body: "Ship it?" } });
+  const messageId = /"message_id":"([^"]+)"/.exec(String((await pipe.next("result")).text))![1]!;
+  pipe.send({ type: "state", session: "ses_owner1", busy: false });
+  const first = await reply(w.server, messageId, "FIRST");
+  expect((await pipe.next("deliver")).id).toBe(first);
+  pipe.send({ type: "failed", session: "ses_owner1", id: first, why: "not now" });
+  await Bun.sleep(200);
+  const second = await reply(w.server, messageId, "SECOND");
+  expect((await pipe.next("deliver")).id).toBe(second);
+  pipe.send({ type: "delivered", session: "ses_owner1", id: second });
+  for (let waited = 0; waited < 4_000 && !w.server.store.message(second)?.delivery; waited += 50) await Bun.sleep(50);
+  expect(w.server.store.pendingReplies("ses_owner1").map((m) => m.id)).toEqual([first]);
+  await Bun.sleep(400);
+  expect(pipe.out.filter((event) => event.type === "deliver")).toEqual([]);
   pipe.close();
   expect(await done).toBe(0);
 });

@@ -291,9 +291,9 @@ test.skipIf(!hasDom)('the pointer in the sidebar: each mark leans toward it with
   motion.agentMotionOptions.fidgets = false;
   // Slow enough that a busy machine still sees them on the way.
   motion.agentMotionOptions.clock = 2;
-  const [claude, codex, plain] = handSidebar(['claude', 'codex', null]) as [HTMLElement, HTMLElement, HTMLElement];
+  const [claude, opencode, plain] = handSidebar(['claude', 'opencode', null]) as [HTMLElement, HTMLElement, HTMLElement];
   expect(motion.agentPointerActivity().listening).toBe(true);
-  expect(atRest(codex)).toBe(true);
+  expect(atRest(opencode)).toBe(true);
   // Below and to the right of all three, inside the sidebar.
   pointerTo(200, 600);
   const seen: ReturnType<typeof lean>[] = [];
@@ -302,7 +302,7 @@ test.skipIf(!hasDom)('the pointer in the sidebar: each mark leans toward it with
     await wait(8);
     // The pointer stirs, so it is never taken for still.
     if (i % 20 === 19) pointerTo(200 + (i % 3), 600);
-    const now = [lean(claude), lean(codex), lean(plain)];
+    const now = [lean(claude), lean(opencode), lean(plain)];
     seen.push(...now);
     // On the way there they are not at the same place: each has its own lag.
     const flying = (y: number) => y > 0.1 && y < 1.3;
@@ -319,18 +319,18 @@ test.skipIf(!hasDom)('the pointer in the sidebar: each mark leans toward it with
   // Arrived (the pointer stirs, so it is not taken for still): toward it (right and down), by a pixel or so, the body
   // turned a little that way.
   pointerTo(201, 600);
-  await until(() => lean(codex).body.y > 1.2 && lean(claude).body.y > 1.2, 'the marks to arrive');
-  const there = lean(codex);
+  await until(() => lean(opencode).body.y > 1.2 && lean(claude).body.y > 1.2, 'the marks to arrive');
+  const there = lean(opencode);
   expect(there.body.x).toBeGreaterThan(0.3);
   expect(there.body.turn).toBeGreaterThan(0.5);
   expect(there.eyes.y).toBeGreaterThan(1);
   // The star turns anyway: it shifts and does not lean.
   expect(lean(claude).body.turn).toBe(0);
   // Its own life goes on under the lean: nothing was stopped for it.
-  expect(loops(codex).length).toBeGreaterThan(0);
+  expect(loops(opencode).length).toBeGreaterThan(0);
   // Right over a mark it looks straight ahead, while its neighbour looks up at the pointer.
   pointerTo(17 + 12, 100 + 36 + 12);
-  await until(() => lean(plain).body.y < -0.4 && Math.hypot(lean(codex).body.x, lean(codex).body.y) < 0.05, 'codex to look straight, its neighbour up');
+  await until(() => lean(plain).body.y < -0.4 && Math.hypot(lean(opencode).body.x, lean(opencode).body.y) < 0.05, 'opencode to look straight, its neighbour up');
   // Settled, no frame is left running.
   await until(() => !motion.agentPointerActivity().frame, 'the frames to stop');
 });
@@ -414,6 +414,52 @@ test.skipIf(!hasDom)('returning to a tab resumes the same loops, except under an
     if (original) Object.defineProperty(document, 'hidden', original);
     else Reflect.deleteProperty(document, 'hidden');
     document.dispatchEvent(new Event('visibilitychange'));
+  }
+});
+
+test.skipIf(!hasDom)('the window losing the front rests the icons but not a mark that says something, and focus inside the page is not away', () => {
+  motion.agentMotionOptions.fidgets = false;
+  const hasFocus = document.hasFocus;
+  const front = (type: 'blur' | 'focus', focused: boolean) => {
+    document.hasFocus = () => focused;
+    window.dispatchEvent(new Event(type));
+  };
+  const ring = document.createElement('i');
+  let ringOff = false;
+  const unwatch = motion.watchMarkMotion(ring, (off) => void (ringOff = off));
+  try {
+    const [icon] = handSidebar(['pi']) as [HTMLElement];
+    const initial = loops(icon);
+    expect(initial.length).toBeGreaterThan(0);
+    // Focus went into a file's iframe: the window is still in front.
+    front('blur', true);
+    expect(running(icon).length).toBeGreaterThan(0);
+    front('blur', false);
+    expect(running(icon)).toEqual([]);
+    expect(motion.agentPointerActivity()).toMatchObject({ listening: false });
+    expect(ringOff).toBe(false);
+    // One that arrives meanwhile rests too, and coming back plays the same loops on.
+    const [arrived] = handSidebar(['pi']) as [HTMLElement];
+    expect(running(arrived)).toEqual([]);
+    motion.setAgentFaceArt(Object.fromEntries(motion.AGENT_FACES.filter((f) => f !== 'agent').map((f) => [f, '<img class="am-art" alt="">'])) as Parameters<typeof motion.setAgentFaceArt>[0]);
+    // A face changed meanwhile shows at once: a paused swap would leave the old one up until the person is back.
+    const shown = (el: HTMLElement) => [...el.querySelectorAll<HTMLElement>('.am-card > .am-face')].filter((f) => !f.hidden).length;
+    motion.showAgentFace(arrived, 'glass');
+    expect(arrived.dataset.face).toBe('glass');
+    expect(shown(arrived)).toBe(1);
+    front('focus', true);
+    // One under way as the window loses the front plays to its end, never stopped half turned.
+    motion.showAgentFace(arrived, 'agent');
+    expect(shown(arrived)).toBe(2);
+    front('blur', false);
+    expect(running(arrived).some((an) => an.options.iterations !== Infinity)).toBe(true);
+    front('focus', true);
+    expect(loops(icon)[0]).toBe(initial[0]);
+    expect(running(icon).length).toBeGreaterThan(0);
+    expect(running(arrived).length).toBeGreaterThan(0);
+  } finally {
+    unwatch();
+    document.hasFocus = hasFocus;
   }
 });
 

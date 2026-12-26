@@ -11,6 +11,8 @@ import { join } from "node:path";
 import { INBOX_BRIDGE_EVENT_PATH, INBOX_BRIDGE_POLL_PATH } from "@plannotator/shared/inbox/connection";
 import { FAKE, fakeLaunchHost } from "../../tests/helpers/fake-launch-host";
 import { startInboxServer } from "./inbox";
+import { realProcessTimeout } from "../../tests/helpers/real-process-timeout";
+realProcessTimeout();
 
 const cleanup: (() => void | Promise<void>)[] = [];
 afterEach(async () => {

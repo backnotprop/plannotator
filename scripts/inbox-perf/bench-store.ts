@@ -319,6 +319,26 @@ async function main(): Promise<void> {
     store.sendMessage({ project_id: store.message(long)!.project_id, author: { kind: "agent", host: agent.host, session: agent.session, name: null }, body: `Perf append ${++k}.`, reply_to: long, idempotency_key: `perf-append-${k}` });
     return store.listRows();
   });
+  let ranked = 0;
+  for (const id of store.threadIds()) {
+    if (ranked === 100) break;
+    try {
+      store.rankPriority(id, { why: "The release waits on this", urgency: "high" });
+      ranked++;
+    } catch {
+      // Nothing waits there.
+    }
+  }
+  const { cache } = store.kept();
+  let readBefore = 0;
+  time("priorityRanking (after an unrelated message, every thread out of memory)", runs, () => store.priorityRanking(), {
+    before: () => {
+      store.sendMessage({ project_id: store.message(long)!.project_id, author: { kind: "agent", host: agent.host, session: agent.session, name: null }, body: `Perf append ${++k}.`, reply_to: long, idempotency_key: `perf-ranked-${k}` });
+      store.sweepThreads({ pressure: true });
+      readBefore = cache.stats().reads;
+    },
+    note: (rows) => ({ ranked: (rows as unknown[]).length, threadReads: cache.stats().reads - readBefore }),
+  });
   time("markSeen (one thread)", runs, () => store.markSeen(sample));
   time("diskUsage", Math.min(runs, 5), () => store.diskUsage());
   // A deletion rewrites the project's files whole and reloads the store (store-log/jsonl-log.ts).

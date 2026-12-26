@@ -20,11 +20,12 @@ import { pageAttentive } from '../idleClock';
 import { pollWhileShown } from '../data/shownPoll';
 import { Icon } from '../icons';
 import { Tip } from '../components/Tip';
-import { presenceClass, stepsButtonList, stepsName, type StepsAnsweredSince } from './model';
+import { presenceClass, stepsButtonList, stepsName, stepsUnderWay, type StepsAnsweredSince } from './model';
 import { shimmerSpread, stepsEdgeLine, type EdgeMark } from './edgeLine';
 import { StepGlyph } from '@plannotator/ui/components/inbox-thread/StepsMarks';
 import { StepsLists, type StepsFolds } from './StepsList';
 import { ChatSteps } from '../parts/ChatWork';
+import { KeepHeight } from '../parts/RunSteps';
 import { ListCheckGlyph } from '../threadPane/ListCheckGlyph';
 
 export interface StepsButtonProps {
@@ -33,6 +34,8 @@ export interface StepsButtonProps {
     description: string;
     /** A coordinator's chat: now and before, with the checklist between them. */
     panel?: (list: React.ReactNode) => React.ReactNode;
+    /** The panel opened or closed. */
+    onOpen?: (open: boolean) => void;
   };
   /** A coordinator's chat: it opens the plain-words panel (parts/ChatWork.tsx), over the line on a phone too. */
   chat?: boolean;
@@ -57,6 +60,8 @@ export interface StepsButtonProps {
   messages?: readonly Pick<InboxMessageWire, 'author' | 'created_at'>[];
   /** Its subagents (parts/SubagentWords.tsx): what one does now, after the step and quieter; who they are, under the steps. */
   also?: { words: React.ReactNode; said: string; panel: React.ReactNode } | null;
+  /** What stands here while it draws nothing: outside a chat, lists that are all over (`stepsUnderWay`). */
+  otherwise?: React.ReactNode;
 }
 
 /** When a session last wrote in the thread, or null. */
@@ -93,8 +98,15 @@ function watchShimmer(name: HTMLSpanElement | null) {
   };
 }
 
-export function StepsButton({ work, chat = false, lists, phone, onWaiting, boardCard: cardOf = null, answeredSince, onPane = null, messages, also = null }: StepsButtonProps) {
+export function StepsButton({ work, chat = false, lists, phone, onWaiting, boardCard: cardOf = null, answeredSince, onPane = null, messages, also = null, otherwise = null }: StepsButtonProps) {
   const [open, setOpen] = useState(false);
+  const show = (next: boolean) => {
+    setOpen(next);
+    work?.onOpen?.(next);
+  };
+  // Outside a chat only a checklist under way shows; one that ends while the person reads it stays until they close it.
+  const underWay = lists.filter(stepsUnderWay);
+  const first = stepsButtonList(chat || (open && !underWay.length) ? lists : underWay, answeredSince);
   const panel = useRef<HTMLDivElement>(null);
   // An ended list the person opened stays open when the popover closes and opens again, while the thread is open.
   const [folds, setFolds] = useState<StepsFolds>({});
@@ -126,8 +138,7 @@ export function StepsButton({ work, chat = false, lists, phone, onWaiting, board
     const observer = new ResizeObserver(() => fitRef.current());
     observer.observe(buttons);
     return () => observer.disconnect();
-  }, [lists.length > 0]);
-  const first = stepsButtonList(lists, answeredSince);
+  }, [!!first]);
   // The line gone (with the checklist, or no list to show): nothing else clears the marks its fit left on the row.
   useLayoutEffect(() => {
     const buttons = trigger.current?.closest<HTMLElement>('[data-foot-buttons]');
@@ -141,7 +152,7 @@ export function StepsButton({ work, chat = false, lists, phone, onWaiting, board
   // at once when it is shown again; none at all when the line has no time.
   const [, setTick] = useState(0);
   useEffect(() => (ticks ? pollWhileShown(() => setTick((n) => n + 1), 60_000) : undefined), [ticks]);
-  if (!first || !line) return null;
+  if (!first || !line) return otherwise;
   // The icon sits in the first list's head, so it opens that list's session's card (#3113).
   const boardCard = cardOf?.(lists[0]!.agent.session ?? null) ?? null;
   // Another session's list too: "+1" says it is there (the panel shows them all).
@@ -156,7 +167,7 @@ export function StepsButton({ work, chat = false, lists, phone, onWaiting, board
     return go
       ? () => {
           jumped.current = true;
-          setOpen(false);
+          show(false);
           go();
         }
       : null;
@@ -168,7 +179,7 @@ export function StepsButton({ work, chat = false, lists, phone, onWaiting, board
       onOpenChangeComplete={(shown) => trigger.current?.toggleAttribute('data-steps-settled', shown)}
       onOpenChange={(next) => {
         if (next) jumped.current = false;
-        setOpen(next);
+        show(next);
       }}
     >
       <span className={work ? "ib-work-edge" : "ib-st-edge"} data-steps-line="">
@@ -235,6 +246,7 @@ export function StepsButton({ work, chat = false, lists, phone, onWaiting, board
         {chat ? (
           <Popover.Positioner className="ib-cw-pos" side="top" align={work ? 'start' : 'end'} alignOffset={work ? -10 : 0} sideOffset={8} collisionPadding={12}>
             <Popover.Popup className="ib-cwpop" aria-label={stepsName(agentName(first.agent), first)} data-steps-panel="" ref={panel} initialFocus={panel} finalFocus={() => (jumped.current ? false : (trigger.current ?? true))}>
+              <KeepHeight />
               {(work?.panel ?? ((list) => list))(<ChatSteps lists={lists} onWaiting={waitingFor} answeredSince={answeredSince} />)}
             </Popover.Popup>
           </Popover.Positioner>
@@ -263,7 +275,7 @@ export function StepsButton({ work, chat = false, lists, phone, onWaiting, board
                           onClick={() => {
                             // The Board takes the page: focus goes to the opened card, not back to this button.
                             jumped.current = true;
-                            setOpen(false);
+                            show(false);
                             boardCard.onOpen();
                           }}
                         >
@@ -281,7 +293,7 @@ export function StepsButton({ work, chat = false, lists, phone, onWaiting, board
                           onClick={() => {
                             // Focus goes into the pane, not back to this button.
                             jumped.current = true;
-                            setOpen(false);
+                            show(false);
                             onPane();
                           }}
                         >

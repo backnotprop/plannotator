@@ -27,7 +27,7 @@
  *   the menu's type-ahead, are as they always were. The menu keeps one width while a section has a field.
  * - Nothing matches: `ListFilterEmpty` in the list's body, "No threads match" and Clear filters.
  *
- * No shortcut of its own.
+ * ⌘F / Ctrl+F in the list opens Filter by typing's field without the menu (shortcuts/findKey.ts).
  */
 import { memo, useCallback, useEffect, useMemo, useRef, useState, type RefObject } from 'react';
 import { flushSync } from 'react-dom';
@@ -50,11 +50,22 @@ import { TITLE_FILTER_LABEL, filterRowsByTitle } from '../listTitleFilter';
 import { openTitleFilter, useTitleFilterTextWhen } from '../listTitleFilterStore';
 import { noteTravelFrom } from './titleFilterMotion';
 import { monthDay } from '../format';
+import { useShortcutScope } from '@plannotator/ui/shortcuts';
+import { findKeyIs, useFindKeyPanes } from '../shortcuts/findKey';
+import { inboxListShortcuts } from '../shortcuts/list.shortcuts';
 import { FilterMenuRows, rowKeyToField, type FilterSection } from './ListFilterSections';
-import { LIST_VIEWS, anyViewOn, switchListView, useViewsOn, type ListViewKey } from '../listViewSwitch';
+import { LIST_VIEWS, PRIORITY_LABEL, anyViewOn, switchListView, useViewsOn, type ListViewKey, VIEW_CHIPS_LABEL, setViewChipsShown, useViewChipsShown } from '../listViewSwitch';
 import { ViewPeekMenu } from './ViewPeekMenu';
 import { focusVisible, useViewPeek } from './useViewPeek';
 export { useTitleFilterList } from './TitleFilter';
+
+const titleFieldNear = (el: Element | null) => el?.closest('.ib-listcol')?.querySelector<HTMLInputElement>('[data-title-filter-input]') ?? null;
+/** Shows Filter by typing's field in the list `el` is in, and gives it the focus. */
+function openTitleField(el: Element | null, place: string) {
+  const list = el?.closest('.ib-listcol')?.querySelector<HTMLElement>('.ib-lbody');
+  flushSync(() => openTitleFilter(list?.scrollTop ?? 0, place));
+  titleFieldNear(el)?.focus({ preventScroll: true });
+}
 export { ListViewSaid } from './ListViewSaid';
 export { ViewSwitchBar } from './ViewSwitchBar';
 import {
@@ -161,7 +172,7 @@ export const ListFilterButton = memo(function ListFilterButton({ source, phone }
   // Filter by typing's row: the menu closes and the field takes focus. Drawn and focused inside the click, so a phone
   // raises its keyboard; the menu's close then gives focus to the field, not back to the funnel.
   const toField = useRef(false);
-  const fieldOf = () => trigger.current?.closest('.ib-listcol')?.querySelector<HTMLInputElement>('[data-title-filter-input]') ?? null;
+  const fieldOf = () => titleFieldNear(trigger.current);
   const openField = () => {
     toField.current = true;
     // The row flies to the field's place (titleFilterMotion.ts), from the menu or from a phone's sheet.
@@ -169,10 +180,18 @@ export const ListFilterButton = memo(function ListFilterButton({ source, phone }
     noteTravelFrom(row);
     if (row) row.style.visibility = 'hidden';
     setOpen(false);
-    const list = trigger.current?.closest('.ib-listcol')?.querySelector<HTMLElement>('.ib-lbody');
-    flushSync(() => openTitleFilter(list?.scrollTop ?? 0, source.place ?? ''));
-    fieldOf()?.focus({ preventScroll: true });
+    openTitleField(trigger.current, source.place ?? '');
   };
+  useFindKeyPanes();
+  useShortcutScope({
+    scope: inboxListShortcuts,
+    handlers: {
+      filter: {
+        when: (event) => findKeyIs(event, trigger.current?.closest('.ib-listcol')),
+        handle: () => openTitleField(trigger.current, source.place ?? ''),
+      },
+    },
+  });
   const finalFocus = useCallback(() => {
     if (!toField.current) return true;
     toField.current = false;
@@ -187,6 +206,7 @@ export const ListFilterButton = memo(function ListFilterButton({ source, phone }
   const picked = pickCount(filter);
   const count = picked - (filter.notSeen ? 1 : 0);
   const views = useViewsOn(source);
+  const chipsShown = useViewChipsShown();
   // The funnel's hover list (ViewPeekMenu.tsx): a mouse on a desktop; never over the whole menu or its range panel.
   const peek = useViewPeek(!phone, open || rangeOpen);
   const switchTo = (key: ListViewKey) => () => switchListView(key, source, views);
@@ -220,7 +240,7 @@ export const ListFilterButton = memo(function ListFilterButton({ source, phone }
   const showAgents = agents.length > 1;
   const set = (next: Partial<ListFilter>) => onChange({ ...source.filter, ...next });
   // The view on says so in the funnel's name, as its accent colour shows it ("Filter, Not seen on, 2 active").
-  const viewOn = LIST_VIEWS.find((v) => views[v.key])?.label;
+  const viewOn = LIST_VIEWS.find((v) => views[v.key])?.label ?? (views.priority ? PRIORITY_LABEL : undefined);
   const said = [viewOn && `${viewOn} on`, count > 0 && `${count} active`].filter(Boolean);
   const name = ['Filter', ...said].join(', ');
 
@@ -251,6 +271,7 @@ export const ListFilterButton = memo(function ListFilterButton({ source, phone }
         { key: 'notSeen', label: 'Not seen', on: views.notSeen, count: unseen, closes: true, onToggle: switchTo('notSeen'), mark: <Icon name="envelope" />, data: { 'data-list-filter-not-seen': '' } },
         { key: 'recent', label: 'Recent activity', on: views.recent, count: null, closes: true, onToggle: switchTo('recent'), mark: <Icon name="clickHere" />, data: { 'data-list-filter-recent': '' } },
         { key: 'sent', label: 'Last sent', on: views.sent, count: null, closes: true, onToggle: switchTo('sent'), mark: <Icon name="send" />, data: { 'data-list-filter-sent': '' } },
+        { key: 'priority', label: PRIORITY_LABEL, on: views.priority, count: null, closes: true, onToggle: switchTo('priority'), mark: <Icon name="toTop" />, data: { 'data-list-filter-priority': '' } },
       ],
     },
     {
@@ -368,6 +389,12 @@ export const ListFilterButton = memo(function ListFilterButton({ source, phone }
           }))
         : [],
     },
+    {
+      // The chips above the list (ViewSwitchBar.tsx): ticked while shown.
+      id: 'chips',
+      title: null,
+      rows: [{ key: 'chips', label: VIEW_CHIPS_LABEL, on: chipsShown, count: null, onToggle: () => setViewChipsShown(!chipsShown), mark: <Icon name="eye" />, data: { 'data-list-filter-chips': '' } }],
+    },
   ];
 
   // The sections drawn long (their own field and scroll); fixed while the menu is open, so a list that changes under
@@ -475,8 +502,9 @@ function FilterMenu({
  * list all but the Tag picks: they stepped aside there and come back on Inbox.
  */
 export function clearedFrom(filter: ListFilter, scoped: boolean, tagScoped = false): ListFilter {
-  if (!scoped && !tagScoped) return NO_LIST_FILTER;
-  return { ...NO_LIST_FILTER, ...(scoped ? { projects: filter.projects } : {}), ...(tagScoped ? { tags: filter.tags } : {}) };
+  const kept = filter.priority ? { ...NO_LIST_FILTER, priority: true, viewIn: filter.viewIn } : NO_LIST_FILTER;
+  if (!scoped && !tagScoped) return kept;
+  return { ...kept, ...(scoped ? { projects: filter.projects } : {}), ...(tagScoped ? { tags: filter.tags } : {}) };
 }
 
 function RangePanel({
@@ -563,6 +591,15 @@ export function ListFilterEmpty({ onClear }: { onClear: () => void }) {
       >
         Clear filters
       </button>
+    </div>
+  );
+}
+
+/** Priority with nothing in it. */
+export function PriorityViewEmpty() {
+  return (
+    <div className="ib-empty-list" data-priority-view-empty="">
+      Nothing in Priority. Add a thread from its menu.
     </div>
   );
 }

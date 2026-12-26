@@ -8,7 +8,7 @@
  * thread (`sendTargetsOf`); what is not answered stays open.
  */
 import type { InboxDecision, InboxListRow, InboxMessageWire, InboxQuestion, InboxThread } from '@plannotator/core/inbox-types';
-import { readInboxQuestionKind, inboxAgentName } from '@plannotator/core/inbox-types';
+import { readInboxQuestionKind, inboxAgentName, isAgentAuthor } from '@plannotator/core/inbox-types';
 import { isInboxPermissionSession } from '@plannotator/core/inbox-permission';
 import type { QuestionAnswer } from '@plannotator/core/question-block';
 import { INBOX_STOPPED_REPLY_TEXT } from '@plannotator/core/inbox-delivery-line';
@@ -59,10 +59,32 @@ export interface DecisionWatch {
   /** The reads sent and the newest one applied (keptRead.ts): an answer older than the one applied is dropped. */
   sent?: number;
   applied?: number;
+  /** Fresh reads on their way, and whether the last one failed or was behind (keptRead.ts). */
+  freshOut: number;
+  freshOwed: boolean;
+  /** The newest read that failed or was behind. */
+  failed: number;
+  /** The key a thread's row has now (`decideKeyOf`); null: no row here, so only a record says its decisions moved. */
+  keyOf?: (threadId: string) => string | null;
+  /** The key each thread had as the last read of its decisions went out. */
+  readAt: Map<string, string | null>;
+  /** Told as each read ends: not `whole` when it failed or had only what a linked computer last gave, so it is owed again. */
+  ended?: (whole: boolean) => void;
+}
+
+/** A decisions read that failed or was behind goes again after this, twice as long each time up to the most. */
+export const DECISIONS_RETRY_MS = 5_000;
+export const DECISIONS_RETRY_MOST_MS = 60_000;
+
+/** Moves only when a decision of the thread does (`decide_key`), "" with none. An older linked computer's row: with any news of an asking thread. */
+export function decideKeyOf(row: Pick<InboxListRow, 'decide_key' | 'questions' | 'last_at'>): string {
+  if (row.decide_key !== undefined) return row.decide_key;
+  const { open, picked, staged } = row.questions;
+  return open || picked || staged ? [row.last_at, open, picked, staged].join('/') : '';
 }
 
 export function newDecisionWatch(): DecisionWatch {
-  return { on: false, threads: new Set(), workers: new Map(), counts: new Map(), readFor: new Set() };
+  return { on: false, threads: new Set(), workers: new Map(), counts: new Map(), readFor: new Set(), readAt: new Map(), freshOut: 0, freshOwed: false, failed: 0 };
 }
 
 /**
@@ -102,7 +124,7 @@ export function groupKeyOf(decision: Pick<InboxDecision, 'session' | 'thread'>):
 
 /** An agent message's session key, as the projection writes it (`s:<host>\0<session>`, or `m:<message id>`). */
 export function sessionKeyOfMessage(message: InboxMessageWire): string {
-  if (message.author.kind !== 'agent' || !message.author.session) return `m:${message.id}`;
+  if (!isAgentAuthor(message.author) || !message.author.session) return `m:${message.id}`;
   return `s:${message.author.host ?? ''}\u0000${message.author.session}`;
 }
 
@@ -329,8 +351,9 @@ export type GroupSend =
   /**
    * `sent` of `of`: a group whose replies (one per message) went in part, the rest not. `changed`: refused because a
    * question changed after the window read it; its Try again shows that question again (questionChanged.ts).
+   * `why`: said in place of "Not sent" (a comment of its own was not saved).
    */
-  | { kind: 'failed'; error: string; sent?: number; of?: number; changed?: boolean };
+  | { kind: 'failed'; error: string; sent?: number; of?: number; changed?: boolean; why?: string };
 
 /**
  * Whether a batch of records can have changed the decisions a window draws: it touched a thread whose decisions are
@@ -342,7 +365,8 @@ export function batchTouches(records: { any: boolean; threads: ReadonlySet<strin
 }
 
 /** What a failed Send's chip says: "Not sent", or how much went when part of it did. */
-export function failedWords(send: { sent?: number; of?: number }): string {
+export function failedWords(send: { sent?: number; of?: number; why?: string }): string {
+  if (send.why) return send.why.replace(/\.$/, '');
   return send.sent && send.of ? `${send.sent} of ${send.of} replies sent` : 'Not sent';
 }
 
@@ -453,7 +477,7 @@ export function answerWords(answer: QuestionAnswer | null): string {
   const parts = answer.selected.map(plainLabel);
   if (answer.other?.trim()) parts.push(answer.other.trim());
   if (answer.text?.trim()) parts.push(answer.text.trim());
-  const words = parts.join(', ') || (answer.note ? 'A note' : 'No answer');
+  const words = parts.join(', ') || (answer.note ? 'A note' : 'Answered');
   return words.length > 120 ? `${words.slice(0, 119)}…` : words;
 }
 

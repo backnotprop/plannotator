@@ -1,5 +1,6 @@
 import { chmodSync, existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
+import { endsWithTest } from "./ends-with-test";
 
 export interface FakeOpenCodeLaunchState {
   version?: string;
@@ -83,7 +84,7 @@ if (args.includes("--standalone") && args.includes("api")) {
 if (args.includes("--server")) {
   log({ event: "cli", argv: args, password: process.env.OPENCODE_PASSWORD || null });
   const tick = new Int32Array(new SharedArrayBuffer(4));
-  for (;;) { Atomics.wait(tick, 0, 0, 200); if (!fs.existsSync(dir)) process.exit(0); }
+  for (;;) { Atomics.wait(tick, 0, 0, 200); if (!fs.existsSync(dir)) process.exit(0); try { process.kill(OWNER, 0); } catch { process.exit(0); } }
 }
 else if (args[0] !== "serve") { log({ event: "cli", argv: args }); process.exit(0); }
 
@@ -276,7 +277,7 @@ const server = http.createServer(async (req, res) => {
   return send(404, {});
 });
 server.listen(port, "127.0.0.1");
-// The shared server outlives the Inbox that started it, so it ends with the test instead: once the test's folder is gone.
+// The shared server outlives the Inbox that started it, so it ends with the test instead: once the test's folder is gone, or its process (endsWithTest).
 setInterval(() => { if (!fs.existsSync(dir)) process.exit(0); }, 200).unref();
 const resumed = process.env.PLANNOTATOR_INBOX_LAUNCHED_SESSION;
 if (resumed) { sessions.set(resumed, { busy: false }); void watch(resumed); }
@@ -302,7 +303,7 @@ export function installFakeOpenCodeLaunch(root: string, state: FakeOpenCodeLaunc
   const file = (name: string) => join(bin, name);
   const set = (next: FakeOpenCodeLaunchState) => writeFileSync(file("state.json"), JSON.stringify(next));
   set(state);
-  writeFileSync(file("fake-opencode-launch.cjs"), SCRIPT);
+  writeFileSync(file("fake-opencode-launch.cjs"), `const OWNER = ${process.pid};\n${endsWithTest()}${SCRIPT}`);
   writeFileSync(file("opencode2"), `#!/bin/sh\nexec "${process.execPath}" "${file("fake-opencode-launch.cjs")}" "$@"\n`);
   chmodSync(file("opencode2"), 0o755);
   const calls = (): FakeOpenCodeLaunchCall[] =>

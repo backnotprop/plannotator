@@ -13,8 +13,10 @@ import { ImageThumbnail } from './ImageThumbnail';
 import type { CodeAnnotation, ImageAttachment } from '../types';
 import { copyTextToClipboard } from '../utils/clipboard';
 import { useHighlightCopy } from '../utils/highlightCopy';
+import { alignedColumns } from '../utils/codeHighlight';
 import { findCodeLineElement, scrollCodeLineIntoView, whenCodeLineRendered, whenCodeLineScrolls } from '../utils/codeLineScroll';
 import { hashDraftScope } from '../utils/draftScopeHash';
+import { joinCommentBoxDraft, moveCommentBoxDraft, returningMark, type StoredCommentDraft } from '../utils/commentDraftStore';
 import { usePrefersReducedMotion } from '../hooks/usePrefersReducedMotion';
 
 const prefersReducedMotion = (): boolean =>
@@ -63,6 +65,10 @@ interface PendingComment {
   /** The words it opens with: a comment the host kept and put back (`reopenComment`). */
   initialText?: string;
 }
+
+/** Pierre's `--diffs-tab-size`, and the characters of padding beside a line. */
+const PIERRE_TAB_SIZE = 2;
+const PIERRE_LINE_PADDING = 2;
 
 const gutterButtonStyle: React.CSSProperties = {
   appearance: 'none',
@@ -116,6 +122,22 @@ function buildPierreCSS(mode: 'dark' | 'light', bg: string, fg: string): string 
     [data-file] { height: 100% !important; }
     [data-code] { height: 100% !important; overflow-y: auto !important; align-content: start; }
     [data-line] { cursor: pointer; }
+  `;
+}
+
+/**
+ * Pierre's file with its long lines wrapped and its grid rows whole (`alignedColumns`). In Pierre's `scroll` layout, as
+ * the server prerendered it, so the line numbers and comment cards stay in sight when a wide grid scrolls sideways.
+ */
+function wrapLinesCss(contents: string): string {
+  const columns = alignedColumns(contents, PIERRE_TAB_SIZE);
+  const width = columns > 0 ? `${columns + PIERRE_LINE_PADDING}ch` : '0px';
+  // The width sits on the grid's column: a subgrid ignores its own `min-width`. Rows as tall as their content: the box
+  // has a set height, and `auto` rows of a taller file would be squeezed to it, a comment's over the lines below.
+  return `
+    [data-file] > [data-code] { display: grid !important; grid-template-columns: var(--diffs-grid-number-column-width) minmax(${width}, 1fr) !important; grid-auto-rows: max-content; }
+    [data-code] > [data-gutter], [data-code] > [data-content] { display: grid !important; }
+    [data-line] { white-space: pre-wrap !important; overflow-wrap: anywhere; }
   `;
 }
 
@@ -573,6 +595,8 @@ const FOLD_GUTTER_CSS = `
 
 export interface CodeFileViewProps {
   filepath: string;
+  /** Which of the host's files this is: two with the same name and contents keep their unsent words apart. */
+  draftScope?: string;
   contents: string;
   line?: number;
   lineEnd?: number;
@@ -630,7 +654,7 @@ export interface CodeFileViewProps {
    * those lines, holding those words, when Pierre has drawn the first line.
    * Nothing is saved until the person saves. Absent: nothing changes.
    */
-  reopenComment?: { lineStart: number; lineEnd: number; text: string } | null;
+  reopenComment?: { lineStart: number; lineEnd: number; text: string; images?: ImageAttachment[] } | null;
   /**
    * Opt-in: an edit of a saved comment that the host kept and puts back. Each
    * new object opens that inline comment's edit box once, holding those
@@ -741,6 +765,7 @@ export interface CodeFileTokenTarget {
  */
 export const CodeFileView: React.FC<CodeFileViewProps> = ({
   filepath,
+  draftScope,
   contents,
   line,
   lineEnd,
@@ -1034,9 +1059,15 @@ export const CodeFileView: React.FC<CodeFileViewProps> = ({
     anchorEl?: HTMLElement,
     anchorRect?: DOMRect,
     initialText?: string,
+    returning?: StoredCommentDraft,
   ) => {
     const start = Math.min(range.start, range.end);
     const end = Math.max(range.start, range.end);
+    const unscoped = `code-file:${filepath}:${hashDraftScope(contents)}:${start}-${end}`;
+    const draftKey = draftScope ? `code-file:${draftScope}:${unscoped}` : unscoped;
+    // Words kept over an update from before the scope was in the key.
+    moveCommentBoxDraft(unscoped, draftKey);
+    if (returning) joinCommentBoxDraft(draftKey, returning);
     setPendingComment({
       range: { start, end },
       ...(initialText !== undefined ? { initialText } : {}),
@@ -1047,9 +1078,9 @@ export const CodeFileView: React.FC<CodeFileViewProps> = ({
       // The path alone is not the file: the Inbox passes a basename, so two
       // threads' `index.ts` would share a draft. The contents hash, taken only
       // when the composer opens, keeps one draft per file and range.
-      draftKey: `code-file:${filepath}:${hashDraftScope(contents)}:${start}-${end}`,
+      draftKey,
     });
-  }, [contents, filepath, relativePath]);
+  }, [contents, draftScope, filepath, relativePath]);
 
   // A comment put back by the host: the composer opens on its lines once the
   // first of them is drawn (each request once).
@@ -1063,7 +1094,7 @@ export const CodeFileView: React.FC<CodeFileViewProps> = ({
     const request = reopenComment;
     return whenCodeLineRendered(area, start, (lineEl) => {
       reopenedCommentRef.current = request;
-      openCommentForRange({ start, end }, undefined, lineEl.getBoundingClientRect(), request.text);
+      openCommentForRange({ start, end }, undefined, lineEl.getBoundingClientRect(), request.text, { text: request.text, images: request.images ?? [], mark: returningMark(request) });
     }, { lineCount });
   }, [reopenComment, onAddAnnotation, openCommentForRange, lineCount]);
 
@@ -1347,6 +1378,7 @@ export const CodeFilePopout: React.FC<CodeFilePopoutProps> = ({
   const displayName = basenameFromPath(filepath);
   const relativePath = normalizeBrowserPath(filepath).replace(/.*\/(?=.*\/)/, '');
   const lineCount = useMemo(() => contents.split('\n').length, [contents]);
+  const wrapCss = useMemo(() => wrapLinesCss(contents), [contents]);
 
   const handleCopy = async () => {
     if (await copyTextToClipboard(contents)) {
@@ -1438,6 +1470,8 @@ export const CodeFilePopout: React.FC<CodeFilePopoutProps> = ({
         lineEnd={lineEnd}
         revealKey={revealKey}
         prerenderedHTML={prerenderedHTML}
+        extraCss={wrapCss}
+        lineScroll="vertical"
         annotations={annotations}
         selectedAnnotationId={selectedAnnotationId}
         onAddAnnotation={onAddAnnotation}

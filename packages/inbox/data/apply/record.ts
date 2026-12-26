@@ -1,7 +1,7 @@
+import { isPersonAuthor } from '@plannotator/core/inbox-types';
 import type { InboxMessageWire, InboxQuestion } from '@plannotator/core/inbox-types';
 import type { InboxEvent, ThreadModel } from '../../api';
 import { splitMessageActions } from '../../actions';
-import { recordMovesGhost } from './ghostMembers';
 import { isInboxRunNote } from '@plannotator/core/inbox-run-note';
 
 export type HeldThread = ThreadModel & { applied?: Readonly<Record<string, number>>; sentWith?: Readonly<Record<string, number>>; saved?: Readonly<Record<string, number>> };
@@ -11,7 +11,7 @@ export type RecordOutcome = { kind: 'none' } | { kind: 'applied'; model: HeldThr
 const NONE: RecordOutcome = { kind: 'none' };
 const REREAD: RecordOutcome = { kind: 'reread' };
 
-const isAckNote = (m: { author: { kind: string }; ack_of?: string | null }) => m.author.kind === 'person' && typeof m.ack_of === 'string' && m.ack_of !== '';
+const isAckNote = (m: { author: { kind: string }; ack_of?: string | null }) => isPersonAuthor(m.author) && typeof m.ack_of === 'string' && m.ack_of !== '';
 
 export function withQuestion(message: InboxMessageWire, question: InboxQuestion): InboxMessageWire {
   const all = [...(message.questions ?? []), ...(message.actions ?? [])];
@@ -51,7 +51,24 @@ export function recordMovesFiles(model: HeldThread, event: InboxEvent): boolean 
   return root !== undefined && (record.agent_checked_seq ?? null) !== (root.agent_checked_seq ?? null);
 }
 
+function withApprovalWaits(messages: InboxMessageWire[], waits: (message: InboxMessageWire) => boolean): InboxMessageWire[] {
+  if (messages.every((m) => (m.approval_waits === true) === waits(m))) return messages;
+  return messages.map((m) => {
+    if ((m.approval_waits === true) === waits(m)) return m;
+    const { approval_waits: _was, ...rest } = m;
+    return waits(m) ? { ...rest, approval_waits: true } : rest;
+  });
+}
+
 export function applyRecord(model: HeldThread, event: InboxEvent): RecordOutcome {
+  const out = placeRecord(model, event);
+  if (out.kind !== 'applied' || event.kind !== 'message') return out;
+  const { thread } = out.model;
+  const messages = withApprovalWaits(thread.messages, (m) => event.approval_waits?.includes(m.id) === true);
+  return messages === thread.messages ? out : { kind: 'applied', model: { ...out.model, thread: { ...thread, messages } } };
+}
+
+function placeRecord(model: HeldThread, event: InboxEvent): RecordOutcome {
   const thread = model.thread;
   if ((event.kind === 'message' || event.kind === 'question') && event.seq <= model.cursor) return NONE;
   if (event.kind === 'message') {
@@ -61,7 +78,7 @@ export function applyRecord(model: HeldThread, event: InboxEvent): RecordOutcome
     // thread before placing it or changing the size of the gap.
     if (thread.message_window || isAckNote(record)) return REREAD;
     // The Inbox's quiet note to an agent whose questions moved: never listed in the thread (the read leaves it out).
-    if (record.author.kind === 'person' && record.moved_note) return NONE;
+    if (isPersonAuthor(record.author) && record.moved_note) return NONE;
     // The report of a command the person ran, or a secret they saved: its card shows it (the read leaves it out too).
     if (isInboxRunNote(record)) return NONE;
     const at = thread.messages.findIndex((m) => m.id === record.id);
@@ -79,15 +96,13 @@ export function applyRecord(model: HeldThread, event: InboxEvent): RecordOutcome
     if (record.id === thread.thread_id && before && (record.subject ?? null) !== (before.subject ?? null)) return REREAD;
     // Where the thread's questions moved, gained or dropped: the read serves that thread's name and whether it is open.
     if (record.id === thread.thread_id && before && (record.moved_to?.thread_id ?? null) !== (before.moved_to?.thread_id ?? null)) return REREAD;
-    // Who the thread's agents are: the read serves its ghost thread (the Ghost button) from them.
-    if (recordMovesGhost(thread.messages, record, before, thread.thread_id)) return REREAD;
     const seq = before?.seq ?? (event.first ? event.seq : undefined);
     const next: InboxMessageWire = {
       ...record,
       ...(before?.questions ? { questions: before.questions } : {}),
       ...(before?.actions ? { actions: before.actions } : {}),
       ...(seq === undefined ? {} : { seq }),
-      ...(record.author.kind === 'person' ? { sent_annotations: before?.sent_annotations ?? model.sentWith?.[record.id] ?? 0 } : {}),
+      ...(isPersonAuthor(record.author) ? { sent_annotations: before?.sent_annotations ?? model.sentWith?.[record.id] ?? 0 } : {}),
       ...(before?.ack && record.ack ? { ack: before.ack } : {}),
       // The stored line has no served `open` / `name`: keep the read's (same thread, checked above).
       ...(before?.moved_to && record.moved_to ? { moved_to: before.moved_to } : {}),
@@ -198,6 +213,8 @@ export function reconcileRead(held: HeldThread | undefined, fresh: ThreadModel):
     for (const q of [...(mine.questions ?? []), ...(mine.actions ?? [])]) if (keep.has(`${m.id}/${q.key}`)) out = withQuestion(out, q);
     return [out];
   });
+  // A message record newer than the read said which files wait, of every message of the thread.
+  if (newer.some(([id]) => !id.includes('/') && !id.startsWith('ann:'))) messages = withApprovalWaits(messages, (m) => (heldById.get(m.id) ?? m).approval_waits === true);
   for (const m of held.thread.messages) if (!readIds.has(m.id) && keep.has(m.id)) messages = [...messages, m];
   const root = keep.has(read.thread.thread_id) ? { resolved_at: held.thread.resolved_at, thread_name: held.thread.thread_name, archive_seq: held.thread.archive_seq } : {};
   return { ...read, thread: { ...read.thread, ...root, messages }, applied: Object.fromEntries(newer), ...(held.sentWith ? { sentWith: held.sentWith } : {}) };

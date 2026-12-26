@@ -6,7 +6,7 @@ author: "backnotprop"
 tags: ["sharing", "collaboration", "privacy"]
 ---
 
-> **Status update, July 31, 2026:** Open source asynchronous link sharing remains available for compatibility but is moving to deprecated support. [Workspaces](/workspaces/) is the primary direction for team sharing. No removal date has been announced.
+> **Status update, July 31, 2026:** Open source asynchronous link sharing remains available for compatibility but is moving to deprecated support. [Spaces](/workspaces/) is the primary direction for team sharing. No removal date has been announced.
 
 **Plannotator is an open-source plan review UI for AI coding agents.** It intercepts plan mode via hooks, opening a browser-based editor where you can annotate, approve, or reject plans before the agent acts. The sharing feature lets you send a plan, including annotations, to a teammate as a URL. They can review it, add their own feedback, and import it back. Small markdown shares put compressed content in the URL fragment. Larger markdown and raw HTML shares can use encrypted short links backed by a paste service.
 
@@ -126,7 +126,7 @@ Not every plan needs a second pair of eyes. But some do:
 - **Onboarding** — a senior reviewing a junior's first few agent-assisted plans to build trust in the workflow
 - **Compliance** — regulated industries where changes need documented review trails (combine with [plan saving](/docs/getting-started/configuration/) to disk)
 
-The legacy sharing round-trip adds a review step without leaving the agent workflow. For ongoing team collaboration, Workspaces is the primary direction.
+The legacy sharing round-trip adds a review step without leaving the agent workflow. For ongoing team collaboration, Spaces is the primary direction.
 
 ## Try it
 

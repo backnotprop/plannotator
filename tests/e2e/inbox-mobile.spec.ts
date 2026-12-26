@@ -20,6 +20,7 @@
  */
 
 import { chromium, devices, expect, test, webkit, type Browser, type BrowserContext, type Page } from './inbox-test';
+import { openEveryMessage } from './open-every-message';
 import { chmodSync, existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { spawnSync } from 'node:child_process';
 import { join, resolve } from 'node:path';
@@ -360,6 +361,11 @@ for (const phone of [
         const el = row.closest(".ib-lbody")!;
         el.scrollTop += row.getBoundingClientRect().top - el.getBoundingClientRect().top - 48;
       });
+      // Rows never on screen before take their real height a frame or two after they come into view.
+      const place = () => holdingRow.evaluate((row) => `${row.closest('.ib-lbody')!.scrollTop} ${Math.round(row.getBoundingClientRect().top)}`);
+      let settled = '';
+      await expect.poll(async () => settled === (settled = await place()), { intervals: [100] }).toBe(true);
+      await expect(holdingRow).toBeInViewport({ ratio: 1 });
       const scrolled = await list.evaluate((el) => el.scrollTop);
       expect(scrolled).toBeGreaterThan(0);
       await holdingRow.click();
@@ -368,6 +374,7 @@ for (const phone of [
       await page.locator('[data-phone-back]').click();
       await expect(page.locator('.ib-listcol')).toBeVisible();
       expect(await list.evaluate((el) => el.scrollTop)).toBe(scrolled);
+      expect(await place()).toBe(settled);
       expect(await page.evaluate(() => window.location.hash)).toBe('');
 
       await list.evaluate((el) => el.scrollTo({ top: 0 }));
@@ -414,7 +421,6 @@ for (const phone of [
       expect(await page.evaluate(() => window.location.hash)).toBe('');
 
       // The browser's own back (the iOS swipe, Android's back) does the same.
-      // (A thread with an open question: the ones read without one are folded under Quiet by now.)
       await page.locator(`.ib-mrow[data-thread-id="${world.threads.holding}"]`).click();
       await expect(page.locator('section.ib-pane')).toBeVisible();
       await page.goBack();
@@ -431,7 +437,7 @@ for (const phone of [
       await shot(page, '6-long');
       expect(await sideways(page)).toEqual([]);
       expect(await overlaps(page, '.ib-fline', '.ib-mk, .ib-fl-nm, .ib-fl-sn, .ib-fl-tm, .ib-fl-chip')).toEqual([]);
-      await pane.locator('[data-expand-all]').click();
+      await openEveryMessage(pane);
       await expect(pane.locator('button.ib-fline')).toHaveCount(0);
       expect(await sideways(page)).toEqual([]);
       expect(await overlaps(page, '.ib-fline.ib-is-open', '.ib-mk, .ib-fl-nm, .ib-fl-meta, .ib-fl-tm')).toEqual([]);
@@ -443,12 +449,16 @@ for (const phone of [
       await page.emulateMedia({ reducedMotion: 'no-preference' });
       await page.goto(world.url);
       await expect(page.locator('.ib-mrow').first()).toBeVisible();
+      // Counted as they start: a slide is over in 240 ms, and a busy machine looks later than that.
+      const slides = await page.evaluateHandle(() => {
+        const seen = { count: 0 };
+        document.addEventListener('animationstart', (e) => { if (e.animationName === 'ib-push') seen.count++; });
+        return seen;
+      });
       await page.evaluate((id) => (window.location.hash = `#thread=${id}`), world.threads.attach);
       const pane = page.locator('section.ib-pane');
       await expect(pane.getByRole('heading', { name: 'The retry policy, written down' })).toBeVisible();
-      const slides = (el: Element) => el.getAnimations().filter((a) => (a as CSSAnimation).animationName === 'ib-push').length;
-      expect(await pane.evaluate(slides)).toBe(1);
-      await page.waitForTimeout(400);
+      await expect.poll(() => slides.evaluate((seen) => seen.count)).toBe(1);
       await page.emulateMedia({ reducedMotion: 'reduce' });
       await pane.locator('.ib-att-t', { hasText: 'retry-policy.md' }).click();
       const view = page.locator('section.ib-view');
@@ -485,7 +495,8 @@ for (const phone of [
       await view.getByRole('button', { name: 'Back to the thread' }).click();
       await expect(page.locator('section.ib-view')).toHaveCount(0);
       await expect(pane).toBeVisible();
-      expect(await pane.evaluate(slides)).toBe(0);
+      await page.evaluate(() => new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(done))));
+      expect(await slides.evaluate((seen) => seen.count)).toBe(1);
       expect(await page.evaluate(() => window.location.hash)).toBe(`#thread=${world.threads.attach}`);
     });
 

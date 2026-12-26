@@ -15,16 +15,14 @@ const time = (iso: string | undefined) => (iso ? Date.parse(iso) || 0 : 0);
 /**
  * The Goals list's order, the person's (2026-12-16, on the real build: "If it's paused or not started, it'd be at the
  * top"): grouped by kind without labels, not started, paused, in progress, shipped at the bottom; each newest first. In progress: by its workers' last activity (`active`), else by when it was asked; not started: by when it
- * was asked; paused: by when it was paused; shipped: by when it was completed, those from before that was kept last. A
- * message id is `msg_<ulid>`: its order is the order the messages were written.
+ * was asked; paused: by when it was paused; shipped: by when it was completed, those from before that was kept last.
+ * `askedAt`: when the person's message of a goal was written; a goal whose message is gone comes last in its kind.
  */
-export function goalOrder(goals: readonly InboxCoordinatorAsk[], active: (goal: InboxCoordinatorAsk) => number | null): InboxCoordinatorAsk[] {
-  const asked = [...new Set(goals.map((g) => g.message_id))].sort();
-  const askedRank = new Map(asked.map((id, i) => [id, i]));
+export function goalOrder(goals: readonly InboxCoordinatorAsk[], active: (goal: InboxCoordinatorAsk) => number | null, askedAt: (messageId: string) => string | undefined): InboxCoordinatorAsk[] {
   const keyed = goals.map((goal, i) => {
     const kind = goalKind(goal);
     const recent = kind === 'doing' ? active(goal) : kind === 'paused' ? time(goal.paused?.at) : kind === 'done' ? time(goal.completed_at) : null;
-    return { goal, kind, recent: recent ?? null, asked: askedRank.get(goal.message_id)!, i };
+    return { goal, kind, recent: recent ?? null, asked: time(askedAt(goal.message_id)), i };
   });
   return keyed
     .sort((a, b) => RANK[a.kind] - RANK[b.kind]

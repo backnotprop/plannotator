@@ -48,6 +48,7 @@ export const REPLY_BOX_WORDS: Readonly<ReplyBoxWords> = Object.freeze({
   recipientHandOff: 'Hand off',
   recipientHandOffThread: 'Hand off this thread',
   recipientEndedFold: (count: number) => `${count} ended`,
+  recipientHeld: (name: string) => `Send anyway: ${name} gets this only if it's resumed.`,
   // agents/AgentsSection.tsx (the sidebar agent row's ⋯ and its Rename…)
   recipientOptions: (name: string) => `${name} options`,
   recipientRename: 'Rename…',

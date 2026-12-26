@@ -1,3 +1,4 @@
+import { inboxVideoMarkWords, readInboxVideoMark } from '@plannotator/core/inbox-attachments';
 import type {
   Annotation,
   ArtifactAnnotationAnchor,
@@ -7,6 +8,12 @@ import type {
 import { AnnotationType } from '@plannotator/ui/types';
 
 /** Format a non-negative media timestamp as M:SS or H:MM:SS. */
+/** "0:42", or a stretch, "0:42 to 0:51". */
+export function formatVideoMoment({ timestamp, end }: { timestamp: number; end?: number }): string {
+  const from = formatArtifactTimestamp(timestamp);
+  return end === undefined ? from : `${from} to ${formatArtifactTimestamp(end)}`;
+}
+
 export function formatArtifactTimestamp(seconds: number): string {
   const total = Math.max(0, Math.floor(seconds));
   const hours = Math.floor(total / 3600);
@@ -26,10 +33,16 @@ export function artifactAnchorLabel(anchor: ArtifactAnnotationAnchor): string {
     case 'image':
       return `Pin at ${Math.round(anchor.x * 100)}%, ${Math.round(anchor.y * 100)}%`;
     case 'video':
-      return `Video at ${formatArtifactTimestamp(anchor.timestamp)}`;
+      return `Video at ${formatVideoMoment(anchor)}`;
     case 'page':
       return 'Whole artifact';
   }
+}
+
+/** The same for an agent or a posted review, which cannot see the frame: a video's spot or area in words too. */
+export function artifactAnchorWords(anchor: ArtifactAnnotationAnchor): string {
+  const mark = anchor.kind === 'video' ? readInboxVideoMark(anchor.mark) : null;
+  return `${artifactAnchorLabel(anchor)}${mark ? `, ${inboxVideoMarkWords(mark)}` : ''}`;
 }
 
 /** Preserve a document annotation's durable text offsets as an artifact anchor. */
@@ -66,9 +79,17 @@ export function commentAnnotationAsDocument(annotation: CommentAnnotation): Anno
   };
 }
 
+/** A note on a video as the media viewer reads a comment: at its moment, or on the whole video. */
+export function videoNoteAsComment({ id, text, createdAt, author, anchor }: { id: string; text: string; createdAt: number; author?: string; anchor: ArtifactAnnotationAnchor }): Annotation {
+  const video = anchor.kind === 'video'
+    ? { inboxVideo: { time: anchor.timestamp, ...(anchor.end !== undefined ? { end: anchor.end } : {}), ...(anchor.mark ? { mark: anchor.mark } : {}) } }
+    : {};
+  return { id, blockId: 'video', startOffset: 0, endOffset: 0, type: AnnotationType.COMMENT, text, originalText: '', createdA: createdAt, author, ...video };
+}
+
 /** Return the most useful quoted context for an artifact annotation, when available. */
 export function artifactAnnotationQuote(meta: ArtifactAnnotationMeta): string | undefined {
-  return meta.anchor.kind === 'document' && meta.anchor.originalText
-    ? meta.anchor.originalText
-    : artifactAnchorLabel(meta.anchor);
+  if (meta.anchor.kind === 'document' && meta.anchor.originalText) return meta.anchor.originalText;
+  const mark = meta.anchor.kind === 'video' ? readInboxVideoMark(meta.anchor.mark) : null;
+  return `${artifactAnchorLabel(meta.anchor)}${mark ? `, on ${mark.shape === 'pin' ? 'a spot' : 'an area'}` : ''}`;
 }

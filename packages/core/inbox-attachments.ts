@@ -107,7 +107,7 @@ export interface InboxAttachment {
   sent_mtime: string;
   /** The sniffed content type of the sent bytes (images: `image/png`, ...; PDF: `application/pdf`; video: `video/mp4`, `video/quicktime`, `video/webm`; audio: `audio/mpeg`, `audio/mp4`, `audio/wav`, `audio/ogg`, `audio/flac`, `audio/aac`, `audio/webm`). Added with the image and pdf kinds. */
   media_type?: string;
-  /** An image's size in pixels, from its header, when it parses; a video's first video track (MP4/MOV only). */
+  /** An image's size in pixels, from its header, when it parses; a video's first video track, as it is drawn. */
   width?: number;
   height?: number;
   /** A video's length in milliseconds, from `moov/mvhd` (MP4/MOV only, when it parses); a recording's from its header (M4A, WAV, FLAC, MP3, Ogg, when it parses). Additive. */
@@ -297,6 +297,11 @@ export interface InboxAnnotationRecord {
   created_at: string;
   updated_at: string;
   removed_at: string | null;
+  /**
+   * On a sent comment whose `version` is "current" (additive): the file's sha256 when the Send took it. Absent when the
+   * file could not be read then, and on one sent before this field.
+   */
+  current_sha256?: string;
   /** The person's reply that carried it, or null while it waits for a Send. */
   sent_reply_id: string | null;
 }
@@ -488,7 +493,8 @@ export function formatInboxVideoTime(seconds: number): string {
  * A comment on a video (contract: `adr/implementation/inbox-mobile.md`):
  * Plannotator's `Annotation` with this `blockId` and `inboxVideo: { time }`,
  * the moment in seconds from the start (millisecond precision). The frame the
- * window grabbed, when there is one, rides `images[0]`. A comment on a
+ * window grabbed, when there is one, rides `images[0]`. On a stretch,
+ * `inboxVideo.end` is where it ends and `images[1]` its last frame. A comment on a
  * recording (`audio`) is the same shape, with no frame: one contract for every
  * comment at a moment, so a reader that knows videos reads recordings too.
  */
@@ -501,6 +507,33 @@ export function readInboxVideoTime(annotation: unknown): number | null {
   if (!video || typeof video !== "object") return null;
   const time = (video as { time?: unknown }).time;
   return typeof time === "number" && Number.isFinite(time) && time >= 0 ? time : null;
+}
+
+/**
+ * Where the stretch a comment is on ends (`inboxVideo.end`, seconds, after its `time`), or null: it is on a moment.
+ * Optional and additive: a reader that does not know it reads the comment at its start.
+ */
+export function readInboxVideoEnd(annotation: unknown): number | null {
+  const time = readInboxVideoTime(annotation);
+  if (time === null) return null;
+  const end = (annotation as { inboxVideo: { end?: unknown } }).inboxVideo.end;
+  return typeof end === "number" && Number.isFinite(end) && end > time ? end : null;
+}
+
+/** "0:42", or a stretch, "0:42 to 0:51"; within one second, to the tenth: "0:42.3 to 0:42.9". */
+export function formatInboxVideoStretch(time: number, end: number | null | undefined): string {
+  const from = formatInboxVideoTime(time);
+  if (end == null) return from;
+  const to = formatInboxVideoTime(end);
+  if (from !== to) return `${from} to ${to}`;
+  const tenth = (seconds: number) => Math.floor((Math.round(seconds * 1000) % 1000) / 100);
+  return `${from}.${tenth(time)} to ${to}.${tenth(end)}`;
+}
+
+/** When a stored comment is on the film, in words; null when it is not at a moment. */
+export function inboxVideoWhen(annotation: unknown): string | null {
+  const time = readInboxVideoTime(annotation);
+  return time === null ? null : formatInboxVideoStretch(time, readInboxVideoEnd(annotation));
 }
 
 /**
@@ -536,7 +569,13 @@ export function inboxVideoMarkWords(mark: InboxVideoMark): string {
   if (mark.shape === "pin") return `pinned ${percent(mark.x)} from the left, ${percent(mark.y)} from the top`;
   const xs = mark.points.filter((_, i) => i % 2 === 0);
   const ys = mark.points.filter((_, i) => i % 2 === 1);
-  return `a line drawn ${percent(Math.min(...xs))} to ${percent(Math.max(...xs))} from the left, ${percent(Math.min(...ys))} to ${percent(Math.max(...ys))} from the top`;
+  return `${isInboxVideoArea(mark) ? "an area marked" : "a line drawn"} ${percent(Math.min(...xs))} to ${percent(Math.max(...xs))} from the left, ${percent(Math.min(...ys))} to ${percent(Math.max(...ys))} from the top`;
+}
+
+/** A path that is the closed outline of an upright rectangle: the area a drag marks in the large viewer. */
+function isInboxVideoArea(mark: { points: number[] }): boolean {
+  const p = mark.points;
+  return p.length === 10 && p[0] === p[8] && p[1] === p[9] && p[1] === p[3] && p[2] === p[4] && p[5] === p[7] && p[6] === p[0];
 }
 
 /** A video's length and frame size as its header gave them: "7:41 · 1920 × 1080"; a recording's length, "1:23" (empty when nothing parsed). */

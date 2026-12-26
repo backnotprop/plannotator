@@ -283,9 +283,9 @@ export function openRoute(hash: string): { thread?: string; file?: string; view?
 
 /**
  * The page's memory as the log may hold it, in whole MB: the JS heap in use and its limit where the browser tells
- * (Chrome's `performance.memory`), and how many images and elements the page holds.
+ * (Chrome's `performance.memory`), and how many images, elements and list rows (`drawn`) the page holds.
  */
-export function debugMemory(): { heap?: number; heap_limit?: number; imgs?: number; nodes?: number } {
+export function debugMemory(): { heap?: number; heap_limit?: number; imgs?: number; nodes?: number; drawn?: number } {
   const memory = (globalThis.performance as unknown as { memory?: { usedJSHeapSize: number; jsHeapSizeLimit: number } } | undefined)?.memory;
   const mb = (bytes: number | undefined) => (typeof bytes === 'number' && Number.isFinite(bytes) ? Math.round(bytes / 1e6) : undefined);
   const doc = typeof document === 'undefined' ? null : document;
@@ -294,6 +294,7 @@ export function debugMemory(): { heap?: number; heap_limit?: number; imgs?: numb
     heap_limit: mb(memory?.jsHeapSizeLimit),
     imgs: doc ? doc.getElementsByTagName('img').length : undefined,
     nodes: doc ? doc.getElementsByTagName('*').length : undefined,
+    drawn: doc ? doc.querySelectorAll('.ib-lbody [data-thread-id]').length : undefined,
   };
 }
 
@@ -418,6 +419,7 @@ function begin(): void {
   recorder = active;
   globalThis.fetch = active.tracked as typeof fetch;
   listen(active);
+  for (const listener of startListeners) listener();
 }
 
 let resumed = false;
@@ -452,6 +454,12 @@ export function learnDebugLog(response: Response): void {
   } catch {
     // No local storage: no recording.
   }
+}
+
+const startListeners = new Set<() => void>();
+/** `listener` runs each time this window starts recording: before the page's first read when it recorded before. */
+export function whenDebugLogStarts(listener: () => void): void {
+  startListeners.add(listener);
 }
 
 const stopListeners = new Set<() => void>();

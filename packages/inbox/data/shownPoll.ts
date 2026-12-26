@@ -10,6 +10,18 @@
 /** The tab can be seen (true where there is no document). */
 export const tabShown = (): boolean => typeof document === 'undefined' || document.visibilityState !== 'hidden';
 
+/** Runs `run` once, the moment the tab is shown again. Returns its stop. */
+export function whenShown(run: () => void): () => void {
+  const stop = () => document.removeEventListener('visibilitychange', shown);
+  const shown = () => {
+    if (!tabShown()) return;
+    stop();
+    run();
+  };
+  document.addEventListener('visibilitychange', shown);
+  return stop;
+}
+
 /** Starts the poll; returns its stop. */
 export function pollWhileShown(read: () => void, everyMs: number): () => void {
   let timer: ReturnType<typeof setInterval> | null = null;

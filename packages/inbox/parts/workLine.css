@@ -1,8 +1,8 @@
 .ib-run[data-work-in-foot]:has(.ib-run-text:empty):not(:has(button, [role="alert"], [role="status"])),
 .ib-co-runfoot:has([data-work-in-foot] .ib-run-text:empty):not(:has(button, [role="alert"], [role="status"])) { display: none; }
 
-/* Outside the floating chat, the progress strip replaces the pending receipt.
-   The empty live region in RunLine must not keep a second, blank row. */
+/* An ordinary thread draws no line for its agent's work: RunLine's empty live region keeps no blank row, and a sent
+   message keeps the same room under it while its receipt comes and goes. */
 .ib-pane:not([data-co-chat]) { --ib-work-room: 44px; }
 @media (max-width: 767px), (max-height: 500px) and (max-width: 1023px) and (pointer: coarse) {
   .ib-pane:not([data-co-chat]) { --ib-work-room: 56px; }
@@ -15,9 +15,6 @@
   min-height: var(--ib-work-room);
   margin-top: 0;
   padding-top: 10px;
-}
-.ib-pane:not([data-co-chat]):has(> .ib-pfoot > [data-work-strip]) [data-send-tail] .ib-msg > .ib-send-status {
-  display: none;
 }
 
 .ib-run-main:has(.ib-work-line), .ib-run-text:has(.ib-work-line) { flex: 1; }
@@ -41,6 +38,7 @@
 .ib-work-dot { width: 6px; height: 6px; border-radius: 50%; background: var(--primary); flex: none; }
 /* Waiting on the person in its terminal: the waiting mark's amber, still. */
 .ib-work-line[data-work-waiting] .ib-work-dot { background: var(--warning); }
+.ib-work-dot[data-over] { background: var(--muted-foreground); }
 .ib-work-meta, .ib-work-time, .ib-work-position { flex: none; font-size: var(--ib-fs-12, 12px); }
 .ib-work-time { margin-left: auto; }
 .ib-work-window { position: relative; flex: 1; min-width: 0; height: 21px; overflow: hidden; color: var(--foreground); }
@@ -63,6 +61,11 @@
 .ib-work-raw { max-height: min(30vh, 220px); overflow: auto; padding: 8px 10px; border-radius: 8px; background: var(--muted); color: var(--foreground); font-family: var(--font-mono, monospace); font-size: var(--ib-fs-12, 12px); line-height: 18px; white-space: pre-wrap; overflow-wrap: anywhere; user-select: text; -webkit-user-select: text; }
 .ib-work-history strong { display: block; font-weight: 550; color: var(--foreground); margin-bottom: 3px; }
 .ib-work-history .ib-rsl-list { max-height: min(28vh, 170px); padding-right: 5px; }
+.ib-work-plan { margin: 0 0 8px; padding: 0; list-style: none; }
+.ib-work-plan li { display: flex; align-items: center; gap: 7px; min-height: 22px; color: var(--foreground); }
+.ib-work-plan li > :first-child { flex: none; }
+.ib-work-plan li > span { min-width: 0; overflow-wrap: anywhere; }
+.ib-work-plan li[data-step-status='done'] { color: var(--muted-foreground); }
 .ib-work-history .ib-rsl-list li .ib-rsl-label { white-space: normal; overflow-wrap: anywhere; max-width: calc(100% - 48px); }
 .ib-work-history .ib-rsl-list li:last-child { color: var(--foreground); }
 @media (prefers-reduced-motion: no-preference) {

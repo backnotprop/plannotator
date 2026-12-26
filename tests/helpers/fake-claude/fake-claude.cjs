@@ -7,6 +7,7 @@
  *
  * State lives in the folder the wrapper names (`FAKE_CLAUDE_STATE`):
  *  - config.json  what the test asks for: { version, fault, workMs, hold, waiting, answer, startDelayMs, bgDelayMs, busyDelayMs, apiError }
+ *  - listed.log   one line per command a session's held poll listed, before it takes it
  *  - delivered.log  one line per command a session took (after `delivered` was posted)
  *  - wakes.jsonl  the same commands: session, id and the command's `launched`
  *  - calls.jsonl  one line per call: argv, cwd, env names, and for --bg the
@@ -33,7 +34,10 @@
  *
  * The session process (`__session <sessionId>`) reads the settings file's env
  * (PLANNOTATOR_DATA_DIR), finds the Inbox in <dataDir>/inbox/inbox.json and
- * polls its bridge as the mod does. A command: `delivered`, busy (after
+ * polls its bridge as the mod does. A command its poll listed is asked for once
+ * more as its turn comes (`waitMs` 0, the mod's `deliverNext`), and taken only
+ * while it still waits: that ask is what holds it from Take back. A command:
+ * `delivered`, busy (after
  * `busyDelayMs`, the real mod's gap until its next poll), then after
  * `workMs` (and while `hold` or `waiting` is set) it answers through the
  * Inbox's MCP `send_message` with `reply_to`, and goes idle. `waiting` makes
@@ -72,16 +76,13 @@
  * settings, has one (ExitPlanMode), unless `pluginPermissionHook` is false.
  * A hook's setMode changes the session's mode for later prompts.
  *
- * A `safetyCheck` prompt is for a person only, in any mode (Claude 2.1.314: the
- * ask does not let hooks allow it, and it awaits the hooks before its dialog):
- * no dialog while the hook runs (`localAnswer` does not end it), a hook's deny
- * counts, and an allow is ignored (`ignoredAllow`, no setMode). With no
- * decision, or an ignored allow, the built-in dialog comes up then, and blocks
- * the call on its own `safetyBlockMs` after the hook ended (default 2 minutes;
- * outcome `autoblocked`) unless `localAnswer` answers it first. An `askRule`
- * prompt (the person's own `permissions.ask` rule: "Permission rule …
- * requires confirmation") is person-only the same way, in any mode, but its
- * dialog waits until answered. Nothing in the hook's input marks either.
+ * A `safetyCheck` prompt (Claude 2.1.355, background sessions) takes a hook's
+ * allow as long as it has no `updatedInput` (one with it is ignored,
+ * `ignoredAllow`, no setMode), shows its dialog beside the running hook, and is
+ * refused by itself `safetyBlockMs` after it was asked (default 2 minutes;
+ * outcome `autoblocked`), the hook left running. An `askRule` prompt (the
+ * person's own `permissions.ask` rule) takes a hook's allow too and waits until
+ * answered. Nothing in the hook's input marks either.
  *
  * Permission prompts (`prompts`: a list of { tool_name, tool_input,
  * permission_suggestions, safetyCheck }, played in each turn, in order): as Claude Code
@@ -452,8 +453,8 @@ async function session(sessionId) {
     const user = readJson(path.join(process.env.HOME || "", ".claude", "settings.json"), {}) || {};
     const pluginHook = config().pluginPermissionHook !== false && Object.entries(user.enabledPlugins || {}).some(([id, on]) => /^plannotator@/.test(id) && on === true);
     const anyHook = Boolean(entry && entry.command) || pluginHook;
-    const personOnly = Boolean(spec.safetyCheck || spec.askRule);
-    if (mode === "bypassPermissions" && (!personOnly || (!anyHook && skipEnv))) {
+    const asksInBypass = Boolean(spec.safetyCheck || spec.askRule);
+    if (mode === "bypassPermissions" && (!asksInBypass || (!anyHook && skipEnv))) {
       fs.appendFileSync(path.join(STATE, "permissions.jsonl"), `${JSON.stringify({ sessionId, tool: spec.tool_name, input: spec.tool_input || {}, output: null, exitCode: null, outcome: "ran", asked: false, mode, ms: 0 })}\n`);
       return { tool: spec.tool_name, outcome: "ran" };
     }
@@ -475,6 +476,8 @@ async function session(sessionId) {
     let stdout = "";
     let exitCode = null;
     let local = false;
+    let refused = false;
+    const blockAt = spec.safetyCheck ? started + (config().safetyBlockMs ?? 120_000) : Infinity;
     if (entry && entry.command) {
       const hookEnv = { ...process.env, ...env, CLAUDE_CODE_SESSION_ID: sessionId, CLAUDE_PROJECT_DIR: agent.cwd };
       const child = spawn("/bin/sh", ["-c", `exec ${entry.command}`], { cwd: agent.cwd, env: hookEnv, stdio: ["pipe", "pipe", "ignore"] });
@@ -486,8 +489,11 @@ async function session(sessionId) {
       const exited = new Promise((resolve) => child.on("exit", (code) => resolve(code)));
       void exited.then(() => (done = true));
       while (!done && !stopped) {
-        // A safety check's dialog shows only after the hook: nothing to answer in Terminal meanwhile.
-        if (answeredLocally() && !personOnly) {
+        if (Date.now() >= blockAt) {
+          refused = true;
+          break;
+        }
+        if (answeredLocally()) {
           // Answered in `claude attach`: Claude Code closes the dialog and ends the hook.
           local = true;
           child.kill("SIGTERM");
@@ -496,7 +502,7 @@ async function session(sessionId) {
         await sleep(100);
       }
       if (stopped) child.kill("SIGTERM");
-      exitCode = await exited;
+      if (!refused) exitCode = await exited;
       // The hook's own result, as soon as it exits (permissions.jsonl follows once the prompt is settled).
       fs.appendFileSync(path.join(STATE, "hooks.jsonl"), `${JSON.stringify({ sessionId, tool: spec.tool_name, stdout, exitCode, local, ms: Date.now() - started })}\n`);
       hookChild = null;
@@ -506,8 +512,7 @@ async function session(sessionId) {
       output = stdout.trim() ? JSON.parse(stdout) : null;
     } catch {}
     const decision = output && output.hookSpecificOutput && output.hookSpecificOutput.decision;
-    // A safety check takes no allow from a hook: the dialog stays for the person (a deny still counts).
-    const ignoredAllow = Boolean(personOnly && decision && decision.behavior === "allow");
+    const ignoredAllow = Boolean(spec.safetyCheck && decision && decision.behavior === "allow" && decision.updatedInput);
     let outcome = local ? "local" : decision && !ignoredAllow ? (decision.behavior === "allow" ? "ran" : "denied") : "blocked";
     // A switch of mode: bypass only when it is available (the person's consent and the allow flag), else ignored.
     let modeIgnored = false;
@@ -516,9 +521,6 @@ async function session(sessionId) {
       if (update.mode === "bypassPermissions" && !agent.bypassAvailable) modeIgnored = true;
       else mode = update.mode;
     }
-    // No decision (or an allow it ignored): the built-in dialog stays until someone answers it locally;
-    // a safety check's dialog, up only now, blocks the call on its own after a while.
-    const blockAt = spec.safetyCheck ? Date.now() + (config().safetyBlockMs ?? 120_000) : Infinity;
     while (outcome === "blocked" && !stopped && !answeredLocally() && Date.now() < blockAt) await sleep(150);
     if (outcome === "blocked") outcome = answeredLocally() ? "local" : "autoblocked";
     fs.appendFileSync(path.join(STATE, "permissions.jsonl"), `${JSON.stringify({ sessionId, tool: spec.tool_name, input: spec.tool_input || {}, output, exitCode, outcome, mode, modeIgnored, ignoredAllow, ms: Date.now() - started })}\n`);
@@ -582,9 +584,18 @@ async function session(sessionId) {
     await post("/api/inbox/bridge/event", { type: "state", busy: false, idle_since: idleSince }).catch(() => {});
   };
 
+  const poll = (waitMs) => post("/api/inbox/bridge/poll", { waitMs, project_path: agent.cwd, started_at: startedAt, busy, idle_since: idleSince }).catch(() => null);
+  const workIfWaiting = async (id) => {
+    const response = await poll(0);
+    const now = response && response.ok ? await response.json().catch(() => null) : null;
+    const command = now && Array.isArray(now.commands) ? now.commands.find((one) => one && one.id === id) : null;
+    if (command) return work(command);
+    taken.delete(id);
+  };
+
   let queue = Promise.resolve();
   while (!stopped) {
-    const response = await post("/api/inbox/bridge/poll", { waitMs: 1000, project_path: agent.cwd, started_at: startedAt, busy, idle_since: idleSince }).catch(() => null);
+    const response = await poll(1000);
     // Refused (401): an Inbox that started again on the same port has a new token, read from its registry as the mod does.
     if (!response || response.status === 401) {
       // The test's scratch folder is gone: nothing can stop this session any more, so it ends itself.
@@ -605,7 +616,8 @@ async function session(sessionId) {
       if (!command || typeof command.id !== "string" || taken.has(command.id)) continue;
       taken.add(command.id);
       working.add(command.id);
-      queue = queue.then(() => work(command)).finally(() => working.delete(command.id));
+      fs.appendFileSync(path.join(STATE, "listed.log"), `${command.id}\n`);
+      queue = queue.then(() => workIfWaiting(command.id)).finally(() => working.delete(command.id));
     }
   }
 }

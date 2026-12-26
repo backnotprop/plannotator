@@ -183,7 +183,10 @@ test.skipIf(!hasDom)('each GitHub state says its own words, with at most one act
     resetSuperStoreForTests();
     github = status;
     await openEdit();
-    const line = document.querySelector(`[data-super-github="${String(status.state)}"]`);
+    // The line reads "reading" until the connection's read answers: 50 ms was not always enough on a busy machine.
+    const at = `[data-super-github="${String(status.state)}"]`;
+    for (const end = Date.now() + 3_000; !document.querySelector(at) && Date.now() < end; ) await settle(20);
+    const line = document.querySelector(at);
     expect(line?.textContent).toContain(words);
     const buttons = line ? [...line.querySelectorAll('button')] : [];
     expect(buttons.length).toBe(action ? 1 : 0);
@@ -292,6 +295,8 @@ test.skipIf(!hasDom)('where no terminal opens in front of the person (a phone, a
   act(() => adoptSuperTailnet(false));
   onPlatform('Linux x86_64');
   expect(await offered()).toEqual([W.checkAgain]);
+  onPlatform('Win32');
+  expect(await offered()).toEqual([W.signIn]);
   onPlatform('MacIntel');
   onPhone();
   expect(await offered()).toEqual([W.checkAgain]);

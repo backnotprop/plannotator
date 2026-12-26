@@ -8,21 +8,25 @@
  * a toast, a copy that fails saying so, Mark read and Archive with the
  * row's own toasts, Move back on a row marked read, Escape putting focus
  * back on the row, the row's muted background while the menu is open, a
- * touch never opening it, and Copy thread reading a thread that is not open
- * and copying its Markdown.
+ * touch never opening it, Copy thread reading a thread that is not open
+ * and copying its Markdown, and Rename thread… keeping its name field focused
+ * when the row's thread is open already (the menu's close leaves focus there).
  *
  * DOM-gated: runs under DOM_TESTS=1 (happy-dom), from tests/dom-test-list.txt.
  */
 import { afterAll, afterEach, beforeAll, beforeEach, expect, setDefaultTimeout, setSystemTime, test } from 'bun:test';
-import { act, useState } from 'react';
+import { act, useLayoutEffect, useState } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
+import { expectFocusOn } from '../../tests/helpers/focus';
 import { chmodSync, mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import { request } from 'node:http';
 import { tmpdir } from 'node:os';
-import { join, resolve } from 'node:path';
+import { join } from 'node:path';
 import type { InboxListSection } from '@plannotator/core/inbox-types';
 import { resetListGroupsForTests } from './listGroups';
 import { SETTLE_BEAT_MS } from './settle';
+import { SERVER_SCRIPT } from '../../tests/helpers/inbox-dom-server-script';
+import { tallList } from '../../tests/helpers/tall-list';
 
 const hasDom = typeof document !== 'undefined';
 
@@ -33,9 +37,8 @@ const hasDom = typeof document !== 'undefined';
 setDefaultTimeout(20_000);
 const { InboxApp } = (hasDom ? await import('./App') : {}) as typeof import('./App');
 const { threadLink, rowMenuActions } = await import('./rowMenu');
+const { holdListRows, ListRowsStoreContext, makeListRows, SayListRows } = (hasDom ? await import('./listRows') : {}) as typeof import('./listRows');
 const { ThreadRowMenu } = (hasDom ? await import('./components/RowMenu') : {}) as typeof import('./components/RowMenu');
-
-const SERVER_SCRIPT = resolve(import.meta.dir, '../../tests/helpers/inbox-dom-server.ts');
 
 let child: ReturnType<typeof Bun.spawn> | null = null;
 let port = 0;
@@ -108,8 +111,10 @@ afterAll(async () => {
   dir = null;
 });
 
+let shortList = () => {};
 beforeEach(() => {
   if (!hasDom) return;
+  shortList = tallList();
   ids = worlds.shift()!;
   savedFetch = globalThis.fetch;
   globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
@@ -149,6 +154,7 @@ beforeEach(() => {
 
 afterEach(() => {
   if (!hasDom) return;
+  shortList();
   setSystemTime();
   act(() => root?.unmount());
   host?.remove();
@@ -269,12 +275,10 @@ test('the link is the Inbox one address plus #thread=, and the items follow the 
   expect(rowMenuActions({ ...read, read_at: '2026-10-20T00:00:00Z', sent: { at: '2026-10-20T00:00:00Z' } } as typeof base, true)).toEqual(['copy-thread', 'copy-link', 'copy-id', 'mark-unread', 'archive']);
   expect(rowMenuActions({ ...read, resolved_at: '2026-10-20T00:00:00Z' }, true)).toEqual(['copy-thread', 'copy-link', 'copy-id']);
   expect(rowMenuActions(read, false)).toEqual(['copy-thread', 'copy-link', 'copy-id', 'archive']);
-  // An Inbox that keeps Priority (a `priority` key on rows): Add or Remove right after Star; none on an archived row
-  // not in it, none from an older Inbox (no key).
+  // The Priority item right after Star: Add, or Remove on a row in it; none on an archived row, nor from an Inbox that keeps no Priority.
   const out = { ...base, priority: null } as typeof base;
   expect(rowMenuActions(out, true, false)).toEqual(['pin', 'priority-add', 'copy-thread', 'copy-link', 'copy-id', 'read', 'archive']);
-  expect(rowMenuActions({ ...out, priority: { person: true, at: '2026-10-20T00:00:00Z', ask: null } }, true, true)).toEqual(['unpin', 'priority-remove', 'copy-thread', 'copy-link', 'copy-id', 'read', 'archive']);
-  expect(rowMenuActions({ ...out, section: 'quiet', resolved_at: '2026-10-20T00:00:00Z' }, true, false)).toEqual(['pin', 'copy-thread', 'copy-link', 'copy-id']);
+  expect(rowMenuActions({ ...out, ranked: true as const }, true, true)).toEqual(['unpin', 'priority-remove', 'copy-thread', 'copy-link', 'copy-id', 'read', 'archive']);
 });
 
 test.skipIf(!hasDom)('a right-click opens the menu on that row, without opening the thread; Copy link writes its address', async () => {
@@ -327,26 +331,21 @@ test.skipIf(!hasDom)('Copy thread on a row whose thread is not open reads it and
   expect((await serverSections()).get(ids.waiting)).toBe(before);
 });
 
-test.skipIf(!hasDom)('Mark read leaves the row in place, read, with its toast; in Quiet after a tidy the menu offers Mark unread (no Move back), which ends the read: bold in place, back in Waiting after a tidy, and Undo reads it again', async () => {
+test.skipIf(!hasDom)('Mark read leaves the row in place, read, with its toast; then the menu offers Mark unread (no Move back), which ends the read: bold in place, and Undo reads it again', async () => {
   await renderApp();
   await openMenu(ids.waiting);
   await choose('read');
   await until(() => !!toast(), 'the toast');
   expect(posted.some((p) => p.path === `/api/inbox/threads/${ids.waiting}/read`)).toBe(true);
-  // No thread open: the list holds still (approval "inbox-list-view", R7), so the row stays in Waiting, not bold, and
-  // the toast names it without saying it moved.
+  // No thread open: the list holds still (approval "inbox-list-view", R7), so the row stays where it is, not bold, and
+  // the toast names it.
   expect(toast()!.textContent).toContain('Marked read');
   expect(toast()!.textContent).not.toContain('Moved to Quiet');
   expect((await serverSections()).get(ids.waiting)).toBe('quiet');
   await until(() => rowButton(ids.waiting)?.classList.contains('ib-u') === false, 'the row read in place');
-  expect(rowWrap(ids.waiting)?.closest('[data-section-id="waiting"]')).not.toBeNull();
-  // The tidy (the list's title refreshes it): the row goes to Quiet, which is folded; open it to reach the row.
+  // The tidy (the list's title refreshes it) leaves it there, read.
   await act(async () => document.querySelector<HTMLButtonElement>('[data-list-refresh]')!.click());
-  await until(() => !!document.querySelector('[data-section-id="quiet"] button.ib-band'), 'Quiet');
-  await act(async () => {
-    document.querySelector<HTMLButtonElement>('[data-section-id="quiet"] button.ib-band')!.click();
-  });
-  await until(() => !!rowButton(ids.waiting), 'the row in Quiet');
+  await until(() => !!rowButton(ids.waiting), 'the row');
   await openMenu(ids.waiting);
   // No Move back (the owner, 2026-12-01): Mark unread is the way back to the top.
   expect(items()).toEqual(['Open in its own tab', 'Select', 'Star thread', 'Add to Priority', 'Rename thread…', 'Copy thread', 'Copy link', 'Copy thread ID', 'Snooze', 'Mark unread', 'Archive']);
@@ -356,12 +355,7 @@ test.skipIf(!hasDom)('Mark read leaves the row in place, read, with its toast; i
   // The Mark read ends: the question it set aside reopens, so the row is back in Waiting on you, bold again.
   await until(async () => (await serverSections()).get(ids.waiting) === 'waiting', 'the row back in Waiting');
   await until(() => toast()?.textContent?.includes('Marked unread') === true, 'the toast');
-  // Bold in place, in Quiet, until the tidy; then drawn in Waiting on you.
   await until(() => rowButton(ids.waiting)?.classList.contains('ib-u') === true, 'the row bold in place');
-  expect(rowWrap(ids.waiting)?.closest('[data-section-id="quiet"]')).not.toBeNull();
-  await act(async () => document.querySelector<HTMLButtonElement>('[data-list-refresh]')!.click());
-  await until(() => rowWrap(ids.waiting)?.closest('[data-section-id="waiting"]') != null, 'the row drawn in Waiting');
-  expect(rowButton(ids.waiting)!.classList.contains('ib-u')).toBe(true);
   const after = JSON.parse((await loopback(`/api/inbox/threads/${ids.waiting}`)).text) as typeof before;
   expect(after.thread.messages.length).toBe(before.thread.messages.length);
   expect(after.thread.messages.flatMap((m) => (m.questions ?? []).map((q) => q.state))).toEqual(['open']);
@@ -476,13 +470,13 @@ test.skipIf(!hasDom)('a touch never opens it, and outside the rows the browser k
   });
   expect(menu()).toBeNull();
   expect(touchEvent.defaultPrevented).toBe(false);
-  const band = document.querySelector<HTMLElement>('.ib-band')!;
-  const onBand = new MouseEvent('contextmenu', { bubbles: true, cancelable: true, clientX: 10, clientY: 10 });
+  const outside = document.querySelector<HTMLElement>('.ib-lhead')!;
+  const onHead = new MouseEvent('contextmenu', { bubbles: true, cancelable: true, clientX: 10, clientY: 10 });
   await act(async () => {
-    band.dispatchEvent(onBand);
+    outside.dispatchEvent(onHead);
   });
   expect(menu()).toBeNull();
-  expect(onBand.defaultPrevented).toBe(false);
+  expect(onHead.defaultPrevented).toBe(false);
 });
 
 /** A sidebar control that holds focus before the right-click: focus must not go back there. */
@@ -655,7 +649,6 @@ test.skipIf(!hasDom)('Shift+E on the open thread: its row leaves, the thread clo
   await until(() => !rowButton(ids.waiting), 'the row to leave');
   await until(() => !window.location.hash.includes('thread='), 'the thread closed');
   await until(() => document.activeElement === rowButton(next), 'focus on the row now in its slot');
-  expect(document.activeElement?.closest('[data-section-id="quiet"] .ib-band')).toBeFalsy();
 });
 
 /**
@@ -726,9 +719,14 @@ test.skipIf(!hasDom)('the row leaves while its menu is open: focus goes to the r
   function Harness() {
     const [rows, set] = useState(['a', 'b', 'c']);
     setRows = set;
+    const [said] = useState(makeListRows);
+    useLayoutEffect(() => {
+      holdListRows(document.querySelector('.ib-lbody')!, said);
+    });
     return (
       <div className="pn-inbox">
         <ThreadRowMenu className="ib-lbody" rowOf={(id) => (rows.includes(id) ? rowOf(id) : null)} canMarkRead={false} held={false} onAction={() => {}} onTarget={() => {}}>
+          <ListRowsStoreContext.Provider value={said}><SayListRows part="list" groups={() => [{ at: '', name: null, head: null, ids: rows }]} /></ListRowsStoreContext.Provider>
           <button type="button" className="ib-band">Quiet</button>
           {rows.map((id) => (
             <div key={id} data-row={id}>
@@ -763,20 +761,23 @@ async function snoozeTomorrow(popup: string) {
     document.querySelector<HTMLElement>(`${popup} [data-snooze-choice="tomorrow"]`)!.click();
   });
 }
-const groupOfRow = (id: string) => rowWrap(id)?.closest('[data-section-id]')?.getAttribute('data-section-id') ?? null;
 const snoozedBand = () => document.querySelector<HTMLElement>('[data-section-id="snoozed"] button.ib-band');
+/** The list draws its first rows, then the rest in steps. */
+const allDrawn = async () => {
+  const n = placedRows().length;
+  await new Promise((r) => setTimeout(r, 60));
+  return placedRows().length === n;
+};
 const placedRows = () => [...document.querySelectorAll('.ib-listcol [data-row]')].map((el) => el.getAttribute('data-row'));
 
 test.skipIf(!hasDom)("with a thread open: Snooze from another row moves only that row into the Snoozed band at once; other held changes stay held; Undo puts it back in its slot", async () => {
   await renderApp(`#thread=${ids.stopped}`);
   await until(() => !!document.querySelector('section.ib-pane'), 'the thread');
   // An own write the held list keeps in place while a thread is open: Mark read on another row.
-  const markedFrom = groupOfRow(ids.mixed);
   await openMenu(ids.mixed);
   await choose('read');
   await until(async () => (await serverSections()).get(ids.mixed) === 'quiet', 'Mark read written');
   await until(() => !!toast(), 'the toast');
-  expect(groupOfRow(ids.mixed)).toBe(markedFrom);
   const before = placedRows();
   await openMenu(ids.waiting);
   await choose('snooze');
@@ -786,8 +787,6 @@ test.skipIf(!hasDom)("with a thread open: Snooze from another row moves only tha
   await until(() => !rowButton(ids.waiting), 'the row to leave');
   expect(snoozedBand()?.getAttribute('aria-expanded')).toBe('false');
   expect(placedRows()).toEqual(before.filter((id) => id !== ids.waiting));
-  // The Mark read before it still waits for the close: one row moved, not the list.
-  expect(groupOfRow(ids.mixed)).toBe(markedFrom);
   expect(window.location.hash).toContain(`thread=${ids.stopped}`);
   // Undo: no snooze, and the row back between the same neighbours.
   await act(async () => {
@@ -814,6 +813,7 @@ test.skipIf(!hasDom)("Snooze from the open thread's ⋯ menu: its row leaves for
   await renderApp(`#thread=${ids.waiting}`);
   await until(() => !!document.querySelector('section.ib-pane [data-thread-more]'), 'the header ⋯');
   await until(() => !!rowButton(ids.waiting), 'the open row');
+  await until(allDrawn, 'every row drawn');
   const before = placedRows();
   await headerSnooze();
   await snoozeTomorrow('[data-thread-snooze-menu]');
@@ -828,6 +828,7 @@ test.skipIf(!hasDom)('Snooze the open thread, then Unsnooze in it: its row comes
   await renderApp(`#thread=${ids.waiting}`);
   await until(() => !!document.querySelector('section.ib-pane [data-thread-more]'), 'the header ⋯');
   await until(() => !!rowButton(ids.waiting), 'the open row');
+  await until(allDrawn, 'every row drawn');
   const before = placedRows();
   // Another test's world may have left a snooze: the band's count, not its absence.
   const band = () => snoozedBand()?.textContent ?? null;
@@ -887,4 +888,31 @@ test.skipIf(!hasDom)('with a thread open, Snooze by keyboard from another row: f
   await snoozeTomorrow(`[data-row-menu="${ids.waiting}"]`);
   await until(() => !rowButton(ids.waiting), 'the row to leave');
   await until(() => document.activeElement === rowButton(next), 'focus on the row in its slot');
+});
+
+test.skipIf(!hasDom)("Rename thread… from the row of the open thread turns its bar's title into a field that keeps focus; Enter saves the name", async () => {
+  await renderApp(`#thread=${ids.waiting}`);
+  await until(() => !!document.querySelector('section.ib-pane'), 'the thread');
+  await openMenu(ids.waiting);
+  await choose('rename');
+  const field = () => document.querySelector<HTMLInputElement>('section.ib-pane [data-renaming] input[data-project-name-field]');
+  await until(() => !!field(), 'the name field');
+  const input = field()!;
+  // The menu's close must leave focus on the field: putting it back on the row blurs the field and cancels the rename.
+  await act(async () => {
+    await new Promise((r) => setTimeout(r, 100));
+  });
+  expect(field()).toBe(input);
+  expectFocusOn(input);
+  await act(async () => {
+    Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(input, 'Rollback drill');
+    input.dispatchEvent(new Event('input', { bubbles: true }));
+  });
+  await act(async () => {
+    input.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true }));
+  });
+  await until(() => !field(), 'the field to close');
+  expect(posted.some((p) => p.path === `/api/inbox/threads/${ids.waiting}/name` && p.body.name === 'Rollback drill')).toBe(true);
+  await until(() => document.querySelector('section.ib-pane [data-header-subject]')?.textContent?.includes('Rollback drill') === true, 'the name in the bar');
+  await until(() => rowButton(ids.waiting)?.textContent?.includes('Rollback drill') === true, 'the name on the row');
 });

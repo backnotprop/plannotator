@@ -63,6 +63,18 @@ test.skipIf(!hasDom)('Reload shows with the line, from the start, and not withou
   expect(button()).toBeNull();
 });
 
+test.skipIf(!hasDom)('the list\'s column says the line is there (the mark the window\'s sheet keys on) exactly while it is', () => {
+  const deps: PageReloadDeps = { reloadOntoInbox: async () => true, reloadNow: () => {} };
+  draw(false, deps, []);
+  host!.className = 'ib-listcol';
+  for (const dead of [true, false, true]) {
+    draw(dead, deps, []);
+    expect([dead, host!.hasAttribute('data-ib-relink')]).toEqual([dead, dead]);
+  }
+  act(() => root!.unmount());
+  expect(host!.hasAttribute('data-ib-relink')).toBe(false);
+});
+
 test.skipIf(!hasDom)('a press saves first and reloads once; presses while the saves run do nothing', async () => {
   let saves = 0;
   let land: (reloaded: boolean) => void = () => {};

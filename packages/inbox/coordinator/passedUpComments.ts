@@ -9,6 +9,7 @@
  * The rest wait in the thread: a guided review's, another message's, and one that tags an agent (the thread's Send
  * decides who hears of a tag).
  */
+import { isPersonAuthor } from '@plannotator/core/inbox-types';
 import { inboxStillAnswerable } from '@plannotator/core/inbox-questions';
 import { questionAround } from '@plannotator/core/inbox-question-alone';
 import type { InboxAnnotationRecord, InboxMessageWire, InboxQuestion, InboxThread } from '@plannotator/core/inbox-types';
@@ -24,6 +25,7 @@ import { messageAttachmentForLink } from '../links';
 import { prototypeNames, questionPrototypePages } from '../prototypes';
 import { INBOX_REPLY_SKILL_AUDIENCE, annotationSkillTexts, inboxSkillsBlock, withSkillsBlock } from '../skills';
 import { commentTags } from '../thread/helpers';
+import { notRemoved } from '../unsavedComments';
 
 /** What a question shows and tries: its files' ids and its prototypes' sites. */
 function shownBy(q: InboxQuestion, message: InboxMessageWire, thread: InboxThread): Set<string> {
@@ -39,7 +41,7 @@ function shownBy(q: InboxQuestion, message: InboxMessageWire, thread: InboxThrea
 }
 
 /** Those of the thread's waiting comments that go with this question's Send, in the order they were made. */
-export function commentsWithQuestion(records: readonly InboxAnnotationRecord[], thread: InboxThread, messageId: string, key: string): InboxAnnotationRecord[] {
+export function commentsWithQuestion<R extends InboxAnnotationRecord>(records: readonly R[], thread: InboxThread, messageId: string, key: string): R[] {
   const message = thread.messages.find((m) => m.id === messageId);
   const q = message?.questions?.find((x) => x.key === key);
   if (!message || !q || records.length === 0) return [];
@@ -73,15 +75,16 @@ export async function carriedComments(thread: InboxThread | null, messageId: str
   if (!thread) return none;
   const model: AttachmentsModel | null = shownThreadFiles(thread.thread_id) ?? (await inboxApi.attachments(thread.thread_id).catch(() => null));
   if (!model?.annotations) return none;
-  const all = withCommentWrites(model.annotations, writes, thread.thread_id);
+  const all = notRemoved(withCommentWrites(model.annotations, writes, thread.thread_id));
   const wanted = new Set(keys.flatMap((key) => commentsWithQuestion(all, thread, messageId, key).map((record) => record.id)));
   const records = all.filter((record) => wanted.has(record.id));
   if (records.length === 0) return none;
   const files = [...(model.attachments ?? []), ...(model.inline_images ?? [])];
   const written = attachmentFeedback(records, files, await readFeedbackTexts(records, files), thread.project.root, {
-    personMessageIds: new Set(thread.messages.filter((m) => m.author.kind === 'person').map((m) => m.id)),
+    personMessageIds: new Set(thread.messages.filter((m) => isPersonAuthor(m.author)).map((m) => m.id)),
     messageBodies: new Map(thread.messages.map((m) => [m.id, m.body])),
     prototypeNames: prototypeNames(thread.messages, thread.project.root),
+    all,
   });
   const feedback = withSkillsBlock(written, await inboxSkillsBlock(annotationSkillTexts(records), INBOX_REPLY_SKILL_AUDIENCE, undefined, undefined, thread.thread_id));
   const uploads = withPictures([], records);

@@ -13,7 +13,7 @@ import { hashOf } from './writeRoute';
 
 // The first row can be thousands of pixels above the reader. Prefer the
 // keyboard row they left. If it disappeared or scrolled away, use a row in
-// view without measuring every row (which defeats content-visibility).
+// view.
 function focusReturningList(id: string | null): boolean {
   const body = document.querySelector<HTMLElement>('.ib-main:not([data-list-away]) #ib-list .ib-lbody');
   if (!body) return false;
@@ -45,6 +45,8 @@ export function placeFocusAfterTraverse(from: Route, listRow: string | null = nu
   const destination = hashOf(readRoute());
   if (hashOf(from) === destination) return;
   const mark = inputMark();
+  // On the window strip (its Back or Forward pressed by key, or parked there) focus stays: the strip is the window's, as a browser's toolbar.
+  const startedOn = document.activeElement?.closest('[data-window-strip]') ? document.activeElement : null;
   // Focus left in what the traversal replaced moves too (focusKept says what stays). Checked again a beat later: a thread drawn again may drop it then.
   // On a slow machine the page may not have drawn its targets by the first check: until one has taken focus,
   // each later check places it as the first would have.
@@ -57,6 +59,7 @@ export function placeFocusAfterTraverse(from: Route, listRow: string | null = nu
     const to = readRoute();
     // Back can beat the previous traversal's two frames without a key or click.
     if (hashOf(to) !== destination || modalOpen()) return;
+    if (startedOn && active === startedOn) return void (placed = true);
     if (!focusLost(active) && (!(always || !placed) || focusKept(active, to, from))) {
       placed = true;
       return;

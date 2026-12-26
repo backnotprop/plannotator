@@ -4,6 +4,8 @@
  * saves on the worker's question (passedUpAnswers.ts), a file opens beside the chat in the worker's file pane, a comment
  * is the worker thread's (usePassedUpComments.ts), and "Show in thread" opens it.
  */
+import type { PrototypeQuestion } from '../prototypes';
+import { inboxStillAnswerable } from '@plannotator/core/inbox-questions';
 import type { InboxMessageWire, InboxQuestion, InboxThread } from '@plannotator/core/inbox-types';
 import type { QuestionAnswer } from '@plannotator/core/question-block';
 import { threadLinkAttachments } from '../artifacts';
@@ -25,7 +27,9 @@ export interface PassedUpWiring {
   change: (key: string, answer: QuestionAnswer | null) => void;
   /** `view`: the file opens in this view, not the person's choice (a card's Based on: full). */
   openFile?: (file: { id: string; name: string }, view?: FileView | null) => void;
-  tryPrototype: (key: string) => void;
+  tryPrototype: (key: string, question?: PrototypeQuestion) => void;
+  /** A picture choice's zoom: the worker's own viewer over the question's choices, with Pick. */
+  openChoice?: NonNullable<MessageActs['openOptionSet']>;
   /** Opens the worker's thread (on the question). */
   openThread: () => void;
   comments: NonNullable<MessageBodyProps['comments']>;
@@ -38,8 +42,7 @@ export function passedUpActs(wire: PassedUpWiring): MessageActs {
     jumpTo: () => wire.openThread(),
     noteChips: () => ({}),
     openFromMessage: (file, view) => wire.openFile?.({ id: file.id, name: file.name ?? 'File' }, view),
-    // A passed-up card's picture choices open the lightbox.
-    openOptionSet: null,
+    openOptionSet: wire.openChoice ?? null,
     setPageStart: nothing,
     pick: (_messageId, key, answer) => wire.change(key, answer),
     markAction: async () => false,
@@ -53,7 +56,7 @@ export function passedUpActs(wire: PassedUpWiring): MessageActs {
     quoteAtPress: nothing,
     setHeaderOpen: nothing,
     closeHeaderOnEscape: () => nothing,
-    tryPrototype: (_messageId, key) => wire.tryPrototype(key),
+    tryPrototype: (_messageId, key, question) => wire.tryPrototype(key, question),
     takeBackOf: () => null,
     openFileRef: nothing,
     jumpToQuote: () => wire.openThread(),
@@ -64,7 +67,7 @@ export function passedUpActs(wire: PassedUpWiring): MessageActs {
 export function passedUpBodyData({ thread, message, answerOf, readOnly, name, comments, acts, only }: {
   thread: InboxThread;
   message: InboxMessageWire;
-  /** Each question's answer as the card shows it: the pick being saved here, else the thread's record. */
+  /** The answer the card holds for its Send, for a question that still takes one; any other shows its record's. */
   answerOf: (q: InboxQuestion) => QuestionAnswer | null;
   readOnly: boolean;
   name: string;
@@ -76,7 +79,7 @@ export function passedUpBodyData({ thread, message, answerOf, readOnly, name, co
   const questions = message.questions ?? [];
   const answers = new Map<string, QuestionAnswer>();
   for (const x of questions) {
-    const shown = answerOf(x);
+    const shown = inboxStillAnswerable(x) ? answerOf(x) : x.answer;
     if (shown) answers.set(x.key, shown);
   }
   return {
