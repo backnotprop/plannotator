@@ -4,7 +4,7 @@
  * person's own newest rows, drawn by the list's own row (`ListRow`), stays in view while they choose: beside the
  * controls on a wide page, pinned at the top on a phone (two rows, the two that show the last change best). Labelled
  * examples stand in when there are no threads. Beside it: four looks to start from (Balanced = the defaults, Dense,
- * Minimal, Detailed), eight choices, and nine more under "More choices". Every change says what it was beside the
+ * Minimal, Detailed), nine choices, and ten more under "More choices". Every change says what it was beside the
  * list's title ("Changed: Spacing → Compact", with Undo); a small change also tints the part of the rows that moved
  * for a moment (not under reduced motion, and not a change that re-lays the whole row). Undo, in the header too, steps back through this visit's changes; Reset to default is
  * Balanced.
@@ -125,6 +125,7 @@ function exampleRows(): RowsPreviewRow[] {
       // The grey line is the latest message (approval "inbox-row-latest-preview"): here the person's reply.
       latest_preview: 'You: Merge it once CI is green.',
       author: { kind: 'agent', host: 'pi', session: 'ses_p', name: null },
+      run: 'working',
       section: 'quiet',
       waiting_on_person: false,
       pulls: { count: 1, headline: { key: 'github.com/example/storefront#409', state: 'merged' } },
@@ -142,6 +143,8 @@ function rowShows(control: RowsControlId, row: InboxListRow): boolean {
   switch (control) {
     case 'pulls':
       return !!row.pulls;
+    case 'doing':
+      return !!row.run || !!row.waiting_on;
     case 'preview':
       return previewOf(row) !== null;
     case 'needs':
@@ -222,6 +225,7 @@ function LookList({ rows, look, phone, examples, projectNames, awayMachines, cla
                 statusMark={look.statusMark}
                 noAgents={look.hideAgents}
                 noPulls={look.hidePulls}
+                agentDoing={look.agentDoing}
               />
             ))}
           </div>

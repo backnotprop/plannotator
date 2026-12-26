@@ -5,7 +5,7 @@
  *
  * The list row carries nothing that says a thread is a routine's, so this reads the routines' list and matches by
  * thread: this computer's routines and every linked computer's (the merged read), so a linked computer's routine row
- * looks the same, Running included. Thread ids are ULIDs, so a thread id names one computer's thread.
+ * looks the same, Running included. Running shows only while Settings → Rows' "What the agent is doing" is on. Thread ids are ULIDs, so a thread id names one computer's thread.
  */
 import type { InboxListRow } from '@plannotator/core/inbox-types';
 import type { InboxScheduledRow } from '@plannotator/core/inbox-scheduled-types';
@@ -46,6 +46,22 @@ export function scheduledLook(row: InboxListRow, scheduled: readonly InboxSchedu
   const look: InboxListRow = { ...row, thread_name: title, latest_preview: preview, run: undefined, session_ended: undefined };
   marks.set(look, { name: from.name, run, state: running ? 'running' : last?.outcome === 'didnt_start' ? 'didnt_start' : failed ? 'failed' : 'other' });
   looks.set(row, { from, look });
+  return look;
+}
+
+const resting = new WeakMap<InboxListRow, InboxListRow>();
+/**
+ * The row without what its agent is doing now (Settings → Rows, "What the agent is doing" off, the default). A failed
+ * run's warn mark, an ended session, questions and drafts stay.
+ */
+export function restingLook(row: InboxListRow): InboxListRow {
+  const routine = marks.get(row);
+  if (!row.run && !row.waiting_on && routine?.state !== 'running') return row;
+  const had = resting.get(row);
+  if (had) return had;
+  const look: InboxListRow = { ...row, run: undefined, waiting_on: undefined };
+  if (routine) marks.set(look, routine.state === 'running' ? { ...routine, state: 'other' } : routine);
+  resting.set(row, look);
   return look;
 }
 

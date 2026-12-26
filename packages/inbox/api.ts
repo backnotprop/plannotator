@@ -5,6 +5,7 @@
  * writing into a store it did not read.
  */
 
+import type { InboxAskFailure } from './ask/askFailure';
 import type { InboxCoordinator } from '../shared/inbox/coordinator-types';
 import type { StartThreadInput } from './compose/startThreadInput';
 export type { StartThreadInput };
@@ -1905,7 +1906,7 @@ export const inboxApi = {
 };
 
 /** One question and what came of it (`packages/shared/inbox/ask.ts`). */
-export interface InboxAskTurnWire {
+export interface InboxAskTurnWire extends InboxAskFailure {
   id: string;
   at: string;
   session: string;
@@ -1917,7 +1918,6 @@ export interface InboxAskTurnWire {
   answer?: string;
   answered_at?: string;
   stopped?: boolean;
-  failure?: 'gone' | 'taken_over' | 'failed';
   /** An older Inbox's Show me, as it was stored: the Ask window shows it as the person asked it (`askShownQuestion`). */
   kind?: 'show_me';
   show_me?: InboxShowMeTarget;

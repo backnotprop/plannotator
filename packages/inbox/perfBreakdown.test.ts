@@ -157,6 +157,22 @@ test.skipIf(!hasDom)('debug off: no observer, no request watch, no line', async 
   expect(notes).toEqual([]);
 });
 
+// A linked computer's thread brings no record of this Inbox's own: the line said 4 s for a Send whose words showed at once.
+test.skipIf(!hasDom)('a slow Send ends once its box is clear, with no record after it', async () => {
+  debugOn = true;
+  marks.perfSendPress(`msg_${ULID}`);
+  await wait(130);
+  marks.perfSendClear(`msg_${ULID}`);
+  await drawn();
+  const slow = lines('slow_ui');
+  expect(slow.map((line) => line.fields.what)).toEqual(['send']);
+  const { ms, clear, clear_frame, idle } = slow[0]!.fields as Record<string, number>;
+  expect(clear).toBeGreaterThanOrEqual(120);
+  expect(clear_frame).toBeGreaterThanOrEqual(clear!);
+  expect(idle).toBe(ms!);
+  expect(ms).toBeLessThan(1000);
+});
+
 test.skipIf(!hasDom)('a slow refresh after a record writes one line with its phases, reads, long frames and the page shape', async () => {
   debugOn = true;
   page('plain');

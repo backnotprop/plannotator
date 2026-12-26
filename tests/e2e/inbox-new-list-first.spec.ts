@@ -31,6 +31,9 @@ test.beforeAll(async () => {
   for (const name of ['docs', 'web'] as const) {
     const sent = await agent.send({ project_path: scratchProject(join(root, 'src'), name), subject: `Notes for ${name}`, body: 'Nothing to answer.' } as Parameters<SimAgent['send']>[0]);
     threads[name] = String(sent.thread_id);
+    const { serverSession } = (await (await fetch(`${url}/api/inbox/health`)).json()) as { serverSession: string };
+    // Priority's button is there only while something is in it.
+    expect((await fetch(`${url}/api/inbox/threads/${threads[name]}/priority`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ serverSession, priority: true }) })).status).toBe(200);
     projects[name] = ((await (await fetch(`${url}/api/inbox/threads/${threads[name]}`)).json()) as { row: { project: { id: string } } }).row.project.id;
   }
 });
