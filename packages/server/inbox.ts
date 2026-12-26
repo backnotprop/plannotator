@@ -7630,40 +7630,31 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
    * there again: that computer is asked whether the reply is still for it (the person may have moved it while this one
    * was away), and only then it goes in. Asked again when the answer was lost; an unlinked one is not asked.
    */
-  const farGoesOnAsked = new Map<string, string>();
+  const farSaid = new Map<string, { stuck: boolean; key: string }>();
   const tellFarAbandoned = () => {
     if (!machines) return;
     for (const far of farWakes.waiting()) {
       const stuck = live.stuck(far.session, far.command.id);
-      const session = far.asked_as?.[0] ?? far.session;
-      /** The write's key; null when that computer is not linked. */
-      const say = (): string | null => {
-        const key = `far-stuck:${far.reply_id}:${session}:${Date.now()}`;
-        return machines.holdWrite(far.machine, FAR_DELIVERED_ROUTE, { idempotency_key: key, message_id: far.reply_id, session, stuck }, far.thread_id, 0) && key;
-      };
       if (!far.stuck) {
         if (!stuck || !machines.takes(far.machine, INBOX_INTO_TURN_MARK)) continue;
         farWakes.holds.giveBack(far.command.id, far.session);
         farWakes.recordStuck(far);
-        say();
-        continue;
       }
+      // Right after a start every session counts as there: one that did not ask yet is not back.
+      else if (!stuck && live.lastPollOf(far.session) === null) continue;
+      const session = far.asked_as?.[0] ?? far.session;
       const one = `${far.machine} ${far.reply_id} ${session}`;
-      if (stuck) {
-        // Gone again before it was handed the reply: an answer to the last question says nothing of later.
-        if (farGoesOnAsked.delete(one)) say();
+      const said = farSaid.get(one);
+      if (said?.stuck !== stuck) {
+        const key = `far-stuck:${far.reply_id}:${session}:${Date.now()}`;
+        if (machines.holdWrite(far.machine, FAR_DELIVERED_ROUTE, { idempotency_key: key, message_id: far.reply_id, session, stuck }, far.thread_id, 0)) farSaid.set(one, { stuck, key });
+        else if (!stuck && !machines.linkedIds().includes(far.machine)) farWakes.goesOn(far, true);
         continue;
       }
-      const asked = farGoesOnAsked.get(one);
-      if (!asked) {
-        const key = say();
-        if (key) farGoesOnAsked.set(one, key);
-        else farWakes.goesOn(far, true);
-        continue;
-      }
-      const entry = machines.heldWrite(asked);
+      if (stuck) continue;
+      const entry = machines.heldWrite(said.key);
       if (entry?.state === "queued" || entry?.state === "sending") continue;
-      farGoesOnAsked.delete(one);
+      farSaid.delete(one);
       const answer = entry?.answer as { stuck?: unknown; theirs?: unknown; code?: unknown } | null | undefined;
       // Refused for another reason: an older Inbox there now, which cannot say. It goes in, as it always did with one.
       if (entry?.state === "refused") farWakes.goesOn(far, answer?.code !== "not_your_session" && answer?.code !== "message_not_found");
@@ -13926,6 +13917,7 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
         store.dropT3HeldAway(linked);
         if (added) {
           farWakes.tellAgain(added);
+          for (const one of [...farSaid.keys()]) if (one.startsWith(`${added} `)) farSaid.delete(one);
           // Taken while the link was gone: that computer was never told.
           for (const far of farWakes.takenOf(added)) tellFarDelivered(far, far.session);
         } else for (const wake of [codexWake, antigravityWake, qwenWake]) void wake.sweep();

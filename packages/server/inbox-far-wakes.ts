@@ -359,8 +359,8 @@ export function createInboxFarWakes(options: {
 
   /** `machine` is linked (again): what its replies wait on here is told to it anew. */
   const tellAgain = (machine: string): void => {
-    for (const { t3_wait, stuck, ...wake } of [...wakes.values()]) {
-      if ((!t3_wait && !stuck) || wake.machine !== machine || wake.delivered_at) continue;
+    for (const { t3_wait, ...wake } of [...wakes.values()]) {
+      if (!t3_wait || wake.machine !== machine || wake.delivered_at) continue;
       save(wake);
       for (const listener of listeners) listener(takerOf(wake));
     }
