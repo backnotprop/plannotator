@@ -706,8 +706,9 @@ for (const how of ['reload', 'close'] as const) {
 for (const where of ['its own computer', 'a linked computer'] as const) {
   test(`${where}: an edit cut off by its page going arrives, and never over newer words`, async ({ browser }) => {
     const on = where === 'its own computer' ? laptop : studio;
-    for (const newer of [false, true]) {
-      const say = newer ? 'changed since' : 'as it was';
+    const since = ['nothing', 'changed', 'removed', 'sent'] as const;
+    for (const reached of [false, true]) for (const then of reached ? (['changed'] as const) : since) {
+      const say = `${reached ? 'saved, not answered' : 'never left the browser'}, then ${then}`;
       const at = await thread(browser, on, { attachments: ['worker.ts'] });
       await open(at, 'worker.ts');
       await write(at.page, 'worker.ts', 'First');
@@ -719,7 +720,11 @@ for (const where of ['its own computer', 'a linked computer'] as const) {
         return page.locator('[data-annotation-row]').first();
       };
       let going = 0;
-      await at.page.route(/\/annotations(\?|$)/, (route) => (route.request().method() === 'POST' ? void (going += 1) : route.fallback()));
+      await at.page.route(/\/annotations(\?|$)/, async (route) => {
+        if (route.request().method() !== 'POST') return route.fallback();
+        if (reached) await route.fetch();
+        going += 1;
+      });
       const row = await list(at.page);
       await row.getByRole('button', { name: 'Edit' }).click();
       await at.page.getByRole('textbox', { name: 'Edit the comment' }).fill('Mine');
@@ -728,17 +733,22 @@ for (const where of ['its own computer', 'a linked computer'] as const) {
       const context = at.page.context();
       await at.page.goto('about:blank');
       await at.page.close();
-      if (newer) {
-        const { annotations } = await read<{ annotations: { version: string; annotation: Record<string, unknown> }[] }>(laptop, `/api/inbox/threads/${at.sent.thread_id}/attachments`);
-        await press(laptop, '/api/inbox/annotations', { attachment_id: at.sent.attachments[0]!.id, version: annotations[0]!.version, annotation: { ...annotations[0]!.annotation, text: 'Theirs' } });
-      }
+      const all = async () => (await read<{ annotations: { id: string; version: string; annotation: { text: string } }[] }>(laptop, `/api/inbox/threads/${at.sent.thread_id}/attachments`)).annotations;
+      const [was] = await all();
+      if (then === 'changed') await press(laptop, '/api/inbox/annotations', { attachment_id: at.sent.attachments[0]!.id, version: was!.version, annotation: { ...was!.annotation, text: 'Theirs' } });
+      if (then === 'removed') await press(laptop, `/api/inbox/annotations/${was!.id}/remove`, {});
+      if (then === 'sent') await press(laptop, `/api/inbox/messages/${at.sent.message_id}/reply`, { idempotency_key: `r-${was!.id}`, words: 'Notes.', feedback: 'Notes.', annotation_ids: [was!.id] });
       const next = await context.newPage();
       await next.goto(`${on.url.split('#')[0]}#thread=${at.sent.thread_id}`);
-      if (newer) await expect(await list(next), say).toContainText('Mine', { timeout: 20_000 });
-      else await expect.poll(() => landed(at.sent), { message: say, timeout: 20_000 }).toEqual(['Mine']);
+      const there = { nothing: ['Mine'], changed: ['Theirs'], removed: [], sent: ['First'] }[then];
+      if (then === 'nothing') await expect.poll(() => landed(at.sent), { message: say, timeout: 20_000 }).toEqual(there);
+      else {
+        const kept = await list(next);
+        await expect(kept, say).toContainText('Mine', { timeout: 20_000 });
+        await expect(kept, say).toContainText(then === 'changed' ? 'Not saved' : 'Already sent');
+      }
       await next.waitForTimeout(3_000);
-      expect(await landed(at.sent), say).toEqual(newer ? ['Theirs'] : ['Mine']);
-      if (newer) await expect(next.getByText('Not saved').first(), say).toBeVisible();
+      expect((await landed(at.sent)).filter((text) => text !== undefined), say).toEqual(there);
       await context.close();
     }
   });
