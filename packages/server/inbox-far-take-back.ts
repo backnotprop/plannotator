@@ -11,14 +11,16 @@ import type { InboxReplyCommand } from "@plannotator/shared/inbox/connection";
 import { InboxError } from "@plannotator/shared/inbox/schema";
 import type { InboxStore } from "@plannotator/shared/inbox/store";
 import { FAR_WAKE_ROUTE, farWakeKey } from "./inbox-far-tags";
-import type { OutboxEntry } from "./inbox-outbox";
+import { DELIVERED_KEPT_MS } from "./inbox-far-wakes";
+import { OUTBOX_KEEP_SETTLED_MS, type OutboxEntry } from "./inbox-outbox";
 
 /** A computer with it answers `ask`, counts its connections' claims, and gives the reply back to its agent (`restores`). */
 export const TAKE_BACK_ASKS_MARK = "take-back-asks";
+export const WAKES_TOGETHER_MARK = "wakes-together";
 const ANSWER_WAIT_MS = 6_000;
 
 export interface FarTakeBackDeps {
-  store: Pick<InboxStore, "farSessions" | "isFor" | "isOwner" | "mayHaveGone" | "message" | "pendingReplies" | "removedFrom" | "takeBackable" | "thread">;
+  store: Pick<InboxStore, "farSessions" | "isFor" | "isOwner" | "mayHaveGone" | "message" | "pendingReplies" | "removedFrom" | "takeBackable" | "thread" | "threadsMaybeOwed">;
   /** Null: not linked any more. */
   online: (machine: string) => boolean | null;
   /** Null: not heard from since this start. */
@@ -57,36 +59,61 @@ export function createFarTakeBack(deps: FarTakeBackDeps) {
     return member ? deps.hold(member.machine, FAR_WAKE_ROUTE, { idempotency_key: key, reply_id: message.id, thread_id: message.thread_id, session, host: member.host, ...body }, message.thread_id, wait, own) : null;
   };
 
-  /** The thread still shows the reply as waiting for `session`: no archive, nothing from that agent since, no later reply it has. */
+  /** Nothing in the thread since says `session` is done with the reply: no archive, nothing from that agent, no later reply it has. */
   const stillWaits = (message: InboxMessage, session: string): boolean => {
     const thread = store.thread(message.thread_id);
     const at = thread?.messages.findIndex((m) => m.id === message.id) ?? -1;
     if (!thread || at < 0 || thread.messages[0]!.resolved_at || store.removedFrom(message.thread_id).has(session)) return false;
-    if (thread.messages.slice(at + 1).some((later) => (later.author.kind === "agent" && later.author.session === session) || (store.isFor(later, session) && tagOf(later, session)?.delivery))) return false;
-    return store.pendingReplies(session, { tags: true }).some((owed) => owed.id === message.id);
+    return !thread.messages.slice(at + 1).some((later) => (later.author.kind === "agent" && later.author.session === session) || (store.isFor(later, session) && tagOf(later, session)?.delivery));
+  };
+
+  type Way = { key: string; own: { follows?: string; again?: boolean } };
+
+  /** How a reply its agent's computer gave up, or may have, gets back to `session`; null when nothing is owed there. `relinked`: also what an unlink dropped, or was written while unlinked. */
+  const wayBack = (message: InboxMessage, session: string, relinked: boolean): Way | null => {
+    const { wakeKey, n, sent } = sentOf(message, session);
+    const askKey = `${wakeKey}:ask:${n - 1}`;
+    const back = `${wakeKey}:back:${n - 1}`;
+    const lastAsk = n > 1 ? deps.held(askKey) : null;
+    const last = sent.findLast((e) => !e.key.startsWith(`${wakeKey}:now:`));
+    if (relinked) {
+      // Its agent may have taken it while unlinked, and that computer forgets a delivered wake after this long.
+      const gaveUp = lastAsk?.state === "delivered" && (lastAsk.answer as { had?: unknown } | null)?.had !== true;
+      const maybeThere = gaveUp ? last?.key === back && last.left : sent.some((e) => e.left);
+      const settled = Math.max(...[...sent, ...(lastAsk ? [lastAsk] : [])].map((e) => (e.settled_at ? Date.parse(e.settled_at) : 0)));
+      if (maybeThere && Date.now() - settled > DELIVERED_KEPT_MS) return null;
+      // Never sent: as long as a sent one's entry would still be here to say so.
+      if (sent.length === 0 && n === 1) return Date.now() - Date.parse(message.created_at) < OUTBOX_KEEP_SETTLED_MS ? { key: wakeKey, own: {} } : null;
+    }
+    const asked = n > 1 && !deps.held(back) ? (deps.cancel(askKey) ?? lastAsk) : null;
+    if (asked && !neverLanded(asked)) return (asked.answer as { had?: unknown } | null)?.had === true ? null : { key: back, own: { follows: askKey } };
+    if (sent.some((e) => e.state === "cancelled") && sent.every((e) => e.state !== "queued" && neverLanded(e))) return { key: `${wakeKey}:back:${n}`, own: {} };
+    return relinked && last?.unlinked && (last.key !== wakeKey || !last.left) ? { key: last.key, own: { again: true } } : null;
+  };
+
+  const sendBack = (message: InboxMessage, session: string, way: Way, behind?: string): void => {
+    const body = { replaces: true, restores: true, ...(message.sent_again_to === session ? {} : { written_at: message.created_at }), ...(behind ? { behind } : {}) };
+    void write(message, session, way.key, { ...body, command: deps.commandFor(message, session, !!tagOf(message, session)?.deliver_now_at) }, 0, way.own);
+  };
+
+  const orLater = (reply: string, send: () => void): void => {
+    try {
+      send();
+    } catch (error) {
+      process.stderr.write(`Inbox: ${reply} goes to its agent again later: ${error instanceof Error ? error.message : String(error)}\n`);
+    }
   };
 
   /** Not taken back here: each agent whose computer gave the reply up, or may have, gets it again, once (the same key). */
-  const handAgain = (reply: string, relinked = false): void => {
+  const handAgain = (reply: string): void => {
     const message = store.message(reply);
     if (!message || message.taken_back_at) return;
     for (const [session, { machine }] of store.farSessions(message.thread_id)) {
       if (deps.online(machine) === null || !store.isFor(message, session) || tagOf(message, session)?.delivery || store.mayHaveGone(reply, session)) continue;
-      if (relinked && !stillWaits(message, session)) continue;
-      const { wakeKey, n, sent } = sentOf(message, session);
-      const again = (key: string, own: { follows?: string; again?: boolean }) =>
-        void write(message, session, key, { replaces: true, restores: true, written_at: message.created_at, command: deps.commandFor(message, session, !!tagOf(message, session)?.deliver_now_at) }, 0, own);
-      const askKey = `${wakeKey}:ask:${n - 1}`;
-      const last = sent.findLast((e) => !e.key.startsWith(`${wakeKey}:now:`));
-      try {
-        const asked = n > 1 && !deps.held(`${wakeKey}:back:${n - 1}`) ? deps.cancel(askKey) ?? deps.held(askKey) : null;
-        if (asked && !neverLanded(asked)) {
-          if ((asked.answer as { had?: unknown } | null)?.had !== true) again(`${wakeKey}:back:${n - 1}`, { follows: askKey });
-        } else if (sent.some((e) => e.state === "cancelled") && sent.every((e) => e.state !== "queued" && neverLanded(e))) again(`${wakeKey}:back:${n}`, {});
-        else if (relinked && last?.unlinked && (last.key !== wakeKey || !last.left)) again(last.key, { again: true });
-      } catch (error) {
-        process.stderr.write(`Inbox: ${reply} goes to its agent again at the next start: ${error instanceof Error ? error.message : String(error)}\n`);
-      }
+      orLater(reply, () => {
+        const way = wayBack(message, session, false);
+        if (way) sendBack(message, session, way);
+      });
     }
   };
 
@@ -149,12 +176,28 @@ export function createFarTakeBack(deps: FarTakeBackDeps) {
     },
 
     /**
-     * `machine` is linked again: what its unlink dropped goes to its agent, while the thread still shows it as waiting.
-     * Only a wake that never left (one that did may be in the agent's own queue there) and a reply on its way back.
+     * `machine` is linked again: what its agents are still owed goes to them, what the unlink dropped and what was
+     * written since alike. A reply goes only with every newer one of its thread, and that computer hands them together
+     * (`behind`), so the old words never arrive without the ones that change them. A computer without the mark gets the
+     * newest alone.
      */
     relinked: (machine: string): void => {
-      const dropped = deps.allHeld().filter((e) => e.machine === machine && e.route === FAR_WAKE_ROUTE && e.unlinked);
-      for (const reply of new Set(dropped.map((e) => String(e.body.reply_id)))) handAgain(reply, true);
+      const together = deps.marks(machine)?.includes(WAKES_TOGETHER_MARK) === true;
+      const owedBy = new Map<string, InboxMessage[]>();
+      for (const thread of store.threadsMaybeOwed()) {
+        for (const [session, member] of store.farSessions(thread)) {
+          if (member.machine !== machine) continue;
+          if (!owedBy.has(session)) owedBy.set(session, store.pendingReplies(session, { tags: true }));
+          const going: { message: InboxMessage; way: Way }[] = [];
+          for (const message of owedBy.get(session)!.filter((m) => m.thread_id === thread).reverse()) {
+            const way = !running.has(message.id) && stillWaits(message, session) && !store.mayHaveGone(message.id, session) ? wayBack(message, session, true) : null;
+            if (!way) break;
+            going.unshift({ message, way });
+          }
+          const newest = going.at(-1)?.message.id;
+          for (const { message, way } of together ? going : going.slice(-1)) orLater(message.id, () => sendBack(message, session, way, message.id === newest ? undefined : newest));
+        }
+      }
     },
   };
 }

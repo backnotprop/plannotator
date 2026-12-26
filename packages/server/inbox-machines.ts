@@ -219,7 +219,7 @@ export interface InboxMachinesContext {
   /** A linked computer's live sessions moved, and its list is read again: the windows are told with this Inbox's own (`tellDeliveries`). */
   /** The computers linked now: at the start, and each time one is linked or unlinked (`added`: the one just linked). */
   onLinks?: (linked: ReadonlySet<string>, added: string | null) => void;
-  /** A link was made now, not opened again at a start. */
+  /** A link was made now, not opened again at a start, and its computer said what it takes (`marks`). */
   onLinked?: (machine: string) => void;
   onDeliveries?: (change: { sessions: boolean; agents: boolean; labels: boolean; moved: InboxMoved | null }) => void;
   /** A write whose file kept failing to go to a linked computer put its words and files in this Inbox's Drafts. */
@@ -891,11 +891,10 @@ export function createInboxMachines(context: InboxMachinesContext) {
     const old = links.get(record.id);
     links.put(record);
     if (old?.device_id && old.device_id !== record.device_id) context.door.revokeDevice(old.device_id);
-    startPeer(record);
-    context.onLinked?.(record.id);
+    startPeer(record, true);
   };
 
-  const startPeer = (link: InboxLinkRecord) => {
+  const startPeer = (link: InboxLinkRecord, made = false) => {
     peers.get(link.id)?.stop();
     /** Online with the `coordinators` mark: when it becomes so, its coordinators are read (they may have changed while it was away). */
     let coordinatorsReady = false;
@@ -921,6 +920,10 @@ export function createInboxMachines(context: InboxMachinesContext) {
         const stepsReady = peer.state === "online" && peer.list?.marks.includes(INBOX_RUN_STEPS_MARK) === true;
         if (stepsReady && !runStepsReady) runStepWatch.online(link.id);
         runStepsReady = stepsReady;
+        if (made && peer.list) {
+          made = false;
+          context.onLinked?.(link.id);
+        }
         machinesChanged();
       },
       // A snooze or a star moves no cursor, so nothing in the machines block changes: the windows are told in a frame of its own.

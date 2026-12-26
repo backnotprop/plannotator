@@ -13,7 +13,7 @@ import { InboxStore } from "@plannotator/shared/inbox/store";
 import { waitFor } from "../../tests/helpers/inbox-world";
 import { realProcessTimeout } from "../../tests/helpers/real-process-timeout";
 import { startInboxServer, type InboxServer } from "./inbox";
-import { createFarTakeBack, TAKE_BACK_ASKS_MARK } from "./inbox-far-take-back";
+import { createFarTakeBack, TAKE_BACK_ASKS_MARK, WAKES_TOGETHER_MARK } from "./inbox-far-take-back";
 import type { OutboxEntry } from "./inbox-outbox";
 realProcessTimeout();
 
@@ -178,8 +178,37 @@ for (const waits of ["a reply on its way back", "a reply that never left"]) {
   }, 60_000);
 }
 
+test("unlinked with one reply waiting and a correction written meanwhile: linked again, the agent's connection is handed both in one answer, in order", async () => {
+  await event({ type: "given_back" });
+  line = "down";
+  await reply("Finds nobody there either.");
+  await waitFor("away", async () => (await stateThere()) !== "online");
+  const old = await reply("Yes, delete it.");
+  expect((await post(here, `/api/inbox/machines/${thereId}/unlink`, {})).status).toBe(200);
+  const newer = await reply("Stop, do not.");
+  line = "up";
+  let handed: string[] = [];
+  let looking = true;
+  // As a connection that waits for its next words: the first answer that has either is what its agent acts on.
+  const agent = (async () => {
+    while (looking && handed.length === 0) handed = ((await bridge("poll", { waitMs: 1_000, tags: true })).commands as Json[]).map((c) => c.id as string).filter((id) => id === old || id === newer);
+  })();
+  await link();
+  try {
+    await waitFor("handed", () => handed.length > 0);
+  } finally {
+    looking = false;
+    await agent;
+  }
+  expect(handed).toEqual([old, newer]);
+  for (const id of handed) await event({ type: "delivered", id });
+  await waitFor("told", () => !!here.store.message(old)?.delivery && !!here.store.message(newer)?.delivery);
+  await Bun.sleep(500);
+  expect((await asks()).filter((id) => id === old || id === newer)).toEqual([]);
+}, 60_000);
+
 /** This Inbox alone, its outbox played by hand: what a start finds when the one before it ended while the other computer was asked. */
-function ended(ask: Partial<OutboxEntry> | null, wakeEntry: Partial<OutboxEntry> = {}, marks = [TAKE_BACK_ASKS_MARK]) {
+function ended(ask: Partial<OutboxEntry> | null, wakeEntry: Partial<OutboxEntry> = {}, marks = [TAKE_BACK_ASKS_MARK, WAKES_TOGETHER_MARK]) {
   const dataDir = mkdtempSync(join(tmpdir(), "plannotator-far-take-back-start-"));
   undo.push(() => rmSync(dataDir, { recursive: true, force: true }));
   const store = InboxStore.open(dataDir);
@@ -193,7 +222,7 @@ function ended(ask: Partial<OutboxEntry> | null, wakeEntry: Partial<OutboxEntry>
     held.set(key, { key, machine, route: "far-wake", body: { reply_id: reply.id, ...body }, state: "delivered", left: true, answer: { kept: true }, ...more } as OutboxEntry).get(key)!;
   put(wake, {}, wakeEntry);
   if (ask) put(`${wake}:ask:1`, { ask: true }, ask);
-  const sent: { key: unknown; follows?: string; again?: boolean }[] = [];
+  const sent: { key: unknown; follows?: string; again?: boolean; behind?: unknown }[] = [];
   const start = () =>
     createFarTakeBack({
       store,
@@ -203,7 +232,7 @@ function ended(ask: Partial<OutboxEntry> | null, wakeEntry: Partial<OutboxEntry>
       hold: async (_machine, _route, body, _thread, _wait, own) => {
         const key = String(body.idempotency_key);
         if (held.has(key) && !own.again) return held.get(key)!;
-        sent.push({ key, ...own });
+        sent.push({ key, ...own, ...(body.behind ? { behind: body.behind } : {}) });
         return put(key, body, { state: "queued", left: false, answer: null });
       },
       held: (key) => held.get(key) ?? null,
@@ -266,6 +295,43 @@ test("linked again: a reply the unlink dropped goes once, never at a start, neve
     old.start().catchUp();
     expect(old.sent).toEqual([]);
   }
+});
+
+test("linked again: a reply goes only with every newer one of its thread, those written while unlinked too; an older computer gets the newest alone", () => {
+  const both = (marks?: string[]) => {
+    const w = ended(null, dropped, marks);
+    const newer = w.store.sendReply(w.reply.thread_id, { idempotency_key: "newer", words: "Stop, do not." }).reply;
+    return { ...w, newer, key: `far-wake:${newer.id}:${SESSION}` };
+  };
+  const w = both();
+  w.start().relinked(w.machine);
+  w.start().relinked(w.machine);
+  expect(w.sent).toEqual([{ key: w.wake, again: true, behind: w.newer.id }, { key: w.key }]);
+  const old = both([]);
+  old.start().relinked(old.machine);
+  expect(old.sent).toEqual([{ key: old.key }]);
+  for (const newerEntry of [{ ...dropped, left: true }, { ...dropped, unlinked: undefined }]) {
+    const quiet = both();
+    quiet.put(quiet.key, {}, newerEntry);
+    quiet.start().relinked(quiet.machine);
+    expect(quiet.sent).toEqual([]);
+  }
+});
+
+test("linked again: a reply on its way back that had left goes for 7 days only: that computer then forgets that its agent took it", () => {
+  const days = (n: number) => new Date(Date.now() - n * 24 * 60 * 60_000).toISOString();
+  const back = (more: Partial<OutboxEntry>, ask: Partial<OutboxEntry> = { answer: { kept: false } }) => {
+    const w = ended(ask);
+    w.put(`${w.wake}:back:1`, {}, { ...dropped, ...more });
+    w.start().relinked(w.machine);
+    return w.sent.length;
+  };
+  expect(back({ left: true, settled_at: days(6) })).toBe(1);
+  expect(back({ left: true, settled_at: days(8) })).toBe(0);
+  // Given up there for sure, and the way back never left: nobody there has it.
+  expect(back({ settled_at: days(8) })).toBe(1);
+  // Whether it was given up is not known.
+  expect(back({ settled_at: days(8) }, { state: "dropped", answer: null, settled_at: days(8) })).toBe(0);
 });
 
 for (const [name, settle] of Object.entries<(w: ReturnType<typeof ended>) => unknown>({

@@ -67,7 +67,7 @@ function laptop() {
   });
   stops.push(() => codex.stop());
   const queued = () => runs.filter((argv) => argv[1] === "queue");
-  const tag = (n: number, session = THREAD, host = "codex") =>
+  const tag = (n: number, session = THREAD, host = "codex", more: Record<string, unknown> = {}) =>
     farWakes.receive(
       STUDIO,
       {
@@ -76,6 +76,7 @@ function laptop() {
         session,
         host,
         command: { type: "reply", id: MSG(n), thread_id: MSG(1), reply_to: MSG(1), subject: "Retry queue", body: `Can you look at the retry order? (${n})`, url: "http://studio/", tagged: { owner: "Claude Code" } },
+        ...more,
       },
       () => "http://laptop/#thread",
     );
@@ -133,6 +134,26 @@ describe("a far tag for a session this Inbox wakes itself", () => {
     // Nothing of the far thread is written here.
     expect(w.store.message(MSG(2))).toBeNull();
     expect(w.store.thread(MSG(1))).toBeNull();
+  });
+
+  test("a reply kept back for a newer one is not sent before that one is here, across a restart too; withdrawn, it no longer holds", async () => {
+    const w = laptop();
+    w.tag(2, THREAD, "codex", { behind: MSG(3) });
+    await new Promise((resolve) => setTimeout(resolve, 50));
+    await w.codex.sweep();
+    expect(w.queued()).toEqual([]);
+    expect(createInboxFarWakes({ dataDir: join(w.root, "data") }).pendingFor(THREAD)).toEqual([]);
+    w.tag(3);
+    await until(() => w.queued().length === 2);
+    expect(w.queued().map((argv) => /order\? \((\d)\)/.exec(argv[3]!)?.[1])).toEqual(["2", "3"]);
+
+    const T3 = "thread:project:5b1d2c3e-0f1a-4b2c-8d3e-4f5a6b7c8d9e:7c6d5e4f-3a2b-4c1d-9e0f-1a2b3c4d5e6f";
+    const owed = () => (w.far.store.pendingRepliesFor(new Set([T3]), { tags: true }).get(T3) ?? []).map((m) => m.id);
+    w.tag(4, T3, "t3", { behind: MSG(5) });
+    expect(owed()).toEqual([]);
+    expect([...w.far.store.wakingSessionsOfHost("t3")]).toEqual([]);
+    w.farWakes.receive(STUDIO, { reply_id: MSG(5), thread_id: MSG(1), session: T3, host: "t3", withdrawn: true }, () => "");
+    expect(owed()).toEqual([MSG(4)]);
   });
 
   test("one taken back on the thread's computer before it went is never sent", async () => {
