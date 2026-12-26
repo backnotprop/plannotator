@@ -173,7 +173,7 @@ import { inboxListSections, inboxRowArchived, inboxRowShownOnly, inboxRowUnread,
 import { inboxProjectLabels } from "./project-name";
 import { sameInboxSend } from "./send-same";
 import { inboxActivity, type InboxActivitySource } from "./activity";
-import { inboxAckLine, inboxStopNoticeId, inboxStopNoticeReply, type InboxWakeContext } from "./connection";
+import { inboxAckLine, inboxStopNoticeId, inboxStopNoticeReply, type InboxOwnWords, type InboxWakeContext } from "./connection";
 import { inboxClaimDirs, inboxWakeClaimed } from "./claims";
 import { createInboxHandover, type InboxHandover } from "./handover";
 import { inboxAnswerStillHeld, inboxHeldReplyBody, inboxNoteSentBefore, inboxSentLinkBefore, inboxTakeBackRefusal, inboxUnsentRecord, type InboxHolder, type InboxSentBefore } from "./take-back";
@@ -503,6 +503,8 @@ export interface InboxReplyInput {
   viewing?: unknown;
   /** Where the person wrote it, as the server told it from the request (`InboxMessage.sent_from`); absent from this computer. */
   sent_from?: InboxSentFrom | null;
+  /** Typed in a window, by the server's own check of the request (`InboxStoredMessage.typed`): never from a request's body. */
+  typed?: true;
   /** From the thread's canvas (the server checks and words it: inbox-canvas.ts `replySketch`). */
   sketch?: InboxReplySketch;
   /** The Inbox assistant put it here (server inbox-assistant-router.ts): never from a request's body. */
@@ -9461,6 +9463,7 @@ export class InboxStore {
       // the window folds it behind the skills line, so it is never kept here.
       own_words: withoutInboxSkillsBlock(words).trim(),
       ...(updated.length > 0 ? { repeats } : {}),
+      ...(input.typed === true ? { typed: true as const } : {}),
     };
     // A hand-off still inside its Undo window in this thread goes first (approval "inbox-tag-handoff"):
     // a later reply never reaches the new owner before the hand-off does, and Undo can no longer
@@ -12554,6 +12557,36 @@ export class InboxStore {
     return inboxUnsentRecord(record, inboxSentLinkBefore(this.sentBefore, record, live));
   }
 
+  /**
+   * What of this reply is the person's own, for a connection that can hand it over as their message: the words they
+   * typed, and their picks by number (a choice's words are the agent's). Null when anything in it might be another's.
+   */
+  ownWordsOf(messageId: string): InboxOwnWords | null {
+    const m = this.messages.get(messageId);
+    if (!m?.typed || !isPersonAuthor(m.author) || isInboxNote(m)) return null;
+    const words = m.own_words ?? (m.started_by_person && m.thread_id === m.id ? withoutInboxSkillsBlock(m.body).trim() : null);
+    if (words === null) return null;
+    if (m.coordinator_note || m.routed_by || m.nudge || m.skill_reaction || m.goal_key || m.reask?.length || m.plan_result || m.review_verdict || m.attachment_verdict || m.review_anchor || m.passed_on || this.carriesComments(m.id)) return null;
+    // A quoted line may be an agent's; a leading / or ! is a command to a terminal agent.
+    if (/^\s*>/m.test(words) || /^\s*[/!]/.test(words)) return null;
+    const answers: string[] = [];
+    for (const record of this.sentBy(m.id)) {
+      if (record.kind === "action") continue;
+      const { answer } = record;
+      if (!answer || record.message_id !== m.reply_to || record.attachment) return null;
+      const picks = answer.selected.map((label) => record.parsed.choices.findIndex((choice) => choice.label === label) + 1);
+      if (picks.includes(0)) return null;
+      const said = [
+        picks.length > 0 ? `I pick option ${picks.join(" and ")}.` : "",
+        answer.skipped && picks.length === 0 ? "I skip this one." : "",
+        ...[answer.other, answer.text, answer.note].map((text) => text?.trim() ?? ""),
+      ].filter(Boolean);
+      if (said.some((text) => /^\s*>/m.test(text))) return null;
+      if (said.length > 0) answers.push(`Q${record.position}: ${said.join(" ")}`);
+    }
+    return words || answers.length > 0 ? { words, ...(answers.length > 0 ? { answers } : {}) } : null;
+  }
+
   /** Whether this reply sent review comments (annotations): they stay with it, so it is not taken back. */
   private carriesComments(messageId: string): boolean {
     for (const record of this.annotations.values()) if (record.sent_reply_id === messageId) return true;
@@ -12760,6 +12793,8 @@ export class InboxStore {
     coordinator_note?: InboxMessage["coordinator_note"];
     /** The Inbox assistant placed it (server inbox-assistant-router.ts): never from a request's body. */
     routed_by?: InboxMessage["routed_by"];
+    /** Typed in a window (`InboxReplyInput.typed`): never from a request's body. */
+    typed?: true;
   }): { message: InboxMessage; replayed: boolean } {
     const key = typeof input.idempotency_key === "string" ? input.idempotency_key.trim() : "";
     if (!key) throw new InboxError("validation_error", "idempotency_key: required on a Send.", { field: "idempotency_key" });
@@ -12804,6 +12839,7 @@ export class InboxStore {
       ...(input.decision_ask === true ? { decision_ask: true as const } : {}),
       ...(input.rows_ask === true ? { rows_ask: true as const } : {}),
       ...(input.own_words === "" ? { own_words: "" } : {}),
+      ...(input.typed === true ? { typed: true as const } : {}),
       ...newMessageTags(input.tags, input.to.session),
       ...recipientTagOf([input.recipient_tag], [input.to]),
       ...(input.launch ? { launch: input.launch } : {}),

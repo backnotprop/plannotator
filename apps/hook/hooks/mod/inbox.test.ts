@@ -985,6 +985,46 @@ describe('Claude Code ↔ Plannotator Inbox (real Inbox, real processes)', () =>
     })
   }
 
+  for (const ends of ['the next step takes them', 'the turn ends first', 'Esc'] as const) {
+    test(`Send now where the engine takes a person's words: they go in as theirs, our lines as a note; ${ends}`, async () => {
+      const w = world(`13-own-words-${ends.replaceAll(' ', '-').replace("'", '')}`)
+      startInbox(w)
+      const session = await open(w, 'session-own')
+      session.takesPersonsWords()
+      const asked = await send(session, w, QUESTION)
+      await session.startTurn('Refactor the handler.')
+      const replyId = await personSends(w, asked.message_id, 'Use tea.')
+      await busyKnown(w, asked.thread_id, 'session-own')
+      await pressSendNow(w, replyId)
+      await waitFor("the person's words", () => session.personsWords[0])
+      expect(session.personsWords).toEqual(['Use tea.'])
+      expect(session.host.appended).toHaveLength(1)
+      expect(session.host.appended[0]).toContain(replyId)
+      expect(session.host.appended[0]).not.toContain('Use tea.')
+      const delivery = async () => (await thread(w, asked.thread_id)).messages.find((m) => m.id === replyId)?.delivery ?? null
+      await Bun.sleep(1_500)
+      expect(await delivery()).toBeNull()
+
+      if (ends === 'the next step takes them') session.step()
+      else if (ends === 'the turn ends first') session.endTurn()
+      else session.stop()
+      if (ends === 'Esc') {
+        // None of them went in: the whole reply waits, and goes in once when the person types again.
+        await Bun.sleep(1_500)
+        expect(await delivery()).toBeNull()
+        await session.type('Go on.')
+        session.endTurn()
+        const whole = await waitFor('the whole reply', () => session.host.submits.find((text) => text.includes('Use tea.')))
+        expect(whole).toContain(replyId)
+      }
+      await waitFor('the delivery record', delivery)
+      await Bun.sleep(2_500)
+      expect(session.personsWords).toHaveLength(1)
+      expect(session.host.submits.filter((text) => text.includes(replyId))).toHaveLength(ends === 'Esc' ? 1 : 0)
+      if (ends === 'the turn ends first') expect(session.turns.at(-1)?.text).toBe('Use tea.')
+    }, 120_000)
+  }
+
   test('Send now, and the turn ends just before the row would go in (after the claim): it goes in as a turn, never as a row in an idle conversation', async () => {
     const w = world('14-send-now-turn-ends-before-the-append')
     startInbox(w)

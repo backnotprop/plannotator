@@ -227,7 +227,7 @@ export function createInboxCompose(options: {
   };
 
   /** A new thread the person writes, addressed to one live session (compose's Send). */
-  const startThread = async (body: Record<string, unknown>, from: InboxLaunchFrom | null = null, sent?: (message: InboxMessage) => void, sentFrom: InboxSentFrom | null = null, coordinatorNote: InboxMessage["coordinator_note"] | null = null, routedBy: InboxMessage["routed_by"] | null = null): Promise<Response> => {
+  const startThread = async (body: Record<string, unknown>, from: InboxLaunchFrom | null = null, sent?: (message: InboxMessage) => void, sentFrom: InboxSentFrom | null = null, coordinatorNote: InboxMessage["coordinator_note"] | null = null, routedBy: InboxMessage["routed_by"] | null = null, typed: boolean = false): Promise<Response> => {
     const key = typeof body.idempotency_key === "string" ? body.idempotency_key.trim() : "";
     if (!key) throw new InboxError("validation_error", "idempotency_key: required on a Send.", { field: "idempotency_key" });
     // Only the window route and `startCoordinator` pass a sent callback. A coordinator's own start never promotes a thread.
@@ -360,6 +360,7 @@ export function createInboxCompose(options: {
         ...(coordinatorNote ? { coordinator_note: coordinatorNote } : {}),
         ...(routedBy ? { routed_by: routedBy } : {}),
         sent_from: sentFrom,
+        ...(typed && !noGoal ? { typed: true as const } : {}),
       });
     } catch (error) {
       removeInboxAttachmentFiles(store.dir, attachments);
@@ -517,7 +518,7 @@ export function createInboxCompose(options: {
       // Another machine starts an agent here only for what the person pressed in a window there: never an agent's call.
       if (door?.machine && !door.window && body.to && typeof body.to === "object" && "launch" in body.to) return json(INBOX_MACHINE_WINDOW_ONLY_BODY, 403);
       if (body.coordinator !== undefined && (door || !isWindowRequest(req, body, serverSession))) return json(INBOX_WINDOW_ONLY_BODY, 403);
-      return staleTab(body) ?? trustRefused(req, body, owner, door) ?? (await startThread(body, door?.machine ? door.from : null, (message) => options.onSent?.(req, body, message), sentFrom(body)));
+      return staleTab(body) ?? trustRefused(req, body, owner, door) ?? (await startThread(body, door?.machine ? door.from : null, (message) => options.onSent?.(req, body, message), sentFrom(body), null, null, door ? !door.machine || door.window : isWindowRequest(req, body, serverSession)));
     }
     const toMatch = /^\/api\/inbox\/messages\/([A-Za-z0-9_]+)\/to$/.exec(path);
     if (toMatch) {

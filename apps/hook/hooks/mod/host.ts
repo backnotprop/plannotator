@@ -104,6 +104,10 @@ export interface Host {
    * (tests) that model an engine without it.
    */
   appendUserRow?(text: string): Promise<void>
+  /** The person's own words into the running turn, as their message; resolves once they entered it (or, when it ended, a turn of their own). */
+  submitPersonsWords?(text: string): Promise<void>
+  /** Whether this engine takes them (`$.prompt.submit` with `wait: false` and `asUser`). */
+  personsWordsAvailable?(): Promise<boolean>
   /**
    * Whether this engine has `$.session.append` (a build that documents it;
    * `claude plugin validate` refuses reading `$.session.append` as a value,

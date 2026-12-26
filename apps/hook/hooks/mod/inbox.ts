@@ -119,6 +119,7 @@ import {
   inboxSessionThreadsText,
   INBOX_TOGETHER_EVENT_FIELD,
   inboxTogether,
+  inboxOwnWordsParts,
   inboxWakeText,
   inboxWakeTogetherText,
   mcpAnswerOfResponse,
@@ -154,6 +155,9 @@ import { INBOX_TAKEN_NO_TURN_MS, namesReply, type TakenReply, type TakenWake } f
  * Send now.
  */
 export const SESSION_APPEND_MIN_ENGINE = '2.1.301'
+
+/** The first engine that takes a person's words into the running turn (measured: 2.1.332 kept them for a turn of their own). */
+export const PERSONS_WORDS_MIN_ENGINE = '2.1.333'
 
 export const SESSION_USAGE_MIN_ENGINE = '2.1.322'
 
@@ -1745,6 +1749,9 @@ export class InboxLink {
    * points Claude at it.
    */
   private sentNow: { command: InboxReplyCommand; ids: readonly string[]; turnId: string; stepped: boolean }[] = []
+  /** Send now's replies whose words wait in the engine for the running turn's next step. Delivered once they entered. */
+  private entering = new Set<string>()
+  private personsWordsOk: boolean | null = null
   /** Whether this engine has `$.session.append` (decided once, `Host.sessionAppendAvailable`). */
   private appendOk: boolean | null = null
   /** What the Inbox was last told about Send now (`send_now` on the poll and the state events). */
@@ -1852,7 +1859,7 @@ export class InboxLink {
    * never lands in the middle of one.
    */
   get hasWorkInFlight(): boolean {
-    return this.pending.size > 0 || this.delivering || this.submitting !== null || this.held.size > 0 || this.sentNow.length > 0 || this.askClient !== null
+    return this.pending.size > 0 || this.delivering || this.submitting !== null || this.held.size > 0 || this.sentNow.length > 0 || this.entering.size > 0 || this.askClient !== null
   }
 
   /**
@@ -2514,6 +2521,42 @@ export class InboxLink {
     for (const entry of ended) if (!entry.stepped) this.followUp(entry.command, entry.ids)
   }
 
+  /**
+   * The person's words into the running turn, after the note that goes with them. The engine keeps them until the
+   * turn's next step, or for a turn of their own when it ends first. Refused (Esc, a limit): none of them went in,
+   * and the note alone asks nothing, so the reply waits again and goes in whole.
+   */
+  private enter(words: string, group: readonly InboxReplyCommand[]): void {
+    const ids = group.map((one) => one.id)
+    for (const id of ids) {
+      this.entering.add(id)
+      void this.bridge(INBOX_BRIDGE_EVENT_PATH, { type: INBOX_BRIDGE_INTO_TURN_EVENT, id })
+    }
+    void this.host.submitPersonsWords!(words).then(
+      async () => {
+        for (const id of ids) this.entering.delete(id)
+        await this.markDelivered(ids)
+      },
+      async (error: unknown) => {
+        this.host.debug(`inbox: ${ids.join(', ')} did not enter the running turn (${error instanceof Error ? error.message : String(error)}); it waits for idle`)
+        if (!(error instanceof PromptDropped)) this.personsWordsOk = false
+        for (const one of group) {
+          this.entering.delete(one.id)
+          this.settled.delete(one.id)
+          this.noSteer.add(one.id)
+          await this.release(one.id)
+          this.pending.set(one.id, one)
+          if (one === group[0] || one.now) void this.bridge(INBOX_BRIDGE_EVENT_PATH, { type: 'send_now_failed', id: one.id })
+        }
+      },
+    )
+  }
+
+  private async takesPersonsWords(): Promise<boolean> {
+    if (this.personsWordsOk === null) this.personsWordsOk = !!this.host.submitPersonsWords && ((await this.host.personsWordsAvailable?.().catch(() => false)) ?? false)
+    return this.personsWordsOk
+  }
+
   /** One short turn pointing Claude at a reply that went into the conversation but no request carried. */
   private followUp(command: InboxReplyCommand, ids: readonly string[]): void {
     this.host.debug(`inbox: ${command.id} landed as the turn ended; pointing Claude at it`)
@@ -2913,6 +2956,7 @@ export class InboxLink {
     const text = inboxWakeTogetherText(group)
     const words = reminder ? `${text}\n\n${reminder.text}` : text
     const wake = owed ? `${owed.text}\n\n${words}` : words
+    const parts = urgent && (await this.takesPersonsWords()) ? inboxOwnWordsParts(group, (rest) => [owed?.text, inboxWakeTogetherText(rest), reminder?.text].filter(Boolean).join('\n\n')) : null
     // Decided HERE, after every await above: the turn may have ended (or one started) meanwhile. Into the
     // running turn only when the person asked, one runs that may take it, and the engine can; else as a
     // turn when idle; else (this session's own Ask question holds it) it waits, its claim given back.
@@ -2946,7 +2990,7 @@ export class InboxLink {
       if (turn) {
         // Send now while Claude works: a user row in the running turn, read at its next model request.
         try {
-          await this.host.appendUserRow!(wake)
+          await this.host.appendUserRow!(parts ? parts.note : wake)
         } catch (error) {
           // Refused: nothing entered, so the claim is given back and it is delivered when the session is idle
           // (here or in the process the person moves to), the window reads it as queued again, and Send now
@@ -2970,7 +3014,9 @@ export class InboxLink {
           this.pending.delete(id)
           this.settled.add(id)
         }
-        if (this.steerableTurn() === turn) {
+        if (parts) {
+          this.enter(parts.words, group)
+        } else if (this.steerableTurn() === turn) {
           this.sentNow.push({ command: newest, ids, turnId: turn, stepped: false })
           for (const id of ids) void this.bridge(INBOX_BRIDGE_EVENT_PATH, { type: INBOX_BRIDGE_INTO_TURN_EVENT, id })
         } else this.followUp(newest, ids)

@@ -1850,6 +1850,12 @@ export function parseInboxRegistry(text: string | null | undefined): InboxRegist
   return null
 }
 
+/** The words a person typed in a reply, and their picks by number. */
+export interface InboxOwnWords {
+  words: string
+  answers?: string[]
+}
+
 /**
  * One thing the person sent the polling session: a `reply` to a message it
  * sent, or a `message` the person wrote to it with New message (plan step 8),
@@ -1924,6 +1930,8 @@ export interface InboxReplyCommand {
    * (`INBOX_SEND_NOW_POLL_FIELD`). Absent on every other command.
    */
   now?: boolean
+  /** With `now`: what of it the person typed and picked themselves (`InboxStore.ownWordsOf`). Absent when any of it might be another's. */
+  own?: InboxOwnWords
   /**
    * On the person's 👍 Looks good, delivered once its Undo window passed
    * (amended 2026-10-16: it reaches the agent): the agent message they
@@ -2807,6 +2815,33 @@ export function inboxWakeTogetherText(commands: readonly InboxReplyCommand[], no
     return index < commands.length - 1 && text.endsWith(closing) ? text.slice(0, -closing.length) : text
   })
   return `Plannotator Inbox: ${commands.length} messages from the person in one thread, oldest first. Read them all before you act; a later one can change an earlier one. One answer can cover them: reply to the newest (${commands.at(-1)!.id}).\n\n${parts.join('\n\n---\n\n')}`
+}
+
+/** What stands in the note where the person's words were. */
+export const INBOX_OWN_WORDS_SLOT = '[Their own words are the message this note goes with.]'
+
+export const INBOX_OWN_WORDS_NOTE_LEAD =
+  'This note goes with the message the person just sent you from their Plannotator Inbox. That message is their own words. This note is from Plannotator: which thread it is about, what it quotes and how to answer.'
+
+/**
+ * Commands that went in with Send now, as two parts: the person's words alone, to hand over as their message, and a
+ * note with all the rest. Null when the words can't be told apart in every one of them: the wake then goes in whole.
+ */
+export function inboxOwnWordsParts(commands: readonly InboxReplyCommand[], wordsOf: (commands: readonly InboxReplyCommand[]) => string): { words: string; note: string } | null {
+  const said: string[] = []
+  const rest: InboxReplyCommand[] = []
+  for (const command of commands) {
+    const own = command.own
+    if (!own || typeof own.words !== 'string' || command.moved || command.handed_away || command.tidy || command.ack_of || command.subagent) return null
+    const words = own.words.trim()
+    const pieces = words ? command.body.split(words) : [command.body]
+    if (words && pieces.length !== 2) return null
+    const all = [...(own.answers ?? []), words].filter((part) => part !== '')
+    if (all.length === 0) return null
+    said.push(all.join('\n\n'))
+    rest.push({ ...command, body: pieces.join(INBOX_OWN_WORDS_SLOT) })
+  }
+  return { words: said.join('\n\n'), note: `${INBOX_OWN_WORDS_NOTE_LEAD}\n\n${wordsOf(rest)}` }
 }
 
 /**

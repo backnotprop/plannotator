@@ -236,6 +236,14 @@ describe("the wake, on the agent's own computer", () => {
     expect(farWakeCommand({ type: "reply", id: ids.reply_id, thread_id: ids.thread_id, body: "(They sent this from their linked computer `Studio`…)", handoff: { from: "Claude Code", no_note: true } }, ids, "u")?.handoff).toEqual({ from: "Claude Code", no_note: true });
   });
 
+  test("the person's own words go with a Send now, and only there", () => {
+    const ids = { reply_id: "msg_01JZ0000000000000000000001", thread_id: "msg_01JZ0000000000000000000000" };
+    const raw = { type: "reply", id: ids.reply_id, thread_id: ids.thread_id, body: "B", own: { words: "B", answers: ["Q1: I pick option 1.", 7] } };
+    expect(farWakeCommand({ ...raw, now: true }, ids, "u")?.own).toEqual({ words: "B", answers: ["Q1: I pick option 1."] });
+    expect(farWakeCommand(raw, ids, "u")?.own).toBeUndefined();
+    expect(farWakeCommand({ ...raw, now: true, own: { words: 1 } }, ids, "u")?.own).toBeUndefined();
+  });
+
   test("a restart keeps what waits", () => {
     const dir = temp("laptop-restart");
     const ids = { reply_id: "msg_01JZ0000000000000000000001", thread_id: "msg_01JZ0000000000000000000000" };
