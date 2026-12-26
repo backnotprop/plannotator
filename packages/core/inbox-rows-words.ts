@@ -132,6 +132,7 @@ export const INBOX_ROWS_SETTINGS: readonly InboxRowsSetting[] = [
   },
   showSetting("project-name", "hideProject", "Project name", "The project's name on each row."),
   showSetting("pull-requests", "hidePulls", "Pull requests", "A pull request's state at the end of the row."),
+  onSetting("agent-doing", "agentDoing", "What the agent is doing", "Working, or what the agent waits on, at the end of the row."),
   {
     name: "new-threads",
     label: "New threads",
