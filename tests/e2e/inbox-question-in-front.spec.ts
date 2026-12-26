@@ -58,7 +58,7 @@ test('with the Inbox in front a question or new thread is heard once unless the 
     const other = await send('Another thread.');
     const { example } = (await claude.guideBrief()) as { example: Record<string, unknown> };
     const guide = (await claude.submitGuide({ project_path: folder, ...example, reply_to: open.message_id } as never)) as { message_id: string };
-    await expect.poll(async () => (await fetch(`${base(studio)}/api/inbox/threads/${open.thread_id}`)).status, { timeout: 30_000 }).toBe(200);
+    for (const id of [open.thread_id, other.thread_id]) await expect.poll(async () => (await fetch(`${base(studio)}/api/inbox/threads/${id}?machines=1`, { headers: { 'Sec-Fetch-Site': 'same-origin' } })).status, { timeout: 30_000 }).toBe(200);
     await page.waitForTimeout(1500);
 
     const run = async (label: string, want: Heard, act: () => Promise<unknown>) => {

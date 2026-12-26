@@ -202,6 +202,7 @@ async function setFront(page: Page, visible: boolean, focused: boolean): Promise
 
 /** A fresh burst: the tab comes to the front (the burst ends), then goes away. */
 async function awayAgain(page: Page): Promise<void> {
+  await setFront(page, false, false);
   await setFront(page, true, true);
   await setFront(page, false, false);
 }
