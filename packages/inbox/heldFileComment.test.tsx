@@ -25,7 +25,7 @@ import { createRoot, type Root } from 'react-dom/client';
 import type { InboxAnnotationRecord, InboxAttachmentState, InboxMessageWire } from '@plannotator/core/inbox-types';
 import { drawMermaidFencesWithMermaid } from '@plannotator/ui/test-setup/mermaidEngine';
 import { CommentUploadContext, type UploadTransport } from '@plannotator/ui/utils/upload';
-import { commentBoxDrafts, joinDrafts, keptCommentDrafts, type StoredCommentDraft } from '@plannotator/ui/utils/commentDraftStore';
+import { commentBoxDrafts, joinDrafts, keptCommentDrafts } from '@plannotator/ui/utils/commentDraftStore';
 import type { OutboxView } from './api';
 import { rememberMachine, resetMachineRoutes } from './inboxUrl';
 import { attachmentSequence } from './stepping';
@@ -1026,7 +1026,7 @@ test.skipIf(!hasDom)("file-level comment held, a closed tab's words on the same 
   await mount();
   await holdGlobal(WORDS);
   await closeBox();
-  const [[key, held]] = keptCommentDrafts('inbox-file:').boxes as [[string, StoredCommentDraft]];
+  const [key, held] = keptCommentDrafts('inbox-file:').boxes.find(([, draft]) => draft.text === WORDS)!;
   commentBoxDrafts.set(key, joinDrafts(held, { text: OTHER, images: [], mark: { ids: ['theirs.1'], over: [] } }));
   await closeAndOpen();
   await waitFor(() => expect(popoverBox()?.value).toBe(OTHER));

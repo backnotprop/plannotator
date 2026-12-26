@@ -384,7 +384,7 @@ const closeWith = async (from: Page, to: Page, words: string) => {
 
 for (const where of ['its own computer', 'a linked computer'] as const) {
   for (const name of TYPES) {
-    test(`${where}, ${name}: a closed tab's words sent or thrown away in another are not back, in any tab`, async ({ browser }) => {
+    test(`${where}, ${name}: a closed tab's words sent or thrown away in another are not back, in any tab`, async ({ browser, browserName }) => {
       test.setTimeout(150_000);
       const on = where === 'its own computer' ? laptop : studio;
       for (const end of ['thrown away', 'sent', 'changed, then sent'] as const) {
@@ -396,7 +396,11 @@ for (const where of ['its own computer', 'a linked computer'] as const) {
         await drawn(other, name);
         await write(other, name, 'Move this');
         await closeWith(other, page, 'Move this');
-        await again(page, name);
+        if (browserName === 'webkit') {
+          // It stores a closing tab's words once, with the file: they are here as the file opens.
+          await page.reload();
+          await drawn(page, name);
+        } else await again(page, name);
         await expect(box(page, name), end).toHaveValue('Move this');
         // Its file's copy, which a tab with that file open refuses, goes to a third tab.
         const third = await page.context().newPage();
