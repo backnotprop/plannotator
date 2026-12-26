@@ -221,25 +221,25 @@ const lost: Partial<OutboxEntry> = { state: "cancelled", left: true, answer: nul
 for (const [name, ask] of Object.entries({ late, lost, "in time": { answer: { kept: false } } })) {
   test(`the Inbox ended while the other computer was asked, its answer ${name}: the reply goes to its agent again, once, also when that computer is away`, () => {
     const w = ended(ask);
-    w.start().atStart();
-    w.start().atStart();
+    w.start().catchUp();
+    w.start().catchUp();
     expect(w.sent).toEqual([{ key: `${w.wake}:back:1`, follows: `${w.wake}:ask:1` }]);
   });
 }
 
 test("at a start: a wake cancelled for a take-back goes again; nothing goes when nothing was given up or the reply is taken back", () => {
   const cancelled = ended(null, { state: "cancelled", left: false, answer: null });
-  cancelled.start().atStart();
-  cancelled.start().atStart();
+  cancelled.start().catchUp();
+  cancelled.start().catchUp();
   expect(cancelled.sent).toEqual([{ key: `${cancelled.wake}:back:1` }]);
   for (const ask of [{ state: "queued", left: false, answer: null }, { answer: { had: true } }] as Partial<OutboxEntry>[]) {
     const w = ended(ask);
-    w.start().atStart();
+    w.start().catchUp();
     expect(w.sent).toEqual([]);
   }
   const taken = ended(late);
   taken.store.takeBack(taken.reply.id);
-  taken.start().atStart();
+  taken.start().catchUp();
   expect(taken.sent).toEqual([]);
 });
 

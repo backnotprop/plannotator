@@ -4,7 +4,7 @@
  * An older computer is never asked: what it gave up it can't hand its agent again. It is told afterwards
  * (`onPersonMessage` in inbox-far-tags.ts).
  * What was given up is read from the outbox alone (a question that may have landed with no way back after it, the
- * reply not taken back here), so the next start finishes a take-back this Inbox ended in the middle of (`atStart`).
+ * reply not taken back here), so the next start finishes a take-back this Inbox ended in the middle of (`catchUp`).
  */
 import type { InboxMessage } from "@plannotator/core/inbox-types";
 import type { InboxReplyCommand } from "@plannotator/shared/inbox/connection";
@@ -24,7 +24,7 @@ export interface FarTakeBackDeps {
   /** Null: not heard from since this start. */
   marks: (machine: string) => readonly string[] | null;
   nameOf: (machine: string) => string | null;
-  hold: (machine: string, route: string, body: Record<string, unknown>, thread: string, waitMs: number, own: { follows?: string; send_by?: string }) => Promise<OutboxEntry | null> | null;
+  hold: (machine: string, route: string, body: Record<string, unknown>, thread: string, waitMs: number, own: { follows?: string; send_by?: string; again?: boolean }) => Promise<OutboxEntry | null> | null;
   held: (key: string) => OutboxEntry | null;
   /** Everything held for the linked computers, settled too. */
   allHeld: () => OutboxEntry[];
@@ -52,26 +52,28 @@ export function createFarTakeBack(deps: FarTakeBackDeps) {
     return { wakeKey, n, sent: keys.flatMap((key) => deps.held(key) ?? []) };
   };
 
-  const write = (message: InboxMessage, session: string, key: string, body: Record<string, unknown>, wait: number, own: { follows?: string; send_by?: string }) => {
+  const write = (message: InboxMessage, session: string, key: string, body: Record<string, unknown>, wait: number, own: { follows?: string; send_by?: string; again?: boolean }) => {
     const member = store.farSessions(message.thread_id).get(session);
     return member ? deps.hold(member.machine, FAR_WAKE_ROUTE, { idempotency_key: key, reply_id: message.id, thread_id: message.thread_id, session, host: member.host, ...body }, message.thread_id, wait, own) : null;
   };
 
-  /** Not taken back here: each agent whose computer gave the reply up, or may have, gets it again, once (the same key). */
+  /** Not taken back here: each agent whose computer gave the reply up, or may have, or was unlinked while it waited, gets it again, once (the same key). */
   const handAgain = (reply: string): void => {
     const message = store.message(reply);
     if (!message || message.taken_back_at) return;
     for (const [session, { machine }] of store.farSessions(message.thread_id)) {
       if (deps.online(machine) === null || !store.isFor(message, session) || tagOf(message, session)?.delivery || store.mayHaveGone(reply, session)) continue;
       const { wakeKey, n, sent } = sentOf(message, session);
-      const back = (at: number, own: { follows?: string }) =>
-        void write(message, session, `${wakeKey}:back:${at}`, { replaces: true, restores: true, written_at: message.created_at, command: deps.commandFor(message, session, !!tagOf(message, session)?.deliver_now_at) }, 0, own);
+      const again = (key: string, own: { follows?: string; again?: boolean }) =>
+        void write(message, session, key, { replaces: true, restores: true, written_at: message.created_at, command: deps.commandFor(message, session, !!tagOf(message, session)?.deliver_now_at) }, 0, own);
       const askKey = `${wakeKey}:ask:${n - 1}`;
+      const last = sent.findLast((e) => !e.key.startsWith(`${wakeKey}:now:`));
       try {
         const asked = n > 1 && !deps.held(`${wakeKey}:back:${n - 1}`) ? deps.cancel(askKey) ?? deps.held(askKey) : null;
         if (asked && !neverLanded(asked)) {
-          if ((asked.answer as { had?: unknown } | null)?.had !== true) back(n - 1, { follows: askKey });
-        } else if (sent.some((e) => e.state === "cancelled") && sent.every((e) => e.state !== "queued" && neverLanded(e))) back(n, {});
+          if ((asked.answer as { had?: unknown } | null)?.had !== true) again(`${wakeKey}:back:${n - 1}`, { follows: askKey });
+        } else if (sent.some((e) => e.state === "cancelled") && sent.every((e) => e.state !== "queued" && neverLanded(e))) again(`${wakeKey}:back:${n}`, {});
+        else if (last?.state === "dropped") again(last.key, { again: true });
       } catch (error) {
         process.stderr.write(`Inbox: ${reply} goes to its agent again at the next start: ${error instanceof Error ? error.message : String(error)}\n`);
       }
@@ -131,8 +133,9 @@ export function createFarTakeBack(deps: FarTakeBackDeps) {
       }
     },
 
-    atStart: (): void => {
-      const given = deps.allHeld().filter((e) => e.route === FAR_WAKE_ROUTE && (e.body.ask === true || e.state === "cancelled"));
+    /** At a start, and when a computer is linked again. */
+    catchUp: (): void => {
+      const given = deps.allHeld().filter((e) => e.route === FAR_WAKE_ROUTE && (e.body.ask === true || e.state === "cancelled" || e.state === "dropped"));
       for (const reply of new Set(given.map((e) => String(e.body.reply_id)))) handAgain(reply);
     },
   };

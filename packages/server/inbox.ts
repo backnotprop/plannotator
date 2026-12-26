@@ -13871,6 +13871,7 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
           farWakes.tellT3Again(added);
           // Taken while the link was gone: that computer was never told.
           for (const far of farWakes.takenOf(added)) tellFarDelivered(far, far.session);
+          farTakeBack.catchUp();
         } else for (const wake of [codexWake, antigravityWake, qwenWake]) void wake.sweep();
       },
       onDeliveries: ({ labels, sessions, agents, moved }) => tellDeliveries(labels, sessions, agents, null, { moved }),
@@ -13926,7 +13927,7 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
     devices.startTailnet();
     if (phonesOn) devices.startLan();
     machines.start();
-    void farTakeBack.atStart();
+    farTakeBack.catchUp();
   }
   alertHold.start();
   later.start();
