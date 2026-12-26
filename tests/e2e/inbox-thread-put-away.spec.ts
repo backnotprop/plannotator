@@ -375,13 +375,13 @@ const CHANGES: { what: string; key: string; phone?: boolean; act: (page: Page, r
   },
   { what: 'a narrower window', key: 'studio-thread', act: (page) => page.setViewportSize({ width: 1050, height: 900 }) },
   { what: 'a wider window', key: 'studio-thread', act: (page) => page.setViewportSize({ width: 1900, height: 900 }) },
-  { what: 'a phone turned', key: 'studio-chat', phone: true, act: (page) => page.setViewportSize({ width: 852, height: 393 }) },
+  { what: 'a phone turned', key: 'studio-chat', phone: true, act: (page) => page.setViewportSize({ width: 839, height: 412 }) },
 ];
 for (const { what, key, phone, act } of CHANGES) {
   test(`${what}: every message comes back at its own height`, async ({ browser, browserName }) => {
     test.setTimeout(240_000);
-    const { defaultBrowserType: _, ...iphone } = devices['iPhone 15'];
-    const context = await browser.newContext(phone ? iphone : { viewport: { width: 1440, height: 900 } });
+    const { defaultBrowserType: _, ...android } = devices['Pixel 7'];
+    const context = await browser.newContext(phone ? android : { viewport: { width: 1440, height: 900 } });
     try {
       const page = await context.newPage();
       const run = await open(page);
