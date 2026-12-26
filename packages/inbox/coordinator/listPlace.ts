@@ -5,10 +5,9 @@
  * off: the two would move the view twice. Everywhere else the browser does it, and this does nothing.
  */
 import { useLayoutEffect, useRef, type RefObject } from 'react';
-import { holdsPlaceItself } from '../threadPlace';
 
-/** Safari before 27 has no scroll anchoring to turn off. */
-const holdsItself = () => holdsPlaceItself() || (typeof CSS !== 'undefined' && !CSS.supports?.('overflow-anchor', 'auto'));
+/** Safari's engine, which every browser on an iPhone has too; or no scroll anchoring at all. */
+const holdsItself = () => navigator.vendor?.startsWith('Apple') || (typeof CSS !== 'undefined' && !CSS.supports?.('overflow-anchor', 'auto'));
 /** Scroll events closer together than this are one scroll, still going; a jump is a single one, and over. */
 const SCROLLING_MS = 100;
 const MARKS = 'h2, h3, li, .ib-co-btn';
