@@ -1745,7 +1745,7 @@ export interface InboxCodexLimit {
  * signed out, no `codex` found, or not readable now. Never an email or an id.
  */
 export type InboxCodexAccount =
-  | { state: "signed_in"; kind: "chatgpt" | "api_key" | "other"; plan: string | null; limits: InboxCodexLimit[] | null; resets?: InboxLimitResets; waiting_agents?: number }
+  | { state: "signed_in"; kind: "chatgpt" | "api_key" | "other"; plan: string | null; limits: InboxCodexLimit[] | null; resets?: InboxLimitResets; waiting_agents?: number; email?: string | null }
   | { state: "signed_out" }
   | { state: "missing" }
   | { state: "unknown" };
@@ -4269,10 +4269,14 @@ export interface InboxAccountUsage {
 }
 
 /** One Claude account (inbox-claude-usage.ts; an older linked machine's claude-swap rows have the same names). Nothing else reaches the window. */
+/** The address an agent's own CLI says it is signed in as, or null. */
+export const inboxAccountEmail = (value: unknown): string | null =>
+  typeof value === "string" && value.length <= 254 && /^[^\s@\p{Cc}]+@[^\s@\p{Cc}]+$/u.test(value) ? value : null;
+
 export interface InboxAccount {
   number: number;
   alias: string | null;
-  /** Null for an API-key account: its placeholder address is never passed on. */
+  /** The signed-in address Claude Code reports. Null for an API key: its placeholder address is never passed on. */
   email: string | null;
   organizationName: string | null;
   isOrganization: boolean;

@@ -55,7 +55,7 @@ function RemoveAccount({ tool, removable, name, onRemoved }: { tool: AccountTool
   );
 }
 
-function AccountRow({ account, solo, now, onRemoved }: { account: UsageAccount; solo: boolean; now: Date; onRemoved: (() => void) | null }) {
+function AccountRow({ account, solo, now, onRemoved, linked }: { account: UsageAccount; solo: boolean; now: Date; onRemoved: (() => void) | null; linked: boolean }) {
   const { row, group, primary, limits } = account;
   const { problem, removable } = row;
   const claudeWaiting = useWaitingAgents('claude', row.claudeMain?.machine ?? null);
@@ -67,12 +67,17 @@ function AccountRow({ account, solo, now, onRemoved }: { account: UsageAccount; 
   const meter = primary?.meter;
   const reset = meter && resetText(meter.resetsAt, now);
   const pi = group.tool === 'pi';
+  const signIn = group.tool === 'claude-code' || group.tool === 'codex';
+  // Where it is, said on every row once a linked computer's account is on the page: "on Mac mini" alone read as an account's name.
+  const where = row.computer ? `on ${row.computer}` : linked ? 'on this computer' : null;
   const meta = [
-    (group.tool === 'claude-code' || group.tool === 'codex') && (row.name !== 'Main' || row.removable) && row.name,
+    signIn && (row.name !== 'Main' || row.removable) && row.name,
+    signIn && row.email,
     row.plan,
     group.tool === 'antigravity' && (primary?.scope ?? (row.name !== 'Main' && row.name)),
     pi && row.name !== 'Codex' && row.name !== 'OpenCode Go' && row.name,
-    row.note?.replace(/^on /, ''),
+    where,
+    (row.computer ? row.note?.replace(`on ${row.computer}`, '').replace(/^ · /, '') : row.note) || null,
     row.agents > 0 && `${row.agents} ${row.agents === 1 ? 'agent' : 'agents'}`,
   ]
     .filter(Boolean)
@@ -172,6 +177,7 @@ export function AccountsPage({ phone, threads }: {
   const clock = new Date(now);
 
   const rows = usageAccounts(groups);
+  const linked = rows.some(({ row }) => row.computer);
   const read = busy ? 'Refreshing…' : newest !== null ? `Read ${ageText(newest, now)}` : 'Refresh';
   return (
     <section className="ib-dpage ib-u-shell" aria-label="Usage" data-accounts-page="" data-phone={phone ? '' : undefined}>
@@ -191,15 +197,8 @@ export function AccountsPage({ phone, threads }: {
                 <span>Account settings</span>
               </a>
             )}
-            {(claudeFound || codexFound) && (
-              <button type="button" className="ib-u-tool ib-u-add" data-ov-add-open="" disabled={addTool !== null} onClick={() => setAddTool(claudeFound ? 'claude' : 'codex')}>
-                <Icon name="plus" size={16} />
-                Add account
-              </button>
-            )}
           </div>
         </div>
-        {add}
         {groups.length === 0 && !setup.steps.length && !busy && (
           <p className="ib-ov-empty">
             No Claude Code, Codex, Antigravity or OpenCode account found on this computer.
@@ -217,9 +216,17 @@ export function AccountsPage({ phone, threads }: {
         <div className="ib-u-list">
           {rows.flatMap((account, i) => [
             rows.length > 1 && account.section !== rows[i - 1]?.section && <h2 key={account.section}>{account.section}</h2>,
-            <AccountRow key={account.row.removable ? `${account.row.key}:${account.row.removable.id}` : account.row.key} account={account} solo={rows.length === 1} now={clock} onRemoved={readAgain} />,
+            <AccountRow key={account.row.removable ? `${account.row.key}:${account.row.removable.id}` : account.row.key} account={account} solo={rows.length === 1} now={clock} onRemoved={readAgain} linked={linked} />,
           ])}
         </div>
+        {/* The account each agent is signed in to shows by itself; a second one is added here, under them. */}
+        {add ??
+          ((claudeFound || codexFound) && (
+            <button type="button" className="ib-u-tool ib-u-addline" data-ov-add-open="" onClick={() => setAddTool(claudeFound ? 'claude' : 'codex')}>
+              <Icon name="plus" size={14} />
+              Add another account
+            </button>
+          ))}
         <UsageSetup setup={setup} />
       </div>
     </section>

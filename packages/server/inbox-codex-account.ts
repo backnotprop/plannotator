@@ -10,8 +10,8 @@
  *    answer or a restart asks for the same one again and can never use two.
  *  - Plannotator never reads, stores or moves credentials, and never signs anyone in or out: a person who is not
  *    signed in is shown `codex login` to run themselves.
- *  - Named fields only: the plan word, each window's used percent, its length and reset time. Never the email, an
- *    account or workspace id, or Codex's own text.
+ *  - Named fields only: the plan word, the signed-in address, each window's used percent, its length and reset time.
+ *    Never an account or workspace id, or Codex's own text.
  *  - Read only when a window asks, on the Accounts overview's timing (packages/inbox/useOverview.tsx), or a
  *    coordinator's `usage` does (inbox-usage-refresh.ts), one run at a time, and an answer serves for 30 s, a
  *    failure's too. Nothing polls here.
@@ -25,7 +25,7 @@ import { CodexAppServerProcess } from "@plannotator/ai/providers/codex-app-serve
 import { createHash, randomUUID } from "node:crypto";
 import { readFileSync, rmSync } from "node:fs";
 import { join } from "node:path";
-import { inboxResetWorthIt, type InboxCodexAccount, type InboxCodexAccountRow, type InboxCodexLimit, type InboxLimitReset, type InboxLimitResets, type InboxMachineCodexAccountsRead } from "@plannotator/core/inbox-types";
+import { inboxAccountEmail, inboxResetWorthIt, type InboxCodexAccount, type InboxCodexAccountRow, type InboxCodexLimit, type InboxLimitReset, type InboxLimitResets, type InboxMachineCodexAccountsRead } from "@plannotator/core/inbox-types";
 import { writeAgentFileAtomic } from "./agent-files";
 import { FOLDER_ID } from "./inbox-account-folders";
 import { codexHome, type AgentEnvironment } from "./inbox-agents";
@@ -121,7 +121,8 @@ export function peerCodexAccount(value: unknown): InboxCodexAccount | null {
       )
     : null;
   const resets = record(value.resets) && Number.isSafeInteger(value.resets.available) && (value.resets.available as number) > 0 ? { resets: { available: value.resets.available as number, use_by: time(value.resets.use_by) } } : {};
-  return { state: "signed_in", kind: value.kind, plan: typeof value.plan === "string" ? value.plan.replace(/\p{Cc}/gu, " ").slice(0, 80) : null, limits, ...resets, ...(Number.isSafeInteger(value.waiting_agents) && (value.waiting_agents as number) >= 0 ? { waiting_agents: value.waiting_agents as number } : {}) };
+  const email = value.kind === "chatgpt" ? inboxAccountEmail(value.email) : null;
+  return { state: "signed_in", kind: value.kind, plan: typeof value.plan === "string" ? value.plan.replace(/\p{Cc}/gu, " ").slice(0, 80) : null, limits, ...resets, ...(email ? { email } : {}), ...(Number.isSafeInteger(value.waiting_agents) && (value.waiting_agents as number) >= 0 ? { waiting_agents: value.waiting_agents as number } : {}) };
 }
 
 export function parsePeerCodexAccounts(value: unknown): InboxMachineCodexAccountsRead {
@@ -148,9 +149,12 @@ const CONSUMED: ReadonlyMap<unknown, InboxLimitReset["outcome"]> = new Map([["re
 /** `account/read`'s answer as the row's state (no limits yet). */
 export function codexAccountOf(result: unknown): InboxCodexAccount {
   const read = (result ?? {}) as { account?: unknown; requiresOpenaiAuth?: unknown };
-  const account = read.account as { type?: unknown; planType?: unknown } | null | undefined;
+  const account = read.account as { type?: unknown; planType?: unknown; email?: unknown } | null | undefined;
   if (!account) return read.requiresOpenaiAuth === false ? { state: "signed_in", kind: "other", plan: null, limits: null } : { state: "signed_out" };
-  if (account.type === "chatgpt") return { state: "signed_in", kind: "chatgpt", plan: codexPlanName(account.planType), limits: null };
+  if (account.type === "chatgpt") {
+    const email = inboxAccountEmail(account.email);
+    return { state: "signed_in", kind: "chatgpt", plan: codexPlanName(account.planType), limits: null, ...(email ? { email } : {}) };
+  }
   if (account.type === "apiKey") return { state: "signed_in", kind: "api_key", plan: null, limits: null };
   return { state: "signed_in", kind: "other", plan: null, limits: null };
 }

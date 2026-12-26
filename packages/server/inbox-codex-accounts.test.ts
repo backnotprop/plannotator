@@ -56,7 +56,7 @@ describe("Codex accounts", () => {
       [1, "Main", undefined, 30],
       [2, "Spare", started.id, 5],
     ]);
-    expect(JSON.stringify(read)).not.toMatch(/fake\.test|user-/);
+    expect(JSON.stringify(read)).not.toMatch(/user-/);
     const dir = join(t.dataDir, "accounts", "codex", started.id);
     // A key in the Inbox's environment outranks a folder's login, so only Main's Codex gets it.
     expect(t.fake.calls().filter((call) => call.home === dir).every((call) => call.keys.length === 0)).toBe(true);

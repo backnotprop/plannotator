@@ -21,15 +21,18 @@ const noLogin = [line("init", { account: { tokenSource: "none", apiProvider: "fi
 const apiKey = [line("init", { account: { tokenSource: "none", apiKeySource: "ANTHROPIC_API_KEY", apiProvider: "firstParty" } }), line("usage", { subscription_type: null, rate_limits_available: false, rate_limits: null })].join("\n");
 
 describe("parseClaudeUsage", () => {
-  test("a signed-in folder: its windows and plan, and nothing else of what Claude Code says", () => {
+  test("a signed-in folder: its windows, plan and address, and nothing else of what Claude Code says", () => {
     const read = parseClaudeUsage(signedIn(42, 7, { seven_day_opus: { utilization: 12, resets_at: soon(30) } }));
     expect(read.usageStatus).toBe("ok");
     expect(read.plan).toBe("max");
     expect(read.usage?.fiveHour?.pct).toBe(42);
     expect(read.usage?.sevenDay?.pct).toBe(7);
     expect(read.usage?.scoped).toEqual([expect.objectContaining({ name: "Opus", pct: 12 })]);
-    expect(JSON.stringify(read)).not.toContain("example.test");
+    expect(read.email).toBe("someone@example.test");
     expect(JSON.stringify(read)).not.toContain("Org");
+    // Only an address: a line break or anything else is not passed on.
+    expect(parseClaudeUsage(signedIn(1, 1).replace("someone@example.test", "a\\nb@example.test")).email).toBeNull();
+    expect(parseClaudeUsage(noLogin).email).toBeNull();
   });
 
   test("no login and an API key are told apart by initialize's account", () => {
@@ -138,8 +141,8 @@ describe("createClaudeUsage", () => {
     expect(read.state).toBe("accounts");
     if (read.state !== "accounts") return;
     expect(read.accounts.map((a) => [a.alias, a.active, a.usageStatus, a.usage?.fiveHour?.pct ?? null, a.plan, a.email])).toEqual([
-      ["Main", true, "ok", 30, "max", null],
-      ["Work", false, "ok", 80, "max", null],
+      ["Main", true, "ok", 30, "max", "someone@example.test"],
+      ["Work", false, "ok", 80, "max", "someone@example.test"],
       ["Spare", false, "no_credentials", null, null, null],
     ]);
     const calls = t.calls().sort();
@@ -152,12 +155,12 @@ describe("createClaudeUsage", () => {
     for (const file of readdirSync(t.bin).filter((name) => name.startsWith("stdin-"))) expect(readFileSync(join(t.bin, file), "utf8")).toBe(CLAUDE_USAGE_INPUT);
   });
 
-  test("the same login has the same stand-in on two machines, another organization or a key has not, and no id or address is answered", async () => {
+  test("the same login has the same stand-in on two machines, another organization or a key has not, and no id is answered", async () => {
     const saved = (account: string, organization: string) => JSON.stringify({ oauthAccount: { accountUuid: account, organizationUuid: organization, emailAddress: "someone@example.test" } });
     const rows = async (t: ReturnType<typeof setup>, env: Record<string, string> = {}) => {
       const environment = createAgentEnvironmentFor({ platform: process.platform, homeDir: t.home, env: { ...t.environment.env, ...env } });
       const read = await createClaudeUsage({ environment, dataDir: t.dataDir }).read();
-      expect(JSON.stringify(read)).not.toMatch(/acct-|org-|example/);
+      expect(JSON.stringify(read)).not.toMatch(/acct-|org-/);
       return read.state === "accounts" ? read.accounts.map((a) => a.login) : [];
     };
     const here = setup();
