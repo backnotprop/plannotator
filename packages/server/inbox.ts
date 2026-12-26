@@ -1323,6 +1323,7 @@ const ERROR_STATUS: Record<string, number> = {
   annotation_not_allowed: 422,
   annotation_not_found: 404,
   annotation_closed: 409,
+  annotation_changed: 409,
   // A comment on a guided review's diff, on a message that carries none.
   guide_not_found: 404,
   // A verdict on a review while the person has Code review off (Settings → Capabilities).
