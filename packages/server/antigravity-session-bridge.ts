@@ -1,26 +1,21 @@
 /**
  * "Ask this session" for Antigravity (`agy` CLI, App, and IDE): routes Ask AI
- * questions back to the originating Antigravity conversation through its local
- * language server (`ConversationService/GetConversation`, `agentapi
- * send-message`) and reads the reply incrementally from the conversation's
- * transcript (`brain/<id>/.system_generated/logs/transcript_full.jsonl`,
- * falling back to `transcript.jsonl`).
+ * questions back to the originating Antigravity conversation through the local
+ * language server (`ConversationService/GetConversation` when available, else
+ * `agentapi get-conversation-metadata` + transcript tail; `agentapi
+ * send-message` via `inbox-antigravity-wake.ts`) and reads the reply from
+ * `brain/<id>/.system_generated/logs/transcript_full.jsonl` (or
+ * `transcript.jsonl`).
  *
- * Antigravity exports `ANTIGRAVITY_CONVERSATION_ID`, `ANTIGRAVITY_LS_ADDRESS`,
- * and `ANTIGRAVITY_CSRF_TOKEN` into every shell command its agent runs. This
- * bridge keeps the CSRF token strictly in memory, passes it only in the
- * loopback `x-antigravity-csrf-token` header and the env of its own `agentapi`
- * calls, and never logs or forwards it to the browser.
- *
- * Like T3 Code, Antigravity's `agentapi` has no cancel/interrupt call, so
- * `interruptible` is `false`: Stop stops listening locally and "Interrupt and
- * ask now" is not offered.
+ * The CSRF token stays in memory and is passed only in the loopback
+ * `x-antigravity-csrf-token` header and the child `agentapi` environment,
+ * never logged or sent to the browser. `agentapi` has no cancel call, so
+ * `interruptible` is `false`.
  */
 
-import { spawn } from "node:child_process";
 import { closeSync, existsSync, openSync, readSync, statSync } from "node:fs";
 import { homedir } from "node:os";
-import { basename, join } from "node:path";
+import { join } from "node:path";
 import { StringDecoder } from "node:string_decoder";
 import type {
   SessionBridge,
@@ -34,22 +29,20 @@ import {
   isAntigravityConversationId,
   isAntigravityToken,
 } from "@plannotator/core/inbox-types";
-import { childEnv, childPath } from "@plannotator/shared/child-env";
-import { INBOX_ANTIGRAVITY_APP_CLIENT, unwrapWindowsAgentApiShim } from "./inbox-antigravity-wake";
+import { createAgentEnvironmentFor, type AgentEnvironment, type AgentRunResult } from "./inbox-agents";
+import {
+  ANTIGRAVITY_NOT_FOUND,
+  ANTIGRAVITY_NOT_SENT,
+  INBOX_ANTIGRAVITY_SEND_TIMEOUT_MS,
+  antigravityAgentApiAnswer,
+  findAntigravityAgentApiClient,
+  readAntigravityFileTail,
+  runAntigravityAgentApi,
+} from "./inbox-antigravity-wake";
 
 const MAX_CONVERSATION_BYTES = 2 * 1024 * 1024;
 const TRANSCRIPT_TAIL_BYTES = 128 * 1024;
-const DEFAULT_PROBE_TIMEOUT_MS = 2_000;
-const DEFAULT_SEND_TIMEOUT_MS = 30_000;
-const DEFAULT_POLL_MS = 400;
-const DEFAULT_DEADLINE_MS = 30 * 60_000;
-const DEFAULT_REFRESH_THROTTLE_MS = 1_000;
-const DEFAULT_IDLE_GRACE_POLLS = 6;
-const DEFAULT_MAX_UNKNOWN_PROBES = 5;
-const DEFAULT_FALLBACK_QUIET_MS = 15_000;
-
-const NOT_SENT = /connection refused|ANTIGRAVITY_LS_ADDRESS is not set|Unauthenticated|missing CSRF|invalid CSRF|no such host/i;
-const NOT_FOUND = /NotFound|not_found|trajectory not found/i;
+const TRANSCRIPT_FILES = ["transcript_full.jsonl", "transcript.jsonl"] as const;
 
 export interface AntigravitySessionBridgeConfig {
   readonly conversationId: string;
@@ -59,12 +52,7 @@ export interface AntigravitySessionBridgeConfig {
   readonly agentApiExe?: string;
 }
 
-export interface AgentApiRunResult {
-  readonly exitCode: number;
-  readonly timedOut: boolean;
-  readonly stdout: string;
-  readonly stderr: string;
-}
+export type AgentApiRunResult = AgentRunResult;
 
 export type AgentApiRunner = (
   command: readonly string[],
@@ -73,7 +61,7 @@ export type AgentApiRunner = (
     readonly timeoutMs: number;
     readonly signal?: AbortSignal;
   },
-) => Promise<AgentApiRunResult>;
+) => Promise<AgentRunResult>;
 
 type FetchLike = (input: string, init: RequestInit) => Promise<Response>;
 
@@ -81,6 +69,7 @@ export interface AntigravitySessionBridgeOptions {
   readonly pollMs?: number;
   readonly deadlineMs?: number;
   readonly probeTimeoutMs?: number;
+  readonly metadataTimeoutMs?: number;
   readonly sendTimeoutMs?: number;
   readonly refreshThrottleMs?: number;
   readonly idleGracePolls?: number;
@@ -88,6 +77,7 @@ export interface AntigravitySessionBridgeOptions {
   readonly maxConversationBytes?: number;
   readonly fallbackQuietMs?: number;
   readonly fetch?: FetchLike;
+  readonly environment?: AgentEnvironment;
   readonly runAgentApi?: AgentApiRunner;
   readonly agentApiClient?: readonly string[] | null;
   readonly homeDir?: string;
@@ -98,10 +88,6 @@ export interface AntigravitySessionBridgeOptions {
   readonly now?: () => number;
 }
 
-interface TranscriptToolCall {
-  readonly name?: unknown;
-}
-
 interface TranscriptEntry {
   readonly source?: unknown;
   readonly type?: unknown;
@@ -110,15 +96,21 @@ interface TranscriptEntry {
   readonly tool_calls?: unknown;
 }
 
+interface TranscriptCursor {
+  offset: number;
+  decoder: StringDecoder;
+  remainder: string;
+  entries: TranscriptEntry[];
+}
+
 type ConversationProbe =
-  | { readonly kind: "ok"; readonly status: "ready" | "busy"; readonly runState: string | null }
+  | { readonly kind: "ok"; readonly status: "ready" | "busy" }
   | { readonly kind: "gone" }
   | { readonly kind: "unknown" };
 
 /**
  * Extract Antigravity session bridge config from the environment variables
- * Antigravity sets on commands its agent runs. Returns undefined when any
- * required variable is missing or malformed.
+ * Antigravity sets on commands its agent runs.
  */
 export function antigravitySessionBridgeConfigFromEnv(
   env: Readonly<Record<string, string | undefined>>,
@@ -131,10 +123,7 @@ export function antigravitySessionBridgeConfigFromEnv(
     return undefined;
   }
   const home = options.homeDir ?? env.HOME ?? env.USERPROFILE ?? homedir();
-  const rawDataDir = env.ANTIGRAVITY_APP_DATA_DIR?.trim();
-  const dataDir = rawDataDir && rawDataDir.length > 0
-    ? rawDataDir
-    : join(home, ".gemini", INBOX_ANTIGRAVITY_DATA_DIRS.cli);
+  const dataDir = env.ANTIGRAVITY_APP_DATA_DIR?.trim() || join(home, ".gemini", INBOX_ANTIGRAVITY_DATA_DIRS.cli);
   const agentApiExe = env.ANTIGRAVITY_AGENTAPI_EXE?.trim() || undefined;
   return {
     conversationId: conversationId.toLowerCase(),
@@ -157,166 +146,14 @@ export function createAntigravityCliSessionBridge(options: {
   readonly homeDir?: string;
   readonly bridgeOptions?: AntigravitySessionBridgeOptions;
 }): AntigravitySessionBridge | undefined {
-  if (options.hasOuterPullBridge) return undefined;
-  if (options.origin !== "antigravity") return undefined;
+  if (options.hasOuterPullBridge || options.origin !== "antigravity" || options.isPrintRun()) {
+    return undefined;
+  }
   const config = antigravitySessionBridgeConfigFromEnv(options.env, { homeDir: options.homeDir });
   if (!config) return undefined;
-  if (options.isPrintRun()) return undefined;
   const bridge = new AntigravitySessionBridge(config, options.bridgeOptions);
   void bridge.refresh();
   return bridge;
-}
-
-/**
- * Locate the `agentapi` command for an Antigravity installation, matching the
- * search order used by `inbox-antigravity-wake.ts` plus `ANTIGRAVITY_AGENTAPI_EXE`.
- */
-export function resolveAntigravityAgentApiClient(options: {
-  readonly dataDir: string;
-  readonly agentApiExe?: string;
-  readonly homeDir?: string;
-  readonly platform?: NodeJS.Platform;
-  readonly env?: Readonly<Record<string, string | undefined>>;
-  readonly which?: (cmd: string) => string | null;
-  readonly appClients?: readonly string[];
-  readonly exists?: (path: string) => boolean;
-}): string[] | null {
-  const platform = options.platform ?? process.platform;
-  const env = options.env ?? process.env;
-  const home = options.homeDir ?? env.HOME ?? env.USERPROFILE ?? homedir();
-  const exists = options.exists ?? existsSync;
-  const which = options.which ?? ((cmd: string) => Bun.which(cmd, { PATH: childPath() }));
-
-  if (options.agentApiExe && exists(options.agentApiExe)) {
-    if (platform === "win32" && /\.(?:bat|cmd)$/i.test(options.agentApiExe)) {
-      const unwrapped = unwrapWindowsAgentApiShim(options.agentApiExe, exists);
-      if (unwrapped) return unwrapped;
-      // Never spawn raw .bat/.cmd shims directly with multi-line message text.
-    } else {
-      const base = basename(options.agentApiExe).toLowerCase();
-      if (base === "language_server" || base === "language_server.exe") {
-        return [options.agentApiExe, "agentapi"];
-      }
-      return [options.agentApiExe];
-    }
-  }
-
-  const shims = platform === "win32" ? ["agentapi.exe", "agentapi.cmd", "agentapi.bat"] : ["agentapi"];
-  const dataDirs = [
-    options.dataDir,
-    ...Object.values(INBOX_ANTIGRAVITY_DATA_DIRS)
-      .map((dir) => join(home, ".gemini", dir))
-      .filter((dir) => dir !== options.dataDir),
-  ];
-  for (const dir of dataDirs) {
-    for (const name of shims) {
-      const candidate = join(dir, "bin", name);
-      if (!exists(candidate)) continue;
-      if (platform === "win32") {
-        if (/\.(?:bat|cmd)$/i.test(candidate)) {
-          const unwrapped = unwrapWindowsAgentApiShim(candidate, exists);
-          if (unwrapped) return unwrapped;
-          continue;
-        }
-        return [candidate];
-      }
-      return ["/bin/sh", candidate];
-    }
-  }
-
-  const agy = which("agy") ?? (!process.env.PLANNOTATOR_TEST_SANDBOX && exists(join(home, ".local", "bin", "agy"))
-    ? join(home, ".local", "bin", "agy")
-    : null);
-  if (agy) {
-    if (platform === "win32" && /\.(?:bat|cmd)$/i.test(agy)) {
-      const unwrapped = unwrapWindowsAgentApiShim(agy, exists);
-      if (unwrapped) return [...unwrapped, "agentapi"];
-    } else {
-      return [agy, "agentapi"];
-    }
-  }
-
-  const defaultApps = (): string[] => {
-    if (process.env.PLANNOTATOR_TEST_SANDBOX) return [];
-    if (platform === "darwin") return [INBOX_ANTIGRAVITY_APP_CLIENT];
-    if (platform === "win32") {
-      const localAppData =
-        Object.entries(env).find(([key, value]) => key.toLowerCase() === "localappdata" && value?.trim())?.[1]?.trim() ||
-        join(home, "AppData", "Local");
-      return [join(localAppData, "Programs", "antigravity", "resources", "bin", "language_server.exe")];
-    }
-    return [];
-  };
-  const apps = options.appClients ?? defaultApps();
-  const app = apps.find((path) => exists(path));
-  return app ? [app, "agentapi"] : null;
-}
-
-function defaultRunAgentApi(
-  command: readonly string[],
-  options: {
-    readonly env: Readonly<Record<string, string>>;
-    readonly timeoutMs: number;
-    readonly signal?: AbortSignal;
-  },
-): Promise<AgentApiRunResult> {
-  return new Promise((resolve) => {
-    const [exe, ...args] = command;
-    if (!exe) {
-      resolve({ exitCode: 127, timedOut: false, stdout: "", stderr: "no agentapi client" });
-      return;
-    }
-    let settled = false;
-    let timedOut = false;
-    let stdout = "";
-    let stderr = "";
-    let child: ReturnType<typeof spawn>;
-    const finish = (exitCode: number) => {
-      if (settled) return;
-      settled = true;
-      if (timer) clearTimeout(timer);
-      options.signal?.removeEventListener("abort", onAbort);
-      resolve({ exitCode, timedOut, stdout, stderr });
-    };
-    try {
-      child = spawn(exe, args, {
-        env: childEnv(options.env),
-        stdio: ["ignore", "pipe", "pipe"],
-        windowsHide: true,
-      });
-    } catch {
-      finish(127);
-      return;
-    }
-    const killChild = () => {
-      try { child.kill("SIGTERM"); } catch {}
-    };
-    const onAbort = () => {
-      killChild();
-      finish(1);
-    };
-    if (options.signal?.aborted) {
-      onAbort();
-      return;
-    }
-    options.signal?.addEventListener("abort", onAbort, { once: true });
-    const timer = setTimeout(() => {
-      timedOut = true;
-      killChild();
-      finish(124);
-    }, options.timeoutMs);
-    child.stdout?.setEncoding("utf8");
-    child.stdout?.on("data", (chunk: string) => { stdout += chunk; });
-    child.stderr?.setEncoding("utf8");
-    child.stderr?.on("data", (chunk: string) => { stderr += chunk; });
-    child.once("error", (error) => {
-      stderr += error.message;
-      finish(127);
-    });
-    child.once("close", (code) => {
-      finish(code ?? 1);
-    });
-  });
 }
 
 async function cappedText(response: Response, maxBytes: number): Promise<{ text: string | null; oversized: boolean }> {
@@ -354,20 +191,28 @@ function parseJsonObject(text: string): Record<string, unknown> | null {
   }
 }
 
-const TRANSCRIPT_FILES = ["transcript_full.jsonl", "transcript.jsonl"] as const;
+const isSystemMessage = (e: TranscriptEntry) => e.source === "SYSTEM" || e.type === "SYSTEM_MESSAGE";
+const isForeignPrompt = (e: TranscriptEntry) =>
+  e.source === "USER" || e.source === "USER_EXPLICIT" || e.type === "USER_INPUT";
+const isPlannerResponse = (e: TranscriptEntry) => e.source === "MODEL" && e.type === "PLANNER_RESPONSE";
 
-interface TranscriptCursor {
-  offset: number;
-  decoder: StringDecoder;
-  remainder: string;
-  entries: TranscriptEntry[];
+function toolCallNames(entry: TranscriptEntry): string[] {
+  if (!Array.isArray(entry.tool_calls)) return [];
+  const names: string[] = [];
+  for (const call of entry.tool_calls as Array<{ name?: unknown }>) {
+    if (call && typeof call === "object" && typeof call.name === "string" && call.name.trim()) {
+      names.push(call.name.trim());
+    }
+  }
+  return names;
 }
 
-/**
- * Incrementally read appended JSONL entries from a single transcript file
- * starting from `cursor.offset`, using a stateful UTF-8 StringDecoder so
- * multi-byte characters split across read boundaries are never corrupted.
- */
+function matchesSentPrompt(content: unknown, sentText: string): boolean {
+  if (typeof content !== "string" || !content) return false;
+  if (content.includes(sentText)) return true;
+  return sentText.length > 120 && content.includes(sentText.slice(-120));
+}
+
 function readIncrementalTranscript(filePath: string, cursor: TranscriptCursor): TranscriptEntry[] {
   if (!existsSync(filePath)) return cursor.entries;
   let size: number;
@@ -383,140 +228,68 @@ function readIncrementalTranscript(filePath: string, cursor: TranscriptCursor): 
     cursor.entries = [];
   }
   if (size === cursor.offset) return cursor.entries;
-  const toRead = size - cursor.offset;
   let fd: number | null = null;
   try {
     fd = openSync(filePath, "r");
-    const buf = Buffer.alloc(toRead);
-    const bytesRead = readSync(fd, buf, 0, toRead, cursor.offset);
-    if (bytesRead <= 0) return cursor.entries;
-    cursor.offset += bytesRead;
-    const chunk = cursor.remainder + cursor.decoder.write(buf.subarray(0, bytesRead));
-    const lines = chunk.split(/\r?\n/);
+    const buf = Buffer.alloc(size - cursor.offset);
+    const n = readSync(fd, buf, 0, buf.length, cursor.offset);
+    if (n <= 0) return cursor.entries;
+    cursor.offset += n;
+    const lines = (cursor.remainder + cursor.decoder.write(buf.subarray(0, n))).split(/\r?\n/);
     cursor.remainder = lines.pop() ?? "";
     for (const line of lines) {
-      if (!line.trim()) continue;
-      const parsed = parseJsonObject(line);
+      const parsed = line.trim() ? parseJsonObject(line) : null;
       if (parsed) cursor.entries.push(parsed as TranscriptEntry);
     }
-    if (cursor.remainder.trim()) {
-      const trailing = parseJsonObject(cursor.remainder);
-      if (trailing) {
-        cursor.entries.push(trailing as TranscriptEntry);
-        cursor.remainder = "";
-      }
+    const trailing = cursor.remainder.trim() ? parseJsonObject(cursor.remainder) : null;
+    if (trailing) {
+      cursor.entries.push(trailing as TranscriptEntry);
+      cursor.remainder = "";
     }
   } catch {
-    // Ignore transient read errors while the file is being written.
+    // Ignore transient reads while the file is being written.
   } finally {
     if (fd !== null) closeSync(fd);
   }
   return cursor.entries;
 }
 
-function initialFileSize(filePath: string): number {
-  try {
-    return existsSync(filePath) ? statSync(filePath).size : 0;
-  } catch {
-    return 0;
-  }
-}
-
-/**
- * Infer whether a conversation currently has an open/running turn from the tail
- * of its transcript, used when `GetConversation` is unavailable or oversized
- * and only `get-conversation-metadata` confirms liveness.
- *
- * Fails closed: if no transcript file is found, returns `"unknown"` (never
- * blindly assumes `"ready"`); if the last entry exceeds `TRANSCRIPT_TAIL_BYTES`
- * so no complete line could be parsed from a mid-file tail read, returns `"busy"`.
- */
 function inferStatusFromTranscriptTail(
   logsDirs: readonly string[],
-  options: { readonly now: () => number; readonly quietMs: number },
+  now: () => number,
+  quietMs: number,
 ): "ready" | "busy" | "unknown" {
-  for (const logsDir of logsDirs) {
+  for (const dir of logsDirs) {
     for (const name of TRANSCRIPT_FILES) {
-      const filePath = join(logsDir, name);
+      const filePath = join(dir, name);
       if (!existsSync(filePath)) continue;
-      let fd: number | null = null;
       try {
         const stat = statSync(filePath);
-        const size = stat.size;
-        if (size === 0) continue;
-        const quiet = options.now() - stat.mtimeMs >= options.quietMs;
-        const start = Math.max(0, size - TRANSCRIPT_TAIL_BYTES);
-        const length = size - start;
-        fd = openSync(filePath, "r");
-        const buf = Buffer.alloc(length);
-        const bytesRead = readSync(fd, buf, 0, length, start);
-        const text = buf.subarray(0, bytesRead).toString("utf8");
+        if (stat.size === 0) continue;
+        const quiet = now() - stat.mtimeMs >= quietMs;
+        const text = readAntigravityFileTail(filePath, TRANSCRIPT_TAIL_BYTES);
+        if (text === null) return "busy";
         const lines = text.split(/\r?\n/);
-        // If we started mid-file, drop the potentially partial first line.
-        if (start > 0 && lines.length > 0) lines.shift();
-        const nonEmptyLines = lines.filter((line) => line.trim().length > 0);
-        if (nonEmptyLines.length === 0) return start > 0 && !quiet ? "busy" : start > 0 ? "ready" : "unknown";
-        // If the final line is still being written (incomplete JSON), treat as busy while active.
-        const lastRaw = nonEmptyLines[nonEmptyLines.length - 1]!;
-        const lastParsed = parseJsonObject(lastRaw);
-        if (!lastParsed) return quiet ? "ready" : "busy";
-        const last = lastParsed as TranscriptEntry;
+        if (stat.size > TRANSCRIPT_TAIL_BYTES && lines.length > 0) lines.shift();
+        const nonEmpty = lines.filter((line) => line.trim().length > 0);
+        if (nonEmpty.length === 0) return stat.size > TRANSCRIPT_TAIL_BYTES ? (quiet ? "ready" : "busy") : "unknown";
+        const last = parseJsonObject(nonEmpty[nonEmpty.length - 1]!) as TranscriptEntry | null;
+        if (!last) return quiet ? "ready" : "busy";
         if (isPlannerResponse(last) && (last.status === "DONE" || last.status === undefined) && toolCallNames(last).length === 0) {
           return "ready";
         }
-        // Any open/running/tool-calling/unanswered tail is busy while recent,
-        // and settles to ready once the transcript stops changing for quietMs.
         return quiet ? "ready" : "busy";
       } catch {
         return "busy";
-      } finally {
-        if (fd !== null) closeSync(fd);
       }
     }
   }
   return "unknown";
 }
 
-function matchesSentPrompt(content: unknown, sentText: string): boolean {
-  if (typeof content !== "string" || !content) return false;
-  if (content.includes(sentText)) return true;
-  // Match the tail (the actual question) rather than the shared SESSION_ASK_HEADER prefix.
-  if (sentText.length > 120) {
-    const tail = sentText.slice(-120);
-    return content.includes(tail);
-  }
-  return false;
-}
-
-function isSystemMessage(entry: TranscriptEntry): boolean {
-  return entry.source === "SYSTEM" || entry.type === "SYSTEM_MESSAGE";
-}
-
-function isForeignPrompt(entry: TranscriptEntry): boolean {
-  return entry.source === "USER" || entry.type === "USER_INPUT";
-}
-
-function isPlannerResponse(entry: TranscriptEntry): boolean {
-  return entry.source === "MODEL" && entry.type === "PLANNER_RESPONSE";
-}
-
-function toolCallNames(entry: TranscriptEntry): string[] {
-  if (!Array.isArray(entry.tool_calls)) return [];
-  const names: string[] = [];
-  for (const call of entry.tool_calls as TranscriptToolCall[]) {
-    if (call && typeof call === "object" && typeof call.name === "string" && call.name.trim()) {
-      names.push(call.name.trim());
-    }
-  }
-  return names;
-}
-
 function sleepAbortable(ms: number, signal: AbortSignal): Promise<void> {
   return new Promise((resolve, reject) => {
-    if (signal.aborted) {
-      reject(signal.reason ?? new DOMException("Aborted", "AbortError"));
-      return;
-    }
+    if (signal.aborted) return reject(signal.reason ?? new DOMException("Aborted", "AbortError"));
     const onAbort = () => {
       clearTimeout(timer);
       reject(signal.reason ?? new DOMException("Aborted", "AbortError"));
@@ -532,50 +305,75 @@ function sleepAbortable(ms: number, signal: AbortSignal): Promise<void> {
 export class AntigravitySessionBridge implements SessionBridge {
   readonly host = "antigravity" as const;
   readonly modes = { turn: true, transient: false };
-  /** Antigravity's agentapi has no interrupt/cancel endpoint: Stop only stops listening. */
+  /** Antigravity's agentapi has no cancel endpoint: Stop only stops listening. */
   readonly interruptible = false;
 
   private readonly config: AntigravitySessionBridgeConfig;
-  private readonly pollMs: number;
-  private readonly deadlineMs: number;
-  private readonly probeTimeoutMs: number;
-  private readonly sendTimeoutMs: number;
-  private readonly refreshThrottleMs: number;
-  private readonly idleGracePolls: number;
-  private readonly maxUnknownProbes: number;
-  private readonly maxConversationBytes: number;
-  private readonly fallbackQuietMs: number;
-  private readonly fetchImpl: FetchLike;
-  private readonly runAgentApi: AgentApiRunner;
-  private readonly resolveClient: () => string[] | null;
-  private readonly now: () => number;
+  private readonly opts: {
+    pollMs: number;
+    deadlineMs: number;
+    probeTimeoutMs: number;
+    metadataTimeoutMs: number;
+    sendTimeoutMs: number;
+    refreshThrottleMs: number;
+    idleGracePolls: number;
+    maxUnknownProbes: number;
+    maxConversationBytes: number;
+    fallbackQuietMs: number;
+    fetchImpl: FetchLike;
+    appClients?: readonly string[];
+    explicitClient?: readonly string[] | null;
+    now: () => number;
+  };
+  private readonly environment: AgentEnvironment;
   private readonly logsDirs: readonly string[];
 
-  private currentStatus: SessionBridgeStatus = "ready";
+  private currentStatus: SessionBridgeStatus;
   private lastRefreshAt = 0;
+  private lastTailCheckAt = 0;
   private consecutiveUnknowns = 0;
   private useMetadataFallback = false;
-  private refreshing = false;
+  private refreshPromise: Promise<SessionBridgeStatus> | null = null;
   private active: AbortController | undefined;
   private generation = 0;
   private disposed = false;
 
   constructor(config: AntigravitySessionBridgeConfig, options: AntigravitySessionBridgeOptions = {}) {
     this.config = config;
-    this.pollMs = options.pollMs ?? DEFAULT_POLL_MS;
-    this.deadlineMs = options.deadlineMs ?? DEFAULT_DEADLINE_MS;
-    this.probeTimeoutMs = options.probeTimeoutMs ?? DEFAULT_PROBE_TIMEOUT_MS;
-    this.sendTimeoutMs = options.sendTimeoutMs ?? DEFAULT_SEND_TIMEOUT_MS;
-    this.refreshThrottleMs = options.refreshThrottleMs ?? DEFAULT_REFRESH_THROTTLE_MS;
-    this.idleGracePolls = options.idleGracePolls ?? DEFAULT_IDLE_GRACE_POLLS;
-    this.maxUnknownProbes = options.maxUnknownProbes ?? DEFAULT_MAX_UNKNOWN_PROBES;
-    this.maxConversationBytes = options.maxConversationBytes ?? MAX_CONVERSATION_BYTES;
-    this.fallbackQuietMs = options.fallbackQuietMs ?? DEFAULT_FALLBACK_QUIET_MS;
-    this.fetchImpl = options.fetch ?? fetch;
-    this.runAgentApi = options.runAgentApi ?? defaultRunAgentApi;
-    this.now = options.now ?? Date.now;
-    const home = options.homeDir ?? options.env?.HOME ?? options.env?.USERPROFILE ?? homedir();
-    const candidateDataDirs = [
+    const sendTimeoutMs = options.sendTimeoutMs ?? INBOX_ANTIGRAVITY_SEND_TIMEOUT_MS;
+    this.opts = {
+      pollMs: options.pollMs ?? 400,
+      deadlineMs: options.deadlineMs ?? 30 * 60_000,
+      probeTimeoutMs: options.probeTimeoutMs ?? 2_000,
+      sendTimeoutMs,
+      metadataTimeoutMs: options.metadataTimeoutMs ?? sendTimeoutMs,
+      refreshThrottleMs: options.refreshThrottleMs ?? 1_000,
+      idleGracePolls: options.idleGracePolls ?? 6,
+      maxUnknownProbes: options.maxUnknownProbes ?? 5,
+      maxConversationBytes: options.maxConversationBytes ?? MAX_CONVERSATION_BYTES,
+      fallbackQuietMs: options.fallbackQuietMs ?? 15_000,
+      fetchImpl: options.fetch ?? fetch,
+      appClients: options.appClients,
+      explicitClient: options.agentApiClient,
+      now: options.now ?? Date.now,
+    };
+
+    const env = options.env ?? process.env;
+    const home = options.homeDir ?? env.HOME ?? env.USERPROFILE ?? homedir();
+    const baseEnv = options.environment ?? createAgentEnvironmentFor({
+      platform: options.platform ?? process.platform,
+      homeDir: home,
+      env,
+    });
+    this.environment = {
+      ...baseEnv,
+      which: options.which ?? baseEnv.which,
+      run: options.runAgentApi
+        ? (argv, runOpts) => options.runAgentApi!(argv, { env: runOpts.env ?? {}, timeoutMs: runOpts.timeoutMs, signal: runOpts.signal })
+        : baseEnv.run,
+    };
+
+    const dataDirs = [
       config.dataDir,
       ...(process.env.PLANNOTATOR_TEST_SANDBOX && !options.homeDir
         ? []
@@ -583,29 +381,41 @@ export class AntigravitySessionBridge implements SessionBridge {
             .map((dir) => join(home, ".gemini", dir))
             .filter((dir) => dir !== config.dataDir)),
     ];
-    this.logsDirs = candidateDataDirs.map((dir) =>
-      join(dir, "brain", config.conversationId, ".system_generated", "logs"),
-    );
-    this.resolveClient = () => {
-      if (options.agentApiClient !== undefined) {
-        return options.agentApiClient ? [...options.agentApiClient] : null;
-      }
-      return resolveAntigravityAgentApiClient({
-        dataDir: config.dataDir,
-        agentApiExe: config.agentApiExe,
-        homeDir: options.homeDir,
-        platform: options.platform,
-        env: options.env,
-        which: options.which,
-        appClients: options.appClients,
-      });
-    };
+    this.logsDirs = dataDirs.map((dir) => join(dir, "brain", config.conversationId, ".system_generated", "logs"));
+    this.currentStatus = inferStatusFromTranscriptTail(this.logsDirs, this.opts.now, this.opts.fallbackQuietMs) === "busy"
+      ? "busy"
+      : "ready";
+  }
+
+  private resolveClient(): string[] | null {
+    if (this.opts.explicitClient !== undefined) return this.opts.explicitClient ? [...this.opts.explicitClient] : null;
+    return findAntigravityAgentApiClient(this.environment, {
+      dataDir: this.config.dataDir,
+      agentApiExe: this.config.agentApiExe,
+      appClients: this.opts.appClients,
+    });
+  }
+
+  private runApi(args: readonly string[], timeoutMs: number, signal?: AbortSignal, client?: readonly string[] | null): Promise<AgentRunResult> {
+    return runAntigravityAgentApi(this.environment, this.config, args, {
+      timeoutMs,
+      signal,
+      appClients: this.opts.appClients,
+      client: client !== undefined ? client : this.opts.explicitClient,
+      stripSessionEnv: true,
+    });
   }
 
   status(): SessionBridgeStatus {
     if (this.disposed) return "gone";
     if (this.active) return "busy";
-    if (!this.refreshing && this.now() - this.lastRefreshAt >= this.refreshThrottleMs) {
+    const now = this.opts.now();
+    if (this.useMetadataFallback && this.currentStatus !== "gone" && now - this.lastTailCheckAt >= this.opts.refreshThrottleMs) {
+      this.lastTailCheckAt = now;
+      const inferred = inferStatusFromTranscriptTail(this.logsDirs, this.opts.now, this.opts.fallbackQuietMs);
+      if (inferred !== "unknown") this.currentStatus = inferred;
+    }
+    if (!this.refreshPromise && now - this.lastRefreshAt >= (this.useMetadataFallback ? Math.max(this.opts.refreshThrottleMs, this.opts.fallbackQuietMs) : this.opts.refreshThrottleMs)) {
       void this.refresh();
     }
     return this.currentStatus;
@@ -619,41 +429,42 @@ export class AntigravitySessionBridge implements SessionBridge {
     } else if (probe.kind === "gone") {
       this.consecutiveUnknowns = 0;
       this.currentStatus = "gone";
-    } else {
-      this.consecutiveUnknowns += 1;
-      if (this.consecutiveUnknowns >= this.maxUnknownProbes) {
-        this.currentStatus = "gone";
-      }
+    } else if (++this.consecutiveUnknowns >= this.opts.maxUnknownProbes) {
+      this.currentStatus = "gone";
     }
-    this.lastRefreshAt = this.now();
+    this.lastRefreshAt = this.opts.now();
     return this.currentStatus;
   }
 
   async refresh(signal?: AbortSignal): Promise<SessionBridgeStatus> {
     if (this.disposed) return "gone";
-    if (this.refreshing) return this.currentStatus;
-    this.refreshing = true;
-    try {
-      const probe = await this.probeStatus(signal);
-      return this.applyProbe(probe);
-    } catch {
-      return this.currentStatus;
-    } finally {
-      this.refreshing = false;
-    }
+    if (this.refreshPromise) return this.refreshPromise;
+    const gen = this.generation;
+    const promise = (async () => {
+      try {
+        const probe = await this.probeStatus(signal);
+        // Ignore stale background refresh results if an ask started while it was in flight.
+        if (this.active || gen !== this.generation) return this.status();
+        return this.applyProbe(probe);
+      } catch {
+        return this.currentStatus;
+      } finally {
+        this.refreshPromise = null;
+      }
+    })();
+    this.refreshPromise = promise;
+    return promise;
   }
 
   private async probeStatus(signal?: AbortSignal): Promise<ConversationProbe> {
-    if (this.useMetadataFallback) {
-      return await this.probeViaMetadata(signal);
-    }
+    if (this.useMetadataFallback) return this.probeViaMetadata(signal);
     const host = this.config.address.replace(/^localhost:/, "127.0.0.1:");
     const controller = new AbortController();
-    const onOuterAbort = () => controller.abort();
-    signal?.addEventListener("abort", onOuterAbort, { once: true });
-    const timer = setTimeout(() => controller.abort(), this.probeTimeoutMs);
+    const onAbort = () => controller.abort();
+    signal?.addEventListener("abort", onAbort, { once: true });
+    const timer = setTimeout(() => controller.abort(), this.opts.probeTimeoutMs);
     try {
-      const response = await this.fetchImpl(
+      const response = await this.opts.fetchImpl(
         `http://${host}/product.v1.ConversationService/GetConversation`,
         {
           method: "POST",
@@ -667,103 +478,67 @@ export class AntigravitySessionBridge implements SessionBridge {
           signal: controller.signal,
         },
       );
-      if (response.status >= 300 && response.status < 400) {
+      if ((response.status >= 300 && response.status < 400) || response.status === 401 || response.status === 403) {
         void response.body?.cancel().catch(() => {});
         return { kind: "gone" };
       }
       if (response.status === 200) {
-        const { text, oversized } = await cappedText(response, this.maxConversationBytes);
+        const { text, oversized } = await cappedText(response, this.opts.maxConversationBytes);
         if (oversized) {
-          // Remember that this conversation exceeds the GetConversation cap so
-          // later polls do not re-download 2 MiB every cycle.
           this.useMetadataFallback = true;
-          return await this.probeViaMetadata(signal);
+          return this.probeViaMetadata(signal);
         }
         const parsed = text !== null ? parseJsonObject(text) : null;
         if (!parsed) return { kind: "unknown" };
         const state = parsed.state && typeof parsed.state === "object" && !Array.isArray(parsed.state)
           ? (parsed.state as Record<string, unknown>)
           : null;
-        const runState = typeof state?.runState === "string" && state.runState.length > 0
-          ? state.runState
-          : null;
-        const status: "ready" | "busy" =
-          runState && runState !== "RUN_STATE_IDLE" ? "busy" : "ready";
-        return { kind: "ok", status, runState };
+        const runState = typeof state?.runState === "string" && state.runState.length > 0 ? state.runState : null;
+        return { kind: "ok", status: runState && runState !== "RUN_STATE_IDLE" ? "busy" : "ready" };
       }
-      if (response.status === 401 || response.status === 403) {
-        void response.body?.cancel().catch(() => {});
-        return { kind: "gone" };
-      }
-      const { text } = await cappedText(response, 8192);
-      const parsed = text !== null ? parseJsonObject(text) : null;
       if (response.status === 404) {
-        if (parsed?.code === "unimplemented") {
-          this.useMetadataFallback = true;
-          return await this.probeViaMetadata(signal);
-        }
-        return { kind: "gone" };
+        const { text } = await cappedText(response, 8192);
+        const parsed = text !== null ? parseJsonObject(text) : null;
+        // Connect NotFound means the conversation is gone; agy CLI's plain 404 or
+        // Connect unimplemented means GetConversation is not mounted on this server.
+        if (parsed?.code === "not_found") return { kind: "gone" };
+        this.useMetadataFallback = true;
+        return this.probeViaMetadata(signal);
       }
+      void response.body?.cancel().catch(() => {});
       return { kind: "unknown" };
     } catch {
       if (signal?.aborted) throw signal.reason ?? new DOMException("Aborted", "AbortError");
       return { kind: "unknown" };
     } finally {
       clearTimeout(timer);
-      signal?.removeEventListener("abort", onOuterAbort);
+      signal?.removeEventListener("abort", onAbort);
     }
   }
 
   private async probeViaMetadata(signal?: AbortSignal): Promise<ConversationProbe> {
     const client = this.resolveClient();
     if (!client) return { kind: "unknown" };
-    const result = await this.runAgentApi(
-      [...client, "get-conversation-metadata", this.config.conversationId],
-      {
-        env: {
-          ANTIGRAVITY_LS_ADDRESS: this.config.address,
-          ANTIGRAVITY_CSRF_TOKEN: this.config.token,
-        },
-        timeoutMs: this.probeTimeoutMs,
-        signal,
-      },
-    );
+    const result = await this.runApi(["get-conversation-metadata", this.config.conversationId], this.opts.metadataTimeoutMs, signal, client);
     if (result.timedOut) return { kind: "unknown" };
-    const answer = parseJsonObject(result.stdout);
-    const responseObj =
-      answer?.response && typeof answer.response === "object" && !Array.isArray(answer.response)
-        ? (answer.response as Record<string, unknown>)
-        : null;
+    const answer = antigravityAgentApiAnswer(result.stdout);
+    const responseObj = answer?.response && typeof answer.response === "object" && !Array.isArray(answer.response)
+      ? answer.response
+      : null;
     if (result.exitCode === 0 && !answer?.error && responseObj && "conversationMetadata" in responseObj) {
-      // Metadata confirms liveness only; derive ready vs busy from the transcript
-      // tail so a running turn is never silently interrupted.
-      const inferred = inferStatusFromTranscriptTail(this.logsDirs, {
-        now: this.now,
-        quietMs: this.fallbackQuietMs,
-      });
-      if (inferred === "unknown") return { kind: "unknown" };
-      return { kind: "ok", status: inferred, runState: null };
+      const inferred = inferStatusFromTranscriptTail(this.logsDirs, this.opts.now, this.opts.fallbackQuietMs);
+      return inferred === "unknown" ? { kind: "unknown" } : { kind: "ok", status: inferred };
     }
     const words = `${typeof answer?.error === "string" ? answer.error : ""} ${result.stderr}`;
-    if (NOT_FOUND.test(words) || NOT_SENT.test(words)) {
-      return { kind: "gone" };
-    }
-    return { kind: "unknown" };
+    return ANTIGRAVITY_NOT_FOUND.test(words) || ANTIGRAVITY_NOT_SENT.test(words)
+      ? { kind: "gone" }
+      : { kind: "unknown" };
   }
 
   ask(request: SessionBridgeAskRequest, sink: SessionBridgeSink, signal: AbortSignal): void {
-    if (this.disposed) {
-      sink.error("gone");
-      return;
-    }
-    if (this.active) {
-      sink.error("busy");
-      return;
-    }
-    if (request.mode !== "turn") {
-      sink.error("failed", "Antigravity does not expose transient answers.");
-      return;
-    }
+    if (this.disposed) return sink.error("gone");
+    if (this.active) return sink.error("busy");
+    if (request.mode !== "turn") return sink.error("failed", "Antigravity does not expose transient answers.");
     const controller = new AbortController();
     this.active = controller;
     const generation = ++this.generation;
@@ -772,11 +547,12 @@ export class AntigravitySessionBridge implements SessionBridge {
     if (signal.aborted) onAbort();
     void this.answer(request, sink, controller.signal)
       .catch((error: unknown) => {
-        if (controller.signal.aborted) {
-          sink.error("aborted", "Stopped listening. The submitted question can continue in Antigravity.");
-        } else {
-          sink.error("failed", error instanceof Error ? error.message : String(error));
-        }
+        sink.error(
+          controller.signal.aborted ? "aborted" : "failed",
+          controller.signal.aborted
+            ? "Stopped listening. The submitted question can continue in Antigravity."
+            : error instanceof Error ? error.message : String(error),
+        );
       })
       .finally(() => {
         signal.removeEventListener("abort", onAbort);
@@ -785,239 +561,152 @@ export class AntigravitySessionBridge implements SessionBridge {
       });
   }
 
-  private async answer(
-    request: SessionBridgeAskRequest,
-    sink: SessionBridgeSink,
-    signal: AbortSignal,
-  ): Promise<void> {
+  private async answer(request: SessionBridgeAskRequest, sink: SessionBridgeSink, signal: AbortSignal): Promise<void> {
     signal.throwIfAborted();
     const before = await this.probeStatus(signal);
     const statusBefore = this.applyProbe(before);
-    if (before.kind === "gone" || statusBefore === "gone") {
-      sink.error("gone");
-      return;
-    }
-    if (before.kind === "ok" && before.status === "busy") {
-      sink.error("busy");
-      return;
-    }
-    if (before.kind === "unknown") {
-      sink.error("failed", "Could not confirm Antigravity conversation state before sending.");
-      return;
-    }
-
+    if (before.kind === "gone" || statusBefore === "gone") return sink.error("gone");
+    if (before.kind === "ok" && before.status === "busy") return sink.error("busy");
+    if (before.kind === "unknown") return sink.error("failed", "Could not confirm Antigravity conversation state before sending.");
     const client = this.resolveClient();
-    if (!client) {
-      sink.error("failed", "Antigravity agentapi client not found.");
-      return;
-    }
+    if (!client) return sink.error("failed", "Antigravity agentapi client not found.");
 
-    // Snapshot byte offsets for candidate transcript files across product data
-    // dirs BEFORE sending so we only scan newly appended bytes.
     const cursors = new Map<string, TranscriptCursor>();
-    const candidateTranscriptPaths: string[] = [];
+    const candidatePaths: string[] = [];
     for (const dir of this.logsDirs) {
       for (const name of TRANSCRIPT_FILES) {
         const filePath = join(dir, name);
-        candidateTranscriptPaths.push(filePath);
-        cursors.set(filePath, {
-          offset: initialFileSize(filePath),
-          decoder: new StringDecoder("utf8"),
-          remainder: "",
-          entries: [],
-        });
+        candidatePaths.push(filePath);
+        let offset = 0;
+        try { offset = existsSync(filePath) ? statSync(filePath).size : 0; } catch {}
+        cursors.set(filePath, { offset, decoder: new StringDecoder("utf8"), remainder: "", entries: [] });
       }
     }
 
-    const sent = await this.runAgentApi(
-      [...client, "send-message", this.config.conversationId, request.text],
-      {
-        env: {
-          ANTIGRAVITY_LS_ADDRESS: this.config.address,
-          ANTIGRAVITY_CSRF_TOKEN: this.config.token,
-        },
-        timeoutMs: this.sendTimeoutMs,
-        signal,
-      },
-    );
+    const sent = await this.runApi(["send-message", this.config.conversationId, request.text], this.opts.sendTimeoutMs, signal, client);
     signal.throwIfAborted();
-    const sentJson = parseJsonObject(sent.stdout);
-    const errorWords = `${typeof sentJson?.error === "string" ? sentJson.error : ""} ${sent.stderr}`;
+    const sentJson = antigravityAgentApiAnswer(sent.stdout);
+    const errorWords = `${typeof sentJson?.error === "string" ? sentJson.error : ""} ${sent.stderr}`
+      .split(this.config.token)
+      .join("...");
     if (sent.exitCode !== 0 || sentJson?.error) {
-      if (NOT_FOUND.test(errorWords) || NOT_SENT.test(errorWords)) {
+      if (ANTIGRAVITY_NOT_FOUND.test(errorWords) || ANTIGRAVITY_NOT_SENT.test(errorWords)) {
         this.currentStatus = "gone";
-        sink.error("gone", "Antigravity conversation is no longer reachable.");
-        return;
+        return sink.error("gone", "Antigravity conversation is no longer reachable.");
       }
-      sink.error("failed", errorWords.trim() || `agentapi send-message exited with code ${sent.exitCode}`);
-      return;
+      return sink.error("failed", errorWords.trim() || `agentapi send-message exited with code ${sent.exitCode}`);
     }
 
-    const deadline = this.now() + this.deadlineMs;
+    const deadline = this.opts.now() + this.opts.deadlineMs;
     const emittedTools = new Set<string>();
     const streamedIndices = new Set<number>();
     const completedParts: string[] = [];
-    let activeTranscriptPath: string | null = null;
+    let activePath: string | null = null;
     let sawRunning = false;
-    let idleGraceCount = 0;
-    let idleWithoutMessagePolls = 0;
+    let idleGrace = 0;
+    let idleNoMsg = 0;
     let unknownInLoop = 0;
     let lastProbeAt = 0;
+    let lastActivityAt = this.opts.now();
+    let lastEntryCount = 0;
 
-    const readActiveEntries = (): TranscriptEntry[] => {
-      if (activeTranscriptPath) {
-        return readIncrementalTranscript(activeTranscriptPath, cursors.get(activeTranscriptPath)!);
-      }
-      for (const filePath of candidateTranscriptPaths) {
+    const readEntries = (): TranscriptEntry[] => {
+      if (activePath) return readIncrementalTranscript(activePath, cursors.get(activePath)!);
+      for (const filePath of candidatePaths) {
         const entries = readIncrementalTranscript(filePath, cursors.get(filePath)!);
         if (entries.length > 0) {
-          activeTranscriptPath = filePath;
+          activePath = filePath;
           return entries;
         }
       }
       return [];
     };
 
-    while (this.now() < deadline) {
+    while (this.opts.now() < deadline) {
       signal.throwIfAborted();
-      const entries = readActiveEntries();
-      let oursIdx = -1;
-      for (let i = 0; i < entries.length; i++) {
-        const entry = entries[i]!;
-        if (isSystemMessage(entry) && matchesSentPrompt(entry.content, request.text)) {
-          oursIdx = i;
-          break;
-        }
+      const entries = readEntries();
+      if (entries.length !== lastEntryCount) {
+        lastEntryCount = entries.length;
+        lastActivityAt = this.opts.now();
       }
+      const oursIdx = entries.findIndex((e) => isSystemMessage(e) && matchesSentPrompt(e.content, request.text));
+      let latestHasTools = false;
 
       if (oursIdx >= 0) {
-        // Seeing our message in the transcript proves the turn started, even if
-        // a fast turn finishes before any poll observes RUN_STATE_RUNNING.
         sawRunning = true;
-        idleWithoutMessagePolls = 0;
-        let latestPlannerHasTools = false;
-        let turnCompletedInTranscript = false;
-        let foreignFound = false;
+        idleNoMsg = 0;
+        let completed = false;
+        let foreign = false;
 
         for (let i = oursIdx + 1; i < entries.length; i++) {
           const entry = entries[i]!;
-          if (isForeignPrompt(entry)) {
-            foreignFound = true;
-            break;
-          }
-          if (isSystemMessage(entry) && completedParts.length > 0 && !latestPlannerHasTools) {
-            turnCompletedInTranscript = true;
-            break;
-          }
+          if (isForeignPrompt(entry)) { foreign = true; break; }
+          if (isSystemMessage(entry) && completedParts.length > 0 && !latestHasTools) { completed = true; break; }
           if (!isPlannerResponse(entry)) continue;
           const tools = toolCallNames(entry);
-          latestPlannerHasTools = tools.length > 0;
-          for (let t = 0; t < tools.length; t++) {
+          latestHasTools = tools.length > 0;
+          tools.forEach((name, t) => {
             const key = `${i}:${t}`;
-            if (!emittedTools.has(key)) {
-              emittedTools.add(key);
-              sink.tool?.(tools[t]!);
-            }
-          }
+            if (!emittedTools.has(key)) { emittedTools.add(key); sink.tool?.(name); }
+          });
           const content = typeof entry.content === "string" ? entry.content.trim() : "";
           const done = entry.status === "DONE" || entry.status === undefined;
           if (done && content && !streamedIndices.has(i)) {
-            const prefix = completedParts.length > 0 ? "\n\n" : "";
             streamedIndices.add(i);
+            const prefix = completedParts.length > 0 ? "\n\n" : "";
             completedParts.push(content);
             sink.delta(`${prefix}${content}`);
           }
-          if (done && content && !latestPlannerHasTools) {
-            turnCompletedInTranscript = true;
-            break;
-          }
+          if (done && content && !latestHasTools) { completed = true; break; }
         }
 
-        if (foreignFound) {
-          if (completedParts.length > 0 && !latestPlannerHasTools) {
-            sink.done(completedParts.join("\n\n"));
-          } else {
-            sink.error("taken_over");
-          }
-          return;
+        if (foreign) {
+          return completedParts.length > 0 && !latestHasTools
+            ? sink.done(completedParts.join("\n\n"))
+            : sink.error("taken_over");
         }
+        if (completed) return sink.done(completedParts.join("\n\n"));
+      }
 
-        if (turnCompletedInTranscript) {
-          sink.done(completedParts.join("\n\n"));
-          return;
-        }
-
-        const shouldProbe = this.now() - lastProbeAt >= this.pollMs;
-        const probe = shouldProbe ? await this.probeStatus(signal) : { kind: "unknown" as const };
-        if (shouldProbe) lastProbeAt = this.now();
-
-        if (probe.kind === "ok") {
-          unknownInLoop = 0;
-          if (probe.status === "busy") {
-            sawRunning = true;
-            idleGraceCount = 0;
-          } else if (sawRunning) {
-            // Turn returned to idle without a final non-tool PLANNER_RESPONSE
-            // (e.g. ended on a tool call, error, or empty reply): settle after grace.
-            idleGraceCount += 1;
-            if (idleGraceCount >= this.idleGracePolls) {
-              if (completedParts.length > 0) {
-                sink.done(completedParts.join("\n\n"));
-              } else {
-                sink.error("failed", "Antigravity finished the turn without an assistant answer.");
-              }
-              return;
-            }
-          }
-        } else if (probe.kind === "gone") {
-          this.currentStatus = "gone";
-          if (completedParts.length > 0 && !latestPlannerHasTools) {
-            sink.done(completedParts.join("\n\n"));
-          } else {
-            sink.error("gone");
-          }
-          return;
-        } else if (shouldProbe) {
-          unknownInLoop += 1;
-          if (unknownInLoop >= this.maxUnknownProbes) {
-            this.currentStatus = "gone";
-            sink.error("gone");
-            return;
-          }
-        }
-      } else {
+      // On HTTP GetConversation, probe every pollMs. On metadata fallback (agy CLI),
+      // avoid spawning agentapi every 400ms; re-check once the transcript goes quiet.
+      const due = this.useMetadataFallback
+        ? this.opts.now() - lastActivityAt >= this.opts.fallbackQuietMs && this.opts.now() - lastProbeAt >= this.opts.fallbackQuietMs
+        : this.opts.now() - lastProbeAt >= this.opts.pollMs;
+      if (due) {
         const probe = await this.probeStatus(signal);
-        lastProbeAt = this.now();
+        lastProbeAt = this.opts.now();
+        const graceNeeded = this.useMetadataFallback ? 1 : this.opts.idleGracePolls;
         if (probe.kind === "ok") {
           unknownInLoop = 0;
           if (probe.status === "busy") {
             sawRunning = true;
-            idleWithoutMessagePolls = 0;
-          } else if (sawRunning) {
-            idleWithoutMessagePolls += 1;
-            if (idleWithoutMessagePolls >= this.idleGracePolls) {
-              sink.error("failed", "Antigravity finished the turn without recording the question in its transcript.");
-              return;
-            }
+            idleGrace = 0;
+            idleNoMsg = 0;
+          } else if (oursIdx >= 0 && sawRunning && !(this.useMetadataFallback && latestHasTools) && ++idleGrace >= graceNeeded) {
+            return completedParts.length > 0 && !latestHasTools
+              ? sink.done(completedParts.join("\n\n"))
+              : !this.useMetadataFallback && completedParts.length > 0
+                ? sink.done(completedParts.join("\n\n"))
+                : sink.error("failed", "Antigravity finished the turn without an assistant answer.");
+          } else if (oursIdx < 0 && (sawRunning || this.useMetadataFallback) && ++idleNoMsg >= graceNeeded) {
+            return sink.error("failed", "Antigravity finished the turn without recording the question in its transcript.");
           }
         } else if (probe.kind === "gone") {
           this.currentStatus = "gone";
-          sink.error("gone");
-          return;
-        } else {
-          unknownInLoop += 1;
-          if (unknownInLoop >= this.maxUnknownProbes) {
-            this.currentStatus = "gone";
-            sink.error("gone");
-            return;
-          }
+          return completedParts.length > 0 && !latestHasTools
+            ? sink.done(completedParts.join("\n\n"))
+            : sink.error("gone");
+        } else if (++unknownInLoop >= this.opts.maxUnknownProbes) {
+          this.currentStatus = "gone";
+          return sink.error("gone");
         }
       }
 
-      await sleepAbortable(this.pollMs, signal);
+      await sleepAbortable(this.opts.pollMs, signal);
     }
 
-    sink.error("failed", "The Antigravity question did not settle in time. Check the Antigravity conversation.");
+    throw new Error("The Antigravity question did not settle in time. Check the Antigravity conversation.");
   }
 
   detach(): void {
@@ -1026,7 +715,7 @@ export class AntigravitySessionBridge implements SessionBridge {
 
   dispose(): void {
     this.disposed = true;
-    this.currentStatus = "gone";
     this.active?.abort();
+    this.currentStatus = "gone";
   }
 }

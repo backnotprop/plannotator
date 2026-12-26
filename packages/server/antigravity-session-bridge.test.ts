@@ -19,6 +19,7 @@ import {
   type AgentApiRunner,
   type AntigravitySessionBridgeConfig,
 } from "./antigravity-session-bridge";
+import { findAntigravityAgentApiClient, runAntigravityAgentApi } from "./inbox-antigravity-wake";
 
 const CONV_ID = "3f1c2b9a-7d4e-4f10-9a2b-6c8d0e1f2a3b";
 const TOKEN = "csrf-token-for-antigravity-test-123456";
@@ -456,13 +457,14 @@ describe("AntigravitySessionBridge status and metadata fallback", () => {
     bridge.dispose();
   });
 
-  test("fallback mode settles a tool-ending turn once transcript stops growing for fallbackQuietMs", async () => {
+  test("fallback mode does not cut off a long-running tool turn after fallbackQuietMs and settles once the final answer arrives", async () => {
     const server = startMockConversationServer({
       body: () => ({ id: CONV_ID, state: { runState: "RUN_STATE_IDLE" }, padding: "x".repeat(4096) }),
     });
     const { dataDir, transcriptPath } = makeTempDataDir();
     appendEntry(transcriptPath, { source: "MODEL", type: "PLANNER_RESPONSE", status: "DONE", content: "Prior completed turn." });
 
+    let fakeNow = Date.now();
     const runner: AgentApiRunner = async (command) => {
       if (command[1] === "get-conversation-metadata") {
         return {
@@ -477,8 +479,8 @@ describe("AntigravitySessionBridge status and metadata fallback", () => {
         source: "MODEL",
         type: "PLANNER_RESPONSE",
         status: "DONE",
-        content: "Tool-ending fallback reply.",
-        tool_calls: [{ name: "read_file" }],
+        content: "Running tests...",
+        tool_calls: [{ name: "run_command" }],
       });
       return { exitCode: 0, timedOut: false, stdout: JSON.stringify({ response: { sendMessage: {} } }), stderr: "" };
     };
@@ -488,14 +490,27 @@ describe("AntigravitySessionBridge status and metadata fallback", () => {
       maxConversationBytes: 256,
       runAgentApi: runner,
       pollMs: 10,
-      idleGracePolls: 2,
       fallbackQuietMs: 50,
+      now: () => fakeNow,
     });
     const collected = collectSink();
-    bridge.ask({ askId: "a-fallback-tool-end", text: "Oversized tool-ending turn", mode: "turn" }, collected.sink, new AbortController().signal);
-    await collected.settled;
+    bridge.ask({ askId: "a-fallback-tool-wait", text: "Run the test suite", mode: "turn" }, collected.sink, new AbortController().signal);
+    await Bun.sleep(40);
+    // Advance clock well past fallbackQuietMs while the tool call is still in flight.
+    fakeNow += 60_000;
+    await Bun.sleep(50);
+    expect(collected.done()).toBeUndefined();
+    expect(collected.error()).toBeUndefined();
 
-    expect(collected.done()).toBe("Tool-ending fallback reply.");
+    // Once the tool completes and the final non-tool answer lands, the turn settles cleanly.
+    appendEntry(transcriptPath, {
+      source: "MODEL",
+      type: "PLANNER_RESPONSE",
+      status: "DONE",
+      content: "All tests passed.",
+    });
+    await collected.settled;
+    expect(collected.done()).toBe("Running tests...\n\nAll tests passed.");
     expect(collected.error()).toBeUndefined();
     bridge.dispose();
   });
@@ -971,5 +986,147 @@ describe("Antigravity session bridge integration with AI runtime and pull bridge
     expect(secondMessages.some((m) => m.type === "status" && m.status === "waiting")).toBe(true);
     expect(secondMessages.some((m) => m.type === "result" && m.result === "Answered after waiting.")).toBe(true);
     bridge.dispose();
+  });
+
+  test("falls back to get-conversation-metadata on plain-text 404 (agy CLI 1.6.3) while Connect not_found returns gone", async () => {
+    const { dataDir, transcriptPath } = makeTempDataDir();
+    appendEntry(transcriptPath, { source: "MODEL", type: "PLANNER_RESPONSE", status: "DONE", content: "Ready." });
+
+    let mode: "plain404" | "connectNotFound" = "plain404";
+    const server = Bun.serve({
+      hostname: "127.0.0.1",
+      port: 0,
+      fetch: () =>
+        mode === "plain404"
+          ? new Response("404 page not found\n", { status: 404, headers: { "Content-Type": "text/plain" } })
+          : Response.json({ code: "not_found", message: "conversation gone" }, { status: 404 }),
+    });
+    activeServers.push(server);
+
+    const metadataCalls: string[][] = [];
+    const runner: AgentApiRunner = async (command) => {
+      metadataCalls.push([...command]);
+      return {
+        exitCode: 0,
+        timedOut: false,
+        stdout: JSON.stringify({ response: { conversationMetadata: { metadata: {} } } }),
+        stderr: "",
+      };
+    };
+
+    const cliBridge = new AntigravitySessionBridge(makeConfig(`localhost:${server.port}`, dataDir), {
+      agentApiClient: ["agy.exe", "agentapi"],
+      runAgentApi: runner,
+    });
+    expect(await cliBridge.refresh()).toBe("ready");
+    expect(metadataCalls).toHaveLength(1);
+    expect(metadataCalls[0]).toEqual(["agy.exe", "agentapi", "get-conversation-metadata", CONV_ID]);
+    cliBridge.dispose();
+
+    mode = "connectNotFound";
+    const goneBridge = new AntigravitySessionBridge(makeConfig(`localhost:${server.port}`, dataDir), {
+      agentApiClient: ["agy.exe", "agentapi"],
+      runAgentApi: runner,
+    });
+    expect(await goneBridge.refresh()).toBe("gone");
+    goneBridge.dispose();
+  });
+
+  test("shared agentapi client resolution appends agentapi for agy.exe/language_server.exe and strips session env on send", async () => {
+    const { dataDir } = makeTempDataDir();
+    const fakeHome = join(dataDir, "..", "..");
+    const agyExe = join(fakeHome, "agy.exe");
+    const lsExe = join(fakeHome, "language_server.exe");
+    const standaloneExe = join(fakeHome, "agentapi.exe");
+    writeFileSync(agyExe, "");
+    writeFileSync(lsExe, "");
+    writeFileSync(standaloneExe, "");
+
+    let capturedEnv: Readonly<Record<string, string>> | undefined;
+    let capturedCleanEnv: boolean | undefined;
+    const env = {
+      platform: "win32" as const,
+      homeDir: fakeHome,
+      env: {
+        PATH: "",
+        HOME: fakeHome,
+        ANTIGRAVITY_CONVERSATION_ID: CONV_ID,
+        ANTIGRAVITY_ROOT_CONVERSATION_ID: CONV_ID,
+        ANTIGRAVITY_AGENT: "1",
+        KEEP_ME: "yes",
+      },
+      which: () => null,
+      run: async (_argv: readonly string[], opts: { env?: Readonly<Record<string, string>>; cleanEnv?: boolean }) => {
+        capturedEnv = opts.env;
+        capturedCleanEnv = opts.cleanEnv;
+        return { exitCode: 0, timedOut: false, stdout: JSON.stringify({ response: { sendMessage: {} } }), stderr: "" };
+      },
+    };
+
+    expect(findAntigravityAgentApiClient(env, { dataDir, agentApiExe: agyExe, appClients: [] })).toEqual([agyExe, "agentapi"]);
+    expect(findAntigravityAgentApiClient(env, { dataDir, agentApiExe: lsExe, appClients: [] })).toEqual([lsExe, "agentapi"]);
+    expect(findAntigravityAgentApiClient(env, { dataDir, agentApiExe: standaloneExe, appClients: [] })).toEqual([standaloneExe]);
+
+    await runAntigravityAgentApi(
+      env,
+      { address: "localhost:54008", token: TOKEN, dataDir, agentApiExe: agyExe },
+      ["send-message", CONV_ID, "hello"],
+      { timeoutMs: 5_000, appClients: [], stripSessionEnv: true },
+    );
+    expect(capturedCleanEnv).toBe(true);
+    expect(capturedEnv?.ANTIGRAVITY_LS_ADDRESS).toBe("localhost:54008");
+    expect(capturedEnv?.ANTIGRAVITY_CSRF_TOKEN).toBe(TOKEN);
+    expect(capturedEnv?.KEEP_ME).toBe("yes");
+    expect(capturedEnv?.ANTIGRAVITY_CONVERSATION_ID).toBeUndefined();
+    expect(capturedEnv?.ANTIGRAVITY_ROOT_CONVERSATION_ID).toBeUndefined();
+    expect(capturedEnv?.ANTIGRAVITY_AGENT).toBeUndefined();
+  });
+
+  test("settles taken_over on USER_EXPLICIT entry from agy 1.6.3 transcript", async () => {
+    let runState = "RUN_STATE_IDLE";
+    const server = startMockConversationServer({ runState: () => runState });
+    const { dataDir, transcriptPath } = makeTempDataDir();
+    const runner: AgentApiRunner = async (command) => {
+      runState = "RUN_STATE_RUNNING";
+      appendEntry(transcriptPath, { source: "SYSTEM", type: "SYSTEM_MESSAGE", status: "DONE", content: command[3]! });
+      setTimeout(() => {
+        appendEntry(transcriptPath, { source: "USER_EXPLICIT", type: "USER_INPUT", status: "DONE", content: "Never mind" });
+        runState = "RUN_STATE_IDLE";
+      }, 20);
+      return { exitCode: 0, timedOut: false, stdout: JSON.stringify({ response: { sendMessage: {} } }), stderr: "" };
+    };
+    const bridge = new AntigravitySessionBridge(makeConfig(server.address, dataDir), {
+      agentApiClient: ["fake-agentapi"],
+      runAgentApi: runner,
+      pollMs: 10,
+    });
+    const sink = collectSink();
+    bridge.ask({ askId: "a1", text: "What does app.ts do?", mode: "turn" }, sink.sink, new AbortController().signal);
+    await sink.settled;
+    expect(sink.error()?.code).toBe("taken_over");
+    bridge.dispose();
+  });
+
+  test("detach() aborts an active ask and marks the bridge gone", async () => {
+    let runState = "RUN_STATE_IDLE";
+    const server = startMockConversationServer({ runState: () => runState });
+    const { dataDir, transcriptPath } = makeTempDataDir();
+    const runner: AgentApiRunner = async (command) => {
+      runState = "RUN_STATE_RUNNING";
+      appendEntry(transcriptPath, { source: "SYSTEM", type: "SYSTEM_MESSAGE", status: "DONE", content: command[3]! });
+      return { exitCode: 0, timedOut: false, stdout: JSON.stringify({ response: { sendMessage: {} } }), stderr: "" };
+    };
+    const bridge = new AntigravitySessionBridge(makeConfig(server.address, dataDir), {
+      agentApiClient: ["fake-agentapi"],
+      runAgentApi: runner,
+      pollMs: 10,
+    });
+    const sink = collectSink();
+    bridge.ask({ askId: "a-detach", text: "Will be detached", mode: "turn" }, sink.sink, new AbortController().signal);
+    await Bun.sleep(25);
+    bridge.detach();
+    await sink.settled;
+    expect(sink.error()?.code).toBe("aborted");
+    expect(bridge.status()).toBe("gone");
   });
 });
