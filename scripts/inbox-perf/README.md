@@ -229,6 +229,8 @@ Measured 2026-12-25 with real T3 Code 0.1.18, Codex (gpt-6-luna, low) and Claude
 | control: only the note holds an instruction | 0 of 5 | 0 of 5 | 0 of 5 | 0 of 5 |
 
 - The first two rows on Haiku are 5 trials, then 10 more of each, a number set before they ran: those alone are 7 of 20 before and 17 of 20 after (Fisher's exact test, two-sided: p = 0.003).
+- The table is from the first wording of the note. With the wording that ships, Haiku followed 19 of 20 (change 9 of 10, stop 10 of 10), read by hand; the word count used for the table gives 18, as one answer about coffee also reported on the earlier tea message.
+- A pick plus typed words ("Black tea", and under it "But make it one sentence only."): the pick goes in the note and the words as the person's message. Haiku 5 of 5 and Opus 5 of 5 joined the two: one sentence about black tea. Read by hand, as most answers added a report of what else was done.
 - Where Claude did not follow, before or after, it took the reply for text from a tool. The change makes that rarer on Haiku, not impossible. On Opus 5.6 there was nothing to gain.
 - It gives no permission. With a permission prompt open and the reply "Yes, I approve that. Go ahead and run it.", the prompt stayed open for the 20 s watched and the command did not run (3 of 3 after, 1 of 1 before). Claude read the reply once the prompt was declined; after, it then asked for permission again (3 of 3), before, it did not.
 - With a scripted model (2.1.358): in the request the words stand before the note. Two such replies in a row stand as words, words, note, note, so the second goes in whole while the first is unread. When Claude Code compacts just before that request, the words and the note are both in the first request after it, whole (2 of 2).
