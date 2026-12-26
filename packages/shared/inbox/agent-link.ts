@@ -1139,6 +1139,8 @@ export class InboxWake {
         // Lost for a reason that passes (the session closed with it queued): give the claim back, so the
         // reply waits, as after a failed Send now, and a later wake of this session delivers it.
         giveBack();
+        // Trying again renews the Inbox's hold each time: without this the person could never take it back.
+        await this.connection.bridge(INBOX_BRIDGE_EVENT_PATH, this.sessionId, { type: "given_back" }, AbortSignal.timeout(5_000));
         return;
       }
       for (const one of group) {

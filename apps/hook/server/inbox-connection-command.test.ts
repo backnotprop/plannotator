@@ -210,6 +210,7 @@ test("a reply the host could not take yet is handed out again and arrives once",
   pipe.send({ type: "failed", later: true, session: "ses_owner1", id, why: "a command waits in the window" });
   await Bun.sleep(300);
   expect(w.server.store.message(id)?.delivery ?? null).toBeNull();
+  expect(w.server.store.handover.holder(w.server.store.message(id)!)).toBeNull();
   pipe.send({ type: "open", session: "ses_owner1", cwd: w.project });
   pipe.send({ type: "state", session: "ses_owner1", busy: false });
   expect((await pipe.next("deliver")).id).toBe(id);

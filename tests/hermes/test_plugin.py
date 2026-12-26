@@ -376,6 +376,19 @@ class PluginTest(unittest.TestCase):
             self.ask(hermes, "20260924_1", ends=False)
             self.assertTrue(plugin.put_in("20260924_1", "back with /resume"))
 
+    def test_an_app_that_cannot_hand_a_reply_out_again_gets_it_queued_unless_the_window_moved(self):
+        with mock.patch("os.isatty", return_value=True), mock.patch.dict(os.environ, {"FAKE_BEFORE_LATER": "1"}):
+            hermes, cli = self.window()
+            self.ask(hermes, "20260924_1", ends=False)
+            cli._slash_confirm_state = {"choices": []}
+            hermes.fire("on_session_end", session_id="20260924_1", completed=True, platform="cli")
+            self.assertTrue(until(lambda: any(r.get("type") == "delivered" for r in requests(self.log))))
+            self.assertEqual(len(hermes.injected), 1)
+            hermes.fire("on_session_finalize", session_id="20260924_1")
+            with self.assertRaises(sys.modules["plannotator_under_test.hermes"].NotNow):
+                hermes.tools["plannotator_inbox"]["handler"].__self__.put_in("20260924_1", "after an approved /new")
+            self.assertEqual(len(hermes.injected), 1)
+
     def test_a_sub_agent_does_not_speak_for_its_parent(self):
         hermes = self.start()
         hermes.in_delegated_child = lambda: True

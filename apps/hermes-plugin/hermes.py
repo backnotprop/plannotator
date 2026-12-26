@@ -170,12 +170,12 @@ def injection_granted(ctx) -> bool:
 
 
 class NotNow(Exception):
-    """The reply did not go in; the Inbox keeps it and hands it out again."""
+    """The reply did not go in. A connection that knows `later` hands it out again."""
 
 
 def command_ahead(cli) -> bool:
     """/new or /resume, waiting or asking for its confirmation, moves the window before what is queued behind it is read."""
-    if getattr(cli, "_slash_confirm_state", None) or getattr(cli, "_command_running", False):
+    if getattr(cli, "_slash_confirm_state", None):
         return True
     waiting = cli._pending_input
     with waiting.mutex:

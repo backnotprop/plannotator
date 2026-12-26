@@ -74,6 +74,12 @@ describe("take back and the one hand-over step", () => {
     expect(refusal(c.id)?.by).toBe("handing");
     clock.now += 1;
     expect(refusal(c.id)).toBeNull();
+    const d = reply("Zstd.", "k4");
+    store.handover.asked([d], "ses_a");
+    store.handover.letGo("ses_b");
+    expect(refusal(d.id)?.by).toBe("handing");
+    store.handover.letGo("ses_a");
+    expect(refusal(d.id)).toBeNull();
   });
 
   test("a wake's hand holds it until it gives it back, and never hands what was taken back", () => {

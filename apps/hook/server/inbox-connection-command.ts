@@ -23,9 +23,9 @@ export const INBOX_CONNECTION_USAGE = [
   "                            says so, and replies wait in the Inbox.",
   "",
   "First line out:",
-  '  {"type":"ready","tool":{"name","description","parameters"},"on":true|false}',
+  '  {"type":"ready","tool":{"name","description","parameters"},"on":true|false,"later":true}',
   "      the tool to register; on is the host's switch in Settings → Agents: offer the",
-  "      tool to the model only while it is on.",
+  "      tool to the model only while it is on. later: failed may say \"later\":true.",
   '  {"type":"ready","tool":null,"why":"..."} when the Inbox never ran on this computer.',
   "",
   "Requests (stdin):",
@@ -116,7 +116,7 @@ export async function runInboxConnectionCommand(argv: readonly string[], deps: I
     return 0;
   }
   let on = switchOn();
-  send({ type: "ready", tool: { name: spec.name, description: spec.description, parameters: spec.inputSchema }, on });
+  send({ type: "ready", tool: { name: spec.name, description: spec.description, parameters: spec.inputSchema }, on, later: true });
   const watcher = setInterval(() => {
     const now = switchOn();
     if (now === on) return;
