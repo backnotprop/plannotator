@@ -31,6 +31,7 @@ export function useDecisionQueue(on: boolean, opened: boolean, rows: ReadonlyMap
   const changes = useMemo(() => on ? decisionRowsKey(rows) : '', [on, rows]);
   // The index also drives notices. Hold the actual card bodies only during a sitting.
   const [items, setItems] = useState<QueueItem[] | null>(null);
+  const [behind, setBehind] = useState(false);
   const [cards, setCards] = useState<InboxDecision[] | null>(null);
   const [failed, setFailed] = useState(false);
   const generation = useRef(0);
@@ -44,6 +45,7 @@ export function useDecisionQueue(on: boolean, opened: boolean, rows: ReadonlyMap
       if (request === generation.current) {
         setFailed(false);
         setItems(old => keepSame(old, index));
+        setBehind(answer.behind === true);
         setCards(old => keepSame(old, full?.decisions ?? null));
       }
       return answer.behind !== true;
@@ -76,9 +78,10 @@ export function useDecisionQueue(on: boolean, opened: boolean, rows: ReadonlyMap
   const decisionQueue = useMemo(() => !on || !items ? undefined : {
     items,
     count: items.length,
+    behind,
     open(opener?: HTMLElement) {
       if (items.length) openQueue(items[0]!.thread.id, opener);
     },
-  }, [on, items, openQueue]);
+  }, [on, items, behind, openQueue]);
   return { decisionQueue, cards, refresh, failed };
 }

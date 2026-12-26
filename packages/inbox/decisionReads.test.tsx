@@ -28,6 +28,7 @@ let root: Root;
 let realFetch: typeof fetch;
 let kept: boolean[];
 let queue: number;
+let queueBehind: boolean | undefined;
 let answer: (fresh?: boolean) => Promise<{ decisions: InboxDecision[]; behind?: boolean }>;
 let show: (row: InboxListRow | null, back?: number) => Promise<void>;
 /** The number on the thread's "Decide these N"; null: not offered. */
@@ -70,7 +71,7 @@ async function open(first: InboxListRow) {
     offered = decideInThread(id)?.count ?? null;
     touched = decisionsTouched;
     read = refreshDecisions;
-    useDecisionQueue(true, false, rows, openQueue, back);
+    queueBehind = useDecisionQueue(true, false, rows, openQueue, back).decisionQueue?.behind;
     return null;
   }
   root = createRoot(document.createElement('div'));
@@ -118,10 +119,12 @@ test.skipIf(!hasDom)('a read that failed, and one a linked computer was too late
   await act(async () => void jest.advanceTimersByTime(5_000));
   await settle();
   expect([kept.length, queue]).toEqual([2, 2]);
+  expect(queueBehind).toBe(true);
   answer = async () => ({ decisions: [] });
   await act(async () => void jest.advanceTimersByTime(10_000));
   await settle();
   expect([kept.length, queue]).toEqual([3, 3]);
+  expect(queueBehind).toBe(false);
   await act(async () => void jest.advanceTimersByTime(600_000));
   await settle();
   expect([kept.length, queue]).toEqual([3, 3]);
