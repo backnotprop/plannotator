@@ -275,6 +275,19 @@ Measured 2026-12-25 with real T3 Code 0.1.18, Codex (gpt-6-luna, low) and Claude
 | sent to another session | runs nothing, does not have the words; the other session has them |
 | taken back | runs nothing, does not have the words |
 
+**A killed or stopped Claude Code, before and after "Take back only where it works".** Real Claude Code 2.1.358 with a scripted model and the real window on a rented Linux machine: Send now inside a long command. One run on one computer and one with two linked Inboxes; seconds.
+
+| Case | Before | After |
+|---|---|---|
+| `kill -9`, resumed 1.6 s later: read, from the resume | 12.6, 12.7 | 5.6, 5.6 |
+| `kill -9`, not resumed: Not delivered shown, from the kill | 68.6, 68.5 | 30.5, 29.7 |
+| the Inbox restarted, then `kill -9`: the same | not in the 75 s before the resume | 30.6, 1.2 |
+| the Inbox restarted while Claude has the reply | Take back shown, refused when pressed | Take back not shown |
+| the same with Claude Code stopped (`SIGSTOP`) for about 77 s | Take back shown once it goes on | Handed to Claude Code throughout; read once |
+
+- After the kill the 30 s are the time a session counts as polling. In the 1.2 s run it had not polled the new Inbox yet.
+- In every run the reply was read once.
+
 **How soon a new prompt shows in `$.session.messages()`.** Same setup, 24 prompts from a plugin while idle, in a short conversation: 11 to 59 ms after `$.prompt.submit`, at most 6 ms after `turn.start`. A model that answers at once (median 19 ms) or after 3 s (median 14 ms) makes no difference.
 
 ## 6. Tables
