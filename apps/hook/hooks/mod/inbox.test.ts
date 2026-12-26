@@ -1056,7 +1056,10 @@ describe('Claude Code ↔ Plannotator Inbox (real Inbox, real processes)', () =>
     expect(await takeBack()).toBe(409)
     session.stop()
     await waitFor('the report', () => reported)
+    // At once: not after the 10 s the Inbox keeps what a session just asked for.
+    const refusedAt = Date.now()
     await waitFor('Take back', async () => (await takeBack()) === 200)
+    expect(Date.now() - refusedAt).toBeLessThan(3_000)
     await session.type('Go on.')
     session.endTurn()
     await Bun.sleep(3_000)
