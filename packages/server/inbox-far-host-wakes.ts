@@ -110,7 +110,8 @@ export function farWakeStore(store: InboxStore, farWakes: InboxFarWakes, deliver
     // Whose reply it is, and so whether its line says it, is for the thread's computer to know.
     recordT3Wait: (id: string, wait: InboxT3Wait | null, session: string) => {
       const far = farOf(id, session);
-      if (!far) return store.recordT3Wait(id, wait, session);
+      // A linked computer's agent: that computer says what its reply waits on, never a wake here.
+      if (!far) return store.sessionMachine(session) !== null ? null : store.recordT3Wait(id, wait, session);
       const changed = farWakes.recordT3Wait(session, id, wait);
       if (!changed) return null;
       for (const asked of changed.asked) waits?.(changed.wake, asked, wait);

@@ -262,7 +262,8 @@ describe("a reply T3 holds behind the running turn", () => {
       const wake = start(w);
       const root = w.store.startPersonThread({ project_id: w.store.ensureProject({ name: "ledger", root: "/work/ledger" }).id, body: "Fix the totals.", to: { host, session }, idempotency_key: "root" }).message;
       w.store.recordDelivery(root.id, { host, session });
-      const reply = w.store.sendReply(root.id, { words: "And the tax.", idempotency_key: "k1" }).reply!;
+      const said = w.store.sendMessage({ project_id: root.project_id, reply_to: root.id, author: { kind: "agent", host, session, name }, body: "Which year?", wakes: true }).message;
+      const reply = w.store.sendReply(said.id, { words: "This one.", idempotency_key: "k1" }).reply!;
       await wake.sweep();
       expect(w.store.message(reply.id)).toMatchObject({ t3_queued: true });
       // As read_thread records it: the read mark first.
