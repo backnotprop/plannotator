@@ -66,7 +66,7 @@ export const ANTIGRAVITY_SIDE_NOTE = [
 ].join("\n");
 
 const goOn = (refused: readonly string[]): string =>
-  `Refused, not run: ${refused.join("; ")}. A side question changes nothing: you can read the project's files and look at its git history. Do not ask for that again. Answer the question now with what you know and can read; if it can't be answered that way, say so.`;
+  `Refused, not run: ${refused.join("; ")}. A side question changes nothing: you can read the project's files, list a folder with a plain ls, and look at its git history. Do not ask for that again. Answer the question now with what you know and can read; if it can't be answered that way, say so.`;
 
 /** The question as the copy gets it: the note, this chat's earlier questions (the session never saw them), the question. */
 export function antigravitySideText(question: string, earlier: readonly Pick<InboxAskTurn, "question" | "answer">[]): string {
