@@ -62,6 +62,7 @@ interface AnnotationToolbarProps {
    * switch to a comment.
    */
   askOnly?: boolean;
+  onHostAsk?: () => void;
 }
 
 // The 338px border box contains the 320px composer, padding, and border.
@@ -139,6 +140,7 @@ export const AnnotationToolbar: React.FC<AnnotationToolbarProps> = ({
   onViewAIResponse,
   aiHistoryMessages = [],
   askOnly = false,
+  onHostAsk,
 }) => {
   const FeedbackTools = useContext(LineFeedbackToolsContext);
   const [voiceBusy, setVoiceBusy] = useState(false);
@@ -413,7 +415,19 @@ export const AnnotationToolbar: React.FC<AnnotationToolbarProps> = ({
 
           <div className="flex items-center gap-2 mt-3">
             {/* Ask AI button — left side */}
-            {aiAvailable && !isEditing && (
+            {onHostAsk ? (
+              <button
+                type="button"
+                onClick={onHostAsk}
+                disabled={voiceBusy}
+                className="text-xs text-muted-foreground hover:text-primary flex items-center gap-1 transition-colors disabled:opacity-50 disabled:cursor-not-allowed"
+                title="Ask about these lines"
+                data-host-ask=""
+              >
+                <SparklesIcon className="w-3 h-3" />
+                Ask
+              </button>
+            ) : aiAvailable && !isEditing && (
               <button
                 onClick={handleAskAIClick}
                 className="text-xs text-muted-foreground hover:text-primary flex items-center gap-1 transition-colors"

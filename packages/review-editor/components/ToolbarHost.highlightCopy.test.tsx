@@ -134,11 +134,3 @@ test.skipIf(!hasDom)('a field elsewhere on the page keeps its own copy while the
   search.focus();
   expect(copyAt(search)).toEqual({ prevented: false, plain: undefined });
 });
-
-test.skipIf(!hasDom)('the chooser before the composer (selection actions): Ctrl+C copies the selected lines', async () => {
-  const ref = await mount({ selectionActions: { onAsk: () => {} } });
-  await act(async () => ref.current!.handleLineSelectionEnd({ start: 2, end: 2, side: 'additions' } as never));
-  await act(async () => { await new Promise((r) => setTimeout(r, 20)); });
-  expect(document.querySelector('textarea')).toBeNull();
-  expect(copyAt(document.body)).toEqual({ prevented: true, plain: '  return 4;' });
-});

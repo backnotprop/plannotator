@@ -79,7 +79,7 @@ import {
 import { isContentlessBinaryPatch, isImagePreviewCandidate, isOversizedReviewStubPatch, parseLfsPointerDiff } from '@plannotator/shared/diff-paths';
 import { OversizedFileNotice } from './OversizedFileNotice';
 import { ToolbarHost, type ToolbarHostHandle } from './ToolbarHost';
-import type { DiffSelectionActions } from './SelectionChooser';
+import type { DiffSelectionActions } from '../utils/diffSelectionActions';
 import { FileHeader } from './FileHeader';
 import { createKeptWholeFiles, warmsUpAtRest, wholeFileLines, type WholeFileText } from '../utils/wholeFileText';
 import { loadReviewFileContents } from '../utils/loadReviewFileContents';
@@ -535,9 +535,8 @@ export interface AllFilesCodeViewProps {
    */
   askOnly?: boolean;
   /**
-   * A host's choices for selected lines before the comment box (the Inbox's
-   * code review: Comment · Ask). Absent: a selection opens the
-   * comment box at once, as always.
+   * A host's own Ask inside the comment box selected lines open (the Inbox's
+   * code review). Absent: no such Ask.
    */
   selectionActions?: DiffSelectionActions;
   /** EXPERIMENTAL flag-gated edit-to-suggestion mode. Only the plain all-files

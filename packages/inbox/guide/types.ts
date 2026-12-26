@@ -71,9 +71,8 @@ export interface GuideReaderProps {
   /** The review's Viewed ticks on each file's header. Absent: no Viewed control, as before. */
   viewed?: { files: ReadonlySet<string>; onToggle: (path: string) => void };
   /**
-   * Choices for selected lines before the comment box (code review in the
-   * Inbox: Comment · Ask; review-editor's `DiffSelectionActions`).
-   * Absent: a selection opens the comment box at once, as before.
+   * Ask inside the comment box selected lines open (code review in the
+   * Inbox; review-editor's `DiffSelectionActions`). Absent: no Ask there.
    */
   selectionActions?: GuideSelectionActions;
   /** Draws the overview's diagram (the guide host's `renderOverviewDiagram`). Absent or null: as before. */
@@ -198,7 +197,7 @@ export interface GuideSelection {
 
 /** review-editor's `DiffSelectionActions`, as the window's strict typecheck sees it. */
 export interface GuideSelectionActions {
-  onAsk?: (selection: GuideSelection) => void;
+  onAsk?: (selection: GuideSelection, words: string) => void;
 }
 
 /** The surface's guide reader (SurfaceGuideReader.tsx): the sections (6.1), then one section per screen (6.2). */

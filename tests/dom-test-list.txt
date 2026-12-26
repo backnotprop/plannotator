@@ -658,6 +658,7 @@ packages/ui/components/CodeFilePopout.highlightCopy.test.tsx
 packages/ui/components/plan-diff/PlanCleanDiffView.highlightCopy.test.tsx
 packages/ui/components/html-viewer/HtmlViewer.highlightCopy.test.tsx
 packages/review-editor/components/ToolbarHost.highlightCopy.test.tsx
+packages/review-editor/components/ToolbarHost.hostAsk.test.tsx
 packages/review-editor/components/ToolbarHost.suggestRemoval.test.tsx
 packages/review-editor/components/AllFilesCodeView.markdownPreview.test.tsx
 packages/inbox/rowLongPress.test.tsx
@@ -1028,7 +1029,6 @@ packages/inbox/pulls/openStays.test.tsx
 packages/inbox/app/reviewViewKept.test.tsx
 packages/inbox/app/heldTip.test.tsx
 packages/inbox/pulls/pullReviewCommentsToggle.test.tsx
-packages/review-editor/components/SelectionChooser.test.tsx
 packages/inbox/lazyChunkFailure.test.tsx
 packages/inbox/lazyParts.test.tsx
 packages/ui/components/html-viewer/HtmlViewer.globalCommentDraft.test.tsx

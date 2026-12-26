@@ -116,7 +116,7 @@ async function openReview(diagram?: GuideOverviewDiagram): Promise<{ props: Guid
   return { props: reader!, asked };
 }
 
-test.skipIf(!hasDom)('selected lines offer Comment · Ask only, and the heading has no Show me', async () => {
+test.skipIf(!hasDom)('selected lines offer Ask only, and the heading has no Show me', async () => {
   const { props } = await openReview();
   // Ask waits for the agent's read: it can take a question now.
   expect(props.selectionActions?.onAsk).toBeFunction();

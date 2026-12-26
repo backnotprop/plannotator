@@ -308,7 +308,7 @@
   "inbox-review-plus-button-firefox.spec.ts": 32,
   "inbox-review-plus-button.spec.ts": 14,
   "inbox-review-risk-bars.spec.ts": 29,
-  "inbox-review-selection-bar.spec.ts": 43,
+  "inbox-review-selection-ask.spec.ts": 15,
   "inbox-review-stays-open.spec.ts": 238,
   "inbox-reviews-bulk.spec.ts": 7,
   "inbox-reviews-docket.spec.ts": 10,

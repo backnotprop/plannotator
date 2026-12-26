@@ -201,11 +201,7 @@ async function commentWithPlus(page: Page, n: number, kind: Kind, words: string)
   await expect(plus, `the + shows on ${kind} line ${n}`).toBeVisible();
   await plus.click();
   const box = page.locator('.review-toolbar');
-  const chooser = page.locator('[data-selection-chooser]');
-  // The Comment · Ask bar first where an agent can take a question; the comment box at once where not.
-  await expect(box.or(chooser).first(), `the + on ${kind} line ${n} opened nothing`).toBeVisible({ timeout: 5_000 });
-  if (await chooser.isVisible()) await chooser.getByRole('button', { name: 'Comment' }).click();
-  await expect(box).toBeVisible();
+  await expect(box, `the + on ${kind} line ${n} opened nothing`).toBeVisible({ timeout: 5_000 });
   await box.locator('textarea').first().fill(words);
   await box.locator('textarea').first().press('ControlOrMeta+Enter');
   await expect(box).toHaveCount(0);

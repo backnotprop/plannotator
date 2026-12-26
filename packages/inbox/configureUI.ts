@@ -42,8 +42,7 @@ configurePlannotatorUI({
   // agents are told to write that form for another repo's PR or issue. github.com until the first list read, then
   // the host most projects use (defaultRefHost.ts, from api.ts).
   crossRepoRefsWithoutRepo: true,
-  // ui marks <body data-pn-popout> while a popout is open and <html data-pn-selection-chooser> while the diff's
-  // selection chooser shows; the window's build keys theme.css's and comments.css's body:has() / html:has() on them
+  // ui marks <body data-pn-popout> while a popout is open; the window's build keys theme.css's body:has() on it
   // (build/inbox-page-marks.ts: each such :has() cost a style pass over the whole page on every DOM change).
   pageMarks: true,
   // The selection toolbar's Copy copies rich text, in messages and attached files (#1972).
