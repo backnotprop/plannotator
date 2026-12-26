@@ -1,7 +1,7 @@
 import { isPersonAuthor } from '@plannotator/core/inbox-types';
 import { useEffect } from 'react';
 import type { InboxDraft, InboxDraftFile, InboxMessageWire, InboxReplyDraft } from '@plannotator/core/inbox-types';
-import { awayIn, takeBackOffered, useTakeBack } from '../takeBack';
+import { takeBackOffered, useTakeBack } from '../takeBack';
 import type { HeldScope } from '../components/heldWrite';
 
 export interface ThreadTakeBackHost {
@@ -26,7 +26,7 @@ export function useThreadTakeBack(host: ThreadTakeBackHost) {
   const takeBack = useTakeBack({ threadId: host.threadId, settle: host.settle, reload: host.reload, fill: (draft, late) => host.fill(draft.body, draft.files ?? [], late), compose: host.compose, changed: host.changed, scope: host.scope, typed: host.typed });
   useEffect(() => takeBack.clear(), [host.threadId]);
   const canGoBack = (message: InboxMessageWire) => takeBackOffered(message, host.messages.length === 1) && !host.lastBlocked(message);
-  const refused = awayIn(takeBack.state?.line) === null ? null : takeBack.state!.id;
+  const refused = takeBack.state?.cannot ? takeBack.state.id : null;
   const over = refused !== null && !host.messages.some((message) => message.id === refused && canGoBack(message));
   useEffect(() => {
     if (over) takeBack.clear();

@@ -91,7 +91,7 @@ export function createFarTakeBack(deps: FarTakeBackDeps) {
         const waiting = sent.filter((entry) => entry.state === "queued");
         if (waiting.filter((entry) => deps.cancel(entry.key)?.state === "cancelled").length === waiting.length) continue;
       }
-      const away = () => new InboxError("cannot_take_back", `${deps.nameOf(machine) ?? "The other computer"} cannot be reached now.`);
+      const away = () => new InboxError("cannot_take_back", `${deps.nameOf(machine) ?? "The other computer"} cannot be reached now.`, { machine });
       if (!marks || !deps.online(machine)) throw away();
       const entry = await write(message, session, `${wakeKey}:ask:${n}`, { withdrawn: true, ask: true }, waitMs, { send_by: new Date(Date.now() + waitMs).toISOString() });
       if (!entry) continue;

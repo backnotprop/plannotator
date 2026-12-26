@@ -114,7 +114,7 @@ test("no answer came: refused, and the reply the other computer had given up goe
   await event({ type: "given_back" });
   line = "deaf";
   const refused = await takeBack(id);
-  expect(refused).toMatchObject({ status: 422, json: { code: "cannot_take_back" } });
+  expect(refused).toMatchObject({ status: 422, json: { code: "cannot_take_back", machine: thereId } });
   const wakes = readFileSync(join(root, "laptop", "inbox", "far-wakes.jsonl"), "utf8").split("\n");
   expect(wakes.some((one) => one.includes(id) && one.includes('"withdrawn":true'))).toBe(true);
   line = "up";
@@ -134,7 +134,7 @@ test("while that computer is away: refused for a reply it may have, at once for 
   const never = await reply("Never left.");
   await waitFor("away", async () => (await stateThere()) !== "online");
   const later = await reply("Never left either.");
-  expect(await takeBack(had)).toMatchObject({ status: 422, json: { code: "cannot_take_back" } });
+  expect(await takeBack(had)).toMatchObject({ status: 422, json: { code: "cannot_take_back", machine: thereId } });
   expect((await takeBack(later)).status).toBe(200);
   expect(here.store.message(had)?.taken_back_at).toBeFalsy();
   line = "up";

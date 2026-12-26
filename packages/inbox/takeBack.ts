@@ -3,7 +3,7 @@ import { inboxSavedResume, type InboxDraft, type InboxMessageWire, type InboxRep
 import { bringsBack } from './broughtBack';
 import { InboxApiError, InboxHeldError, inboxApi } from './api';
 import { useHeldWrite, type HeldScope } from './components/heldWrite';
-import { linkedMachinesNamed, onLinkedMachines } from './inboxUrl';
+import { linkedMachineFacts, onLinkedMachines } from './inboxUrl';
 import { deliveredRefusal } from './machines';
 
 export const TAKE_BACK_LABEL = 'Take back';
@@ -15,6 +15,8 @@ export interface TakeBackState {
   busy: boolean;
   line: string | null;
   note: string | null;
+  /** The line says it cannot be taken back as it is now; `machine`: the linked computer that is away, when that is why. */
+  cannot?: { machine: string | null };
 }
 
 /** `refusal`: the error, or a held take-back's answer from the thread's linked computer (`{ error, code, by }`). */
@@ -29,10 +31,6 @@ export function takeBackRefusal(refusal: unknown, name: string): string {
   if (error instanceof InboxApiError && (error.code === 'cannot_take_back' || error.code === 'taken_back')) return error.message;
   return 'It was not taken back. Try again.';
 }
-
-const AWAY = ' cannot be reached now.';
-/** The computer a refusal line says is away (the server's words, inbox-far-take-back.ts), or null: another line. */
-export const awayIn = (line: string | null | undefined): string | null => (line?.endsWith(AWAY) ? line.slice(0, -AWAY.length) : null);
 
 /**
  * A reply that sent answers (to questions or action items) is taken back like words: its answers go back onto their
@@ -89,19 +87,18 @@ export function useTakeBack(host: {
   const [state, setState] = useState<TakeBackState | null>(null);
   const setLine = useCallback((next: SetStateAction<string | null>) => setState((s) => (s ? { ...s, line: typeof next === 'function' ? next(s.line) : next } : s)), []);
   const held = useHeldWrite(setLine, host.scope);
-  const line = state?.line;
-  const away = awayIn(line);
+  const away = state?.cannot?.machine ?? null;
   useEffect(() => {
     if (away === null) return;
-    const isAway = () => linkedMachinesNamed(away).some((machine) => machine.state !== 'online');
+    const isAway = () => (linkedMachineFacts(away)?.state ?? 'online') !== 'online';
     // The refusal can come before this window hears the computer is away: only a return seen from here ends the line.
     let was = isAway();
     return onLinkedMachines(() => {
       const now = isAway();
-      if (was && !now) setState((s) => (s?.line === line ? null : s));
+      if (was && !now) setState((s) => (s?.cannot?.machine === away ? null : s));
       was = now;
     });
-  }, [away, line, state?.id]);
+  }, [away, state?.id]);
   /** `from`: the box's words when Take back was pressed, for one that landed late (the box may hold more by now). */
   const took = async (id: string, name: string, answer: Awaited<ReturnType<typeof inboxApi.takeBack>>, from: string, heldWrite = true) => {
     if (answer.compose) {
@@ -142,7 +139,8 @@ export function useTakeBack(host: {
           },
         });
       } else {
-        setState({ id, busy: false, line: takeBackRefusal(error, name), note: null });
+        const cannot = error instanceof InboxApiError && error.code === 'cannot_take_back' ? { machine: error.machineId } : undefined;
+        setState({ id, busy: false, line: takeBackRefusal(error, name), note: null, cannot });
         // The agent has it: the delivery line under the reply still says what it said before; read the thread again.
         if (deliveredRefusal(error)) host.changed().catch(() => undefined);
       }

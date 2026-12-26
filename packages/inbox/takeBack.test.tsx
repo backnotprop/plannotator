@@ -191,44 +191,49 @@ test.skipIf(!hasDom)('refused because the agent has it, or it was delivered: the
 
 // QA of 0.29.57: the red line stayed under the reply after that computer was back, and after the reply was delivered.
 test.skipIf(!hasDom)('refused because the agent\'s computer is away: the line goes once that computer is back, or the reply is delivered or taken back', async () => {
-  const laptop = (state: string, name = 'Laptop', id = 'Q') => ({ id: `ibx_01K${'0'.repeat(22)}${id}`, name, state, marks: [], list_cursor: 1 });
-  const hear = async (...machines: ReturnType<typeof laptop>[]) => {
-    await act(async () => setLinkedMachines(machines));
+  const LAPTOP = `ibx_01K${'0'.repeat(22)}Q`;
+  // Another computer with the same name.
+  const TWIN = `ibx_01K${'0'.repeat(22)}R`;
+  const facts = (id: string, state: string) => ({ id, name: 'Laptop', state, marks: [], list_cursor: 1 });
+  const hear = async (laptop: string, twin = 'online') => {
+    await act(async () => setLinkedMachines([facts(LAPTOP, laptop), facts(TWIN, twin)]));
     await settle();
   };
   const line = () => host?.querySelector('[data-take-back-line]')?.textContent ?? null;
   const words = 'Laptop cannot be reached now.';
-  const refused = async (state: string) => {
+  const refused = async (state: string, machine = LAPTOP) => {
     if (root) act(() => root?.unmount());
     host?.remove();
     connection = working();
-    takeBackAnswer = () => Response.json({ error: words, code: 'cannot_take_back' }, { status: 422 });
-    await hear(laptop(state), laptop('online', 'Desk', 'R'));
+    takeBackAnswer = () => Response.json({ error: words, code: 'cannot_take_back', ...(machine ? { machine } : {}) }, { status: 422 });
+    await hear(state);
     await press(await render(thread()));
     expect(line()).toBe(words);
   };
   try {
     await refused('offline');
-    await hear(laptop('connecting'), laptop('online', 'Desk', 'R'));
-    await hear(laptop('connecting'), laptop('offline', 'Desk', 'R'));
-    await hear(laptop('connecting'), laptop('online', 'Desk', 'R'));
+    await hear('connecting', 'offline');
+    await hear('connecting', 'online');
     expect(line()).toBe(words);
-    await hear(laptop('online'), laptop('online', 'Desk', 'R'));
+    await hear('online');
     expect(line()).toBeNull();
     expect(host!.querySelector<HTMLButtonElement>('[data-take-back]')!.disabled).toBe(false);
 
     // Refused before this window heard that the computer went away.
     await refused('online');
-    await hear(laptop('offline'));
+    await hear('offline');
     expect(line()).toBe(words);
-    await hear(laptop('online'));
+    await hear('online');
     expect(line()).toBeNull();
 
     for (const reply of [
       { delivery: { state: 'delivered', host: 'claude-code', session: 'ses_a', at: '2026-10-16T17:07:00.000Z' } },
       { taken_back_at: '2026-10-16T17:07:00.000Z' },
     ] as Partial<InboxMessageWire>[]) {
-      await refused('offline');
+      // An Inbox that does not name the computer: only the reply's own change ends the line.
+      await refused('offline', reply.delivery ? LAPTOP : '');
+      if (!reply.delivery) await hear('online');
+      expect(line()).toBe(words);
       await redraw(thread({ reply }));
       expect(line()).toBeNull();
     }
