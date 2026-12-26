@@ -712,6 +712,8 @@ export function createInboxT3Wake(options: {
             if (tried === "removed") {
               taken.delete(item.id);
               waitOf(item, session, "removed");
+              // Only missing from T3's state: looked for again.
+              if (claims.missing(store.deliveryIdOf(item, session), session)) retryAt.set(keyOf(item, session), { at: now() + T3_QUEUE_ASK_MS, wait: T3_QUEUE_ASK_MS, since: null });
               return true;
             }
             taken.add(item.id);

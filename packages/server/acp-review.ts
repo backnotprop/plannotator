@@ -216,6 +216,23 @@ function requestedPath(input: Record<string, unknown>): { paths: string[]; refus
   return { paths, refused: false };
 }
 
+const LS_OPTIONS = /^-[laA1htrFdR]+$/;
+/** A word the shell passes on as it is, with no `~` and no `=` (zsh expands both at a word's start). */
+const LS_PATH = /^[\p{L}\p{M}\p{N}_./@+:,-]+$/u;
+
+/**
+ * The paths an `ls` names (none: the folder it runs in), or null when it is not an `ls` this review takes: options
+ * that only change what is printed (never `-L` or `-H`, which follow links), and paths as plain words. A `..` step is
+ * refused: after a link, the disk goes up from the link's target, not from its name.
+ */
+function lsPathsOf(command: string | null): string[] | null {
+  const [program, ...rest] = (command ?? "").split(/ +/);
+  if (program !== "ls") return null;
+  const paths = rest.filter((w) => !w.startsWith("-"));
+  if (rest.some((w) => w.startsWith("-") && !LS_OPTIONS.test(w))) return null;
+  return paths.every((p) => LS_PATH.test(p) && !p.split("/").includes("..")) ? paths : null;
+}
+
 export interface AcpReviewGate {
   /** The reviewed folder: everything a request names must lie inside it. */
   root: string;
@@ -232,7 +249,8 @@ export interface AcpReviewGate {
  * only one Claude's review allowlist admits (claudeJobAdmitsPlainCommand),
  * named in exactly one way (acpRunRequestOf), run in the folder or a folder
  * inside it that is not a git repository of its own, `wc` only on files
- * inside the folder. Everything else is refused. A request refused for fields
+ * inside the folder; or an `ls` of paths inside the folder (lsPathsOf).
+ * Everything else is refused. A request refused for fields
  * the review does not read, and a declined read or search, writes one line
  * naming its fields to the job's log.
  */
@@ -255,7 +273,8 @@ export async function acpReviewAllows(call: ToolCallSeen, gate: AcpReviewGate): 
     gate.log?.(`Refused a command request with fields the review does not read: ${keyNames(run.unknownKeys)}`);
     return false;
   }
-  if (!claudeJobAdmitsPlainCommand(run.command)) return false;
+  const listed = lsPathsOf(run.command);
+  if (!listed && !claudeJobAdmitsPlainCommand(run.command)) return false;
   let where = gate.root;
   if (run.cwd !== undefined) {
     if (run.cwd.startsWith("~")) return false;
@@ -264,6 +283,7 @@ export async function acpReviewAllows(call: ToolCallSeen, gate: AcpReviewGate): 
     if (realRoot === null || real === null || holdsOtherRepository(realRoot, real)) return false;
     where = real;
   }
+  for (const p of listed ?? []) if ((await realPathInside(gate.root, resolve(where, p), true)) === null) return false;
   const words = run.command!.split(/ +/);
   if (words[0] === "wc") {
     for (const w of words.slice(1)) {
