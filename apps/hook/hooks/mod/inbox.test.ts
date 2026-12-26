@@ -1162,6 +1162,63 @@ describe('Claude Code ↔ Plannotator Inbox (real Inbox, real processes)', () =>
     expect(resumed.turns.filter((turn) => turn.text.includes(replyId))).toHaveLength(saved === null ? 0 : 1)
   }, 180_000)
 
+  for (const [when, how] of [
+    ['the Inbox does not hear it twice: it is told again, and the claim stands until then', 'unheard'],
+    ['the process telling the Inbox is killed before the Inbox hears it: the next one runs it once', 'killed'],
+    ['the process telling the Inbox is killed once the Inbox heard it: it cannot be taken back, and the next one runs it once', 'heard'],
+    ['an Inbox that does not know it: it runs once all the same', 'refused'],
+  ] as const) test(`A reply left unread by a killed Claude Code waits again in a T3 Code thread, ${when}`, async () => {
+    const T3 = '7f0c1c52-6f0e-4a35-9d0b-0b7c2f1f7a12'
+    const w = world(`13-waits-again-${how}`)
+    startInbox(w)
+    const session = await open(w, 'session-waits-again', T3)
+    const asked = await send(session, w, QUESTION)
+    await session.startTurn('Refactor the handler.')
+    const replyId = await personSends(w, asked.message_id, 'Use tea.')
+    await busyKnown(w, asked.thread_id, T3)
+    await pressSendNow(w, replyId)
+    const claim = join(w.dataDir, 'claude-code-mod', T3, 'inbox', 'claims', replyId)
+    await waitFor('in the turn', () => session.host.appended[0] && existsSync(join(claim, 'in_turn')))
+    await waitFor('handed over', async () => ((await (await fetch(`http://127.0.0.1:${registry(w).port}/api/inbox/threads/${asked.thread_id}/sessions?asker=${T3}`)).json()) as { asker: { connection?: { handed?: string[] } } }).asker.connection?.handed?.includes(replyId))
+    session.kill()
+    writeFileSync(join(claim, 'in_turn'), `${Bun.spawnSync(['true']).pid}\n`)
+
+    const resumed = await open(w, 'session-waits-again', T3)
+    resumed.host.requestTexts = async () => []
+    const real = resumed.host.fetch
+    const claimed: boolean[] = []
+    resumed.host.fetch = async (url, init) => {
+      if (!url.endsWith('/bridge/event') || !init?.body?.includes('send_now_failed')) return real(url, init)
+      claimed.push(existsSync(claim))
+      if (how === 'refused') return { status: 400, ok: false, text: '{"code":"validation_error"}' }
+      if (how === 'unheard' && claimed.length < 3) {
+        if (claimed.length === 1) throw new Error('no answer')
+        return { status: 503, ok: false, text: '' }
+      }
+      if (how === 'heard') await real(url, init)
+      if (how === 'killed' || how === 'heard') {
+        resumed.kill()
+        return new Promise(() => undefined)
+      }
+      return real(url, init)
+    }
+    await waitFor('the Inbox is told', () => claimed.length > 0, 40_000)
+    let last = resumed
+    if (how === 'killed' || how === 'heard') {
+      const { port } = registry(w)
+      const { serverSession } = (await (await fetch(`http://127.0.0.1:${port}/api/inbox/health`)).json()) as { serverSession: string }
+      const back = await fetch(`http://127.0.0.1:${port}/api/inbox/messages/${replyId}/take-back`, { method: 'POST', headers: { 'Content-Type': 'application/json', Origin: `http://127.0.0.1:${port}`, 'Sec-Fetch-Site': 'same-origin' }, body: JSON.stringify({ serverSession }) })
+      expect(back.status).toBe(409)
+      last = await open(w, 'session-waits-again', T3)
+      last.host.requestTexts = async () => []
+    }
+    await waitFor('Delivered', async () => (await thread(w, asked.thread_id)).messages.find((m) => m.id === replyId)?.delivery, 60_000)
+    await Bun.sleep(5_000)
+    expect(claimed.every(Boolean)).toBe(true)
+    expect(claimed).toHaveLength(how === 'unheard' ? 3 : 1)
+    expect([...(last === resumed ? [] : resumed.turns), ...last.turns].filter((turn) => turn.text.includes(replyId) && turn.text.includes('Use tea.'))).toHaveLength(1)
+  }, 200_000)
+
   test("two Send nows before Claude's next step: the second goes in whole after the first, never its words beside the first one's note", async () => {
     const w = world('13-own-words-twice')
     startInbox(w)
