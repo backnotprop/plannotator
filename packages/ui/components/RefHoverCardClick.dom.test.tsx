@@ -384,6 +384,16 @@ describe.if(hasDom)('a click on a ref link opens its card', () => {
       act(async () => {
         el.dispatchEvent(new PointerEvent('pointerup', { bubbles: true, pointerType: 'mouse', button: 0 }));
       });
+    // The card grows a zero-delay timer after the release, so after the browser's click. It waits here until `run`: on a slow machine it had already gone.
+    const holdTimers = () => {
+      const real = window.setTimeout;
+      const held: (() => void)[] = [];
+      window.setTimeout = ((fn: () => void, ms?: number) => (ms ? real(fn, ms) : held.push(fn))) as typeof window.setTimeout;
+      return () => {
+        window.setTimeout = real;
+        return act(async () => held.forEach((fn) => fn()));
+      };
+    };
 
     await hover(link(PR));
     await settle(40);
@@ -391,10 +401,15 @@ describe.if(hasDom)('a click on a ref link opens its card', () => {
     await down(action);
     expect(card()?.hasAttribute('data-ref-card-pinned')).toBe(true);
     expect(grown()).toBe(false);
-    await up(action);
-    expect(grown()).toBe(false);
-    await act(async () => action.click());
-    expect(opened).toEqual([12]);
+    const run = holdTimers();
+    try {
+      await up(action);
+      expect(grown()).toBe(false);
+      await act(async () => action.click());
+      expect(opened).toEqual([12]);
+    } finally {
+      await run();
+    }
 
     // A press on a link in the description pins the card too. Its confirm row then stays when the pointer leaves.
     await hover(link(PR));
