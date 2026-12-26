@@ -262,6 +262,17 @@ class PluginTest(unittest.TestCase):
         self.assertTrue(hermes.injected_event.wait(5))
         self.assertEqual([key for key, _ in hermes.injected], ["ses_cli"])
 
+    def test_no_answer_goes_into_a_turn_that_started_while_no_plugin_was_loaded(self):
+        hermes = self.start()
+        hermes.unload()
+        hermes.hooks.clear()
+        with hermes.turn("ses_cli", "cli", cwd=str(self.dir)):
+            host.load_plugin().register(hermes)
+            hermes.call_tool("plannotator_inbox", {"action": "send_message", "body": "Ship it?"})
+            busy = [r["busy"] for r in requests(self.log) if r.get("type") == "state"]
+            self.assertEqual(busy, [True])
+        self.assertTrue(hermes.injected_event.wait(5))
+
     def window(self, **more):
         """Hermes v2026.9.24's classic window: no session key, no session_surface, one input queue whatever session is named."""
         hermes = host.FakeHermes()

@@ -221,7 +221,7 @@ class InboxPlugin:
 
     def seen_working(self, key: str) -> None:
         if self.busy.get(key) is not None:
-            self.busy[key] = None
+            self.busy[key] = time.monotonic() + DOUBT_S
 
     def session_key(self) -> str:
         key = hermes.session_key()
@@ -286,6 +286,10 @@ class InboxPlugin:
         wakes = hermes.injection_granted(self.ctx)
         if wakes:
             self.watch(link, key)
+            if key not in self.busy:
+                # The turn started while no plugin was loaded.
+                self.set_busy(key, True)
+                self.busy[key] = time.monotonic() + DOUBT_S
         text, is_error = link.call(self.inbox_session(key), hermes.session_cwd(self.ctx), args if isinstance(args, dict) else {}, wakes)
         if is_error:
             return json.dumps({"error": text})
