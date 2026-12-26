@@ -218,10 +218,10 @@ describe("the agent's connection there stopped with the reply claimed (Not deliv
     const moving = move(id).then(({ status }) => (moved = status));
     for (const one of [earlier, id]) rmSync(claimOf(one), { recursive: true });
     const seen: string[] = [];
-    while (!moved) seen.push(...(await asks()));
+    while (!moved) seen.push(...(await waitsThere()));
     line = "up";
     const until = Date.now() + 3_000;
-    while (Date.now() < until) seen.push(...(await asks()));
+    while (Date.now() < until) seen.push(...(await waitsThere()));
     expect(await moving).toBe(200);
     expect(seen).toEqual([]);
     expect(await nearAsks()).toEqual([earlier, id]);
@@ -235,7 +235,7 @@ describe("the agent's connection there stopped with the reply claimed (Not deliv
     const moving = move(id);
     for (const one of [earlier, id]) rmSync(join(claimOf(one), "reported"));
     const until = Date.now() + 2_500;
-    while (Date.now() < until) expect(await asks()).toEqual([]);
+    while (Date.now() < until) expect(await waitsThere()).toEqual([]);
     line = "up";
     expect(await moving).toMatchObject({ status: 422, json: { code: "session_still_live" } });
     for (const one of [earlier, id]) await arrives(one);
