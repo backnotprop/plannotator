@@ -16,8 +16,8 @@ Input type detected:
                and its session writes nothing to the data dir (no history copy, no
                submit record, no feedback archive); source-code extensions stay with
                code review
-  .tex/.sty/.bib (LaTeX) → read from disk, shown the same way as highlighted
-             source (see "Config and data files" below)
+  .sty/.bib (LaTeX support files) → read from disk, shown the same way as
+             highlighted source (see "Config and data files" below)
              All single-file annotate reads and /api/doc document serves are capped at
              2MB (`MAX_ANNOTATABLE_FILE_BYTES` in `packages/core/annotatable.ts`) —
              larger files get a clear "File too large to annotate (max 2MB)" error.
@@ -28,6 +28,8 @@ Input type detected:
   .dot/.gv   → same, through the Graphviz engine
   .adoc/.asciidoc → file read, parsed by the AsciiDoc block parser (see
              "AsciiDoc files" below) — not as markdown
+  .tex/.ltx  → file read, typeset by the LaTeX block parser (see "LaTeX
+             files" below) — not as markdown, not as one code block
   .html/.htm → file read, rendered as raw HTML by default (or converted to markdown with --markdown)
   https://   → fetched via Jina Reader (default) or fetch+Turndown (--no-jina)
   http://localhost:* (also 127.x and [::1])
@@ -59,20 +61,24 @@ Done / Approve (gate) → positive decision recorded (see the decision control b
 
 Supported: section titles, the document header (author/revision lines and attribute entries, with `{name}` substitution), paragraphs and literal (indented) paragraphs, `*`/`-`/`.`/`1.` lists with nesting, checklists and `+` continuation, description lists, `----` `....` `++++` and ```` ``` ```` listings with `[source,lang]`, admonition paragraphs and `[NOTE]` + `====` blocks, `____` quotes, `|===` tables (`cols`, `%header`, implicit header, colspans), block titles, images, links, cross references (a link when the target is another local `.adoc`), footnotes and constrained `*bold*`.
 
-Not supported: `include::` and conditionals (`ifdef`/`ifndef`/`ifeval`/`endif`) are shown as written, never resolved; lists and listings nested inside an admonition block or an `a|` table cell flatten to text; row spans; CSV/DSV tables; callout lists; counters, macros such as `kbd:`/`btn:`/`menu:`, and inline roles show as plain text. The author and revision lines under the title are not shown. The version diff ("Show changes") compares the text through the markdown view, as it does for diagram files. Editing the file in Plannotator is off (source save is markdown/text only), as it is for diagram files.
+Not supported: `include::` and conditionals (`ifdef`/`ifndef`/`ifeval`/`endif`) are shown as written, never resolved; lists and listings nested inside an admonition block or an `a|` table cell flatten to text; row spans; CSV/DSV tables; callout lists; counters, macros such as `kbd:`/`btn:`/`menu:`, and inline roles show as plain text. The author and revision lines under the title are not shown. The version diff ("Show changes") parses each chunk with `parseAsciidocToBlocks` (the `parseBlocks` prop on `PlanDiffViewer`). Editing the file in Plannotator is off (source save is markdown/text only), as it is for diagram files.
+
+### LaTeX files
+
+`.tex`/`.ltx` are wired exactly like AsciiDoc: annotatable plain text everywhere on the server, `renderAs: "latex"` on `/api/plan` and `/api/doc` with the RAW file as the body, and the editor's `blocksForRenderAs` sends the text through `parseLatexToBlocks` (`packages/ui/utils/latexParser.ts`). It maps sections, paragraphs, lists, display and inline math (drawn by the same math renderer as markdown), tables, figures, theorem-like environments, quotes and verbatim/listings onto the markdown `Block` model, each block keeping its real source line span, so a comment exports the `.tex` line it was made on. A share payload carries `r: 'latex'`. Unknown commands degrade to their readable text; `\input`/`\include`/`\subfile` become links that open the included `.tex` as a linked document, and nothing is compiled. A leading `---` is content, never frontmatter. The version diff parses each chunk with `parseLatexToBlocks` and keeps inline math atomic, so a changed formula shows as one removed and one added formula. Code review's Markdown preview offers the same Read view for a changed `.tex`/`.ltx` (`isLatexPreviewPath`). The support files `.sty` and `.bib` stay in the config and data family below (`.cls` is left out). Tests: `packages/ui/utils/latexParser.test.ts`, `packages/core/annotatable.latex.test.ts`, `packages/server/annotate.tex.test.ts` and its Pi mirror.
 
 ### Config and data files
 
 The config and data formats (`.yaml` `.yml` `.json` `.jsonc` `.json5` `.toml` `.ini` `.cfg` `.conf` `.properties` `.csv` `.tsv` `.log` `.xml` `.env.example`) are a fifth family in `packages/core/annotatable.ts`, wired like AsciiDoc: annotatable plain text everywhere on the server (resolution, 2MB cap, folders, file browser, bundles, version history), and both servers set `renderAs: "code"` on `/api/plan` and `/api/doc` with the RAW file as the body (`documentRenderKindForPath`). The editor's `blocksForRenderAs` turns that text into ONE code block (`codeDocumentBlocks` in `packages/core/markdown-blocks.ts`) in the language `codeDocumentLanguage` names for the path, highlighted by the same Shiki instance fences use, so annotations, drafts and linked docs need no special case. Before, they went through the markdown parser (#1099's first pass): a `#` comment became a heading and a backticked name a code chip. `.txt` stays markdown.
 
 - `.cfg` and `.conf` get no grammar (an nginx `.conf` is not INI; fences are never guessed, #1212), `.properties` uses `ini`, `.env.example` uses `dotenv`.
-- LaTeX sources join this family: `.tex` and `.sty` use Shiki's `latex` grammar, `.bib` uses `bibtex` (both already in the bundled Shiki, no new dependency), so `plannotator annotate paper/main.tex` opens the file as highlighted source with line comments in both runtimes (before, the CLI answered "File type not supported: .tex"). `.cls` is left out: Apex and VBA class files use it too. This is the source view only; a typeset reader (#3940) is not part of it. Tests: `packages/core/annotatable.code.test.ts`, `packages/server/annotate.tex.test.ts` and its Pi mirror `apps/pi-extension/server/serverAnnotate-tex.test.ts`.
+- LaTeX support files join this family: `.sty` uses Shiki's `latex` grammar, `.bib` uses `bibtex` (both already in the bundled Shiki, no new dependency), so they open as highlighted source with line comments in both runtimes. `.cls` is left out: Apex and VBA class files use it too. A `.tex`/`.ltx` document is not in this family: it is typeset (see "LaTeX files" above). Tests: `packages/core/annotatable.code.test.ts`, `packages/server/annotate.tex.test.ts` and its Pi mirror `apps/pi-extension/server/serverAnnotate-tex.test.ts`.
 - Past `CODE_DOCUMENT_HIGHLIGHT_LIMIT` (128 KB) the block has no language: one Shiki pass over a whole large log or JSON dump would stall the page, so it shows as plain monospace text, still annotatable.
 - The whole file is one block, so a block-span line label would name every line. The block sets `contentStartLine`, and the export (`lineLabelForAnnotation`) and Ask AI's lines (`selectionSourceLines`, given the selected text) count the comment's own lines from its position in the block: a comment on line 6 exports `(line 6)`.
 - That position is measured from the selection, not searched for: `CodeBlock` marks such a block with `data-content-start-line`, and the highlighter stores the selection's real offset in it (the annotation's `startOffset`, and the comment popover's `startOffset` for Ask AI). A line that appears twice therefore names the copy that was selected. A repeated quote with no offset that still holds it gets the file's span, never a guess at the first copy.
 - A draft saved while config files rendered as markdown points at a markdown block. On restore its stored positions fail the text check, the quote search re-attaches it, and the restore report moves it to `block-0` at the painted copy. A quote whose markdown render differs from the raw file text (an escape, an entity, emphasis markers that were dropped) does not match and comes back unanchored. A repeated quote re-attaches to its first copy, because the search has nothing else to go on.
 - Edit Mode stays available, as it was when these rendered as markdown. Source save is still markdown/text only (`SOURCE_SAVE_FILE_REGEX`).
-- The version diff's Rendered and Classic modes show each chunk as code in the same language, and a changed block takes a comment as in markdown (`codeDocument` on `PlanCleanDiffView`; see "Plan Diff" in `server-and-storage.md`). Raw is unchanged. Diagram and AsciiDoc files still diff through the markdown parse.
+- The version diff's Rendered and Classic modes show each chunk as code in the same language, and a changed block takes a comment as in markdown (`codeDocument` on `PlanCleanDiffView`; see "Plan Diff" in `server-and-storage.md`). Raw is unchanged. Diagram files still diff through the markdown parse; AsciiDoc and LaTeX files through their own block parser.
 - Not changed: a share link renders the text as markdown (the payload carries no path to pick a grammar from).
 - A configured markdown extra (`markdownExtensions`) can never be one of these extensions (built-ins win in `normalizeMarkdownExtensions`), so extras keep rendering as markdown.
 

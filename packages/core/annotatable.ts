@@ -9,7 +9,8 @@
  * - Markdown/plain docs: .md .mdx .txt
  * - Config/data formats: .yaml .yml .json .jsonc .json5 .toml .ini .cfg
  *   .conf .properties .csv .tsv .log .xml .env.example
- * - LaTeX sources: .tex .sty .bib (shown as highlighted source, like config
+ * - LaTeX documents: .tex .ltx (typeset by the LaTeX reader, `renderAs: "latex"`)
+ * - LaTeX support files: .sty .bib (shown as highlighted source, like config
  *   files; `.cls` is left out: Apex and VBA class files share it)
  * - Diagram sources: .mmd .mermaid (Mermaid) and .dot .gv (Graphviz)
  * - AsciiDoc: .adoc .asciidoc
@@ -32,6 +33,12 @@
  * (`packages/ui/utils/asciidocParser.ts`) instead of the markdown one.
  * `documentRenderKindForPath` covers both families. AsciiDoc has no
  * frontmatter, so `shouldStripFrontmatter` returns false for it.
+ *
+ * LaTeX documents (.tex/.ltx) are wired the same way: `renderAs: "latex"`, and
+ * the editor typesets them with the LaTeX block parser
+ * (`packages/ui/utils/latexParser.ts`), each block keeping its source lines.
+ * A leading `---` in a `.tex` is content, never frontmatter. The support files
+ * `.sty` and `.bib` stay in the code family below (LaTeX / BibTeX grammar).
  *
  * Config and data files are a FIFTH FAMILY, `renderAs: "code"`: the body is
  * the raw file, and the editor shows it as ONE code block, syntax-highlighted
@@ -76,11 +83,11 @@
 
 /** Built-in plain-text extension pattern (no leading anchor, no trailing `$`). */
 const BUILTIN_TEXT_PATTERN =
-	String.raw`(?:\.(?:mdx?|txt|adoc|asciidoc|mmd|mermaid|dot|gv|ya?ml|jsonc?|json5|toml|ini|cfg|conf|properties|csv|tsv|log|xml|tex|sty|bib)|\.env\.example)`;
+	String.raw`(?:\.(?:mdx?|txt|adoc|asciidoc|mmd|mermaid|dot|gv|ya?ml|jsonc?|json5|toml|ini|cfg|conf|properties|csv|tsv|log|xml|tex|ltx|sty|bib)|\.env\.example)`;
 
 /** Built-in plain-text + raw-HTML extension pattern. */
 const BUILTIN_DOC_PATTERN =
-	String.raw`(?:\.(?:mdx?|txt|adoc|asciidoc|mmd|mermaid|dot|gv|html?|ya?ml|jsonc?|json5|toml|ini|cfg|conf|properties|csv|tsv|log|xml|tex|sty|bib)|\.env\.example)`;
+	String.raw`(?:\.(?:mdx?|txt|adoc|asciidoc|mmd|mermaid|dot|gv|html?|ya?ml|jsonc?|json5|toml|ini|cfg|conf|properties|csv|tsv|log|xml|tex|ltx|sty|bib)|\.env\.example)`;
 
 /** Which diagram engine a diagram-source extension belongs to. */
 export type DiagramRenderKind = "mermaid" | "graphviz" | "plannotator-diagram";
@@ -128,12 +135,17 @@ export function annotateDiagramRenderKind(options: {
 }
 
 /** A text source that does not render through the markdown parser. */
-export type DocumentRenderKind = DiagramRenderKind | "asciidoc" | "code";
+export type DocumentRenderKind = DiagramRenderKind | "asciidoc" | "latex" | "code";
 
 const ASCIIDOC_FILE_RE = /\.(?:adoc|asciidoc)$/i;
+const LATEX_FILE_RE = /\.(?:tex|ltx)$/i;
 
-/** Config and data files, and LaTeX sources, shown as their own text: one code block, never markdown. */
-const CODE_DOCUMENT_RE = /(?:\.(?:ya?ml|jsonc?|json5|toml|ini|cfg|conf|properties|csv|tsv|log|xml|tex|sty|bib)|\.env\.example)$/i;
+/**
+ * Config and data files, and LaTeX support files (.sty/.bib), shown as their
+ * own text: one code block, never markdown. `.tex`/`.ltx` documents match
+ * `LATEX_FILE_RE` first and go to the LaTeX reader instead.
+ */
+const CODE_DOCUMENT_RE = /(?:\.(?:ya?ml|jsonc?|json5|toml|ini|cfg|conf|properties|csv|tsv|log|xml|sty|bib)|\.env\.example)$/i;
 
 /** A `.env` file that may hold secrets: `.env` or `.env.<anything>`, but not the `.env.example` template. */
 const SECRET_ENV_RE = /(?:^|[\\/])\.env(?:\.[^\\/]+)?$/i;
@@ -165,7 +177,7 @@ const CODE_DOCUMENT_LANGUAGES: ReadonlyArray<readonly [RegExp, string]> = [
 	[/\.csv$/i, "csv"],
 	[/\.tsv$/i, "tsv"],
 	[/\.log$/i, "log"],
-	[/\.(?:tex|sty)$/i, "latex"],
+	[/\.(?:tex|ltx|sty)$/i, "latex"],
 	[/\.bib$/i, "bibtex"],
 	[/\.env\.example$/i, "dotenv"],
 	[SECRET_ENV_RE, "dotenv"],
@@ -183,7 +195,8 @@ export function codeDocumentLanguage(path: string | null | undefined): string | 
 
 /**
  * The renderer `input` needs instead of the markdown parser, or null for
- * markdown. Diagram engines first, then AsciiDoc, then config and data files.
+ * markdown. Diagram engines first, then AsciiDoc, then LaTeX, then config and
+ * data files.
  * The `renderAs` value both annotate servers put on /api/plan and /api/doc for
  * a text source.
  */
@@ -192,12 +205,13 @@ export function documentRenderKindForPath(input: string): DocumentRenderKind | n
 	if (diagram !== null) return diagram;
 	const trimmed = input.trim();
 	if (ASCIIDOC_FILE_RE.test(trimmed)) return "asciidoc";
+	if (LATEX_FILE_RE.test(trimmed)) return "latex";
 	return CODE_DOCUMENT_RE.test(trimmed) || isSecretEnvPath(trimmed) ? "code" : null;
 }
 
-/** True when `value` is a diagram kind, `"asciidoc"` or `"code"`. */
+/** True when `value` is a diagram kind, `"asciidoc"`, `"latex"` or `"code"`. */
 export function isDocumentRenderKind(value: unknown): value is DocumentRenderKind {
-	return isDiagramRenderKind(value) || value === "asciidoc" || value === "code";
+	return isDiagramRenderKind(value) || value === "asciidoc" || value === "latex" || value === "code";
 }
 
 /**
@@ -349,7 +363,7 @@ export function isExtraMarkdownPath(input: string, extra: readonly string[] = []
  * keep in sync with the patterns above.
  */
 export const ANNOTATABLE_EXTENSIONS_HINT =
-	".md, .mdx, .txt, .adoc, .asciidoc, .html, .htm, .mmd, .mermaid, .dot, .gv, .yaml, .yml, .json, .jsonc, .json5, .toml, .ini, .cfg, .conf, .properties, .csv, .tsv, .log, .xml, .tex, .sty, .bib, .env.example";
+	".md, .mdx, .txt, .adoc, .asciidoc, .html, .htm, .mmd, .mermaid, .dot, .gv, .yaml, .yml, .json, .jsonc, .json5, .toml, .ini, .cfg, .conf, .properties, .csv, .tsv, .log, .xml, .tex, .ltx, .sty, .bib, .env.example";
 
 /** The accepted-set hint with any configured extra extensions appended. */
 export function buildAnnotatableExtensionsHint(extra: readonly string[] = []): string {
