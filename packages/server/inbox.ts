@@ -58,7 +58,7 @@ import { freemem, homedir, totalmem } from "node:os";
 import { basename, dirname, isAbsolute, join, sep } from "node:path";
 import { addFolderGate, folderHeld } from "@plannotator/shared/inbox/folder-asks";
 import { createInboxFolderGate, unansweredToolCall } from "./inbox-folder-gate";
-import { inboxMcpToolLabel } from "./inbox-mcp-tool-names";
+import { inboxMcpReadForm, inboxMcpToolLabel } from "./inbox-mcp-tool-names";
 import { timingSafeEqual } from "node:crypto";
 import { type InboxSidebarLayout } from "@plannotator/core/inbox-sidebar";
 import { inboxSidebarOff, inboxSidebarState, saveInboxSidebar } from "./inbox-sidebar-save";
@@ -10415,10 +10415,10 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
         }
         const tool = inboxMcpToolLabel(body);
         if (!tool) return handler.fetch(call);
-        // The tool's name only, before and after: a stall between the two is this call's.
+        // Before and after: a stall between the two is this call's.
         nameTimedRoute(tool);
         const began = Date.now();
-        debugLog?.note("mcp_start", { tool });
+        debugLog?.note("mcp_start", { tool, ...inboxMcpReadForm(body) });
         try {
           const refused = await unansweredToolCall(body, (id) => store.project(store.message(id)?.project_id ?? "")?.root ?? null);
           return refused ? json(refused) : await syncSection(`mcp:${tool}`, () => handler.fetch(call));

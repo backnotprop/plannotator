@@ -6,7 +6,7 @@
  * paste the file publicly, so every value is one of these: a number, a word from a fixed list here, an id in the exact
  * shape the Inbox makes (a ULID with its prefix), or a window id made of digits. One exception: `fns[].f` may hold a
  * function name, one identifier of up to 48 characters, from the Inbox's own scripts. A path segment that is none of those
- * becomes `*`. Query strings and bodies never enter. A window's record is rebuilt field by field, so a value that
+ * becomes `*`. Query strings and bodies never enter. Of an agent's `read_thread`, which form it was enters (`inboxMcpReadForm`). A window's record is rebuilt field by field, so a value that
  * fails its check is dropped, whoever sent it.
  *
  * The one thing a shape cannot rule out: a crafted 26-character string in the ULID alphabet passes as an id. The Inbox
