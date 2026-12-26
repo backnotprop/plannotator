@@ -10,13 +10,13 @@
  *   each kind, to know its height.
  * - Heights: a drawn row's own, measured; one left out has the usual height of its kind (`kindOf`), learned from the
  *   drawn ones, so a blank is exact whatever the text size or the device.
- * - When rows above the view change, the row at its top stays put: the browser's own scroll anchoring. Safari says it
- *   has that but lets the rows jump (2026-12-15), so there the list holds the place itself (`hold`), with Safari's off:
- *   the two would move the view twice. Never during a scroll: setting `scrollTop` stops a smooth one where it is.
+ * - When rows above the view change, the row at its top stays put: the browser's own scroll anchoring, and in Safari's
+ *   engine the panel's hold (listPlace.ts).
  * - A scroll renders this list only, and only when the view nears the end of what is drawn.
  */
 import { Fragment, useLayoutEffect, useMemo, useReducer, useRef, useState, type ReactNode, type RefCallback } from 'react';
 import { flushSync } from 'react-dom';
+import { holdListPlace } from './listPlace';
 
 /** A list this long or shorter draws every row. */
 export const DRAW_ALL = 60;
@@ -70,20 +70,6 @@ function drawnOf(count: number, range: Range, always: Iterable<number>): number[
   return [...drawn].sort((a, b) => a - b);
 }
 
-/** Safari's engine, which every browser on an iPhone has too; or no scroll anchoring at all. */
-const holdsItself = () => navigator.vendor?.startsWith('Apple') || !CSS.supports?.('overflow-anchor', 'auto');
-/** Scroll events closer together than this are one scroll, still going; a jump is a single one, and over. */
-const SCROLLING_MS = 100;
-
-/** The list that holds each scroller's place now. */
-const holders = new WeakMap<HTMLElement, object>();
-function holds(scroller: HTMLElement, list: object, on: boolean) {
-  if (on === (holders.get(scroller) === list)) return;
-  if (on) holders.set(scroller, list);
-  else holders.delete(scroller);
-  scroller.style.setProperty('overflow-anchor', on ? 'none' : '');
-}
-
 interface Props<T> {
   items: readonly T[];
   /** Tall rows such as pictures need only a few samples before measuring. */
@@ -117,12 +103,6 @@ export function VisibleRows<T>({ items, idOf, initialRows = FIRST_ROWS, kindOf =
     places: new Map<string, RowPlace>(),
     observer: null as ResizeObserver | null,
     scroller: null as HTMLElement | null,
-    /** The rows at the view's top, and where each sat in the scrolled content (`hold`). */
-    top: [] as { id: string; at: number }[],
-    /** The last scroll that was not `hold`'s own, whether it went on from one before it, and where `hold`'s own went. */
-    scrolled: -Infinity,
-    going: false,
-    held: -1,
   }));
 
   const index = useMemo(() => new Map(items.map((item, i) => [idOf(item), i])), [items, idOf]);
@@ -176,34 +156,17 @@ export function VisibleRows<T>({ items, idOf, initialRows = FIRST_ROWS, kindOf =
   // What the listeners below read: this commit's.
   const live = useRef({ items, idOf, kindOf, tops, range });
 
-  /** Holds the view's place and draws what it needs. `now`: in this frame when the view is already past what is drawn. */
+  /** Holds the view's place (Safari's engine) and draws what it needs. `now`: in this frame when the view is already past what is drawn. */
   const [place] = useState(() => (now: boolean) => {
     const { items: all, idOf: id, tops: at, range: had } = live.current;
     const scroller = dom.scroller;
     const first = dom.rows.get(id(all[0]!));
     // Hidden (another tab of the panel shows): nothing to measure, and the rows stay for when it shows again.
     if (!scroller?.clientHeight || !first) return;
+    if (!now) holdListPlace(scroller);
     const viewTop = scroller.getBoundingClientRect().top;
-    const placeIn = (row: HTMLElement) => row.getBoundingClientRect().top - viewTop + scroller.scrollTop;
-    // Hold: content that moved under the view takes the scroll with it. Three rows vote, so one that left or changed
-    // its place in the list does not take the view along. A scroll moves none of them.
-    const moves = dom.top.flatMap((was) => (dom.rows.has(was.id) ? [placeIn(dom.rows.get(was.id)!) - was.at] : [])).sort((a, b) => a - b);
-    const moved = moves.length === 2 ? moves.reduce((a, b) => (Math.abs(b) < Math.abs(a) ? b : a)) : (moves[moves.length >> 1] ?? 0);
-    if (Math.abs(moved) >= 1 && !(dom.going && performance.now() - dom.scrolled < SCROLLING_MS)) {
-      scroller.scrollTop += moved;
-      dom.held = scroller.scrollTop;
-    }
     const from = viewTop - first.getBoundingClientRect().top;
     const to = from + scroller.clientHeight;
-    dom.top = [];
-    if (from > 0 && from < at[at.length - 1]! && holdsItself()) {
-      const top = rowAt(at, from);
-      for (const item of all.slice(top, top + 3)) {
-        const row = dom.rows.get(id(item));
-        if (row) dom.top.push({ id: id(item), at: placeIn(row) });
-      }
-    }
-    holds(scroller, dom, dom.top.length > 0);
     const next = rangeFor(at, from, to, had);
     if (next === had) return;
     const blank = to > 0 && from < at[at.length - 1]! && (rowAt(at, from) < had.start || rowAt(at, to) >= had.end);
@@ -220,15 +183,7 @@ export function VisibleRows<T>({ items, idOf, initialRows = FIRST_ROWS, kindOf =
     const list = first?.parentElement;
     const scroller = (dom.scroller = first?.closest<HTMLElement>('.ib-co-scroll') ?? null);
     if (!list || !scroller) return;
-    const onScroll = () => {
-      if (scroller.scrollTop !== dom.held) {
-        const now = performance.now();
-        dom.going = now - dom.scrolled < SCROLLING_MS;
-        dom.scrolled = now;
-      }
-      dom.held = -1;
-      place(true);
-    };
+    const onScroll = () => place(true);
     const onFocus = (event: FocusEvent) => {
       let el = event.target as Element | null;
       while (el && el.parentElement !== list) el = el.parentElement;
@@ -273,9 +228,7 @@ export function VisibleRows<T>({ items, idOf, initialRows = FIRST_ROWS, kindOf =
       list.removeEventListener('focusin', onFocus);
       dom.observer?.disconnect();
       dom.observer = null;
-      holds(scroller, dom, false);
       dom.scroller = null;
-      dom.top = [];
     };
   }, [dom, place, long]);
 
