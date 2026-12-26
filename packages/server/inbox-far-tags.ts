@@ -140,19 +140,25 @@ export function createInboxFarTags(deps: FarTagsDeps) {
   const keepInTurn = (next: typeof inTurn) => {
     if (next.length === inTurn.length && next.every((one, i) => one === inTurn[i])) return;
     inTurn = next;
-    writeWhole(inTurnFile, JSON.stringify(inTurn));
+    try {
+      writeWhole(inTurnFile, JSON.stringify(inTurn));
+    } catch (error) {
+      process.stderr.write(`Inbox: a reply in a linked agent's turn was not kept for the next start: ${error instanceof Error ? error.message : String(error)}\n`);
+    }
   };
   const outOfTurn = (reply: string, session: string) => keepInTurn(inTurn.filter((one) => one.reply !== reply || one.session !== session));
   const tookIt = (message: InboxMessage, session: string) => !!(store.isOwner(message, session) ? message.delivery : message.tags?.find((t) => t.session === session)?.delivery);
   try {
-    const kept = JSON.parse(readFileSync(inTurnFile, "utf8")) as typeof inTurn;
+    const kept = (JSON.parse(readFileSync(inTurnFile, "utf8")) as (Partial<(typeof inTurn)[number]> | null)[]).filter(
+      (one): one is (typeof inTurn)[number] => typeof one?.reply === "string" && typeof one.session === "string" && typeof one.host === "string",
+    );
     inTurn = [...kept];
     keepInTurn(kept.filter(({ reply, session, host }) => {
       const message = store.message(reply);
       return !!message && !tookIt(message, session) && store.handover.hand(message, session, host);
     }));
   } catch {
-    // None kept.
+    // None kept, or not readable.
   }
 
   const takes = (peer: PeerLink) => peer.state !== "revoked" && peer.state !== "needs_update" && !!peer.list?.marks.includes(TAG_ACROSS_MARK);
