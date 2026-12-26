@@ -1663,7 +1663,7 @@ export function ThreadPane({ coordinatorChat = false, showSubagents, fileHost, f
   }, [paneCovered, voice.session]);
   const reportArrivals = useScreenReport({
     threadId: thread.thread_id, covered: paneCovered, messagesHidden: questionsOnly.on, onChange: onScreenChange,
-    drew: (id) => known.current?.ids.has(id) === true, atEnd: () => stillAtEnd(bodyRef.current, endRef.current),
+    body: () => bodyRef.current, articleOf, atEnd: () => stillAtEnd(bodyRef.current, endRef.current),
   });
 
   // The Artifacts view: opening it moves focus to its heading, leaving it returns focus to the Artifacts

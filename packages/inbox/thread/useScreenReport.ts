@@ -1,14 +1,17 @@
 import { useCallback, useEffect, useRef } from 'react';
 import type { InboxMessageWire } from '@plannotator/core/inbox-types';
+import { shownFeed } from '../coordinator/floatingFoot';
+import { firstLinesInView, measureFirstLines, requiredLines } from '../seenOnSight';
 import type { PaneOnScreen } from '../panes/onScreen';
 
-const JUST_DRAWN_MS = 15_000;
+const FOLLOWING_MS = 2_000;
 
 export function useScreenReport(options: {
   threadId: string;
   covered: boolean;
   messagesHidden: boolean;
-  drew: (messageId: string) => boolean;
+  body: () => HTMLElement | null;
+  articleOf: (messageId: string) => HTMLElement | null;
   atEnd: () => boolean;
   onChange: ((state: PaneOnScreen | null) => void) | undefined;
 }): (added: readonly InboxMessageWire[], followed: boolean) => void {
@@ -20,9 +23,14 @@ export function useScreenReport(options: {
     const shows = (messageId: string) => {
       const now = latest.current;
       if (now.messagesHidden) return false;
-      if (!now.drew(messageId)) return now.atEnd();
+      const article = now.articleOf(messageId);
+      if (!article) return now.atEnd();
       const arrival = arrivals.current.get(messageId);
-      return !arrival || arrival.followed || Date.now() - arrival.at > JUST_DRAWN_MS;
+      if (arrival?.followed && Date.now() - arrival.at < FOLLOWING_MS) return true;
+      const body = now.body();
+      if (!body) return false;
+      const view = shownFeed(body);
+      return firstLinesInView(requiredLines(measureFirstLines(article), view), view);
     };
     latest.current.onChange?.({ threadId, covered, shows });
   }, [threadId, covered]);

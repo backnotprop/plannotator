@@ -471,6 +471,7 @@ export function useInboxNotifications(options: {
   /** The thread is open and visible (its pane mounted and not covered): a failed turn in it raises nothing while in front. */
   threadOnScreen?: (threadId: string) => boolean;
   personSees?: (threadId: string, messageId: string) => boolean;
+  personActed?: () => boolean;
   /** A launched session's turn failed (once per failed turn): it may have hit a limit, so the accounts read again. */
   onFailedTurn?: () => void;
 }): InboxNotifications {
@@ -493,8 +494,8 @@ export function useInboxNotifications(options: {
   onSettingsRef.current = options.onSettings;
   const soundRef = useRef({ news: options.onAgentNews });
   soundRef.current = { news: options.onAgentNews };
-  const tabsRef = useRef({ onScreen: options.threadOnScreen, sees: options.personSees, otherInFront: options.otherTabInFront });
-  tabsRef.current = { onScreen: options.threadOnScreen, sees: options.personSees, otherInFront: options.otherTabInFront };
+  const tabsRef = useRef({ onScreen: options.threadOnScreen, sees: options.personSees, acted: options.personActed, otherInFront: options.otherTabInFront });
+  tabsRef.current = { onScreen: options.threadOnScreen, sees: options.personSees, acted: options.personActed, otherInFront: options.otherTabInFront };
   const onFailedTurnRef = useRef(options.onFailedTurn);
   onFailedTurnRef.current = options.onFailedTurn;
   const messages = useRef(new Map<string, { threadId: string; author: InboxAuthor; command?: string | null }>());
@@ -523,7 +524,7 @@ export function useInboxNotifications(options: {
   // on the same tag. An answer on another computer also updates (or closes) the notice.
   const previewId = useRef<string | null>(null);
   const queue = useRef<NoticeQueue | undefined>(undefined);
-  const leftQueue = useRef(new Map<string, number>());
+  const leftQueue = useRef(new Set<string>());
   const queueNotice = useRef<Notification | null>(null);
   const noticeThread = useRef<string | null>(null);
   const queueBurst = useRef<{ front: boolean; at: number } | null>(null);
@@ -542,16 +543,15 @@ export function useInboxNotifications(options: {
   const queueChanged = useCallback((next: NoticeQueue | undefined) => {
     const before = queue.current;
     queue.current = next;
-    const now = Date.now();
     const waiting = new Set(next?.items.map((d) => d.id));
-    if (next) for (const { id } of before?.items ?? []) if (!waiting.has(id)) leftQueue.current.set(id, now);
+    if (next) for (const { id } of before?.items ?? []) if (!waiting.has(id)) leftQueue.current.add(id);
     if (!next?.count) return closeQueueNotice();
     if (!before || before.items === next.items) return;
     const seen = new Set(before.items.map((d) => d.id));
     const added = next.items.filter((d) => !seen.has(d.id));
     const front = pageInFront();
-    const back = (id: string) => now - (leftQueue.current.get(id) ?? Number.NEGATIVE_INFINITY) < NOTICE_CLAIM_MS;
-    const unseen = added.filter((d) => !front || !(back(d.id) || tabsRef.current.sees?.(d.thread.id, messageOf(d.id))));
+    const broughtBack = (id: string) => leftQueue.current.has(id) && tabsRef.current.acted?.() === true;
+    const unseen = added.filter((d) => !front || !(broughtBack(d.id) || tabsRef.current.sees?.(d.thread.id, messageOf(d.id))));
     const rang = unseen.length > 0 && soundRef.current.news?.({ asks: true, plain: false })?.asks;
     const canRaise = () => settingsRef.current?.enabled && currentPermission() === 'granted';
     if (!canRaise()) return;

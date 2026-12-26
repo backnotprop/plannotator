@@ -86,6 +86,7 @@ let host: HTMLElement | null = null;
 const tabs: InboxNotifications[] = [];
 let onScreen: string | null = null;
 let sees: string | null = null;
+let acted = false;
 /** What the sound heard, one entry per list read with agent news: whether a question was among it. */
 let heard: boolean[] = [];
 /** The bell on and armed: the probe's sound decides with the real rules (soundRing.ts) on `clock`. */
@@ -125,6 +126,7 @@ function Probe({ index }: { index: number }) {
     otherTabInFront: () => otherTabInFront,
     threadOnScreen: (threadId) => threadId === onScreen,
     personSees: (threadId) => threadId === sees,
+    personActed: () => acted,
     onFailedTurn: () => failedTurns++,
   });
   return null;
@@ -224,6 +226,7 @@ describe.if(hasDom)('useInboxNotifications', () => {
     front = { visible: true, focused: true };
     onScreen = null;
     sees = null;
+    acted = false;
     heard = [];
     bell = false;
     bellEvery = false;
@@ -356,7 +359,7 @@ describe.if(hasDom)('useInboxNotifications', () => {
     expect(window.localStorage.getItem(NOTICE_CLAIMS_KEY)).not.toContain('m3/q');
   });
 
-  test('in front, a queued question the person may miss rings once with a silent notice; one they see, or their own answer taken back, does neither', async () => {
+  test('in front, a queued question the person may miss rings once with a silent notice; one they see or bring back themselves does neither, one passed up again does', async () => {
     bell = true;
     await updateQueue([]);
     onScreen = 'old';
@@ -367,11 +370,19 @@ describe.if(hasDom)('useInboxNotifications', () => {
     clock += 60_000;
     window.localStorage.clear();
     await updateQueue([]);
+    acted = true;
     await updateQueue([asked]);
-    sees = 'old';
-    await updateQueue([asked, decision('m2/q', 'old')]);
     expect(bellRings).toBe(1);
-    expect(raised).toHaveLength(1);
+    await updateQueue([]);
+    acted = false;
+    window.localStorage.clear();
+    await updateQueue([asked]);
+    expect(bellRings).toBe(2);
+    expect(raised).toHaveLength(2);
+    sees = 'old';
+    clock += 60_000;
+    await updateQueue([asked, decision('m2/q', 'old')]);
+    expect(bellRings).toBe(2);
   });
 
   test('coming back to the tab closes the queue notice, and an answer after raises no new one', async () => {
