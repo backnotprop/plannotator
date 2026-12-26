@@ -279,7 +279,8 @@ export function holdPlace(body: HTMLElement, place: ThreadPlace, onPlaced?: () =
     if (timer) clearTimeout(timer);
     timer = untilTouched ? null : setTimeout(stop, holdMs);
   }
-  observer.observe(body, { box: 'border-box' });
+  // The view by its inner box, its parts by their outer one: padding that changes on either moves the words.
+  observer.observe(body);
   for (const child of body.children) observer.observe(child, { box: 'border-box' });
   parts?.observe(body, { childList: true });
   for (const type of inputs) inputRoot.addEventListener(type, stop, { capture: true, passive: true });
