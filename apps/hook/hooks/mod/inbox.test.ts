@@ -1030,7 +1030,7 @@ describe('Claude Code ↔ Plannotator Inbox (real Inbox, real processes)', () =>
     const session = await open(w, 'session-twice')
     session.takesPersonsWords()
     const one = await send(session, w, QUESTION)
-    const two = await send(session, w, { ...QUESTION, subject: 'Another one' })
+    const two = await send(session, w, QUESTION.replace('refund', 'payout'))
     await session.startTurn('Refactor the handler.')
     const first = await personSends(w, one.message_id, 'Use tea.')
     await busyKnown(w, one.thread_id, 'session-twice')
