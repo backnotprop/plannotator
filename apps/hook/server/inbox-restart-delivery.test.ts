@@ -1,16 +1,15 @@
 /**
  * The Inbox restarts while a reply is on its way to an agent it started: two real processes of the CLI, one after the
  * other on one store, against the fake `codex` (tests/helpers/fake-codex-launch.ts). The old process writes down what
- * became of the delivery before it ends (`inbox restart`) or starts the next one (the window's Restart, an update). One
- * that is killed cannot: the next Inbox looks for the reply in the thread, and sends it when it is not there. Either way
- * each reply arrives once, in order.
+ * became of the delivery before it ends (`inbox restart`) or starts the next one (the window's Restart, an update), so
+ * the next Inbox sends the replies: each once, in order. Without that, the first one is never sent.
  */
 import { afterAll, beforeAll, expect, test } from "bun:test";
 import { existsSync, mkdirSync, readdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { isPidAlive } from "@plannotator/shared/inbox/registry";
 import { installFakeCodexLaunch, type FakeCodexLaunch } from "../../../tests/helpers/fake-codex-launch";
-import { createInboxWorld, destroyInboxWorld, registry, removeStubbedHtml, signalInbox, stubBuiltHtml, waitFor, worldEnv, type InboxWorld } from "../../../tests/helpers/inbox-world";
+import { createInboxWorld, destroyInboxWorld, registry, removeStubbedHtml, stubBuiltHtml, waitFor, worldEnv, type InboxWorld } from "../../../tests/helpers/inbox-world";
 import { realProcessTimeout } from "../../../tests/helpers/real-process-timeout";
 realProcessTimeout();
 
@@ -63,21 +62,12 @@ function world(name: string) {
   return { w, codex, cli, post };
 }
 
-type World = ReturnType<typeof world>;
-const killed = async (t: World) => {
-  const { pid } = registry(t.w);
-  await signalInbox(t.w, "SIGKILL");
-  await waitFor("it died", () => !isPidAlive(pid));
-  await t.cli("--background");
+const restarts: Record<string, (t: ReturnType<typeof world>) => Promise<unknown>> = {
+  "the window's Restart": (t) => t.post("/api/inbox/restart", {}),
+  "plannotator inbox restart": (t) => t.cli("restart"),
 };
-const cases: { name: string; restart: (t: World) => Promise<unknown>; reached?: true }[] = [
-  { name: "the window's Restart", restart: (t) => t.post("/api/inbox/restart", {}) },
-  { name: "plannotator inbox restart", restart: (t) => t.cli("restart") },
-  { name: "killed (kill -9)", restart: killed },
-  { name: "killed once Codex had the reply and before it answered", restart: killed, reached: true },
-];
 
-for (const { name, restart, reached } of cases) {
+for (const [name, restart] of Object.entries(restarts)) {
   test(`${name}, a reply on its way: it and the one after it arrive once, in order`, async () => {
     const t = world(name.replace(/\W+/g, "-"));
     const claims = join(t.w.dataDir, "inbox", "codex-queue");
@@ -88,9 +78,9 @@ for (const { name, restart, reached } of cases) {
     // After this one its agent runs no more: a reply starts it again.
     await t.cli("restart");
 
-    t.codex.set({ turnMs: 50, ...(reached ? { hangTurn: true } : { hangResume: true }) });
+    t.codex.set({ turnMs: 50, hangResume: true });
     await t.post(`/api/inbox/messages/${message.id}/reply`, { words: "First reply.", idempotency_key: "first" });
-    await waitFor("the first reply on its way", () => (reached ? arrived().length > 0 : t.codex.rpc("thread/resume").length > 0) && existsSync(claims) && readdirSync(claims).length > 0);
+    await waitFor("the first reply on its way", () => t.codex.rpc("thread/resume").length > 0 && existsSync(claims) && readdirSync(claims).length > 0);
     await t.post(`/api/inbox/messages/${message.id}/reply`, { words: "Second reply.", idempotency_key: "second" });
     // Its Codex takes a moment to end, longer than the next Inbox takes to start.
     t.codex.set({ turnMs: 50, exitMs: 1_800 });

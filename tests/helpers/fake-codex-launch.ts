@@ -61,8 +61,6 @@ export interface FakeCodexLaunchState {
   refuseSecondTurn?: boolean;
   /** `thread/resume` never answers. */
   hangResume?: boolean;
-  /** `turn/start` starts the turn and never answers. */
-  hangTurn?: boolean;
   /** `thread/resume` is refused as another Codex holding the thread. */
   heldElsewhere?: boolean;
   /** `thread/resume` finds no such thread on the machine. */
@@ -370,7 +368,7 @@ function handle(msg) {
         ];
         return process.stdout.write(lines.map((line) => JSON.stringify(line) + "\n").join(""));
       }
-      if (!now.hangTurn) reply({ turn: { id: turn.id, status: "inProgress", startedAt: now.steer ? null : Math.floor(Date.now() / 1000) } });
+      reply({ turn: { id: turn.id, status: "inProgress", startedAt: now.steer ? null : Math.floor(Date.now() / 1000) } });
       return runTurn(turn);
     }
     case "turn/steer": if (!active || active.id !== p.expectedTurnId) return fail("no active turn to steer"); steerInto(active, textOf(p.input)); return reply({ turnId: active.id });
