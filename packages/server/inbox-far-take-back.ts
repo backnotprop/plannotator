@@ -68,22 +68,27 @@ export function createFarTakeBack(deps: FarTakeBackDeps) {
     return member ? deps.hold(member.machine, FAR_WAKE_ROUTE, { idempotency_key: key, reply_id: message.id, thread_id: message.thread_id, session, host: member.host, ...body }, message.thread_id, wait, own) : null;
   };
 
+  /** Its agent gets it again; false: not now, so the next start tries. */
+  const handedAgain = (message: InboxMessage, one: TakingBack): boolean => {
+    const machine = store.farSessions(message.thread_id).get(one.session)?.machine;
+    if (!machine || deps.online(machine) === null) return true;
+    try {
+      const body = { replaces: true, restores: true, written_at: message.created_at, command: deps.commandFor(message, one.session, !!nowOf(message, one.session)) };
+      return write(message, one.session, `${wakeKeyOf(one)}:back:${one.n}`, body, 0, one.asked ? { follows: askKeyOf(one) } : {}) !== null;
+    } catch (error) {
+      process.stderr.write(`Inbox: ${message.id} is not handed to its agent again yet: ${error instanceof Error ? error.message : String(error)}\n`);
+      return false;
+    }
+  };
+
   /** Taken back here, or not and then its agents get it again: either way nothing is under way any more. */
   const settle = (reply: string) => {
     const mine = taking.filter((one) => one.reply === reply);
     if (mine.length === 0) return;
     const message = store.message(reply);
-    if (message && !message.taken_back_at) {
-      for (const one of mine) {
-        try {
-          void write(message, one.session, `${wakeKeyOf(one)}:back:${one.n}`, { replaces: true, restores: true, written_at: message.created_at, command: deps.commandFor(message, one.session, !!nowOf(message, one.session)) }, 0, one.asked ? { follows: askKeyOf(one) } : {});
-        } catch {
-          // Unlinked meanwhile.
-        }
-      }
-    }
+    const left = !message || message.taken_back_at ? [] : mine.filter((one) => !handedAgain(message, one));
     try {
-      keep(taking.filter((one) => one.reply !== reply));
+      keep([...taking.filter((one) => one.reply !== reply), ...left]);
     } catch (error) {
       // Finished again at the next start: under the same keys, so its agents get it once.
       process.stderr.write(`Inbox: a finished take-back stays in ${file}: ${error instanceof Error ? error.message : String(error)}\n`);

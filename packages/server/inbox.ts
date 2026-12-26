@@ -13861,7 +13861,6 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
       sentFrom: sentFromOf,
       timings: options.machineLinkTimings,
     });
-    void farTakeBack.atStart((message) => takeBack.takeBack(message.id));
     relay = createInboxRelay({
       dataDir,
       store,
@@ -13884,6 +13883,7 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
     devices.startTailnet();
     if (phonesOn) devices.startLan();
     machines.start();
+    void farTakeBack.atStart((message) => takeBack.takeBack(message.id));
   }
   alertHold.start();
   later.start();
