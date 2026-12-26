@@ -1,5 +1,5 @@
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
-import { lstatSync, mkdtempSync, readlinkSync, rmSync, writeFileSync } from "node:fs";
+import { lstatSync, mkdtempSync, readlinkSync, rmSync, utimesSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve as resolvePath } from "node:path";
 import {
@@ -98,6 +98,13 @@ describe("getGitDiffFingerprint", () => {
     writeFileSync(join(repo, "a.txt"), "one\nTWO!\nthree\n");
     const afterSecondEdit = await getGitDiffFingerprint(runtime, "uncommitted", "main", repo);
     expect(afterSecondEdit).not.toBe(afterFirstEdit!);
+  });
+
+  test("uncommitted: a changed file saved again with the same content is not a change", async () => {
+    writeFileSync(join(repo, "a.txt"), "one\nTWO\nthree\n");
+    const before = await getGitDiffFingerprint(runtime, "uncommitted", "main", repo);
+    utimesSync(join(repo, "a.txt"), new Date(0), new Date(0));
+    expect(await getGitDiffFingerprint(runtime, "uncommitted", "main", repo)).toBe(before!);
   });
 
   test("uncommitted: changes when an untracked file appears and when its CONTENT changes", async () => {

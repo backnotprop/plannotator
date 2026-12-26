@@ -71,6 +71,21 @@ for (const [name, start] of [["Bun", startBun], ["Pi", startPi]] as const) {
       servers.push(server);
       return server;
     }
+    test("a file edited after the diff was taken is refused, not shown beside the old patch", async () => {
+      const server = await open();
+      const { snapshotId } = await (await fetch(`${server.url}/api/diff`)).json();
+      const read = () => fetch(`${server.url}/api/file-content?path=a.txt&base=main&snapshot=${encodeURIComponent(snapshotId)}`);
+      const shown = await read();
+      expect(shown.status).toBe(200);
+      expect(await shown.json()).toMatchObject({ oldContent: "before\n", newContent: "after\n" });
+
+      writeFileSync(join(cwd, "a.txt"), "edited later\n");
+      expect((await read()).status).toBe(409);
+
+      writeFileSync(join(cwd, "a.txt"), "after\n");
+      expect((await read()).status).toBe(200);
+    });
+
     async function progress(url: string) {
       const diff = await (await fetch(`${url}/api/diff`)).json();
       const endpoint = `${url}/api/review-progress?snapshot=${encodeURIComponent(diff.snapshotId)}`;
@@ -255,18 +270,28 @@ test("oversized untracked files stay bounded and cannot restore viewed marks", a
   expect(hashCalls.some(args => args.some(arg => arg.includes("large.bin")))).toBe(false);
 });
 
-test("an edit between diff rendering and worktree identity capture cannot restore a newer version", async () => {
-  const runtime = { ...gitRuntime, runGit: async (...args: Parameters<typeof gitRuntime.runGit>) => {
-    if (args[0][0] === "hash-object" && args[0].includes("--stdin-paths")) {
-      writeFileSync(join(cwd, "a.txt"), "edited after rendering\n");
-    }
-    return gitRuntime.runGit(...args);
-  } };
-  const result = await runGitDiff(runtime, "since-base", "main", cwd, { captureFileIdentities: true });
-  expect(result.patch).toContain("+after");
-  expect(result.fileIdentities!["a.txt"]).toBeUndefined();
-  expect(result.fileIdentities!["b.txt"]).toBeDefined();
-});
+// Git renders the diff while the worktree is hashed, so an edit can land between the two in either order.
+for (const first of ["render", "hash"] as const) {
+  test(`an edit between the diff's ${first} and the other read cannot mark an unseen version`, async () => {
+    const firstDone = Promise.withResolvers<void>();
+    const runtime = { ...gitRuntime, runGit: async (...args: Parameters<typeof gitRuntime.runGit>) => {
+      const read = args[0].includes("--stdin-paths") ? "hash" : args[0].includes("--patch") ? "render" : null;
+      if (!read) return gitRuntime.runGit(...args);
+      if (read === first) {
+        const result = await gitRuntime.runGit(...args);
+        writeFileSync(join(cwd, "a.txt"), "edited between the reads\n");
+        firstDone.resolve();
+        return result;
+      }
+      await firstDone.promise;
+      return gitRuntime.runGit(...args);
+    } };
+    const result = await runGitDiff(runtime, "since-base", "main", cwd, { captureFileIdentities: true });
+    expect(result.patch.includes("+edited between the reads")).toBe(first === "hash");
+    expect(result.fileIdentities!["a.txt"]).toBeUndefined();
+    expect(result.fileIdentities!["b.txt"]).toBeDefined();
+  });
+}
 
 // Guards the batched identity capture (one `hash-object --stdin-paths` per
 // snapshot): unusual paths, symlinks and clean filters must still produce the
