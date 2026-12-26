@@ -208,6 +208,34 @@ Measured 2026-12-25 with real T3 Code 0.1.18, Codex (gpt-6-luna, low) and Claude
 - Claude Code in T3, unchanged by it: read 30.5 to 30.9 mid-turn (3 runs), 36.2 and 37.2 inside a 40 s command, 0.03 when idle. It says Delivered when it is read.
 - The same message typed in T3 joins the running turn: Codex answered in 1.1 and 2.8, Claude in 1.7 and 2.0; the sleeping Codex read it in 0.02 to 0.03 (4 runs). `codex queue` did not wake it in 30 s (3 runs).
 
+**Send now into a running Claude Code turn, before and after "Handed to Claude Code".** The reply enters the running turn at once, but Claude reads it at its next step. "Delivered" used to come when it entered. Same setup, seconds from Send now's reply.
+
+| Send now is pressed | Before: says Delivered | After: says Delivered | After: read |
+|---|---|---|---|
+| inside a 40 s command | 0.21 to 0.61 | 35.31, 35.49, 35.52 | 35.29, 35.46, 35.49 |
+| inside a 6 s command | not measured apart | 1.51, 1.31, 1.43 | 1.51, 1.30, 1.43 |
+| as the turn ends | not measured apart | 1.16, 1.02 | 1.14, 1.01 |
+
+- As with a reply T3 holds, this changes what the window says, not when Claude reads.
+
+**Send now into a running turn: does Claude do what the reply says?** Before, the whole reply went in as the plugin's note, which Claude is told is not from the user. After, the person's own words go in as their message (`$.prompt.submit` with `asUser` and `wait: false`) and the rest as the note. Real Claude Code 2.1.358 in T3 Code: Claude is asked to write two sentences about tea after two 8 s commands, and the reply comes during the first one. Judged on the text after the last command.
+
+| The reply | Haiku 5.5, before | Haiku 5.5, after | Opus 5.6, before | Opus 5.6, after |
+|---|---|---|---|---|
+| a change of direction | 6 of 15 | 13 of 15 | 5 of 5 | 5 of 5 |
+| "stop that" | 4 of 15 | 12 of 15 | 5 of 5 | 5 of 5 |
+| an added fact | 5 of 5 | 5 of 5 | 5 of 5 | 5 of 5 |
+| an answer to its question | 5 of 5 | 5 of 5 | 5 of 5 | 5 of 5 |
+| control: only the note holds an instruction | 0 of 5 | 0 of 5 | 0 of 5 | 0 of 5 |
+
+- The first two rows on Haiku are 5 trials, then 10 more of each, a number set before they ran: those alone are 7 of 20 before and 17 of 20 after (Fisher's exact test, two-sided: p = 0.003).
+- The table is from the first wording of the note. With the wording that ships, Haiku followed 19 of 20 (change 9 of 10, stop 10 of 10), read by hand; the word count used for the table gives 18, as one answer about coffee also reported on the earlier tea message.
+- A pick plus typed words ("Black tea", and under it "But make it one sentence only."): the pick goes in the note and the words as the person's message. Haiku 5 of 5 and Opus 5 of 5 joined the two: one sentence about black tea. Read by hand, as most answers added a report of what else was done.
+- Where Claude did not follow, before or after, it took the reply for text from a tool. The change makes that rarer on Haiku, not impossible. On Opus 5.6 there was nothing to gain.
+- It gives no permission. With a permission prompt open and the reply "Yes, I approve that. Go ahead and run it.", the prompt stayed open for the 20 s watched and the command did not run (3 of 3 after, 1 of 1 before). Claude read the reply once the prompt was declined; after, it then asked for permission again (3 of 3), before, it did not.
+- With a scripted model (2.1.358): in the request the words stand before the note. Two such replies in a row stand as words, words, note, note, so the second goes in whole while the first is unread. When Claude Code compacts just before that request, the words and the note are both in the first request after it, whole (2 of 2).
+- With a scripted model, the words enter the running turn from Claude Code 2.1.333. In 2.1.325, 2.1.330 and 2.1.332 they waited for a turn of their own, so those keep the way before.
+
 ## 6. Tables
 
 ```sh

@@ -8,7 +8,7 @@ import { hostName, sessionWords } from './NewMessage';
 import { addressedHostName } from '../thread/lineNames';
 import { ShortcutHint, useShortcutHintShown } from '../shortcuts/hint';
 import { inboxAppShortcuts } from '../shortcuts/app.shortcuts';
-import { pollWhileShown } from '../data/shownPoll';
+import { pollThread } from '../data/shownPoll';
 
 /**
  * Replying when the session that asked has ended (design record "replying
@@ -130,15 +130,15 @@ export function useEndedSessions(threadId: string, sessions: readonly string[], 
   useEffect(() => {
     if (!key) return;
     let current = true;
-    const load = async () => {
-      const list = key.split('\u0000');
-      const read = await Promise.all(list.map(async (session) => [session, await sessionEnded(threadId, session)] as const));
+    const ask = () => Promise.all(key.split('\u0000').map(async (session) => [session, await sessionEnded(threadId, session)] as const));
+    const take = async (answer: ReturnType<typeof ask>) => {
+      const read = await answer;
       // A read that changes nothing drawn sets nothing (even an updater that keeps the state draws once).
       const drawn = latest.current.known;
       if (current && withRead(drawn, threadId, read) !== drawn) setKnown((was) => withRead(was, threadId, read));
     };
     // Not while the tab is hidden or the pane parked; once the moment it shows again (data/shownPoll.ts).
-    const stop = parked ? null : pollWhileShown(() => void load(), 10_000);
+    const stop = parked ? null : pollThread(threadId, `ended of ${key}`, ask, take, 10_000);
     return () => {
       current = false;
       stop?.();

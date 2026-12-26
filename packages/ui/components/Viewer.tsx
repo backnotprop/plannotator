@@ -2165,6 +2165,7 @@ export const Viewer = forwardRef<ViewerHandle, ViewerProps>(({
         data-print-region="article"
         data-doc-text-root=""
         data-doc-source-root={gridEnabled ? 'grid' : 'clean'}
+        data-comment-open={hookCommentPopover || viewerCommentPopover ? '' : undefined}
         data-vim-mode={vimModeActive ? 'enabled' : undefined}
         data-vim-phase={vimModeActive ? vim.state.phase : undefined}
         data-vim-focused={vimModeActive ? String(vim.focused) : undefined}

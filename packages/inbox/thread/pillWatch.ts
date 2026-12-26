@@ -76,7 +76,7 @@ function savedTop(body: HTMLElement, saved: SavedPlace): number {
  * twice that from the frame it scrolls in, as a folded message opens first), the pill counts as without a place, so Back never
  * shows mid-landing; a second link waits again.
  */
-export function useReturnPlace(threadId: string, bodyRef: RefObject<HTMLElement | null>, threadRef: RefObject<{ thread_id: string; messages: readonly { id: string }[] }>) {
+export function useReturnPlace(threadId: string, bodyRef: RefObject<HTMLElement | null>, threadRef: RefObject<{ thread_id: string; messages: readonly { id: string }[] }>, draw: (messageId: string) => void) {
   const [saved, setSaved] = useState<SavedPlace | null>(null);
   const here = saved?.threadId === threadId ? saved : null;
   const hereRef = useRef(here);
@@ -170,6 +170,7 @@ export function useReturnPlace(threadId: string, bodyRef: RefObject<HTMLElement 
         const place = hereRef.current;
         forget();
         if (!body || !place) return;
+        if (place.messageId) draw(place.messageId);
         openPersonMessage(articleIn(body, place.messageId));
         body.scrollBy?.({ top: savedTop(body, place) - body.scrollTop, behavior: reducedMotion() ? 'auto' : 'smooth' });
         const source = place.place.el;

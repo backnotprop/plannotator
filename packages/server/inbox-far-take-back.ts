@@ -10,7 +10,7 @@ import type { InboxMessage } from "@plannotator/core/inbox-types";
 import type { InboxReplyCommand } from "@plannotator/shared/inbox/connection";
 import { InboxError } from "@plannotator/shared/inbox/schema";
 import type { InboxStore } from "@plannotator/shared/inbox/store";
-import { FAR_WAKE_ROUTE } from "./inbox-far-tags";
+import { FAR_WAKE_ROUTE, farWakeKey } from "./inbox-far-tags";
 import type { OutboxEntry } from "./inbox-outbox";
 
 /** A computer with it answers `ask`, counts its connections' claims, and gives the reply back to its agent (`restores`). */
@@ -18,7 +18,7 @@ export const TAKE_BACK_ASKS_MARK = "take-back-asks";
 const ANSWER_WAIT_MS = 6_000;
 
 export interface FarTakeBackDeps {
-  store: Pick<InboxStore, "farSessions" | "isFor" | "isOwner" | "message" | "takeBackable">;
+  store: Pick<InboxStore, "farSessions" | "isFor" | "isOwner" | "mayHaveGone" | "message" | "takeBackable">;
   /** Null: not linked any more. */
   online: (machine: string) => boolean | null;
   /** Null: not heard from since this start. */
@@ -43,7 +43,7 @@ export function createFarTakeBack(deps: FarTakeBackDeps) {
 
   /** The reply's wakes for `session` as sent, and the next free number for a question and its way back. */
   const sentOf = (message: InboxMessage, session: string) => {
-    const wakeKey = `far-wake:${message.id}:${session}`;
+    const wakeKey = farWakeKey(message.id, session);
     const keys = [wakeKey];
     let n = 1;
     for (; deps.held(`${wakeKey}:ask:${n}`) || deps.held(`${wakeKey}:back:${n}`); n++) keys.push(`${wakeKey}:back:${n}`);
@@ -62,7 +62,7 @@ export function createFarTakeBack(deps: FarTakeBackDeps) {
     const message = store.message(reply);
     if (!message || message.taken_back_at) return;
     for (const [session, { machine }] of store.farSessions(message.thread_id)) {
-      if (deps.online(machine) === null || !store.isFor(message, session) || tagOf(message, session)?.delivery) continue;
+      if (deps.online(machine) === null || !store.isFor(message, session) || tagOf(message, session)?.delivery || store.mayHaveGone(reply, session)) continue;
       const { wakeKey, n, sent } = sentOf(message, session);
       const back = (at: number, own: { follows?: string }) =>
         void write(message, session, `${wakeKey}:back:${at}`, { replaces: true, restores: true, written_at: message.created_at, command: deps.commandFor(message, session, !!tagOf(message, session)?.deliver_now_at) }, 0, own);

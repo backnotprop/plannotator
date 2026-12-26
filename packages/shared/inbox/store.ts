@@ -504,6 +504,8 @@ export interface InboxReplyInput {
   viewing?: unknown;
   /** Where the person wrote it, as the server told it from the request (`InboxMessage.sent_from`); absent from this computer. */
   sent_from?: InboxSentFrom | null;
+  /** Typed in a window, by the server's own check of the request (`InboxStoredMessage.typed`): never from a request's body. */
+  typed?: true;
   /** From the thread's canvas (the server checks and words it: inbox-canvas.ts `replySketch`). */
   sketch?: InboxReplySketch;
   /** The Inbox assistant put it here (server inbox-assistant-router.ts): never from a request's body. */
@@ -9511,6 +9513,7 @@ export class InboxStore {
       // the window folds it behind the skills line, so it is never kept here.
       own_words: withoutInboxSkillsBlock(words).trim(),
       ...(updated.length > 0 ? { repeats } : {}),
+      ...(input.typed === true ? { typed: true as const } : {}),
     };
     // A hand-off still inside its Undo window in this thread goes first (approval "inbox-tag-handoff"):
     // a later reply never reaches the new owner before the hand-off does, and Undo can no longer
@@ -12606,6 +12609,27 @@ export class InboxStore {
     return inboxUnsentRecord(record, inboxSentLinkBefore(this.sentBefore, record, live));
   }
 
+  /**
+   * The words in this reply the person typed, for a connection that can hand them over as their message: under a
+   * question or in the box. Null when there are none (picks alone), when they stand in more than one place, or when
+   * anything in them might be another's.
+   */
+  ownWordsOf(messageId: string): string | null {
+    const m: InboxStoredMessage | undefined = this.messages.get(messageId);
+    if (!m?.typed || !isPersonAuthor(m.author) || isInboxNote(m)) return null;
+    const box = m.own_words ?? (m.started_by_person && m.thread_id === m.id ? withoutInboxSkillsBlock(m.body) : null);
+    if (box === null) return null;
+    if (m.coordinator_note || m.routed_by || m.nudge || m.skill_reaction || m.goal_key || m.reask?.length || m.plan_result || m.review_verdict || m.attachment_verdict || m.review_anchor || m.passed_on || this.carriesComments(m.id)) return null;
+    const sent = this.sentBy(m.id);
+    // A suggested answer accepted as it stood was written by the agent.
+    const suggested = new Set(sent.map(({ parsed }) => parsed.suggested_text?.trim()));
+    const answers = sent.flatMap(({ answer }) => (answer ? [answer.other, answer.text, answer.note] : []));
+    const typed = [...answers, box].map((text) => text?.trim() ?? "").filter((text) => text !== "");
+    const [words] = typed;
+    // A quoted line may be an agent's; a leading / or ! is a command to a terminal agent.
+    return !words || typed.length > 1 || suggested.has(words) || /^\s*>/m.test(words) || /^[/!]/.test(words) ? null : words;
+  }
+
   /** Whether this reply sent review comments (annotations): they stay with it, so it is not taken back. */
   private carriesComments(messageId: string): boolean {
     for (const record of this.annotations.values()) if (record.sent_reply_id === messageId) return true;
@@ -12812,6 +12836,8 @@ export class InboxStore {
     coordinator_note?: InboxMessage["coordinator_note"];
     /** The Inbox assistant placed it (server inbox-assistant-router.ts): never from a request's body. */
     routed_by?: InboxMessage["routed_by"];
+    /** Typed in a window (`InboxReplyInput.typed`): never from a request's body. */
+    typed?: true;
   }): { message: InboxMessage; replayed: boolean } {
     const key = typeof input.idempotency_key === "string" ? input.idempotency_key.trim() : "";
     if (!key) throw new InboxError("validation_error", "idempotency_key: required on a Send.", { field: "idempotency_key" });
@@ -12856,6 +12882,7 @@ export class InboxStore {
       ...(input.decision_ask === true ? { decision_ask: true as const } : {}),
       ...(input.rows_ask === true ? { rows_ask: true as const } : {}),
       ...(input.own_words === "" ? { own_words: "" } : {}),
+      ...(input.typed === true ? { typed: true as const } : {}),
       ...newMessageTags(input.tags, input.to.session),
       ...recipientTagOf([input.recipient_tag], [input.to]),
       ...(input.launch ? { launch: input.launch } : {}),

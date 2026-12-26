@@ -15,8 +15,11 @@
  * put back on the same control once it is armed. A browser with no IntersectionObserver arms everything, as before;
  * a message whose box meets the view's (with the margin) when it is first drawn is armed at once.
  */
-import { createContext, useContext, useLayoutEffect, useMemo, useSyncExternalStore, type ReactNode } from 'react';
+import { createContext, useCallback, useContext, useEffect, useLayoutEffect, useMemo, useState, useSyncExternalStore, type ReactNode } from 'react';
+import { flushSync } from 'react-dom';
 import { TooltipArmed } from '@plannotator/ui/components/Tooltip';
+import { useInboxTypeKey } from './inboxFont';
+import { awayFromHere, createPutAway } from './thread/putAway';
 
 /** Within this much of the view (a share of its height, above and below), a message's controls are armed. */
 export const ARM_MARGIN = '100% 0px';
@@ -36,6 +39,14 @@ export interface MessageArms {
   arm(id: string): void;
   /** After an armed message's controls are drawn: put back focus a re-mounted trigger lost. */
   settled(id: string): void;
+  /** The words of a message whose content is put away (thread/putAway.ts), else null. */
+  words(id: string): string | null;
+  /** Draw a put-away message again, for a jump to it; false when it was not put away. */
+  back(id: string): boolean;
+  /** Messages put away were drawn again, in this commit. */
+  drawn(): void;
+  /** The text changed its size or font. */
+  refit(): void;
   disconnect(): void;
 }
 
@@ -55,7 +66,7 @@ function nearView(element: HTMLElement, root: HTMLElement | null): boolean {
   return box.bottom >= view.top - view.height && box.top <= view.bottom + view.height;
 }
 
-export function createMessageArms(): MessageArms {
+export function createMessageArms(awayFrom = awayFromHere()): MessageArms {
   const armedIds = new Set<string>();
   const listeners = new Map<string, Set<() => void>>();
   const elements = new Map<string, HTMLElement>();
@@ -85,6 +96,7 @@ export function createMessageArms(): MessageArms {
     armedIds.delete(id);
     notify(id);
   };
+  const rest = createPutAway({ elements, idOf: (target) => articleOf(target)?.[0] ?? null, notify, awayFrom });
   const articleOf = (target: EventTarget | null): [string, HTMLElement] | null => {
     const article = target instanceof Element ? target.closest<HTMLElement>('[data-message-article]') : null;
     const id = article ? ids.get(article) : undefined;
@@ -110,6 +122,7 @@ export function createMessageArms(): MessageArms {
     host.addEventListener('pointerover', onPointer, true);
     host.addEventListener('focusin', onFocus, true);
     if (noObserver) return;
+    rest.start(root);
     // `?? []`: a stand-in observer (the DOM tests') may report with no entries.
     near = new IntersectionObserver(
       (entries) => {
@@ -124,7 +137,9 @@ export function createMessageArms(): MessageArms {
       (entries) => {
         for (const entry of entries ?? []) {
           const id = ids.get(entry.target);
-          if (id && !entry.isIntersecting) disarm(id);
+          if (!id) continue;
+          if (!entry.isIntersecting) disarm(id);
+          rest.far(id, !entry.isIntersecting);
         }
       },
       { root, rootMargin: DISARM_MARGIN },
@@ -150,6 +165,7 @@ export function createMessageArms(): MessageArms {
         if (before && before !== element) {
           near?.unobserve(before);
           far?.unobserve(before);
+          rest.forget(id);
           elements.delete(id);
         }
         if (!element) {
@@ -172,6 +188,10 @@ export function createMessageArms(): MessageArms {
     },
     arm,
     element: (id) => elements.get(id) ?? null,
+    words: rest.words,
+    back: rest.back,
+    drawn: rest.drawn,
+    refit: rest.refit,
     settled(id) {
       const place = refocus.get(id);
       if (place === undefined) return;
@@ -181,6 +201,7 @@ export function createMessageArms(): MessageArms {
       element.querySelectorAll<HTMLElement>(FOCUSABLE)[place]?.focus({ preventScroll: true });
     },
     disconnect() {
+      rest.stop();
       near?.disconnect();
       far?.disconnect();
       const host: HTMLElement | Document = root ?? document;
@@ -203,21 +224,41 @@ const ALWAYS: MessageArm = { armed: true, arm: () => {} };
 const MessageArmContext = createContext<MessageArm>(ALWAYS);
 
 /** Inside a message: whether its menus are the real ones (outside any message: always). */
+/** One thread's arms. `drawAway` draws a put-away message now, for code that then looks inside it. */
+export function useMessageArms() {
+  const [arms] = useState(() => createMessageArms());
+  useEffect(() => () => arms.disconnect(), [arms]);
+  const typeKey = useInboxTypeKey();
+  useLayoutEffect(() => arms.refit(), [arms, typeKey]);
+  const drawAway = useCallback((id: string) => flushSync(() => void arms.back(id)), [arms]);
+  return { arms, drawAway };
+}
+
 export function useMessageArm(): MessageArm {
   return useContext(MessageArmContext);
 }
 
-/** Wraps one message's content: its tooltips and menus follow the message's arming. Draws no element. */
-export function ArmScope({ arms, id, children }: { arms: MessageArms; id: string; children: ReactNode }) {
-  const armed = useSyncExternalStore(
+/**
+ * Wraps one message's content: its tooltips and menus follow the message's arming. Draws no element, but for a message
+ * put away (`rests`: this one can be): its words, for a screen reader and a copy.
+ */
+export function ArmScope({ arms, id, rests = false, children }: { arms: MessageArms; id: string; rests?: boolean; children: ReactNode }) {
+  const drawn = useSyncExternalStore(
     (listener) => arms.subscribe(id, listener),
-    () => arms.armed(id),
+    () => arms.words(id) ?? arms.armed(id),
     () => true,
   );
+  const words = typeof drawn === 'string' ? drawn : null;
+  const armed = drawn === true;
   useLayoutEffect(() => {
     if (armed) arms.settled(id);
   }, [armed, arms, id]);
   const arm = useMemo<MessageArm>(() => (armed ? ALWAYS : { armed: false, arm: () => arms.arm(id) }), [armed, arms, id]);
+  useLayoutEffect(() => {
+    if (words === null) arms.drawn();
+    else if (!rests) arms.back(id);
+  }, [words, rests, arms, id]);
+  if (words !== null && rests) return <div className="ib-sr" style={{ whiteSpace: 'pre' }} data-put-away="">{words}</div>;
   return (
     <MessageArmContext.Provider value={arm}>
       <TooltipArmed.Provider value={armed}>{children}</TooltipArmed.Provider>

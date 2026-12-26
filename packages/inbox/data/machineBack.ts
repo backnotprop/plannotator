@@ -20,6 +20,23 @@ export function useMachineBacks(machine: string | null): number {
   return useSyncExternalStore(subscribe, () => (machine ? (backs.get(machine) ?? 0) : 0), () => 0);
 }
 
+/** `again` each time `machine` is back, outside a component. Returns its end. */
+export function onMachineBack(machine: string, again: () => void): () => void {
+  let seen = backs.get(machine);
+  return subscribe(() => {
+    const now = backs.get(machine);
+    if (now === seen) return;
+    seen = now;
+    again();
+  });
+}
+
+/** For shared UI (`mediaBack`): a file's address says which linked machine it is on. */
+export function onMediaBack(src: string, again: () => void): () => void {
+  const machine = /\/m\/(ibx_[^/]+)\//.exec(src)?.[1];
+  return machine ? onMachineBack(machine, again) : () => {};
+}
+
 /** `again` each time the machine that owns `id` is back. */
 export function useOnMachineBack(machine: string | null, again: () => void): void {
   const back = useMachineBacks(machine);
