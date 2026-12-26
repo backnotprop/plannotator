@@ -390,7 +390,7 @@ describe("the agent's connection there stopped with the reply claimed (Not deliv
     for (const one of [earlier, id]) await arrives(one);
     await event({ type: "given_back" });
     for (const one of [earlier, id]) stops(one);
-    await waitFor("not delivered here", async () => (await stuck()).length === 2);
+    await waitFor("not delivered here", async () => (await stuck()).includes(id));
     await nearAsks();
     expect((await move(id)).status).toBe(200);
     for (const one of [earlier, id]) rmSync(claimOf(one), { recursive: true });
@@ -537,21 +537,21 @@ test("linked again: a reply goes only with every newer one of its thread, those 
   w.start().relinked(w.machine);
   expect(w.sent).toEqual([{ key: w.key, earlier: [w.wake] }]);
   // Dropped again, landed or not: the same wake with both goes again, for as long as that computer knows what it was given.
-  w.put(w.key, { earlier: [{ key: w.wake }] }, { ...dropped, left: true, settled_at: new Date().toISOString() });
+  w.put(w.key, { reply_id: w.newer.id, earlier: [{ reply_id: w.reply.id, key: w.wake }] }, { ...dropped, left: true, settled_at: new Date().toISOString() });
   w.start().relinked(w.machine);
   expect(w.sent.slice(1)).toEqual([{ key: w.key, again: true, earlier: [w.wake] }]);
-  w.put(w.key, { earlier: [{ key: w.wake }] }, { ...dropped, left: true, settled_at: new Date(Date.now() - 8 * 24 * 60 * 60_000).toISOString() });
+  w.put(w.key, { reply_id: w.newer.id, earlier: [{ reply_id: w.reply.id, key: w.wake }] }, { ...dropped, left: true, settled_at: new Date(Date.now() - 8 * 24 * 60 * 60_000).toISOString() });
   w.start().relinked(w.machine);
   expect(w.sent).toHaveLength(2);
   // The correction taken back since: the old words go on their own.
-  w.put(w.key, { earlier: [{ key: w.wake }] }, { ...dropped, left: true, settled_at: new Date().toISOString() });
+  w.put(w.key, { reply_id: w.newer.id, earlier: [{ reply_id: w.reply.id, key: w.wake }] }, { ...dropped, left: true, settled_at: new Date().toISOString() });
   w.store.takeBack(w.newer.id);
   w.start().relinked(w.machine);
   expect(w.sent.slice(2)).toEqual([{ key: `${w.key}:taken`, again: true }, { key: w.wake, again: true }]);
   // Refused there, or given up on after its answers failed: linked again, it is tried again with the old words.
   for (const [state, carries] of [["refused", false], ["parked", true]] as const) {
     const given = both();
-    given.put(given.key, carries ? { earlier: [{ key: given.wake }] } : {}, { state, left: true, answer: null, settled_at: new Date().toISOString() });
+    given.put(given.key, { reply_id: given.newer.id, ...(carries ? { earlier: [{ reply_id: given.reply.id, key: given.wake }] } : {}) }, { state, left: true, answer: null, settled_at: new Date().toISOString() });
     given.start().relinked(given.machine);
     expect(given.sent).toEqual([{ key: given.key, again: true, earlier: [given.wake] }]);
   }
@@ -560,7 +560,7 @@ test("linked again: a reply goes only with every newer one of its thread, those 
   expect(old.sent).toEqual([{ key: old.key }]);
   for (const newerEntry of [{ ...dropped, left: true }, { ...dropped, unlinked: undefined }]) {
     const quiet = both();
-    quiet.put(quiet.key, {}, newerEntry);
+    quiet.put(quiet.key, { reply_id: quiet.newer.id }, newerEntry);
     quiet.start().relinked(quiet.machine);
     expect(quiet.sent).toEqual([]);
   }
