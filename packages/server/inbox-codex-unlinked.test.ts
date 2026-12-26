@@ -134,24 +134,42 @@ test("a reply the linked computer's Codex holds does not go into the same thread
   await reply(ON_BOTH, "Written after the unlink.");
   await waitFor("the later one is queued here", () => here.queued("Written after the unlink.") === 1);
   expect(here.queued("Held on the laptop.")).toBe(0);
+  // Linked again before a turn here took it: the next reply's wake does not bring it along.
   await link();
+  await reply(ON_BOTH, "Linked again, first.");
+  await waitFor("the next one is queued there", () => there.queued("Linked again, first.") === 1);
+  expect(there.queued("Written after the unlink.")).toBe(0);
 }, 60_000);
 
-test("unlinked before the other computer answered whether it took a reply: tried nowhere, so it reads as saved, not as a next turn, and can be taken back", async () => {
+/** A reply whose request left, and the link ended before an answer came. */
+const unanswered = async (words: string): Promise<string> => {
+  const before = swallowed;
   silent = true;
-  const id = await reply(ON_BOTH, "No answer came.");
-  await waitFor("the wake left", () => swallowed > 0);
+  const id = await reply(ON_BOTH, words);
+  await waitFor("the wake left", () => swallowed > before);
   await unlink();
   silent = false;
+  return id;
+};
+const takeBack = async (id: string) => {
+  const back = await fromWindow(here, `/api/inbox/messages/${id}/take-back`, {});
+  expect(back.status, await back.clone().text()).toBe(200);
+};
+
+test("unlinked before the other computer answered whether it took a reply: tried nowhere, so it reads as saved, not as a next turn, and can be taken back", async () => {
+  const id = await unanswered("No answer came.");
   expect((await askerOf(ON_BOTH)).connection.uncertain).toContain(id);
   const rows = ((await getJson(here, "/api/inbox/threads")).sections as Json[]).flatMap((section) => section.threads as Json[]);
   expect(rows.find((row) => row.thread_id === here.thread)?.delivery).toMatchObject({ message_id: id, state: "saved" });
   await reply(ON_BOTH, "And one more.");
   await waitFor("the later one is queued here", () => here.queued("And one more.") === 1);
   expect(here.queued("No answer came.") + there.queued("No answer came.")).toBe(0);
-  const back = await fromWindow(here, `/api/inbox/messages/${id}/take-back`, {});
-  expect(back.status, await back.clone().text()).toBe(200);
+  await takeBack(id);
   await link();
+  const again = await unanswered("No answer came either.");
+  await link();
+  expect((await askerOf(ON_BOTH)).connection.uncertain).toContain(again);
+  await takeBack(again);
 }, 60_000);
 
 test("Codex here refused a thread of an unlinked computer: linked again, its agent there is not read as ended", async () => {
@@ -161,5 +179,6 @@ test("Codex here refused a thread of an unlinked computer: linked again, its age
   await link();
   await reply(THERE_ONLY, "Linked again.");
   await waitFor("queued there", () => there.queued("Linked again.") === 1);
+  expect(there.queued("Nobody here has it.")).toBe(1);
   expect((await askerOf(THERE_ONLY)).live).toBe(true);
 }, 60_000);

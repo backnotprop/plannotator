@@ -299,7 +299,8 @@ export function createInboxFarTags(deps: FarTagsDeps) {
       }
       for (const reply of owed) {
         const key = farWakeKey(reply.id, session);
-        if (deps.heldWrite(key)) continue;
+        // Held by the agent's own queue here, since its computer was unlinked: sent there too, it would run twice.
+        if (deps.heldWrite(key) || store.mayHaveGone(reply.id, session)) continue;
         try {
           const command = deps.commandFor(reply, session, false);
           void deps.holdWrite(member.machine, FAR_WAKE_ROUTE, { idempotency_key: key, reply_id: reply.id, thread_id: reply.thread_id, session, host: member.host, ...(reply.sent_again_to === session ? {} : { written_at: reply.created_at }), command }, reply.thread_id, 0);

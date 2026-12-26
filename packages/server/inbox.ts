@@ -2665,15 +2665,15 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
     const wake = machines?.heldWrite(farWakeKey(id, session));
     return !wake?.left || wake.state === "refused" ? null : wake.state === "delivered" ? "took" : "maybe";
   };
-  /** Sent to a computer that was unlinked before it answered: sent nowhere again, so its line promises no turn. */
-  const maybeThere = (id: string, session: string) => computerGone(session) && wentThere(id, session) === "maybe";
+  /** Sent to a computer that was unlinked before it answered: sent nowhere again, linked again or not, so its line promises no turn. */
+  const maybeThere = (id: string, session: string) => wentThere(id, session) === "maybe" && (computerGone(session) || machines?.heldWrite(farWakeKey(id, session))?.state === "dropped");
   /** Codex here not knowing a thread says nothing of one on a linked computer. */
   const codexStatus = (session: string) => {
     const status = codexWake.status(session);
     return status === "dead" && !["here", null].includes(store.sessionMachine(session)) && !computerGone(session) ? "alive" : status;
   };
   const maybeThereOf = (session: string): string[] =>
-    computerGone(session) ? (store.pendingRepliesFor(new Set([session]), { tags: true }).get(session) ?? []).flatMap((item) => (maybeThere(item.id, session) ? [item.id] : [])) : [];
+    !["here", null].includes(store.sessionMachine(session)) ? (store.pendingRepliesFor(new Set([session]), { tags: true }).get(session) ?? []).flatMap((item) => (maybeThere(item.id, session) ? [item.id] : [])) : [];
   const t3ComputerGone = (session: string) => computerGone(session) && store.hostOfSession(session) === INBOX_T3_HOST;
 
   // Local spaces (docs/agent-guides/inbox-spaces.md): reads and writes only while experimental.spaces is on.
