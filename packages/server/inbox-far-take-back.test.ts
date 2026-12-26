@@ -202,6 +202,93 @@ for (const [taken, when] of [[false, "at once"], [true, "at once"], [false, "wit
   }, 120_000);
 }
 
+describe("agents on two linked computers", () => {
+  const OTHER = "ses_far_two";
+  let third: InboxServer;
+  let thirdId = "";
+  let thirdDown = false;
+  let door: ReturnType<typeof Bun.serve>;
+  const ask = async (route: string, body: object) =>
+    (await (await fetch(`${at(third)}/api/inbox/bridge/${route}`, { method: "POST", headers: { "Content-Type": "application/json", Authorization: `Bearer ${third.token}` }, body: JSON.stringify({ session: OTHER, host: "pi", wake_id: "w1", project_path: root, ...body }) })).json()) as Json;
+  const look = async () => {
+    const got = ((await ask("poll", { waitMs: 0, tags: true })).commands as Json[]).map((c) => c.id as string);
+    await ask("event", { type: "given_back" });
+    return got;
+  };
+  const linkThird = async () => {
+    const offered = (await post(third, "/api/inbox/machines/offer", {})).json;
+    expect((await post(here, "/api/inbox/machines/link", { link: offered.link, address: `http://127.0.0.1:${door.port}`, back: at(here) })).status).toBe(201);
+    await waitFor("the third is online", async () => (await stateOf(here, thirdId)) === "online");
+  };
+
+  beforeAll(async () => {
+    mkdirSync(join(root, "third"), { recursive: true });
+    third = await startInboxServer({ dataDir: join(root, "third"), binaryPath: null, phones: false, tailscale: () => ({ status: 0, stdout: "{}", stderr: "" }) });
+    undo.push(() => third.stop());
+    thirdId = ((await (await fetch(`${at(third)}/api/inbox/health`)).json()) as Json).inbox_id;
+    door = Bun.serve({
+      port: 0,
+      hostname: "127.0.0.1",
+      idleTimeout: 0,
+      fetch: async (req) => {
+        const url = new URL(req.url);
+        if (thirdDown) return new Response(null, { status: 502 });
+        return fetch(`${at(third)}${url.pathname}${url.search}`, { method: req.method, headers: req.headers, body: req.method === "GET" ? undefined : await req.text(), signal: req.signal, decompress: false }).catch(() => new Response(null, { status: 502 }));
+      },
+    });
+    undo.push(() => door.stop(true));
+    await look();
+    await linkThird();
+  });
+
+  for (const restarts of [false, true]) {
+    test(`one linked again while a reply for both is being taken back, and a new one is written${restarts ? ", then this Inbox restarts" : ""}: its agent gets all, in order, once`, async () => {
+      const project = here.store.ensureProject({ name: "harbor", root });
+      const both = here.store.sendMessage({ project_id: project.id, author: { kind: "agent", host: "pi", session: SESSION, name: "Pi", machine: thereId }, body: "Both?", wakes: true }).message.thread_id;
+      const write = async (words: string) => {
+        await fetch(`${at(here)}/api/inbox/threads/${both}/taggable`);
+        const sent = await post(here, `/api/inbox/messages/${both}/reply`, { idempotency_key: `${words} ${restarts}`, words, tags: [{ host: "pi", session: OTHER, machine: thirdId }] });
+        expect(sent.status).toBe(200);
+        return sent.json.reply.id as string;
+      };
+      await look();
+      const first = await write("First.");
+      await waitFor("the third has it", async () => (await look()).includes(first));
+      await ask("event", { type: "delivered", id: first });
+      thirdDown = true;
+      // A write that finds nobody there is how the link learns it.
+      await write("Finds nobody.");
+      await waitFor("the third is away", async () => (await stateOf(here, thirdId)) !== "online");
+      const a = await write("a");
+      const b = await write("b");
+      await arrives(b);
+      await event({ type: "given_back" });
+      expect((await post(here, `/api/inbox/machines/${thirdId}/unlink`, {})).status).toBe(200);
+      thirdDown = false;
+      line = "mute";
+      const pressed = takeBack(b).catch(() => ({ status: 0 }));
+      await linkThird();
+      const e = await write("e");
+      await Bun.sleep(1_000);
+      expect(await look()).toEqual([]);
+      if (restarts) await restartHere();
+      expect((await pressed).status).not.toBe(200);
+      line = "up";
+      await waitFor("the third has the new one", async () => (await look()).includes(e), 60_000);
+      expect(await look()).toEqual([a, b, e]);
+      for (const id of [a, b, e]) await ask("event", { type: "delivered", id });
+      await waitFor("online again", async () => (await stateThere()) === "online" && (await stateHere()) === "online", 60_000);
+      for (const id of (await asks()).filter((one) => here.store.message(one)?.thread_id === both)) await event({ type: "delivered", id });
+      await event({ type: "given_back" });
+      await waitFor("told", () => [a, b, e].every((id) => here.store.message(id)?.tags?.every((tag) => tag.delivery)));
+    }, 120_000);
+  }
+
+  afterAll(async () => {
+    await post(here, `/api/inbox/machines/${thirdId}/unlink`, {});
+  });
+});
+
 test("while that computer is away: refused for a reply it may have, at once for one that never left", async () => {
   const had = await reply("It has this.");
   await arrives(had);
@@ -562,6 +649,7 @@ function ended(ask: Partial<OutboxEntry> | null, wakeEntry: Partial<OutboxEntry>
     held.set(key, { key, machine, route: "far-wake", n: held.size + 1, body: { reply_id: reply.id, session: SESSION, ...body }, state: "delivered", left: true, answer: { kept: true }, ...more } as OutboxEntry).get(key)!;
   put(wake, {}, wakeEntry);
   if (ask) put(`${wake}:ask:1`, { ask: true }, ask);
+  const again: string[] = [];
   const sent: { key: unknown; follows?: string; again?: boolean; earlier?: string[] }[] = [];
   /** `asked`: the other computer's answer to a question, which it is there to give. */
   const start = (listed = true, asked?: Promise<OutboxEntry>) =>
@@ -569,7 +657,8 @@ function ended(ask: Partial<OutboxEntry> | null, wakeEntry: Partial<OutboxEntry>
       store,
       online: () => !!asked,
       marks: () => (listed ? marks : null),
-      justLinked: () => !listed,
+      justLinked: () => !listed || !!asked,
+      goOver: (one) => void again.push(one),
       nameOf: () => "Laptop",
       hold: async (_machine, _route, body, _thread, _wait, own) => {
         const key = String(body.idempotency_key);
@@ -589,7 +678,7 @@ function ended(ask: Partial<OutboxEntry> | null, wakeEntry: Partial<OutboxEntry>
       },
       commandFor: () => ({ type: "reply", id: reply.id }) as unknown as InboxReplyCommand,
     });
-  return { store, machine, reply, wake, put, sent, start };
+  return { store, machine, reply, wake, put, sent, again, start };
 }
 
 const late: Partial<OutboxEntry> = { state: "sending", left: true, answer: null };
@@ -711,7 +800,7 @@ test("linked again: a computer that may hold a reply taken back or moved since i
 });
 
 for (const refused of [false, true]) {
-  test(`linked again while a newer reply is being taken back, then ${refused ? "refused: both go" : "taken back: the older one goes"}, once`, async () => {
+  test(`linked again while a newer reply is being taken back, then ${refused ? "refused: both go" : "taken back: the older one goes"}, once, with one written meanwhile`, async () => {
     const w = ended(null, dropped);
     const newer = w.store.sendReply(w.reply.thread_id, { idempotency_key: "newer", words: "By name." }).reply;
     const key = `far-wake:${newer.id}:${SESSION}`;
@@ -719,12 +808,19 @@ for (const refused of [false, true]) {
     let answer!: (entry: OutboxEntry) => void;
     const far = w.start(true, new Promise((done) => (answer = done)));
     const pressed = far.before(newer).then(() => void w.store.takeBack(newer.id), () => {});
-    far.relinked(w.machine);
+    expect(far.relinked(w.machine)).toBe(false);
+    // Nothing on its own there either, one written now included; the machine's other threads go on.
+    expect([w.reply.thread_id, "msg_other"].map((id) => far.waits(w.machine, id))).toEqual([true, false]);
+    const last = w.store.sendReply(w.reply.thread_id, { idempotency_key: "last", words: "And today." }).reply;
+    const lastKey = `far-wake:${last.id}:${SESSION}`;
+    expect(far.relinked(w.machine)).toBe(false);
     expect(w.sent).toEqual([]);
     answer(w.put(`${key}:ask:1`, { reply_id: newer.id, ask: true }, refused ? { ...dropped, left: true, settled_at: new Date().toISOString() } : { answer: { kept: false } }));
     await pressed;
-    await Bun.sleep(50);
-    expect(w.sent.map(({ key: one, earlier }) => ({ key: one, earlier }))).toEqual(refused ? [{ key: `${key}:back:1`, earlier: [w.wake] }] : [{ key: w.wake, earlier: undefined }]);
+    await waitFor("called again", () => w.again.length > 0);
+    expect(w.sent).toEqual([]);
+    expect(far.relinked(w.machine)).toBe(true);
+    expect(w.sent).toEqual([{ key: lastKey, earlier: refused ? [w.wake, key] : [w.wake] }]);
   });
 }
 

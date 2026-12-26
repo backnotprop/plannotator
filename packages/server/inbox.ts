@@ -7739,7 +7739,7 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
     sendAs: (input) => farSendMessage(mcpContext, input),
     arrived: (message) => coordinatorUnread.arrived(message),
     leaving: (reply) => farTakeBack.leaving(reply),
-    justLinked: (machine) => machines?.justLinked(machine) ?? false,
+    waits: (machine, thread) => farTakeBack.waits(machine, thread),
     ownSession: (session) => live.allLive().some((entry) => entry.session === session),
     knownHere: (session) => live.allLive().some((entry) => entry.session === session) || (store.sessionMachine(session) === null && live.mcpAgents().some((agent) => agent.session === session)),
   });
@@ -9704,6 +9704,7 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
     online: (machine) => (machines.linkedIds().includes(machine) ? machines.isOnline(machine) : null),
     marks: (machine) => machines.peerLinks().find((peer) => peer.id === machine)?.list?.marks ?? null,
     justLinked: (machine) => machines.justLinked(machine),
+    goOver: (machine) => machines.goOver(machine),
     nameOf: (machine) => machines.nameOf(machine) ?? null,
     hold: (machine, route, body, thread, waitMs, own) => machines.holdWrite(machine, route, body, thread, waitMs, own),
     held: (key) => machines.heldWrite(key),

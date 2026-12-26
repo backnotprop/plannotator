@@ -221,8 +221,8 @@ export interface InboxMachinesContext {
   /** A linked computer's live sessions moved, and its list is read again: the windows are told with this Inbox's own (`tellDeliveries`). */
   /** The computers linked now: at the start, and each time one is linked or unlinked (`added`: the one just linked). */
   onLinks?: (linked: ReadonlySet<string>, added: string | null) => void;
-  /** A link was made, and its computer said what it takes (`marks`): once per link, after a restart too. */
-  onLinked?: (machine: string) => void;
+  /** A link was made, and its computer said what it takes (`marks`), after a restart too. False: not done, called again at `goOver`. */
+  onLinked?: (machine: string) => boolean;
   onDeliveries?: (change: { sessions: boolean; agents: boolean; labels: boolean; moved: InboxMoved | null }) => void;
   /** A write whose file kept failing to go to a linked computer put its words and files in this Inbox's Drafts. */
   onDraftsKept?: () => void;
@@ -896,6 +896,20 @@ export function createInboxMachines(context: InboxMachinesContext) {
     startPeer({ ...record, made: true });
   };
 
+  const goOver = (machine: string): void => {
+    if (!links.get(machine)?.made || !peers.get(machine)?.list) return;
+    let done = true;
+    try {
+      done = context.onLinked?.(machine) ?? true;
+    } finally {
+      const kept = links.get(machine);
+      if (kept && done) {
+        const { made: _made, ...record } = kept;
+        links.put(record);
+      }
+    }
+  };
+
   const startPeer = (link: InboxLinkRecord) => {
     peers.get(link.id)?.stop();
     let made = link.made === true;
@@ -925,15 +939,7 @@ export function createInboxMachines(context: InboxMachinesContext) {
         runStepsReady = stepsReady;
         if (made && peer.list) {
           made = false;
-          try {
-            context.onLinked?.(link.id);
-          } finally {
-            const kept = links.get(link.id);
-            if (kept) {
-              const { made: _made, ...record } = kept;
-              links.put(record);
-            }
-          }
+          goOver(link.id);
         }
         machinesChanged();
       },
@@ -2300,6 +2306,7 @@ export function createInboxMachines(context: InboxMachinesContext) {
     nameOf: (machine: string): string | null => links.get(machine)?.name ?? null,
     /** Linked, and `onLinked` still to come: nothing is sent to its agents before that. */
     justLinked: (machine: string): boolean => links.get(machine)?.made === true,
+    goOver,
     /** Whether it answers now. */
     isOnline: (machine: string): boolean => peers.get(machine)?.state === "online",
     /** Every linked machine's id (a Ship tells each of them, inbox-ship-watch.ts `onStart`). */
