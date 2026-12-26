@@ -26,8 +26,8 @@ let thereId = "";
 let hereId = "";
 let thread = "";
 let root = "";
-/** Between the two: `down` answers nothing; `deaf` lets a take-back's question in and no answer out. */
-let line: "up" | "down" | "deaf" = "up";
+/** Between the two: `down` answers nothing; `deaf` lets a take-back's question in and no answer out; `mute` stops the question. */
+let line: "up" | "down" | "deaf" | "mute" = "up";
 /** The way back answers nothing either. */
 let backDown = false;
 let restartThere = async () => {};
@@ -46,6 +46,8 @@ const stateHere = () => stateOf(there, hereId);
 beforeAll(async () => {
   root = realpathSync(mkdtempSync(join(tmpdir(), "plannotator-far-take-back-")));
   undo.push(() => rmSync(root, { recursive: true, force: true }));
+  // A write to the other computer that the stop cut off is still being saved.
+  undo.push(() => Bun.sleep(1_000));
   for (const [key, value] of [["PLANNOTATOR_TEST_SANDBOX", "1"], ["PLANNOTATOR_DATA_DIR", root]] as const) {
     const before = process.env[key];
     process.env[key] = value;
@@ -73,6 +75,7 @@ beforeAll(async () => {
       if (line === "down") return new Response(null, { status: 502 });
       const url = new URL(req.url);
       const body = req.method === "GET" ? undefined : await req.text();
+      if (line === "mute" && body?.includes('"withdrawn":true')) return new Response(null, { status: 502 });
       const answer = await fetch(`${at(there)}${url.pathname}${url.search}`, { method: req.method, headers: req.headers, body, signal: AbortSignal.any([req.signal, cut.signal]), decompress: false });
       if (line === "deaf" && body?.includes('"withdrawn":true')) return new Response(null, { status: 502 });
       return answer;
@@ -208,6 +211,42 @@ describe("the agent's connection there stopped with the reply claimed (Not deliv
     expect(await waitsThere()).toEqual([]);
     for (const one of [earlier, id]) here.store.recordDelivery(one, { host: "pi", session: NEAR });
   }, 60_000);
+
+  test("its agent is back while a move waits for that computer: an earlier reply that goes along is not given to it, then or later", async () => {
+    const earlier = await notDelivered("Along.");
+    const id = await notDelivered("Pressed.");
+    line = "mute";
+    let moved = 0;
+    const moving = move(id).then(({ status }) => (moved = status));
+    for (const one of [earlier, id]) rmSync(claimOf(one), { recursive: true });
+    const seen: string[] = [];
+    while (!moved) seen.push(...(await waitsThere()));
+    line = "up";
+    const until = Date.now() + 3_000;
+    while (Date.now() < until) seen.push(...(await waitsThere()));
+    expect(await moving).toBe(200);
+    expect(seen).toEqual([]);
+    expect(await nearAsks()).toEqual([earlier, id]);
+    for (const one of [earlier, id]) here.store.recordDelivery(one, { host: "pi", session: NEAR });
+  }, 90_000);
+
+  test("its agent goes on while a move waits for that computer: the move is refused, and it gets the earlier reply too", async () => {
+    const earlier = await notDelivered("Along, refused.");
+    const id = await notDelivered("Pressed, refused.");
+    line = "mute";
+    const moving = move(id);
+    for (const one of [earlier, id]) rmSync(join(claimOf(one), "reported"));
+    const until = Date.now() + 2_500;
+    while (Date.now() < until) expect(await waitsThere()).toEqual([]);
+    line = "up";
+    expect(await moving).toMatchObject({ status: 422, json: { code: "session_still_live" } });
+    for (const one of [earlier, id]) await arrives(one);
+    expect(await nearAsks()).toEqual([]);
+    for (const one of [earlier, id]) {
+      await event({ type: "delivered", id: one });
+      await waitFor("told", () => here.store.message(one)?.delivery?.session === SESSION);
+    }
+  }, 90_000);
 
   /** Neither computer reaches the other. */
   const away = async (is: boolean) => {

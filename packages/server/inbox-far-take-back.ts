@@ -131,36 +131,33 @@ export function createFarTakeBack(deps: FarTakeBackDeps) {
   };
 
   /** One at a time for a reply: a second press's yes could be undone by the first one's. */
-  const alone = async <T>(message: InboxMessage, work: () => Promise<T>): Promise<T> => {
-    while (running.has(message.id)) {
-      await running.get(message.id)!.catch(() => {});
-      await Bun.sleep(0);
-    }
+  const alone = async <T>(messages: readonly InboxMessage[], work: () => Promise<T>): Promise<T> => {
+    for (let busy; (busy = messages.find(({ id }) => running.has(id))); await Bun.sleep(0)) await running.get(busy.id)!.catch(() => {});
     const one = work();
-    running.set(message.id, one);
+    for (const { id } of messages) running.set(id, one);
     try {
       return await one;
     } finally {
-      running.delete(message.id);
+      for (const { id } of messages) running.delete(id);
     }
   };
 
   return {
-    /** Whether `reply` is being taken back or moved now. */
+    /** Whether `reply` is being taken back or moved now, also as an earlier one that goes along. */
     leaving: (reply: string): boolean => running.has(reply),
 
     /**
      * Before `message` is taken back here: every linked computer it went to gives it up, or this throws. Call what it
      * answers when the take-back is refused here after all: the reply then goes to its agents again.
      */
-    before: (message: InboxMessage): Promise<() => void> => alone(message, () => run(store.message(message.id) ?? message)),
+    before: (message: InboxMessage): Promise<() => void> => alone([message], () => run(store.message(message.id) ?? message)),
 
     /**
      * Before `message`, with the `earlier` ones that go with it, moves off `from`: that session's computer gives them up.
      * Throws when its agent has `message`; `stays`: the earlier ones it has. `done`: after the move, or its refusal here.
      */
     beforeMove: (message: InboxMessage, earlier: readonly InboxMessage[], from: string): Promise<{ stays: ReadonlySet<string>; done: (moved: boolean) => void }> =>
-      alone(message, async () => {
+      alone([message, ...earlier], async () => {
         const all = [message, ...earlier];
         const kept = await Promise.all(all.map((one) => keeps(one, from)));
         if (kept[0]) {
