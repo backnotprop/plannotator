@@ -183,6 +183,9 @@ export class ClaudeSession {
   turns: { id: string; text: string }[] = []
   /** Keep the plugin's turns running until `endTurn` (default: they answer at once). */
   holdPluginTurns = false
+  /** The person's words handed to the engine (`submitPersonsWords`), in order; and those waiting for the running turn's next step. */
+  personsWords: string[] = []
+  private entering: ((result: { drop: string } | undefined) => void)[] = []
   /** Why plugin prompts are dropped now (`stop`), until the person types; null: they go in. */
   inputHeld: string | null = null
   private idleWaiters: ((discarded: boolean) => void)[] = []
@@ -194,6 +197,20 @@ export class ClaudeSession {
     this.mod = mod
     this.inboxTools = inboxTools
     host.onSubmit = (text) => this.pluginTurn(text)
+  }
+
+  /** An engine that takes a person's words into the running turn: they enter at its next step, or as a turn of their own once it ended. */
+  takesPersonsWords(): void {
+    this.host.personsWordsAvailable = async () => true
+    this.host.submitPersonsWords = (text) =>
+      submitOrThrow(async () => {
+        this.personsWords.push(text)
+        if (this.inputHeld !== null) return { drop: this.inputHeld }
+        if (!this.running) return void (await this.startTurn(text))
+        const result = await new Promise<{ drop: string } | undefined>((resolve) => this.entering.push(resolve))
+        if (!result && !this.running) await this.startTurn(text)
+        return result
+      })
   }
 
   /** `session.start`: decide the Inbox connection once (inbox.ts), then make the session's mod. */
@@ -311,6 +328,7 @@ export class ClaudeSession {
   /** A main-loop model request of the running turn goes out (`turn.step`). */
   step(): void {
     if (this.running) this.mod.onMainStep(this.running.id)
+    for (const enter of this.entering.splice(0)) enter(undefined)
   }
 
   /** The running turn completes; `aborted` as the engine reports a turn `$.turn.abort` stopped. */
@@ -322,6 +340,7 @@ export class ClaudeSession {
     const discarded = this.discarding
     this.discarding = false
     for (const wake of this.idleWaiters.splice(0)) wake(discarded)
+    for (const enter of this.entering.splice(0)) enter(aborted ? { drop: STOPPED_DROP_REASON } : undefined)
   }
 
   /**

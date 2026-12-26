@@ -5,7 +5,7 @@ import { join } from "node:path";
 import { Client, StreamableHTTPClientTransport } from "@modelcontextprotocol/client";
 import { INBOX_LINKED_MARKS } from "@plannotator/core/inbox-types";
 import type { TailscaleRunner } from "@plannotator/shared/tailscale";
-import { INBOX_BRIDGE_EVENT_PATH, INBOX_BRIDGE_POLL_PATH, INBOX_OFF_POLL_FIELD, INBOX_TAGS_POLL_FIELD, INBOX_WAKES_META_KEY } from "@plannotator/shared/inbox/connection";
+import { INBOX_BRIDGE_EVENT_PATH, INBOX_BRIDGE_POLL_PATH, INBOX_OFF_POLL_FIELD, INBOX_SEND_NOW_POLL_FIELD, INBOX_TAGS_POLL_FIELD, INBOX_WAKES_META_KEY } from "@plannotator/shared/inbox/connection";
 import { waitFor } from "../../tests/helpers/inbox-world";
 import { dispatchInboxFrame, type InboxEventFrameName } from "../inbox/eventFrames";
 import { deliveriesReadList } from "../inbox/rowDelivery";
@@ -164,6 +164,50 @@ describe("a session on a linked computer: turned off, and a reply its Claude Cod
       expect(existsSync(claim)).toBe(false);
       const commands = ((await (await poll()).json()) as Json).commands as Json[];
       expect(commands.map((one) => one.id)).toEqual([reply()!.id]);
+    } finally {
+      studio.stop();
+      laptop.stop();
+    }
+  }, 120_000);
+
+  test("Send now to a session on the other computer: what the person typed in a window here reaches it as theirs, whichever computer has the thread; a call from no window does not", async () => {
+    const dataStudio = dataDir("studio-own");
+    const studio = await start(dataStudio);
+    const laptop = await start(dataDir("laptop-own"));
+    try {
+      const offered = (await (await fetch(`${at(laptop.port)}/api/inbox/machines/offer`, { method: "POST", headers: { "Content-Type": "application/json" }, body: "{}" })).json()) as Json;
+      expect((await fetch(`${at(studio.port)}/api/inbox/machines/link`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ link: offered.link, address: at(laptop.port), back: at(studio.port) }) })).status).toBe(201);
+      const laptopId = (JSON.parse(readFileSync(join(dataStudio, "inbox", "machines.json"), "utf8")) as Json).links[0].id as string;
+      const project = join(root, "cedar-api");
+      mkdirSync(project, { recursive: true });
+      const author = { kind: "agent" as const, host: "claude-code", session: "ses_own", name: "Claude Code" };
+      const there = laptop.store.sendMessage({ project_id: laptop.store.ensureProject({ name: "cedar-api", root: project }).id, author, subject: "Tea", body: "Two sentences on tea.", wakes: true } as never).message;
+      const here = studio.store.sendMessage({ project_id: studio.store.ensureProject({ name: "cedar-api", root: project }).id, author: { ...author, machine: laptopId }, subject: "Tea here", body: "Two sentences on tea.", wakes: true } as never).message;
+      const poll = async () => ((await (await bridge(laptop, INBOX_BRIDGE_POLL_PATH, { session: "ses_own", host: "claude-code", project_path: project, waitMs: 0, busy: true, [INBOX_SEND_NOW_POLL_FIELD]: true, [INBOX_TAGS_POLL_FIELD]: true })).json()) as Json).commands as Json[];
+      await poll();
+      const far = `/api/inbox/m/${laptopId}`;
+      await waitFor("Laptop's thread on Studio", async () => (await get(studio.port, `${far}/threads/${there.thread_id}`)).thread !== undefined, 15_000);
+      const sentNow = async (base: string, asked: { id: string; thread_id: string }, words: string, window = true) => {
+        const body = { words, seen_through_seq: (await get(studio.port, `${base}/threads/${asked.thread_id}`)).cursor };
+        const path = `${base}/messages/${asked.id}/reply`;
+        const sent = window
+          ? await press(studio.port, path, body)
+          : await fetch(`${at(studio.port)}${path}`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ idempotency_key: `call-${words}`, ...body }) });
+        expect(sent.status, await sent.clone().text()).toBe(200);
+        const id = ((await sent.json()) as Json).reply.id as string;
+        await waitFor("Send now taken", async () => {
+          await poll();
+          // As an open thread's window does: how this computer knows what an agent on the other one can take.
+          await get(studio.port, `${base}/threads/${asked.thread_id}/taggable`);
+          return (await press(studio.port, `${base}/messages/${id}/send-now`, {})).status === 200;
+        }, 20_000);
+        let command: Json | undefined;
+        await waitFor("handed with Send now", async () => (command = (await poll()).find((one) => one.id === id && one.now)) !== undefined, 20_000);
+        return command!;
+      };
+      expect((await sentNow(far, there, "Make it coffee.")).own).toBe("Make it coffee.");
+      expect((await sentNow("/api/inbox", here, "Make it cocoa.")).own).toBe("Make it cocoa.");
+      expect((await sentNow(far, there, "Make it milk.", false)).own).toBeUndefined();
     } finally {
       studio.stop();
       laptop.stop();
