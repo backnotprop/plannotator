@@ -25,6 +25,8 @@ export interface InboxHandover {
   hand(item: InboxMessage, session: string, way: string): boolean;
   asked(items: readonly InboxMessage[], session: string): void;
   giveBack(messageId: string, session: string): void;
+  /** What the session last asked for did not go in and waits again. */
+  letGo(session: string): void;
   holder(message: InboxMessage): InboxHolder | null;
   handedTo(session: string): string[];
   /** Changes to the list's handed state that write no store record. Short Ask holds do not count. */
@@ -85,6 +87,14 @@ export function createInboxHandover(store: InboxHandoverStore, now: () => number
       version++;
       if (left.length > 0) hands.set(messageId, left);
       else hands.delete(messageId);
+    },
+    letGo(session) {
+      for (const [id, list] of hands) {
+        const left = list.filter((h) => h.session !== session || h.until === null);
+        if (left.length === list.length) continue;
+        if (left.length > 0) hands.set(id, left);
+        else hands.delete(id);
+      }
     },
     handedTo(session) {
       const out: string[] = [];

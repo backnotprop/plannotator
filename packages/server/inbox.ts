@@ -6744,6 +6744,10 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
       const posted = typeof body.text === "string" && !!turn?.turnItem && postTurnWords({ store, onChange: () => {} }, { item: turn.turnItem, since: turn.turnAt ?? 0, author: { host, session }, text: body.text }, (line) => process.stderr.write(`${line}\n`));
       return json({ ok: true, posted });
     }
+    if (body.type === "given_back") {
+      store.handover.letGo(session);
+      return json({ ok: true });
+    }
     // An item this session took for a session its conversation continues is recorded for that one, the session
     // the thread knows (`continues`, inbox-continuations.ts).
     // The acknowledgement names those ids again (`continues`), so it lands even after the stand-in changed.

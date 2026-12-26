@@ -68,6 +68,7 @@ export function farWakeStore(store: InboxStore, farWakes: InboxFarWakes, deliver
     giveBack: (id, session) => {
       if (!farOf(id, session)) store.handover.giveBack(id, session);
     },
+    letGo: (session) => store.handover.letGo(session),
     holder: (message) => store.handover.holder(message),
     handedTo: (session) => store.handover.handedTo(session),
     handedVersion: store.handover.handedVersion,
