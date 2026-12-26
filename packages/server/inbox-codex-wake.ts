@@ -56,8 +56,8 @@
  * A session the Inbox launched (packages/server/inbox-launch-codex.ts) is
  * asked first (`deliver`): its host puts the text in as a turn over the
  * `codex app-server` the Inbox runs for it, and it is delivered once Codex
- * shows it in the thread. One Codex holds in memory meanwhile (steered into
- * the running turn, or queued after it) is on record with that turn
+ * shows it in the thread. Until then it is on record (not on boat), with the
+ * turn Codex holds it for in memory once it does (steered into it, or queued after it)
  * (`queued.json` `launched`): an Inbox that ends first gives it back at its
  * next start, and the host sends it once (not again if the thread shows it
  * from that turn on). That
