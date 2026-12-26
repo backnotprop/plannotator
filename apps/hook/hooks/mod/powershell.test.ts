@@ -5,6 +5,7 @@ import { join } from 'node:path'
 import {
   inboxClaimArgv,
   inboxReleaseArgv,
+  inboxTakeOverArgv,
   TRANSCRIPT_CONTINUED_IN_SCRIPT,
   TRANSCRIPT_FORKED_FROM_SCRIPT,
   TRANSCRIPT_HANDED_WATCH_SCRIPT,
@@ -191,6 +192,21 @@ describe.skipIf(!POWERSHELL || !existsSync(POWERSHELL))('the PowerShell twins of
     rmSync(join(claim, 'delivered'))
     run(inboxReleaseArgv(claim, 'me'))
     expect(existsSync(claim)).toBe(false)
+  })
+
+  test("Inbox take over: only while the claim is still the gone process's, never one made since", () => {
+    ps()
+    const claim = join(scratch(), 'claims', 'msg_1')
+    run(inboxClaimArgv(claim, 'gone'))
+    writeFileSync(join(claim, 'in_turn'), '41\nUse tea.')
+    expect(run(inboxTakeOverArgv(claim, '41', '42')).code).toBe(0)
+    expect(run(inboxTakeOverArgv(claim, '41', '43')).code).toBe(3)
+    expect(readFileSync(join(claim, 'in_turn'), 'utf8')).toBe('42\n')
+    expect(run(inboxTakeOverArgv(claim, '42')).code).toBe(0)
+    expect(existsSync(claim)).toBe(false)
+    expect(run(inboxClaimArgv(claim, 'first')).code).toBe(0)
+    expect(run(inboxTakeOverArgv(claim, '42')).code).toBe(3)
+    expect(readFileSync(join(claim, 'by'), 'utf8')).toBe('first')
   })
 
   test('prune: cleaned up or delivered goes; a live or decided one stays until its mode allows', () => {
