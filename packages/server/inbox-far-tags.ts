@@ -40,6 +40,9 @@ export const FAR_AGENT_REPLY_ROUTE = "agent-reply";
 export const FAR_DELIVERED_ROUTE = "far-delivered";
 
 export const farWakeKey = (reply: string, session: string) => `far-wake:${reply}:${session}`;
+/** How long an agent's send, or the answer to replies' wakes, waits for whether a reply wakes it (a slow `codex --version`): then it goes without, as an older computer's. */
+export const FAR_WAKES_WAIT_MS = 300;
+
 /** The reply and the session of a `farWakeKey`; null for any other write's key. */
 export const farWakeOfKey = (key: string): { reply: string; session: string } | null => {
   const [, reply, session] = /^far-wake:([^:]+):(.+)$/s.exec(key) ?? [];
@@ -84,6 +87,8 @@ export interface FarReplyInput {
   name: string | null;
   /** send_message's own arguments, as the agent gave them there (its files as upload ids here). */
   args: Record<string, unknown>;
+  /** Whether its computer can wake it with a reply. Absent: an older computer, which does not say. */
+  wakes?: boolean;
   /** Its computer's pairing makes it the person's assistant (inbox-assistant-relay.ts): the pairing's name. */
   assistant?: { name: string };
 }
@@ -307,6 +312,13 @@ export function createInboxFarTags(deps: FarTagsDeps) {
     return entry?.state === "delivered" && (entry.answer as { had?: boolean } | null)?.had !== true;
   };
 
+  /** Whether `session`'s computer can wake it for `reply`, as it said when it took the wake; null when it did not say. */
+  const wakesThere = (reply: string, session: string): boolean | null => {
+    const entry = deps.heldWrite(farWakeKey(reply, session));
+    const said = entry?.state === "delivered" ? (entry.answer as { wakes?: unknown } | null)?.wakes : null;
+    return typeof said === "boolean" ? said : null;
+  };
+
   /** A person's message was written here: every far session of its thread that it (or anything still owed) is for is sent its wake. */
   const onPersonMessage = (record: InboxMessage) => {
     // An agent's words in a ghost thread go to its far members as a person's do (Swarm, store.ts `isGhostSay`).
@@ -387,7 +399,7 @@ export function createInboxFarTags(deps: FarTagsDeps) {
     // Only from a paired cloud session of the assistant's kind: any other sender's claim is dropped, an ordinary send.
     const claimed = body.assistant && typeof body.assistant === "object" ? shortText((body.assistant as { name?: unknown }).name, 60) : null;
     const assistant = claimed && isInboxCloudSession(body.session) && sender === INBOX_CLOUD_HOSTS["chatgpt-dot"] ? claimed : null;
-    return deps.sendAs({ machine, machine_name: deps.nameOf(machine), session: body.session as string, host: sender, name: shortText(body.name, 80), args, ...(assistant ? { assistant: { name: assistant } } : {}) });
+    return deps.sendAs({ machine, machine_name: deps.nameOf(machine), session: body.session as string, host: sender, name: shortText(body.name, 80), args, ...(typeof body.wakes === "boolean" ? { wakes: body.wakes } : {}), ...(assistant ? { assistant: { name: assistant } } : {}) });
   };
 
   /** `POST far-delivered` from `machine`: its session took the wake of `reply_id`, that `message_id` is in its running turn, not read yet, or no longer (`handed`), that it will never deliver it, or will after all (`stuck`), what `message_id` waits on in T3 Code there (`t3_wait`), or the turn it asked `message_id` in ended (`turn_ended`). */
@@ -498,7 +510,7 @@ export function createInboxFarTags(deps: FarTagsDeps) {
       .sort()
       .join(";");
 
-  return { rows, prepare, targets, onPersonMessage, withdrawn, agentReply, delivered, stuck, movedOff, self, lists, connectionOf, hostOf, liveSignature };
+  return { rows, prepare, targets, onPersonMessage, withdrawn, wakesThere, agentReply, delivered, stuck, movedOff, self, lists, connectionOf, hostOf, liveSignature };
 }
 
 export type InboxFarTags = ReturnType<typeof createInboxFarTags>;

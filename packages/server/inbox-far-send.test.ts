@@ -76,6 +76,14 @@ describe("a far agent's send_message on the thread's computer", () => {
     expect(w.store.thread(w.asked.thread_id)!.messages).toHaveLength(2);
   });
 
+  test("whether a reply wakes it is what its computer says; an older one does not say, and it does", async () => {
+    const w = studio();
+    const wakesOf = async (key: string, extra: Partial<FarReplyInput>) => w.store.message(String((await w.send({ body: `Done ${key}.`, reply_to: w.asked.id, idempotency_key: key }, extra)).structured.message_id))!.wakes === true;
+    expect(await wakesOf("says-no", { wakes: false })).toBe(false);
+    expect(await wakesOf("says-yes", { wakes: true })).toBe(true);
+    expect(await wakesOf("older", {})).toBe(true);
+  });
+
   test("the session and computer are the ones its computer's token named, whatever its arguments say", async () => {
     const w = studio();
     const sent = await w.send({ body: "Done.", reply_to: w.asked.id, idempotency_key: "far-2", agent_session: "ses_owner", agent_host: "pi", agent_name: "Owner" });
