@@ -22,7 +22,7 @@ import { noteReviews } from '../contextNotes/model';
 import { INBOX_PERMISSION_FULL, isInboxPermissionSession } from '@plannotator/core/inbox-permission';
 import { inboxLaunchedSession } from '@plannotator/core/inbox-run-line';
 import { ThreadTagLine } from './ThreadTagLine';
-import { INBOX_ASSISTANT_WAITING_HOST, INBOX_UPLOAD_MAX_BYTES, inboxActionInDraft, inboxActionPersonMark, inboxLaunchInOrca, inboxLaunchInRex, inboxLaunchInT3, inboxLaunchRexUnstoppable, inboxLaunchStops, inboxPersonAnsweredSince, inboxSessionlessSend, inboxTagsOnly, isInboxAssistantRelay, isInboxNote, isInboxT3WaitReason, type InboxAnnotationRecord, type InboxAttachmentState, type InboxDraftFile, type InboxMessageWire, type InboxQuestion, type InboxReplyDraft, type InboxReplyDraftTag, type InboxThread, type InboxUpload, isAgentAuthor, isPersonAuthor } from '@plannotator/core/inbox-types';
+import { INBOX_ASSISTANT_WAITING_HOST, INBOX_UPLOAD_MAX_BYTES, inboxActionInDraft, inboxActionPersonMark, inboxLaunchInOrca, inboxLaunchInRex, inboxLaunchInT3, inboxLaunchRexUnstoppable, inboxLaunchStops, inboxPersonAnsweredSince, inboxSessionlessSend, inboxTagsOnly, isInboxAssistantRelay, isInboxNote, inboxT3WaitOf, type InboxAnnotationRecord, type InboxAttachmentState, type InboxDraftFile, type InboxMessageWire, type InboxQuestion, type InboxReplyDraft, type InboxReplyDraftTag, type InboxThread, type InboxUpload, isAgentAuthor, isPersonAuthor } from '@plannotator/core/inbox-types';
 import type { QuestionAnswer } from '@plannotator/core/question-block';
 import { replySendTags, useSeenTags } from '../thread/sendTags';
 import { parseInboxQuestionBlocks } from '@plannotator/core/inbox-questions';
@@ -103,9 +103,10 @@ import { isInboxCloudHost } from '@plannotator/core/inbox-cloud';
 import { PermissionCard } from './PermissionCard';
 import { copyTextToClipboard } from '@plannotator/ui/utils/clipboard';
 import { threadLink } from '../rowMenu';
-import { ArmScope, createMessageArms } from '../messageArming';
+import { ArmScope, useMessageArms } from '../messageArming';
 import { usePassedNew, useReturnPlace, useWatchNew } from '../thread/pillWatch';
 import { ReplyDraftStamp, ReplyWriting, useDraftLine } from './reply/ReplyDraftStatus';
+import { useScreenReport } from '../thread/useScreenReport';
 import { useReloadFlush } from '../thread/reloadFlush';
 import { VoiceRecoveryActions } from '../thread/VoiceRecoveryActions';
 import { LATE_VOICE_MISSED, useLateVoiceMiss } from '../lateVoice';
@@ -265,7 +266,7 @@ import { answersItself, replyKeysToRenew, routeReplyContents, routeSendAnnotatio
 import { carriedFile, FilePanePending, fileNamedIn, inFileHost } from '../thread/filePending';
 import { FOLD_STEP, isSuperseded, NO_ANNOTATIONS, NO_IDS, NO_OUTBOX, NO_SENT_ANSWERS, askingSessionOf, emptyAnswerFor, inView, isOtherAgent, isScriptPost, moveMessageFocus, newBelow, otherSendSessions, reducedMotion, replyKeyOf, reviewOutcomesOf, SCRIPT_AUTHOR_NAME, spanWords, stillHidden, threadAskerName, topVisibleMessage, type FoldState } from '../thread/helpers';
 import { ThreadTickRail } from '../parts/ThreadTickRail';
-import { drawnMessages, isPermissionPrompt, permissionAnswerReplies, withoutUndrawnNotes } from '../thread/drawnMessages';
+import { drawnMessages, isPermissionPrompt, permissionAnswerReplies, withoutUndrawnNotes } from '../thread/drawnMessages'; import { promptsAsCards, useWithoutPromptPicks } from '../thread/promptAnswers';
 import { isQuietNote, QuietNote } from '../parts/QuietNote'; import { formerAgents, isOthersPrompt, launchedAtOf } from '../thread/switchNotes';
 import { NO_SKILLS_HINT_MS, SHOW_NEW_MESSAGE_BUTTON, THREAD_GONE_TEXT, useCanvasReply, type SendOptions } from '../thread/replyBox';
 import { useSideCommand } from '../ask/sideCommand';
@@ -299,7 +300,7 @@ export function ThreadPane({ coordinatorChat = false, showSubagents, fileHost, f
   if (keptRead.current?.read !== threadRead || keptRead.current.saves !== savesLanded.current) {
     keptRead.current = { read: threadRead, saves: savesLanded.current, thread: keepSavedQuestions(withoutUndrawnNotes(threadRead), savedQuestions.current) };
   }
-  const thread = keptRead.current.thread;
+  const thread = useWithoutPromptPicks(keptRead.current.thread, runLine !== undefined);
   // "Open in" (OpenIn.tsx): apps on this computer; a new tab only through the tailnet or on a phone.
   const openIn: OpenInSurface | undefined = phone || remote === true ? 'tab' : remote === null ? undefined : 'apps';
   // The person answered since a list (a reply or a 👍): that list no longer waits, by the row's rule (`steps_waiting`).
@@ -317,7 +318,7 @@ export function ThreadPane({ coordinatorChat = false, showSubagents, fileHost, f
   // Thread steps (approval "inbox-thread-steps"): the lists with steps, newest first; none while the switch is off.
   const stepLists = useStepsAfterStop(useThreadSteps(thread.thread_id, threadSteps?.on ?? false, threadSteps?.subscribe ?? null, undefined, parked), !coordinatorChat && runLine?.state === 'stopped' ? inboxLaunchedSession(launchedAt) : null);
   // Launch is on for this thread (a launched thread whose read carries a run line).
-  const launchOn = !!launched && runLine !== undefined, promptsOn = launchOn || (!launched && otherPrompts.size > 0);
+  const launchOn = !!launched && runLine !== undefined, promptsOn = promptsAsCards({ launchedAt, otherPrompts }, runLine !== undefined);
   const [confirmDelete, setConfirmDelete] = useState(false);
   const [launchError, setLaunchError] = useState<string | null>(null);
   const htmlArmed = useThreadArmed(thread.thread_id);
@@ -682,8 +683,7 @@ export function ThreadPane({ coordinatorChat = false, showSubagents, fileHost, f
   }
   const snoozeBackWords = snoozeBack ? `Back from snooze · ${inboxSnoozeWhen(snoozeBack)}` : '';
   // A long thread's far messages draw their tooltips and menus plain until they come near the view (messageArming.tsx).
-  const [arms] = useState(createMessageArms);
-  useEffect(() => () => arms.disconnect(), [arms]);
+  const { arms, drawAway } = useMessageArms();
   const [foldState, setFoldState] = useState<FoldState | null>(null);
   let fold = foldState && completeFold(foldState, thread);
   if (fold !== foldState) setFoldState(fold);
@@ -836,7 +836,7 @@ export function ThreadPane({ coordinatorChat = false, showSubagents, fileHost, f
   /** Open a message that is folded or hidden in the middle fold; true when it was. */
   const history = useRef<ChatHistory>(null);
   const unfold = useCallback((messageId: string): boolean => {
-    const showing = openAll.openNow(messageId) || (history.current?.reveal(messageId) ?? false);
+    const showing = [arms.back(messageId), openAll.openNow(messageId), history.current?.reveal(messageId) ?? false].includes(true);
     const current = foldRef.current;
     const run = current.hidden.findIndex((ids, index) => stillHidden(ids, current.shown[index]).includes(messageId));
     if (!current.folded.has(messageId) && run < 0) return showing;
@@ -861,7 +861,7 @@ export function ThreadPane({ coordinatorChat = false, showSubagents, fileHost, f
   /** The card the open file brings into view (its record key), once per ask. */
   const [fileQuestionFocus, setFileQuestionFocus] = useState<{ key: string; seq: number } | null>(null);
 
-  const returnPlace = useReturnPlace(thread.thread_id, bodyRef, threadRef);
+  const returnPlace = useReturnPlace(thread.thread_id, bodyRef, threadRef, drawAway);
   const questionsOnly = useQuestionsOnly(thread.thread_id, thread.messages, questionsExtra);
   /** Scroll to a card or a message, focus it, and ring it briefly; a folded message opens first. */
   const passedJump = useRef(questionsExtra?.jump);
@@ -1325,7 +1325,7 @@ export function ThreadPane({ coordinatorChat = false, showSubagents, fileHost, f
       saveRecord((await inboxApi.saveMessageAnnotation(messageId, annotation)).annotation);
       return true;
     }
-    const refused = await saveMessageComment(thread.thread_id, message, annotation, records.some((r) => r.id === annotation.id));
+    const refused = await saveMessageComment(thread.thread_id, message, annotation, records.find((r) => r.id === annotation.id)?.updated_at ?? null);
     if (!refused) return true;
     // Offer Update when a linked Inbox predates message deletions (approval "inbox-toolbar-delete").
     const home = machineOf(messageId) ?? machineOf(thread.thread_id);
@@ -1653,9 +1653,6 @@ export function ThreadPane({ coordinatorChat = false, showSubagents, fileHost, f
   );
   // On a phone the pill sits in the foot and covers none of the thread.
   useSeenOnSight({ bodyRef, element: arms.element, candidates, covered: covered || fileCovers || artifactsOn || questionsOnly.on, pill: chrome.pill && !phone, onSeen: sawOne });
-  // The thread on screen, for notifications: a question in it raises nothing while it is visible.
-  const screenRef = useRef(onScreenChange);
-  screenRef.current = onScreenChange;
   // The Artifacts view in the messages' place covers them: none of the thread's keys act under it.
   const paneCovered = covered || fileCovers || artifactsOn;
   showingRef.current = !paneCovered;
@@ -1663,10 +1660,10 @@ export function ThreadPane({ coordinatorChat = false, showSubagents, fileHost, f
   useEffect(() => {
     if (paneCovered) coverVoice(voice.session);
   }, [paneCovered, voice.session]);
-  useEffect(() => {
-    screenRef.current?.({ threadId: thread.thread_id, covered: paneCovered });
-  }, [thread.thread_id, paneCovered]);
-  useEffect(() => () => screenRef.current?.(null), []);
+  const reportArrivals = useScreenReport({
+    threadId: thread.thread_id, covered: paneCovered, messagesHidden: questionsOnly.on, onChange: onScreenChange,
+    body: () => bodyRef.current, articleOf, atEnd: () => stillAtEnd(bodyRef.current, endRef.current),
+  });
 
   // The Artifacts view: opening it moves focus to its heading, leaving it returns focus to the Artifacts
   // button (the messages keep the scroll they had: keptScroll.ts). Only on a change in this
@@ -1857,6 +1854,7 @@ export function ThreadPane({ coordinatorChat = false, showSubagents, fileHost, f
     const added = thread.messages.filter((m) => m.author.kind === 'agent' && !before.ids.has(m.id));
     if (added.length === 0) return;
     const first = added[0]!;
+    reportArrivals(added, atEndBefore);
     // Its questions come in records of their own, which can be drawn after it: its text says at once that it asks.
     const asks = added.some((m) => (m.questions ? m.questions.some((q) => q.state === 'open') : parseInboxQuestionBlocks(m.body).length > 0));
     announce(
@@ -1971,6 +1969,7 @@ export function ThreadPane({ coordinatorChat = false, showSubagents, fileHost, f
     const divider = target === first ? body.querySelector<HTMLElement>('[data-new-divider]') : null;
     returnPlace.forget();
     stopHold();
+    drawAway(target.dataset.messageArticle!);
     (divider ?? target).scrollIntoView?.({ block: 'start', behavior: reducedMotion() ? 'auto' : 'smooth' });
     target.querySelector<HTMLElement>('[data-fold-head]')?.focus({ preventScroll: true });
   }, [passedIds, returnPlace.forget]);
@@ -2021,7 +2020,7 @@ export function ThreadPane({ coordinatorChat = false, showSubagents, fileHost, f
     const origin = keyOrigin(event);
     return origin === 'thread' || (INBOX_SHORTCUT_EXTRAS.readFromList && !file && (origin === 'row' || origin === 'list'));
   };
-  const moveMessage = (step: 1 | -1) => moveMessageFocus(bodyRef.current, step);
+  const moveMessage = (step: 1 | -1) => moveMessageFocus(bodyRef.current, step, drawAway);
   /** The Reply button's path, from a key: from a file in full screen, back beside the thread first (the strip's Write a reply). */
   const replyByKey = () => {
     // From a file in full screen, back beside the thread first, even with the box open (the composer opens it behind the file).
@@ -3508,7 +3507,7 @@ export function ThreadPane({ coordinatorChat = false, showSubagents, fileHost, f
             name: last.delivery ? toName(last, last.delivery) : last.to ? toName(last, last.to) : (authors.sessionName(lastTo.session) ?? addresseeName(lastTo.host, lastTo.session)),
             deliveredAt: last.delivery?.at ?? (recipientConnection?.polls ? (sent?.checked_at ?? null) : null),
             // A Codex reply whose `codex queue` ran out of time may not have gone: saved, not queued.
-            wakes: !recipientConnection?.polls && !uncertainItem(recipientConnection, last.id),
+            wakes: !recipientConnection?.polls && !uncertainItem(recipientConnection, last.id, last),
             undelivered: undelivered ? { host: authors.sessionName(lastTo.session) ?? addresseeName(lastTo.host, lastTo.session), ...(lastTo.host === INBOX_ASSISTANT_WAITING_HOST ? { assistant: true } : {}) } : null,
             ...lineInputs,
           })
@@ -3517,7 +3516,7 @@ export function ThreadPane({ coordinatorChat = false, showSubagents, fileHost, f
             // A reply that tags agents: the owner's own delivery, never another recipient's.
             deliveredAt: lastTags.length > 0 ? (last.delivery?.at ?? sent?.recipients?.find((r) => r.owner)?.delivered_at ?? null) : (sent?.checked_at ?? null),
             readBy: sent?.read_by ? hostName(sent.read_by) : null,
-            wakes: (wakingSession !== null || (askedSession !== null && recipientConnection != null)) && !uncertainItem(recipientConnection, last.id),
+            wakes: (wakingSession !== null || (askedSession !== null && recipientConnection != null)) && !uncertainItem(recipientConnection, last.id, last),
             askerEnded: wordsEnded && wordsAsking && !(repliedTo && inboxSessionlessSend(repliedTo)) ? { name: wordsAsking.name } : null, // never for a reply to a script's post
             ...lineInputs,
           });
@@ -3532,10 +3531,8 @@ export function ThreadPane({ coordinatorChat = false, showSubagents, fileHost, f
       ? { state: 'queued', text: `Goes to ${handoffName(last)} once the Undo window ends.` }
       : waitTogether(deliveredNow && { ...deliveredNow, text: withLeftBehind(last.idempotency_key, deliveredNow.text) }, waitingAlso, recipientConnection);
   // A reply the T3 wake cannot put in (its thread's machine says why): one line with the fix, until it is delivered.
-  const t3Wait =
-    delivered && !last.delivery && !last.taken_back_at && isInboxT3WaitReason(last.t3_wait) && (delivered.state === 'saved' || delivered.state === 'queued') && !handedItem(recipientConnection, last.id)
-      ? last.t3_wait
-      : null;
+  const t3Waits = delivered && !last.delivery && !last.taken_back_at && (delivered.state === 'saved' || delivered.state === 'queued') ? inboxT3WaitOf(last) : null;
+  const t3Wait = t3Waits === 'queued' || !handedItem(recipientConnection, last.id) ? t3Waits : null;
   // No Send now because that session runs an older plugin than a restart loads (the "Steps" line,
   // owner approval "restart-warning"): only while the reply waits for a working session.
   const restart = delivered?.state === 'queued' && !last.deliver_now_at ? restartNote(recipientConnection) : null;
@@ -4950,7 +4947,7 @@ export function ThreadPane({ coordinatorChat = false, showSubagents, fileHost, f
               tabIndex={-1}
               ref={arms.ref(message.id)}
             >
-              <ArmScope arms={arms} id={message.id}>
+              <ArmScope arms={arms} id={message.id} rests>
               <MessageView
                 data={{
                   message, coordinatorReply: ownReply,

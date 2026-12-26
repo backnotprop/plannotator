@@ -16,6 +16,7 @@ import { FileName } from './FileName';
 import { TileMenu, type OpenInSurface } from './OpenIn';
 import { Tip } from './Tip';
 import { ReuseButton } from '../reuse';
+import { useShownMedia } from '../data/machineBack';
 import { fileMarkLine, markOfFile, useThreadMarks, type ThreadArtifactMark } from '../data/artifactMarks';
 import { endAboveView, keepEnd, MarkLine, RemovedLine } from './FileAway';
 import { smallMedia, useMediaLightbox, type MediaHost } from '../mediaLightbox';
@@ -176,7 +177,6 @@ function GalleryImage({
   pin?: { threadId: string; key: string };
 }) {
   const [natural, setNatural] = useState<{ width: number; height: number } | null>(null);
-  const [failedSrc, setFailedSrc] = useState<string | null>(null);
   const [, redraw] = useReducer((n: number) => n + 1, 0);
   const local = localPictureOf(image);
   const width = natural?.width ?? image.width ?? local?.width ?? 4;
@@ -190,7 +190,8 @@ function GalleryImage({
   // A frame is at most a few hundred pixels wide: a big screenshot loads as a smaller copy (images.ts). A very wide
   // one takes the message's whole width, so its copy is wider.
   const shownSrc = local?.url ?? drawnImageUrl(src, image.width, wide ? WIDE_GALLERY_IMAGE_WIDTH : GALLERY_IMAGE_WIDTH);
-  const failed = failedSrc === shownSrc;
+  const media = useShownMedia(image.id, shownSrc);
+  const failed = media.failed;
   const changed = changedLine(image, true);
   // A changed image keeps its comment count beside the changed line.
   const detail = `${changed ?? sizeLine(image)}${count > 0 ? `, ${plural(count, 'comment')}` : ''}`;
@@ -241,6 +242,7 @@ function GalleryImage({
             src={shownSrc}
             alt=""
             // Already here: drawn with the words, not some frames after them.
+            key={media.key}
             loading={local ? 'eager' : 'lazy'}
             decoding={local ? 'sync' : 'async'}
             draggable={false}
@@ -249,7 +251,7 @@ function GalleryImage({
               if (img.naturalWidth > 0 && img.naturalHeight > 0) setNatural({ width: img.naturalWidth, height: img.naturalHeight });
             }}
             onError={() => {
-              if (!local) return setFailedSrc(shownSrc);
+              if (!local) return media.onError();
               forgetLocalPicture(image);
               setNatural(null);
               redraw();

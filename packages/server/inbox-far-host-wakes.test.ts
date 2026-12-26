@@ -90,6 +90,26 @@ const until = async (done: () => boolean, ms = 3_000) => {
   }
 };
 
+test("a session whose computer is no longer linked is tried here again, a T3 thread never; one on a linked computer is left to it", () => {
+  const w = laptop();
+  const T3 = "thread:project:5b1d2c3e-0f1a-4b2c-8d3e-4f5a6b7c8d9e:7c6d5e4f-3a2b-4c1d-9e0f-1a2b3c4d5e6f";
+  const NEW_ID = `ibx_01JZ${"0".repeat(20)}S2`;
+  const project = w.store.ensureProject({ name: "harbor", root: w.root });
+  const asks = (host: string, session: string, machine: string) =>
+    w.store.sendMessage({ project_id: project.id, author: { kind: "agent", host, session, name: host, machine }, body: "Shall I?", wakes: true }).message;
+  for (const [host, session] of [["codex", THREAD], ["t3", T3]] as const) w.store.sendReply(asks(host, session, STUDIO).id, { words: "Yes.", idempotency_key: host });
+  let linked = new Set([STUDIO]);
+  const { store } = farWakeStore(w.store, w.farWakes, () => {}, undefined, (session) => w.store.sessionComputerGone(session, linked));
+  const tried = () => [...store.pendingRepliesFor(new Set([THREAD, T3]), { tags: true }).keys()];
+  expect(tried()).toEqual([]);
+  linked = new Set();
+  expect(tried()).toEqual([THREAD]);
+  // Linked again under a new id, and heard from: that computer's again.
+  linked = new Set([NEW_ID]);
+  asks("codex", THREAD, NEW_ID);
+  expect(tried()).toEqual([]);
+});
+
 describe("a far tag for a session this Inbox wakes itself", () => {
   test("goes into the Codex thread through codex queue once, and its delivery is told to the thread's computer", async () => {
     const w = laptop();

@@ -7,6 +7,10 @@
  * too narrow for it) starts no poll at all: its effect starts one when it comes back, which reads once.
  */
 
+import { machineOf } from '../inboxUrl';
+import { machineAsleep } from './heard';
+import { onMachineBack } from './machineBack';
+
 /** The tab can be seen (true where there is no document). */
 export const tabShown = (): boolean => typeof document === 'undefined' || document.visibilityState !== 'hidden';
 
@@ -44,5 +48,53 @@ export function pollWhileShown(read: () => void, everyMs: number): () => void {
   return () => {
     stop();
     document.removeEventListener('visibilitychange', visibility);
+  };
+}
+
+const open = new Map<string, Promise<unknown>>();
+
+/** The same question asked while its answer is still on its way waits for that answer. */
+function askOnce<T>(key: string, ask: () => Promise<T>): Promise<T> {
+  const first = open.get(key) as Promise<T> | undefined;
+  if (first) return first;
+  const asked = ask();
+  open.set(key, asked);
+  const over = () => void open.delete(key);
+  asked.then(over, over);
+  return asked;
+}
+
+/**
+ * `pollWhileShown` for a question about one thread (`what` names it), whose answer goes to `take`. A linked computer
+ * that does not answer holds each one for 15 s, and the browser has six connections: so the same one is never on its
+ * way twice, and none starts while that computer is known to be away, but one does the moment it is back. None is
+ * ever ended (that computer's door ends each by itself). This computer's own are asked as ever.
+ */
+export function pollThread<T>(threadId: string, what: string, ask: () => Promise<T>, take: (answer: Promise<T>) => Promise<unknown>, everyMs: number): () => void {
+  const machine = machineOf(threadId);
+  if (!machine) return pollWhileShown(() => void take(ask()), everyMs);
+  let stopped = false;
+  let waiting = false;
+  let again = false;
+  const go = () => {
+    if (stopped || waiting || machineAsleep(machine)) return;
+    waiting = true;
+    const over = () => {
+      waiting = false;
+      if (!again) return;
+      again = false;
+      if (tabShown()) go();
+    };
+    take(askOnce(`${threadId} ${what}`, ask)).then(over, over);
+  };
+  const poll = pollWhileShown(go, everyMs);
+  const back = onMachineBack(machine, () => {
+    again = waiting;
+    if (tabShown()) go();
+  });
+  return () => {
+    stopped = true;
+    poll();
+    back();
   };
 }

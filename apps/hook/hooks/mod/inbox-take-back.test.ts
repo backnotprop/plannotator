@@ -67,7 +67,10 @@ async function world() {
     await until('it to poll', () => session.host.fetches.some((url) => url.includes(INBOX_BRIDGE_POLL_PATH)))
     return session
   }
-  return { reply, takeBack, sendNow, delivered, open }
+  /** Another connection of the session asks for what it is to put in now. */
+  const askedBy = (id: string) =>
+    fetch(`http://127.0.0.1:${server.port}${INBOX_BRIDGE_POLL_PATH}`, { method: 'POST', headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${server.token}` }, body: JSON.stringify({ session: SESSION, host: 'claude-code', waitMs: 0, tags: true, wake_id: id }) })
+  return { reply, takeBack, sendNow, delivered, open, askedBy }
 }
 
 const took = (session: ClaudeSession, words: string) =>
@@ -131,6 +134,28 @@ describe('take back against the Claude Code mod', () => {
       }, 60_000)
     }
   }
+
+  test('a reply that keeps failing before it goes in can be taken back between two tries, not while another process of the session takes it', async () => {
+    const w = await world()
+    const session = await w.open()
+    const run0 = session.host.run
+    let tries = 0
+    session.host.run = async (argv, init) => {
+      if (!argv.some((arg) => arg.includes('/claims/')) || !argv.some((arg) => arg.includes('mkdir "$d"'))) return run0(argv, init)
+      tries += 1
+      throw new Error('refused by a guard')
+    }
+    const id = await w.reply('k-f', 'It keeps failing.')
+    await until('two tries', () => tries >= 2)
+    await w.askedBy('another')
+    const seen = tries
+    await until('two more tries', () => tries >= seen + 2)
+    expect(await w.takeBack(id)).toEqual({ ok: false, by: 'handing' })
+    // The other's own hold ends by itself after 10 s; this session's tries never add to it.
+    await until('taken back', async () => (await w.takeBack(id)).ok, 13_000)
+    await Bun.sleep(1_500)
+    expect(took(session, 'It keeps failing.')).toBe(false)
+  }, 60_000)
 
   test('a busy session: taken back, it never goes in; a second waiting reply is free once the first went in', async () => {
     const w = await world()

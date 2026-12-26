@@ -63,6 +63,8 @@ export interface CommentPopoverState {
   initialText?: string;
   source?: any;
   draftKey: string;
+  /** Another each time a page's box opens: pressed again, the same thing opens it anew and it takes the focus. */
+  opening?: string;
   /** `data-block-id`s of the blocks the pending selection covers, in
    *  document order (a host maps them to source lines for Ask AI). */
   blockIds?: string[];
@@ -912,6 +914,8 @@ const clearMathAnnotationClass = (element: Element) => {
 // --- Hook options & return ---
 
 export interface UseAnnotationHighlighterOptions {
+  /** A comment its host puts back (`reopenComment`) is about to open under this `draftKey`. */
+  onReturning?: (draftKey: string, annotation: Annotation) => void;
   containerRef: RefObject<HTMLElement | null>;
   annotations: Annotation[];
   onAddAnnotation?: (ann: Annotation) => void;
@@ -1068,7 +1072,10 @@ export function useAnnotationHighlighter({
   onRestoreReport,
   onHostDraft,
   commentDraftShelf,
+  onReturning,
 }: UseAnnotationHighlighterOptions): UseAnnotationHighlighterReturn {
+  const onReturningRef = useRef(onReturning);
+  onReturningRef.current = onReturning;
   const highlighterRef = useRef<Highlighter | null>(null);
   const modeRef = useRef<EditorMode>(mode);
   const onAddAnnotationRef = useRef(onAddAnnotation);
@@ -1178,7 +1185,7 @@ export function useAnnotationHighlighter({
   // by the CREATE handler's comment branch while the range is painted), and
   // whether that branch opened it. Requests made before the highlighter
   // exists wait in the queue and run once it does.
-  const reopenTextRef = useRef<string | null>(null);
+  const reopenTextRef = useRef<Annotation | null>(null);
   const reopenOpenedRef = useRef(false);
   const reopenQueueRef = useRef<Array<{ annotation: Annotation; onMissing?: () => void }>>([]);
   const reopenNowRef = useRef<(annotation: Annotation, onMissing?: () => void) => void>(() => {});
@@ -1931,14 +1938,18 @@ export function useAnnotationHighlighter({
             pendingSourceRef.current = source;
             // A comment reopened by its host (`reopenComment`) comes back with its words.
             const reopened = reopenTextRef.current;
-            if (reopened !== null) reopenOpenedRef.current = true;
+            const draftKey = commentDraftTargetKey(source, source.text);
+            if (reopened !== null) {
+              reopenOpenedRef.current = true;
+              onReturningRef.current?.(draftKey, reopened);
+            }
             setCommentPopover({
               anchorEl: doms[0] as HTMLElement,
               contextText: source.text.slice(0, 80),
               selectedText: source.text,
-              ...(reopened !== null ? { initialText: reopened } : {}),
+              ...(reopened !== null ? { initialText: reopened.text ?? '' } : {}),
               source,
-              draftKey: commentDraftTargetKey(source, source.text),
+              draftKey,
               blockIds: selectionBlockIds(highlighter, source),
               ...withStartOffset(selectionSourceOffset(highlighter, source)),
             });
@@ -3084,13 +3095,15 @@ export function useAnnotationHighlighter({
       if (doms.length > 0 && compactText(paintedTextOf(doms)) === compactText(annotation.originalText)) {
         const source = { id, startMeta: annotation.startMeta, endMeta: annotation.endMeta, text: annotation.originalText };
         pendingSourceRef.current = source;
+        const draftKey = commentDraftTargetKey(source, source.text);
+        onReturningRef.current?.(draftKey, annotation);
         setCommentPopover({
           anchorEl: doms[0],
           contextText: source.text.slice(0, 80),
           selectedText: source.text,
           initialText: words,
           source,
-          draftKey: commentDraftTargetKey(source, source.text),
+          draftKey,
           blockIds: selectionBlockIds(highlighter, source),
           ...withStartOffset(selectionSourceOffset(highlighter, source)),
         });
@@ -3105,7 +3118,7 @@ export function useAnnotationHighlighter({
       onMissing?.();
       return;
     }
-    reopenTextRef.current = words;
+    reopenTextRef.current = annotation;
     reopenOpenedRef.current = false;
     try {
       highlightRange(range, 'comment');

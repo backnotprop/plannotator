@@ -16,6 +16,7 @@ import { createRoot } from 'react-dom/client';
 import type { Annotation } from '../../types';
 import { AnnotationType } from '../../types';
 import type { ViewerHandle } from '../Viewer';
+import { commentBoxDrafts, resetCommentDrafts } from '../../utils/commentDraftStore';
 import { BRIDGE_PROTOCOL_VERSION, BRIDGE_SCRIPT } from './bridge-script';
 
 const hasDom = typeof document !== 'undefined';
@@ -28,6 +29,7 @@ afterEach(async () => {
     for (const root of mountedRoots.splice(0)) root.unmount();
   });
   document.body.replaceChildren();
+  resetCommentDrafts();
 });
 
 const anchor = { selector: 'p:nth-of-type(1)', tagName: 'p', text: 'Pinpoint target' };
@@ -44,7 +46,7 @@ const kept: Annotation = {
 };
 
 describe.if(hasDom)('HtmlViewer reopenComment', () => {
-  async function mount(options: { ready?: boolean; readOnly?: boolean; onHostDraft?: (draft: unknown) => void } = {}) {
+  async function mount(options: { ready?: boolean; readOnly?: boolean; onHostDraft?: (draft: unknown) => void; draftScope?: string; page?: string } = {}) {
     const HtmlViewer = htmlViewerModule!.HtmlViewer;
     const host = document.createElement('div');
     document.body.appendChild(host);
@@ -56,7 +58,8 @@ describe.if(hasDom)('HtmlViewer reopenComment', () => {
       root.render(
         <HtmlViewer
           ref={handle}
-          rawHtml="<html><body><p>Pinpoint target</p></body></html>"
+          rawHtml={options.page ?? '<html><body><p>Pinpoint target</p></body></html>'}
+          draftScope={options.draftScope}
           annotations={[]}
           onAddAnnotation={(ann) => added.push(ann)}
           onSelectAnnotation={() => {}}
@@ -105,6 +108,81 @@ describe.if(hasDom)('HtmlViewer reopenComment', () => {
     await fromBridge(selectionFor(restores()[0]!.id));
     expect(composerText()).toBe('Words not saved yet');
     expect(missing).toBe(0);
+  });
+
+  /** Another press: the bridge gives each its own key, and the pointer is never on the same pixel. */
+  let presses = 1;
+  const press = (at: object = anchor) => ({ ...selectionFor(undefined), targetKey: `ht-${++presses}`, anchor: { ...at, point: { x: presses / 100, y: 0.5 } } });
+  const key = (name: string, init: KeyboardEventInit = {}) =>
+    act(async () => {
+      document.querySelector('[data-comment-popover] textarea')!.dispatchEvent(new KeyboardEvent('keydown', { key: name, bubbles: true, cancelable: true, ...init }));
+    });
+  const type = (words: string) =>
+    act(async () => {
+      const box = document.querySelector<HTMLTextAreaElement>('[data-comment-popover] textarea')!;
+      Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value')!.set!.call(box, words);
+      box.dispatchEvent(new Event('input', { bubbles: true }));
+    });
+
+  // Failure to catch: words set aside with Escape that no press on the same thing brings back, or that another thing's does.
+  for (const draftScope of ['inbox-file:a', undefined]) {
+    test(`words closed with Escape are back at the next press on the same element, ${draftScope ? 'in a scope' : 'without one'}, and gone once saved`, async () => {
+      const { added, fromBridge } = await mount({ draftScope });
+      await fromBridge(press());
+      await type('Set aside');
+      await key('Escape');
+      expect(composerText()).toBeUndefined();
+      await fromBridge(press({ ...anchor, selector: 'p:nth-of-type(2)' }));
+      expect(composerText()).toBe('');
+      await key('Escape');
+      await fromBridge(press());
+      expect(composerText()).toBe('Set aside');
+      await key('Enter', { metaKey: true });
+      expect(added.map((one) => one.text)).toEqual(['Set aside']);
+      await fromBridge(press());
+      expect(composerText()).toBe('');
+    });
+  }
+
+  test('the words of one page are not on the same element of another', async () => {
+    const one = await mount();
+    await one.fromBridge(press());
+    await type('On the first page');
+    await key('Escape');
+    const two = await mount({ page: '<html><body><p>Pinpoint target</p><p>More</p></body></html>' });
+    await two.fromBridge(press());
+    expect(composerText()).toBe('');
+  });
+
+  // Failure to catch: the words of either box dropped or written twice when both wait on one element.
+  test('a comment put back joins the words waiting there, once; closed with Escape it is back at the next press', async () => {
+    const { handle, restores, fromBridge } = await mount({ draftScope: 'inbox-file:a' });
+    await fromBridge(press());
+    await type('Waiting');
+    await key('Escape');
+    for (const _ of [1, 2]) {
+      handle.current!.reopenComment!(kept);
+      await fromBridge(selectionFor(restores().at(-1)!.id));
+      expect(composerText()).toBe('Waiting\n\nWords not saved yet');
+      await key('Escape');
+    }
+    await fromBridge(press());
+    expect(composerText()).toBe('Waiting\n\nWords not saved yet');
+    await type('');
+    await key('Escape');
+    await fromBridge(press());
+    expect(composerText()).toBe('');
+  });
+
+  test('words kept under a key of one press or one reopening, from before, are back', async () => {
+    const old = (at: string, text: string) => commentBoxDrafts.set(`html:inbox-file:a:html-selection:${at}`, { text, images: [] });
+    old('ht-1:Pinpoint target', 'One');
+    old('ht-4:Pinpoint target:reopen:reopen-m1abc-0', 'Two');
+    old('ht-2:Another Pinpoint target', 'Not this');
+    commentBoxDrafts.set('html:inbox-file:b:html-selection:ht-1:Pinpoint target', { text: 'Nor this', images: [] });
+    const { fromBridge } = await mount({ draftScope: 'inbox-file:a' });
+    await fromBridge(press());
+    expect(composerText()).toBe('One\n\nTwo');
   });
 
   // Failure to catch: a text selection's comment (no anchor) not reopening, or opening the toolbar instead.

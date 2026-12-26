@@ -23,7 +23,7 @@ export interface ThreadTakeBackHost {
 }
 
 export function useThreadTakeBack(host: ThreadTakeBackHost) {
-  const takeBack = useTakeBack({ settle: host.settle, reload: host.reload, fill: (draft, late) => host.fill(draft.body, draft.files ?? [], late), compose: host.compose, changed: host.changed, scope: host.scope, typed: host.typed });
+  const takeBack = useTakeBack({ threadId: host.threadId, settle: host.settle, reload: host.reload, fill: (draft, late) => host.fill(draft.body, draft.files ?? [], late), compose: host.compose, changed: host.changed, scope: host.scope, typed: host.typed });
   useEffect(() => takeBack.clear(), [host.threadId]);
   const takeBackOf = (message: InboxMessageWire) =>
     host.allowed && isPersonAuthor(message.author) && takeBackOffered(message, host.messages.length === 1) && !host.lastBlocked(message) ? () => void takeBack.take(message.id, host.nameOf(message)) : null;

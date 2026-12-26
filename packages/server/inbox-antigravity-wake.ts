@@ -59,7 +59,8 @@
  */
 
 import { closeSync, existsSync, fstatSync, mkdirSync, openSync, readdirSync, readFileSync, readSync, rmSync, statSync, writeFileSync } from "node:fs";
-import { isAbsolute, join, win32 } from "node:path";
+import { basename, isAbsolute, join, win32 } from "node:path";
+import { withoutAntigravityEnv } from "@plannotator/ai/providers/ask-ai-env";
 import {
   INBOX_ANTIGRAVITY_DATA_DIRS,
   INBOX_ANTIGRAVITY_HOST,
@@ -78,7 +79,7 @@ import type { AntigravityOpen } from "./inbox-antigravity-open";
 import { antigravityPidAlive, pruneAntigravityLinks } from "@plannotator/shared/inbox/antigravity-links";
 import type { InboxReplyCommand } from "@plannotator/shared/inbox/connection";
 import type { InboxStore } from "@plannotator/shared/inbox/store";
-import { agentHomeAllowed, type AgentEnvironment } from "./inbox-agents";
+import { agentHomeAllowed, type AgentEnvironment, type AgentRunResult } from "./inbox-agents";
 import { codexQueueMessage } from "./inbox-codex-wake";
 import { createAntigravityTitles, type AntigravityNames } from "./inbox-antigravity-title";
 import { ghostTagUnsettled } from "./inbox-wake-claims";
@@ -118,14 +119,16 @@ interface Server {
 type Asked = "found" | "absent" | "refused" | "unreachable";
 
 /** A refusal that sent nothing: no server there, or a token it does not take. */
-const NOT_SENT = /connection refused|ANTIGRAVITY_LS_ADDRESS is not set|Unauthenticated|missing CSRF|invalid CSRF|no such host/i;
-const NOT_FOUND = /NotFound|not_found|trajectory not found/i;
+export const ANTIGRAVITY_NOT_SENT = /connection refused|ANTIGRAVITY_LS_ADDRESS is not set|Unauthenticated|missing CSRF|invalid CSRF|no such host/i;
+export const ANTIGRAVITY_NOT_FOUND = /NotFound|not_found|trajectory not found/i;
 
 /** What `agentapi` printed: its JSON answer, or null. */
-function answerOf(stdout: string): { response?: Record<string, unknown>; error?: unknown } | null {
+export function antigravityAgentApiAnswer(stdout: string): { response?: Record<string, unknown>; error?: unknown } | null {
   try {
     const parsed = JSON.parse(stdout) as unknown;
-    return parsed && typeof parsed === "object" ? (parsed as { response?: Record<string, unknown>; error?: unknown }) : null;
+    return parsed && typeof parsed === "object" && !Array.isArray(parsed)
+      ? (parsed as { response?: Record<string, unknown>; error?: unknown })
+      : null;
   } catch {
     return null;
   }
@@ -167,7 +170,7 @@ export function unwrapWindowsAgentApiShim(
 }
 
 /** The end of a file, as text (at most `max` bytes); null when it cannot be read. */
-function tailOf(path: string, max: number): string | null {
+export function readAntigravityFileTail(path: string, max: number): string | null {
   let fd: number | null = null;
   try {
     fd = openSync(path, "r");
@@ -182,6 +185,145 @@ function tailOf(path: string, max: number): string | null {
   } finally {
     if (fd !== null) closeSync(fd);
   }
+}
+
+/** Default native App language-server locations, used when no product wrote `bin/agentapi`. */
+function defaultAntigravityAppClients(environment: Pick<AgentEnvironment, "platform" | "homeDir" | "env">): string[] {
+  if (process.env.PLANNOTATOR_TEST_SANDBOX) return [];
+  if (environment.platform === "darwin") return [INBOX_ANTIGRAVITY_APP_CLIENT];
+  if (environment.platform === "win32") {
+    const localAppData =
+      Object.entries(environment.env).find(([key, value]) => key.toLowerCase() === "localappdata" && value?.trim())?.[1]?.trim() ||
+      join(environment.homeDir, "AppData", "Local");
+    return [join(localAppData, "Programs", "antigravity", "resources", "bin", "language_server.exe")];
+  }
+  return [];
+}
+
+/**
+ * Locate the `agentapi` argv prefix for an Antigravity installation: optional
+ * `ANTIGRAVITY_AGENTAPI_EXE`, then product `bin/agentapi` shims (unwrapping
+ * Windows `.bat`/`.cmd` wrappers), then `agy` on PATH / `~/.local/bin/agy`,
+ * then the App's `language_server` binary.
+ */
+export function findAntigravityAgentApiClient(
+  environment: Pick<AgentEnvironment, "platform" | "homeDir" | "env" | "which">,
+  options: {
+    product?: InboxAntigravityProduct | null;
+    dataDir?: string;
+    agentApiExe?: string;
+    appClients?: readonly string[];
+    exists?: (path: string) => boolean;
+  } = {},
+): string[] | null {
+  const exists = options.exists ?? existsSync;
+  const homeOk = agentHomeAllowed(environment);
+  const gemini = join(environment.homeDir, ".gemini");
+  const isWinBatch = (path: string) => environment.platform === "win32" && /\.(?:bat|cmd)$/i.test(path);
+
+  if (options.agentApiExe && exists(options.agentApiExe)) {
+    if (isWinBatch(options.agentApiExe)) {
+      const unwrapped = unwrapWindowsAgentApiShim(options.agentApiExe, exists);
+      if (unwrapped) return unwrapped;
+    } else {
+      const base = basename(options.agentApiExe).toLowerCase();
+      return base === "agentapi" || base === "agentapi.exe"
+        ? [options.agentApiExe]
+        : [options.agentApiExe, "agentapi"];
+    }
+  }
+
+  const shims = environment.platform === "win32" ? ["agentapi.exe", "agentapi.cmd", "agentapi.bat"] : ["agentapi"];
+  const productOrder: InboxAntigravityProduct[] = options.product
+    ? [options.product, ...(["cli", "app", "ide"] as const).filter((p) => p !== options.product)]
+    : ["cli", "app", "ide"];
+  const dirs = [
+    ...(options.dataDir ? [options.dataDir] : []),
+    ...(homeOk
+      ? productOrder.map((p) => join(gemini, INBOX_ANTIGRAVITY_DATA_DIRS[p])).filter((d) => d !== options.dataDir)
+      : []),
+  ];
+  let batchFallback: string[] | null = null;
+  for (const dir of dirs) {
+    for (const name of shims) {
+      const path = join(dir, "bin", name);
+      if (!exists(path)) continue;
+      if (environment.platform === "win32") {
+        if (isWinBatch(path)) {
+          const unwrapped = unwrapWindowsAgentApiShim(path, exists);
+          if (unwrapped) return unwrapped;
+          batchFallback ??= [path];
+          continue;
+        }
+        return [path];
+      }
+      return ["/bin/sh", path];
+    }
+  }
+
+  const agy =
+    environment.which("agy") ??
+    (homeOk ? [join(environment.homeDir, ".local", "bin", "agy")].find((path) => exists(path)) ?? null : null);
+  if (agy) {
+    if (isWinBatch(agy)) {
+      const unwrapped = unwrapWindowsAgentApiShim(agy, exists);
+      if (unwrapped) {
+        return unwrapped[unwrapped.length - 1]?.toLowerCase() === "agentapi" ? unwrapped : [...unwrapped, "agentapi"];
+      }
+      batchFallback ??= [agy, "agentapi"];
+    } else {
+      return [agy, "agentapi"];
+    }
+  }
+
+  const apps = options.appClients ?? defaultAntigravityAppClients(environment);
+  const app = apps.find((path) => exists(path));
+  return app ? [app, "agentapi"] : batchFallback;
+}
+
+/**
+ * Run an Antigravity `agentapi` subcommand against a loopback server, passing
+ * the CSRF token only in the child environment. When `stripSessionEnv` is true,
+ * strips inherited `ANTIGRAVITY_*` conversation variables so `send-message` is
+ * never rejected as an invalid/foreign sender conversation.
+ */
+export function runAntigravityAgentApi(
+  environment: Pick<AgentEnvironment, "platform" | "homeDir" | "env" | "which" | "run">,
+  server: { address: string; token: string; product?: InboxAntigravityProduct | null; dataDir?: string; agentApiExe?: string },
+  args: readonly string[],
+  options: {
+    timeoutMs: number;
+    signal?: AbortSignal;
+    appClients?: readonly string[];
+    client?: readonly string[] | null;
+    stripSessionEnv?: boolean;
+  },
+): Promise<AgentRunResult> {
+  const client =
+    options.client !== undefined
+      ? options.client
+      : findAntigravityAgentApiClient(environment, {
+          product: server.product,
+          dataDir: server.dataDir,
+          agentApiExe: server.agentApiExe,
+          appClients: options.appClients,
+        });
+  if (!client) return Promise.resolve({ exitCode: 127, timedOut: false, stdout: "", stderr: "no agentapi client" });
+  const env: Record<string, string> = {};
+  if (options.stripSessionEnv) {
+    for (const [k, v] of Object.entries(withoutAntigravityEnv(environment.env))) {
+      if (v !== undefined) env[k] = v;
+    }
+  }
+  env.ANTIGRAVITY_LS_ADDRESS = server.address;
+  env.ANTIGRAVITY_CSRF_TOKEN = server.token;
+  return environment.run([...client, ...args], {
+    timeoutMs: options.timeoutMs,
+    signal: options.signal,
+    cwd: environment.homeDir,
+    env,
+    ...(options.stripSessionEnv ? { cleanEnv: true } : {}),
+  });
 }
 
 export interface InboxAntigravityWake {
@@ -273,46 +415,14 @@ export function createInboxAntigravityWake(options: {
   const titles = createAntigravityTitles(options.titles);
 
   // ── The client ──
-  const defaultAppClients = (): string[] => {
-    if (process.env.PLANNOTATOR_TEST_SANDBOX) return [];
-    if (environment.platform === "darwin") return [INBOX_ANTIGRAVITY_APP_CLIENT];
-    if (environment.platform === "win32") {
-      const localAppData =
-        Object.entries(environment.env).find(([key, value]) => key.toLowerCase() === "localappdata" && value?.trim())?.[1]?.trim() ||
-        join(environment.homeDir, "AppData", "Local");
-      return [join(localAppData, "Programs", "antigravity", "resources", "bin", "language_server.exe")];
-    }
-    return [];
-  };
-  const clientFor = (product: InboxAntigravityProduct | null): string[] | null => {
-    const shims = environment.platform === "win32" ? ["agentapi.exe", "agentapi.cmd", "agentapi.bat"] : ["agentapi"];
-    const order: InboxAntigravityProduct[] = product ? [product, ...(["cli", "app", "ide"] as const).filter((p) => p !== product)] : ["cli", "app", "ide"];
-    if (homeOk()) {
-      for (const p of order) {
-        for (const name of shims) {
-          const path = join(dataDirOf(p), "bin", name);
-          if (!existsSync(path)) continue;
-          if (environment.platform === "win32") return unwrapWindowsAgentApiShim(path) ?? [path];
-          return ["/bin/sh", path];
-        }
-      }
-    }
-    const agy = environment.which("agy") ?? (homeOk() ? [join(environment.homeDir, ".local", "bin", "agy")].find((path) => existsSync(path)) ?? null : null);
-    if (agy) return [agy, "agentapi"];
-    const apps = options.appClients ?? defaultAppClients();
-    const app = apps.find((path) => existsSync(path));
-    return app ? [app, "agentapi"] : null;
-  };
-  const run = (server: Server, args: readonly string[], timeoutMs: number) => {
-    const client = clientFor(server.product);
-    if (!client) return Promise.resolve({ exitCode: 127, timedOut: false, stdout: "", stderr: "no agentapi client" });
-    return environment.run([...client, ...args], {
+  const clientFor = (product: InboxAntigravityProduct | null): string[] | null =>
+    findAntigravityAgentApiClient(environment, { product, appClients: options.appClients });
+  const run = (server: Server, args: readonly string[], timeoutMs: number) =>
+    runAntigravityAgentApi(environment, server, args, {
       timeoutMs,
       signal: stopping.signal,
-      cwd: environment.homeDir,
-      env: { ANTIGRAVITY_LS_ADDRESS: server.address, ANTIGRAVITY_CSRF_TOKEN: server.token },
+      appClients: options.appClients,
     });
-  };
 
   // ── The servers ──
   const hubs = (product: "app" | "ide"): Server[] => {
@@ -390,11 +500,11 @@ export function createInboxAntigravityWake(options: {
     if (!clientFor(server.product)) return "no_client";
     const said = await run(server, ["get-conversation-metadata", conversation], timeoutMs);
     if (said.timedOut) return "unreachable";
-    const answer = answerOf(said.stdout);
+    const answer = antigravityAgentApiAnswer(said.stdout);
     if (said.exitCode === 0 && answer && !answer.error && answer.response && "conversationMetadata" in answer.response) return "found";
     const words = `${typeof answer?.error === "string" ? answer.error : ""} ${said.stderr}`;
-    if (NOT_FOUND.test(words)) return "absent";
-    if (NOT_SENT.test(words)) return "refused";
+    if (ANTIGRAVITY_NOT_FOUND.test(words)) return "absent";
+    if (ANTIGRAVITY_NOT_SENT.test(words)) return "refused";
     return "unreachable";
   };
   /** The server that holds the conversation now, and whether a hand-over for it was refused (its agy is gone). */
@@ -519,7 +629,7 @@ export function createInboxAntigravityWake(options: {
     for (const p of productsToRead) {
       const logs = join(dataDirOf(p), "brain", session, ".system_generated", "logs");
       for (const file of ["transcript_full.jsonl", "transcript.jsonl"]) {
-        const text = tailOf(join(logs, file), TRANSCRIPT_TAIL_BYTES);
+        const text = readAntigravityFileTail(join(logs, file), TRANSCRIPT_TAIL_BYTES);
         if (text?.includes(`(${itemId})`)) return true;
       }
     }
@@ -624,14 +734,14 @@ export function createInboxAntigravityWake(options: {
     const text = codexQueueMessage(options.commandOf(item, session));
     const said = await run(where.server, ["send-message", session, text], options.sendTimeoutMs ?? INBOX_ANTIGRAVITY_SEND_TIMEOUT_MS);
     inFlight.delete(key);
-    const answer = answerOf(said.stdout);
+    const answer = antigravityAgentApiAnswer(said.stdout);
     if (said.exitCode === 0 && answer && !answer.error && answer.response && "sendMessage" in answer.response) {
       retryAt.delete(key);
       delivered(id, session);
       return "done";
     }
     const words = `${typeof answer?.error === "string" ? answer.error : ""} ${said.stderr}`.split(where.server.token).join("…").trim().slice(0, 300);
-    if (!said.timedOut && !stopping.signal.aborted && NOT_SENT.test(words)) {
+    if (!said.timedOut && !stopping.signal.aborted && ANTIGRAVITY_NOT_SENT.test(words)) {
       // Nothing went: the server is not there or does not take the token now (a new launch). Looked at again later.
       dropClaim(id, session);
       backOff(key, false);
@@ -639,7 +749,7 @@ export function createInboxAntigravityWake(options: {
       sayOnce(`Antigravity did not take a reply for conversation ${session} (${words.replace(/\s+/g, " ")}). Trying again later.`);
       return "waits";
     }
-    if (!said.timedOut && !stopping.signal.aborted && NOT_FOUND.test(words)) {
+    if (!said.timedOut && !stopping.signal.aborted && ANTIGRAVITY_NOT_FOUND.test(words)) {
       dropClaim(id, session);
       dead.add(session);
       found.delete(session);

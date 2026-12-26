@@ -17,7 +17,7 @@ const { InboxList } = (hasDom ? await import('../components/InboxList') : {}) as
 const { SidebarProvider } = (hasDom ? await import('../shell/sidebar') : {}) as typeof import('../shell/sidebar');
 const { listGroups } = await import('../held');
 const { ListFilterEmpty, PriorityViewEmpty, clearedFrom } = (hasDom ? await import('../components/ListFilter') : {}) as typeof import('../components/ListFilter');
-const { LIST_FILTER_COOKIE, NO_LIST_FILTER, resetListFilterForTests, writeListFilter } = await import('../listFilter');
+const { NO_LIST_FILTER, resetListFilterForTests, writeListFilter } = await import('../listFilter');
 const { setStorageBackend, resetStorageBackend } = await import('@plannotator/ui/utils/storage');
 
 const SELF = 'ibx_01ARZ3NDEKTSV4RRFFQ69G5FAV';
@@ -39,6 +39,8 @@ const model = (rows: InboxListRow[], ranking: InboxRankedThread[]): ListModel =>
 };
 
 interface World { latest: ListModel; shown: ListModel; sort: ListSort; marks?: string[]; opened?: string[] }
+/** Priority, turned on in the Inbox list the harness draws. */
+const PRIORITY = { ...NO_LIST_FILTER, priority: true, viewIn: '\n\n\n' };
 let root: ReturnType<typeof createRoot> | null = null;
 let host: HTMLElement | null = null;
 
@@ -70,9 +72,10 @@ const rowIds = () => [...new Set([...host!.querySelectorAll('.ib-lbody [data-thr
 const newCount = () => Number(host!.querySelector('[data-new]')!.getAttribute('data-new'));
 
 beforeEach(() => {
-  const stored = new Map([[LIST_FILTER_COOKIE, JSON.stringify({ priority: true })], ['plannotator-inbox-list-view', 'list']]);
+  const stored = new Map([['plannotator-inbox-list-view', 'list']]);
   setStorageBackend({ getItem: (k) => stored.get(k) ?? null, setItem: (k, v) => void stored.set(k, v), removeItem: (k) => void stored.delete(k) });
   resetListFilterForTests();
+  writeListFilter(PRIORITY);
 });
 afterEach(() => {
   if (hasDom) act(() => root?.unmount());
@@ -98,7 +101,7 @@ describe.skipIf(!hasDom)('the Priority view', () => {
 
   test('a filter that hides every ranked thread says so, and Clear filters brings them back to Priority', () => {
     const world = model([row('wait', 9), row('read', 8, 'quiet', { project: { id: 'prj_other', name: 'other' } })], [ranked('wait')]);
-    act(() => writeListFilter({ ...NO_LIST_FILTER, priority: true, projects: ['prj_other'] }));
+    act(() => writeListFilter({ ...PRIORITY, projects: ['prj_other'] }));
     draw({ latest: world, shown: world, sort: { epoch: 1, keep: null } });
     expect(rowIds()).toEqual([]);
     expect(host!.textContent).not.toContain('Nothing in Priority.');
@@ -112,7 +115,7 @@ describe.skipIf(!hasDom)('the Priority view', () => {
     draw({ latest: world, shown: world, sort: { epoch: 1, keep: null } });
     expect(rowIds()).toEqual([]);
     expect(host!.textContent).toContain('Nothing in Priority.');
-    act(() => writeListFilter({ ...NO_LIST_FILTER, priority: true, projects: ['prj_other'] }));
+    act(() => writeListFilter({ ...PRIORITY, projects: ['prj_other'] }));
     expect(host!.textContent).toContain('Nothing in Priority.');
     act(() => writeListFilter(NO_LIST_FILTER));
     expect(rowIds()).toEqual(['wait', 'holds']);
@@ -131,6 +134,19 @@ describe.skipIf(!hasDom)('the Priority view', () => {
     draw({ latest: world, shown: world, sort: { epoch: 1, keep: null } });
     expect(rowIds()).toEqual(['stopped', 'asks', 'news']);
     expect([...host!.querySelectorAll('[data-priority-reason]')].map((n) => n.textContent)).toEqual(['Stopped·Approve the key?']);
+  });
+
+  test('a thread the person added in another window takes its place at once; one an agent ranked meanwhile waits', () => {
+    const own: InboxRankedThread = { ...ranked('own'), why: null, urgency: null, added: T(0) };
+    const rows = [row('a', 9), row('b', 8), row('own', 7), row('agents', 6)];
+    const shown = model(rows, [ranked('a'), ranked('b')]);
+    draw({ latest: shown, shown, sort: { epoch: 1, keep: null } });
+    draw({ latest: model(rows, [ranked('a'), own, ranked('b')]), shown, sort: { epoch: 1, keep: null } });
+    expect(rowIds()).toEqual(['a', 'own', 'b']);
+    expect(newCount()).toBe(0);
+    draw({ latest: model(rows, [ranked('agents'), ranked('b'), ranked('a'), own]), shown, sort: { epoch: 1, keep: null } });
+    expect(rowIds()).toEqual(['a', 'own', 'b']);
+    expect(newCount()).toBe(1);
   });
 
   test('a thread opened here that an agent ranked since, already read elsewhere, is said to be new', () => {

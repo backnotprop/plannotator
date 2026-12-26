@@ -28,6 +28,9 @@ import { INBOX_REX_RESUME_AFTER_BOOT_MS } from "./inbox-rex-resume";
 import { realProcessTimeout } from "../../tests/helpers/real-process-timeout";
 realProcessTimeout();
 
+/** Above any real process number (Linux ends at 4194304): Stop leaves its own process out, which here is the test runner. */
+const AGENT_PID = 5_000_000;
+
 const restore: (() => void)[] = [];
 afterEach(() => {
   for (const undo of restore.splice(0).reverse()) undo();
@@ -264,10 +267,10 @@ describe("Start in Rex", () => {
     store.recordDelivery(root.id, { host: FAKE, session: "session-r1" });
     // `fake-agent --session session-r1` run by hand from their shell (pid 900) in a pane the Inbox did not open.
     places.set("session-r1", { kind: "rex", session: "session:theirs", block: "block:their-shell" });
-    processes.listing = "  1     0 /sbin/launchd\n  900     1 -zsh\n  4242   900 fake-agent --session session-r1\n";
+    processes.listing = `  1     0 /sbin/launchd\n  900     1 -zsh\n  ${AGENT_PID}   900 fake-agent --session session-r1\n`;
     expect((await launch.runOf(root.thread_id))?.rex?.stops).toBe(true);
     const stopped = (await (await post(id, "stop"))!.json()) as { run: { state: string } };
-    expect(ended).toEqual([4242]);
+    expect(ended).toEqual([AGENT_PID]);
     expect(panes.closed).toEqual([]);
     expect(stopped.run.state).toBe("stopped");
     // Its process not found there: nothing is closed or ended, and the words say where to stop it.
@@ -288,9 +291,9 @@ describe("Start in Rex", () => {
     fake.poll("session-r1", true, clock.now);
     store.recordDelivery(root.id, { host: FAKE, session: "session-r1" });
     panes.closes = "gone";
-    processes.listing = "  1     0 /sbin/launchd\n  5150     1 fake-agent --session session-r1\n";
+    processes.listing = `  1     0 /sbin/launchd\n  ${AGENT_PID}     1 fake-agent --session session-r1\n`;
     const stopped = (await (await post(id, "stop"))!.json()) as { run: { state: string } };
-    expect(ended).toEqual([5150]);
+    expect(ended).toEqual([AGENT_PID]);
     expect(stopped.run.state).toBe("stopped");
     const quiet = setup();
     const second = await quiet.send();
@@ -309,7 +312,7 @@ describe("Start in Rex", () => {
       // Only a wrapper names it (`tmux new 'fake-agent …'`): the agent runs where `ps` cannot tell.
       ["a wrapper only", (w) => (w.processes.listing = "  1     0 /sbin/launchd\n  700   600 tmux new fake-agent --session session-r1\n")],
       // Its process is there but every signal was refused.
-      ["signal refused", (w) => ((w.processes.listing = "  5150     1 fake-agent --session session-r1\n"), (w.kills.ok = false))],
+      ["signal refused", (w) => ((w.processes.listing = `  ${AGENT_PID}     1 fake-agent --session session-r1\n`), (w.kills.ok = false))],
     ];
     for (const [, arrange] of cases) {
       const w = setup();

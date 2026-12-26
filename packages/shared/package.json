@@ -185,6 +185,8 @@
     "./inbox/debug-log": "./inbox/debug-log.ts",
     "./inbox/decided": "./inbox/decided.ts",
     "./inbox/looks": "./inbox/looks.ts",
+    "./inbox/handover": "./inbox/handover.ts",
+    "./inbox/take-back": "./inbox/take-back.ts",
     "./inbox/approvals": "./inbox/approvals.ts",
     "./inbox/decision-data": "./inbox/decision-data.ts",
     "./inbox/decision-export": "./inbox/decision-export.ts",

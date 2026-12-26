@@ -3,8 +3,9 @@ import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync,
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { Client, StreamableHTTPClientTransport } from "@modelcontextprotocol/client";
+import { INBOX_LINKED_MARKS } from "@plannotator/core/inbox-types";
 import type { TailscaleRunner } from "@plannotator/shared/tailscale";
-import { INBOX_BRIDGE_EVENT_PATH, INBOX_BRIDGE_POLL_PATH, INBOX_OFF_POLL_FIELD, INBOX_WAKES_META_KEY } from "@plannotator/shared/inbox/connection";
+import { INBOX_BRIDGE_EVENT_PATH, INBOX_BRIDGE_POLL_PATH, INBOX_OFF_POLL_FIELD, INBOX_SEND_NOW_POLL_FIELD, INBOX_TAGS_POLL_FIELD, INBOX_WAKES_META_KEY } from "@plannotator/shared/inbox/connection";
 import { waitFor } from "../../tests/helpers/inbox-world";
 import { dispatchInboxFrame, type InboxEventFrameName } from "../inbox/eventFrames";
 import { deliveriesReadList } from "../inbox/rowDelivery";
@@ -164,6 +165,110 @@ describe("a session on a linked computer: turned off, and a reply its Claude Cod
       const commands = ((await (await poll()).json()) as Json).commands as Json[];
       expect(commands.map((one) => one.id)).toEqual([reply()!.id]);
     } finally {
+      studio.stop();
+      laptop.stop();
+    }
+  }, 120_000);
+
+  test("Send now to a session on the other computer: what the person typed in a window here reaches it as theirs, whichever computer has the thread; a call from no window does not", async () => {
+    const dataStudio = dataDir("studio-own");
+    const studio = await start(dataStudio);
+    const laptop = await start(dataDir("laptop-own"));
+    try {
+      const offered = (await (await fetch(`${at(laptop.port)}/api/inbox/machines/offer`, { method: "POST", headers: { "Content-Type": "application/json" }, body: "{}" })).json()) as Json;
+      expect((await fetch(`${at(studio.port)}/api/inbox/machines/link`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ link: offered.link, address: at(laptop.port), back: at(studio.port) }) })).status).toBe(201);
+      const laptopId = (JSON.parse(readFileSync(join(dataStudio, "inbox", "machines.json"), "utf8")) as Json).links[0].id as string;
+      const project = join(root, "cedar-api");
+      mkdirSync(project, { recursive: true });
+      const author = { kind: "agent" as const, host: "claude-code", session: "ses_own", name: "Claude Code" };
+      const there = laptop.store.sendMessage({ project_id: laptop.store.ensureProject({ name: "cedar-api", root: project }).id, author, subject: "Tea", body: "Two sentences on tea.", wakes: true } as never).message;
+      const here = studio.store.sendMessage({ project_id: studio.store.ensureProject({ name: "cedar-api", root: project }).id, author: { ...author, machine: laptopId }, subject: "Tea here", body: "Two sentences on tea.", wakes: true } as never).message;
+      const poll = async () => ((await (await bridge(laptop, INBOX_BRIDGE_POLL_PATH, { session: "ses_own", host: "claude-code", project_path: project, waitMs: 0, busy: true, [INBOX_SEND_NOW_POLL_FIELD]: true, [INBOX_TAGS_POLL_FIELD]: true })).json()) as Json).commands as Json[];
+      await poll();
+      const far = `/api/inbox/m/${laptopId}`;
+      await waitFor("Laptop's thread on Studio", async () => (await get(studio.port, `${far}/threads/${there.thread_id}`)).thread !== undefined, 15_000);
+      const sentNow = async (base: string, asked: { id: string; thread_id: string }, words: string, window = true) => {
+        const body = { words, seen_through_seq: (await get(studio.port, `${base}/threads/${asked.thread_id}`)).cursor };
+        const path = `${base}/messages/${asked.id}/reply`;
+        const sent = window
+          ? await press(studio.port, path, body)
+          : await fetch(`${at(studio.port)}${path}`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ idempotency_key: `call-${words}`, ...body }) });
+        expect(sent.status, await sent.clone().text()).toBe(200);
+        const id = ((await sent.json()) as Json).reply.id as string;
+        await waitFor("Send now taken", async () => {
+          await poll();
+          // As an open thread's window does: how this computer knows what an agent on the other one can take.
+          await get(studio.port, `${base}/threads/${asked.thread_id}/taggable`);
+          return (await press(studio.port, `${base}/messages/${id}/send-now`, {})).status === 200;
+        }, 20_000);
+        let command: Json | undefined;
+        await waitFor("handed with Send now", async () => (command = (await poll()).find((one) => one.id === id && one.now)) !== undefined, 20_000);
+        return command!;
+      };
+      expect((await sentNow(far, there, "Make it coffee.")).own).toBe("Make it coffee.");
+      expect((await sentNow("/api/inbox", here, "Make it cocoa.")).own).toBe("Make it cocoa.");
+      expect((await sentNow(far, there, "Make it milk.", false)).own).toBeUndefined();
+    } finally {
+      studio.stop();
+      laptop.stop();
+    }
+  }, 120_000);
+
+  test("a reply in the running turn on the other computer: the thread's computer is told, unless it is too old to keep that; the plugin hears which", async () => {
+    const dataStudio = dataDir("studio-turn");
+    let studio = await start(dataStudio);
+    const laptop = await start(dataDir("laptop-turn"));
+    const marks = INBOX_LINKED_MARKS as unknown as string[];
+    const was = [...marks];
+    try {
+      const offered = (await (await fetch(`${at(laptop.port)}/api/inbox/machines/offer`, { method: "POST", headers: { "Content-Type": "application/json" }, body: "{}" })).json()) as Json;
+      expect((await fetch(`${at(studio.port)}/api/inbox/machines/link`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ link: offered.link, address: at(laptop.port), back: at(studio.port) }) })).status).toBe(201);
+      const laptopId = (JSON.parse(readFileSync(join(dataStudio, "inbox", "machines.json"), "utf8")) as Json).links[0].id as string;
+      const project = join(root, "cedar-turn");
+      mkdirSync(project, { recursive: true });
+      const asked = studio.store.sendMessage({ project_id: studio.store.ensureProject({ name: "cedar-turn", root: project }).id, author: { kind: "agent", host: "claude-code", session: "ses_turn", name: "Claude Code", machine: laptopId }, subject: "Tea", body: "Two sentences on tea.", wakes: true } as never).message;
+      const poll = async () => ((await (await bridge(laptop, INBOX_BRIDGE_POLL_PATH, { session: "ses_turn", host: "claude-code", project_path: project, waitMs: 0, busy: true, [INBOX_TAGS_POLL_FIELD]: true })).json()) as Json).commands as Json[];
+      const intoTurn = async (words: string) => {
+        const seen = (await get(studio.port, `/api/inbox/threads/${asked.thread_id}`)).cursor as number;
+        const sent = await press(studio.port, `/api/inbox/messages/${asked.id}/reply`, { words, seen_through_seq: seen });
+        expect(sent.status).toBe(200);
+        const id = ((await sent.json()) as Json).reply.id as string;
+        await waitFor("handed to the session", async () => (await poll()).some((one) => one.id === id), 20_000);
+        return { id, answer: (await (await bridge(laptop, INBOX_BRIDGE_EVENT_PATH, { session: "ses_turn", host: "claude-code", type: "into_turn", id })).json()) as Json };
+      };
+      const handed = (id: string) => studio.store.handover.holder(studio.store.message(id)!)?.session === "ses_turn";
+      await waitFor("Studio's marks on Laptop", async () => {
+        const read = (await get(laptop.port, "/api/inbox/machines")) as Json;
+        return (read.machines as Json[] | undefined)?.some((one) => (one.marks as string[] | undefined)?.includes("into-turn"));
+      }, 20_000);
+      const told = await intoTurn("Make it coffee.");
+      expect(told.answer).toEqual({ ok: true, handed: true });
+      await waitFor("in the turn on Studio", async () => handed(told.id), 20_000);
+      expect(studio.store.message(told.id)!.delivery ?? null).toBeNull();
+      const takeBack = async (id: string) => (await press(studio.port, `/api/inbox/messages/${id}/take-back`, {})).status;
+
+      const failed = await intoTurn("Make it milk.");
+      await waitFor("in the turn on Studio too", async () => handed(failed.id), 20_000);
+      await bridge(laptop, INBOX_BRIDGE_EVENT_PATH, { session: "ses_turn", host: "claude-code", type: "send_now_failed", id: failed.id });
+      await bridge(laptop, INBOX_BRIDGE_EVENT_PATH, { session: "ses_turn", host: "claude-code", type: "given_back" });
+      await waitFor("waiting again on Studio", async () => !handed(failed.id), 20_000);
+      expect(await takeBack(failed.id)).toBe(200);
+
+      marks.splice(marks.indexOf("into-turn"), 1);
+      await waitFor("Studio's list without the mark", async () => {
+        studio.store.sendMessage({ project_id: asked.project_id, author: asked.author, subject: "Again", body: `Again ${Date.now()}` } as never);
+        await Bun.sleep(500);
+        return !((await get(laptop.port, "/api/inbox/machines")).machines as Json[]).some((one) => (one.marks as string[] | undefined)?.includes("into-turn"));
+      }, 30_000);
+      expect((await intoTurn("Make it cocoa.")).answer).toEqual({ ok: true, handed: false });
+
+      // Studio's Inbox restarts while the turn goes on.
+      studio.stop();
+      studio = await start(dataStudio);
+      expect(handed(told.id)).toBe(true);
+      expect(await takeBack(told.id)).toBe(409);
+    } finally {
+      marks.splice(0, marks.length, ...was);
       studio.stop();
       laptop.stop();
     }

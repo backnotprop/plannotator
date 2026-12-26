@@ -149,7 +149,7 @@ import { paneThread } from './panes/model';
 import { ThreadPanes, paneRoute } from './panes/ThreadPanes';
 import { BesideContext, besideOf, splitViewOn } from './panes/beside';
 import { useSidebarHold } from './panes/sidebarHold';
-import { createPanesOnScreen } from './panes/onScreen';
+import { usePanesOnScreen } from './panes/usePanesOnScreen';
 import { usePaneOpening, usePaneReads, useShownReads } from './panes/usePaneOpens';
 import { useCoordinatorPane } from './panes/coordinatorPane';
 import { useRoutePanes } from './panes/useRoutePanes';
@@ -211,6 +211,7 @@ import { focusFirst, focusWhenDrawn, landFocusAfterTour, type FocusTarget } from
 import { projectWrites } from './projectWrites';
 import { priorityWrites } from './priorityWrites';
 import { snoozeWrites } from './snoozeWrites';
+import { bringsBack } from './broughtBack';
 import { agentWrites, type AgentDeleteAsk } from './agentWrites';
 import { archiveWrites } from './archiveWrites';
 import { archiveLeave, keepLeft, leftOnBack } from './archiveLeave';
@@ -640,7 +641,7 @@ function Inbox() {
   /** The thread whose reply box opens once it is on screen (the warning toast's Reply). */
   const [replyFor, setReplyFor] = useState<string | null>(null);
   /** Each pane's thread on screen and whether anything covers it (panes/onScreen.ts). */
-  const [panesOnScreen] = useState(createPanesOnScreen);
+  const { panesOnScreen, shown: paneShown } = usePanesOnScreen(() => routeRef.current.thread);
   const [openThreadCovered, setOpenThreadCovered] = useState(false);
   const { refresh: readAccounts } = useOverview();
   const notifications = useInboxNotifications({
@@ -649,8 +650,7 @@ function Inbox() {
     // Agent news rings the doorbell by its rules and the person's choice (sound.ts); notices it rang for are silent.
     onAgentNews: sound.arrived,
     otherTabInFront: () => sound.otherTabInFront(),
-    // A question in the thread the person has open and visible raises nothing (the tab in front is notify.ts's check).
-    threadOnScreen: (threadId) => panesOnScreen.shows(threadId) && routeRef.current.thread === threadId,
+    ...paneShown,
     onSettings: (next) => setSettings((current) => (current ? { ...current, notifications: next } : current)),
     // A notification click adopts the current list even if a thread is already open (settle.ts).
     openThread: (threadId) => {
@@ -2795,11 +2795,10 @@ function Inbox() {
 
   const acknowledge = async (threadId: string, messageId: string, on: boolean, agent: string, reaction?: InboxReaction | null, was?: InboxReaction | null) => {
     try {
-      await inboxApi.ack(messageId, on, reaction);
+      await (on ? inboxApi.ack(messageId, on, reaction) : bringsBack(threadId, inboxApi.ack(messageId, on, reaction)));
     } catch (cause) {
       showToast(ackErrorToast(cause, messageId));
-      await afterWrite();
-      return;
+      return void (await afterWrite());
     }
     await afterWrite([threadId]);
     if (!on) {

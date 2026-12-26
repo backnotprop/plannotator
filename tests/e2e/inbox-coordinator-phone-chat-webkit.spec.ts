@@ -142,17 +142,19 @@ for (const width of [390, 430]) {
         const at = (await fold.boundingBox())!;
         await page.evaluate(() => {
           const under = [...document.querySelectorAll<HTMLElement>('.ib-pbody [data-message-article]')].find((a) => a.getBoundingClientRect().top >= document.querySelector('[data-middle-fold]')!.getBoundingClientRect().bottom - 1)!;
-          const w = window as unknown as { __tops: number[]; __under: HTMLElement; __stop: boolean };
-          w.__under = under; w.__tops = [Math.round(under.getBoundingClientRect().top)]; w.__stop = false;
+          const w = window as unknown as { __tops: number[]; __under: HTMLElement };
+          // This step's own list: a sampler of the step before, ended a frame late, never writes in it.
+          const tops = [Math.round(under.getBoundingClientRect().top)];
+          w.__under = under; w.__tops = tops;
           // After the frame is drawn, not in its callback: what is put back in between (a resize observer) is never seen.
           const drawn = new MessageChannel();
-          drawn.port1.onmessage = () => { const top = Math.round(under.getBoundingClientRect().top); if (w.__tops.at(-1) !== top) w.__tops.push(top); if (!w.__stop) requestAnimationFrame(look); };
+          drawn.port1.onmessage = () => { const top = Math.round(under.getBoundingClientRect().top); if (w.__tops !== tops) return; if (tops.at(-1) !== top) tops.push(top); requestAnimationFrame(look); };
           const look = () => drawn.port2.postMessage(0);
           requestAnimationFrame(look);
         });
         await page.touchscreen.tap(at.x + at.width / 2, at.y + at.height / 2);
         await page.waitForTimeout(2_000);
-        const tops = await page.evaluate(() => { const w = window as unknown as { __tops: number[]; __stop: boolean; __under: HTMLElement }; w.__stop = true; return w.__under.isConnected ? w.__tops : ['gone']; });
+        const tops = await page.evaluate(() => { const w = window as unknown as { __tops: number[]; __under: HTMLElement }; const tops = w.__tops; w.__tops = []; return w.__under.isConnected ? tops : ['gone']; });
         console.log(`SHOW EARLIER ${width} step ${step}: ${JSON.stringify(tops)}`);
         for (const top of tops) expect.soft(Math.abs(Number(top) - Number(tops[0])), `step ${step}: the message under the fold, frame by frame: ${tops.join(', ')}`).toBeLessThanOrEqual(2);
       }
