@@ -17,6 +17,7 @@ export interface T3ReachableEntry {
 
 export type T3ReachableStore = Pick<
   InboxStore,
+  | "sessionMachine"
   | "subscribe"
   | "agentSessionsOfHost"
   | "lastThreadsBySession"
