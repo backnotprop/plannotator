@@ -60,6 +60,7 @@ export interface SwarmAsk {
   for?: string;
   text?: string;
   to?: string;
+  no_recent?: boolean;
   by?: { host?: string; session?: string; name?: string };
 }
 
@@ -92,7 +93,7 @@ export interface SwarmRouteContext {
   serverSession?: string;
 }
 
-const ASK_FIELDS = ["action", "thread", "as", "for", "text", "to", "by"];
+const ASK_FIELDS = ["action", "thread", "as", "for", "text", "to", "no_recent", "by"];
 const STATUS: Record<string, number> = { validation_error: 422, thread_not_found: 404, not_a_swarm: 409, swarm_off: 409, not_in_swarm: 409, several_swarms: 409, name_taken: 409, member_not_found: 404, not_your_session: 403, removed_from_swarm: 409, session_not_live: 409, tag_needs_update: 409, too_few_agents: 409 };
 
 /** The command's ask, checked: an unknown field or action is refused. */
@@ -106,6 +107,10 @@ export function swarmAskOf(body: Record<string, unknown>): SwarmAsk {
     if (value === undefined || value === null) continue;
     if (typeof value !== "string") throw new InboxError("validation_error", `${field}: a string.`);
     out[field] = value;
+  }
+  if (body.no_recent !== undefined) {
+    if (out.action !== "join" || typeof body.no_recent !== "boolean") throw new InboxError("validation_error", "no_recent: a boolean for join only.");
+    out.no_recent = body.no_recent;
   }
   const by = body.by && typeof body.by === "object" && !Array.isArray(body.by) ? (body.by as Record<string, unknown>) : null;
   if (by) out.by = { host: typeof by.host === "string" ? by.host : undefined, session: typeof by.session === "string" ? by.session : undefined, name: typeof by.name === "string" ? by.name : undefined };
@@ -135,7 +140,7 @@ export function swarmAgentAnswer(ctx: SwarmRouteContext, ask: SwarmAsk, caller: 
       const threadId = swarmThreadOf(store, ask.thread);
       const joined = joinSwarm(store, threadId, caller, { as: ask.as, for: ask.for });
       const swarm = wire(threadId);
-      const text = swarmJoinText(store, threadId, swarm, joined.member.name, joined.again);
+      const text = swarmJoinText(store, threadId, swarm, joined.member.name, joined.again, { noRecent: ask.no_recent });
       return { text: joined.shared ? `${text}\n\n${SWARM_WORDS.sharedSession(joined.member.name, joined.member.for!)}` : text, swarm, thread_id: threadId };
     }
     case "say": {

@@ -92,6 +92,27 @@ test("join, say, doing, status and leave through the route; an unknown field or 
   expect((await ask(ctx, { action: "say", text: "x" })).status).toBe(422);
 });
 
+test("join can skip recent messages addressed to someone else without changing future joins or delivery", async () => {
+  const { ctx, thread, store } = world();
+  startSwarm(store, thread);
+  const pi = { host: "pi", session: "ses_pi", name: "Pi" };
+  await ask(ctx, { action: "join", thread, by: CLAUDE });
+  await ask(ctx, { action: "join", thread, by: CODEX });
+  await ask(ctx, { action: "say", by: CLAUDE, to: "Codex", text: "Try the hourly rate." });
+  const join = { action: "join", thread, by: pi };
+  const skipped = await ask(ctx, { ...join, no_recent: true });
+  expect(skipped.status).toBe(200);
+  expect(skipped.json.text).toContain("Codex");
+  expect(skipped.json.text).toContain(SWARM_WORDS.next);
+  expect(skipped.json.text).not.toContain("Try the hourly rate.");
+  expect(skipped.json.text).not.toContain(SWARM_WORDS.ghostNone);
+  expect((await ask(ctx, join)).json.text).toContain("Try the hourly rate.");
+  await ask(ctx, { action: "say", by: CLAUDE, to: "Pi", text: "Check totals." });
+  expect(store.pendingReplies(pi.session).at(-1)?.body).toBe("Check totals.");
+  expect((await ask(ctx, { ...join, no_recent: "true" })).status).toBe(422);
+  expect((await ask(ctx, { ...join, action: "status", no_recent: true })).status).toBe(422);
+});
+
 test("a member blocked on the person reads waiting on the person in status and join, here and from a linked computer (#5614)", async () => {
   const { ctx: base, thread, store, project } = world();
   // Every connection busy: a member read as waiting is waiting on the person, not on a turn.

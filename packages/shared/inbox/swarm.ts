@@ -421,19 +421,24 @@ export function swarmStatusText(threadId: string, wire: InboxThreadSwarm, now = 
   return [`Swarm of thread ${threadId}${wire.on ? "" : " (turned off)"}: ${wire.members.length} member${wire.members.length === 1 ? "" : "s"}.`, ...wire.members.map((m) => memberLine(m, now))].join("\n");
 }
 
-/** `swarm join`'s text: who is in, the ghost thread's latest words, and what to run next. */
-export function swarmJoinText(store: InboxStore, threadId: string, wire: InboxThreadSwarm, name: string, again: boolean, now = Date.now()): string {
+function recentGhostText(store: InboxStore, wire: InboxThreadSwarm, now: number): string {
   const ghost = wire.ghost_id ? store.ghostMessages(wire.ghost_id) : [];
+  if (!ghost.length) return SWARM_WORDS.ghostNone;
   const latest = ghost.slice(-JOIN_GHOST_LINES).map((m) => {
     const from = m.author.kind === "agent" ? (m.author.name ?? inboxAgentName(m.author)) : "The person";
     const to = (m.tags ?? []).length === 1 ? (m.tags![0]!.name ?? "one member") : "everyone";
     const body = m.body.length > JOIN_GHOST_CHARS ? `${m.body.slice(0, JOIN_GHOST_CHARS)}…` : m.body;
     return `- ${from} to ${to}, ${ago(m.created_at, now)}: ${body.replace(/\s*\n\s*/g, " ")}`;
   });
+  return [SWARM_WORDS.ghostLatest(latest.length, ghost.length), ...latest].join("\n");
+}
+
+/** `swarm join`'s text: who is in, the ghost thread's latest words, and what to run next. */
+export function swarmJoinText(store: InboxStore, threadId: string, wire: InboxThreadSwarm, name: string, again: boolean, { noRecent, now = Date.now() }: { noRecent?: boolean; now?: number } = {}): string {
   return [
     SWARM_WORDS.joined(name, threadId, again),
     swarmStatusText(threadId, wire, now),
-    ghost.length === 0 ? SWARM_WORDS.ghostNone : [SWARM_WORDS.ghostLatest(latest.length, ghost.length), ...latest].join("\n"),
+    ...(noRecent ? [] : [recentGhostText(store, wire, now)]),
     // A thread the person turned into a swarm has no plan step: the "Next" line, which leads with `propose`, is left out.
     ...(store.swarmOf(threadId)?.converted ? [] : [SWARM_WORDS.next]),
   ].join("\n\n");
