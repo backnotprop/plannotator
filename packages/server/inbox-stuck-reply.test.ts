@@ -261,7 +261,7 @@ describe("a reply its session's wake took and never delivered", () => {
     const sent = w.sendTo(CC, "cc-in-turn");
     const claim = w.modClaim(sent.id, "ses-cc", { by: "instance-1", alive: String(Date.now()), in_turn: `${process.pid}\n` });
     // Before its first poll there, which a stopped one never makes.
-    expect((await w.asker(sent.thread_id, "ses-cc", w.liveOf(InboxStore.open(w.store.dir)))).connection?.handed).toEqual([sent.id]);
+    expect((await w.asker(sent.thread_id, "ses-cc", w.liveOf(InboxStore.open(join(w.store.dir, ".."))))).connection?.handed).toEqual([sent.id]);
     await w.poll("ses-cc", "claude-code", Date.now());
     expect((await w.asker(sent.thread_id, "ses-cc")).connection?.handed).toEqual([sent.id]);
     w.later(100_000);
