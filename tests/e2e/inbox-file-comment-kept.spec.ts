@@ -742,7 +742,12 @@ for (const where of ['its own computer', 'a linked computer'] as const) {
       await next.goto(`${on.url.split('#')[0]}#thread=${at.sent.thread_id}`);
       const there = { nothing: ['Mine'], changed: ['Theirs'], removed: [], sent: [] }[then];
       if (then === 'nothing') await expect.poll(() => landed(at.sent), { message: say, timeout: 20_000 }).toEqual(there);
-      else {
+      else if (reached && on === studio) {
+        // The outbox has the receipt of the edit: it was saved, and changed after.
+        await expect(await list(next), say).toContainText('Theirs', { timeout: 20_000 });
+        await next.waitForTimeout(3_000);
+        await expect(next.getByText('Not saved'), say).toHaveCount(0);
+      } else {
         const kept = await list(next);
         await expect(kept, say).toContainText('Mine', { timeout: 20_000 });
         await expect(kept, say).toContainText(then === 'changed' ? 'Not saved' : 'Already sent');
