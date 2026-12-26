@@ -1418,6 +1418,8 @@ export function createCodexLaunchHost(
     async deliver(launch: InboxLaunchRecord, given: string | LaunchTurnText, signal: AbortSignal, itemId?: string, how?: { now?: boolean; again?: string; queued?: (turn: string) => void }, wakes = 2): Promise<LaunchHostDelivery> {
       const thread = launch.session_ref;
       if (!thread) return { failed: "the thread has not started" };
+      // On record before it waits on anything: an Inbox killed meanwhile gives it back too, and the next one looks for it in the whole thread.
+      if (!launch.boat) how?.queued?.("");
       const under = spawning.get(thread);
       if (under) await under.done;
       const before = running(thread);
@@ -1456,8 +1458,8 @@ export function createCodexLaunchHost(
       const text = note ? `${note}\n\n${turn.text}` : turn.text;
       // Its first line names the item: in the turn an earlier app-server held it for, or a later one, it went in.
       const head = turn.text.split("\n")[0]!;
-      const from = how?.again ? (p.history?.findIndex((one) => one.id === how.again) ?? -1) : -1;
-      if (from >= 0 && head && p.history!.slice(from).some((one) => one.words.some((words) => words.includes(head)))) {
+      const from = how?.again === "" ? 0 : how?.again ? (p.history?.findIndex((one) => one.id === how.again) ?? -1) : -1;
+      if (from >= 0 && head && p.history?.slice(from).some((one) => one.words.some((words) => words.includes(head)))) {
         ctx.startLog(launch.id, `deliver: already in the thread, not sent again: ${head.slice(0, 200)}`);
         return "delivered";
       }
