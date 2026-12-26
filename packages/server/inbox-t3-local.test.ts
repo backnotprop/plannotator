@@ -261,6 +261,7 @@ describe("a reply T3 holds behind the running turn", () => {
       w.t3!.setState("busy");
       const wake = start(w);
       const root = w.store.startPersonThread({ project_id: w.store.ensureProject({ name: "ledger", root: "/work/ledger" }).id, body: "Fix the totals.", to: { host, session }, idempotency_key: "root" }).message;
+      w.store.recordDelivery(root.id, { host, session });
       const reply = w.store.sendReply(root.id, { words: "And the tax.", idempotency_key: "k1" }).reply!;
       await wake.sweep();
       expect(w.store.message(reply.id)).toMatchObject({ t3_queued: true });
