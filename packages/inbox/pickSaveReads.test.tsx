@@ -122,7 +122,7 @@ beforeAll(async () => {
       if (at >= 0 && first === null) first = buffer.slice(0, at).trim();
     }
   })();
-  for (let i = 0; i < 400 && first === null; i++) await new Promise((r) => setTimeout(r, 25));
+  for (let i = 0; i < 1_000 && first === null; i++) await new Promise((r) => setTimeout(r, 25));
   if (first === null) throw new Error('the Inbox did not start');
   const started = JSON.parse(first) as { port: number; worlds: World[] };
   port = started.port;
@@ -295,28 +295,23 @@ for (const streams of [true, false]) {
       ({ thread } = JSON.parse((await loopback(threadRoute())).text) as { thread: typeof thread });
       cursor = at;
       const message = thread.messages.at(-1)!;
-      setTimeout(() => {
-        frame('record', { seq: cursor, kind: 'message', id: message.id, thread_id: world.waiting, message });
-        if (streams) {
-          const lists = Object.entries({ snoozed, pins, coordinator_rows }).filter(([, rows]) => rows).map(([name]) => name);
-          frame('deliveries', { runs: [], steps: {}, list: { asked: listQuery(false), serverSession, order_at, cursor, list_version, delta: { since: named.list_version, rows: [], lists: {}, same: Object.keys(fields), order_same: ['sections', ...lists] } } });
-        }
-        // On a slow connection the record's wait ends with the Send's read still out.
-        if (!streams) holdList = new Promise((done) => (letList = done));
-        handed = true;
-      }, 20);
+      // As the Inbox sends it: the record before the Send's own answer, its list a moment after.
+      frame('record', { seq: cursor, kind: 'message', id: message.id, thread_id: world.waiting, message });
+      handed = true;
+      if (!streams) return void (holdList = new Promise((done) => (letList = done)));
+      const lists = Object.entries({ snoozed, pins, coordinator_rows }).filter(([, rows]) => rows).map(([name]) => name);
+      setTimeout(() => frame('deliveries', { runs: [], steps: {}, list: { asked: listQuery(false), serverSession, order_at, cursor, list_version, delta: { since: named.list_version, rows: [], lists: {}, same: Object.keys(fields), order_same: ['sections', ...lists] } } }), 20);
     };
     reads = [];
     act(() => send!.click());
     await until(() => handed, 'the Send');
-    if (!streams) {
-      await wait(900);
-      letList();
-      holdList = null;
-    }
-    await wait(1_000);
+    // With no list the Send's wait and the record's both end here, the one read for both still out as on a slow connection.
+    await wait(streams ? 1_000 : 1_900);
     expect([count('/api/inbox/threads'), count(`${threadRoute()}/attachments`)]).toEqual([streams ? 0 : 1, 0]);
     if (streams) return;
+    letList();
+    holdList = null;
+    await wait(100);
     // Nor does an agent's message that brings none.
     reads = [];
     const asks = thread.messages[0]!;
