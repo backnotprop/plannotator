@@ -68,6 +68,8 @@ export interface PeerLinkTimings {
   silenceMs: number;
   backoffMinMs: number;
   backoffMaxMs: number;
+  /** On a dead line, this long with no answer of any kind is a silent machine (`silent`). */
+  quietMs: number;
   /** A GET forwarded for the window. */
   requestMs: number;
   /** One outbox try. */
@@ -82,7 +84,7 @@ export interface PeerLinkTimings {
 
 const NOTHING_MOVED: InboxMoved = { runs: [], steps: {} };
 
-export const PEER_LINK_TIMINGS: PeerLinkTimings = { silenceMs: 20_000, backoffMinMs: 250, backoffMaxMs: 30_000, requestMs: 15_000, sendMs: 15_000, fileIdleMs: OUTBOX_FILE_IDLE_MS, fileRetryMinMs: 1_000, deliveriesMs: 5_000 };
+export const PEER_LINK_TIMINGS: PeerLinkTimings = { silenceMs: 20_000, quietMs: 5_000, backoffMinMs: 250, backoffMaxMs: 30_000, requestMs: 15_000, sendMs: 15_000, fileIdleMs: OUTBOX_FILE_IDLE_MS, fileRetryMinMs: 1_000, deliveriesMs: 5_000 };
 
 /** A record from the other machine's event stream, as the window's stream passes it on. */
 export interface PeerRecord {
@@ -386,9 +388,9 @@ export class PeerLink {
   }
 
   /**
-   * Nothing from that machine for as long as a machine that is up is never quiet: no heartbeat and no other answer for
-   * `silenceMs`, or a dial that waited out its limit. `offline` alone is less: a stream can close while its answers
-   * still come. Any answer ends it.
+   * Nothing comes from that machine: its stream had no heartbeat for `silenceMs` or a dial waited out its limit, and
+   * nothing else was answered for `quietMs`. `offline` alone is less: a stream can close while its answers still come.
+   * Any answer ends it.
    */
   silent = false;
   private answeredAt = 0;
@@ -405,8 +407,15 @@ export class PeerLink {
     this.silent = false;
   }
 
-  private noAnswerSince(at: number): void {
-    if (this.silent || this.answeredAt > at) return;
+  /** The line is dead: silent now, or once `quietMs` pass with no answer, unless it is up again by then. */
+  private lineDead(): void {
+    if (this.silent || this.stopped) return;
+    const left = this.answeredAt + this.t.quietMs - Date.now();
+    if (left > 0) {
+      const again = setTimeout(() => this.state !== "online" && this.lineDead(), left);
+      (again as { unref?: () => void }).unref?.();
+      return;
+    }
     this.silent = true;
     for (const listener of [...this.silentWatch]) listener();
   }
@@ -538,10 +547,9 @@ export class PeerLink {
 
   /** One connection. Answers why it ended. */
   private async connect(): Promise<string> {
-    const dialed = Date.now();
     const limit = AbortSignal.timeout(this.t.requestMs);
     const health = await this.ask("health", "", { method: "GET", headers: this.auth(), signal: limit }).catch((error: unknown) => {
-      if (limit.aborted) this.noAnswerSince(dialed);
+      if (limit.aborted) this.lineDead();
       throw error;
     });
     const body = (await health.json().catch(() => ({}))) as Json;
@@ -581,7 +589,6 @@ export class PeerLink {
     // A machine that sleeps between its health answer and this one must not hang the line until TCP gives up:
     // the stream's headers get the same deadline as its silence.
     let headersLate = false;
-    const asked = Date.now();
     const headersTimer = setTimeout(() => {
       headersLate = true;
       abort.abort();
@@ -602,7 +609,7 @@ export class PeerLink {
       response = await this.options.transport.events(headers, this.cursor === null ? `?${asks}` : `?cursor=${this.cursor}&${asks}`, abort.signal);
     } catch (error) {
       if (this.stream === abort) this.stream = null;
-      if (headersLate) this.noAnswerSince(asked);
+      if (headersLate) this.lineDead();
       if (headersLate) return `the event stream did not answer for ${Math.round(this.t.silenceMs / 1000)} s`;
       throw error;
     } finally {
@@ -738,7 +745,7 @@ export class PeerLink {
       if (this.stream === null) this.upSince = null;
     }
     if (silent) {
-      this.noAnswerSince(lastByte);
+      this.lineDead();
       return "no heartbeat for 20 s";
     }
     if (this.redial) {

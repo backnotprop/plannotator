@@ -171,7 +171,7 @@ describe("the line", () => {
     const health = () => (frozen ? never() : Response.json({ ok: true, inbox_id: B, machine_links: 1, version: "test" }));
     const script: DoorScript = { health };
     const d = door(script);
-    const { peer } = link(d.url);
+    const { peer } = link(d.url, { timings: { silenceMs: 400, quietMs: 150, backoffMinMs: 50, backoffMaxMs: 200, requestMs: 600, sendMs: 2000, deliveriesMs: 30 } });
     let fell = 0;
     peer.whenSilent(() => (fell += 1));
     peer.start();
