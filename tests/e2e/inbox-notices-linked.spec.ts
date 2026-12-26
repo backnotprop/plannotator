@@ -8,7 +8,7 @@ import { join } from 'node:path';
 import { SimAgent, scratchProject } from '../../scripts/inbox-sim';
 import { inboxEntryOf, mustSignalInbox } from '../helpers/inbox-process';
 import { expect, test } from './inbox-test';
-import { base, binary, computer, link, press, stateOf, stopComputers, type Computer } from './linked-computers';
+import { base, binary, cli, computer, link, press, stateOf, stopComputers, type Computer } from './linked-computers';
 
 let laptop: Computer;
 let studio: Computer;
@@ -85,7 +85,7 @@ test.afterAll(async () => {
   await stopComputers();
 });
 
-test('questions a linked computer was asked while it was cut off ring once when it is back', async ({ page }) => {
+test('questions asked on a linked computer while it was cut off ring once when it is back, but none seen or archived there, and none after a new link', async ({ page }) => {
   test.setTimeout(180_000);
   await press(studio, '/api/inbox/settings', { decision_mode: { on: false } });
   const project = scratchProject(join(laptop.root, 'code'), 'harbor');
@@ -103,6 +103,10 @@ test('questions a linked computer was asked while it was cut off ring once when 
   await page.waitForTimeout(12_000);
   await far.send({ project_path: project, reply_to: thread.thread_id, body: ask('Move the ferry?') });
   await far.send({ project_path: project, subject: 'The crane', body: ask('Book it?') });
+  const seenThere = (await far.send({ project_path: project, subject: 'Seen there', body: ask('Paint it?') })) as unknown as { thread_id: string };
+  await press(laptop, `/api/inbox/threads/${seenThere.thread_id}/seen`, {});
+  const archived = (await far.send({ project_path: project, subject: 'Archived there', body: ask('Sell it?') })) as unknown as { thread_id: string };
+  await press(laptop, `/api/inbox/messages/${archived.thread_id}/resolve`, { resolved: true });
   expect(await stateOf(studio, laptop)).not.toBe('online');
   await expect.poll(() => stateOf(studio, laptop), { timeout: 60_000 }).toBe('online');
   await expect.poll(async () => (await seenBy(page)).notices, { timeout: 15_000 }).toHaveLength(1);
@@ -110,6 +114,13 @@ test('questions a linked computer was asked while it was cut off ring once when 
   const seen = await seenBy(page);
   expect(seen.rings).toBe(1);
   expect(seen.notices).toEqual(['2 waiting in harbor']);
+  await forget(page);
+  cli(studio, 'unlink', laptop.id);
+  const unlinked = (await far.send({ project_path: project, subject: 'Asked with no link', body: ask('Rename it?') })) as unknown as { thread_id: string };
+  await link(studio, laptop);
+  await expect(page.locator(`[data-thread-id="${unlinked.thread_id}"]`).first()).toBeVisible({ timeout: 30_000 });
+  await page.waitForTimeout(4_000);
+  expect(await seenBy(page)).toEqual({ rings: 0, notices: [] });
 });
 
 test('a question the person reads in the front tab raises no notice from either tab', async ({ context }) => {
