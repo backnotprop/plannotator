@@ -2365,6 +2365,7 @@ export function createInboxMachines(context: InboxMachinesContext) {
     agentAnswers: (): OutboxEntry[] => outbox.answers(),
     /** A held write of this Inbox's own, by its key: how it stands (null: never held). */
     heldWrite: (key: string): OutboxEntry | null => outbox.get(key),
+    heldWrites: (machine: string): OutboxEntry[] => outbox.list(machine),
     /** A held write's notice, dismissed: the one who made it was told already (inbox-mcp-far-reply.ts). */
     dismissHeld: (key: string): void => {
       outbox.dismiss(key, true);

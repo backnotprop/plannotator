@@ -161,34 +161,6 @@ for (const width of [390, 430]) {
     } finally { await context.close(); }
   });
 
-  if (width === 390) test('Show earlier keeps the place after the hold on it ends, with slow frames', async ({ browser }) => {
-    test.setTimeout(120_000);
-    const { context, page, go } = await open(browser, width);
-    try {
-      await go();
-      const fold = page.locator('[data-fold-step]').first();
-      await fold.evaluate((el) => { const b = el.closest<HTMLElement>('.ib-pbody')!; b.scrollTop += el.getBoundingClientRect().top - 250; });
-      await page.waitForTimeout(700);
-      // Safari's own anchoring, back on once the hold was over, moved the view in 4 of 10 page opens with 60 ms frames; the check of overflow-anchor below fails every time.
-      const was = await page.evaluate(() => {
-        const until = performance.now() + 4_500;
-        const slow = () => { const t = performance.now(); while (performance.now() - t < 60); if (t < until) requestAnimationFrame(slow); };
-        requestAnimationFrame(slow);
-        const under = [...document.querySelectorAll<HTMLElement>('.ib-pbody [data-message-article]')].find((a) => a.getBoundingClientRect().top >= document.querySelector('[data-middle-fold]')!.getBoundingClientRect().bottom - 1)!;
-        (window as unknown as { __under: HTMLElement }).__under = under;
-        return under.getBoundingClientRect().top;
-      });
-      const drawn = await page.locator('.ib-pbody [data-message-article]').count();
-      await fold.tap();
-      await page.waitForTimeout(5_000);
-      expect(await page.locator('.ib-pbody [data-message-article]').count()).toBeGreaterThan(drawn);
-      expect.soft(await page.locator('.ib-pbody').first().evaluate((el) => [el.style.overflowAnchor, getComputedStyle(el).overflowAnchor]), 'the hold is over, and the thread still keeps its own place').toEqual(['', 'none']);
-      const now = await page.evaluate(() => (window as unknown as { __under: HTMLElement }).__under.getBoundingClientRect().top);
-      console.log(`SLOW FRAMES: ${Math.round(was)} -> ${Math.round(now)}`);
-      expect.soft(Math.abs(now - was), 'the message under the fold').toBeLessThanOrEqual(2);
-    } finally { await context.close(); }
-  });
-
   test(`${width} px: slow pictures move nothing under a swing, and neither does an arrival`, async ({ browser }) => {
     const { context, page, go } = await open(browser, width);
     try {

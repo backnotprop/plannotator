@@ -255,6 +255,7 @@ describe("a session on a linked computer: turned off, and a reply its Claude Cod
       const failed = await intoTurn("Make it milk.");
       await waitFor("in the turn on Studio too", async () => handed(failed.id), 20_000);
       await bridge(laptop, INBOX_BRIDGE_EVENT_PATH, { session: "ses_turn", host: "claude-code", type: "send_now_failed", id: failed.id });
+      await bridge(laptop, INBOX_BRIDGE_EVENT_PATH, { session: "ses_turn", host: "claude-code", type: "given_back" });
       await waitFor("waiting again on Studio", async () => !handed(failed.id), 20_000);
       expect(await takeBack(failed.id)).toBe(200);
 
