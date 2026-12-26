@@ -146,6 +146,9 @@ export function createFarTakeBack(deps: FarTakeBackDeps) {
   };
 
   return {
+    /** Whether `reply` is being taken back or moved now. */
+    leaving: (reply: string): boolean => running.has(reply),
+
     /**
      * Before `message` is taken back here: every linked computer it went to gives it up, or this throws. Call what it
      * answers when the take-back is refused here after all: the reply then goes to its agents again.

@@ -67,6 +67,8 @@ export interface FarTagsDeps {
   sendAs: (input: FarReplyInput) => Promise<{ text: string; structured: Record<string, unknown> }>;
   /** Its session had already taken a message that was taken back here meanwhile. */
   arrived?: (message: InboxMessage) => void;
+  /** Whether a reply is being taken back or moved now (inbox-far-take-back.ts). */
+  leaving?: (reply: string) => boolean;
   /** Whether `session` is one of this computer's own (live here, or it wrote here with no other computer). */
   ownSession: (session: string) => boolean;
   /** Whether a tag naming no computer is for `session` here: live here, or an agent of this computer's that reads the Inbox. Absent: `ownSession`. */
@@ -411,10 +413,12 @@ export function createInboxFarTags(deps: FarTagsDeps) {
       const message = messageOf(body.message_id, "message_id");
       const session = body.session as string;
       const host = asSession(machine, message, session).host ?? "agent";
-      if (tookIt(message, session) || message.taken_back_at || !store.isFor(message, session)) return { ok: true, stuck: false };
+      if (tookIt(message, session) || message.taken_back_at || !store.isFor(message, session)) return { ok: true, stuck: false, theirs: false };
       if (!body.stuck) {
+        // On its way to another session, or being taken back: asked again once that ended.
+        if (deps.leaving?.(message.id)) return { ok: true, stuck: true };
         if (stuck(session, message.id)) outOfTurn(message.id, session);
-        return { ok: true, stuck: false };
+        return { ok: true, stuck: false, theirs: true };
       }
       outOfTurn(message.id, session);
       keepInTurn([...inTurn, { reply: message.id, session, host, stuck: true }]);

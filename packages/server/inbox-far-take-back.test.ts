@@ -23,17 +23,23 @@ const undo: (() => unknown)[] = [];
 let here: InboxServer;
 let there: InboxServer;
 let thereId = "";
+let hereId = "";
 let thread = "";
 let root = "";
 /** Between the two: `down` answers nothing; `deaf` lets a take-back's question in and no answer out. */
 let line: "up" | "down" | "deaf" = "up";
+/** The way back answers nothing either. */
+let backDown = false;
+let restartThere = async () => {};
 
 const at = (s: InboxServer) => `http://127.0.0.1:${s.port}`;
 const post = async (s: InboxServer, path: string, body: object) => {
   const answer = await fetch(`${at(s)}${path}`, { method: "POST", headers: { "Content-Type": "application/json", Origin: at(s), "Sec-Fetch-Site": "same-origin", Authorization: `Bearer ${s.token}` }, body: JSON.stringify({ serverSession: s.serverSession, ...body }) });
   return { status: answer.status, json: (await answer.json().catch(() => ({}))) as Json };
 };
-const stateThere = async () => (((await (await fetch(`${at(here)}/api/inbox/machines`)).json()) as Json).machines as Json[]).find((m) => m.id === thereId)?.state as string;
+const stateOf = async (from: InboxServer, id: string) => (((await (await fetch(`${at(from)}/api/inbox/machines`)).json()) as Json).machines as Json[]).find((m) => m.id === id)?.state as string;
+const stateThere = () => stateOf(here, thereId);
+const stateHere = () => stateOf(there, hereId);
 
 beforeAll(async () => {
   root = realpathSync(mkdtempSync(join(tmpdir(), "plannotator-far-take-back-")));
@@ -51,6 +57,11 @@ beforeAll(async () => {
   };
   here = await start("studio");
   there = await start("laptop");
+  restartThere = async () => {
+    await there.stop();
+    there = await start("laptop");
+  };
+  hereId = ((await (await fetch(`${at(here)}/api/inbox/health`)).json()) as Json).inbox_id;
   thereId = ((await (await fetch(`${at(there)}/api/inbox/health`)).json()) as Json).inbox_id;
   const door = Bun.serve({
     port: 0,
@@ -66,8 +77,19 @@ beforeAll(async () => {
     },
   });
   undo.push(() => door.stop(true));
+  const wayBack = Bun.serve({
+    port: 0,
+    hostname: "127.0.0.1",
+    idleTimeout: 0,
+    fetch: async (req) => {
+      if (backDown) return new Response(null, { status: 502 });
+      const url = new URL(req.url);
+      return fetch(`${at(here)}${url.pathname}${url.search}`, { method: req.method, headers: req.headers, body: req.method === "GET" ? undefined : await req.text(), signal: req.signal, decompress: false });
+    },
+  });
+  undo.push(() => wayBack.stop(true));
   const offered = (await post(there, "/api/inbox/machines/offer", {})).json;
-  expect((await post(here, "/api/inbox/machines/link", { link: offered.link, address: `http://127.0.0.1:${door.port}`, back: at(here) })).status).toBe(201);
+  expect((await post(here, "/api/inbox/machines/link", { link: offered.link, address: `http://127.0.0.1:${door.port}`, back: `http://127.0.0.1:${wayBack.port}` })).status).toBe(201);
   await waitFor("the laptop is online", async () => (await stateThere()) === "online");
   const project = here.store.ensureProject({ name: "harbor", root });
   thread = here.store.sendMessage({ project_id: project.id, author: { kind: "agent", host: "pi", session: SESSION, name: "Pi", machine: thereId }, body: "Which order?", wakes: true }).message.thread_id;
@@ -185,22 +207,57 @@ describe("the agent's connection there stopped with the reply claimed (Not deliv
     for (const one of [earlier, id]) here.store.recordDelivery(one, { host: "pi", session: NEAR });
   }, 60_000);
 
-  test("moved while that computer is away: it is told as soon as it is back", async () => {
+  /** Neither computer reaches the other. */
+  const away = async (is: boolean) => {
+    line = is ? "down" : "up";
+    backDown = is;
+    if (is) await waitFor("each finds the other gone", async () => (await stateThere()) !== "online" && (await stateHere()) !== "online");
+  };
+  const settledThere = (id: string) => {
+    const kept = readFileSync(join(root, "laptop", "inbox", "far-wakes.jsonl"), "utf8").split("\n").filter((one) => one.includes(id)).at(-1)!;
+    return (JSON.parse(kept) as Json).withdrawn === true;
+  };
+
+  test("moved while that computer is away, and its agent is back before the link is: it is not given it, then or later", async () => {
     const id = await notDelivered("While away.");
-    line = "down";
+    await away(true);
     expect((await move(id)).status).toBe(200);
-    line = "up";
-    await waitFor("withdrawn there", async () => !(await asks()).includes(id));
+    rmSync(join(claimOf(id), "reported"));
+    const until = Date.now() + 3_000;
+    while (Date.now() < until) expect(await asks()).not.toContain(id);
+    await away(false);
+    const seen: string[] = [];
+    await waitFor("given up there", async () => {
+      seen.push(...(await asks()));
+      return settledThere(id);
+    }, 60_000);
+    seen.push(...(await asks()));
+    expect(seen).not.toContain(id);
     expect(await nearAsks()).toContain(id);
-    await waitFor("online again", async () => (await stateThere()) === "online");
+    await waitFor("online again", async () => (await stateThere()) === "online" && (await stateHere()) === "online", 60_000);
     here.store.recordDelivery(id, { host: "pi", session: NEAR });
-  }, 60_000);
+  }, 120_000);
+
+  test("its agent is back before the link is, nothing was moved: it gets the reply once the link is back, also when its Inbox restarted meanwhile", async () => {
+    const id = await notDelivered("Nothing moved.");
+    await away(true);
+    rmSync(claimOf(id), { recursive: true });
+    expect(await asks()).not.toContain(id);
+    await restartThere();
+    expect(await asks()).not.toContain(id);
+    await away(false);
+    await waitFor("given to it", async () => (await asks()).includes(id), 60_000);
+    expect(await stuck()).toEqual([]);
+    await event({ type: "delivered", id });
+    await waitFor("told", () => here.store.message(id)?.delivery?.session === SESSION);
+    await waitFor("online again", async () => (await stateThere()) === "online" && (await stateHere()) === "online", 60_000);
+  }, 180_000);
 
   test("its agent goes on after all: a move is refused, and the thread's computer no longer says Not delivered", async () => {
     const id = await notDelivered("Goes on.");
     rmSync(join(claimOf(id), "reported"));
     expect(await move(id)).toMatchObject({ status: 422, json: { code: "session_still_live" } });
-    expect(await asks()).toContain(id);
+    await arrives(id);
     await waitFor("no longer not delivered", async () => (await stuck()).length === 0);
     await event({ type: "delivered", id });
     await waitFor("told", () => here.store.message(id)?.delivery?.session === SESSION);

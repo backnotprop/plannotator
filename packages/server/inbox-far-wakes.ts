@@ -52,7 +52,10 @@ export interface FarWake {
   cloud_wake?: InboxCloudWake;
   /** What it waits on in T3 Code here, as the thread's computer was told. */
   t3_wait?: InboxT3Held;
-  /** Its session claimed it and will never deliver it, as the thread's computer was told. */
+  /**
+   * Its session claimed it and will never deliver it, as the thread's computer was told: the person may move it there
+   * since. That session gets it again only once that computer says it still does (`goesOn`).
+   */
   stuck?: true;
   /** Taken back on the thread's computer while it was on its way in here: never sent again, and told when it is delivered. */
   taken_back?: true;
@@ -286,6 +289,7 @@ export function createInboxFarWakes(options: {
     const own = waits.filter((w) => w.session === session);
     // One reply asked of the lost session and of the one in its place goes in once; none goes before one still on its way to the lost one.
     return own.filter((w, i) => {
+      if (w.stuck) return false;
       const lost = w.asked_as?.[0];
       if (!lost) return true;
       const same = (other: FarWake) => other.machine === w.machine && other.reply_id === w.reply_id;
@@ -335,11 +339,22 @@ export function createInboxFarWakes(options: {
     return changed[0] ? { wake: changed[0], asked: changed.map((w) => w.session) } : null;
   };
 
-  /** `far`'s session claimed it and will never deliver it (`stuck`), or that is over: the sessions its computer asked for; none when it was told so. */
-  const recordStuck = (far: FarWake, stuck: boolean): string[] => {
-    const changed = (far.asked_as ?? [far.session]).flatMap((session) => wakes.get(keyOf(far.machine, far.reply_id, session)) ?? []).filter((w) => (w.stuck === true) !== stuck);
-    for (const { stuck: _before, ...wake } of changed) save({ ...wake, ...(stuck ? { stuck } : {}) });
-    return changed.map((w) => w.session);
+  /** The kept wake `far` was read from. */
+  const keptOf = (far: FarWake) => wakes.get(keyOf(far.machine, far.reply_id, far.asked_as?.[0] ?? far.session));
+
+  /** `far`'s session claimed it and will never deliver it. */
+  const recordStuck = (far: FarWake): void => {
+    const kept = keptOf(far);
+    if (kept) save({ ...kept, stuck: true });
+  };
+
+  /** `far`'s session is there again, and the thread's computer said whether the reply is still for it (`theirs`). */
+  const goesOn = (far: FarWake, theirs: boolean): void => {
+    const kept = keptOf(far);
+    if (!kept?.stuck || kept.delivered_at) return;
+    const { stuck: _before, ...wake } = kept;
+    save(theirs ? wake : { ...wake, delivered_at: now().toISOString(), withdrawn: true });
+    for (const listener of listeners) listener(takerOf(wake));
   };
 
   /** `machine` is linked (again): what its replies wait on here is told to it anew. */
@@ -375,6 +390,7 @@ export function createInboxFarWakes(options: {
     recordT3Wait,
     tellAgain,
     recordStuck,
+    goesOn,
     takenOf,
     /** Called with the session a new wake waits for (a held poll answers at once). */
     onWake: (listener: (session: string) => void) => {

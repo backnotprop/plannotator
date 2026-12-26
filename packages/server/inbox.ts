@@ -7625,13 +7625,49 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
   };
   const liveStateText = (state: ReturnType<typeof liveState>) => Object.values(state).join("\n");
   let cloudWasOn = cloudAgentsOn();
-  /** Linked computers' replies a session here claimed and will never deliver, or will after all: that computer is told, once. */
+  /**
+   * Linked computers' replies a session here claimed and will never deliver: that computer is told, once. The session is
+   * there again: that computer is asked whether the reply is still for it (the person may have moved it while this one
+   * was away), and only then it goes in. Asked again when the answer was lost; an unlinked one is not asked.
+   */
+  const farGoesOnAsked = new Map<string, string>();
   const tellFarAbandoned = () => {
+    if (!machines) return;
     for (const far of farWakes.waiting()) {
       const stuck = live.stuck(far.session, far.command.id);
-      if (stuck === (far.stuck === true) || !machines?.takes(far.machine, INBOX_INTO_TURN_MARK)) continue;
-      if (stuck) farWakes.holds.giveBack(far.command.id, far.session);
-      for (const session of farWakes.recordStuck(far, stuck)) void machines.holdWrite(far.machine, FAR_DELIVERED_ROUTE, { idempotency_key: `far-stuck:${far.reply_id}:${session}:${Date.now()}`, message_id: far.reply_id, session, stuck }, far.thread_id, 0);
+      const session = far.asked_as?.[0] ?? far.session;
+      /** The write's key; null when that computer is not linked. */
+      const say = (): string | null => {
+        const key = `far-stuck:${far.reply_id}:${session}:${Date.now()}`;
+        return machines.holdWrite(far.machine, FAR_DELIVERED_ROUTE, { idempotency_key: key, message_id: far.reply_id, session, stuck }, far.thread_id, 0) && key;
+      };
+      if (!far.stuck) {
+        if (!stuck || !machines.takes(far.machine, INBOX_INTO_TURN_MARK)) continue;
+        farWakes.holds.giveBack(far.command.id, far.session);
+        farWakes.recordStuck(far);
+        say();
+        continue;
+      }
+      const one = `${far.machine} ${far.reply_id} ${session}`;
+      if (stuck) {
+        // Gone again before it was handed the reply: an answer to the last question says nothing of later.
+        if (farGoesOnAsked.delete(one)) say();
+        continue;
+      }
+      const asked = farGoesOnAsked.get(one);
+      if (!asked) {
+        const key = say();
+        if (key) farGoesOnAsked.set(one, key);
+        else farWakes.goesOn(far, true);
+        continue;
+      }
+      const entry = machines.heldWrite(asked);
+      if (entry?.state === "queued" || entry?.state === "sending") continue;
+      farGoesOnAsked.delete(one);
+      const answer = entry?.answer as { stuck?: unknown; theirs?: unknown; code?: unknown } | null | undefined;
+      // Refused for another reason: an older Inbox there now, which cannot say. It goes in, as it always did with one.
+      if (entry?.state === "refused") farWakes.goesOn(far, answer?.code !== "not_your_session" && answer?.code !== "message_not_found");
+      else if (entry?.state === "delivered" && answer?.stuck !== true) farWakes.goesOn(far, answer?.theirs !== false);
     }
   };
   const deliveryWatch = setInterval(() => syncSection("timer:delivery", () => {
@@ -7688,6 +7724,7 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
     commandFor: (reply, session, now) => replyCommandWorded(reply, now, session),
     sendAs: (input) => farSendMessage(mcpContext, input),
     arrived: (message) => coordinatorUnread.arrived(message),
+    leaving: (reply) => farTakeBack.leaving(reply),
     ownSession: (session) => live.allLive().some((entry) => entry.session === session),
     knownHere: (session) => live.allLive().some((entry) => entry.session === session) || (store.sessionMachine(session) === null && live.mcpAgents().some((agent) => agent.session === session)),
   });
