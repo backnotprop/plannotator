@@ -496,6 +496,10 @@ export class PlannotatorMod {
       ...(session.place ? { place: session.place } : {}),
       ...(session.orcaChat ? { orcaChat: session.orcaChat } : {}),
       instanceId: this.instanceId,
+      hostPid: async () => {
+        await this.knowHostPid()
+        return this.hostPid ?? null
+      },
       ...(session.inboxAs ? { agent: session.inboxAs } : {}),
       ...(session.inboxWake === false ? { wake: false } : {}),
       ...(session.inboxOwner ? { owner: session.inboxOwner } : {}),

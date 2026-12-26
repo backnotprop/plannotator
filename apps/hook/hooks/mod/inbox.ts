@@ -119,6 +119,7 @@ import {
   inboxSessionThreadsText,
   INBOX_TOGETHER_EVENT_FIELD,
   inboxTogether,
+  INBOX_OWN_WORDS_NOTE_LEAD,
   inboxOwnWordsParts,
   inboxWakeText,
   inboxWakeTogetherText,
@@ -141,7 +142,7 @@ import {
   type InboxToolInfo,
 } from './inbox-contract'
 import { INBOX_DEFAULT_TOOLS } from './inbox-default-tools'
-import { privateDirArgv } from './launch'
+import { aliveArgv, privateDirArgv } from './launch'
 import type { TurnTracker } from './turns'
 import { HandoverLog, INBOX_HANDOVER_LOG, INBOX_HANDOVER_STUCK_MS, idleStepOf, RepeatedFailure, type InboxUndeliverable } from './inbox-handover-watch'
 import { INBOX_TAKEN_NO_TURN_MS, namesReply, type TakenReply, type TakenWake } from './inbox-taken-wake'
@@ -1618,6 +1619,8 @@ export interface InboxLinkOptions {
   orcaChat?: () => Promise<string | null>
   /** Names this process in the lease and the claims. */
   instanceId: string
+  /** This Claude Code process's pid; null when it can't be known for sure. */
+  hostPid?: () => Promise<number | null>
   /** Who the session is in the Inbox (a T3 Code thread); absent: the Claude Code session `sessionId`. */
   agent?: InboxAgentIdentity
   /**
@@ -2583,7 +2586,7 @@ export class InboxLink {
     const entry: InTurn = { ids, stepped: false }
     this.entering.add(entry)
     this.sayInTurn(entry)
-    void this.host.submitPersonsWords!(words).then(
+    void this.keepInTurn(ids, words).then(() => this.host.submitPersonsWords!(words)).then(
       async () => {
         entry.stepped = true
         this.entering.delete(entry)
@@ -2606,6 +2609,45 @@ export class InboxLink {
         }
       },
     )
+  }
+
+  /**
+   * For the process that resumes this session if this one is killed first (`leftBehind`): who holds the reply, and the
+   * person's words when they went apart from its note. Claude Code saves neither before the turn's next step.
+   */
+  private async keepInTurn(ids: readonly string[], words = ''): Promise<void> {
+    const pid = (await this.options.hostPid?.().catch(() => null)) ?? null
+    if (pid === null) return
+    for (const id of ids) await this.host.writeFile(`${this.claimDir(id)}/in_turn`, `${pid}\n${words}`).catch(() => undefined)
+  }
+
+  /**
+   * A Send now whose process was killed before Claude read it. The conversation has it whole: Delivered. It does not,
+   * and that process is gone: the reply waits here again and goes in whole. False when either can't be told (the
+   * conversation can't be read, too): the person decides then.
+   */
+  private async leftBehind(id: string, command: InboxReplyCommand): Promise<boolean> {
+    const read = async () => (await this.host.messages()).filter((row) => row.role === 'user').map((row) => row.text)
+    const rows = await within(this.host, INBOX_CONVERSATION_TIMEOUT_MS, read()).catch(() => null)
+    if (!rows) return false
+    if (rows.some((text) => namesReply(text, id) && !text.includes(INBOX_OWN_WORDS_NOTE_LEAD))) {
+      this.elsewhere.delete(id)
+      await this.markDelivered([id])
+      return true
+    }
+    const dir = this.claimDir(id)
+    const [, pid, words] = /^(\d+)\n([\s\S]*)$/.exec(await this.host.readFile(`${dir}/in_turn`).catch(() => '')) ?? []
+    if (!pid || (words && rows.some((text) => text.trim() === words.trim()))) return false
+    const alive = await this.script(aliveArgv(pid)).catch(() => null)
+    if (!alive || alive.exitCode === 0) return false
+    await this.host.writeFile(`${dir}/by`, this.options.instanceId)
+    await this.release(id)
+    if (await this.host.exists(dir)) return false
+    this.host.debug(`inbox: ${id} was in the turn of a Claude Code process that is gone, and is not in the conversation; it goes in again`)
+    this.elsewhere.delete(id)
+    this.noSteer.add(id)
+    this.pending.set(id, command)
+    return true
   }
 
   private async takesPersonsWords(): Promise<boolean> {
@@ -3082,6 +3124,7 @@ export class InboxLink {
         } else if (this.steerableTurn() === turn) {
           this.sentNow.push({ command: newest, ids, turnId: turn, stepped: false })
           this.sayInTurn(this.sentNow.at(-1)!)
+          void this.keepInTurn(ids)
         } else this.followUp(newest, ids)
         await this.host
           .appendNotice?.(`Plannotator Inbox: the person's ${group.length > 1 ? `${group.length} messages` : command.type === 'message' ? 'message' : 'reply'} (${command.subject ?? 'a thread'}) went into this turn.`)
@@ -3372,6 +3415,7 @@ export class InboxLink {
     const alive = Number((await this.host.readFile(`${dir}/alive`).catch(() => '')).trim())
     const last = Number.isFinite(alive) && alive > 0 ? alive : entry.since
     if (now - last < INBOX_UNDELIVERED_AFTER_MS || !this.leader) return
+    if (await this.leftBehind(id, entry.command)) return
     this.elsewhere.delete(id)
     this.settled.add(id)
     await this.host.writeFile(`${dir}/reported`, '1').catch(() => undefined)

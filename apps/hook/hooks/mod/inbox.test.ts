@@ -1087,6 +1087,46 @@ describe('Claude Code ↔ Plannotator Inbox (real Inbox, real processes)', () =>
     expect(whole()).toHaveLength(1)
   }, 120_000)
 
+  for (const [what, split, saved, gone] of [
+    ['whole, and the conversation has it', false, true, true],
+    ['whole, and nothing of it was saved', false, false, true],
+    ['in two parts, and only the note was saved', true, true, true],
+    ['in two parts, and nothing was saved', true, false, true],
+    ['whole, not saved, but its process is still there', false, false, false],
+    ['whole, and the conversation can not be read', false, null, true],
+  ] as const) {
+    test(`Claude Code is killed before it reads a Send now, ${what}: what the resumed session does with it`, async () => {
+      const id = `session-killed-${what.replaceAll(/[ ,]+/g, '-')}`
+      const w = world(`13-${id}`)
+      startInbox(w)
+      const session = await open(w, id)
+      if (split) session.takesPersonsWords()
+      const asked = await send(session, w, QUESTION)
+      await session.startTurn('Refactor the handler.')
+      const replyId = await personSends(w, asked.message_id, 'Use tea.')
+      await busyKnown(w, asked.thread_id, id)
+      await pressSendNow(w, replyId)
+      const claim = join(w.dataDir, 'claude-code-mod', id, 'inbox', 'claims', replyId)
+      await waitFor('in the turn', () => (split ? session.personsWords[0] : session.host.appended[0]) && existsSync(join(claim, 'in_turn')))
+      const conversation = saved ? session.host.appended.map((text) => ({ role: 'user' as const, text })) : []
+      session.kill()
+      expect(readFileSync(join(claim, 'in_turn'), 'utf8')).toBe(`${process.pid}\n${split ? 'Use tea.' : ''}`)
+      if (gone) writeFileSync(join(claim, 'in_turn'), `${Bun.spawnSync(['true']).pid}\n${split ? 'Use tea.' : ''}`)
+      writeFileSync(join(claim, 'alive'), String(Date.now() - 120_000))
+      const resumed = await open(w, id)
+      resumed.host.messages = async () => (saved === null ? Promise.reject(new Error('busy')) : conversation)
+      const delivery = async () => (await thread(w, asked.thread_id)).messages.find((m) => m.id === replyId)?.delivery
+      const whole = () => resumed.turns.filter((turn) => turn.text.includes(replyId) && turn.text.includes('Use tea.'))
+      const left = !gone || saved === null
+      if (left) await waitFor('left to the person', () => existsSync(join(claim, 'reported')), 60_000)
+      else await waitFor('Delivered', delivery, 60_000)
+      resumed.endTurn()
+      await Bun.sleep(4_000)
+      expect(whole()).toHaveLength(left || (saved && !split) ? 0 : 1)
+      expect(!!(await delivery())).toBe(!left)
+    }, 180_000)
+  }
+
   test("two Send nows before Claude's next step: the second goes in whole after the first, never its words beside the first one's note", async () => {
     const w = world('13-own-words-twice')
     startInbox(w)

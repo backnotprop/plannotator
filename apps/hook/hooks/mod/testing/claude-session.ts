@@ -259,6 +259,13 @@ export class ClaudeSession {
     this.host.timers.clear()
   }
 
+  /** The process is killed: nothing in it runs again. */
+  kill(): void {
+    for (const timer of this.host.timers) clearInterval(timer)
+    this.host.timers.clear()
+    this.host.fetch = () => new Promise(() => undefined)
+  }
+
   /** When this session's own `endSession` disposed the instance (self-heal.ts `healAction`). */
   private endedAt: number | null = null
 
