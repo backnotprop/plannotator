@@ -171,6 +171,37 @@ test("no answer came: refused, and the reply the other computer had given up goe
   expect(await asks()).not.toContain(id);
 }, 60_000);
 
+for (const [taken, when] of [[false, "at once"], [true, "at once"], [false, "with the reply on its way back"]] as const) {
+  test(`given up there and its answer lost, with a newer one ${taken ? "its agent took while unlinked" : "still waiting there"}, then unlinked ${when} and linked again: the agent gets it once, ${taken ? "after it" : "first"}`, async () => {
+    const older = await reply(`Given up, ${taken}, ${when}.`);
+    const newer = await reply(`Behind it, ${taken}, ${when}.`);
+    await arrives(newer);
+    await event({ type: "given_back" });
+    line = "deaf";
+    const refused = takeBack(older);
+    await waitFor("given up there", () => givenUp(older));
+    if (when !== "at once") {
+      line = "down";
+      expect((await refused).status).toBe(422);
+    }
+    expect((await post(here, `/api/inbox/machines/${thereId}/unlink`, {})).status).toBe(200);
+    expect((await refused).status).toBe(422);
+    const mine = async () => (await asks()).filter((id) => id === older || id === newer);
+    expect(await mine()).toEqual([newer]);
+    await event({ type: taken ? "delivered" : "given_back", ...(taken ? { id: newer } : {}) });
+    line = "up";
+    await link();
+    await arrives(older);
+    expect(await mine()).toEqual(taken ? [older] : [older, newer]);
+    for (const id of [older, newer]) await event({ type: "delivered", id });
+    await waitFor("told", () => !!here.store.message(older)?.delivery);
+    await restartHere();
+    await waitFor("online again", async () => (await stateThere()) === "online", 60_000);
+    await Bun.sleep(1_000);
+    expect(await mine()).toEqual([]);
+  }, 120_000);
+}
+
 test("while that computer is away: refused for a reply it may have, at once for one that never left", async () => {
   const had = await reply("It has this.");
   await arrives(had);
@@ -488,12 +519,12 @@ function ended(ask: Partial<OutboxEntry> | null, wakeEntry: Partial<OutboxEntry>
   put(wake, {}, wakeEntry);
   if (ask) put(`${wake}:ask:1`, { ask: true }, ask);
   const sent: { key: unknown; follows?: string; again?: boolean; earlier?: string[] }[] = [];
-  const start = () =>
+  const start = (listed = true) =>
     createFarTakeBack({
       store,
       online: () => false,
-      marks: () => marks,
-      justLinked: () => false,
+      marks: () => (listed ? marks : null),
+      justLinked: () => !listed,
       nameOf: () => "Laptop",
       hold: async (_machine, _route, body, _thread, _wait, own) => {
         const key = String(body.idempotency_key);
@@ -631,6 +662,17 @@ test("linked again: a computer that may hold a reply taken back or moved since i
   moved(w, newer!.id);
   w.start().relinked(w.machine);
   expect(w.sent).toEqual([{ key: `${alongKey}:ask:1` }, { key: `${key}:ask:1` }]);
+});
+
+test("moved before that computer's first list arrived: nothing is asked there yet, so the older reply the unlink dropped still goes when it does", async () => {
+  const w = ended(null, dropped);
+  const newer = w.store.sendReply(w.reply.thread_id, { idempotency_key: "newer", words: "By name." }).reply;
+  w.put(`far-wake:${newer.id}:${SESSION}`, { reply_id: newer.id }, dropped);
+  const { done } = await w.start(false).beforeMove(newer, [], SESSION);
+  done(false);
+  expect(w.sent).toEqual([]);
+  w.start().relinked(w.machine);
+  expect(w.sent).toEqual([{ key: `far-wake:${newer.id}:${SESSION}`, again: true, earlier: [w.wake] }]);
 });
 
 test("linked again: a reply on its way back that had left goes for 7 days only: that computer then forgets that its agent took it", () => {
