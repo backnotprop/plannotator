@@ -74,13 +74,14 @@ const statOf = (path: string) => stat(path).catch(() => null);
 
 /**
  * A whole copy of a conversation agy may be writing to. While its write-ahead log is there, an open read keeps agy from
- * folding the log back, so the file and then the log, copied under it, are one state. With no log the file is at rest,
- * and is copied again if agy wrote meanwhile.
+ * folding the log back, so the file and then the log, copied under it, are one state. With no log, or a file that
+ * can't be opened, they are copied as they are, and again if agy wrote meanwhile.
  */
 export async function copyConversation(from: string, to: string): Promise<void> {
+  const state = async () => (await Promise.all([from, `${from}-wal`].map(statOf))).map((s) => s && `${s.mtimeMs}:${s.size}`).join();
   for (let tries = 0; ; tries++) {
     let held: Database | null = null;
-    const before = await statOf(from);
+    const before = await state();
     try {
       if (await statOf(`${from}-wal`)) {
         try {
@@ -95,9 +96,7 @@ export async function copyConversation(from: string, to: string): Promise<void> 
       await rm(`${to}-wal`, { force: true });
       await copyFile(from, to, constants.COPYFILE_FICLONE);
       if (await statOf(`${from}-wal`)) await copyFile(`${from}-wal`, `${to}-wal`, constants.COPYFILE_FICLONE);
-      if (held) return;
-      const after = await statOf(from);
-      if (after?.mtimeMs === before?.mtimeMs && after?.size === before?.size && !(await statOf(`${from}-wal`))?.size) return;
+      if (held || (await state()) === before) return;
     } catch (error) {
       if (tries >= 20) throw error;
     } finally {
