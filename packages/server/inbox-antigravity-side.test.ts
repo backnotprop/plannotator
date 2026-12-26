@@ -14,7 +14,7 @@ import { pathToFileURL } from "node:url";
 import { installFakeAgyLaunch, type FakeAgyLaunchState } from "../../tests/helpers/fake-agy-launch";
 import { aiSession, fromWindow, postAsk, readAsk, runQuery, type AskAnswer } from "../../tests/helpers/inbox-ask-window";
 import { startInboxServer, type InboxServer } from "./inbox";
-import { ANTIGRAVITY_SIDE_NO_AGY, ANTIGRAVITY_SIDE_NO_ANSWER, ANTIGRAVITY_SIDE_NO_FOLDER, ANTIGRAVITY_SIDE_NOTE, ANTIGRAVITY_SIDE_SILENT, ANTIGRAVITY_SIDE_TOO_OLD, conversationModel, copyConversation, createAntigravitySide, INBOX_ANTIGRAVITY_SIDE_DIR } from "./inbox-antigravity-side";
+import { ANTIGRAVITY_SIDE_NO_AGY, ANTIGRAVITY_SIDE_NO_ANSWER, ANTIGRAVITY_SIDE_NO_FOLDER, ANTIGRAVITY_SIDE_NOTE, ANTIGRAVITY_SIDE_SILENT, ANTIGRAVITY_SIDE_TOO_OLD, conversationFolder, conversationModel, copyConversation, createAntigravitySide, INBOX_ANTIGRAVITY_SIDE_DIR } from "./inbox-antigravity-side";
 
 const CONVERSATION = "0f1e2d3c-4b5a-4678-9abc-def012345678";
 const undo: (() => void)[] = [];
@@ -132,6 +132,35 @@ test("a session in a git worktree is answered from that worktree, never from the
   expect(run!.cwd).toBe(join(t.root, "api-fix"));
   // Its git answers there too: the sandbox is told of the shared `.git`.
   expect(run!.argv.slice(-2)).toEqual(["--add-dir", join(t.project, ".git")]);
+});
+
+test("a folder record cut off anywhere names no folder, and never hangs", () => {
+  const root = tempRoot();
+  const whole = folderRecord(join(root, "api-fix"));
+  const db = new Database(join(root, "cut.db"));
+  db.run("CREATE TABLE trajectory_metadata_blob (id TEXT, data BLOB)");
+  db.query("INSERT INTO trajectory_metadata_blob VALUES ('main', ?)").run(whole);
+  expect(conversationFolder(join(root, "cut.db"))).toBe(join(root, "api-fix"));
+  for (let size = 0; size < whole.length; size++) {
+    db.query("UPDATE trajectory_metadata_blob SET data = ?").run(whole.subarray(0, size));
+    expect(conversationFolder(join(root, "cut.db"))).toBeNull();
+  }
+  db.close();
+});
+
+test("a worktree inside a bare repository does not open its sibling checkouts", async () => {
+  const t = await setup({ reply: "Nine.", recordEnv: true }, "api.git/fix");
+  const git = (...args: string[]) => execFileSync("git", ["-c", "user.name=t", "-c", "user.email=t@example.com", ...args], { cwd: t.root, stdio: "pipe" });
+  git("init", "-q", "api");
+  git("-C", "api", "commit", "-q", "--allow-empty", "-m", "a");
+  git("clone", "-q", "--bare", "api", "api.git");
+  git("-C", "api.git", "worktree", "add", "-q", "-b", "fix", "fix");
+  expect(await t.ask("What is the cap?")).toMatchObject({ answer: "Nine." });
+  const [run] = t.agy!.starts();
+  expect(run!.cwd).toBe(join(t.root, "api.git", "fix"));
+  expect(run!.argv).not.toContain("--add-dir");
+  // Nothing it runs reaches the person's Inbox.
+  expect(run!.env).toMatchObject({ PLANNOTATOR_ASK_AI_CHILD: "1", PLANNOTATOR_INBOX: "off" });
 });
 
 for (const [when, state] of [["answering", {}], ["starting", { hangInitialize: true }]] as const) {

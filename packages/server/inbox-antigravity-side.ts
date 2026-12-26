@@ -23,6 +23,7 @@ import { copyFile, rm, stat } from "node:fs/promises";
 import { isAbsolute, join, relative } from "node:path";
 import { fileURLToPath } from "node:url";
 import { processGroupAlive } from "@plannotator/acp-client/client";
+import { askAiChildEnv, withoutAntigravityEnv } from "@plannotator/ai/providers/ask-ai-env";
 import { SESSION_ASK_HEADER, SESSION_ASK_HEADER_READ_ONLY, type SessionBridge, type SessionBridgeAskRequest, type SessionBridgeSink } from "@plannotator/ai/session-bridge";
 import { INBOX_ANTIGRAVITY_DATA_DIRS, INBOX_ANTIGRAVITY_HOST, isAntigravityConversationId } from "@plannotator/core/inbox-types";
 import type { InboxAskTurn } from "@plannotator/shared/inbox/ask";
@@ -157,10 +158,14 @@ export function conversationFolder(db: string): string | null {
       if (data[at++] !== 0x0a) throw new Error("another layout");
       let length = 0;
       for (let shift = 0; ; shift += 7) {
-        const byte = data[at++]!;
+        const byte = data[at++];
+        if (byte === undefined) throw new Error("cut off");
         length |= (byte & 0x7f) << shift;
-        if (byte < 0x80) return length;
+        if (byte < 0x80) break;
       }
+      // A name cut short could be another folder's.
+      if (length > data.length - at) throw new Error("cut off");
+      return length;
     };
     enter();
     const length = enter();
@@ -248,15 +253,16 @@ export function createAntigravitySide(options: {
       const works = conversationFolder(copy) ?? about.folder;
       if (!works || !existsSync(works)) return sink.error("failed", ANTIGRAVITY_SIDE_NO_FOLDER);
       // agy's sandbox keeps git out of a worktree's shared `.git`, which lies outside its folder, unless it is added.
+      // Not one that holds the checkouts themselves (worktrees inside a bare repository): it would add the others too.
       const repo = await repoOf(localWorkGit(gitRuntime), works).catch(() => null);
-      const shared = repo && !isInsideFolder(repo.common, works) ? ["--add-dir", repo.common] : [];
+      const shared = repo && !isInsideFolder(repo.common, works) && !isInsideFolder(repo.top, repo.common) ? ["--add-dir", repo.common] : [];
       if (signal.aborted) return;
       let reached = false;
       child = startAcpReview({
         command: [agy, "acp", "--sandbox", "--gemini-dir", folder.relative, "--app-data-dir", APP_DIR, "--include-default-customizations=false", ...shared],
         cwd: works,
-        // A project that connects Plannotator itself: the copy is no session of the Inbox.
-        env: { ...launchSpawnEnv(env), [INBOX_START_ENV]: "off" },
+        // The copy is no session of the Inbox: Plannotator is off in it, for a project that connects it and for a command.
+        env: { ...withoutAntigravityEnv(askAiChildEnv(launchSpawnEnv(env))), [INBOX_START_ENV]: "off" },
         prompt: antigravitySideText(request.text.replace(SESSION_ASK_HEADER, SESSION_ASK_HEADER_READ_ONLY), about.earlier),
         model: (offered) => conversationModel(copy, offered),
         session: (client) => {
