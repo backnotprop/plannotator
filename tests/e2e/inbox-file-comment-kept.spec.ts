@@ -716,7 +716,7 @@ for (const where of ['its own computer', 'a linked computer'] as const) {
       await expect.poll(() => landed(at.sent), say).toEqual(['First']);
       await close(at.page, 'worker.ts');
       const list = async (page: Page) => {
-        await page.locator('[data-comments-link]').first().click();
+        await page.locator('[data-comments-link]:visible').first().click();
         return page.locator('[data-annotation-row]').first();
       };
       let going = 0;
