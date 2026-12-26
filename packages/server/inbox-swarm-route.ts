@@ -60,6 +60,7 @@ export interface SwarmAsk {
   for?: string;
   text?: string;
   to?: string;
+  key?: string;
   by?: { host?: string; session?: string; name?: string };
 }
 
@@ -92,8 +93,8 @@ export interface SwarmRouteContext {
   serverSession?: string;
 }
 
-const ASK_FIELDS = ["action", "thread", "as", "for", "text", "to", "by"];
-const STATUS: Record<string, number> = { validation_error: 422, thread_not_found: 404, not_a_swarm: 409, swarm_off: 409, not_in_swarm: 409, several_swarms: 409, name_taken: 409, member_not_found: 404, not_your_session: 403, removed_from_swarm: 409, session_not_live: 409, tag_needs_update: 409, too_few_agents: 409 };
+const ASK_FIELDS = ["action", "thread", "as", "for", "text", "to", "key", "by"];
+const STATUS: Record<string, number> = { idempotency_key_reused: 409, validation_error: 422, thread_not_found: 404, not_a_swarm: 409, swarm_off: 409, not_in_swarm: 409, several_swarms: 409, name_taken: 409, member_not_found: 404, not_your_session: 403, removed_from_swarm: 409, session_not_live: 409, tag_needs_update: 409, too_few_agents: 409 };
 
 /** The command's ask, checked: an unknown field or action is refused. */
 export function swarmAskOf(body: Record<string, unknown>): SwarmAsk {
@@ -107,6 +108,10 @@ export function swarmAskOf(body: Record<string, unknown>): SwarmAsk {
     if (typeof value !== "string") throw new InboxError("validation_error", `${field}: a string.`);
     out[field] = value;
   }
+  if (body.key !== undefined) {
+    if (out.action !== "say" || typeof body.key !== "string" || !body.key.trim()) throw new InboxError("validation_error", "key: a non-empty string for say only.");
+    out.key = body.key.trim();
+  }
   const by = body.by && typeof body.by === "object" && !Array.isArray(body.by) ? (body.by as Record<string, unknown>) : null;
   if (by) out.by = { host: typeof by.host === "string" ? by.host : undefined, session: typeof by.session === "string" ? by.session : undefined, name: typeof by.name === "string" ? by.name : undefined };
   return out;
@@ -119,11 +124,11 @@ const callerOf = (ask: SwarmAsk): SwarmCaller => {
 };
 
 /** The answer for an agent: `text` and the swarm. `caller.machine` set: the ask came from that linked computer. */
-export function swarmAgentAnswer(ctx: SwarmRouteContext, ask: SwarmAsk, caller: SwarmCaller, key: string | null = null): { text: string; swarm?: InboxThreadSwarm; thread_id?: string } {
+export function swarmAgentAnswer(ctx: SwarmRouteContext, ask: SwarmAsk, caller: SwarmCaller, key: string | null = null): { text: string; swarm?: InboxThreadSwarm; thread_id?: string; message_id?: string } {
   const { store } = ctx;
   const wire = (threadId: string) => swarmWire(store, threadId, ctx.live, ctx.far?.nameOf)!;
   // `--as` on any other command: the member of the caller's session it joined as (a sub-agent in its parent's shell).
-  if (ask.action !== "join") caller = swarmCallerAs(store, caller, ask.as);
+  if (ask.action !== "join") caller = swarmCallerAs(store, caller, ask.as, ask.thread);
   switch (ask.action) {
     case "propose": {
       const threadId = callerSwarmThread(store, caller, ask.thread);
@@ -140,8 +145,8 @@ export function swarmAgentAnswer(ctx: SwarmRouteContext, ask: SwarmAsk, caller: 
     }
     case "say": {
       const threadId = callerSwarmThread(store, caller, ask.thread);
-      const said = saySwarm(store, threadId, caller, ask.text ?? "", ask.to, key);
-      return { text: said.alone ? SWARM_WORDS.saidAlone : SWARM_WORDS.said(said.to ?? "everyone"), thread_id: threadId };
+      const said = saySwarm(store, threadId, caller, ask.text ?? "", ask.to, key, ask.key);
+      return { text: said.alone ? SWARM_WORDS.saidAlone : SWARM_WORDS.said(said.to ?? "everyone"), thread_id: threadId, message_id: said.message.id };
     }
     case "doing": {
       const threadId = callerSwarmThread(store, caller, ask.thread);

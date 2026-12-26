@@ -14235,7 +14235,7 @@ export class InboxStore {
   }
 
   /** Words in a ghost thread, an agent's or the person's, for the members `to` names (one tag each). */
-  writeGhostMessage(ghostId: string, author: InboxMessage["author"], body: string, to: InboxTag[], key: string | null = null): InboxMessage {
+  writeGhostMessage(ghostId: string, author: InboxMessage["author"], body: string, to: InboxTag[], key: string | null = null, say?: InboxMessage["swarm_say"]): InboxMessage {
     const root = this.messages.get(ghostId);
     if (!root || !this.ghostParents.has(ghostId)) throw new InboxError("thread_not_found", `No ghost thread ${ghostId}.`);
     // A held `swarm say` from a linked computer sent again (its answer was lost): the words it wrote, once.
@@ -14247,7 +14247,7 @@ export class InboxStore {
       throw new InboxError("not_in_swarm", "Only a member of the swarm writes in its ghost thread.");
     }
     const at = this.stamp();
-    const message: InboxMessage = { id: inboxId("msg"), project_id: root.project_id, thread_id: ghostId, reply_to: ghostId, author, subject: null, body, created_at: at, resolved_at: null, idempotency_key: key, ...(to.length > 0 ? { tags: to } : {}) };
+    const message: InboxMessage = { id: inboxId("msg"), project_id: root.project_id, thread_id: ghostId, reply_to: ghostId, author, subject: null, body, created_at: at, resolved_at: null, idempotency_key: key, ...(say ? { swarm_say: say } : {}), ...(to.length > 0 ? { tags: to } : {}) };
     this.appendMessage(message, at);
     return message;
   }

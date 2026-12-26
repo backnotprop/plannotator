@@ -904,6 +904,8 @@ export interface InboxMessage {
   moved_note?: InboxMovedNote | null;
   /** On a ghost thread's root (Swarm, inbox-swarm-types.ts): the thread it belongs to. Absent otherwise. */
   ghost_of?: string;
+  /** Agent retry identity, independent of the linked outbox key. A broadcast and a direct say may have identical tags. */
+  swarm_say?: { key: string; to: string | null };
   /**
    * On a person's reopened note: the questions an Undo of Mark read opened
    * again after a set-aside note had named them. Absent on every other message.

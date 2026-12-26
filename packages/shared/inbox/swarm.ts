@@ -134,13 +134,22 @@ const SUB_SEP = "~";
 const ofSession = (m: InboxSwarmMember, session: string) => m.session === session || m.session.startsWith(`${session}${SUB_SEP}`);
 
 /** Every command but join: with `--as`, the caller is the member of its session (itself or such a sub-agent) of that name. */
-export function swarmCallerAs(store: InboxStore, caller: SwarmCaller, as?: string | null): SwarmCaller {
+export function swarmCallerAs(store: InboxStore, caller: SwarmCaller, as?: string | null, thread?: string): SwarmCaller {
   if (!as?.trim()) return caller;
-  const mine = store.allSwarms().flatMap((swarm) => (swarm.on ? swarm.members.filter((m) => ofSession(m, caller.session)) : []));
+  // Shared-session slots are local to each swarm. The same slot may name someone else in another thread.
+  const id = thread ? swarmThreadOf(store, thread) : null;
+  const mine = store.allSwarms().flatMap((swarm) =>
+    swarm.on && (!id || id === swarm.thread_id)
+      ? swarm.members.filter((m) => ofSession(m, caller.session)).map((member) => ({ member, thread: swarm.thread_id }))
+      : [],
+  );
   if (mine.length === 0) return caller;
-  const me = mine.find((m) => sameName(m.name, as));
-  if (!me) throw refuse("member_not_found", SWARM_WORDS.noSuchMember(as, [...new Set(mine.map((m) => m.name))]));
-  return { ...caller, session: me.session };
+  const matches = mine.filter(({ member }) => sameName(member.name, as));
+  if (matches.length > 1) throw refuse("several_swarms", SWARM_WORDS.several(matches.map((m) => m.thread)));
+  const me = matches[0];
+  if (!me) throw refuse("member_not_found", SWARM_WORDS.noSuchMember(as, [...new Set(mine.map((m) => m.member.name))]));
+  if (store.swarmRemoved(me.thread).has(me.member.session)) throw refuse("removed_from_swarm", SWARM_WORDS.removed);
+  return { ...caller, session: me.member.session };
 }
 
 /** `swarm join`: the caller is in, once (again: its name or parent updated). `shared`: a sub-agent in its parent's session. */
@@ -161,8 +170,15 @@ export function joinSwarm(store: InboxStore, threadId: string, caller: SwarmCall
   if (shared) {
     const subs = swarm.members.filter((m) => m.session.startsWith(`${caller.session}${SUB_SEP}`));
     const again = asked ? subs.find((m) => sameName(m.name, asked)) : subs.find((m) => m.for && sameName(m.for, of!.name));
+    // A departed sub-agent's keyed messages still own its receipt namespace.
+    const used = new Set(subs.map((m) => m.session));
+    if (!again && swarm.ghost_id) {
+      for (const m of store.ghostMessages(swarm.ghost_id)) {
+        if (m.swarm_say && m.author.kind === "agent" && m.author.session) used.add(m.author.session);
+      }
+    }
     let n = 1;
-    while (swarm.members.some((m) => m.session === `${caller.session}${SUB_SEP}${n}`)) n++;
+    while (used.has(`${caller.session}${SUB_SEP}${n}`)) n++;
     session = again?.session ?? `${caller.session}${SUB_SEP}${n}`;
   }
   if (shared && store.swarmRemoved(threadId).has(session)) throw refuse("removed_from_swarm", SWARM_WORDS.removed);
@@ -303,12 +319,21 @@ const tagOfMember = (m: InboxSwarmMember): InboxTag => ({ host: m.host, session:
  * `swarm say` (an agent, `from` its session) or the ghost pane's box (the person, `from` null): words in the ghost
  * thread for every other member, or the one `to` names. Delivered only to members (store.ts `pendingFor`).
  */
-export function saySwarm(store: InboxStore, threadId: string, from: SwarmCaller | null, text: string, to?: string | null, key: string | null = null): { message: InboxMessage; to: string | null; alone: boolean } {
+export function saySwarm(store: InboxStore, threadId: string, from: SwarmCaller | null, text: string, to?: string | null, key: string | null = null, retryKey?: string): { message: InboxMessage; to: string | null; alone: boolean } {
   const swarm = onSwarm(store, threadId);
   const words = text.trim();
   if (!words) throw refuse("validation_error", SWARM_WORDS.emptySay);
   if (words.length > SWARM_SAY_MAX) throw refuse("validation_error", SWARM_WORDS.tooLong);
   const me = from ? memberOf(store, swarm, from.session) : null;
+  // Replay the original recipients even if members joined or left while the sender waited for the answer.
+  const say = from && retryKey ? { key: retryKey, to: to || null } : undefined;
+  if (say && swarm.ghost_id) {
+    const message = store.ghostMessages(swarm.ghost_id).find((m) => m.swarm_say?.key === say.key && m.author.kind === "agent" && m.author.session === from!.session);
+    if (message) {
+      if (message.body !== words || message.swarm_say!.to !== say.to) throw refuse("idempotency_key_reused", "This key was already used for different words or a different target.");
+      return { message, to: say.to ? message.tags?.[0]?.name ?? say.to : null, alone: !message.tags?.length };
+    }
+  }
   // "To everyone" is the members the person has not removed.
   const others = inSwarm(store, swarm).filter((m) => m.session !== from?.session);
   let targets = others;
@@ -323,7 +348,7 @@ export function saySwarm(store: InboxStore, threadId: string, from: SwarmCaller 
     ? { kind: "agent", host: from.host ?? me!.host, session: from.session, name: me!.name, ...(from.machine ? { machine: from.machine, ...(from.machine_name ? { machine_name: from.machine_name } : {}) } : {}) }
     : { kind: "person" };
   // `key`: a held say from a linked computer (inbox-swarm-far.ts), written once however often it is sent.
-  const message = store.writeGhostMessage(ghost, author, words, targets.map(tagOfMember), from ? key : null);
+  const message = store.writeGhostMessage(ghost, author, words, targets.map(tagOfMember), from ? key : null, say);
   return { message, to: to ? targets[0]!.name : null, alone: targets.length === 0 };
 }
 

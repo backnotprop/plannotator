@@ -116,7 +116,10 @@ test("a far say while the thread's computer is away waits, and is written once w
   const b = askingComputer(temp(), a, () => online);
   expect((await run(b.ctx, { action: "join", thread: a.thread, by: FAR_PI })).status).toBe(200);
   online = false;
-  const said = await run(b.ctx, { action: "say", text: "Schema is in; who takes the endpoint?", by: FAR_PI });
+  const call = { action: "say", text: "Schema is in; who takes the endpoint?", by: FAR_PI, key: "schema" };
+  const said = await run(b.ctx, call);
+  expect(said.json.message_id).toBeUndefined();
+  expect((await run(b.ctx, call)).json.held).toBe(true);
   expect(said.status).toBe(200);
   expect(said.json.text).toBe(FAR_REPLY_WORDS.held(a.thread, "Studio"));
   expect(said.json.held).toBe(true);
@@ -128,6 +131,9 @@ test("a far say while the thread's computer is away waits, and is written once w
   const words = a.store.ghostMessages(ghost);
   expect(words.map((m) => m.body)).toEqual(["Schema is in; who takes the endpoint?"]);
   expect(a.store.pendingReplies(AGENT.session, { tags: true }).map((m) => m.id)).toEqual([words[0]!.id]);
+  // A fresh invocation gets a new outbox key but recovers the same message.
+  expect((await run(b.ctx, call)).json.message_id).toBe(words[0]!.id);
+  expect((await run(b.ctx, { ...call, text: "Different" })).json.code).toBe("idempotency_key_reused");
   // Online, a say is answered at once with the thread's computer's own words.
   const now = await run(b.ctx, { action: "say", text: "Taking it.", by: FAR_PI });
   expect(now.json.text).toBe(SWARM_WORDS.said("everyone"));
