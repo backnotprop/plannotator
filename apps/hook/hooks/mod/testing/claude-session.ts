@@ -214,6 +214,11 @@ export class ClaudeSession {
       })
   }
 
+  /** The engine refuses the person's words waiting for the next step (a limit) while the turn runs on. */
+  refusePersonsWords(): void {
+    for (const enter of this.entering.splice(0)) enter({ drop: 'a limit' })
+  }
+
   /** `session.start`: decide the Inbox connection once (inbox.ts), then make the session's mod. */
   static async start(options: RealHostOptions & { sessionId: string; dataDir: string; t3Thread?: string }): Promise<ClaudeSession> {
     const host = realHost(options)
