@@ -213,7 +213,9 @@ describe.skipIf(!hasDom)('the pane polls', () => {
 
     noteMachine({ id: MACHINE, state: 'offline' });
     answer();
-    await wait(60_000);
+    await settle();
+    await wait(30_000);
+    await wait(30_000);
     expect(silentReads).toBe(1);
     expect(seen.at(-1)).toBe(held);
 

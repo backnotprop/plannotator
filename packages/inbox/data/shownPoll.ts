@@ -68,10 +68,11 @@ function askOnce<T>(key: string, ask: () => Promise<T>): Promise<T> {
  * `pollWhileShown` for a question about one thread (`what` names it), whose answer goes to `take`. A linked computer
  * that does not answer holds each one for 15 s, and the browser has six connections: so the same one is never on its
  * way twice, and none starts while that computer is known to be away, but one does the moment it is back. None is
- * ever ended.
+ * ever ended (that computer's door ends each by itself). This computer's own are asked as ever.
  */
 export function pollThread<T>(threadId: string, what: string, ask: () => Promise<T>, take: (answer: Promise<T>) => Promise<unknown>, everyMs: number): () => void {
   const machine = machineOf(threadId);
+  if (!machine) return pollWhileShown(() => void take(ask()), everyMs);
   let stopped = false;
   let waiting = false;
   let again = false;
@@ -87,13 +88,13 @@ export function pollThread<T>(threadId: string, what: string, ask: () => Promise
     take(askOnce(`${threadId} ${what}`, ask)).then(over, over);
   };
   const poll = pollWhileShown(go, everyMs);
-  const back = machine ? onMachineBack(machine, () => {
+  const back = onMachineBack(machine, () => {
     again = waiting;
     if (tabShown()) go();
-  }) : null;
+  });
   return () => {
     stopped = true;
     poll();
-    back?.();
+    back();
   };
 }
