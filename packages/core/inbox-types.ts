@@ -5038,8 +5038,10 @@ export const INBOX_DRAFT_PASTED_LEAD_MAX = 2;
  * and marks it as that agent's, never the person's. An older one would store it as the person's, so a command refuses it.
  * `pulls-by`: it records a command's Add PR or Remove on a thread (`threads/:id/pulls` with `by`) as that agent's, never
  * the person's. An older one would store it as the person's, so a command refuses it.
+ * `into-turn`: it takes `handed` on `far-delivered`: a reply is in its agent's running turn, not read yet. For an older
+ * one the agent's computer says Delivered at once, or the reply could be taken back there and still be read.
  */
-export const INBOX_LINKED_MARKS = ["star", "priority", "agent-face", "agent-name", "take-back", "tags", "cards", "pulls", "tag-colours", "file-refs", "tidy", "combine", "pulls-looked", "branches", "project-tags", "agent-read", "agent-search", "combine-across", "remove-agent", "artifact-pins", "routines", "capabilities", "capability-note", "ships", "tag-across", "capability-set", "link-through", "linked-reads", "reply-drafts", "decisions", "decided", "answered-in-reply", "canvas", "thread-name", "unread-ends-read", "card-priority", "agent-rename", "cards-move", "plan-decisions", "coordinators", "cloud-move", "run-steps", "rules", "cloud-linked", "side-chat", "artifact-thumbnails", "artifact-previews", "super", "subagents", "subagents-placed", "looks", "looks-seen", "approvals", "project-writes", "command-by", "agent-command", "pulls-by", "send-later", "artifact-marks", "priority-items", "ranking", "priority-add", "card-create", "card-take", "comment-was"] as const;
+export const INBOX_LINKED_MARKS = ["star", "priority", "agent-face", "agent-name", "take-back", "tags", "cards", "pulls", "tag-colours", "file-refs", "tidy", "combine", "pulls-looked", "branches", "project-tags", "agent-read", "agent-search", "combine-across", "remove-agent", "artifact-pins", "routines", "capabilities", "capability-note", "ships", "tag-across", "capability-set", "link-through", "linked-reads", "reply-drafts", "decisions", "decided", "answered-in-reply", "canvas", "thread-name", "unread-ends-read", "card-priority", "agent-rename", "cards-move", "plan-decisions", "coordinators", "cloud-move", "run-steps", "rules", "cloud-linked", "side-chat", "artifact-thumbnails", "artifact-previews", "super", "subagents", "subagents-placed", "looks", "looks-seen", "approvals", "project-writes", "command-by", "agent-command", "pulls-by", "send-later", "artifact-marks", "priority-items", "ranking", "priority-add", "card-create", "card-take", "comment-was", "into-turn"] as const;
 export type InboxLinkedMark = (typeof INBOX_LINKED_MARKS)[number];
 /** The mark of an Inbox whose door serves a linked machine's window its reads (`linked-reads` above). */
 export const INBOX_LINKED_READS_MARK: InboxLinkedMark = "linked-reads";
@@ -5053,6 +5055,8 @@ export const INBOX_SIDE_CHAT_MARK: InboxLinkedMark = "side-chat";
 export const INBOX_SUBAGENTS_MARK: InboxLinkedMark = "subagents";
 /** The mark of an Inbox that places a thread's subagents on evidence and answers their read for everyone (`subagents-placed` above). */
 export const INBOX_SUBAGENTS_PLACED_MARK: InboxLinkedMark = "subagents-placed";
+/** The mark of an Inbox that takes "in the running turn, not read yet" from an agent's computer (`into-turn` above). */
+export const INBOX_INTO_TURN_MARK: InboxLinkedMark = "into-turn";
 /** Whether a linked machine's list marks say it takes `mark` (none known: it does not). */
 export const inboxMarksHave = (marks: readonly string[] | null | undefined, mark: InboxLinkedMark): boolean => marks?.includes(mark) === true;
 

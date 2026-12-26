@@ -29,7 +29,7 @@ import type { InboxMoved } from "@plannotator/core/inbox-types";
 import { FAR_READ_MAX_BYTES } from "./inbox-far-read-cap";
 import type { AgentOwes, InboxAgentClosed } from "./inbox-agent-close";
 import { inboxPeerAgentsGroup } from "./inbox-agents-list";
-import { INBOX_LINKED_MARKS, INBOX_RUN_STEPS_MARK, inboxRunsInChecked, inboxPullUrlOfKey, inboxRowArchived, isInboxId, type InboxAgent, type InboxAgentsGroup, type InboxCardWire, type InboxInitiative, type InboxListRow, type InboxReplyDraftRow, type InboxMachineAccountsRead, type InboxMachineAntigravityUsage, type InboxMachineCodexAccountsRead, type InboxLimitReset, type InboxMachineOpenCodeUsage, type InboxSentFrom, type InboxTagColours } from "@plannotator/core/inbox-types";
+import { INBOX_LINKED_MARKS, INBOX_RUN_STEPS_MARK, inboxMarksHave, inboxRunsInChecked, inboxPullUrlOfKey, inboxRowArchived, isInboxId, type InboxAgent, type InboxAgentsGroup, type InboxCardWire, type InboxInitiative, type InboxLinkedMark, type InboxListRow, type InboxReplyDraftRow, type InboxMachineAccountsRead, type InboxMachineAntigravityUsage, type InboxMachineCodexAccountsRead, type InboxLimitReset, type InboxMachineOpenCodeUsage, type InboxSentFrom, type InboxTagColours } from "@plannotator/core/inbox-types";
 import { checkServerSession, INBOX_SERVER_SESSION_MISMATCH_ERROR, serverSessionMismatchBody } from "@plannotator/core/server-session";
 import { InboxError, inboxDir } from "@plannotator/shared/inbox/schema";
 import { inboxSnoozeRefusal, inboxSnoozeRunning } from "@plannotator/core/inbox-snooze";
@@ -2285,6 +2285,8 @@ export function createInboxMachines(context: InboxMachinesContext) {
     isOnline: (machine: string): boolean => peers.get(machine)?.state === "online",
     /** Every linked machine's id (a Ship tells each of them, inbox-ship-watch.ts `onStart`). */
     linkedIds: (): string[] => links.list().map((link) => link.id),
+    /** Whether that computer's list, as last read, says it takes `mark`. */
+    takes: (machine: string, mark: InboxLinkedMark): boolean => inboxMarksHave(peers.get(machine)?.list?.marks, mark),
     machinesView,
     /** Another set of windows is open: the launches they show are told (inbox-machine-run-steps.ts). */
     windowsChanged: () => runStepWatch.windowsChanged(),

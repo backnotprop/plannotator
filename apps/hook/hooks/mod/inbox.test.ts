@@ -1049,6 +1049,31 @@ describe('Claude Code ↔ Plannotator Inbox (real Inbox, real processes)', () =>
     session.endTurn()
   }, 120_000)
 
+  test('an app from before "in the running turn": the reply is Delivered at once, so it cannot be taken back and still be read; the turn ending unread still points Claude at it, once', async () => {
+    const w = world('13-send-now-older-app')
+    startInbox(w)
+    const session = await open(w, 'session-older-app')
+    const real = session.host.fetch
+    const events: string[] = []
+    session.host.fetch = async (url, init) => {
+      const body = url.endsWith('/bridge/event') ? (JSON.parse(init.body ?? '{}') as { type?: string }) : null
+      if (body?.type) events.push(body.type)
+      return body?.type === 'into_turn' ? { status: 400, ok: false, text: '{"code":"validation_error"}' } : real(url, init)
+    }
+    const asked = await send(session, w, QUESTION)
+    await session.startTurn('Write the summary.')
+    const replyId = await personSends(w, asked.message_id, 'Fail the job and alert.')
+    await busyKnown(w, asked.thread_id, 'session-older-app')
+    await pressSendNow(w, replyId)
+    await waitFor('the row in the running turn', () => session.host.appended[0])
+    await waitFor('Delivered with no request yet', async () => (await thread(w, asked.thread_id)).messages.find((m) => m.id === replyId)?.delivery)
+    session.endTurn()
+    expect(await waitFor('the follow-up turn', () => session.host.submits[0])).toBe(inboxSentNowFollowUpText({ id: replyId, subject: null, type: 'reply' }))
+    await Bun.sleep(1_500)
+    expect(events.filter((type) => type === 'delivered')).toHaveLength(1)
+    expect(session.host.submits).toHaveLength(1)
+  }, 120_000)
+
   test('Send now, and the turn ends just before the row would go in (after the claim): it goes in as a turn, never as a row in an idle conversation', async () => {
     const w = world('14-send-now-turn-ends-before-the-append')
     startInbox(w)
