@@ -20,6 +20,7 @@ import { existsSync, readFileSync, statSync } from "node:fs";
 import { join } from "node:path";
 import { inboxClaimName, INBOX_UNDELIVERED_AFTER_MS } from "@plannotator/shared/inbox/connection";
 import { inboxModClaimDir } from "@plannotator/shared/inbox/claims";
+import { readProcessInfo, type ProcessInfo } from "@plannotator/shared/inbox/process-proof";
 
 /** The session's wake as the Inbox knows it now. */
 export interface InboxClaimWake {
@@ -74,9 +75,36 @@ const holderOf = (claimDir: string): number | null => {
   }
 };
 
+/** `ps` rounds to the second, and a clock may be set right in between. */
+const HOLDER_START_SLACK_MS = 10_000;
+const PROCESS_READ_MS = 5_000;
+const processReads = new Map<number, { at: number; info: ProcessInfo | null }>();
+
+/** `readProcessInfo`, at most once in `PROCESS_READ_MS` for one pid: the window and the rows ask every second. */
+const processInfoOf = (pid: number): ProcessInfo | null => {
+  const at = Date.now();
+  for (const [one, read] of processReads) if (Math.abs(at - read.at) >= PROCESS_READ_MS) processReads.delete(one);
+  let read = processReads.get(pid);
+  if (!read) processReads.set(pid, (read = { at, info: readProcessInfo(pid, at) }));
+  return read.info;
+};
+
+/**
+ * Whether process `pid`, which had the reply of `claimDir` in its turn, is gone: no such process, a zombie, or another
+ * one under its reused pid, which started after the claim was last written. In doubt it is there: a refused move is
+ * better than a reply that runs twice.
+ */
+const holderGone = (claimDir: string, pid: number): boolean => {
+  if (processGone(pid)) return true;
+  const info = processInfoOf(pid);
+  if (!info) return false;
+  const written = Math.max(madeAt(join(claimDir, "in_turn")) ?? Infinity, madeAt(join(claimDir, "alive")) ?? 0);
+  return info.zombie === true || info.startedAtMs > written + HOLDER_START_SLACK_MS;
+};
+
 const holderRuns = (claimDir: string): boolean => {
   const pid = holderOf(claimDir);
-  return pid !== null && !processGone(pid);
+  return pid !== null && !holderGone(claimDir, pid);
 };
 
 /** Whether a Claude Code process that still runs, or only stopped, has reply `replyId` in its turn, not read yet. */
@@ -103,7 +131,7 @@ export function inboxClaimAbandoned(inboxDir: string, replyId: string, session: 
       // Send now put it into the running turn: its process has it while that exists, only stopped (Ctrl+Z) too, and nobody
       // once it is gone. While the session polls, its process now looks and says so (`reported`) or delivers it.
       const holder = holderOf(dir);
-      if (holder !== null && !wake.polls) return processGone(holder);
+      if (holder !== null && !wake.polls) return holderGone(dir, holder);
       if (wake.there) return false;
       return now - (readNumber(join(dir, "alive")) ?? made) >= INBOX_UNDELIVERED_AFTER_MS;
     }

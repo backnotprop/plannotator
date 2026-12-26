@@ -7,7 +7,7 @@
  * connections write (`inboxClaimName`, the Claude Code mod's `claude-code-mod/<session>/inbox/claims/`).
  */
 import { afterEach, describe, expect, test } from "bun:test";
-import { spawnSync } from "node:child_process";
+import { spawn, spawnSync } from "node:child_process";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, utimesSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -270,6 +270,38 @@ describe("a reply its session's wake took and never delivered", () => {
     expect(await w.reading(sent, "ses-cc")).toEqual({ row: false, thread: false });
     w.later(31_000);
     expect(await w.reading(sent, "ses-cc")).toEqual({ row: true, thread: true });
+  });
+
+  // Else a killed Claude Code's reply is refused a move for as long as its session stays closed.
+  describe.skipIf(process.platform === "win32")("the process in `in_turn` is there by its pid", () => {
+    const LONG_AGO = Date.parse("2001-01-01T00:00:00Z");
+    const held = async (pid: number, written: { in_turn?: number; alive?: number }) => {
+      const w = world();
+      const sent = w.sendTo(CC, "cc-pid");
+      const claim = w.modClaim(sent.id, "ses-cc", { by: "instance-1", alive: "1", in_turn: `${pid}\n` });
+      for (const [file, at] of Object.entries(written)) madeAt(join(claim, file), at);
+      await w.poll("ses-cc", "claude-code", Date.now());
+      w.later(100_000);
+      await w.poll("ses-b", "claude-code", Date.now());
+      return { stuck: await w.reading(sent, "ses-cc"), move: await w.move(sent.id, { host: "claude-code", session: "ses-b" }) };
+    };
+    const GONE = { stuck: { row: true, thread: true }, move: "ok" };
+    const THERE = { stuck: { row: false, thread: false }, move: "session_still_live" };
+
+    test("another process of the person has the pid now: gone", async () => expect(await held(process.pid, { in_turn: LONG_AGO, alive: LONG_AGO })).toEqual(GONE));
+    test("a process of root has the pid now: gone", async () => expect(await held(1, { in_turn: LONG_AGO, alive: LONG_AGO })).toEqual(GONE));
+    test("it renewed its claim after that process started: in doubt, there", async () => expect(await held(process.pid, { in_turn: LONG_AGO })).toEqual(THERE));
+    test("a zombie: gone", async () => {
+      const parent = spawn("/bin/sh", ["-c", "true & echo $!; exec sleep 60"], { stdio: ["ignore", "pipe", "ignore"] });
+      try {
+        const pid = Number(String(await new Promise((said) => parent.stdout.once("data", said))));
+        await Bun.sleep(300);
+        expect(() => process.kill(pid, 0)).not.toThrow();
+        expect(await held(pid, {})).toEqual(GONE);
+      } finally {
+        parent.kill("SIGKILL");
+      }
+    });
   });
 
   // #5897: the mod writes `no_turn` in the claim of each reply Claude Code took and never ran.

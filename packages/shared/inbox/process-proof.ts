@@ -66,14 +66,16 @@ export interface ProcessInfo {
   /** When it started (now minus its elapsed time), to the second. */
   startedAtMs: number;
   command: string;
+  /** It ended, and only its parent has not taken note yet. */
+  zombie?: true;
 }
 
-/** `ps -o etime= -o args=` for one pid; null where it cannot be read (Windows, a gone pid, no `ps`). */
+/** `ps -o stat= -o etime= -o args=` for one pid; null where it cannot be read (Windows, a gone pid, no `ps`). */
 export function readProcessInfo(pid: number, now: number = Date.now()): ProcessInfo | null {
   if (process.platform === "win32" || !Number.isSafeInteger(pid) || pid <= 0) return null;
   let stdout = "";
   try {
-    const result = spawnSync("ps", ["-ww", "-o", "etime=", "-o", "args=", "-p", String(pid)], {
+    const result = spawnSync("ps", ["-ww", "-o", "stat=", "-o", "etime=", "-o", "args=", "-p", String(pid)], {
       encoding: "utf8",
       env: { ...process.env, LC_ALL: "C" },
       timeout: 5_000,
@@ -85,11 +87,11 @@ export function readProcessInfo(pid: number, now: number = Date.now()): ProcessI
     return null;
   }
   const line = stdout.split("\n").find((l) => l.trim().length > 0);
-  const match = line ? /^\s*(\S+)\s+(.+)$/.exec(line) : null;
+  const match = line ? /^\s*(\S+)\s+(\S+)\s+(.+)$/.exec(line) : null;
   if (!match) return null;
-  const elapsed = parseElapsed(match[1]!);
+  const elapsed = parseElapsed(match[2]!);
   if (elapsed === null) return null;
-  return { startedAtMs: now - elapsed, command: match[2]!.trim() };
+  return { startedAtMs: now - elapsed, command: match[3]!.trim(), ...(match[1]!.startsWith("Z") ? { zombie: true as const } : {}) };
 }
 
 /** The process proof alone: an Inbox command line that started no later than the record. */
