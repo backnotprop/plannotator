@@ -13,7 +13,7 @@
 import { describe, expect, test } from "bun:test";
 import { THREAD_READ_TIMEOUT_MS } from "../inbox/app/constants";
 import { SEND_READ_MS } from "../inbox/apiWrite";
-import { answersAwayAtOnce, forwardThreadRead, isMachineThreadRead, MACHINE_AWAY_THREAD_WAIT_MS, silenceLimited, type SilenceTimers } from "./inbox-machine-thread-reads";
+import { answersAwayAtOnce, forwardThreadRead, isMachineThreadRead, MACHINE_AWAY_READ_WAIT_MS, MACHINE_AWAY_THREAD_WAIT_MS, MACHINE_LEFT_GRACE_MS, silenceLimited, type SilenceTimers, untilAway } from "./inbox-machine-thread-reads";
 import { PEER_LINK_TIMINGS } from "./inbox-peer-link";
 
 const encoder = new TextEncoder();
@@ -281,5 +281,72 @@ describe("the silence limit on a thread read's body", () => {
   test("an answer with no body is passed as it is", () => {
     const empty = new Response(null, { status: 204 });
     expect(silenceLimited(empty, 100, () => {})).toBe(empty);
+  });
+});
+
+describe("how long a forwarded read holds one of the window's connections", () => {
+  function line(state: string) {
+    const told = new Set<() => void>();
+    return {
+      state,
+      pokes: 0,
+      poke() {
+        this.pokes += 1;
+      },
+      whenAway: (listener: () => void) => (told.add(listener), () => void told.delete(listener)),
+      leaves() {
+        this.state = "offline";
+        for (const listener of [...told]) listener();
+      },
+      waiting: () => told.size,
+    };
+  }
+  const open = (link: ReturnType<typeof line>, clock: ReturnType<typeof testClock>, route = "threads/msg_01K/sessions") => untilAway(link, route, new AbortController().signal, clock.timers);
+
+  test("open as the machine is marked away: it ends, a thread read too; not when the line is straight back", async () => {
+    for (const route of ["threads/msg_01K", "attachments/att_1/view"]) {
+      const clock = testClock();
+      const link = line("online");
+      const read = open(link, clock, route);
+      link.leaves();
+      await clock.advance(MACHINE_LEFT_GRACE_MS);
+      expect(read.signal.aborted).toBe(true);
+    }
+    const clock = testClock();
+    const link = line("online");
+    const read = open(link, clock);
+    link.leaves();
+    link.state = "connecting";
+    await clock.advance(MACHINE_LEFT_GRACE_MS * 5);
+    expect(read.signal.aborted).toBe(false);
+  });
+
+  test("sent to a machine marked away: the line is dialed again, and one that just woke answers; one still away ends it soon", async () => {
+    const clock = testClock();
+    const woke = line("offline");
+    const answered = open(woke, clock);
+    expect(woke.pokes).toBe(1);
+    woke.state = "online";
+    await clock.advance(MACHINE_AWAY_READ_WAIT_MS * 3);
+    expect(answered.signal.aborted).toBe(false);
+    const away = open(line("offline"), clock);
+    await clock.advance(MACHINE_AWAY_READ_WAIT_MS - 1);
+    expect(away.signal.aborted).toBe(false);
+    await clock.advance(1);
+    expect(away.signal.aborted).toBe(true);
+  });
+
+  test("a thread read keeps its own longer wait, so a machine that just woke opens at once; an answer that began is never cut", async () => {
+    const clock = testClock();
+    const thread = open(line("offline"), clock, "threads/msg_01K");
+    await clock.advance(MACHINE_AWAY_THREAD_WAIT_MS);
+    expect(thread.signal.aborted).toBe(false);
+    const link = line("online");
+    const film = open(link, clock, "attachments/att_1/video");
+    film.started();
+    expect(link.waiting()).toBe(0);
+    link.leaves();
+    await clock.advance(MACHINE_LEFT_GRACE_MS * 5);
+    expect(film.signal.aborted).toBe(false);
   });
 });

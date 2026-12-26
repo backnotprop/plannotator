@@ -59,9 +59,9 @@ export const MACHINE_LEFT_GRACE_MS = 1_000;
 export const MACHINE_AWAY_READ_WAIT_MS = 2_000;
 
 /**
- * The signal of a forwarded read. It ends once the machine is marked offline, before the
- * read's own limit. A frozen computer is marked only after 20 s of silence, and a window has six connections in all:
- * reads left open there keep a Save waiting in the browser. `started`: its answer began, which this never ends.
+ * The signal of a forwarded read: it ends once the machine is marked offline, before the read's own limit. A frozen
+ * computer is marked only after 20 s of silence, and a window has six connections in all: reads left open there kept a
+ * Save waiting in the browser for 5 to 16 s. `started`: its answer began, which this never ends.
  */
 export function untilAway(peer: AwayPeer & { whenAway(listener: () => void): () => void }, route: string, outer: AbortSignal, timers: SilenceTimers = REAL_TIMERS): { signal: AbortSignal; started: () => void } {
   const away = new AbortController();
