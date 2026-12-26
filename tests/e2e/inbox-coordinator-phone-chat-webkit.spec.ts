@@ -175,7 +175,7 @@ for (const width of [390, 430]) {
         await page.evaluate((slow) => {
           const w = window as unknown as { __under: HTMLElement; __busy: boolean };
           w.__busy = slow > 0;
-          const busy = () => { const t = performance.now(); while (performance.now() - t < slow); if (w.__busy) requestAnimationFrame(busy); };
+          const busy = () => { const t = performance.now(); while (performance.now() - t < slow); if (w.__busy) setTimeout(() => requestAnimationFrame(busy), 20); };
           if (slow) requestAnimationFrame(busy);
           w.__under = [...document.querySelectorAll<HTMLElement>('.ib-pbody [data-message-article]')].find((a) => a.getBoundingClientRect().top >= document.querySelector('[data-middle-fold]')!.getBoundingClientRect().bottom - 1)!;
         }, slow);
