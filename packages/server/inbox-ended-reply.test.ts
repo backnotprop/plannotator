@@ -347,7 +347,7 @@ describe("the wake's tick while a steer waits for the running turn", () => {
 describe("the asking session's grace", () => {
   test("a session is still there for the grace after its last poll; one never heard from reads as there only while the Inbox is younger than the grace", async () => {
     let now = 1_000_000;
-    const live = createInboxLiveSessions({ store: {} as InboxStore, serverSession: "s", resolveRoot: async (path) => path, now: () => now });
+    const live = createInboxLiveSessions({ store: { pendingRepliesFor: () => new Map() } as unknown as InboxStore, serverSession: "s", resolveRoot: async (path) => path, now: () => now });
     const done = await live.pollStarted("ses-a", "claude-code", {});
     done();
     expect(live.askerLive("ses-a")).toBe(true);
@@ -363,7 +363,7 @@ describe("the asking session's grace", () => {
 
   test("MCP activity is presence: a tool call counts for the grace", () => {
     let now = 1_000_000;
-    const live = createInboxLiveSessions({ store: {} as InboxStore, serverSession: "s", resolveRoot: async (path) => path, now: () => now });
+    const live = createInboxLiveSessions({ store: { pendingRepliesFor: () => new Map() } as unknown as InboxStore, serverSession: "s", resolveRoot: async (path) => path, now: () => now });
     now += INBOX_ASKER_RESTART_GRACE_MS + 1;
     expect(live.askerLive("ses-mcp")).toBe(false);
     live.seenOverMcp("ses-mcp");
@@ -376,7 +376,7 @@ describe("the asking session's grace", () => {
 
   test("the re-read of the list follows only a session a row can call ended: not a live poller's MCP call, its window running out, or an agent with no connection", async () => {
     let now = 1_000_000;
-    const store = { hasWakingMessage: (session: string) => session === "ses-wakes" } as unknown as InboxStore;
+    const store = { pendingRepliesFor: () => new Map(), hasWakingMessage: (session: string) => session === "ses-wakes" } as unknown as InboxStore;
     const live = createInboxLiveSessions({ store, serverSession: "s", resolveRoot: async (path) => path, now: () => now });
     const pollOnce = async () => (await live.pollStarted("ses-wakes", "pi", {}))();
     now += INBOX_ASKER_RESTART_GRACE_MS + 1;
@@ -404,7 +404,7 @@ describe("the asking session's grace", () => {
 
   test("after an Inbox restart, a live session on its slowest retry (60 s, then a 1 s tick) is never called ended", async () => {
     let now = 1_000_000;
-    const live = createInboxLiveSessions({ store: {} as InboxStore, serverSession: "s", resolveRoot: async (path) => path, now: () => now });
+    const live = createInboxLiveSessions({ store: { pendingRepliesFor: () => new Map() } as unknown as InboxStore, serverSession: "s", resolveRoot: async (path) => path, now: () => now });
     now += 60_000 + 1_000;
     expect(live.askerLive("ses-retrying")).toBe(true);
     const done = await live.pollStarted("ses-retrying", "claude-code", {});

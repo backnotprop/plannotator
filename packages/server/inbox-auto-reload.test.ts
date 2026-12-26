@@ -27,7 +27,7 @@ const installAt = (version: string): ClaudePluginInstall => ({
 
 function liveWith(records: ClaudePluginInstall[], cliVersion: string) {
   return createInboxLiveSessions({
-    store: {} as InboxStore,
+    store: { pendingRepliesFor: () => new Map() } as unknown as InboxStore,
     serverSession: "s",
     resolveRoot: async (path) => path,
     outdatedOf: (host, plugin: LoadedPlugin | null, folder) =>

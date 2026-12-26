@@ -320,7 +320,7 @@ describe("presence", () => {
   test("the live sessions say ended only for a session seen polling that stopped, or a woken thread known gone", async () => {
     let t = 1_000_000;
     let codex: "alive" | "dead" | null = null;
-    const tracker = createInboxLiveSessions({ store: {} as InboxStore, serverSession: "s", resolveRoot: async (path) => path, now: () => t, wakeOnlyStatus: (session) => (session === "thr-codex" ? codex : null) });
+    const tracker = createInboxLiveSessions({ store: { pendingRepliesFor: () => new Map() } as unknown as InboxStore, serverSession: "s", resolveRoot: async (path) => path, now: () => t, wakeOnlyStatus: (session) => (session === "thr-codex" ? codex : null) });
     const done = await tracker.pollStarted("ses-polled", "claude-code", {});
     done();
     tracker.seenOverMcp("ses-mcp-only");
