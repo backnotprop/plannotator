@@ -218,6 +218,20 @@ Measured 2026-12-25 with real T3 Code 0.1.18, Codex (gpt-6-luna, low) and Claude
 
 - As with a reply T3 holds, this changes what the window says, not when Claude reads.
 
+**Send now into a running turn: does Claude do what the reply says?** Before, the whole reply went in as the plugin's note, which Claude is told is not from the user. After, the person's own words go in as their message (`$.prompt.submit` with `asUser` and `wait: false`) and the rest as the note. Real Claude Code 2.1.358 in T3 Code: Claude is asked to write two sentences about tea after two 8 s commands, and the reply comes during the first one. Judged on the text after the last command.
+
+| The reply | Haiku 5.5, before | Haiku 5.5, after | Opus 5.6, before | Opus 5.6, after |
+|---|---|---|---|---|
+| a change of direction | 6 of 15 | 13 of 15 | 5 of 5 | 5 of 5 |
+| "stop that" | 4 of 15 | 12 of 15 | 5 of 5 | 5 of 5 |
+| an added fact | 5 of 5 | 5 of 5 | 5 of 5 | 5 of 5 |
+| an answer to its question | 5 of 5 | 5 of 5 | 5 of 5 | 5 of 5 |
+| control: only the note holds an instruction | 0 of 5 | 0 of 5 | 0 of 5 | 0 of 5 |
+
+- The first two rows on Haiku are 5 trials, then 10 more of each, a number set before they ran: those alone are 7 of 20 before and 17 of 20 after (Fisher's exact test, two-sided: p = 0.003).
+- Where Claude did not follow, before or after, it took the reply for text from a tool. The change makes that rarer on Haiku, not impossible. On Opus 5.6 there was nothing to gain.
+- With a scripted model, the words enter the running turn from Claude Code 2.1.333. In 2.1.325, 2.1.330 and 2.1.332 they waited for a turn of their own, so those keep the way before.
+
 ## 6. Tables
 
 ```sh
