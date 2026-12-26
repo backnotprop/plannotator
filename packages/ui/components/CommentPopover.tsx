@@ -12,7 +12,7 @@ import { SparklesIcon } from './SparklesIcon';
 import { PlanIcon } from './inbox-thread/planIcons';
 import { commentCardAimX, getCommentCardEnabled, getCommentCardLayout } from '../utils/commentCardPolicy';
 import { hasUnsavedCommentContent } from '../utils/commentContent';
-import { commentBoxDrafts, commentDraftEpoch, draftMarkNow, mayRestoreCommentDraft, newDraftMark, noteCommentBox, noteCommentDraftSent, onCommentDraftsReset, spendCommentDraft, type DraftMark, type StoredCommentDraft } from '../utils/commentDraftStore';
+import { commentBoxDrafts, commentDraftEpoch, draftWriting, mayRestoreCommentDraft, noteCommentBox, noteCommentDraftSent, onCommentDraftsReset, spendCommentDraft, type DraftMark, type StoredCommentDraft } from '../utils/commentDraftStore';
 import { isCommentSubmitKey, isImeCompositionKey } from '../utils/commentSubmitKey';
 import { useConfigValue } from '../config/useConfig';
 import { useSkillReferenceAutocomplete } from '../hooks/useSkillReferenceAutocomplete';
@@ -227,11 +227,15 @@ const NO_IMAGES: ImageAttachment[] = [];
 function useCommentDraftSync(draftKey: string | undefined, text: string, images: ImageAttachment[], openedAt: number, saving: boolean, marks: { now: () => DraftMark; spend: (key: string) => void }) {
   const marksRef = useRef(marks);
   marksRef.current = marks;
+  const keyRef = useRef(draftKey);
   useEffect(() => {
+    // The box moved to another thing: what is empty is the one before's, not the draft waiting there.
+    const moved = keyRef.current !== draftKey;
+    keyRef.current = draftKey;
     if (!draftKey || !saving) return;
     if (hasUnsavedCommentContent(text, images)) {
       draftStore.set(draftKey, { text, images, mark: marksRef.current.now() }, openedAt);
-    } else if (draftStore.has(draftKey)) {
+    } else if (!moved && draftStore.has(draftKey)) {
       marksRef.current.spend(draftKey);
     }
   }, [draftKey, text, images, openedAt, saving]);
@@ -516,14 +520,14 @@ export const CommentPopover: React.FC<CommentPopoverProps> = ({
   const lettersRef = useRef({ at: text.length - letters.length, letters });
   const [images, setImages] = useState<ImageAttachment[]>(allowImages ? initialDraft?.images ?? [] : []);
   const keptImages = allowImages ? images : NO_IMAGES;
-  /** What the box opened with, letters typed to open it left out, and the id of what is written in it since. */
-  const writing = useRef<{ opened: StoredCommentDraft; own: string } | null>(null);
-  writing.current ??= { opened: { text: text.slice(0, text.length - letters.length), images: initialDraft?.images ?? NO_IMAGES, mark: initialDraft?.mark }, own: newDraftMark().ids[0]! };
-  const markNow = () => draftMarkNow(writing.current!.opened, { text, images: keptImages }, writing.current!.own);
+  /** The writing in this box: over what it opened with, letters typed to open it left out. */
+  const writing = useRef<ReturnType<typeof draftWriting> | null>(null);
+  writing.current ??= draftWriting({ text: text.slice(0, text.length - letters.length), images: initialDraft?.images ?? NO_IMAGES, mark: initialDraft?.mark });
+  const markNow = () => writing.current!({ text, images: keptImages });
   /** Sent, cleared or thrown away: what is typed here next is another writing. */
   const spend = (key: string) => {
     const mark = markNow();
-    writing.current = { opened: { text: '', images: NO_IMAGES }, own: newDraftMark().ids[0]! };
+    writing.current = draftWriting({ text: '', images: NO_IMAGES });
     spendCommentDraft(key, mark);
   };
   /** What is shown and not saved: a draft is saved when you type in the box. State, so it always belongs to the text drawn with it. */
@@ -652,7 +656,7 @@ export const CommentPopover: React.FC<CommentPopoverProps> = ({
       const added = typedAgain ? letters : '';
       const before = nextDraft?.text ?? initialText.slice(0, initialText.length - added.length);
       setText(before + added);
-      writing.current = { opened: { text: before, images: nextDraft?.images ?? NO_IMAGES, mark: nextDraft?.mark }, own: newDraftMark().ids[0]! };
+      writing.current = draftWriting({ text: before, images: nextDraft?.images ?? NO_IMAGES, mark: nextDraft?.mark });
       lettersRef.current = { at: before.length, letters: added };
       setUnsaved(null);
       // The box is another comment's now: it takes the focus as it does when it opens.

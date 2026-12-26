@@ -22,7 +22,7 @@ export interface StoredCommentDraft {
   mark?: DraftMark;
 }
 
-/** Which writing the words are, so copies of them are known apart from words that only read the same: `ids` in it, and `over`, those its box showed before it was changed. */
+/** Which writing the words are, so copies of them are known apart from words that only read the same: `ids` in it, and `over`, those its box opened with before they were changed. */
 export interface DraftMark {
   ids: readonly string[];
   over: readonly string[];
@@ -165,19 +165,40 @@ const newId = (): string => {
     return `${Date.now().toString(36)}-${Math.random().toString(36).slice(2)}`;
   }
 };
-export const newDraftMark = (): DraftMark => ({ ids: [newId()], over: [] });
+/** One box's writing, at its `change`: only that box makes the next one, from this one's words. */
+const idOf = (writing: string, change: number): string => `${writing}.${change}`;
+export const readDraftId = (id: string): { writing: string; change: number } => {
+  const at = id.lastIndexOf('.');
+  return { writing: id.slice(0, at), change: Number(id.slice(at + 1)) };
+};
+const newDraftMark = (): DraftMark => ({ ids: [idOf(newId(), 0)], over: [] });
 const both = (a: readonly string[], b: readonly string[]): string[] => [...new Set([...a, ...b])];
 const MOST_OVER = 100;
 
-/** The mark of a box's words as they are now: that of what it opened with while they are the same, else its own (`own`), over that. */
-export function draftMarkNow(opened: StoredCommentDraft, now: StoredCommentDraft, own: string): DraftMark {
+const sameWords = (a: StoredCommentDraft, b: StoredCommentDraft): boolean =>
+  a.text === b.text && a.images.length === b.images.length && a.images.every((one, i) => one.path === b.images[i]!.path);
+
+/** What a box writes from what it `opened` with: the mark of its words as they are now. An id never stands for two texts. */
+export function draftWriting(opened: StoredCommentDraft): (now: StoredCommentDraft) => DraftMark {
+  const writing = newId();
   const from = opened.mark ?? { ids: [], over: [] };
-  const same = from.ids.length > 0 && opened.text === now.text && opened.images.length === now.images.length && opened.images.every((one, i) => one.path === now.images[i]!.path);
-  return same ? from : { ids: [own], over: both(from.over, from.ids).slice(-MOST_OVER) };
+  let last = opened;
+  let change = 0;
+  return (now) => {
+    if (!sameWords(last, now)) {
+      last = now;
+      change += 1;
+    }
+    return from.ids.length > 0 && sameWords(opened, now) ? from : { ids: [idOf(writing, change)], over: both(from.over, from.ids).slice(-MOST_OVER) };
+  };
 }
 
-/** Whether `one` was written in a box that showed all of `other`: those words are in it as the person left them. */
-const isOver = (one: DraftMark | undefined, other: DraftMark | undefined): boolean => !!one && !!other && other.ids.length > 0 && other.ids.every((id) => one.over.includes(id));
+/** Whether `one` was written in a box that showed all of `other`, just as those words are: the person changed them there. */
+const isOver = (one: DraftMark | undefined, other: DraftMark | undefined): boolean => {
+  if (!one || !other || other.ids.length === 0) return false;
+  const had = [...one.ids, ...one.over].map(readDraftId);
+  return other.ids.map(readDraftId).every((id) => had.some((own) => own.writing === id.writing && own.change >= id.change));
+};
 
 /** Two drafts of one box in one: the later writing of the two when one was made from the other, else the words of both. */
 export function joinDrafts(first: StoredCommentDraft | undefined, then: StoredCommentDraft | undefined): StoredCommentDraft {

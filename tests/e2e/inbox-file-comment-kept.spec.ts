@@ -498,6 +498,38 @@ for (const name of TYPES) {
   });
 }
 
+for (const name of TYPES) {
+  test(`${name}: words added in a tab that slept, after another sent what it had, are kept`, async ({ browser }) => {
+    const at = await thread(browser, laptop, { attachments: [name] });
+    const { page, url } = at;
+    // As a phone on plain http: no Web Locks, and a sleeping tab's heartbeat stops.
+    await page.context().addInitScript(() => Object.defineProperty(navigator, 'locks', { value: undefined }));
+    await page.addInitScript(() => {
+      const every = window.setInterval.bind(window);
+      window.setInterval = ((run: TimerHandler, ms?: number) => (ms === 5_000 ? 0 : every(run, ms))) as typeof window.setInterval;
+    });
+    await open(at, name);
+    await write(page, name, 'Asleep');
+    await tab(page, 'hidden');
+    await page.waitForTimeout(500);
+    await page.evaluate(() => Object.keys(localStorage).filter((key) => key.includes('kept-alive:')).forEach((key) => localStorage.setItem(key, '1')));
+    const other = await page.context().newPage();
+    await other.goto(laptop.url.split('#')[0]!);
+    await other.waitForTimeout(3_000);
+    await other.goto(url(name));
+    await drawn(other, name);
+    await expect(box(other, name)).toHaveValue('Asleep');
+    await box(other, name).press('ControlOrMeta+Enter');
+    await expect(box(other, name)).toHaveCount(0);
+    await tab(page, 'visible');
+    await box(page, name).fill('Asleep, and more');
+    await page.reload();
+    await drawn(page, name);
+    await expect(box(page, name)).toHaveValue(/Asleep, and more/);
+    await page.context().close();
+  });
+}
+
 /** The tab hidden (a phone's app switch) or shown, as the page hears it. */
 const tab = (page: Page, state: 'hidden' | 'visible') =>
   page.evaluate((now) => {
