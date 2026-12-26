@@ -631,7 +631,7 @@ import { inboxFarBranchReviewRow } from "@plannotator/core/inbox-branch-reports"
 import { runtime as gitRuntime } from "./git";
 import { isInboxBoardSeq, readInboxBoardSeen, writeInboxBoardSeen } from "@plannotator/shared/inbox/board-seen";
 import { createInboxTagsRoute } from "./inbox-tags";
-import { createInboxFarTags, FAR_DELIVERED_ROUTE, FAR_WAKE_ANSWER_WAIT_MS, farWakeKey, farWakeOfKey } from "./inbox-far-tags";
+import { createInboxFarTags, FAR_DELIVERED_ROUTE, FAR_WAKES_WAIT_MS, farWakeKey, farWakeOfKey } from "./inbox-far-tags";
 import { farSendMessage } from "./inbox-far-send";
 import { createInboxFarWakes, type FarWake } from "./inbox-far-wakes";
 import { isInboxCloudSession } from "@plannotator/core/inbox-cloud";
@@ -7713,6 +7713,16 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
   (deliveryWatch as { unref?: () => void }).unref?.();
 
   // Tag an agent on another computer, this Inbox as the thread's computer (inbox-far-tags.ts).
+  /** One look per agent, and one limit from its start: the wakes and take backs behind a slow one never wait for it again. */
+  const wakesLooks = new Map<string, { answer: Promise<boolean | null>; until: number }>();
+  const wakesNowSoon = (session: string): Promise<boolean | null> => {
+    let look = wakesLooks.get(session);
+    if (!look) {
+      look = { answer: codexWake.wakesNow(session).catch(() => null).finally(() => wakesLooks.delete(session)), until: performance.now() + FAR_WAKES_WAIT_MS };
+      wakesLooks.set(session, look);
+    }
+    return within(look.answer, look.until - performance.now());
+  };
   const farTags = createInboxFarTags({
     store,
     selfId: () => machines?.selfId ?? null,
@@ -13856,7 +13866,7 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
           const kept = farWakes.receive(machine, body, (threadId) => threadPageUrl(threadId));
           const session = body.session as string;
           if (body.withdrawn === true || (body.host || store.hostOfSession(session)) !== INBOX_CODEX_HOST) return kept;
-          const wakes = await within(codexWake.wakesNow(store.sessionInPlaceOf(session) ?? session), FAR_WAKE_ANSWER_WAIT_MS);
+          const wakes = await wakesNowSoon(store.sessionInPlaceOf(session) ?? session);
           return wakes === null ? kept : { ...kept, wakes };
         },
         reply: (machine, body) => farTags.agentReply(machine, body),

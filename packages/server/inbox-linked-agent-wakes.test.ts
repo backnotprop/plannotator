@@ -14,7 +14,7 @@ import { createAgentEnvironmentFor } from "./inbox-agents";
 realProcessTimeout();
 
 type Json = Record<string, any>;
-type Codex = "queues" | "too old" | "slow and too old" | "none";
+type Codex = "queues" | "too old" | "slow" | "slow and too old" | "none";
 interface Machine {
   server: InboxServer;
   restart: () => Promise<void>;
@@ -71,7 +71,7 @@ async function linked(offers: "agent" | "thread", ran: { source: string; origina
       codex: (state) => {
         rmSync(cli, { force: true });
         if (state !== "none") {
-          writeFileSync(cli, `#!/bin/sh\ncase "$1" in\n  --version) ${state === "slow and too old" ? "sleep 6; " : ""}echo "codex-cli ${state === "queues" ? "0.178.0" : "0.140.0"}" ;;\n  queue) printf '%s\\036' "$*" >> "${log}"; echo "Queued message fq-$$ for thread ${THREAD}." ;;\n  *) exit 1 ;;\nesac\n`);
+          writeFileSync(cli, `#!/bin/sh\ncase "$1" in\n  --version) ${state.startsWith("slow") ? "sleep 6; " : ""}echo "codex-cli ${state === "queues" || state === "slow" ? "0.178.0" : "0.140.0"}" ;;\n  queue) printf '%s\\036' "$*" >> "${log}"; echo "Queued message fq-$$ for thread ${THREAD}." ;;\n  *) exit 1 ;;\nesac\n`);
           chmodSync(cli, 0o755);
         }
         clock += 10 * 60_000;
@@ -130,8 +130,10 @@ async function linked(offers: "agent" | "thread", ran: { source: string; origina
     expect(said.isError, said.content[0]?.text).toBeFalsy();
     return said.content.map((part) => part.text).join("\n");
   };
+  const takeBack = (id: string) =>
+    fetch(`${at(home)}/api/inbox/messages/${id}/take-back`, { method: "POST", headers: { "Content-Type": "application/json", Origin: at(home), "Sec-Fetch-Site": "same-origin" }, body: JSON.stringify({ serverSession: home.server.serverSession }) });
   const saidToWake = (id: string) => home.server.store.message(id)!.wakes === true;
-  return { away, readByAnother, saidToWake, restartHome: home.restart, writes, reply, bothSay, savedInThread };
+  return { away, takeBack, readByAnother, saidToWake, restartHome: home.restart, writes, reply, bothSay, savedInThread };
 }
 
 for (const offers of ["agent", "thread"] as const) {
@@ -210,4 +212,19 @@ test("another agent's read of a reply its computer cannot hand over yet does not
   w.away.codex("queues");
   await w.reply(asked.id, "And the tests too.");
   await waitFor("both queued on its computer", () => w.away.queued("Yes, start.") === 1 && w.away.queued("And the tests too.") === 1);
+}, 90_000);
+
+test("five replies at once while `codex --version` is slow: the first is taken back at once and never sent, the others are", async () => {
+  const w = await linked("agent");
+  w.away.codex("queues");
+  const asked = await w.writes("Shall I start?");
+  w.away.codex("slow");
+  const ids: string[] = [];
+  for (const n of [1, 2, 3, 4, 5]) ids.push(await w.reply(asked.id, `Reply ${n}.`));
+  const started = Date.now();
+  const back = await w.takeBack(ids[0]!);
+  expect(back.status, await back.clone().text()).toBe(200);
+  expect(Date.now() - started).toBeLessThan(3_000);
+  await waitFor("the others are queued", () => [2, 3, 4, 5].every((n) => w.away.queued(`Reply ${n}.`) === 1), 40_000);
+  expect(w.away.queued("Reply 1.")).toBe(0);
 }, 90_000);

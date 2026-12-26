@@ -40,10 +40,8 @@ export const FAR_AGENT_REPLY_ROUTE = "agent-reply";
 export const FAR_DELIVERED_ROUTE = "far-delivered";
 
 export const farWakeKey = (reply: string, session: string) => `far-wake:${reply}:${session}`;
-/** How long an agent's send waits for whether a reply wakes it (a slow `codex --version`): then it goes without, as an older computer's. */
+/** How long an agent's send, or the answer to replies' wakes, waits for whether a reply wakes it (a slow `codex --version`): then it goes without, as an older computer's. */
 export const FAR_WAKES_WAIT_MS = 300;
-/** As long for the answer to a reply's wake: what else goes to this computer waits behind it. */
-export const FAR_WAKE_ANSWER_WAIT_MS = 2_000;
 
 /** The reply and the session of a `farWakeKey`; null for any other write's key. */
 export const farWakeOfKey = (key: string): { reply: string; session: string } | null => {
