@@ -32,6 +32,7 @@ import { inboxPermissionCommandLine, isInboxPermissionSession } from '@plannotat
 import { inboxQuestionWaitsForList, parseInboxQuestionBlocks } from '@plannotator/core/inbox-questions';
 import { INBOX_TURN_FAILED_WORDS } from '@plannotator/core/inbox-run-line';
 import { inboxApi, type InboxEvent, type ListModel, type NotificationSettings } from './api';
+import { AWAY_QUIET_MS, createAwayQuestions } from './awayQuestions';
 import { broughtBack } from './broughtBack';
 import { machineState } from './data/heard';
 import { formatCount, plural } from './format';
@@ -436,8 +437,8 @@ export interface InboxNotifications {
   dismissSlept: () => void;
   /** Raise a test notice now (Settings): the browser may accept it while the system hides it. */
   sendTest: () => Promise<TestResult>;
-  /** Every event-stream line, before the debounced list read. */
-  observe: (event: InboxEvent | null) => void;
+  /** Every event-stream line, before the debounced list read. `caughtUp`: the linked computer it came late from. */
+  observe: (event: InboxEvent | null, caughtUp?: string | null) => void;
   /** After a list read: raise what the lines brought (and remember the threads it shows). */
   flush: (list: ListModel) => void;
   /** Questions waiting on the person across linked computers. Undefined while off or before its first read. */
@@ -545,6 +546,11 @@ export function useInboxNotifications(options: {
   const pendingNews = useRef<string[]>([]);
   /** New failed-turn notes (message id and claim key), waiting for the list read. */
   const pendingFailed = useRef<{ messageId: string; key: string }[]>([]);
+  const away = useRef<ReturnType<typeof createAwayQuestions> | undefined>(undefined);
+  away.current ??= createAwayQuestions();
+  const awayTimer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
+  const lastList = useRef<ListModel | null>(null);
+  useEffect(() => () => clearTimeout(awayTimer.current), []);
   /** The last list read that came before the settings: flushed once they are read. */
   const waitingList = useRef<ListModel | null>(null);
   /** The threads of the current burst, with their project names and whether they ask. */
@@ -650,8 +656,11 @@ export function useInboxNotifications(options: {
     // one when an answer arrives, or take a new question from the tab in front.
     const keys = unseen.map((d) => d.id);
     if (!keys.length || (!front && tabsRef.current.otherInFront?.())) {
-      // An answer with an Inbox tab in front closes the notice instead of raising a smaller count.
-      if ((front || tabsRef.current.otherInFront?.()) && next.count < before.count) return closeQueueNotice();
+      // With an Inbox tab in front, that tab alone tells what is new; an answer closes the notice instead of raising a smaller count.
+      if (front || tabsRef.current.otherInFront?.()) {
+        if (next.count < before.count) closeQueueNotice();
+        return;
+      }
       if (queueNotice.current && before.count !== next.count) show(false);
       return;
     }
@@ -769,13 +778,20 @@ export function useInboxNotifications(options: {
     }
   }, []);
 
-  const observe = useCallback((event: InboxEvent | null) => {
+  const flushRef = useRef<(list: ListModel) => void>(() => {});
+  const observe = useCallback((event: InboxEvent | null, caughtUp: string | null = null) => {
     if (!event) return;
+    if (caughtUp) {
+      away.current!.hear(caughtUp, event);
+      clearTimeout(awayTimer.current);
+      awayTimer.current = setTimeout(() => lastList.current && flushRef.current(lastList.current), AWAY_QUIET_MS + 50);
+    }
     if (event.kind === 'message' && event.message.author.kind === 'agent') {
       const message = event.message;
       const command = !queue.current && isInboxPermissionSession(event.message.author.session)
         ? inboxPermissionCommandLine(message.body, parseInboxQuestionBlocks(message.body)[0]?.prompt ?? '') : null;
       messages.current.set(message.id, { threadId: message.thread_id, author: message.author, command });
+      if (caughtUp) return;
       // Any new agent message, by its first line (a look, an archive or a catch-up's later line is not news), for the
       // sound. An agent's routine change line and the Inbox's own launch notes (a dialog answered Cancel, a session
       // file gone) are notes of what happened, not words to the person: never news. A failed turn's note is (it notifies).
@@ -798,7 +814,7 @@ export function useInboxNotifications(options: {
         pendingFailed.current.push({ messageId: message.id, key: failed });
         onFailedTurnRef.current?.();
       }
-    } else if (event.kind === 'question') {
+    } else if (event.kind === 'question' && !caughtUp) {
       const q = event.question;
       const id = `${q.message_id}/${q.key}`;
       // A new question is open at revision 0; a pick or a Send of an old one is not an item. What
@@ -905,6 +921,7 @@ export function useInboxNotifications(options: {
 
   const flush = useCallback(
     (list: ListModel) => {
+      lastList.current = list;
       const rowList = list.sections.flatMap((section) => section.threads);
       // Snoozed threads (approval "inbox-snooze") are in no section. They are known threads all the same, and
       // nothing notifies for them; what they asked rings when they come back, by the rule below.
@@ -918,6 +935,11 @@ export function useInboxNotifications(options: {
         return;
       }
       waitingList.current = null;
+      for (const late of away.current!.take(list, (id) => messages.current.get(id)?.threadId)) {
+        if (counted.current.has(late.key)) continue;
+        counted.current.add(late.key);
+        pending.current.push(late);
+      }
       const questions = pending.current;
       const fresh = pendingThreads.current;
       const failures = pendingFailed.current;
@@ -1013,6 +1035,7 @@ export function useInboxNotifications(options: {
     },
     [raise],
   );
+  flushRef.current = flush;
   const settingsRead = options.settings !== null;
   useEffect(() => {
     if (settingsRead && waitingList.current) flush(waitingList.current);

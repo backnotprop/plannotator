@@ -435,6 +435,69 @@ describe.if(hasDom)('useInboxNotifications', () => {
     expect(bellRings).toBe(2);
   });
 
+  describe('questions a linked computer was asked while it was out of reach', () => {
+    const machine = `ibx_${'0'.repeat(25)}3`;
+    const wait = (ms: number) => act(async () => void (await new Promise((resolve) => setTimeout(resolve, ms))));
+    const caughtUp = (threads: string[], over: Partial<InboxListRow> = {}, cursor = seq) => {
+      const model = list(threads.map((id) => ({ id, section: 'waiting' as const })));
+      for (const row of model.sections[0]!.threads) Object.assign(row, over);
+      return { ...model, machines: [{ id: machine, list_cursor: cursor }] } as ListModel;
+    };
+    const late = (events: InboxEvent[]) => act(() => events.forEach((event) => tabs[0]!.observe(event, machine)));
+    beforeEach(() => {
+      bell = true;
+      away();
+    });
+
+    test('they ring once together, once the list has them all; a plain message with them does not', async () => {
+      await late([message('f1', 'far'), question('f1', 'q')]);
+      act(() => tabs[0]!.flush(caughtUp(['far'], {}, seq - 1)));
+      await wait(600);
+      expect(bellRings).toBe(0);
+      await late([message('f2', 'far2'), question('f2', 'q'), message('f3', 'far3')]);
+      act(() => tabs[0]!.flush(caughtUp(['far', 'far2', 'far3'])));
+      expect(bellRings).toBe(0);
+      await wait(600);
+      expect(bellRings).toBe(1);
+      expect(raised.map((r) => r.title)).toEqual(['2 waiting in billing-svc']);
+      act(() => tabs[0]!.flush(caughtUp(['far', 'far2', 'far3'])));
+      await wait(600);
+      expect(bellRings).toBe(1);
+      expect(raised).toHaveLength(1);
+    });
+
+    for (const [why, then, over] of [
+      ['answered', (at: number) => [message('f1', 'far'), { ...question('f1', 'q'), question: { message_id: 'f1', key: 'q', state: 'answered', revision: 1 } as unknown as InboxQuestion }], {}],
+      ['seen', (at: number) => [message('f1', 'far'), question('f1', 'q'), message('far', 'far', { person_seen_seq: at }, false)], {}],
+      ['archived', (at: number) => [message('f1', 'far'), question('f1', 'q'), message('far', 'far', { resolved_at: '2026-10-15T11:00:00.000Z' }, false)], {}],
+      ['old and written again', () => [message('f1', 'far', {}, false), question('f1', 'q')], {}],
+      ['answered as the list says', () => [message('f1', 'far'), question('f1', 'q')], { questions: { open: 0 } as InboxListRow['questions'] }],
+    ] as [string, (at: number) => InboxEvent[], Partial<InboxListRow>][]) {
+      test(`${why} there: nothing rings`, async () => {
+        await late(then(seq + 1));
+        act(() => tabs[0]!.flush(caughtUp(['far'], over)));
+        await wait(600);
+        expect(bellRings).toBe(0);
+        expect(raised).toHaveLength(0);
+      });
+    }
+  });
+
+  test('two tabs, the front one showing the thread: its question updates neither tab\'s notice', async () => {
+    await updateQueue([]);
+    await updateQueue([decision('m1/q', 'elsewhere')]);
+    expect(raised).toHaveLength(1);
+    sees = 'old';
+    await updateQueue([decision('m1/q', 'elsewhere'), decision('m2/q', 'old')]);
+    expect(raised).toHaveLength(1);
+    sees = null;
+    front = { visible: false, focused: false };
+    otherTabInFront = true;
+    await updateQueue([decision('m1/q', 'elsewhere'), decision('m2/q', 'old'), decision('m3/q', 'old')]);
+    expect(raised).toHaveLength(1);
+    expect(notices[0]!.closed).toBe(false);
+  });
+
   test('a question an earlier tab announced neither rings nor notifies again', async () => {
     bell = true;
     await updateQueue([]);

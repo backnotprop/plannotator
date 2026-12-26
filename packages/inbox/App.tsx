@@ -1709,9 +1709,9 @@ function Inbox() {
           if (!live) staleThreads(queryClient);
           setStreamDead(!live);
         },
-        // Linked machines. A record from another machine: a live one rings like this Inbox's own (a resync never does); the held copies and threads on screen it concerns follow.
+        // Linked machines. A record from another machine: a live one rings like this Inbox's own, a late one only for a question still new; the held copies and threads on screen it concerns follow.
         onMachine: (frame) => {
-          if (frame.live && frame.record) observeEvent(frame.record);
+          if (frame.record) observeEvent(frame.record, frame.live ? null : frame.machine);
           staleMachineRecord(queryClient, frame.machine, frame.seq, frame.record);
           shownReads.machineFrame(frame.machine, frame.record);
           rereadFilesSentElsewhere(frame.record, frame.machine);
