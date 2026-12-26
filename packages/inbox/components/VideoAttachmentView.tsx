@@ -1,3 +1,5 @@
+import { useMachineBacks, useOnMachineBack } from '../data/machineBack';
+import { machineOf } from '../inboxUrl';
 import { forwardRef, useCallback, useContext, useEffect, useImperativeHandle, useMemo, useRef, useState, type RefObject, type SyntheticEvent } from 'react';
 import { formatInboxVideoStretch, formatInboxVideoTime, inboxVideoMarkOf, inboxVideoMeta, inboxVideoWhen, readInboxAttachmentKind, readInboxVideoEnd, readInboxVideoTime, type InboxAttachmentState, type InboxVideoMark } from '@plannotator/core/inbox-types';
 import { paintVideoMark, VideoMarkLayer, type MarkedMoment } from '@plannotator/ui/components/video-marks';
@@ -203,7 +205,10 @@ export const VideoAttachmentView = forwardRef<VideoAttachmentViewHandle, {
   const backTo = useRef<number | null>(null);
   const address = source.videoUrl(attachment, version);
   const mediaUrl = again === 0 ? address : `${address}${address.includes('?') ? '&' : '?'}again=${again}`;
+  const back = useMachineBacks(machineOf(attachment.id));
+  const loadedAt = useRef(back);
   const loadAgain = () => {
+    loadedAt.current = back;
     backTo.current ??= videoRef.current ? filmTime(videoRef.current) : current;
     played.current = false;
     setAgain((count) => count + 1);
@@ -220,6 +225,12 @@ export const VideoAttachmentView = forwardRef<VideoAttachmentViewHandle, {
     // Only as the file itself changes.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [sha]);
+
+  useOnMachineBack(machineOf(attachment.id), () => {
+    if (!failed) return;
+    setFailed(null);
+    loadAgain();
+  });
 
   // A frame's local URL is let go once it is replaced or the view goes.
   const frameRef = useRef<Frame | null>(null);
@@ -693,7 +704,7 @@ export const VideoAttachmentView = forwardRef<VideoAttachmentViewHandle, {
       const code = event.currentTarget.error?.code;
       // Aborted by the person (code 1) is not a format problem.
       if (code === 1) return;
-      if (played.current) loadAgain();
+      if (played.current || loadedAt.current !== back) loadAgain();
       else setFailed(textNow.current.trim() !== '' || files.ready > 0 || files.uploading || mark ? 'row' : 'plain');
     },
   };
