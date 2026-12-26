@@ -26,8 +26,8 @@ let thereId = "";
 let thread = "";
 let root = "";
 let link: () => Promise<void>;
-/** Between the two: `down` answers nothing; `deaf` lets a take-back's question in and no answer out. */
-let line: "up" | "down" | "deaf" = "up";
+/** Between the two: `down` answers nothing; `deaf` lets a take-back's question in and no answer out; `one` goes down behind the first wake. */
+let line: "up" | "down" | "deaf" | "one" = "up";
 
 const at = (s: InboxServer) => `http://127.0.0.1:${s.port}`;
 const post = async (s: InboxServer, path: string, body: object) => {
@@ -62,6 +62,7 @@ beforeAll(async () => {
       const url = new URL(req.url);
       const body = req.method === "GET" ? undefined : await req.text();
       const answer = await fetch(`${at(there)}${url.pathname}${url.search}`, { method: req.method, headers: req.headers, body, signal: req.signal, decompress: false });
+      if (line === "one" && url.pathname.endsWith("/far-wake")) line = "down";
       if (line === "deaf" && body?.includes('"withdrawn":true')) return new Response(null, { status: 502 });
       return answer;
     },
@@ -186,15 +187,20 @@ test("unlinked with one reply waiting and a correction written meanwhile: linked
   const old = await reply("Yes, delete it.");
   expect((await post(here, `/api/inbox/machines/${thereId}/unlink`, {})).status).toBe(200);
   const newer = await reply("Stop, do not.");
-  line = "up";
+  line = "one";
   let handed: string[] = [];
   let looking = true;
   // As a connection that waits for its next words: the first answer that has either is what its agent acts on.
   const agent = (async () => {
     while (looking && handed.length === 0) handed = ((await bridge("poll", { waitMs: 1_000, tags: true })).commands as Json[]).map((c) => c.id as string).filter((id) => id === old || id === newer);
   })();
-  await link();
   try {
+    await link();
+    // The old words are there, and the line went before the correction.
+    await waitFor("the line went", () => line === "down");
+    await Bun.sleep(1_500);
+    expect(handed).toEqual([]);
+    line = "up";
     await waitFor("handed", () => handed.length > 0);
   } finally {
     looking = false;
