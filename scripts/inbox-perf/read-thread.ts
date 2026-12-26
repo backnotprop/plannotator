@@ -69,7 +69,7 @@ const FORMS: Record<string, Record<string, unknown>> = {
   "long thread, full, no session": { thread_id: long, format: "full" },
   "second longest, full": { thread_id: second, format: "full", agent_session: stranger },
   "priority list": { priority_list: true, agent_session: stranger },
-  "ghost thread, member": { thread_id: ghost, agent_session: Object.keys(swarm.members ?? {})[0] ?? stranger },
+  "ghost thread, member": { thread_id: ghost, agent_session: swarm.members[0]!.session },
   "ghost thread, stranger": { thread_id: ghost, agent_session: stranger },
   "ghost thread, full": { thread_id: ghost, format: "full", agent_session: stranger },
   "swarm's own thread": { thread_id: rows.find((row) => store.swarmOf(row.thread_id)?.ghost_id === ghost)!.thread_id, agent_session: stranger },
