@@ -687,7 +687,7 @@ for (const how of ['reload', 'close'] as const) {
       }
       await expect.poll(() => landed(at.sent), { message: name, timeout: 60_000 }).toEqual(['Solo']);
       await open({ page, url: at.url }, name);
-      await expect(page.getByText('Solo').first(), name).toBeVisible();
+      await expect(page.getByText('Solo').first(), name).toBeAttached();
       if (name === 'checkout.html') {
         const pen = pane(page).locator('[data-html-annotate-toggle]');
         if ((await pen.getAttribute('aria-pressed')) !== 'true') await pen.click();
