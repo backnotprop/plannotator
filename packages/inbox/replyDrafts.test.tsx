@@ -714,16 +714,19 @@ test.skipIf(!hasDom)('a Send whose answer is lost keeps its "Sending…" reply w
   let release = () => {};
   const held = new Promise<void>((done) => (release = done));
   let lost = false;
+  let pressed = false;
   globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
     const path = String(input);
-    if (lost && /\/api\/inbox\/threads\/[^/?]+(\?|$)/.test(path)) await held;
     const answer = await real(input, init);
+    // A read under way at the press can bring the sent reply, which takes the bubble's place: held too.
+    if (pressed && /\/api\/inbox\/threads\/[^/?]+(\?|$)/.test(path)) await held;
     if ((init?.method ?? 'GET') === 'POST' && path.endsWith('/reply')) {
       lost = true;
       throw new TypeError('Failed to fetch');
     }
     return answer;
   }) as typeof fetch;
+  pressed = true;
   act(() => button(el, 'Send').click());
   await until(() => lost, 'the answer lost');
   await settle();
