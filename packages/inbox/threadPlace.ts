@@ -241,7 +241,7 @@ export function holdPlace(body: HTMLElement, place: ThreadPlace, onPlaced?: () =
     }
     stop();
   };
-  const observer = new ResizeObserver(() => {
+  const settle = () => {
     // Long after the landing its element can be gone for good, and the scrollTop kept for that is of another time.
     if (performance.now() - startedAt > holdMs && !placed(body, place)) return stop();
     if (gliding) body.scrollTo({ top: target(), behavior: 'smooth' });
@@ -250,11 +250,18 @@ export function holdPlace(body: HTMLElement, place: ThreadPlace, onPlaced?: () =
       onPlaced?.();
     }
     arm();
-  });
+  };
+  const observer = new ResizeObserver(settle);
+  /** A line put in above, or taken out, long after the landing: no part that was there changes size. */
+  const parts = untilTouched ? new MutationObserver(() => {
+    for (const child of body.children) observer.observe(child);
+    settle();
+  }) : null;
   function stop() {
     if (over) return;
     over = true;
     observer.disconnect();
+    parts?.disconnect();
     const left = holds.get(body)! - 1;
     holds.set(body, left);
     if (left === 0) body.style.overflowAnchor = '';
@@ -269,6 +276,7 @@ export function holdPlace(body: HTMLElement, place: ThreadPlace, onPlaced?: () =
   }
   observer.observe(body);
   for (const child of body.children) observer.observe(child);
+  parts?.observe(body, { childList: true });
   for (const type of inputs) inputRoot.addEventListener(type, stop, { capture: true, passive: true });
   body.addEventListener('scroll', onScroll, { passive: true });
   arm();

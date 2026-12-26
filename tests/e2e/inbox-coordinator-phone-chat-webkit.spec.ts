@@ -161,10 +161,11 @@ for (const width of [390, 430]) {
     } finally { await context.close(); }
   });
 
-  // Safari's own anchoring goes back on when the person touches the thread: nothing may move then, not with a change of size in that very frame either.
-  if (width === 390) for (const change of ['nothing', 'same frame', 'next frame', 'half a second later'] as const) test(`after Show earlier, a touch or a key gives the place back to the browser and nothing moves: ${change} changes above`, async ({ browser }) => {
-    test.setTimeout(180_000);
-    for (const how of ['touchstart', 'keydown'] as const) for (const slow of [0, 60]) for (const wait of [300, 2_000]) {
+  // Safari 27 has scroll anchoring of its own. It is off from Show earlier until the person touches the thread: till then
+  // the thread makes up for every change above, and as it goes back on nothing moves.
+  if (width === 390) for (const slow of [0, 60]) test(`Show earlier, then nobody touches the thread: a line comes, a message grows, the line goes, nothing moves; nor does the first touch or key (frames ${slow} ms slower)`, async ({ browser }) => {
+    test.setTimeout(120_000);
+    for (const how of ['touchstart', 'keydown'] as const) for (const wait of [300, 2_000]) {
       const { context, page, go } = await open(browser, width);
       try {
         await go();
@@ -172,41 +173,56 @@ for (const width of [390, 430]) {
         await fold.evaluate((el) => { const b = el.closest<HTMLElement>('.ib-pbody')!; b.scrollTop += el.getBoundingClientRect().top - 250; });
         await page.waitForTimeout(700);
         await page.evaluate((slow) => {
-          const w = window as unknown as { __under: HTMLElement; __until: number };
-          w.__until = performance.now() + 8_000;
-          const busy = () => { const t = performance.now(); while (performance.now() - t < slow); if (t < w.__until) requestAnimationFrame(busy); };
+          const w = window as unknown as { __under: HTMLElement; __busy: boolean };
+          w.__busy = slow > 0;
+          const busy = () => { const t = performance.now(); while (performance.now() - t < slow); if (w.__busy) requestAnimationFrame(busy); };
           if (slow) requestAnimationFrame(busy);
           w.__under = [...document.querySelectorAll<HTMLElement>('.ib-pbody [data-message-article]')].find((a) => a.getBoundingClientRect().top >= document.querySelector('[data-middle-fold]')!.getBoundingClientRect().bottom - 1)!;
         }, slow);
         await fold.tap();
         await page.waitForTimeout(wait);
-        const seen = await page.evaluate(async ([how, change]) => {
-          const w = window as unknown as { __under: HTMLElement; __until: number };
+        const seen = await page.evaluate(async (how) => {
+          const w = window as unknown as { __under: HTMLElement; __busy: boolean };
           const body = document.querySelector<HTMLElement>('.ib-pbody')!;
-          const all = [...body.querySelectorAll<HTMLElement>('[data-message-article]')];
-          const above = all[all.indexOf(w.__under) - 5]!;
-          const grow = () => { above.style.paddingBottom = '140px'; };
-          const frame = () => new Promise<void>((done) => requestAnimationFrame(() => done()));
           const was = w.__under.getBoundingClientRect().top;
-          const tops: number[] = [];
-          const held = body.style.overflowAnchor;
+          const watch = async (ms: number) => {
+            let off = 0;
+            const until = performance.now() + ms;
+            while (performance.now() < until) {
+              await new Promise<void>((done) => requestAnimationFrame(() => done()));
+              await new Promise<void>((done) => { const c = new MessageChannel(); c.port1.onmessage = () => done(); c.port2.postMessage(0); });
+              const now = w.__under.getBoundingClientRect().top - was;
+              if (Math.abs(now) > Math.abs(off)) off = now;
+            }
+            return Math.round(off);
+          };
+          const height = () => body.scrollHeight;
+          const all = [...body.querySelectorAll<HTMLElement>('[data-message-article]')];
+          const above = all.slice(0, all.indexOf(w.__under)).reverse().find((a) => !a.hasAttribute('data-folded') && a.getBoundingClientRect().height > 60)!;
+          const line = document.createElement('div'), more = document.createElement('div');
+          line.style.height = '33px';
+          more.style.height = '90px';
+          const got: Record<string, number> = {};
+          const h0 = height();
+          above.before(line);
+          got.comes = await watch(400);
+          const h1 = height();
+          above.append(more);
+          got.grows = await watch(400);
+          const h2 = height();
+          line.remove();
+          got.goes = await watch(400);
+          const h3 = height();
           w.__under.dispatchEvent(how === 'keydown' ? new KeyboardEvent('keydown', { key: 'Shift', bubbles: true }) : new Event('touchstart', { bubbles: true }));
-          const given = body.style.overflowAnchor;
-          if (change === 'same frame') grow();
-          if (change === 'next frame') void frame().then(grow);
-          if (change === 'half a second later') setTimeout(grow, 500);
-          const until = performance.now() + 2_500;
-          while (performance.now() < until) {
-            await frame();
-            await new Promise<void>((done) => { const c = new MessageChannel(); c.port1.onmessage = () => done(); c.port2.postMessage(0); });
-            const top = Math.round(w.__under.getBoundingClientRect().top - was);
-            if (tops.at(-1) !== top) tops.push(top);
-          }
-          w.__until = 0;
-          return { tops, held, given };
-        }, [how, change] as const);
-        console.log(`HAND ${change} ${how} slow=${slow} wait=${wait}: ${seen.tops.some((t) => Math.abs(t) > 2) ? 'MOVED' : 'still'} ${JSON.stringify(seen)}`);
-        for (const top of seen.tops) expect.soft(Math.abs(top), `${how}, frames ${slow} ms, ${wait} ms after the tap: ${seen.tops.join(', ')}`).toBeLessThanOrEqual(2);
+          const given = getComputedStyle(body).overflowAnchor;
+          got.touch = await watch(2_500);
+          w.__busy = false;
+          return { got, really: [h1 > h0, h2 > h1, h3 < h2], given };
+        }, how);
+        console.log(`HELD ${how} slow=${slow} wait=${wait}: ${JSON.stringify(seen)}`);
+        expect(seen.really, 'each change changed the height').toEqual([true, true, true]);
+        expect(seen.given, 'the browser has it from the touch on').toBe('auto');
+        for (const [what, off] of Object.entries(seen.got)) expect.soft(Math.abs(off), `${what} (${how}, ${wait} ms after the tap)`).toBeLessThanOrEqual(2);
       } finally { await context.close(); }
     }
   });
