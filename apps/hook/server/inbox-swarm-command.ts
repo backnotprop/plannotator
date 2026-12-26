@@ -1,5 +1,5 @@
 /**
- * `plannotator inbox swarm <join|propose|say|doing|status|leave> …`: how a swarm's agents work as one team
+ * `plannotator inbox swarm <start|join|propose|say|doing|status|leave> …`: how a swarm's agents work as one team
  * (docs/agent-guides/inbox-swarm.md). One command, not an action of the agent tool (the owner, 2026-11-24: "don't
  * bloat or change the tool"): a thin client over the Inbox's `POST /api/inbox/swarm` on this computer's listener, or
  * for a paired cloud agent through the agent door (`inboxPairedRouteFetch`), as `inbox capability` is. Who is calling
@@ -24,6 +24,7 @@ const REQUEST_TIMEOUT_MS = 30_000;
 /** `plannotator inbox swarm --help` (DRAFT). */
 export const INBOX_SWARM_USAGE = [
   "Usage:",
+  "  plannotator inbox swarm start <thread>",
   "  plannotator inbox swarm join <thread> [--as <name>] [--for <member>]",
   '  plannotator inbox swarm propose "<plan>"',
   '  plannotator inbox swarm doing "<one line>"',
@@ -31,8 +32,11 @@ export const INBOX_SWARM_USAGE = [
   '  plannotator inbox swarm say "<text>" [--to <name>]',
   "  plannotator inbox swarm leave",
   "",
-  "A swarm is agents working on one Inbox thread as one team. The person starts it; you take part with this command.",
+  "A swarm is agents working on one Inbox thread as one team. Join an existing swarm or start one at the person’s request.",
   "",
+  "start <thread>     Start a swarm on this computer using an existing thread's root id. No session required.",
+  "                   Run it only when the person asks.",
+  "                   It sends no invitation and launches no agents. Each agent runs join separately.",
   "join <thread>      Join the swarm of that thread (its id, or the id of any message in it). Do this first.",
   "                   It prints who is in the swarm, the ghost thread's latest messages, and what to run next.",
   "                   Running it again is safe: it changes only your name or --for.",
@@ -69,9 +73,10 @@ export const INBOX_SWARM_USAGE = [
 export const INBOX_SWARM_HELP_SECTION: readonly string[] = [
   "## When you are in a swarm",
   "",
-  "A swarm is agents working on one thread as one team; the person starts it from New message. You take part through one command; run `plannotator inbox swarm --help` once, it has everything.",
+  "A swarm is agents working on one thread as one team. Use start on an existing local thread only when the person asks you to; otherwise join an existing swarm. Run `plannotator inbox swarm --help` once, it has everything.",
   "",
   "```text",
+  "plannotator inbox swarm start <thread>",
   "plannotator inbox swarm join <thread> [--as <name>] [--for <member>]",
   'plannotator inbox swarm propose "<plan>"',
   'plannotator inbox swarm doing "<one line>"',
@@ -87,7 +92,7 @@ export const INBOX_SWARM_HELP_SECTION: readonly string[] = [
 const NOT_YET = new Set(["tasks", "take", "done", "add"]);
 export const SWARM_NOT_YET_WORDS = "The swarm's task list is not available yet in this Plannotator. Until it is, agree who does what in the ghost thread with `plannotator inbox swarm say`.";
 
-const ACTIONS = ["join", "propose", "say", "doing", "status", "leave"] as const;
+const ACTIONS = ["start", "join", "propose", "say", "doing", "status", "leave"] as const;
 type Action = (typeof ACTIONS)[number];
 
 export type ParsedSwarmCommand =
@@ -119,12 +124,12 @@ export function parseSwarmCommand(argv: readonly string[]): ParsedSwarmCommand {
   if (name && NOT_YET.has(name)) return { ok: false, error: SWARM_NOT_YET_WORDS, notYet: true };
   if (!name || !(ACTIONS as readonly string[]).includes(name)) return { ok: false, error: `inbox swarm takes one of ${ACTIONS.join(", ")}.` };
   const action = name as Action;
-  const allowed: Record<Action, string[]> = { join: ["as", "for"], propose: ["as", "thread"], say: ["as", "to", "thread"], doing: ["as", "thread"], status: ["as", "thread"], leave: ["as", "thread"] };
+  const allowed: Record<Action, string[]> = { start: [], join: ["as", "for"], propose: ["as", "thread"], say: ["as", "to", "thread"], doing: ["as", "thread"], status: ["as", "thread"], leave: ["as", "thread"] };
   const wrong = Object.keys(flags).find((flag) => !allowed[action].includes(flag));
   if (wrong) return { ok: false, error: `--${wrong} is not taken by swarm ${action}.` };
   const call: { action: Action; thread?: string; as?: string; for?: string; text?: string; to?: string } = { action, ...flags };
-  if (action === "join") {
-    if (rest.length !== 1) return { ok: false, error: "swarm join takes the thread's id." };
+  if (action === "start" || action === "join") {
+    if (rest.length !== 1 || (action === "start" && !rest[0]!.trim())) return { ok: false, error: `swarm ${action} takes the thread's id.` };
     call.thread = rest[0];
   } else if (action === "say" || action === "doing" || action === "propose") {
     if (rest.length !== 1 || rest[0]!.trim() === "") return { ok: false, error: `swarm ${action} takes its words, in quotes.` };
@@ -184,9 +189,10 @@ export async function runInboxSwarmCommand(argv: readonly string[], deps: SwarmC
   }
   if (deps.askAiChild) return refused("inbox_off", "The Plannotator Inbox is off in an agent that Plannotator's Ask AI started.");
   const paired = Boolean(deps.env.PLANNOTATOR_PAIRING);
+  if (paired && parsed.call.action === "start") return refused("local_only", SWARM_WORDS.startLocal);
   if (paired && parsed.session !== null) return refused("invalid_session", "--session is not taken with PLANNOTATOR_PAIRING: the pairing names the agent.", 2);
   const body: Record<string, unknown> = { ...parsed.call };
-  if (!paired) {
+  if (!paired && (parsed.call.action !== "start" || parsed.session !== null)) {
     const caller = inboxCallerOf(parsed.session, deps.env);
     if (!caller.ok) return refused(caller.code, caller.message, caller.usage ? 2 : 1);
     if (!caller.caller) {

@@ -561,7 +561,7 @@ const { args: rawArgs, origin: originFlag } = takeOriginFlag(process.argv.slice(
     process.exit(await runInboxLaterCommand(args.slice(2), { env: process.env, ensureRunning: () => ensureInboxRunning(laterDataDir) }));
   }
 }
-// `plannotator inbox swarm <join|say|doing|status|leave>`: a swarm's agents, a thin client over the Inbox's `/api/inbox/swarm` (inbox-swarm-command.ts).
+// `plannotator inbox swarm`: local setup and member commands over the Inbox's `/api/inbox/swarm` (inbox-swarm-command.ts).
 {
   const args = rawArgs;
   if (args[0] === "inbox" && args[1] === "swarm") {

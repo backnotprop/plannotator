@@ -30,6 +30,7 @@ import {
   saySwarm,
   setSwarmDoing,
   setSwarmOn,
+  startSwarm,
   swarmJoinText,
   swarmCallerAs,
   swarmStatusText,
@@ -192,7 +193,20 @@ export async function swarmRoute(req: Request, url: URL, ctx: SwarmRouteContext,
   if (req.method !== "POST") return Response.json({ error: "Use POST." }, { status: 405 });
   if (!ctx.on()) return Response.json({ code: "swarm_off", error: SWARM_WORDS.off }, { status: 409 });
   try {
-    const ask = swarmAskOf(await readBody(req));
+    const body = await readBody(req);
+    // Local setup only. Keep start out of the member actions accepted by farSwarmAnswer.
+    if (body.action === "start") {
+      const thread = typeof body.thread === "string" ? body.thread.trim() : "";
+      if (!thread || Object.keys(body).some((key) => !["action", "thread", "by"].includes(key))) {
+        throw new InboxError("validation_error", "swarm start takes only the thread's root id.");
+      }
+      if (!ctx.store.threadProject(thread)) throw new InboxError("thread_not_found", "Use the root id of a thread on this computer.");
+      const existing = ctx.store.swarmOf(thread);
+      if (existing && !existing.on) throw new InboxError("swarm_off", SWARM_WORDS.turnedOff(thread));
+      if (!existing) startSwarm(ctx.store, thread);
+      return Response.json({ text: SWARM_WORDS.started(thread, !!existing), thread_id: thread, swarm: swarmWire(ctx.store, thread, ctx.live, ctx.far?.nameOf) });
+    }
+    const ask = swarmAskOf(body);
     const caller = callerOf(ask);
     const far = await farPlace(ctx, ask, caller.session);
     if (far && ctx.far) {
