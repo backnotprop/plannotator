@@ -189,7 +189,7 @@ describe.skipIf(!hasDom)('the pane polls', () => {
   test('a thread of a computer that is away: nothing is read, what is shown stays, one read once it is back; never two at once', async () => {
     const MACHINE = 'ibx_01JZZZZZZZZZZZZZZZZZZZZZZZ';
     const FAR = 'msg_FAR';
-    rememberMachine(FAR, MACHINE);
+    rememberMachine([FAR], MACHINE);
     noteMachine({ id: MACHINE, state: 'online' });
     restore.push(resetHeardForTests);
     taggableAnswer = { serverSession: 's', owner: null, sessions: [] };

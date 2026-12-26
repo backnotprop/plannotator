@@ -54,7 +54,7 @@ test('the reads an open thread repeats wait for its computer, and start again on
     await page.waitForTimeout(1_000);
     const from = Date.now();
     // Those sent before it was known to be away end by themselves, 15 s after they got a connection.
-    await expect.poll(() => [...open.values()].filter((path) => /(sessions|taggable|later|subagents)$/.test(path)), { timeout: 45_000 }).toEqual([]);
+    await expect.poll(() => [...open.values()].filter((path) => !/\/threads\/[^/]+$/.test(path)), { timeout: 45_000 }).toEqual([]);
     const waits = await page.evaluate(async () => {
       const all: number[] = [];
       for (let i = 0; i < 24; i++) {
