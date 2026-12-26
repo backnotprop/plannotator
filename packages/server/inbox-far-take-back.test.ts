@@ -25,7 +25,7 @@ let there: InboxServer;
 let thereId = "";
 let thread = "";
 let root = "";
-let link: () => Promise<void>;
+let link: (online?: boolean) => Promise<void>;
 /** Between the two: `down` answers nothing; `deaf` lets a take-back's question in and no answer out; `lost` and `unanswered` go down with the first wake, not let in or its answer not out. */
 let line: "up" | "down" | "deaf" | "lost" | "unanswered" = "up";
 
@@ -75,10 +75,10 @@ beforeAll(async () => {
     },
   });
   undo.push(() => door.stop(true));
-  link = async () => {
+  link = async (online = true) => {
     const offered = (await post(there, "/api/inbox/machines/offer", {})).json;
     expect((await post(here, "/api/inbox/machines/link", { link: offered.link, address: `http://127.0.0.1:${door.port}`, back: at(here) })).status).toBe(201);
-    await waitFor("the laptop is online", async () => (await stateThere()) === "online");
+    if (online) await waitFor("the laptop is online", async () => (await stateThere()) === "online");
   };
   await link();
   const project = here.store.ensureProject({ name: "harbor", root });
@@ -209,13 +209,13 @@ for (const [cut, name] of [["lost", "before the wake got there"], ["unanswered",
     })();
     try {
       line = cut;
-      const first = link().catch(() => {});
+      const first = link(false);
       await waitFor("the line went", () => line === "down");
       await Bun.sleep(1_000);
       expect(handed).toEqual(cut === "lost" ? [] : [[old, newer]]);
       await unlink();
-      line = "up";
       await first;
+      line = "up";
       await link();
       await waitFor("handed", () => handed.length > 0);
       await Bun.sleep(1_500);

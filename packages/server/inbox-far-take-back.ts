@@ -110,6 +110,9 @@ export function createFarTakeBack(deps: FarTakeBackDeps) {
     }
   };
 
+  /** It may have gone, and not only with a wake that takes older ones along: that one's computer keeps each once, so it goes there again. */
+  const goneElsewhere = (message: InboxMessage, session: string): boolean => store.mayHaveGone(message.id, session) && !deps.held(farWakeKey(message.id, session))?.body.earlier;
+
   /** Not taken back here: each agent whose computer gave the reply up, or may have, gets it again, once (the same key). */
   const handAgain = (reply: string): void => {
     const message = store.message(reply);
@@ -196,7 +199,7 @@ export function createFarTakeBack(deps: FarTakeBackDeps) {
           if (!owedBy.has(session)) owedBy.set(session, store.pendingReplies(session, { tags: true }));
           const going: { message: InboxMessage; way: Way }[] = [];
           for (const message of owedBy.get(session)!.filter((m) => m.thread_id === thread).reverse()) {
-            const way = !running.has(message.id) && stillWaits(message, session) && !store.mayHaveGone(message.id, session) ? wayBack(message, session, true) : null;
+            const way = !running.has(message.id) && stillWaits(message, session) && !goneElsewhere(message, session) ? wayBack(message, session, true) : null;
             if (!way) break;
             going.unshift({ message, way });
           }
