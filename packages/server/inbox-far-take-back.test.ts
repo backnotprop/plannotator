@@ -46,6 +46,8 @@ const stateHere = () => stateOf(there, hereId);
 beforeAll(async () => {
   root = realpathSync(mkdtempSync(join(tmpdir(), "plannotator-far-take-back-")));
   undo.push(() => rmSync(root, { recursive: true, force: true }));
+  // A write to the other computer that the stop cut off is still being saved.
+  undo.push(() => Bun.sleep(1_000));
   for (const [key, value] of [["PLANNOTATOR_TEST_SANDBOX", "1"], ["PLANNOTATOR_DATA_DIR", root]] as const) {
     const before = process.env[key];
     process.env[key] = value;
