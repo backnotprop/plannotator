@@ -883,8 +883,11 @@ export function createInboxLiveSessions(options: {
     entry.polls = (entry.polls ?? 0) + 1;
     try {
       applyState(entry, body, at);
+      const fresh = !sessions.has(session);
       sessions.set(session, entry);
       trackWaitsOf(session, entry, at);
+      // What it had in its turn before this Inbox started is handed over still.
+      if (fresh) for (const { message, as } of pendingOf(session, { tags: true })) if (heldInTurn(session, message.id)) store.handover.hand(message, as, host);
     } catch (error) {
       // The poll never gets the call below, so its hold goes now (#4208): kept, the session read as live until a restart.
       entry.holding = Math.max(0, entry.holding - 1);
@@ -1004,7 +1007,7 @@ export function createInboxLiveSessions(options: {
       // The old id polls throughout a hand-over, so "its connection is there" says nothing about the one process that
       // made the claim: only that claim's own `alive` word does (a claimant rewrites it every few seconds).
       const claimGone = (session: string, itemId: string) =>
-        inboxClaimAbandoned(store.dir, itemId, session, { there: false, startedAt: sessions.get(session)?.wakeStartedAt ?? null }, now());
+        inboxClaimAbandoned(store.dir, itemId, session, { there: false, polls: false, startedAt: sessions.get(session)?.wakeStartedAt ?? null }, now());
       const claimedThere = (message: InboxMessage) =>
         sessions.get(as) !== undefined && isLive(sessions.get(as)!) && inboxClaimDirs(store.dir, store.deliveryIdOf(message, as), as).some((dir) => existsSync(dir)) && !claimGone(as, message.id);
       for (const [at, message] of list.entries()) {
@@ -1157,6 +1160,12 @@ export function createInboxLiveSessions(options: {
     return { ...(items.length > 0 ? { uncertain: items } : {}), ...(handed.length > 0 ? { handed } : {}) };
   };
 
+  /** Whether `session`'s Claude Code still has a reply in its turn, though it does not poll now (stopped with Ctrl+Z). */
+  const holdsUnpolled = (session: string): boolean => {
+    const handed = store.handover.handedTo(session);
+    return handed.length > 0 && continuations.familyOf(session).some((one) => handed.some((id) => heldInTurn(one, id)));
+  };
+
   /**
    * Whether the session that asked is still there, with the grace above: it
    * holds a poll, or polled or called an MCP tool
@@ -1178,6 +1187,7 @@ export function createInboxLiveSessions(options: {
     if (continuations.heirOf(session) !== null) return true;
     const steered = steering.get(session);
     if (steered !== undefined && now() - steered <= INBOX_ASKER_STEER_GRACE_MS) return true;
+    if (holdsUnpolled(session)) return true;
     return now() - startedAt <= INBOX_ASKER_RESTART_GRACE_MS;
   };
 
@@ -1187,7 +1197,7 @@ export function createInboxLiveSessions(options: {
    */
   const stuck = (session: string, itemId: string): boolean =>
     options.farStuck?.(session, itemId) === true ||
-    inboxClaimAbandoned(store.dir, itemId, session, { there: askerLive(session), startedAt: sessions.get(session)?.wakeStartedAt ?? null }, now());
+    inboxClaimAbandoned(store.dir, itemId, session, { there: askerLive(session), polls: standInOf(session) !== null, startedAt: sessions.get(session)?.wakeStartedAt ?? null }, now());
   /** Whether `session`'s Claude Code has item `itemId` in its turn: it runs it, though it may be too quiet to count as there. */
   const heldInTurn = (session: string, itemId: string): boolean => inboxHeldInTurn(store.dir, itemId, session);
   /**
@@ -1564,6 +1574,7 @@ export function createInboxLiveSessions(options: {
       // An agy CLI conversation that has not handed over: its line says what links it (the rule reads only that).
       const link = options.linkCommandOf?.(asked) ?? null;
       if (link) return { ...wakeOnlyConnection(), link_command: link };
+      if (holdsUnpolled(asked)) return { ...wakeOnlyConnection(), ...uncertainOf(asked) };
       // A session on another linked computer: as its computer last said it (busy, Send now), woken there.
       const far = options.farConnection?.(asked) ?? null;
       return far ? { ...wakeOnlyConnection(), busy: far.busy, send_now: far.send_now, ...(far.inbox_off ? { inbox_off: true as const } : {}) } : null;

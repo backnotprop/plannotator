@@ -25,6 +25,8 @@ import { inboxModClaimDir } from "@plannotator/shared/inbox/claims";
 export interface InboxClaimWake {
   /** The session is there (`askerLive`, with its grace). */
   there: boolean;
+  /** A connection polls for it now (no grace). */
+  polls: boolean;
   /** When the wake that polls for it now started (its poll's `started_at`); null when its poll did not say. */
   startedAt: number | null;
 }
@@ -98,9 +100,11 @@ export function inboxClaimAbandoned(inboxDir: string, replyId: string, session: 
     if (made !== null) {
       if (existsSync(join(dir, "delivered"))) return false;
       if (existsSync(join(dir, "reported"))) return true;
+      // Send now put it into the running turn: its process has it while that exists, only stopped (Ctrl+Z) too, and nobody
+      // once it is gone. While the session polls, its process now looks and says so (`reported`) or delivers it.
+      const holder = holderOf(dir);
+      if (holder !== null && !wake.polls) return processGone(holder);
       if (wake.there) return false;
-      // Send now put it into the running turn: a process that only stopped (Ctrl+Z) still has it, however long that is.
-      if (holderRuns(dir)) return false;
       return now - (readNumber(join(dir, "alive")) ?? made) >= INBOX_UNDELIVERED_AFTER_MS;
     }
   }

@@ -67,7 +67,7 @@ function world() {
   const asker = async (threadId: string, session: string) => {
     const path = `/api/inbox/threads/${threadId}/sessions`;
     const response = await live.route(new Request(`http://127.0.0.1${path}?asker=${session}`), path);
-    return ((await response!.json()) as { asker: { live: boolean; stuck?: string[]; no_turn?: string[] } }).asker;
+    return ((await response!.json()) as { asker: { live: boolean; stuck?: string[]; no_turn?: string[]; connection: { handed?: string[] } | null } }).asker;
   };
   /** A Pi wake's claim on a reply (`InboxWake`): named for the session, or an older version's by the reply id alone. */
   const piClaim = (replyId: string, session: string, files: Record<string, string> = {}, name = inboxClaimName(replyId, session)) => {
@@ -252,6 +252,24 @@ describe("a reply its session's wake took and never delivered", () => {
       writeFileSync(join(inTurn, "in_turn"), left);
       expect(await w.reading(held, "ses-cc")).toEqual({ row: true, thread: true });
     }
+  });
+
+  // Take back is offered on a reply that waits: never on one Claude Code has, which refuses it.
+  test("the Claude Code mod, sent into its running turn: handed over for an Inbox that just started and while the process is stopped; Not delivered as soon as that is gone and polls no more", async () => {
+    const w = world();
+    const sent = w.sendTo(CC, "cc-in-turn");
+    const claim = w.modClaim(sent.id, "ses-cc", { by: "instance-1", alive: String(Date.now()), in_turn: `${process.pid}\n` });
+    await w.poll("ses-cc", "claude-code", Date.now());
+    expect((await w.asker(sent.thread_id, "ses-cc")).connection?.handed).toEqual([sent.id]);
+    w.later(100_000);
+    const stopped = await w.asker(sent.thread_id, "ses-cc");
+    expect([stopped.live, stopped.connection?.handed]).toEqual([true, [sent.id]]);
+    expect(await w.reading(sent, "ses-cc")).toEqual({ row: false, thread: false });
+    await w.poll("ses-cc", "claude-code", Date.now());
+    writeFileSync(join(claim, "in_turn"), `${deadPid()}\n`);
+    expect(await w.reading(sent, "ses-cc")).toEqual({ row: false, thread: false });
+    w.later(31_000);
+    expect(await w.reading(sent, "ses-cc")).toEqual({ row: true, thread: true });
   });
 
   // #5897: the mod writes `no_turn` in the claim of each reply Claude Code took and never ran.
