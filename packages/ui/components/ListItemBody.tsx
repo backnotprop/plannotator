@@ -12,7 +12,8 @@ import { imageRowProps, ImageRowsContext } from './imageRow';
  * This component owns the parts that must stay identical: marker selection and
  * the single-paragraph `<span>` vs multi-paragraph `<div><p>...</p></div>`
  * split, so a fix to either never has to be repeated per surface. The text's `min-w-0`:
- * WebKit counts one long word as the item's least width even with `overflow-wrap: anywhere`.
+ * WebKit counts one long word drawn in several text nodes (InlineMarkdown) as the item's least width,
+ * even with `overflow-wrap: anywhere`.
  */
 interface ListItemBodyProps {
   level: number;
