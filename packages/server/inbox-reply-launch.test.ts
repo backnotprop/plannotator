@@ -290,3 +290,63 @@ describe("no request names a session to resume", () => {
     expect("resume" in target).toBe(false);
   });
 });
+
+describe("a reply to a super thread's event", () => {
+  /** A super thread's event: written by the feed, no session. */
+  const eventIn = (world: ReturnType<typeof setup>, thread_id: string | null = null, key = "sup:1") =>
+    world.store.writeSuperLine({
+      project_id: world.project.id,
+      thread_id,
+      name: "GitHub",
+      subject: "Retry uploads after a timeout",
+      body: "mira asked you to review this pull request.",
+      key,
+      thread_name: null,
+      super_event: { super_id: "sch_1", source: "github", key: "gh:acme/ledger#42", grouping: "per_item" },
+    }).message;
+  const sendTo = async (world: ReturnType<typeof setup>, id: string, key: string, launch: Record<string, unknown>) => {
+    const words = "Please review it.";
+    const prepared = await world.replyLaunch.prepare(id, { idempotency_key: key, words, to: { launch } }, null);
+    const result = world.store.sendReply(id, { words, idempotency_key: key, to: prepared!.to, launch: prepared!.launch, took_over: true });
+    world.replyLaunch.settle(prepared, { message: result.reply, replayed: result.replayed });
+    return result.reply;
+  };
+
+  test("starts an agent that takes the thread, and keeps it when the next event comes in", async () => {
+    const world = setup();
+    const event = eventIn(world);
+    const reply = await sendTo(world, event.id, "k1", { agent: FAKE, project_id: world.project.id });
+    await until(() => !!world.store.message(reply.id)!.launch!.session_ref);
+    expect(starts(world.fake.calls)).toHaveLength(1);
+    eventIn(world, event.thread_id, "sup:2");
+    expect(world.store.threadOwner(event.thread_id)).toEqual({ host: FAKE, session: "session-f1" });
+  });
+
+  test("refused while the agent that took the thread is still there, so one event gets no second agent", async () => {
+    const world = setup();
+    const event = eventIn(world);
+    const reply = await sendTo(world, event.id, "k1", { agent: FAKE, project_id: world.project.id });
+    await until(() => !!world.store.message(reply.id)!.launch!.session_ref);
+    world.liveSessions.add("session-f1");
+    const next = eventIn(world, event.thread_id, "sup:2");
+    await expect(sendTo(world, next.id, "k2", { agent: FAKE, project_id: world.project.id })).rejects.toMatchObject({ code: "session_still_live" });
+    expect(starts(world.fake.calls)).toHaveLength(1);
+  });
+
+  test("the run line names the project it starts in, not the feed's hidden one", async () => {
+    const world = setup();
+    const root = join(world.project.root, "feed");
+    mkdirSync(root);
+    const feed = world.store.ensureProject({ name: "acme/ledger", root, hidden: true });
+    const event = eventIn({ ...world, project: feed });
+    await sendTo(world, event.id, "k1", { agent: FAKE, project_id: world.project.id });
+    expect(await world.launch.runOf(event.thread_id)).toMatchObject({ project: world.project.name, folder: world.project.root });
+  });
+
+  test("may start in a new scratch folder; a reply to an ended session still may not", async () => {
+    const world = setup();
+    const reply = await sendTo(world, eventIn(world).id, "k1", { agent: FAKE, scratch: true });
+    expect(reply.launch!.scratch).toBe(true);
+    await expect(sendTo(world, world.asked.id, "k2", { agent: FAKE, scratch: true })).rejects.toThrow();
+  });
+});

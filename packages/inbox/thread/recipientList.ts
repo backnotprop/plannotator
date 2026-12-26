@@ -10,7 +10,7 @@ import { threadRowNames, type GroupOf } from './threadNames';
 
 /**
  * The thread's agents, the session a hand-off or takeover gave the thread, and, when the agent asked has ended, the
- * live sessions in its place and, last, the start row (`start`). A renamed session is its given name (`givenNameOf`). `gone`: sessions a Send was refused for as not
+ * live sessions in its place and, last, the start row (`start`; also where a super thread's event has no agent). A renamed session is its given name (`givenNameOf`). `gone`: sessions a Send was refused for as not
  * live any more, ended in the list from then on. `rcptDefault`: the session the words go to unless aimed.
  */
 export function replyRecipientList(input: {
@@ -66,7 +66,7 @@ export function replyRecipientList(input: {
   const rows = named(people).map((row) => ({ ...row, alone: canTakeAlone(row.state, row.session === rcptDefault || latestBy(thread, row.session) !== undefined), ...(removable(row.session) ? { removable: true } : {}) }));
   // A pick of an added one rides the reply as an added agent ("Add instead"); a live one left alone takes it (`to`).
   const adds = named(fresh).map((row) => ({ ...row, alone: canTakeAlone(row.state, false), adds: true }));
-  return askerEnded && input.start ? [...rows, ...adds, input.start.row] : [...rows, ...adds];
+  return input.start ? [...rows, ...adds, input.start.row] : [...rows, ...adds];
 }
 
 /** A thread session's folder as its name counts it: never from what comes and goes in the list (threadNames.ts). */

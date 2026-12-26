@@ -1447,3 +1447,60 @@ test.skipIf(!hasDom)('the script\'s own question answered after the session that
   const el = await render(threadOf(asking(), answered, personReply({ reply_to: SCRIPT_ID })), { at: '2026-10-11T10:52:00.000Z', checked_at: null });
   expect(el.querySelector('[data-delivery] .ib-dl-text')?.textContent).toBe('Saved for Script. It sees it when it next reads this thread.');
 });
+
+// A super thread's event: no session wrote it, so without an agent nobody gets the reply. The failures these catch: no
+// way to start one, one started unpicked, and the line claiming the feed will read the reply.
+const FEED_EVENT = {
+  ...asking(false, false),
+  author: { kind: 'agent', host: 'github', session: null, name: 'GitHub' },
+  body: 'mira asked you to review this pull request.',
+  questions: [],
+  super_event: { super_id: 'sch_1', source: 'github', key: 'gh:acme/ledger#42', grouping: 'per_item' },
+} as unknown as InboxMessageWire;
+const FEED_CAN_START = { ...CAN_START, agents: [CAN_START.agents[1]!], repos: { 'github.com/acme/ledger': [PROJECT.id] } };
+
+test.skipIf(!hasDom)("a super thread's event: the start row is offered, unpicked; Send without it starts nothing; picked, the reply starts it, and picked again it is taken off", async () => {
+  sessions = { sessions: [] };
+  launchBlock = FEED_CAN_START;
+  let el = await render(threadOf(FEED_EVENT));
+  await writeReply(el);
+  expect(pill(el)?.getAttribute('aria-label')).toBe('To no agent. Change who gets this reply');
+  act(() => pill(el)!.click());
+  expect(startRow(el)?.querySelector('.ib-rpick-name')?.getAttribute('aria-label')).toBe('New Claude Code session in ledger');
+  expect(startRow(el)?.hasAttribute('data-on')).toBe(false);
+  pickOnly(el, 'new:claude-code');
+  await settle();
+  expect(pill(el)?.getAttribute('aria-label')).toBe('To New Claude Code session. Change who gets this reply');
+  if (!pillList(el)) act(() => pill(el)!.click());
+  pickOnly(el, 'new:claude-code');
+  await settle();
+  expect(pill(el)?.getAttribute('aria-label')).toBe('To no agent. Change who gets this reply');
+  act(() => button(el, 'Send').click());
+  await settle();
+  expect(replies()).toHaveLength(1);
+  expect(replies()[0]!.body.to).toBeUndefined();
+
+  act(() => root?.unmount());
+  host?.remove();
+  posted = [];
+  resetReplyDraftPageForTests();
+  localStorage.clear();
+  el = await render(threadOf(FEED_EVENT));
+  await writeReply(el);
+  act(() => pill(el)!.click());
+  pickOnly(el, 'new:claude-code');
+  await settle();
+  act(() => button(el, 'Send').click());
+  await settle();
+  expect(replies()).toHaveLength(1);
+  expect(replies()[0]!.path).toEndWith(`/messages/${M1}/reply`);
+  expect(replies()[0]!.body.to).toEqual({ launch: { agent: 'claude-code', project_id: PROJECT.id, model: 'opus' } });
+});
+
+test.skipIf(!hasDom)("a super thread's event with starting agents off: no recipient to pick, and the sent line does not say the feed will read it", async () => {
+  sessions = { sessions: [] };
+  const el = await render(threadOf(FEED_EVENT, personReply()), { at: '2026-10-11T10:52:00.000Z', checked_at: null });
+  expect(el.querySelector('[data-delivery]')?.textContent).toStartWith('Saved in this thread. No agent gets it.');
+  await writeReply(el);
+  expect(pill(el)).toBeNull();
+});

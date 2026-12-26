@@ -5589,6 +5589,11 @@ export interface InboxComposeLaunch {
   /** The folder menu's "New scratch folder": the root new scratch folders go in (Settings → Agents). Absent from an older Inbox. */
   scratch?: { root: string };
   /**
+   * The projects on each repository (`inboxPullRepoKey`: "github.com/acme/widgets"), for a reply to a super thread's
+   * event. Absent while a project's remote is still unread, and from an older Inbox (which starts none for such a reply).
+   */
+  repos?: Record<string, string[]>;
+  /**
    * Clone from a git URL (approval "launch-create-clone"): where a clone goes on this machine with no other choice
    * (its real path): the folder last cloned into here, else where most of its projects live, else home. Absent from an older Inbox.
    */

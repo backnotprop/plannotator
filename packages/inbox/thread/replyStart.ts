@@ -4,9 +4,11 @@
  * The same agent as the ended session, on the same machine, in the same folder, when that machine can start it (its
  * launch block lists it); else the first agent that machine can start; none, no row. Model and effort are that
  * machine's last choice. Picked, the reply goes with `to: { launch }` and starts that session (inbox-reply-launch.ts);
- * never by default. Pure, for the tests.
+ * never by default. A reply to a super thread's event has no agent to get it, so its list offers the row too
+ * (`eventStartOf`). Pure, for the tests.
  */
-import type { InboxComposeLaunch, InboxThread } from '@plannotator/core/inbox-types';
+import { inboxPullRepoKey } from '@plannotator/core/inbox-types';
+import type { InboxComposeLaunch, InboxSuperEventMeta, InboxThread } from '@plannotator/core/inbox-types';
 import type { AskingSession } from '../components/ReplyRoute';
 import type { RecipientRow } from '../replyRecipients';
 
@@ -20,7 +22,7 @@ export interface ReplyStart {
   /** The list's row: chosen like any agent's, drawn as New message's start row. */
   row: RecipientRow;
   /** The reply route's `to` when it is chosen. */
-  to: { launch: { agent: string; project_id: string; model?: string; effort?: string; primary_agent?: string } };
+  to: { launch: { agent: string; project_id?: string; scratch?: true; model?: string; effort?: string; primary_agent?: string } };
 }
 
 /** The folder a start or the saved line's Resume runs in, of that machine's projects, or null. */
@@ -41,12 +43,38 @@ export function replyStartOf(block: InboxComposeLaunch | null | undefined, threa
   const agent = block.agents.find((a) => a.agent === asking.host) ?? block.agents[0];
   if (!agent) return null;
   const project = placeOf(block, thread, asking);
-  if (!project) return null;
+  return project ? startOf(agent, project.name, { project_id: project.id }, asleep) : null;
+}
+
+/**
+ * The start row for a reply to a super thread's event (`event`), or null: the first agent the thread's machine can
+ * start, in the project on the event's repository (of several, the thread's own, else the one last active), else the
+ * thread's own project, else a new scratch folder. Never another project. Null too while that machine's remotes are
+ * unread, and from an older Inbox, which starts no agent for such a reply (no `repos`).
+ */
+export function eventStartOf(block: InboxComposeLaunch | null | undefined, thread: InboxThread, event: InboxSuperEventMeta | null | undefined, asleep = false): ReplyStart | null {
+  const agent = block?.agents[0];
+  if (!block?.repos || !agent || !event) return null;
+  const there = block.projects.filter((p) => p.exists);
+  const repo = eventRepo(event);
+  const onRepo = repo && Object.hasOwn(block.repos, repo) ? block.repos[repo]! : [];
+  const own = there.find((p) => p.id === thread.project.id || p.root === thread.project.root);
+  const project = own && onRepo.includes(own.id) ? own : (there.find((p) => onRepo.includes(p.id)) ?? own);
+  return project ? startOf(agent, project.name, { project_id: project.id }, asleep) : startOf(agent, 'scratch', { scratch: true }, asleep);
+}
+
+/** The repository an event is about, as the launch block's `repos` names it, or null (another app's event, a digest). */
+function eventRepo(event: InboxSuperEventMeta): string | null {
+  const name = /^gh:([\w.-]+\/[\w.-]+)/.exec(event.key)?.[1] ?? /^https:\/\/github\.com\/([\w.-]+\/[\w.-]+)/.exec(event.url ?? '')?.[1];
+  return name ? inboxPullRepoKey('github.com', name) : null;
+}
+
+function startOf(agent: InboxComposeLaunch['agents'][number], place: string, where: { project_id: string } | { scratch: true }, asleep: boolean): ReplyStart {
   const last = agent.choices?.last;
   const label = `New ${agent.name} session`;
   return {
-    row: { session: `${START_PREFIX}${agent.agent}`, host: agent.agent, label, short: label, state: 'live', start: { project: project.name, asleep } },
-    to: { launch: { agent: agent.agent, project_id: project.id, ...(last?.model ? { model: last.model } : {}), ...(last?.effort ? { effort: last.effort } : {}), ...(last?.primary_agent ? { primary_agent: last.primary_agent } : {}) } },
+    row: { session: `${START_PREFIX}${agent.agent}`, host: agent.agent, label, short: label, state: 'live', start: { project: place, asleep } },
+    to: { launch: { agent: agent.agent, ...where, ...(last?.model ? { model: last.model } : {}), ...(last?.effort ? { effort: last.effort } : {}), ...(last?.primary_agent ? { primary_agent: last.primary_agent } : {}) } },
   };
 }
 

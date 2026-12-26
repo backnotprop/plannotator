@@ -172,7 +172,7 @@ function recipientFace(rows: readonly RecipientRow[], chosen: readonly Recipient
     const name = nameOf(row);
     return graphemesOf(name).length <= PILL_TITLE_MAX ? name : row.label;
   };
-  const names = namesList(chosen.map(nameOf), w);
+  const names = namesList(chosen.map(nameOf), w) || w.recipientCount(0);
   const ended = one?.state === 'ended';
   const tile = one?.start ? (
     <StartTile host={one.host} />
@@ -180,9 +180,9 @@ function recipientFace(rows: readonly RecipientRow[], chosen: readonly Recipient
     <span className="ib-atile">
       <Mark host={one.host} agent={one.session} tip={false} />
     </span>
-  ) : (
+  ) : chosen.length > 0 ? (
     <TagStack participants={chosen} />
-  );
+  ) : null;
   const words = one ? pillOf(one) : w.recipientCount(chosen.length);
   /** The face leaves something out (several names, a title too long, the fallback name): the hover says it whole. */
   const partial = chosen.length > 1 || (one !== null && words !== nameOf(one));

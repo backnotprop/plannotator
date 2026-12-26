@@ -145,6 +145,20 @@ describe("the reply route's `to.launch`", () => {
     const pressed = await door("door-2", true);
     expect(pressed.status).toBe(200);
     await until(() => starts(fake.calls).length === 1);
+
+    // A super thread's event of this machine, answered in the other's window: the forwarded launch block says which
+    // project holds which repository, and the forwarded reply starts the agent here, in a scratch folder.
+    const event = store.writeSuperLine({ project_id: asked.project_id, thread_id: null, name: "GitHub", subject: "Retry uploads", body: "Review requested.", key: "sup:1", thread_name: null, super_event: { super_id: "sch_1", source: "github", key: "gh:acme/widgets#42", grouping: "per_item" } }).message;
+    const far = `${otherBase}/api/inbox/m/${((await linked.json()) as { machine: { id: string } }).machine.id}`;
+    expect(((await (await fetch(`${far}/sessions`, { headers: { Origin: otherBase } })).json()) as { launch: InboxComposeLaunch }).launch.repos).toEqual({});
+    const sent = await fetch(`${far}/messages/${event.id}/reply`, {
+      method: "POST",
+      headers: { Origin: otherBase, "Content-Type": "application/json" },
+      body: JSON.stringify({ serverSession: other.serverSession, idempotency_key: "far-1", seen_through_seq: store.windowThread(event.thread_id)!.messages.at(-1)!.seq, words: "Please review it.", to: { launch: { agent: FAKE, scratch: true } } }),
+    });
+    expect(sent.status).toBe(200);
+    await until(() => starts(fake.calls).length === 2);
+    expect(store.message(store.threadMessageIds(event.thread_id).at(-1)!)!.launch!.scratch).toBe(true);
   }, 60_000);
 });
 

@@ -1177,6 +1177,7 @@ const ROW_MESSAGE_FIELDS = [
   "action_report",
   "ship_it",
   "agent_checked_seq",
+  "super_event",
 ] as const satisfies readonly (keyof InboxMessage)[];
 export type InboxRowMessage = Pick<InboxMessage, (typeof ROW_MESSAGE_FIELDS)[number]>;
 
@@ -5466,6 +5467,7 @@ export class InboxStore {
         name: author?.name ?? null,
         // A script's post (no session, host or name): the window names it "Script" (packages/inbox/scriptAuthor.ts).
         ...(inboxScriptAuthor(author) ? { script: true as const } : {}),
+        ...(repliedTo?.super_event ? { feed: true as const } : {}),
         ...(decision.state === "delivered" && sent?.read_by ? { read_by: sent.read_by } : {}),
         ...(decision.reason === "ended" && askingAuthor ? { asking: { host: askingAuthor.host ?? null, name: askingAuthor.name ?? null } } : {}),
         ...waitWire(decision),

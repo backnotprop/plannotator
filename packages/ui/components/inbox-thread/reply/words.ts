@@ -32,7 +32,7 @@ export const REPLY_BOX_WORDS: Readonly<ReplyBoxWords> = Object.freeze({
   recipientEnded: 'ended',
   recipientReader: 'Not woken',
   recipientOld: 'Update',
-  recipientCount: (count: number) => `${count} agents`,
+  recipientCount: (count: number) => (count === 0 ? 'no agent' : `${count} agents`),
   recipientChange: (names: string, ended: boolean, noun: 'reply' | 'message') => `To ${names}${ended ? ', ended' : ''}. Change who gets this ${noun}`,
   recipientList: (noun: 'reply' | 'message') => `Who gets this ${noun}`,
   recipientStartLabel: (label: string, project: string) => `${label} in ${project}`,

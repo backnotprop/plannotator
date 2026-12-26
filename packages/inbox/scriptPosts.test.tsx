@@ -315,6 +315,8 @@ describe('drawn', () => {
       expect(rowRecipient(r)).toBe('Claude Code');
     }
     expect(sentWordsOf(words)).toContain('Claude Code');
+    // A reply that starts an agent has no delivery until it runs: the row keeps its subject beside "Starting".
+    expect(sentWordsOf({ ...words, run: 'starting' })).toBeNull();
     expect(sentWordsOf(reask)).toContain('Claude Code');
     // The badge's hover card: the agent's name and its mark.
     const card = el.querySelector('[data-test-card]')!;

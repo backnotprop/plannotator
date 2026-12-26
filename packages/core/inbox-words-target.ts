@@ -24,6 +24,8 @@ export interface WordsTargetMessage extends RemovalMessage {
   to?: { host?: string | null; session: string } | null;
   wakes?: boolean;
   scheduled_change?: unknown;
+  /** A super thread's event: a source's news, never an agent's words. */
+  super_event?: unknown;
   handoff?: { undone_at?: string | null; as?: { host: string | null; session: string } } | null;
   took_over?: boolean;
 }
@@ -55,7 +57,7 @@ export function inboxTookOverReply<M extends WordsTargetMessage>(messages: reado
   if (inboxActiveHandoff(messages)) return null;
   for (let index = messages.length - 1; index >= 0; index--) {
     const m = messages[index]!;
-    if (m.author.kind === "agent" && !isInboxPermissionSession(m.author.session) && !m.scheduled_change && !m.coordinator_guest) return null;
+    if (m.author.kind === "agent" && !isInboxPermissionSession(m.author.session) && !m.scheduled_change && !m.super_event && !m.coordinator_guest) return null;
     if (!m.took_over || !m.to) continue;
     // A session the person removed from the thread since holds it no more.
     if (inboxRemovedFrom(messages, m.to.session)) return null;

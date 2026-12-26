@@ -8,10 +8,13 @@ import { afterEach, describe, expect, test } from "bun:test";
 import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { Client, StreamableHTTPClientTransport } from "@modelcontextprotocol/client";
 import { inboxPushKind } from "@plannotator/core/inbox-push";
+import { INBOX_BRIDGE_POLL_PATH, inboxWakeText, parseInboxBridgeCommands } from "@plannotator/shared/inbox/connection";
 import { InboxStore } from "@plannotator/shared/inbox/store";
 import { fakeLaunchHost } from "../../tests/helpers/fake-launch-host";
 import { startInboxServer } from "./inbox";
+import { inboxEventLine } from "./inbox-reply-launch";
 import { inboxPushSummary } from "./inbox-relay-push";
 import {
   computePollSeconds,
@@ -766,6 +769,72 @@ describe("Super Threads Step 1 server integration (GitHub · Every event · No A
     const testRow = allRowsAfterTest.find((r) => r.subject === "Safe test ping");
     expect(testRow).toBeDefined();
     expect(testRow.questions.open).toBe(0);
+  });
+
+  // The person's reply to an event starts an agent. The failures this catches: the window not knowing which project holds
+  // the event's repository, and the agent told that a session which never was "has ended", or nothing of the event.
+  test("a reply to an event starts an agent in the project on its repository, told to read the event, and the next reply is its own", async () => {
+    const world = await startWorld(async () =>
+      Response.json([
+        {
+          id: "n1",
+          unread: true,
+          reason: "review_requested",
+          updated_at: "2026-12-08T12:00:00Z",
+          subject: { title: "Retry uploads", url: "https://api.github.com/repos/Acme/Api/pulls/7", type: "PullRequest" },
+          repository: { full_name: "Acme/Api", html_url: "https://github.com/Acme/Api" },
+        },
+      ]),
+    );
+    for (const args of [["init", "-q"], ["remote", "add", "origin", "https://github.com/Acme/Api.git"]]) Bun.spawnSync(["git", "-C", world.repo, ...args]);
+    const client = new Client({ name: "inbox-super-test", version: "1.0.0" });
+    await client.connect(new StreamableHTTPClientTransport(new URL(`${world.base}/mcp`)));
+    restore.push(() => void client.close().catch(() => {}));
+    await client.callTool({ name: "send_message", arguments: { body: "Hello.", project_path: world.repo, agent_session: "ses-old", agent_host: "claude-code" } });
+
+    await world.post("/api/inbox/settings", { experimental: { super: true } });
+    const id = ((await (await world.post("/api/inbox/super", { name: "Reviews", triggers: [{ kind: "github" }], reach: "every", grouping: "per_item" })).json()) as { super: { id: string } }).super.id;
+    await world.post(`/api/inbox/super/${id}/poll`);
+    const json = async (path: string) => (await (await world.get(path)).json()) as any;
+    const until = async <T>(read: () => Promise<T | null | undefined>): Promise<T> => {
+      for (let i = 0; i < 200; i++) {
+        const got = await read();
+        if (got) return got;
+        await Bun.sleep(25);
+      }
+      throw new Error("never came");
+    };
+    const event = await until(async () => (await json("/api/inbox/threads")).sections.flatMap((s: any) => s.threads).find((r: any) => r.super));
+    const onRepo = await until(async () => (await json("/api/inbox/sessions")).launch?.repos?.["github.com/acme/api"]);
+    expect(onRepo).toHaveLength(1);
+
+    const sent = await world.post(`/api/inbox/messages/${event.thread_id}/reply`, { idempotency_key: "k1", words: "Please review it.", to: { launch: { agent: "fake-agent", project_id: onRepo[0] } } });
+    expect(sent.status).toBe(200);
+    const reply = ((await sent.json()) as { reply: { id: string } }).reply;
+    const session = await until(async () => {
+      const to = (await json(`/api/inbox/threads/${event.thread_id}`)).thread.messages.at(-1).to?.session as string;
+      return to.startsWith("launch:") ? null : to;
+    });
+    const poll = async () =>
+      parseInboxBridgeCommands(
+        await (
+          await fetch(`${world.base}${INBOX_BRIDGE_POLL_PATH}`, {
+            method: "POST",
+            headers: { "Content-Type": "application/json", Authorization: `Bearer ${world.server.token}` },
+            body: JSON.stringify({ session, host: "claude-code", project_path: world.repo, waitMs: 0 }),
+          })
+        ).text(),
+      );
+    const wake = inboxWakeText((await poll())[0]!);
+    expect(wake).toContain("Please review it.");
+    expect(wake).toContain(inboxEventLine(reply.id));
+    expect(wake).not.toContain("has ended");
+
+    // It answers in the thread, and the person's next plain reply goes to it.
+    const answer = (await client.callTool({ name: "send_message", arguments: { body: "Reviewed.", reply_to: reply.id, agent_session: session, agent_host: "claude-code" } })).structuredContent as { message_id: string; thread_id: string };
+    expect(answer.thread_id).toBe(event.thread_id);
+    await world.post(`/api/inbox/messages/${answer.message_id}/reply`, { idempotency_key: "k2", words: "Thanks, one more thing." });
+    expect((await poll()).map((c) => inboxWakeText(c)).join("\n")).toContain("Thanks, one more thing.");
   });
 
   test("round-2 hardening: switch-off halts writes while keeping pending on disk, delete purges ledger dir, rich GitHub status states, no double-count while pending, no restart replay, and digest preserves per-item threads + caps at 30 lines", async () => {
