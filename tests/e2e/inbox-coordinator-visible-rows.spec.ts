@@ -205,12 +205,13 @@ const topRow = (page: Page) => page.evaluate((sel) => {
 async function keepsReadingPlace(page: Page): Promise<void> {
   const { group, count } = await longest(page);
   await toMiddleOf(page, group);
+  await page.waitForTimeout(400);
   const was = await topRow(page);
   const gone = (await page.locator(`[data-co-group-of="${group}"] [data-co-row]`).first().getAttribute('data-co-row'))!;
   expect(gone).not.toBe(was.id);
   await coordinatorSays({ verb: 'done', thread: gone });
   await expect(page.locator(`[data-co-group-of="${group}"] .ib-co-gh .ib-co-n`)).toHaveText(String(count - 1), { timeout: 30_000 });
-  await frames(page);
+  await page.waitForTimeout(700);
   const y = await page.evaluate(([sel, id]) => document.querySelector(`[data-co-row="${id}"]`)!.getBoundingClientRect().top - document.querySelector(sel!)!.getBoundingClientRect().top, [SCROLLER, was.id]);
   expect(Math.abs(y - was.y)).toBeLessThanOrEqual(2);
   expect(await look(page)).toMatchObject({ blanks: 0, skips: 0 });
@@ -418,6 +419,21 @@ test('a phone: scroll, the drop-down, a step count and a point', async ({ browse
     await countsFollow(page);
     await pointsFarDown(page);
     await page.screenshot({ path: join(shots, 'after-phone-middle.png') });
+    expect(errors).toEqual([]);
+  } finally {
+    await context.close();
+  }
+});
+
+test('one jump far down a list just opened, past every drawn row: the reading place holds', async ({ browser, browserName }) => {
+  test.skip(before || browserName !== 'chromium', 'the chromium project only');
+  test.setTimeout(120_000);
+  const context = await browser.newContext({ viewport: { width: 1440, height: 900 } });
+  try {
+    const page = await openPanel(context, laptop);
+    await scrollTo(page, 0);
+    await page.waitForTimeout(300);
+    await keepsReadingPlace(page);
     expect(errors).toEqual([]);
   } finally {
     await context.close();

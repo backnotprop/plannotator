@@ -9,7 +9,7 @@
  * DOM-gated: runs under DOM_TESTS=1, from tests/dom-test-list.txt.
  */
 import { afterEach, beforeEach, expect, test } from 'bun:test';
-import { act, useRef, type ReactNode } from 'react';
+import { act, useRef, useState, type ReactNode } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import type { InboxListRow } from '@plannotator/core/inbox-types';
 import type { InboxCoordinator } from '../../shared/inbox/coordinator-types';
@@ -127,6 +127,30 @@ test.if(hasDom)('scrolled from the end of a list to any place past it, it settle
     await scrollTo(1000 * ROW + past);
     expect(total(), `${past} px past the end`).toBe(1000 * ROW);
   }
+});
+
+// The jump draws at once, and with it an update still waiting: here one that takes the list's first row away.
+test.if(hasDom)('a far jump while the first row is on its way out: the view is drawn and nothing throws', async () => {
+  const errors: unknown[] = [];
+  const onError = (event: Event) => void errors.push((event as ErrorEvent).error ?? event);
+  window.addEventListener('error', onError);
+  undo.push(() => window.removeEventListener('error', onError));
+  const Leaving = () => {
+    const [items, setItems] = useState(ids(1000));
+    const jump = () => {
+      setItems((now) => now.slice(1));
+      const scroller = host!.querySelector('.ib-co-scroll')!;
+      scroller.scrollTop = 16_000;
+      try { scroller.dispatchEvent(new Event('scroll')); } catch (error) { errors.push(error); }
+      expect(row('r0'), 'gone within the jump itself').toBeNull();
+    };
+    return <><button type="button" id="jump" onClick={jump} />{list(items)}</>;
+  };
+  await draw(<Leaving />);
+  await act(async () => host!.querySelector<HTMLElement>('#jump')!.click());
+  expect(errors).toEqual([]);
+  expect(row('r0')).toBeNull();
+  expect(row('r505')).not.toBeNull();
 });
 
 test.if(hasDom)('scrolled far away, the focused row with its neighbours, the kept row and both ends are still there', async () => {
