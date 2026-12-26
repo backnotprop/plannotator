@@ -37,6 +37,7 @@ let there: Machine;
 /** What stands between the two: with `silent`, a wake reaches the laptop's side and no answer comes back. */
 let silent = false;
 let swallowed = 0;
+const letGo: (() => void)[] = [];
 let toThere: ReturnType<typeof Bun.serve>;
 
 beforeAll(async () => {
@@ -93,7 +94,7 @@ esac
       const url = new URL(req.url);
       if (silent && url.pathname.endsWith("/far-wake")) {
         swallowed += 1;
-        return new Promise<Response>(() => {});
+        return new Promise<Response>((done) => letGo.push(() => done(new Response(null, { status: 502 }))));
       }
       return fetch(`${at(there)}${url.pathname}${url.search}`, { method: req.method, headers: req.headers, body: req.method === "GET" ? undefined : await req.arrayBuffer(), signal: req.signal, decompress: false });
     },
@@ -149,6 +150,7 @@ const unanswered = async (words: string): Promise<string> => {
   await waitFor("the wake left", () => swallowed > before);
   await unlink();
   silent = false;
+  for (const one of letGo.splice(0)) one();
   return id;
 };
 const takeBack = async (id: string) => {

@@ -89,8 +89,10 @@ export function farWakeStore(store: InboxStore, farWakes: InboxFarWakes, deliver
       const out = store.pendingRepliesFor(sessions, options);
       // A linked computer's agent: that computer wakes it. Tried from here, its reply could not be taken back.
       for (const [session, items] of out) {
-        // What went to its computer before the link was gone waits in the agent's own queue there: tried here too, it would run twice.
-        const owed = !wokenHere(session) ? [] : computerGone(session) ? items.filter((item) => !wentThere(item.id, session)) : items;
+        // One that went to its computer may wait in the agent's own queue there: tried here too, it would run twice.
+        // One a wake here handed on while the link was gone stays that wake's: let go, it would be sent there too.
+        const here = wokenHere(session);
+        const owed = here && !computerGone(session) ? items : items.filter((item) => !wentThere(item.id, session) && (here || store.mayHaveGone(item.id, session)));
         if (owed.length === 0) out.delete(session);
         else if (owed.length < items.length) out.set(session, owed);
       }
