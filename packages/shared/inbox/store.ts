@@ -5404,7 +5404,7 @@ export class InboxStore {
           ...(another ? { another_session: true } : {}),
           ...waitWire(decision),
           ...((decision.reason === "undelivered" || decision.reason === "away") && this.goneOrClaimed(last.id, lastTo.session) ? { may_have_gone: true } : {}),
-          ...(t3Wait && decision.state === "queued" && decision.reason !== "handed" ? { t3_wait: t3Wait } : {}),
+          ...(t3Wait && decision.state === "queued" && (decision.reason !== "handed" || t3Wait === "queued") ? { t3_wait: t3Wait } : {}),
         };
       }
       // A reply that tags agents: the owner's own delivery, never another recipient's.
@@ -5447,7 +5447,7 @@ export class InboxStore {
         ...(decision.state === "delivered" && sent?.read_by ? { read_by: sent.read_by } : {}),
         ...(decision.reason === "ended" && askingAuthor ? { asking: { host: askingAuthor.host ?? null, name: askingAuthor.name ?? null } } : {}),
         ...waitWire(decision),
-        ...(t3Wait && decision.state === "queued" && decision.reason !== "handed" ? { t3_wait: t3Wait } : {}),
+        ...(t3Wait && decision.state === "queued" && (decision.reason !== "handed" || t3Wait === "queued") ? { t3_wait: t3Wait } : {}),
       };
     }
 

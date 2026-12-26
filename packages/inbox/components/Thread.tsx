@@ -3533,7 +3533,7 @@ export function ThreadPane({ coordinatorChat = false, showSubagents, fileHost, f
       : waitTogether(deliveredNow && { ...deliveredNow, text: withLeftBehind(last.idempotency_key, deliveredNow.text) }, waitingAlso, recipientConnection);
   // A reply the T3 wake cannot put in (its thread's machine says why): one line with the fix, until it is delivered.
   const t3Wait =
-    delivered && !last.delivery && !last.taken_back_at && isInboxT3WaitReason(last.t3_wait) && (delivered.state === 'saved' || delivered.state === 'queued') && !handedItem(recipientConnection, last.id)
+    delivered && !last.delivery && !last.taken_back_at && isInboxT3WaitReason(last.t3_wait) && (delivered.state === 'saved' || delivered.state === 'queued') && (last.t3_wait === 'queued' || !handedItem(recipientConnection, last.id))
       ? last.t3_wait
       : null;
   // No Send now because that session runs an older plugin than a restart loads (the "Steps" line,

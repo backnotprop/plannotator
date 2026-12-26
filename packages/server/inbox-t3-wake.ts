@@ -79,6 +79,8 @@ const loadT3 = () => (t3Modules ??= Promise.all([import("@plannotator/t3-code/au
 
 const RETRY_FIRST_MS = 30_000;
 const RETRY_MAX_MS = 10 * 60_000;
+/** How often a reply T3 holds behind the running turn is looked for in T3's state. */
+const T3_QUEUE_LOOK_MS = 1_000;
 /** How long "no grant reaches this thread" is believed before asking T3 again, while the saved grants stay the same. */
 const MISS_TTL_MS = 60_000;
 /** While a reply waits on a grant (none reaches its thread, or none covers its mode), how often a new login is looked for. */
@@ -494,7 +496,15 @@ export function createInboxT3Wake(options: {
     // Picked before anything waited; asked again now, just before the claim.
     if (!claims.has(id, session) && takenElsewhere(item, session)) return "held";
     const command = options.commandOf(item, session);
+    const wasQueued = claims.queued(id, session);
     const tried = await tryThroughT3({ local: local!, claims, itemId: id, session, t3Thread: session, marker: command.id, text: codexQueueMessage(command), now, signal: stopping.signal, log });
+    if (tried === "queued") {
+      if (!wasQueued) routed("t3_send", item);
+      checking.delete(key);
+      localHas.add(session);
+      retryAt.set(key, nextWakeRetry(retryAt.get(key), now(), T3_QUEUE_LOOK_MS, T3_QUEUE_LOOK_MS));
+      return tried;
+    }
     if (tried === "delivered") {
       claims.drop(id, session);
       checking.delete(key);
@@ -505,7 +515,7 @@ export function createInboxT3Wake(options: {
       } catch {
         // Gone, or no longer this session's.
       }
-      routed("t3_send", item);
+      if (!wasQueued) routed("t3_send", item);
     } else if (tried === "checking") {
       checking.add(key);
       checkSoon(key);
@@ -630,9 +640,10 @@ export function createInboxT3Wake(options: {
       }
       for (const item of held) {
         // A send that may have gone: this wake's alone, saved in the window until the thread is read back.
-        checking.add(keyOf(item, session));
+        const queued = claims.queued(store.deliveryIdOf(item, session), session);
+        if (!queued) checking.add(keyOf(item, session));
         sendable.add(keyOf(item, session));
-        waitOf(item, session, null);
+        waitOf(item, session, queued ? "queued" : null);
       }
       if (dead.has(session)) {
         for (const item of work) waitOf(item, session, null);
@@ -671,17 +682,17 @@ export function createInboxT3Wake(options: {
         const done = new Set<string>();
         const sendHere = async (item: InboxMessage): Promise<boolean> => {
           const tried = await tryLocal(item, session);
-          if (tried === "held" || tried === "delivered" || tried === "checking") {
+          if (tried === "held" || tried === "delivered" || tried === "queued" || tried === "checking") {
             done.add(item.id);
             if (tried === "held") return true;
             taken.add(item.id);
-            waitOf(item, session, null);
-            return tried === "delivered";
+            waitOf(item, session, tried === "queued" ? "queued" : null);
+            return tried !== "checking";
           }
           localSaid = tried === "retry" ? "failed" : tried;
           return false;
         };
-        await sendInOrder(todo, { session: true, retries: retryAt, waits: behind, owed: stillOwed(store, session), keyOf: (item) => keyOf(item, session), now, send: sendHere, stopped: () => stopped, early: (item) => !isHeld(item) });
+        await sendInOrder(todo, { session: true, retries: retryAt, waits: behind, owed: stillOwed(store, session), keyOf: (item) => keyOf(item, session), now, send: sendHere, stopped: () => stopped, early: (item) => !isHeld(item) || claims.queued(store.deliveryIdOf(item, session), session) });
         if (stopped) return recordWaits();
         // Not sent, and known not to be: a grant may send them, all due with the first.
         const rest = localSaid === null ? [] : todo.filter((item) => !claims.has(store.deliveryIdOf(item, session), session) && !done.has(item.id));

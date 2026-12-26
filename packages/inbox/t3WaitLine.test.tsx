@@ -61,7 +61,7 @@ let host: HTMLElement | null = null;
 let savedFetch: typeof fetch;
 let fetched: string[] = [];
 /** The asking session's connection as the sessions route reports it (`asker.connection`); undefined: none. */
-let askerConnection: { busy: boolean | null; idle_since: string | null; send_now: boolean } | undefined;
+let askerConnection: { busy: boolean | null; idle_since: string | null; send_now: boolean; handed?: string[] } | undefined;
 
 beforeEach(() => {
   if (!hasDom) return;
@@ -193,4 +193,11 @@ test.skipIf(!hasDom)('waiting on a T3 that quit, while its Claude last read as i
   expect(fetched.some((path) => path.includes('/sessions') && path.includes('asker='))).toBe(true);
   expect(waitLine(el)?.getAttribute('data-t3-wait')).toBe('closed');
   expect(el.textContent).not.toContain('Sending to');
+});
+
+test.skipIf(!hasDom)('a reply T3 took and holds behind its running turn waits in T3, though it is handed over', async () => {
+  askerConnection = { busy: true, idle_since: null, send_now: false, handed: [REPLY] };
+  const el = await render(thread({ t3_wait: 'queued' }));
+  expect(waitLine(el)?.textContent).toBe(inboxT3WaitLine('queued').text);
+  expect(el.querySelectorAll('[data-delivery]')).toHaveLength(1);
 });

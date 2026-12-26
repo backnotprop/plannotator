@@ -809,9 +809,9 @@ export function createInboxCodexWake(options: {
     const key = `${id}.${session}`;
     const routed = (route: T3Route["route"], reason?: string) =>
       options.route?.({ route, agent: "codex", thread: item.thread_id, reply: item.id, ...(reason ? { reason } : {}) });
-    const waits = (reason: "closed" | null) => {
+    const waits = (reason: "closed" | "queued" | null) => {
       if (id !== item.id || !store.isOwner(item, session)) return;
-      if (reason && store.message(item.id)?.t3_wait !== reason) routed("waiting", reason);
+      if (reason === "closed" && store.message(item.id)?.t3_wait !== reason) routed("waiting", reason);
       try {
         store.recordT3Wait(item.id, reason);
       } catch {
@@ -842,7 +842,9 @@ export function createInboxCodexWake(options: {
       return false;
     }
     const held = t3Claims.has(id, session);
-    if (!t3.running()) {
+    const wasQueued = t3Claims.queued(id, session);
+    // One T3 had queued is looked for in T3's state even when T3 is closed: its turn may have begun before that.
+    if (!wasQueued && !t3.running()) {
       // T3 is closed: nothing to try until it runs again, looked for every few seconds.
       retryAt.delete(key);
       if (held) t3Saved.add(key);
@@ -879,6 +881,13 @@ export function createInboxCodexWake(options: {
     if (!held && id === item.id && !store.handover.hand(item, session, "t3")) return false;
     const command = options.commandOf(item, session);
     const tried = await tryThroughT3({ local: t3, claims: t3Claims, itemId: id, session, t3Thread: thread, marker: command.id, text: codexQueueMessage(command), now, signal: stopping.signal, log });
+    if (tried === "queued") {
+      if (!wasQueued) routed("t3_send");
+      t3Saved.delete(key);
+      waits("queued");
+      retryAt.set(key, nextWakeRetry(retry, now(), T3_ITSELF_LOOK_MS, T3_ITSELF_LOOK_MS));
+      return true;
+    }
     if (tried === "delivered") {
       t3Saved.delete(key);
       retryAt.delete(key);
@@ -893,7 +902,7 @@ export function createInboxCodexWake(options: {
       }
       delivered(id, session);
       t3Claims.drop(id, session);
-      routed("t3_send");
+      if (!wasQueued) routed("t3_send");
       return true;
     }
     if (tried === "checking") {
@@ -1002,7 +1011,7 @@ export function createInboxCodexWake(options: {
           now,
           send: (item) => sendToT3(item, session),
           stopped: () => stopping.signal.aborted,
-          early: (item) => !t3Claims.has(store.deliveryIdOf(item, session), session),
+          early: (item) => t3Claims.queued(store.deliveryIdOf(item, session), session) || !t3Claims.has(store.deliveryIdOf(item, session), session),
         });
       }
       work = work.filter((one) => !t3Owned.has(one.session));

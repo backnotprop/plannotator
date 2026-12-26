@@ -52,12 +52,13 @@ export function isPlainT3ThreadId(value: unknown): value is string {
  * Why the T3 wake cannot put a person's reply into its T3 thread now, as the
  * thread's own machine knows it (`InboxMessage.t3_wait`): no sign-in is saved
  * (`sign_in`), T3 refused the saved one as lapsed or revoked
- * (`sign_in_again`), its mode does not cover the thread (`access`), or T3
- * does not answer (`closed`). It never carries the grant or its URL.
+ * (`sign_in_again`), its mode does not cover the thread (`access`), T3
+ * does not answer (`closed`), or T3 took it and holds it behind the thread's
+ * running turn (`queued`). It never carries the grant or its URL.
  */
-export type InboxT3WaitReason = "sign_in" | "sign_in_again" | "access" | "closed";
+export type InboxT3WaitReason = "sign_in" | "sign_in_again" | "access" | "closed" | "queued";
 
-export const INBOX_T3_WAIT_REASONS: readonly InboxT3WaitReason[] = ["sign_in", "sign_in_again", "access", "closed"];
+export const INBOX_T3_WAIT_REASONS: readonly InboxT3WaitReason[] = ["sign_in", "sign_in_again", "access", "closed", "queued"];
 
 export function isInboxT3WaitReason(value: unknown): value is InboxT3WaitReason {
   return typeof value === "string" && (INBOX_T3_WAIT_REASONS as readonly string[]).includes(value);
@@ -98,5 +99,7 @@ export function inboxT3WaitLine(reason: InboxT3WaitReason): { text: string; comm
       return { text: "Waiting for T3 Code. Your T3 sign-in can't send into this thread. Sign in again and choose at least the thread's mode:", command: INBOX_T3_LOGIN_COMMAND };
     case "closed":
       return { text: "Waiting for T3 Code. T3 isn't answering. Open T3 and this goes in by itself.", command: null };
+    case "queued":
+      return { text: "Waiting in T3 Code", command: null };
   }
 }

@@ -150,6 +150,73 @@ describe("the read-back", () => {
   });
 });
 
+describe("a reply T3 holds behind the running turn", () => {
+  const cases = [
+    { name: "Codex", session: IN_T3, thread: T3_THREAD, host: "codex", claims: "t3-send-codex", start: (w: ReturnType<typeof world>) => w.startCodex() },
+    { name: "Claude", session: CLAUDE_T3, thread: CLAUDE_T3, host: "t3", claims: "t3-send", start: (w: ReturnType<typeof world>) => w.startT3() },
+  ];
+  for (const { name, session, thread, host, claims, start } of cases) {
+    test(`${name}: handed, not delivered, until its own turn begins; sent once, across a restart, and a later one still goes in`, async () => {
+      const w = world();
+      w.t3!.setState("busy");
+      const wake = start(w);
+      const first = w.reply(w.ask(session, name, host), "First.", "k1");
+      await wake.sweep();
+      expect(w.store.message(first.id)?.delivery ?? null).toBeNull();
+      expect(w.store.handover.handedTo(session)).toEqual([first.id]);
+      expect(wake.uncertain(session, first.id)).toBe(false);
+      expect(w.store.message(first.id)?.t3_wait).toBe("queued");
+      const second = w.reply(w.ask(session, name, host), "Second.", "k2");
+      await wake.sweep();
+      expect(w.turnsOf(thread)).toEqual([first.id, second.id]);
+      wake.stop();
+      const after = start(w);
+      const look = async () => {
+        w.clock.now += 1_500;
+        await after.sweep();
+        return [first, second].map((one) => w.store.message(one.id)?.delivery?.state ?? null);
+      };
+      expect(await look()).toEqual([null, null]);
+      w.t3!.startQueued();
+      expect(await look()).toEqual(["delivered", null]);
+      w.t3!.startQueued();
+      expect(await look()).toEqual(["delivered", "delivered"]);
+      expect(w.sends()).toHaveLength(2);
+      expect(w.claimsIn(claims)).toEqual([]);
+    });
+
+    test(`${name}: its turn began and T3 closed before the Inbox looked: delivered; still held by a closed T3: it waits there`, async () => {
+      const w = world();
+      w.t3!.setState("busy");
+      const wake = start(w);
+      const replies = ["First.", "Second."].map((words, i) => w.reply(w.ask(session, name, host), words, `k${i}`));
+      await wake.sweep();
+      w.t3!.startQueued();
+      w.t3!.setState("down");
+      w.clock.now += 1_500;
+      await wake.sweep();
+      expect(replies.map((one) => w.store.message(one.id)?.delivery?.state ?? w.store.message(one.id)?.t3_wait)).toEqual(["delivered", "queued"]);
+      expect(w.sends()).toHaveLength(2);
+    });
+
+    test(`${name}: removed from T3's queue by the person while the Inbox was stopped, it is never sent again`, async () => {
+      const w = world();
+      w.t3!.setState("busy");
+      const before = start(w);
+      w.reply(w.ask(session, name, host), "First.", "k1");
+      await before.sweep();
+      before.stop();
+      w.t3!.dropQueued();
+      const wake = start(w);
+      for (let i = 0; i < 3; i++) {
+        w.clock.now += 6_000;
+        await wake.sweep();
+      }
+      expect(w.sends()).toHaveLength(1);
+    });
+  }
+});
+
 describe("a Codex thread T3 Code runs", () => {
   test("the reply goes into the T3 thread once, on stdin, never through codex queue", async () => {
     const w = world();

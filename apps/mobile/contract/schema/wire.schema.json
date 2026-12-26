@@ -6711,6 +6711,7 @@
               "enum": [
                 "access",
                 "closed",
+                "queued",
                 "sign_in",
                 "sign_in_again"
               ],
@@ -9115,6 +9116,7 @@
           "enum": [
             "access",
             "closed",
+            "queued",
             "sign_in",
             "sign_in_again"
           ],

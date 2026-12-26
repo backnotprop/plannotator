@@ -184,7 +184,29 @@ Each click, tap, key and wheel of `actions/table.ts`, done for real in Chromium 
 - WebKit: run on the Mini (a Mac). On the rented Linux machines its page closes partway through `--prove`.
 - `--prove` puts in a 50 ms delay, a 10 px shift and a press that does nothing, and fails unless all three are seen. Run it after changing `recorder.ts` or `drive.ts`.
 
-## 5. Tables
+## 5. How long a reply takes to reach a working agent
+
+Measured 2026-12-25 with real T3 Code 0.1.18, Codex (gpt-6-luna, low) and Claude Code (claude-haiku-5-5) in a scratch home, one trial at a time. "Mid-turn" is a turn of five 6 s commands; the reply goes in 6 s after it starts. All times are in seconds from the reply. "Read" is the reply in the agent's own session log.
+
+**Codex in T3 Code, before and after "Waiting in T3 Code".** `t3 thread send` answers at once and only queues, so "Delivered" used to come long before the agent had the reply. Now it follows T3's saved state.
+
+| The reply is sent | Before: says Delivered | Before: read | After: says Delivered | After: read |
+|---|---|---|---|---|
+| mid-turn | 0.24 to 0.29 (3 runs) | 29.3 to 37.1 | 30.7, 31.9 | 30.4, 31.6 |
+| mid-turn, three in a row | 0.24 to 0.29 (2 runs) | 28.1 to 35.3, a turn each | 28.6 to 28.7 (1 run) | 28.0 to 28.2, a turn each |
+| while it waits on a permission, approved at 15 s | 0.25 (2 runs) | 16.2, 16.8 | 18.6 (1 run) | 17.9 |
+| mid-turn, from a linked computer | 0.25 (1 run) | 30.2 | 29.7 (1 run) | 29.1 |
+| idle | 0.25 to 0.31 (3 runs) | 0.27 to 0.32 | 0.26 (1 run) | 0.27 |
+| mid-turn, then Stop in T3 | 0.31, 0.32 | not in 30 s: T3 holds it until Resume | not said (2 runs) | not in 30 s |
+| inside Codex's own 12 h `sleep` | 0.24 to 0.29 (4 runs) | not in 60 s | not tried | |
+| mid-turn, the Inbox restarted while T3 holds it | not tried | | 0.2 to 1.0 after it was read, sent once (3 runs, one linked) | 37.2 to 38.9 |
+
+- The fix changes what the window says, not when the agent reads.
+- While a reply waits, the Inbox looks at T3's state once a second: median 7.3 ms, longest 10.8 ms, on a thread of 5,000 messages of 8 kB (a rented Linux machine).
+- Claude Code in T3, unchanged by it: read 30.5 to 30.9 mid-turn (3 runs), 36.2 and 37.2 inside a 40 s command, 0.03 when idle. It says Delivered when it is read.
+- The same message typed in T3 joins the running turn: Codex answered in 1.1 and 2.8, Claude in 1.7 and 2.0; the sleeping Codex read it in 0.02 to 0.03 (4 runs). `codex queue` did not wake it in 30 s (3 runs).
+
+## 6. Tables
 
 ```sh
 bun scripts/inbox-perf/summary.ts <results dir> > summary.md
