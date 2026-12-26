@@ -22,7 +22,7 @@ if os.path.exists(os.environ.get("FAKE_NEVER_RAN", "")):
     say({"type": "ready", "tool": None, "on": False, "why": "The Inbox has never run on this computer."})
     sys.stdin.read()
     sys.exit(0)
-say({"type": "ready", "tool": tool, "on": os.environ.get("FAKE_SWITCH", "1") == "1"})
+say({"type": "ready", "tool": tool, "on": os.environ.get("FAKE_SWITCH", "1") == "1", **({} if os.environ.get("FAKE_BEFORE_LATER") else {"later": True})})
 opened = set()
 woken = set()
 for line in sys.stdin:

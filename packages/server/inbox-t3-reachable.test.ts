@@ -144,6 +144,7 @@ describe("t3Reachable unit behavior", () => {
         has: async (id) => id === T3_THREAD,
         send: async () => ({ notRunning: "unused" }),
         read: async () => "unknown",
+        look: async () => "unknown",
         threadOfCodexThread: async () => null,
         stop: () => {},
       },

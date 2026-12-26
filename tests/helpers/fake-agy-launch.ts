@@ -29,7 +29,7 @@
  *
  * Runs under Bun and node; on Windows as an npm `.cmd` (fake-program.ts).
  */
-import { chmodSync, existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { writeFakeProgram } from "./fake-program";
 
@@ -317,7 +317,11 @@ export function installFakeAgyLaunch(root: string, state: FakeAgyLaunchState = {
   // Launch's lookup skips a world-writable folder (packages/shared/cli-lookup.ts), whatever the umask.
   chmodSync(bin, 0o755);
   const file = (name: string) => join(bin, name);
-  const set = (next: FakeAgyLaunchState) => writeFileSync(file("state.json"), JSON.stringify(next));
+  // Whole at once: a running agy reads it at every call, and died of one half written.
+  const set = (next: FakeAgyLaunchState) => {
+    writeFileSync(file("state.next.json"), JSON.stringify(next));
+    renameSync(file("state.next.json"), file("state.json"));
+  };
   set(state);
   writeFileSync(file("fake-agy-launch.cjs"), SCRIPT);
   writeFakeProgram(bin, "agy", "fake-agy-launch.cjs");

@@ -372,14 +372,21 @@ class InboxPlugin:
         if cli is None:
             return False
         hermes.let_window_rest(cli)
-        # It goes into whatever conversation the window shows.
-        return self.window_key(cli) == key and hermes.wake_window(cli, text)
+        # It goes into whatever conversation the window shows when it is read. An app before `later` would never hand it out again.
+        if self.link is not None and self.link.later and hermes.command_ahead(cli):
+            raise hermes.NotNow("a command waits in the window")
+        if self.window_key(cli) != key or key not in self.opened:
+            raise hermes.NotNow("the window shows another conversation")
+        return hermes.wake_window(cli, text)
 
     def on_event(self, link, event: dict) -> None:
         session = event.get("session") or ""
         if event.get("type") == "deliver":
             try:
                 ok = self.put_in(session, str(event.get("text") or ""))
+            except hermes.NotNow as why:
+                link.send({"type": "failed", "later": True, "session": session, "id": event.get("id"), "why": str(why)})
+                return
             except Exception as error:
                 ok = False
                 logger.warning("plannotator: a reply could not go into %s (%s)", session, error)

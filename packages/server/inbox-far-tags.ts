@@ -24,7 +24,7 @@ import { INBOX_CLOUD_HOSTS, isInboxCloudSession } from "@plannotator/core/inbox-
 import type { InboxReplyCommand } from "@plannotator/shared/inbox/connection";
 import { InboxError } from "@plannotator/shared/inbox/schema";
 import type { InboxStore } from "@plannotator/shared/inbox/store";
-import { INBOX_SESSION_ID_PATTERN, INBOX_T3_HOST, inboxHostName, isInboxId, type InboxTag, isPersonAuthor } from "@plannotator/core/inbox-types";
+import { INBOX_SESSION_ID_PATTERN, INBOX_T3_HOST, inboxHostName, inboxT3WaitOf, isInboxId, type InboxTag, isPersonAuthor } from "@plannotator/core/inbox-types";
 import type { OutboxEntry } from "./inbox-outbox";
 import type { PeerLink } from "./inbox-peer-link";
 import type { InboxTaggableSession } from "./inbox-tags";
@@ -36,6 +36,8 @@ export const FAR_TAGGABLE_ROUTE = "taggable-agents";
 export const FAR_WAKE_ROUTE = "far-wake";
 export const FAR_AGENT_REPLY_ROUTE = "agent-reply";
 export const FAR_DELIVERED_ROUTE = "far-delivered";
+
+export const farWakeKey = (reply: string, session: string) => `far-wake:${reply}:${session}`;
 
 /** A computer's agents read within this long are not read again for the `@` list. */
 const FAR_AGENTS_FRESH_MS = 5_000;
@@ -259,7 +261,6 @@ export function createInboxFarTags(deps: FarTagsDeps) {
     return [...near, ...far].sort((a, b) => order.indexOf(a.session) - order.indexOf(b.session));
   };
 
-  const farWakeKey = (reply: string, session: string) => `far-wake:${reply}:${session}`;
 
   /** Whether `session`'s computer answered that a message taken back here will not be handed to it, and was not. */
   const withdrawn = (reply: string, session: string): boolean => {
@@ -298,7 +299,8 @@ export function createInboxFarTags(deps: FarTagsDeps) {
       }
       for (const reply of owed) {
         const key = farWakeKey(reply.id, session);
-        if (deps.heldWrite(key)) continue;
+        // Held by the agent's own queue here, since its computer was unlinked: sent there too, it would run twice.
+        if (deps.heldWrite(key) || store.mayHaveGone(reply.id, session)) continue;
         try {
           const command = deps.commandFor(reply, session, false);
           void deps.holdWrite(member.machine, FAR_WAKE_ROUTE, { idempotency_key: key, reply_id: reply.id, thread_id: reply.thread_id, session, host: member.host, ...(reply.sent_again_to === session ? {} : { written_at: reply.created_at }), command }, reply.thread_id, 0);
@@ -349,12 +351,18 @@ export function createInboxFarTags(deps: FarTagsDeps) {
     return deps.sendAs({ machine, machine_name: deps.nameOf(machine), session: body.session as string, host: sender, name: shortText(body.name, 80), args, ...(assistant ? { assistant: { name: assistant } } : {}) });
   };
 
-  /** `POST far-delivered` from `machine`: its session took the wake of `reply_id`, or the turn it asked `message_id` in ended (`turn_ended`). */
+  /** `POST far-delivered` from `machine`: its session took the wake of `reply_id`, what `message_id` waits on in T3 Code there (`t3_wait`), or the turn it asked `message_id` in ended (`turn_ended`). */
   const delivered = (machine: string, body: Record<string, unknown>) => {
     if (body.turn_ended === true) {
       const { id, author } = messageOf(body.message_id, "message_id");
       if (author.kind !== "agent" || author.session !== body.session || author.machine !== machine) throw new InboxError("not_your_session", "That session is not one of your computer's: nothing was written.");
       return { ok: true, released: store.releaseAlert(id) };
+    }
+    if (body.t3_wait !== undefined) {
+      const { id } = messageOf(body.message_id, "message_id");
+      asSession(machine, messageOf(id, "message_id"), body.session);
+      const wait = body.t3_wait === "queued" || body.t3_wait === "removed" ? body.t3_wait : inboxT3WaitOf(body);
+      return { ok: true, waits: store.recordT3Wait(id, wait, body.session as string) !== null };
     }
     const message = messageOf(body.reply_id, "reply_id");
     const { host } = asSession(machine, message, body.session);

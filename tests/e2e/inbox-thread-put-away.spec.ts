@@ -445,6 +445,41 @@ test('a table scrolled sideways is still so after the reader was away', async ({
   expect(await run<number>(`(${scroller})?.scrollLeft ?? -1`)).toBe(150);
 });
 
+test('a comment being written keeps its box, its words and the keys while the reader is elsewhere', async ({ page }) => {
+  test.setTimeout(240_000);
+  await page.setViewportSize({ width: 1500, height: 900 });
+  const run = await open(page);
+  await openWhole(run, threads['studio-thread']!, PLAIN);
+  const message = `document.querySelectorAll('.ib-pbody [data-message-article]')[99]`;
+  await run(`${message}.scrollIntoView({ block: 'center' })`);
+  await page.waitForTimeout(700);
+  const words = await run<{ left: number; right: number; y: number }>(`(() => {
+    const walk = document.createTreeWalker(${message}.querySelector('.ib-body'), NodeFilter.SHOW_TEXT);
+    for (let text = walk.nextNode(); text; text = walk.nextNode()) {
+      const at = text.data.indexOf('I moved');
+      if (at < 0) continue;
+      const range = document.createRange();
+      range.setStart(text, at);
+      range.setEnd(text, at + 7);
+      const box = range.getBoundingClientRect();
+      return { left: box.left + 1, right: box.right - 1, y: box.top + box.height / 2 };
+    }
+  })()`);
+  await page.mouse.move(words.left, words.y);
+  await page.mouse.down();
+  await page.mouse.move(words.right, words.y, { steps: 8 });
+  await page.mouse.up();
+  await page.locator('.annotation-toolbar').getByRole('button', { name: 'Comment', exact: true }).first().click();
+  const box = page.locator('[data-comment-popover] textarea');
+  await box.fill('Half a thought');
+  await run(TO_END);
+  await page.waitForTimeout(500);
+  expect(await waitAway(run)).toBeGreaterThan(PLAIN / 2);
+  expect(await run<boolean>(`!!document.querySelectorAll('.ib-pbody [data-message-article]')[98].querySelector('[data-put-away]')`), 'its neighbour is put away').toBe(true);
+  await page.keyboard.type(' and more');
+  await expect(box).toHaveValue('Half a thought and more');
+});
+
 test('a copy pressed right after Select all has every line the thread holds', async ({ page, browserName }) => {
   test.setTimeout(300_000);
   const count = LONG[0]!;

@@ -264,9 +264,9 @@ describe.if(hasDom)('useInboxNotifications', () => {
     window.localStorage.setItem(key, JSON.stringify(Object.fromEntries(Object.entries(claims).map(([id, at]) => [id, at - 60_000]))));
   }
 
-  async function updateQueue(items: InboxDecision[]) {
+  async function updateQueue(items: InboxDecision[], behind = false) {
     await act(async () => {
-      for (const tab of tabs) tab.queueChanged({ count: items.length, items });
+      for (const tab of tabs) tab.queueChanged({ count: items.length, items, behind });
       await new Promise((resolve) => setTimeout(resolve, 0));
     });
   }
@@ -412,6 +412,26 @@ describe.if(hasDom)('useInboxNotifications', () => {
     expect(bellRings).toBe(1);
     expect(raised).toHaveLength(1);
     await updateQueue([asked, decision('m2/q', 'far')]);
+    expect(bellRings).toBe(2);
+  });
+
+  test('a linked question missing from a read that is behind stays quiet as it returns; one a whole read left out is news again', async () => {
+    const machine = `ibx_${'0'.repeat(25)}2`;
+    rememberMachine(['slow'], machine);
+    noteMachine({ id: machine, state: 'online' });
+    bell = true;
+    await updateQueue([]);
+    const asked = decision('m1/q', 'slow');
+    await updateQueue([asked]);
+    expect(bellRings).toBe(1);
+    clock += 60_000;
+    window.localStorage.clear();
+    await updateQueue([], true);
+    await updateQueue([asked]);
+    expect(bellRings).toBe(1);
+    await updateQueue([], true);
+    await updateQueue([]);
+    await updateQueue([asked]);
     expect(bellRings).toBe(2);
   });
 

@@ -13,6 +13,7 @@
 import { spawnSync } from "node:child_process";
 import { chmodSync, existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join, resolve } from "node:path";
+import { writeWhole } from "../write-whole";
 
 const SCRIPT = resolve(__dirname, "fake-claude.cjs");
 
@@ -209,7 +210,7 @@ export function installFakeClaude(input: { bin: string; state: string; config?: 
     state,
     shell,
     configure(patch) {
-      writeFileSync(join(state, "config.json"), JSON.stringify({ ...readConfig(), ...patch }));
+      writeWhole(join(state, "config.json"), JSON.stringify({ ...readConfig(), ...patch }));
       // A new version is a new program on disk (the Inbox keeps a --version answer per file), as an update would be.
       if (patch.version !== undefined) {
         rmSync(claude, { force: true });

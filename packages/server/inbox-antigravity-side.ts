@@ -18,7 +18,7 @@
  */
 
 import { Database } from "bun:sqlite";
-import { constants, existsSync, mkdirSync, mkdtempSync, symlinkSync } from "node:fs";
+import { constants, existsSync, mkdirSync, mkdtempSync, readdirSync, symlinkSync } from "node:fs";
 import { copyFile, rm, stat } from "node:fs/promises";
 import { isAbsolute, join, relative } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -66,7 +66,7 @@ export const ANTIGRAVITY_SIDE_NOTE = [
 ].join("\n");
 
 const goOn = (refused: readonly string[]): string =>
-  `Refused, not run: ${refused.join("; ")}. A side question changes nothing: you can read the project's files and look at its git history. Do not ask for that again. Answer the question now with what you know and can read; if it can't be answered that way, say so.`;
+  `Refused, not run: ${refused.join("; ")}. A side question changes nothing: you can read the project's files, list a folder with a plain ls, and look at its git history. Do not ask for that again. Answer the question now with what you know and can read; if it can't be answered that way, say so.`;
 
 /** The question as the copy gets it: the note, this chat's earlier questions (the session never saw them), the question. */
 export function antigravitySideText(question: string, earlier: readonly Pick<InboxAskTurn, "question" | "answer">[]): string {
@@ -208,8 +208,12 @@ export function createAntigravitySide(options: {
   const root = join(options.dir, INBOX_ANTIGRAVITY_SIDE_DIR);
   const gemini = join(environment.homeDir, ".gemini");
   const running = new Set<AcpReviewProcess>();
-  // An Inbox that ended mid-answer left its copies.
-  void rm(root, { recursive: true, force: true }).catch(() => {});
+  // An Inbox that ended mid-answer left its copies. Only those: a question can come while they still go.
+  try {
+    for (const left of readdirSync(root)) void rm(join(root, left), { recursive: true, force: true }).catch(() => {});
+  } catch {
+    // None yet.
+  }
 
   const savedAt = (session: string): string | null => {
     const id = options.conversationOf(session).toLowerCase();

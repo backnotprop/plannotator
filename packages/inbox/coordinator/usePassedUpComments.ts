@@ -70,7 +70,7 @@ export function usePassedUpComments({ thread, message, q, also, card, openFile }
       saveRecord((await inboxApi.saveMessageAnnotation(message.id, annotation)).annotation);
       return true;
     }
-    const refused = await saveMessageComment(thread.thread_id, message, annotation, records.some((record) => record.id === annotation.id));
+    const refused = await saveMessageComment(thread.thread_id, message, annotation, records.find((record) => record.id === annotation.id)?.updated_at ?? null);
     if (!refused) return true;
     const far = home ? linkedMachineFacts(home) : null;
     if (far && annotation.type === AnnotationType.DELETION && refused.cause.status === 422) setLine(`${far.name} needs an update to delete words`);
