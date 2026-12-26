@@ -17,9 +17,12 @@ import { InboxError } from "@plannotator/shared/inbox/schema";
 import { InboxStore } from "@plannotator/shared/inbox/store";
 import { createInboxCompose } from "./inbox-compose";
 import { createInboxLiveSessions } from "./inbox-sessions";
+import { inboxNoteHolder } from "./inbox-stuck-delivery";
 
 const roots: string[] = [];
+const cleanups: (() => void)[] = [];
 afterEach(() => {
+  for (const clean of cleanups.splice(0)) clean();
   for (const root of roots.splice(0)) rmSync(root, { recursive: true, force: true });
 });
 
@@ -255,11 +258,21 @@ describe("a reply its session's wake took and never delivered", () => {
     }
   });
 
+  /** A running Claude Code, as `ps` shows it. Killed, it is gone. */
+  const claudeRuns = async () => {
+    const child = spawn("sleep", ["60"], { argv0: "claude", stdio: "ignore" });
+    cleanups.push(() => void child.kill("SIGKILL"));
+    await new Promise((up) => child.once("spawn", up));
+    return { pid: child.pid!, kill: () => new Promise<void>((gone) => (child.once("exit", () => gone()), child.kill("SIGKILL"))) };
+  };
+
   // Take back is offered on a reply that waits: never on one Claude Code has, which refuses it.
   test("the Claude Code mod, sent into its running turn: handed over for an Inbox that just started and while the process is stopped; Not delivered as soon as that is gone and polls no more", async () => {
     const w = world();
     const sent = w.sendTo(CC, "cc-in-turn");
-    const claim = w.modClaim(sent.id, "ses-cc", { by: "instance-1", alive: String(Date.now()), in_turn: `${process.pid}\n` });
+    const claude = await claudeRuns();
+    w.modClaim(sent.id, "ses-cc", { by: "instance-1", alive: String(Date.now()), in_turn: `${claude.pid}\n` });
+    inboxNoteHolder(w.store.dir, sent.id, "ses-cc", claude.pid);
     // Before its first poll there, which a stopped one never makes.
     expect((await w.asker(sent.thread_id, "ses-cc", w.liveOf(InboxStore.open(join(w.store.dir, ".."))))).connection?.handed).toEqual([sent.id]);
     await w.poll("ses-cc", "claude-code", Date.now());
@@ -269,8 +282,9 @@ describe("a reply its session's wake took and never delivered", () => {
     expect([stopped.live, stopped.connection?.handed]).toEqual([true, [sent.id]]);
     expect(await w.reading(sent, "ses-cc")).toEqual({ row: false, thread: false });
     await w.poll("ses-cc", "claude-code", Date.now());
-    writeFileSync(join(claim, "in_turn"), `${deadPid()}\n`);
+    await claude.kill();
     expect(await w.reading(sent, "ses-cc")).toEqual({ row: false, thread: false });
+    if (process.platform === "win32") return;
     w.later(31_000);
     expect(await w.reading(sent, "ses-cc")).toEqual({ row: true, thread: true });
   });
@@ -284,35 +298,54 @@ describe("a reply its session's wake took and never delivered", () => {
     expect((await w.asker(sent.thread_id, "ses-cc", live)).connection?.handed).toEqual([sent.id]);
   });
 
-  // Else a killed Claude Code's reply is refused a move for as long as its session stays closed.
-  describe.skipIf(process.platform === "win32")("the process in `in_turn` is there by its pid", () => {
-    const LONG_AGO = Date.parse("2001-01-01T00:00:00Z");
-    const held = async (pid: number, written: { in_turn?: number; alive?: number }) => {
+  // Called gone while it lives, its reply moves and then runs twice.
+  describe.skipIf(process.platform === "win32")("the process in `in_turn`, half a minute after its last poll", () => {
+    const held = async (pid: number, change: (claim: string) => unknown = () => {}) => {
       const w = world();
       const sent = w.sendTo(CC, "cc-pid");
-      const claim = w.modClaim(sent.id, "ses-cc", { by: "instance-1", alive: "1", in_turn: `${pid}\n` });
-      for (const [file, at] of Object.entries(written)) madeAt(join(claim, file), at);
+      const claim = w.modClaim(sent.id, "ses-cc", { by: "instance-1", alive: String(Date.now()), in_turn: `${pid}\n` });
+      inboxNoteHolder(w.store.dir, sent.id, "ses-cc", pid);
       await w.poll("ses-cc", "claude-code", Date.now());
-      w.later(100_000);
+      await change(claim);
+      w.later(31_000);
       await w.poll("ses-b", "claude-code", Date.now());
       return { stuck: await w.reading(sent, "ses-cc"), move: await w.move(sent.id, { host: "claude-code", session: "ses-b" }) };
     };
     const GONE = { stuck: { row: true, thread: true }, move: "ok" };
     const THERE = { stuck: { row: false, thread: false }, move: "session_still_live" };
 
-    test("another process of the person has the pid now: gone", async () => expect(await held(process.pid, { in_turn: LONG_AGO, alive: LONG_AGO })).toEqual(GONE));
-    test("a process of root has the pid now: gone", async () => expect(await held(1, { in_turn: LONG_AGO, alive: LONG_AGO })).toEqual(GONE));
-    test("it renewed its claim after that process started: in doubt, there", async () => expect(await held(process.pid, { in_turn: LONG_AGO })).toEqual(THERE));
+    test("it was seen, and the clock moved on by hours while it was stopped: there", async () => {
+      const LONG_AGO = Date.parse("2001-01-01T00:00:00Z");
+      expect(await held((await claudeRuns()).pid, (claim) => ["in_turn", "alive", "holder"].map((file) => madeAt(join(claim, file), LONG_AGO)))).toEqual(THERE);
+    });
+    test("its pid is nobody's here (a container's own process list): there", async () => expect(await held(deadPid())).toEqual(THERE));
+    test("the same, for an Inbox that just started and before its first poll: there", async () => {
+      const w = world();
+      const sent = w.sendTo(CC, "cc-pid");
+      w.modClaim(sent.id, "ses-cc", { by: "instance-1", alive: String(Date.now()), in_turn: `${deadPid()}\n` });
+      await w.poll("ses-b", "claude-code", Date.now());
+      expect(await w.reading(sent, "ses-cc")).toEqual({ row: false, thread: false });
+      expect(await w.move(sent.id, { host: "claude-code", session: "ses-b" })).toBe("session_still_live");
+    });
+    test("its pid is another program's here, which then ends: there", async () => {
+      const other = spawn("sleep", ["60"], { stdio: "ignore" });
+      const ended = new Promise((gone) => other.once("exit", gone));
+      expect(await held(other.pid!, () => (other.kill("SIGKILL"), ended))).toEqual(THERE);
+    });
+    test("another process has its pid now: gone", async () => {
+      const { pid } = await claudeRuns();
+      expect(await held(pid, (claim) => writeFileSync(join(claim, "holder"), `${pid} before`))).toEqual(GONE);
+    });
     test("a zombie: gone", async () => {
-      const parent = spawn("/bin/sh", ["-c", "true & echo $!; exec sleep 60"], { stdio: ["ignore", "pipe", "ignore"] });
-      try {
-        const pid = Number(String(await new Promise((said) => parent.stdout.once("data", said))));
+      const parent = spawn("/bin/bash", ["-c", "(exec -a claude sleep 60) & echo $!; exec sleep 60"], { stdio: ["ignore", "pipe", "ignore"] });
+      cleanups.push(() => void parent.kill("SIGKILL"));
+      const pid = Number(String(await new Promise((said) => parent.stdout.once("data", said))));
+      await Bun.sleep(300);
+      expect(await held(pid, async () => {
+        process.kill(pid, "SIGKILL");
         await Bun.sleep(300);
         expect(() => process.kill(pid, 0)).not.toThrow();
-        expect(await held(pid, {})).toEqual(GONE);
-      } finally {
-        parent.kill("SIGKILL");
-      }
+      })).toEqual(GONE);
     });
   });
 

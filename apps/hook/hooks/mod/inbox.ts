@@ -2587,7 +2587,8 @@ export class InboxLink {
   }
 
   private async askInTurn(entry: InTurn): Promise<void> {
-    const answers = await Promise.all(entry.ids.map((id) => this.bridge(INBOX_BRIDGE_EVENT_PATH, { type: INBOX_BRIDGE_INTO_TURN_EVENT, id })))
+    const pid = (await this.options.hostPid?.().catch(() => null)) ?? undefined
+    const answers = await Promise.all(entry.ids.map((id) => this.bridge(INBOX_BRIDGE_EVENT_PATH, { type: INBOX_BRIDGE_INTO_TURN_EVENT, id, pid })))
     const unanswered = (answer: HttpResult | null) => !answer || answer.status === 401 || answer.status >= 500
     if (answers.some((answer) => !unanswered(answer) && (!answer!.ok || answer!.text.includes('"handed":false')))) {
       if (!entry.stepped) await this.markRead(entry)

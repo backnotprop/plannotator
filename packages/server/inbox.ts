@@ -360,7 +360,7 @@ import { dropCoordinatorFiles, keepCoordinatorFiles } from "./inbox-coordinator-
 import { inboxBodyForAgent, inboxDiskFullError, readInboxUpload, removeInboxAttachmentFiles, removeInboxUploads } from "@plannotator/shared/inbox/uploads";
 import { commentedFiles, replyAttachments } from "./inbox-reply-files";
 import { createInboxSessionsOff, inboxOffHold } from "./inbox-sessions-off";
-import { inboxModClaimState } from "./inbox-stuck-delivery";
+import { inboxModClaimState, inboxNoteHolder } from "./inbox-stuck-delivery";
 import { createInboxLiveSessions, takesOver, thereInThread } from "./inbox-sessions";
 import { inboxUndeliverableNotes } from "./inbox-undeliverable";
 import { parseInboxContinues } from "./inbox-continuations";
@@ -6811,6 +6811,7 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
     // `handed: false`: nobody could be told (an older app there), so the plugin says Delivered now.
     if (body.type === INBOX_BRIDGE_INTO_TURN_EVENT && typeof body.id === "string") {
       live.steerDone(session);
+      inboxNoteHolder(store.dir, body.id, session, body.pid);
       const item = store.message(body.id);
       if (item) store.handover.hand(item, acting, host);
       // Asked again by the plugin until the first try to reach that computer ended (this Inbox just started).
