@@ -740,7 +740,7 @@ for (const where of ['its own computer', 'a linked computer'] as const) {
       if (then === 'sent') await press(laptop, `/api/inbox/messages/${at.sent.message_id}/reply`, { idempotency_key: `r-${was!.id}`, words: 'Notes.', feedback: 'Notes.', annotation_ids: [was!.id] });
       const next = await context.newPage();
       await next.goto(`${on.url.split('#')[0]}#thread=${at.sent.thread_id}`);
-      const there = { nothing: ['Mine'], changed: ['Theirs'], removed: [], sent: ['First'] }[then];
+      const there = { nothing: ['Mine'], changed: ['Theirs'], removed: [], sent: [] }[then];
       if (then === 'nothing') await expect.poll(() => landed(at.sent), { message: say, timeout: 20_000 }).toEqual(there);
       else {
         const kept = await list(next);
@@ -748,7 +748,7 @@ for (const where of ['its own computer', 'a linked computer'] as const) {
         await expect(kept, say).toContainText(then === 'changed' ? 'Not saved' : 'Already sent');
       }
       await next.waitForTimeout(3_000);
-      expect((await landed(at.sent)).filter((text) => text !== undefined), say).toEqual(there);
+      expect(await landed(at.sent), say).toEqual(there);
       await context.close();
     }
   });
