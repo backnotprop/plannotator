@@ -469,6 +469,12 @@ describe("the tagged agent's answer, written on the thread's computer", () => {
     expect(held.at(-1)!.body).toMatchObject({ reply_id: second.id, withdrawn: true });
     laptopWakes.receive(STUDIO, held.at(-1)!.body, url);
     expect(laptopWakes.pendingFor(FAR).map((w) => w.reply_id)).toEqual([first.id]);
+    // In the running turn there, not read yet: handed over here, no Take back, then delivered.
+    far.delivered(LAPTOP, { message_id: first.id, session: FAR, handed: true });
+    expect(store.handover.handedTo(FAR)).toEqual([first.id]);
+    expect(() => store.takeBack(first.id)).toThrow("already has");
+    far.delivered(LAPTOP, { reply_id: first.id, session: FAR });
+    expect(store.handover.handedTo(FAR)).toEqual([]);
   });
 });
 

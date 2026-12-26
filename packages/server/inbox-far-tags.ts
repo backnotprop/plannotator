@@ -349,12 +349,17 @@ export function createInboxFarTags(deps: FarTagsDeps) {
     return deps.sendAs({ machine, machine_name: deps.nameOf(machine), session: body.session as string, host: sender, name: shortText(body.name, 80), args, ...(assistant ? { assistant: { name: assistant } } : {}) });
   };
 
-  /** `POST far-delivered` from `machine`: its session took the wake of `reply_id`, what `message_id` waits on in T3 Code there (`t3_wait`), or the turn it asked `message_id` in ended (`turn_ended`). */
+  /** `POST far-delivered` from `machine`: its session took the wake of `reply_id`, that `message_id` is in its running turn, not read yet (`handed`), what `message_id` waits on in T3 Code there (`t3_wait`), or the turn it asked `message_id` in ended (`turn_ended`). */
   const delivered = (machine: string, body: Record<string, unknown>) => {
     if (body.turn_ended === true) {
       const { id, author } = messageOf(body.message_id, "message_id");
       if (author.kind !== "agent" || author.session !== body.session || author.machine !== machine) throw new InboxError("not_your_session", "That session is not one of your computer's: nothing was written.");
       return { ok: true, released: store.releaseAlert(id) };
+    }
+    if (body.handed === true) {
+      const message = messageOf(body.message_id, "message_id");
+      const { host } = asSession(machine, message, body.session);
+      return { ok: true, handed: !message.delivery && store.handover.hand(message, body.session as string, host ?? "agent") };
     }
     if (body.t3_wait !== undefined) {
       const { id } = messageOf(body.message_id, "message_id");

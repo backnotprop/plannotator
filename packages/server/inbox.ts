@@ -6756,6 +6756,10 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
       live.steerDone(session);
       const item = store.message(body.id);
       if (item) store.handover.hand(item, acting, host);
+      // A linked computer's reply: its line there says the same. An older one refuses it, as it names no `reply_id`.
+      else for (const far of farWakes.find(body.id)) if (far.session === session && !far.delivered_at) {
+        for (const asked of far.asked_as ?? [session]) void machines?.holdWrite(far.machine, FAR_DELIVERED_ROUTE, { idempotency_key: `far-handed:${far.reply_id}:${asked}`, message_id: far.reply_id, session: asked, handed: true }, far.thread_id, 0);
+      }
       return json({ ok: true });
     }
     if (body.type !== "delivered" || typeof body.id !== "string") {
