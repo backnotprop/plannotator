@@ -314,7 +314,10 @@ export function syncMessageImages(body: HTMLElement, recordedOf: (img: HTMLImage
   const view = body.ownerDocument.defaultView;
   for (const img of body.querySelectorAll<HTMLImageElement>('img')) {
     if (img.hasAttribute('data-question-picture') || img.hidden) continue;
-    const box = fitMessageImageElement(img, recordedOf(img));
+    const recorded = recordedOf(img);
+    // Its box waits for the load, so its message is never put away (thread/putAway.ts).
+    img.toggleAttribute('data-ib-unsized', !(recorded?.width && recorded.height));
+    const box = fitMessageImageElement(img, recorded);
     if (!box || !isLongMessageImage(box)) continue;
     const isOpen = open.has(pictureKey(img));
     // The cap the CSS drew with (`max-height`, in px once computed); the window's height where there is no layout.
