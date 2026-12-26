@@ -223,7 +223,6 @@ const MOMENT_COUNTS = [
   "self_us",
   "clear",
   "clear_frame",
-  "reply",
   "idle",
 ] as const;
 /** A slow moment's reads: which kind (`r`, a route label), how long, the first byte, its size, how many others were out, its JSON parse. */
