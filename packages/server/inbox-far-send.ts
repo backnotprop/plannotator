@@ -8,7 +8,7 @@
  *   route, as a window's reply on another computer sends its files): each attachment is an upload id here, and a picture
  *   the body shows by a file's name shows that upload (inbox-cloud-pictures.ts). Nothing is read from this disk.
  * - A branch report names its head (its computer read it from its own git), as a cloud agent's does.
- * - The session is woken by its own computer, so its next step reads as one a reply wakes.
+ * - The session is woken by its own computer, which says whether it can (`wakes`). An older one does not say: it can.
  */
 
 import { createMcpHandler } from "@modelcontextprotocol/server";
@@ -42,7 +42,7 @@ export async function farSendMessage(base: InboxMcpContext, input: FarReplyInput
       if (!items.every((item) => typeof item === "string" && sent.has(item))) throw new InboxError("validation_error", "attachments: each one a file sent to this computer.");
       return inboxUploadAttachments(store.dir, items as string[], new Date(base.now?.() ?? Date.now()).toISOString());
     },
-    sessionWakes: async () => true,
+    sessionWakes: async () => input.wakes ?? true,
     ...(input.assistant ? { assistant: input.assistant } : {}),
   };
   // The file the person approves, named by its place among the files sent (inbox-far-tags.ts FAR_SEND_FIELDS).

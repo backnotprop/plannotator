@@ -2680,8 +2680,12 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
     const status = codexWake.status(session);
     return status === "dead" && !["here", null].includes(store.sessionMachine(session)) && !computerGone(session) ? "alive" : status;
   };
-  const maybeThereOf = (session: string): string[] =>
-    !["here", null].includes(store.sessionMachine(session)) ? (store.pendingRepliesFor(new Set([session]), { tags: true }).get(session) ?? []).flatMap((item) => (maybeThere(item.id, session) ? [item.id] : [])) : [];
+  /** What a linked computer's agent waits for that reads as saved: it may have gone there, or that computer cannot wake it. */
+  const savedThereOf = (session: string): string[] =>
+    !["here", null].includes(store.sessionMachine(session)) ? (store.pendingRepliesFor(new Set([session]), { tags: true }).get(session) ?? []).flatMap((item) => (maybeThere(item.id, session) || farTags.wakesThere(item.id, session) === false ? [item.id] : [])) : [];
+  /** Its computer said it wakes the session for a reply that waits, whatever it said when the session wrote. */
+  const wokenThere = (session: string): boolean =>
+    !["here", null].includes(store.sessionMachine(session)) && (store.pendingRepliesFor(new Set([session]), { tags: true }).get(session) ?? []).some((item) => farTags.wakesThere(item.id, session) === true);
   const t3ComputerGone = (session: string) => computerGone(session) && store.hostOfSession(session) === INBOX_T3_HOST;
 
   // Local spaces (docs/agent-guides/inbox-spaces.md): reads and writes only while experimental.spaces is on.
@@ -2800,8 +2804,8 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
     farThreadMachine: (threadId) => machines?.farThreadMachine(threadId) ?? null,
     heldFarReplies: (ids, session) => (machines ? heldFarReplies(machines.agentAnswers(), machines.nameOf, ids, session) : []),
     // A send into a thread on another computer goes there, and runs there (inbox-mcp-far-reply.ts).
-    farReply: async (input, nextStep, working, sent) => {
-      const said = machines ? await farAgentReply(farReplyDeps(machines, farWakes, store.dir), input, nextStep, working, sent) : null;
+    farReply: async (input, nextStep, working, sent, wakes) => {
+      const said = machines ? await farAgentReply(farReplyDeps(machines, farWakes, store.dir), input, nextStep, working, sent, wakes) : null;
       if (said) farWakes.noteWriter(typeof input.agent_session === "string" ? input.agent_session.trim() : null, input.agent_host, input.project_path);
       const asked = said?.structured as { message_id?: unknown; questions?: unknown; machine?: { id: string } } | undefined;
       if (typeof asked?.message_id === "string" && asked.machine && Array.isArray(asked.questions) && asked.questions.length > 0 && typeof input.agent_session === "string" && typeof input.agent_host === "string") {
@@ -7002,7 +7006,7 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
     // A session tagged in from another computer (inbox-far-tags.ts).
     // On a computer no longer linked, a T3 thread waits to come back: not ended, and not connected.
     farLive: (session) => t3ComputerGone(session) || farTags.lists(session),
-    farConnection: (session) => (t3ComputerGone(session) ? null : farTags.connectionOf(session)),
+    farConnection: (session) => (t3ComputerGone(session) ? null : (farTags.connectionOf(session) ?? (wokenThere(session) ? { busy: null, send_now: false } : null))),
     store,
     serverSession,
     // The root, and the linked worktree a session works in (the To list tells two alike sessions apart by it).
@@ -7038,7 +7042,7 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
       return thread ? sessionReopen(thread.messages, thread.project.root, sessions) : {};
     },
     sessionOff: offHold,
-    uncertainItemsOf: (session) => [...maybeThereOf(session), ...codexWake.uncertainItems(session), ...qwenWake.uncertainItems(session), ...t3Wake.uncertainItems(session), ...antigravityWake.uncertainItems(session), ...vibeWake.uncertainItems(session), ...antigravityStartedWake.uncertainItems(session), ...museStartedWake.uncertainItems(session), ...grokStartedWake.uncertainItems(session), ...acpTableStartedWake.uncertainItems(session), ...claudeBoatWake.uncertainItems(session)],
+    uncertainItemsOf: (session) => [...savedThereOf(session), ...codexWake.uncertainItems(session), ...qwenWake.uncertainItems(session), ...t3Wake.uncertainItems(session), ...antigravityWake.uncertainItems(session), ...vibeWake.uncertainItems(session), ...antigravityStartedWake.uncertainItems(session), ...museStartedWake.uncertainItems(session), ...grokStartedWake.uncertainItems(session), ...acpTableStartedWake.uncertainItems(session), ...claudeBoatWake.uncertainItems(session)],
     linkCommandOf: (session) => (antigravityWake.linkNeeded(session) ? INBOX_ANTIGRAVITY_LINK_COMMAND : null),
     // A session that is an agent with a face (its conversation's earlier id, its launch): its threads show that face too.
     firstSeen: agentFirstSeen,
@@ -7485,6 +7489,7 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
     farHostOf: (session) => farTags.hostOf(session),
     // A Codex reply whose `codex queue` ran out of time may not have gone: its row says it is saved, not queued.
     uncertain: (session, itemId) => maybeThere(itemId, session) || codexWake.uncertain(session, itemId) || qwenWake.uncertain(session, itemId) || t3Wake.uncertain(session, itemId) || antigravityWake.uncertain(session, itemId) || vibeWake.uncertain(session, itemId) || antigravityStartedWake.uncertain(session, itemId) || museStartedWake.uncertain(session, itemId) || grokStartedWake.uncertain(session, itemId) || acpTableStartedWake.uncertain(session, itemId) || claudeBoatWake.uncertain(session, itemId),
+    notWoken: (session, itemId) => farTags.wakesThere(itemId, session) === false,
     // Claimed by its session's connection and never to be delivered there (a wake killed mid-delivery).
     stuck: live.stuck,
     // Taken by Claude Code with no turn started: not delivered, with Try again.
@@ -13800,7 +13805,13 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
       // for one of them (kept until it polls, inbox-far-wakes.ts), and that computer's sessions' answers and deliveries here.
       farTags: {
         agents: () => json({ sessions: tagsRoute.liveHere() }),
-        wake: (machine, body) => farWakes.receive(machine, body, (threadId) => threadPageUrl(threadId)),
+        wake: async (machine, body) => {
+          const kept = farWakes.receive(machine, body, (threadId) => threadPageUrl(threadId));
+          const session = body.session as string;
+          if (body.withdrawn === true || (body.host || store.hostOfSession(session)) !== INBOX_CODEX_HOST) return kept;
+          const wakes = await codexWake.wakesNow(store.sessionInPlaceOf(session) ?? session).catch(() => null);
+          return wakes === null ? kept : { ...kept, wakes };
+        },
         reply: (machine, body) => farTags.agentReply(machine, body),
         delivered: (machine, body) => farTags.delivered(machine, body),
         look: (sessions) => {

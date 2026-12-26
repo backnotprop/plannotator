@@ -1015,6 +1015,8 @@ export interface InboxDeliveryPresence {
    * saved for the agent's next read. Absent: never.
    */
   uncertain?(session: string, itemId: string): boolean;
+  /** Whether the session's own computer cannot wake it for this item: its row says it is saved. */
+  notWoken?(session: string, itemId: string): boolean;
   handed?(session: string, itemId: string): boolean;
   /**
    * Whether the session's connection claimed an item and will never deliver it (its wake was killed while it
@@ -5259,7 +5261,7 @@ export class InboxStore {
         if (!call) {
           const ask = askAgain(fn, args);
           memo.calls.set(key, (call = { ask, answer: JSON.stringify(answer) ?? "undefined", threads: new Set() }));
-          if (name === "uncertain" || name === "stuck" || name === "noTurn") this.deliveryAlerts.set(key, ask);
+          if (name === "uncertain" || name === "notWoken" || name === "stuck" || name === "noTurn") this.deliveryAlerts.set(key, ask);
         }
         const id = thread();
         call.threads.add(id);
@@ -5276,6 +5278,7 @@ export class InboxStore {
       hostOf: noted("hostOf", bound(presence.hostOf)),
       launchResumes: noted("launchResumes", bound(presence.launchResumes)),
       uncertain: noted("uncertain", bound(presence.uncertain)),
+      notWoken: noted("notWoken", bound(presence.notWoken)),
       handed: noted("handed", handedIn(this.handover)),
       stuck: noted("stuck", bound(presence.stuck)),
       noTurn: noted("noTurn", bound(presence.noTurn)),
@@ -5336,7 +5339,7 @@ export class InboxStore {
       return connection ? { busy: connection.busy, send_now: connection.send_now, ...(connection.held ? { held: true } : {}), ...(connection.inbox_off ? { inbox_off: true } : {}), ...(connection.polls ? { polls: true } : {}), ...(connection.link_command ? { link_command: connection.link_command } : {}) } : null;
     };
     const askerLive = (session: string): boolean => (presence ? presence.askerLive(session) : true);
-    const uncertain = (session: string | null, itemId: string): boolean => (!!session && presence?.uncertain?.(session, itemId) === true) || (itemId === lastReal.id && lastReal.t3_removed === true);
+    const uncertain = (session: string | null, itemId: string): boolean => (!!session && (presence?.uncertain?.(session, itemId) === true || presence?.notWoken?.(session, itemId) === true)) || (itemId === lastReal.id && lastReal.t3_removed === true);
     const stuck = (session: string | null, itemId: string): boolean => !!session && presence?.stuck?.(session, itemId) === true;
     const noTurn = (session: string | null, itemId: string): boolean => !!session && presence?.noTurn?.(session, itemId) === true;
     const handed = (session: string | null, itemId: string): boolean => !!session && (presence?.handed ?? ((s: string, id: string) => this.handover.handedTo(s).includes(id)))(session, itemId);

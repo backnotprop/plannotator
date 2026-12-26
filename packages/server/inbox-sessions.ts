@@ -1561,7 +1561,7 @@ export function createInboxLiveSessions(options: {
       if (link) return { ...wakeOnlyConnection(), link_command: link };
       // A session on another linked computer: as its computer last said it (busy, Send now), woken there.
       const far = options.farConnection?.(asked) ?? null;
-      return far ? { ...wakeOnlyConnection(), busy: far.busy, send_now: far.send_now, ...(far.inbox_off ? { inbox_off: true as const } : {}) } : null;
+      return far ? { ...wakeOnlyConnection(), busy: far.busy, send_now: far.send_now, ...uncertainOf(asked), ...(far.inbox_off ? { inbox_off: true as const } : {}) } : null;
     }
     const { session, entry } = stand;
     return {
