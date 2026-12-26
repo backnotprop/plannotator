@@ -194,8 +194,8 @@ test("unlinked with one reply waiting and a correction written meanwhile: linked
   const agent = (async () => {
     while (looking && handed.length === 0) handed = ((await bridge("poll", { waitMs: 1_000, tags: true })).commands as Json[]).map((c) => c.id as string).filter((id) => id === old || id === newer);
   })();
+  const linked = link();
   try {
-    await link();
     // The old words are there, and the line went before the correction.
     await waitFor("the line went", () => line === "down");
     await Bun.sleep(1_500);
@@ -203,8 +203,9 @@ test("unlinked with one reply waiting and a correction written meanwhile: linked
     line = "up";
     await waitFor("handed", () => handed.length > 0);
   } finally {
+    line = "up";
     looking = false;
-    await agent;
+    await Promise.all([agent, linked]);
   }
   expect(handed).toEqual([old, newer]);
   for (const id of handed) await event({ type: "delivered", id });
