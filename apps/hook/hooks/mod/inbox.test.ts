@@ -1034,8 +1034,8 @@ describe('Claude Code ↔ Plannotator Inbox (real Inbox, real processes)', () =>
     }, 120_000)
   }
 
-  test("Esc before Claude's next step: the reply's words did not go in, so it can be taken back, and then reaches Claude never", async () => {
-    const w = world('13-own-words-esc-take-back')
+  for (const refused of ['Esc', 'a limit, and the turn runs on'] as const) test(`${refused} before Claude's next step: the reply's words did not go in, so it can be taken back, and then reaches Claude never`, async () => {
+    const w = world(`13-own-words-take-back-${refused.slice(0, 3)}`)
     startInbox(w)
     const session = await open(w, 'session-esc')
     session.takesPersonsWords()
@@ -1057,7 +1057,8 @@ describe('Claude Code ↔ Plannotator Inbox (real Inbox, real processes)', () =>
     await waitFor("the person's words", () => session.personsWords[0])
     const takeBack = () => pressTakeBack(w, replyId)
     expect(await takeBack()).toBe(409)
-    session.stop()
+    if (refused === 'Esc') session.stop()
+    else session.refusePersonsWords()
     await waitFor('the report', () => reported)
     // At once: not after the 10 s the Inbox keeps what a session just asked for.
     const refusedAt = Date.now()
