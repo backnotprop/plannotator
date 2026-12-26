@@ -264,7 +264,7 @@ export function AskChat({ threadId, store, model, picked, phone, focusRequest, s
       );
     }
     if (turn.id === runningTurn) return null;
-    const note = askTurnNote(turn, name) ?? (here?.error && turn.answer === undefined ? here.error : null);
+    const note = here?.error && turn.answer === undefined ? here.error : askTurnNote(turn, name);
     if (turn.stopped && turn.answer === undefined) {
       return (
         <p className="ib-ask-note" data-ask-note="stopped">
