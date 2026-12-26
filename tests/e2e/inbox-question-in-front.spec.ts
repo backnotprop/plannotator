@@ -120,7 +120,7 @@ test('with the Inbox in front a question or new thread is heard once unless the 
       const { serverSession } = await (await fetch('/api/inbox/threads')).json();
       const machine = (await (await fetch('/api/inbox/threads?machines=1')).json()).sections.flatMap((s: { threads: { thread_id: string; machine?: string }[] }) => s.threads).find((r: { thread_id: string }) => r.thread_id === thread)?.machine;
       const self = (await (await fetch('/api/inbox/threads?machines=1')).json()).self;
-      const answer = await fetch(`/api/inbox/${machine && machine !== self ? `m/${machine}/` : ''}threads/${thread}/snooze`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ serverSession, until: new Date(Date.now() + ms).toISOString() }) });
+      const answer = await fetch(`/api/inbox/${machine && machine !== self ? `m/${machine}/` : ''}threads/${thread}/snooze`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ serverSession, idempotency_key: `snooze-${thread}`, until: new Date(Date.now() + ms).toISOString() }) });
       if (!answer.ok) throw new Error(`${answer.status} ${await answer.text()}`);
     }, { thread: other.thread_id, ms });
     await snooze(6_000);
