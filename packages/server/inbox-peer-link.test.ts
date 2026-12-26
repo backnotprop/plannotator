@@ -165,6 +165,34 @@ describe("the line", () => {
     await until("redialled", () => d.stats.events >= 2);
   });
 
+  test("silent is more than offline: a closed stream is not, nor a quiet one while other answers come; a frozen machine is, until it answers", async () => {
+    let frozen = false;
+    const never = () => new Promise<Response>(() => {});
+    const health = () => (frozen ? never() : Response.json({ ok: true, inbox_id: B, machine_links: 1, version: "test" }));
+    const script: DoorScript = { health };
+    const d = door(script);
+    const { peer } = link(d.url);
+    let fell = 0;
+    peer.whenSilent(() => (fell += 1));
+    peer.start();
+    await until("online", () => peer.state === "online");
+    frozen = true;
+    (peer as unknown as { stream: AbortController }).stream.abort();
+    await until("offline", () => peer.state === "offline");
+    expect([peer.silent, fell]).toEqual([false, 0]);
+    await until("the dial went unanswered", () => peer.silent);
+    frozen = false;
+    script.silent = true;
+    peer.poke();
+    await until("online again", () => peer.state === "online");
+    expect(peer.silent).toBe(false);
+    const asking = setInterval(() => void peer.request("threads", "", { method: "GET", headers: {} }), 50);
+    await until("its stream went quiet", () => peer.state === "offline");
+    clearInterval(asking);
+    expect(fell).toBe(1);
+    await until("quiet with no other answer", () => fell === 2);
+  });
+
   test("a new record is live, and a redial resumes from the last record seen (Last-Event-ID)", async () => {
     const d = door({ cursor: 5, silent: true, records: (since) => (since === null ? [6] : []) });
     const { peer, records } = link(d.url);

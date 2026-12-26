@@ -49,32 +49,31 @@ export function answersAwayAtOnce(peer: AwayPeer, method: string, route: string,
   return true;
 }
 
-/** A line that drops and comes straight back ends no read: still offline this long after it left, and they end. */
-export const MACHINE_LEFT_GRACE_MS = 1_000;
+/** The link to a machine as `untilSilent` uses it. */
+export interface QuietPeer {
+  readonly silent: boolean;
+  whenSilent(listener: () => void): () => void;
+  poke(): void;
+}
 
 /**
- * Any other read of a machine marked offline: this long, then `machine_offline` if it still is. The link dials again as
- * the read goes, so a computer that just woke is online by then: a fresh TLS connection over a slow tailnet takes 1.2 s.
+ * The signal of a forwarded read: it ends once it has waited `MACHINE_AWAY_THREAD_WAIT_MS` and that machine is silent
+ * (`PeerLink.silent`). Never for `offline` alone, nor sooner: a slow machine's answers still come after its event
+ * stream closed or went quiet. A window has six connections in all: reads left open for their own 15 s kept a Save
+ * waiting in the browser for as long. `started`: its answer began, which this never ends.
  */
-export const MACHINE_AWAY_READ_WAIT_MS = 2_000;
-
-/**
- * The signal of a forwarded read: it ends once the machine is marked offline, before the read's own limit. A frozen
- * computer is marked only after 20 s of silence, and a window has six connections in all: reads left open there kept a
- * Save waiting in the browser for 5 to 16 s. `started`: its answer began, which this never ends.
- */
-export function untilAway(peer: AwayPeer & { whenAway(listener: () => void): () => void }, route: string, outer: AbortSignal, timers: SilenceTimers = REAL_TIMERS): { signal: AbortSignal; started: () => void } {
-  const away = new AbortController();
-  const endIn = (ms: number) => timers.set(() => peer.state === "offline" && away.abort(), ms);
-  const offline = peer.state === "offline" && !isMachineThreadRead(route);
-  if (offline) peer.poke();
-  let timer: unknown = offline ? endIn(MACHINE_AWAY_READ_WAIT_MS) : null;
-  const forget = peer.whenAway(() => (timer ??= endIn(MACHINE_LEFT_GRACE_MS)));
+export function untilSilent(peer: QuietPeer, outer: AbortSignal, timers: SilenceTimers = REAL_TIMERS): { signal: AbortSignal; started: () => void } {
+  const end = new AbortController();
+  let waited = false;
+  const check = () => waited && peer.silent && end.abort();
+  if (peer.silent) peer.poke();
+  const forget = peer.whenSilent(check);
+  const timer = timers.set(() => ((waited = true), check()), MACHINE_AWAY_THREAD_WAIT_MS);
   return {
-    signal: AbortSignal.any([outer, away.signal]),
+    signal: AbortSignal.any([outer, end.signal]),
     started: () => {
       forget();
-      if (timer !== null) timers.clear(timer);
+      timers.clear(timer);
     },
   };
 }

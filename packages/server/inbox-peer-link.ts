@@ -385,6 +385,38 @@ export class PeerLink {
     return () => void this.awayWatch.delete(listener);
   }
 
+  /**
+   * Nothing from that machine for as long as a machine that is up is never quiet: no heartbeat and no other answer for
+   * `silenceMs`, or a dial that waited out its limit. `offline` alone is less: a stream can close while its answers
+   * still come. Any answer ends it.
+   */
+  silent = false;
+  private answeredAt = 0;
+  private silentWatch = new Set<() => void>();
+
+  /** `listener` each time this machine falls silent; the returned call forgets it. */
+  whenSilent(listener: () => void): () => void {
+    this.silentWatch.add(listener);
+    return () => void this.silentWatch.delete(listener);
+  }
+
+  private answered(): void {
+    this.answeredAt = Date.now();
+    this.silent = false;
+  }
+
+  private noAnswerSince(at: number): void {
+    if (this.silent || this.answeredAt > at) return;
+    this.silent = true;
+    for (const listener of [...this.silentWatch]) listener();
+  }
+
+  private ask: InboxPeerTransport["request"] = async (...args) => {
+    const answer = await this.options.transport.request(...args);
+    this.answered();
+    return answer;
+  };
+
   private leftOnline(): void {
     const told = [...this.awayWatch];
     this.awayWatch.clear();
@@ -506,7 +538,12 @@ export class PeerLink {
 
   /** One connection. Answers why it ended. */
   private async connect(): Promise<string> {
-    const health = await this.options.transport.request("health", "", { method: "GET", headers: this.auth(), signal: AbortSignal.timeout(this.t.requestMs) });
+    const dialed = Date.now();
+    const limit = AbortSignal.timeout(this.t.requestMs);
+    const health = await this.ask("health", "", { method: "GET", headers: this.auth(), signal: limit }).catch((error: unknown) => {
+      if (limit.aborted) this.noAnswerSince(dialed);
+      throw error;
+    });
     const body = (await health.json().catch(() => ({}))) as Json;
     if (this.stopped) return "stopped";
     if (health.status === 401 && (body.code === "device_revoked" || body.code === "device_token_invalid")) return "revoked";
@@ -544,6 +581,7 @@ export class PeerLink {
     // A machine that sleeps between its health answer and this one must not hang the line until TCP gives up:
     // the stream's headers get the same deadline as its silence.
     let headersLate = false;
+    const asked = Date.now();
     const headersTimer = setTimeout(() => {
       headersLate = true;
       abort.abort();
@@ -564,6 +602,7 @@ export class PeerLink {
       response = await this.options.transport.events(headers, this.cursor === null ? `?${asks}` : `?cursor=${this.cursor}&${asks}`, abort.signal);
     } catch (error) {
       if (this.stream === abort) this.stream = null;
+      if (headersLate) this.noAnswerSince(asked);
       if (headersLate) return `the event stream did not answer for ${Math.round(this.t.silenceMs / 1000)} s`;
       throw error;
     } finally {
@@ -574,6 +613,7 @@ export class PeerLink {
       if (refused.code === "device_revoked" || refused.code === "device_token_invalid") return "revoked";
     }
     if (!response.ok || !response.body) return `events answered ${response.status}`;
+    this.answered();
     let lastByte = Date.now();
     let silent = false;
     const watchdog = setInterval(() => {
@@ -590,6 +630,7 @@ export class PeerLink {
       for await (const chunk of response.body as unknown as AsyncIterable<Uint8Array>) {
         lastByte = Date.now();
         this.heardAt = lastByte;
+        this.answered();
         buffer += decoder.decode(chunk, { stream: true });
         let cut: number;
         while ((cut = buffer.indexOf("\n\n")) >= 0) {
@@ -696,7 +737,10 @@ export class PeerLink {
       // No stream open now (a newer one keeps its own hello): the line is not known to be up.
       if (this.stream === null) this.upSince = null;
     }
-    if (silent) return "no heartbeat for 20 s";
+    if (silent) {
+      this.noAnswerSince(lastByte);
+      return "no heartbeat for 20 s";
+    }
     if (this.redial) {
       this.redial = false;
       if (wasOnline && this.running) return "redial";
@@ -811,7 +855,7 @@ export class PeerLink {
           const query = `?${gridFields ? "grid=1&" : ""}same=1&since=${encodeURIComponent(base?.list_version ?? "")}`;
           const plain = this.listPlain;
           const session = this.session;
-          const response = await this.options.transport.request("threads", plain ? (gridFields ? "?grid=1" : "") : query, { method: "GET", headers: this.auth(), signal: AbortSignal.timeout(this.t.requestMs) });
+          const response = await this.ask("threads", plain ? (gridFields ? "?grid=1" : "") : query, { method: "GET", headers: this.auth(), signal: AbortSignal.timeout(this.t.requestMs) });
           if (!response.ok) {
             void response.body?.cancel().catch(() => {});
             continue;
@@ -942,7 +986,7 @@ export class PeerLink {
         this.cardsAgain = false;
         const session = this.session;
         try {
-          const response = await this.options.transport.request("cards", "", { method: "GET", headers: this.auth(), signal: AbortSignal.timeout(this.t.requestMs) });
+          const response = await this.ask("cards", "", { method: "GET", headers: this.auth(), signal: AbortSignal.timeout(this.t.requestMs) });
           // Past the cap decoded, read as a failed read: the Board held stays.
           const text = response.ok ? await readCapped(response, FAR_READ_MAX_BYTES) : null;
           if (this.stopped) return;
@@ -1041,7 +1085,7 @@ export class PeerLink {
     const signal = init.signal ? AbortSignal.any([init.signal, limit.signal]) : limit.signal;
     let response: Response;
     try {
-      response = await this.options.transport.request(route, search, { method: init.method, headers: this.auth(init.headers), body: init.body, signal });
+      response = await this.ask(route, search, { method: init.method, headers: this.auth(init.headers), body: init.body, signal });
     } catch (error) {
       this.poke();
       throw error;
@@ -1067,7 +1111,7 @@ export class PeerLink {
   // Streamed: `fetch` pulls the body as the socket takes it (inbox-outbox-file-wire.test.ts), so the lane's idle limit
   // measures the line. Its Content-Length declared, so that door refuses one too large before a byte is read.
   private uploadFile: OutboxFileUpload = (file) =>
-    this.options.transport.request("uploads", `?${new URLSearchParams({ name: file.name, idempotency_key: file.key })}`, {
+    this.ask("uploads", `?${new URLSearchParams({ name: file.name, idempotency_key: file.key })}`, {
       method: "POST",
       headers: this.auth({ "Content-Type": "application/octet-stream", "Content-Length": String(file.size) }),
       body: file.body,
@@ -1077,7 +1121,7 @@ export class PeerLink {
 
   private post = async (entry: OutboxEntry, sendBody: Record<string, unknown>): Promise<OutboxAnswer> => {
     try {
-      const response = await this.options.transport.request(entry.route, "", {
+      const response = await this.ask(entry.route, "", {
         method: "POST",
         // A press in the person's window here: the other machine's door hands that on (inbox-devices.ts).
         headers: this.auth({ "Content-Type": "application/json", ...(entry.window ? { [MACHINE_WINDOW_HEADER]: "1" } : {}), ...(entry.sent_from ? { [INBOX_SENT_FROM_HEADER]: entry.sent_from } : {}) }),
