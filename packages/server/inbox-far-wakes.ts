@@ -266,7 +266,7 @@ export function createInboxFarWakes(options: {
     // Not taken back there after all: its agent gets it again.
     if (known && body.restores === true) {
       if (!known.withdrawn && !known.taken_back) return { kept: false };
-      const { withdrawn, taken_back: _taken, stuck: _stuck, ...wake } = known;
+      const { withdrawn, taken_back: _taken, stuck: _stuck, stuck_told: _told, ...wake } = known;
       save({ ...wake, command, delivered_at: withdrawn ? null : known.delivered_at });
       for (const listener of listeners) listener(takerOf(wakes.get(key)!));
       return { kept: true };
