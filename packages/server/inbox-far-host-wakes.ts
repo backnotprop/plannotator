@@ -66,10 +66,14 @@ export function farWakeStore(store: InboxStore, farWakes: InboxFarWakes, deliver
   const waitingFor = (session: string) => farWakes.pendingFor(session).filter((w) => farWokenHere(w.session, w.host));
 
   const handover: InboxStore["handover"] = {
-    hand: (item, session, way) => (farOf(item.id, session) ? true : store.handover.hand(item, session, way)),
+    hand: (item, session, way) => {
+      const far = farOf(item.id, session);
+      return far ? !far.withdrawn && farWakes.holds.hand(item, session, way) : store.handover.hand(item, session, way);
+    },
     asked: (items, session, by) => store.handover.asked(items, session, by),
     giveBack: (id, session) => {
-      if (!farOf(id, session)) store.handover.giveBack(id, session);
+      if (farOf(id, session)) farWakes.holds.giveBack(id, session);
+      else store.handover.giveBack(id, session);
     },
     letGo: (session, by) => store.handover.letGo(session, by),
     holder: (message) => store.handover.holder(message),

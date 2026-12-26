@@ -175,12 +175,6 @@ export function restorePlace(body: HTMLElement, place: ThreadPlace): boolean {
   return true;
 }
 
-/**
- * In Safari's engine the thread keeps its place itself, always (`data-holds-place`, inbox.css). Safari has its own scroll
- * anchoring since 27, and turned back on after a hold it can move the view by hundreds of pixels with nothing changed.
- */
-export const holdsPlaceItself = () => typeof navigator !== 'undefined' && navigator.vendor?.startsWith('Apple') === true && typeof CSS !== 'undefined' && CSS.supports?.('overflow-anchor', 'none') === true;
-
 /** How long a place is held after the last change of the thread's size (the sidebar's spring, a thumbnail loading). */
 export const PLACE_HOLD_MS = 1200;
 
