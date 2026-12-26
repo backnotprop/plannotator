@@ -559,8 +559,8 @@ test("the funnel's hover list leaves a reply being typed alone: a click on its r
 test('the chips: in the first paint with the rows, New lit; a pick, New, Last sent joining from the menu move no chip; no number drawn; tooltips; "Filter row" hides them', async () => {
   const { page, threads, url } = world;
   const inPriority = async (priority: boolean) => {
-    const { serverSession } = await (await page.request.get(`${url}/api/inbox/health`)).json();
-    expect((await page.request.post(`${url}/api/inbox/threads/${threads.untouched}/priority`, { data: { serverSession, priority } })).status()).toBe(200);
+    const { serverSession } = await (await page.request.get(new URL('/api/inbox/health', url).href)).json();
+    expect((await page.request.post(new URL(`/api/inbox/threads/${threads.untouched}/priority`, url).href, { data: { serverSession, priority } })).status()).toBe(200);
   };
   await inPriority(true);
   await page.addInitScript(() => {
