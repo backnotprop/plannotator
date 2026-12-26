@@ -510,6 +510,32 @@ function writeColoured(el: HTMLElement, fence: Fence, html: string): void {
   notifyHighlightSwap(el);
 }
 
+/** Safari 27 and later: Safari's engine, with scroll anchoring of its own. */
+const safariAnchors = () => navigator.vendor?.startsWith('Apple') === true && typeof CSS !== 'undefined' && CSS.supports?.('overflow-anchor', 'none') === true;
+
+/**
+ * Swaps made while the person scrolls: Safari's scroll anchoring can answer one by putting back an older scroll
+ * position, though the fence keeps its size. Off while the swaps are laid out, it starts again from where the view is.
+ * Not for the page's own scroll: it was never seen there, and the change would repaint the whole page.
+ */
+function swapInPlace(fences: HTMLElement[], swap: () => void): void {
+  const views = new Map<HTMLElement, string>();
+  if (safariAnchors()) {
+    for (const fence of fences) {
+      for (let el = fence.parentElement; el && !views.has(el); el = el.parentElement) {
+        if (el !== document.scrollingElement && el.scrollTop > 0 && el.style.overflowAnchor !== 'none') views.set(el, el.style.overflowAnchor);
+      }
+    }
+  }
+  try {
+    for (const view of views.keys()) view.style.overflowAnchor = 'none';
+    swap();
+    for (const view of views.keys()) void view.offsetHeight;
+  } finally {
+    for (const [view, was] of views) view.style.overflowAnchor = was;
+  }
+}
+
 function ask(worker: CodeHighlightWorker, el: HTMLElement, job: PendingHighlight): void {
   if (job.asked) return;
   job.asked = true;
@@ -544,7 +570,9 @@ function highlightNear(): void {
     else if (highlightWorker && job.html === undefined) ask(highlightWorker, el, job);
     else if (!inUse(el)) due.push([el, job]);
   }
-  for (const [el, job] of due) highlightPending(el, job);
+  if (due.length > 0) swapInPlace(due.map(([el]) => el), () => {
+    for (const [el, job] of due) highlightPending(el, job);
+  });
   if (farther) scheduleBacklog();
   settle();
 }
@@ -572,11 +600,13 @@ function drainBacklog(): boolean {
   }
   const end = performance.now() + BACKLOG_SLICE_MS;
   let done = 0;
-  for (const [el, job] of order) {
-    highlightPending(el, job);
-    done++;
-    if (performance.now() >= end) break;
-  }
+  if (order.length > 0) swapInPlace(order.map(([el]) => el), () => {
+    for (const [el, job] of order) {
+      highlightPending(el, job);
+      done++;
+      if (performance.now() >= end) break;
+    }
+  });
   return done < order.length;
 }
 
