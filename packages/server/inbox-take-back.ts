@@ -120,21 +120,6 @@ export function createInboxTakeBack(options: {
     return draft;
   };
 
-  const take = (id: string) => {
-    const before = store.message(id);
-    const fresh = before && !before.taken_back_at ? before : null;
-    const actions = !!fresh && sentActions(fresh);
-    const answerFiles = fresh ? answerFilesOf(fresh) : new Set<string>();
-    return { message: store.takeBack(id), actions, answerFiles };
-  };
-
-  /** What the reply held, in the box again. */
-  const wordsBack = async ({ message, actions, answerFiles }: ReturnType<typeof take>) => {
-    const uploads = await uploadsOf(message, answerFiles);
-    const lone = message.id === message.thread_id;
-    return { message, draft: lone ? null : replyDraft(message, uploads, actions), compose: lone ? composeDraft(message, uploads) : null };
-  };
-
   return {
     async route(req: Request, url: URL): Promise<Response | null> {
       const match = ROUTE.exec(url.pathname);
@@ -144,18 +129,21 @@ export function createInboxTakeBack(options: {
       if (checkServerSession(body, options.serverSession) === "mismatch") return json(serverSessionMismatchBody(INBOX_SERVER_SESSION_MISMATCH_ERROR), 409);
       const asked = store.message(match[1]!);
       const undo = asked ? await options.first?.(asked) : undefined;
-      const already = !!store.message(match[1]!)?.taken_back_at;
-      let taken: ReturnType<typeof take>;
+      const before = store.message(match[1]!);
+      const already = before?.taken_back_at;
+      const actions = !!before && !already && sentActions(before);
+      const answerFiles = before && !already ? answerFilesOf(before) : new Set<string>();
+      let message: InboxMessage;
       try {
-        taken = take(match[1]!);
+        message = store.takeBack(match[1]!);
       } catch (error) {
         undo?.();
         throw error;
       }
-      if (already) return json({ message: taken.message, draft: null, compose: null });
-      return json(await wordsBack(taken));
+      if (already) return json({ message, draft: null, compose: null });
+      const uploads = await uploadsOf(message, answerFiles);
+      const lone = message.id === message.thread_id;
+      return json({ message, draft: lone ? null : replyDraft(message, uploads, actions), compose: lone ? composeDraft(message, uploads) : null });
     },
-    /** The same take-back with no window asking (one that an Inbox ended in the middle of). */
-    takeBack: (id: string) => wordsBack(take(id)),
   };
 }
