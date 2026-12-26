@@ -1,22 +1,22 @@
 import { describe, expect, test } from "bun:test";
-import { INBOX_OWN_WORDS_SLOT, inboxOwnWordsParts, inboxWakeTogetherText, type InboxReplyCommand } from "./connection";
+import { INBOX_OWN_WORDS_SLOT, inboxOwnWordsParts, type InboxReplyCommand } from "./connection";
 
-const command = (id: string, body: string, own?: InboxReplyCommand["own"]): InboxReplyCommand => ({ type: "reply", id, thread_id: "msg_t", reply_to: "msg_q", subject: "Totals", body, url: "u", now: true, ...(own ? { own } : {}) });
-const parts = (...commands: InboxReplyCommand[]) => inboxOwnWordsParts(commands, (rest) => inboxWakeTogetherText(rest));
+const command = (id: string, body: string, own?: string, more: Partial<InboxReplyCommand> = {}): InboxReplyCommand => ({ type: "reply", id, thread_id: "msg_t", reply_to: "msg_q", subject: "Totals", body, url: "u", now: true, ...(own ? { own } : {}), ...more });
 
 describe("a person's words apart from the note that goes with them", () => {
-  test("an agent's words in the reply stay in the note; the person's are not in it", () => {
-    const out = parts(command("msg_1", "Q1. Which region?\n- picked: Delete the old one first\n\nUse the March file.", { words: "Use the March file.", answers: ["Q1: I pick option 2."] }))!;
-    expect(out.words).toBe("Q1: I pick option 2.\n\nUse the March file.");
-    expect(out.note).toContain("Delete the old one first");
-    expect(out.note).toContain(INBOX_OWN_WORDS_SLOT);
+  test("only what they typed goes in as theirs: a pick and the agent's words stay in the note, which says where the words belong and not that they follow", () => {
+    const out = inboxOwnWordsParts([command("msg_1", "Q1. Which region?\n- picked: Delete the old one first\n- note: Use the March file.", "Use the March file.")])!;
+    expect(out.words).toBe("Use the March file.");
+    expect(out.note).toContain(`- picked: Delete the old one first\n- note: ${INBOX_OWN_WORDS_SLOT}`);
     expect(out.note).not.toContain("Use the March file.");
+    expect(out.note).toContain("This is a user reply from Plannotator Inbox. It is their answer to you.");
+    for (const more of [{ type: "message" }, { type: "message", new_thread: true }, { tagged: { owner: "Codex" } }, { tagged: { owner: "Codex" }, added: true }, { handoff: { from: "Codex" } }] as Partial<InboxReplyCommand>[])
+      expect(inboxOwnWordsParts([command("msg_1", "Use tea.", "Use tea.", more)])!.note).not.toContain("as they wrote it");
   });
 
   test("words that can't be told apart, or one message in the group with none marked: the wake goes in whole", () => {
-    expect(parts(command("msg_1", "Stop.\n\nThe agent asked: Stop.", { words: "Stop." }))).toBeNull();
-    expect(parts(command("msg_1", "Edited on the way.", { words: "Stop." }))).toBeNull();
-    expect(parts(command("msg_1", "One.", { words: "One." }), command("msg_2", "Two."))).toBeNull();
-    expect(parts(command("msg_1", "", { words: "" }))).toBeNull();
+    expect(inboxOwnWordsParts([command("msg_1", "Stop.\n\nThe agent asked: Stop.", "Stop.")])).toBeNull();
+    expect(inboxOwnWordsParts([command("msg_1", "Edited on the way.", "Stop.")])).toBeNull();
+    expect(inboxOwnWordsParts([command("msg_1", "One.", "One."), command("msg_2", "Two.")])).toBeNull();
   });
 });

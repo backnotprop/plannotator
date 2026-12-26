@@ -105,12 +105,8 @@ export function farWakeCommand(raw: unknown, ids: { reply_id: string; thread_id:
   if (flag(c.new_thread)) out.new_thread = true;
   // Send now on the thread's computer: this Inbox hands it into the running turn, as its own Send now.
   if (flag(c.now)) out.now = true;
-  // Which of its words are the person's own, as the thread's computer told it: a reply that carries no such word goes in whole.
-  const own = c.own as { words?: unknown; answers?: unknown } | null | undefined;
-  if (out.now && own && typeof own.words === "string" && own.words.length <= FAR_WAKE_BODY_MAX) {
-    const answers = Array.isArray(own.answers) ? own.answers.filter((one): one is string => typeof one === "string") : [];
-    out.own = { words: own.words, ...(answers.length > 0 ? { answers } : {}) };
-  }
+  // Which of its words are the person's own, as the thread's computer told it: a reply that carries none goes in whole.
+  if (out.now && typeof c.own === "string" && c.own.length <= FAR_WAKE_BODY_MAX) out.own = c.own;
   // A notice with its own first line (a swarm's ghost thread, inbox-swarm-wake.ts): handed as a notice here too, never
   // as the person's reply. One line, as long as the thread's computer may make it.
   const notice = shortLine(c.notice, 300);

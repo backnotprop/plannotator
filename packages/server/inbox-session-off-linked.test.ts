@@ -199,8 +199,8 @@ describe("a session on a linked computer: turned off, and a reply its Claude Cod
         await waitFor("handed with Send now", async () => (command = (await poll()).find((one) => one.id === id && one.now)) !== undefined, 20_000);
         return command!;
       };
-      expect((await sentNow(far, there, "Make it coffee.")).own).toEqual({ words: "Make it coffee." });
-      expect((await sentNow("/api/inbox", here, "Make it cocoa.")).own).toEqual({ words: "Make it cocoa." });
+      expect((await sentNow(far, there, "Make it coffee.")).own).toBe("Make it coffee.");
+      expect((await sentNow("/api/inbox", here, "Make it cocoa.")).own).toBe("Make it cocoa.");
       expect((await sentNow(far, there, "Make it milk.", false)).own).toBeUndefined();
     } finally {
       studio.stop();

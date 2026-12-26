@@ -174,7 +174,7 @@ import { inboxListSections, inboxRowArchived, inboxRowShownOnly, inboxRowUnread,
 import { inboxProjectLabels } from "./project-name";
 import { sameInboxSend } from "./send-same";
 import { inboxActivity, type InboxActivitySource } from "./activity";
-import { inboxAckLine, inboxStopNoticeId, inboxStopNoticeReply, type InboxOwnWords, type InboxWakeContext } from "./connection";
+import { inboxAckLine, inboxStopNoticeId, inboxStopNoticeReply, type InboxWakeContext } from "./connection";
 import { inboxClaimDirs, inboxWakeClaimed } from "./claims";
 import { createInboxHandover, type InboxHandover } from "./handover";
 import { inboxAnswerStillHeld, inboxHeldReplyBody, inboxNoteSentBefore, inboxSentLinkBefore, inboxTakeBackRefusal, inboxUnsentRecord, type InboxHolder, type InboxSentBefore } from "./take-back";
@@ -12610,33 +12610,21 @@ export class InboxStore {
   }
 
   /**
-   * What of this reply is the person's own, for a connection that can hand it over as their message: the words they
-   * typed, and their picks by number (a choice's words are the agent's). Null when anything in it might be another's.
+   * The words in this reply the person typed, for a connection that can hand them over as their message: under a
+   * question or in the box. Null when there are none (picks alone), when they stand in more than one place, or when
+   * anything in them might be another's.
    */
-  ownWordsOf(messageId: string): InboxOwnWords | null {
+  ownWordsOf(messageId: string): string | null {
     const m: InboxStoredMessage | undefined = this.messages.get(messageId);
     if (!m?.typed || !isPersonAuthor(m.author) || isInboxNote(m)) return null;
-    const words = m.own_words ?? (m.started_by_person && m.thread_id === m.id ? withoutInboxSkillsBlock(m.body).trim() : null);
-    if (words === null) return null;
+    const box = m.own_words ?? (m.started_by_person && m.thread_id === m.id ? withoutInboxSkillsBlock(m.body) : null);
+    if (box === null) return null;
     if (m.coordinator_note || m.routed_by || m.nudge || m.skill_reaction || m.goal_key || m.reask?.length || m.plan_result || m.review_verdict || m.attachment_verdict || m.review_anchor || m.passed_on || this.carriesComments(m.id)) return null;
+    const answers = this.sentBy(m.id).flatMap(({ answer }) => (answer ? [answer.other, answer.text, answer.note] : []));
+    const typed = [...answers, box].map((text) => text?.trim() ?? "").filter((text) => text !== "");
+    const [words] = typed;
     // A quoted line may be an agent's; a leading / or ! is a command to a terminal agent.
-    if (/^\s*>/m.test(words) || /^\s*[/!]/.test(words)) return null;
-    const answers: string[] = [];
-    for (const record of this.sentBy(m.id)) {
-      if (record.kind === "action") continue;
-      const { answer } = record;
-      if (!answer || record.message_id !== m.reply_to || record.attachment) return null;
-      const picks = answer.selected.map((label) => record.parsed.choices.findIndex((choice) => choice.label === label) + 1);
-      if (picks.includes(0)) return null;
-      const said = [
-        picks.length > 0 ? `I pick option ${picks.join(" and ")}.` : "",
-        answer.skipped && picks.length === 0 ? "I skip this one." : "",
-        ...[answer.other, answer.text, answer.note].map((text) => text?.trim() ?? ""),
-      ].filter(Boolean);
-      if (said.some((text) => /^\s*>/m.test(text))) return null;
-      if (said.length > 0) answers.push(`Q${record.position + 1}: ${said.join(" ")}`);
-    }
-    return words || answers.length > 0 ? { words, ...(answers.length > 0 ? { answers } : {}) } : null;
+    return !words || typed.length > 1 || /^\s*>/m.test(words) || /^[/!]/.test(words) ? null : words;
   }
 
   /** Whether this reply sent review comments (annotations): they stay with it, so it is not taken back. */

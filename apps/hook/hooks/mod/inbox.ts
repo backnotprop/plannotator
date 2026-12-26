@@ -2956,7 +2956,7 @@ export class InboxLink {
     const text = inboxWakeTogetherText(group)
     const words = reminder ? `${text}\n\n${reminder.text}` : text
     const wake = owed ? `${owed.text}\n\n${words}` : words
-    const parts = urgent && (await this.takesPersonsWords()) ? inboxOwnWordsParts(group, (rest) => [owed?.text, inboxWakeTogetherText(rest), reminder?.text].filter(Boolean).join('\n\n')) : null
+    const parts = urgent && (await this.takesPersonsWords()) ? inboxOwnWordsParts(group) : null
     // Decided HERE, after every await above: the turn may have ended (or one started) meanwhile. Into the
     // running turn only when the person asked, one runs that may take it, and the engine can; else as a
     // turn when idle; else (this session's own Ask question holds it) it waits, its claim given back.
@@ -2990,7 +2990,7 @@ export class InboxLink {
       if (turn) {
         // Send now while Claude works: a user row in the running turn, read at its next model request.
         try {
-          await this.host.appendUserRow!(parts ? parts.note : wake)
+          await this.host.appendUserRow!(parts ? [owed?.text, parts.note, reminder?.text].filter(Boolean).join('\n\n') : wake)
         } catch (error) {
           // Refused: nothing entered, so the claim is given back and it is delivered when the session is idle
           // (here or in the process the person moves to), the window reads it as queued again, and Send now
