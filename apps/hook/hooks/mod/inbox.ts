@@ -457,6 +457,20 @@ export { INBOX_UNDELIVERED_AFTER_MS }
 export const INBOX_DISCOVER_TIMEOUT_MS = 2_000
 /** How long the conversation is waited for when it is asked whether a reply ran; later, it cannot be read. */
 export const INBOX_CONVERSATION_TIMEOUT_MS = 2_000
+/**
+ * The person's side of a request, a text block each (`Host.requestTexts`). A plugin's note can stand inside a tool's
+ * result, as a reminder at its end (after Esc): only that part of a result counts, never what the tool itself said.
+ * Throws for anything that is not a request's messages.
+ */
+export function requestTextsOf(messages: unknown): string[] {
+  if (!Array.isArray(messages) || messages.some((message) => message?.content === undefined)) throw new Error('The conversation could not be read.')
+  const blocksOf = (content: unknown): { type?: string; text?: string; content?: unknown }[] => (typeof content === 'string' ? [{ type: 'text', text: content }] : Array.isArray(content) ? content : [])
+  const texts = (content: unknown) => blocksOf(content).flatMap((block) => (block.type === 'text' && typeof block.text === 'string' ? [block.text] : []))
+  return messages
+    .filter((message) => message.role === 'user')
+    .flatMap((message) => [...texts(message.content), ...blocksOf(message.content).flatMap((block) => (block.type === 'tool_result' ? texts(block.content).flatMap((text) => text.split('<system-reminder>').slice(1)) : []))])
+}
+
 /** A reply missing from a resumed conversation is looked for again after this long: its saved rows can come in late. */
 export const INBOX_LOOK_AGAIN_MS = 3_000
 /** `in_turn` of a reply its own process left unread: nobody holds it. */

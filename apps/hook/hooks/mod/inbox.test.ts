@@ -18,7 +18,7 @@ import { ClaudeSession } from './testing/claude-session'
 import { removeStubbedHtml, stubBuiltHtml } from '../../../../tests/helpers/inbox-world'
 import { stubbedAgentClis } from '../../../../tests/helpers/agent-cli-guard'
 import { inboxEntryOf, isAlive, mustSignalInbox, stopInboxesUnder, stopInboxesUnderWhenGone, stopProvenInboxes } from '../../../../tests/helpers/inbox-process'
-import { INBOX_DISCOVER_TIMEOUT_MS, STORE_INBOX_TOOLS } from './inbox'
+import { INBOX_DISCOVER_TIMEOUT_MS, requestTextsOf, STORE_INBOX_TOOLS } from './inbox'
 import { realProcessTimeout } from '../../../../tests/helpers/real-process-timeout';
 realProcessTimeout();
 
@@ -1252,7 +1252,9 @@ describe('Claude Code ↔ Plannotator Inbox (real Inbox, real processes)', () =>
     await Bun.sleep(4_000)
     expect(await delivery()).toBeNull()
     const resumed = await open(w, 'session-esc-left')
-    resumed.host.requestTexts = async () => (saved ? session.host.appended : [])
+    // As Claude Code 2.1.358 gives it: the unread note stands inside the interrupted command's result.
+    const note = session.host.appended.map((text) => `The tool use was rejected.\n\n<system-reminder>\nNote from the plannotator plugin, not from the user:\n${text}\n</system-reminder>`)
+    resumed.host.requestTexts = async () => requestTextsOf(saved ? [{ role: 'user', content: note.map((content) => ({ type: 'tool_result', content })) }] : [])
     await waitFor('Delivered', delivery, 30_000)
     resumed.endTurn()
     await Bun.sleep(3_000)

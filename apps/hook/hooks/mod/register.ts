@@ -128,6 +128,7 @@ import { submitOrThrow, type Host, type LoadedPluginInfo } from './host'
 import {
   claudeTranscriptPaths,
   conversationResumed,
+  requestTextsOf,
   discoverInboxTools,
   engineAtLeast,
   engineHasSessionAppend,
@@ -393,13 +394,7 @@ function hostOf($: Engine, debugPath: string | null, dataDir: string | null = nu
         text: typeof message.text === 'string' ? message.text : '',
       }))
     },
-    requestTexts: async () => {
-      const messages: unknown = await $.session.messages({ as: 'api' })
-      if (!Array.isArray(messages) || messages.some((message) => message?.content === undefined)) throw new Error('The conversation could not be read.')
-      return messages
-        .filter((message) => message.role === 'user')
-        .flatMap((message) => (typeof message.content === 'string' ? [message.content] : message.content.flatMap((block: { type?: string; text?: unknown }) => (block.type === 'text' && typeof block.text === 'string' ? [block.text] : []))))
-    },
+    requestTexts: async () => requestTextsOf(await $.session.messages({ as: 'api' })),
     fetch: (url, init) => $.http.fetch(url, init),
     abortTurn: (turnId) => $.turn.abort({ turnId }),
     randomHex: (bytes) => hexOf(crypto.getRandomValues(new Uint8Array(bytes))),
