@@ -197,7 +197,7 @@ async function waitInAct(ms: number) {
   });
 }
 
-function pane(thread: InboxThread, lookSeq?: number | null, phone = false) {
+function pane(thread: InboxThread, lookSeq?: number | null, phone = false, remote = false) {
   return (
     <div className="pn-inbox">
       <ThreadPane
@@ -211,17 +211,18 @@ function pane(thread: InboxThread, lookSeq?: number | null, phone = false) {
         onOpenGuide={() => {}}
         lookSeq={lookSeq}
         phone={phone}
+        remote={remote}
       />
     </div>
   );
 }
 
-async function render(thread: InboxThread, lookSeq?: number | null, phone = false) {
+async function render(thread: InboxThread, lookSeq?: number | null, phone = false, remote = false) {
   host = document.createElement('div');
   document.body.appendChild(host);
   act(() => {
     root = createRoot(host!);
-    root.render(pane(thread, lookSeq, phone));
+    root.render(pane(thread, lookSeq, phone, remote));
   });
   await settle();
   return host;
@@ -905,7 +906,7 @@ const range = (from: number, to: number) => Array.from({ length: to - from + 1 }
 const VIEW = 800;
 const ROW = 40;
 const PAD = 18;
-function laidOut(el: HTMLElement, heights: Record<string, number> = {}, heads = false) {
+function laidOut(el: HTMLElement, heights: Record<string, number> = {}, heads = false, openHeights: Record<string, number> = {}) {
   const body = el.querySelector<HTMLElement>('.ib-pbody')!;
   body.style.paddingBottom = `${PAD}px`;
   let scroll = 0;
@@ -914,7 +915,7 @@ function laidOut(el: HTMLElement, heights: Record<string, number> = {}, heads = 
     if (!(node instanceof HTMLElement)) return 0;
     if (node.hasAttribute('data-fold-room')) return parseFloat(node.style.height) || 0;
     const id = node.getAttribute('data-message-article');
-    if (id) return heights[id] ?? ROW;
+    if (id) return (!node.hasAttribute('data-folded') ? openHeights[id] : undefined) ?? heights[id] ?? ROW;
     return node.hasAttribute('data-middle-fold') ? ROW : 0;
   };
   const content = () => [...body.children].reduce((sum, c) => sum + own(c), 0) + PAD;
@@ -985,6 +986,56 @@ function drivenResizeObserver() {
   });
   return (target: Element) => act(() => observers.filter((o) => o.live && o.observed.includes(target)).forEach((o) => o.callback([], {} as ResizeObserver)));
 }
+
+test.skipIf(!hasDom)('Expand visible opens just folded message rows intersecting the thread viewport at each press', async () => {
+  const el = await render(longThread());
+  // Reveal a batch of earlier rows, without unfolding any of their bodies.
+  act(() => el.querySelector<HTMLButtonElement>('[data-fold-step]')!.click());
+  // Opening the first row makes it taller than the entire viewport. The other
+  // rows that were visible at press time must still open, not be re-measured.
+  const view = laidOut(el, {}, false, { [L(32)]: 400, [L(34)]: 200 });
+  view.resize(120);
+  const press = () => act(() => el.querySelector<HTMLButtonElement>('[aria-label="Expand visible messages"]')!.click());
+  const opened = () => shown(el).filter((row) => row.endsWith(':open'));
+  const at = (i: number) => view.scrollTo(view.body.scrollTop + view.top(L(i)) + 10);
+  act(() => article(el, L(33))!.querySelector<HTMLButtonElement>('[data-fold-head]')!.click());
+  at(32);
+  expect(view.top(L(32))).toBe(-10);
+  expect(view.top(L(35))).toBe(110);
+  const before = opened();
+  expect(before).toEqual([`${L(33)}:open`, `${L(49)}:open`]);
+  press();
+  await waitInAct(40);
+  expect(opened()).toEqual([32, 33, 34, 35, 49].map(i => `${L(i)}:open`));
+  expect(view.top(L(32))).toBe(-10);
+  expect(view.top(L(33))).toBeGreaterThan(120);
+  expect(el.querySelector('[data-middle-fold]')).not.toBeNull();
+  expect(shown(el)).toContain(`${L(31)}:line`);
+  expect(shown(el)).toContain(`${L(36)}:line`);
+  at(40);
+  press();
+  await waitInAct(40);
+  expect(opened()).toEqual([32, 33, 34, 35, 40, 41, 42, 43, 49].map(i => `${L(i)}:open`));
+  expect(shown(el)).toContain(`${L(39)}:line`);
+  expect(shown(el)).toContain(`${L(44)}:line`);
+  expect(el.querySelector('[data-middle-fold]')).not.toBeNull();
+});
+
+test.skipIf(!hasDom)('Expand visible is in More on a phone viewing a remote thread; the summary remains folded', async () => {
+  const el = await render(longThread(), undefined, true, true);
+  const view = laidOut(el);
+  view.resize(90);
+  view.scrollTo(0);
+  expect(el.querySelector('[data-expand-visible]')).toBeNull();
+  await act(async () => el.querySelector<HTMLButtonElement>('[data-thread-more]')!.click());
+  await settle();
+  const item = document.querySelector<HTMLElement>('[data-expand-visible-item]');
+  expect(item).not.toBeNull();
+  await act(async () => item!.click());
+  await waitInAct(40);
+  expect(shown(el)).toEqual([`${ROOT}:open`, 'fold', `${L(47)}:open`, `${L(48)}:line`, `${L(49)}:open`]);
+  expect(el.querySelector('[data-expand-all]')).not.toBeNull();
+});
 
 test.skipIf(!hasDom)('Expand all on a long thread opens 20 at a time, from the message in view on; a line pressed meanwhile opens at once; Fold all stops it', async () => {
   const el = await render(longThread(120));

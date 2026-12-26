@@ -6228,6 +6228,7 @@ svg.ib-ic.ib-openin-check { width: 14px; height: 14px; stroke: currentColor; fil
 }
 .pn-inbox .ib-iconbtn { border-radius: var(--ib-r10-s, 7px); transition: var(--ib-fade2-s, var(--ib-ui-fade)); }
 .pn-inbox .ib-iconbtn:hover { background: var(--ib-hb-hover-s, var(--muted)); color: var(--ib-hb-fg-s, var(--muted-foreground)); }
+.pn-inbox .ib-iconbtn[data-expand-visible][aria-disabled="true"] { opacity: 0.4; cursor: default; background: none; }
 .pn-inbox .ib-ptool { border-radius: var(--ib-r10-s, 7px); }
 .pn-inbox .ib-ptool:hover { background: var(--ib-hb-hover-s, var(--muted)); }
 .ib-phead .ib-vsep { background: var(--ib-sep-s, var(--ib-line)); }
