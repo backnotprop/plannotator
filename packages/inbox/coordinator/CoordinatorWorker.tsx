@@ -229,6 +229,7 @@ export function CoordinatorWorker({ host, line, phone, target, active, visible, 
           phone={phone} covered={!visible || old} parked={!visible || old} onPaneFocus={onFocus} backLabel="Threads" onClose={close}
           threadSteps={steps === null ? null : { on: steps, subscribe: host.stepsBus.subscribe }}
           agentContext={host.threadAgentContext} run={held.run} attachCommand={held.attach_command ?? null} onRunChanged={retry}
+          attachCommands={held.attach_commands}
           onQuestions={host.patchQuestions} onPickSaves={(ids, closed) => host.onPickSaves(ids, closed, id)}
           onChanged={async () => { retry(); await host.afterWrite(); }}
           onSentRead={async (model) => {

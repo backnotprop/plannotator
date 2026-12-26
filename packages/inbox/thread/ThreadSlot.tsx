@@ -179,7 +179,7 @@ function ThreadSlotOf({ paneId, threadId, active, shown: onPage = true, held: gi
           row={host.openThreadRow}
           snoozeBack={host.snoozeBack?.until ?? null}
           run={held && held.run !== undefined ? held.run : undefined}
-          attachCommand={held && held.run !== undefined ? (held.attach_command ?? null) : null}
+          attachCommand={held && held.run !== undefined ? (held.attach_command ?? null) : null} attachCommands={held?.attach_commands}
           loadHistory={() => host.refreshThread(thread.thread_id, undefined, 'history')} onRunChanged={() => void host.refreshThread(thread.thread_id)}
           openedWith={open.openedWith?.threadId === thread.thread_id ? open.openedWith.ids : null}
           drawn={drawnSection(host.shown, thread.thread_id)}
