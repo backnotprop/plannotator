@@ -4,13 +4,17 @@
  * lost there.
  */
 import { afterAll, beforeAll, expect, test } from "bun:test";
-import { mkdirSync, mkdtempSync, realpathSync, rmSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { inboxClaimName } from "@plannotator/shared/inbox/connection";
+import type { InboxAuthor } from "@plannotator/core/inbox-types";
+import { inboxClaimName, type InboxReplyCommand } from "@plannotator/shared/inbox/connection";
+import { InboxStore } from "@plannotator/shared/inbox/store";
 import { waitFor } from "../../tests/helpers/inbox-world";
 import { realProcessTimeout } from "../../tests/helpers/real-process-timeout";
 import { startInboxServer, type InboxServer } from "./inbox";
+import { createFarTakeBack, TAKE_BACK_ASKS_MARK } from "./inbox-far-take-back";
+import type { OutboxEntry } from "./inbox-outbox";
 realProcessTimeout();
 
 type Json = Record<string, any>;
@@ -137,3 +141,72 @@ test("while that computer is away: refused for a reply it may have, at once for 
   expect(await asks()).toContain(had);
   expect(await asks()).not.toContain(later);
 }, 60_000);
+
+/** This Inbox alone, its outbox played by hand: what a start finds when the one before it ended while the other computer was asked. */
+function ended(marks: string[]) {
+  const dataDir = mkdtempSync(join(tmpdir(), "plannotator-far-take-back-start-"));
+  undo.push(() => rmSync(dataDir, { recursive: true, force: true }));
+  const store = InboxStore.open(dataDir);
+  const machine = `ibx_01JZ${"0".repeat(20)}A1`;
+  const author: InboxAuthor = { kind: "agent", host: "pi", session: SESSION, name: null, machine };
+  const asked = store.sendMessage({ project_id: store.ensureProject({ name: "api", root: "/work/api" }).id, author, body: "Which order?", wakes: true }).message;
+  const reply = store.sendReply(asked.id, { idempotency_key: "k", words: "By date." }).reply;
+  const wake = `far-wake:${reply.id}:${SESSION}`;
+  const held = new Map<string, OutboxEntry>();
+  const outbox = (key: string, more: Partial<OutboxEntry>) => held.set(key, { key, state: "delivered", left: true, answer: { kept: true }, ...more } as OutboxEntry);
+  const sent: Record<string, unknown>[] = [];
+  const start = (on = store) =>
+    createFarTakeBack({
+      store: on,
+      online: () => true,
+      marks: () => marks,
+      nameOf: () => "Laptop",
+      hold: (_machine, _route, body, _thread, _wait, own) => {
+        const key = String(body.idempotency_key);
+        if (held.has(key)) return Promise.resolve(held.get(key)!);
+        sent.push({ ...body, ...own });
+        outbox(key, body.ask ? { answer: { kept: false } } : {});
+        return body.ask ? new Promise<never>(() => {}) : Promise.resolve(null);
+      },
+      held: (key) => held.get(key) ?? null,
+      cancel: (key) => (held.get(key)?.state === "queued" ? (outbox(key, { state: "cancelled", left: false }), held.get(key)!) : (held.get(key) ?? null)),
+      commandFor: () => ({ type: "reply", id: reply.id }) as unknown as InboxReplyCommand,
+    });
+  return { store, reply, wake, outbox, sent, start, dataDir, file: join(store.dir, "far-taking-back.json") };
+}
+
+test("the Inbox ended while the other computer was asked: the next start gives the reply to its agent again, once", async () => {
+  const w = ended([TAKE_BACK_ASKS_MARK]);
+  w.outbox(w.wake, {});
+  void w.start().before(w.reply);
+  await waitFor("asked", () => w.sent.length === 1);
+  const store = InboxStore.open(w.dataDir);
+  const kept = readFileSync(w.file, "utf8");
+  await w.start(store).atStart(async () => expect.unreachable());
+  expect(w.sent.at(-1)).toMatchObject({ idempotency_key: `${w.wake}:back:1`, restores: true, follows: `${w.wake}:ask:1` });
+  // It ended again before it noted that this was done.
+  writeFileSync(w.file, kept);
+  await w.start(store).atStart(async () => expect.unreachable());
+  expect(w.sent).toHaveLength(2);
+  expect(JSON.parse(readFileSync(w.file, "utf8"))).toEqual([]);
+  for (const text of ["", '[{"reply":"ms', "null", "7", "[null,{}]"]) {
+    writeFileSync(w.file, text);
+    await w.start(store).atStart(async () => expect.unreachable());
+  }
+  expect(w.sent).toHaveLength(2);
+});
+
+test("ended there with an older computer, which cannot hand it out again: the person gets it back; one taken back already is left alone", async () => {
+  const w = ended([]);
+  w.outbox(w.wake, {});
+  void w.start().before(w.reply);
+  await waitFor("asked", () => w.sent.length === 1);
+  const kept = readFileSync(w.file, "utf8");
+  const back: string[] = [];
+  const takeBack = async (message: { id: string }) => void (back.push(message.id), w.store.takeBack(message.id));
+  await w.start().atStart(takeBack);
+  writeFileSync(w.file, kept);
+  await w.start().atStart(takeBack);
+  expect(back).toEqual([w.reply.id]);
+  expect(w.sent).toHaveLength(1);
+});

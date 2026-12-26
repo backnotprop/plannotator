@@ -51,7 +51,7 @@ export function createInboxTakeBack(options: {
   store: InboxStore;
   /**
    * What has to be given up elsewhere before this reply is (a coordinator's answers on a linked computer, the reply
-   * itself where its agent runs). Its answer undoes that, for a take-back refused here after all.
+   * itself where its agent runs). Its answer is called once the take-back is written or refused here, which undoes that.
    */
   first?: (message: InboxMessage) => Promise<() => void>;
   serverSession: string;
@@ -120,6 +120,21 @@ export function createInboxTakeBack(options: {
     return draft;
   };
 
+  const take = (id: string) => {
+    const before = store.message(id);
+    const fresh = before && !before.taken_back_at ? before : null;
+    const actions = !!fresh && sentActions(fresh);
+    const answerFiles = fresh ? answerFilesOf(fresh) : new Set<string>();
+    return { message: store.takeBack(id), actions, answerFiles };
+  };
+
+  /** What the reply held, in the box again. */
+  const wordsBack = async ({ message, actions, answerFiles }: ReturnType<typeof take>) => {
+    const uploads = await uploadsOf(message, answerFiles);
+    const lone = message.id === message.thread_id;
+    return { message, draft: lone ? null : replyDraft(message, uploads, actions), compose: lone ? composeDraft(message, uploads) : null };
+  };
+
   return {
     async route(req: Request, url: URL): Promise<Response | null> {
       const match = ROUTE.exec(url.pathname);
@@ -128,22 +143,18 @@ export function createInboxTakeBack(options: {
       const body = await options.readBody(req);
       if (checkServerSession(body, options.serverSession) === "mismatch") return json(serverSessionMismatchBody(INBOX_SERVER_SESSION_MISMATCH_ERROR), 409);
       const asked = store.message(match[1]!);
-      const undo = asked ? await options.first?.(asked) : undefined;
-      const before = store.message(match[1]!);
-      const already = before?.taken_back_at;
-      const actions = !!before && !already && sentActions(before);
-      const answerFiles = before && !already ? answerFilesOf(before) : new Set<string>();
-      let message: InboxMessage;
+      const settled = asked ? await options.first?.(asked) : undefined;
+      const already = !!store.message(match[1]!)?.taken_back_at;
+      let taken: ReturnType<typeof take>;
       try {
-        message = store.takeBack(match[1]!);
-      } catch (error) {
-        undo?.();
-        throw error;
+        taken = take(match[1]!);
+      } finally {
+        settled?.();
       }
-      if (already) return json({ message, draft: null, compose: null });
-      const uploads = await uploadsOf(message, answerFiles);
-      const lone = message.id === message.thread_id;
-      return json({ message, draft: lone ? null : replyDraft(message, uploads, actions), compose: lone ? composeDraft(message, uploads) : null });
+      if (already) return json({ message: taken.message, draft: null, compose: null });
+      return json(await wordsBack(taken));
     },
+    /** The same take-back with no window asking (one that an Inbox ended in the middle of). */
+    takeBack: (id: string) => wordsBack(take(id)),
   };
 }

@@ -9600,7 +9600,7 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
     cancel: (key) => machines.cancelHeld(key),
     commandFor: (reply, session, now) => replyCommandWorded(reply, now, session),
   });
-  const takeBack = createInboxTakeBack({ store, first: async (message) => (await standIns.beforeTakeBack(message), farTakeBack(message)), serverSession, readBody: (req) => readBody(req), json });
+  const takeBack = createInboxTakeBack({ store, first: async (message) => (await standIns.beforeTakeBack(message), farTakeBack.before(message)), serverSession, readBody: (req) => readBody(req), json });
   // The saved line's Resume: a reply saved for an ended session brings that same session back (inbox-resume-saved.ts).
   const resumeSaved = createInboxResumeSaved({ store, launch, live, resolveProject, serverSession, readBody: (req) => readBody(req), json });
   // A started session's launch by its Inbox id. Asked for every row of a list: gone over again only when a launch changed.
@@ -13861,6 +13861,7 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
       sentFrom: sentFromOf,
       timings: options.machineLinkTimings,
     });
+    void farTakeBack.atStart((message) => takeBack.takeBack(message.id));
     relay = createInboxRelay({
       dataDir,
       store,
