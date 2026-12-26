@@ -1024,6 +1024,31 @@ describe('Claude Code ↔ Plannotator Inbox (real Inbox, real processes)', () =>
     }, 120_000)
   }
 
+  test("two Send nows before Claude's next step: the second goes in whole after the first, never its words beside the first one's note", async () => {
+    const w = world('13-own-words-twice')
+    startInbox(w)
+    const session = await open(w, 'session-twice')
+    session.takesPersonsWords()
+    const one = await send(session, w, QUESTION)
+    const two = await send(session, w, { ...QUESTION, subject: 'Another one' })
+    await session.startTurn('Refactor the handler.')
+    const first = await personSends(w, one.message_id, 'Use tea.')
+    await busyKnown(w, one.thread_id, 'session-twice')
+    await pressSendNow(w, first)
+    await waitFor("the first one's words", () => session.personsWords[0])
+    const second = await personSends(w, two.message_id, 'Use coffee.')
+    await busyKnown(w, two.thread_id, 'session-twice')
+    await pressSendNow(w, second)
+    await waitFor('the second one', () => session.host.appended[1])
+    expect(session.personsWords).toEqual(['Use tea.'])
+    expect(session.host.appended[1]).toContain(second)
+    expect(session.host.appended[1]).toContain('Use coffee.')
+    session.step()
+    const delivery = async (thread_id: string, id: string) => (await thread(w, thread_id)).messages.find((m) => m.id === id)?.delivery
+    await waitFor('both delivered', async () => (await delivery(one.thread_id, first)) && (await delivery(two.thread_id, second)))
+    session.endTurn()
+  }, 120_000)
+
   test('Send now, and the turn ends just before the row would go in (after the claim): it goes in as a turn, never as a row in an idle conversation', async () => {
     const w = world('14-send-now-turn-ends-before-the-append')
     startInbox(w)

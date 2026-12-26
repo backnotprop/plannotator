@@ -2956,7 +2956,10 @@ export class InboxLink {
     const text = inboxWakeTogetherText(group)
     const words = reminder ? `${text}\n\n${reminder.text}` : text
     const wake = owed ? `${owed.text}\n\n${words}` : words
-    const parts = urgent && (await this.takesPersonsWords()) ? inboxOwnWordsParts(group) : null
+    // The engine puts all such words before all notes: with an earlier Send now still unread, this one goes in whole, so
+    // no note stands by another reply's words and none overtakes it.
+    const alone = this.entering.size === 0 && !this.sentNow.some((entry) => !entry.stepped)
+    const parts = urgent && alone && (await this.takesPersonsWords()) ? inboxOwnWordsParts(group) : null
     // Decided HERE, after every await above: the turn may have ended (or one started) meanwhile. Into the
     // running turn only when the person asked, one runs that may take it, and the engine can; else as a
     // turn when idle; else (this session's own Ask question holds it) it waits, its claim given back.
