@@ -42,10 +42,10 @@ import { createAIEndpoints } from "@plannotator/ai/endpoints";
 import { ProviderRegistry } from "@plannotator/ai/provider";
 import {
   SessionBridgeProvider,
+  SessionBridgeSession,
   type SessionBridge,
   type SessionBridgeErrorCode,
   type SessionBridgeHost,
-  type SessionBridgeSession,
 } from "@plannotator/ai/session-bridge";
 import { createPullSessionBridge, SESSION_BRIDGE_EVENT_PATH, SESSION_BRIDGE_POLL_PATH, type PullSessionBridge } from "@plannotator/ai/session-bridge-pull";
 import { SessionManager } from "@plannotator/ai/session-manager";
