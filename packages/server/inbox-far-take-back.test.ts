@@ -87,7 +87,7 @@ beforeAll(async () => {
       }
       const body = req.method === "GET" ? undefined : await req.text();
       if (line === "mute" && body?.includes('"withdrawn":true')) return new Response(null, { status: 502 });
-      const answer = await fetch(`${at(there)}${url.pathname}${url.search}`, { method: req.method, headers: req.headers, body, signal: AbortSignal.any([req.signal, cut.signal]), decompress: false });
+      const answer = await fetch(`${at(there)}${url.pathname}${url.search}`, { method: req.method, headers: req.headers, body, signal: AbortSignal.any([req.signal, cut.signal]), decompress: false }).catch(() => new Response(null, { status: 502 }));
       if (line === "unanswered" && url.pathname.endsWith("/far-wake")) {
         line = "down";
         return new Response(null, { status: 502 });
@@ -104,7 +104,7 @@ beforeAll(async () => {
     fetch: async (req) => {
       if (backDown) return new Response(null, { status: 502 });
       const url = new URL(req.url);
-      return fetch(`${at(here)}${url.pathname}${url.search}`, { method: req.method, headers: req.headers, body: req.method === "GET" ? undefined : await req.text(), signal: AbortSignal.any([req.signal, cut.signal]), decompress: false });
+      return fetch(`${at(here)}${url.pathname}${url.search}`, { method: req.method, headers: req.headers, body: req.method === "GET" ? undefined : await req.text(), signal: AbortSignal.any([req.signal, cut.signal]), decompress: false }).catch(() => new Response(null, { status: 502 }));
     },
   });
   undo.push(() => wayBack.stop(true));
@@ -225,8 +225,7 @@ for (const between of ["its Inbox restarts", "a correction is written"] as const
     await arrives(taken);
     await event({ type: "given_back" });
     line = "down";
-    cut.abort();
-    cut = new AbortController();
+    await reply(`Finds nobody there, ${between}.`);
     await waitFor("away", async () => (await stateThere()) !== "online");
     const old = await reply(`Dropped, ${between}.`);
     expect((await post(here, `/api/inbox/machines/${thereId}/unlink`, {})).status).toBe(200);
