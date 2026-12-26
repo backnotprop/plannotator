@@ -252,7 +252,6 @@ test("an older computer is never asked: it could not hand the reply to its agent
 });
 
 const dropped: Partial<OutboxEntry> = { state: "dropped", left: false, answer: null, unlinked: true };
-const other = { host: "pi", session: "ses_other" };
 
 test("linked again: a reply the unlink dropped goes once, never at a start, never one an older version dropped or one that had left", () => {
   const w = ended(null, dropped);
@@ -273,8 +272,11 @@ for (const [name, settle] of Object.entries<(w: ReturnType<typeof ended>) => unk
   "taken back": ({ store, reply }) => store.takeBack(reply.id),
   "its thread archived": ({ store, reply }) => store.resolveThread(reply.thread_id, true, "person"),
   "its thread deleted": ({ store, reply }) => store.deleteThread(reply.thread_id),
-  "sent to another agent": ({ store, reply }) => store.readdressMessage(reply.id, other as never),
-  "its agent removed from the thread": ({ store, reply }) => store.removeFromThread(reply.thread_id, SESSION),
+  "sent to another agent": ({ store, reply }) => store.readdressMessage(reply.id, { host: "pi", session: "ses_other" }, { askerEnded: true }),
+  "its agent removed from the thread": ({ store, reply }) => {
+    store.sendMessage({ project_id: reply.project_id, reply_to: reply.thread_id, author: { kind: "agent", host: "pi", session: "ses_other", name: null }, body: "Here too.", wakes: true });
+    store.removeFromThread(reply.thread_id, SESSION);
+  },
   "a newer reply delivered": ({ store, reply }) => {
     const newer = store.sendReply(reply.thread_id, { idempotency_key: "newer", words: "By name." }).reply;
     store.recordDelivery(newer.id, { host: "pi", session: SESSION });
