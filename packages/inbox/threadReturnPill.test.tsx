@@ -187,7 +187,7 @@ async function frames(ms = 60) {
     await new Promise((resolve) => setTimeout(resolve, ms));
   });
 }
-/** Long enough for a link's landing scroll to count as over (the view still LANDED_QUIET_MS; twice that before it moves). */
+/** Long enough for a link's landing scroll to count as over: the view still LANDED_QUIET_MS. */
 const landed = () => frames(LANDED_QUIET_MS * 2 + 80);
 
 type Landing = { messageId: string; terms: readonly string[]; questionKey: string | null; focus?: 'prompt' } | null;
@@ -286,6 +286,24 @@ test.skipIf(!hasDom)('Back shows after a landing the page was too busy to draw: 
   await landed();
   expect(pillSays()).toBe('up:Back');
 });
+
+for (const [what, press] of [
+  ['the wheel', () => new WheelEvent('wheel', { bubbles: true, deltaY: -100 })],
+  ['a key', () => new KeyboardEvent('keydown', { key: 'PageUp', bubbles: true })],
+  ['the scrollbar', () => new PointerEvent('pointerdown', { bubbles: true })],
+] as const) {
+  test.skipIf(!hasDom)(`a link that did not move the thread leaves no Back once the person scrolls away with ${what}`, async () => {
+    const t = thread();
+    await render(t);
+    scrollTo(2000);
+    await rerender(t, linkTo('msg_A4'));
+    await landed();
+    act(() => void bodyOf().dispatchEvent(press()));
+    scrollTo(1000);
+    await landed();
+    expect(pillSays()).toBeNull();
+  });
+}
 
 test.skipIf(!hasDom)('the arrow points to the place: scrolled past it, "↑ Back" turns "↓ Back"; at the place it hides; scrolling never forgets it', async () => {
   const t = thread();

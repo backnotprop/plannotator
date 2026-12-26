@@ -33,8 +33,9 @@ export function useWatchNew(watch: RefObject<PillWatch | null>, arrivals: Readon
 /** How long the thread's view must be still before a link's own landing scroll counts as over (Back waits for it). */
 export const LANDED_QUIET_MS = 150;
 
-/** Drawn frames with no scroll, after that wait, before a view still at the place counts as a landing that never moves: a busy page's smooth scroll starts frames late. */
-const STILL_FRAMES = 6;
+/** The last way out for a landing that never moves the view: far longer than any page takes to start its scroll. */
+const LANDING_LATEST_MS = 10_000;
+const ACTS = ['wheel', 'touchmove', 'pointerdown', 'keydown'] as const;
 
 /** How near the saved place the view must be for Back to be of no use: 48 px, or a quarter of a short view. */
 const nearPlace = (body: HTMLElement): number => Math.min(48, body.clientHeight / 4);
@@ -75,9 +76,8 @@ function savedTop(body: HTMLElement, saved: SavedPlace): number {
  * in the view the pill stays off until it is seen there, so it is seen as without a place. Pressing Back, "N new" or
  * `n` forgets the place, and so does another thread (the pane's reset, which also forgets what a thread opened on a
  * message saved: it had no place before), and a landing that ends near the place (the link barely moved the thread);
- * nothing is saved. While a link's own landing scrolls (`landing`: until the view has been still LANDED_QUIET_MS,
- * twice that from the frame it scrolls in, as a folded message opens first), the pill counts as without a place, so Back never
- * shows mid-landing; a second link waits again.
+ * nothing is saved. While a link's own landing scrolls (`landing`, `watchLanding`), the pill counts as without a place,
+ * so Back never shows mid-landing; a second link waits again.
  */
 export function useReturnPlace(threadId: string, bodyRef: RefObject<HTMLElement | null>, threadRef: RefObject<{ thread_id: string; messages: readonly { id: string }[] }>, draw: (messageId: string) => void) {
   const [saved, setSaved] = useState<SavedPlace | null>(null);
@@ -92,43 +92,38 @@ export function useReturnPlace(threadId: string, bodyRef: RefObject<HTMLElement 
       unwatch.current?.();
       setSaved(null);
     };
-    /** The landing is over once the view has been still a moment: Back may show, unless the view is about at the place. */
+    /**
+     * The landing is over once the view has moved away from the place and been still a moment: Back may show. Still at
+     * the place, it may only be late (a busy page starts its scroll late), so the place is forgotten when the person
+     * scrolls or presses something. Not at `scrollend`: a scroll the link was pressed in ends here first.
+     */
     const watchLanding = (body: HTMLElement) => {
       unwatch.current?.();
-      let timer: ReturnType<typeof setTimeout> | undefined;
-      let last = 0;
-      const atPlace = () => {
-        const current = hereRef.current;
-        return !!current && Math.abs(savedTop(body, current) - body.scrollTop) < nearPlace(body);
-      };
+      const atPlace = () => !!hereRef.current && Math.abs(savedTop(body, hereRef.current) - body.scrollTop) < nearPlace(body);
       const over = () => {
         stop();
         if (atPlace()) setSaved(null);
         else setSaved((now) => (now?.landing ? { ...now, landing: false } : now));
       };
-      const settle = (left: number) => {
-        if (left === 0 || !atPlace()) over();
-        else last = requestAnimationFrame(() => settle(left - 1));
-      };
-      const quiet = (ms: number) => {
+      let timer = setTimeout(over, LANDING_LATEST_MS);
+      const moved = () => {
         clearTimeout(timer);
-        cancelAnimationFrame(last);
-        timer = setTimeout(() => settle(STILL_FRAMES), ms);
+        timer = setTimeout(() => {
+          if (atPlace()) timer = setTimeout(over, LANDING_LATEST_MS);
+          else over();
+        }, LANDED_QUIET_MS);
       };
-      const moved = () => quiet(LANDED_QUIET_MS);
-      // The landing scrolls a frame or two after the save (two when a folded message opens first): the wait for a
-      // landing that never moves starts from that frame, so a slow device does not forget the place before it scrolls.
-      let frame = requestAnimationFrame(() => {
-        frame = requestAnimationFrame(() => quiet(LANDED_QUIET_MS * 2));
-      });
+      const acted = () => {
+        if (atPlace()) over();
+      };
       const stop = () => {
-        cancelAnimationFrame(frame);
-        cancelAnimationFrame(last);
         clearTimeout(timer);
         body.removeEventListener('scroll', moved);
+        for (const type of ACTS) window.removeEventListener(type, acted, true);
         if (unwatch.current === stop) unwatch.current = null;
       };
       body.addEventListener('scroll', moved, { passive: true });
+      for (const type of ACTS) window.addEventListener(type, acted, { capture: true, passive: true });
       unwatch.current = stop;
     };
     return {
