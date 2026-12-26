@@ -1163,23 +1163,24 @@ describe('Claude Code ↔ Plannotator Inbox (real Inbox, real processes)', () =>
   }, 180_000)
 
   for (const [when, how] of [
-    ['the Inbox does not hear it twice: it is told again, and the claim stands until then', 'unheard'],
-    ['the process telling the Inbox is killed before the Inbox hears it: the next one runs it once', 'killed'],
-    ['the process telling the Inbox is killed once the Inbox heard it: it cannot be taken back, and the next one runs it once', 'heard'],
-    ['an Inbox that does not know it: it runs once all the same', 'refused'],
-  ] as const) test(`A reply left unread by a killed Claude Code waits again in a T3 Code thread, ${when}`, async () => {
-    const T3 = '7f0c1c52-6f0e-4a35-9d0b-0b7c2f1f7a12'
+    ['in a T3 Code thread, the Inbox does not hear it twice: it is told again, and the claim stands until then', 'unheard'],
+    ['in a T3 Code thread, the process telling the Inbox is killed before the Inbox hears it: the next one runs it once', 'killed'],
+    ['in a T3 Code thread, the process telling the Inbox is killed once the Inbox heard it: it cannot be taken back, and the next one runs it once', 'heard'],
+    ['in a terminal, an Inbox that refuses to hear it: the claim is given up all the same, and it runs once', 'refused'],
+  ] as const) test(`A reply left unread by a killed Claude Code waits again, ${when}`, async () => {
+    const T3 = how === 'refused' ? undefined : '7f0c1c52-6f0e-4a35-9d0b-0b7c2f1f7a12'
+    const as = T3 ?? 'session-waits-again'
     const w = world(`13-waits-again-${how}`)
     startInbox(w)
     const session = await open(w, 'session-waits-again', T3)
     const asked = await send(session, w, QUESTION)
     await session.startTurn('Refactor the handler.')
     const replyId = await personSends(w, asked.message_id, 'Use tea.')
-    await busyKnown(w, asked.thread_id, T3)
+    await busyKnown(w, asked.thread_id, as)
     await pressSendNow(w, replyId)
-    const claim = join(w.dataDir, 'claude-code-mod', T3, 'inbox', 'claims', replyId)
+    const claim = join(w.dataDir, 'claude-code-mod', as, 'inbox', 'claims', replyId)
     await waitFor('in the turn', () => session.host.appended[0] && existsSync(join(claim, 'in_turn')))
-    await waitFor('handed over', async () => ((await (await fetch(`http://127.0.0.1:${registry(w).port}/api/inbox/threads/${asked.thread_id}/sessions?asker=${T3}`)).json()) as { asker: { connection?: { handed?: string[] } } }).asker.connection?.handed?.includes(replyId))
+    await waitFor('handed over', async () => ((await (await fetch(`http://127.0.0.1:${registry(w).port}/api/inbox/threads/${asked.thread_id}/sessions?asker=${as}`)).json()) as { asker: { connection?: { handed?: string[] } } }).asker.connection?.handed?.includes(replyId))
     session.kill()
     writeFileSync(join(claim, 'in_turn'), `${Bun.spawnSync(['true']).pid}\n`)
 
