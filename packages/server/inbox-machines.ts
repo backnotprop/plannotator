@@ -217,6 +217,8 @@ export interface InboxMachinesContext {
   /** The threads this Inbox's own coordinators hold on linked computers, with the computer each is on (inbox-coordinator-linked.ts). */
   coordinatorThreadsThere?: () => ReadonlyMap<string, string>;
   /** A linked computer's live sessions moved, and its list is read again: the windows are told with this Inbox's own (`tellDeliveries`). */
+  /** The computers linked now: at the start, and each time one is linked or unlinked (`added`: the one just linked). */
+  onLinks?: (linked: ReadonlySet<string>, added: string | null) => void;
   onDeliveries?: (change: { sessions: boolean; agents: boolean; labels: boolean; moved: InboxMoved | null }) => void;
   /** A write whose file kept failing to go to a linked computer put its words and files in this Inbox's Drafts. */
   onDraftsKept?: () => void;
@@ -951,6 +953,7 @@ export function createInboxMachines(context: InboxMachinesContext) {
       canvasOn: context.canvasOn,
     });
     peers.set(link.id, peer);
+    context.onLinks?.(new Set(links.list().map((one) => one.id)), link.id);
     peer.start();
     machinesChanged();
   };
@@ -984,6 +987,7 @@ export function createInboxMachines(context: InboxMachinesContext) {
     for (const lost of drafts.forget(id, true)) if (!notSent(id, link?.name ?? null, lost)) handedOver = false;
     if (handedOver) drafts.forget(id);
     outbox.dropMachine(id, link?.name ?? null);
+    context.onLinks?.(new Set(links.list().map((one) => one.id)), null);
     // The last link gone: with Phones off the tailnet door has nothing left to serve (but a refusal owed).
     if (closeDoor === "after_answer") closeDoorAfterAnswer();
     else context.door.closeTailnetIfUnused();
@@ -2249,6 +2253,7 @@ export function createInboxMachines(context: InboxMachinesContext) {
   };
 
   const start = () => {
+    context.onLinks?.(new Set(links.list().map((one) => one.id)), null);
     for (const record of links.list()) startPeer(record);
   };
 

@@ -13762,6 +13762,10 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
       windows,
       coordinatorOn: () => coordinatorOn(),
       coordinatorThreadsThere,
+      onLinks: (linked, added) => {
+        store.dropT3HeldAway(linked);
+        if (added) farWakes.tellT3Again(added);
+      },
       onDeliveries: ({ labels, sessions, agents, moved }) => tellDeliveries(labels, sessions, agents, null, { moved }),
       // As a compose draft saved here: the windows read their Drafts again.
       onDraftsKept: () => {
