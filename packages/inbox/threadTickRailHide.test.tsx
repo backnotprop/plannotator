@@ -331,7 +331,7 @@ test.skipIf(!hasDom)('every way out marks it seen: Escape, a press anywhere, ope
 });
 
 test.skipIf(!hasDom)('it never takes focus: the reply box keeps it while the pointer comes and on Got it', async () => {
-  tip.TICK_RAIL_TIP_TIMES.settleMs = 200;
+  tip.TICK_RAIL_TIP_TIMES.settleMs = 1_200;
   await render(railed(), settingsWith(false, true), true);
   await act(async () => document.querySelector<HTMLElement>('[data-reply-button]')!.click());
   await until(() => !!document.querySelector('section.ib-pane textarea'), 'the reply box');
