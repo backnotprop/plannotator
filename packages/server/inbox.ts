@@ -360,6 +360,7 @@ import { dropCoordinatorFiles, keepCoordinatorFiles } from "./inbox-coordinator-
 import { inboxBodyForAgent, inboxDiskFullError, readInboxUpload, removeInboxAttachmentFiles, removeInboxUploads } from "@plannotator/shared/inbox/uploads";
 import { commentedFiles, replyAttachments } from "./inbox-reply-files";
 import { createInboxSessionsOff, inboxOffHold } from "./inbox-sessions-off";
+import { inboxModClaimState } from "./inbox-stuck-delivery";
 import { createInboxLiveSessions, takesOver, thereInThread } from "./inbox-sessions";
 import { inboxUndeliverableNotes } from "./inbox-undeliverable";
 import { parseInboxContinues } from "./inbox-continuations";
@@ -6628,7 +6629,8 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
       // A T3 thread's: never what the T3 wake handed for a send in flight (one owner per reply, `t3ModDelivers`).
       const t3Thread = bridgeHost(body) === INBOX_T3_HOST;
       const handedOut = () => {
-        const t3Handed = t3Thread ? new Set(store.handover.handedTo(session)) : null;
+        // What the thread's own Claude Code claimed goes to it as to any other: the process that resumes it looks after it.
+        const t3Handed = t3Thread ? new Set(store.handover.handedTo(session).filter((id) => inboxModClaimState(store.dir, id, session) === null)) : null;
         // Nor anything the T3 wake works on now or holds a `t3 thread send` claim for (on disk: across restarts too).
         return live.pendingOf(session, { tags }).filter(item => {
           const root = store.message(item.message.thread_id);

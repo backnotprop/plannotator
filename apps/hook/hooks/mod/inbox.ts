@@ -2703,6 +2703,8 @@ export class InboxLink {
     await this.host.writeFile(`${dir}/by`, this.options.instanceId)
     await this.release(id)
     if (await this.host.exists(dir)) return false
+    // It waits again there too: a T3 thread is never listed what it was handed.
+    await this.bridge(INBOX_BRIDGE_EVENT_PATH, { type: 'send_now_failed', id })
     this.host.debug(`inbox: ${id} was in the turn of a Claude Code process that is gone, and is not in the conversation; it goes in again`)
     this.elsewhere.delete(id)
     this.noSteer.add(id)
