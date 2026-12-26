@@ -1326,7 +1326,7 @@ export function ThreadPane({ coordinatorChat = false, showSubagents, fileHost, f
       saveRecord((await inboxApi.saveMessageAnnotation(messageId, annotation)).annotation);
       return true;
     }
-    const refused = await saveMessageComment(thread.thread_id, message, annotation, records.some((r) => r.id === annotation.id));
+    const refused = await saveMessageComment(thread.thread_id, message, annotation, records.find((r) => r.id === annotation.id)?.updated_at ?? null);
     if (!refused) return true;
     // Offer Update when a linked Inbox predates message deletions (approval "inbox-toolbar-delete").
     const home = machineOf(messageId) ?? machineOf(thread.thread_id);
