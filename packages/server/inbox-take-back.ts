@@ -51,7 +51,7 @@ export function createInboxTakeBack(options: {
   store: InboxStore;
   /**
    * What has to be given up elsewhere before this reply is (a coordinator's answers on a linked computer, the reply
-   * itself where its agent runs). Its answer is called once the take-back is written or refused here, which undoes that.
+   * itself where its agent runs). Its answer undoes that, for a take-back refused here after all.
    */
   first?: (message: InboxMessage) => Promise<() => void>;
   serverSession: string;
@@ -143,13 +143,14 @@ export function createInboxTakeBack(options: {
       const body = await options.readBody(req);
       if (checkServerSession(body, options.serverSession) === "mismatch") return json(serverSessionMismatchBody(INBOX_SERVER_SESSION_MISMATCH_ERROR), 409);
       const asked = store.message(match[1]!);
-      const settled = asked ? await options.first?.(asked) : undefined;
+      const undo = asked ? await options.first?.(asked) : undefined;
       const already = !!store.message(match[1]!)?.taken_back_at;
       let taken: ReturnType<typeof take>;
       try {
         taken = take(match[1]!);
-      } finally {
-        settled?.();
+      } catch (error) {
+        undo?.();
+        throw error;
       }
       if (already) return json({ message: taken.message, draft: null, compose: null });
       return json(await wordsBack(taken));

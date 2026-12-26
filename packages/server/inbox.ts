@@ -6960,6 +6960,7 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
     // On a computer no longer linked, a T3 thread waits to come back: not ended, and not connected.
     farLive: (session) => t3ComputerGone(session) || farTags.lists(session),
     farConnection: (session) => (t3ComputerGone(session) ? null : farTags.connectionOf(session)),
+    farGivenUp: (session, itemId) => farTakeBack.givenUp(itemId, session),
     store,
     serverSession,
     // The root, and the linked worktree a session works in (the To list tells two alike sessions apart by it).
@@ -9592,12 +9593,15 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
   const laterListRows = () => inboxLaterListRows(later.records(), laterRowsDeps);
   const farTakeBack = createFarTakeBack({
     store,
+    linked: () => machines.linkedIds(),
     online: (machine) => (machines.linkedIds().includes(machine) ? machines.isOnline(machine) : null),
     marks: (machine) => machines.peerLinks().find((peer) => peer.id === machine)?.list?.marks ?? [],
     nameOf: (machine) => machines.nameOf(machine) ?? null,
     hold: (machine, route, body, thread, waitMs, own) => machines.holdWrite(machine, route, body, thread, waitMs, own),
     held: (key) => machines.heldWrite(key),
+    heldFor: (machine) => machines.heldWrites(machine),
     cancel: (key) => machines.cancelHeld(key),
+    takeBack: (reply) => takeBack.takeBack(reply),
     commandFor: (reply, session, now) => replyCommandWorded(reply, now, session),
   });
   const takeBack = createInboxTakeBack({ store, first: async (message) => (await standIns.beforeTakeBack(message), farTakeBack.before(message)), serverSession, readBody: (req) => readBody(req), json });
@@ -13821,6 +13825,7 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
       windows,
       coordinatorOn: () => coordinatorOn(),
       coordinatorThreadsThere,
+      onThere: (machine) => void farTakeBack.ready(machine),
       onLinks: (linked, added) => {
         linkedIds = linked;
         store.dropT3HeldAway(linked);
@@ -13882,8 +13887,8 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
     // With Phones off, only while a machine is linked.
     devices.startTailnet();
     if (phonesOn) devices.startLan();
+    farTakeBack.atStart();
     machines.start();
-    void farTakeBack.atStart((message) => takeBack.takeBack(message.id));
   }
   alertHold.start();
   later.start();

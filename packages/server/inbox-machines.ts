@@ -219,6 +219,8 @@ export interface InboxMachinesContext {
   /** A linked computer's live sessions moved, and its list is read again: the windows are told with this Inbox's own (`tellDeliveries`). */
   /** The computers linked now: at the start, and each time one is linked or unlinked (`added`: the one just linked). */
   onLinks?: (linked: ReadonlySet<string>, added: string | null) => void;
+  /** A linked machine came online and its list (its marks) is here. */
+  onThere?: (machine: string) => void;
   onDeliveries?: (change: { sessions: boolean; agents: boolean; labels: boolean; moved: InboxMoved | null }) => void;
   /** A write whose file kept failing to go to a linked computer put its words and files in this Inbox's Drafts. */
   onDraftsKept?: () => void;
@@ -898,6 +900,7 @@ export function createInboxMachines(context: InboxMachinesContext) {
     let coordinatorsReady = false;
     /** Online with the `run-steps` mark: when it becomes so, it is told which of its launches the windows here show. */
     let runStepsReady = false;
+    let there = false;
     const peer = new PeerLink({
       link,
       transport: openTransport(link.transport),
@@ -918,6 +921,9 @@ export function createInboxMachines(context: InboxMachinesContext) {
         const stepsReady = peer.state === "online" && peer.list?.marks.includes(INBOX_RUN_STEPS_MARK) === true;
         if (stepsReady && !runStepsReady) runStepWatch.online(link.id);
         runStepsReady = stepsReady;
+        const nowThere = peer.state === "online" && !!peer.list;
+        if (nowThere && !there) context.onThere?.(link.id);
+        there = nowThere;
         machinesChanged();
       },
       // A snooze or a star moves no cursor, so nothing in the machines block changes: the windows are told in a frame of its own.
@@ -2359,6 +2365,7 @@ export function createInboxMachines(context: InboxMachinesContext) {
     agentAnswers: (): OutboxEntry[] => outbox.answers(),
     /** A held write of this Inbox's own, by its key: how it stands (null: never held). */
     heldWrite: (key: string): OutboxEntry | null => outbox.get(key),
+    heldWrites: (machine: string): OutboxEntry[] => outbox.list(machine),
     /** A held write's notice, dismissed: the one who made it was told already (inbox-mcp-far-reply.ts). */
     dismissHeld: (key: string): void => {
       outbox.dismiss(key, true);

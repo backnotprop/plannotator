@@ -1,15 +1,12 @@
 /**
  * Take back a reply here that went to an agent on another linked computer: that computer says yes first. It alone
  * knows whether the agent has the reply, so one taken back here before it answered could be delivered there as well.
- * What it is asked to give up is kept in `far-taking-back.json` first: this Inbox may end before the answer, and the
- * next start then finishes it (`atStart`), or the reply would be with nobody.
+ * What it gave up is read from the outbox alone (a question that may have landed, no way back after it, the reply not
+ * taken back here), so a take-back this Inbox ended in the middle of is finished at its next start (`ready`).
  */
-import { readFileSync } from "node:fs";
-import { join } from "node:path";
 import type { InboxMessage } from "@plannotator/core/inbox-types";
 import type { InboxReplyCommand } from "@plannotator/shared/inbox/connection";
 import { InboxError } from "@plannotator/shared/inbox/schema";
-import { writeWhole } from "@plannotator/shared/inbox/spaces/files";
 import type { InboxStore } from "@plannotator/shared/inbox/store";
 import { FAR_WAKE_ROUTE } from "./inbox-far-tags";
 import type { OutboxEntry } from "./inbox-outbox";
@@ -19,173 +16,177 @@ export const TAKE_BACK_ASKS_MARK = "take-back-asks";
 const ANSWER_WAIT_MS = 6_000;
 
 export interface FarTakeBackDeps {
-  store: Pick<InboxStore, "dir" | "farSessions" | "isFor" | "isOwner" | "message" | "takeBackable">;
+  store: Pick<InboxStore, "farSessions" | "isFor" | "isOwner" | "message" | "takeBackable">;
+  linked: () => readonly string[];
   /** Null: not linked any more. */
   online: (machine: string) => boolean | null;
   marks: (machine: string) => readonly string[];
   nameOf: (machine: string) => string | null;
   hold: (machine: string, route: string, body: Record<string, unknown>, thread: string, waitMs: number, own: { follows?: string; send_by?: string }) => Promise<OutboxEntry | null> | null;
   held: (key: string) => OutboxEntry | null;
+  /** Everything held for `machine`, settled too. */
+  heldFor: (machine: string) => OutboxEntry[];
   cancel: (key: string) => OutboxEntry | null;
   commandFor: (reply: InboxMessage, session: string, now: boolean) => InboxReplyCommand;
+  /** Taken back here with no window asking: its words go in the box again. */
+  takeBack: (reply: string) => Promise<unknown>;
   waitMs?: number;
 }
 
-/** The wake of `reply` for `session`, given up or asked for; `n`: its question's and its way back's number. `older`: that computer can't hand it out again. */
-interface TakingBack {
-  reply: string;
-  session: string;
-  n: number;
-  asked: boolean;
-  older: boolean;
-}
-
-const neverLanded = (entry: OutboxEntry) => entry.state === "cancelled" || entry.state === "refused" || (entry.state === "queued" && !entry.left);
+const open = (entry: OutboxEntry) => entry.state === "queued" || entry.state === "sending";
+const neverLanded = (entry: OutboxEntry) => entry.state === "refused" || (!entry.left && (entry.state === "cancelled" || entry.state === "queued"));
+const hadIt = (entry: OutboxEntry) => (entry.answer as { had?: unknown } | null)?.had === true;
 
 export function createFarTakeBack(deps: FarTakeBackDeps) {
   const { store } = deps;
   const waitMs = deps.waitMs ?? ANSWER_WAIT_MS;
-  const running = new Map<string, Promise<() => void>>();
-  const file = join(store.dir, "far-taking-back.json");
-  let taking: TakingBack[] = [];
-  const keep = (next: TakingBack[]) => {
-    writeWhole(file, JSON.stringify(next));
-    taking = next;
-  };
-  try {
-    taking = (JSON.parse(readFileSync(file, "utf8")) as (Partial<TakingBack> | null)[]).filter(
-      (one): one is TakingBack => typeof one?.reply === "string" && typeof one.session === "string" && Number.isSafeInteger(one.n) && typeof one.asked === "boolean" && typeof one.older === "boolean",
-    );
-  } catch {
-    // None kept, or not readable.
-  }
+  const running = new Map<string, Promise<unknown>>();
+  const asks = (machine: string) => deps.marks(machine).includes(TAKE_BACK_ASKS_MARK);
+  const wakeKeyOf = (reply: string, session: string) => `far-wake:${reply}:${session}`;
+  const tagOf = (message: InboxMessage, session: string) => (store.isOwner(message, session) ? message : message.tags?.find((t) => t.session === session));
 
-  const wakeKeyOf = (one: Pick<TakingBack, "reply" | "session">) => `far-wake:${one.reply}:${one.session}`;
-  const askKeyOf = (one: TakingBack) => `${wakeKeyOf(one)}:ask:${one.n}`;
-  const nowOf = (message: InboxMessage, session: string) => (store.isOwner(message, session) ? message.deliver_now_at : message.tags?.find((t) => t.session === session)?.deliver_now_at) ?? null;
+  /** `reply`'s wakes for `session` as sent, and the next free number for a question and its way back. */
+  const sentOf = (message: InboxMessage, session: string) => {
+    const wakeKey = wakeKeyOf(message.id, session);
+    const keys = [wakeKey];
+    let n = 1;
+    for (; deps.held(`${wakeKey}:ask:${n}`) || deps.held(`${wakeKey}:back:${n}`); n++) keys.push(`${wakeKey}:back:${n}`);
+    const now = tagOf(message, session)?.deliver_now_at;
+    if (now) keys.push(`${wakeKey}:now:${now}`);
+    return { wakeKey, n, sent: keys.flatMap((key) => deps.held(key) ?? []) };
+  };
+
   const write = (message: InboxMessage, session: string, key: string, body: Record<string, unknown>, wait: number, own: { follows?: string; send_by?: string }) => {
     const member = store.farSessions(message.thread_id).get(session);
     return member ? deps.hold(member.machine, FAR_WAKE_ROUTE, { idempotency_key: key, reply_id: message.id, thread_id: message.thread_id, session, host: member.host, ...body }, message.thread_id, wait, own) : null;
   };
+  const question = (message: InboxMessage, session: string, key: string) => write(message, session, key, { withdrawn: true, ask: true }, waitMs, { send_by: new Date(Date.now() + waitMs).toISOString() });
+  const giveBack = (message: InboxMessage, session: string, key: string, own: { follows?: string }) =>
+    void write(message, session, key, { replaces: true, restores: true, written_at: message.created_at, command: deps.commandFor(message, session, !!tagOf(message, session)?.deliver_now_at) }, 0, own);
 
-  /** Its agent gets it again; false: not now, so the next start tries. */
-  const handedAgain = (message: InboxMessage, one: TakingBack): boolean => {
-    const machine = store.farSessions(message.thread_id).get(one.session)?.machine;
-    if (!machine || deps.online(machine) === null) return true;
-    try {
-      const body = { replaces: true, restores: true, written_at: message.created_at, command: deps.commandFor(message, one.session, !!nowOf(message, one.session)) };
-      return write(message, one.session, `${wakeKeyOf(one)}:back:${one.n}`, body, 0, one.asked ? { follows: askKeyOf(one) } : {}) !== null;
-    } catch (error) {
-      process.stderr.write(`Inbox: ${message.id} is not handed to its agent again yet: ${error instanceof Error ? error.message : String(error)}\n`);
-      return false;
-    }
+  /** The last question about `message` that has no way back after it, when it may have landed there and the agent did not have it. */
+  const unanswered = (message: InboxMessage, session: string): { entry: OutboxEntry; n: number } | null => {
+    if (message.taken_back_at || !store.isFor(message, session) || tagOf(message, session)?.delivery) return null;
+    const { wakeKey, n } = sentOf(message, session);
+    const entry = n > 1 && !deps.held(`${wakeKey}:back:${n - 1}`) ? deps.held(`${wakeKey}:ask:${n - 1}`) : null;
+    return entry && !neverLanded(entry) && !hadIt(entry) ? { entry, n: n - 1 } : null;
   };
 
-  /** Taken back here, or not and then its agents get it again: either way nothing is under way any more. */
-  const settle = (reply: string) => {
-    const mine = taking.filter((one) => one.reply === reply);
-    if (mine.length === 0) return;
+  /** Not taken back here: its agent gets it again. An older computer can't hand it out again: it is then taken back here, if it still can be. */
+  const finish = async (reply: string, session: string): Promise<void> => {
     const message = store.message(reply);
-    const left = !message || message.taken_back_at ? [] : mine.filter((one) => !handedAgain(message, one));
-    try {
-      keep([...taking.filter((one) => one.reply !== reply), ...left]);
-    } catch (error) {
-      // Finished again at the next start: under the same keys, so its agents get it once.
-      process.stderr.write(`Inbox: a finished take-back stays in ${file}: ${error instanceof Error ? error.message : String(error)}\n`);
+    const machine = message && store.farSessions(message.thread_id).get(session)?.machine;
+    if (!message || !machine || deps.online(machine) === null) return;
+    if (message.taken_back_at || !store.isFor(message, session) || tagOf(message, session)?.delivery) return;
+    const { wakeKey, n, sent } = sentOf(message, session);
+    deps.cancel(`${wakeKey}:ask:${n - 1}`);
+    const asked = unanswered(message, session);
+    if (!asked) {
+      if (sent.some((e) => e.state === "cancelled") && sent.every((e) => neverLanded(e) && !open(e))) giveBack(message, session, `${wakeKey}:back:${n}`, {});
+      return;
+    }
+    const askKey = asked.entry.key;
+    if (asks(machine)) return giveBack(message, session, `${wakeKey}:back:${asked.n}`, { follows: askKey });
+    if (!deps.online(machine)) return;
+    if (open(asked.entry)) {
+      await question(message, session, askKey);
+      deps.cancel(askKey);
+    }
+    const now = store.message(reply);
+    const still = now && unanswered(now, session);
+    if (still && !open(still.entry) && store.takeBackable(reply)) await deps.takeBack(reply);
+  };
+  const finishAll = async (reply: string): Promise<void> => {
+    const message = store.message(reply);
+    for (const session of message ? store.farSessions(message.thread_id).keys() : []) {
+      try {
+        await finish(reply, session);
+      } catch (error) {
+        process.stderr.write(`Inbox: the take-back of ${reply} is finished later: ${error instanceof Error ? error.message : String(error)}\n`);
+      }
     }
   };
 
   const ask = async (message: InboxMessage): Promise<void> => {
     // Refused here anyway, in its own words.
     if (message.taken_back_at || !store.takeBackable(message.id)) return;
-    const asks = (machine: string) => deps.marks(machine).includes(TAKE_BACK_ASKS_MARK);
     const members = [...store.farSessions(message.thread_id)].filter(([session]) => store.isFor(message, session)).sort(([, a], [, b]) => Number(asks(b.machine)) - Number(asks(a.machine)));
     let olderAgreed = false;
     for (const [session, { machine, host }] of members) {
-      const wakeKey = wakeKeyOf({ reply: message.id, session });
-      const sentKeys = [wakeKey];
-      let n = 1;
-      for (; deps.held(`${wakeKey}:ask:${n}`) || deps.held(`${wakeKey}:back:${n}`); n++) sentKeys.push(`${wakeKey}:back:${n}`);
-      const now = nowOf(message, session);
-      if (now) sentKeys.push(`${wakeKey}:now:${now}`);
-      const sent = sentKeys.flatMap((key) => deps.held(key) ?? []);
+      const { wakeKey, n, sent } = sentOf(message, session);
       // Unlinked since: nobody there is asked, and nothing there is told.
       if (sent.length === 0 || deps.online(machine) === null) continue;
-      const one: TakingBack = { reply: message.id, session, n, asked: false, older: false };
       if (sent.every(neverLanded)) {
         const waiting = sent.filter((entry) => entry.state === "queued");
-        if (waiting.length > 0) keep([...taking, one]);
         if (waiting.filter((entry) => deps.cancel(entry.key)?.state === "cancelled").length === waiting.length) continue;
       }
       const away = () => new InboxError("cannot_take_back", `${deps.nameOf(machine) ?? "The other computer"} cannot be reached now.`);
-      if (!deps.online(machine)) throw away();
-      // What an older computer gave up it cannot hand its agent again: asked last, once nothing else refuses.
+      if (!deps.online(machine)) {
+        if (olderAgreed) continue;
+        throw away();
+      }
+      // What an older computer gave up it cannot hand its agent again: asked last, and after its yes nothing refuses.
       const older = !asks(machine);
       if (older && !store.takeBackable(message.id)) return;
-      const question: TakingBack = { ...one, asked: true, older };
-      keep([...taking.filter((t) => t.reply !== message.id || t.session !== session), question]);
-      const entry = await write(message, session, askKeyOf(question), { withdrawn: true, ask: true }, waitMs, { send_by: new Date(Date.now() + waitMs).toISOString() });
+      const entry = await question(message, session, `${wakeKey}:ask:${n}`);
       if (!entry) continue;
-      const answer = entry.state === "delivered" ? (entry.answer as { had?: unknown; by?: unknown } | null) : null;
-      if (answer?.had === true) {
-        if (older && olderAgreed) continue;
-        // It gave nothing up.
-        if (!older) keep(taking.filter((t) => t !== question));
-        throw new InboxError("agent_has_it", "The agent already has this message.", { by: answer.by === "handing" ? "handing" : "handed", session, host });
-      }
-      if (older && (answer || entry.left)) olderAgreed = true;
-      else if (!answer) throw away();
+      const answered = entry.state === "delivered";
+      if (older && (entry.left || answered) && !hadIt(entry)) olderAgreed = true;
+      if (olderAgreed || (answered && !hadIt(entry))) continue;
+      if (!answered) throw away();
+      throw new InboxError("agent_has_it", "The agent already has this message.", { by: (entry.answer as { by?: unknown }).by === "handing" ? "handing" : "handed", session, host });
     }
   };
 
-  const run = async (message: InboxMessage): Promise<() => void> => {
-    try {
-      await ask(message);
-    } catch (error) {
-      settle(message.id);
-      throw error;
-    }
-    return () => settle(message.id);
-  };
-
-  /**
-   * Before `message` is taken back here: every linked computer it went to gives it up, or this throws. Call what it
-   * answers once the take-back is written or refused here: refused, the reply goes to its agents again.
-   */
-  const before = async (message: InboxMessage): Promise<() => void> => {
-    // One at a time: a second press's yes could be undone by the first one's.
-    while (running.has(message.id)) {
-      await running.get(message.id)!.catch(() => {});
+  /** One at a time for a reply: a second press's yes could be undone by the first one's. */
+  const inTurn = async <T>(reply: string, work: () => Promise<T>): Promise<T> => {
+    while (running.has(reply)) {
+      await running.get(reply)!.catch(() => {});
       await Bun.sleep(0);
     }
-    const one = run(store.message(message.id) ?? message);
-    running.set(message.id, one);
+    const one = work();
+    running.set(reply, one);
     try {
       return await one;
     } finally {
-      running.delete(message.id);
+      running.delete(reply);
     }
   };
 
-  /**
-   * A take-back this Inbox ended in the middle of: its agents get the reply again. One an older computer gave up, or may
-   * have, goes back to the person (`takeBack`).
-   */
-  const atStart = async (takeBack: (message: InboxMessage) => Promise<unknown>): Promise<void> => {
-    for (const reply of new Set(taking.map((one) => one.reply))) {
+  return {
+    /**
+     * Before `message` is taken back here: every linked computer it went to gives it up, or this throws. Call what it
+     * answers when the take-back is refused here after all: the reply then goes to its agents again.
+     */
+    before: (message: InboxMessage): Promise<() => void> =>
+      inTurn(message.id, async () => {
+        try {
+          await ask(store.message(message.id) ?? message);
+        } catch (error) {
+          await finishAll(message.id);
+          throw error;
+        }
+        return () => void inTurn(message.id, () => finishAll(message.id));
+      }),
+
+    /** Before the links open: a question that never left is not sent any more, nobody waits for its answer. */
+    atStart: (): void => {
+      for (const machine of deps.linked()) for (const entry of deps.heldFor(machine)) if (/^far-wake:.*:ask:\d+$/.test(entry.key)) deps.cancel(entry.key);
+    },
+
+    /** `machine` is there: a take-back that ended in the middle is finished, one way, once (the same key). */
+    ready: async (machine: string): Promise<void> => {
+      const replies = new Set(deps.heldFor(machine).flatMap((e) => (e.route === FAR_WAKE_ROUTE && (e.body.ask === true || e.state === "cancelled") && typeof e.body.reply_id === "string" ? [e.body.reply_id] : [])));
+      for (const reply of replies) await inTurn(reply, () => finishAll(reply));
+    },
+
+    /** An older computer gave it up and it can't be taken back here: no agent gets it. */
+    givenUp: (reply: string, session: string): boolean => {
+      if (!deps.held(`${wakeKeyOf(reply, session)}:ask:1`)) return false;
       const message = store.message(reply);
-      const gone = taking.some((one) => {
-        const asked = one.reply === reply && one.older ? deps.held(askKeyOf(one)) : null;
-        return !!asked?.left && (asked.answer as { had?: unknown } | null)?.had !== true;
-      });
-      try {
-        if (message && gone && !message.taken_back_at && store.takeBackable(reply)) await takeBack(message);
-      } catch (error) {
-        process.stderr.write(`Inbox: ${reply} was not taken back at the start: ${error instanceof Error ? error.message : String(error)}\n`);
-      }
-      settle(reply);
-    }
+      const machine = message && store.farSessions(message.thread_id).get(session)?.machine;
+      const asked = machine ? unanswered(message, session) : null;
+      return !!asked && !open(asked.entry) && !asks(machine!) && !store.takeBackable(reply);
+    },
   };
-
-  return { before, atStart };
 }
