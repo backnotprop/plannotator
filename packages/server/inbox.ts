@@ -2662,11 +2662,12 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
   const computerGone = (session: string) => linkedIds !== null && store.sessionComputerGone(session, linkedIds);
   /** Whether a reply was sent to its session's computer: null for one that never left, or that it refused. */
   const wentThere = (id: string, session: string): "took" | "maybe" | null => {
-    const wake = machines?.heldWrite(farWakeKey(id, session));
+    // Before the links are read, `machines` is not made yet: a start asks this for every waiting reply.
+    const wake = linkedIds === null ? null : machines.heldWrite(farWakeKey(id, session));
     return !wake?.left || wake.state === "refused" ? null : wake.state === "delivered" ? "took" : "maybe";
   };
   /** Sent to a computer that was unlinked before it answered: sent nowhere again, linked again or not, so its line promises no turn. */
-  const maybeThere = (id: string, session: string) => wentThere(id, session) === "maybe" && (computerGone(session) || machines?.heldWrite(farWakeKey(id, session))?.state === "dropped");
+  const maybeThere = (id: string, session: string) => wentThere(id, session) === "maybe" && (computerGone(session) || machines.heldWrite(farWakeKey(id, session))?.state === "dropped");
   /** Codex here not knowing a thread says nothing of one on a linked computer. */
   const codexStatus = (session: string) => {
     const status = codexWake.status(session);
