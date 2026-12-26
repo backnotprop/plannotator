@@ -1732,7 +1732,7 @@ export class InboxLink {
   /** The last poll's `continues`, named again in an acknowledgement (an item taken for one of them is recorded there). */
   private lastContinues: readonly string[] = []
   /** Claimed by another process, watched until delivered or reported. */
-  private elsewhere = new Map<string, { command: InboxReplyCommand; since: number; missingSince?: number }>()
+  private elsewhere = new Map<string, { command: InboxReplyCommand; since: number; missingSince?: number; unreadable?: true }>()
   /** The reply whose turn this process is submitting, kept alive in its claim. */
   private submitting: string | null = null
   /**
@@ -2673,12 +2673,17 @@ export class InboxLink {
   /**
    * A Send now whose process was killed, or ended, before Claude read it. The conversation has it whole: Claude is
    * pointed at it. It does not on two looks, and that process is gone: the reply waits here again and goes in whole.
-   * False when either can't be told (the conversation can't be read, too): the person decides then.
+   * False when either can't be told (the conversation can't be read twice in a row, too): the person decides then.
    */
-  private async leftBehind(id: string, entry: { command: InboxReplyCommand; missingSince?: number }, now: number): Promise<boolean> {
+  private async leftBehind(id: string, entry: { command: InboxReplyCommand; missingSince?: number; unreadable?: true }, now: number): Promise<boolean> {
     const read = async () => [...(await this.host.requestTexts!()), ...(await this.host.messages()).filter((row) => row.role === 'user').map((row) => row.text)]
     const rows = this.host.requestTexts ? await within(this.host, INBOX_CONVERSATION_TIMEOUT_MS, read()).catch(() => null) : null
-    if (!rows) return false
+    if (!rows) {
+      if (entry.unreadable) return false
+      entry.unreadable = true
+      return true
+    }
+    entry.unreadable = undefined
     if (rows.some((text) => namesReply(text, id) && !text.includes(INBOX_OWN_WORDS_NOTE_LEAD))) {
       this.elsewhere.delete(id)
       this.settled.add(id)

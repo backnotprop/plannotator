@@ -1115,8 +1115,8 @@ describe('Claude Code ↔ Plannotator Inbox (real Inbox, real processes)', () =>
       writeFileSync(join(claim, 'alive'), String(Date.now() - 120_000))
       const resumed = await open(w, id)
       let looks = 0
-      // Its saved rows come in late: the first look finds none.
-      resumed.host.requestTexts = async () => (saved === null ? Promise.reject(new Error('busy')) : looks++ ? conversation : [])
+      // The first look fails, and its saved rows come in late: the second finds none.
+      resumed.host.requestTexts = async () => (saved === null || looks++ === 0 ? Promise.reject(new Error('busy')) : looks > 2 ? conversation : [])
       const delivery = async () => (await thread(w, asked.thread_id)).messages.find((m) => m.id === replyId)?.delivery
       const whole = () => resumed.turns.filter((turn) => turn.text.includes(replyId) && turn.text.includes('Use tea.'))
       const left = !gone || saved === null
