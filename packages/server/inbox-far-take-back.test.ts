@@ -26,8 +26,8 @@ let thereId = "";
 let thread = "";
 let root = "";
 let link: () => Promise<void>;
-/** Between the two: `down` answers nothing; `deaf` lets a take-back's question in and no answer out; `one` goes down behind the first wake. */
-let line: "up" | "down" | "deaf" | "one" = "up";
+/** Between the two: `down` answers nothing; `deaf` lets a take-back's question in and no answer out; `lost` and `unanswered` go down with the first wake, not let in or its answer not out. */
+let line: "up" | "down" | "deaf" | "lost" | "unanswered" = "up";
 
 const at = (s: InboxServer) => `http://127.0.0.1:${s.port}`;
 const post = async (s: InboxServer, path: string, body: object) => {
@@ -60,9 +60,16 @@ beforeAll(async () => {
     fetch: async (req) => {
       if (line === "down") return new Response(null, { status: 502 });
       const url = new URL(req.url);
+      if (line === "lost" && url.pathname.endsWith("/far-wake")) {
+        line = "down";
+        return new Response(null, { status: 502 });
+      }
       const body = req.method === "GET" ? undefined : await req.text();
       const answer = await fetch(`${at(there)}${url.pathname}${url.search}`, { method: req.method, headers: req.headers, body, signal: req.signal, decompress: false });
-      if (line === "one" && url.pathname.endsWith("/far-wake")) line = "down";
+      if (line === "unanswered" && url.pathname.endsWith("/far-wake")) {
+        line = "down";
+        return new Response(null, { status: 502 });
+      }
       if (line === "deaf" && body?.includes('"withdrawn":true')) return new Response(null, { status: 502 });
       return answer;
     },
@@ -179,40 +186,47 @@ for (const waits of ["a reply on its way back", "a reply that never left"]) {
   }, 60_000);
 }
 
-test("unlinked with one reply waiting and a correction written meanwhile: linked again, the agent's connection is handed both in one answer, in order", async () => {
-  await event({ type: "given_back" });
-  line = "down";
-  await reply("Finds nobody there either.");
-  await waitFor("away", async () => (await stateThere()) !== "online");
-  const old = await reply("Yes, delete it.");
-  expect((await post(here, `/api/inbox/machines/${thereId}/unlink`, {})).status).toBe(200);
-  const newer = await reply("Stop, do not.");
-  line = "one";
-  let handed: string[] = [];
-  let looking = true;
-  // As a connection that waits for its next words: the first answer that has either is what its agent acts on.
-  const agent = (async () => {
-    while (looking && handed.length === 0) handed = ((await bridge("poll", { waitMs: 1_000, tags: true })).commands as Json[]).map((c) => c.id as string).filter((id) => id === old || id === newer);
-  })();
-  const linked = link();
-  try {
-    // The old words are there, and the line went before the correction.
-    await waitFor("the line went", () => line === "down");
-    await Bun.sleep(1_500);
-    expect(handed).toEqual([]);
-    line = "up";
-    await waitFor("handed", () => handed.length > 0);
-  } finally {
-    line = "up";
-    looking = false;
-    await Promise.all([agent, linked]);
-  }
-  expect(handed).toEqual([old, newer]);
-  for (const id of handed) await event({ type: "delivered", id });
-  await waitFor("told", () => !!here.store.message(old)?.delivery && !!here.store.message(newer)?.delivery);
-  await Bun.sleep(500);
-  expect((await asks()).filter((id) => id === old || id === newer)).toEqual([]);
-}, 60_000);
+for (const [cut, name] of [["lost", "before the wake got there"], ["unanswered", "after it got there, before its answer"]] as const) {
+  test(`a correction written while unlinked, the line gone ${name}, unlinked again: linked again, the agent is handed the old words and the correction together, once`, async () => {
+    await event({ type: "given_back" });
+    line = "down";
+    await reply("Finds nobody there either.");
+    await waitFor("away", async () => (await stateThere()) !== "online");
+    const old = await reply("Yes, delete it.");
+    const unlink = async () => expect((await post(here, `/api/inbox/machines/${thereId}/unlink`, {})).status).toBe(200);
+    await unlink();
+    const newer = await reply("Stop, do not.");
+    // What the agent's connection is handed, answer by answer, as it waits for its next words the whole time.
+    const handed: string[][] = [];
+    let looking = true;
+    const agent = (async () => {
+      while (looking) {
+        const got = ((await bridge("poll", { waitMs: 500, tags: true })).commands as Json[]).map((c) => c.id as string).filter((id) => id === old || id === newer);
+        if (got.length > 0) handed.push(got);
+        for (const id of got) await event({ type: "delivered", id });
+        if (got.length === 0) await event({ type: "given_back" });
+      }
+    })();
+    try {
+      line = cut;
+      const first = link().catch(() => {});
+      await waitFor("the line went", () => line === "down");
+      await Bun.sleep(1_000);
+      expect(handed).toEqual(cut === "lost" ? [] : [[old, newer]]);
+      await unlink();
+      line = "up";
+      await first;
+      await link();
+      await waitFor("handed", () => handed.length > 0);
+      await Bun.sleep(1_500);
+    } finally {
+      line = "up";
+      looking = false;
+      await agent;
+    }
+    expect(handed).toEqual([[old, newer]]);
+  }, 90_000);
+}
 
 /** This Inbox alone, its outbox played by hand: what a start finds when the one before it ended while the other computer was asked. */
 function ended(ask: Partial<OutboxEntry> | null, wakeEntry: Partial<OutboxEntry> = {}, marks = [TAKE_BACK_ASKS_MARK, WAKES_TOGETHER_MARK]) {
@@ -226,10 +240,10 @@ function ended(ask: Partial<OutboxEntry> | null, wakeEntry: Partial<OutboxEntry>
   const wake = `far-wake:${reply.id}:${SESSION}`;
   const held = new Map<string, OutboxEntry>();
   const put = (key: string, body: Record<string, unknown>, more: Partial<OutboxEntry>) =>
-    held.set(key, { key, machine, route: "far-wake", body: { reply_id: reply.id, ...body }, state: "delivered", left: true, answer: { kept: true }, ...more } as OutboxEntry).get(key)!;
+    held.set(key, { key, machine, route: "far-wake", n: held.size + 1, body: { reply_id: reply.id, ...body }, state: "delivered", left: true, answer: { kept: true }, ...more } as OutboxEntry).get(key)!;
   put(wake, {}, wakeEntry);
   if (ask) put(`${wake}:ask:1`, { ask: true }, ask);
-  const sent: { key: unknown; follows?: string; again?: boolean; behind?: unknown }[] = [];
+  const sent: { key: unknown; follows?: string; again?: boolean; earlier?: string[] }[] = [];
   const start = () =>
     createFarTakeBack({
       store,
@@ -239,10 +253,13 @@ function ended(ask: Partial<OutboxEntry> | null, wakeEntry: Partial<OutboxEntry>
       hold: async (_machine, _route, body, _thread, _wait, own) => {
         const key = String(body.idempotency_key);
         if (held.has(key) && !own.again) return held.get(key)!;
-        sent.push({ key, ...own, ...(body.behind ? { behind: body.behind } : {}) });
+        sent.push({ key, ...own, ...(body.earlier ? { earlier: (body.earlier as { key: string }[]).map((e) => e.key) } : {}) });
         return put(key, body, { state: "queued", left: false, answer: null });
       },
-      held: (key) => held.get(key) ?? null,
+      held: (key) => {
+        const carrier = [...held.values()].findLast((e) => (e.body.earlier as { key: string }[] | undefined)?.some((one) => one.key === key));
+        return carrier ? { ...carrier, key } : (held.get(key) ?? null);
+      },
       allHeld: () => [...held.values()],
       cancel: (key) => {
         const one = held.get(key);
@@ -313,7 +330,19 @@ test("linked again: a reply goes only with every newer one of its thread, those 
   const w = both();
   w.start().relinked(w.machine);
   w.start().relinked(w.machine);
-  expect(w.sent).toEqual([{ key: w.wake, again: true, behind: w.newer.id }, { key: w.key }]);
+  expect(w.sent).toEqual([{ key: w.key, earlier: [w.wake] }]);
+  // Dropped again, landed or not: the same wake with both goes again, for as long as that computer knows what it was given.
+  w.put(w.key, { earlier: [{ key: w.wake }] }, { ...dropped, left: true, settled_at: new Date().toISOString() });
+  w.start().relinked(w.machine);
+  expect(w.sent.slice(1)).toEqual([{ key: w.key, again: true, earlier: [w.wake] }]);
+  w.put(w.key, { earlier: [{ key: w.wake }] }, { ...dropped, left: true, settled_at: new Date(Date.now() - 8 * 24 * 60 * 60_000).toISOString() });
+  w.start().relinked(w.machine);
+  expect(w.sent).toHaveLength(2);
+  // The correction taken back since: the old words go on their own.
+  w.put(w.key, { earlier: [{ key: w.wake }] }, { ...dropped, left: true, settled_at: new Date().toISOString() });
+  w.store.takeBack(w.newer.id);
+  w.start().relinked(w.machine);
+  expect(w.sent.slice(2)).toEqual([{ key: w.wake, again: true }]);
   const old = both([]);
   old.start().relinked(old.machine);
   expect(old.sent).toEqual([{ key: old.key }]);

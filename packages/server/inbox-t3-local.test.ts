@@ -145,23 +145,15 @@ test("a linked computer's reply missing from T3's state is looked for again by i
   expect(timers.mock.calls.some(([, ms]) => ms! >= 5 * 60_000 && ms! < 5 * 60_000 + 1_000)).toBe(true);
 });
 
-test("a linked computer's reply kept back for a newer one goes into the T3 thread only once that one is here, and first", async () => {
+test("a linked computer's older reply that comes with the newest one goes into the T3 thread first, each once", async () => {
   const w = world();
   const farWakes = createInboxFarWakes({ dataDir: w.dataDir });
   const far = farWakeStore(w.store, farWakes, () => {});
   const msg = (n: number) => `msg_01JZ${"0".repeat(20)}0${n}`;
-  const receive = (n: number, more: object = {}) =>
-    farWakes.receive(
-      `ibx_01JZ${"0".repeat(20)}S1`,
-      { reply_id: msg(n), thread_id: msg(1), session: CLAUDE_T3, host: "t3", command: { type: "reply", id: msg(n), thread_id: msg(1), reply_to: msg(1), subject: "Retry queue", body: `Words ${n}.`, url: "http://studio/" }, ...more },
-      () => "http://laptop/#thread",
-    );
-  const wake = createInboxT3Wake({ store: far.store, dataDir: w.dataDir, commandOf: (item, session) => far.commandOf(item, session)!, local: w.local(), now: () => w.clock.now, log: () => {} });
+  const item = (n: number) => ({ reply_id: msg(n), command: { type: "reply", id: msg(n), thread_id: msg(1), reply_to: msg(1), subject: "Retry queue", body: `Words ${n}.`, url: "http://studio/" } });
+  const wake = createInboxT3Wake({ store: far.store, dataDir: w.dataDir, commandOf: (one, session) => far.commandOf(one, session)!, local: w.local(), now: () => w.clock.now, log: () => {} });
   cleanup.push(() => wake.stop());
-  receive(2, { behind: msg(3) });
-  await wake.sweep();
-  expect(w.turnsOf(CLAUDE_T3)).toEqual([]);
-  receive(3);
+  farWakes.receive(`ibx_01JZ${"0".repeat(20)}S1`, { ...item(3), thread_id: msg(1), session: CLAUDE_T3, host: "t3", earlier: [item(2)] }, () => "http://laptop/#thread");
   for (let n = 0; n < 4; n++) {
     await wake.sweep();
     w.clock.now += 1_500;

@@ -35,7 +35,8 @@ export interface FarTakeBackDeps {
   waitMs?: number;
 }
 
-const neverLanded = (entry: OutboxEntry) => entry.state === "refused" || (!entry.left && (entry.state === "cancelled" || entry.state === "queued"));
+/** Surely not there. One that carries older replies is not called back from the queue: they would go with it. */
+const neverLanded = (entry: OutboxEntry) => entry.state === "refused" || (!entry.left && (entry.state === "cancelled" || (entry.state === "queued" && !entry.body.earlier)));
 
 export function createFarTakeBack(deps: FarTakeBackDeps) {
   const { store } = deps;
@@ -73,27 +74,32 @@ export function createFarTakeBack(deps: FarTakeBackDeps) {
   const wayBack = (message: InboxMessage, session: string, relinked: boolean): Way | null => {
     const { wakeKey, n, sent } = sentOf(message, session);
     const askKey = `${wakeKey}:ask:${n - 1}`;
-    const back = `${wakeKey}:back:${n - 1}`;
     const lastAsk = n > 1 ? deps.held(askKey) : null;
-    const last = sent.findLast((e) => !e.key.startsWith(`${wakeKey}:now:`));
+    const since = lastAsk ? sent.filter((e) => e.n > lastAsk.n) : sent;
     if (relinked) {
       // Its agent may have taken it while unlinked, and that computer forgets a delivered wake after this long.
       const gaveUp = lastAsk?.state === "delivered" && (lastAsk.answer as { had?: unknown } | null)?.had !== true;
-      const maybeThere = gaveUp ? last?.key === back && last.left : sent.some((e) => e.left);
       const settled = Math.max(...[...sent, ...(lastAsk ? [lastAsk] : [])].map((e) => (e.settled_at ? Date.parse(e.settled_at) : 0)));
-      if (maybeThere && Date.now() - settled > DELIVERED_KEPT_MS) return null;
+      if ((gaveUp ? since : sent).some((e) => e.left) && Date.now() - settled > DELIVERED_KEPT_MS) return null;
       // Never sent: as long as a sent one's entry would still be here to say so.
       if (sent.length === 0 && n === 1) return Date.now() - Date.parse(message.created_at) < OUTBOX_KEEP_SETTLED_MS ? { key: wakeKey, own: {} } : null;
     }
-    const asked = n > 1 && !deps.held(back) ? (deps.cancel(askKey) ?? lastAsk) : null;
-    if (asked && !neverLanded(asked)) return (asked.answer as { had?: unknown } | null)?.had === true ? null : { key: back, own: { follows: askKey } };
+    const asked = lastAsk && since.length === 0 ? (deps.cancel(askKey) ?? lastAsk) : null;
+    if (asked && !neverLanded(asked)) return (asked.answer as { had?: unknown } | null)?.had === true ? null : { key: `${wakeKey}:back:${n - 1}`, own: { follows: askKey } };
     if (sent.some((e) => e.state === "cancelled") && sent.every((e) => e.state !== "queued" && neverLanded(e))) return { key: `${wakeKey}:back:${n}`, own: {} };
-    return relinked && last?.unlinked && (last.key !== wakeKey || !last.left) ? { key: last.key, own: { again: true } } : null;
+    const last = sent.findLast((e) => !e.key.startsWith(`${wakeKey}:now:`));
+    // A plain wake that left is not sent again: it may be in the agent's own queue there.
+    return relinked && last?.unlinked && (last.key !== wakeKey || !last.left || last.body.earlier) ? { key: last.key, own: { again: true } } : null;
   };
 
-  const sendBack = (message: InboxMessage, session: string, way: Way, behind?: string): void => {
-    const body = { replaces: true, restores: true, ...(message.sent_again_to === session ? {} : { written_at: message.created_at }), ...(behind ? { behind } : {}) };
-    void write(message, session, way.key, { ...body, command: deps.commandFor(message, session, !!tagOf(message, session)?.deliver_now_at) }, 0, way.own);
+  const wakeOf = (message: InboxMessage, session: string) => ({
+    ...(message.sent_again_to === session ? {} : { written_at: message.created_at }),
+    command: deps.commandFor(message, session, !!tagOf(message, session)?.deliver_now_at),
+  });
+
+  const sendBack = (message: InboxMessage, session: string, way: Way, earlier: readonly InboxMessage[] = []): void => {
+    const older = earlier.map((one) => ({ reply_id: one.id, key: farWakeKey(one.id, session), ...wakeOf(one, session) }));
+    void write(message, session, way.key, { replaces: true, restores: true, ...wakeOf(message, session), ...(older.length > 0 ? { earlier: older } : {}) }, 0, way.own);
   };
 
   const orLater = (reply: string, send: () => void): void => {
@@ -177,9 +183,9 @@ export function createFarTakeBack(deps: FarTakeBackDeps) {
 
     /**
      * `machine` is linked again: what its agents are still owed goes to them, what the unlink dropped and what was
-     * written since alike. A reply goes only with every newer one of its thread, and that computer hands them together
-     * (`behind`), so the old words never arrive without the ones that change them. A computer without the mark gets the
-     * newest alone.
+     * written since alike. A reply goes only with every newer one of its thread, in that one's own wake (`earlier`), so
+     * the old words never arrive without the ones that change them. A computer without the mark, or a wake too big to
+     * hold, gets the newest alone.
      */
     relinked: (machine: string): void => {
       const together = deps.marks(machine)?.includes(WAKES_TOGETHER_MARK) === true;
@@ -194,8 +200,17 @@ export function createFarTakeBack(deps: FarTakeBackDeps) {
             if (!way) break;
             going.unshift({ message, way });
           }
-          const newest = going.at(-1)?.message.id;
-          for (const { message, way } of together ? going : going.slice(-1)) orLater(message.id, () => sendBack(message, session, way, message.id === newest ? undefined : newest));
+          const newest = going.pop();
+          if (!newest) continue;
+          const { message, way } = newest;
+          orLater(message.id, () => {
+            if (!together || going.length === 0) return sendBack(message, session, way);
+            try {
+              sendBack(message, session, way, going.map((one) => one.message));
+            } catch {
+              sendBack(message, session, way);
+            }
+          });
         }
       }
     },

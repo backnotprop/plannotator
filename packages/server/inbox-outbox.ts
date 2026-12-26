@@ -184,6 +184,9 @@ export function outboxMayHaveApplied(entry: OutboxEntry): boolean {
 /** Whether it ended without a sign that it landed: only its maker sends it again. */
 export const outboxGivenUp = (entry: OutboxEntry): boolean => entry.state === "refused" || entry.state === "parked" || entry.state === "dropped";
 
+/** The keys of the older replies a far wake takes with it (inbox-far-take-back.ts). */
+const carriedKeys = (entry: OutboxEntry): string[] => (Array.isArray(entry.body.earlier) ? entry.body.earlier.map((one: { key: string }) => one.key) : []);
+
 /** What one try got back: the owner's status and JSON body, or `null` when the machine could not be reached. */
 export type OutboxAnswer = { status: number; body: unknown } | null;
 
@@ -706,6 +709,8 @@ export class InboxOutbox {
   private readonly dir: string;
   private readonly entries = new Map<string, OutboxEntry>();
   private readonly files = new Map<string, JsonLines<OutboxEntry>>();
+  /** The write that last took another one with it, by that one's key. */
+  private readonly carriers = new Map<string, string>();
   private readonly draining = new Map<string, Promise<DrainResult>>();
   private readonly again = new Set<string>();
   private readonly listeners = new Set<(change: OutboxChange) => void>();
@@ -728,7 +733,7 @@ export class InboxOutbox {
       const machine = name.slice(0, -".jsonl".length);
       if (!MACHINE_FILE.test(machine)) continue;
       for (const line of this.file(machine).read()) {
-        if (isEntry(line) && line.machine === machine) this.entries.set(line.key, line);
+        if (isEntry(line) && line.machine === machine) this.keep(line);
       }
     }
     this.compact();
@@ -754,7 +759,7 @@ export class InboxOutbox {
       this.dirMade = true;
     }
     this.file(entry.machine).append(entry);
-    this.entries.set(entry.key, entry);
+    this.keep(entry);
     for (const listener of this.listeners) listener({ machine: entry.machine, entry });
     if (!pending(entry)) {
       for (const wake of this.waiters.get(entry.key) ?? []) wake();
@@ -768,8 +773,16 @@ export class InboxOutbox {
     return () => this.listeners.delete(listener);
   }
 
+  /** A write another one took with it (`earlier`) since its own last try reads as that one. */
   get(key: string): OutboxEntry | null {
-    return this.entries.get(key) ?? null;
+    const own = this.entries.get(key) ?? null;
+    const carrier = this.entries.get(this.carriers.get(key) ?? "");
+    return carrier && carriedKeys(carrier).includes(key) && !(own && own.n > carrier.n) ? { ...carrier, key } : own;
+  }
+
+  private keep(entry: OutboxEntry): void {
+    this.entries.set(entry.key, entry);
+    for (const key of carriedKeys(entry)) this.carriers.set(key, entry.key);
   }
 
   /** A held answer's files so far sent there (inbox-outbox-files.ts), saved before the next request leaves. */

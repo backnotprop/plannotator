@@ -5031,8 +5031,8 @@ export const INBOX_DRAFT_PASTED_LEAD_MAX = 2;
  * refused (`annotation_changed`) when the comment changed since. A window compares by itself first for one without it.
  * `take-back-asks`: asked whether a reply can be taken back from its agent there, it answers by its connections' claims
  * too, and hands the reply to that agent again when it was not taken back after all (server inbox-far-take-back.ts).
- * `wakes-together`: it keeps a reply that names a newer one (`behind` on `far-wake`) back until that one is there, so an
- * agent is never handed the old words alone (server inbox-far-wakes.ts).
+ * `wakes-together`: it takes the older replies that wait with the newest one's wake (`earlier` on `far-wake`), in one
+ * write, so an agent is never handed the old words alone (server inbox-far-wakes.ts).
  * `project-writes`: its projects take Rename…, Combine, a picture and Delete from a linked machine's window
  * (`projects/:id/name`, `combine`, `picture`, `delete`), so that window offers them on its projects.
  * `command-by`: it records who made a change by command (`by`: an agent, or `terminal` when that cannot be told) on a
