@@ -6,6 +6,8 @@
  * say what the agent waits on and for how long, on Studio and on Laptop alike; the command exits and the
  * line goes from both windows by itself. A Codex thread of Laptop's own says the same on Studio. A Claude Code thread (the fake `claude`) is a plain row of the list: its turn's
  * background work comes through the Stop hook its own settings file names, run here as Claude Code runs it.
+ * Then the switch: a linked computer's rows follow this window's Inbox, whatever the other one's is set to, both ways,
+ * and with PLANNOTATOR_E2E_OLDER_BINARY naming a release from before the switch (0.29.56) as the other computer.
  *
  * Pictures (taken before each check, so a build without the line still leaves its pictures): desktop and phone, in
  * PLANNOTATOR_WAITING_ON_SHOTS or .local/test-results/waiting-on/. Made-up projects only. Build the binary first.
@@ -25,6 +27,7 @@ import { markTourDecided } from '../helpers/tour-decided';
 const repo = resolve(__dirname, '../..');
 const binary = resolve(process.env.PLANNOTATOR_E2E_BINARY ?? join(repo, '.local/plannotator'));
 const shots = resolve(process.env.PLANNOTATOR_WAITING_ON_SHOTS ?? join(repo, '.local/test-results/waiting-on'));
+const older = process.env.PLANNOTATOR_E2E_OLDER_BINARY ? resolve(process.env.PLANNOTATOR_E2E_OLDER_BINARY) : null;
 const CLOSED = 'http://127.0.0.1:9';
 const CHAT_SESSION = 'ses-studio-release';
 const WAITING = /^Waiting on bun run test:e2e --shard 2( · \d+ min)?$/;
@@ -33,6 +36,7 @@ interface Machine {
   name: string;
   root: string;
   dataDir: string;
+  binary: string;
   env: Record<string, string>;
   id: string;
   url: string;
@@ -42,6 +46,7 @@ let studio: Machine;
 let laptop: Machine;
 let codex: FakeCodexLaunch;
 let laptopCodex: FakeCodexLaunch;
+let miniCodex: FakeCodexLaunch | undefined;
 let claude: FakeClaude;
 let context: BrowserContext;
 const errors: string[] = [];
@@ -52,7 +57,7 @@ let plain = '';
 /** Laptop's own Codex thread, seen on Studio: the other way round. */
 let far = '';
 
-function machine(name: string): Machine & { claude: FakeClaude } {
+function machine(name: string, runs = binary): Machine & { claude: FakeClaude } {
   const root = inboxScratch(`plannotator-waiting-on-${name.toLowerCase()}-`);
   const bin = join(root, 'bin');
   const dataDir = join(root, 'data');
@@ -73,6 +78,7 @@ function machine(name: string): Machine & { claude: FakeClaude } {
     name,
     root,
     dataDir,
+    binary: runs,
     id: '',
     url: '',
     env: {
@@ -102,7 +108,7 @@ function machine(name: string): Machine & { claude: FakeClaude } {
 }
 
 const cli = (m: Machine, ...args: string[]) => {
-  const run = spawnSync(binary, ['inbox', ...args], { env: m.env, cwd: m.root, encoding: 'utf8', timeout: 60_000 });
+  const run = spawnSync(m.binary, ['inbox', ...args], { env: m.env, cwd: m.root, encoding: 'utf8', timeout: 60_000 });
   return { status: run.status ?? -1, out: run.stdout ?? '', err: run.stderr ?? '' };
 };
 const base = (m: Machine) => `http://127.0.0.1:${(JSON.parse(readFileSync(join(m.dataDir, 'inbox', 'inbox.json'), 'utf8')) as { port: number }).port}`;
@@ -114,6 +120,13 @@ async function start(m: Machine): Promise<void> {
   expect(run.status, run.err).toBe(0);
   m.url = run.out.trim();
   await expect.poll(async () => (m.id = (await read<{ inbox_id: string }>(m, '/api/inbox/health').catch(() => ({ inbox_id: '' }))).inbox_id), { timeout: 15_000 }).not.toBe('');
+}
+
+function link(from: Machine, to: Machine): void {
+  const offered = cli(to, 'link', '--offer');
+  expect(offered.status, offered.err).toBe(0);
+  const linked = cli(from, 'link', offered.out.trim(), '--address', base(to), '--back', base(from));
+  expect(linked.status, linked.err).toBe(0);
 }
 
 /** An agent writes a new thread (its `send_message`), on Studio unless said. */
@@ -178,10 +191,7 @@ test.beforeAll(async ({ browser }: { browser: Browser }) => {
   laptopCodex = installFakeCodexLaunch(join(laptop.root, 'codex'), { turnMs: 800 });
   await start(studio);
   await start(laptop);
-  const offered = cli(laptop, 'link', '--offer');
-  expect(offered.status, offered.err).toBe(0);
-  const linked = cli(studio, 'link', offered.out.trim(), '--address', base(laptop), '--back', base(studio));
-  expect(linked.status, linked.err).toBe(0);
+  link(studio, laptop);
   for (const m of [studio, laptop]) await fetch(`${base(m)}/api/inbox/settings`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ notifications: { dismissed: true } }) });
   await expect
     .poll(async () => (await read<{ machines: { id: string; marks?: string[] }[] }>(laptop, '/api/inbox/machines')).machines.find((m) => m.id === studio.id)?.marks?.includes('coordinators') ?? false, { timeout: 30_000 })
@@ -207,7 +217,7 @@ test.afterAll(async () => {
   try {
     await context?.close();
     claude?.stopAll();
-    for (const fake of [codex, laptopCodex]) for (const s of fake?.starts() ?? []) if (fake.alive(s.pid)) process.kill(s.pid, 'SIGKILL'); // inbox-guard: own child (the fake codex)
+    for (const fake of [codex, laptopCodex, miniCodex]) for (const s of fake?.starts() ?? []) if (fake.alive(s.pid)) process.kill(s.pid, 'SIGKILL'); // inbox-guard: own child (the fake codex)
   } finally {
     await removeInboxScratch();
   }
@@ -279,5 +289,64 @@ test("its turn over with the e2e run still going: the rows and the coordinator's
   await expect.poll(async () => (await rowOf(worker, laptop))?.waiting_on ?? null, { timeout: 20_000 }).toBeNull();
   await shot(laptopPanel, '06-laptop-run-done');
   await phone.close();
+  expect(errors).toEqual([]);
+});
+
+const look = async (m: Machine, rows: string[]) => expect((await fetch(`${base(m)}/api/inbox/settings`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ rows, notifications: { dismissed: true } }) })).ok).toBe(true);
+const DOING = /Working|Waiting on/;
+
+/** `viewer`'s window with a waiting and a working thread of `home`'s: off by default, on with its own switch, never by `home`'s. */
+async function followsViewer(viewer: Machine, home: Machine, fake: FakeCodexLaunch, project: string, homeHasSwitch = true): Promise<void> {
+  const launch = async (body: string, name: string) => (await press('/api/inbox/messages', { to: { launch: { agent: 'codex', project_id: project } }, body, idempotency_key: `follows-${name}`, thread_name: name }, home)).thread_id as string;
+  await look(viewer, ['smallNames']);
+  if (homeHasSwitch) await look(home, ['smallNames', 'agentDoing']);
+  fake.set({ turnMs: 800, backgroundDone: false });
+  const waits = await launch('Run the e2e suite. BACKGROUND', `${home.name} waits`);
+  await expect.poll(async () => (await rowOf(waits, viewer))?.waiting_on?.what ?? null, { timeout: 30_000 }).toBe('bun run test:e2e --shard 2');
+  fake.set({ turnMs: 600_000, backgroundDone: false });
+  const works = await launch('Write the release notes.', `${home.name} works`);
+  await expect.poll(async () => (await rowOf(works, viewer))?.run ?? null, { timeout: 30_000 }).toBe('working');
+
+  const page = await context.newPage();
+  page.on('pageerror', (error) => errors.push(error.message));
+  await page.goto(viewer.url);
+  for (const id of [waits, works]) {
+    await expect(listRow(page, id)).toBeVisible({ timeout: 30_000 });
+    await expect(listRow(page, id)).not.toContainText(DOING);
+  }
+  await page.screenshot({ path: join(shots, `07-${viewer.name}-sees-${home.name}-off.png`) });
+  if (homeHasSwitch) await look(home, ['smallNames']);
+  await look(viewer, ['smallNames', 'agentDoing']);
+  await expect(listRow(page, waits)).toContainText('Waiting on bun run test:e2e --shard 2');
+  await expect(listRow(page, works)).toContainText('Working');
+  await page.screenshot({ path: join(shots, `08-${viewer.name}-sees-${home.name}-on.png`) });
+  await look(viewer, ['smallNames']);
+  for (const id of [waits, works]) await expect(listRow(page, id)).not.toContainText(DOING);
+  await page.close();
+  expect(errors).toEqual([]);
+}
+
+test("a linked computer's rows follow this window's switch, whatever the other's is, both ways", async () => {
+  test.setTimeout(180_000);
+  await followsViewer(studio, laptop, laptopCodex, (await rowOf(far, laptop))!.project.id);
+  await followsViewer(laptop, studio, codex, (await rowOf(chat))!.project.id);
+});
+
+test('an older Inbox on the other computer: its rows follow this window too, and its own window still draws both computers', async () => {
+  test.skip(older === null, 'needs PLANNOTATOR_E2E_OLDER_BINARY, a release from before the switch (v0.29.56)');
+  test.setTimeout(180_000);
+  const mini = machine('Mini', older!);
+  writeFileSync(join(mini.dataDir, 'config.json'), JSON.stringify({ inboxRows: ['smallNames'], inboxLaunch: { enabled: true, fullPermissions: false } }));
+  miniCodex = installFakeCodexLaunch(join(mini.root, 'codex'), { turnMs: 800 });
+  await start(mini);
+  link(studio, mini);
+  const own = await say('ses-mini', 'Tern', 'Set up.', mini, scratchProject(join(mini.root, 'src'), 'tern'));
+  await expect.poll(async () => (await rowOf(own, mini))?.project?.id ?? null, { timeout: 15_000 }).not.toBeNull();
+  await followsViewer(studio, mini, miniCodex, (await rowOf(own, mini))!.project.id, false);
+  const page = await context.newPage();
+  page.on('pageerror', (error) => errors.push(error.message));
+  await page.goto(mini.url);
+  for (const id of [own, plain]) await expect(listRow(page, id)).toBeVisible({ timeout: 30_000 });
+  await page.screenshot({ path: join(shots, '09-older-Mini-own-window.png') });
   expect(errors).toEqual([]);
 });
