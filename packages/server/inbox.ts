@@ -7650,11 +7650,14 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
       if (said?.stuck !== stuck) {
         const key = `far-stuck:${far.reply_id}:${session}:${Date.now()}`;
         if (machines.holdWrite(far.machine, FAR_DELIVERED_ROUTE, { idempotency_key: key, message_id: far.reply_id, session, stuck }, far.thread_id, 0)) farSaid.set(one, { stuck, key });
-        else if (!stuck && !machines.linkedIds().includes(far.machine)) farWakes.goesOn(far, true);
+        else if (!stuck && !machines.linkedIds().includes(far.machine)) farWakes.goesOn(far, !far.stuck_told);
         continue;
       }
-      if (stuck) continue;
       const entry = machines.heldWrite(said.key);
+      if (stuck) {
+        if (!far.stuck_told && entry?.state === "delivered" && (entry.answer as { stuck?: unknown } | null)?.stuck === true) farWakes.recordStuck(far, true);
+        continue;
+      }
       if (entry?.state === "queued" || entry?.state === "sending") continue;
       farSaid.delete(one);
       const answer = entry?.answer as { stuck?: unknown; theirs?: unknown; code?: unknown } | null | undefined;

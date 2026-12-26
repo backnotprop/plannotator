@@ -312,6 +312,19 @@ describe("the agent's connection there stopped with the reply claimed (Not deliv
     rmSync(claimOf(id), { recursive: true });
     expect(await asks()).not.toContain(id);
   }, 60_000);
+
+  // Last: it ends the link.
+  test("unlinked since: still the person's to move, so its agent is not given it once it is back", async () => {
+    const id = await notDelivered("Unlinked.");
+    await waitFor("the laptop knows it was told", () => readFileSync(join(root, "laptop", "inbox", "far-wakes.jsonl"), "utf8").includes('"stuck_told":true'));
+    expect((await post(here, `/api/inbox/machines/${thereId}/unlink`, {})).status).toBe(200);
+    await waitFor("unlinked on both", async () => (await stateThere()) === undefined && (await stateHere()) === undefined);
+    rmSync(claimOf(id), { recursive: true });
+    const until = Date.now() + 4_000;
+    while (Date.now() < until) expect(await asks()).not.toContain(id);
+    expect((await move(id)).status).toBe(200);
+    expect(await nearAsks()).toContain(id);
+  }, 60_000);
 });
 
 /** This Inbox alone, its outbox played by hand: what a start finds when the one before it ended while the other computer was asked. */

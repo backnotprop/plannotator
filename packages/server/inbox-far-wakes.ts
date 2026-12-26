@@ -57,6 +57,8 @@ export interface FarWake {
    * since. That session gets it again only once that computer says it still does (`goesOn`).
    */
   stuck?: true;
+  /** That computer took it: Not delivered there, so it is the person's to move, also once the two are unlinked. */
+  stuck_told?: true;
   /** Taken back on the thread's computer while it was on its way in here: never sent again, and told when it is delivered. */
   taken_back?: true;
 }
@@ -342,17 +344,17 @@ export function createInboxFarWakes(options: {
   /** The kept wake `far` was read from. */
   const keptOf = (far: FarWake) => wakes.get(keyOf(far.machine, far.reply_id, far.asked_as?.[0] ?? far.session));
 
-  /** `far`'s session claimed it and will never deliver it. */
-  const recordStuck = (far: FarWake): void => {
+  /** `far`'s session claimed it and will never deliver it; `told`: the thread's computer knows. */
+  const recordStuck = (far: FarWake, told = false): void => {
     const kept = keptOf(far);
-    if (kept) save({ ...kept, stuck: true });
+    if (kept) save({ ...kept, stuck: true, ...(told ? { stuck_told: true } : {}) });
   };
 
   /** `far`'s session is there again, and the thread's computer said whether the reply is still for it (`theirs`). */
   const goesOn = (far: FarWake, theirs: boolean): void => {
     const kept = keptOf(far);
     if (!kept?.stuck || kept.delivered_at) return;
-    const { stuck: _before, ...wake } = kept;
+    const { stuck: _before, stuck_told: _told, ...wake } = kept;
     save(theirs ? wake : { ...wake, delivered_at: now().toISOString(), withdrawn: true });
     for (const listener of listeners) listener(takerOf(wake));
   };
