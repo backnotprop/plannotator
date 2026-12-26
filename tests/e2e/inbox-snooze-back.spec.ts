@@ -626,6 +626,7 @@ for (const wide of [false, true]) for (const byHand of [false, true]) test(`open
     const before = await last.evaluate((m) => m.getBoundingClientRect().bottom);
     await expect(line(phone)).toHaveText(WORDS, { timeout: 20_000 });
     const after = await last.evaluate((m) => m.getBoundingClientRect().bottom);
+    console.log(`BACK ${wide ? 'computer' : 'phone'} ${byHand ? 'by hand' : 'jump'}: ${after - before}`);
     test.info().annotations.push({ type: 'webkit shift', description: String(after - before) });
     expect(Math.abs(after - before)).toBeLessThanOrEqual(2);
   } finally {

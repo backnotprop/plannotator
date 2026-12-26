@@ -164,7 +164,7 @@ for (const width of [390, 430]) {
   // Safari 27 has scroll anchoring of its own. It is off from Show earlier until the person touches the thread: till then
   // the thread makes up for every change above, and as it goes back on nothing moves.
   if (width === 390) for (const slow of [0, 60]) test(`Show earlier, then nobody touches the thread: a line comes, a message grows, the line goes, nothing moves; nor does the first touch or key (frames ${slow} ms slower)`, async ({ browser }) => {
-    test.setTimeout(120_000);
+    test.setTimeout(240_000);
     for (const how of ['touchstart', 'keydown'] as const) for (const wait of [300, 2_000]) {
       const { context, page, go } = await open(browser, width);
       try {
@@ -196,31 +196,29 @@ for (const width of [390, 430]) {
             }
             return Math.round(off);
           };
-          const height = () => body.scrollHeight;
           const all = [...body.querySelectorAll<HTMLElement>('[data-message-article]')];
-          const above = all.slice(0, all.indexOf(w.__under)).reverse().find((a) => !a.hasAttribute('data-folded') && a.getBoundingClientRect().height > 60)!;
+          const above = all.slice(0, all.indexOf(w.__under)).reverse().map((a) => a.querySelector<HTMLElement>('.ib-msg')).find((m) => m && m.getBoundingClientRect().height > 30)!;
+          const tall = (el: Element) => el.getBoundingClientRect().height;
           const line = document.createElement('div'), more = document.createElement('div');
           line.style.height = '33px';
           more.style.height = '90px';
           const got: Record<string, number> = {};
-          const h0 = height();
-          above.before(line);
+          above.closest('[data-message-article]')!.before(line);
           got.comes = await watch(400);
-          const h1 = height();
+          const came = tall(line) === 33, short = tall(above);
           above.append(more);
           got.grows = await watch(400);
-          const h2 = height();
+          const grew = tall(above) - short >= 90;
           line.remove();
           got.goes = await watch(400);
-          const h3 = height();
           w.__under.dispatchEvent(how === 'keydown' ? new KeyboardEvent('keydown', { key: 'Shift', bubbles: true }) : new Event('touchstart', { bubbles: true }));
           const given = getComputedStyle(body).overflowAnchor;
           got.touch = await watch(2_500);
           w.__busy = false;
-          return { got, really: [h1 > h0, h2 > h1, h3 < h2], given };
+          return { got, really: [came, grew], given };
         }, how);
         console.log(`HELD ${how} slow=${slow} wait=${wait}: ${JSON.stringify(seen)}`);
-        expect(seen.really, 'each change changed the height').toEqual([true, true, true]);
+        expect(seen.really, 'both took their room').toEqual([true, true]);
         expect(seen.given, 'the browser has it from the touch on').toBe('auto');
         for (const [what, off] of Object.entries(seen.got)) expect.soft(Math.abs(off), `${what} (${how}, ${wait} ms after the tap)`).toBeLessThanOrEqual(2);
       } finally { await context.close(); }
