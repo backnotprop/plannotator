@@ -59,7 +59,7 @@ describe("a session on a linked computer: turned off, and a reply its Claude Cod
     writeFileSync(join(dir, "config.json"), "{}");
     return dir;
   };
-  const start = (dir: string) => startInboxServer({ dataDir: dir, binaryPath: null, phones: false, tailscale: scriptedTailscale() });
+  const start = (dir: string, port?: number) => startInboxServer({ dataDir: dir, ...(port ? { port } : {}), binaryPath: null, phones: false, tailscale: scriptedTailscale() });
   const at = (port: number) => `http://127.0.0.1:${port}`;
   const get = async (port: number, path: string) => (await (await fetch(`${at(port)}${path}`)).json()) as Json;
   const press = async (port: number, path: string, body: Json) => {
@@ -240,10 +240,12 @@ describe("a session on a linked computer: turned off, and a reply its Claude Cod
         return { id, answer: (await (await bridge(laptop, INBOX_BRIDGE_EVENT_PATH, { session: "ses_turn", host: "claude-code", type: "into_turn", id })).json()) as Json };
       };
       const handed = (id: string) => studio.store.handover.holder(studio.store.message(id)!)?.session === "ses_turn";
-      await waitFor("Studio's marks on Laptop", async () => {
+      const marksRead = () => waitFor("Studio's marks on Laptop", async () => {
         const read = (await get(laptop.port, "/api/inbox/machines")) as Json;
-        return (read.machines as Json[] | undefined)?.some((one) => (one.marks as string[] | undefined)?.includes("into-turn"));
-      }, 20_000);
+        const machines = (read.machines ?? []) as Json[];
+        return machines.length === 2 && machines.every((one) => (one.marks as string[] | undefined)?.includes("into-turn"));
+      }, 60_000);
+      await marksRead();
       const told = await intoTurn("Make it coffee.");
       expect(told.answer).toEqual({ ok: true, handed: true });
       await waitFor("in the turn on Studio", async () => handed(told.id), 20_000);
@@ -265,10 +267,27 @@ describe("a session on a linked computer: turned off, and a reply its Claude Cod
       expect((await intoTurn("Make it cocoa.")).answer).toEqual({ ok: true, handed: false });
 
       // Studio's Inbox restarts while the turn goes on.
+      marks.splice(0, marks.length, ...was);
       studio.stop();
-      studio = await start(dataStudio);
+      studio = await start(dataStudio, port);
       expect(handed(told.id)).toBe(true);
       expect(await takeBack(told.id)).toBe(409);
+
+      // Its Claude Code is killed with the reply in the turn, and Laptop gives the claim up: not delivered on Studio, also after a restart there.
+      await marksRead();
+      const killed = await intoTurn("Make it cider.");
+      await waitFor("cider in the turn on Studio", async () => handed(killed.id), 20_000);
+      const claim = join(dataLaptop, "claude-code-mod", "ses_turn", "inbox", "claims", killed.id);
+      mkdirSync(claim, { recursive: true });
+      writeFileSync(join(claim, "reported"), "1");
+      const stuck = async () => ((await get(studio.port, `/api/inbox/threads/${asked.thread_id}/sessions?asker=ses_turn`)).asker as Json).stuck;
+      await waitFor("not delivered on Studio", async () => ((await stuck()) as string[] | undefined)?.includes(killed.id), 20_000);
+      expect(handed(killed.id)).toBe(false);
+      studio.stop();
+      studio = await start(dataStudio, port);
+      expect(await stuck()).toEqual([killed.id]);
+      expect(await takeBack(killed.id)).toBe(200);
+      expect(await stuck()).toBeUndefined();
 
       // Laptop's Inbox restarts too, and Studio does not answer it yet: not known, asked again; then nobody could be told.
       studio.stop();
@@ -290,7 +309,7 @@ describe("a session on a linked computer: turned off, and a reply its Claude Cod
       studio.stop();
       laptop.stop();
     }
-  }, 120_000);
+  }, 240_000);
 
   /**
    * A window on `port`, reading its list as the real one does on `event: deliveries` (dispatchInboxFrame, then

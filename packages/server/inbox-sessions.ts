@@ -484,6 +484,8 @@ export const STALE_IDLE_MS = 5_000;
 
 export function createInboxLiveSessions(options: {
   store: InboxStore;
+  /** A linked computer said its session claimed the item and will never deliver it (inbox-far-tags.ts). */
+  farStuck?: (session: string, itemId: string) => boolean;
   serverSession: string;
   /** Its project's root; with `worktree` and `linked` (inbox-project-root.ts), the linked worktree it works in too. */
   resolveRoot: (path: string) => Promise<string | { root: string; worktree: string | null; linked?: true }>;
@@ -1184,6 +1186,7 @@ export function createInboxLiveSessions(options: {
    * delivered: packages/server/inbox-stuck-delivery.ts). It never goes to that session again; the person may move it.
    */
   const stuck = (session: string, itemId: string): boolean =>
+    options.farStuck?.(session, itemId) === true ||
     inboxClaimAbandoned(store.dir, itemId, session, { there: askerLive(session), startedAt: sessions.get(session)?.wakeStartedAt ?? null }, now());
   /**
    * Whether Claude Code took item `itemId` for `session` and never ran it: Try again sends it there again. Its

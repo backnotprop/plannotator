@@ -6986,6 +6986,7 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
   // Whether a T3 Code thread is open or settled (inbox-t3-turns.ts), so Claude, Codex and launched agents match in the sidebar.
   const t3ThreadStates = createT3ThreadStates({ home: () => t3TurnsHomeOf(agentEnvironment) });
   const live = createInboxLiveSessions({
+    farStuck: (session, itemId) => farTags.stuck(session, itemId),
     ...(options.sessionsNow ? { now: options.sessionsNow } : {}),
     reloadsOnlyWhenWritten: (session) =>
       reloadsOnlyWhenWritten([session, ...live.continuesOf(session)], {
@@ -7618,6 +7619,20 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
   };
   const liveStateText = (state: ReturnType<typeof liveState>) => Object.values(state).join("\n");
   let cloudWasOn = cloudAgentsOn();
+  /** Linked computers' replies a session here claimed and will never deliver: that computer is told, once per start. */
+  const toldAbandoned = new Set<string>();
+  const tellFarAbandoned = () => {
+    for (const far of farWakes.waiting()) {
+      const key = farWakeKey(far.reply_id, far.session);
+      if (!live.stuck(far.session, far.command.id)) {
+        toldAbandoned.delete(key);
+        continue;
+      }
+      if (toldAbandoned.has(key) || !machines?.takes(far.machine, INBOX_INTO_TURN_MARK)) continue;
+      toldAbandoned.add(key);
+      for (const session of far.asked_as ?? [far.session]) void machines.holdWrite(far.machine, FAR_DELIVERED_ROUTE, { idempotency_key: `far-stuck:${far.reply_id}:${session}:${Date.now()}`, message_id: far.reply_id, session, stuck: true }, far.thread_id, 0);
+    }
+  };
   const deliveryWatch = setInterval(() => syncSection("timer:delivery", () => {
     // Launched threads: respawn a stopped session someone wrote to; read the CLI only while a window watches.
     syncSection("timer:delivery:launch-sweep", () => {
@@ -7628,6 +7643,7 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
       launch.sweep(deliveryListeners.size > 0);
     });
     syncSection("timer:delivery:sessions-off", () => sessionsOff.check());
+    syncSection("timer:delivery:far-abandoned", tellFarAbandoned);
     syncSection("timer:delivery:cards", () => store.returnUnsentCards((root) => launch.notStarted(root), (session) => launch.stoppedAt(session)));
     syncSection("timer:delivery:cards-given", () => {
       const given = store.cardsGiven().join();
