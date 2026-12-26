@@ -133,8 +133,8 @@ function registry(w: World): { pid: number; port: number; url: string; token: st
   return JSON.parse(readFileSync(join(w.dataDir, 'inbox', 'inbox.json'), 'utf8'))
 }
 
-async function open(w: World, sessionId: string): Promise<ClaudeSession> {
-  const session = await ClaudeSession.start({ env: w.env, cwd: w.project, store: w.store, sessionId, dataDir: w.dataDir })
+async function open(w: World, sessionId: string, t3Thread?: string): Promise<ClaudeSession> {
+  const session = await ClaudeSession.start({ env: w.env, cwd: w.project, store: w.store, sessionId, dataDir: w.dataDir, ...(t3Thread ? { t3Thread } : {}) })
   sessions.push(session)
   return session
 }
@@ -1129,6 +1129,96 @@ describe('Claude Code ↔ Plannotator Inbox (real Inbox, real processes)', () =>
       expect(!!(await delivery())).toBe(!left)
     }, 180_000)
   }
+
+  for (const [when, saved, runs] of [
+    ['before it reads a Send now: the process that resumes the thread runs it once', false, 1],
+    ['before it reads a Send now that its conversation has: the process that resumes the thread is pointed at it', true, 0],
+    ['after it read a Send now: the process that resumes the thread never gets it', null, 0],
+  ] as const) test(`Claude Code is killed in a T3 Code thread ${when}`, async () => {
+    const T3 = '7f0c1c52-6f0e-4a35-9d0b-0b7c2f1f7a11'
+    const w = world(`13-killed-in-t3-${saved}`)
+    startInbox(w)
+    const session = await open(w, 'session-in-t3', T3)
+    const asked = await send(session, w, QUESTION)
+    await session.startTurn('Refactor the handler.')
+    const replyId = await personSends(w, asked.message_id, 'Use tea.')
+    await busyKnown(w, asked.thread_id, T3)
+    await pressSendNow(w, replyId)
+    const claim = join(w.dataDir, 'claude-code-mod', T3, 'inbox', 'claims', replyId)
+    await waitFor('in the turn', () => session.host.appended[0] && existsSync(join(claim, 'in_turn')))
+    await waitFor('handed over', async () => ((await (await fetch(`http://127.0.0.1:${registry(w).port}/api/inbox/threads/${asked.thread_id}/sessions?asker=${T3}`)).json()) as { asker: { connection?: { handed?: string[] } } }).asker.connection?.handed?.includes(replyId))
+    const delivery = async () => (await thread(w, asked.thread_id)).messages.find((m) => m.id === replyId)?.delivery
+    if (saved === null) {
+      session.step()
+      await waitFor('Delivered', delivery)
+    }
+    session.kill()
+    if (existsSync(claim)) writeFileSync(join(claim, 'in_turn'), `${Bun.spawnSync(['true']).pid}\n`)
+    const resumed = await open(w, 'session-in-t3', T3)
+    if (saved !== false) resumed.host.requestTexts = async () => [...session.host.appended]
+    await waitFor('Delivered', delivery, 40_000)
+    await Bun.sleep(saved === null ? 20_000 : 5_000)
+    expect(resumed.turns.filter((turn) => turn.text.includes(replyId) && turn.text.includes('Use tea.'))).toHaveLength(runs)
+    expect(resumed.turns.filter((turn) => turn.text.includes(replyId))).toHaveLength(saved === null ? 0 : 1)
+  }, 180_000)
+
+  for (const [when, how] of [
+    ['in a T3 Code thread, the Inbox does not hear it twice: it is told again, and the claim stands until then', 'unheard'],
+    ['in a T3 Code thread, the process telling the Inbox is killed before the Inbox hears it: the next one runs it once', 'killed'],
+    ['in a T3 Code thread, the process telling the Inbox is killed once the Inbox heard it: it cannot be taken back, and the next one runs it once', 'heard'],
+    ['in a terminal, an Inbox that refuses to hear it: the claim is given up all the same, and it runs once', 'refused'],
+  ] as const) test(`A reply left unread by a killed Claude Code waits again, ${when}`, async () => {
+    const T3 = how === 'refused' ? undefined : '7f0c1c52-6f0e-4a35-9d0b-0b7c2f1f7a12'
+    const as = T3 ?? 'session-waits-again'
+    const w = world(`13-waits-again-${how}`)
+    startInbox(w)
+    const session = await open(w, 'session-waits-again', T3)
+    const asked = await send(session, w, QUESTION)
+    await session.startTurn('Refactor the handler.')
+    const replyId = await personSends(w, asked.message_id, 'Use tea.')
+    await busyKnown(w, asked.thread_id, as)
+    await pressSendNow(w, replyId)
+    const claim = join(w.dataDir, 'claude-code-mod', as, 'inbox', 'claims', replyId)
+    await waitFor('in the turn', () => session.host.appended[0] && existsSync(join(claim, 'in_turn')))
+    await waitFor('handed over', async () => ((await (await fetch(`http://127.0.0.1:${registry(w).port}/api/inbox/threads/${asked.thread_id}/sessions?asker=${as}`)).json()) as { asker: { connection?: { handed?: string[] } } }).asker.connection?.handed?.includes(replyId))
+    session.kill()
+    writeFileSync(join(claim, 'in_turn'), `${Bun.spawnSync(['true']).pid}\n`)
+
+    const resumed = await open(w, 'session-waits-again', T3)
+    resumed.host.requestTexts = async () => []
+    const real = resumed.host.fetch
+    const claimed: boolean[] = []
+    resumed.host.fetch = async (url, init) => {
+      if (!url.endsWith('/bridge/event') || !init?.body?.includes('send_now_failed')) return real(url, init)
+      claimed.push(existsSync(claim))
+      if (how === 'refused') return { status: 400, ok: false, text: '{"code":"validation_error"}' }
+      if (how === 'unheard' && claimed.length < 3) {
+        if (claimed.length === 1) throw new Error('no answer')
+        return { status: 503, ok: false, text: '' }
+      }
+      if (how === 'heard') await real(url, init)
+      if (how === 'killed' || how === 'heard') {
+        resumed.kill()
+        return new Promise(() => undefined)
+      }
+      return real(url, init)
+    }
+    await waitFor('the Inbox is told', () => claimed.length > 0, 40_000)
+    let last = resumed
+    if (how === 'killed' || how === 'heard') {
+      const { port } = registry(w)
+      const { serverSession } = (await (await fetch(`http://127.0.0.1:${port}/api/inbox/health`)).json()) as { serverSession: string }
+      const back = await fetch(`http://127.0.0.1:${port}/api/inbox/messages/${replyId}/take-back`, { method: 'POST', headers: { 'Content-Type': 'application/json', Origin: `http://127.0.0.1:${port}`, 'Sec-Fetch-Site': 'same-origin' }, body: JSON.stringify({ serverSession }) })
+      expect(back.status).toBe(409)
+      last = await open(w, 'session-waits-again', T3)
+      last.host.requestTexts = async () => []
+    }
+    await waitFor('Delivered', async () => (await thread(w, asked.thread_id)).messages.find((m) => m.id === replyId)?.delivery, 60_000)
+    await Bun.sleep(5_000)
+    expect(claimed.every(Boolean)).toBe(true)
+    expect(claimed).toHaveLength(how === 'unheard' ? 3 : 1)
+    expect([...(last === resumed ? [] : resumed.turns), ...last.turns].filter((turn) => turn.text.includes(replyId) && turn.text.includes('Use tea.'))).toHaveLength(1)
+  }, 200_000)
 
   test("two Send nows before Claude's next step: the second goes in whole after the first, never its words beside the first one's note", async () => {
     const w = world('13-own-words-twice')

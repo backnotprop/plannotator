@@ -62,6 +62,8 @@ let answered: string[] = [];
 /** The agents reads since the window opened, never cleared by a test: the load reads them twice (App.tsx `refreshAgents`). */
 let agentsReads = 0;
 let slow = false;
+/** Runs before the window has a Send's answer: the window's wait for the list starts with that answer, not while the test still prepares it. */
+let onReply: (() => Promise<void>) | null = null;
 /** The next list read's answer waits for `letList()`. */
 let holdList: Promise<void> | null = null;
 let lastList = '';
@@ -120,7 +122,7 @@ beforeAll(async () => {
       if (at >= 0 && first === null) first = buffer.slice(0, at).trim();
     }
   })();
-  for (let i = 0; i < 400 && first === null; i++) await new Promise((r) => setTimeout(r, 25));
+  for (let i = 0; i < 1_000 && first === null; i++) await new Promise((r) => setTimeout(r, 25));
   if (first === null) throw new Error('the Inbox did not start');
   const started = JSON.parse(first) as { port: number; worlds: World[] };
   port = started.port;
@@ -144,6 +146,7 @@ beforeEach(() => {
   answered = [];
   agentsReads = 0;
   slow = false;
+  onReply = null;
   holdList = null;
   outboxAsks = null;
   bareList = false;
@@ -181,6 +184,7 @@ beforeEach(() => {
         await new Promise((r) => setTimeout(r, SAVE_MS));
       }
     }
+    if (method === 'POST' && path.endsWith('/reply')) await onReply?.();
     if (method === 'GET') reads.push(path.split('?')[0]!);
     if (method === 'GET' && path.split('?')[0] === '/api/inbox/threads') {
       if (bareList) answer.text = JSON.stringify({ ...JSON.parse(answer.text), list_version: undefined });
@@ -282,29 +286,32 @@ for (const streams of [true, false]) {
     type(reply()!, 'Go on with the harbor index.');
     await wait(300);
     const send = [...host!.querySelectorAll('button')].find((b) => /^Send/.test(b.getAttribute('aria-label') ?? b.textContent ?? ''));
-    reads = [];
-    answered = [];
-    act(() => send!.click());
-    await until(() => answered.some((one) => one.startsWith('POST') && one.endsWith('/reply')), 'the Send');
-    const { sections, snoozed, pins, coordinator_rows, serverSession, cursor, list_version, order_at, ...fields } = JSON.parse((await loopback(listPath('', false))).text) as Record<string, unknown> & { cursor: number };
-    const { thread } = JSON.parse((await loopback(threadRoute())).text) as { thread: { messages: { id: string }[] } };
-    const message = thread.messages.at(-1)!;
-    frame('record', { seq: cursor, kind: 'message', id: message.id, thread_id: world.waiting, message });
-    if (streams) {
+    let thread = { messages: [] as { id: string }[] };
+    let cursor = 0;
+    let handed = false;
+    let letList = () => {};
+    onReply = async () => {
+      const { sections, snoozed, pins, coordinator_rows, serverSession, cursor: at, list_version, order_at, ...fields } = JSON.parse((await loopback(listPath('', false))).text) as Record<string, unknown> & { cursor: number };
+      ({ thread } = JSON.parse((await loopback(threadRoute())).text) as { thread: typeof thread });
+      cursor = at;
+      const message = thread.messages.at(-1)!;
+      // As the Inbox sends it: the record before the Send's own answer, its list a moment after.
+      frame('record', { seq: cursor, kind: 'message', id: message.id, thread_id: world.waiting, message });
+      handed = true;
+      if (!streams) return void (holdList = new Promise((done) => (letList = done)));
       const lists = Object.entries({ snoozed, pins, coordinator_rows }).filter(([, rows]) => rows).map(([name]) => name);
-      frame('deliveries', { runs: [], steps: {}, list: { asked: listQuery(false), serverSession, order_at, cursor, list_version, delta: { since: named.list_version, rows: [], lists: {}, same: Object.keys(fields), order_same: ['sections', ...lists] } } });
-    }
-    if (!streams) {
-      // On a slow connection the record's wait ends with the Send's read still out.
-      let letList = () => {};
-      holdList = new Promise((done) => (letList = done));
-      await wait(900);
-      letList();
-      holdList = null;
-    }
-    await wait(1_000);
+      setTimeout(() => frame('deliveries', { runs: [], steps: {}, list: { asked: listQuery(false), serverSession, order_at, cursor, list_version, delta: { since: named.list_version, rows: [], lists: {}, same: Object.keys(fields), order_same: ['sections', ...lists] } } }), 20);
+    };
+    reads = [];
+    act(() => send!.click());
+    await until(() => handed, 'the Send');
+    // With no list the Send's wait and the record's both end here, the one read for both still out as on a slow connection.
+    await wait(streams ? 1_000 : 1_900);
     expect([count('/api/inbox/threads'), count(`${threadRoute()}/attachments`)]).toEqual([streams ? 0 : 1, 0]);
     if (streams) return;
+    letList();
+    holdList = null;
+    await wait(100);
     // Nor does an agent's message that brings none.
     reads = [];
     const asks = thread.messages[0]!;
