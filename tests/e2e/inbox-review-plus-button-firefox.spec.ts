@@ -8,7 +8,7 @@
  *  - the guide reader (a guide sent without review: the walkthrough opened from the thread);
  *  - the code review of a guide (a guide sent with review: its review card's button).
  *
- * Each press opens the comment box (through the Comment · Ask bar when it shows), a comment is typed and saved, and
+ * Each press opens the comment box, a comment is typed and saved, and
  * it shows on its line. What regresses if this fails: in Firefox a press on the + throws (any `pageerror` fails the
  * case), blanks the window, or leaves a part of it saying "This part didn't load" (ui's RegionBoundary,
  * `[data-region-failed]`) or "Couldn't load this view" (`[data-lazy-load-failed]`); or the comment never lands.

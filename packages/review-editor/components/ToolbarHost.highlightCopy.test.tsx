@@ -5,9 +5,8 @@
  * Failures to catch: the copy carries nothing while the selected lines are
  * highlighted and the composer's empty textarea has the focus; it carries the
  * wrong side's lines or loses a range's line breaks; it fires with no line
- * range open; text the person selected in the textarea is overwritten; a
- * field elsewhere on the page loses its own copy; or the Inbox's chooser
- * (Comment · Ask, before the composer) stops copying the lines.
+ * range open; text the person selected in the textarea is overwritten; or a
+ * field elsewhere on the page loses its own copy.
  */
 import { afterEach, expect, test } from 'bun:test';
 import React, { act, createRef } from 'react';

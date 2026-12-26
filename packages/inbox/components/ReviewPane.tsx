@@ -40,8 +40,8 @@
  *   app's export format. It wakes the agent like any reply, and the card in
  *   the thread then shows the outcome.
  *
- * - Selecting lines offers Comment · Ask. Ask opens the Inbox's Ask window
- *   with the lines named.
+ * - Selecting lines opens the comment box, with Ask in it. Ask opens the
+ *   Inbox's Ask window with the lines named and the words typed.
  *
  * No new keyboard shortcuts: "Thread" goes back to the thread.
  */

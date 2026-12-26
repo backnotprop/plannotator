@@ -1,6 +1,6 @@
 /**
  * The review draws nothing of Shape (it was removed; the review stays as it shipped with Shape off). What regresses:
- *  - selected lines offering more than Comment · Ask (a Show me), or the heading a Show me;
+ *  - selected lines offering more than Ask in the comment box (a Show me), or the heading a Show me;
  *  - a drawn (version-3) Overview picture drawn, or a note left in its place;
  *  - a chapter's html picture drawn by the pane (the reader's own Mermaid is the only chapter diagram);
  *  - a board or any Shape word over or in the review.

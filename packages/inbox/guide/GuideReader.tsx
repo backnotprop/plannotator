@@ -108,7 +108,7 @@ export interface GuideDiffComments {
   ) => void;
   onSelectAnnotation: (id: string | null) => void;
   onDeleteAnnotation: (id: string) => void;
-  /** Choices before the comment box (Comment · Ask). Absent: the comment box opens at once. */
+  /** Ask inside the comment box selected lines open. Absent: no Ask there. */
   selectionActions?: DiffSelectionActions;
 }
 

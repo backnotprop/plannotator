@@ -1,7 +1,7 @@
 /**
  * Selected lines in the Inbox's code review open the comment box at once, with Ask in it, in a real browser against
  * the compiled binary. What regresses if these fail: a comment costs a step before the box, typing right after
- * selecting goes nowhere, or Ask loses the lines or the words on the way to the Ask window.
+ * selecting goes nowhere, selected lines or their comment move to another file with the same line numbers, or Ask loses the lines or the words on the way to the Ask window.
  *
  * Build the binary first (see inbox.spec.ts), then
  * `bunx playwright test -c tests/e2e/playwright.config.ts inbox-review-selection-ask.spec.ts`.
@@ -23,6 +23,7 @@ const binary = resolve(process.env.PLANNOTATOR_E2E_BINARY ?? join(repo, '.local/
 
 const LONG = 'src/jobs/long-worker.ts';
 const TAIL = 'src/jobs/tail.ts';
+const NEXT = 'src/jobs/next-worker.ts';
 
 const lineOf = (word: string, n: number) => `export const ${n % 2 ? word : 'same'}${n} = await step(${n}); // a line of the worker, number ${n}`;
 const longFile = (word: string) => Array.from({ length: 70 }, (_, i) => lineOf(word, i + 1));
@@ -42,9 +43,9 @@ function project(parent: string) {
     }
     git('add', '-A');
   };
-  write({ [LONG]: longFile('before'), [TAIL]: tailFile('before') });
+  write({ [LONG]: longFile('before'), [TAIL]: tailFile('before'), [NEXT]: longFile('before') });
   git('commit', '-q', '-m', 'base');
-  write({ [LONG]: longFile('after'), [TAIL]: tailFile('after') });
+  write({ [LONG]: longFile('after'), [TAIL]: tailFile('after'), [NEXT]: longFile('after') });
   return { path, patch: git('diff', '--cached') };
 }
 
@@ -139,10 +140,10 @@ test.afterAll(async () => {
 });
 
 const box = (page: Page) => page.locator('.review-toolbar');
-const line = (page: Page, n: number) => page.locator(`[data-guide-file-shell="${LONG}"]`).first().locator(`[data-line-type="change-addition"][data-column-number="${n}"]`).first();
+const line = (page: Page, n: number, file = LONG) => page.locator(`[data-guide-file-shell="${file}"]`).first().locator(`[data-line-type="change-addition"][data-column-number="${n}"]`).first();
 
-async function openReview(page: Page): Promise<void> {
-  await page.goto(`${world.url}#thread=${world.thread}`);
+async function openReview(page: Page, thread = world.thread): Promise<void> {
+  await page.goto(`${world.url}#thread=${thread}`);
   await page.locator('[data-review-card]').last().getByRole('button', { name: /review/ }).click();
   await expect(line(page, 1)).toBeVisible({ timeout: 30_000 });
   await line(page, 9).evaluate((el) => el.scrollIntoView({ block: 'center' }));
@@ -169,6 +170,40 @@ test('Ask takes the lines and the words to the Ask window', async () => {
   await box(page).getByRole('button', { name: 'Ask', exact: true }).click();
   await expect(box(page)).toHaveCount(0);
   await expect(page.locator('[data-ask-layer]')).toContainText('long-worker.ts line 13: Why await here?');
+});
+
+test('two files with the same line numbers: scrolled to the next file, the lines and the comment stay with the first', async () => {
+  const { page } = world;
+  const both = { ...guide, sections: [{ title: 'Both files', overview: 'Both.', diffs: [{ file: LONG, summary: 'The worker.' }, { file: NEXT, summary: 'The next one.' }] }] };
+  const sent = (await world.client.callTool({ name: 'submit_guide', arguments: { project_path: world.path, guide: both, patch: world.patch, review: true, thread: 'two-files', subject: 'Two files', body: 'Ready for review.', agent_session: 'ses-ask', agent_host: 'claude-code', agent_name: 'Claude Code' } })) as { isError?: boolean; content?: { text: string }[]; structuredContent: { thread_id: string } };
+  if (sent.isError) throw new Error(sent.content?.map((c) => c.text).join(' '));
+  await openReview(page, sent.structuredContent.thread_id);
+  await line(page, 9).click();
+  await expect(box(page)).toBeVisible();
+  await page.keyboard.type('On the first file.');
+  const painted = (file: string) => page.locator(`[data-guide-file-shell="${file}"]`).first().locator('[data-line][data-selected-line]');
+  await expect(painted(LONG).first()).toBeAttached();
+
+  await page.mouse.move(1400, 450);
+  for (let i = 0; i < 40 && !(await line(page, 9, NEXT).isVisible()); i += 1) {
+    await page.mouse.wheel(0, 300);
+    await page.waitForTimeout(100);
+  }
+  await line(page, 9, NEXT).evaluate((el) => el.scrollIntoView({ block: 'center' }));
+  await page.mouse.wheel(0, 200);
+  await page.waitForTimeout(800);
+  await expect(painted(NEXT), 'its numbers painted on the next file').toHaveCount(0);
+
+  await expect(box(page).locator('textarea').first()).toHaveValue('On the first file.');
+  await box(page).getByRole('button', { name: 'Add Comment' }).click();
+  await expect(box(page)).toHaveCount(0);
+  const said = (file: string) => page.locator(`[data-guide-file-shell="${file}"]`).first().getByText('On the first file.');
+  await expect(said(NEXT)).toHaveCount(0);
+  for (let i = 0; i < 40 && !(await said(LONG).count()); i += 1) {
+    await page.mouse.wheel(0, -300);
+    await page.waitForTimeout(100);
+  }
+  await expect(said(LONG)).toHaveCount(1);
 });
 
 test('a phone: a tap on a line opens the full-screen composer, with Ask in it', async ({ browser }) => {
