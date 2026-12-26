@@ -28,9 +28,12 @@ import { INBOX_ANTIGRAVITY_DATA_DIRS, INBOX_ANTIGRAVITY_HOST, isAntigravityConve
 import type { InboxAskTurn } from "@plannotator/shared/inbox/ask";
 import { INBOX_START_ENV } from "@plannotator/shared/inbox/connection";
 import { ACP_REVIEW_SIGNED_OUT, startAcpReview, type AcpReviewProcess } from "./acp-review";
+import { runtime as gitRuntime } from "./git";
 import { agentHomeAllowed, type AgentEnvironment } from "./inbox-agents";
 import { agentInstallFolders, findLaunchCli } from "./inbox-launch-cli-lookup";
 import { launchSpawnEnv, type LaunchEnv } from "./inbox-launch-env";
+import { localWorkGit, repoOf } from "./inbox-local-work";
+import { isInsideFolder } from "./inbox-project-root";
 import type { AcpReviewEvent } from "./marker-review";
 
 /** The folder under `inbox/` the copies live in while they answer. */
@@ -244,9 +247,13 @@ export function createAntigravitySide(options: {
       if (signal.aborted) return;
       const works = conversationFolder(copy) ?? about.folder;
       if (!works || !existsSync(works)) return sink.error("failed", ANTIGRAVITY_SIDE_NO_FOLDER);
+      // agy's sandbox keeps git out of a worktree's shared `.git`, which lies outside its folder, unless it is added.
+      const repo = await repoOf(localWorkGit(gitRuntime), works).catch(() => null);
+      const shared = repo && !isInsideFolder(repo.common, works) ? ["--add-dir", repo.common] : [];
+      if (signal.aborted) return;
       let reached = false;
       child = startAcpReview({
-        command: [agy, "acp", "--sandbox", "--gemini-dir", folder.relative, "--app-data-dir", APP_DIR, "--include-default-customizations=false"],
+        command: [agy, "acp", "--sandbox", "--gemini-dir", folder.relative, "--app-data-dir", APP_DIR, "--include-default-customizations=false", ...shared],
         cwd: works,
         // A project that connects Plannotator itself: the copy is no session of the Inbox.
         env: { ...launchSpawnEnv(env), [INBOX_START_ENV]: "off" },

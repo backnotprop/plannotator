@@ -6,6 +6,7 @@
  */
 import { Database } from "bun:sqlite";
 import { afterEach, expect, test } from "bun:test";
+import { execFileSync } from "node:child_process";
 import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -121,10 +122,16 @@ test("a session in a git worktree is answered from that worktree, never from the
   const t = await setup({ reply: "Nine." }, "api-fix");
   expect(await t.ask("What is the cap?")).toMatchObject({ told: [{ type: "error", error: ANTIGRAVITY_SIDE_NO_FOLDER }] });
   expect(t.agy!.execs()).toEqual([]);
-  mkdirSync(join(t.root, "api-fix"));
+  const git = (...args: string[]) => execFileSync("git", ["-c", "user.name=t", "-c", "user.email=t@example.com", ...args], { cwd: t.project, stdio: "pipe" });
+  git("init", "-q");
+  git("commit", "-q", "--allow-empty", "-m", "a");
+  git("worktree", "add", "-q", join(t.root, "api-fix"));
   expect(await t.ask("What is the cap?")).toMatchObject({ answer: "Nine." });
   expect(t.agy!.rpc("session/fork").map((c) => c.params.cwd)).toEqual([join(t.root, "api-fix")]);
-  expect(t.agy!.starts().map((c) => c.cwd)).toEqual([join(t.root, "api-fix")]);
+  const [run] = t.agy!.starts();
+  expect(run!.cwd).toBe(join(t.root, "api-fix"));
+  // Its git answers there too: the sandbox is told of the shared `.git`.
+  expect(run!.argv.slice(-2)).toEqual(["--add-dir", join(t.project, ".git")]);
 });
 
 for (const [when, state] of [["answering", {}], ["starting", { hangInitialize: true }]] as const) {
