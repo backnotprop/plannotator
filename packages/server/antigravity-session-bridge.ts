@@ -195,6 +195,8 @@ const isSystemMessage = (e: TranscriptEntry) => e.source === "SYSTEM" || e.type 
 const isForeignPrompt = (e: TranscriptEntry) =>
   e.source === "USER" || e.source === "USER_EXPLICIT" || e.type === "USER_INPUT";
 const isPlannerResponse = (e: TranscriptEntry) => e.source === "MODEL" && e.type === "PLANNER_RESPONSE";
+/** What agy writes for the answer or the tool step a person stopped. */
+const isStopped = (e: TranscriptEntry) => e.source === "MODEL" && e.status === "CANCELED";
 
 function toolCallNames(entry: TranscriptEntry): string[] {
   if (!Array.isArray(entry.tool_calls)) return [];
@@ -275,7 +277,7 @@ function inferStatusFromTranscriptTail(
         if (nonEmpty.length === 0) return stat.size > TRANSCRIPT_TAIL_BYTES ? (quiet ? "ready" : "busy") : "unknown";
         const last = parseJsonObject(nonEmpty[nonEmpty.length - 1]!) as TranscriptEntry | null;
         if (!last) return quiet ? "ready" : "busy";
-        if (isPlannerResponse(last) && (last.status === "DONE" || last.status === undefined) && toolCallNames(last).length === 0) {
+        if (isPlannerResponse(last) && (last.status === "DONE" || last.status === undefined || isStopped(last)) && toolCallNames(last).length === 0) {
           return "ready";
         }
         return quiet ? "ready" : "busy";
@@ -456,8 +458,8 @@ export class AntigravitySessionBridge implements SessionBridge {
     return promise;
   }
 
-  private async probeStatus(signal?: AbortSignal): Promise<ConversationProbe> {
-    if (this.useMetadataFallback) return this.probeViaMetadata(signal);
+  private async probeStatus(signal?: AbortSignal, quietMs = this.opts.fallbackQuietMs): Promise<ConversationProbe> {
+    if (this.useMetadataFallback) return this.probeViaMetadata(signal, quietMs);
     const host = this.config.address.replace(/^localhost:/, "127.0.0.1:");
     const controller = new AbortController();
     const onAbort = () => controller.abort();
@@ -486,7 +488,7 @@ export class AntigravitySessionBridge implements SessionBridge {
         const { text, oversized } = await cappedText(response, this.opts.maxConversationBytes);
         if (oversized) {
           this.useMetadataFallback = true;
-          return this.probeViaMetadata(signal);
+          return this.probeViaMetadata(signal, quietMs);
         }
         const parsed = text !== null ? parseJsonObject(text) : null;
         if (!parsed) return { kind: "unknown" };
@@ -503,7 +505,7 @@ export class AntigravitySessionBridge implements SessionBridge {
         // Connect unimplemented means GetConversation is not mounted on this server.
         if (parsed?.code === "not_found") return { kind: "gone" };
         this.useMetadataFallback = true;
-        return this.probeViaMetadata(signal);
+        return this.probeViaMetadata(signal, quietMs);
       }
       void response.body?.cancel().catch(() => {});
       return { kind: "unknown" };
@@ -516,7 +518,7 @@ export class AntigravitySessionBridge implements SessionBridge {
     }
   }
 
-  private async probeViaMetadata(signal?: AbortSignal): Promise<ConversationProbe> {
+  private async probeViaMetadata(signal: AbortSignal | undefined, quietMs: number): Promise<ConversationProbe> {
     const client = this.resolveClient();
     if (!client) return { kind: "unknown" };
     const result = await this.runApi(["get-conversation-metadata", this.config.conversationId], this.opts.metadataTimeoutMs, signal, client);
@@ -526,7 +528,7 @@ export class AntigravitySessionBridge implements SessionBridge {
       ? answer.response
       : null;
     if (result.exitCode === 0 && !answer?.error && responseObj && "conversationMetadata" in responseObj) {
-      const inferred = inferStatusFromTranscriptTail(this.logsDirs, this.opts.now, this.opts.fallbackQuietMs);
+      const inferred = inferStatusFromTranscriptTail(this.logsDirs, this.opts.now, quietMs);
       return inferred === "unknown" ? { kind: "unknown" } : { kind: "ok", status: inferred };
     }
     const words = `${typeof answer?.error === "string" ? answer.error : ""} ${result.stderr}`;
@@ -637,12 +639,14 @@ export class AntigravitySessionBridge implements SessionBridge {
         idleNoMsg = 0;
         let completed = false;
         let foreign = false;
+        let stopped = false;
 
         for (let i = oursIdx + 1; i < entries.length; i++) {
           const entry = entries[i]!;
           if (isForeignPrompt(entry)) { foreign = true; break; }
           if (isSystemMessage(entry) && completedParts.length > 0 && !latestHasTools) { completed = true; break; }
           if (!isPlannerResponse(entry)) continue;
+          if (isStopped(entry)) { stopped = true; break; }
           const tools = toolCallNames(entry);
           latestHasTools = tools.length > 0;
           tools.forEach((name, t) => {
@@ -666,6 +670,9 @@ export class AntigravitySessionBridge implements SessionBridge {
             : sink.error("taken_over");
         }
         if (completed) return sink.done(completedParts.join("\n\n"));
+        // A stopped tool step ends the turn when nothing follows it.
+        const quiet = this.opts.now() - lastActivityAt >= this.opts.fallbackQuietMs;
+        if (stopped || (quiet && isStopped(entries[entries.length - 1]!))) return sink.error("failed", "The question was stopped in Antigravity.");
       }
 
       // On HTTP GetConversation, probe every pollMs. On metadata fallback (agy CLI),
@@ -674,7 +681,8 @@ export class AntigravitySessionBridge implements SessionBridge {
         ? this.opts.now() - lastActivityAt >= this.opts.fallbackQuietMs && this.opts.now() - lastProbeAt >= this.opts.fallbackQuietMs
         : this.opts.now() - lastProbeAt >= this.opts.pollMs;
       if (due) {
-        const probe = await this.probeStatus(signal);
+        // A sent question ends on what the transcript says: a long answer is written in one piece, after a long quiet.
+        const probe = await this.probeStatus(signal, Number.POSITIVE_INFINITY);
         lastProbeAt = this.opts.now();
         const graceNeeded = this.useMetadataFallback ? 1 : this.opts.idleGracePolls;
         if (probe.kind === "ok") {

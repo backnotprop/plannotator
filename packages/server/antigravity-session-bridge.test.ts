@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, test } from "bun:test";
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync, appendFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, rmSync, utimesSync, writeFileSync, appendFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import {
@@ -513,6 +513,86 @@ describe("AntigravitySessionBridge status and metadata fallback", () => {
     expect(collected.done()).toBe("Running tests...\n\nAll tests passed.");
     expect(collected.error()).toBeUndefined();
     bridge.dispose();
+  });
+
+  /** agy's CLI: no GetConversation, so the transcript alone says when a turn is over. `send` is what agy writes as a question goes in. */
+  function cliConversation(send: (path: string, text: string) => void) {
+    const server = startMockConversationServer({ statusCode: () => 404 });
+    const { dataDir, transcriptPath } = makeTempDataDir();
+    appendEntry(transcriptPath, { source: "MODEL", type: "PLANNER_RESPONSE", status: "DONE", content: "Prior completed turn." });
+    const clock = { now: Date.now() };
+    let looks = 0;
+    const bridge = new AntigravitySessionBridge(makeConfig(server.address, dataDir), {
+      agentApiClient: ["fake-agentapi"],
+      runAgentApi: async (command) => {
+        const asked = command[1] === "get-conversation-metadata";
+        if (asked) looks++;
+        else send(transcriptPath, command[3]!);
+        return { exitCode: 0, timedOut: false, stdout: JSON.stringify({ response: asked ? { conversationMetadata: {} } : { sendMessage: {} } }), stderr: "" };
+      },
+      pollMs: 5,
+      fallbackQuietMs: 50,
+      now: () => clock.now,
+    });
+    const collected = collectSink();
+    return {
+      transcriptPath,
+      collected,
+      bridge,
+      ask: () => bridge.ask({ askId: "a-cli", text: "Explain it at length", mode: "turn" }, collected.sink, new AbortController().signal),
+      /** A minute passes with nothing written, and the bridge has looked at the conversation in it. */
+      quietMinute: async () => {
+        await Bun.sleep(30);
+        const before = looks;
+        clock.now += 60_000;
+        while (looks < before + 1 && !collected.error()) await Bun.sleep(5);
+        await Bun.sleep(30);
+      },
+    };
+  }
+
+  test("an answer agy writes in one piece after a long quiet is the answer, not a failure", async () => {
+    const t = cliConversation((path, text) => appendEntry(path, { source: "SYSTEM", type: "SYSTEM_MESSAGE", status: "DONE", content: text }));
+    t.ask();
+    await t.quietMinute();
+    await t.quietMinute();
+    expect(t.collected.error()).toBeUndefined();
+    appendEntry(t.transcriptPath, { source: "MODEL", type: "PLANNER_RESPONSE", status: "DONE", content: "The long answer." });
+    await t.collected.settled;
+    expect(t.collected.done()).toBe("The long answer.");
+    t.bridge.dispose();
+  });
+
+  test("a question asked while agy still writes waits for its turn", async () => {
+    const t = cliConversation(() => {});
+    appendEntry(t.transcriptPath, { source: "USER_EXPLICIT", type: "USER_INPUT", status: "DONE", content: "Write a story" });
+    // Quiet for a while: agy looks idle, but is still writing the story.
+    utimesSync(t.transcriptPath, new Date(Date.now() - 60_000), new Date(Date.now() - 60_000));
+    t.ask();
+    await t.quietMinute();
+    await t.quietMinute();
+    expect(t.collected.error()).toBeUndefined();
+    appendEntry(t.transcriptPath, { source: "MODEL", type: "PLANNER_RESPONSE", status: "DONE", content: "The story." });
+    appendEntry(t.transcriptPath, { source: "SYSTEM", type: "SYSTEM_MESSAGE", status: "DONE", content: "Explain it at length" });
+    appendEntry(t.transcriptPath, { source: "MODEL", type: "PLANNER_RESPONSE", status: "DONE", content: "The answer." });
+    await t.collected.settled;
+    expect(t.collected.done()).toBe("The answer.");
+    t.bridge.dispose();
+  });
+
+  test.each([
+    ["answer", { type: "PLANNER_RESPONSE", content: "Half an ans" }],
+    ["tool step", { type: "GENERIC", content: "Step was canceled" }],
+  ])("a question the person stops inside agy ends in the page (%s)", async (_what, entry) => {
+    const t = cliConversation((path, text) => {
+      appendEntry(path, { source: "SYSTEM", type: "SYSTEM_MESSAGE", status: "DONE", content: text });
+      appendEntry(path, { source: "MODEL", status: "CANCELED", ...entry });
+    });
+    t.ask();
+    await t.quietMinute();
+    await t.collected.settled;
+    expect(t.collected.error()?.message).toBe("The question was stopped in Antigravity.");
+    t.bridge.dispose();
   });
 
   test("transient unknown status probes keep previous status until maxUnknownProbes consecutive misses", async () => {
