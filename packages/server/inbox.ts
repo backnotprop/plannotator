@@ -1188,7 +1188,7 @@ export interface InboxServer {
   cloudWake: InboxCloudWaker;
   /** The coordinator's view of this Inbox's rows and uncapped agents (tests and parity checks). */
   coordinatorList: (onlyIds?: ReadonlySet<string>) => { rows: InboxListRow[]; agents: InboxAgent[] };
-  stop: () => void;
+  settled: () => Promise<void>; stop: () => void;
 }
 
 const JSON_HEADERS = {
@@ -14000,7 +14000,7 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
     cfAccess?.stop();
   };
 
-  return { port, url: baseUrl, token, serverSession, portChanged, store, registry, tailscale, runSteps, connectAgents, search: search.index, imageCapture, codexWake, liveSites: { running: liveSites.running, sweep: liveSites.sweep }, qwenWake, uploadsSwept, t3Wake, antigravityWake, cloudWake, coordinatorList, stop };
+  return { port, url: baseUrl, token, serverSession, portChanged, store, registry, tailscale, runSteps, connectAgents, search: search.index, imageCapture, codexWake, liveSites: { running: liveSites.running, sweep: liveSites.sweep }, qwenWake, uploadsSwept, t3Wake, antigravityWake, cloudWake, coordinatorList, settled: launch.settled, stop };
 }
 
 /** Print where the Inbox is, and open it when a person asked for it. */
