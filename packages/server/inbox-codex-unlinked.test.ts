@@ -34,6 +34,10 @@ const fromWindow = (m: Machine, path: string, body: object) =>
 const undo: (() => unknown)[] = [];
 let here: Machine;
 let there: Machine;
+/** What stands between the two: with `silent`, a wake reaches the laptop's side and no answer comes back. */
+let silent = false;
+let swallowed = 0;
+let toThere: ReturnType<typeof Bun.serve>;
 
 beforeAll(async () => {
   const root = realpathSync(mkdtempSync(join(tmpdir(), "plannotator-codex-unlinked-")));
@@ -81,6 +85,20 @@ esac
     made.push(m);
   }
   [here, there] = made as [Machine, Machine];
+  toThere = Bun.serve({
+    port: 0,
+    hostname: "127.0.0.1",
+    idleTimeout: 0,
+    fetch: async (req) => {
+      const url = new URL(req.url);
+      if (silent && url.pathname.endsWith("/far-wake")) {
+        swallowed += 1;
+        return new Promise<Response>(() => {});
+      }
+      return fetch(`${at(there)}${url.pathname}${url.search}`, { method: req.method, headers: req.headers, body: req.method === "GET" ? undefined : await req.arrayBuffer(), signal: req.signal });
+    },
+  });
+  undo.push(() => toThere.stop(true));
   // Known on its own computer: each wrote in a thread there.
   for (const session of [ON_BOTH, THERE_ONLY]) there.server.store.sendMessage({ project_id: there.server.store.message(there.thread)!.project_id, author: { kind: "agent", host: "codex", session, name: "Codex" }, body: "Hello.", wakes: true });
   await link();
@@ -92,19 +110,21 @@ afterAll(async () => {
 
 const link = async () => {
   const offered = (await (await post(there, "/api/inbox/machines/offer", {})).json()) as Json;
-  expect((await post(here, "/api/inbox/machines/link", { link: offered.link, address: at(there), back: at(here) })).status).toBe(201);
+  expect((await post(here, "/api/inbox/machines/link", { link: offered.link, address: `http://127.0.0.1:${toThere.port}`, back: at(here) })).status).toBe(201);
   for (const [a, b] of [[here, there], [there, here]] as const)
     await waitFor("the other computer is online", async () => ((await getJson(a, "/api/inbox/machines")).machines as Json[]).find((x) => x.id === b.id)?.state === "online");
 };
 const unlink = async () => expect((await fromWindow(here, `/api/inbox/machines/${there.id}/unlink`, {})).status).toBe(200);
 
 /** The person answers a question the Codex on the other computer asked in a thread here. */
-const reply = async (session: string, words: string): Promise<void> => {
+const reply = async (session: string, words: string): Promise<string> => {
   const { store } = here.server;
   const asked = store.sendMessage({ project_id: store.message(here.thread)!.project_id, reply_to: here.thread, author: { kind: "agent", host: "codex", session, name: "Codex", machine: there.id }, body: "Shall I?", wakes: true }).message;
   const sent = await fromWindow(here, `/api/inbox/messages/${asked.id}/reply`, { idempotency_key: words, words, seen_through_seq: (await getJson(here, `/api/inbox/threads/${here.thread}`)).cursor });
   expect(sent.status, await sent.clone().text()).toBe(200);
+  return ((await sent.json()) as Json).reply.id as string;
 };
+const askerOf = async (session: string) => (await getJson(here, `/api/inbox/threads/${here.thread}/sessions?asker=${session}`)).asker as Json;
 
 test("a reply the linked computer's Codex holds does not go into the same thread here once the two are unlinked; one written after that does", async () => {
   await reply(ON_BOTH, "Held on the laptop.");
@@ -117,6 +137,23 @@ test("a reply the linked computer's Codex holds does not go into the same thread
   await link();
 }, 60_000);
 
+test("unlinked before the other computer answered whether it took a reply: tried nowhere, so it reads as saved, not as a next turn, and can be taken back", async () => {
+  silent = true;
+  const id = await reply(ON_BOTH, "No answer came.");
+  await waitFor("the wake left", () => swallowed > 0);
+  await unlink();
+  silent = false;
+  expect((await askerOf(ON_BOTH)).connection.uncertain).toContain(id);
+  const rows = ((await getJson(here, "/api/inbox/threads")).sections as Json[]).flatMap((section) => section.threads as Json[]);
+  expect(rows.find((row) => row.thread_id === here.thread)?.delivery).toMatchObject({ message_id: id, state: "saved" });
+  await reply(ON_BOTH, "And one more.");
+  await waitFor("the later one is queued here", () => here.queued("And one more.") === 1);
+  expect(here.queued("No answer came.") + there.queued("No answer came.")).toBe(0);
+  const back = await fromWindow(here, `/api/inbox/messages/${id}/take-back`, {});
+  expect(back.status, await back.clone().text()).toBe(200);
+  await link();
+}, 60_000);
+
 test("Codex here refused a thread of an unlinked computer: linked again, its agent there is not read as ended", async () => {
   await unlink();
   await reply(THERE_ONLY, "Nobody here has it.");
@@ -124,6 +161,5 @@ test("Codex here refused a thread of an unlinked computer: linked again, its age
   await link();
   await reply(THERE_ONLY, "Linked again.");
   await waitFor("queued there", () => there.queued("Linked again.") === 1);
-  const { asker } = await getJson(here, `/api/inbox/threads/${here.thread}/sessions?asker=${THERE_ONLY}`);
-  expect(asker.live).toBe(true);
+  expect((await askerOf(THERE_ONLY)).live).toBe(true);
 }, 60_000);
