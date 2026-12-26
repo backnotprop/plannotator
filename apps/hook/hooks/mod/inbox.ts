@@ -79,6 +79,7 @@ import {
   INBOX_FIRST_STARTED_POLL_FIELD,
   INBOX_BRIDGE_EVENT_PATH,
   INBOX_BRIDGE_MESSAGE_EVENT,
+  INBOX_BRIDGE_INTO_TURN_EVENT,
   INBOX_BRIDGE_STEPS_EVENT,
   INBOX_BRIDGE_WORDS_EVENT,
   INBOX_BRIDGE_SUBAGENTS_EVENT,
@@ -2969,8 +2970,10 @@ export class InboxLink {
           this.pending.delete(id)
           this.settled.add(id)
         }
-        if (this.steerableTurn() === turn) this.sentNow.push({ command: newest, ids, turnId: turn, stepped: false })
-        else this.followUp(newest, ids)
+        if (this.steerableTurn() === turn) {
+          this.sentNow.push({ command: newest, ids, turnId: turn, stepped: false })
+          for (const id of ids) void this.bridge(INBOX_BRIDGE_EVENT_PATH, { type: INBOX_BRIDGE_INTO_TURN_EVENT, id })
+        } else this.followUp(newest, ids)
         await this.host
           .appendNotice?.(`Plannotator Inbox: the person's ${group.length > 1 ? `${group.length} messages` : command.type === 'message' ? 'message' : 'reply'} (${command.subject ?? 'a thread'}) went into this turn.`)
           .catch(() => undefined)

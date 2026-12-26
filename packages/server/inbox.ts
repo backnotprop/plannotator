@@ -230,7 +230,7 @@ import { messageReaskInput, reaskAllReachable, reaskThreadAll } from "@plannotat
 import {
   INBOX_ASK_BRIDGE_PREFIX,
   INBOX_ASK_WAITS_FIELD,
-  INBOX_BRIDGE_STEPS_EVENT,
+  INBOX_BRIDGE_INTO_TURN_EVENT, INBOX_BRIDGE_STEPS_EVENT,
   INBOX_BRIDGE_WORDS_EVENT,
   INBOX_BRIDGE_MESSAGE_EVENT,
   INBOX_MESSAGES_WANTED_FIELD,
@@ -6749,6 +6749,13 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
     if (body.type === "send_now_failed" && typeof body.id === "string") {
       live.steerDone(session);
       store.clearDeliverNow(body.id, acting);
+      return json({ ok: true });
+    }
+    // In the running turn, not read yet (a running tool holds back the request that carries it): handed over, not delivered.
+    if (body.type === INBOX_BRIDGE_INTO_TURN_EVENT && typeof body.id === "string") {
+      live.steerDone(session);
+      const item = store.message(body.id);
+      if (item) store.handover.hand(item, acting, host);
       return json({ ok: true });
     }
     if (body.type !== "delivered" || typeof body.id !== "string") {
