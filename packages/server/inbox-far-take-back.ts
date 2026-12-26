@@ -80,7 +80,7 @@ export function createFarTakeBack(deps: FarTakeBackDeps) {
       // Its agent may have taken it while unlinked, and that computer forgets a delivered wake after this long.
       const gaveUp = lastAsk?.state === "delivered" && (lastAsk.answer as { had?: unknown } | null)?.had !== true;
       const settled = Math.max(...[...sent, ...(lastAsk ? [lastAsk] : [])].map((e) => (e.settled_at ? Date.parse(e.settled_at) : 0)));
-      if ((gaveUp ? since : sent).some((e) => e.left) && Date.now() - settled > DELIVERED_KEPT_MS) return null;
+      if ((gaveUp ? since : sent).some((e) => e.left && e.state !== "refused") && Date.now() - settled > DELIVERED_KEPT_MS) return null;
       // Never sent: as long as a sent one's entry would still be here to say so.
       if (sent.length === 0 && n === 1) return Date.now() - Date.parse(message.created_at) < OUTBOX_KEEP_SETTLED_MS ? { key: wakeKey, own: {} } : null;
     }
@@ -89,7 +89,9 @@ export function createFarTakeBack(deps: FarTakeBackDeps) {
     if (sent.some((e) => e.state === "cancelled") && sent.every((e) => e.state !== "queued" && neverLanded(e))) return { key: `${wakeKey}:back:${n}`, own: {} };
     const last = sent.findLast((e) => !e.key.startsWith(`${wakeKey}:now:`));
     // A plain wake that left is not sent again: it may be in the agent's own queue there.
-    return relinked && last?.unlinked && (last.key !== wakeKey || !last.left || last.body.earlier) ? { key: last.key, own: { again: true } } : null;
+    const ended = last?.unlinked || last?.state === "refused" || last?.state === "parked";
+    const safe = last && (last.key !== wakeKey || !last.left || last.state === "refused" || last.body.earlier);
+    return relinked && ended && safe ? { key: last.key, own: { again: true } } : null;
   };
 
   const wakeOf = (message: InboxMessage, session: string) => ({

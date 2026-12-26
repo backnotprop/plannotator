@@ -343,6 +343,13 @@ test("linked again: a reply goes only with every newer one of its thread, those 
   w.store.takeBack(w.newer.id);
   w.start().relinked(w.machine);
   expect(w.sent.slice(2)).toEqual([{ key: w.wake, again: true }]);
+  // Refused there, or given up on after its answers failed: linked again, it is tried again with the old words.
+  for (const [state, carries] of [["refused", false], ["parked", true]] as const) {
+    const given = both();
+    given.put(given.key, carries ? { earlier: [{ key: given.wake }] } : {}, { state, left: true, answer: null, settled_at: new Date().toISOString() });
+    given.start().relinked(given.machine);
+    expect(given.sent).toEqual([{ key: given.key, again: true, earlier: [given.wake] }]);
+  }
   const old = both([]);
   old.start().relinked(old.machine);
   expect(old.sent).toEqual([{ key: old.key }]);
