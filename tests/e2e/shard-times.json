@@ -98,6 +98,7 @@
   "inbox-compose-to-several.spec.ts": 11,
   "inbox-compose.spec.ts": 92,
   "inbox-contents.spec.ts": 48,
+  "inbox-context-meter-machines.spec.ts": 17,
   "inbox-context-note-width.spec.ts": 1,
   "inbox-coordinator-artifacts.spec.ts": 14,
   "inbox-coordinator-asks-linked.spec.ts": 4,

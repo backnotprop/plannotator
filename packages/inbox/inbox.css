@@ -7703,6 +7703,16 @@ ol.ib-rl-two .ib-rw-cmd { font-weight: 400; margin-top: 6px; }
   .pn-inbox .ib-phead h2.ib-phsubj > .ib-phsubj-t { font-size: var(--ib-fs-13-5, 13.5px); }
 }
 
+/* The context meter after the title (thread/ThreadContextMeter.tsx): muted, amber from 70%, red from 90%. Wide enough for "100%", so no figure moves the bar. */
+.ib-ctxm { display: inline-flex; align-items: center; gap: 4px; flex: none; box-sizing: border-box; width: calc(32px + 2.9em); padding: 0 6px; font-size: var(--ib-fs-12, 12px); font-weight: 600; font-variant-numeric: tabular-nums; white-space: nowrap; color: var(--muted-foreground); cursor: default; }
+.ib-ctxm[data-level="high"] { color: color-mix(in oklab, var(--warning) 80%, var(--foreground)); }
+.ib-ctxm[data-level="full"] { color: var(--destructive); }
+.ib-ctxm-ring { flex: none; }
+.ib-ctxm-ring circle { fill: none; stroke-width: 2.5; }
+.ib-ctxm-track { stroke: color-mix(in oklch, currentColor 22%, transparent); }
+.ib-ctxm-fill { stroke: currentColor; }
+.ib-ctxm-tip { display: flex; flex-direction: column; gap: 2px; }
+
 .ib-art { padding: 2px 0 28px; }
 .ib-art-load { margin: 24px 0; font-size: var(--ib-fs-13, 13px); color: var(--muted-foreground); }
 /* Each section reserves its full height. The window keeps its own row anchor across a reflow. */
@@ -7803,6 +7813,7 @@ ol.ib-rl-two .ib-rw-cmd { font-weight: 400; margin-top: 6px; }
      way back tightens, then the way back shows its chevron alone (its name says where). */
   .ib-phead > .ib-iconbtn, .ib-phead > .ib-artbtn { flex: none; }
   .pn-inbox .ib-phead[data-fit~="tight"] .ib-pback { padding-right: 6px; }
+  .ib-phead[data-fit~="context"] .ib-ctxm { display: none; }
   .ib-phead[data-fit~="back"] .ib-pback-l { display: none; }
   .pn-inbox .ib-phead[data-fit~="back"] .ib-pback { width: 44px; padding: 0; justify-content: center; }
   /* The subject with no room to be read even then: a sliver of it is a stray glyph. */
