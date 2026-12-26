@@ -6,6 +6,7 @@ import { flushSync } from 'react-dom';
 import { afterPaint } from '../afterPaint';
 import { whenIdle } from '../fileStage';
 import { atEnd } from '../seenOnSight';
+import { createDrawNear } from './drawNear';
 
 export const AWAY_AFTER_MS = 5 * 60_000;
 export const KEEP_NEWEST = 20;
@@ -21,7 +22,7 @@ const STAYS = [
   '[contenteditable]:not([contenteditable="false"]), [aria-busy="true"], [role="alert"], [data-popup-open]',
   '[data-question-key], [data-action-card], [data-run-card], [data-secret-card], [data-plan-card], [data-permission], [data-page-actions]',
   '[data-diagram-block], [data-diagram-inline], [data-diagram-svg]',
-  '[data-co-under], [data-ib-unsized]',
+  '[data-co-under], [data-ib-unsized], [data-comment-open]',
 ].join(', ');
 const UNFINISHED = '[data-folded], [data-sending], :is([data-arrival], [data-new]):not([data-sighted])';
 
@@ -148,6 +149,8 @@ export function createPutAway({ elements, idOf, notify, awayFrom }: Host) {
     sweepIn(AWAY_AFTER_MS);
   }
 
+  const near = createDrawNear({ waiting: (id) => (away.has(id) ? elements.get(id) : undefined), bring });
+
   const within = (from: number, to: number) => [...away.keys()].filter((id) => {
     const el = elements.get(id);
     const box = el && drawnBox(el);
@@ -174,6 +177,7 @@ export function createPutAway({ elements, idOf, notify, awayFrom }: Host) {
     if (!root) return;
     scrolledAt = performance.now();
     const leapt = Math.abs(root.scrollTop - top) > root.clientHeight;
+    near.scrolled(root.scrollTop - top);
     top = root.scrollTop;
     if (!leapt || away.size === 0) return;
     const view = drawnBox(root);
@@ -215,6 +219,7 @@ export function createPutAway({ elements, idOf, notify, awayFrom }: Host) {
     start(scroller: HTMLElement | null) {
       if (!scroller) return;
       root = scroller;
+      near.start(scroller);
       top = root.scrollTop;
       root.addEventListener('scroll', onScroll, { passive: true });
       root.addEventListener('scroll', onInnerScroll, { capture: true, passive: true });
@@ -237,8 +242,9 @@ export function createPutAway({ elements, idOf, notify, awayFrom }: Host) {
     far(id: string, isFar: boolean) {
       if (!isFar) {
         farSince.delete(id);
-        bring([id]);
+        if (away.has(id)) near.add(id);
       } else if (!farSince.has(id)) {
+        near.drop(id);
         farSince.set(id, performance.now());
         sweepIn(AWAY_AFTER_MS);
       }
@@ -264,6 +270,7 @@ export function createPutAway({ elements, idOf, notify, awayFrom }: Host) {
       sweepAt = Infinity;
       cancelNext?.();
       cancelNext = null;
+      near.stop();
       resized?.disconnect();
       root?.removeEventListener('scroll', onScroll);
       root?.removeEventListener('scroll', onInnerScroll, true);

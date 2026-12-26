@@ -51,6 +51,33 @@ dom('the newest messages stay, however tall the ones above', async () => {
   expect(rows().slice(-KEEP_NEWEST).some((el) => el.querySelector('[data-put-away]'))).toBe(false);
 });
 
+dom('scrolling up: far off, the two nearest small ones after each paint; within one screen, at once', async () => {
+  await thread(COUNT);
+  await readAtEnd();
+  await leaveAlone();
+  expect(isAway(59)).toBe(true);
+  const scrollTo = async (top: number) => {
+    w.body.scrollTop = top;
+    await act(async () => void w.body.dispatchEvent(new Event('scroll')));
+  };
+  const away = () => [55, 56, 57, 58, 59].filter(isAway);
+  const at = 60 * TALL + 1.5 * VIEW;
+  await scrollTo(at);
+  await tellFar();
+  expect(away()).toEqual([55, 56, 57, 58, 59]);
+  await scrollTo(at - 0.9 * VIEW);
+  expect(away()).toEqual([55, 56, 57]);
+  await pass(1);
+  expect(away()).toEqual([55]);
+  await pass(1000);
+  expect(away()).toEqual([]);
+  await scrollTo(52 * TALL);
+  await tellFar();
+  await pass(1000);
+  expect(isAway(41)).toBe(false);
+  expect(isAway(20)).toBe(true);
+});
+
 const STAYING: [string, (i: number) => ReactNode][] = [
   ['an open question', () => <div data-question-key="q1" />],
   ['an action item', () => <div data-action-card="a1" />],
@@ -59,6 +86,7 @@ const STAYING: [string, (i: number) => ReactNode][] = [
   ['a video', () => <video />],
   ['a sound', () => <audio />],
   ['an embedded page', () => <iframe title="page" />],
+  ['a comment open on its words, its box elsewhere', () => <article data-comment-open="" />],
   ['a comment box', () => <textarea defaultValue="half a comment" />],
   ['an editable field', () => <div contentEditable suppressContentEditableWarning />],
   ['a diagram', () => <div data-diagram-block="" />],
@@ -128,6 +156,7 @@ dom('a message that changed while away is drawn at its own height at once, and t
   const reading = topOf(58);
   await act(async () => w.body.dispatchEvent(new Event('scroll')));
   await tellFar();
+  await pass(100);
   expect(isAway(50)).toBe(false);
   expect(row(50).style.height).toBe('');
   expect(topOf(58)).toBeCloseTo(reading, 5);
