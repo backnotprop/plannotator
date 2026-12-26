@@ -12,6 +12,8 @@ export const AWAY_AFTER_MS = 5 * 60_000;
 export const KEEP_NEWEST = 20;
 /** A shorter thread puts nothing away: open messages it takes. */
 export const AWAY_FROM = 200;
+/** Chromium alone: WebKit takes about twice as long to scroll back up through messages it draws again. */
+export const awayFromHere = () => (/Chrome\/\d/.test(navigator.userAgent) ? AWAY_FROM : Infinity);
 /** Messages put away or brought back in one task. */
 export const AWAY_BATCH = 20;
 const STILL_MS = 150;
@@ -217,7 +219,7 @@ export function createPutAway({ elements, idOf, notify, awayFrom }: Host) {
     /** The text has another size or font: the kept heights are not theirs any more. */
     refit: () => bringSoon([...away.keys()]),
     start(scroller: HTMLElement | null) {
-      if (!scroller) return;
+      if (!scroller || awayFrom === Infinity) return;
       root = scroller;
       near.start(scroller);
       top = root.scrollTop;
@@ -240,6 +242,7 @@ export function createPutAway({ elements, idOf, notify, awayFrom }: Host) {
     },
     /** The message left the wide margin round the view, or came into it. */
     far(id: string, isFar: boolean) {
+      if (!root) return;
       if (!isFar) {
         farSince.delete(id);
         if (away.has(id)) near.add(id);

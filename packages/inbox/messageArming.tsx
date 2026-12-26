@@ -19,7 +19,7 @@ import { createContext, useCallback, useContext, useEffect, useLayoutEffect, use
 import { flushSync } from 'react-dom';
 import { TooltipArmed } from '@plannotator/ui/components/Tooltip';
 import { useInboxTypeKey } from './inboxFont';
-import { AWAY_FROM, createPutAway } from './thread/putAway';
+import { awayFromHere, createPutAway } from './thread/putAway';
 
 /** Within this much of the view (a share of its height, above and below), a message's controls are armed. */
 export const ARM_MARGIN = '100% 0px';
@@ -66,7 +66,7 @@ function nearView(element: HTMLElement, root: HTMLElement | null): boolean {
   return box.bottom >= view.top - view.height && box.top <= view.bottom + view.height;
 }
 
-export function createMessageArms(awayFrom = AWAY_FROM): MessageArms {
+export function createMessageArms(awayFrom = awayFromHere()): MessageArms {
   const armedIds = new Set<string>();
   const listeners = new Map<string, Set<() => void>>();
   const elements = new Map<string, HTMLElement>();

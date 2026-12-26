@@ -3,7 +3,7 @@ import { expect, test } from 'bun:test';
 import { act } from 'react';
 import { createRoot } from 'react-dom/client';
 import type { InboxMessageWire, InboxProject, InboxThread } from '@plannotator/core/inbox-types';
-import { layOutByHand, leaveAlone, onUndo, pass, readAtEnd, w } from './putAway.fixtures';
+import { browser, layOutByHand, leaveAlone, onUndo, pass, readAtEnd, w } from './putAway.fixtures';
 
 layOutByHand();
 const hasDom = typeof document !== 'undefined';
@@ -67,4 +67,13 @@ test.skipIf(!hasDom)('Fold all with messages put away leaves folded lines, none 
   expect(away()).toBe(0);
   expect(document.querySelectorAll('[data-folded]').length).toBeGreaterThan(50);
   expect(article(5).style.height).toBe('');
+}, 30_000);
+
+test.skipIf(!hasDom)('Safari puts nothing away', async () => {
+  browser('Mozilla/5.0 (Macintosh) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/26.1 Safari/605.1.15');
+  await pane();
+  w.adopt(document.querySelector<HTMLElement>('.ib-pbody')!);
+  await readAtEnd();
+  await leaveAlone();
+  expect(away()).toBe(0);
 }, 30_000);

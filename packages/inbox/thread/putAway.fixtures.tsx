@@ -53,6 +53,8 @@ export function patch(target: object, key: string, value: PropertyDescriptor | u
   undo.push(() => (before ? Object.defineProperty(target, key, before) : delete (target as Record<string, unknown>)[key]));
 }
 
+export const browser = (userAgent: string) => patch(navigator, 'userAgent', { get: () => userAgent });
+
 /** Time passes; idle work and frames run in it. */
 export async function pass(ms: number) {
   await act(async () => {
@@ -93,6 +95,7 @@ export function layOutByHand() {
     patch(globalThis, 'requestIdleCallback', (run: () => void) => later(run, 1));
     patch(globalThis, 'cancelIdleCallback', drop);
     patch(performance, 'now', () => clock);
+    browser('Mozilla/5.0 (Macintosh) AppleWebKit/537.36 Chrome/143.0.0.0 Safari/537.36');
     patch(globalThis, 'IntersectionObserver', class {
       constructor(report: Report, options: { rootMargin?: string }) {
         if (options.rootMargin === DISARM_MARGIN) w.far = report;
