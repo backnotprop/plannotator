@@ -6656,7 +6656,7 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
       const now = commands(items);
       const reload = reloadFor(now);
       const handed = reload.holdMs === null ? now : [];
-      if (requested === 0 && reload.holdMs === null) store.handover.asked(items.map((item) => item.message), session);
+      if (requested === 0 && reload.holdMs === null) store.handover.asked(items.map((item) => item.message), session, wakeId(body));
       if (handed.length > 0 || reload.first || waitMs === 0 || ask.waits(session) || firstAsked || stepsDue || INBOX_SUBAGENTS_DO_FIELD in ordered) {
         answered();
         return json({ commands: handed, ...askWaits(), ...reload.answer, ...stepsWanted(), ...subagentsAsked, ...messagesAsked, ...ordered });
@@ -6714,6 +6714,8 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
     }
   };
 
+  const wakeId = (body: Record<string, unknown>): string | null => (typeof body.wake_id === "string" && body.wake_id ? body.wake_id.slice(0, 100) : null);
+
   const bridgeHost = (body: Record<string, unknown>): string => (typeof body.host === "string" && body.host.trim() ? body.host.trim() : "agent");
 
   /**
@@ -6749,7 +6751,7 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
       return json({ ok: true, posted });
     }
     if (body.type === "given_back") {
-      store.handover.letGo(session);
+      store.handover.letGo(session, wakeId(body));
       return json({ ok: true });
     }
     // An item this session took for a session its conversation continues is recorded for that one, the session

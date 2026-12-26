@@ -934,6 +934,7 @@ export class InboxWake {
       this.sessionId,
       {
         waitMs,
+        wake_id: this.instanceId,
         ...(typeof projectPath === "string" && projectPath ? { project_path: projectPath } : {}),
         // Where the host lives: a hint the Inbox checks against Rex or Herdr before it shows a pane or closes one.
         ...(place ? { [INBOX_PLACE_POLL_FIELD]: place } : {}),
@@ -1048,29 +1049,40 @@ export class InboxWake {
   private async deliverNext(urgent = false): Promise<void> {
     const waiting = this.pending.values().next().value as InboxReplyCommand | undefined;
     if (!waiting) return;
+    let went = false;
+    try {
+      went = await this.handOver(waiting, urgent);
+    } finally {
+      // The ask holds the reply in the Inbox, and trying again renews that: the person could never take it back.
+      if (!went) await this.connection.bridge(INBOX_BRIDGE_EVENT_PATH, this.sessionId, { type: "given_back", wake_id: this.instanceId }, AbortSignal.timeout(5_000));
+    }
+  }
+
+  /** Whether it went in. */
+  private async handOver(waiting: InboxReplyCommand, urgent: boolean): Promise<boolean> {
     // Still waiting? An agent may have read it through the tool meanwhile, or
     // another process delivered it.
     const fresh = await this.pendingNow(0);
-    if (fresh === null || this.disposed) return;
+    if (fresh === null || this.disposed) return false;
     // What the Inbox says now is what goes in: a reply can have moved here since it was first handed out.
     const command = fresh.find((candidate) => candidate.id === waiting.id);
     if (!command) {
       // Not settled: nothing went in here, so if the reply moves back before the next poll, it goes in.
       this.pending.delete(waiting.id);
-      return;
+      return false;
     }
     const busy = await this.target.isBusy();
     const steering = busy && urgent && this.steerable;
     if (busy && !steering) {
       this.idleTicks = 0;
-      return;
+      return false;
     }
     // The person may have moved to another process since the last tick.
-    if (this.disposed || !this.holdLease(Date.now())) return;
+    if (this.disposed || !this.holdLease(Date.now())) return false;
     // An older version's claim, by the reply id alone: that process took it (the Inbox removes it when it moves the reply).
     if (!command.tagged && existsSync(join(this.connection.dataDir, "inbox", "claims", command.id))) {
       this.settle(command.id);
-      return;
+      return false;
     }
     const claim = claimDirOf(this.connection.dataDir, command.id, this.sessionId);
     try {
@@ -1079,7 +1091,7 @@ export class InboxWake {
     } catch (error) {
       // EEXIST: another process (or an earlier instance here) took it.
       if ((error as NodeJS.ErrnoException).code === "EEXIST") this.settle(command.id);
-      return;
+      return false;
     }
     // Who holds it: the Inbox calls it stuck only once this process is gone (never while it may still deliver).
     writeQuietly(join(claim, "by"), this.instanceId);
@@ -1110,11 +1122,11 @@ export class InboxWake {
     if (group.length > 1 && !steering && (await this.target.isBusy())) {
       this.idleTicks = 0;
       giveBack();
-      return;
+      return false;
     }
     if (this.disposed) {
       giveBack();
-      return;
+      return false;
     }
     if (steering) {
       try {
@@ -1127,10 +1139,10 @@ export class InboxWake {
           this.noSteer.add(one.id);
           if (one === command || one.now) void this.connection.bridge(INBOX_BRIDGE_EVENT_PATH, this.sessionId, { type: "send_now_failed", id: one.id }).catch(() => null);
         }
-        return;
+        return false;
       }
       await entered();
-      return;
+      return true;
     }
     try {
       await this.target.deliver(text, command);
@@ -1139,9 +1151,7 @@ export class InboxWake {
         // Lost for a reason that passes (the session closed with it queued): give the claim back, so the
         // reply waits, as after a failed Send now, and a later wake of this session delivers it.
         giveBack();
-        // Trying again renews the Inbox's hold each time: without this the person could never take it back.
-        await this.connection.bridge(INBOX_BRIDGE_EVENT_PATH, this.sessionId, { type: "given_back" }, AbortSignal.timeout(5_000));
-        return;
+        return false;
       }
       for (const one of group) {
         this.settle(one.id);
@@ -1150,9 +1160,10 @@ export class InboxWake {
       this.target.notify(
         `${group.length > 1 ? `${group.length} messages` : "A reply"} in the Plannotator Inbox (${command.subject ?? "a thread"}) could not be delivered to this session (${errorText(error)}). Read it in the Inbox: ${command.url}`,
       );
-      return;
+      return false;
     }
     await entered();
+    return true;
   }
 
   /**
