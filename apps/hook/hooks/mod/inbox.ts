@@ -2645,7 +2645,7 @@ export class InboxLink {
         this.host.debug(`inbox: ${ids.join(', ')} did not enter the running turn (${error instanceof Error ? error.message : String(error)}); it waits for idle`)
         if (!(error instanceof PromptDropped)) this.personsWordsOk = false
         for (const one of group) {
-          await this.bridge(INBOX_BRIDGE_EVENT_PATH, { type: 'send_now_failed', id: one.id })
+          if (one === group[0] || one.now) await this.bridge(INBOX_BRIDGE_EVENT_PATH, { type: 'send_now_failed', id: one.id })
           this.settled.delete(one.id)
           this.noSteer.add(one.id)
           await this.release(one.id)
