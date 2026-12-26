@@ -7,6 +7,7 @@
  */
 
 import { INBOX_AGENT_READER, INBOX_AGENT_READER_HEADER, INBOX_AGENT_ROUTE } from "@plannotator/shared/inbox/agent-pairing";
+import { SWARM_WORDS } from "@plannotator/shared/inbox/swarm";
 import { InboxError } from "@plannotator/shared/inbox/schema";
 import { CANVAS_AGENT_FIELDS, INBOX_CANVAS_AGENT_ROUTE } from "./inbox-canvas-agent";
 import { ok, type ToolResult } from "./inbox-mcp-result";
@@ -28,7 +29,7 @@ export const ROUTES: readonly { method: "GET" | "POST"; path: RegExp }[] = [
   { method: "GET", path: /^\/api\/inbox\/capability$/ },
   // `plannotator inbox canvas` (inbox-canvas-agent.ts): a read, a picture or a change.
   { method: "POST", path: /^\/api\/inbox\/canvas\/agent$/ },
-  // `plannotator inbox swarm` (inbox-swarm-route.ts): one route for every subcommand.
+  // `plannotator inbox swarm` (inbox-swarm-route.ts): all except the local start command.
   { method: "POST", path: /^\/api\/inbox\/swarm$/ },
 ];
 
@@ -80,6 +81,7 @@ export async function inboxAgentRouteAction(
       body.by = { host: by.host, session: by.session, ...(by.name ? { name: by.name } : {}), away: true };
     }
     if (path === SWARM_ROUTE) {
+      if (body.action === "start") throw refuse(SWARM_WORDS.startLocal);
       const other = Object.keys(body).find((field) => !SWARM_FIELDS.includes(field));
       if (other) throw refuse(`body: ${other}: not taken here; only ${SWARM_FIELDS.join(", ")}.`);
       body.by = { host: by.host, session: by.session, ...(by.name ? { name: by.name } : {}) };

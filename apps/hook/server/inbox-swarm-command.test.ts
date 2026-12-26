@@ -51,9 +51,19 @@ test("each subcommand's words and flags", () => {
   // A sub-agent in its parent's shell names itself with --as on every command after join.
   expect(parseSwarmCommand(["leave", "--as", "ops lessons"])).toEqual({ ok: true, call: { action: "leave", as: "ops lessons" }, session: null, json: false });
   expect(parseSwarmCommand(["say", "Done.", "--as", "ops lessons"])).toEqual({ ok: true, call: { action: "say", text: "Done.", as: "ops lessons" }, session: null, json: false });
-  for (const argv of [["join"], ["join", "a", "b"], ["say"], ["say", "  "], ["doing", "x", "--to", "Codex"], ["leave", "now"], ["dance"], ["say", "x", "--loud"], ["join", "msg_1", "--as"], ["propose"], ["propose", "x", "--to", "Codex"]]) {
+  for (const argv of [["start"], ["start", " "], ["start", "a", "b"], ["start", "a", "--as", "Pi"], ["join"], ["join", "a", "b"], ["say"], ["say", "  "], ["doing", "x", "--to", "Codex"], ["leave", "now"], ["dance"], ["say", "x", "--loud"], ["join", "msg_1", "--as"], ["propose"], ["propose", "x", "--to", "Codex"]]) {
     expect([argv, parseSwarmCommand(argv).ok]).toEqual([argv, false]);
   }
+});
+
+test("start works in a plain local shell and refuses a pairing before sending anything", async () => {
+  const w = inbox(() => ({ status: 200, json: { text: "Started", thread_id: "msg_1" } }));
+  w.deps.env = {};
+  expect(await runInboxSwarmCommand(["start", "msg_1"], w.deps)).toBe(0);
+  expect(w.asked).toEqual([{ method: "POST", path: "/api/inbox/swarm", body: { action: "start", thread: "msg_1" } }]);
+  w.deps.env.PLANNOTATOR_PAIRING = "paired";
+  expect(await runInboxSwarmCommand(["start", "msg_1"], w.deps)).toBe(1);
+  expect(w.asked).toHaveLength(1);
 });
 
 test("a subcommand is one POST as this shell's session; the Inbox's text is stdout", async () => {
@@ -88,7 +98,7 @@ test("a refusal is stderr with its code, never stdout; an Inbox without the rout
 
 test("Swarm off (the default): every subcommand is refused with the Inbox's own words, nothing on stdout", async () => {
   // The Inbox's answer while Swarm is off (packages/server/inbox-swarm-route.ts `swarmRoute`).
-  for (const argv of [["join", "msg_1"], ["propose", "- Codex: Prices"], ["doing", "x"], ["status"], ["say", "x"], ["leave"]]) {
+  for (const argv of [["start", "msg_1"], ["join", "msg_1"], ["propose", "- Codex: Prices"], ["doing", "x"], ["status"], ["say", "x"], ["leave"]]) {
     const off = inbox(() => ({ status: 409, json: { code: "swarm_off", error: SWARM_WORDS.off } }));
     expect([argv, await runInboxSwarmCommand(argv, off.deps), off.out, off.err.join("")]).toEqual([argv, 1, [], `swarm_off: ${SWARM_WORDS.off}\n`]);
   }
@@ -121,7 +131,7 @@ test("the agent tool does not grow: no swarm action, and no swarm words in its t
 
 test("the help names every subcommand that exists and none that does not", () => {
   for (const text of [INBOX_SWARM_USAGE, INBOX_SWARM_HELP_SECTION.join("\n")]) {
-    for (const sub of ["join", "propose", "doing", "status", "say", "leave"]) expect(text).toContain(`plannotator inbox swarm ${sub}`);
+    for (const sub of ["start", "join", "propose", "doing", "status", "say", "leave"]) expect(text).toContain(`plannotator inbox swarm ${sub}`);
     for (const sub of ["add", "take", "done", "tasks"]) expect(text).not.toContain(`swarm ${sub}`);
   }
 });

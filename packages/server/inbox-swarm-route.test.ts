@@ -16,7 +16,7 @@ import type { SkillCatalogEntry } from "@plannotator/core/skill-references-rende
 import { SWARM_SKILL, swarmJoinLine } from "@plannotator/core/swarm-skill";
 import type { InboxReplyCommand } from "@plannotator/shared/inbox/connection";
 import { InboxStore } from "@plannotator/shared/inbox/store";
-import { SWARM_NAME_MAX, SWARM_WORDS, joinSwarm, saySwarm, startSwarm } from "@plannotator/shared/inbox/swarm";
+import { SWARM_NAME_MAX, SWARM_WORDS, joinSwarm, saySwarm, setSwarmOn, startSwarm } from "@plannotator/shared/inbox/swarm";
 import { farSwarmAnswer, swarmRoute, swarmWindowRoute, type SwarmRouteContext } from "./inbox-swarm-route";
 import { swarmWakeOf } from "./inbox-swarm-wake";
 import { createInboxFarTags } from "./inbox-far-tags";
@@ -57,6 +57,48 @@ const ask = async (ctx: SwarmRouteContext, body: unknown, headers?: Record<strin
 };
 const CLAUDE = { host: "claude-code", session: "ses_claude", name: "Claude Code" };
 const CODEX = { host: "codex", session: "ses_codex", name: "Codex" };
+
+test("start creates just the ghost and swarm, leaves joining to the agent and respects Turn off", async () => {
+  const { ctx, store, project } = world();
+  const thread = store.sendMessage({ project_id: project.id, author: { kind: "agent", ...CLAUDE }, body: "Check prices." }).message.id;
+  const start = { action: "start", thread };
+  const writes: string[] = [];
+  store.subscribe((line) => void writes.push(line.kind));
+  const answer = await ask(ctx, start);
+  expect(answer.status).toBe(200);
+  expect(answer.json.text).toContain(`plannotator inbox swarm join ${thread}`);
+  const swarm = store.swarmOf(thread)!;
+  expect(swarm.members).toEqual([]);
+  expect(store.message(swarm.ghost_id!)).toMatchObject({ ghost_of: thread, body: "" });
+  expect(store.thread(thread)!.messages).toHaveLength(1);
+  expect((await ask(ctx, { action: "join", thread, by: CODEX })).status).toBe(200);
+  writes.length = 0;
+  expect((await ask(ctx, start)).status).toBe(200);
+  expect(writes).toEqual([]);
+  setSwarmOn(store, thread, false);
+  expect((await ask(ctx, start)).json.code).toBe("swarm_off");
+  expect(store.swarmOf(thread)?.on).toBe(false);
+  expect((await ask(ctx, { action: "start", thread: swarm.ghost_id })).status).toBe(404);
+  expect(store.allSwarms()).toHaveLength(1);
+});
+
+test("start requires a local root and never looks up or accepts a linked start", async () => {
+  const { ctx, store, thread, state, project } = world(false);
+  const start = { action: "start", thread, by: CLAUDE };
+  expect((await ask(ctx, start)).json.code).toBe("swarm_off");
+  state.on = true;
+  expect((await ask(ctx, start, {}, true)).status).toBe(404);
+  const reply = store.sendMessage({ project_id: project.id, author: { kind: "agent", ...CLAUDE }, body: "Checking.", reply_to: thread }).message;
+  ctx.far = {
+    placeOf: async () => { throw new Error("unexpected linked lookup"); },
+    nameOf: () => null,
+    ask: async () => { throw new Error("unexpected linked request"); },
+  };
+  expect((await ask(ctx, { action: "start" })).status).toBe(422);
+  for (const id of [reply.id, "msg_away"]) expect((await ask(ctx, { ...start, thread: id })).status).toBe(404);
+  expect(() => farSwarmAnswer(ctx, "ibx_away", { session: "ses_away", ask: { action: "start", thread } })).toThrow();
+  expect(store.allSwarms()).toEqual([]);
+});
 
 test("another site's page, a device door, and a switched-off Inbox never reach the agents' route", async () => {
   const { ctx, thread, state } = world();
