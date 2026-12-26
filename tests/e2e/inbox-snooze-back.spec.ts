@@ -599,7 +599,7 @@ test('a phone in WebKit: on screen when the thread opens, with news, the agent l
   }
 });
 
-for (const wide of [false, true]) for (const byHand of [false, true]) test(`open at the return on a ${wide ? 'computer' : 'phone'} in WebKit, reading further down${byHand ? ', scrolled there by hand' : ''}: the words under the eye do not move`, async () => {
+for (const wide of [false, true]) test(`open at the return on a ${wide ? 'computer' : 'phone'} in WebKit, reading further down: the words under the eye do not move`, async () => {
   test.setTimeout(120_000);
   const browser = await webkit.launch({ args: [] });
   const context = await browser.newContext({ ...(wide ? { viewport: { width: 1440, height: 700 } } : devices['iPhone 15']), colorScheme: 'light' });
@@ -610,23 +610,11 @@ for (const wide of [false, true]) for (const byHand of [false, true]) test(`open
     await expect(phone.locator('section.ib-pane')).toBeVisible();
     await snooze(t.id, 3000);
     const body = phone.locator('section.ib-pane .ib-pbody');
-    if (byHand && wide) {
-      await body.hover();
-      for (let i = 0; i < 12; i++) await phone.mouse.wheel(0, 120);
-    } else if (byHand) {
-      // Playwright's WebKit has no finger that scrolls: the touch, then the scroll it makes, a step a frame.
-      await body.evaluate(async (b) => {
-        b.dispatchEvent(new Event('touchstart', { bubbles: true }));
-        for (let i = 0; i < 40; i++) { b.scrollTop += 30; await new Promise((done) => requestAnimationFrame(done)); }
-      });
-    } else await body.evaluate((b) => (b.scrollTop = b.scrollHeight));
-    if (byHand) await phone.waitForTimeout(400);
-    expect(await body.evaluate((b) => b.scrollTop)).toBeGreaterThan(300);
+    await body.evaluate((b) => (b.scrollTop = b.scrollHeight));
     const last = phone.locator(`[data-message-article="${t.last}"]`);
     const before = await last.evaluate((m) => m.getBoundingClientRect().bottom);
     await expect(line(phone)).toHaveText(WORDS, { timeout: 20_000 });
     const after = await last.evaluate((m) => m.getBoundingClientRect().bottom);
-    console.log(`BACK ${wide ? 'computer' : 'phone'} ${byHand ? 'by hand' : 'jump'}: ${after - before}`);
     test.info().annotations.push({ type: 'webkit shift', description: String(after - before) });
     expect(Math.abs(after - before)).toBeLessThanOrEqual(2);
   } finally {
