@@ -216,12 +216,13 @@ test("removed from T3's queue on the other computer: saved on the thread's compu
     const words = `Later, from ${here.name}.`;
     const reply = await heldIn(here, there, words);
     there.t3.removeQueued();
-    for (const m of [here, there]) m.t3.setState("up");
+    there.t3.setState("up");
     await waitFor("removal told", () => here.server.store.message(reply)?.t3_removed === true);
     for (const m of [here, there]) await waitFor(`saved, on ${m.name}`, async () => (await rowOf(m, here))?.state === "saved");
     const back = await fromWindow(here, `/api/inbox/messages/${reply}/take-back`, {});
     expect(back.status, await back.clone().text()).toBe(200);
     expect(turnsWith(there, words)).toBe(1);
+    here.t3.setState("up");
   }
 }, 90_000);
 
