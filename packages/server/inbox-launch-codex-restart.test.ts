@@ -38,7 +38,8 @@ async function until<T>(what: string, check: () => T | null | undefined | false 
 
 const CONFIG = ["[mcp_servers.plannotator-inbox]", 'command = "plannotator"', 'args = ["inbox", "mcp"]', ""].join("\n");
 
-function setup(options: { full?: boolean } = {}) {
+/** `named`: a turn's first line has its thread's name, as the Inbox writes it. */
+function setup(options: { full?: boolean; named?: boolean } = {}) {
   const root = realpathSync(mkdtempSync(join(tmpdir(), "plannotator-codex-restart-")));
   cleanup.push(() => rmSync(root, { recursive: true, force: true }));
   const home = join(root, "home");
@@ -89,7 +90,7 @@ function setup(options: { full?: boolean } = {}) {
     const wake = createInboxCodexWake({
       store,
       environment: createAgentEnvironmentFor({ platform: process.platform, homeDir: home, env: { HOME: home, PATH: path } }),
-      commandOf: (item) => ({ type: item.reply_to ? "reply" : "message", id: item.id, thread_id: item.thread_id, reply_to: item.reply_to ?? null, subject: item.subject ?? null, body: item.body, url: `http://127.0.0.1/#${item.thread_id}` }),
+      commandOf: (item) => ({ type: item.reply_to ? "reply" : "message", id: item.id, thread_id: item.thread_id, reply_to: item.reply_to ?? null, subject: (options.named ? store.message(item.thread_id)?.thread_name : item.subject) ?? null, body: item.body, url: `http://127.0.0.1/#${item.thread_id}` }),
       deliver: (session, text, item, how) => launch.deliver("codex", session, text, item, how),
       launched: (session) => launch.launched("codex", session),
       extraClis: [],
@@ -401,8 +402,8 @@ describe("a reply Codex holds behind a running turn (it is delivered when that t
     expect([t.ran(words), t.sent(words), t.goOns(one.ref)]).toEqual([1, 2, 0]);
   }, 60_000);
 
-  test("held, then started as the Inbox exits before it read that start: the next start sees it in the thread and sends nothing", async () => {
-    const t = setup();
+  for (const renamed of [false, true]) test(`held, then started as the Inbox exits before it read that start${renamed ? ", and the thread renamed since" : ""}: the next start sees it in the thread and sends nothing`, async () => {
+    const t = setup({ named: true });
     t.set({ turnMs: 3_000, startedNoticeMs: 60_000 });
     const one = await t.send("First job.");
     const words = "Then the tests.";
@@ -411,6 +412,7 @@ describe("a reply Codex holds behind a running turn (it is delivered when that t
     await until("Codex started it", () => t.ran(words) === 1);
     expect(t.store.message(id)!.delivery ?? null).toBeNull();
     await t.first.exit();
+    if (renamed) t.store.renameThread(one.root.id, "Quarterly numbers");
     t.set({});
     const second = t.inbox();
     await t.sweepUntil(second, "delivered", () => !!t.store.message(id)!.delivery);
@@ -537,8 +539,8 @@ describe("a reply Codex steers into the running turn (as Codex does today: in on
     expect([t.ran(words), t.sent(words), existsSync(claimOf(t, id, one.ref)), existsSync(join(t.store.dir, "codex-queue", "again", `${id}.${one.ref}`))]).toEqual([1, 1, false, false]);
   }, 40_000);
 
-  test("Try again of an item whose earlier turn is in the thread, held and cut: sent for real by the next start", async () => {
-    const t = setup();
+  test("Try again of an item whose earlier turn is in the thread, held and cut, the thread renamed since: sent for real by the next start", async () => {
+    const t = setup({ named: true });
     t.set({ steer: true, holdSteer: true });
     const one = await t.send("First job.");
     await until("its turn ended", async () => (await t.first.launch.runOf(one.root.id))?.state !== "working");
@@ -554,6 +556,7 @@ describe("a reply Codex steers into the running turn (as Codex does today: in on
     await Bun.sleep(300);
     expect([t.store.message(id)!.delivery ?? null, t.ran(words)]).toEqual([null, 1]);
     await t.first.exit();
+    t.store.renameThread(one.root.id, "Quarterly numbers");
     t.set({ steer: true });
     const second = t.inbox();
     await t.sweepUntil(second, "went in again and is delivered", () => !!t.store.message(id)!.delivery && t.ran(words) === 2);
