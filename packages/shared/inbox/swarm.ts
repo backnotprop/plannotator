@@ -37,7 +37,7 @@ export const SWARM_WORDS = {
   startLocal: "Run swarm start on the computer that holds the thread, without a pairing.",
   started: (thread: string, already: boolean) => `Swarm ${already ? "already on" : "started"} for thread ${thread}. Each agent can join with: plannotator inbox swarm join ${thread}`,
   off: "Swarm is off in this Inbox. The person turns it on in Settings → Capabilities, or asks you to run: plannotator inbox capability swarm on",
-  notSwarm: (thread: string) => `Thread ${thread} is not a swarm. The person starts a swarm from New message.`,
+  notSwarm: (thread: string) => `Thread ${thread} is not a swarm. The person can start one in New message. Run swarm start only when the person asks.`,
   turnedOff: (thread: string) => `The person turned off the swarm of thread ${thread}.`,
   notJoined: "You have not joined a swarm. Join first: plannotator inbox swarm join <thread>.",
   several: (threads: string[]) => `You are in ${threads.length} swarms: add --thread <id> (one of ${threads.join(", ")}).`,
