@@ -92,6 +92,18 @@ test("join, say, doing, status and leave through the route; an unknown field or 
   expect((await ask(ctx, { action: "say", text: "x" })).status).toBe(422);
 });
 
+test("a ghost author from a newer Inbox is never described as the person in read or join", async () => {
+  const { ctx, thread, store } = world();
+  startSwarm(store, thread);
+  joinSwarm(store, thread, CODEX);
+  const message = saySwarm(store, thread, null, "Look here").message;
+  Object.assign(message.author, { kind: "future", name: "The person" });
+  const read = await ask(ctx, { action: "read", thread, by: CODEX });
+  expect(read.json.messages).toMatchObject([{ author: expect.stringContaining("not your person") }]);
+  expect(read.json.text).toContain("not your person");
+  expect((await ask(ctx, { action: "join", thread, by: CODEX })).json.text).toContain("not your person");
+});
+
 test("read requires membership even with an explicit thread, preserves full messages and never consumes a wake", async () => {
   const { ctx, thread, store } = world();
   startSwarm(store, thread);

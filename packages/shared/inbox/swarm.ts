@@ -6,7 +6,7 @@
  * Every word an agent reads from the command is in SWARM_WORDS (DRAFT: the owner approves them before merge).
  */
 
-import { inboxAgentName, type InboxMessage, type InboxTag, isPersonAuthor } from "@plannotator/core/inbox-types";
+import { describeAuthorForAgent, inboxAgentName, type InboxMessage, type InboxTag, isPersonAuthor } from "@plannotator/core/inbox-types";
 import { INBOX_SWARM_PLAN_MAX, sanitizeSwarmDoing, type InboxSwarmMember, type InboxSwarmMemberWire, type InboxSwarmPlan, type InboxSwarmPlanPart, type InboxSwarmRecord, type InboxThreadSwarm } from "@plannotator/core/inbox-swarm-types";
 import { InboxError } from "./schema";
 import type { InboxStore } from "./store";
@@ -432,7 +432,7 @@ export function readSwarm(store: InboxStore, threadId: string, session: string, 
   if (after !== undefined && !start) throw refuse("validation_error", SWARM_WORDS.ghostAfterUnknown);
   const messages = ghost.slice(start, limit === undefined ? undefined : start + limit).map((m) => ({
     id: m.id,
-    author: m.author.kind === "agent" ? (m.author.name ?? inboxAgentName(m.author)) : "The person",
+    author: isPersonAuthor(m.author) ? "The person" : describeAuthorForAgent(m.author),
     to: (m.tags ?? []).map((tag) => tag.name ?? tag.session),
     created_at: m.created_at,
     body: m.body,
@@ -445,7 +445,7 @@ export function readSwarm(store: InboxStore, threadId: string, session: string, 
 export function swarmJoinText(store: InboxStore, threadId: string, wire: InboxThreadSwarm, name: string, again: boolean, now = Date.now()): string {
   const ghost = wire.ghost_id ? store.ghostMessages(wire.ghost_id) : [];
   const latest = ghost.slice(-JOIN_GHOST_LINES).map((m) => {
-    const from = m.author.kind === "agent" ? (m.author.name ?? inboxAgentName(m.author)) : "The person";
+    const from = isPersonAuthor(m.author) ? "The person" : describeAuthorForAgent(m.author);
     const to = (m.tags ?? []).length === 1 ? (m.tags![0]!.name ?? "one member") : "everyone";
     const body = m.body.length > JOIN_GHOST_CHARS ? `${m.body.slice(0, JOIN_GHOST_CHARS)}…` : m.body;
     return `- ${from} to ${to}, ${ago(m.created_at, now)}: ${body.replace(/\s*\n\s*/g, " ")}`;
