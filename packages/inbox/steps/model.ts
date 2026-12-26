@@ -106,7 +106,7 @@ export function stepsListFolds(list: Pick<InboxStepsWire, 'presence'>, lists: re
 export type StepsWaitTarget = { kind: 'question' | 'action'; messageId: string; key: string };
 
 export function stepsWaitTarget(
-  step: Pick<InboxStep, 'question'> | null,
+  step: Pick<InboxStep, 'question'> | null | undefined,
   session: string | null,
   questions: readonly OpenQuestion[],
   actions: readonly OpenActionItem[],

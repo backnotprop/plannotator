@@ -581,12 +581,8 @@ export const INBOX_STEPS_LEAD =
 /** The agent tool's line for the `steps` action (the owner, 2026-11-07): short, so the description stays under 2,048. */
 export const INBOX_STEPS_ACTION_LINE = "person's checklist for multi-step work you're aligned on (see the steps field)."
 
-/** A step's `question` field: which open ask a waiting step waits on, so its "Waiting on you" link goes there. */
-export const INBOX_STEP_QUESTION_DESCRIPTION =
-  'question: for a waiting step, the open question or action item it waits on, "<message id>/<key>"; its Waiting on you link jumps there.'
-
 /** The `steps` field (the action's, and send_message's while steps are on): the approved text, then where a list goes before there is a thread. */
-export const INBOX_STEPS_FIELD_DESCRIPTION = `steps: ${INBOX_STEPS_LEAD} ${INBOX_STEP_QUESTION_DESCRIPTION} No thread yet: send it with the send_message that starts one.`
+export const INBOX_STEPS_FIELD_DESCRIPTION = `steps: ${INBOX_STEPS_LEAD} No thread yet: send it with the send_message that starts one.`
 
 export interface InboxStepsWake {
   done: number

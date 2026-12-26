@@ -22,7 +22,6 @@ import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from "nod
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { INBOX_TOOL_COST, type InboxAuthor } from "@plannotator/core/inbox-types";
-import { INBOX_STEP_QUESTION_DESCRIPTION } from "@plannotator/shared/inbox/connection";
 import {
   INBOX_BRIDGE_POLL_PATH,
   INBOX_STEPS_START_WAKE_LINE,
@@ -254,7 +253,7 @@ describe("the action and the field", () => {
     for (const tool of [inboxAgentTool(served)!, modAgentTool(served)!]) {
       expect(tool.description.split("\n")).toContain(`- ${ACTION_LINE}`);
       const field = (tool.inputSchema.properties as Record<string, { description: string }>).steps!.description;
-      expect(field).toBe(`(send_message, steps) ${APPROVED} ${INBOX_STEP_QUESTION_DESCRIPTION} No thread yet: send it with the send_message that starts one.`);
+      expect(field).toBe(`(send_message, steps) ${APPROVED} No thread yet: send it with the send_message that starts one.`);
     }
 
     const saved = await w.call("steps", { ...w.agent, thread_id: w.thread, steps: PLAN });

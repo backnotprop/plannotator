@@ -733,8 +733,7 @@ describe("a coordinator's agents on a linked computer", () => {
       const worker = { agent_host: "claude-code", agent_session: agent.author.session };
       const step = "Release notes";
       const why = "Published on Friday.";
-      const question = `${agent.id}/q-1a2b3c4d`;
-      const update = (other: string) => mcp(there, { ...worker, thread_id: thread, steps: [{ step, status: "waiting", question }, { step: "Review", status: other }] }, "steps");
+      const update = (other: string) => mcp(there, { ...worker, thread_id: thread, steps: [{ step, status: "waiting" }, { step: "Review", status: other }] }, "steps");
       expect(await update("doing")).toContain("Steps saved");
       // A step left waiting on the other computer asks the person nothing: once its count is read here, still no.
       await waitFor("the checklist read here", async () => ((await command(here, { verb: "show", thread })).text.includes("[waiting]") ? true : undefined));
@@ -754,8 +753,6 @@ describe("a coordinator's agents on a linked computer", () => {
       expect((await command(here, { ...list, steps: [step], as: "done" })).status).toBe(422);
       expect((await command(here, { verb: "quiet", thread })).status).toBe(200);
       expect((await command(here, fix)).status).toBe(200);
-      // A correction changes the status alone: the step still names the question it waited on.
-      expect((await command(here, list)).json.checklists[0].steps[0].question).toBe(question);
       expect(await update("done")).toContain(why);
       expect((await command(here, list)).json.checklists[0].steps.map((s: Json) => s.status)).toEqual(["done", "done"]);
       expect(words(there)).toBe(before);

@@ -43,7 +43,7 @@ export interface StepsButtonProps {
   lists: readonly InboxStepsWire[];
   phone: boolean;
   /** Where a waiting step's "Waiting on you ›" goes (the open ask it names, else its session's), or null: the words stay, with no link. */
-  onWaiting: (list: InboxStepsWire, step: InboxStep) => (() => void) | null;
+  onWaiting: (list: InboxStepsWire, step?: InboxStep) => (() => void) | null;
   /**
    * The Board card of a checklist's session (approval part 4: "the small Board button in the head opens it"), for the
    * first list's head, while the Board is on and such a card links the thread; null: no icon.
@@ -162,7 +162,7 @@ export function StepsButton({ work, chat = false, lists, phone, onWaiting, board
   else if (shown.current.key !== line.key) shown.current = { key: line.key, moved: true };
   const moved = shown.current.moved;
   const name = [`${stepsName(agentName(first.agent), first)}.`, line.said, line.spokenTail, more > 0 ? `And ${more} more checklist${more === 1 ? '' : 's'}.` : '', also?.said].filter(Boolean).join(' ');
-  const waitingFor = (list: InboxStepsWire, step: InboxStep) => {
+  const waitingFor = (list: InboxStepsWire, step?: InboxStep) => {
     const go = onWaiting(list, step);
     return go
       ? () => {

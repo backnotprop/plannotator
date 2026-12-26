@@ -10,7 +10,7 @@
  * answers `steps_off` and writes nothing (exit 1).
  */
 
-import { INBOX_STEP_QUESTION_DESCRIPTION, INBOX_STEPS_LEAD } from "@plannotator/shared/inbox/connection";
+import { INBOX_STEPS_LEAD } from "@plannotator/shared/inbox/connection";
 import { hasHelpFlag } from "./cli";
 import { runInboxCallCommand, type CallCommandDeps } from "./inbox-call-command";
 import { writeWholeToStdout } from "./write-whole-stdout";
@@ -24,7 +24,6 @@ export const INBOX_STEPS_USAGE = [
   "",
   "<list>: [{\"step\":\"Replay the failures in staging\",\"status\":\"doing\",\"note\":\"38 of 40 recovered\"}, ...];",
   "[] clears your list. At most 12 steps, 80 characters per step and per note.",
-  INBOX_STEP_QUESTION_DESCRIPTION,
   "<thread>: the thread id (or a message id in it), from send_message's result.",
   "--session <id>: as for 'plannotator inbox call'.",
   "",
@@ -78,7 +77,7 @@ export async function runInboxStepsCommand(argv: readonly string[], deps: CallCo
     return 2;
   }
   if (!Array.isArray(steps)) {
-    err("invalid_json: The list must be a JSON array of { step, status, note?, question? }.\n");
+    err("invalid_json: The list must be a JSON array of { step, status, note? }.\n");
     return 2;
   }
   const call = JSON.stringify({ thread_id: parsed.thread, steps });
