@@ -474,7 +474,7 @@ describe("the tagged agent's answer, written on the thread's computer", () => {
     expect(store.handover.handedTo(FAR)).toEqual([first.id]);
     expect(() => store.takeBack(first.id)).toThrow("already has");
     far.delivered(LAPTOP, { reply_id: first.id, session: FAR });
-    expect(store.handover.handedTo(FAR)).toEqual([]);
+    expect(store.message(first.id)!.tags![0]!.delivery?.state).toBe("delivered");
   });
 });
 
