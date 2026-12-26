@@ -58,7 +58,8 @@ function popoverOpen(doc: Document): boolean {
 }
 
 export function overlayOpen(doc: Document = document): boolean {
-  return doc.querySelector(PAGE_OVERLAYS) !== null || popoverOpen(doc);
+  for (const el of doc.querySelectorAll(PAGE_OVERLAYS)) if (!el.closest('dialog:not([open])') && el.checkVisibility?.() !== false) return true;
+  return popoverOpen(doc);
 }
 
 /** Something is typed or open: a focused field, or an overlay. */

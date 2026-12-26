@@ -2,6 +2,7 @@ import { expect, test, type Page } from './inbox-test';
 import { mkdirSync, writeFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import { SimAgent, scratchProject } from '../../scripts/inbox-sim';
+import { PAGE_OVERLAYS } from '../../packages/inbox/idleClock';
 import { HERE_MS } from '../../packages/inbox/personHere';
 import { stubPage } from './inbox-shared-events-world';
 import { base, binary, computer, link, read, stopComputers, type Computer } from './linked-computers';
@@ -74,6 +75,7 @@ test('with the Inbox in front a question or new thread is heard once unless the 
     };
     const front = async (hash: string) => {
       await go(hash);
+      if (!hash.includes('guide=')) await expect(page.locator(PAGE_OVERLAYS).filter({ visible: true })).toHaveCount(0);
       await setFront(page, true);
     };
     const feed = page.locator('.ib-pbody').first();
@@ -109,6 +111,7 @@ test('with the Inbox in front a question or new thread is heard once unless the 
     await touch(page);
     await run('question in the open thread, search over it', BELL, () => send(ask('Pause the import?'), open.message_id));
     await page.keyboard.press('Escape');
+    await expect(page.locator('dialog[open]')).toHaveCount(0);
     await front(inOpen);
     await touch(page);
     await run('new thread', BELL, () => send('Started on the index rebuild.'));
