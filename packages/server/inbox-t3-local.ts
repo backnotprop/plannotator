@@ -629,7 +629,9 @@ export const T3_QUEUE_ASK_MS = 5 * 60_000;
  * A reply T3 held no longer waits for `session`: the agent read it in the Inbox, before its own turn there. That is its
  * delivery, unless it was taken back or another agent read it. False while it does still wait.
  */
-export function settleQueued(store: Pick<InboxStore, "pendingRepliesFor" | "deliveryIdOf" | "message" | "heldBy" | "recordDelivery" | "recordT3Wait">, id: string, session: string, host: string): boolean {
+export function settleQueued(store: Pick<InboxStore, "pendingRepliesFor" | "deliveryIdOf" | "message" | "heldBy" | "recordDelivery" | "recordT3Wait" | "sessionMachine">, id: string, session: string, host: string): boolean {
+  // Kept by an earlier version for a linked computer's agent: never this computer's to call delivered.
+  if ((store.sessionMachine(session) ?? "here") !== "here") return true;
   if (store.pendingRepliesFor(new Set([session]), { tags: true }).get(session)?.some((item) => store.deliveryIdOf(item, session) === id)) return false;
   const item = store.message(id);
   const by = item ? store.heldBy(item) : null;
