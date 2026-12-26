@@ -49,12 +49,12 @@ export function createFarTakeBack(deps: FarTakeBackDeps) {
     let olderAgreed = false;
     for (const [session, { machine, host }] of members) {
       const wakeKey = `far-wake:${message.id}:${session}`;
+      const sentKeys = [wakeKey];
       let n = 1;
-      while (deps.held(`${wakeKey}:ask:${n}`) || deps.held(`${wakeKey}:back:${n}`)) n++;
-      let wake = wakeKey;
-      for (let i = n - 1; i > 0 && wake === wakeKey; i--) if (deps.held(`${wakeKey}:back:${i}`)) wake = `${wakeKey}:back:${i}`;
+      for (; deps.held(`${wakeKey}:ask:${n}`) || deps.held(`${wakeKey}:back:${n}`); n++) sentKeys.push(`${wakeKey}:back:${n}`);
       const now = store.isOwner(message, session) ? message.deliver_now_at : message.tags?.find((t) => t.session === session)?.deliver_now_at;
-      const sent = [wake, ...(now ? [`${wakeKey}:now:${now}`] : [])].flatMap((key) => deps.held(key) ?? []);
+      if (now) sentKeys.push(`${wakeKey}:now:${now}`);
+      const sent = sentKeys.flatMap((key) => deps.held(key) ?? []);
       // Unlinked since: nobody there is asked, and nothing there is told.
       if (sent.length === 0 || deps.online(machine) === null) continue;
       const write = (key: string, body: Record<string, unknown>, wait: number, own: { follows?: string; send_by?: string }) =>
