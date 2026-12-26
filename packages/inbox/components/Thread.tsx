@@ -812,6 +812,28 @@ export function ThreadPane({ coordinatorChat = false, showSubagents, fileHost, f
       announce(`All ${thread.messages.length} messages open`);
     }
   };
+  // Take the visible fold rows at the moment of the press, before any of their bodies can change the layout.
+  // The middle fold is a summary of undisplayed messages, not a visible message: leave it and history alone.
+  const expandVisible = () => {
+    if (allOpen || openAll.opening) return;
+    const body = bodyRef.current;
+    if (!body) return;
+    const ids = [...body.querySelectorAll<HTMLElement>(':scope > [data-message-article][data-folded]')]
+      .filter((article) => inView(body, article))
+      .map((article) => article.getAttribute('data-message-article')!)
+      .filter((id) => fold.folded.has(id));
+    if (!ids.length) { announce('No folded messages in view'); return; }
+    earlierPress('all');
+    stopHold();
+    keepTop(ids[0]);
+    setFoldState((current) => {
+      if (!current || current.threadId !== thread.thread_id) return current;
+      const folded = new Set(current.folded);
+      for (const id of ids) folded.delete(id);
+      return { ...current, folded, stepped: NO_IDS };
+    });
+    announce(`${plural(ids.length, 'visible message')} opened`);
+  };
   // Anchor the message below the fold. The newly shown messages fill the space above it.
   const stepLoaded = (index: number, all: boolean) => {
     const ids = fold.hidden[index];
@@ -4626,14 +4648,22 @@ export function ThreadPane({ coordinatorChat = false, showSubagents, fileHost, f
               </Tip>
             )}
             {!one && !artifactsOn && !coordinatorChat && !worker && (
-              <Tip content={allOpen ? 'Fold the earlier messages' : 'Expand all messages'}>
-                <button type="button" className="ib-iconbtn" data-expand-all="" onClick={expandAll} aria-label={allOpen ? 'Fold the earlier messages' : 'Expand all messages'}>
-                  <Icon name={allOpen ? 'fold' : 'unfold'} size={16} />
-                </button>
-              </Tip>
+              <>
+                {!phone && <Tip content="Expand visible messages">
+                  <button type="button" className="ib-iconbtn" data-expand-visible="" onClick={expandVisible} aria-label="Expand visible messages" aria-disabled={allOpen || !!openAll.opening}>
+                    <Icon name="eye" size={16} />
+                  </button>
+                </Tip>}
+                <Tip content={allOpen ? 'Fold the earlier messages' : 'Expand all messages'}>
+                  <button type="button" className="ib-iconbtn" data-expand-all="" onClick={expandAll} aria-label={allOpen ? 'Fold the earlier messages' : 'Expand all messages'}>
+                    <Icon name={allOpen ? 'fold' : 'unfold'} size={16} />
+                  </button>
+                </Tip>
+              </>
             )}
             {find.inBar}<ThreadMore
               {...copyHost} find={find.inMenu}
+              expandVisible={phone && !one && !artifactsOn && !coordinatorChat && !worker ? { run: expandVisible, disabled: allOpen || !!openAll.opening } : undefined}
               chatActions={worker || (phone && coordinatorChat) ? {
                 steps: worker ? { lists: stepLists, pane: sectionRef } : undefined,
                 artifacts: artifactsButton ? { label: linksOnly ? `Links, ${linkList.count}` : `Artifacts, ${artifactCount}`, open: () => onArtifacts?.(!artifactsOn) } : null,
