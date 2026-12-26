@@ -3,8 +3,9 @@ import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync,
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { Client, StreamableHTTPClientTransport } from "@modelcontextprotocol/client";
+import { INBOX_LINKED_MARKS } from "@plannotator/core/inbox-types";
 import type { TailscaleRunner } from "@plannotator/shared/tailscale";
-import { INBOX_BRIDGE_EVENT_PATH, INBOX_BRIDGE_POLL_PATH, INBOX_OFF_POLL_FIELD, INBOX_WAKES_META_KEY } from "@plannotator/shared/inbox/connection";
+import { INBOX_BRIDGE_EVENT_PATH, INBOX_BRIDGE_POLL_PATH, INBOX_OFF_POLL_FIELD, INBOX_TAGS_POLL_FIELD, INBOX_WAKES_META_KEY } from "@plannotator/shared/inbox/connection";
 import { waitFor } from "../../tests/helpers/inbox-world";
 import { dispatchInboxFrame, type InboxEventFrameName } from "../inbox/eventFrames";
 import { deliveriesReadList } from "../inbox/rowDelivery";
@@ -164,6 +165,52 @@ describe("a session on a linked computer: turned off, and a reply its Claude Cod
       const commands = ((await (await poll()).json()) as Json).commands as Json[];
       expect(commands.map((one) => one.id)).toEqual([reply()!.id]);
     } finally {
+      studio.stop();
+      laptop.stop();
+    }
+  }, 120_000);
+
+  test("a reply in the running turn on the other computer: the thread's computer is told, unless it is too old to keep that; the plugin hears which", async () => {
+    const dataStudio = dataDir("studio-turn");
+    const studio = await start(dataStudio);
+    const laptop = await start(dataDir("laptop-turn"));
+    const marks = INBOX_LINKED_MARKS as unknown as string[];
+    const was = [...marks];
+    try {
+      const offered = (await (await fetch(`${at(laptop.port)}/api/inbox/machines/offer`, { method: "POST", headers: { "Content-Type": "application/json" }, body: "{}" })).json()) as Json;
+      expect((await fetch(`${at(studio.port)}/api/inbox/machines/link`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ link: offered.link, address: at(laptop.port), back: at(studio.port) }) })).status).toBe(201);
+      const laptopId = (JSON.parse(readFileSync(join(dataStudio, "inbox", "machines.json"), "utf8")) as Json).links[0].id as string;
+      const project = join(root, "cedar-turn");
+      mkdirSync(project, { recursive: true });
+      const asked = studio.store.sendMessage({ project_id: studio.store.ensureProject({ name: "cedar-turn", root: project }).id, author: { kind: "agent", host: "claude-code", session: "ses_turn", name: "Claude Code", machine: laptopId }, subject: "Tea", body: "Two sentences on tea.", wakes: true } as never).message;
+      const poll = async () => ((await (await bridge(laptop, INBOX_BRIDGE_POLL_PATH, { session: "ses_turn", host: "claude-code", project_path: project, waitMs: 0, busy: true, [INBOX_TAGS_POLL_FIELD]: true })).json()) as Json).commands as Json[];
+      const intoTurn = async (words: string) => {
+        const seen = (await get(studio.port, `/api/inbox/threads/${asked.thread_id}`)).cursor as number;
+        const sent = await press(studio.port, `/api/inbox/messages/${asked.id}/reply`, { words, seen_through_seq: seen });
+        expect(sent.status).toBe(200);
+        const id = ((await sent.json()) as Json).reply.id as string;
+        await waitFor("handed to the session", async () => (await poll()).some((one) => one.id === id), 20_000);
+        return { id, answer: (await (await bridge(laptop, INBOX_BRIDGE_EVENT_PATH, { session: "ses_turn", host: "claude-code", type: "into_turn", id })).json()) as Json };
+      };
+      const handed = (id: string) => studio.store.handover.holder(studio.store.message(id)!)?.session === "ses_turn";
+      await waitFor("Studio's marks on Laptop", async () => {
+        const read = (await get(laptop.port, "/api/inbox/machines")) as Json;
+        return (read.machines as Json[] | undefined)?.some((one) => (one.marks as string[] | undefined)?.includes("into-turn"));
+      }, 20_000);
+      const told = await intoTurn("Make it coffee.");
+      expect(told.answer).toEqual({ ok: true, handed: true });
+      await waitFor("in the turn on Studio", async () => handed(told.id), 20_000);
+      expect(studio.store.message(told.id)!.delivery ?? null).toBeNull();
+
+      marks.splice(marks.indexOf("into-turn"), 1);
+      await waitFor("Studio's list without the mark", async () => {
+        studio.store.sendMessage({ project_id: asked.project_id, author: asked.author, subject: "Again", body: `Again ${Date.now()}` } as never);
+        await Bun.sleep(500);
+        return !((await get(laptop.port, "/api/inbox/machines")).machines as Json[]).some((one) => (one.marks as string[] | undefined)?.includes("into-turn"));
+      }, 30_000);
+      expect((await intoTurn("Make it cocoa.")).answer).toEqual({ ok: true, handed: false });
+    } finally {
+      marks.splice(0, marks.length, ...was);
       studio.stop();
       laptop.stop();
     }

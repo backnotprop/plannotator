@@ -48,7 +48,7 @@ import { inboxHabitParagraph, inboxHabits } from "@plannotator/shared/inbox/habi
 import { isInboxCloudHost } from "@plannotator/core/inbox-cloud";
 import { inboxCardStartTitle } from "@plannotator/core/inbox-types";
 import type { InboxQuestionRecord, InboxStepsPresence } from "@plannotator/core/inbox-types";
-import { decisionQueueItem, INBOX_ASSISTANT_WAITING_HOST, INBOX_LINKED_MARKS, INBOX_PROMPT_HOSTS, inboxMachineTags, inboxRowsBy, inboxSectionWaitsOnPerson, inboxTagColoursOf, isInboxCombineRun, type InboxRowsBy, isAgentAuthor, isPersonAuthor } from "@plannotator/core/inbox-types";
+import { decisionQueueItem, INBOX_ASSISTANT_WAITING_HOST, INBOX_INTO_TURN_MARK, INBOX_LINKED_MARKS, INBOX_PROMPT_HOSTS, inboxMachineTags, inboxRowsBy, inboxSectionWaitsOnPerson, inboxTagColoursOf, isInboxCombineRun, type InboxRowsBy, isAgentAuthor, isPersonAuthor } from "@plannotator/core/inbox-types";
 import { inboxDiffOptionsOf, inboxDiffOptionsSaved, parseInboxDiffOptionsChange } from "./inbox-diff-options";
 import { inboxReviewAnalysisOf, parseInboxReviewAnalysisChange } from "./inbox-review-analysis";
 import { listIntroAtStart, listIntroDue, listIntroLookPicked } from "./inbox-list-intro";
@@ -6784,11 +6784,13 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
       live.steerDone(session);
       const item = store.message(body.id);
       if (item) store.handover.hand(item, acting, host);
-      // A linked computer's reply: its line there says the same. An older one refuses it, as it names no `reply_id`.
-      else for (const far of farWakes.find(body.id)) if (far.session === session && !far.delivered_at) {
+      // A linked computer's reply: its line there says the same. `handed: false`: nobody could be told (an older app there), so the plugin says Delivered now.
+      let handed = !!item;
+      if (!item) for (const far of farWakes.find(body.id)) if (far.session === session && !far.delivered_at && machines?.takes(far.machine, INBOX_INTO_TURN_MARK)) {
+        handed = true;
         for (const asked of far.asked_as ?? [session]) void machines?.holdWrite(far.machine, FAR_DELIVERED_ROUTE, { idempotency_key: `far-handed:${far.reply_id}:${asked}`, message_id: far.reply_id, session: asked, handed: true }, far.thread_id, 0);
       }
-      return json({ ok: true });
+      return json({ ok: true, handed });
     }
     if (body.type !== "delivered" || typeof body.id !== "string") {
       throw new InboxError("validation_error", 'type: "delivered" with the reply id, or "state" with busy.', { field: "type" });

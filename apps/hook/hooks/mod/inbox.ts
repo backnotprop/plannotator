@@ -1744,7 +1744,7 @@ export class InboxLink {
    * it is handed over). A turn that ends with none read it, so a short turn
    * points Claude at it.
    */
-  private sentNow: { command: InboxReplyCommand; ids: readonly string[]; turnId: string; stepped: boolean }[] = []
+  private sentNow: { command: InboxReplyCommand; ids: readonly string[]; turnId: string; stepped: boolean; marked?: boolean }[] = []
   /** Whether this engine has `$.session.append` (decided once, `Host.sessionAppendAvailable`). */
   private appendOk: boolean | null = null
   /** What the Inbox was last told about Send now (`send_now` on the poll and the state events). */
@@ -1920,7 +1920,7 @@ export class InboxLink {
     this.leader = false
     for (const wake of this.taken.splice(0)) if (!wake.submitting && !wake.flagged) void this.leaveTaken(wake)
     // In the conversation, with no one left here to see the request that carries it.
-    for (const entry of this.sentNow.splice(0)) if (!entry.stepped) void this.markDelivered(entry.ids)
+    for (const entry of this.sentNow.splice(0)) if (!entry.stepped && !entry.marked) void this.markDelivered(entry.ids)
   }
 
   /** The person acted in this process: replies should land here, from now on. */
@@ -2493,12 +2493,21 @@ export class InboxLink {
     if (this.hold?.kind === 'retry' && this.hold !== before) this.host.debug(`inbox: a compaction ended; the reply Claude Code refused (${this.hold.reason}) is tried again now`)
   }
 
+  /** Says the replies are in the running turn, not read yet. An app that cannot keep that (older, here or on the thread's computer) is told Delivered now, or they could be taken back and still be read. */
+  private async sayInTurn(entry: { ids: readonly string[]; stepped: boolean; marked?: boolean }): Promise<void> {
+    const answers = await Promise.all(entry.ids.map((id) => this.bridge(INBOX_BRIDGE_EVENT_PATH, { type: INBOX_BRIDGE_INTO_TURN_EVENT, id })))
+    const kept = answers.every((answer) => !answer || answer.status === 401 || answer.status >= 500 || (answer.status === 200 && !answer.text.includes('"handed":false')))
+    if (kept || entry.stepped || entry.marked) return
+    entry.marked = true
+    await this.markDelivered(entry.ids)
+  }
+
   /** A main-loop model request of `turnId` is going out: the replies put into that turn are in it. */
   onMainStep(turnId: string): void {
     for (const entry of this.sentNow) {
       if (entry.turnId !== turnId || entry.stepped) continue
       entry.stepped = true
-      void this.markDelivered(entry.ids)
+      if (!entry.marked) void this.markDelivered(entry.ids)
     }
   }
 
@@ -2511,16 +2520,16 @@ export class InboxLink {
     const ended = this.sentNow.filter((entry) => entry.turnId === turnId)
     this.sentNow = this.sentNow.filter((entry) => entry.turnId !== turnId)
     if (this.disposed) return
-    for (const entry of ended) if (!entry.stepped) this.followUp(entry.command, entry.ids)
+    for (const entry of ended) if (!entry.stepped) this.followUp(entry.command, entry.ids, entry)
   }
 
   /** One short turn pointing Claude at a reply that went into the conversation but no request carried. */
-  private followUp(command: InboxReplyCommand, ids: readonly string[]): void {
+  private followUp(command: InboxReplyCommand, ids: readonly string[], entry?: { marked?: boolean }): void {
     this.host.debug(`inbox: ${command.id} landed as the turn ended; pointing Claude at it`)
     void this.host
       .submit(inboxSentNowFollowUpText(command))
       .catch(() => undefined)
-      .then(() => this.markDelivered(ids))
+      .then(() => (entry?.marked ? undefined : this.markDelivered(ids)))
   }
 
   /**
@@ -2972,7 +2981,7 @@ export class InboxLink {
         }
         if (this.steerableTurn() === turn) {
           this.sentNow.push({ command: newest, ids, turnId: turn, stepped: false })
-          for (const id of ids) void this.bridge(INBOX_BRIDGE_EVENT_PATH, { type: INBOX_BRIDGE_INTO_TURN_EVENT, id })
+          void this.sayInTurn(this.sentNow.at(-1)!)
         } else this.followUp(newest, ids)
         await this.host
           .appendNotice?.(`Plannotator Inbox: the person's ${group.length > 1 ? `${group.length} messages` : command.type === 'message' ? 'message' : 'reply'} (${command.subject ?? 'a thread'}) went into this turn.`)
