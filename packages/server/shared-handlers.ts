@@ -22,6 +22,7 @@ import type { UsageToolGroup } from "@plannotator/core/usage-metrics";
 import { readCappedText } from "./capped-body";
 import { isLocalOnlyAdvertisedUrl } from "@plannotator/shared/advertised-url";
 import { writeUrlQr } from "./qr";
+import { loadConfig } from "./config";
 import { validateImagePath, validateUploadExtension, UPLOAD_DIR } from "./image";
 import { saveDraft, loadDraft, deleteDraft, getDraftGeneration, missingDraftHeaders, draftKeyOf, draftKeyRefusal, DRAFT_KEY_HEADER, type DraftIdentity } from "./draft";
 import { faviconBody, faviconIcoBody } from "@plannotator/shared/favicon";
@@ -271,12 +272,12 @@ export function handleFavicon(pathname = "/favicon.png"): Response {
  * (apps/pi-extension/server/handlers.ts).
  */
 /**
- * The page with the person's themes written in, or no themes tag when they have
- * none (`pageWithCustomThemes`): the `page` option every server's
+ * The page with the person's themes and config.json's `theme` written in, or no themes tag when they have
+ * neither (`pageWithCustomThemes`): the `page` option every server's
  * `openPackedApp` takes, so a page load asks for no themes script.
  */
 export function customThemesPage(html: string, dataDir: string = getPlannotatorDataDir()): string {
-  return pageWithCustomThemes(html, dataDir);
+  return pageWithCustomThemes(html, dataDir, loadConfig({ quiet: true }).theme);
 }
 
 export function handleCustomThemesScript(search: URLSearchParams = new URLSearchParams(), dataDir: string = getPlannotatorDataDir()): Response {

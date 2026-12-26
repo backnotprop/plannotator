@@ -10048,7 +10048,7 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
    */
   // A window left open across an update asks for its release's font and picture names: answered by this release's
   // file of the same name (`sameNameFiles`), so its text keeps its font and its pictures show.
-  const windowApp = openPackedApp(options.htmlContent ?? NOT_BUILT_PAGE, { page: (html) => pageWithCustomThemes(html, dataDir), sameNameFiles: true });
+  const windowApp = openPackedApp(options.htmlContent ?? NOT_BUILT_PAGE, { page: (html) => pageWithCustomThemes(html, dataDir, themeState()), sameNameFiles: true });
   // The page as it goes out (the person's themes written in), and a number that changes with it: a compressed
   // body made for one page is ready only for that page.
   let windowPageNow = "";
