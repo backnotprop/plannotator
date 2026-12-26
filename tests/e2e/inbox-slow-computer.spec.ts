@@ -66,7 +66,7 @@ test('a slow linked computer whose event stream drops: its pictures, files and t
     await expect.poll(() => stateOf(studio, laptop), { timeout: 60_000 }).toBe('online');
     wait = slow;
     const refused: string[] = [];
-    page.on('response', (answer) => answer.status() === 503 && refused.push(new URL(answer.url()).pathname));
+    page.on('response', (answer) => answer.status() >= 500 && /\/(attachments(\/[^/]+\/(image|video|content))?|sessions)$/.test(new URL(answer.url()).pathname) && refused.push(new URL(answer.url()).pathname));
     page.on('request', (asked) => {
       if (/\/m\/[^/]+\/(threads|attachments)\//.test(asked.url())) setTimeout(drop, 300);
     });
@@ -75,7 +75,7 @@ test('a slow linked computer whose event stream drops: its pictures, files and t
     await expect(pictures, `${slow} ms`).toHaveCount(2, { timeout: 40_000 });
     for (const picture of await pictures.all()) await expect.poll(() => picture.evaluate((img: HTMLImageElement) => img.naturalWidth), { message: `${slow} ms`, timeout: 40_000 }).toBeGreaterThan(0);
     await expect(page.getByText('This image could not be shown')).toHaveCount(0);
-    expect(refused.filter((path) => !/\/steps$/.test(path)), `${slow} ms`).toEqual([]);
+    expect(refused, `${slow} ms`).toEqual([]);
     wait = 0;
     await page.close();
   }
