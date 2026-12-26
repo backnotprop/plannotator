@@ -670,7 +670,12 @@ export function createRulesShared(host: RulesSharedHost) {
       if (moved) void host.refreshNotes().catch(() => {});
       keepSavedBy(savedByKept([...(own.saved_by ?? []), ...(far.saved_by ?? [])], next.rules));
       const nextBase: Base = { ...next.base, ...(far.stamp !== undefined ? { stamp: far.stamp } : {}), own: stampNow(), kinds: true };
-      if (!held || !same(held, nextBase)) host.saveConfig({ inboxRulesBases: { ...bases(), [peer]: nextBase } });
+      // The saved base reader and this writer can insert metadata keys in different orders.
+      // Compare their values, not their serialized object order, so an unchanged poll writes nothing.
+      if (!held || !same(slotsOnly(held), slotsOnly(nextBase)) || held.stamp !== nextBase.stamp ||
+        held.own !== nextBase.own || held.kinds !== nextBase.kinds) {
+        host.saveConfig({ inboxRulesBases: { ...bases(), [peer]: nextBase } });
+      }
       return moved;
     },
   };
