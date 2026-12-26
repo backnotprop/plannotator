@@ -52,6 +52,10 @@ export interface CommentWay {
   sending?: string;
   /** That write got no answer: the next page sends it again by itself. */
   cut?: boolean;
+  /** The save this one was made over (its `updated_at`), null for a new comment. */
+  was?: string | null;
+  /** Sent again by itself, and refused: the comment was changed since. Only the person sends these words over it. */
+  changed?: boolean;
   /** Pictures it had still to bring, which a reload loses: the person sends it again. */
   frames?: boolean;
 }

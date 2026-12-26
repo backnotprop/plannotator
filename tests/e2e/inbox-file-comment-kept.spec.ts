@@ -8,7 +8,7 @@ import { existsSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { SimAgent, scratchProject } from '../../scripts/inbox-sim';
 import { inboxEntryOf, mustSignalInbox } from '../helpers/inbox-process';
-import { base, binary, computer, link, read, stateOf, stopComputers, type Computer } from './linked-computers';
+import { base, binary, computer, link, press, read, stateOf, stopComputers, type Computer } from './linked-computers';
 
 const FILES = {
   'SCOPE.md': '# Scope\n\nPayment retries stop after five attempts.\n\nPartial refunds stay out of the first version.\n',
@@ -699,6 +699,47 @@ for (const how of ['reload', 'close'] as const) {
       await expect(popover(page), name).toHaveValue('');
       expect(await copies(page, 'Solo'), name).toBe(0);
       await page.context().close();
+    }
+  });
+}
+
+for (const where of ['its own computer', 'a linked computer'] as const) {
+  test(`${where}: an edit cut off by its page going arrives, and never over newer words`, async ({ browser }) => {
+    const on = where === 'its own computer' ? laptop : studio;
+    for (const newer of [false, true]) {
+      const say = newer ? 'changed since' : 'as it was';
+      const at = await thread(browser, on, { attachments: ['worker.ts'] });
+      await open(at, 'worker.ts');
+      await write(at.page, 'worker.ts', 'First');
+      await box(at.page, 'worker.ts').press('ControlOrMeta+Enter');
+      await expect.poll(() => landed(at.sent), say).toEqual(['First']);
+      await close(at.page, 'worker.ts');
+      const list = async (page: Page) => {
+        await page.locator('[data-comments-link]').first().click();
+        return page.locator('[data-annotation-row]').first();
+      };
+      let going = 0;
+      await at.page.route(/\/annotations(\?|$)/, (route) => (route.request().method() === 'POST' ? void (going += 1) : route.fallback()));
+      const row = await list(at.page);
+      await row.getByRole('button', { name: 'Edit' }).click();
+      await at.page.getByRole('textbox', { name: 'Edit the comment' }).fill('Mine');
+      await row.getByRole('button', { name: 'Save' }).click();
+      await expect.poll(() => going, say).toBeGreaterThan(0);
+      const context = at.page.context();
+      await at.page.goto('about:blank');
+      await at.page.close();
+      if (newer) {
+        const { annotations } = await read<{ annotations: { version: string; annotation: Record<string, unknown> }[] }>(laptop, `/api/inbox/threads/${at.sent.thread_id}/attachments`);
+        await press(laptop, '/api/inbox/annotations', { attachment_id: at.sent.attachments[0]!.id, version: annotations[0]!.version, annotation: { ...annotations[0]!.annotation, text: 'Theirs' } });
+      }
+      const next = await context.newPage();
+      await next.goto(`${on.url.split('#')[0]}#thread=${at.sent.thread_id}`);
+      if (newer) await expect(await list(next), say).toContainText('Mine', { timeout: 20_000 });
+      else await expect.poll(() => landed(at.sent), { message: say, timeout: 20_000 }).toEqual(['Mine']);
+      await next.waitForTimeout(3_000);
+      expect(await landed(at.sent), say).toEqual(newer ? ['Theirs'] : ['Mine']);
+      if (newer) await expect(next.getByText('Not saved').first(), say).toBeVisible();
+      await context.close();
     }
   });
 }

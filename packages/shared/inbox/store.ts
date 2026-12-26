@@ -20,6 +20,7 @@ import { lookViews, lookShipFate, lookShipKey, lookShips, lookShipStanding, thre
 import type { InboxAgentMove } from "@plannotator/core/inbox-cloud-accounts";
 import { appendFileSync, chmodSync, closeSync, existsSync, fstatSync, mkdirSync, openSync, readFileSync, readSync, rmSync, statSync } from "node:fs";
 import { join } from "node:path";
+import { isDeepStrictEqual } from "node:util";
 import { inboxDecisionExcerpt, orderInboxDecisions, type InboxDecisionCandidate } from "./decisions";
 import { shipItOn } from "@plannotator/core/inbox-ship-it";
 import {
@@ -693,6 +694,17 @@ function endsMidLine(path: string): boolean {
   } finally {
     closeSync(fd);
   }
+}
+
+/**
+ * A comment's save or removal sent again by itself names the save it was made over (`was`: its `updated_at`, null for
+ * none). Refused when the comment changed since; true when what is kept is what it brings already.
+ */
+function landedBefore(existing: InboxAnnotationRecord | undefined, was: string | null | undefined, annotation: unknown): existing is InboxAnnotationRecord {
+  if (was === undefined || (existing?.updated_at ?? null) === was) return false;
+  const kept = (value: unknown) => JSON.parse(JSON.stringify(value ?? null)) as unknown;
+  if (existing && isDeepStrictEqual(kept(existing.annotation), kept(annotation))) return true;
+  throw new InboxError("annotation_changed", "This comment was changed since.");
 }
 
 /** An annotation as stored: without the exporter's `exportLocation`, which only the window sets, on its export copies. */
@@ -10329,7 +10341,7 @@ export class InboxStore {
    * "current" (the file on disk, whatever its bytes are now) or the sent
    * blob's hash.
    */
-  saveAnnotation(input: { attachment_id: string; version: unknown; annotation: unknown }): InboxAnnotationRecord {
+  saveAnnotation(input: { attachment_id: string; version: unknown; annotation: unknown; was?: string | null }): InboxAnnotationRecord {
     const hit = this.attachment(input.attachment_id);
     if (!hit) throw new InboxError("attachment_not_found", `No attachment ${input.attachment_id}.`);
     // A PDF and a plain file are downloads: there is nothing in the window to comment on.
@@ -10398,6 +10410,7 @@ export class InboxStore {
       removed_at: null,
       sent_reply_id: null,
     };
+    if (landedBefore(existing, input.was, record.annotation)) return existing;
     this.appendAnnotation(record, at);
     return record;
   }
@@ -10535,7 +10548,7 @@ export class InboxStore {
    * record's key is the message: `path` is its id, `version` "current", and
    * `message` names it. Sent with the reply like an attachment's annotation.
    */
-  saveMessageAnnotation(messageId: string, annotation: unknown): InboxAnnotationRecord {
+  saveMessageAnnotation(messageId: string, annotation: unknown, was?: string | null): InboxAnnotationRecord {
     const message = this.messages.get(messageId);
     if (!message) throw new InboxError("message_not_found", `No message ${messageId}.`);
     if (!isAgentAuthor(message.author) && (!isPersonAuthor(message.author) || isInboxNote(message))) {
@@ -10610,6 +10623,7 @@ export class InboxStore {
       removed_at: null,
       sent_reply_id: null,
     };
+    if (landedBefore(existing, was, record.annotation)) return existing;
     this.appendAnnotation(record, at);
     return record;
   }
@@ -10740,11 +10754,12 @@ export class InboxStore {
   }
 
   /** Remove an annotation still waiting for a Send. Removing it again changes nothing. */
-  removeAnnotation(id: string): InboxAnnotationRecord {
+  removeAnnotation(id: string, was?: string | null, annotation?: unknown): InboxAnnotationRecord {
     const record = this.annotations.get(id);
     if (!record) throw new InboxError("annotation_not_found", `No annotation ${id}.`);
     if (record.removed_at !== null) return record;
     if (record.sent_reply_id !== null) throw new InboxError("annotation_closed", "This annotation was already sent.");
+    landedBefore(record, was, annotation);
     const at = this.stamp();
     const next = { ...record, removed_at: at, updated_at: at };
     this.appendAnnotation(next, at);

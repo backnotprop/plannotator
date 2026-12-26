@@ -1482,7 +1482,7 @@ export const AttachmentPane = forwardRef<AttachmentPaneHandle, AttachmentPanePro
       const sent = row || !(isText || isCode) || annotation.diagramAnchor != null ? { annotation, save: row } : fileHeld.write(annotation);
       if (editUnsaved(sent.annotation.id, sent.annotation)) return Promise.resolve(true);
       const answer = (async () => {
-        const place = props.pin?.threadId ? { thread: props.pin.threadId, attachment: attachment.id, version: annotationVersion, path: attachment.path, message: attachment.message_id } : null, saved = recordsRef.current.some((r) => r.id === sent.annotation.id), onWay = keepWhileSaving(row || nativePin ? null : place, sent.annotation, saved, sent.save?.key);
+        const place = props.pin?.threadId ? { thread: props.pin.threadId, attachment: attachment.id, version: annotationVersion, path: attachment.path, message: attachment.message_id } : null, saved = recordsRef.current.find((r) => r.id === sent.annotation.id)?.updated_at ?? null, onWay = keepWhileSaving(row || nativePin ? null : place, sent.annotation, saved, sent.save?.key);
         try {
           const record = await source.saveAnnotation(attachment, annotationVersion, sent.annotation, onWay.key, !!row).finally(onWay.ended);
           if (nativePin) markSaved();

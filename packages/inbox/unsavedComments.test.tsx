@@ -16,7 +16,7 @@ import { keepNotSaved, keepWhileSaving, notRemoved, ownWrites, removeUnsaved, sa
 import { waitPageSessionOn } from './data/pageSessionWait';
 import { newPageForTests } from './pageAlive';
 import { takeClosedTabs } from './tabKept';
-import { rememberMachine, resetMachineRoutes } from './inboxUrl';
+import { rememberMachine, resetMachineRoutes, setLinkedMachines } from './inboxUrl';
 import { publishWindowOutbox } from './windowOutbox';
 
 const hasDom = typeof document !== 'undefined';
@@ -28,14 +28,15 @@ const FILE = { id: 'att_01KUNSAVED00000000000IMG', message_id: THREAD, path: '/w
 const file = { id: FILE.id, name: FILE.name, ref: 'new.png', threadId: THREAD };
 const shownTwice = [{ name: 'A · Left', src: '/new.png', file }, { name: 'B · Right', src: '/new.png', file: { ...file } }];
 
-type Answer = 'saved' | 'sent already' | 'lost' | 'landed, no answer' | 'held';
-type Save = { annotation: { id: string; text: string; imageRegion: object }; key?: string; answer: (how: Answer) => Promise<void> };
+type Answer = 'saved' | 'changed since' | 'sent already' | 'lost' | 'landed, no answer' | 'held';
+type Save = { annotation: { id: string; text: string; imageRegion: object }; key?: string; was?: string | null; answer: (how: Answer) => Promise<void> };
 let saves: Save[] = [];
 /** The linked computer is away: a removal is held too. */
 let away = false;
 /** No removal gets an answer (`silent`), or each is refused by an Inbox restarted under the page. */
 let silent: boolean | 'restarted' = false;
 let removals = 0;
+let removed: { was?: string | null }[] = [];
 /** The removals waiting to be tried again, run by hand. */
 let due: (() => void)[] = [];
 const realTimeout = globalThis.setTimeout;
@@ -54,7 +55,9 @@ beforeEach(() => {
   away = false;
   silent = false;
   removals = 0;
+  removed = [];
   due = [];
+  setLinkedMachines([]);
   globalThis.setTimeout = ((run: () => void, ms?: number, ...rest: unknown[]) => (ms === 5_000 ? (due.push(run), 0) : realTimeout(run, ms, ...rest))) as typeof setTimeout;
   store = new Map();
   clearHeldComments();
@@ -63,6 +66,7 @@ beforeEach(() => {
     const url = String(input);
     if (init?.method === 'POST' && url.includes('/remove')) {
       removals += 1;
+      removed.push(JSON.parse(String(init.body)));
       if (silent === 'restarted') return Response.json({ error: 'The Inbox restarted.', code: 'session_mismatch' }, { status: 409 });
       if (silent) throw new TypeError('Failed to fetch');
       if (away) return Response.json({ outbox: { ...entry({} as Save, 'queued'), key: 'removal' }, machine: { id: LAPTOP, name: 'Laptop', state: 'offline' } }, { status: 202 });
@@ -73,14 +77,16 @@ beforeEach(() => {
       return Response.json({ annotation: { ...record(gone), removed_at: FILE.sent_at } });
     }
     if (init?.method === 'POST' && url.split('?')[0]!.endsWith('/annotations')) {
-      const body = JSON.parse(String(init.body)) as { annotation: Save['annotation']; idempotency_key?: string };
+      const body = JSON.parse(String(init.body)) as { annotation: Save['annotation']; idempotency_key?: string; was?: string | null };
       return new Promise<Response>((resolve, reject) => {
         const save: Save = {
           annotation: body.annotation,
           key: body.idempotency_key,
+          ...('was' in body ? { was: body.was } : {}),
           answer: async (how) => {
             if (how === 'saved' || how === 'landed, no answer') store.set(body.annotation.id, body.annotation);
             if (how === 'saved') resolve(Response.json({ annotation: record(body.annotation) }));
+            else if (how === 'changed since') resolve(Response.json({ error: 'This comment was changed since.', code: 'annotation_changed' }, { status: 409 }));
             else if (how === 'sent already') resolve(Response.json({ error: 'This annotation was already sent or removed.', code: 'annotation_closed' }, { status: 409 }));
             else if (how === 'held') resolve(Response.json({ outbox: entry(save, 'queued'), machine: { id: LAPTOP, name: 'Laptop', state: 'online' } }, { status: 202, headers: { 'X-Plannotator-Outbox': 'queued' } }));
             else reject(new TypeError('Failed to fetch'));
@@ -341,7 +347,7 @@ test.skipIf(!hasDom)('two comments removed while no answer comes are each asked 
   // Regresses: the film's frame is dropped when its save fails, so the agent gets the words without the picture.
   test.skipIf(!hasDom)('a film comment goes with its frame, and tries for it again after a failed save', async () => {
     let ask = 0;
-    saveComment(place, said('ann_film_1'), false, async () => {
+    saveComment(place, said('ann_film_1'), null, async () => {
       if (++ask === 1) throw new TypeError('Failed to fetch');
       return [frame];
     });
@@ -358,7 +364,7 @@ test.skipIf(!hasDom)('two comments removed while no answer comes are each asked 
   // Regresses: a comment removed while its frame is read comes back when the read ends.
   test.skipIf(!hasDom)('a film comment removed while its frame is read is never saved', async () => {
     let read!: (images: (typeof frame)[]) => void;
-    saveComment(place, said('ann_film_2'), false, () => new Promise((resolve) => (read = resolve)));
+    saveComment(place, said('ann_film_2'), null, () => new Promise((resolve) => (read = resolve)));
     void removeUnsaved('ann_film_2');
     read([frame]);
     await settle();
@@ -369,9 +375,9 @@ test.skipIf(!hasDom)('two comments removed while no answer comes are each asked 
 const PLACE = { thread: THREAD, attachment: FILE.id, version: 'current', path: FILE.path, message: THREAD };
 const typed = (id: string) => ({ id, type: 'COMMENT', text: id }) as unknown as Parameters<typeof keepWhileSaving>[1];
 /** The page goes while the file viewer's save is on its way; the next one takes over what it kept. */
-async function goneWhileSaving(id: string): Promise<string> {
-  const save = keepWhileSaving(PLACE, typed(id), false);
-  expect(unsavedOf(THREAD)).toEqual([]);
+async function goneWhileSaving(id: string, was: string | null = null): Promise<string> {
+  const save = keepWhileSaving(PLACE, typed(id), was);
+  expect(unsavedOf(THREAD).some((one) => one.id === id)).toBe(false);
   const kept = Object.entries(localStorage);
   save.ended();
   for (const [key, value] of kept) if (!key.startsWith('plannotator-inbox-reply-kept-alive:')) localStorage.setItem(key, value);
@@ -396,23 +402,56 @@ test.skipIf(!hasDom)('a comment whose page went before its save was answered goe
   expect(unsavedOf(THREAD).map((one) => one.unsaved)).toEqual(['failed']);
 });
 
-test.skipIf(!hasDom)('one this computer had already is not sent again; when that cannot be read, it is kept as not saved', async () => {
-  store.set('landed', typed('landed') as unknown as Save['annotation']);
+test.skipIf(!hasDom)('a new comment that landed and was changed since is left as it is', async () => {
   await goneWhileSaving('landed');
-  expect([saves.length, unsavedOf(THREAD).length]).toEqual([0, 0]);
-  const answers = globalThis.fetch;
-  globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
-    if (String(input).includes('/attachments')) throw new TypeError('Failed to fetch');
-    return answers(input, init);
-  }) as typeof fetch;
-  await goneWhileSaving('unknown');
+  expect(saves[0]!.was).toBeNull();
+  await saves[0]!.answer('changed since');
+  expect(unsavedOf(THREAD)).toEqual([]);
+});
+
+test.skipIf(!hasDom)('an edit whose page went is never sent over a newer one: its words stay, not saved, and only a press sends them', async () => {
+  await goneWhileSaving('mine', FILE.sent_at);
+  expect(saves[0]!.was).toBe(FILE.sent_at);
+  await saves[0]!.answer('changed since');
+  const kept = () => unsavedOf(THREAD).map((one) => [one.annotation.text, one.unsaved]);
+  expect(kept()).toEqual([['mine', 'failed']]);
+  expect((await saveFirst(THREAD, (records) => records))?.id).toBe('mine');
+  forgetHeldCommentsInMemory();
+  await takeClosedTabs();
+  await settle();
+  expect(saves).toHaveLength(1);
+  expect(kept()).toEqual([['mine', 'failed']]);
+  saveAgain('mine');
+  await settle();
+  expect('was' in saves[1]!).toBe(false);
+});
+
+test.skipIf(!hasDom)('a linked computer that cannot compare is looked at first: an edit goes only over what it was made on', async () => {
+  rememberMachine([THREAD, FILE.id], LAPTOP);
+  store.set('changed', { ...typed('changed'), text: 'Theirs' } as unknown as Save['annotation']);
+  await goneWhileSaving('changed', '2026-12-19T10:00:00.000Z');
   expect(saves).toHaveLength(0);
-  expect(unsavedOf(THREAD).map((one) => [one.id, one.unsaved])).toEqual([['unknown', 'failed']]);
+  expect(unsavedOf(THREAD).map((one) => [one.annotation.text, one.unsaved])).toEqual([['changed', 'failed']]);
+  store.set('same', { ...typed('same'), text: 'Before' } as unknown as Save['annotation']);
+  await goneWhileSaving('same', FILE.sent_at);
+  expect(saves.map((save) => [save.annotation.id, 'was' in save])).toEqual([['same', false]]);
+});
+
+test.skipIf(!hasDom)('a removal tried again by itself says what it removes', async () => {
+  await open();
+  await pin(200, 200, 'First');
+  await saves[0]!.answer('landed, no answer');
+  silent = true;
+  await click((await card('First')).querySelector<HTMLElement>('button[title*="Delete" i], button[aria-label*="Delete" i]')!);
+  expect('was' in removed[0]!).toBe(false);
+  for (const run of due.splice(0)) await act(async () => run());
+  await settle();
+  expect(removed.at(-1)).toMatchObject({ was: null, annotation: { text: 'First' } });
 });
 
 test.skipIf(!hasDom)('a Send first saves a comment kept as not saved, as the same write', async () => {
   rememberMachine([THREAD, FILE.id], LAPTOP);
-  keepNotSaved(PLACE, typed('kept'), new TypeError('Failed to fetch'), false, 'its-key');
+  keepNotSaved(PLACE, typed('kept'), new TypeError('Failed to fetch'), null, 'its-key');
   const sent = saveFirst(THREAD, (records) => records);
   await settle();
   expect(saves.map((save) => [save.annotation.id, save.key])).toEqual([['kept', 'its-key']]);
