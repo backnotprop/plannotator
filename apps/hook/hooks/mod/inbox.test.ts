@@ -1052,6 +1052,30 @@ describe('Claude Code ↔ Plannotator Inbox (real Inbox, real processes)', () =>
     expect(session.turns.some((turn) => turn.text.includes(replyId))).toBe(false)
   }, 120_000)
 
+  test('Esc after the reply had to be called Delivered (nobody could be told it waits): the words still reach Claude, whole, once', async () => {
+    const w = world('13-own-words-esc-delivered')
+    startInbox(w)
+    const session = await open(w, 'session-esc-delivered')
+    session.takesPersonsWords()
+    const real = session.host.fetch
+    session.host.fetch = async (url, init) =>
+      url.endsWith('/bridge/event') && (JSON.parse(init.body ?? '{}') as { type?: string }).type === 'into_turn' ? { status: 200, ok: true, text: '{"ok":true,"handed":false}' } : real(url, init)
+    const asked = await send(session, w, QUESTION)
+    await session.startTurn('Refactor the handler.')
+    const replyId = await personSends(w, asked.message_id, 'Use tea.')
+    await busyKnown(w, asked.thread_id, 'session-esc-delivered')
+    await pressSendNow(w, replyId)
+    await waitFor('Delivered', async () => (await thread(w, asked.thread_id)).messages.find((m) => m.id === replyId)?.delivery)
+    session.stop()
+    await session.type('Go on.')
+    session.endTurn()
+    const whole = () => session.turns.filter((turn) => turn.text.includes(replyId) && turn.text.includes('Use tea.'))
+    await waitFor('the whole reply', () => whole()[0])
+    session.endTurn()
+    await Bun.sleep(4_000)
+    expect(whole()).toHaveLength(1)
+  }, 120_000)
+
   test("two Send nows before Claude's next step: the second goes in whole after the first, never its words beside the first one's note", async () => {
     const w = world('13-own-words-twice')
     startInbox(w)

@@ -12620,11 +12620,14 @@ export class InboxStore {
     const box = m.own_words ?? (m.started_by_person && m.thread_id === m.id ? withoutInboxSkillsBlock(m.body) : null);
     if (box === null) return null;
     if (m.coordinator_note || m.routed_by || m.nudge || m.skill_reaction || m.goal_key || m.reask?.length || m.plan_result || m.review_verdict || m.attachment_verdict || m.review_anchor || m.passed_on || this.carriesComments(m.id)) return null;
-    const answers = this.sentBy(m.id).flatMap(({ answer }) => (answer ? [answer.other, answer.text, answer.note] : []));
+    const sent = this.sentBy(m.id);
+    // A suggested answer accepted as it stood was written by the agent.
+    const suggested = new Set(sent.map(({ parsed }) => parsed.suggested_text?.trim()));
+    const answers = sent.flatMap(({ answer }) => (answer ? [answer.other, answer.text, answer.note] : []));
     const typed = [...answers, box].map((text) => text?.trim() ?? "").filter((text) => text !== "");
     const [words] = typed;
     // A quoted line may be an agent's; a leading / or ! is a command to a terminal agent.
-    return !words || typed.length > 1 || /^\s*>/m.test(words) || /^[/!]/.test(words) ? null : words;
+    return !words || typed.length > 1 || suggested.has(words) || /^\s*>/m.test(words) || /^[/!]/.test(words) ? null : words;
   }
 
   /** Whether this reply sent review comments (annotations): they stay with it, so it is not taken back. */

@@ -1760,6 +1760,8 @@ export class InboxLink {
   private sentNow: (InTurn & { command: InboxReplyCommand; turnId: string })[] = []
   /** Send now's replies whose words wait in the engine for the running turn's next step. Delivered once they entered. */
   private entering = new Set<InTurn>()
+  /** Read Delivered in the Inbox, but the engine refused their words after that: they go in from here, as the Inbox lists them no more. */
+  private refusedAfterDelivered = new Set<string>()
   private personsWordsOk: boolean | null = null
   /** Whether this engine has `$.session.append` (decided once, `Host.sessionAppendAvailable`). */
   private appendOk: boolean | null = null
@@ -2181,7 +2183,7 @@ export class InboxLink {
       for (const id of [...this.elsewhere.keys()]) await this.watchElsewhere(id, now)
     }
     for (const id of [...this.unacked]) await this.acknowledge(id)
-    for (const entry of [...this.sentNow, ...this.entering]) void this.sayInTurn(entry)
+    for (const entry of [...this.sentNow, ...this.entering]) this.sayInTurn(entry)
     await this.watchHandover(busy, now)
     await this.watchTaken(busy, now)
     if (!this.leader) return
@@ -2515,12 +2517,14 @@ export class InboxLink {
    * cannot keep that (older, here or on the thread's computer) is told Delivered now, or they could be taken back and
    * still be read.
    */
-  private async sayInTurn(entry: InTurn): Promise<void> {
+  private sayInTurn(entry: InTurn): void {
     if (entry.told || entry.marked || entry.stepped) return
     entry.told = true
-    const asking = Promise.all(entry.ids.map((id) => this.bridge(INBOX_BRIDGE_EVENT_PATH, { type: INBOX_BRIDGE_INTO_TURN_EVENT, id })))
-    entry.asking = asking
-    const answers = await asking
+    entry.asking = this.askInTurn(entry)
+  }
+
+  private async askInTurn(entry: InTurn): Promise<void> {
+    const answers = await Promise.all(entry.ids.map((id) => this.bridge(INBOX_BRIDGE_EVENT_PATH, { type: INBOX_BRIDGE_INTO_TURN_EVENT, id })))
     const unanswered = (answer: HttpResult | null) => !answer || answer.status === 401 || answer.status >= 500
     if (answers.some((answer) => !unanswered(answer) && (!answer!.ok || answer!.text.includes('"handed":false')))) {
       if (!entry.stepped) await this.markRead(entry)
@@ -2564,7 +2568,7 @@ export class InboxLink {
     const ids = group.map((one) => one.id)
     const entry: InTurn = { ids, stepped: false }
     this.entering.add(entry)
-    void this.sayInTurn(entry)
+    this.sayInTurn(entry)
     void this.host.submitPersonsWords!(words).then(
       async () => {
         entry.stepped = true
@@ -2576,6 +2580,7 @@ export class InboxLink {
         this.entering.delete(entry)
         // Its give-back comes after the report it takes back.
         await entry.asking
+        if (entry.marked) for (const id of ids) this.refusedAfterDelivered.add(id)
         this.host.debug(`inbox: ${ids.join(', ')} did not enter the running turn (${error instanceof Error ? error.message : String(error)}); it waits for idle`)
         if (!(error instanceof PromptDropped)) this.personsWordsOk = false
         for (const one of group) {
@@ -2906,6 +2911,7 @@ export class InboxLink {
   }
 
   private settle(id: string): void {
+    this.refusedAfterDelivered.delete(id)
     this.pending.delete(id)
     this.settled.add(id)
     this.held.delete(id)
@@ -2946,10 +2952,11 @@ export class InboxLink {
     // Still waiting? An agent may have read it through the tool meanwhile, or
     // another process delivered it.
     const fresh = await this.pendingNow(0)
-    if (fresh === null) return this.notDelivering(waiting.id, 'fresh_null', 'the Inbox did not say whether it still waits')
+    const kept = this.refusedAfterDelivered.has(waiting.id) ? waiting : undefined
+    if (fresh === null && !kept) return this.notDelivering(waiting.id, 'fresh_null', 'the Inbox did not say whether it still waits')
     // The same reply as this poll words it: a reply that waited through a turn says what the thread holds now.
     // What the Inbox says now is what goes in: a reply can have moved here since it was first handed out.
-    const command = fresh.find((candidate) => candidate.id === waiting.id)
+    const command = fresh?.find((candidate) => candidate.id === waiting.id) ?? kept
     if (!command) {
       // Not settled: nothing went in here, so if the reply moves back before the next poll, it goes in.
       this.pending.delete(waiting.id)
@@ -2983,7 +2990,7 @@ export class InboxLink {
     // Its claim seen on disk: one gone later was removed by the Inbox (Try again), so a taken wake is not waited for.
     const claimed = this.options.turnStarts ? await this.host.exists(dir) : false
     // The ones waiting after it in its thread go in with it, as one turn, each under its own claim.
-    const group = [command, ...(await this.claimTogether(inboxTogether(fresh.filter((one) => !this.goesDirect(one)), command, urgent).slice(1)))]
+    const group = [command, ...(await this.claimTogether(inboxTogether((fresh ?? []).filter((one) => !this.goesDirect(one)), command, urgent).slice(1)))]
     const also = group.slice(1)
     const ids = group.map((one) => one.id)
     const before = this.options.turnStarts ? await this.rowsNaming(ids) : null
@@ -3058,7 +3065,7 @@ export class InboxLink {
           this.enter(parts.words, group)
         } else if (this.steerableTurn() === turn) {
           this.sentNow.push({ command: newest, ids, turnId: turn, stepped: false })
-          void this.sayInTurn(this.sentNow.at(-1)!)
+          this.sayInTurn(this.sentNow.at(-1)!)
         } else this.followUp(newest, ids)
         await this.host
           .appendNotice?.(`Plannotator Inbox: the person's ${group.length > 1 ? `${group.length} messages` : command.type === 'message' ? 'message' : 'reply'} (${command.subject ?? 'a thread'}) went into this turn.`)
