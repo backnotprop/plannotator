@@ -326,6 +326,10 @@ packages/inbox/phoneComposer.test.tsx
 packages/inbox/thread/replyAddAgent.test.tsx
 packages/inbox/thread/handOffPick.test.tsx
 packages/inbox/thread/messageMarks.test.tsx
+packages/inbox/thread/drawNear.test.tsx
+packages/inbox/thread/putAway.test.tsx
+packages/inbox/thread/putAwayBrowsers.test.tsx
+packages/inbox/thread/putAwayPane.test.tsx
 packages/inbox/compose.test.tsx
 packages/inbox/decisionAsk.test.tsx
 packages/inbox/decisionData.test.tsx

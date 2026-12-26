@@ -12,6 +12,7 @@ import { xProfileCardProvider } from '@plannotator/ui/utils/xProfileCards';
 import { inboxApi, REF_CARD_READ_MS, signalWithin } from './api';
 import { keepBoxDraftsOverReload } from './boxDraftsReload';
 import { fetchScopedSkillCatalog } from './data/skillScope';
+import { onMediaBack } from './data/machineBack';
 import { inboxImageSrcResolver } from './images';
 import { inboxUrl } from './inboxUrl';
 import { installLinearCards } from './linearCards';
@@ -38,6 +39,7 @@ configurePlannotatorUI({
   componentTooltips: true,
   // A digit-only #186379 in a message is a PR or issue of the project's repo, not a colour (#1932).
   digitHexIssueRefs: true,
+  mediaBack: onMediaBack,
   // An owner/repo#123 links even in a project with no git origin (no repo of its own to link bare #123 into):
   // agents are told to write that form for another repo's PR or issue. github.com until the first list read, then
   // the host most projects use (defaultRefHost.ts, from api.ts).

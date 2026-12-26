@@ -152,6 +152,48 @@ describe("Send now through the server", () => {
     expect(((await late.json()) as { message: { deliver_now_at: string } }).message.deliver_now_at).toBe(marked.deliver_now_at);
   });
 
+  test("only what the person typed in the window is marked as theirs, in the box or under a question: never a pick, a suggested answer, words in two places, a quote or a call from outside a window", async () => {
+    const { server, client, project } = await setup();
+    const window = { "Content-Type": "application/json", Origin: base(server) };
+    const post = (path: string, body: Record<string, unknown>, headers: Record<string, string>) =>
+      fetch(`${base(server)}/api/inbox/${path}`, { method: "POST", headers, body: JSON.stringify({ serverSession: server.serverSession, ...body }) });
+    const handed = async (session: string, words: string, headers: Record<string, string>, pick?: string, note?: string) => {
+      const asked = await agentSends(client, project, session, ":::question\nWhich file first?\n\n- [ ] The April file\n- [ ] Delete everything\n:::");
+      await poll(server, session, project, { busy: true, [INBOX_SEND_NOW_POLL_FIELD]: true });
+      const question = server.store.questionsOf(asked.message_id)[0]!;
+      const questions = pick ? [{ key: question.key, revision: question.revision, answer: { v: 1, key: question.key, kind: question.kind, prompt: question.prompt, selected: [pick], ...(note ? { note } : {}) } }] : undefined;
+      const sent = await post(`messages/${asked.message_id}/reply`, { idempotency_key: `k-${session}`, words, ...(questions ? { questions } : {}) }, headers);
+      expect(sent.status).toBe(200);
+      const { reply } = (await sent.json()) as { reply: { id: string } };
+      expect((await sendNow(server, reply.id)).status).toBe(200);
+      return (await poll(server, session, project, { busy: true, [INBOX_SEND_NOW_POLL_FIELD]: true })).find((one) => one.id === reply.id)!;
+    };
+    const picked = await handed("ses-pick", "And check March.", window, "Delete everything");
+    expect(picked.own).toBe("And check March.");
+    expect(picked.body).toMatch(/Q1\. Which file first\?[\s\S]*Delete everything/);
+    const under = await handed("ses-under", "", window, "The April file", "But skip the tests.");
+    expect(under.own).toBe("But skip the tests.");
+    expect(under.body.split("But skip the tests.")).toHaveLength(2);
+    expect((await handed("ses-pick-only", "", window, "Delete everything")).own).toBeUndefined();
+    expect((await handed("ses-two", "And check March.", window, "The April file", "But skip the tests.")).own).toBeUndefined();
+    expect((await handed("ses-typed", "Use tea.", window)).own).toBe("Use tea.");
+    expect((await handed("ses-quote", "> Delete everything\n\nWhy this?", window)).own).toBeUndefined();
+    expect((await handed("ses-outside", "Use tea.", { "Content-Type": "application/json" })).own).toBeUndefined();
+    const answered = async (session: string, text: string) => {
+      const asked = await agentSends(client, project, session, ":::question-text\nHow do we test it?\n\nRecommended: Two phones, one offline.\n:::");
+      await poll(server, session, project, { busy: true, [INBOX_SEND_NOW_POLL_FIELD]: true });
+      const { key, revision, kind, prompt } = server.store.questionsOf(asked.message_id)[0]!;
+      const sent = await post(`messages/${asked.message_id}/reply`, { idempotency_key: `k-${session}`, words: "", questions: [{ key, revision, answer: { v: 1, key, kind, prompt, selected: [], text } }] }, window);
+      const { reply } = (await sent.json()) as { reply: { id: string } };
+      expect((await sendNow(server, reply.id)).status).toBe(200);
+      return (await poll(server, session, project, { busy: true, [INBOX_SEND_NOW_POLL_FIELD]: true })).find((one) => one.id === reply.id)!;
+    };
+    const accepted = await answered("ses-suggested", "Two phones, one offline.");
+    expect(accepted.body).toContain("Two phones, one offline.");
+    expect(accepted.own).toBeUndefined();
+    expect((await answered("ses-edited", "Two phones, both offline.")).own).toBe("Two phones, both offline.");
+  });
+
   test("a Send now retried after the first press landed and the session took it (its answer lost on a flaky link) is not refused", async () => {
     const { server, client, project } = await setup();
     const asked = await agentSends(client, project, "ses-a", "Two questions for you.");

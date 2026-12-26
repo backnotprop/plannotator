@@ -132,6 +132,7 @@ import {
   engineAtLeast,
   engineHasSessionAppend,
   effortLevelOf,
+  PERSONS_WORDS_MIN_ENGINE,
   SESSION_USAGE_MIN_ENGINE,
   inboxFirstPromptContext,
   inboxRegistryPathOf,
@@ -329,6 +330,15 @@ function hostOf($: Engine, debugPath: string | null, dataDir: string | null = nu
     storeSet: (key, value) => $.store.set(key, value),
     // The engine resolves `{ drop }` for a prompt it refused (Host.submit): that rejects, never reads as a turn.
     submit: (text) => submitOrThrow(() => $.prompt.submit({ text })),
+    submitPersonsWords: (text) => submitOrThrow(() => $.prompt.submit({ text, wait: false, asUser: true })),
+    personsWordsAvailable: async () => {
+      try {
+        const version = await $.session.version()
+        return engineAtLeast(version?.base ?? version?.version, PERSONS_WORDS_MIN_ENGINE)
+      } catch {
+        return false
+      }
+    },
     // Called only where `sessionAppendAvailable` said the engine has it; a refusal stops Send now here (inbox.ts).
     appendUserRow: async (text) => {
       const stored = await $.session.append({ message: { type: 'user', content: [{ type: 'text', text }] } })

@@ -37,7 +37,7 @@ import { existsSync } from "node:fs";
 import { dirname, join, resolve, sep } from "node:path";
 import { PassThrough } from "node:stream";
 import { fileURLToPath } from "node:url";
-import type { RequestPermissionRequest, RequestPermissionResponse, SessionConfigOption, SessionModeState, SessionNotification } from "@agentclientprotocol/sdk";
+import type { NewSessionResponse, RequestPermissionRequest, RequestPermissionResponse, SessionConfigOption, SessionModeState, SessionNotification } from "@agentclientprotocol/sdk";
 import { ACP_AUTH_REQUIRED_CODE, AcpClient, readEffortSelect, readModeSelect, readModelSelect, realPathInside, type AcpClientInfo } from "@plannotator/acp-client/client";
 import { CLAUDE_JOB_SHELL_GUIDANCE, claudeJobAdmitsPlainCommand } from "./claude-review";
 import type { AcpReviewEvent } from "./marker-review";
@@ -216,6 +216,23 @@ function requestedPath(input: Record<string, unknown>): { paths: string[]; refus
   return { paths, refused: false };
 }
 
+const LS_OPTIONS = /^-[laA1htrFdR]+$/;
+/** A word the shell passes on as it is, with no `~` and no `=` (zsh expands both at a word's start). */
+const LS_PATH = /^[\p{L}\p{M}\p{N}_./@+:,-]+$/u;
+
+/**
+ * The paths an `ls` names (none: the folder it runs in), or null when it is not an `ls` this review takes: options
+ * that only change what is printed (never `-L` or `-H`, which follow links), and paths as plain words. A `..` step is
+ * refused: after a link, the disk goes up from the link's target, not from its name.
+ */
+function lsPathsOf(command: string | null): string[] | null {
+  const [program, ...rest] = (command ?? "").split(/ +/);
+  if (program !== "ls") return null;
+  const paths = rest.filter((w) => !w.startsWith("-"));
+  if (rest.some((w) => w.startsWith("-") && !LS_OPTIONS.test(w))) return null;
+  return paths.every((p) => LS_PATH.test(p) && !p.split("/").includes("..")) ? paths : null;
+}
+
 export interface AcpReviewGate {
   /** The reviewed folder: everything a request names must lie inside it. */
   root: string;
@@ -232,7 +249,8 @@ export interface AcpReviewGate {
  * only one Claude's review allowlist admits (claudeJobAdmitsPlainCommand),
  * named in exactly one way (acpRunRequestOf), run in the folder or a folder
  * inside it that is not a git repository of its own, `wc` only on files
- * inside the folder. Everything else is refused. A request refused for fields
+ * inside the folder; or an `ls` of paths inside the folder (lsPathsOf).
+ * Everything else is refused. A request refused for fields
  * the review does not read, and a declined read or search, writes one line
  * naming its fields to the job's log.
  */
@@ -255,7 +273,8 @@ export async function acpReviewAllows(call: ToolCallSeen, gate: AcpReviewGate): 
     gate.log?.(`Refused a command request with fields the review does not read: ${keyNames(run.unknownKeys)}`);
     return false;
   }
-  if (!claudeJobAdmitsPlainCommand(run.command)) return false;
+  const listed = lsPathsOf(run.command);
+  if (!listed && !claudeJobAdmitsPlainCommand(run.command)) return false;
   let where = gate.root;
   if (run.cwd !== undefined) {
     if (run.cwd.startsWith("~")) return false;
@@ -264,6 +283,7 @@ export async function acpReviewAllows(call: ToolCallSeen, gate: AcpReviewGate): 
     if (realRoot === null || real === null || holdsOtherRepository(realRoot, real)) return false;
     where = real;
   }
+  for (const p of listed ?? []) if ((await realPathInside(gate.root, resolve(where, p), true)) === null) return false;
   const words = run.command!.split(/ +/);
   if (words[0] === "wc") {
     for (const w of words.slice(1)) {
@@ -313,12 +333,18 @@ export interface AcpReviewOptions {
   env: Record<string, string | undefined>;
   /** The review prompt: the turn's only text. */
   prompt: string;
-  /** A model id from the session's model select; absent or not offered: the agent's default. */
-  model?: string;
+  /** A model id from the session's model select, or a pick from the ids it offers; absent or not offered: the agent's default. */
+  model?: string | ((offered: readonly string[]) => string | undefined);
   /** An effort id from the session's effort select; absent or not offered: the agent's default. */
   effort?: string;
   initializeTimeoutMs?: number;
   sessionTimeoutMs?: number;
+  /** The session the prompt goes to (default: a new one). */
+  session?: (client: AcpClient) => Promise<Pick<NewSessionResponse, "sessionId" | "modes" | "configOptions">>;
+  /** What it is told when a refusal ended its turn (default: the review's words). */
+  goOn?: (refused: readonly string[]) => string;
+  /** Text goes out as it comes, not a line at a time. */
+  stream?: boolean;
 }
 
 function withTimeout<T>(promise: Promise<T>, ms: number, message: string): Promise<T> {
@@ -388,6 +414,10 @@ export class AcpReviewProcess extends EventEmitter {
   readonly stderr = new PassThrough();
   readonly stdin = null;
   pid: number | undefined = undefined;
+  /** When the agent last sent anything (`Date.now()`), thinking included. */
+  heardAt = Date.now();
+  /** Why the run failed, in the words `stderr` ends with; null when it was stopped or did not fail. */
+  failure: string | null = null;
   exitCode: number | null = null;
   readonly exited: Promise<number>;
   private resolveExit!: (code: number) => void;
@@ -428,13 +458,14 @@ export class AcpReviewProcess extends EventEmitter {
   }
 
   private onUpdate(notification: SessionNotification): void {
+    this.heardAt = Date.now();
     const update = notification.update as Record<string, unknown> & { sessionUpdate: string };
     if (update.sessionUpdate === "agent_message_chunk") {
       const content = update.content as { type?: string; text?: string } | undefined;
       if (content?.type === "text" && typeof content.text === "string") {
         if (content.text.trim()) this.refusedSinceText = [];
         this.textCarry += content.text;
-        this.flushText(false);
+        this.flushText(this.options.stream === true);
       }
       return;
     }
@@ -516,8 +547,9 @@ export class AcpReviewProcess extends EventEmitter {
   /** Choose the requested model and effort when the session offers them; say so when it does not. */
   private async applyChoices(client: AcpClient, sessionId: string, configOptions: readonly SessionConfigOption[] | null | undefined): Promise<void> {
     let options = configOptions ?? [];
-    const { model, effort } = this.options;
+    const { effort } = this.options;
     const modelSelect = readModelSelect(options);
+    const model = typeof this.options.model === "function" ? this.options.model(modelSelect?.options.map((o) => o.value) ?? []) : this.options.model;
     if (model) {
       if (modelSelect?.options.some((o) => o.value === model)) {
         if (modelSelect.current !== model) options = await client.setConfigOption(sessionId, modelSelect.configId, model);
@@ -549,17 +581,19 @@ export class AcpReviewProcess extends EventEmitter {
         {
           onUpdate: (n) => this.onUpdate(n),
           requestPermission: (r) => this.requestPermission(r),
-          onStderr: (text) => this.stderr.write(text),
+          onStderr: (text) => {
+            this.heardAt = Date.now();
+            this.stderr.write(text);
+          },
         },
         CLIENT_INFO,
         // Files it asks this client for are served from the review's folder only.
-        { env: spawnEnv, augmentPath: false, initializeTimeoutMs: this.options.initializeTimeoutMs ?? ACP_REVIEW_INITIALIZE_MS, signal: this.controller.signal, readRoot: cwd },
+        { env: spawnEnv, augmentPath: false, initializeTimeoutMs: this.options.initializeTimeoutMs ?? ACP_REVIEW_INITIALIZE_MS, signal: this.controller.signal, readRoot: cwd, onSpawn: (pid) => (this.pid = pid) },
       );
       this.client = client;
-      this.pid = client.pid;
       if (this.killed) throw new Error("stopped");
       const sessionMs = this.options.sessionTimeoutMs ?? ACP_REVIEW_SESSION_MS;
-      const session = await withTimeout(client.newSession(cwd, []), sessionMs, `Antigravity did not start a session within ${Math.round(sessionMs / 1000)} s.`);
+      const session = await withTimeout(this.options.session?.(client) ?? client.newSession(cwd, []), sessionMs, `Antigravity did not start a session within ${Math.round(sessionMs / 1000)} s.`);
       this.sessionId = session.sessionId;
       if (this.killed) throw new Error("stopped");
       const configOptions = await withTimeout(this.enterReadOnlyMode(client, session.sessionId, session.modes, session.configOptions), sessionMs, `Antigravity did not take the mode choice within ${Math.round(sessionMs / 1000)} s.`);
@@ -571,7 +605,7 @@ export class AcpReviewProcess extends EventEmitter {
         const refused = this.refusedSinceText;
         this.refusedSinceText = [];
         this.emitEvent({ type: "session", note: "Antigravity stopped at a refusal; asked it to go on without that call" });
-        result = await client.prompt(session.sessionId, continueAfterRefusal(refused));
+        result = await client.prompt(session.sessionId, (this.options.goOn ?? continueAfterRefusal)(refused));
       }
       this.emitEvent({ type: "end", stopReason: String(result.stopReason) });
       exitCode = this.killed || result.stopReason === "cancelled" ? 1 : 0;
@@ -582,6 +616,7 @@ export class AcpReviewProcess extends EventEmitter {
           : this.client
             ? await this.client.describeFailure(err)
             : err instanceof Error ? err.message : String(err);
+        this.failure = words;
         this.stderr.write(`\n${words}\n`);
       }
       exitCode = 1;

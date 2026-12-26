@@ -236,9 +236,9 @@ async function waitForBusyInbox(dataDir: string, pid: number): Promise<InboxRegi
 
 /**
  * The running Inbox's registry entry, starting a stopped one detached when
- * needed. Never opens a browser. Throws when it cannot be started.
+ * needed. Never opens a browser. Throws when it cannot be started. `before`: awaited with the start lock held.
  */
-export async function ensureInboxRunning(dataDir: string, options: { tailscale?: boolean } = {}): Promise<InboxRegistryEntry> {
+export async function ensureInboxRunning(dataDir: string, options: { tailscale?: boolean; before?: () => Promise<void> } = {}): Promise<InboxRegistryEntry> {
   // Until the person turns the Inbox on here (turned-on.ts), nothing reaches or starts it.
   if (!isInboxTurnedOn(dataDir)) throw new Error(INBOX_OFF_LINE);
   const trace = inboxStartTrace(dataDir, "starter");
@@ -253,7 +253,9 @@ export async function ensureInboxRunning(dataDir: string, options: { tailscale?:
     trace.step("out_of_reach", { inbox: unreachable.pid });
     throw unreachable.error;
   }
-  return startDetachedInbox(dataDir, acquireInboxStartLock(dataDir), options.tailscale === true);
+  const release = acquireInboxStartLock(dataDir);
+  await options.before?.();
+  return startDetachedInbox(dataDir, release, options.tailscale === true);
 }
 
 /** The running Inbox this process cannot reach (`inboxOutOfReach`): its pid and the error a start gives. Null when there is none. */
@@ -515,7 +517,7 @@ async function serveInbox(dataDir: string, open: boolean, htmlContent: string | 
       // Testing knob: how long a reply waits on a busy agent before it goes in by itself (default 5 minutes).
       ...autoSendAfterMsFromEnv(),
       // The stop route (uninstall --purge) ends the process.
-      onStopRequested: () => process.exit(0),
+      onStopRequested: () => void inbox.settled().finally(() => process.exit(0)),
       // Its data folder (or inbox.json) is gone or another Inbox's: nothing
       // can reach this one and it has no store, so it ends (the server has
       // stopped and said why on stderr) instead of running on headless.
@@ -526,7 +528,7 @@ async function serveInbox(dataDir: string, open: boolean, htmlContent: string | 
       // published only by --tailscale passes it on.
       onRestartRequested: () => {
         trace.step("restart");
-        ensureInboxRunning(dataDir, { tailscale: inbox.tailscale.runOnly() })
+        ensureInboxRunning(dataDir, { tailscale: inbox.tailscale.runOnly(), before: inbox.settled })
           .catch((error) => process.stderr.write(`Restart failed: ${error instanceof Error ? error.message : String(error)}\n`))
           .finally(() => process.exit(0));
       },

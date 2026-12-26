@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, test } from "bun:test";
-import { mkdirSync, mkdtempSync, rmSync } from "node:fs";
+import { mkdirSync, mkdtempSync, rmSync, rmdirSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { InboxAuthor } from "@plannotator/core/inbox-types";
@@ -74,6 +74,31 @@ describe("take back and the one hand-over step", () => {
     expect(refusal(c.id)?.by).toBe("handing");
     clock.now += 1;
     expect(refusal(c.id)).toBeNull();
+    const d = reply("Zstd.", "k4");
+    store.handover.asked([d], "ses_a");
+    store.handover.letGo("ses_b");
+    expect(refusal(d.id)?.by).toBe("handing");
+    store.handover.letGo("ses_a");
+    expect(refusal(d.id)).toBeNull();
+  });
+
+  test("two connections of one session: giving back ends only the hold of the one that gave back", () => {
+    const { store, reply, refusal } = setup();
+    const a = reply("Parquet.", "k1");
+    store.handover.asked([a], "ses_a", "one");
+    store.handover.asked([a], "ses_a", "two");
+    store.handover.letGo("ses_a", "one");
+    expect(refusal(a.id)?.by).toBe("handing");
+    store.handover.letGo("ses_a", "two");
+    expect(refusal(a.id)).toBeNull();
+    // Two asks while one has it claimed: one gives it back, and two still goes for it.
+    const b = reply("And gzip.", "k2");
+    const claim = join(store.dir, "claims", inboxClaimName(b.id, "ses_a"));
+    mkdirSync(claim, { recursive: true });
+    store.handover.asked([b], "ses_a", "two");
+    rmdirSync(claim);
+    store.handover.letGo("ses_a", "one");
+    expect(refusal(b.id)?.by).toBe("handing");
   });
 
   test("a wake's hand holds it until it gives it back, and never hands what was taken back", () => {

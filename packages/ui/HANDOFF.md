@@ -3234,6 +3234,11 @@ A document may name a picture before it exists (an agent writes the file after i
 - **New context `ImageRetryContext`** (`components/ImageResolverContext`, `{ key, retries(src) }`, default `null`). When `key` changes, each failed picture whose resolved URL `retries` accepts is loaded again with an off-page `Image`; the placeholder stays until it loads, then the same `<img>` element (it never leaves the document) loads it again under the URL plus a `#retry-<n>` fragment, which is not sent: WebKit does not load again a URL that failed for that element when it is set again. A picture that fails again keeps its placeholder until the next key. The off-page loads run at most four at a time in a window (`components/imageRetryProbe.ts`), the rest queued, so a new key over many failed pictures never crowds out the page's own requests.
 - **A host that provides nothing sees no change.** The Plannotator Inbox provides it per message body (`packages/inbox/parts/MessageBody/PictureRetry.tsx`). Raw-HTML blocks, question cards' pictures and sounds and videos do not read it.
 
+## `mediaBack`: a film that failed loads again once its server is back (unreleased; additive, opt-in, no core change)
+
+- **`configurePlannotatorUI({ mediaBack: (src, again) => stop })`** (`utils/mediaBack`): the host calls `again` each time the server that `src` is on can be reached again. A film in the media viewer (`FilmStage`) and a `VideoPlayer` with **`again`** that had failed then load again once (`utils/useFilmAgain`), at their moment and speed, paused.
+- **A host that provides nothing sees no change**: what failed stays failed. The Plannotator Inbox calls it as a linked computer comes back (`packages/inbox/data/machineBack.ts`).
+
 ## `RenderedMarkdown` `renderParagraph` and fullscreen in HTML frames (unreleased; one opt-in prop, fullscreen for every host)
 
 - **`RenderedMarkdown` `renderParagraph?: (block: Block, fallback: React.ReactNode) => React.ReactNode`**: called for each paragraph block, with the standard rendering as `fallback`. Return `fallback` to keep it. Absent: paragraphs render as before, with the same keys and DOM. Plannotator passes it only for a github.com PR description, where a paragraph that is only a bare `github.com/user-attachments` URL becomes a video player once the attachment proxy answers `video/*`.

@@ -33,6 +33,9 @@
  * what ends it: every host reports `busy` while it has a question, so `ready`
  * with no word for 20 seconds, past the hosts' own 15 second delivery checks,
  * means it has none. The words so far are saved as `gone`.
+ *
+ * An Antigravity session has no client here: a copy of it answers (inbox-antigravity-side.ts), so nothing connects and
+ * the session's own work is never waited for. The slot, the saved answer and Stop are the same.
  */
 
 import { createAIEndpoints } from "@plannotator/ai/endpoints";
@@ -89,7 +92,7 @@ interface Slot {
 interface LiveBridge {
   session: string;
   providerId: string;
-  pull: PullSessionBridge;
+  pull: Pick<PullSessionBridge, "bridge" | "connected" | "handle" | "dispose">;
   slot: Slot | null;
   idle: ReturnType<typeof setTimeout> | null;
 }
@@ -143,11 +146,17 @@ export function createInboxAskLive(options: {
   askerOf: (session: string, host: string | null) => { session: string; host: string } | null;
   /** A conversation changed, or a turn stopped running. */
   onChange: (threadId: string) => void;
+  /** Sessions a copy answers for (Antigravity's), and the bridge to one, told which turn it answers. */
+  side?: {
+    answers: (session: string, host: string | null) => boolean;
+    bridge: (session: string, turn: () => { threadId: string; turnId: string }) => SessionBridge;
+  };
   times?: InboxAskTimes;
 }) {
-  const { token, dir, onChange } = options;
+  const { token, dir, onChange, side } = options;
   /** Who answers for an owner now: its own session, or the same agent's continuing one. */
   const askerOf = (session: string, host: string | null) => {
+    if (host && side?.answers(session, host)) return { session, host };
     const asker = options.askerOf(session, host);
     return asker && BRIDGE_HOSTS.has(asker.host) ? asker : null;
   };
@@ -215,14 +224,16 @@ export function createInboxAskLive(options: {
   };
 
   const makeBridge = (session: string, host: SessionBridgeHost): LiveBridge => {
-    const pull = createPullSessionBridge({
-      token,
-      host,
-      modes: { turn: true, transient: false },
-      // A `done` repeats the answer beside its last words, and JSON can double both: an answer at its limit has to arrive.
-      maxBodyChars: INBOX_ASK_FILE_MAX,
-      ...(options.times?.goneAfterMs !== undefined ? { goneAfterMs: options.times.goneAfterMs } : {}),
-    });
+    const pull: LiveBridge["pull"] = side?.answers(session, host)
+      ? { bridge: side.bridge(session, () => live.slot!), connected: true, handle: async () => new Response(null, { status: 404 }), dispose: () => {} }
+      : createPullSessionBridge({
+          token,
+          host,
+          modes: { turn: true, transient: false },
+          // A `done` repeats the answer beside its last words, and JSON can double both: an answer at its limit has to arrive.
+          maxBodyChars: INBOX_ASK_FILE_MAX,
+          ...(options.times?.goneAfterMs !== undefined ? { goneAfterMs: options.times.goneAfterMs } : {}),
+        });
     const live: LiveBridge = { session, providerId: `inbox-ask:${session}`, pull, slot: null, idle: null };
     /** The turn each AI session was made for: a late window's query can't answer a later turn. */
     const madeFor = new WeakMap<SessionBridgeSession, string>();
@@ -231,7 +242,7 @@ export function createInboxAskLive(options: {
       host: inner.host,
       modes: inner.modes,
       status: () => inner.status(),
-      interrupt: () => inner.interrupt!(),
+      ...(inner.interrupt ? { interrupt: () => inner.interrupt!() } : {}),
       get interruptible() {
         return inner.interruptible;
       },

@@ -163,6 +163,7 @@ const EPHEMERAL_READER_FILE = "super-reader.json";
 
 const AVAILABLE_TTL_MS = 30_000;
 const HOST_TTL_MS = 10_000;
+const STOP_SETTLE_MS = 3_000;
 /**
  * New message's sessions read never waits on an agent's own check (its `--version`, its sign-in read: up to 10 s
  * each) or on `ps`: it says the last answer and asks again in the background, one check per agent however many
@@ -1764,6 +1765,17 @@ export function createInboxLaunch(options: {
     const under = [...(delivering.get(launchId) ?? [])];
     for (const one of under) one.controller.abort();
     await Promise.all(under.map((one) => one.done.catch(() => undefined)));
+  };
+  /**
+   * After the Inbox's stop, before its process ends or the next Inbox starts: every delivery under way has its answer and
+   * its wake wrote it down. The next Inbox reads a claim with no answer as one that may have gone, and never sends it.
+   * `STOP_SETTLE_MS` at most: an agent on boat goes on without this Inbox, so its answer may never come.
+   */
+  const settled = async () => {
+    const under = [...delivering.values()].flatMap((all) => [...all].map((one) => one.done));
+    if (under.length === 0) return;
+    await Promise.race([Promise.allSettled(under), Bun.sleep(STOP_SETTLE_MS)]);
+    await Bun.sleep(0);
   };
 
   /**
@@ -3501,6 +3513,7 @@ ${result.text}`);
     limitCount,
     supersedesWait,
     observeLimits: limits.observe,
+    settled,
     stop: () => {
       closed = true;
       if (goneAgain) clearTimeout(goneAgain);
@@ -4639,18 +4652,19 @@ ${result.text}`);
     },
 
     /**
-     * Each launch's run line now, as a string that changes when what the thread shows of it would, and its thread. Two
-     * parts move without news: `last_output_at`, with every output (`silent` says what the line draws of it), and a
+     * Each launch's run line now (`threadId`: that thread's only), as a string that changes when what the thread shows
+     * of it would, and its thread. Two parts move without news: `last_output_at`, with every output (`silent` says what the line draws of it), and a
      * clone's percent, which counts here as the windows were last told of it (every 5 points: at most 21 a clone).
      */
-    lines(): { thread_id: string; line: string }[] {
+    lines(threadId?: string): { thread_id: string; line: string }[] {
       return inOnePass(() => {
         const waiting = new Map<string, number>();
         const waits = (agent: string) => {
           if (!waiting.has(agent)) waiting.set(agent, limitCount(agent));
           return waiting.get(agent)!;
         };
-        return roots().map((root) => {
+        const asked = threadId === undefined ? roots() : roots().filter((root) => root.thread_id === threadId);
+        return asked.map((root) => {
           const id = root.launch!.id;
           const run = runOfRoot(root);
           if (!run) return { thread_id: root.thread_id, line: `${id}:-` };
