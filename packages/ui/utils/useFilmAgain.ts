@@ -2,6 +2,9 @@ import { useEffect, useRef, useState, type RefObject } from 'react';
 import { filmTime, seekFilm } from '../components/video-timeline/film';
 import { onMediaBack } from './mediaBack';
 
+/** `progress` and `waiting` too: WebKit can go a second without a `timeupdate` while a film plays as it arrives. */
+const HEARD = ['timeupdate', 'seeking', 'progress', 'waiting', 'pause', 'ratechange'] as const;
+
 /**
  * A film or a recording that failed loads again once each time its server is back (`onMediaBack`), at the moment and
  * speed it had, and waits there paused. The element stays on the page meanwhile, and takes `src` and `onError`
@@ -37,8 +40,7 @@ export function useFilmAgain(ref: RefObject<HTMLMediaElement | null>, src: strin
       film.playbackRate = here.rate;
       if (here.returning) seekFilm(film, Math.min(here.at, film.duration || here.at));
     };
-    film.addEventListener('timeupdate', hear);
-    film.addEventListener('ratechange', hear);
+    for (const type of HEARD) film.addEventListener(type, hear);
     film.addEventListener('seeked', seeked);
     film.addEventListener('loadedmetadata', loaded);
     const deaf = onMediaBack(src, () => {
@@ -47,8 +49,7 @@ export function useFilmAgain(ref: RefObject<HTMLMediaElement | null>, src: strin
     });
     return () => {
       deaf();
-      film.removeEventListener('timeupdate', hear);
-      film.removeEventListener('ratechange', hear);
+      for (const type of HEARD) film.removeEventListener(type, hear);
       film.removeEventListener('seeked', seeked);
       film.removeEventListener('loadedmetadata', loaded);
     };

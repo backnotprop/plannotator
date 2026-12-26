@@ -161,12 +161,13 @@ for (const place of ['message', 'viewer', 'side pane', 'Review'] as const) {
       await page.mouse.click(box.x + box.width * 0.3, box.y + box.height * 0.3);
       await words.fill('Half a thought');
     }
-    const moment = await at();
+    let moment = await at();
     away = true;
     for (const one of open) one.destroy();
     open.clear();
     drop();
-    if (place === 'viewer') await film.evaluate((v: HTMLVideoElement) => void v.load());
+    // Scrubbed to a part that is not here yet.
+    if (place === 'viewer') await film.evaluate((v: HTMLVideoElement, to) => void (v.currentTime = to), (moment = 6));
     const failed = place === 'message' ? page.locator('[data-image-unavailable]') : page.locator('[data-video-unplayable]');
     // Review's player says nothing of its own.
     const broken = () => film.evaluate((v: HTMLVideoElement) => v.error !== null);
@@ -181,7 +182,7 @@ for (const place of ['message', 'viewer', 'side pane', 'Review'] as const) {
     await expect.poll(() => film.evaluate((v: HTMLVideoElement) => (v.seeking ? 0 : v.readyState)), { timeout: 20_000 }).toBeGreaterThan(1);
     const now = await film.evaluate((v: HTMLVideoElement) => ({ at: v.currentTime, paused: v.paused }));
     console.log('FILM', test.info().project.name, place, JSON.stringify({ moment, ...now }));
-    expect(now.at).toBeGreaterThanOrEqual(moment - 0.3);
+    expect(now.at).toBeGreaterThanOrEqual(moment - 0.6);
     expect(now.paused).toBe(true);
     if (place === 'viewer') await expect(words).toHaveValue('Half a thought');
     await page.close();

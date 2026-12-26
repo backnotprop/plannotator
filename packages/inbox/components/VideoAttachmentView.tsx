@@ -683,6 +683,10 @@ export const VideoAttachmentView = forwardRef<VideoAttachmentViewHandle, {
       if (Number.isFinite(d) && d > 0) setDuration(d);
     },
     onTimeUpdate: (event: SyntheticEvent<HTMLMediaElement>) => hear(event.currentTarget),
+    // WebKit can go a second without a `timeupdate` while a film plays as it arrives.
+    onProgress: (event: SyntheticEvent<HTMLMediaElement>) => hear(event.currentTarget),
+    onWaiting: (event: SyntheticEvent<HTMLMediaElement>) => hear(event.currentTarget),
+    onSeeking: (event: SyntheticEvent<HTMLMediaElement>) => hear(event.currentTarget),
     onPlay: () => setPlaying(true),
     onPause: () => {
       setPlaying(false);
