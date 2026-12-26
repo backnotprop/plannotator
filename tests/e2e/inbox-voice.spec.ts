@@ -220,6 +220,12 @@ async function press(page: Page, target: Locator) {
   await page.mouse.down();
 }
 
+/**
+ * The fake device's speech has reached the level: a bar drawn as voice. A stop before it ends the take with nothing
+ * sent, so this, and not a fixed wait, is what "long enough to be heard" means.
+ */
+const heard = (scope: Page | Locator) => expect(scope.locator('.ib-vbars > span[data-v]').first()).toBeAttached();
+
 /** Hold the button through some speech. */
 async function hold(page: Page, ms = 1500) {
   await press(page, mic(pane(page)));
@@ -394,7 +400,7 @@ test('a tap: runs with no finger on it, Cancel is there, a second tap stops it',
   w.send({ upstream: [{ text: 'Second take.' }] });
   await mic(pane(page)).click();
   await expect(line(pane(page), 'tap')).toBeVisible();
-  await page.waitForTimeout(1500);
+  await heard(pane(page));
   await mic(pane(page)).click();
   await expect(box).toHaveValue('Start: Second take.');
   await context.close();
@@ -577,7 +583,7 @@ test('the keyboard: Space on the focused button toggles, with no new shortcut', 
   await page.keyboard.press('Space');
   await expect(line(pane(page), 'tap')).toBeVisible();
   await expect(mic(pane(page))).toBeFocused();
-  await page.waitForTimeout(1200);
+  await heard(pane(page));
   await page.keyboard.press('Space');
   await expect(box).toHaveValue('Second take.');
   await context.close();
@@ -633,7 +639,7 @@ test('compose: the words land, and Send waits', async () => {
   await mic(dialog).click();
   await expect(line(dialog, 'tap')).toBeVisible();
   await expect(dialog.locator('[data-compose-send]')).toBeDisabled();
-  await page.waitForTimeout(1200);
+  await heard(dialog);
   await mic(dialog).click();
   await expect(line(dialog, 'sending')).toBeVisible();
   await shot(page, 'compose-transcribing');
@@ -730,7 +736,7 @@ test('full screen’s composer: the words land in the reply', async () => {
   const [clock, button, link] = await Promise.all(['.ib-dttime', '[data-voice-mic]', '[data-fcomp-open-thread]'].map((part) => card.locator(part).boundingBox()));
   expect(clock!.x + clock!.width).toBeLessThanOrEqual(button!.x);
   expect(button!.x + button!.width).toBeLessThanOrEqual(link!.x);
-  await page.waitForTimeout(1200);
+  await heard(card);
   await shot(page, 'fullscreen-listening');
   await mic(card).click();
   await expect(field).toHaveValue('Looks right.');
@@ -759,8 +765,7 @@ test('full screen’s composer on a phone at 320: dictating, the status has the 
   for (const dy of [-21.5, 21.5]) {
     expect(await page.evaluate(([x, y]) => document.elementFromPoint(x!, y!)?.closest('[data-voice-cancel]') !== null, [cancelMiddle.x, cancelMiddle.y + dy])).toBe(true);
   }
-  // Long enough for the fake device's speech to be heard, or the stop ends the take with nothing sent.
-  await page.waitForTimeout(1200);
+  await heard(card);
   await mic(card).click();
   await expect(card.locator('[data-fcomp-field] textarea')).toHaveValue('Looks right.');
   await context.close();
@@ -784,9 +789,7 @@ test('full screen’s composer on a phone at 320: the mic within “Sent to …�
   expect(cancel!.x + cancel!.width).toBeLessThanOrEqual(clock!.x);
   expect(clock!.x + clock!.width).toBeLessThanOrEqual(button!.x);
   expect(button!.x + button!.width).toBeLessThanOrEqual(box!.x + box!.width);
-  await page.waitForTimeout(800);
-  // Long enough for the fake device's speech to be heard, or the stop ends the take with nothing sent.
-  await page.waitForTimeout(1200);
+  await heard(card);
   await mic(card).click();
   await expect(card.locator('[data-fcomp-field] textarea')).toHaveValue('Looks right.');
   await context.close();
@@ -806,7 +809,7 @@ test('full screen’s composer on a phone: the comments sheet ends a dictation, 
   await mic(card).click();
   await expect(line(card, 'tap')).toBeVisible();
   await expect.poll(open_).toBe(1);
-  await page.waitForTimeout(1200);
+  await heard(card);
   await page.locator('[data-full-view-bar] .ib-fvcount').tap();
   await expect.poll(open_).toBe(0);
   await page.locator('.ib-sheet-h button').last().tap();
@@ -827,7 +830,7 @@ test('a narrow desktop window: Esc closes the comments sheet while a take is on 
   w.send({ upstream: [{ text: 'Esc kept it.', hold: true }] });
   await mic(card).click();
   await expect(line(card, 'tap')).toBeVisible();
-  await page.waitForTimeout(1200);
+  await heard(card);
   const foot = page.locator('[data-full-view-foot]');
   await page.locator('[data-full-view-bar] .ib-fvcount').click();
   await expect(foot).toBeVisible();
@@ -1140,8 +1143,7 @@ test('a phone: "Transcribing…" after words that nearly fill the line goes to t
   w.send({ upstream: [{ text: 'Keep the totals.', hold: true }] });
   await mic(pane(page)).tap();
   await expect(line(pane(page), 'tap')).toBeVisible();
-  // Long enough for the fake device's speech to be heard, or the stop ends the take with nothing sent.
-  await page.waitForTimeout(1200);
+  await heard(pane(page));
   await mic(pane(page)).tap();
   await expect(line(pane(page), 'sending')).toBeVisible();
   const marker = pane(page).locator('.ib-rbox .ib-vph i');
@@ -1226,7 +1228,7 @@ test.describe('a take being transcribed outlives full screen’s card', () => {
         w.send({ upstream: [upstream] });
         await mic(card).click();
         await expect(line(card, 'tap')).toBeVisible();
-        await page.waitForTimeout(1200);
+        await heard(card);
         return { card, field };
       };
       /** The same, the mic stopped: the take is being transcribed. */
@@ -1500,7 +1502,7 @@ test.describe('a take being transcribed outlives full screen’s card', () => {
           await mic(pane(page)).focus();
           await page.keyboard.press('Enter');
           await expect(line(pane(page), 'tap')).toBeVisible();
-          await page.waitForTimeout(1200);
+          await heard(pane(page));
           await page.keyboard.press('Enter');
           await expect(line(pane(page), 'sending')).toBeVisible();
           if (focus === 'nowhere') await page.evaluate(() => (document.activeElement as HTMLElement | null)?.blur());
@@ -1754,7 +1756,7 @@ test.describe('New message dictates as the reply box does', () => {
         w.send({ upstream: [{ text: 'Then these.', hold: true }] });
         await mic(sheet(page)).tap();
         await expect(line(sheet(page), 'tap')).toBeVisible();
-        await page.waitForTimeout(1200);
+        await heard(sheet(page));
         await mic(sheet(page)).tap();
         await expect(line(sheet(page), 'sending')).toBeVisible();
         await field(page).focus();
@@ -1965,7 +1967,7 @@ test.describe('New message dictates as the reply box does', () => {
     await mic(sheet(page)).tap();
     await expect(line(sheet(page), 'tap')).toBeVisible();
     await expect(send).toBeDisabled();
-    await page.waitForTimeout(1200);
+    await heard(sheet(page));
     await mic(sheet(page)).tap();
     await expect(line(sheet(page), 'sending')).toBeVisible();
     await expect(sheet(page).locator('.ib-vcaret.ib-vstill')).toBeVisible();
@@ -2025,7 +2027,7 @@ test.describe('New message dictates as the reply box does', () => {
     await mic(sheet(page)).tap();
     await expect(line(sheet(page), 'tap')).toBeVisible();
     await expect(to).toBeHidden();
-    await page.waitForTimeout(1200);
+    await heard(sheet(page));
     await mic(sheet(page)).tap();
     await expect(line(sheet(page), 'sending')).toBeVisible();
     w.send({ release: true });
@@ -2052,7 +2054,7 @@ test.describe('New message dictates as the reply box does', () => {
     w.send({ upstream: [{ text: 'After.', hold: true }] });
     await mic(sheet(page)).tap();
     await expect(line(sheet(page), 'tap')).toBeVisible();
-    await page.waitForTimeout(1200);
+    await heard(sheet(page));
     await mic(sheet(page)).tap();
     await expect(line(sheet(page), 'sending')).toBeVisible();
   }
@@ -2112,7 +2114,7 @@ test.describe('New message dictates as the reply box does', () => {
     w.send({ upstream: [{ status: 403 }, { text: 'Second try.' }] });
     await mic(sheet(page)).tap();
     await expect(line(sheet(page), 'tap')).toBeVisible();
-    await page.waitForTimeout(1200);
+    await heard(sheet(page));
     await mic(sheet(page)).tap();
     await expect(note(sheet(page), 'refused')).toBeVisible();
     await inSight('refused');
@@ -2131,7 +2133,11 @@ test.describe('New message dictates as the reply box does', () => {
 
 test.describe('the announcement', () => {
   const dialog = (page: Page) => page.locator('[data-dialog="voice-intro"]');
-  const SETTLE = 6_000;
+  /**
+   * Long enough to prove the dialog stays away: the settling wait (LIST_INTRO_SETTLED_MS, 2.5 s), the claim's round
+   * trip and the opening, which come at once when nothing holds them back, and 1.5 s more to spare.
+   */
+  const SETTLE = 4_500;
   /** Over 40 words: a reply long enough that talking would have been quicker, the announcement's moment. */
   const LONG = Array.from({ length: 45 }, (_, i) => `word${i}`).join(' ');
   /** Sends what the box holds, and waits for it to go. */
