@@ -93,10 +93,14 @@ const settle = async () => {
   for (let i = 0; i < 8; i++) await act(async () => await new Promise((done) => setTimeout(done, 0)));
 };
 
-/** The fan and the dialog load on first use, which takes longer than `settle` on a busy machine. */
-async function shown<T extends Element>(selector: string): Promise<T> {
-  for (let i = 0; i < 400 && !document.querySelector(selector); i++) await act(async () => await new Promise((done) => setTimeout(done, 5)));
+/** The dialog loads on first use and a set's icon is read from disk: both can take longer than `settle`. */
+async function until(done: () => boolean) {
+  for (let i = 0; i < 400 && !done(); i++) await act(async () => await new Promise((next) => setTimeout(next, 5)));
   await settle();
+}
+
+async function shown<T extends Element>(selector: string): Promise<T> {
+  await until(() => !!document.querySelector(selector));
   return document.querySelector<T>(selector)!;
 }
 
@@ -163,7 +167,7 @@ test.if(hasDom)('a set icon in use: Sets opens on its page with "Animate it"; a 
   const dialog = await openDialog(host, 'sets');
   expect(dialog.querySelector('[data-selected-icon] [data-animate-it]')).not.toBeNull();
   act(() => dialog.querySelector<HTMLButtonElement>('[data-animate-go]')!.click());
-  await settle();
+  await until(() => opened.length > 0);
   expect(document.querySelector('dialog[data-dialog="agent-icon"]')).toBeNull();
   expect(asked).toContain('GET /api/inbox/icon-sets/dcss/orc');
   expect(asked).toContain('POST /api/inbox/icon-animate');
@@ -200,12 +204,12 @@ test.if(hasDom)('a previewed icon: "Animate it" keeps it, then asks about it wit
   const host = mount();
   const dialog = await openDialog(host, 'sets');
   act(() => dialog.querySelector<HTMLButtonElement>('.am-sets-tab[data-set="dcss"]')!.click());
-  await settle();
-  act(() => dialog.querySelector<HTMLButtonElement>('.am-sets-i[data-set-icon="orc"]')!.click());
+  const orc = await shown<HTMLButtonElement>('.am-sets-i[data-set-icon="orc"]');
+  act(() => orc.click());
   await settle();
   expect(faces.agentFaceOf('ses_a')).toBe('agent');
   act(() => dialog.querySelector<HTMLButtonElement>('[data-animate-go]')!.click());
-  await settle();
+  await until(() => opened.length > 0);
   expect(faces.agentFaceOf('ses_a')).toBe('set:dcss/orc');
   expect(asked).toContain('GET /api/inbox/icon-sets/dcss/orc');
   expect(opened).toHaveLength(1);
@@ -219,7 +223,7 @@ test.if(hasDom)('after a hand-back for a set icon, "Use the original" puts that 
   await settle();
   const dialog = await openDialog(host, 'sets');
   act(() => dialog.querySelector<HTMLButtonElement>('[data-animate-go]')!.click());
-  await settle();
+  await until(() => opened.length > 0);
   const request = /--request (ia_[0-9a-f]{24})/.exec(opened[0]!.body)![1];
   // The agent's hand-back (the command posts this), then the window hears the new face and picture.
   const animated = SVG('#16a34a');
