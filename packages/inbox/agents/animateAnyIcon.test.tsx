@@ -93,6 +93,13 @@ const settle = async () => {
   for (let i = 0; i < 8; i++) await act(async () => await new Promise((done) => setTimeout(done, 0)));
 };
 
+/** The fan and the dialog load on first use, which takes longer than `settle` on a busy machine. */
+async function shown<T extends Element>(selector: string): Promise<T> {
+  for (let i = 0; i < 400 && !document.querySelector(selector); i++) await act(async () => await new Promise((done) => setTimeout(done, 5)));
+  await settle();
+  return document.querySelector<T>(selector)!;
+}
+
 beforeEach(() => {
   if (!hasDom) return;
   realFetch = globalThis.fetch;
@@ -131,10 +138,9 @@ function mount() {
 /** The fan opened by a key on the mark, then a place of the dialog. */
 async function openDialog(host: Element, place: 'own' | 'sets') {
   act(() => host.querySelector('[data-agent-icon="ses_a"]')!.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true })));
-  await settle();
-  act(() => document.querySelector<HTMLButtonElement>(`[data-face-choice="${place}"]`)!.click());
-  await settle();
-  return document.querySelector<HTMLElement>('dialog[data-dialog="agent-icon"][open]')!;
+  const choice = await shown<HTMLButtonElement>(`[data-face-choice="${place}"]`);
+  act(() => choice.click());
+  return shown<HTMLElement>('dialog[data-dialog="agent-icon"][open]');
 }
 
 /** "Animate it" as each place opens from the fan: its button's words, or nothing. */
