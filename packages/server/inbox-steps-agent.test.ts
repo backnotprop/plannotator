@@ -290,6 +290,24 @@ describe("the action and the field", () => {
     expect(blocked.isError).toBe(true);
   });
 
+  test("a waiting step's question, \"<message id>/<key>\", is saved and shown by read_thread; any other shape is refused and nothing is written", async () => {
+    const w = await world();
+    const ref = `${w.thread}/q-1a2b3c4d`;
+    const saved = await w.call("steps", { ...w.agent, thread_id: w.thread, steps: [{ step: "Pick the retry window", status: "waiting", question: ` ${ref} ` }, { step: "Ship", status: "todo", question: "" }] });
+    expect(saved.isError).toBeFalsy();
+    const steps = w.server.store.stepsOf(w.thread, "ses_a")!.steps;
+    expect(steps[0]!.question).toBe(ref);
+    expect("question" in steps[1]!).toBe(false);
+    const read = await w.call("read_thread", { agent_session: "ses_a", thread_id: w.thread });
+    expect(read.content[0]!.text).toContain(`- waiting: Pick the retry window (on ${ref})`);
+    const before = w.server.store.cursor();
+    for (const question of ["q-1a2b3c4d", w.thread, `${w.thread}/x-1a2b3c4d`, 7]) {
+      const bad = await w.call("steps", { ...w.agent, thread_id: w.thread, steps: [{ step: "Pick the retry window", status: "waiting", question }] });
+      expect(bad.isError).toBe(true);
+    }
+    expect(w.server.store.cursor()).toBe(before);
+  });
+
   test("past the limits nothing is sent and nothing is written", async () => {
     const w = await world();
     const before = w.server.store.cursor();

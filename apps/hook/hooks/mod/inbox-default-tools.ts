@@ -189,6 +189,10 @@ export const INBOX_DEFAULT_TOOLS: readonly InboxToolInfo[] = [
               "note": {
                 "type": "string",
                 "maxLength": 80
+              },
+              "question": {
+                "description": "For a waiting step: the open question or action item it waits on, \"<message id>/<key>\"; its Waiting on you link jumps there.",
+                "type": "string"
               }
             },
             "required": [
@@ -667,6 +671,10 @@ export const INBOX_DEFAULT_TOOLS: readonly InboxToolInfo[] = [
               "note": {
                 "type": "string",
                 "maxLength": 80
+              },
+              "question": {
+                "description": "For a waiting step: the open question or action item it waits on, \"<message id>/<key>\"; its Waiting on you link jumps there.",
+                "type": "string"
               }
             },
             "required": [

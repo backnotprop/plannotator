@@ -6,16 +6,17 @@
 
 import { FoldChev } from '@plannotator/ui/components/inbox-thread/FoldChev';
 import { useRef } from 'react';
-import type { InboxStepsWire } from '@plannotator/core/inbox-types';
+import type { InboxStep, InboxStepsWire } from '@plannotator/core/inbox-types';
 import { Icon } from '../icons';
 import { STEP_STATUS_WORDS, presenceClass, stepMeta, stepsAsOf, stepsCount, stepsListFolds, stepsListLabels, stepsName } from './model';
 import { StepGlyph, StepsPie } from '@plannotator/ui/components/inbox-thread/StepsMarks';
 
-export function StepsList({ list, onWaiting, now }: { list: Pick<InboxStepsWire, 'steps'>; onWaiting?: (() => void) | null; now?: Date }) {
+export function StepsList({ list, onWaiting, now }: { list: Pick<InboxStepsWire, 'steps'>; onWaiting?: ((step: InboxStep) => (() => void) | null) | null; now?: Date }) {
   return (
     <ul className="ib-sts" data-steps-list="">
       {list.steps.map((step, index) => {
         const meta = stepMeta(step, now);
+        const go = meta?.kind === 'waiting' ? (onWaiting?.(step) ?? null) : null;
         return (
           <li key={`${index}:${step.step}`} className="ib-st-row" data-step-status={step.status} aria-label={`${step.step}, ${STEP_STATUS_WORDS[step.status]}${step.note && step.status !== 'done' ? `: ${step.note}` : ''}`}>
             <span className="ib-st-gl">
@@ -36,8 +37,8 @@ export function StepsList({ list, onWaiting, now }: { list: Pick<InboxStepsWire,
               </span>
             )}
             {meta?.kind === 'waiting' &&
-              (onWaiting ? (
-                <button type="button" className="ib-st-m ib-st-jump" data-steps-waiting="" onClick={onWaiting}>
+              (go ? (
+                <button type="button" className="ib-st-m ib-st-jump" data-steps-waiting="" onClick={go}>
                   Waiting on you
                   <Icon name="chevR" size={12} />
                 </button>
@@ -136,8 +137,8 @@ export function StepsLists({
   folds?: StepsFolds;
   /** The person opened (true) or folded a list; without it no list folds. */
   onFold?: (listId: string, open: boolean) => void;
-  /** "Waiting on you ›" for a list, or null where there is nowhere to go. */
-  onWaiting?: (list: InboxStepsWire) => (() => void) | null;
+  /** "Waiting on you ›" for a list's waiting step, or null where there is nowhere to go. */
+  onWaiting?: (list: InboxStepsWire, step: InboxStep) => (() => void) | null;
   /** What sits at the right of the first head (the Board icon, a phone's close). */
   headExtra?: React.ReactNode;
   now?: Date;
@@ -167,7 +168,7 @@ export function StepsLists({
             >
               {index === 0 ? headExtra : null}
             </StepsHead>
-            {open && <StepsList list={list} onWaiting={onWaiting?.(list) ?? null} now={now} />}
+            {open && <StepsList list={list} onWaiting={onWaiting ? (step) => onWaiting(list, step) : null} now={now} />}
           </section>
         );
       })}

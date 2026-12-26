@@ -30,6 +30,22 @@ export interface InboxStep {
   status: InboxStepStatus;
   note: string | null;
   at: string;
+  /**
+   * For a waiting step: the open question or action item it waits on, `<message id>/<key>` (the shape of
+   * send_message's `supersedes` and `done` refs, `parseInboxSupersedeRef`). The window's "Waiting on you ›" goes there
+   * while it is open. Absent when the agent named none.
+   */
+  question?: string;
+}
+
+// `<message id>/<key>`, a key `q-` (a question) or `a-` (an action item): the one-item form of SUPERSEDE_REF_RE (inbox-questions.ts).
+const INBOX_STEP_QUESTION_RE = /^msg_[0-9A-HJKMNP-TV-Z]{26}\/(?:q|a)-[0-9a-f]{8}(?:-\d{1,3})?$/;
+
+/** A step's `question` as an agent may send it: trimmed, `<message id>/<key>`; null for anything else. */
+export function inboxStepQuestionOf(value: unknown): string | null {
+  if (typeof value !== "string") return null;
+  const ref = value.trim();
+  return INBOX_STEP_QUESTION_RE.test(ref) ? ref : null;
 }
 
 /**
@@ -123,21 +139,21 @@ export function inboxStepStatusOf(value: unknown): InboxStepStatus | null {
 
 /**
  * An agent's list made the stored one, or a refusal naming the field. Each
- * item `{ step, status, note? }`; at most INBOX_STEPS_MAX of them, each text
+ * item `{ step, status, note?, question? }` (`question`: `<message id>/<key>`); at most INBOX_STEPS_MAX of them, each text
  * and note one line of at most INBOX_STEP_TEXT_MAX characters. A step that
  * keeps its text and status keeps its `at` from `previous`; any other takes
  * `at`. An empty list clears the session's steps.
  */
 export function normalizeInboxSteps(value: unknown, previous: readonly InboxStep[], at: string): { steps: InboxStep[] } | { error: string; field: string } {
-  if (!Array.isArray(value)) return { error: "steps: the whole list, an array of { step, status, note? }.", field: "steps" };
+  if (!Array.isArray(value)) return { error: "steps: the whole list, an array of { step, status, note?, question? }.", field: "steps" };
   if (value.length > INBOX_STEPS_MAX) return { error: `steps: at most ${INBOX_STEPS_MAX} steps (this list has ${value.length}).`, field: "steps" };
   const steps: InboxStep[] = [];
   for (const [index, raw] of value.entries()) {
     const where = `steps[${index}]`;
-    if (!raw || typeof raw !== "object" || Array.isArray(raw)) return { error: `${where}: an object { step, status, note? }.`, field: where };
+    if (!raw || typeof raw !== "object" || Array.isArray(raw)) return { error: `${where}: an object { step, status, note?, question? }.`, field: where };
     const item = raw as Record<string, unknown>;
     for (const key of Object.keys(item)) {
-      if (key !== "step" && key !== "status" && key !== "note") return { error: `${where}.${key}: a step takes step, status and note only.`, field: `${where}.${key}` };
+      if (key !== "step" && key !== "status" && key !== "note" && key !== "question") return { error: `${where}.${key}: a step takes step, status, note and question only.`, field: `${where}.${key}` };
     }
     const text = normalizeInboxCardText(item.step, `${where}.step`, INBOX_STEP_TEXT_MAX);
     if ("error" in text) return { error: text.error, field: `${where}.step` };
@@ -149,15 +165,20 @@ export function normalizeInboxSteps(value: unknown, previous: readonly InboxStep
       if ("error" in checked) return { error: checked.error, field: `${where}.note` };
       note = checked.text;
     }
+    let question: string | null = null;
+    if (item.question !== undefined && item.question !== null && !(typeof item.question === "string" && item.question.trim() === "")) {
+      question = inboxStepQuestionOf(item.question);
+      if (!question) return { error: `${where}.question: the open question or action item it waits on, "<message id>/<key>" (as read_thread names it, e.g. msg_…/q-1a2b3c4d).`, field: `${where}.question` };
+    }
     const before = previous.find((step) => step.step === text.text);
-    steps.push({ step: text.text, status, note, at: before && before.status === status ? before.at : at });
+    steps.push({ step: text.text, status, note, at: before && before.status === status ? before.at : at, ...(question ? { question } : {}) });
   }
   return { steps };
 }
 
 /** Whether two lists read the same (their times aside): a call that changes nothing writes nothing. */
 export function sameInboxSteps(a: readonly InboxStep[], b: readonly InboxStep[]): boolean {
-  return a.length === b.length && a.every((step, i) => step.step === b[i]!.step && step.status === b[i]!.status && step.note === b[i]!.note);
+  return a.length === b.length && a.every((step, i) => step.step === b[i]!.step && step.status === b[i]!.status && step.note === b[i]!.note && (step.question ?? null) === (b[i]!.question ?? null));
 }
 
 /** Whether a stored record reads as one (a line an older or broken writer left is skipped). */
@@ -184,6 +205,7 @@ function isStoredStep(value: unknown): value is InboxStep {
     typeof step.step === "string" &&
     (INBOX_STEP_STATUSES as readonly unknown[]).includes(step.status) &&
     (step.note === null || typeof step.note === "string") &&
+    (step.question === undefined || typeof step.question === "string") &&
     typeof step.at === "string"
   );
 }

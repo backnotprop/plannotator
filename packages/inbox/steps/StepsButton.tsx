@@ -13,7 +13,7 @@
 
 import { useEffect, useLayoutEffect, useRef, useState, type CSSProperties } from 'react';
 import { Popover } from '@base-ui/react/popover';
-import type { InboxMessageWire, InboxStepsWire } from '@plannotator/core/inbox-types';
+import type { InboxMessageWire, InboxStep, InboxStepsWire } from '@plannotator/core/inbox-types';
 import { agentName } from '../format';
 import { drawStepsFit, fitFootRow, laidOutChildren, markFootClose } from '../footFit';
 import { pageAttentive } from '../idleClock';
@@ -42,8 +42,8 @@ export interface StepsButtonProps {
   /** The lists with steps, newest first (model.ts `shownStepLists`). Empty: no button. */
   lists: readonly InboxStepsWire[];
   phone: boolean;
-  /** Where a list's "Waiting on you ›" goes (its session's open question), or null: the words stay, with no link. */
-  onWaiting: (list: InboxStepsWire) => (() => void) | null;
+  /** Where a waiting step's "Waiting on you ›" goes (the open ask it names, else its session's), or null: the words stay, with no link. */
+  onWaiting: (list: InboxStepsWire, step?: InboxStep) => (() => void) | null;
   /**
    * The Board card of a checklist's session (approval part 4: "the small Board button in the head opens it"), for the
    * first list's head, while the Board is on and such a card links the thread; null: no icon.
@@ -162,8 +162,8 @@ export function StepsButton({ work, chat = false, lists, phone, onWaiting, board
   else if (shown.current.key !== line.key) shown.current = { key: line.key, moved: true };
   const moved = shown.current.moved;
   const name = [`${stepsName(agentName(first.agent), first)}.`, line.said, line.spokenTail, more > 0 ? `And ${more} more checklist${more === 1 ? '' : 's'}.` : '', also?.said].filter(Boolean).join(' ');
-  const waitingFor = (list: InboxStepsWire) => {
-    const go = onWaiting(list);
+  const waitingFor = (list: InboxStepsWire, step?: InboxStep) => {
+    const go = onWaiting(list, step);
     return go
       ? () => {
           jumped.current = true;
