@@ -31,7 +31,7 @@ export function pageAttentive(doc: Document = document): boolean {
  * and is no overlay), the Ask AI window (`data-popover-layer`, `data-chat-window`), an image being marked up, the
  * annotation toolbar and its comment, picker and table floats.
  */
-export const PAGE_OVERLAYS = [
+const OVERLAYS = [
   'dialog[open]',
   '[aria-modal="true"]',
   '[role="dialog"]',
@@ -46,7 +46,11 @@ export const PAGE_OVERLAYS = [
   '[data-comment-popover]',
   '[data-floating-picker]',
   '[data-table-toolbar]',
-].join(', ');
+];
+export const PAGE_OVERLAYS = OVERLAYS.join(', ');
+
+const FLOATING = ['[data-popover-layer]', '[data-chat-window]'];
+const COVERS = OVERLAYS.filter((one) => !FLOATING.includes(one)).join(', ');
 
 /** An element shown with the Popover API is open (`:popover-open`; false where the engine has no such selector). */
 function popoverOpen(doc: Document): boolean {
@@ -57,8 +61,11 @@ function popoverOpen(doc: Document): boolean {
   }
 }
 
-export function overlayOpen(doc: Document = document): boolean {
-  for (const el of doc.querySelectorAll(PAGE_OVERLAYS)) if (!el.closest('dialog:not([open])') && el.checkVisibility?.() !== false) return true;
+/** As `overlayOpen`, but a floating Ask AI or draft window, which leaves the page in view, does not count. */
+export const pageCovered = (doc: Document = document): boolean => overlayOpen(doc, COVERS);
+
+export function overlayOpen(doc: Document = document, overlays: string = PAGE_OVERLAYS): boolean {
+  for (const el of doc.querySelectorAll(overlays)) if (!el.closest('dialog:not([open])') && el.checkVisibility?.() !== false) return true;
   return popoverOpen(doc);
 }
 

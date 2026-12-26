@@ -211,6 +211,7 @@ import { focusFirst, focusWhenDrawn, landFocusAfterTour, type FocusTarget } from
 import { projectWrites } from './projectWrites';
 import { priorityWrites } from './priorityWrites';
 import { snoozeWrites } from './snoozeWrites';
+import { bringsBack } from './broughtBack';
 import { agentWrites, type AgentDeleteAsk } from './agentWrites';
 import { archiveWrites } from './archiveWrites';
 import { archiveLeave, keepLeft, leftOnBack } from './archiveLeave';
@@ -2794,11 +2795,10 @@ function Inbox() {
 
   const acknowledge = async (threadId: string, messageId: string, on: boolean, agent: string, reaction?: InboxReaction | null, was?: InboxReaction | null) => {
     try {
-      await inboxApi.ack(messageId, on, reaction);
+      await (on ? inboxApi.ack(messageId, on, reaction) : bringsBack(threadId, inboxApi.ack(messageId, on, reaction)));
     } catch (cause) {
       showToast(ackErrorToast(cause, messageId));
-      await afterWrite();
-      return;
+      return void (await afterWrite());
     }
     await afterWrite([threadId]);
     if (!on) {

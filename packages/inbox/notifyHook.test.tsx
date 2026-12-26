@@ -22,7 +22,10 @@ import { afterEach, beforeEach, describe, expect, test } from 'bun:test';
 import { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import type { InboxAuthor, InboxDecision, InboxListRow, InboxMessage, InboxQuestion, InboxSectionId } from '@plannotator/core/inbox-types';
-import type { InboxEvent, ListModel } from './api';
+import { inboxApi, type InboxEvent, type ListModel } from './api';
+import { bringsBack, resetBroughtBackForTests } from './broughtBack';
+import { noteMachine } from './data/heard';
+import { rememberMachine } from './inboxUrl';
 import type { InboxNotifications } from './notify';
 import { DECISION_NOTIFICATION_TAG, FROZEN_NOTICE_MS, NOTICE_CLAIMS_KEY, TEST_NOTIFICATION_TAG } from './notify';
 import { decideRing, QUIET_GATE, type RingGate } from './soundRing';
@@ -86,7 +89,6 @@ let host: HTMLElement | null = null;
 const tabs: InboxNotifications[] = [];
 let onScreen: string | null = null;
 let sees: string | null = null;
-let acted = false;
 /** What the sound heard, one entry per list read with agent news: whether a question was among it. */
 let heard: boolean[] = [];
 /** The bell on and armed: the probe's sound decides with the real rules (soundRing.ts) on `clock`. */
@@ -126,7 +128,6 @@ function Probe({ index }: { index: number }) {
     otherTabInFront: () => otherTabInFront,
     threadOnScreen: (threadId) => threadId === onScreen,
     personSees: (threadId) => threadId === sees,
-    personActed: () => acted,
     onFailedTurn: () => failedTurns++,
   });
   return null;
@@ -226,7 +227,6 @@ describe.if(hasDom)('useInboxNotifications', () => {
     front = { visible: true, focused: true };
     onScreen = null;
     sees = null;
-    acted = false;
     heard = [];
     bell = false;
     bellEvery = false;
@@ -258,6 +258,12 @@ describe.if(hasDom)('useInboxNotifications', () => {
 
   const decision = (id: string, thread: string, machine?: string) =>
     ({ id, thread: { id: thread }, machine } as InboxDecision);
+  function agedClaims() {
+    const key = NOTICE_CLAIMS_KEY;
+    const claims = JSON.parse(window.localStorage.getItem(key) ?? '{}') as Record<string, number>;
+    window.localStorage.setItem(key, JSON.stringify(Object.fromEntries(Object.entries(claims).map(([id, at]) => [id, at - 60_000]))));
+  }
+
   async function updateQueue(items: InboxDecision[]) {
     await act(async () => {
       for (const tab of tabs) tab.queueChanged({ count: items.length, items });
@@ -359,7 +365,7 @@ describe.if(hasDom)('useInboxNotifications', () => {
     expect(window.localStorage.getItem(NOTICE_CLAIMS_KEY)).not.toContain('m3/q');
   });
 
-  test('in front, a queued question the person may miss rings once with a silent notice; one they see or bring back themselves does neither, one passed up again does', async () => {
+  test('in front, a queued question the person may miss rings once with a silent notice; one they see or bring back themselves does neither, one that comes back otherwise does', async () => {
     bell = true;
     await updateQueue([]);
     onScreen = 'old';
@@ -368,14 +374,17 @@ describe.if(hasDom)('useInboxNotifications', () => {
     expect(bellRings).toBe(1);
     expect(raised.map((r) => r.silent)).toEqual([true]);
     clock += 60_000;
-    window.localStorage.clear();
+    agedClaims();
     await updateQueue([]);
-    acted = true;
+    const realFetch = globalThis.fetch;
+    globalThis.fetch = (async () => Response.json({ snoozed: null })) as unknown as typeof fetch;
+    await inboxApi.snooze('old', null).finally(() => (globalThis.fetch = realFetch));
     await updateQueue([asked]);
     expect(bellRings).toBe(1);
     await updateQueue([]);
-    acted = false;
-    window.localStorage.clear();
+    resetBroughtBackForTests();
+    await bringsBack('another-thread', Promise.resolve());
+    window.dispatchEvent(new Event('pointerdown'));
     await updateQueue([asked]);
     expect(bellRings).toBe(2);
     expect(raised).toHaveLength(2);
@@ -383,6 +392,36 @@ describe.if(hasDom)('useInboxNotifications', () => {
     clock += 60_000;
     await updateQueue([asked, decision('m2/q', 'old')]);
     expect(bellRings).toBe(2);
+  });
+
+  test('a linked question already announced stays quiet when its computer is only out of reach for a while', async () => {
+    const machine = `ibx_${'0'.repeat(25)}1`;
+    rememberMachine(['far'], machine);
+    noteMachine({ id: machine, state: 'online' });
+    bell = true;
+    await updateQueue([]);
+    const asked = decision('m1/q', 'far');
+    await updateQueue([asked]);
+    expect(bellRings).toBe(1);
+    clock += 60_000;
+    window.localStorage.clear();
+    noteMachine({ id: machine, state: 'offline' });
+    await updateQueue([]);
+    noteMachine({ id: machine, state: 'online' });
+    await updateQueue([asked]);
+    expect(bellRings).toBe(1);
+    expect(raised).toHaveLength(1);
+    await updateQueue([asked, decision('m2/q', 'far')]);
+    expect(bellRings).toBe(2);
+  });
+
+  test('a question an earlier tab announced neither rings nor notifies again', async () => {
+    bell = true;
+    await updateQueue([]);
+    window.localStorage.setItem(NOTICE_CLAIMS_KEY, JSON.stringify({ 'm1/q': Date.now() - 60_000 }));
+    await updateQueue([decision('m1/q', 'old')]);
+    expect(bellRings).toBe(0);
+    expect(raised).toHaveLength(0);
   });
 
   test('coming back to the tab closes the queue notice, and an answer after raises no new one', async () => {

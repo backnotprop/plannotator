@@ -93,7 +93,7 @@ test('with the Inbox in front a question or new thread is heard once unless the 
     await run('question in the open thread, scrolled away', BELL, () => send(ask('Rotate the secret?'), open.message_id));
     await front(inOpen);
     await scroll(true);
-    await page.waitForTimeout(500);
+    await page.waitForTimeout(HERE_MS + 1000);
     await touch(page);
     await run('question in the open thread, seen arriving', QUIET, () => send(ask('Cap the retries at three?'), open.message_id));
     await front(inOpen);
@@ -115,6 +115,22 @@ test('with the Inbox in front a question or new thread is heard once unless the 
     await front(inOpen);
     await touch(page);
     await run('new thread', BELL, () => send('Started on the index rebuild.'));
+    await front('');
+    const snooze = (ms: number) => page.evaluate(async ({ thread, ms }) => {
+      const { serverSession } = await (await fetch('/api/inbox/threads')).json();
+      const machine = (await (await fetch('/api/inbox/threads?machines=1')).json()).sections.flatMap((s: { threads: { thread_id: string; machine?: string }[] }) => s.threads).find((r: { thread_id: string }) => r.thread_id === thread)?.machine;
+      const self = (await (await fetch('/api/inbox/threads?machines=1')).json()).self;
+      const answer = await fetch(`/api/inbox/${machine && machine !== self ? `m/${machine}/` : ''}threads/${thread}/snooze`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ serverSession, until: new Date(Date.now() + ms).toISOString() }) });
+      if (!answer.ok) throw new Error(`${answer.status} ${await answer.text()}`);
+    }, { thread: other.thread_id, ms });
+    await snooze(6_000);
+    await page.waitForTimeout(3_000);
+    await run('a snooze that ends while the person clicks', BELL, async () => {
+      for (let i = 0; i < 6; i++) {
+        await page.locator('.ib-main h1').first().click();
+        await page.waitForTimeout(900);
+      }
+    });
     await front('');
     await touch(page);
     await run('plain reply in another thread', QUIET, () => send('Retried once more; same answer.', other.message_id));

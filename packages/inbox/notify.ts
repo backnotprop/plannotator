@@ -32,10 +32,13 @@ import { inboxPermissionCommandLine, isInboxPermissionSession } from '@plannotat
 import { inboxQuestionWaitsForList, parseInboxQuestionBlocks } from '@plannotator/core/inbox-questions';
 import { INBOX_TURN_FAILED_WORDS } from '@plannotator/core/inbox-run-line';
 import { inboxApi, type InboxEvent, type ListModel, type NotificationSettings } from './api';
+import { broughtBack } from './broughtBack';
+import { machineState } from './data/heard';
 import { formatCount, plural } from './format';
+import { machineOf } from './inboxUrl';
 import { authorName, rowWho } from './scriptAuthor';
 import { pageInFront } from './sound';
-import { RANG_FOR_NOTHING, type RangFor, type RingNews } from './soundRing';
+import { RANG_FOR_NOTHING, RING_LOCK_MS, type RangFor, type RingNews } from './soundRing';
 import { inboxEventsServedBy } from './sharedEvents';
 import { signalNotificationClick } from './history';
 import { gestured } from './recentActs';
@@ -190,13 +193,7 @@ export const NOTICE_CLAIM_MS = 10 * 60_000;
  */
 export async function claimNotices(keys: readonly string[], now: number = Date.now()): Promise<string[]> {
   const claim = (): string[] => {
-    let claims: Record<string, number> = {};
-    try {
-      claims = JSON.parse(window.localStorage.getItem(NOTICE_CLAIMS_KEY) ?? '{}') as Record<string, number>;
-      if (!claims || typeof claims !== 'object') claims = {};
-    } catch {
-      claims = {};
-    }
+    const claims = readClaims();
     const kept: Record<string, number> = {};
     for (const [key, at] of Object.entries(claims)) if (typeof at === 'number' && now - at < NOTICE_CLAIM_MS) kept[key] = at;
     const mine = keys.filter((key) => !(key in kept));
@@ -218,6 +215,36 @@ export async function claimNotices(keys: readonly string[], now: number = Date.n
   }
   return claim();
 }
+
+const readClaims = (): Record<string, number> => {
+  try {
+    const claims = JSON.parse(window.localStorage.getItem(NOTICE_CLAIMS_KEY) ?? '{}') as Record<string, number> | null;
+    return claims && typeof claims === 'object' ? claims : {};
+  } catch {
+    return {};
+  }
+};
+
+/** Claimed by an earlier arrival, not by another tab hearing this same one. */
+export function claimedBefore(keys: readonly string[], now: number = Date.now()): Set<string> {
+  const claims = readClaims();
+  return new Set(keys.filter((key) => now - (claims[key] ?? now) >= RING_LOCK_MS && now - claims[key]! < NOTICE_CLAIM_MS));
+}
+
+function forgetClaims(keys: readonly string[]): void {
+  const old = claimedBefore(keys);
+  if (!old.size) return;
+  try {
+    window.localStorage.setItem(NOTICE_CLAIMS_KEY, JSON.stringify(Object.fromEntries(Object.entries(readClaims()).filter(([key]) => !old.has(key)))));
+  } catch {
+    return;
+  }
+}
+
+const outOfReachNow = (threadId: string): boolean => {
+  const machine = machineOf(threadId);
+  return machine !== null && machineState(machine) !== undefined && machineState(machine) !== 'online';
+};
 
 const messageOf = (key: string) => key.slice(0, key.lastIndexOf('/'));
 
@@ -471,7 +498,6 @@ export function useInboxNotifications(options: {
   /** The thread is open and visible (its pane mounted and not covered): a failed turn in it raises nothing while in front. */
   threadOnScreen?: (threadId: string) => boolean;
   personSees?: (threadId: string, messageId: string) => boolean;
-  personActed?: () => boolean;
   /** A launched session's turn failed (once per failed turn): it may have hit a limit, so the accounts read again. */
   onFailedTurn?: () => void;
 }): InboxNotifications {
@@ -494,8 +520,8 @@ export function useInboxNotifications(options: {
   onSettingsRef.current = options.onSettings;
   const soundRef = useRef({ news: options.onAgentNews });
   soundRef.current = { news: options.onAgentNews };
-  const tabsRef = useRef({ onScreen: options.threadOnScreen, sees: options.personSees, acted: options.personActed, otherInFront: options.otherTabInFront });
-  tabsRef.current = { onScreen: options.threadOnScreen, sees: options.personSees, acted: options.personActed, otherInFront: options.otherTabInFront };
+  const tabsRef = useRef({ onScreen: options.threadOnScreen, sees: options.personSees, otherInFront: options.otherTabInFront });
+  tabsRef.current = { onScreen: options.threadOnScreen, sees: options.personSees, otherInFront: options.otherTabInFront };
   const onFailedTurnRef = useRef(options.onFailedTurn);
   onFailedTurnRef.current = options.onFailedTurn;
   const messages = useRef(new Map<string, { threadId: string; author: InboxAuthor; command?: string | null }>());
@@ -525,6 +551,7 @@ export function useInboxNotifications(options: {
   const previewId = useRef<string | null>(null);
   const queue = useRef<NoticeQueue | undefined>(undefined);
   const leftQueue = useRef(new Set<string>());
+  const outOfReach = useRef(new Set<string>());
   const queueNotice = useRef<Notification | null>(null);
   const noticeThread = useRef<string | null>(null);
   const queueBurst = useRef<{ front: boolean; at: number } | null>(null);
@@ -544,14 +571,25 @@ export function useInboxNotifications(options: {
     const before = queue.current;
     queue.current = next;
     const waiting = new Set(next?.items.map((d) => d.id));
-    if (next) for (const { id } of before?.items ?? []) if (!waiting.has(id)) leftQueue.current.add(id);
+    if (next) {
+      const gone = (before?.items ?? []).filter((d) => !waiting.has(d.id));
+      const ended = gone.filter((d) => !outOfReachNow(d.thread.id));
+      for (const { id } of gone) outOfReach.current.add(id);
+      for (const { id } of ended) {
+        outOfReach.current.delete(id);
+        leftQueue.current.add(id);
+      }
+      forgetClaims(ended.map((d) => d.id));
+    }
     if (!next?.count) return closeQueueNotice();
     if (!before || before.items === next.items) return;
     const seen = new Set(before.items.map((d) => d.id));
-    const added = next.items.filter((d) => !seen.has(d.id));
+    const back = next.items.filter((d) => !seen.has(d.id));
+    const known = claimedBefore(back.map((d) => d.id));
+    const added = back.filter((d) => !outOfReach.current.has(d.id) && !known.has(d.id));
+    for (const { id } of back) outOfReach.current.delete(id);
     const front = pageInFront();
-    const broughtBack = (id: string) => leftQueue.current.has(id) && tabsRef.current.acted?.() === true;
-    const unseen = added.filter((d) => !front || !(broughtBack(d.id) || tabsRef.current.sees?.(d.thread.id, messageOf(d.id))));
+    const unseen = added.filter((d) => !front || !((leftQueue.current.has(d.id) && broughtBack(d.thread.id, messageOf(d.id), d.id)) || tabsRef.current.sees?.(d.thread.id, messageOf(d.id))));
     const rang = unseen.length > 0 && soundRef.current.news?.({ asks: true, plain: false })?.asks;
     const canRaise = () => settingsRef.current?.enabled && currentPermission() === 'granted';
     if (!canRaise()) return;

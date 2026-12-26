@@ -7,6 +7,7 @@ import type { Dispatch, SetStateAction } from 'react';
 import type { InboxToastModel } from '../components/Toast';
 import type { FileRef } from '../fileRefs';
 import { InboxHeldError } from '../api';
+import { bringsBack } from '../broughtBack';
 import { postTakeBack } from '../data/actions/takeBack';
 import type { DecisionAwayNotice, DecisionSent } from '../decisions/DecisionMode';
 import { pickAwayWords } from '../data/actions/keptPicks';
@@ -77,7 +78,7 @@ export const decideSent =
   ({ replyId, decisionId, agent }: DecisionSent) => {
     const takeBack = async () => {
       try {
-        await postTakeBack(replyId);
+        await bringsBack(decisionId, postTakeBack(replyId));
         // The held decisions left this one out when it was sent: read again first, or the dialog opens on its end screen.
         // `fresh`: a linked computer's too, which else come as it last gave them.
         await refreshDecisions(true).catch(() => false);
