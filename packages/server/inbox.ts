@@ -2680,12 +2680,14 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
     const status = codexWake.status(session);
     return status === "dead" && !["here", null].includes(store.sessionMachine(session)) && !computerGone(session) ? "alive" : status;
   };
+  /** `farTags.wakesThere`; null before the links are read: a start lists the rows before `machines` is made. */
+  const wakesThere = (id: string, session: string): boolean | null => (linkedIds === null ? null : farTags.wakesThere(id, session));
   /** What a linked computer's agent waits for that reads as saved: it may have gone there, or that computer cannot wake it. */
   const savedThereOf = (session: string): string[] =>
-    !["here", null].includes(store.sessionMachine(session)) ? (store.pendingRepliesFor(new Set([session]), { tags: true }).get(session) ?? []).flatMap((item) => (maybeThere(item.id, session) || farTags.wakesThere(item.id, session) === false ? [item.id] : [])) : [];
+    !["here", null].includes(store.sessionMachine(session)) ? (store.pendingRepliesFor(new Set([session]), { tags: true }).get(session) ?? []).flatMap((item) => (maybeThere(item.id, session) || wakesThere(item.id, session) === false ? [item.id] : [])) : [];
   /** Its computer said it wakes the session for a reply that waits, whatever it said when the session wrote. */
   const wokenThere = (session: string): boolean =>
-    !["here", null].includes(store.sessionMachine(session)) && (store.pendingRepliesFor(new Set([session]), { tags: true }).get(session) ?? []).some((item) => farTags.wakesThere(item.id, session) === true);
+    !["here", null].includes(store.sessionMachine(session)) && (store.pendingRepliesFor(new Set([session]), { tags: true }).get(session) ?? []).some((item) => wakesThere(item.id, session) === true);
   const t3ComputerGone = (session: string) => computerGone(session) && store.hostOfSession(session) === INBOX_T3_HOST;
 
   // Local spaces (docs/agent-guides/inbox-spaces.md): reads and writes only while experimental.spaces is on.
@@ -7489,7 +7491,7 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
     farHostOf: (session) => farTags.hostOf(session),
     // A Codex reply whose `codex queue` ran out of time may not have gone: its row says it is saved, not queued.
     uncertain: (session, itemId) => maybeThere(itemId, session) || codexWake.uncertain(session, itemId) || qwenWake.uncertain(session, itemId) || t3Wake.uncertain(session, itemId) || antigravityWake.uncertain(session, itemId) || vibeWake.uncertain(session, itemId) || antigravityStartedWake.uncertain(session, itemId) || museStartedWake.uncertain(session, itemId) || grokStartedWake.uncertain(session, itemId) || acpTableStartedWake.uncertain(session, itemId) || claudeBoatWake.uncertain(session, itemId),
-    notWoken: (session, itemId) => farTags.wakesThere(itemId, session) === false,
+    notWoken: (session, itemId) => wakesThere(itemId, session) === false,
     // Claimed by its session's connection and never to be delivered there (a wake killed mid-delivery).
     stuck: live.stuck,
     // Taken by Claude Code with no turn started: not delivered, with Try again.

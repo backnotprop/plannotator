@@ -17,6 +17,7 @@ type Json = Record<string, any>;
 type Codex = "queues" | "too old" | "none";
 interface Machine {
   server: InboxServer;
+  restart: () => Promise<void>;
   id: string;
   folder: string;
   codex: (state: Codex) => void;
@@ -34,7 +35,7 @@ afterEach(async () => {
 });
 
 /** The thread on one computer, the Codex on the other; `offers`: which of the two the link was made from. */
-async function linked(offers: "agent" | "thread") {
+async function linked(offers: "agent" | "thread", ran: { source: string; originator: string } = { source: "cli", originator: "codex_cli_rs" }) {
   const root = realpathSync(mkdtempSync(join(tmpdir(), "plannotator-linked-agent-wakes-")));
   undo.push(() => rmSync(root, { recursive: true, force: true }));
   for (const [key, value] of [["PLANNOTATOR_TEST_SANDBOX", "1"], ["PLANNOTATOR_DATA_DIR", root]] as const) {
@@ -50,17 +51,24 @@ async function linked(offers: "agent" | "thread") {
     const bin = join(root, name, "bin");
     const day = join(home, ".codex", "sessions", "2026", "12", "26");
     for (const dir of [folder, bin, day]) mkdirSync(dir, { recursive: true });
-    if (name === "agent") writeFileSync(join(day, `rollout-2026-12-26T10-00-00-${THREAD}.jsonl`), `${JSON.stringify({ type: "session_meta", payload: { id: THREAD, source: "cli", originator: "codex_cli_rs", cwd: folder } })}\n`);
+    if (name === "agent") writeFileSync(join(day, `rollout-2026-12-26T10-00-00-${THREAD}.jsonl`), `${JSON.stringify({ type: "session_meta", payload: { id: THREAD, ...ran, cwd: folder } })}\n`);
     const log = join(root, name, "queue.log");
     const cli = join(bin, "codex");
-    const server = await startInboxServer({
+    const start = (port?: number) => startInboxServer({
+      port,
       dataDir: join(root, name, "data"), binaryPath: null, phones: false, windowGraceMs: 200,
       codexWake: { extraClis: [], now: () => Date.now() + clock },
       tailscale: (args) => ({ status: 0, stdout: args[1] === "status" ? "{}" : "", stderr: "" }),
       agentEnvironment: createAgentEnvironmentFor({ homeDir: home, env: { PATH: `${bin}:/usr/bin:/bin`, HOME: home, CODEX_HOME: join(home, ".codex"), PLANNOTATOR_TEST_SANDBOX: "1" } }),
     });
-    undo.push(() => server.stop());
+    const server = await start();
+    undo.push(() => m.server.stop());
     const m: Machine = {
+      restart: async () => {
+        const { port } = m.server;
+        await m.server.stop();
+        m.server = await start(port);
+      },
       server, folder, id: (await (await fetch(`http://127.0.0.1:${server.port}/api/inbox/health`)).json() as Json).inbox_id,
       codex: (state) => {
         rmSync(cli, { force: true });
@@ -115,7 +123,7 @@ async function linked(offers: "agent" | "thread") {
     const wakes = home.server.store.message(home.server.store.message(id)!.reply_to!)!.wakes === true || asker.connection != null;
     return !wakes || asker.connection?.uncertain?.includes(id) === true;
   };
-  return { away, writes, reply, bothSay, savedInThread };
+  return { away, restartHome: home.restart, writes, reply, bothSay, savedInThread };
 }
 
 for (const offers of ["agent", "thread"] as const) {
@@ -153,11 +161,20 @@ test("a Codex that queued when it wrote and no longer does: too old, or gone, th
   }
 }, 90_000);
 
-test("a `codex exec` run is told to read the thread later, and a reply to it is saved", async () => {
-  const w = await linked("agent");
+test("a `codex exec` run: a reply to it is saved, though the Codex there queues", async () => {
+  const w = await linked("agent", { source: "exec", originator: "codex_exec" });
   w.away.codex("queues");
-  const waking = await w.writes("Shall I start?");
-  const exec = await w.writes("The run is done.", "exec");
-  expect(exec.text).not.toBe(waking.text);
-  expect(exec.text).toContain("read_thread");
+  const asked = await w.writes("The run is done.", "exec");
+  const id = await w.reply(asked.id, "Good, thanks.");
+  await w.bothSay(id, "saved");
+  expect(await w.savedInThread(id)).toBe(true);
+}, 90_000);
+
+test("an Inbox that starts again with such a reply waiting still lists its thread, and as saved", async () => {
+  const w = await linked("agent");
+  w.away.codex("none");
+  const id = await w.reply((await w.writes("Shall I start?")).id, "Yes, start.");
+  await w.bothSay(id, "saved");
+  await w.restartHome();
+  await w.bothSay(id, "saved");
 }, 90_000);
