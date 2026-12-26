@@ -629,7 +629,7 @@ import { inboxFarBranchReviewRow } from "@plannotator/core/inbox-branch-reports"
 import { runtime as gitRuntime } from "./git";
 import { isInboxBoardSeq, readInboxBoardSeen, writeInboxBoardSeen } from "@plannotator/shared/inbox/board-seen";
 import { createInboxTagsRoute } from "./inbox-tags";
-import { createInboxFarTags, FAR_DELIVERED_ROUTE, farWakeKey } from "./inbox-far-tags";
+import { createInboxFarTags, FAR_DELIVERED_ROUTE, farWakeKey, farWakeOfKey } from "./inbox-far-tags";
 import { farSendMessage } from "./inbox-far-send";
 import { createInboxFarWakes, type FarWake } from "./inbox-far-wakes";
 import { isInboxCloudSession } from "@plannotator/core/inbox-cloud";
@@ -13823,6 +13823,11 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
     }, USAGE_PREPARE_MS);
     usagePrepare.unref?.();
     machines = createInboxMachines({
+      // Where a reply went is asked for as long as it is owed: forgotten, Codex here would run it too.
+      outboxStillNeeds: (key) => {
+        const wake = farWakeOfKey(key);
+        return !!wake && !!store.pendingRepliesFor(new Set([wake.session]), { tags: true }).get(wake.session)?.some((item) => item.id === wake.reply);
+      },
       ownStepsWatched: () => outsideWatchChanged(),
       dataDir,
       serverSession,

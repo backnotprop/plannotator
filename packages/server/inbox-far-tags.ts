@@ -40,6 +40,11 @@ export const FAR_AGENT_REPLY_ROUTE = "agent-reply";
 export const FAR_DELIVERED_ROUTE = "far-delivered";
 
 export const farWakeKey = (reply: string, session: string) => `far-wake:${reply}:${session}`;
+/** The reply and the session of a `farWakeKey`; null for any other write's key. */
+export const farWakeOfKey = (key: string): { reply: string; session: string } | null => {
+  const [, reply, session] = /^far-wake:([^:]+):(.+)$/s.exec(key) ?? [];
+  return reply && session ? { reply, session } : null;
+};
 
 /** A computer's agents read within this long are not read again for the `@` list. */
 const FAR_AGENTS_FRESH_MS = 5_000;

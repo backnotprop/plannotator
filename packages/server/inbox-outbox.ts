@@ -718,6 +718,7 @@ export class InboxOutbox {
   private constructor(
     dataDir: string,
     private readonly now: () => Date,
+    private readonly stillNeeded: (key: string) => boolean,
   ) {
     this.storeDir = inboxDir(dataDir);
     this.dir = join(this.storeDir, INBOX_OUTBOX_DIR);
@@ -732,8 +733,9 @@ export class InboxOutbox {
     this.compact();
   }
 
-  static open(dataDir: string, now: () => Date = () => new Date()): InboxOutbox {
-    return new InboxOutbox(dataDir, now);
+  /** `stillNeeded`: a settled write past its keep that something here still asks about. */
+  static open(dataDir: string, now: () => Date = () => new Date(), stillNeeded: (key: string) => boolean = () => false): InboxOutbox {
+    return new InboxOutbox(dataDir, now, stillNeeded);
   }
 
   private file(machine: string): JsonLines<OutboxEntry> {
@@ -1129,7 +1131,7 @@ export class InboxOutbox {
       // Not sent because the link went: its words are the only copy, so it stays until the person dismisses it.
       if (entry.state === "dropped" && !entry.dismissed) return true;
       if (entry.notice !== null && !entry.dismissed) return now - settled < OUTBOX_KEEP_NOTICE_MS;
-      return now - settled < OUTBOX_KEEP_SETTLED_MS;
+      return now - settled < OUTBOX_KEEP_SETTLED_MS || this.stillNeeded(entry.key);
     };
     const machines = new Set([...this.entries.values()].map((e) => e.machine));
     for (const name of safeReaddir(this.dir)) {

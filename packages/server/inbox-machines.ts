@@ -204,6 +204,8 @@ export interface InboxMachinesContext {
   rulesSaid?: (machine: string, value: SharedRules) => void;
   /** A linked machine's list was read: this Inbox takes its saved reaction emoji when that set is newer. */
   reactionsSaid?: (value: SharedReactions) => void;
+  /** Whether a settled write is still asked about past its keep, by its key. */
+  outboxStillNeeds?: (key: string) => boolean;
   /** A linked computer's list was read, one that keeps the one set (mark `capability-set`): this Inbox takes each newer flip. */
   capabilitySetSaid?: (value: CapabilitySet) => void;
   /** Grid is on here (experimental): only then are linked machines asked for Grid's fields and looks. */
@@ -631,7 +633,7 @@ function pick(headers: Headers, names: readonly string[]): Record<string, string
 
 export function createInboxMachines(context: InboxMachinesContext) {
   const links = InboxLinks.open(context.dataDir);
-  const outbox = InboxOutbox.open(context.dataDir, context.now);
+  const outbox = InboxOutbox.open(context.dataDir, context.now, context.outboxStillNeeds);
   const peers = new Map<string, PeerLink>();
   const machinePulls = createMachinePulls({ peers: () => peers.values() });
   const addressEnv = context.addressCheckEnv ?? process.env;
