@@ -119,7 +119,7 @@ function look(...on: InboxRowsOption[]) {
   act(() => adoptSavedRows(['smallNames', ...on], 1));
 }
 
-function mount(shape: 'wide' | 'narrow' | 'phone', pinned?: ReadonlySet<string>): HTMLElement {
+function mount(shape: 'wide' | 'narrow' | 'phone', pinned?: ReadonlySet<string>, sections = SECTIONS): HTMLElement {
   host = document.createElement('div');
   host.className = 'pn-inbox';
   host.setAttribute('data-pn-tooltip-root', '');
@@ -128,7 +128,7 @@ function mount(shape: 'wide' | 'narrow' | 'phone', pinned?: ReadonlySet<string>)
   act(() =>
     root!.render(
       <SidebarProvider>
-        <InboxList title="Inbox" path={null} sections={SECTIONS} filtered={false} narrow={shape === 'narrow'} selectedThreadId={null} notice={null} onShowNew={() => {}} onOpen={() => {}} phone={shape === 'phone'} pinned={pinned as Set<string> | undefined} />
+        <InboxList title="Inbox" path={null} sections={sections} filtered={false} narrow={shape === 'narrow'} selectedThreadId={null} notice={null} onShowNew={() => {}} onOpen={() => {}} phone={shape === 'phone'} pinned={pinned as Set<string> | undefined} />
       </SidebarProvider>,
     ),
   );
@@ -296,16 +296,37 @@ describe.if(hasDom)('the notes-list look on the rows', () => {
       expect(body).toMatch(/background-(image|size)/);
     }
   });
+  test('what the agent is doing: on no row by default, the questions behind it shown; the switch brings it back', () => {
+    const since = new Date(Date.now() - 8.5 * 60_000).toISOString();
+    const rows = [
+      WORKING,
+      row('msg_starting', { run: 'starting' }),
+      row('msg_background', { waiting_on: { what: 'Compile assets', since, more: 0 } }),
+      { ...WAIT, thread_id: 'msg_asks', run: 'working' as const },
+      row('msg_draft', { run: 'working', unsent: { reply_at: since, picks: 0, comments: 0 } }),
+    ];
+    const sections: InboxListSection[] = [{ id: 'new', label: 'New since you looked', threads: rows }];
+    const read = (el: HTMLElement) => rows.map((r) => [rowOf(el, r.thread_id).querySelector('[data-count-words]')?.getAttribute('data-count-words')?.replace(/\d+ min/, 'N min') ?? null, rowOf(el, r.thread_id).querySelector('.ib-qn') !== null]);
+    for (const shape of SHAPES) {
+      look();
+      const el = mount(shape, undefined, sections);
+      expect([shape, read(el)]).toEqual([shape, [[null, false], [null, false], [null, false], [null, true], ['Draft · Your reply', false]]]);
+      act(() => adoptSavedRows(['smallNames', 'agentDoing'], 2));
+      expect([shape, read(el)]).toEqual([shape, [['Working', false], ['Starting', false], ['Waiting on Compile assets · N min', false], ['Working', false], ['Draft · Your reply', false]]]);
+      unmount();
+      resetListLookForTests();
+    }
+  });
   test('Status mark on a done row: the tick alone; other words stay, with the mark off too', () => {
     const words = (el: HTMLElement, id: string) => [...rowOf(el, id).querySelectorAll('[data-count-words]')].map((w) => w.getAttribute('data-count-words'));
     for (const shape of SHAPES) {
       look();
       let el = mount(shape);
-      expect([words(el, 'msg_quiet'), words(el, 'msg_acked'), words(el, 'msg_working')]).toEqual([[], [], ['Working']]);
+      expect([words(el, 'msg_quiet'), words(el, 'msg_acked'), words(el, 'msg_working')]).toEqual([[], [], []]);
       unmount();
       look('statusMark');
       el = mount(shape);
-      expect([words(el, 'msg_quiet'), words(el, 'msg_acked'), words(el, 'msg_working')]).toEqual([[], [], ['Working']]);
+      expect([words(el, 'msg_quiet'), words(el, 'msg_acked'), words(el, 'msg_working')]).toEqual([[], [], []]);
       expect(rowOf(el, 'msg_acked').querySelector('.ib-stm')!.getAttribute('data-status')).toBe('done');
       unmount();
       resetListLookForTests();

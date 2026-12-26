@@ -67,7 +67,7 @@ function laptop() {
   });
   stops.push(() => codex.stop());
   const queued = () => runs.filter((argv) => argv[1] === "queue");
-  const tag = (n: number, session = THREAD, host = "codex") =>
+  const tag = (n: number, session = THREAD, host = "codex", more: Record<string, unknown> = {}) =>
     farWakes.receive(
       STUDIO,
       {
@@ -76,6 +76,7 @@ function laptop() {
         session,
         host,
         command: { type: "reply", id: MSG(n), thread_id: MSG(1), reply_to: MSG(1), subject: "Retry queue", body: `Can you look at the retry order? (${n})`, url: "http://studio/", tagged: { owner: "Claude Code" } },
+        ...more,
       },
       () => "http://laptop/#thread",
     );
@@ -135,6 +136,24 @@ describe("a far tag for a session this Inbox wakes itself", () => {
     expect(w.store.thread(MSG(1))).toBeNull();
   });
 
+  test("older replies that come with the newest one go into Codex in order, all or none across a restart, and never after the newest was taken", async () => {
+    const w = laptop();
+    const { command } = ((n: number) => ({ command: { type: "reply", id: MSG(n), thread_id: MSG(1), reply_to: MSG(1), subject: "Retry queue", body: `Can you look at the retry order? (${n})`, url: "http://studio/" } }))(2);
+    const earlier = [{ reply_id: MSG(2), command }];
+    expect(() => w.tag(3, THREAD, "codex", { earlier: [...earlier, { reply_id: MSG(4), command: null }] })).toThrow();
+    expect(w.farWakes.pendingFor(THREAD)).toEqual([]);
+    w.tag(3, THREAD, "codex", { earlier });
+    w.tag(3, THREAD, "codex", { earlier });
+    await until(() => w.queued().length === 2);
+    expect(w.queued().map((argv) => /order\? \((\d)\)/.exec(argv[3]!)?.[1])).toEqual(["2", "3"]);
+    expect(createInboxFarWakes({ dataDir: join(w.root, "data") }).waiting().map((wake) => wake.reply_id)).toEqual([MSG(2), MSG(3)]);
+
+    w.tag(6, "ses_polls", "pi");
+    w.farWakes.delivered("ses_polls", MSG(6));
+    w.tag(6, "ses_polls", "pi", { earlier: [{ reply_id: MSG(2), command }] });
+    expect(w.farWakes.pendingFor("ses_polls")).toEqual([]);
+  });
+
   test("one taken back on the thread's computer before it went is never sent", async () => {
     const w = laptop();
     w.tag(3);
@@ -143,6 +162,21 @@ describe("a far tag for a session this Inbox wakes itself", () => {
     await w.codex.sweep();
     expect(w.queued()).toEqual([]);
     expect(w.told).toEqual([]);
+  });
+
+  test("not delivered there, given up, then handed to its agent again, alone or with a newer one: that agent is given it", () => {
+    for (const along of [false, true]) {
+      const w = laptop();
+      const session = "ses_polls";
+      w.tag(7, session, "pi");
+      const far = w.farWakes.pendingFor(session)[0]!;
+      w.farWakes.recordStuck(far);
+      w.farWakes.receive(STUDIO, { reply_id: MSG(7), thread_id: MSG(1), session, host: "pi", withdrawn: true, ask: true }, () => "");
+      expect(w.farWakes.pendingFor(session)).toEqual([]);
+      if (along) w.tag(8, session, "pi", { replaces: true, restores: true, earlier: [{ reply_id: MSG(7), command: far.command }] });
+      else w.tag(7, session, "pi", { replaces: true, restores: true });
+      expect(w.farWakes.pendingFor(session).map((one) => one.reply_id)).toEqual(along ? [MSG(7), MSG(8)] : [MSG(7)]);
+    }
   });
 
   test("a far wake for a session that polls is left to its poll, never added to the self-waking hosts' items", () => {

@@ -82,6 +82,8 @@ import { registerInboxSnoozeTool, type InboxSnoozeMcpContext } from "./inbox-mcp
 import { registerInboxRenameTool, type InboxRenameMcpContext } from "./inbox-mcp-rename";
 import { registerInboxAddRuleTool, withRulesChanged, type InboxAddRuleMcpContext } from "./inbox-dont-ask";
 import { registerInboxHelpTool, type InboxHelpMcpContext } from "./inbox-mcp-help";
+import { FAR_WAKES_WAIT_MS } from "./inbox-far-tags";
+import { within } from "./inbox-machine-agent-find";
 import { farReplyRefusal, farThreadRead, farThreadWords, type InboxFarReadMcpContext } from "./inbox-mcp-far-read";
 import { assistantRelayTarget, relayForPerson, type InboxAssistantMcpContext } from "./inbox-assistant-relay";
 import { farThreadsFor, mergedThreadRows, type InboxFarFindMcpContext } from "./inbox-mcp-far-find";
@@ -1556,7 +1558,9 @@ export function createInboxMcpServer(context: InboxMcpContext): McpServer {
     async (input, ctx) =>
       guarded(async () => {
         // A thread on another computer: the send runs there, with every field, by that computer's rules (inbox-mcp-far-reply.ts).
-        const farSent = input.reply_to && !store.message(ownMessageId(store, input.reply_to)) && context.farReply ? await context.farReply(input, async () => replyNextStepText(await senderWakes(context, ctx, input), input.agent_host, false, false, noticeMissed(context, null)), callerWorkingFolder(ctx), context.noLocalReads ? (context.inlineImageFiles ?? []) : undefined) : null;
+        const farReply = input.reply_to && !store.message(ownMessageId(store, input.reply_to)) ? context.farReply : undefined;
+        const wakesHere = farReply ? senderWakes(context, ctx, input) : null;
+        const farSent = farReply ? await farReply(input, async () => replyNextStepText((await wakesHere) === true, input.agent_host, false, false, noticeMissed(context, null)), callerWorkingFolder(ctx), context.noLocalReads ? (context.inlineImageFiles ?? []) : undefined, (await within(wakesHere!, FAR_WAKES_WAIT_MS)) ?? undefined) : null;
         if (farSent) {
           // The long-message note (long-message.ts), when that computer's answer has not given it already.
           const farLong = farSent.structured.long_message !== true && farSent.structured.replayed !== true && isLongInboxMessage(input.body);

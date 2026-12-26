@@ -1709,9 +1709,9 @@ function Inbox() {
           if (!live) staleThreads(queryClient);
           setStreamDead(!live);
         },
-        // Linked machines. A record from another machine: a live one rings like this Inbox's own (a resync never does); the held copies and threads on screen it concerns follow.
+        // Linked machines. A record from another machine: a live one rings like this Inbox's own, a late one only for a question still new; the held copies and threads on screen it concerns follow.
         onMachine: (frame) => {
-          if (frame.live && frame.record) observeEvent(frame.record);
+          if (frame.record) observeEvent(frame.record, frame.live ? null : frame.machine);
           staleMachineRecord(queryClient, frame.machine, frame.seq, frame.record);
           shownReads.machineFrame(frame.machine, frame.record);
           rereadFilesSentElsewhere(frame.record, frame.machine);
@@ -3458,7 +3458,7 @@ function Inbox() {
    */
   const ownProjects = useMemo(() => projects.filter((p) => !p.machine || p.machine === selfMachineId()), [projects]);
   useCombinedHead(route, projects);
-  const { recentEmpty, priorityEmpty, listSortShown, latestSections, mainSections, latestGroups, latestRows, pinsOn, pinRows, pinnedIds, listedOpenRow, openThreadRow, listShown, snoozeOn, projectsReadable, projectCounts, latestProjectActivity, filterProject, filterMachine, windowRows, threadAgentContext, filterAgent, projectNames, sidebarMachineCounts, filterList, listFilterPicks, setListFilter, listFilterScoped, filterShown, listFilterRows, listSections, listFilterEmpty, listHeld, listTitle, notice, filterTag, threadTagsHost, sidebarTags, listColours } = useListShown({
+  const { recentEmpty, priorityEmpty, inPriority, listSortShown, latestSections, mainSections, latestGroups, latestRows, pinsOn, pinRows, pinnedIds, listedOpenRow, openThreadRow, listShown, snoozeOn, projectsReadable, projectCounts, latestProjectActivity, filterProject, filterMachine, windowRows, threadAgentContext, filterAgent, projectNames, sidebarMachineCounts, filterList, listFilterPicks, setListFilter, listFilterScoped, filterShown, listFilterRows, listSections, listFilterEmpty, listHeld, listTitle, notice, filterTag, threadTagsHost, sidebarTags, listColours } = useListShown({
     latest, projects, route, thread, threadRow, rowPatches, pinPatches, looking, shown, leaving, machines, hideAway, openedHere, heldOpen, heldRead, listSort, combining: bulk.combines.waiting,
     tags: {
       listTags,
@@ -3743,7 +3743,7 @@ function Inbox() {
     holds: () => true,
   });
   const [listView, setListView] = useListView();
-  const listFilterSource = { rows: listFilterRows, scoped: listFilterScoped, names: projectNames, filter: listFilterPicks, onChange: setListFilter, place: [route.project, route.machine, route.agent, route.tag].join('\n') };
+  const listFilterSource = { rows: listFilterRows, scoped: listFilterScoped, names: projectNames, filter: listFilterPicks, onChange: setListFilter, inPriority, place: [route.project, route.machine, route.agent, route.tag].join('\n') };
   // The 15 s dialogs' moment (reveal.ts `soonMayClaim`): no leave and no stillness, only Code review's guards (the page
   // clear, nothing typed or open, no toast, settled).
   const soonClear = listIntroClear && updateDialog === null && !restarting;
@@ -5245,7 +5245,7 @@ function Inbox() {
           phone={phone}
           reconnecting={reconnectLine}
           empty={
-            listHeld ? null : recentEmpty ? <RecentViewEmpty /> : priorityEmpty ? <PriorityViewEmpty /> : listFilterEmpty ? (
+            listHeld ? null : recentEmpty ? <RecentViewEmpty /> : priorityEmpty ? (notice?.count ? null : <PriorityViewEmpty />) : listFilterEmpty ? (
               <ListFilterEmpty onClear={() => setListFilter(clearedFrom(listFilterPicks, listFilterScoped, filterTag !== null))} />
             ) : filterTag ? (
               <div className="ib-empty-list" data-tag-empty="">

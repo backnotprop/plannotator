@@ -9,11 +9,12 @@
  * DOM-gated: runs under DOM_TESTS=1, from tests/dom-test-list.txt.
  */
 import { afterEach, beforeEach, expect, test } from 'bun:test';
-import { act, type ReactNode } from 'react';
+import { act, useRef, useState, type ReactNode } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import type { InboxListRow } from '@plannotator/core/inbox-types';
 import type { InboxCoordinator } from '../../shared/inbox/coordinator-types';
 import type { CoordinatorLine } from './useCoordinatorLines';
+import { useListPlace } from './listPlace';
 import { DRAW_ALL, VisibleRows } from './VisibleRows';
 import { expectFocusOn } from '../../../tests/helpers/focus';
 
@@ -70,12 +71,17 @@ async function draw(node: ReactNode) {
 }
 const ids = (n: number) => Array.from({ length: n }, (_, i) => `r${i}`);
 const same = (id: string) => id;
+const Panel = ({ children }: { children: ReactNode }) => {
+  const scroller = useRef<HTMLDivElement>(null);
+  useListPlace(scroller);
+  return <div className="ib-co-scroll" ref={scroller}>{children}</div>;
+};
 const list = (items: string[], keep: string[] = []) => (
-  <div className="ib-co-scroll"><div className="ib-co-rows"><ul>
+  <Panel><div className="ib-co-rows"><ul>
     <VisibleRows items={items} idOf={same} keep={keep}>
       {(id, place) => <li ref={place.ref} aria-posinset={place.at} aria-setsize={place.of} data-row={id}><button type="button">{id}</button></li>}
     </VisibleRows>
-  </ul></div></div>
+  </ul></div></Panel>
 );
 const drawn = () => [...host!.querySelectorAll<HTMLElement>('[data-row]')].map((r) => r.dataset.row!);
 const row = (id: string) => host!.querySelector<HTMLElement>(`[data-row="${id}"]`);
@@ -121,6 +127,30 @@ test.if(hasDom)('scrolled from the end of a list to any place past it, it settle
     await scrollTo(1000 * ROW + past);
     expect(total(), `${past} px past the end`).toBe(1000 * ROW);
   }
+});
+
+// The jump draws at once, and with it an update still waiting: here one that takes the list's first row away.
+test.if(hasDom)('a far jump while the first row is on its way out: the view is drawn and nothing throws', async () => {
+  const errors: unknown[] = [];
+  const onError = (event: Event) => void errors.push((event as ErrorEvent).error ?? event);
+  window.addEventListener('error', onError);
+  undo.push(() => window.removeEventListener('error', onError));
+  const Leaving = () => {
+    const [items, setItems] = useState(ids(1000));
+    const jump = () => {
+      setItems((now) => now.slice(1));
+      const scroller = host!.querySelector('.ib-co-scroll')!;
+      scroller.scrollTop = 16_000;
+      try { scroller.dispatchEvent(new Event('scroll')); } catch (error) { errors.push(error); }
+      expect(row('r0'), 'gone within the jump itself').toBeNull();
+    };
+    return <><button type="button" id="jump" onClick={jump} />{list(items)}</>;
+  };
+  await draw(<Leaving />);
+  await act(async () => host!.querySelector<HTMLElement>('#jump')!.click());
+  expect(errors).toEqual([]);
+  expect(row('r0')).toBeNull();
+  expect(row('r505')).not.toBeNull();
 });
 
 test.if(hasDom)('scrolled far away, the focused row with its neighbours, the kept row and both ends are still there', async () => {
@@ -207,7 +237,7 @@ test.if(hasDom)("a worker's new step count shows at once in view, and on a row o
   });
   const coordinator: InboxCoordinator = { id: 'coo_1', thread_id: 'msg_chat', name: 'Desk', created_at: at, managed: lines.map((l) => l.entry), activity: [] };
   const all = { lines, groups: [{ group: 'working' as const, lines }], byId: new Map(lines.map((l) => [l.id, l])) };
-  const Panel = () => (
+  const Steps = () => (
     <PanelSteps.Provider value={usePanelSteps(all.byId, true, bus.subscribe)}><CoordinatorList coordinator={coordinator} lines={all} onOpen={() => {}} /></PanelSteps.Provider>
   );
   const reads: string[] = [];
@@ -220,7 +250,7 @@ test.if(hasDom)("a worker's new step count shows at once in view, and on a row o
   undo.push(() => void (globalThis.fetch = was));
   const count = (i: number) => host!.querySelector(`[data-co-row="msg_${i}"] .ib-co-steps`)?.textContent;
   const settle = () => act(async () => void (await new Promise((done) => setTimeout(done, 0))));
-  await draw(<Panel />);
+  await draw(<Steps />);
   expect([count(3), count(300)]).toEqual(['0/2', undefined]);
   await act(async () => {
     bus.emit('msg_3');

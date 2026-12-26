@@ -100,6 +100,7 @@ function LookRows({ rows, look, phone, projectNames, awayMachines }: { rows: rea
                 noPreview={look.hidePreview}
                 relative={look.relativeTime}
                 titleFirst={look.titleFirst}
+                agentDoing={look.agentDoing}
               />
             ))}
           </div>

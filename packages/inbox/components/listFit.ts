@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react';
 import type { InboxListRow } from '@plannotator/core/inbox-types';
+import { restingLook } from '../scheduled/rowLook';
 import { openCountsKey } from './rowParts';
 
 const COUNTS_COLUMN_PX = 84;
@@ -44,11 +45,11 @@ export function fitCountsColumn(list: HTMLElement, pinColumn: boolean): boolean 
  * again on), and `first`, the first row of each. The column is fitted from the cells drawn, so a computer's list draws
  * those rows in its first commit (listWindow.tsx `first`).
  */
-export function openCountsOf(sections: readonly { threads: readonly InboxListRow[] }[]): { key: string; first: Map<string, string> } {
+export function openCountsOf(sections: readonly { threads: readonly InboxListRow[] }[], agentDoing: boolean): { key: string; first: Map<string, string> } {
   const first = new Map<string, string>();
   for (const section of sections) {
     for (const row of section.threads) {
-      const key = openCountsKey(row);
+      const key = openCountsKey(agentDoing ? row : restingLook(row));
       if (key && !first.has(key)) first.set(key, row.thread_id);
     }
   }

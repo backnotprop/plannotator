@@ -42,14 +42,14 @@ import { createAIEndpoints } from "@plannotator/ai/endpoints";
 import { ProviderRegistry } from "@plannotator/ai/provider";
 import {
   SessionBridgeProvider,
+  SessionBridgeSession,
   type SessionBridge,
   type SessionBridgeErrorCode,
   type SessionBridgeHost,
-  type SessionBridgeSession,
 } from "@plannotator/ai/session-bridge";
 import { createPullSessionBridge, SESSION_BRIDGE_EVENT_PATH, SESSION_BRIDGE_POLL_PATH, type PullSessionBridge } from "@plannotator/ai/session-bridge-pull";
 import { SessionManager } from "@plannotator/ai/session-manager";
-import type { AIContext, AISession, CreateSessionOptions } from "@plannotator/ai/types";
+import type { AIContext, AIMessage, AIQueryOptions, AISession, CreateSessionOptions } from "@plannotator/ai/types";
 import { INBOX_ASK_CUT_NOTE, INBOX_ASK_FILE_MAX, INBOX_ASK_TEXT_MAX, updateInboxAskTurn, type InboxAskTurn } from "@plannotator/shared/inbox/ask";
 import { INBOX_ASK_BRIDGE_PREFIX } from "@plannotator/shared/inbox/connection";
 import { InboxError } from "@plannotator/shared/inbox/schema";
@@ -113,9 +113,33 @@ export type InboxAskContext = AIContext & { turn: string };
 /** What POST /ask hands the window as `provider_id`: this bridge's provider, for this one turn. */
 const turnProvider = (bridge: LiveBridge, slot: Slot): string => `${bridge.providerId}#${slot.turnId}`;
 
+type AskFailure = NonNullable<InboxAskTurn["unanswered"]>;
+
+/** A query that says why it failed, in the words the window gets, whether or not a window still reads. */
+class InboxAskQuery extends SessionBridgeSession {
+  private readonly failed: (query: SessionBridgeSession, failure: AskFailure) => void;
+
+  constructor(provider: SessionBridgeProvider, context: AIContext, failed: InboxAskQuery["failed"]) {
+    super(provider, context);
+    this.failed = failed;
+  }
+
+  override async *query(prompt: string, options?: AIQueryOptions): AsyncIterable<AIMessage> {
+    for await (const message of super.query(prompt, options)) {
+      if (message.type === "error") this.failed(this, { ...(message.code ? { code: message.code } : {}), error: message.error });
+      yield message;
+    }
+  }
+}
+
 /** Ask this session's provider, with the slot's say over which query may run. */
 class InboxAskProvider extends SessionBridgeProvider {
-  private readonly slotHooks: { made(query: SessionBridgeSession, turn: string | undefined): void; take(query: SessionBridgeSession): boolean; ended(query: SessionBridgeSession): void };
+  private readonly slotHooks: {
+    made(query: SessionBridgeSession, turn: string | undefined): void;
+    take(query: SessionBridgeSession): boolean;
+    failed(query: SessionBridgeSession, failure: AskFailure): void;
+    ended(query: SessionBridgeSession): void;
+  };
 
   constructor(bridge: SessionBridge, slotHooks: InboxAskProvider["slotHooks"]) {
     super(bridge);
@@ -123,8 +147,8 @@ class InboxAskProvider extends SessionBridgeProvider {
   }
 
   override async createSession(options: CreateSessionOptions): Promise<AISession> {
-    const query = await super.createSession(options);
-    this.slotHooks.made(query as SessionBridgeSession, (options.context as Partial<InboxAskContext>).turn);
+    const query = new InboxAskQuery(this, options.context, this.slotHooks.failed);
+    this.slotHooks.made(query, (options.context as Partial<InboxAskContext>).turn);
     return query;
   }
 
@@ -190,14 +214,14 @@ export function createInboxAskLive(options: {
     }
   };
 
-  /** How the question ended. A failure with no words writes nothing: the turn reads as no answer arrived. */
+  /** How the question ended. A failure with no words is the query's to write (`failed`). */
   const settle = (slot: Slot, code: SessionBridgeErrorCode | null, finalAnswer?: string): void => {
     if (slot.settled) return;
     slot.settled = true;
     if (slot.watch) clearInterval(slot.watch);
     const text = finalAnswer || slot.text || "";
     const answer = text.length > INBOX_ASK_TEXT_MAX ? `${text.slice(0, INBOX_ASK_TEXT_MAX)}${INBOX_ASK_CUT_NOTE}` : text;
-    const words: Partial<InboxAskTurn> = answer ? { answer, answered_at: new Date().toISOString() } : {};
+    const words: Partial<InboxAskTurn> = answer ? { answer, answered_at: new Date().toISOString(), unanswered: undefined } : {};
     if (code === "aborted") write(slot, { ...words, stopped: true });
     else if (answer) write(slot, { ...words, ...(code ? { failure: code === "gone" || code === "taken_over" ? code : "failed" } : {}) });
   };
@@ -304,6 +328,10 @@ export function createInboxAskLive(options: {
         if (slot.timer) clearTimeout(slot.timer);
         slot.timer = null;
         return true;
+      },
+      failed(query, { code, error }) {
+        const slot = live.slot;
+        if (slot?.query === query && !slot.text) write(slot, { unanswered: { ...(code ? { code } : {}), error: error.slice(0, INBOX_ASK_TEXT_MAX) } });
       },
       ended(query) {
         if (live.slot?.query === query) free(live, live.slot);

@@ -64,7 +64,7 @@ export interface FarWake {
 /** The most a far wake's body may be: what an outbox entry holds (256 KB) bounds it there already. */
 const FAR_WAKE_BODY_MAX = 240 * 1024;
 /** How long a delivered wake is kept (so a retried push answers it, and never wakes the session twice). */
-const DELIVERED_KEPT_MS = 7 * 24 * 60 * 60_000;
+export const DELIVERED_KEPT_MS = 7 * 24 * 60 * 60_000;
 /**
  * How long a wake no session took is kept: as long as the outbox keeps what did not land. A session that comes back
  * later still gets the reply: the thread's computer sends its wake again with the next message there.
@@ -204,11 +204,13 @@ export function createInboxFarWakes(options: {
     }
   }
 
-  const save = (wake: FarWake) => {
+  const saveAll = (list: readonly FarWake[]) => {
+    if (list.length === 0) return;
     mkdirSync(dir, { recursive: true, mode: 0o700 });
-    appendFileSync(file, `${JSON.stringify(wake)}\n`, { mode: 0o600 });
-    wakes.set(keyOf(wake.machine, wake.reply_id, wake.session), wake);
+    appendFileSync(file, list.map((wake) => `${JSON.stringify(wake)}\n`).join(""), { mode: 0o600 });
+    for (const wake of list) wakes.set(keyOf(wake.machine, wake.reply_id, wake.session), wake);
   };
+  const save = (wake: FarWake) => saveAll([wake]);
 
   /** Who a kept wake is for now. One that may have gone to the lost session stays that one's, and so does a notice only it needed. */
   const takerOf = (wake: FarWake): string => {
@@ -259,22 +261,36 @@ export function createInboxFarWakes(options: {
       if (known && !known.delivered_at) save({ ...known, delivered_at: now().toISOString(), withdrawn: true });
       return { kept: false, ...(known?.delivered_at && !known.withdrawn ? { had: true as const } : {}) };
     }
-    const command = farWakeCommand(body.command, { reply_id, thread_id }, threadUrl(thread_id));
-    if (!command) throw new InboxError("validation_error", "command: a reply's wake.", { field: "command" });
-    // Not taken back there after all: its agent gets it again.
-    if (known && body.restores === true) {
-      if (!known.withdrawn && !known.taken_back) return { kept: false };
-      const { withdrawn, taken_back: _taken, stuck: _stuck, ...wake } = known;
-      save({ ...wake, command, delivered_at: withdrawn ? null : known.delivered_at });
-      for (const listener of listeners) listener(takerOf(wakes.get(key)!));
-      return { kept: true };
-    }
-    // The same wake again (a retried push) is kept once; a newer one before the session took it (Send now) replaces it.
-    if (known && (known.delivered_at || body.replaces !== true)) return { kept: false };
-    const wake: FarWake = { v: 1, machine, reply_id, thread_id, session, host, command, received_at: known?.received_at ?? now().toISOString(), ...(typeof body.written_at === "string" && Number.isFinite(Date.parse(body.written_at)) ? { written_at: body.written_at } : {}), delivered_at: null };
-    save(wake);
-    if (tookAlready(wake)) return { kept: false };
-    const taker = takerOf(wake);
+    /** The wake as it is kept from now on; null when it is kept already. */
+    const kept = (reply: string, item: Record<string, unknown>): FarWake | null => {
+      const had = wakes.get(keyOf(machine, reply, session));
+      const command = farWakeCommand(item.command, { reply_id: reply, thread_id }, threadUrl(thread_id));
+      if (!command) throw new InboxError("validation_error", "command: a reply's wake.", { field: "command" });
+      // Not taken back there after all: its agent gets it again.
+      if (had && body.restores === true) {
+        if (!had.withdrawn && !had.taken_back) return null;
+        const { withdrawn, taken_back: _taken, stuck: _stuck, ...wake } = had;
+        return { ...wake, command, delivered_at: withdrawn ? null : had.delivered_at };
+      }
+      // The same wake again (a retried push) is kept once; a newer one before the session took it (Send now) replaces it.
+      if (had && (had.delivered_at || body.replaces !== true)) return null;
+      return { v: 1, machine, reply_id: reply, thread_id, session, host, command, received_at: had?.received_at ?? now().toISOString(), ...(typeof item.written_at === "string" && Number.isFinite(Date.parse(item.written_at)) ? { written_at: item.written_at } : {}), delivered_at: null };
+    };
+    if (body.earlier !== undefined && !Array.isArray(body.earlier)) throw new InboxError("validation_error", "earlier: a list of replies.", { field: "earlier" });
+    // The older ones that wait too, in one write with this one: the session is never handed them without it. Not after it.
+    const earlier = known?.delivered_at && !known.withdrawn ? [] : ((body.earlier ?? []) as Record<string, unknown>[]);
+    const all = [...earlier, body].flatMap((item) => {
+      if (!isInboxId("msg", item?.reply_id)) throw new InboxError("validation_error", "earlier: replies with their ids.", { field: "earlier" });
+      return kept(item.reply_id, item) ?? [];
+    });
+    if (all.length === 0) return { kept: false };
+    // Handed in their order in the thread, also when one was here before.
+    const at = now().getTime();
+    const inOrder = earlier.length === 0 ? all : all.map((wake, i) => ({ ...wake, received_at: new Date(at + i).toISOString() }));
+    saveAll(inOrder);
+    const waits = inOrder.filter((wake) => !tookAlready(wake));
+    if (waits.length === 0) return { kept: false };
+    const taker = takerOf(waits[0]!);
     sessions.note(taker, host);
     for (const listener of listeners) listener(taker);
     return { kept: true };
