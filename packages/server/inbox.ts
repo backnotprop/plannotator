@@ -7712,7 +7712,6 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
   }), INBOX_DELIVERY_WATCH_MS);
   (deliveryWatch as { unref?: () => void }).unref?.();
 
-  // Tag an agent on another computer, this Inbox as the thread's computer (inbox-far-tags.ts).
   /** One look per agent, and one limit from its start: the wakes and take backs behind a slow one never wait for it again. */
   const wakesLooks = new Map<string, { answer: Promise<boolean | null>; until: number }>();
   const wakesNowSoon = (session: string): Promise<boolean | null> => {
@@ -7723,6 +7722,7 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
     }
     return within(look.answer, look.until - performance.now());
   };
+  // Tag an agent on another computer, this Inbox as the thread's computer (inbox-far-tags.ts).
   const farTags = createInboxFarTags({
     store,
     selfId: () => machines?.selfId ?? null,
