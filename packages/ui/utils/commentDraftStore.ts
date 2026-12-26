@@ -189,7 +189,7 @@ export function draftWriting(opened: StoredCommentDraft): (now: StoredCommentDra
       last = now;
       change += 1;
     }
-    return from.ids.length > 0 && sameWords(opened, now) ? from : { ids: [idOf(writing, change)], over: both(from.over, from.ids).slice(-MOST_OVER) };
+    return opened.mark && sameWords(opened, now) ? from : { ids: [idOf(writing, change)], over: both(from.over, from.ids).slice(-MOST_OVER) };
   };
 }
 
@@ -200,11 +200,15 @@ const isOver = (one: DraftMark | undefined, other: DraftMark | undefined): boole
   return other.ids.map(readDraftId).every((id) => had.some((own) => own.writing === id.writing && own.change >= id.change));
 };
 
+/** Words a host keeps itself and sends (no ids): shown in a box, never joined with others there, or they would be sent twice. */
+export const KEPT_BY_HOST: DraftMark = { ids: [], over: [] };
+const isKeptByHost = (draft: StoredCommentDraft): boolean => draft.mark?.ids.length === 0;
+
 /** Two drafts of one box in one: the later writing of the two when one was made from the other, else the words of both. */
 export function joinDrafts(first: StoredCommentDraft | undefined, then: StoredCommentDraft | undefined): StoredCommentDraft {
   if (!first || !then) return first ?? then ?? { text: '', images: [] };
-  if (isOver(first.mark, then.mark)) return first;
-  if (isOver(then.mark, first.mark)) return then;
+  if (isKeptByHost(then) || isOver(first.mark, then.mark)) return first;
+  if (isKeptByHost(first) || isOver(then.mark, first.mark)) return then;
   const marks = first.mark || then.mark ? [first.mark ?? newDraftMark(), then.mark ?? newDraftMark()] : null;
   return {
     text: joinWords(first.text, then.text),
