@@ -10,7 +10,7 @@ import { createPortal } from 'react-dom';
 import type { AgentIconPlace } from '../agents/AgentIconDialog';
 import { AgentIconDialog } from '../agents/agentIconDialogLazy';
 import { useShownAgentFace } from '../agents/projectFace';
-import { AGENT_FACE_PICK } from '../../shared/inbox/coordinator-tot';
+import { AGENT_FACE_PICK, isCoordinatorEmoji, pickedEmoji } from '../../shared/inbox/coordinator-tot';
 import type { InboxThread } from '@plannotator/core/inbox-types';
 import type { InboxCoordinator } from '../../shared/inbox/coordinator-types';
 import { coordinatorPassState } from '../../shared/inbox/coordinator-fields';
@@ -21,6 +21,7 @@ import { coordinatorName, coordinatorOfChat, coordinatorWrites, useCoordinators 
 import { closeTotPickerOn, dropTotPicker, openTotPicker, useTotPicker, type TotPlace } from './totPick';
 import { useHoldPress } from '../holdPress';
 import { TotPicker } from './TotPicker';
+import { EmojiPicker } from '../components/EmojiPicker';
 import { usePhone } from '../phone';
 import { RexMark, useRexMarkOf } from '../agents/rexMark';
 import { chatAgentHost, chatFaceOf, StillFace, useChatAgent, useCoordinatorTot } from './CoordinatorStillFace';
@@ -41,13 +42,17 @@ export function CoordinatorFace({ chat, host, name, size, checking = false, turn
   const face = useRef<HTMLSpanElement>(null);
   const picking = useTotPicker(chat, place);
   useEffect(() => (picking ? () => dropTotPicker(picking) : undefined), [picking]);
-  const touch = usePhone() || (typeof matchMedia === 'function' && matchMedia('(pointer: coarse)').matches);
+  const phone = usePhone();
+  const touch = phone || (typeof matchMedia === 'function' && matchMedia('(pointer: coarse)').matches);
   const faceOf = chatFaceOf(agent, coordinator);
   const tot = useCoordinatorTot(chat, coordinator, faceOf, host);
   // "Your own…" and "Sets" open the agents' icon dialog; an icon kept there is the one the coordinator shows.
   const [icons, setIcons] = useState<AgentIconPlace | null>(null);
+  // "Emoji" opens the reactions' emoji picker in the Tot picker's place. Focus then goes back where the Tot picker's would.
+  const [emojis, setEmojis] = useState(false);
+  const emojiBack = useRef<HTMLElement | null>(null);
   const shownFace = useShownAgentFace(faceOf?.id ?? null);
-  const picker = picking && coordinator && face.current ? <TotPicker coordinator={coordinator} name={name} anchor={face.current} shown={tot} agent={faceOf} host={host} onIcons={setIcons} touch={touch} finger={picking.finger} /> : null;
+  const picker = picking && coordinator && face.current ? <TotPicker coordinator={coordinator} name={name} anchor={face.current} shown={tot} agent={faceOf} host={host} onIcons={setIcons} onEmoji={(back) => { emojiBack.current = back; setEmojis(true); }} touch={touch} finger={picking.finger} /> : null;
   // Portaled out of the entry's or header's button; React still hands its events up the tree, so they stop here.
   const stop = (e: { stopPropagation: () => void }) => e.stopPropagation();
   const dialog = icons && faceOf && coordinator && face.current ? createPortal(
@@ -58,11 +63,30 @@ export function CoordinatorFace({ chat, host, name, size, checking = false, turn
     </span>,
     face.current.closest<HTMLElement>('.pn-inbox') ?? document.body,
   ) : null;
+  const emojiPicker = coordinator && place ? (
+    <span style={{ position: 'absolute' }} onClick={stop} onPointerDown={stop} onKeyDown={stop}>
+      <EmojiPicker
+        open={emojis}
+        onOpenChange={setEmojis}
+        anchor={face}
+        container={face.current?.closest<HTMLElement>('.pn-inbox')}
+        returnTo={() => (emojiBack.current?.isConnected ? emojiBack.current : false)}
+        phone={phone}
+        label={`Emoji for ${name}`}
+        idle="Pick one as its icon"
+        says={(row) => `Use ${row[0]} as its icon`}
+        onPick={([emoji]) => {
+          setEmojis(false);
+          if (isCoordinatorEmoji(emoji) && emoji !== coordinator.tot) void coordinatorWrites.tot(coordinator.id, emoji).catch(() => {});
+        }}
+      />
+    </span>
+  ) : null;
   const badge = agentPlaceOf(agent);
   const state = mark && !working ? <RexMark mark={mark} seed={agent?.id ?? chat} size={30} /> : null;
   return (
     <span ref={face} className="ib-co-face" data-size={size} data-co-face={agent?.id ?? ''} data-co-tot={tot ?? undefined} data-checking={checking ? '' : undefined}>
-      {tot ? <TotRig key={chat} tot={tot} calm signal={totMood(agent, turn, { prompt, open: asking })} /> : <StillFace agent={faceOf} host={host} />}
+      {tot ? <TotRig key={chat} tot={tot} calm signal={totMood(agent, turn, { prompt, open: asking })} /> : <StillFace agent={faceOf} host={host} emoji={pickedEmoji(coordinator)} />}
       {(checking || working) && (
         <svg ref={watchRing} className="ib-co-arc" viewBox="0 0 100 100" {...(working ? { role: 'img', 'aria-label': 'Working', 'data-co-working': '' } : { 'aria-hidden': true })}>
           {working && <circle className="ib-co-arc-track" cx="50" cy="50" r="47" />}
@@ -72,6 +96,7 @@ export function CoordinatorFace({ chat, host, name, size, checking = false, turn
       <AgentPlaceBadge place={badge}>{state}</AgentPlaceBadge>
       {picker}
       {dialog}
+      {emojiPicker}
     </span>
   );
 }

@@ -270,6 +270,9 @@
    agent's own mark rides on the corner from 20 px up: a container query on the tile, so a 16 px mark is the tile
    alone. The badge is a disc on the page colour with a thin ring of it, so it reads on any tile hue. */
 .ib-mk.ib-pf { position: relative; container-type: size; background: none; }
+/* An emoji picked as a coordinator's face (coordinator/CoordinatorStillFace.tsx `StillFace`), sized to the mark's box. */
+.ib-mk.ib-co-emoji { position: relative; container-type: size; background: none; line-height: 1; }
+.ib-mk.ib-co-emoji > [aria-hidden] { font-size: 82cqw; }
 /* Under 20 px one letter (the first), at the one-letter size: two would be 7 px on a 16 px tile. Two from 20 px up. */
 .ib-mk.ib-pf > .ib-pf-t { width: 100%; height: 100%; border-radius: 28%; font-size: 54cqw; letter-spacing: -0.03em; }
 .ib-mk.ib-pf > .ib-pf-t .ib-lm-2 { display: none; }

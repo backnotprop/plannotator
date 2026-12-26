@@ -4,6 +4,7 @@
  * chat's one Send sends it. Left alone, the defaults hold and the next Send settles it.
  */
 import { useLayoutEffect, useRef, useState } from 'react';
+import { pickedEmoji } from '../../shared/inbox/coordinator-tot';
 import type { InboxCoordinator } from '../../shared/inbox/coordinator-types';
 import { useCloudAgentsOn } from '../cloud/cloudAgentsOn';
 import { CoordinatorWelcome, type FirstGoal } from './CoordinatorWelcome';
@@ -58,7 +59,7 @@ export function WelcomeMessage({ coordinator, host, name, goal }: { coordinator:
         <div className="ib-body">
           <CoordinatorWelcome
             machine={coordinator.machine} computers={computers} tot={tot ?? undefined}
-            mark={tot ? undefined : <span className="ib-wc-mark"><StillFace agent={agent} host={host} big /></span>}
+            mark={tot ? undefined : <span className="ib-wc-mark"><StillFace agent={agent} host={host} big emoji={pickedEmoji(coordinator)} /></span>}
             value={value} onChange={(next) => keep({ before, value: next })} error={error}
             goal={goal} settled={!open} onEdit={() => setChanging(true)}
           />

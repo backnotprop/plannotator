@@ -423,6 +423,15 @@ test("3. From Studio's window, Laptop's chat sends from the right, and its Tot i
   await expect.poll(kept, { timeout: 20_000 }).toBe('codex');
   // Its agent's icons, from the same picker, though Laptop's list carries no agent for this chat: both saves go to
   // Laptop, and the icon shows in Studio's sidebar and header and in Laptop's own window, after a reload too.
+  // An emoji from Studio's window is kept on Laptop's record too.
+  await page.locator(`[data-coordinator-nav="${coordinator}"]`).hover();
+  await more.click();
+  await page.getByRole('menuitem', { name: 'Change Tot' }).click();
+  await picker.getByRole('radio', { name: 'Emoji' }).click();
+  await page.getByRole('combobox', { name: 'Search emoji' }).fill('rocket');
+  await page.getByRole('option', { name: 'rocket', exact: true }).click();
+  await expect.poll(kept, { timeout: 20_000 }).toBe('🚀');
+  await expect(page.locator(`[data-coordinator-nav="${coordinator}"] [data-co-emoji="🚀"]`)).toBeVisible();
   await page.locator(`[data-coordinator-nav="${coordinator}"]`).hover();
   await more.click();
   await page.getByRole('menuitem', { name: 'Change Tot' }).click();

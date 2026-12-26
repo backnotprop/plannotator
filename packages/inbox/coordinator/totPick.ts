@@ -35,11 +35,17 @@ export const pressedByFinger = (event: { detail: number; nativeEvent: Event }): 
   event.detail !== 0 && ((event.nativeEvent as PointerEvent).pointerType === 'touch' || isTouchScreen());
 
 export function closeTotPicker(): void {
-  if (!request) return;
-  const back = request.back;
+  const back = takeTotPicker();
+  if (back?.isConnected) requestAnimationFrame(() => back.focus({ preventScroll: true }));
+}
+
+/** Closes it for a picker that opens in its place, which returns the focus to the element answered. */
+export function takeTotPicker(): HTMLElement | null {
+  if (!request) return null;
+  const { back } = request;
   request = null;
   tell();
-  if (back?.isConnected) requestAnimationFrame(() => back.focus({ preventScroll: true }));
+  return back;
 }
 
 /** The face a picker was open on is gone (its chat was left): so is the request, and focus stays where the person went. */

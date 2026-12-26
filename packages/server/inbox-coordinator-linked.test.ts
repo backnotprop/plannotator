@@ -1294,6 +1294,8 @@ describe("a coordinator's agents on a linked computer", () => {
         const set =(call: Json, session = who) => run({ verb: "set", of: id, ...call }, session);
         expect((await set({ name: `${name}, renamed`, looks_after: [there.project.id, `${here.project.id} on ${here.name}`], starts_with: "codex", instructions: "Ask before a release.", tot: "codex", cloud: ["none"] })).error).toBeUndefined();
         expect(await record()).toMatchObject({ name: `${name}, renamed`, tot: "codex", instructions: { text: "Ask before a release." }, settings: { starts_with: "codex", looks_after: [there.project.id], linked: [{ machine: here.id, project: here.project.id, computer: here.name }], cloud: { providers: [] } } });
+        expect((await set({ tot: "🚀" })).error).toBeUndefined();
+        expect(await record()).toMatchObject({ tot: "🚀" });
         expect((await chat())[0]!.thread_name).toBe(`${name}, renamed`);
         // Only what is named changes, and a refused change changes nothing. The projects it could open stay open to it.
         expect((await set({ looks_after: ["all"], starts_with: "any" })).error).toBeUndefined();

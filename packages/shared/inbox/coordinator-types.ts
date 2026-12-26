@@ -342,7 +342,7 @@ export interface InboxCoordinator {
   thread_id: string;
   /** The person's name for it; null reads as the chat's thread name. */
   name: string | null;
-  /** The Tot the person picked for its face, or `agent`: its agent's own icon (coordinator-tot.ts). Absent: follow its agent, falling back to the chat's id. */
+  /** The Tot the person picked for its face, `agent`: its agent's own icon, or an emoji (coordinator-tot.ts). Absent: follow its agent, falling back to the chat's id. */
   tot?: CoordinatorFacePick;
   managed: InboxCoordinatorThread[];
   /** Only in the Inbox's answer to a window: every `passed_up` item carries its `now`, and the permission prompts are there. Absent from an older linked computer. */

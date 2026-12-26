@@ -191,7 +191,7 @@ export function createCoordinatorManage(deps: CoordinatorManageDeps) {
   const set = async (ask: CoordinatorManageAsk, c: InboxCoordinator): Promise<{ c: InboxCoordinator; did: string }> => {
     // Everything that can be refused is, before anything is saved.
     const tot = ask.tot?.trim().toLowerCase();
-    if (tot !== undefined && tot !== "auto" && !isCoordinatorFacePick(tot)) throw bad("tot", `auto, ${AGENT_FACE_PICK} (its agent's own icon), or one of ${COORDINATOR_TOTS.join(", ")}.`);
+    if (tot !== undefined && tot !== "auto" && !isCoordinatorFacePick(tot)) throw bad("tot", `auto, ${AGENT_FACE_PICK} (its agent's own icon), one emoji, or one of ${COORDINATOR_TOTS.join(", ")}.`);
     if (ask.name !== undefined && !ask.name.trim()) throw bad("name", "its new name.");
     const settings = await settingsOf(ask, c);
     const instructions = ask.instructions === undefined ? undefined : ask.instructions.trim() || null;

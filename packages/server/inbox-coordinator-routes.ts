@@ -19,7 +19,7 @@
  * - `POST /api/inbox/coordinators/:id/files` `{ add?: upl ids, remove?: att ids }`: its Context files. An upload is copied into
  *   the Inbox's data (`coordinator-files/<id>/<att>/<name>`), so it is read whatever the coordinator's project; then it is told.
  * - `GET /api/inbox/coordinators/:id/files/:att`: that file's bytes, for the window (a page or drawing sandboxed, never run).
- * - `POST /api/inbox/coordinators/:id/tot` `{ tot: <crew key> | "agent" | null }`: the Tot its face shows (coordinator-tot.ts), `agent` its agent's own icon; null: the automatic one.
+ * - `POST /api/inbox/coordinators/:id/tot` `{ tot: <crew key> | "agent" | <emoji> | null }`: the Tot its face shows (coordinator-tot.ts), `agent` its agent's own icon; null: the automatic one.
  * - `POST /api/inbox/coordinators/:id/hide` `{ thread_id | ask | part, hidden }`: the person hides a thread or a goal in
  *   its panel, or folds a part of it (`part: "artifacts"`), or shows it again (their view only).
  * - `POST /api/inbox/coordinators/:id/clear` `{ lines: string[] }`: summary lines the person cleared (1 to 8; "Clear"
@@ -380,7 +380,7 @@ export function createInboxCoordinatorRoutes(options: InboxCoordinatorRoutesOpti
       return options.coordinators.get(id)!;
     }
     if (action === "tot") {
-      if (body.tot !== null && !isCoordinatorFacePick(body.tot)) throw new InboxError("validation_error", "tot: one of the crew's names, agent for its agent's own icon, or null for the automatic one.", { field: "tot" });
+      if (body.tot !== null && !isCoordinatorFacePick(body.tot)) throw new InboxError("validation_error", "tot: one of the crew's names, agent for its agent's own icon, one emoji, or null for the automatic one.", { field: "tot" });
       return options.coordinators.setTot(id, body.tot);
     }
     if (action === "clear") return options.coordinators.clearLines(id, clearLinesOf(body.lines));

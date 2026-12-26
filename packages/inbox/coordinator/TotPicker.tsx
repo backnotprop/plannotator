@@ -2,7 +2,7 @@
 import { Popover } from '@base-ui/react/popover';
 import { useRef, useState, type KeyboardEvent } from 'react';
 import { inboxMarkFaceHost, isInboxMarkFace } from '@plannotator/core/inbox-types';
-import { AGENT_FACE_PICK, AGENT_TOTS, ORIGINAL_TOTS, type CoordinatorTot } from '../../shared/inbox/coordinator-tot';
+import { AGENT_FACE_PICK, AGENT_TOTS, ORIGINAL_TOTS, pickedEmoji, type CoordinatorTot } from '../../shared/inbox/coordinator-tot';
 import type { InboxCoordinator } from '../../shared/inbox/coordinator-types';
 import { Tip } from '../components/Tip';
 import { keepAgentFace, machineKeepsFaces, useAgentTakesTiles } from '../agents/agentFaces';
@@ -12,21 +12,22 @@ import { FanFace, fanChoiceLabel, fanChoiceOf, fanKinds, OWN_CHOICE, SETS_CHOICE
 import { keptAgentFace, useAgentProjectTile, useProjectDefault, useShownAgentFace } from '../agents/projectFace';
 import type { ChatFace } from './CoordinatorStillFace';
 import { coordinatorWrites } from './coordinatorStore';
-import { closeTotPicker } from './totPick';
+import { closeTotPicker, takeTotPicker } from './totPick';
 import { TotRig } from './TotRig';
 import { TOT_ART, TOT_NAMES } from './totman';
 
-type Choice = { kind: 'face'; f: FanChoice } | { kind: 'tot'; tot: CoordinatorTot };
-const keyOf = (c: Choice) => (c.kind === 'tot' ? `tot:${c.tot}` : `face:${c.f}`);
+type Choice = { kind: 'face'; f: FanChoice } | { kind: 'emoji' } | { kind: 'tot'; tot: CoordinatorTot };
+const EMOJI: Choice = { kind: 'emoji' };
+const keyOf = (c: Choice) => (c.kind === 'tot' ? `tot:${c.tot}` : c.kind === 'emoji' ? 'emoji' : `face:${c.f}`);
 const tots = (list: readonly CoordinatorTot[]): Choice[] => list.map((tot) => ({ kind: 'tot', tot }));
 
 /**
  * The face picker's groups, in order: its agent's icons (the kinds, then the Glass colours, as the agents' face picker
- * lays them), then the Tots. `own`: "Your own…" (not for a linked computer's coordinator: the picture stays here).
+ * lays them) with Emoji beside the other custom ones, then the Tots. `own`: "Your own…" (not for a linked computer's coordinator: the picture stays here). Without its agent only Emoji is there: it is kept on the coordinator.
  */
 export function totPickerGroups(own: boolean, project: boolean, agent: boolean): { label: string; grids: Choice[][] }[] {
   return [
-    ...(agent ? [{ label: 'Icons', grids: [fanKinds(own, project).map((f): Choice => ({ kind: 'face', f })), GLASS_FACES.map((f): Choice => ({ kind: 'face', f }))] }] : []),
+    { label: 'Icons', grids: agent ? [[...fanKinds(own, project).map((f): Choice => ({ kind: 'face', f })), EMOJI], GLASS_FACES.map((f): Choice => ({ kind: 'face', f }))] : [[EMOJI]] },
     { label: 'Agents', grids: [tots(AGENT_TOTS)] },
     { label: 'Originals', grids: [tots(ORIGINAL_TOTS)] },
   ];
@@ -35,9 +36,9 @@ export function totPickerGroups(own: boolean, project: boolean, agent: boolean):
 /**
  * `shown`: the Tot its face draws now, null while the agent's own icon shows. `agent`: the chat's agent, whose icon the
  * first group sets (agentFaces.ts, sent to the computer it runs on). `onIcons`: "Your own…" or "Sets" opens the agents'
- * icon dialog. `touch`: a finger's sizes. `finger`: a finger opened it.
+ * icon dialog. `onEmoji`: "Emoji" opens the emoji picker in its place, which returns the focus to `back`. `touch`: a finger's sizes. `finger`: a finger opened it.
  */
-export function TotPicker({ coordinator, name, anchor, shown, agent, host, onIcons, touch, finger }: { coordinator: InboxCoordinator; name: string; anchor: HTMLElement; shown: CoordinatorTot | null; agent: ChatFace | null; host: string | null; onIcons: (place: 'own' | 'sets') => void; touch: boolean; finger: boolean }) {
+export function TotPicker({ coordinator, name, anchor, shown, agent, host, onIcons, onEmoji, touch, finger }: { coordinator: InboxCoordinator; name: string; anchor: HTMLElement; shown: CoordinatorTot | null; agent: ChatFace | null; host: string | null; onIcons: (place: 'own' | 'sets') => void; onEmoji: (back: HTMLElement | null) => void; touch: boolean; finger: boolean }) {
   const id = agent?.id ?? null;
   const agentFace = useShownAgentFace(id);
   const projectDefault = useProjectDefault(id);
@@ -49,12 +50,14 @@ export function TotPicker({ coordinator, name, anchor, shown, agent, host, onIco
   const flat = groups.flatMap((g) => g.grids.flat());
   const drawn = agentFace === 'project' && !project ? 'agent' : agentFace;
   const markHost = isInboxMarkFace(drawn) ? inboxMarkFaceHost(drawn) : (agent?.host ?? host);
-  const checked = (c: Choice) => (c.kind === 'tot' ? c.tot === shown : !shown && fanChoiceOf(drawn) === c.f);
+  const emoji = pickedEmoji(coordinator);
+  const checked = (c: Choice) => (c.kind === 'tot' ? c.tot === shown : c.kind === 'emoji' ? !!emoji : !shown && !emoji && fanChoiceOf(drawn) === c.f);
   // Where Tab and the first focus land: the one shown, else the first.
   const entry = Math.max(0, flat.findIndex(checked));
   const [active, setActive] = useState<CoordinatorTot | null>(null);
   const items = useRef<(HTMLButtonElement | null)[]>([]);
   const choose = (c: Choice) => {
+    if (c.kind === 'emoji') return onEmoji(takeTotPicker());
     closeTotPicker();
     if (c.kind === 'tot') {
       // Only a pick already kept is nothing to save: the automatic one, chosen, is kept from here on.
@@ -72,7 +75,7 @@ export function TotPicker({ coordinator, name, anchor, shown, agent, host, onIco
     const last = flat.length - 1;
     // Each grid starts a fresh row. Clamp to the last icon of a short row.
     const vertical = (step: number) => {
-      const columns = Number(getComputedStyle(event.currentTarget).getPropertyValue('--tot-columns')) || 6;
+      const columns = Number(getComputedStyle(event.currentTarget).getPropertyValue('--tot-columns')) || 7;
       const rows: number[][] = [];
       let index = 0;
       for (const grid of groups.flatMap((g) => g.grids)) {
@@ -90,7 +93,7 @@ export function TotPicker({ coordinator, name, anchor, shown, agent, host, onIco
     event.preventDefault();
     items.current[Math.min(last, Math.max(0, to))]?.focus();
   };
-  const label = (c: Choice) => (c.kind === 'tot' ? TOT_NAMES[c.tot] : fanChoiceLabel(c.f, markHost));
+  const label = (c: Choice) => (c.kind === 'tot' ? TOT_NAMES[c.tot] : c.kind === 'emoji' ? 'Emoji' : fanChoiceLabel(c.f, markHost));
   return (
     <Popover.Root
       open
@@ -138,6 +141,7 @@ export function TotPicker({ coordinator, name, anchor, shown, agent, host, onIco
                               tabIndex={at === entry ? 0 : -1}
                               className="ib-totpick-one"
                               data-tot={tot ?? undefined}
+                              data-emoji-choice={c.kind === 'emoji' ? '' : undefined}
                               data-face-choice={c.kind === 'face' ? c.f : undefined}
                               onPointerEnter={tot ? () => setActive(tot) : undefined}
                               onPointerDown={tot ? () => setActive(tot) : undefined}
@@ -149,6 +153,15 @@ export function TotPicker({ coordinator, name, anchor, shown, agent, host, onIco
                             >
                               {c.kind === 'face' ? (
                                 <FanFace f={c.f} host={markHost} agent={id ?? undefined} face={drawn} sources={sources} />
+                              ) : c.kind === 'emoji' ? (
+                                <span className="ib-totpick-emoji" aria-hidden="true">
+                                  {emoji ?? (
+                                    <svg viewBox="0 0 24 24">
+                                      <circle cx="12" cy="12" r="10" />
+                                      <path d="M8 14.5c1 1.4 2.4 2.1 4 2.1s3-.7 4-2.1M9 9.2v.8M15 9.2v.8" />
+                                    </svg>
+                                  )}
+                                </span>
                               ) : active === c.tot ? (
                                 <TotRig tot={c.tot} preview />
                               ) : (
