@@ -217,7 +217,10 @@ describe("a session on a linked computer: turned off, and a reply its Claude Cod
   test("a reply in the running turn on the other computer: the thread's computer is told, unless it is too old to keep that; the plugin hears which", async () => {
     const dataStudio = dataDir("studio-turn");
     let studio = await start(dataStudio);
-    const laptop = await start(dataDir("laptop-turn"));
+    const { port } = studio;
+    const dataLaptop = dataDir("laptop-turn");
+    let laptop = await start(dataLaptop);
+    let silent: ReturnType<typeof Bun.serve> | null = null;
     const marks = INBOX_LINKED_MARKS as unknown as string[];
     const was = [...marks];
     try {
@@ -266,8 +269,24 @@ describe("a session on a linked computer: turned off, and a reply its Claude Cod
       studio = await start(dataStudio);
       expect(handed(told.id)).toBe(true);
       expect(await takeBack(told.id)).toBe(409);
+
+      // Laptop's Inbox restarts too, and Studio does not answer it yet: not known, asked again; then nobody could be told.
+      studio.stop();
+      laptop.stop();
+      silent = Bun.serve({ port, hostname: "127.0.0.1", idleTimeout: 0, fetch: () => new Promise<Response>(() => {}) });
+      laptop = await start(dataLaptop);
+      const again = () => bridge(laptop, INBOX_BRIDGE_EVENT_PATH, { session: "ses_turn", host: "claude-code", type: "into_turn", id: told.id });
+      expect((await again()).status).toBe(503);
+      let answer: Json | null = null;
+      await waitFor("an answer once the first try ended", async () => {
+        const response = await again();
+        if (response.ok) answer = (await response.json()) as Json;
+        return response.ok;
+      }, 45_000);
+      expect(answer).toEqual({ ok: true, handed: false });
     } finally {
       marks.splice(0, marks.length, ...was);
+      silent?.stop(true);
       studio.stop();
       laptop.stop();
     }

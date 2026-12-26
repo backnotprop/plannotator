@@ -6805,6 +6805,8 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
       live.steerDone(session);
       const item = store.message(body.id);
       if (item) store.handover.hand(item, acting, host);
+      // Asked again by the plugin until the first try to reach that computer ended (this Inbox just started).
+      else if (farWakes.find(body.id).some((far) => far.session === session && !far.delivered_at && (!machines || machines.notReadYet(far.machine)))) return json({ error: "Not known yet." }, 503);
       return json({ ok: true, handed: !!item || tellFarInTurn(body.id, true) });
     }
     if (body.type !== "delivered" || typeof body.id !== "string") {

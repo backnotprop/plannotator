@@ -2289,6 +2289,8 @@ export function createInboxMachines(context: InboxMachinesContext) {
     linkedIds: (): string[] => links.list().map((link) => link.id),
     /** Whether that computer's list, as last read, says it takes `mark`. */
     takes: (machine: string, mark: InboxLinkedMark): boolean => inboxMarksHave(peers.get(machine)?.list?.marks, mark),
+    /** Its list was not read yet, and the first try to reach it is still going: what it takes is not known. */
+    notReadYet: (machine: string): boolean => peers.get(machine)?.state === "connecting" && !peers.get(machine)?.list,
     machinesView,
     /** Another set of windows is open: the launches they show are told (inbox-machine-run-steps.ts). */
     windowsChanged: () => runStepWatch.windowsChanged(),
