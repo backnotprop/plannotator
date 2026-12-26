@@ -17,6 +17,7 @@ export interface T3ReachableEntry {
 
 export type T3ReachableStore = Pick<
   InboxStore,
+  | "sessionMachine"
   | "subscribe"
   | "agentSessionsOfHost"
   | "lastThreadsBySession"
@@ -178,6 +179,9 @@ export function t3Reachable(
     return entries;
   };
 
+  // A linked computer's T3 thread is that computer's: listed here as our own, what it writes back is refused.
+  const livesHere = (session: string) => (store.sessionMachine(session) ?? "here") === "here";
+
   const unsubscribe = store.subscribe((line: InboxLine) => {
     if (line.kind !== "message") return;
     const { author, thread_id, project_id } = line.record;
@@ -186,7 +190,7 @@ export function t3Reachable(
     if (subscribedLaunches !== store.launchesVersion()) rebuildLaunches();
 
     if (isAgentAuthor(author)) {
-      if (author.host === INBOX_T3_HOST && isT3ThreadId(author.session)) {
+      if (author.host === INBOX_T3_HOST && isT3ThreadId(author.session) && livesHere(author.session)) {
         const root = store.project(project_id)?.root;
         if (root) {
           if (syncedReloads !== -1) directThreadsBySession.set(author.session, { threadId: thread_id, root });
@@ -213,13 +217,13 @@ export function t3Reachable(
     const cutoff = inboxAgentsEndedSince(now());
     const active = new Map<string, T3ReachableEntry>();
     for (const [session, entry] of sync()) {
-      if (entry.at >= cutoff) active.set(session, entry);
+      if (entry.at >= cutoff && livesHere(session)) active.set(session, entry);
     }
     return active;
   };
 
   const holds = (session: string): boolean => {
-    if (!isT3ThreadId(session)) return false;
+    if (!isT3ThreadId(session) || !livesHere(session)) return false;
     const entry = sync().get(session);
     if (!entry || entry.at < inboxAgentsEndedSince(now())) return false;
     return wake.status(session) === "alive";
