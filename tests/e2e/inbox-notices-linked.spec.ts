@@ -18,6 +18,7 @@ let near: SimAgent;
 const ask = (words: string) => `One call.\n\n:::question\n${words}\n\n- [ ] Yes\n- [ ] No\n:::`;
 type Counted = { rings: number; notices: string[] };
 
+/** The bell is four oscillators. */
 function count(): void {
   const seen = { oscillators: 0, notices: [] as string[], front: true };
   (window as any).__seen = seen;
@@ -52,7 +53,7 @@ function count(): void {
   Document.prototype.hasFocus = () => seen.front;
 }
 
-const seenBy = (page: Page): Promise<Counted> => page.evaluate(() => ({ rings: (window as any).__seen.oscillators > 0 ? 1 : 0, notices: [...(window as any).__seen.notices] }));
+const seenBy = (page: Page): Promise<Counted> => page.evaluate(() => ({ rings: (window as any).__seen.oscillators / 4, notices: [...(window as any).__seen.notices] }));
 const forget = (page: Page) => page.evaluate(() => Object.assign((window as any).__seen, { oscillators: 0, notices: [] }));
 const inFront = (page: Page, front: boolean) =>
   page.evaluate((front) => {
