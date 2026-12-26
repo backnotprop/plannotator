@@ -14,7 +14,7 @@
  * no Codex and no T3 run.
  */
 import { Database } from "bun:sqlite";
-import { afterEach, describe, expect, setDefaultTimeout, test } from "bun:test";
+import { afterEach, describe, expect, setDefaultTimeout, spyOn, test } from "bun:test";
 import { existsSync, mkdirSync, readdirSync, readFileSync, symlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import type { InboxAuthor, InboxMessage } from "@plannotator/core/inbox-types";
@@ -26,6 +26,8 @@ import { createFakeAgents, type FakeAgents } from "../../tests/helpers/fake-agen
 import { type FakeT3, makeFakeT3Home, startFakeT3 } from "../../tests/helpers/fake-t3";
 import { createAgentEnvironmentFor } from "./inbox-agents";
 import { codexQueueMessage, createInboxCodexWake, type InboxCodexWake } from "./inbox-codex-wake";
+import { farWakeStore } from "./inbox-far-host-wakes";
+import { createInboxFarWakes } from "./inbox-far-wakes";
 import { createT3Claims, createT3Local, t3ReadBackOf, t3SaidOf, t3StateHolds, t3ThreadOfCodexThread, type T3Local, type T3Route } from "./inbox-t3-local";
 import { createInboxT3Wake, createT3ModOwner, type InboxT3Wake } from "./inbox-t3-wake";
 
@@ -114,6 +116,34 @@ function world(options: { t3Home?: boolean; schema?: "0.1.9" | "unknown"; codexT
   const claimsIn = (folder: string) => (existsSync(join(store.dir, folder)) ? readdirSync(join(store.dir, folder)) : []);
   return { agents, t3, store, dataDir, environment, clock, routes, local, startCodex, startT3, grant, ask, reply, queues, textOf, sends, turnsOf, claimsIn };
 }
+
+test("a linked computer's reply missing from T3's state is looked for again by itself: nothing written here asks for it", async () => {
+  const w = world();
+  w.t3!.setState("busy");
+  const farWakes = createInboxFarWakes({ dataDir: w.dataDir });
+  const far = farWakeStore(w.store, farWakes, () => {});
+  const id = `msg_01JZ${"0".repeat(20)}02`;
+  const root = `msg_01JZ${"0".repeat(20)}01`;
+  farWakes.receive(
+    `ibx_01JZ${"0".repeat(20)}S1`,
+    { reply_id: id, thread_id: root, session: CLAUDE_T3, host: "t3", command: { type: "reply", id, thread_id: root, reply_to: root, subject: "Retry queue", body: "Go on.", url: "http://studio/" } },
+    () => "http://laptop/#thread",
+  );
+  const wake = createInboxT3Wake({ store: far.store, dataDir: w.dataDir, commandOf: (item, session) => far.commandOf(item, session)!, local: w.local(), now: () => w.clock.now, log: () => {} });
+  cleanup.push(() => wake.stop());
+  await wake.sweep();
+  expect(farWakes.find(id)[0]!.t3_wait).toBe("queued");
+  const db = new Database(join(w.t3!.dir, "userdata", "statev2.sqlite"));
+  db.query("UPDATE orchestration_v2_projection_messages SET thread_id = 'elsewhere' WHERE thread_id = ?").run(CLAUDE_T3);
+  db.query("INSERT INTO orchestration_v2_projection_messages (message_id, thread_id, role, streaming, created_at, updated_at, payload_json) VALUES ('typed-1', ?, 'user', 0, '', '', ?)").run(CLAUDE_T3, JSON.stringify({ role: "user", text: "Typed there." }));
+  db.close();
+  w.clock.now += 1_500;
+  const timers = spyOn(globalThis, "setTimeout");
+  cleanup.push(() => timers.mockRestore());
+  await wake.sweep();
+  expect(farWakes.find(id)[0]!.t3_wait).toBe("removed");
+  expect(timers.mock.calls.some(([, ms]) => ms! >= 5 * 60_000 && ms! < 5 * 60_000 + 1_000)).toBe(true);
+});
 
 const meta = (thread: string) => ({ threadId: thread, "x-codex-turn-metadata": { thread_id: thread, turn_trigger: "user", turn_started_at_unix_ms: Date.now() } });
 

@@ -7243,6 +7243,12 @@ export class InboxStore {
     return found?.machine ?? null;
   }
 
+  /** Whether every computer this store knows `session` on is one no longer linked. */
+  sessionComputerGone(session: string, linked: ReadonlySet<string>): boolean {
+    if ((this.sessionMachine(session) ?? "here") === "here") return false;
+    return ![...this.messageIndexes.sessionMachines.get(session)!.values()].some((machine) => linked.has(machine));
+  }
+
   /** Hand-offs still inside their Undo window (or that a stop interrupted). */
   handoffsPending(): number {
     return this.messageIndexes.handoffs.size;

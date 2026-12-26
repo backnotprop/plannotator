@@ -2655,8 +2655,12 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
   const farThreadIdOf = async (id: string): Promise<string> => (machines ? ((await farReplyDeps(machines, farWakes, store.dir).placeOf(id.trim()).catch(() => null))?.thread_id ?? id) : id);
   /** A session took a far wake: the thread's computer is told through the outbox (`machines` is made further down). */
   const tellFarDelivered = (far: FarWake, taker: string) => {
-    for (const session of far.asked_as ?? [taker]) void machines?.holdWrite(far.machine, FAR_DELIVERED_ROUTE, { idempotency_key: `far-delivered:${far.reply_id}:${session}`, reply_id: far.reply_id, id: far.command.id, session }, far.thread_id, 0);
+    for (const session of far.asked_as ?? [taker]) void machines?.holdWrite(far.machine, FAR_DELIVERED_ROUTE, { idempotency_key: `far-delivered:${far.reply_id}:${session}`, reply_id: far.reply_id, id: far.command.id, session }, far.thread_id, 0, { again: true });
   };
+  /** The computers linked now; null until the links are read. */
+  let linkedIds: ReadonlySet<string> | null = null;
+  const computerGone = (session: string) => linkedIds !== null && store.sessionComputerGone(session, linkedIds);
+  const t3ComputerGone = (session: string) => computerGone(session) && store.hostOfSession(session) === INBOX_T3_HOST;
 
   // Local spaces (docs/agent-guides/inbox-spaces.md): reads and writes only while experimental.spaces is on.
   const spaceStore = SpaceStore.open(dataDir);
@@ -6940,8 +6944,9 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
         messages: (threadId) => store.thread(threadId)?.messages ?? [],
       }),
     // A session tagged in from another computer (inbox-far-tags.ts).
-    farLive: (session) => farTags.lists(session),
-    farConnection: (session) => farTags.connectionOf(session),
+    // On a computer no longer linked, a T3 thread waits to come back: not ended, and not connected.
+    farLive: (session) => t3ComputerGone(session) || farTags.lists(session),
+    farConnection: (session) => (t3ComputerGone(session) ? null : farTags.connectionOf(session)),
     store,
     serverSession,
     // The root, and the linked worktree a session works in (the To list tells two alike sessions apart by it).
@@ -6963,7 +6968,7 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
     // A Codex thread has no connection that polls: it is there until Codex says its thread is gone.
     // A Qwen Code session too, until its registry record goes (inbox-qwen-wake.ts).
     // A Claude Code session in an Orca chat that Orca put to sleep: there while Orca has the chat (inbox-orca-chat-wake.ts).
-    wakeOnlyStatus: (session) => codexWake.status(session) ?? qwenWake.status(session) ?? t3Wake.status(session) ?? antigravityWake.status(session) ?? vibeWake.status(session) ?? antigravityStartedWake.status(session) ?? museStartedWake.status(session) ?? grokStartedWake.status(session) ?? acpTableStartedWake.status(session) ?? claudeBoatWake.status(session) ?? cloudWake.status(session) ?? orcaWake.status(session),
+    wakeOnlyStatus: (session) => codexWake.status(session) ?? qwenWake.status(session) ?? (t3ComputerGone(session) ? null : t3Wake.status(session)) ?? antigravityWake.status(session) ?? vibeWake.status(session) ?? antigravityStartedWake.status(session) ?? museStartedWake.status(session) ?? grokStartedWake.status(session) ?? acpTableStartedWake.status(session) ?? claudeBoatWake.status(session) ?? cloudWake.status(session) ?? orcaWake.status(session),
     // An agy CLI conversation stays listed while an agy has it open, or its hand-over stands and its agy runs, however long since its last call.
     // A Codex thread a reply reaches through its own queue, and a reachable T3 Code thread, too (inbox-codex-reachable.ts, inbox-t3-reachable.ts).
     wakeOnlyHeld: (session) => antigravityOpen.holds(session) || antigravityHandovers.holds(session) || codexReach.holds(session) || (t3Reach?.holds(session) ?? false),
@@ -7022,7 +7027,7 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
   const farHosts = farWakeStore(store, farWakes, tellFarDelivered, (far, session, wait) => {
     // Never as a delivery, which an older computer would take it for: it names no `reply_id`, and is refused there.
     void machines?.holdWrite(far.machine, FAR_DELIVERED_ROUTE, { idempotency_key: `far-waits:${far.reply_id}:${session}:${wait}:${Date.now()}`, message_id: far.reply_id, session, t3_wait: wait }, far.thread_id, 0);
-  });
+  }, computerGone);
   const wakeCommandOf = (item: InboxMessage, session: string) => {
     const far = farHosts.commandOf(item, session);
     return far ? asHandedNow(item, far, session) : replyCommand(item, false, session);
@@ -13787,8 +13792,13 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
       coordinatorOn: () => coordinatorOn(),
       coordinatorThreadsThere,
       onLinks: (linked, added) => {
+        linkedIds = linked;
         store.dropT3HeldAway(linked);
-        if (added) farWakes.tellT3Again(added);
+        if (added) {
+          farWakes.tellT3Again(added);
+          // Taken while the link was gone: that computer was never told.
+          for (const far of farWakes.takenOf(added)) tellFarDelivered(far, far.session);
+        } else for (const wake of [codexWake, antigravityWake, qwenWake]) void wake.sweep();
       },
       onDeliveries: ({ labels, sessions, agents, moved }) => tellDeliveries(labels, sessions, agents, null, { moved }),
       // As a compose draft saved here: the windows read their Drafts again.

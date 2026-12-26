@@ -288,6 +288,8 @@ test("T3 runs on both, closed on the agent's computer: this computer's T3 never 
 // Last: it unlinks the two.
 test("unlinked while T3 on the other computer holds a reply, or its tag: neither waits in T3 any more and it can be taken back; linked again, what T3 still holds is said again", async () => {
   const [here, there] = [studio, laptop];
+  // The oldest T3 holds: the one it starts first.
+  const ran = await heldIn(here, there, "Runs while unlinked.");
   const reply = await heldIn(here, there, "Before the unlink.");
   const kept = await heldIn(here, there, "Still held after.");
   const root = here.server.store.threadMessageIds(here.other)[0]!;
@@ -301,8 +303,15 @@ test("unlinked while T3 on the other computer holds a reply, or its tag: neither
   const back = await fromWindow(here, `/api/inbox/messages/${reply}/take-back`, {});
   expect(back.status, await back.clone().text()).toBe(200);
 
+  const line = async () => ((await getJson(here, `/api/inbox/threads/${here.other}/sessions?asker=${encodeURIComponent(there.thread)}`)).asker);
+  expect(await line()).toMatchObject({ live: true, connection: null });
+  there.t3.startQueued();
+  await Bun.sleep(4_000);
+  expect(here.server.store.message(ran)!.delivery ?? null).toBeNull();
+
   const offered = (await (await post(there, "/api/inbox/machines/offer", {})).json()) as Json;
   expect((await post(here, "/api/inbox/machines/link", { link: offered.link, address: at(there), back: at(here) })).status).toBe(201);
   await waitFor("held in T3, said again", () => here.server.store.message(kept)!.t3_queued === true);
   expect(here.server.store.message(reply)!.t3_queued ?? null).toBeNull();
+  await waitFor("delivered, said on linking again", () => !!here.server.store.message(ran)!.delivery);
 }, 90_000);

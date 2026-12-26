@@ -54,13 +54,15 @@ export interface FarWakeStore {
   commandOf: (item: InboxMessage, session: string) => InboxReplyCommand | null;
 }
 
-export function farWakeStore(store: InboxStore, farWakes: InboxFarWakes, delivered: (wake: FarWake, session: string) => void, waits?: (wake: FarWake, session: string, wait: InboxT3Held | null) => void): FarWakeStore {
+export function farWakeStore(store: InboxStore, farWakes: InboxFarWakes, delivered: (wake: FarWake, session: string) => void, waits?: (wake: FarWake, session: string, wait: InboxT3Held | null) => void, computerGone: (session: string) => boolean = () => false): FarWakeStore {
   /** The far wake of `id` for `session`, only when `id` is no message of this store. */
   const farOf = (id: string, session?: string): FarWake | null => {
     if (store.message(id)) return null;
     return farWakes.find(id).find((w) => session === undefined || w.session === session) ?? null;
   };
-  const livesHere = (session: string) => (store.sessionMachine(session) ?? "here") === "here";
+  // One whose computer is no longer linked may run here now, and no other computer wakes it: tried here. Not a T3
+  // thread, which T3 here would be asked for with no end.
+  const wokenHere = (session: string) => (store.sessionMachine(session) ?? "here") === "here" || (store.hostOfSession(session) !== INBOX_T3_HOST && computerGone(session));
   const waitingFor = (session: string) => farWakes.pendingFor(session).filter((w) => farWokenHere(w.session, w.host));
 
   const handover: InboxStore["handover"] = {
@@ -86,7 +88,7 @@ export function farWakeStore(store: InboxStore, farWakes: InboxFarWakes, deliver
     pendingRepliesFor: (sessions: ReadonlySet<string>, options?: { tags?: boolean }) => {
       const out = store.pendingRepliesFor(sessions, options);
       // A linked computer's agent: that computer wakes it. Tried from here, its reply could not be taken back.
-      for (const session of out.keys()) if (!livesHere(session)) out.delete(session);
+      for (const session of out.keys()) if (!wokenHere(session)) out.delete(session);
       if (options?.tags !== true) return out;
       for (const session of sessions) {
         const far = waitingFor(session).map(farWakeItem);
@@ -94,6 +96,7 @@ export function farWakeStore(store: InboxStore, farWakes: InboxFarWakes, deliver
       }
       return out;
     },
+    sessionMachine: (session: string, options?: { rootsHere?: boolean }) => (wokenHere(session) ? "here" : store.sessionMachine(session, options)),
     wakingSessionsOfHost: (host: string) => {
       const out = store.wakingSessionsOfHost(host);
       if (FAR_WOKEN_HOSTS.has(host)) for (const wake of farWakes.waiting()) if (wake.host === host) out.add(wake.session);
@@ -114,7 +117,7 @@ export function farWakeStore(store: InboxStore, farWakes: InboxFarWakes, deliver
     recordT3Wait: (id: string, wait: InboxT3Held | null, session: string) => {
       const far = farOf(id, session);
       // A linked computer's agent: that computer says what its reply waits on, never a wake here.
-      if (!far) return livesHere(session) ? store.recordT3Wait(id, wait, session) : null;
+      if (!far) return wokenHere(session) ? store.recordT3Wait(id, wait, session) : null;
       const changed = farWakes.recordT3Wait(session, id, wait);
       if (!changed) return null;
       for (const asked of changed.asked) waits?.(changed.wake, asked, wait);

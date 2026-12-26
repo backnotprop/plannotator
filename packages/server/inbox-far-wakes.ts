@@ -325,6 +325,9 @@ export function createInboxFarWakes(options: {
     }
   };
 
+  /** What a session here took of `machine`'s replies, not taken back before. */
+  const takenOf = (machine: string): FarWake[] => all().filter((w) => w.machine === machine && w.delivered_at && !w.withdrawn);
+
   /** Every session a wake waits for, with its host. */
   const waiting = (): FarWake[] => all().filter((w) => !w.delivered_at);
 
@@ -344,6 +347,7 @@ export function createInboxFarWakes(options: {
     recordCloudWake,
     recordT3Wait,
     tellT3Again,
+    takenOf,
     /** Called with the session a new wake waits for (a held poll answers at once). */
     onWake: (listener: (session: string) => void) => {
       listeners.add(listener);
