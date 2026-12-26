@@ -11824,6 +11824,11 @@ export class InboxStore {
     return out.sort((a, b) => a.seq - b.seq).map((entry) => entry.message);
   }
 
+  /** The threads with a message an agent may still be owed. */
+  threadsMaybeOwed(): Set<string> {
+    return new Set([...this.deliveryCandidates.values()].map((message) => message.thread_id));
+  }
+
   /**
    * `pendingReplies` for many sessions in one pass over possible deliveries (the
    * Codex wake, which delivers for every Codex thread itself): each session
