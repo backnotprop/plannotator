@@ -24,6 +24,7 @@ import type { InboxCloudWake } from "@plannotator/core/inbox-cloud";
 import { INBOX_SESSION_ID_PATTERN, isInboxId, type InboxT3Held } from "@plannotator/core/inbox-types";
 import type { InboxReplyCommand, InboxWakeContext, InboxWakeReplyingTo } from "@plannotator/shared/inbox/connection";
 import { InboxError } from "@plannotator/shared/inbox/schema";
+import { createInboxFarHolds } from "./inbox-far-holds";
 import { createInboxFarSessions } from "./inbox-far-sessions";
 import { OUTBOX_KEEP_NOTICE_MS } from "./inbox-outbox";
 
@@ -231,7 +232,7 @@ export function createInboxFarWakes(options: {
   const onItsWay = (wake: FarWake) => options.mayHaveGone?.(wake.command.id, takerOf(wake)) === "on_its_way";
 
   /** `POST far-wake` from `machine` (its token said so): kept once per reply and session. */
-  const receive = (machine: string, body: Record<string, unknown>, threadUrl: (threadId: string) => string): { kept: boolean; had?: true } => {
+  const receive = (machine: string, body: Record<string, unknown>, threadUrl: (threadId: string) => string): { kept: boolean; had?: true; by?: string } => {
     if (!MACHINE_ID.test(machine)) throw new InboxError("validation_error", "machine: an ibx_ id.");
     const { reply_id, thread_id, session, host: said } = body;
     if (!isInboxId("msg", reply_id) || !isInboxId("msg", thread_id)) throw new InboxError("validation_error", "reply_id and thread_id: message ids.", { field: "reply_id" });
@@ -242,15 +243,25 @@ export function createInboxFarWakes(options: {
     const known = wakes.get(key);
     // Taken back on the thread's computer before the session took it: it is not handed.
     if (body.withdrawn === true) {
-      if (known && !known.delivered_at && onItsWay(known)) {
-        if (!known.taken_back) save({ ...known, taken_back: true });
-        return { kept: false, had: true };
+      const holder = known && !known.delivered_at ? (holds.holder(asTaken(known)) ?? (onItsWay(known) ? { by: "handed" } : null)) : null;
+      if (known && holder) {
+        // Asked first (`ask`): it stays the agent's. Else it is taken back there already.
+        if (body.ask !== true && !known.taken_back) save({ ...known, taken_back: true });
+        return { kept: false, had: true, by: holder.by };
       }
       if (known && !known.delivered_at) save({ ...known, delivered_at: now().toISOString(), withdrawn: true });
       return { kept: false, ...(known?.delivered_at && !known.withdrawn ? { had: true as const } : {}) };
     }
     const command = farWakeCommand(body.command, { reply_id, thread_id }, threadUrl(thread_id));
     if (!command) throw new InboxError("validation_error", "command: a reply's wake.", { field: "command" });
+    // Not taken back there after all: its agent gets it again.
+    if (known && body.restores === true) {
+      if (!known.withdrawn && !known.taken_back) return { kept: false };
+      const { withdrawn, taken_back: _taken, ...wake } = known;
+      save({ ...wake, command, delivered_at: withdrawn ? null : known.delivered_at });
+      for (const listener of listeners) listener(takerOf(wakes.get(key)!));
+      return { kept: true };
+    }
     // The same wake again (a retried push) is kept once; a newer one before the session took it (Send now) replaces it.
     if (known && (known.delivered_at || body.replaces !== true)) return { kept: false };
     const wake: FarWake = { v: 1, machine, reply_id, thread_id, session, host, command, received_at: known?.received_at ?? now().toISOString(), ...(typeof body.written_at === "string" && Number.isFinite(Date.parse(body.written_at)) ? { written_at: body.written_at } : {}), delivered_at: null };
@@ -302,6 +313,8 @@ export function createInboxFarWakes(options: {
     return all().filter((w) => w.reply_id === reply);
   };
 
+  const holds = createInboxFarHolds({ dir, find, now: () => now().getTime() });
+
   /** A cloud agent's wake of `id` for `session` changed (inbox-cloud-wake.ts): kept on its far wake. */
   const recordCloudWake = (session: string, id: string, cloud: InboxCloudWake): FarWake | null => {
     const wake = [...wakes.values()].find((w) => w.reply_id === id.replace(/-stop$/, "") && w.session === session);
@@ -335,6 +348,7 @@ export function createInboxFarWakes(options: {
 
   return {
     receive,
+    holds,
     /** `session` wrote in a linked computer's thread, from `folder`. */
     noteWriter: sessions.note,
     writer: sessions.get,
