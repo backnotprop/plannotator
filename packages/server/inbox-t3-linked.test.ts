@@ -167,7 +167,7 @@ test("a reply in the other computer's thread that T3 holds behind its running tu
     const sent = await fromWindow(here, `/api/inbox/messages/${asked.id}/reply`, { idempotency_key: `q-${here.name}`, seen_through_seq: seen, words });
     expect(sent.status, await sent.clone().text()).toBe(200);
     const reply = ((await sent.json()) as Json).reply.id as string;
-    const read = async (m: Machine) => ((await getJson(m, m === here ? `/api/inbox/threads/${here.other}` : `/api/inbox/m/${here.id}/threads/${here.other}`)).messages as Json[]).find((one) => one.id === reply)!;
+    const read = async (m: Machine) => ((await getJson(m, m === here ? `/api/inbox/threads/${here.other}` : `/api/inbox/m/${here.id}/threads/${here.other}`)).thread.messages as Json[]).find((one) => one.id === reply)!;
     for (const m of [here, there]) await waitFor(`${m.name} says it waits in T3`, async () => (await read(m)).t3_queued === true);
     expect((await read(here)).delivery ?? null).toBeNull();
     expect(() => here.server.store.takeBack(reply)).toThrow("already has");

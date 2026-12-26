@@ -264,7 +264,10 @@ describe("a reply T3 holds behind the running turn", () => {
       const reply = w.store.sendReply(root.id, { words: "And the tax.", idempotency_key: "k1" }).reply!;
       await wake.sweep();
       expect(w.store.message(reply.id)).toMatchObject({ t3_queued: true });
+      // As read_thread records it: the read mark first.
+      w.store.markAgentChecked(root.thread_id, undefined, undefined, session);
       w.store.recordOwnRead(root.thread_id, session);
+      expect(w.store.message(reply.id)?.delivery ?? null).toBeNull();
       w.clock.now += 1_500;
       await wake.sweep();
       expect(w.store.message(reply.id)?.delivery?.state).toBe("delivered");
