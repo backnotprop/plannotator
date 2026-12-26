@@ -295,8 +295,8 @@ for (const first of ["render", "hash"] as const) {
 
 // Guards the batched identity capture (one `hash-object --stdin-paths` per
 // snapshot): unusual paths, symlinks and clean filters must still produce the
-// identity the displayed patch's index line names, and a path the line-based
-// protocol cannot carry must be left out rather than mis-hashed.
+// identity the displayed patch's index line names, also for a path the
+// line-based protocol cannot carry.
 test("worktree identities are hashed in one batch and match the displayed index lines", async () => {
   if (process.platform === "win32") return;
   writeFileSync(join(cwd, ".gitattributes"), "*.crlf text eol=crlf\n");
@@ -319,7 +319,7 @@ test("worktree identities are hashed in one batch and match the displayed index 
   // Same identity a plain `git hash-object` (filters applied) gives the file.
   const crlfId = git("hash-object", "line.crlf");
   expect(JSON.parse(ids["line.crlf"])[5]).toBe(crlfId);
-  expect(ids["new\nline.txt"]).toBeUndefined();
+  expect(JSON.parse(ids["new\nline.txt"])[5]).toBe(git("hash-object", "--", "new\nline.txt"));
   expect(result.patch).toContain("new\\nline.txt");
   expect(calls.filter(args => args.includes("--stdin-paths"))).toHaveLength(2); // tracked + untracked
   expect(calls.filter(args => args.includes("--stdin"))).toHaveLength(1); // the symlink

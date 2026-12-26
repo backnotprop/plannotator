@@ -1402,8 +1402,7 @@ const OBJECT_ID_RE = /^(?:[a-f0-9]{40}|[a-f0-9]{64})$/;
  * `--stdin-paths` reads one path per line and C-unquotes a line that starts
  * with a double quote, so a path with a line break, a carriage return (which
  * Git's line reader strips), or a leading quote cannot be passed through it
- * verbatim. Those files are simply left without an identity: they stay
- * reviewable, they just do not restore as viewed in a later session.
+ * verbatim. Those few are named as arguments instead.
  */
 function isStdinPathSafe(path: string): boolean {
   return !/[\n\r]/.test(path) && !path.startsWith('"');
@@ -1419,7 +1418,7 @@ function isUnhashedWorktreeEntry(entry: RawDiffEntry): boolean {
  * --stdin-paths` call (symlinks, which hash their link text rather than their
  * target, each take a `--stdin` call). Paths are root-relative with cwd at the
  * root, so clean filters and attributes resolve exactly as they do for the
- * diff. A file that is oversized, gone or unnameable on stdin has no entry.
+ * diff. A file that is oversized or gone has no entry.
  */
 async function hashWorktreeFiles(
   runtime: ReviewGitRuntime,
@@ -1428,31 +1427,34 @@ async function hashWorktreeFiles(
 ): Promise<Map<string, string>> {
   const hashes = new Map<string, string>();
   const infos = await Promise.all(paths.map((path) => getWorkingTreeFileInfo(runtime, root, path)));
-  const regular: string[] = [];
+  const onStdin: string[] = [];
+  const asArguments: string[] = [];
   const symlinks: { path: string; info: ReviewFileInfo }[] = [];
   paths.forEach((path, index) => {
     const info = infos[index];
     if (!info || info.size > MAX_REVIEW_FILE_CONTENT_BYTES) return;
     if (info.isSymbolicLink) symlinks.push({ path, info });
-    else if (isStdinPathSafe(path)) regular.push(path);
+    else (isStdinPathSafe(path) ? onStdin : asArguments).push(path);
   });
 
-  if (regular.length > 0) {
-    const result = await runtime.runGit(["hash-object", "--stdin-paths"], {
-      cwd: root,
-      stdin: `${regular.join("\n")}\n`,
-    });
+  const hashAll = async (batch: string[], args: string[], stdin?: string): Promise<void> => {
+    if (batch.length === 0) return;
+    const result = await runtime.runGit(["hash-object", ...args], { cwd: root, stdin });
     // One line per input path, in order. A path that vanished mid-snapshot
     // makes Git stop there: the lines it printed are still a correct prefix,
     // and every later file simply goes without a hash.
     const lines = result.stdout.split("\n");
-    regular.forEach((path, index) => {
+    batch.forEach((path, index) => {
       const line = lines[index]?.trim();
       if (line && OBJECT_ID_RE.test(line) && (result.exitCode === 0 || index < lines.length - 1)) {
         hashes.set(path, line);
       }
     });
-  }
+  };
+  await Promise.all([
+    hashAll(onStdin, ["--stdin-paths"], `${onStdin.join("\n")}\n`),
+    hashAll(asArguments, ["--", ...asArguments]),
+  ]);
   for (const { path, info } of symlinks) {
     const link = await runtime.readLink(info.path);
     if (link === null) continue;
