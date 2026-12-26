@@ -21,6 +21,8 @@ export interface InboxHandoverStore {
   /** This message is held now: a Board card it gave goes by that. */
   messageHeld(id: string): void;
   recipientOf(message: InboxMessage): { host: string | null; session: string } | null;
+  /** Whether the connection that claimed this message for `session` stopped and will never deliver it. */
+  abandoned?(id: string, session: string): boolean;
 }
 
 export interface InboxHandover {
@@ -104,18 +106,19 @@ export function createInboxHandover(store: InboxHandoverStore, now: () => number
       const out: string[] = [];
       for (const [id, list] of hands) {
         const message = store.message(id);
-        if (message && !message.delivery && !message.taken_back_at && list.some((h) => h.session === session && h.until === null)) out.push(id);
+        if (message && !delivered(id, session) && !message.taken_back_at && list.some((h) => h.session === session && h.until === null)) out.push(id);
       }
       return out;
     },
     holder(message) {
-      const standing = (hands.get(message.id) ?? []).filter((h) => live(message.id, h));
+      const gone = (session: string) => store.abandoned?.(message.id, session) === true;
+      const standing = (hands.get(message.id) ?? []).filter((h) => live(message.id, h) && (h.until === null || !gone(h.session)));
       if (standing.length > 0) hands.set(message.id, standing);
       else hands.delete(message.id);
       const held = (by: InboxHolder["by"], session: string): InboxHolder => ({ by, session: session || null, host: hostOf(message, session) });
       const kept = standing.find((h) => h.until === null);
       if (kept) return held("handed", kept.session);
-      for (const session of new Set([...recipients(message), ...(sessions.get(message.id) ?? [])])) if (claimed(message.id, session)) return held("handed", session);
+      for (const session of new Set([...recipients(message), ...(sessions.get(message.id) ?? [])])) if (claimed(message.id, session) && !gone(session)) return held("handed", session);
       return standing[0] ? held("handing", standing[0].session) : null;
     },
   };

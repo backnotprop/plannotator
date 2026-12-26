@@ -51,7 +51,7 @@ import type { InboxSessionReopen } from "@plannotator/core/inbox-session-reopen"
 import { createReloadHold } from "./inbox-reload-hold";
 import { createInboxContinuations, parseInboxContinues, parseInboxHandedOver } from "./inbox-continuations";
 import { createInboxFirstSeen, type InboxFirstSeen } from "./inbox-first-seen";
-import { inboxClaimAbandoned, inboxModClaimState } from "./inbox-stuck-delivery";
+import { inboxClaimAbandoned, inboxHeldInTurn, inboxModClaimState } from "./inbox-stuck-delivery";
 import type { InboxTurnWaits } from "./inbox-vibe-wake";
 import { parseEngine, parseLoadedPlugin, parseSessionFolder, runtimeOf, tagUpdateFix, type LoadedPlugin } from "./inbox-restart";
 
@@ -484,6 +484,8 @@ export const STALE_IDLE_MS = 5_000;
 
 export function createInboxLiveSessions(options: {
   store: InboxStore;
+  /** A linked computer said its session claimed the item and will never deliver it (inbox-far-tags.ts). */
+  farStuck?: (session: string, itemId: string) => boolean;
   serverSession: string;
   /** Its project's root; with `worktree` and `linked` (inbox-project-root.ts), the linked worktree it works in too. */
   resolveRoot: (path: string) => Promise<string | { root: string; worktree: string | null; linked?: true }>;
@@ -1184,7 +1186,10 @@ export function createInboxLiveSessions(options: {
    * delivered: packages/server/inbox-stuck-delivery.ts). It never goes to that session again; the person may move it.
    */
   const stuck = (session: string, itemId: string): boolean =>
+    options.farStuck?.(session, itemId) === true ||
     inboxClaimAbandoned(store.dir, itemId, session, { there: askerLive(session), startedAt: sessions.get(session)?.wakeStartedAt ?? null }, now());
+  /** Whether `session`'s Claude Code has item `itemId` in its turn: it runs it, though it may be too quiet to count as there. */
+  const heldInTurn = (session: string, itemId: string): boolean => inboxHeldInTurn(store.dir, itemId, session);
   /**
    * Whether Claude Code took item `itemId` for `session` and never ran it: Try again sends it there again. Its
    * conversation may have gone on under other ids: the claim of the session that answers for it now decides, else the
@@ -2030,6 +2035,7 @@ export function createInboxLiveSessions(options: {
     /** Every session id `session`'s conversation continues, nearest first. */
     continuesOf: continuations.lineOf,
     stuck,
+    heldInTurn,
     noTurn,
     inboxOff: (session: string): boolean => {
       const entry = standInOf(session)?.entry;
