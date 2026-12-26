@@ -56,7 +56,7 @@ async function nothingBroke(page: Page, errors: string[], what: string): Promise
   expect(root.text, `${what}: the window is blank (#root shows no text)`).toBeGreaterThan(0);
 }
 
-/** Hover line `n`'s number, press the + it shows: the comment box opens (through the Comment · Ask bar when it shows). */
+/** Hover line `n`'s number, press the + it shows: the comment box opens. */
 async function pressPlus(page: Page, errors: string[], n: number, kind: Kind, what: string): Promise<void> {
   const shell = shellOf(page);
   const number = lineNumber(shell, n, kind);
@@ -68,9 +68,6 @@ async function pressPlus(page: Page, errors: string[], n: number, kind: Kind, wh
   await expect(plus, `${what}: the + shows`).toBeVisible();
   await plus.click();
   const box = commentBox(page);
-  const chooser = page.locator('[data-selection-chooser]');
-  await expect(box.or(chooser).first(), `${what}: the + opened nothing`).toBeVisible({ timeout: 5_000 });
-  if (await chooser.isVisible()) await chooser.getByRole('button', { name: 'Comment' }).click();
   await expect(box, `${what}: the comment box opens`).toBeVisible();
   await nothingBroke(page, errors, what);
 }

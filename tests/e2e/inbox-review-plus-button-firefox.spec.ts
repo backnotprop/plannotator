@@ -8,7 +8,7 @@
  *  - the guide reader (a guide sent without review: the walkthrough opened from the thread);
  *  - the code review of a guide (a guide sent with review: its review card's button).
  *
- * Each press opens the comment box (through the Comment · Ask bar when it shows), a comment is typed and saved, and
+ * Each press opens the comment box, a comment is typed and saved, and
  * it shows on its line. What regresses if this fails: in Firefox a press on the + throws (any `pageerror` fails the
  * case), blanks the window, or leaves a part of it saying "This part didn't load" (ui's RegionBoundary,
  * `[data-region-failed]`) or "Couldn't load this view" (`[data-lazy-load-failed]`); or the comment never lands.
@@ -201,11 +201,7 @@ async function commentWithPlus(page: Page, n: number, kind: Kind, words: string)
   await expect(plus, `the + shows on ${kind} line ${n}`).toBeVisible();
   await plus.click();
   const box = page.locator('.review-toolbar');
-  const chooser = page.locator('[data-selection-chooser]');
-  // The Comment · Ask bar first where an agent can take a question; the comment box at once where not.
-  await expect(box.or(chooser).first(), `the + on ${kind} line ${n} opened nothing`).toBeVisible({ timeout: 5_000 });
-  if (await chooser.isVisible()) await chooser.getByRole('button', { name: 'Comment' }).click();
-  await expect(box).toBeVisible();
+  await expect(box, `the + on ${kind} line ${n} opened nothing`).toBeVisible({ timeout: 5_000 });
   await box.locator('textarea').first().fill(words);
   await box.locator('textarea').first().press('ControlOrMeta+Enter');
   await expect(box).toHaveCount(0);

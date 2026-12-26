@@ -58,10 +58,6 @@ async function addSuggestionOnLine(page: Page, side: 'old' | 'new') {
   expect(colBox).not.toBeNull();
 
   await page.mouse.click(colBox!.x, colBox!.y);
-  const selPop = page.locator('[data-selection-chooser] button:has-text("Comment")');
-  if (await selPop.isVisible({ timeout: 500 }).catch(() => false)) {
-    await selPop.click();
-  }
 
   const addSuggested = page.locator('[data-highlight-composer] button:has-text("Add suggested code")');
   await expect(addSuggested).toBeVisible();

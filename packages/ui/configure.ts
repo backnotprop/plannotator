@@ -245,10 +245,9 @@ export interface PlannotatorUIConfig {
    */
   touchSelectionAddressSwitch?: boolean;
   /**
-   * Mark the page's root while a part a theme.css or comments.css `:has()` on
-   * `html` or `body` keys on is there: `<body data-pn-popout>` while a popout
-   * dialog is open, `<html data-pn-selection-chooser>` while the diff's
-   * selection chooser shows (`utils/pageMarks`). For a host that rewrites
+   * Mark the page's root while a part a theme.css `:has()` on `html` or `body`
+   * keys on is there: `<body data-pn-popout>` while a popout dialog is open
+   * (`utils/pageMarks`). For a host that rewrites
    * those `:has()` selectors to the marks in its build: on a long page each
    * such `:has()` costs a style pass over the whole document on every DOM
    * change. Default: false, nothing is marked. The Plannotator Inbox passes

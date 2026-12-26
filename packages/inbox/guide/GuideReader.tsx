@@ -51,7 +51,7 @@ import { RegionBoundary } from '@plannotator/ui/components/RegionBoundary';
 import { parseDiffToFiles } from '@plannotator/guide-viewer/diffParser';
 import { engineLabel } from '@plannotator/guide-viewer/GuideViewer';
 import { AllFilesCodeView, type AllFilesCodeViewProps } from '@plannotator/review-editor/components/AllFilesCodeView';
-import type { DiffSelectionActions } from '@plannotator/review-editor/components/SelectionChooser';
+import type { DiffSelectionActions } from '@plannotator/review-editor/utils/diffSelectionActions';
 import { extractLinesFromPatch, isLineRangeInPatch } from '@plannotator/review-editor/utils/patchParser';
 import { useConfigValue } from '@plannotator/ui/config';
 import { useDiffFontFamily } from './useDiffFont';
@@ -108,7 +108,7 @@ export interface GuideDiffComments {
   ) => void;
   onSelectAnnotation: (id: string | null) => void;
   onDeleteAnnotation: (id: string) => void;
-  /** Choices before the comment box (Comment · Ask). Absent: the comment box opens at once. */
+  /** Ask inside the comment box selected lines open. Absent: no Ask there. */
   selectionActions?: DiffSelectionActions;
 }
 
