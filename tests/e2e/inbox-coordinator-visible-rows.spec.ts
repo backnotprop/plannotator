@@ -203,9 +203,6 @@ const topRow = (page: Page) => page.evaluate((sel) => {
 
 async function keepsReadingPlace(page: Page): Promise<void> {
   const { group, count } = await longest(page);
-  // In one jump from the top, past every drawn row, and at rest before and after.
-  await scrollTo(page, 0);
-  await page.waitForTimeout(300);
   await toMiddleOf(page, group);
   await page.waitForTimeout(400);
   const was = await topRow(page);
@@ -401,6 +398,21 @@ test('a phone: scroll, the drop-down, a step count and a point', async ({ browse
     await countsFollow(page);
     await pointsFarDown(page);
     await page.screenshot({ path: join(shots, 'after-phone-middle.png') });
+    expect(errors).toEqual([]);
+  } finally {
+    await context.close();
+  }
+});
+
+test('one jump far down a list just opened, past every drawn row: the reading place holds', async ({ browser, browserName }) => {
+  test.skip(before || browserName !== 'chromium', 'the chromium project only');
+  test.setTimeout(120_000);
+  const context = await browser.newContext({ viewport: { width: 1440, height: 900 } });
+  try {
+    const page = await openPanel(context, laptop);
+    await scrollTo(page, 0);
+    await page.waitForTimeout(300);
+    await keepsReadingPlace(page);
     expect(errors).toEqual([]);
   } finally {
     await context.close();
