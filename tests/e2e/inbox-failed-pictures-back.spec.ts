@@ -104,11 +104,11 @@ test('pictures that failed while their linked computer was away are shown once i
   await page.close();
 });
 
-const say = async (session: string, project: string, subject: string, body: string): Promise<string> => {
+const say = async (session: string, project: string, subject: string, body: string, attachments?: string[]): Promise<string> => {
   const res = await fetch(`${base(laptop)}/mcp`, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json', Accept: 'application/json, text/event-stream' },
-    body: JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'tools/call', params: { name: 'send_message', arguments: { project_path: project, agent_host: 'claude-code', agent_session: session, agent_name: 'Claude Code', subject, body } } }),
+    body: JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'tools/call', params: { name: 'send_message', arguments: { project_path: project, agent_host: 'claude-code', agent_session: session, agent_name: 'Claude Code', subject, body, ...(attachments ? { attachments } : {}) } } }),
   });
   const text = await res.text();
   return (JSON.parse(text.startsWith('{') ? text : text.split('\n').find((l) => l.startsWith('data: '))!.slice(6)) as { result: { structuredContent: { thread_id: string } } }).result.structuredContent.thread_id;
@@ -134,11 +134,11 @@ for (const place of ['message', 'viewer', 'side pane', 'Review'] as const) {
     if (place === 'Review') {
       const root = await say('ses-review', project, 'Coordinator', 'The clip is new.');
       await press(laptop, '/api/inbox/coordinators', { thread_id: root, name: 'Coordinator' });
-      await page.screenshot({ path: join(project, 'old.png') });
-      const worker = await say('ses-review-clip', project, 'The clip', 'Moved.\n\n![Before](old.png)\n\n![After](clip.webm)');
+      await page.screenshot({ path: join(project, 'before.png') });
+      copyFileSync(join(project, 'clip.webm'), join(project, 'after.webm'));
+      const worker = await say('ses-review-clip', project, 'The clip', 'Moved.', ['before.png', 'after.webm']);
       cli(laptop, 'coordinator', 'adopt', worker, '--session', 'ses-review');
-      // A film is copied after its message is sent.
-      await expect(() => void cli(laptop, 'coordinator', 'review', 'add', worker, '--why', 'The clip changed.', '--session', 'ses-review')).toPass({ timeout: 30_000 });
+      cli(laptop, 'coordinator', 'review', 'add', worker, '--why', 'The clip changed.', '--session', 'ses-review');
       sent.thread_id = root;
     }
     await page.goto(`${studio.url.split('#')[0]}#thread=${sent.thread_id}`);
