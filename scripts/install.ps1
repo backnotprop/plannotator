@@ -1501,7 +1501,7 @@ $opencodeAvailable = [bool](Get-Command opencode -ErrorAction SilentlyContinue) 
 $piAvailable = [bool](Get-Command pi -ErrorAction SilentlyContinue) -or [bool](Get-Command omp -ErrorAction SilentlyContinue)
 
 # ~/.agents/skills is read by Codex, Qwen Code, Pi, Oh My Pi, Gemini CLI,
-# OpenCode, Vibe, DSH, Copilot CLI, Amp, Cline and Cursor. Claude Code does not read it. Written only when one of
+# OpenCode, Vibe, DSH, Copilot CLI, Amp, Cline, Cursor and AtomCode. Claude Code does not read it. Written only when one of
 # them is found, or when Plannotator's skills are already there.
 $claudeSkillsDir = "$claudeConfigDir\skills"
 $agentsSkillsDir = "$env:USERPROFILE\.agents\skills"
@@ -1514,7 +1514,7 @@ if ($geminiAvailable) { $agentsSkillReaders += "Gemini CLI" }
 if ($opencodeAvailable) { $agentsSkillReaders += "OpenCode" }
 if ($vibeAvailable) { $agentsSkillReaders += "Vibe" }
 # Agents the installer sets up nothing else for: found by their command alone.
-foreach ($reader in @(@("dsh", "DSH"), @("copilot", "Copilot CLI"), @("amp", "Amp"), @("cline", "Cline"), @("cursor-agent", "Cursor"))) {
+foreach ($reader in @(@("dsh", "DSH"), @("copilot", "Copilot CLI"), @("amp", "Amp"), @("cline", "Cline"), @("cursor-agent", "Cursor"), @("atomcode", "AtomCode"))) {
     if (Get-Command $reader[0] -ErrorAction SilentlyContinue) { $agentsSkillReaders += $reader[1] }
 }
 $installClaudeSkills = $claudeAvailable -or (Test-HasPlannotatorSkills $claudeSkillsDir)

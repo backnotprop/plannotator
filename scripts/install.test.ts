@@ -3256,15 +3256,15 @@ describe.skipIf(process.platform === "win32" || !Bun.which("node"))(
       expect(out).toContain("(for Codex)");
     });
 
-    test("only an app found by its command alone (Copilot CLI): ~/.agents/skills and nothing else", () => {
+    test.each([["copilot", "Copilot CLI"], ["atomcode", "AtomCode"]])("only an app found by its command alone (%s): ~/.agents/skills and nothing else", (command, label) => {
       const sandbox = sandboxWith("none");
-      writeFileSync(join(sandbox.stub, "copilot"), "#!/bin/bash\nexit 1\n", { mode: 0o755 });
+      writeFileSync(join(sandbox.stub, command), "#!/bin/bash\nexit 1\n", { mode: 0o755 });
       const { code, out } = runInstallSh(sandbox, ARGS);
       expect(code).toBe(0);
       const scopes = writtenScopes(sandbox.home);
       expect(scopes).toContain(".agents/skills/plannotator-review");
       expect(scopes.filter((p) => p.startsWith(".claude") || p.startsWith(".config"))).toEqual([]);
-      expect(out).toContain("(for Copilot CLI)");
+      expect(out).toContain(`(for ${label})`);
     });
 
     test("only OpenCode: its commands and ~/.agents/skills, no Claude skills", () => {

@@ -215,7 +215,7 @@ Options:
 Only the apps found on this machine get files: Claude Code skills when Claude
 Code is found, ~/.agents/skills when an app that reads it is found (Codex,
 Qwen Code, Pi, Oh My Pi, Gemini CLI, OpenCode, Vibe,
-DSH, Copilot CLI, Amp, Cline, Cursor), OpenCode commands when
+DSH, Copilot CLI, Amp, Cline, Cursor, AtomCode), OpenCode commands when
 OpenCode is found. A folder that already holds Plannotator's files keeps being updated.
 Install an app later and the next update (or a re-run) sets it up.
 
@@ -1650,7 +1650,7 @@ if command -v pi >/dev/null 2>&1 || command -v omp >/dev/null 2>&1; then
 fi
 
 # ~/.agents/skills is read by Codex, Qwen Code, Pi, Oh My Pi, Gemini CLI,
-# OpenCode, Vibe, DSH, Copilot CLI, Amp, Cline and Cursor. Claude Code does not read it. Written only when one of them is
+# OpenCode, Vibe, DSH, Copilot CLI, Amp, Cline, Cursor and AtomCode. Claude Code does not read it. Written only when one of them is
 # found, or when Plannotator's skills are already there.
 AGENTS_SKILLS_DIR="$HOME/.agents/skills"
 agents_skill_readers=""
@@ -1662,7 +1662,7 @@ command -v omp >/dev/null 2>&1 && agents_skill_readers="${agents_skill_readers},
 [ "$opencode_available" -eq 1 ] && agents_skill_readers="${agents_skill_readers}, OpenCode"
 [ "$vibe_available" -eq 1 ] && agents_skill_readers="${agents_skill_readers}, Vibe"
 # Agents the installer sets up nothing else for: found by their command alone.
-for _reader in "dsh:DSH" "copilot:Copilot CLI" "amp:Amp" "cline:Cline" "cursor-agent:Cursor"; do
+for _reader in "dsh:DSH" "copilot:Copilot CLI" "amp:Amp" "cline:Cline" "cursor-agent:Cursor" "atomcode:AtomCode"; do
     if command -v "${_reader%%:*}" >/dev/null 2>&1; then
         agents_skill_readers="${agents_skill_readers}, ${_reader#*:}"
     fi
