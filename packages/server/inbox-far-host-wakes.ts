@@ -60,6 +60,7 @@ export function farWakeStore(store: InboxStore, farWakes: InboxFarWakes, deliver
     if (store.message(id)) return null;
     return farWakes.find(id).find((w) => session === undefined || w.session === session) ?? null;
   };
+  const livesHere = (session: string) => (store.sessionMachine(session) ?? "here") === "here";
   const waitingFor = (session: string) => farWakes.pendingFor(session).filter((w) => farWokenHere(w.session, w.host));
 
   const handover: InboxStore["handover"] = {
@@ -84,6 +85,8 @@ export function farWakeStore(store: InboxStore, farWakes: InboxFarWakes, deliver
     },
     pendingRepliesFor: (sessions: ReadonlySet<string>, options?: { tags?: boolean }) => {
       const out = store.pendingRepliesFor(sessions, options);
+      // A linked computer's agent: that computer wakes it. Tried from here, its reply could not be taken back.
+      for (const session of out.keys()) if (!livesHere(session)) out.delete(session);
       if (options?.tags !== true) return out;
       for (const session of sessions) {
         const far = waitingFor(session).map(farWakeItem);
@@ -111,7 +114,7 @@ export function farWakeStore(store: InboxStore, farWakes: InboxFarWakes, deliver
     recordT3Wait: (id: string, wait: InboxT3Held | null, session: string) => {
       const far = farOf(id, session);
       // A linked computer's agent: that computer says what its reply waits on, never a wake here.
-      if (!far) return (store.sessionMachine(session) ?? "here") === "here" ? store.recordT3Wait(id, wait, session) : null;
+      if (!far) return livesHere(session) ? store.recordT3Wait(id, wait, session) : null;
       const changed = farWakes.recordT3Wait(session, id, wait);
       if (!changed) return null;
       for (const asked of changed.asked) waits?.(changed.wake, asked, wait);

@@ -81,6 +81,13 @@ export function inboxT3HeldOf(item: { t3_wait?: unknown; t3_queued?: unknown; t3
   return item.t3_removed === true ? "removed" : inboxT3WaitOf(item);
 }
 
+/** A reply, or its tag, with none of that: the one way it goes. */
+export function withoutT3Held<T extends { t3_wait?: unknown; t3_queued?: unknown; t3_removed?: unknown }>(item: T): T {
+  if (item.t3_wait === undefined && item.t3_queued === undefined && item.t3_removed === undefined) return item;
+  const { t3_wait: _wait, t3_queued: _queued, t3_removed: _removed, ...rest } = item;
+  return rest as T;
+}
+
 /** What a reply (or its row) says it waits on in T3 Code; null for nothing, or a reason this version does not know. */
 export function inboxT3WaitOf(item: { t3_wait?: unknown; t3_queued?: unknown }): InboxT3Wait | null {
   if (item.t3_queued === true) return "queued";

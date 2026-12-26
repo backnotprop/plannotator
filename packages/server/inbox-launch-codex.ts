@@ -652,6 +652,13 @@ export function codexUserWords(turns: unknown): string[] {
   return words;
 }
 
+const WAKE_HEAD = /^Plannotator Inbox: .*\((msg_[0-9A-HJKMNP-TV-Z]{26})\)$/;
+/** Whether `words` are the item `head` starts: the same message id on their own first line (the thread may have been renamed since), else `head` as it is. */
+const sameItem = (words: string, head: string): boolean => {
+  const id = WAKE_HEAD.exec(head)?.[1];
+  return id ? WAKE_HEAD.exec(words.split("\n")[0]!)?.[1] === id : words.includes(head);
+};
+
 /** `codexUserWords` per turn of `thread/resume`'s turns, in order. */
 export function codexTurnWords(turns: unknown): CodexTurnWords[] {
   return Array.isArray(turns) ? turns.flatMap((turn: Rpc) => (turn && typeof turn.id === "string" ? [{ id: turn.id, words: codexUserWords(turn) }] : [])) : [];
@@ -1457,7 +1464,7 @@ export function createCodexLaunchHost(
       // Its first line names the item: in the turn an earlier app-server held it for, or a later one, it went in.
       const head = turn.text.split("\n")[0]!;
       const from = how?.again ? (p.history?.findIndex((one) => one.id === how.again) ?? -1) : -1;
-      if (from >= 0 && head && p.history!.slice(from).some((one) => one.words.some((words) => words.includes(head)))) {
+      if (from >= 0 && head && p.history!.slice(from).some((one) => one.words.some((words) => sameItem(words, head)))) {
         ctx.startLog(launch.id, `deliver: already in the thread, not sent again: ${head.slice(0, 200)}`);
         return "delivered";
       }

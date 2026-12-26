@@ -322,6 +322,15 @@ export function createInboxFarWakes(options: {
     return changed[0] ? { wake: changed[0], asked: changed.map((w) => w.session) } : null;
   };
 
+  /** `machine` is linked (again): what T3 here holds of its replies is told to it anew. */
+  const tellT3Again = (machine: string): void => {
+    for (const { t3_wait, ...wake } of [...wakes.values()]) {
+      if (!t3_wait || wake.machine !== machine || wake.delivered_at) continue;
+      save(wake);
+      for (const listener of listeners) listener(takerOf(wake));
+    }
+  };
+
   /** Every session a wake waits for, with its host. */
   const waiting = (): FarWake[] => all().filter((w) => !w.delivered_at);
 
@@ -340,6 +349,7 @@ export function createInboxFarWakes(options: {
     waiting,
     recordCloudWake,
     recordT3Wait,
+    tellT3Again,
     /** Called with the session a new wake waits for (a held poll answers at once). */
     onWake: (listener: (session: string) => void) => {
       listeners.add(listener);

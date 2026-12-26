@@ -190,7 +190,7 @@ import { isInboxCloudAuthor, isInboxCloudHost, isInboxCloudSession, type InboxCl
 import type { InboxLineBy, InboxQuestionSummary, InboxT3Held, InboxT3Wait } from "@plannotator/core/inbox-types";
 import { grillMeTipAnswered } from "./grill-me-tip";
 import { INBOX_HABIT_DAYS, inboxHabitAnswered } from "./habit";
-import { INBOX_ASSISTANT_WAITING_HOST, INBOX_CODEX_HOST, INBOX_T3_HOST, inboxT3HeldFields, inboxT3HeldOf, inboxT3WaitOf, isT3ThreadId } from "@plannotator/core/inbox-types";
+import { INBOX_ASSISTANT_WAITING_HOST, INBOX_CODEX_HOST, INBOX_T3_HOST, inboxT3HeldFields, inboxT3HeldOf, inboxT3WaitOf, isT3ThreadId, withoutT3Held } from "@plannotator/core/inbox-types";
 import { permissionThreadForReader } from "./permission-reader";
 import { INBOX_PERMISSION_FULL, INBOX_PERMISSION_SESSION_PREFIX, inboxPermissionCommandLine, isInboxPermissionSession } from "@plannotator/core/inbox-permission";
 import { inboxProjectKey } from "./project-key";
@@ -6424,8 +6424,7 @@ export class InboxStore {
     for (const message of this.threadMessages(note.thread_id)) {
       if (!isPersonAuthor(message.author) || message.delivery || message.launch || message.tidy || (isInboxNote(message) && !isInboxAssistantRelay(message)) || !this.isOwner(message, from)) continue;
       if (this.settledFor(message, from) || this.goneOrClaimed(message.id, from)) continue;
-      const { t3_wait: _wait, t3_queued: _queued, t3_removed: _removed, ...rest } = message;
-      this.appendMessage({ ...rest, to: { host: note.to.host, session: note.to.session }, deliver_now_at: null, deliver_now_by: null, wait_started_at: null }, this.stamp());
+      this.appendMessage({ ...message, to: { host: note.to.host, session: note.to.session }, deliver_now_at: null, deliver_now_by: null, wait_started_at: null }, this.stamp());
     }
   }
 
@@ -7895,9 +7894,36 @@ export class InboxStore {
       at,
       kind: "message",
       id: message.id,
-      record: message,
+      record: this.t3HeldStill(message),
     });
     for (const id of cards) this.settleCard(id, before && { before, sessionName });
+  }
+
+  /** What T3 Code holds of a message is one session's: gone once that session has it, or it is taken back, passed on or another's. */
+  private t3HeldStill(message: InboxMessage): InboxMessage {
+    if (inboxT3HeldOf(message) === null && !message.tags?.some((tag) => inboxT3HeldOf(tag) !== null)) return message;
+    const before = this.messages.get(message.id);
+    const over = !!message.taken_back_at || !!message.passed_on;
+    const ownerOf = (m: InboxMessage) => m.to?.session ?? this.askedSession(m);
+    const next = over || message.delivery || (before && ownerOf(before) !== ownerOf(message)) ? withoutT3Held(message) : message;
+    if (!next.tags) return next;
+    return { ...next, tags: next.tags.map((tag) => (over || tag.delivery || (before && !tagOf(before, tag.session)) ? withoutT3Held(tag) : tag)) };
+  }
+
+  /** What T3 Code on a computer no longer linked held: nothing says any more what became of it, so each reply waits as any does and can be taken back. */
+  dropT3HeldAway(linked: ReadonlySet<string>): void {
+    for (const message of [...this.deliveryCandidates.values()]) {
+      if (inboxT3HeldOf(message) === null && !message.tags?.some((tag) => inboxT3HeldOf(tag) !== null)) continue;
+      const far = this.farSessions(message.thread_id);
+      const away = (session: string | null) => {
+        const machine = session === null ? undefined : far.get(session)?.machine;
+        return machine !== undefined && !linked.has(machine);
+      };
+      const next = away(message.to?.session ?? this.askedSession(message)) ? withoutT3Held(message) : message;
+      const tags = next.tags?.map((tag) => (away(tag.session) ? withoutT3Held(tag) : tag));
+      if (next === message && !tags?.some((tag, n) => tag !== message.tags![n])) continue;
+      this.appendMessage({ ...next, ...(tags ? { tags } : {}) }, this.stamp());
+    }
   }
 
   private appendQuestion(record: InboxQuestionRecord, at: string): void {
@@ -11922,15 +11948,14 @@ export class InboxStore {
     const owner = this.isOwner(message, session);
     const tag = owner ? null : tagOf(message, session);
     const whose = owner ? message : tag;
-    if (!whose || whose.delivery) return null;
+    if (!whose || whose.delivery || message.taken_back_at || message.passed_on) return null;
     // A tag's line has no room for why T3 did not get it: only that T3 holds it, or no longer does.
     const held = owner || wait === "queued" || wait === "removed" ? wait : null;
     if (inboxT3HeldOf(whose) === held) return message;
     const at = this.stamp();
-    const { t3_wait: _before, t3_queued: _queued, t3_removed: _removed, ...rest } = message;
     const next: InboxMessage = owner
-      ? { ...rest, ...inboxT3HeldFields(held) }
-      : { ...message, tags: message.tags!.map(({ t3_queued, t3_removed, ...t }) => ({ ...t, ...(t.session === session ? inboxT3HeldFields(held) : { ...(t3_queued ? { t3_queued } : {}), ...(t3_removed ? { t3_removed } : {}) }) })) };
+      ? { ...withoutT3Held(message), ...inboxT3HeldFields(held) }
+      : { ...message, tags: message.tags!.map((t) => (t.session === session ? { ...withoutT3Held(t), ...inboxT3HeldFields(held) } : t)) };
     this.appendMessage(next, at);
     return next;
   }
@@ -11965,7 +11990,7 @@ export class InboxStore {
       const delivered: InboxMessage = {
         ...reply,
         tags: reply.tags!.map((t) =>
-          t.session === by.session ? { ...t, delivery: { state: "delivered" as const, host: by.host, session: by.session, at, ...intoTurnOf(t.deliver_now_by, by.intoTurn) }, t3_queued: undefined, t3_removed: undefined } : t,
+          t.session === by.session ? { ...t, delivery: { state: "delivered" as const, host: by.host, session: by.session, at, ...intoTurnOf(t.deliver_now_by, by.intoTurn) } } : t,
         ),
       };
       this.appendMessage(delivered, at);
@@ -11975,7 +12000,7 @@ export class InboxStore {
     }
     if (reply.delivery) return reply;
     const at = this.stamp();
-    const { t3_wait: _t3Wait, t3_queued: _queued, t3_removed: _removed, ...kept } = this.withSwitch(withoutFailedResume(reply), at);
+    const kept = this.withSwitch(withoutFailedResume(reply), at);
     const delivered: InboxMessage = { ...kept, delivery: { state: "delivered", host: by.host, session: by.session, at, ...intoTurnOf(reply.deliver_now_by, by.intoTurn), ...(by.together && by.together > 1 ? { together: by.together } : {}) } };
     this.appendMessage(delivered, at);
     if (delivered.handoff && !reply.handoff) this.moveUnreadTo(delivered, delivered.handoff.from?.session ?? null);
@@ -13074,7 +13099,7 @@ export class InboxStore {
     for (const one of claimants) for (const claim of inboxClaimDirs(this.dir, message.id, one)) rmSync(claim, { recursive: true, force: true });
     const waits = { deliver_now_at: null, deliver_now_by: null, wait_started_at: null };
     const at = this.stamp();
-    this.appendMessage(tag ? { ...message, tags: message.tags!.map((t) => (t.session === session ? { ...t, ...waits } : t)) } : { ...message, ...waits }, at);
+    this.appendMessage(tag ? { ...message, tags: message.tags!.map((t) => (t.session === session ? { ...withoutT3Held(t), ...waits } : t)) } : { ...withoutT3Held(message), ...waits }, at);
   }
 
   /** Whether a message of this session came through a waking connection: only such a session can be called ended. */
@@ -13160,13 +13185,13 @@ export class InboxStore {
     const at = this.stamp();
     const to = { host: outcome.to.host, session: outcome.to.session };
     const delivered = outcome.delivered === true && !message.delivery;
-    const { t3_wait: _t3Wait, t3_queued: _queued, t3_removed: _removed, ...kept } = delivered ? this.withSwitch(message, at, outcome.to.session) : message;
+    const kept = delivered ? this.withSwitch(message, at, outcome.to.session) : message;
     // A limit the lost one waited for is over: what it refused waits as any message does, and is told whole.
     // `not_full`: the agent refused full permissions and runs without them.
     const { full_permissions: _full, ...notFull } = message.launch!;
     const { limit_pause: _paused, ...begun } = outcome.not_full ? notFull : message.launch!;
     const next: InboxMessage = {
-      ...(delivered ? kept : message),
+      ...kept,
       to,
       // Started in T3 Code: what T3 runs it on (`inner`). Fell back to the background: why (`t3`).
       launch: { ...(outcome.lost ? begun : outcome.not_full ? notFull : message.launch!), session: outcome.to.session, session_ref: outcome.session_ref, error: null, ...(outcome.lost ? { lost_sessions: [...(message.launch!.lost_sessions ?? []), inboxLaunchedSession(message)!] } : {}), ...withPicks(message.launch!, outcome), ...(outcome.inner ? { inner: outcome.inner } : {}) },
@@ -13184,8 +13209,7 @@ export class InboxStore {
         if (later.id === message.id || !isPersonAuthor(later.author) || later.delivery || later.launch) continue;
         if (!later.to || !from.has(later.to.session)) continue;
         if (this.handover.handedTo(later.to.session).includes(later.id)) continue;
-        const { t3_wait: _wait, t3_queued: _queued, t3_removed: _removed, ...rest } = later;
-        this.appendMessage({ ...rest, to }, this.stamp());
+        this.appendMessage({ ...later, to }, this.stamp());
       }
     }
     if (outcome.lost) {
@@ -13220,8 +13244,7 @@ export class InboxStore {
             this.moveTag(message, session, to);
             continue;
           }
-          const { t3_wait: _wait, t3_queued: _queued, t3_removed: _removed, ...rest } = message;
-          this.appendMessage({ ...rest, to, ...(message === last ? { took_over: true } : {}) }, this.stamp());
+          this.appendMessage({ ...message, to, ...(message === last ? { took_over: true } : {}) }, this.stamp());
         }
       }
     }

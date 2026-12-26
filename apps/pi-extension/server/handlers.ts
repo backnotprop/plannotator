@@ -12,6 +12,7 @@ import { join, resolve as resolvePath } from "node:path";
 import { saveDraft, loadDraft, deleteDraft, getDraftGeneration, missingDraftHeaders, draftKeyOf, draftKeyRefusal, DRAFT_KEY_HEADER, type DraftIdentity } from "../generated/draft.ts";
 import { type createReviewDraftSession, type ReviewDraftKeys } from "../generated/review-draft.ts";
 import { faviconBody, faviconIcoBody } from "../generated/favicon.ts";
+import { loadConfig } from "../generated/config.ts";
 import { getPlannotatorDataDir } from "../generated/data-dir.ts";
 import { customThemesAnswer, pageWithCustomThemes } from "../generated/theme-files.ts";
 import { listReferenceSkills, readReferenceSkillContent } from "../generated/review-skill-loader.ts";
@@ -328,7 +329,7 @@ export function handleFavicon(res: Res, pathname = "/favicon.png"): void {
  */
 /** The page with the person's themes written in (mirrors shared-handlers.ts customThemesPage). */
 export function customThemesPage(html: string): string {
-	return pageWithCustomThemes(html, getPlannotatorDataDir());
+	return pageWithCustomThemes(html, getPlannotatorDataDir(), loadConfig({ quiet: true }).theme);
 }
 
 export function handleCustomThemesScript(res: Res, search: URLSearchParams = new URLSearchParams()): void {

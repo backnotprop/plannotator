@@ -9,7 +9,9 @@
  *   agent message", by `plainMessageRings`: the one place the owner's cadence lives.
  * - One list read rings the bell once.
  *
- * Either way nothing rings with the sound off or an Inbox tab in front, and a tab coming to the front ends the bursts.
+ * Either way nothing rings with the sound off. With an Inbox tab in front, that tab alone rings, for questions and new
+ * threads only (notify.ts leaves out a question the person sees arrive); a plain message is quiet there. A tab coming to
+ * the front ends the bursts.
  * A notice about news is silent when the bell rang in that news's burst (now, or earlier in it): one sound per burst,
  * the bell's, as before the choice; a burst the bell never rang in (the tab not armed yet) keeps the system's.
  */
@@ -91,7 +93,8 @@ export function newThreadRings(gate: RingGate, now: number): boolean {
  * News arrived: ring or not, for which of it, and the bursts after. Pure.
  *
  * - Sound off: nothing, and the bursts are left as they were.
- * - An Inbox tab in front (this one or another): nothing; the person sees the list, so the bursts end.
+ * - Another Inbox tab in front: nothing; that tab rings.
+ * - This tab in front: a plain message is not the sound's (it neither rings nor moves a burst); the rest is as away.
  * - Plain news under "when an agent asks you" is not the sound's: it neither rings nor moves a burst.
  * - Otherwise a question rings by `questionRings`, a new thread by `newThreadRings`, plain news by
  *   `plainMessageRings`; either ringing is one sound, and it is for every piece of this news that is the sound's.
@@ -103,8 +106,8 @@ export function decideRing(
   input: { now: number; enabled: boolean; inFront: boolean; otherTabInFront: boolean; when?: InboxSoundWhen; armed?: boolean } & RingNews,
 ): { ring: boolean; rangFor: RangFor; gate: RingGate } {
   if (!input.enabled) return { ring: false, rangFor: RANG_FOR_NOTHING, gate };
-  if (input.inFront || input.otherTabInFront) return { ring: false, rangFor: RANG_FOR_NOTHING, gate: QUIET_GATE };
-  const plain = input.plain && ringsFor(input.when, false);
+  if (!input.inFront && input.otherTabInFront) return { ring: false, rangFor: RANG_FOR_NOTHING, gate };
+  const plain = input.plain && !input.inFront && ringsFor(input.when, false);
   const fresh = input.fresh === true;
   if (!input.asks && !plain && !fresh) return { ring: false, rangFor: RANG_FOR_NOTHING, gate };
   const now = input.now;

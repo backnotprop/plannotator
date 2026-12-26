@@ -183,8 +183,6 @@ test("a reply in the other computer's thread that T3 holds behind its running tu
 const heldIn = async (here: Machine, there: Machine, words: string): Promise<string> => {
   const root = here.server.store.message(here.other)!;
   const asked = here.server.store.sendMessage({ project_id: root.project_id, reply_to: root.id, author: { kind: "agent", host: "t3", session: there.thread, name: "Claude Code", machine: there.id }, body: "Shall I?", wakes: true }).message;
-  // This computer's own T3, asked for a thread it does not have, would hold the reply for its first seconds.
-  if (here !== there) here.t3.setState("down");
   there.t3.setState("busy");
   const seen = (await getJson(here, `/api/inbox/threads/${here.other}`)).cursor as number;
   const sent = await fromWindow(here, `/api/inbox/messages/${asked.id}/reply`, { idempotency_key: crypto.randomUUID(), seen_through_seq: seen, words });
@@ -222,7 +220,6 @@ test("removed from T3's queue on the other computer: saved on the thread's compu
     const back = await fromWindow(here, `/api/inbox/messages/${reply}/take-back`, {});
     expect(back.status, await back.clone().text()).toBe(200);
     expect(turnsWith(there, words)).toBe(1);
-    here.t3.setState("up");
   }
 }, 90_000);
 
@@ -267,3 +264,45 @@ test("settled in T3, it leaves the sidebar on both computers", async () => {
     await waitFor("gone on both", async () => !(await listed(there, there)) && !(await listed(here, there)));
   }
 }, 60_000);
+
+test("T3 runs on both, closed on the agent's computer: this computer's T3 never takes the other's session, so its reply can be taken back", async () => {
+  for (const [here, there] of pairs()) {
+    const words = `Not yet, from ${here.name}.`;
+    const root = here.server.store.message(here.other)!;
+    const asked = here.server.store.sendMessage({ project_id: root.project_id, reply_to: root.id, author: { kind: "agent", host: "t3", session: there.thread, name: "Claude Code", machine: there.id }, body: "Shall I?", wakes: true }).message;
+    there.t3.setState("down");
+    const seen = (await getJson(here, `/api/inbox/threads/${here.other}`)).cursor as number;
+    const sent = (await (await fromWindow(here, `/api/inbox/messages/${asked.id}/reply`, { idempotency_key: crypto.randomUUID(), seen_through_seq: seen, words })).json()) as Json;
+    await waitFor("T3 is closed there", () => here.server.store.message(sent.reply.id)?.t3_wait === "closed");
+    // Long enough for this computer's own T3 to have been tried, had it been.
+    await Bun.sleep(4_000);
+    expect(turnsWith(here, words)).toBe(0);
+    const back = await fromWindow(here, `/api/inbox/messages/${sent.reply.id}/take-back`, {});
+    expect(back.status, await back.clone().text()).toBe(200);
+    there.t3.setState("up");
+    await Bun.sleep(2_500);
+    expect(turnsWith(there, words) + turnsWith(here, words)).toBe(0);
+  }
+}, 90_000);
+
+// Last: it unlinks the two.
+test("unlinked while T3 on the other computer holds a reply, or its tag: neither waits in T3 any more and it can be taken back; linked again, what T3 still holds is said again", async () => {
+  const [here, there] = [studio, laptop];
+  const reply = await heldIn(here, there, "Before the unlink.");
+  const kept = await heldIn(here, there, "Still held after.");
+  const root = here.server.store.threadMessageIds(here.other)[0]!;
+  const tagging = (await (await fromWindow(here, `/api/inbox/messages/${root}/reply`, { idempotency_key: "u-tag", words: "You too?", seen_through_seq: (await getJson(here, `/api/inbox/threads/${here.other}`)).cursor, tags: [{ host: "t3", session: there.thread, machine: there.id }] })).json()) as Json;
+  const tag = () => here.server.store.message(tagging.reply.id)!.tags![0]!;
+  await waitFor("its tag waits in T3", () => tag().t3_queued === true);
+
+  expect((await fromWindow(here, `/api/inbox/machines/${there.id}/unlink`, {})).status).toBe(200);
+  for (const id of [reply, kept]) expect(here.server.store.message(id)!.t3_queued ?? null).toBeNull();
+  expect(tag().t3_queued ?? null).toBeNull();
+  const back = await fromWindow(here, `/api/inbox/messages/${reply}/take-back`, {});
+  expect(back.status, await back.clone().text()).toBe(200);
+
+  const offered = (await (await post(there, "/api/inbox/machines/offer", {})).json()) as Json;
+  expect((await post(here, "/api/inbox/machines/link", { link: offered.link, address: at(there), back: at(here) })).status).toBe(201);
+  await waitFor("held in T3, said again", () => here.server.store.message(kept)!.t3_queued === true);
+  expect(here.server.store.message(reply)!.t3_queued ?? null).toBeNull();
+}, 90_000);
