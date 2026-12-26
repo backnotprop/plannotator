@@ -19,9 +19,8 @@
  */
 
 import type { InboxMessage } from "@plannotator/core/inbox-types";
-import { readFileSync } from "node:fs";
+import { readFileSync, renameSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { writeWhole } from "@plannotator/shared/inbox/spaces/files";
 import { endedTagRefusal, isPlainTag } from "./inbox-tags";
 import { INBOX_CLOUD_HOSTS, isInboxCloudSession } from "@plannotator/core/inbox-cloud";
 import type { InboxReplyCommand } from "@plannotator/shared/inbox/connection";
@@ -141,7 +140,9 @@ export function createInboxFarTags(deps: FarTagsDeps) {
     if (next.length === inTurn.length && next.every((one, i) => one === inTurn[i])) return;
     inTurn = next;
     try {
-      writeWhole(inTurnFile, JSON.stringify(inTurn));
+      const temp = `${inTurnFile}.${process.pid}.tmp`;
+      writeFileSync(temp, JSON.stringify(inTurn), { mode: 0o600 });
+      renameSync(temp, inTurnFile);
     } catch (error) {
       process.stderr.write(`Inbox: a reply in a linked agent's turn was not kept for the next start: ${error instanceof Error ? error.message : String(error)}\n`);
     }
