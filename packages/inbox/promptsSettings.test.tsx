@@ -65,6 +65,14 @@ function server(start: InboxPromptsSettings, state = structuredClone(start)) {
     const inbox = body.prompts.inbox ?? {};
     const clean = (value: string | null) => (value === null || value.trim() === '' ? null : value);
     if ('guide' in body.prompts) state.guide = { text: clean(body.prompts.guide), max: 12000 };
+    if ('background_prompt' in body.prompts && state.background_prompt) {
+      const next = body.prompts.background_prompt;
+      state.background_prompt = {
+        ...state.background_prompt,
+        text: next === null ? state.background_prompt.default : next.trim() === '' ? '' : next,
+        own: next !== null,
+      };
+    }
     if ('reminder' in inbox) state.reminder.shared = clean(inbox.reminder);
     if ('rules' in inbox && state.rules) state.rules.shared = clean(inbox.rules);
     // Remove: the rule leaves every list that holds it, as the server holds them now.
@@ -527,4 +535,34 @@ test.skipIf(!hasDom)('agents connected through MCP: a reminder left out names th
   const el = mount(withReminder);
   expect(q(el, '[data-rules-dropped="mcp"]')).toBeNull();
   expect(q(el, '[data-prompt-over="mcp"]')?.textContent).toBe('Not sent to older Claude Code (before 2.1.296) and other Claude apps through MCP: it does not fit in the room there.');
+});
+
+test.skipIf(!hasDom)('Background sessions: Default, Edit/Save Custom, Reset to default, and Clear turns Off', async () => {
+  const DEFAULT_BG = 'This session runs in the background; send reports to the Inbox only.';
+  const start: InboxPromptsSettings = {
+    ...model(),
+    background_prompt: { text: DEFAULT_BG, own: false, default: DEFAULT_BG, max: 2000 },
+  };
+  const sent = server(start);
+  const el = mount(start);
+  expect(q(el, '[data-background-prompt-state]')?.textContent).toBe('Default');
+  expect(q(el, '[data-background-prompt-text]')?.textContent).toBe(DEFAULT_BG);
+  expect(promptsSummary(start)).toBe('Default');
+
+  await click(q(el, '[data-background-prompt-edit]'));
+  type(q<HTMLTextAreaElement>(el, '[data-background-prompt-field]')!, 'Inbox only.');
+  await click(q(el, '[data-background-prompt-save]'));
+  expect(sent.at(-1)).toEqual({ background_prompt: 'Inbox only.' });
+  expect(q(el, '[data-background-prompt-state]')?.textContent).toBe('Custom');
+
+  await click(q(el, '[data-background-prompt-reset]'));
+  expect(sent.at(-1)).toEqual({ background_prompt: null });
+  expect(q(el, '[data-background-prompt-state]')?.textContent).toBe('Default');
+
+  await click(q(el, '[data-background-prompt-edit]'));
+  type(q<HTMLTextAreaElement>(el, '[data-background-prompt-field]')!, '');
+  await click(q(el, '[data-background-prompt-save]'));
+  expect(sent.at(-1)).toEqual({ background_prompt: '' });
+  expect(q(el, '[data-background-prompt-state]')?.textContent).toBe('Off');
+  expect(q(el, '[data-background-prompt-text]')).toBeNull();
 });

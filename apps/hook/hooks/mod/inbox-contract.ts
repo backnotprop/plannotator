@@ -1009,6 +1009,39 @@ export function inboxWritingStyleOfConfigText(text: string | null | undefined): 
 }
 
 /**
+ * Default prompt added only when a session runs in the background (for example `claude --bg`, issue #6131):
+ * the person reads the Inbox, not the terminal.
+ */
+export const INBOX_BACKGROUND_PROMPT_DEFAULT =
+  'This session runs in the background; the person reads the Plannotator Inbox, not the terminal. Put all reports, questions and summaries in the Inbox only, write no progress text between tool calls, and end the turn with no terminal text or one short line such as "Sent to Inbox". If the Inbox is off or a send fails, write to the terminal.'
+
+/** The most characters the background-session prompt may hold; longer text is refused on save and ignored on read. */
+export const INBOX_BACKGROUND_PROMPT_MAX = 2000
+
+/**
+ * The background-session prompt in effect (config.json `inboxBackgroundPrompt`): the person's own (an empty or
+ * blank string is off) when it is set and within the cap; otherwise the default text.
+ */
+export function inboxBackgroundPromptOf(config: { inboxBackgroundPrompt?: unknown } | null | undefined): string {
+  if (typeof config?.inboxBackgroundPrompt === 'string') {
+    if (config.inboxBackgroundPrompt.trim() === '') return ''
+    if (config.inboxBackgroundPrompt.length <= INBOX_BACKGROUND_PROMPT_MAX) return config.inboxBackgroundPrompt
+  }
+  return INBOX_BACKGROUND_PROMPT_DEFAULT
+}
+
+/** `inboxBackgroundPromptOf` from config.json's text, for a host that reads the file itself. */
+export function inboxBackgroundPromptOfConfigText(text: string | null | undefined): string {
+  let config: unknown = null
+  try {
+    config = text ? JSON.parse(text.charCodeAt(0) === 0xfeff ? text.slice(1) : text) : null
+  } catch {
+    config = null
+  }
+  return inboxBackgroundPromptOf(config && typeof config === 'object' && !Array.isArray(config) ? (config as Record<string, unknown>) : null)
+}
+
+/**
  * The agent tool's own words for the fields whose Inbox description is long
  * (the MCP server's are written for a raw MCP client, which has no other
  * guide): every Pi and OpenCode request carries the tool whole, so these keep
@@ -1265,9 +1298,18 @@ export function inboxReminderWithRules(reminder: string, rules: string | null | 
  * whole word `plannotator_inbox` in it renamed to the tool as the host
  * registered it), else exactly `inboxReminderText(toolName, options)`.
  */
-export function inboxReminderFor(custom: string | null | undefined, toolName: string = INBOX_TOOL_NAME, options: { wakes?: boolean; rules?: string | null } = {}): string {
+export function inboxReminderFor(
+  custom: string | null | undefined,
+  toolName: string = INBOX_TOOL_NAME,
+  options: { wakes?: boolean; rules?: string | null; backgroundPrompt?: string | null } = {},
+): string {
   const reminder = typeof custom !== 'string' || custom.trim() === '' ? inboxReminderText(toolName, options) : withToolName(custom, toolName)
-  return inboxReminderWithRules(reminder, options.rules, toolName)
+  const bg = typeof options.backgroundPrompt === 'string' ? withToolName(options.backgroundPrompt.trim(), toolName) : ''
+  const withBackground =
+    bg !== '' && reminder.length + 2 + bg.length <= INBOX_REMINDER_MAX_CHARS
+      ? `${reminder}\n\n${bg}`
+      : reminder
+  return inboxReminderWithRules(withBackground, options.rules, toolName)
 }
 
 /**

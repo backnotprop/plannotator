@@ -112,6 +112,7 @@ import {
   resolveInboxReminderCustom,
   resolveInboxReminderEnabled,
   resolveInboxReminderRules,
+  resolveInboxBackgroundPrompt,
   inboxAgentWordsOf,
   resolveInboxToolEnabled,
   resolvePlanReviewEnabled,
@@ -463,6 +464,8 @@ interface Allowed {
   inboxRulesSet: string | null
   /** The rules the reminder carries now: `inboxRulesSet`, or null while Claude Code's rules file holds them (freshReminderRules). */
   inboxReminderRules: string | null
+  /** Prompt added only when this session runs in the background (`PLANNOTATOR_LAUNCH`), or null. */
+  inboxBackgroundPrompt: string | null
   /** This computer's agent words (`inboxAgentWordsOf`, the contract's one resolver): the agent tool's lead and actions. */
   inboxWords: InboxAgentWords
   /** A panel host's chat (`isPanelSession`: VS Code, Orca): not interactive, a person reading it. */
@@ -610,7 +613,7 @@ async function plainReminderAgain($: Engine): Promise<void> {
 
 function reminderEnvNow(): string | undefined {
   if (inboxOffState().off) return inboxSilent() ? undefined : INBOX_OFF_AGENT_TEXT
-  return allowed ? inboxReminderEnvValue(reminderOn(), inboxToolName, allowed.inboxReminderCustom, allowed.inboxReminderRules) : undefined
+  return allowed ? inboxReminderEnvValue(reminderOn(), inboxToolName, allowed.inboxReminderCustom, allowed.inboxReminderRules, allowed.inboxBackgroundPrompt) : undefined
 }
 
 async function noteSessionOff($: Engine, instance: PlannotatorMod, off: boolean): Promise<void> {
@@ -732,7 +735,7 @@ async function launchReminderFor($: Engine, sessionId: string): Promise<InboxLau
   const recorded = await withinMs($, LAUNCH_REMINDER_MS, () => reminderRecorded($, sessionId))
   if (recorded !== false) return null
   return {
-    text: inboxReminderFor(settings.inboxReminderCustom, toolName, { rules: settings.inboxReminderRules }),
+    text: inboxReminderFor(settings.inboxReminderCustom, toolName, { rules: settings.inboxReminderRules, backgroundPrompt: settings.inboxBackgroundPrompt }),
     entered: async () => {
       state.delivered = true
       await recordReminder($, sessionId).catch(() => undefined)
@@ -1241,13 +1244,14 @@ async function resolveAllowed($: Engine, e: { isInteractive?: unknown }): Promis
   const testOn = testKnob === '1' || (testKnob !== '0' && !!(await $.env.get('PLANNOTATOR_TEST_SANDBOX')) && scratch)
   const inboxAllowed = features.inboxTool && resolveInboxToolEnabled(await $.env.get('PLANNOTATOR_INBOX_TOOL'), configText)
   const inboxOn = inboxAllowed && (await inboxTurnedOnHere(hostOf($, debugPath), dataDir, testOn).catch(() => true))
+  const launched = Boolean(await $.env.get('PLANNOTATOR_LAUNCH'))
   return {
     dataDir,
     debugPath,
     agentTool: features.reviews && resolveAgentToolEnabled(await $.env.get('PLANNOTATOR_AGENT_TOOL'), configText),
     // Another session's `0` (its marker names that session) counts as unset here.
     planReview: features.planReview && !host.hostPlanMode && resolvePlanReviewEnabled(planSwitch === 'clear' ? undefined : planSwitchValue, configText),
-    planHostDialog: kind === 'terminal' && !(await $.env.get('PLANNOTATOR_LAUNCH')),
+    planHostDialog: kind === 'terminal' && !launched,
     inboxTool: inboxOn,
     inboxLater: inboxAllowed && !inboxOn && features.wake,
     autoReload: resolveAutoReloadEnabled(await $.env.get('PLANNOTATOR_AUTO_RELOAD'), configText),
@@ -1255,6 +1259,7 @@ async function resolveAllowed($: Engine, e: { isInteractive?: unknown }): Promis
     inboxReminderCustom: resolveInboxReminderCustom(configText),
     inboxRulesSet: resolveInboxReminderRules(configText),
     inboxReminderRules: await reminderRulesOf($, { kind, entrypoint }, resolveInboxReminderRules(configText)),
+    inboxBackgroundPrompt: launched ? resolveInboxBackgroundPrompt(configText) : null,
     inboxWords: inboxAgentWordsOf(configText),
     panel: host.panel,
     hostPlanMode: host.hostPlanMode,
@@ -1630,7 +1635,7 @@ export function register(on: On) {
       // holds it again after the summary replaced the first prompt's copy. Unset
       // when the reminder is off (a value inherited from a parent Claude Code
       // must not speak for this session).
-      await Promise.resolve($.env.set('PLANNOTATOR_INBOX_REMINDER', inboxReminderEnvValue(reminderOn(), inboxToolName, allowed.inboxReminderCustom, allowed.inboxReminderRules))).catch(() => undefined)
+      await Promise.resolve($.env.set('PLANNOTATOR_INBOX_REMINDER', inboxReminderEnvValue(reminderOn(), inboxToolName, allowed.inboxReminderCustom, allowed.inboxReminderRules, allowed.inboxBackgroundPrompt))).catch(() => undefined)
     } finally {
       // Decided (or inert): a first prompt the engine may already be raising
       // gets its context now, without waiting for the commands and tools below.
@@ -1715,7 +1720,7 @@ export function register(on: On) {
       if (!inboxSilent()) await Promise.resolve($.env.set('PLANNOTATOR_INBOX_REMINDER', INBOX_OFF_AGENT_TEXT)).catch(() => undefined)
     } else if (e?.trigger !== 'precompute' && !e?.agentId && reminderOn() && allowed && inboxToolName) {
       try {
-        const reminder = inboxReminderEnvValue(true, inboxToolName, allowed.inboxReminderCustom, await freshReminderRules($, allowed))
+        const reminder = inboxReminderEnvValue(true, inboxToolName, allowed.inboxReminderCustom, await freshReminderRules($, allowed), allowed.inboxBackgroundPrompt)
         if (reminder) {
           const threads = await readSessionThreads(
             hostOf($, allowed.debugPath),
@@ -2038,7 +2043,7 @@ export function register(on: On) {
         const carries = inboxFirstPromptContext({ delivered: state.delivered, resumed, recorded, isMeta, command })
         const off = offNow.off
         const texts: string[] = []
-        if (carries?.reminder && !off) texts.push(inboxReminderFor(settings.inboxReminderCustom, toolName, { rules: await freshReminderRules($, settings) }))
+        if (carries?.reminder && !off) texts.push(inboxReminderFor(settings.inboxReminderCustom, toolName, { rules: await freshReminderRules($, settings), backgroundPrompt: settings.inboxBackgroundPrompt }))
         if (carries?.threads && !off) {
           const threads = await withinMs($, SESSION_THREADS_RESUME_MS, async () =>
             readSessionThreads(hostOf($, settings.debugPath), settings.dataDir, inboxSessionOf(settings, sessionId), await inboxProjectFolderOf($), toolName),
