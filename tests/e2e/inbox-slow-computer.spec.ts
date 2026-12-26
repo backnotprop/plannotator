@@ -3,8 +3,10 @@
  * What regresses: a read of it is ended because its line is marked offline, and a picture stays "could not be shown".
  */
 import { expect, test } from './inbox-test';
+import { execFile } from 'node:child_process';
 import { request, createServer, type Server, type ServerResponse } from 'node:http';
 import { join } from 'node:path';
+import { promisify } from 'node:util';
 import { SimAgent, scratchProject } from '../../scripts/inbox-sim';
 import { base, binary, cli, computer, stateOf, stopComputers, type Computer } from './linked-computers';
 
@@ -36,15 +38,18 @@ test.beforeAll(async () => {
     req.pipe(far);
   });
   await new Promise<void>((done) => line.listen(0, '127.0.0.1', done));
-  cli(studio, 'link', cli(laptop, 'link', '--offer'), '--address', `http://127.0.0.1:${(line.address() as { port: number }).port}`, '--back', base(studio));
+  // Not `cli`: it blocks this process, and the line with it.
+  const offer = cli(laptop, 'link', '--offer');
+  await promisify(execFile)(binary, ['inbox', 'link', offer, '--address', `http://127.0.0.1:${(line.address() as { port: number }).port}`, '--back', base(studio)], { env: studio.env, cwd: studio.root, timeout: 60_000 });
   await expect.poll(() => stateOf(studio, laptop), { timeout: 30_000 }).toBe('online');
   claude = await SimAgent.connect({ binary, env: laptop.env, name: 'Claude Code', host: 'claude-code' });
 });
 
 test.afterAll(async () => {
   await claude?.close().catch(() => {});
-  line?.close();
   drop();
+  line?.closeAllConnections();
+  line?.close();
   await stopComputers();
 });
 
