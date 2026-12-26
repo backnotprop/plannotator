@@ -17,6 +17,7 @@ import { childEnv } from "@plannotator/shared/child-env";
 import type { InboxStore } from "@plannotator/shared/inbox/store";
 import { compactProject, dropCopies, type InboxCompactJob, type InboxCompactResult } from "@plannotator/shared/inbox/store-log/compact";
 import { updatePrepareInvocation } from "./auto-update";
+import { INBOX_HELPER_ENV } from "./inbox-index";
 import { atBackgroundPriority } from "./update-stage";
 
 /** The internal subcommand the child runs (apps/hook/server/index.ts). */
@@ -73,6 +74,7 @@ export interface InboxCompactionOptions {
 
 /** Start the background passes; returns the stop (a child running is killed, its copies are removed at the next start). */
 export function startInboxCompaction(store: InboxStore, options: InboxCompactionOptions = {}): () => void {
+  if (process.env[INBOX_HELPER_ENV]) return () => {};
   const compaction = store.logCompaction();
   if (!compaction) return () => {};
   const run = options.run ?? ((job, signal) => runInChild(job, signal, options.invocation ?? updatePrepareInvocation()));
@@ -212,7 +214,7 @@ export function startInboxCompaction(store: InboxStore, options: InboxCompaction
 /** The child: this binary's `inbox-compact`, the job on its stdin, the result on its stdout. */
 async function runInChild(job: InboxCompactJob, signal: AbortSignal, invocation: { binary: string; entry: string }): Promise<InboxCompactResult> {
   const command = atBackgroundPriority([invocation.binary, ...(invocation.entry ? [invocation.entry] : []), INBOX_COMPACT_COMMAND]);
-  const child = Bun.spawn(command, { stdin: "pipe", stdout: "pipe", stderr: "ignore", windowsHide: true, env: childEnv() });
+  const child = Bun.spawn(command, { stdin: "pipe", stdout: "pipe", stderr: "ignore", windowsHide: true, env: childEnv({ [INBOX_HELPER_ENV]: "1" }) });
   if (process.platform === "win32") {
     try {
       setPriority(child.pid, osConstants.priority.PRIORITY_LOW);
