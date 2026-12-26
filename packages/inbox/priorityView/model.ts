@@ -11,11 +11,26 @@ export type PriorityEntries = ReadonlyMap<string, InboxRankedThread>;
 export const entriesOf = (ranking: readonly InboxRankedThread[] | undefined): PriorityEntries => new Map((ranking ?? []).map((entry) => [entry.thread_id, entry]));
 
 /**
- * `held`: the entries the list was last sorted with; a thread ranked since waits behind "N new". One whose ranking ended
+ * `held`: the entries the list was last sorted with, and the person's own adds since; a thread an agent ranked since waits behind "N new". One whose ranking ended
  * since leaves at once, unless its question still waits: then at the next whole sort, never under the pointer.
  */
 export function inPriority(row: InboxListRow, now: PriorityEntries, held: PriorityEntries): boolean {
   return !row.snoozed && !inboxRowArchived(row) && held.has(row.thread_id) && (now.has(row.thread_id) || inboxSectionWaitsOnPerson(row.section));
+}
+
+/**
+ * `held` with what the person added since, in another window or on another machine: their own doing, so each takes its
+ * place at once, after the thread the server ranks above it. The rest keep theirs. The same map when they added nothing.
+ */
+export function withOwnAdds(held: PriorityEntries, now: PriorityEntries): PriorityEntries {
+  if (![...now.values()].some((entry) => entry.added && !held.has(entry.thread_id))) return held;
+  const order = [...held];
+  let at = 0;
+  for (const [id, entry] of now) {
+    if (held.has(id)) at = order.findIndex(([other]) => other === id) + 1;
+    else if (entry.added) order.splice(at++, 0, [id, entry]);
+  }
+  return new Map(order);
 }
 
 /** The sections with only Priority's rows. A folded band's row is drawn in its own section: this view has no bands. */

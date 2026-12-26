@@ -73,23 +73,26 @@ async function marks(m: Machine, threads: object[]) {
 type Ranked = { thread_id: string };
 const ranking = async () => ((await read<{ ranking?: Ranked[] }>(desk, '/api/inbox/threads?machines=1')).ranking ?? []).map((r) => r.thread_id);
 
-async function open(browser: Browser, width = 1900, height = 1000, scheme: 'dark' | 'light' = 'dark', filter: object | null = { priority: true }, touch = false): Promise<Page> {
+async function open(browser: Browser, width = 1900, height = 1000, scheme: 'dark' | 'light' = 'dark', touch = false): Promise<Page> {
   const context = await browser.newContext({ viewport: { width, height }, colorScheme: scheme, deviceScaleFactor: 2, ...(touch ? { hasTouch: true, isMobile: true } : {}) });
   await context.addInitScript(
-    ([mode, pick]) => {
-      for (const [k, v] of [['plannotator-inbox-sidebar-open', 'false'], ['plannotator-inbox-list-view', 'list'], ['plannotator-theme', mode], ...(pick ? [['plannotator-inbox-list-filter', pick]] : [])] as [string, string][]) {
+    (mode) => {
+      for (const [k, v] of [['plannotator-inbox-sidebar-open', 'false'], ['plannotator-inbox-list-view', 'list'], ['plannotator-theme', mode]] as [string, string][]) {
         if (document.cookie.includes(`${k}=`)) continue;
         document.cookie = `${k}=${encodeURIComponent(v)}; path=/`;
         try { localStorage.setItem(k, v); } catch {}
       }
     },
-    [scheme, filter ? JSON.stringify(filter) : ''] as const,
+    scheme,
   );
   contexts.push(context);
   const page = await context.newPage();
   await page.goto(base(desk));
+  await toPriority(page);
   return page;
 }
+/** Every page load opens on New: Priority is picked. */
+const toPriority = (page: Page) => page.locator('[data-view-switch-to="priority"]').click();
 const drawn = (page: Page) => page.locator('[data-priority-list] [data-thread-id]').evaluateAll((els) => els.map((el) => el.getAttribute('data-thread-id')!));
 const listRow = (page: Page, id: string) => page.locator(`[data-priority-list] .ib-rw[data-row="${id}"]`);
 const ask = (q: string, wait = '') => ['Details are in the thread.', '', ':::question', q, ...(wait ? [wait] : []), '', '- [ ] Yes', '- [ ] No', ':::'].join('\n');
@@ -150,13 +153,13 @@ test('the ranked list, a linked computer\'s rows in it; what only waits, here or
   await expect.poll(() => drawn(page), { timeout: 15_000 }).toEqual(whole);
   await expect(page.locator('[data-priority-place]')).toHaveText(['1', '2', '3']);
   await expect(page.locator('[data-machine-away]')).toHaveCount(0, { timeout: 30_000 });
-  await page.mouse.move(5, 995);
+  await page.mouse.move(1500, 960);
   await page.screenshot({ path: join(shots, 'old-marks-priority.png') });
   const to = (view: string) => page.locator(view).click();
   await to('[data-view-switch-new]');
   const plain = (id: string) => page.locator(`.ib-lbody [data-thread-id="${id}"]`);
   for (const id of [...whole, ids.pin, ids.waits]) await expect(plain(id)).toBeVisible();
-  await page.mouse.move(5, 995);
+  await page.mouse.move(1500, 960);
   await page.screenshot({ path: join(shots, 'plain-list.png') });
   await plain(ids.pin).click({ button: 'right' });
   await expect(page.locator('[data-row-menu]')).toBeVisible();
@@ -166,7 +169,7 @@ test('the ranked list, a linked computer\'s rows in it; what only waits, here or
   await page.keyboard.press('Escape');
   await to('[data-view-switch-to="priority"]');
   await expect(listRow(page, ids.linked).locator('[data-priority-reason]')).toContainText('Blocks 2 agents');
-  await page.mouse.move(5, 995);
+  await page.mouse.move(1500, 960);
   await page.screenshot({ path: join(shots, 'priority-list.png') });
 
   const arrow = listRow(page, ids.linked).locator('[data-priority-open]');
@@ -177,7 +180,7 @@ test('the ranked list, a linked computer\'s rows in it; what only waits, here or
   expect(await listRow(page, ids.linked).boundingBox()).toEqual(still);
   await page.waitForTimeout(300);
   await page.screenshot({ path: join(shots, 'priority-row-hover.png') });
-  await page.mouse.move(5, 995);
+  await page.mouse.move(1500, 960);
 
   const box = await listRow(page, ids.linked).locator('.ib-title').boundingBox();
   await listRow(page, ids.linked).locator('[data-priority-open]').click();
@@ -186,7 +189,7 @@ test('the ranked list, a linked computer\'s rows in it; what only waits, here or
   await expect(details).toContainText('2 threads');
   await expect(details).toContainText('Nothing — it’s ready for you.');
   expect(await listRow(page, ids.linked).locator('.ib-title').boundingBox()).toEqual(box);
-  await page.mouse.move(5, 995);
+  await page.mouse.move(1500, 960);
   await page.waitForTimeout(300);
   await page.screenshot({ path: join(shots, 'priority-row-open.png') });
   await listRow(page, ids.linked).locator('[data-priority-open]').click();
@@ -225,8 +228,8 @@ test('Add to Priority on a thread here and on a linked computer: each in its pla
     added.push(id);
     await expect.poll(ranking, { timeout: 15_000 }).toEqual([...whole, ...added]);
   }
-  await page.locator('[data-view-switch-to="priority"]').click();
   await page.reload();
+  await toPriority(page);
   await expect.poll(() => drawn(page), { timeout: 15_000 }).toEqual([...whole, ...added]);
   for (const id of added) {
     await expect(listRow(page, id).locator('[data-priority-reason]')).toHaveCount(0);
@@ -236,7 +239,7 @@ test('Add to Priority on a thread here and on a linked computer: each in its pla
   }
   // The linked computer's own window has it too: one copy, kept there.
   expect(((await read<{ ranking?: Ranked[] }>(tower, '/api/inbox/threads')).ranking ?? []).map((r) => r.thread_id)).toContain(ids.waits);
-  await page.mouse.move(5, 995);
+  await page.mouse.move(1500, 960);
   await page.screenshot({ path: join(shots, 'person-added.png') });
   for (const id of [...added].reverse()) {
     await listRow(page, id).locator('[data-thread-id]').click({ button: 'right' });
@@ -254,6 +257,7 @@ test('a ranked thread with nothing to answer, here and on a linked computer: Rem
   const plain = [await send(agents[0]!, desk, 'ses_plan', 'Cleanup plan for the previews'), await send(agents[1]!, tower, 'ses_plan_far', 'Cleanup plan for the caches')];
   await expect.poll(async () => (await ranking()).filter((id) => plain.includes(id)).length, { timeout: 30_000 }).toBe(2);
   await page.reload();
+  await toPriority(page);
   for (const id of plain) {
     await expect(listRow(page, id)).toBeVisible({ timeout: 15_000 });
     await listRow(page, id).locator('[data-thread-id]').click({ button: 'right' });
@@ -270,7 +274,7 @@ test('a ranked thread with nothing to answer, here and on a linked computer: Rem
 test('every width, light too: nothing spills, and a phone opens a row', async ({ browser }) => {
   for (const scheme of ['dark', 'light'] as const)
     for (const width of [320, 390, 700, 1024, 1440]) {
-      const page = await open(browser, width, 844, scheme, { priority: true }, width < 500);
+      const page = await open(browser, width, 844, scheme, width < 500);
       await expect.poll(async () => (await drawn(page)).length, { timeout: 15_000 }).toBe(3);
       const arrow = listRow(page, ids.linked).locator('[data-priority-open]');
       if (width < 500) await expect(arrow).toHaveCSS('opacity', '1');
@@ -296,6 +300,7 @@ test('an answered thread leaves; the linked computer away keeps its rows; the th
   expect(cli(tower, 'stop').status).toBe(0);
   await page.waitForTimeout(3000);
   await page.goto(base(desk));
+  await toPriority(page);
   await expect.poll(() => drawn(page), { timeout: 15_000 }).toEqual([ids.stopped, ids.linked]);
   await page.screenshot({ path: join(shots, 'linked-away.png') });
 });
@@ -320,6 +325,7 @@ test('picking shows its marks in the place\'s stead; archived threads leave; not
   }
   await expect(page.getByText('Nothing in Priority. Add a thread from its menu.')).toBeVisible();
   await page.goto(base(desk));
+  await toPriority(page);
   await expect(page.getByText('Nothing in Priority. Add a thread from its menu.')).toBeVisible();
   await page.screenshot({ path: join(shots, 'priority-empty.png') });
 });
