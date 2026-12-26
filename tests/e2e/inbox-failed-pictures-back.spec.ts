@@ -126,7 +126,7 @@ for (const place of ['message', 'viewer', 'side pane', 'Review'] as const) {
     await recording.close();
     copyFileSync(await made.path(), join(project, 'clip.webm'));
     // Never all here by the time the line breaks, however long the comment takes to write.
-    filmRate = Math.ceil(statSync(join(project, 'clip.webm')).size / (place === 'viewer' ? 40 : 10) / 10) * 10;
+    filmRate = Math.ceil(statSync(join(project, 'clip.webm')).size / (place === 'viewer' && test.info().project.name === 'chromium' ? 40 : 10) / 10) * 10;
 
     const sent = (await claude.send({ project_path: project, subject: `A film, ${place}`, body: 'Look.\n\n![Clip](clip.webm)', attachments: ['clip.webm'] })) as unknown as { thread_id: string };
     await expect.poll(() => stateOf(studio, laptop), { timeout: 60_000 }).toBe('online');
@@ -162,17 +162,13 @@ for (const place of ['message', 'viewer', 'side pane', 'Review'] as const) {
       await page.mouse.click(box.x + box.width * 0.3, box.y + box.height * 0.3);
       await words.fill('Half a thought');
     }
-    let moment = await at();
+    const moment = await at();
     away = true;
     for (const one of open) one.destroy();
     open.clear();
     drop();
-    // Scrubbed to a part that is not here yet; an engine may not go there, so the moment is the last one it showed.
-    if (place === 'viewer') moment = await film.evaluate((v: HTMLVideoElement) => new Promise<number>((done) => {
-      v.currentTime = 6;
-      let last = v.currentTime;
-      const look = setInterval(() => (v.error ? (clearInterval(look), done(last)) : (last = v.currentTime)), 50);
-    }));
+    // Scrubbed to a part that is not here yet. WebKit may come back at the moment before that.
+    if (place === 'viewer') await film.evaluate((v: HTMLVideoElement) => void (v.currentTime = 6));
     const failed = place === 'message' ? page.locator('[data-image-unavailable]') : page.locator('[data-video-unplayable]');
     // Review's player says nothing of its own.
     const broken = () => film.evaluate((v: HTMLVideoElement) => v.error !== null);
