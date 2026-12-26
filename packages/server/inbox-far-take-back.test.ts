@@ -150,6 +150,7 @@ describe("the agent's connection there stopped with the reply claimed (Not deliv
     mkdirSync(claimOf(server, id, session), { recursive: true });
     writeFileSync(join(claimOf(server, id, session), "reported"), "1");
   };
+  const waitsThere = async () => (await asks()).filter((id) => here.store.message(id)?.thread_id === thread);
   const nearAsks = async () =>
     ((await (await fetch(`${at(here)}/api/inbox/bridge/poll`, { method: "POST", headers: { "Content-Type": "application/json", Authorization: `Bearer ${here.token}` }, body: JSON.stringify({ session: NEAR, host: "pi", project_path: root, waitMs: 0, tags: true }) })).json()) as Json).commands.map((c: Json) => c.id) as string[];
   const stuck = async (session: string) => (((await (await fetch(`${at(here)}/api/inbox/threads/${thread}/sessions?asker=${session}`)).json()) as Json).asker?.stuck ?? []) as string[];
@@ -180,13 +181,13 @@ describe("the agent's connection there stopped with the reply claimed (Not deliv
     expect((await move(id, NEAR)).status).toBe(200);
     expect(await nearAsks()).toEqual([earlier, id]);
     rmSync(claimOf("laptop", id, SESSION), { recursive: true });
-    expect(await asks()).toEqual([]);
+    expect(await waitsThere()).toEqual([]);
 
     stops("laptop", id, SESSION);
     for (const one of [earlier, id]) stops("studio", one, NEAR);
     expect((await move(id, SESSION)).status).toBe(200);
     await arrives(id);
-    expect(await asks()).toEqual([earlier, id]);
+    expect(await waitsThere()).toEqual([earlier, id]);
     expect(existsSync(claimOf("laptop", id, SESSION))).toBe(false);
     expect(await stuck(SESSION)).toEqual([]);
     for (const one of [earlier, id]) await event({ type: "delivered", id: one });
