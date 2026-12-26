@@ -208,10 +208,11 @@ export function VisibleRows<T>({ items, idOf, initialRows = FIRST_ROWS, kindOf =
     if (next === had) return;
     const blank = to > 0 && from < at[at.length - 1]! && (rowAt(at, from) < had.start || rowAt(at, to) >= had.end);
     if (!now || !blank) return setRange(next);
+    // Before the draw, which also draws an update still waiting: the first row can leave with it.
+    const list = first.parentElement!;
     flushSync(() => setRange(next));
     // Chromium's scroll anchoring took hold of the blank the view landed on, and keeps that until the next scroll: the
     // rows would move with every change above them. Out of the list and back in, it takes hold of a row.
-    const list = first.parentElement!;
     list.style.overflowAnchor = 'none';
     void list.offsetHeight;
     list.style.overflowAnchor = '';
