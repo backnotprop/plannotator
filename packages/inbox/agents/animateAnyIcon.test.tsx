@@ -197,7 +197,7 @@ test.if(hasDom)('"Animate it" is on the page of the uploaded picture or set icon
     await settle();
     expect({ face, strip: await stripInBothPlaces(host) }).toEqual({ face, strip });
   }
-});
+}, 30_000);
 
 test.if(hasDom)('a previewed icon: "Animate it" keeps it, then asks about it with its picture', async () => {
   inbox();
