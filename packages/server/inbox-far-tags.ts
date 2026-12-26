@@ -19,6 +19,8 @@
  */
 
 import type { InboxMessage } from "@plannotator/core/inbox-types";
+import { readFileSync, renameSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
 import { endedTagRefusal, isPlainTag } from "./inbox-tags";
 import { INBOX_CLOUD_HOSTS, isInboxCloudSession } from "@plannotator/core/inbox-cloud";
 import type { InboxReplyCommand } from "@plannotator/shared/inbox/connection";
@@ -129,6 +131,36 @@ export function createInboxFarTags(deps: FarTagsDeps) {
   /** Each computer's agents as last read (in memory: an asleep computer's stay offered until this Inbox restarts). */
   const agents = new Map<string, { at: number; rows: InboxTaggableSession[] }>();
   const reading = new Map<string, Promise<void>>();
+
+  // Replies in a linked session's running turn, not read yet: the hand-over is in memory and that session's claim on its
+  // own computer, so they are kept here, or after a restart one could be taken back and still be read.
+  const inTurnFile = join(store.dir, "far-in-turn.json");
+  let inTurn: { reply: string; session: string; host: string }[] = [];
+  const keepInTurn = (next: typeof inTurn) => {
+    if (next.length === inTurn.length && next.every((one, i) => one === inTurn[i])) return;
+    inTurn = next;
+    try {
+      const temp = `${inTurnFile}.${process.pid}.tmp`;
+      writeFileSync(temp, JSON.stringify(inTurn), { mode: 0o600 });
+      renameSync(temp, inTurnFile);
+    } catch (error) {
+      process.stderr.write(`Inbox: a reply in a linked agent's turn was not kept for the next start: ${error instanceof Error ? error.message : String(error)}\n`);
+    }
+  };
+  const outOfTurn = (reply: string, session: string) => keepInTurn(inTurn.filter((one) => one.reply !== reply || one.session !== session));
+  const tookIt = (message: InboxMessage, session: string) => !!(store.isOwner(message, session) ? message.delivery : message.tags?.find((t) => t.session === session)?.delivery);
+  try {
+    const kept = (JSON.parse(readFileSync(inTurnFile, "utf8")) as (Partial<(typeof inTurn)[number]> | null)[]).filter(
+      (one): one is (typeof inTurn)[number] => typeof one?.reply === "string" && typeof one.session === "string" && typeof one.host === "string",
+    );
+    inTurn = [...kept];
+    keepInTurn(kept.filter(({ reply, session, host }) => {
+      const message = store.message(reply);
+      return !!message && !tookIt(message, session) && store.handover.hand(message, session, host);
+    }));
+  } catch {
+    // None kept, or not readable.
+  }
 
   const takes = (peer: PeerLink) => peer.state !== "revoked" && peer.state !== "needs_update" && !!peer.list?.marks.includes(TAG_ACROSS_MARK);
 
@@ -351,12 +383,30 @@ export function createInboxFarTags(deps: FarTagsDeps) {
     return deps.sendAs({ machine, machine_name: deps.nameOf(machine), session: body.session as string, host: sender, name: shortText(body.name, 80), args, ...(assistant ? { assistant: { name: assistant } } : {}) });
   };
 
-  /** `POST far-delivered` from `machine`: its session took the wake of `reply_id`, what `message_id` waits on in T3 Code there (`t3_wait`), or the turn it asked `message_id` in ended (`turn_ended`). */
+  /** `POST far-delivered` from `machine`: its session took the wake of `reply_id`, that `message_id` is in its running turn, not read yet, or no longer (`handed`), what `message_id` waits on in T3 Code there (`t3_wait`), or the turn it asked `message_id` in ended (`turn_ended`). */
   const delivered = (machine: string, body: Record<string, unknown>) => {
     if (body.turn_ended === true) {
       const { id, author } = messageOf(body.message_id, "message_id");
       if (author.kind !== "agent" || author.session !== body.session || author.machine !== machine) throw new InboxError("not_your_session", "That session is not one of your computer's: nothing was written.");
       return { ok: true, released: store.releaseAlert(id) };
+    }
+    if (body.handed === true) {
+      const message = messageOf(body.message_id, "message_id");
+      const session = body.session as string;
+      const host = asSession(machine, message, session).host ?? "agent";
+      const handed = !tookIt(message, session) && store.handover.hand(message, session, host);
+      if (handed && !inTurn.some((one) => one.reply === message.id && one.session === session)) keepInTurn([...inTurn, { reply: message.id, session, host }]);
+      return { ok: true, handed };
+    }
+    // It did not stay in the turn: it waits again, as one of this computer's does.
+    if (body.handed === false) {
+      const message = messageOf(body.message_id, "message_id");
+      const session = body.session as string;
+      asSession(machine, message, session);
+      outOfTurn(message.id, session);
+      store.handover.giveBack(message.id, session);
+      store.clearDeliverNow(message.id, session);
+      return { ok: true, handed: false };
     }
     if (body.t3_wait !== undefined) {
       const { id } = messageOf(body.message_id, "message_id");
@@ -370,6 +420,7 @@ export function createInboxFarTags(deps: FarTagsDeps) {
     const id = body.id === `${message.id}-stop` ? body.id : message.id;
     const news = id === message.id && message.taken_back_at && !message.delivery;
     const reply = store.recordDelivery(id, { host: host ?? "agent", session: body.session as string });
+    outOfTurn(message.id, body.session as string);
     if (news && reply.delivery) deps.arrived?.(reply);
     return { ok: true, delivered: true, reply_id: reply.id };
   };

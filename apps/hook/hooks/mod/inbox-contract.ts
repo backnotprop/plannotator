@@ -2542,6 +2542,9 @@ export function parseInboxMessagesWanted(text: string): boolean {
 
 export const INBOX_BRIDGE_STEPS_EVENT = 'steps'
 
+/** The bridge event: `{ type: 'into_turn', id }`, the message is in the running turn and the agent reads it with its next request (`delivered` then). */
+export const INBOX_BRIDGE_INTO_TURN_EVENT = 'into_turn'
+
 /** The bridge event: `{ type: 'words', text }`, the session's last words of the turn that just ended (not one stopped). */
 export const INBOX_BRIDGE_WORDS_EVENT = 'words'
 

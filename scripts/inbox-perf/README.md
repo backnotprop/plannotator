@@ -208,6 +208,16 @@ Measured 2026-12-25 with real T3 Code 0.1.18, Codex (gpt-6-luna, low) and Claude
 - Claude Code in T3, unchanged by it: read 30.5 to 30.9 mid-turn (3 runs), 36.2 and 37.2 inside a 40 s command, 0.03 when idle. It says Delivered when it is read.
 - The same message typed in T3 joins the running turn: Codex answered in 1.1 and 2.8, Claude in 1.7 and 2.0; the sleeping Codex read it in 0.02 to 0.03 (4 runs). `codex queue` did not wake it in 30 s (3 runs).
 
+**Send now into a running Claude Code turn, before and after "Handed to Claude Code".** The reply enters the running turn at once, but Claude reads it at its next step. "Delivered" used to come when it entered. Same setup, seconds from Send now's reply.
+
+| Send now is pressed | Before: says Delivered | After: says Delivered | After: read |
+|---|---|---|---|
+| inside a 40 s command | 0.21 to 0.61 | 35.31, 35.49, 35.52 | 35.29, 35.46, 35.49 |
+| inside a 6 s command | not measured apart | 1.51, 1.31, 1.43 | 1.51, 1.30, 1.43 |
+| as the turn ends | not measured apart | 1.16, 1.02 | 1.14, 1.01 |
+
+- As with a reply T3 holds, this changes what the window says, not when Claude reads.
+
 ## 6. Tables
 
 ```sh
