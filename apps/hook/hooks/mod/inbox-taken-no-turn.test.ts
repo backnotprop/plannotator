@@ -500,6 +500,75 @@ describe('a wake is delivered when its turn starts', () => {
     }
   }
 
+  for (const reads of ['once', 'not until the person wrote again'] as const) {
+    test(`said not run by the process before, but it ran, and the next one cannot read the conversation ${reads === 'once' ? 'at first' : reads}: never sent twice`, async () => {
+      const first = world()
+      first.link.start()
+      await ticks(first.host, 73)
+      expect(first.noTurn(REPLY.id)).toBe(true)
+      first.link.dispose()
+      const next = world([REPLY], first.host)
+      next.host.transcript = [row(first.wakes()[0]!)]
+      const read = next.host.messages
+      if (reads === 'once') failsOnce(next.host)
+      else next.host.messages = async () => Promise.reject(new Error('busy'))
+      next.link.start()
+      await ticks(next.host, 5)
+      const news = { ...REPLY, id: 'msg_news', body: 'Any news?' } as InboxReplyCommand
+      next.waiting.set(news.id, news)
+      await ticks(next.host, 6)
+      expect(next.host.submits).toHaveLength(1)
+      expect(next.wakes()).toEqual([])
+      await (await next.start(framed(next.host.submits[0]!))).end()
+      next.host.messages = read
+      await ticks(next.host, 6)
+      expect(next.wakes()).toEqual([])
+      expect([...next.delivered].sort()).toEqual([REPLY.id, news.id])
+      next.link.dispose()
+    })
+  }
+
+  test('said not run by the process before, but its turn started, and the conversation shows it only 5 s later: never sent twice', async () => {
+    const first = world()
+    first.link.start()
+    for (let i = 0; i < 20 && first.wakes().length === 0; i += 1) await ticks(first.host, 1)
+    first.link.dispose()
+    await ticks(first.host, 1)
+    expect(first.noTurn(REPLY.id)).toBe(true)
+    const next = world([REPLY], first.host)
+    next.link.start()
+    await ticks(next.host, 5)
+    expect(next.delivered).toEqual([])
+    next.host.transcript = [row(first.wakes()[0]!)]
+    const news = { ...REPLY, id: 'msg_news', body: 'Any news?' } as InboxReplyCommand
+    next.waiting.set(news.id, news)
+    await ticks(next.host, 6)
+    expect(next.host.submits).toHaveLength(1)
+    expect(next.wakes()).toEqual([])
+    expect(next.delivered).toContain(REPLY.id)
+    next.link.dispose()
+  })
+
+  test('one that never ran, left out while the conversation could not be read: the next reply takes it along', async () => {
+    const w = world()
+    w.link.start()
+    await ticks(w.host, 73)
+    const news = { ...REPLY, id: 'msg_news', body: 'Any news?' } as InboxReplyCommand
+    const read = w.host.messages
+    w.host.messages = async () => Promise.reject(new Error('busy'))
+    w.waiting.set(news.id, news)
+    await ticks(w.host, 6)
+    expect(w.wakes()).toHaveLength(1)
+    w.host.messages = read
+    await (await w.start(framed(w.host.submits.at(-1)!))).end()
+    const next = { ...REPLY, id: 'msg_next', body: 'And now?' } as InboxReplyCommand
+    w.waiting.set(next.id, next)
+    await ticks(w.host, 6)
+    expect(w.wakes()).toHaveLength(2)
+    expect(w.host.submits.at(-1)).toContain(next.body)
+    w.link.dispose()
+  })
+
   test('sent again while the conversation cannot be read, then lost: the old row is no proof that it ran', async () => {
     const w = world()
     w.link.start()

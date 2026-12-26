@@ -59,6 +59,17 @@ describe("take back and the one hand-over step", () => {
     expect(store.message(read.id)!.taken_back_at ?? null).toBeNull();
   });
 
+  test("a tagged agent's reply is no longer listed as handed to it once that agent took it", () => {
+    const { store, asked } = setup();
+    store.sendMessage({ project_id: store.message(asked.id)!.project_id, reply_to: asked.id, author: { ...AGENT, session: "ses_b" }, body: "Here too.", wakes: true });
+    const tagged = store.sendReply(asked.id, { words: "Both of you.", idempotency_key: "k1", tags: [{ host: "pi", session: "ses_b", wakes: true }] }).reply!;
+    store.handover.hand(tagged, "ses_b", "pi");
+    expect(store.handover.handedTo("ses_b")).toEqual([tagged.id]);
+    store.recordDelivery(tagged.id, { host: "pi", session: "ses_b" });
+    expect(store.message(tagged.id)!.delivery ?? null).toBeNull();
+    expect(store.handover.handedTo("ses_b")).toEqual([]);
+  });
+
   test("a connection's last ask holds what it listed until it claims one of them, and at most 10 s", () => {
     const { store, clock, reply, refusal } = setup();
     const a = reply("Parquet.", "k1");
