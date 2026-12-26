@@ -222,8 +222,6 @@ bun run dev:vscode     # VS Code extension (watch mode)
 
 **Plan page load benchmark:** after a build, `bun run bench:plan-load` (`scripts/bench-plan-load.mjs`, run with Bun for its `packed-app.ts` import) serves `apps/hook/dist/index.html` as the CLI does (the page, and its packed chunks under `/assets/`) with a sample Pi `/api/plan` response, loads it in an isolated headless Chrome (fresh profile, 1280x900, external hosts blocked, cache cleared before each run), and reports the time until the plan and the Approve button are usable, plus navigation timings, script and long-task time, bytes (the document and the total with its chunks) and heap. `--runs N`, `--json`, `--gzip`, `--html <path>` to compare another build, `--chrome <path>` or `CHROME_PATH`. It is a dev script: CI and `bun test` never run it.
 
-**Code review benchmark:** `scripts/review-perf/` compares two compiled CLIs on a 147-file and a 517-file change: `window.ts` times opening, scrolling and switching diffs in real Chrome, `same-answers.ts` checks that both servers answer alike. Run both when you change `packages/shared/review-core.ts` or the diff routes for speed. See its [README](../../scripts/review-perf/README.md).
-
 ## Testing Rules
 
 A test must guard a behavior that can actually regress. Before writing one, name the failure it catches; if you can't, don't write it.
