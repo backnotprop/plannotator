@@ -343,7 +343,7 @@ describe("a reply its session's wake took and never delivered", () => {
       const pid = Number(String(await new Promise((said) => parent.stdout.once("data", said))));
       await Bun.sleep(300);
       expect(await held(pid, async () => {
-        process.kill(pid, "SIGKILL");
+        process.kill(pid, "SIGKILL"); // inbox-guard: own child (the zombie's sleep)
         await Bun.sleep(300);
         expect(() => process.kill(pid, 0)).not.toThrow();
       })).toEqual(GONE);
