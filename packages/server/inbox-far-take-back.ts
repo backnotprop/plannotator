@@ -59,24 +59,21 @@ export function createFarTakeBack(deps: FarTakeBackDeps) {
     return member ? deps.hold(member.machine, FAR_WAKE_ROUTE, { idempotency_key: key, reply_id: message.id, thread_id: message.thread_id, session, host: member.host, ...body }, message.thread_id, wait, own) : null;
   };
 
-  /**
-   * Not taken back here: each agent whose computer gave the reply up, or may have, gets it again, once (the same key).
-   * `anew`: it moved back to that agent, so an old claim there does not stand.
-   */
-  const handAgain = (reply: string, anew = false): void => {
+  /** Not taken back here: each agent whose computer gave the reply up, or may have, gets it again, once (the same key). */
+  const handAgain = (reply: string): void => {
     const message = store.message(reply);
     if (!message || message.taken_back_at) return;
     for (const [session, { machine }] of store.farSessions(message.thread_id)) {
       if (deps.online(machine) === null || !store.isFor(message, session) || tagOf(message, session)?.delivery || store.mayHaveGone(reply, session)) continue;
       const { wakeKey, n, sent } = sentOf(message, session);
       const back = (at: number, own: { follows?: string }) =>
-        void write(message, session, `${wakeKey}:back:${at}`, { replaces: true, restores: true, ...(anew ? { anew } : {}), written_at: message.created_at, command: deps.commandFor(message, session, !!tagOf(message, session)?.deliver_now_at) }, 0, own);
+        void write(message, session, `${wakeKey}:back:${at}`, { replaces: true, restores: true, written_at: message.created_at, command: deps.commandFor(message, session, !!tagOf(message, session)?.deliver_now_at) }, 0, own);
       const askKey = `${wakeKey}:ask:${n - 1}`;
       try {
         const asked = n > 1 && !deps.held(`${wakeKey}:back:${n - 1}`) ? deps.cancel(askKey) ?? deps.held(askKey) : null;
         if (asked && !neverLanded(asked)) {
           if ((asked.answer as { had?: unknown } | null)?.had !== true) back(n - 1, { follows: askKey });
-        } else if (sent.length > 0 && (anew || (sent.some((e) => e.state === "cancelled") && sent.every((e) => e.state !== "queued" && neverLanded(e))))) back(n, {});
+        } else if (sent.some((e) => e.state === "cancelled") && sent.every((e) => e.state !== "queued" && neverLanded(e))) back(n, {});
       } catch (error) {
         process.stderr.write(`Inbox: ${reply} goes to its agent again at the next start: ${error instanceof Error ? error.message : String(error)}\n`);
       }
@@ -172,9 +169,8 @@ export function createFarTakeBack(deps: FarTakeBackDeps) {
           done: (moved) => {
             for (const { id } of all) {
               const now = store.message(id);
-              const left = moved && !!now && !store.isFor(now, from);
-              if (left) deps.movedOff?.(id, from);
-              handAgain(id, left);
+              if (moved && now && !store.isFor(now, from)) deps.movedOff?.(id, from);
+              handAgain(id);
             }
           },
         };

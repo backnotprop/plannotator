@@ -18,11 +18,10 @@
  * inbox-far-read.ts) and answers with send_message's `reply_to` (inbox-mcp-far-reply.ts).
  */
 
-import { appendFileSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
+import { appendFileSync, mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import type { InboxCloudWake } from "@plannotator/core/inbox-cloud";
 import { INBOX_SESSION_ID_PATTERN, isInboxId, type InboxT3Held } from "@plannotator/core/inbox-types";
-import { inboxClaimDirs } from "@plannotator/shared/inbox/claims";
 import type { InboxReplyCommand, InboxWakeContext, InboxWakeReplyingTo } from "@plannotator/shared/inbox/connection";
 import { InboxError } from "@plannotator/shared/inbox/schema";
 import { createInboxFarHolds } from "./inbox-far-holds";
@@ -261,11 +260,8 @@ export function createInboxFarWakes(options: {
     if (!command) throw new InboxError("validation_error", "command: a reply's wake.", { field: "command" });
     // Not taken back there after all: its agent gets it again.
     if (known && body.restores === true) {
-      // Moved back to its session: a new delivery, so no old claim on it stands (as `readdressMessage` does for one kept here).
-      const anew = body.anew === true && (!known.delivered_at || known.withdrawn === true) && !holds.holder(asTaken(known));
-      if (!anew && !known.withdrawn && !known.taken_back) return { kept: false };
+      if (!known.withdrawn && !known.taken_back) return { kept: false };
       const { withdrawn, taken_back: _taken, stuck: _stuck, ...wake } = known;
-      if (anew) for (const one of new Set([session, takerOf(wake)])) for (const claim of inboxClaimDirs(dir, command.id, one)) rmSync(claim, { recursive: true, force: true });
       save({ ...wake, command, delivered_at: withdrawn ? null : known.delivered_at });
       for (const listener of listeners) listener(takerOf(wakes.get(key)!));
       return { kept: true };

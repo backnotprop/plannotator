@@ -4,7 +4,7 @@
  * lost there.
  */
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { InboxAuthor } from "@plannotator/core/inbox-types";
@@ -145,22 +145,22 @@ test("while that computer is away: refused for a reply it may have, at once for 
 
 describe("the agent's connection there stopped with the reply claimed (Not delivered)", () => {
   const NEAR = "ses_near";
-  const claimOf = (server: "studio" | "laptop", id: string, session: string) => join(root, server, "inbox", "claims", inboxClaimName(id, session));
-  const stops = (server: "studio" | "laptop", id: string, session: string) => {
-    mkdirSync(claimOf(server, id, session), { recursive: true });
-    writeFileSync(join(claimOf(server, id, session), "reported"), "1");
+  const claimOf = (id: string) => join(root, "laptop", "inbox", "claims", inboxClaimName(id, SESSION));
+  const stops = (id: string) => {
+    mkdirSync(claimOf(id), { recursive: true });
+    writeFileSync(join(claimOf(id), "reported"), "1");
   };
   const waitsThere = async () => (await asks()).filter((id) => here.store.message(id)?.thread_id === thread);
   const nearAsks = async () =>
     ((await (await fetch(`${at(here)}/api/inbox/bridge/poll`, { method: "POST", headers: { "Content-Type": "application/json", Authorization: `Bearer ${here.token}` }, body: JSON.stringify({ session: NEAR, host: "pi", project_path: root, waitMs: 0, tags: true }) })).json()) as Json).commands.map((c: Json) => c.id) as string[];
-  const stuck = async (session: string) => (((await (await fetch(`${at(here)}/api/inbox/threads/${thread}/sessions?asker=${session}`)).json()) as Json).asker?.stuck ?? []) as string[];
-  const move = (id: string, session: string) => post(here, `/api/inbox/messages/${id}/to`, { to: { host: "pi", session } });
+  const stuck = async () => (((await (await fetch(`${at(here)}/api/inbox/threads/${thread}/sessions?asker=${SESSION}`)).json()) as Json).asker?.stuck ?? []) as string[];
+  const move = (id: string) => post(here, `/api/inbox/messages/${id}/to`, { to: { host: "pi", session: NEAR } });
   const notDelivered = async (words: string) => {
     const id = await reply(words);
     await arrives(id);
     await event({ type: "given_back" });
-    stops("laptop", id, SESSION);
-    await waitFor("not delivered here", async () => (await stuck(SESSION)).includes(id));
+    stops(id);
+    await waitFor("not delivered here", async () => (await stuck()).includes(id));
     await nearAsks();
     return id;
   };
@@ -175,29 +175,20 @@ describe("the agent's connection there stopped with the reply claimed (Not deliv
     });
   });
 
-  test("moved to another session: the first one is not given it again, with the earlier ones that went along; moved back, it is, as new", async () => {
+  test("moved to another session: the first one is not given it again, with the earlier ones that went along", async () => {
     const earlier = await notDelivered("First.");
     const id = await notDelivered("Second.");
-    expect((await move(id, NEAR)).status).toBe(200);
+    expect((await move(id)).status).toBe(200);
     expect(await nearAsks()).toEqual([earlier, id]);
-    rmSync(claimOf("laptop", id, SESSION), { recursive: true });
+    rmSync(claimOf(id), { recursive: true });
     expect(await waitsThere()).toEqual([]);
-
-    stops("laptop", id, SESSION);
-    for (const one of [earlier, id]) stops("studio", one, NEAR);
-    expect((await move(id, SESSION)).status).toBe(200);
-    await arrives(id);
-    expect(await waitsThere()).toEqual([earlier, id]);
-    expect(existsSync(claimOf("laptop", id, SESSION))).toBe(false);
-    expect(await stuck(SESSION)).toEqual([]);
-    for (const one of [earlier, id]) await event({ type: "delivered", id: one });
-    await waitFor("told", () => !!here.store.message(id)?.delivery);
+    for (const one of [earlier, id]) here.store.recordDelivery(one, { host: "pi", session: NEAR });
   }, 60_000);
 
   test("moved while that computer is away: it is told as soon as it is back", async () => {
     const id = await notDelivered("While away.");
     line = "down";
-    expect((await move(id, NEAR)).status).toBe(200);
+    expect((await move(id)).status).toBe(200);
     line = "up";
     await waitFor("withdrawn there", async () => !(await asks()).includes(id));
     expect(await nearAsks()).toContain(id);
@@ -207,10 +198,10 @@ describe("the agent's connection there stopped with the reply claimed (Not deliv
 
   test("its agent goes on after all: a move is refused, and the thread's computer no longer says Not delivered", async () => {
     const id = await notDelivered("Goes on.");
-    rmSync(join(claimOf("laptop", id, SESSION), "reported"));
-    expect(await move(id, NEAR)).toMatchObject({ status: 422, json: { code: "session_still_live" } });
+    rmSync(join(claimOf(id), "reported"));
+    expect(await move(id)).toMatchObject({ status: 422, json: { code: "session_still_live" } });
     expect(await asks()).toContain(id);
-    await waitFor("no longer not delivered", async () => (await stuck(SESSION)).length === 0);
+    await waitFor("no longer not delivered", async () => (await stuck()).length === 0);
     await event({ type: "delivered", id });
     await waitFor("told", () => here.store.message(id)?.delivery?.session === SESSION);
   }, 60_000);
@@ -218,7 +209,7 @@ describe("the agent's connection there stopped with the reply claimed (Not deliv
   test("taken back: that agent is not given it again", async () => {
     const id = await notDelivered("Taken back.");
     expect((await takeBack(id)).status).toBe(200);
-    rmSync(claimOf("laptop", id, SESSION), { recursive: true });
+    rmSync(claimOf(id), { recursive: true });
     expect(await asks()).not.toContain(id);
   }, 60_000);
 });

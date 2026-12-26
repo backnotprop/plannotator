@@ -111,13 +111,14 @@ export function createInboxHandover(store: InboxHandoverStore, now: () => number
       return out;
     },
     holder(message) {
-      const standing = (hands.get(message.id) ?? []).filter((h) => live(message.id, h));
+      const gone = (session: string) => store.abandoned?.(message.id, session) === true;
+      const standing = (hands.get(message.id) ?? []).filter((h) => live(message.id, h) && (h.until === null || !gone(h.session)));
       if (standing.length > 0) hands.set(message.id, standing);
       else hands.delete(message.id);
       const held = (by: InboxHolder["by"], session: string): InboxHolder => ({ by, session: session || null, host: hostOf(message, session) });
       const kept = standing.find((h) => h.until === null);
       if (kept) return held("handed", kept.session);
-      for (const session of new Set([...recipients(message), ...(sessions.get(message.id) ?? [])])) if (claimed(message.id, session) && !store.abandoned?.(message.id, session)) return held("handed", session);
+      for (const session of new Set([...recipients(message), ...(sessions.get(message.id) ?? [])])) if (claimed(message.id, session) && !gone(session)) return held("handed", session);
       return standing[0] ? held("handing", standing[0].session) : null;
     },
   };
