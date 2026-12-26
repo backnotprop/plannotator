@@ -13,22 +13,9 @@ import { existsSync, writeFileSync } from "node:fs";
 import { loadavg } from "node:os";
 import { resolve } from "node:path";
 import { chromium, type Browser, type Page } from "@playwright/test";
-import { replayedChange, scratch, SIZES, startReview, type Size } from "./world";
+import { replayedChange, scratch, SEEN, SIZES, startReview, type Size } from "./world";
 
 type Sample = Record<string, number>;
-
-const SEEN = {
-  "plannotator-plan-look-choice-resolved": "true",
-  "plannotator-edit-mode-announcement-seen": "3",
-  "plannotator-announce-tui-herdr-seen": "1",
-  "plannotator-announce-inbox-seen": "1",
-  "plannotator-announce-ask-session-seen": "1",
-  "plannotator-announce-agent-tool-seen": "1",
-  "plannotator-guide-intro-seen": "2",
-  "plannotator-guide-hint-acked": "true",
-  "plannotator-review-dest-spotlight-seen": "1",
-  "plannotator-auto-viewed-notice-seen": "1",
-};
 
 /** From the press to the first frame drawn with the new diff. */
 async function pressToDiff(page: Page, press: () => Promise<void>): Promise<number> {

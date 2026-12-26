@@ -1,9 +1,11 @@
 /**
- * Proves two builds of the CLI answer code review alike: every kind of diff,
+ * Proves two builds answer code review alike: every kind of diff,
  * with and without whitespace, both sides of every changed file, and when a
  * diff is called stale.
  *
- *   bun scripts/review-perf/same-answers.ts --base <binary> --next <binary>
+ *   bun scripts/review-perf/same-answers.ts --base <build> --next <build>
+ *
+ * A build is a CLI binary, or a checkout whose Pi extension is built.
  *
  * Both builds review the same folder at the same time. Any difference is
  * printed with its path, and the exit code is 1.
@@ -22,7 +24,7 @@ const flag = (name: string) => {
 };
 const [basePath, nextPath] = [flag("base"), flag("next")];
 if (!basePath || !nextPath) {
-  console.error("Usage: bun scripts/review-perf/same-answers.ts --base <binary> --next <binary>");
+  console.error("Usage: bun scripts/review-perf/same-answers.ts --base <build> --next <build>");
   process.exit(2);
 }
 
@@ -118,7 +120,7 @@ async function checkFolder(label: string, cwd: string): Promise<void> {
 }
 
 for (const binary of [basePath, nextPath]) {
-  if (!existsSync(binary)) throw new Error(`No binary at ${binary}`);
+  if (!existsSync(binary)) throw new Error(`No build at ${binary}`);
 }
 const world = scratch("answers");
 try {

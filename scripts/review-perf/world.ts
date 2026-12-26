@@ -4,7 +4,7 @@
  * uncommitted change: the checkout is `head`, HEAD is `base`. They need both
  * commits in the local clone (a full clone of main has them).
  */
-import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { MAX_REVIEW_FILE_CONTENT_BYTES } from "../../packages/shared/review-core";
@@ -91,18 +91,38 @@ export function awkwardChange(dir: string): string {
   return cwd;
 }
 
+/** Cookies of someone who has seen every first-run notice, so none covers the review. */
+export const SEEN = {
+  "plannotator-plan-look-choice-resolved": "true",
+  "plannotator-edit-mode-announcement-seen": "3",
+  "plannotator-announce-tui-herdr-seen": "1",
+  "plannotator-announce-inbox-seen": "1",
+  "plannotator-announce-ask-session-seen": "1",
+  "plannotator-announce-agent-tool-seen": "1",
+  "plannotator-guide-intro-seen": "2",
+  "plannotator-guide-hint-acked": "true",
+  "plannotator-review-dest-spotlight-seen": "1",
+  "plannotator-auto-viewed-notice-seen": "1",
+};
+
 export interface ReviewSession {
   url: string;
+  /** What the review printed for the agent, once it is decided. */
+  decision: Promise<string>;
   stop(): Promise<void>;
 }
 
-/** `plannotator review` in `cwd` with its own home and data dir: no Inbox, no AI, no network, no browser. */
-export async function startReview(binary: string, cwd: string): Promise<ReviewSession> {
+/**
+ * A code review in `cwd` with its own home and data dir: no Inbox, no AI, no
+ * network, no browser. `build` is a CLI binary (the Bun server), or a checkout
+ * whose Pi extension is built (`bun run build:pi`; the Node server).
+ */
+export async function startReview(build: string, cwd: string): Promise<ReviewSession> {
   const { dir: home, remove } = scratch("run");
   const ready = join(home, "ready.jsonl");
-  const child = Bun.spawn([binary, "review"], {
+  const child = Bun.spawn(statSync(build).isDirectory() ? ["node", join(import.meta.dir, "pi-review.mjs"), build] : [build, "review"], {
     cwd,
-    stdio: ["ignore", "ignore", "ignore"],
+    stdio: ["ignore", "pipe", "ignore"],
     env: {
       PATH: process.env.PATH ?? "",
       HOME: home,
@@ -118,6 +138,7 @@ export async function startReview(binary: string, cwd: string): Promise<ReviewSe
       PLANNOTATOR_GIT_REMOTE_CHECK: "0",
     },
   });
+  const decision = new Response(child.stdout).text();
   const stop = async () => {
     child.kill();
     await child.exited;
@@ -126,9 +147,9 @@ export async function startReview(binary: string, cwd: string): Promise<ReviewSe
   const deadline = performance.now() + 30_000;
   while (performance.now() < deadline && child.exitCode === null) {
     const text = existsSync(ready) ? readFileSync(ready, "utf8") : "";
-    if (text.includes("\n")) return { url: (JSON.parse(text.split("\n")[0]!) as { url: string }).url, stop };
+    if (text.includes("\n")) return { url: (JSON.parse(text.split("\n")[0]!) as { url: string }).url, decision, stop };
     await Bun.sleep(2);
   }
   await stop();
-  throw new Error(`${binary} review was not ready in ${cwd}`);
+  throw new Error(`${build} review was not ready in ${cwd}`);
 }
