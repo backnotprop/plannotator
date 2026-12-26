@@ -165,7 +165,7 @@ test.if(hasDom)('a set icon in use: Sets opens on its page with "Animate it"; a 
   act(() => faces.keepAgentFace('ses_a', 'set:dcss/orc'));
   await settle();
   const dialog = await openDialog(host, 'sets');
-  expect(dialog.querySelector('[data-selected-icon] [data-animate-it]')).not.toBeNull();
+  expect(await shown('[data-selected-icon] [data-animate-it]')).not.toBeNull();
   act(() => dialog.querySelector<HTMLButtonElement>('[data-animate-go]')!.click());
   await until(() => opened.length > 0);
   expect(document.querySelector('dialog[data-dialog="agent-icon"]')).toBeNull();
@@ -203,7 +203,8 @@ test.if(hasDom)('a previewed icon: "Animate it" keeps it, then asks about it wit
   inbox();
   const host = mount();
   const dialog = await openDialog(host, 'sets');
-  act(() => dialog.querySelector<HTMLButtonElement>('.am-sets-tab[data-set="dcss"]')!.click());
+  const tab = await shown<HTMLButtonElement>('.am-sets-tab[data-set="dcss"]');
+  act(() => tab.click());
   const orc = await shown<HTMLButtonElement>('.am-sets-i[data-set-icon="orc"]');
   act(() => orc.click());
   await settle();
@@ -221,8 +222,9 @@ test.if(hasDom)('after a hand-back for a set icon, "Use the original" puts that 
   const host = mount();
   act(() => faces.keepAgentFace('ses_a', 'set:dcss/orc'));
   await settle();
-  const dialog = await openDialog(host, 'sets');
-  act(() => dialog.querySelector<HTMLButtonElement>('[data-animate-go]')!.click());
+  await openDialog(host, 'sets');
+  const go = await shown<HTMLButtonElement>('[data-animate-go]');
+  act(() => go.click());
   await until(() => opened.length > 0);
   const request = /--request (ia_[0-9a-f]{24})/.exec(opened[0]!.body)![1];
   // The agent's hand-back (the command posts this), then the window hears the new face and picture.
