@@ -186,7 +186,12 @@ export function restorePlace(body: HTMLElement, place: ThreadPlace): boolean {
 const safariAnchors = () => typeof navigator !== 'undefined' && navigator.vendor?.startsWith('Apple') === true && typeof CSS !== 'undefined' && CSS.supports?.('overflow-anchor', 'none') === true;
 
 /** The holds at work on each view: the browser's anchoring is off from the first to the last. */
-const holds = new WeakMap<HTMLElement, number>();
+const holds = new WeakMap<HTMLElement, Set<() => void>>();
+
+/** The app scrolls the thread elsewhere: every hold on the view ends, whoever started it (a file, a landing, the thread pane). */
+export function stopHolds(body: HTMLElement): void {
+  for (const stop of [...(holds.get(body) ?? [])]) stop();
+}
 
 /** How long a place is held after the last change of the thread's size (the sidebar's spring, a thumbnail loading). */
 export const PLACE_HOLD_MS = 1200;
@@ -218,7 +223,8 @@ export function holdPlace(body: HTMLElement, place: ThreadPlace, onPlaced?: () =
   // The browser's scroll anchoring would move the view itself as the layout settles (a window stacking or
   // unstacking after this effect), and that scroll cannot be told from the person's: off while the hold puts
   // the place back instead.
-  holds.set(body, (holds.get(body) ?? 0) + 1);
+  const held = holds.get(body) ?? new Set();
+  holds.set(body, held.add(stop));
   body.style.overflowAnchor = 'none';
   let over = false;
   const untilTouched = safariAnchors();
@@ -254,7 +260,7 @@ export function holdPlace(body: HTMLElement, place: ThreadPlace, onPlaced?: () =
   const observer = new ResizeObserver(settle);
   /** A line put in above, or taken out, long after the landing: no part that was there changes size. */
   const parts = untilTouched ? new MutationObserver(() => {
-    for (const child of body.children) observer.observe(child);
+    for (const child of body.children) observer.observe(child, { box: 'border-box' });
     settle();
   }) : null;
   function stop() {
@@ -262,9 +268,8 @@ export function holdPlace(body: HTMLElement, place: ThreadPlace, onPlaced?: () =
     over = true;
     observer.disconnect();
     parts?.disconnect();
-    const left = holds.get(body)! - 1;
-    holds.set(body, left);
-    if (left === 0) body.style.overflowAnchor = '';
+    held.delete(stop);
+    if (held.size === 0) body.style.overflowAnchor = '';
     if (timer) clearTimeout(timer);
     timer = null;
     for (const type of inputs) inputRoot.removeEventListener(type, stop, true);
@@ -274,8 +279,8 @@ export function holdPlace(body: HTMLElement, place: ThreadPlace, onPlaced?: () =
     if (timer) clearTimeout(timer);
     timer = untilTouched ? null : setTimeout(stop, holdMs);
   }
-  observer.observe(body);
-  for (const child of body.children) observer.observe(child);
+  observer.observe(body, { box: 'border-box' });
+  for (const child of body.children) observer.observe(child, { box: 'border-box' });
   parts?.observe(body, { childList: true });
   for (const type of inputs) inputRoot.addEventListener(type, stop, { capture: true, passive: true });
   body.addEventListener('scroll', onScroll, { passive: true });

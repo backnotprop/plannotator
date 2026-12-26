@@ -38,7 +38,7 @@
  */
 
 import { chooseSideBySide } from './file-toolbar';
-import { devices, expect, test, type Browser, type BrowserContext, type Locator, type Page } from './inbox-test';
+import { devices, expect, test, webkit, type Browser, type BrowserContext, type Locator, type Page } from './inbox-test';
 import { spawnSync } from 'node:child_process';
 import { existsSync, mkdirSync, rmSync, writeFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
@@ -55,6 +55,7 @@ const ASK = ['The invoice list needs a call before I build it.', '', ':::questio
 
 interface World {
   url: string;
+  src: string;
   context: BrowserContext;
   page: Page;
   claude: SimAgent;
@@ -146,6 +147,7 @@ test.beforeAll(async ({ browser }: { browser: Browser }) => {
   const page = await context.newPage();
   world = {
     url,
+    src: join(root, 'src'),
     context,
     page,
     claude,
@@ -657,3 +659,44 @@ for (const phone of [
     }
   });
 }
+
+// 2600 px has the thread, the list and the pane beside each other; at 1600 px the pane narrows the thread the most.
+for (const width of [2600, 1600]) for (const turn of ['opened', 'closed'] as const) test(`WebKit at ${width} px, the pane ${turn} at the end of a thread and nothing touched since: a new message comes into view`, async () => {
+  test.setTimeout(90_000);
+  const { url, claude } = world;
+  const browser = await webkit.launch({ args: [] });
+  const page = await (await browser.newContext({ viewport: { width, height: 900 }, colorScheme: 'light', reducedMotion: 'reduce' })).newPage();
+  try {
+    const project = scratchProject(world.src, `pane-${width}-${turn}`);
+    const words = (n: number) => Array.from({ length: n }, (_, i) => `Step ${i + 1}: the worker reads the event, checks the key and writes the row.`).join('\n\n');
+    const root = await claude.send({ project_path: project, subject: 'Rollout', body: words(40) });
+    await claude.send({ project_path: project, reply_to: String(root.message_id), body: ASK });
+    await page.goto(`${url}#thread=${root.thread_id}`);
+    const pane = page.locator(`section.ib-pane[data-thread-id="${root.thread_id}"]`);
+    const body = pane.locator('.ib-pbody');
+    const press = pane.locator('[data-thread-pane-button]');
+    await expect(press).toBeVisible();
+    if (turn === 'closed') {
+      await press.click();
+      await expect(page.locator('.ib-tpane')).toBeVisible();
+    }
+    await body.evaluate((b) => (b.scrollTop = b.scrollHeight));
+    await page.waitForTimeout(500);
+    if (turn === 'opened') await press.click();
+    else await page.keyboard.press('Escape');
+    await expect(page.locator('.ib-tpane')).toHaveCount(turn === 'opened' ? 1 : 0);
+    await page.waitForTimeout(1500);
+    const sent = await claude.send({ project_path: project, reply_to: String(root.message_id), body: words(6) });
+    const article = pane.locator(`[data-message-article="${sent.message_id}"]`);
+    await expect(article).toBeAttached({ timeout: 15_000 });
+    await page.waitForTimeout(1000);
+    const seen = await article.evaluate((el) => {
+      const view = el.closest('.ib-pbody')!.getBoundingClientRect();
+      return { below: el.getBoundingClientRect().top - view.top, height: view.height };
+    });
+    expect(seen.below).toBeGreaterThanOrEqual(0);
+    expect(seen.height - seen.below).toBeGreaterThan(150);
+  } finally {
+    await browser.close();
+  }
+});
