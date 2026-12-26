@@ -510,7 +510,7 @@ export interface HostMarkProps {
  */
 export interface ReplyBoxParts<Scope extends ReplyMentionsScope = ReplyMentionsScope> {
   field?: FieldParts<Scope>;
-  FileTiles?(props: { files: readonly ComposeFile[]; onRemove: (key: string) => void; onPutBack?: (key: string) => void }): ReactNode;
+  FileTiles?(props: { files: readonly ComposeFile[]; onRemove: (key: string) => void; onPutBack?: (key: string) => void; onAttachFiles?: (files: FileList) => void }): ReactNode;
   /** The row's +: Attach a file, and Canvas when `onCanvas` is given. */
   PlusMenu?(props: { phone: boolean; iconSize: number; onFiles: (files: FileList) => void; onCanvas: (() => void) | null; onSkills?: () => void }): ReactNode;
   /** Around Send (a chat's own Send too): the host's Send later (its hold, its right-click, its picked time). Absent: Send alone. */

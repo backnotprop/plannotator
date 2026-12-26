@@ -664,7 +664,9 @@ export function FullScreenComposer({
       {mode === 'reply' && reply.files.length > 0 && (
         <div className="ib-rfiles ib-fcomp-files" data-fcomp-files="">
           <ComposeFileTiles
+            key={threadId}
             files={reply.files}
+            onAttachFiles={reply.onFiles}
             onRemove={(key) => {
               reply.onRemoveFile(key);
               // The × goes with its tile: focus stays in the reply, as in the reply box.

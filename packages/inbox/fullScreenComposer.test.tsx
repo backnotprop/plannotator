@@ -612,7 +612,7 @@ test.skipIf(!hasDom)('a paste and a drop on the card attach to the reply as on t
   expect(tiles(threadFiles()).map((t) => t.getAttribute('data-compose-file-name'))).toEqual(tiles(cardFiles()).map((t) => t.getAttribute('data-compose-file-name')));
 
   // × on a tile in the card takes it out of the reply (the box too), focus back in the card's field.
-  await click(tiles(cardFiles())[0]!.querySelector<HTMLButtonElement>('button')!);
+  await click(tiles(cardFiles())[0]!.querySelector<HTMLButtonElement>('button.ib-cp-fx')!);
   expect(tiles(cardFiles())).toHaveLength(1);
   expect(tiles(threadFiles())).toHaveLength(1);
   expectFocusOn(replyField(), "the card's reply field");
