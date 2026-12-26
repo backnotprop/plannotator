@@ -225,6 +225,8 @@ for (const between of ["its Inbox restarts", "a correction is written"] as const
     await arrives(taken);
     await event({ type: "given_back" });
     line = "down";
+    cut.abort();
+    cut = new AbortController();
     await waitFor("away", async () => (await stateThere()) !== "online");
     const old = await reply(`Dropped, ${between}.`);
     expect((await post(here, `/api/inbox/machines/${thereId}/unlink`, {})).status).toBe(200);
