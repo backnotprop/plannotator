@@ -54,8 +54,7 @@ async function linked(offers: "agent" | "thread", ran: { source: string; origina
     if (name === "agent") writeFileSync(join(day, `rollout-2026-12-26T10-00-00-${THREAD}.jsonl`), `${JSON.stringify({ type: "session_meta", payload: { id: THREAD, ...ran, cwd: folder } })}\n`);
     const log = join(root, name, "queue.log");
     const cli = join(bin, "codex");
-    const start = (port?: number) => startInboxServer({
-      port,
+    const start = () => startInboxServer({
       dataDir: join(root, name, "data"), binaryPath: null, phones: false, windowGraceMs: 200,
       codexWake: { extraClis: [], now: () => Date.now() + clock },
       tailscale: (args) => ({ status: 0, stdout: args[1] === "status" ? "{}" : "", stderr: "" }),
@@ -65,9 +64,8 @@ async function linked(offers: "agent" | "thread", ran: { source: string; origina
     undo.push(() => m.server.stop());
     const m: Machine = {
       restart: async () => {
-        const { port } = m.server;
         await m.server.stop();
-        m.server = await start(port);
+        m.server = await start();
       },
       server, folder, id: (await (await fetch(`http://127.0.0.1:${server.port}/api/inbox/health`)).json() as Json).inbox_id,
       codex: (state) => {
