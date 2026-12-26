@@ -51,6 +51,7 @@ import { createRunSteps, type RunSteps } from "../../packages/server/inbox-run-s
 import { fakeBoat, FAKE_BOAT_KEY } from "./fake-boat";
 import { installFakeClaude, type FakeClaudeConfig } from "./fake-claude";
 import { stubBridge } from "./stub-bridge";
+import { writeWhole } from "./write-whole";
 
 export interface FakeClaudeStreamPrompt {
   tool_name: string;
@@ -339,7 +340,7 @@ export function installFakeClaudeStream(dir: string): FakeClaudeStream {
   return {
     bin,
     state,
-    set: (config) => writeFileSync(join(state, "config.json"), JSON.stringify(config)),
+    set: (config) => writeWhole(join(state, "config.json"), JSON.stringify(config)),
     starts: () => lines<FakeClaudeStreamStart>("starts.jsonl"),
     turns: () => lines<{ session: string; text: string }>("turns.jsonl"),
     inputs: () => lines<Record<string, any>>("inputs.jsonl"),

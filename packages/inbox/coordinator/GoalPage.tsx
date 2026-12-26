@@ -82,7 +82,7 @@ export function Pictures({ pictures, done, takesComments }: { pictures: readonly
           {away.mark.removed_at ? <RemovedLine mark={away.mark} fileId={picture.id} name={picture.name} place="stage" />
             : <MarkLine mark={away.mark} fileId={picture.id} name={picture.name} threadId={away.threadId} />}
         </div>
-      ) : picture.kind === 'video' ? <VideoPlayer key={picture.id} name={picture.name} src={attachmentVideoUrl(picture, 'sent')} fit="flow" tallest="min(52vh, 520px)" touch={phone} />
+      ) : picture.kind === 'video' ? <VideoPlayer again key={picture.id} name={picture.name} src={attachmentVideoUrl(picture, 'sent')} fit="flow" tallest="min(52vh, 520px)" touch={phone} />
         : <GoalPicture src={attachmentImageUrl(picture, 'sent')} alt={picture.name} file={takesComments?.(picture.thread_id) ? { id: picture.id, name: picture.name, threadId: picture.thread_id, sent: true } : undefined} />}
     </div>
   </div>;

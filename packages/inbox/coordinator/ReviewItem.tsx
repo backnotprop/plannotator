@@ -161,7 +161,7 @@ export function ReviewItem({ item, draft, change, thread, source, send, pending,
         {file && away ? <FileAwayStage away={away} attachment={file} />
           : !file || failure || media.failed ? <p role="status">{failure || 'Picture unavailable'}</p>
           : file.kind === 'html' ? <LookText file={file} onRead={() => setLoaded(file.id)} />
-          : file.kind === 'video' ? <VideoPlayer name={picture.label} src={attachmentVideoUrl(file, 'sent')} ratio={file.width && file.height ? file.width / file.height : undefined} span={file.duration_ms ? file.duration_ms / 1000 : null} touch={phone} film={{ onLoadedData: () => setLoaded(file.id) }} />
+          : file.kind === 'video' ? <VideoPlayer again name={picture.label} src={attachmentVideoUrl(file, 'sent')} ratio={file.width && file.height ? file.width / file.height : undefined} span={file.duration_ms ? file.duration_ms / 1000 : null} touch={phone} film={{ onLoadedData: () => setLoaded(file.id) }} />
           : zoom ? <ImageAttachmentView attachment={file} version="sent" annotations={marks} selectedId={null} readOnly={pending}
             onSave={async annotation => {
               change({ marks: [...draft.marks.filter(m => m.annotation.id !== annotation.id), { file: file.id, annotation }] });

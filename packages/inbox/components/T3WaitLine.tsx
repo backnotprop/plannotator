@@ -7,7 +7,7 @@
  * proposal until the owner approves them.
  */
 
-import { INBOX_T3_URL_WHERE, inboxT3WaitLine, type InboxT3WaitReason } from '@plannotator/core/inbox-types';
+import { INBOX_T3_URL_WHERE, inboxT3WaitLine, type InboxT3Wait } from '@plannotator/core/inbox-types';
 import type { ReactNode } from 'react';
 import { Icon } from '../icons';
 import { CopyCommand } from './RestartNote';
@@ -16,7 +16,7 @@ import { Tip } from './Tip';
 /** The sign-in command's Copy: its name and what it says once copied (here and in Settings → Agents' T3 Code group). */
 export const T3_SIGN_IN_COPY = { label: 'Copy the T3 sign-in command', announcement: 'T3 sign-in command copied.' } as const;
 
-export function T3WaitLine({ reason, children }: { reason: InboxT3WaitReason; children?: ReactNode }) {
+export function T3WaitLine({ reason, children }: { reason: InboxT3Wait; children?: ReactNode }) {
   const line = inboxT3WaitLine(reason);
   return (
     <div className="ib-delivered" data-delivery="queued" data-t3-wait={reason} tabIndex={-1}>

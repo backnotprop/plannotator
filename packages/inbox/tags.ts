@@ -13,7 +13,7 @@
  */
 import { formerAgents, isSwitchNote } from './thread/switchNotes';
 import { isInboxPermissionSession } from '@plannotator/core/inbox-permission';
-import { INBOX_ANTIGRAVITY_HOST, inboxActiveHandoff, inboxHandoffOwner, inboxRemovedNow, type InboxMessageWire, type InboxParticipant, type InboxRecipientTag, type InboxTag, type InboxThread, isPersonAuthor } from '@plannotator/core/inbox-types';
+import { INBOX_ANTIGRAVITY_HOST, inboxActiveHandoff, inboxHandoffOwner, inboxRemovedNow, inboxT3WaitLine, type InboxMessageWire, type InboxParticipant, type InboxRecipientTag, type InboxTag, type InboxThread, isPersonAuthor } from '@plannotator/core/inbox-types';
 import { sanitizeMentionLabel, type MentionPerson } from '@plannotator/ui/utils/mentions';
 import { agentName, namesList } from '@plannotator/ui/components/inbox-thread/reply';
 import type { TagMode, TaggableModel, TaggableSession } from './api';
@@ -344,7 +344,8 @@ export function tagDeliveryLine(
   if (connection?.link_command && !tag.delivery) return deliveryLine({ name, deliveredAt: null, time, wakes: false, sendingNow: false, connection });
   if (tag.ended && !tag.delivery) return { state: 'saved', text: `${name} was not woken. That session has ended; it gets this only if it's resumed.` };
   // Not woken, or a Codex `codex queue` that ran out of time (it may not have gone): saved for the next read.
-  if ((!tag.wakes || (messageId && uncertainItem(connection, messageId))) && !tag.delivery) return { state: 'saved', text: `Saved for ${name}. It sees it the next time it reads this thread.` };
+  if ((!tag.wakes || (messageId && uncertainItem(connection, messageId, tag))) && !tag.delivery) return { state: 'saved', text: `Saved for ${name}. It sees it the next time it reads this thread.` };
+  if (tag.t3_queued && !tag.delivery) return { state: 'queued', text: `${inboxT3WaitLine('queued').text} for ${name}` };
   return deliveryLine({
     name,
     deliveredAt: tag.delivery?.at ?? null,

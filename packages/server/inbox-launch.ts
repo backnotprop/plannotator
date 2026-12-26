@@ -4652,18 +4652,19 @@ ${result.text}`);
     },
 
     /**
-     * Each launch's run line now, as a string that changes when what the thread shows of it would, and its thread. Two
-     * parts move without news: `last_output_at`, with every output (`silent` says what the line draws of it), and a
+     * Each launch's run line now (`threadId`: that thread's only), as a string that changes when what the thread shows
+     * of it would, and its thread. Two parts move without news: `last_output_at`, with every output (`silent` says what the line draws of it), and a
      * clone's percent, which counts here as the windows were last told of it (every 5 points: at most 21 a clone).
      */
-    lines(): { thread_id: string; line: string }[] {
+    lines(threadId?: string): { thread_id: string; line: string }[] {
       return inOnePass(() => {
         const waiting = new Map<string, number>();
         const waits = (agent: string) => {
           if (!waiting.has(agent)) waiting.set(agent, limitCount(agent));
           return waiting.get(agent)!;
         };
-        return roots().map((root) => {
+        const asked = threadId === undefined ? roots() : roots().filter((root) => root.thread_id === threadId);
+        return asked.map((root) => {
           const id = root.launch!.id;
           const run = runOfRoot(root);
           if (!run) return { thread_id: root.thread_id, line: `${id}:-` };

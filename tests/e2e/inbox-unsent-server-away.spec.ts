@@ -125,7 +125,7 @@ for (const where of ['its own computer', 'a linked computer'] as const) {
     await page.context().close();
   });
 
-  test(`${where}: a comment on a message's words, pressed while it is away, is kept, and Try again saves it once`, async ({ browser }) => {
+  test(`${where}: a comment on a message's words, pressed while it is away, is saved once by itself when it is back`, async ({ browser }) => {
     const at = await thread(browser, on());
     const { page, sent } = at;
     const list = async () => {
@@ -140,12 +140,9 @@ for (const where of ['its own computer', 'a linked computer'] as const) {
     });
     await at.open();
     await expect(page.locator(`[data-message-id="${sent.message_id}"] mark.annotation-highlight`)).toBeVisible();
-    expect(await saved(sent)).toEqual([]);
-    const shown = await list();
-    await expect(shown).toContainText('Say why in the docs.');
-    if (process.env.PLANNOTATOR_UNSENT_SHOTS) await page.screenshot({ path: join(process.env.PLANNOTATOR_UNSENT_SHOTS, `${on().name}.png`) });
-    await shown.locator('[data-comment-try-again]').click();
     await expect.poll(() => saved(sent), { timeout: 30_000 }).toEqual(['Say why in the docs.']);
+    await expect(await list()).toContainText('Say why in the docs.');
+    if (process.env.PLANNOTATOR_UNSENT_SHOTS) await page.screenshot({ path: join(process.env.PLANNOTATOR_UNSENT_SHOTS, `${on().name}.png`) });
     await expect(page.locator('[data-comment-not-saved]')).toHaveCount(0);
     await at.open();
     await expect(await list()).toContainText('Say why in the docs.');
@@ -203,7 +200,7 @@ for (const where of ['its own computer', 'a linked computer'] as const) {
     await page.context().close();
   });
 
-  test(`${where}: a comment on a file, pressed while it is away, is kept, and Try again saves it once`, async ({ browser }) => {
+  test(`${where}: a comment on a file, pressed while it is away, is saved once by itself when it is back`, async ({ browser }) => {
     const at = await thread(browser, on(), ['SCOPE.md']);
     const { page, sent } = at;
     await at.open();
@@ -214,12 +211,11 @@ for (const where of ['its own computer', 'a linked computer'] as const) {
       await page.waitForTimeout(1_500);
     });
     await at.open();
-    expect(await saved(sent)).toEqual([]);
+    await expect.poll(() => saved(sent), { timeout: 30_000 }).toEqual(['Why five?']);
     await page.locator('section.ib-pane').getByText('1 comment', { exact: true }).click();
     await expect(page.locator('[data-comments-list]')).toContainText('Why five?');
-    await page.locator('[data-comment-try-again]').click();
-    await expect.poll(() => saved(sent), { timeout: 30_000 }).toEqual(['Why five?']);
     await expect(page.locator('[data-comment-not-saved]')).toHaveCount(0);
+    expect(await saved(sent)).toEqual(['Why five?']);
     await page.context().close();
   });
 
@@ -254,7 +250,7 @@ for (const where of ['its own computer', 'a linked computer'] as const) {
     await page.context().close();
   });
 
-  test(`${where}: a comment not saved outlives its closed tab, and Try again in a new one saves it once`, async ({ browser }) => {
+  test(`${where}: a comment not saved outlives its closed tab, and a new one saves it once by itself`, async ({ browser }) => {
     const at = await thread(browser, on());
     const { sent } = at;
     await at.open();
@@ -272,9 +268,8 @@ for (const where of ['its own computer', 'a linked computer'] as const) {
     const page = await newTab(at);
     await page.locator('section.ib-pane').getByText('1 comment', { exact: true }).click();
     await expect(page.locator('[data-comments-list]')).toContainText('Say why in the docs.');
-    expect(await saved(sent)).toEqual([]);
-    await page.locator('[data-comment-try-again]').click();
     await expect.poll(() => saved(sent), { timeout: 30_000 }).toEqual(['Say why in the docs.']);
+    await expect(page.locator('[data-comment-not-saved]')).toHaveCount(0);
     await closeTab(page);
     const last = await newTab(at);
     await last.locator('section.ib-pane').getByText('1 comment', { exact: true }).click();

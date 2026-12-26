@@ -88,7 +88,7 @@ import { ASSISTANT_RELAY_FENCE_END_ROOM, closeAssistantRelayFence, hasAssistantR
 import { agentHomeAllowed, codexHome, type AgentEnvironment } from "./inbox-agents";
 import { codexAppClis } from "@plannotator/shared/codex-cli";
 import type { LaunchDelivery } from "./inbox-launch-host";
-import { createT3Claims, INBOX_T3_CLAIMS, INBOX_T3_CODEX_CLAIMS, INBOX_T3_READ_BACK_AFTER_MS, type T3Local, type T3Route, tryThroughT3, t3WakesItem } from "./inbox-t3-local";
+import { createT3Claims, INBOX_T3_CLAIMS, INBOX_T3_CODEX_CLAIMS, INBOX_T3_READ_BACK_AFTER_MS, lookForMissing, settleQueued, T3_QUEUE_ASK_MS, type T3Local, type T3Route, tryThroughT3, t3WakesItem } from "./inbox-t3-local";
 import { ghostTagUnsettled } from "./inbox-wake-claims";
 import { createWakeWaits, nextWakeRetry, sendInOrder, stillOwed, type WakeRetry } from "./inbox-wake-order";
 import { createWakeRetryClock } from "./inbox-wake-retry-clock";
@@ -809,11 +809,12 @@ export function createInboxCodexWake(options: {
     const key = `${id}.${session}`;
     const routed = (route: T3Route["route"], reason?: string) =>
       options.route?.({ route, agent: "codex", thread: item.thread_id, reply: item.id, ...(reason ? { reason } : {}) });
-    const waits = (reason: "closed" | null) => {
-      if (id !== item.id || !store.isOwner(item, session)) return;
-      if (reason && store.message(item.id)?.t3_wait !== reason) routed("waiting", reason);
+    const waits = (reason: "closed" | "queued" | "removed" | null) => {
+      if (id !== item.id) return;
       try {
-        store.recordT3Wait(item.id, reason);
+        const before = store.message(item.id);
+        const after = store.recordT3Wait(item.id, reason, session);
+        if (reason === "closed" && after && after !== before) routed("waiting", reason);
       } catch {
         // Gone meanwhile.
       }
@@ -833,6 +834,22 @@ export function createInboxCodexWake(options: {
         void sweep();
       });
     };
+    // Taken out of T3's queue there: saved for the agent's next read, never sent again.
+    const removed = () => {
+      waits("removed");
+      t3Saved.add(key);
+      retryAt.delete(key);
+      store.handover.giveBack(id, session);
+      return true;
+    };
+    if (t3Claims.removed(id, session)) {
+      const next = await lookForMissing({ local: options.t3, claims: t3Claims, itemId: id, session, marker: item.id, now });
+      if (next !== "back") {
+        removed();
+        if (next !== null) retryAt.set(key, { at: next, wait: T3_QUEUE_ASK_MS, since: null });
+        return true;
+      }
+    }
     const t3 = options.t3;
     if (!t3?.installed()) {
       // No T3 command here (none installed, Windows): nothing here can put it in. Saved, never "Open T3".
@@ -842,7 +859,9 @@ export function createInboxCodexWake(options: {
       return false;
     }
     const held = t3Claims.has(id, session);
-    if (!t3.running()) {
+    const wasQueued = t3Claims.queued(id, session) !== null;
+    // One T3 had queued is looked for in T3's state even when T3 is closed: its turn may have begun before that.
+    if (!wasQueued && !t3.running()) {
       // T3 is closed: nothing to try until it runs again, looked for every few seconds.
       retryAt.delete(key);
       if (held) t3Saved.add(key);
@@ -879,6 +898,17 @@ export function createInboxCodexWake(options: {
     if (!held && id === item.id && !store.handover.hand(item, session, "t3")) return false;
     const command = options.commandOf(item, session);
     const tried = await tryThroughT3({ local: t3, claims: t3Claims, itemId: id, session, t3Thread: thread, marker: command.id, text: codexQueueMessage(command), now, signal: stopping.signal, log });
+    if (tried === "queued") {
+      if (!wasQueued) routed("t3_send");
+      t3Saved.delete(key);
+      waits("queued");
+      // A closed T3 starts no turn: looked at once more for one that began before it closed, then when it runs again.
+      const wait = t3.running() ? T3_ITSELF_LOOK_MS : RETRY_MAX_MS;
+      if (wait === RETRY_MAX_MS) awaitT3();
+      retryAt.set(key, { at: now() + wait, wait, since: retry?.since ?? now() });
+      return true;
+    }
+    if (tried === "removed") return removed();
     if (tried === "delivered") {
       t3Saved.delete(key);
       retryAt.delete(key);
@@ -893,7 +923,7 @@ export function createInboxCodexWake(options: {
       }
       delivered(id, session);
       t3Claims.drop(id, session);
-      routed("t3_send");
+      if (!wasQueued) routed("t3_send");
       return true;
     }
     if (tried === "checking") {
@@ -980,6 +1010,7 @@ export function createInboxCodexWake(options: {
     for (const key of t3Claims.keys()) {
       if (pendingKeys.has(key) || ghostTagUnsettled(store, itemOfKey(key), sessionOfKey(key))) continue;
       const [id, session] = [itemOfKey(key), sessionOfKey(key)];
+      if (t3Claims.queued(id, session) && !settleQueued(store, id, session, INBOX_CODEX_HOST)) continue;
       // Read by the Codex before its send was read back, and the thread's own row still owed: the T3 wake reads that send back.
       const thread = t3Claims.threadOf(id, session);
       const item = thread ? store.message(id) : null;
@@ -1002,7 +1033,7 @@ export function createInboxCodexWake(options: {
           now,
           send: (item) => sendToT3(item, session),
           stopped: () => stopping.signal.aborted,
-          early: (item) => !t3Claims.has(store.deliveryIdOf(item, session), session),
+          early: (item) => t3Claims.queued(store.deliveryIdOf(item, session), session) !== null || !t3Claims.has(store.deliveryIdOf(item, session), session),
         });
       }
       work = work.filter((one) => !t3Owned.has(one.session));
