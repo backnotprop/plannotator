@@ -15,6 +15,10 @@
  *   review decision and the head commit's checks. `--hostname` is always
  *   named, and a host other than github.com is asked only when this
  *   computer's own gh is signed in to it (#2187's rule).
+ *   Run as gh's active account; when GitHub refuses it, each other account
+ *   signed in on that host is tried once through its own token for that
+ *   query only, and the one that saw a repo is remembered for it in memory
+ *   (the hover cards' rule, #2157).
  * - GitLab, Bitbucket Cloud, Forgejo and Gitea: the hover cards' lookup
  *   (`RefCards`), with its own cap, cache and rate-limit hold. Bitbucket reads
  *   through the review app's API token (`fetchBbPRCard`), since Bitbucket has
@@ -85,7 +89,7 @@ import type { ProblemDiag } from "@plannotator/core/problem";
 import { createToolStatus, type ToolStatus } from "@plannotator/shared/tool-state";
 import { githubPullFailure, gitlabPullFailure, type ThreadPullFailure } from "./inbox-thread-pull-problem";
 import { threadPullLogLine, threadPullLogState, type ThreadPullSilentFailure } from "./inbox-thread-pull-log";
-import { createRefSlots, REF_AUTH_HOSTS_MS, REF_FAILURE_MS, REF_RATE_LIMIT_MS, REF_SLOT_BUSY, readCliHosts, refCliRunner, refErrorOf, type CliHosts, type RefCards, type RefCli, type RefRunner } from "./ref-cards";
+import { createRefSlots, readOtherGithubAccounts, REF_AUTH_HOSTS_MS, REF_FAILURE_MS, REF_RATE_LIMIT_MS, REF_REPO_ACCOUNTS_MAX, REF_SLOT_BUSY, readCliHosts, refCliRunner, refErrorOf, remember, touch, type CliHosts, type RefCards, type RefCli, type RefRunner } from "./ref-cards";
 
 /** What the reader learns about one PR. */
 export interface ThreadPullRead {
@@ -112,6 +116,16 @@ if (!/^query\b/.test(githubThreadPullsQuery([1]))) throw new Error("thread pulls
 type Json = Record<string, unknown>;
 const obj = (v: unknown): Json => (v && typeof v === "object" ? (v as Json) : {});
 const str = (v: unknown): string | null => (typeof v === "string" && v.length > 0 ? v : null);
+
+/** The repository object of a batch answer, or null when the answer has none (a refusal, or not JSON). */
+function githubRepositoryOf(stdout: string): Json | null {
+  try {
+    const r = obj(obj(JSON.parse(stdout)).data).repository;
+    return r && typeof r === "object" ? (r as Json) : null;
+  } catch {
+    return null;
+  }
+}
 
 /** One PR from the batch answer's node; null when the node is not a PR the answer describes. */
 export function githubThreadPullRead(node: unknown): ThreadPullRead | null {
@@ -237,6 +251,8 @@ export function createThreadPullStates(options: {
   // A rate-limit answer holds its host, longer each time in a row (60 s, doubling to 15 min), so the reader does not
   // try again into the same burst every minute for hours; the first read that gets through starts it at 60 s again.
   const holdFor = new Map<string, number>();
+  /** host/owner/repo → the env of the other GitHub account that could see it (a token, in memory only). */
+  const accountFor = new Map<string, Record<string, string>>();
   const rateLimited = (host: string) => {
     // A batch beside it already held the host for this burst: one answer, one step.
     if (now() < (holdUntil.get(host) ?? 0)) return;
@@ -352,13 +368,29 @@ export function createThreadPullStates(options: {
       }
       const numbers = [...new Set(items.map((i) => i.number))];
       const startedAt = now();
-      const result = await run("gh", ["api", "graphql", "--hostname", host, "-f", `query=${githubThreadPullsQuery(numbers)}`, "-f", `owner=${owner}`, "-f", `repo=${repo}`]);
+      const args = ["api", "graphql", "--hostname", host, "-f", `query=${githubThreadPullsQuery(numbers)}`, "-f", `owner=${owner}`, "-f", `repo=${repo}`];
+      const repoKey = `${host}/${owner}/${repo}`.toLowerCase();
+      const known = accountFor.get(repoKey);
+      if (known) touch(accountFor, repoKey, known);
+      // The active account first (or the one that last saw this repo); when GitHub refuses it, each other signed-in
+      // account once, through its own token for that child only (the hover cards' rule, #2157).
+      const tries: (Record<string, string> | undefined)[] = [known];
+      let result = await run("gh", args, known);
       let repository: Json | null = null;
-      try {
-        const r = obj(obj(JSON.parse(result.stdout)).data).repository;
-        repository = r && typeof r === "object" ? (r as Json) : null;
-      } catch {
-        repository = null;
+      for (let i = 0; i < tries.length; i++) {
+        if (i > 0) result = await run("gh", args, tries[i]);
+        repository = githubRepositoryOf(result.stdout);
+        if (repository) {
+          if (tries[i]) remember(accountFor, repoKey, tries[i]!, REF_REPO_ACCOUNTS_MAX);
+          break;
+        }
+        // Only a refusal moves on: a rate limit or a timeout would be the same for the next account.
+        if (refErrorOf("gh", { ...result, exitCode: result.exitCode || 1 }) !== "refused") break;
+        if (i === 0) {
+          accountFor.delete(repoKey);
+          if (tries[0]) tries.push(undefined);
+          tries.push(...(await readOtherGithubAccounts(run, host)));
+        }
       }
       if (!repository) {
         const failed = { ...result, exitCode: result.exitCode || 1 };

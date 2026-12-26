@@ -102,7 +102,7 @@ export const AVATAR_CACHE_MAX = 500;
 export const AVATAR_CACHE_MAX_BYTES = 8 * 1024 * 1024;
 
 /** Set `key` as the newest entry, then drop the oldest until `max` remain (`onDrop` for each). */
-function remember<K, V>(map: Map<K, V>, key: K, value: V, max: number, onDrop?: (key: K, value: V) => void): void {
+export function remember<K, V>(map: Map<K, V>, key: K, value: V, max: number, onDrop?: (key: K, value: V) => void): void {
   map.delete(key);
   map.set(key, value);
   while (map.size > max) dropOldest(map, onDrop);
@@ -116,7 +116,7 @@ function dropOldest<K, V>(map: Map<K, V>, onDrop?: (key: K, value: V) => void): 
 }
 
 /** Mark `key` as the most recently used. */
-function touch<K, V>(map: Map<K, V>, key: K, value: V): void {
+export function touch<K, V>(map: Map<K, V>, key: K, value: V): void {
   map.delete(key);
   map.set(key, value);
 }
@@ -623,6 +623,24 @@ export interface ForgejoRefReader {
   read(ref: { host: string; owner: string; repo: string; number: number }, signal?: AbortSignal): Promise<ForgeRefCardData>;
 }
 
+/** Tokens of the other GitHub accounts signed in on a host, in gh's order, each as the env for one child (never logged). */
+export async function readOtherGithubAccounts(run: RefRunner, host: string): Promise<Record<string, string>[]> {
+  const status = await run("gh", ["auth", "status", "--hostname", host, "--json", "hosts"]);
+  let accounts = status.exitCode === 0 ? parseGhAuthStatusJson(status.stdout, host) : null;
+  if (!accounts) {
+    const text = await run("gh", ["auth", "status", "--hostname", host], { NO_COLOR: "1" });
+    accounts = parseGhAuthStatusText(`${text.stdout}\n${text.stderr}`, host);
+  }
+  const envs: Record<string, string>[] = [];
+  for (const account of accounts) {
+    if (account.active || account.state !== "success") continue;
+    const token = await run("gh", ["auth", "token", "--hostname", host, "--user", account.login]);
+    const value = token.exitCode === 0 ? token.stdout.trim() : "";
+    if (value && !/\s/.test(value)) envs.push({ [ghTokenEnvVar(host)]: value });
+  }
+  return envs;
+}
+
 /** A Bitbucket (or Forgejo) reader's failure as a card error. */
 export function bitbucketRefErrorOf(error: unknown): ForgeRefCardError {
   const status = typeof (error as { status?: unknown } | null)?.status === "number" ? (error as { status: number }).status : 0;
@@ -695,23 +713,7 @@ export function createRefCards(options: {
     );
   };
 
-  /** Tokens of the other GitHub accounts signed in on a host, in gh's order (never logged). */
-  const otherGithubAccounts = async (host: string): Promise<Record<string, string>[]> => {
-    const status = await run("gh", ["auth", "status", "--hostname", host, "--json", "hosts"]);
-    let accounts = status.exitCode === 0 ? parseGhAuthStatusJson(status.stdout, host) : null;
-    if (!accounts) {
-      const text = await run("gh", ["auth", "status", "--hostname", host], { NO_COLOR: "1" });
-      accounts = parseGhAuthStatusText(`${text.stdout}\n${text.stderr}`, host);
-    }
-    const envs: Record<string, string>[] = [];
-    for (const account of accounts) {
-      if (account.active || account.state !== "success") continue;
-      const token = await run("gh", ["auth", "token", "--hostname", host, "--user", account.login]);
-      const value = token.exitCode === 0 ? token.stdout.trim() : "";
-      if (value && !/\s/.test(value)) envs.push({ [ghTokenEnvVar(host)]: value });
-    }
-    return envs;
-  };
+  const otherGithubAccounts = (host: string) => readOtherGithubAccounts(run, host);
 
   /**
    * The hosts each CLI is signed in to, read once per REF_AUTH_HOSTS_MS (a new login shows up after
