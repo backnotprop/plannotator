@@ -75,9 +75,11 @@ afterAll(async () => {
 
 const reply = async (words: string) => (await post(here, `/api/inbox/messages/${thread}/reply`, { idempotency_key: words, words })).json.reply.id as string;
 const takeBack = (id: string) => post(here, `/api/inbox/messages/${id}/take-back`, {});
+const bridge = async (route: string, body: object) =>
+  (await (await fetch(`${at(there)}/api/inbox/bridge/${route}`, { method: "POST", headers: { "Content-Type": "application/json", Authorization: `Bearer ${there.token}` }, body: JSON.stringify({ session: SESSION, host: "pi", wake_id: "w1", ...body }) })).json()) as Json;
 /** What the agent's connection is handed when it asks for something to put in now. */
-const asks = async () => ((await post(there, "/api/inbox/bridge/poll", { session: SESSION, host: "pi", waitMs: 0, tags: true, wake_id: "w1" })).json.commands as Json[]).map((c) => c.id as string);
-const event = (body: object) => post(there, "/api/inbox/bridge/event", { session: SESSION, host: "pi", wake_id: "w1", ...body });
+const asks = async () => ((await bridge("poll", { waitMs: 0, tags: true })).commands as Json[]).map((c) => c.id as string);
+const event = (body: object) => bridge("event", body);
 const arrives = (id: string) => waitFor("the reply is there", async () => (await asks()).includes(id));
 
 test("refused while the agent's connection there takes the reply or has claimed it, and it still goes in; given back, it is taken back", async () => {
