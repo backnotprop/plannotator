@@ -265,6 +265,26 @@ test.skipIf(!hasDom)('Back waits for the link\'s own landing scroll: none while 
   expect(pillSays()).toBe('up:Back');
 });
 
+test.skipIf(!hasDom)('Back shows after a landing the page was too busy to draw: a wait with no frame in it is not a view that is still', async () => {
+  const t = thread();
+  await render(t);
+  const land = HTMLElement.prototype.scrollIntoView;
+  // The smooth scroll's first step, then no frame for longer than the quiet time, then the rest of it.
+  stub(HTMLElement.prototype, 'scrollIntoView', { value: () => scrollTo(10) });
+  await rerender(t, linkTo('msg_A4'));
+  await frames();
+  const waiting: FrameRequestCallback[] = [];
+  const real = globalThis.requestAnimationFrame;
+  globalThis.requestAnimationFrame = (run) => waiting.push(run);
+  await frames(LANDED_QUIET_MS * 3);
+  scrollTo(2000);
+  globalThis.requestAnimationFrame = real;
+  await act(async () => waiting.forEach((run) => run(performance.now())));
+  stub(HTMLElement.prototype, 'scrollIntoView', { value: land });
+  await landed();
+  expect(pillSays()).toBe('up:Back');
+});
+
 test.skipIf(!hasDom)('the arrow points to the place: scrolled past it, "↑ Back" turns "↓ Back"; at the place it hides; scrolling never forgets it', async () => {
   const t = thread();
   await render(t);

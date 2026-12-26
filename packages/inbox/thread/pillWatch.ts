@@ -93,14 +93,21 @@ export function useReturnPlace(threadId: string, bodyRef: RefObject<HTMLElement 
     const watchLanding = (body: HTMLElement) => {
       unwatch.current?.();
       let timer: ReturnType<typeof setTimeout> | undefined;
+      let last = 0;
+      const atPlace = () => {
+        const current = hereRef.current;
+        return !!current && Math.abs(savedTop(body, current) - body.scrollTop) < nearPlace(body);
+      };
+      const over = () => {
+        stop();
+        if (atPlace()) setSaved(null);
+        else setSaved((now) => (now?.landing ? { ...now, landing: false } : now));
+      };
       const quiet = (ms: number) => {
         clearTimeout(timer);
-        timer = setTimeout(() => {
-          stop();
-          const current = hereRef.current;
-          if (current && Math.abs(savedTop(body, current) - body.scrollTop) < nearPlace(body)) setSaved(null);
-          else setSaved((now) => (now?.landing ? { ...now, landing: false } : now));
-        }, ms);
+        cancelAnimationFrame(last);
+        // A page too busy to draw does not scroll either: the place is forgotten only after a frame that brought no scroll.
+        timer = setTimeout(() => (atPlace() ? void (last = requestAnimationFrame(over)) : over()), ms);
       };
       const moved = () => quiet(LANDED_QUIET_MS);
       // The landing scrolls a frame or two after the save (two when a folded message opens first): the wait for a
@@ -110,6 +117,7 @@ export function useReturnPlace(threadId: string, bodyRef: RefObject<HTMLElement 
       });
       const stop = () => {
         cancelAnimationFrame(frame);
+        cancelAnimationFrame(last);
         clearTimeout(timer);
         body.removeEventListener('scroll', moved);
         if (unwatch.current === stop) unwatch.current = null;
