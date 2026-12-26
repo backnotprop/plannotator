@@ -31,7 +31,7 @@ import {
   type InboxAuthor,
   type InboxSteps,
 } from "@plannotator/core/inbox-types";
-import { INBOX_STEPS_FIELD_DESCRIPTION, INBOX_STEPS_LEAD } from "@plannotator/shared/inbox/connection";
+import { INBOX_STEP_QUESTION_DESCRIPTION, INBOX_STEPS_FIELD_DESCRIPTION, INBOX_STEPS_LEAD } from "@plannotator/shared/inbox/connection";
 import { InboxError } from "@plannotator/shared/inbox/schema";
 import { correctionWords, type StepCorrection } from "@plannotator/shared/inbox/step-corrections";
 import type { InboxStore } from "@plannotator/shared/inbox/store";
@@ -62,6 +62,7 @@ const STEP_ITEM = z
     step: z.string().max(INBOX_STEP_TEXT_MAX),
     status: z.preprocess((value) => inboxStepStatusOf(value) ?? value, z.enum(INBOX_STEP_STATUSES)),
     note: z.string().max(INBOX_STEP_TEXT_MAX).optional(),
+    question: z.string().optional().describe(INBOX_STEP_QUESTION_DESCRIPTION),
   })
   .strict();
 
@@ -130,7 +131,7 @@ export function threadStepsText(store: InboxStore, threadId: string, reader: str
     for (const change of store.stepHistory(list)) out.push(correctionWords(change));
     for (const step of list.steps) {
       const when = step.status === "done" ? ` (${shortTime(step.at)})` : "";
-      out.push(`- ${step.status}: ${step.step}${step.note ? ` · ${step.note}` : ""}${when}`);
+      out.push(`- ${step.status}: ${step.step}${step.note ? ` · ${step.note}` : ""}${when}${step.question ? ` (on ${step.question})` : ""}`);
     }
   }
   return out;

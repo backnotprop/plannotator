@@ -189,6 +189,10 @@ export const INBOX_DEFAULT_TOOLS: readonly InboxToolInfo[] = [
               "note": {
                 "type": "string",
                 "maxLength": 80
+              },
+              "question": {
+                "description": "question: for a waiting step, the open question or action item it waits on, \"<message id>/<key>\"; its Waiting on you link jumps there.",
+                "type": "string"
               }
             },
             "required": [
@@ -197,7 +201,7 @@ export const INBOX_DEFAULT_TOOLS: readonly InboxToolInfo[] = [
             ],
             "additionalProperties": false
           },
-          "description": "steps: The person's checklist for this thread, only for multi-step work you're both aligned on. Start one when the person gives the go-ahead on work with several steps. High-level steps, a few plain words each; never your own to-do list. The whole list each call. status: todo, doing, done, waiting (on the person), dropped (say why in note). Update each step as it starts and ends; notifies no one. No thread yet: send it with the send_message that starts one."
+          "description": "steps: The person's checklist for this thread, only for multi-step work you're both aligned on. Start one when the person gives the go-ahead on work with several steps. High-level steps, a few plain words each; never your own to-do list. The whole list each call. status: todo, doing, done, waiting (on the person), dropped (say why in note). Update each step as it starts and ends; notifies no one. question: for a waiting step, the open question or action item it waits on, \"<message id>/<key>\"; its Waiting on you link jumps there. No thread yet: send it with the send_message that starts one."
         }
       },
       "required": [
@@ -667,6 +671,10 @@ export const INBOX_DEFAULT_TOOLS: readonly InboxToolInfo[] = [
               "note": {
                 "type": "string",
                 "maxLength": 80
+              },
+              "question": {
+                "description": "question: for a waiting step, the open question or action item it waits on, \"<message id>/<key>\"; its Waiting on you link jumps there.",
+                "type": "string"
               }
             },
             "required": [
@@ -675,7 +683,7 @@ export const INBOX_DEFAULT_TOOLS: readonly InboxToolInfo[] = [
             ],
             "additionalProperties": false
           },
-          "description": "steps: The person's checklist for this thread, only for multi-step work you're both aligned on. Start one when the person gives the go-ahead on work with several steps. High-level steps, a few plain words each; never your own to-do list. The whole list each call. status: todo, doing, done, waiting (on the person), dropped (say why in note). Update each step as it starts and ends; notifies no one. No thread yet: send it with the send_message that starts one."
+          "description": "steps: The person's checklist for this thread, only for multi-step work you're both aligned on. Start one when the person gives the go-ahead on work with several steps. High-level steps, a few plain words each; never your own to-do list. The whole list each call. status: todo, doing, done, waiting (on the person), dropped (say why in note). Update each step as it starts and ends; notifies no one. question: for a waiting step, the open question or action item it waits on, \"<message id>/<key>\"; its Waiting on you link jumps there. No thread yet: send it with the send_message that starts one."
         },
         "agent_session": {
           "description": "Your session id; the `plannotator inbox mcp` shim fills it. The list is your session's.",

@@ -4409,8 +4409,8 @@ export function ThreadPane({ coordinatorChat = false, showSubagents, fileHost, f
   const stepsProps: StepsButtonProps = {
     lists: stepLists, chat: coordinatorChat,
     phone,
-    onWaiting: (list) => {
-      const target = stepsWaitTarget(list.agent.session ?? null, openQ.questions, openActions, (id) => { const author = thread.messages.find((m) => m.id === id)?.author; return author?.kind === 'agent' ? (author.session ?? null) : null; });
+    onWaiting: (list, step) => {
+      const target = stepsWaitTarget(step, list.agent.session ?? null, openQ.questions, openActions, (id) => { const author = thread.messages.find((m) => m.id === id)?.author; return author?.kind === 'agent' ? (author.session ?? null) : null; });
       return target ? () => jumpTo(target) : null;
     },
     boardCard: threadSteps?.boardCard ?? null,

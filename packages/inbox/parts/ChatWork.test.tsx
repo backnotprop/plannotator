@@ -1,7 +1,7 @@
 import { act } from 'react';
 import { createRoot } from 'react-dom/client';
 import { expect, test } from 'bun:test';
-import type { InboxRun, InboxStepsWire, InboxStepStatus } from '@plannotator/core/inbox-types';
+import type { InboxRun, InboxStep, InboxStepsWire, InboxStepStatus } from '@plannotator/core/inbox-types';
 
 const dom = typeof document !== 'undefined';
 const now = Date.now();
@@ -10,7 +10,7 @@ const RAW = "cd /private/tmp/x; sed -n 36,75p packages/a.tsx";
 const beat = () => act(() => new Promise<void>((done) => setTimeout(done, 1200)));
 
 /** The line in a coordinator's chat, pressed open over the given steps and checklist. */
-async function opened(steps: ReturnType<typeof step>[], states: [string, InboxStepStatus][], onWaiting: () => (() => void) | null = () => null, onPanelOpen?: (open: boolean) => void) {
+async function opened(steps: ReturnType<typeof step>[], states: [string, InboxStepStatus][], onWaiting: (list: InboxStepsWire, step: InboxStep) => (() => void) | null = () => null, onPanelOpen?: (open: boolean) => void) {
   const { WorkLine } = await import('./WorkLine');
   const { runSteps } = await import('../data/runSteps');
   const host = document.createElement('div');
@@ -99,6 +99,18 @@ test.skipIf(!dom)('what is worked on and what waits for the person come first; d
     expect(rows()).toEqual(['doing', 'waiting', 'todo', 'done']);
     await press('Waits for you');
     expect(went).toBe(1);
+  } finally {
+    close();
+  }
+});
+
+test.skipIf(!dom)('"Waits for you" goes where its own step waits, not where the first one does', async () => {
+  const went: string[] = [];
+  const { panel, close } = await opened([step(1, 'Read a.ts', { end: undefined })],
+    [['Pick a name', 'waiting'], ['Pick a colour', 'waiting']], (_list, one) => () => { went.push(one.step); });
+  try {
+    await act(async () => { panel.querySelectorAll<HTMLButtonElement>('[data-steps-waiting]')[1]!.click(); });
+    expect(went).toEqual(['Pick a colour']);
   } finally {
     close();
   }

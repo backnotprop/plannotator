@@ -111,13 +111,14 @@ export function ChatTurn({ turn: live, now: clock, actor: newest, thread, machin
 
 const ORDER: InboxStep['status'][] = ['doing', 'waiting', 'todo'];
 
-function List({ list, label, waiting, asked, now }: { list: InboxStepsWire; label: string | null; waiting: (() => void) | null; asked: boolean; now?: Date }) {
+function List({ list, label, waiting, asked, now }: { list: InboxStepsWire; label: string | null; waiting: (step: InboxStep) => (() => void) | null; asked: boolean; now?: Date }) {
   const [open, setOpen] = useState(false);
   const left = ORDER.flatMap((status) => list.steps.filter((step) => step.status === status));
   const over = list.steps.filter((step) => step.status === 'done' || step.status === 'dropped');
   const done = over.filter((step) => step.status === 'done').length;
   const row = (step: InboxStep, i: number) => {
     const meta = stepMeta(step, now);
+    const go = meta?.kind === 'waiting' ? waiting(step) : null;
     const spoken = `${step.step}, ${STEP_STATUS_WORDS[step.status]}${meta?.kind === 'note' ? `: ${meta.text}` : ''}`;
     return (
       <li key={`${i}:${step.step}`} className="ib-cw-item" data-step-status={step.status} aria-label={spoken}>
@@ -125,8 +126,8 @@ function List({ list, label, waiting, asked, now }: { list: InboxStepsWire; labe
         <span className="ib-cw-words" dir="auto">{step.step}</span>
         {meta?.kind === 'time' && <time title={meta.title}>{meta.text}</time>}
         {meta?.kind === 'note' && <span className="ib-cw-note" dir="auto" title={meta.text}>{meta.text}</span>}
-        {meta?.kind === 'waiting' && asked && (waiting
-          ? <button type="button" className="ib-cw-wait" data-steps-waiting="" onClick={waiting}>Waits for you</button>
+        {meta?.kind === 'waiting' && asked && (go
+          ? <button type="button" className="ib-cw-wait" data-steps-waiting="" onClick={go}>Waits for you</button>
           : <span className="ib-cw-wait">Waits for you</span>)}
       </li>
     );
@@ -146,11 +147,11 @@ function List({ list, label, waiting, asked, now }: { list: InboxStepsWire; labe
 }
 
 export function ChatSteps({ lists, onWaiting, answeredSince, now }: {
-  lists: readonly InboxStepsWire[]; onWaiting: (list: InboxStepsWire) => (() => void) | null; answeredSince?: StepsAnsweredSince; now?: Date;
+  lists: readonly InboxStepsWire[]; onWaiting: (list: InboxStepsWire, step: InboxStep) => (() => void) | null; answeredSince?: StepsAnsweredSince; now?: Date;
 }) {
   const labels = stepsListLabels(lists);
   return <>{lists.map((list, i) => (
-    <List key={list.id} list={list} label={lists.length > 1 ? labels[i]! : null} waiting={onWaiting(list)} asked={stepsListWaits(list, answeredSince)} now={now} />
+    <List key={list.id} list={list} label={lists.length > 1 ? labels[i]! : null} waiting={(step) => onWaiting(list, step)} asked={stepsListWaits(list, answeredSince)} now={now} />
   ))}</>;
 }
 

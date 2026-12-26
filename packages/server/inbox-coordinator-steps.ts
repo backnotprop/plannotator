@@ -67,12 +67,12 @@ export function createCoordinatorSteps(store: InboxStore, enabled: () => boolean
         targets.set(list, labels);
       }
       for (const [list, labels] of targets) {
-        const next = list.steps.map(({ step, status, note }) => {
+        const next = list.steps.map(({ step, status, note, question }) => {
           if (labels.has(step) && status !== target) {
             status = target;
             changed++;
           }
-          return { step, status, note };
+          return { step, status, note, question };
         });
         store.setThreadSteps({ thread_id: thread, agent: list.agent, steps: next, correction: { by, why } });
       }
