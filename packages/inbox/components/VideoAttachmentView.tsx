@@ -203,13 +203,19 @@ export const VideoAttachmentView = forwardRef<VideoAttachmentViewHandle, {
   const [again, setAgain] = useState(0);
   const played = useRef(false);
   const backTo = useRef<number | null>(null);
+  /** The film's last moment before an error: after one it may stand at 0 (WebKit). */
+  const heardAt = useRef(0);
+  const hear = (media: HTMLMediaElement) => {
+    if (!media.error && media.readyState > 0) heardAt.current = filmTime(media);
+    follow(media.currentTime);
+  };
   const address = source.videoUrl(attachment, version);
   const mediaUrl = again === 0 ? address : `${address}${address.includes('?') ? '&' : '?'}again=${again}`;
   const back = useMachineBacks(machineOf(attachment.id));
   const loadedAt = useRef(back);
   const loadAgain = () => {
     loadedAt.current = back;
-    backTo.current ??= videoRef.current ? filmTime(videoRef.current) : current;
+    backTo.current ??= videoRef.current && !videoRef.current.error ? filmTime(videoRef.current) : heardAt.current;
     played.current = false;
     setAgain((count) => count + 1);
   };
@@ -676,7 +682,7 @@ export const VideoAttachmentView = forwardRef<VideoAttachmentViewHandle, {
       const d = event.currentTarget.duration;
       if (Number.isFinite(d) && d > 0) setDuration(d);
     },
-    onTimeUpdate: (event: SyntheticEvent<HTMLMediaElement>) => follow(event.currentTarget.currentTime),
+    onTimeUpdate: (event: SyntheticEvent<HTMLMediaElement>) => hear(event.currentTarget),
     onPlay: () => setPlaying(true),
     onPause: () => {
       setPlaying(false);
@@ -695,7 +701,7 @@ export const VideoAttachmentView = forwardRef<VideoAttachmentViewHandle, {
     },
     onSeeked: (event: SyntheticEvent<HTMLMediaElement>) => {
       const media = event.currentTarget;
-      follow(media.currentTime);
+      hear(media);
       if (backTo.current === null || Math.abs(media.currentTime - Math.min(backTo.current, media.duration)) > 0.5) return;
       backTo.current = null;
       played.current = true;

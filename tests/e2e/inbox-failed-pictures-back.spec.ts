@@ -1,10 +1,11 @@
 /**
- * A picture of a linked computer that failed while that computer was away. What regresses: it stays "could not be
- * shown" after the computer is back, until the thread is opened again.
+ * A picture or a film of a linked computer that failed while that computer was away. What regresses: it stays failed
+ * after the computer is back, until the thread is opened again; a film starts over or by itself; words lost.
  */
 import { expect, test } from './inbox-test';
 import { execFile } from 'node:child_process';
 import { request, createServer, type Server, type ServerResponse } from 'node:http';
+import { copyFileSync, statSync } from 'node:fs';
 import { join } from 'node:path';
 import { promisify } from 'node:util';
 import { SimAgent, scratchProject } from '../../scripts/inbox-sim';
@@ -15,6 +16,9 @@ let studio: Computer;
 let claude: SimAgent;
 let line: Server;
 let away = false;
+/** Bytes a second a film arrives at. */
+let filmRate = 0;
+const open = new Set<ServerResponse>();
 const streams = new Set<ServerResponse>();
 const drop = () => {
   for (const one of streams) one.destroy();
@@ -29,7 +33,17 @@ test.beforeAll(async () => {
     const far = request({ host: to.hostname, port: to.port, path: req.url, method: req.method, headers: { ...req.headers, host: to.host } }, (answer) => {
       res.writeHead(answer.statusCode!, answer.headers);
       res.flushHeaders();
-      answer.pipe(res);
+      if (!filmRate || !/^video\//.test(String(answer.headers['content-type']))) return void answer.pipe(res);
+      open.add(res);
+      void (async () => {
+        for await (const chunk of answer as AsyncIterable<Buffer>) {
+          for (let i = 0; i < chunk.length && !res.destroyed; i += filmRate / 10) {
+            res.write(chunk.subarray(i, i + filmRate / 10));
+            await new Promise((done) => setTimeout(done, 100));
+          }
+        }
+        res.end();
+      })().catch(() => res.destroy());
     });
     far.on('error', () => res.destroy());
     if (req.url!.includes('/events')) streams.add(res);
@@ -84,3 +98,63 @@ test('pictures that failed while their linked computer was away are shown once i
   }
   await page.close();
 });
+
+for (const place of ['message', 'viewer', 'side pane'] as const) {
+  test(`a film that failed as its linked computer went away is back at its moment, paused, once it is back: ${place}`, async ({ browser }) => {
+    test.setTimeout(180_000);
+    const project = scratchProject(join(laptop.root, 'code'), 'harbor');
+    const recording = await browser.newContext({ viewport: { width: 640, height: 360 }, recordVideo: { dir: join(project, 'rec'), size: { width: 640, height: 360 } } });
+    const scene = await recording.newPage();
+    await scene.setContent('<body style="margin:0"><canvas width="640" height="360"></canvas><script>const c=document.querySelector("canvas").getContext("2d");setInterval(()=>{for(let i=0;i<300;i++){c.fillStyle="hsl("+Math.random()*360+",60%,50%)";c.fillRect(Math.random()*640,Math.random()*360,40,40)}},60)</script>');
+    await scene.waitForTimeout(8_000);
+    const made = scene.video()!;
+    await recording.close();
+    copyFileSync(await made.path(), join(project, 'clip.webm'));
+    // Never all here by the time the line breaks, however long the comment takes to write.
+    filmRate = Math.ceil(statSync(join(project, 'clip.webm')).size / (place === 'viewer' ? 40 : 10) / 10) * 10;
+
+    const sent = (await claude.send({ project_path: project, subject: `A film, ${place}`, body: 'Look.\n\n![Clip](clip.webm)', attachments: ['clip.webm'] })) as unknown as { thread_id: string };
+    await expect.poll(() => stateOf(studio, laptop), { timeout: 60_000 }).toBe('online');
+    const page = await browser.newPage({ viewport: { width: 1900, height: 1000 } });
+    await page.goto(`${studio.url.split('#')[0]}#thread=${sent.thread_id}`);
+    const inline = page.locator('video[data-inline-media]');
+    await expect.poll(() => inline.evaluate((v: HTMLVideoElement) => v.readyState), { timeout: 40_000 }).toBeGreaterThan(0);
+    const film = place === 'message' ? inline : place === 'viewer' ? page.locator('[data-film-stage] video') : page.locator('[data-attachment-pane] video[data-video-player]');
+    if (place === 'viewer') await page.locator('[data-ib-media-open] button').first().click();
+    if (place === 'side pane') {
+      const id = (await (await fetch(`${base(studio)}/api/inbox/m/${laptop.id}/threads/${sent.thread_id}/attachments`)).json() as { attachments: { id: string }[] }).attachments[0]!.id;
+      await page.goto(`${studio.url.split('#')[0]}#thread=${sent.thread_id}&artifacts&file=${id}&view=side`);
+    }
+    await film.evaluate((v: HTMLVideoElement) => { v.muted = true; void v.play(); });
+    const at = () => film.evaluate((v: HTMLVideoElement) => v.currentTime);
+    await expect.poll(at, { timeout: 40_000 }).toBeGreaterThan(1.5);
+    const words = page.locator('[data-comment-popover] textarea');
+    if (place === 'viewer') {
+      await film.evaluate((v: HTMLVideoElement) => v.pause());
+      await page.locator('[data-image-lightbox]').getByRole('button', { name: 'Comment', exact: true }).click();
+      const box = (await page.locator('[data-image-lightbox] [data-video-film]').boundingBox())!;
+      await page.mouse.click(box.x + box.width * 0.3, box.y + box.height * 0.3);
+      await words.fill('Half a thought');
+    }
+    const moment = await at();
+    away = true;
+    for (const one of open) one.destroy();
+    open.clear();
+    drop();
+    if (place === 'viewer') await film.evaluate((v: HTMLVideoElement) => void v.load());
+    const failed = place === 'message' ? page.locator('[data-image-unavailable]') : page.locator('[data-video-unplayable]');
+    await expect(failed.first(), place).toBeVisible({ timeout: 60_000 });
+    await expect.poll(() => stateOf(studio, laptop), { timeout: 60_000 }).toBe('offline');
+    away = false;
+    filmRate = 0;
+    await expect.poll(() => stateOf(studio, laptop), { timeout: 60_000 }).toBe('online');
+    await expect(failed, place).toHaveCount(0, { timeout: 15_000 });
+    await expect.poll(() => film.evaluate((v: HTMLVideoElement) => (v.seeking ? 0 : v.readyState)), { timeout: 20_000 }).toBeGreaterThan(1);
+    const now = await film.evaluate((v: HTMLVideoElement) => ({ at: v.currentTime, paused: v.paused }));
+    console.log('FILM', test.info().project.name, place, JSON.stringify({ moment, ...now }));
+    expect(now.at).toBeGreaterThanOrEqual(moment - 0.3);
+    expect(now.paused).toBe(true);
+    if (place === 'viewer') await expect(words).toHaveValue('Half a thought');
+    await page.close();
+  });
+}
