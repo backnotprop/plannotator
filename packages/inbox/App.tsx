@@ -5245,7 +5245,7 @@ function Inbox() {
           phone={phone}
           reconnecting={reconnectLine}
           empty={
-            listHeld ? null : recentEmpty ? <RecentViewEmpty /> : priorityEmpty ? <PriorityViewEmpty /> : listFilterEmpty ? (
+            listHeld ? null : recentEmpty ? <RecentViewEmpty /> : priorityEmpty ? (notice?.count ? null : <PriorityViewEmpty />) : listFilterEmpty ? (
               <ListFilterEmpty onClear={() => setListFilter(clearedFrom(listFilterPicks, listFilterScoped, filterTag !== null))} />
             ) : filterTag ? (
               <div className="ib-empty-list" data-tag-empty="">

@@ -631,14 +631,20 @@ test('a scroll made as a thread opens wins over the opened row', async () => {
 });
 
 test('another view starts at its top', async () => {
+  const inPriority = async (priority: boolean) => {
+    const { serverSession } = await (await page.request.get(`${world.url}/api/inbox/health`)).json();
+    expect((await page.request.post(`${world.url}/api/inbox/threads/${world.waiting[0]}/priority`, { data: { serverSession, priority } })).status()).toBe(200);
+  };
+  await inPriority(true);
   await open();
   await body().evaluate((el) => void (el.scrollTop = 20_000));
   await rested();
-  await page.locator('.ib-listcol [data-view-switch-to="notSeen"]').click();
+  await page.locator('.ib-listcol [data-view-switch-to="priority"]').click();
   await expect.poll(() => body().evaluate((el) => el.scrollTop)).toBe(0);
   await rested();
   expect(await body().evaluate((el) => el.scrollTop)).toBe(0);
   await page.locator('.ib-listcol').getByText('New', { exact: true }).first().click();
+  await inPriority(false);
   await rested();
 });
 

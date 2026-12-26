@@ -393,7 +393,7 @@ test("the funnel's menu offers Recent activity right under Not seen, with its ow
   // It sits right under Not seen, then its sibling Last sent, before Updated (Filter by typing's row is alone above them).
   const items = page.locator('[data-list-filter-menu] [role="menuitemcheckbox"], [data-list-filter-menu] [role="menuitem"]');
   const words = await items.evaluateAll((all) => all.map((item) => item.querySelector('.ib-pmi-l')?.textContent ?? ''));
-  expect(words.slice(0, 6)).toEqual([TITLE_FILTER_LABEL, 'Not seen', 'Recent activity', 'Last sent', 'Priority', 'Today']);
+  expect(words.slice(0, 6)).toEqual([TITLE_FILTER_LABEL, 'Not seen', 'Recent activity', 'Last sent', 'Today', 'Last 3 days']);
   // Its mark is its own, not the clock the Updated rows under it draw.
   const marks = await items.evaluateAll((all) => [all[2], all[4]].map((item) => item?.querySelector('svg')?.innerHTML ?? ''));
   expect(marks[0]).not.toBe('');

@@ -342,6 +342,7 @@ test('a thread only on the linked computer brings the button here, keeps it whil
   const far = String((await codex.send({ project_path: scratchProject(join(tower.root, 'code'), 'harbor-far'), subject: 'Cache keys: rotate them tonight?', body: ask('Rotate the cache keys tonight?'), agent_session: 'ses_far_only', priority: { why: 'the nightly run waits on it', urgency: 'high' } } as Parameters<SimAgent['send']>[0])).thread_id);
   await expect(button(page)).toBeVisible({ timeout: 30_000 });
   await button(page).click();
+  await expect(page.locator('[data-priority-view-empty]')).toHaveCount(0);
   await page.waitForTimeout(500);
   await page.screenshot({ path: join(shots, 'button-held-news.png') });
   await page.reload();
