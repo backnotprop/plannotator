@@ -115,7 +115,8 @@ test("no answer came: refused, and the reply the other computer had given up goe
   line = "deaf";
   const refused = await takeBack(id);
   expect(refused).toMatchObject({ status: 422, json: { code: "cannot_take_back" } });
-  expect(await asks()).not.toContain(id);
+  const wakes = readFileSync(join(root, "laptop", "inbox", "far-wakes.jsonl"), "utf8").split("\n");
+  expect(wakes.some((one) => one.includes(id) && one.includes('"withdrawn":true'))).toBe(true);
   line = "up";
   await arrives(id);
   await event({ type: "given_back" });
