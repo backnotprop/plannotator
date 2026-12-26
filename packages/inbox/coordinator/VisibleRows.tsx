@@ -163,7 +163,7 @@ export function VisibleRows<T>({ items, idOf, initialRows = FIRST_ROWS, kindOf =
     const first = dom.rows.get(id(all[0]!));
     // Hidden (another tab of the panel shows): nothing to measure, and the rows stay for when it shows again.
     if (!scroller?.clientHeight || !first) return;
-    holdListPlace(scroller);
+    if (!now) holdListPlace(scroller);
     const viewTop = scroller.getBoundingClientRect().top;
     const from = viewTop - first.getBoundingClientRect().top;
     const to = from + scroller.clientHeight;

@@ -17,11 +17,13 @@ interface Keeper { hold(): void; stop(): void }
 const keepers = new WeakMap<Element, Keeper>();
 
 function keep(scroller: HTMLElement): Keeper {
-  /** The rows and headings at the view's top, and where each sat in the scrolled content. */
+  /** The rows and headings, top to bottom: read again when they may have changed, never for a scroll. */
+  let marks: HTMLElement[] = [];
+  /** Those at the view's top, and where each sat in the scrolled content. */
   let top: { el: Element; at: number }[] = [];
   /** The last scroll that was not `hold`'s own, whether it went on from one before it, and where `hold`'s own went. */
   let scrolled = -Infinity, going = false, held = -1;
-  const hold = () => {
+  const settle = () => {
     // Hidden (another tab of the panel shows): nothing to measure.
     if (!scroller.clientHeight) return;
     const viewTop = scroller.getBoundingClientRect().top;
@@ -38,12 +40,17 @@ function keep(scroller: HTMLElement): Keeper {
     }
     top = [];
     if (scroller.scrollTop <= 0) return;
-    for (const el of scroller.querySelectorAll(MARKS)) {
-      const box = el.getBoundingClientRect();
-      if (!box.height || box.bottom <= viewTop || el.classList.contains('ib-co-gap') || el.parentElement!.closest('li')) continue;
-      top.push({ el, at: box.top - viewTop + scroller.scrollTop });
-      if (top.length === 3) break;
+    let low = 0, high = marks.length;
+    while (low < high) {
+      const mid = (low + high) >> 1;
+      if (marks[mid]!.getBoundingClientRect().bottom <= viewTop) low = mid + 1;
+      else high = mid;
     }
+    top = marks.slice(low, low + 3).map((el) => ({ el, at: el.getBoundingClientRect().top - viewTop + scroller.scrollTop }));
+  };
+  const hold = () => {
+    marks = [...scroller.querySelectorAll<HTMLElement>(MARKS)].filter((el) => el.offsetHeight > 0 && !el.classList.contains('ib-co-gap') && !el.parentElement!.closest('li'));
+    settle();
   };
   const onScroll = () => {
     if (scroller.scrollTop !== held) {
@@ -52,11 +59,12 @@ function keep(scroller: HTMLElement): Keeper {
       scrolled = now;
     }
     held = -1;
-    hold();
+    settle();
   };
   // Capture: before a long list's own listener, which draws rows and holds again.
   scroller.addEventListener('scroll', onScroll, { capture: true, passive: true });
   scroller.style.setProperty('overflow-anchor', 'none');
+  hold();
   const observer = typeof ResizeObserver === 'function' ? new ResizeObserver(hold) : null;
   observer?.observe(scroller);
   if (scroller.firstElementChild) observer?.observe(scroller.firstElementChild);
@@ -70,7 +78,7 @@ function keep(scroller: HTMLElement): Keeper {
   return keeper;
 }
 
-/** For a list that draws again by itself (VisibleRows.tsx): in its commit, before the frame is drawn. */
+/** For a list that draws again by itself (VisibleRows.tsx): in its commit, before the frame is drawn. Not for a scroll, which the keeper hears itself. */
 export const holdListPlace = (scroller: Element) => keepers.get(scroller)?.hold();
 
 /** For the panel whose `.ib-co-scroll` this is. */
