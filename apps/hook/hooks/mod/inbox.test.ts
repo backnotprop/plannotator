@@ -1204,6 +1204,32 @@ describe('Claude Code ↔ Plannotator Inbox (real Inbox, real processes)', () =>
     session.step()
     await waitFor('Delivered', async () => (await thread(w, asked.thread_id)).messages.find((m) => m.id === replyId)?.delivery)
     session.endTurn()
+    await Bun.sleep(3_000)
+    const words = [...session.host.appended, ...session.personsWords, ...session.turns.map((turn) => turn.text)]
+    expect(words.filter((text) => text.includes('Fail the job and alert.'))).toHaveLength(1)
+    expect(session.host.submits).toEqual([])
+  }, 120_000)
+
+  test('a Send now that went in whole, and Esc before Claude read it: Delivered only with the next request, read once', async () => {
+    const w = world('13-send-now-whole-esc')
+    startInbox(w)
+    const session = await open(w, 'session-whole-esc')
+    const asked = await send(session, w, QUESTION)
+    await session.startTurn('Write the summary.')
+    const replyId = await personSends(w, asked.message_id, 'Fail the job and alert.')
+    await busyKnown(w, asked.thread_id, 'session-whole-esc')
+    await pressSendNow(w, replyId)
+    await waitFor('the row in the running turn', () => session.host.appended[0])
+    const delivery = async () => (await thread(w, asked.thread_id)).messages.find((m) => m.id === replyId)?.delivery ?? null
+    session.stop()
+    await Bun.sleep(4_000)
+    expect(await delivery()).toBeNull()
+    await session.type('Go on.')
+    session.step()
+    await waitFor('Delivered', delivery)
+    session.endTurn()
+    await Bun.sleep(3_000)
+    expect([...session.host.appended, ...session.turns.map((turn) => turn.text)].filter((text) => text.includes('Fail the job and alert.'))).toHaveLength(1)
   }, 120_000)
 
   test('Send now, and the turn ends just before the row would go in (after the claim): it goes in as a turn, never as a row in an idle conversation', async () => {

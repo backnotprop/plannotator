@@ -358,8 +358,9 @@ export class ClaudeSession {
    * `PromptDropped`) without starting a turn.
    */
   stop(reason: string = STOPPED_DROP_REASON): void {
-    this.endTurn('', true)
+    // Held already while the turn's end is told (seen on 2.1.358).
     this.inputHeld = reason
+    this.endTurn('', true)
   }
 
   /** The person presses Enter: at idle it starts a turn; mid-turn it joins the running one (take-over). */

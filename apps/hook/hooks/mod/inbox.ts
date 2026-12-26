@@ -1760,9 +1760,9 @@ export class InboxLink {
    * (that request carries it, and it is delivered then: a running tool holds
    * that request back, so until then the claims are held and the window says
    * it is handed over). A turn that ends with none read it, so a short turn
-   * points Claude at it.
+   * points Claude at it (`turnId` null meanwhile: the next request of any turn carries it).
    */
-  private sentNow: (InTurn & { command: InboxReplyCommand; turnId: string })[] = []
+  private sentNow: (InTurn & { command: InboxReplyCommand; turnId: string | null })[] = []
   /** Send now's replies whose words wait in the engine for the running turn's next step. Delivered once they entered. */
   private entering = new Set<InTurn>()
   /** Read Delivered in the Inbox, but the engine refused their words after that: they go in from here, as the Inbox lists them no more. */
@@ -2578,8 +2578,9 @@ export class InboxLink {
   /** A main-loop model request of `turnId` is going out: the replies put into that turn are in it. */
   onMainStep(turnId: string): void {
     for (const entry of this.sentNow) {
-      if (entry.turnId !== turnId || entry.stepped) continue
+      if ((entry.turnId ?? turnId) !== turnId || entry.stepped) continue
       entry.stepped = true
+      entry.turnId = turnId
       void this.markRead(entry)
     }
   }
@@ -2675,13 +2676,22 @@ export class InboxLink {
     return this.personsWordsOk
   }
 
-  /** One short turn pointing Claude at a reply that went into the conversation but no request carried. */
+  /**
+   * One short turn pointing Claude at a reply that went into the conversation but no request carried. Refused (Esc, a
+   * limit): it is read with the next request, whoever's turn that is, and Delivered then.
+   */
   private followUp(command: InboxReplyCommand, ids: readonly string[], entry: InTurn = { ids, stepped: false }): void {
     this.host.debug(`inbox: ${command.id} landed as the turn ended; pointing Claude at it`)
-    void this.host
-      .submit(inboxSentNowFollowUpText(command))
-      .catch(() => undefined)
-      .then(() => this.markRead(entry))
+    const waiting = Object.assign(entry, { command, turnId: null })
+    this.sentNow.push(waiting)
+    void this.host.submit(inboxSentNowFollowUpText(command)).then(
+      () => {
+        entry.stepped = true
+        this.sentNow = this.sentNow.filter((one) => one !== waiting)
+        return this.markRead(entry)
+      },
+      () => undefined,
+    )
   }
 
   /**
@@ -3145,7 +3155,10 @@ export class InboxLink {
           this.sentNow.push({ command: newest, ids, turnId: turn, stepped: false })
           this.sayInTurn(this.sentNow.at(-1)!)
           void this.keepInTurn(ids)
-        } else this.followUp(newest, ids)
+        } else {
+          void this.keepInTurn(ids)
+          this.followUp(newest, ids)
+        }
         await this.host
           .appendNotice?.(`Plannotator Inbox: the person's ${group.length > 1 ? `${group.length} messages` : command.type === 'message' ? 'message' : 'reply'} (${command.subject ?? 'a thread'}) went into this turn.`)
           .catch(() => undefined)
