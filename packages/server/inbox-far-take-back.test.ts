@@ -171,6 +171,37 @@ test("no answer came: refused, and the reply the other computer had given up goe
   expect(await asks()).not.toContain(id);
 }, 60_000);
 
+for (const [taken, when] of [[false, "at once"], [true, "at once"], [false, "with the reply on its way back"], [true, "with the reply on its way back"]] as const) {
+  test(`given up there and its answer lost, with a newer one ${taken ? "its agent took while unlinked" : "still waiting there"}, then unlinked ${when} and linked again: the agent gets it once, ${taken ? "after it" : "first"}`, async () => {
+    const older = await reply(`Given up, ${taken}, ${when}.`);
+    const newer = await reply(`Behind it, ${taken}, ${when}.`);
+    await arrives(newer);
+    await event({ type: "given_back" });
+    line = "deaf";
+    const refused = takeBack(older);
+    await waitFor("given up there", () => givenUp(older));
+    if (when !== "at once") {
+      line = "down";
+      expect((await refused).status).toBe(422);
+    }
+    expect((await post(here, `/api/inbox/machines/${thereId}/unlink`, {})).status).toBe(200);
+    expect((await refused).status).toBe(422);
+    const mine = async () => (await asks()).filter((id) => id === older || id === newer);
+    expect(await mine()).toEqual([newer]);
+    await event({ type: taken ? "delivered" : "given_back", ...(taken ? { id: newer } : {}) });
+    line = "up";
+    await link();
+    await arrives(older);
+    expect(await mine()).toEqual(taken ? [older] : [older, newer]);
+    for (const id of [older, newer]) await event({ type: "delivered", id });
+    await waitFor("told", () => !!here.store.message(older)?.delivery);
+    await restartHere();
+    await waitFor("online again", async () => (await stateThere()) === "online", 60_000);
+    await Bun.sleep(1_000);
+    expect(await mine()).toEqual([]);
+  }, 120_000);
+}
+
 test("while that computer is away: refused for a reply it may have, at once for one that never left", async () => {
   const had = await reply("It has this.");
   await arrives(had);
@@ -471,6 +502,37 @@ describe("the agent's connection there stopped with the reply claimed (Not deliv
     expect(await asks()).not.toContain(id);
   }, 60_000);
 
+  for (const back of [true, false]) {
+    test(`moved right after a link was made again, its first list late: refused when it does not come, and pressed again as it comes ${back ? "it is refused, as its agent is back" : "it moves"}`, async () => {
+      const id = await notDelivered(`Moved in the window, ${back}.`);
+      expect((await post(here, `/api/inbox/machines/${thereId}/unlink`, {})).status).toBe(200);
+      line = "unlisted";
+      await link(false);
+      expect(await move(id)).toMatchObject({ status: 422, json: { code: "cannot_take_back", error: expect.stringMatching(/ cannot be reached now\.$/), machine: thereId } });
+      const pressed = move(id);
+      await Bun.sleep(500);
+      if (back) rmSync(join(claimOf(id), "reported"));
+      expect(await nearAsks()).toEqual([]);
+      line = "up";
+      const answer = await pressed;
+      if (back) {
+        expect(answer).toMatchObject({ status: 422, json: { code: "session_still_live" } });
+        rmSync(claimOf(id), { recursive: true });
+        await arrives(id);
+        expect(await nearAsks()).toEqual([]);
+        await event({ type: "delivered", id });
+        await waitFor("told", () => here.store.message(id)?.delivery?.session === SESSION);
+      } else {
+        expect(answer.status).toBe(200);
+        rmSync(claimOf(id), { recursive: true });
+        expect(await waitsThere()).toEqual([]);
+        expect(await nearAsks()).toEqual([id]);
+        here.store.recordDelivery(id, { host: "pi", session: NEAR });
+      }
+      await waitFor("online again", async () => (await stateThere()) === "online" && (await stateHere()) === "online", 60_000);
+    }, 120_000);
+  }
+
   // Last: it ends the link.
   test("unlinked since: still the person's to move, so its agent is not given it once it is back", async () => {
     const id = await notDelivered("Unlinked.");
@@ -501,15 +563,17 @@ function ended(ask: Partial<OutboxEntry> | null, wakeEntry: Partial<OutboxEntry>
   put(wake, {}, wakeEntry);
   if (ask) put(`${wake}:ask:1`, { ask: true }, ask);
   const sent: { key: unknown; follows?: string; again?: boolean; earlier?: string[] }[] = [];
-  const start = () =>
+  /** `asked`: the other computer's answer to a question, which it is there to give. */
+  const start = (listed = true, asked?: Promise<OutboxEntry>) =>
     createFarTakeBack({
       store,
-      online: () => false,
-      marks: () => marks,
-      justLinked: () => false,
+      online: () => !!asked,
+      marks: () => (listed ? marks : null),
+      justLinked: () => !listed,
       nameOf: () => "Laptop",
       hold: async (_machine, _route, body, _thread, _wait, own) => {
         const key = String(body.idempotency_key);
+        if (asked && body.ask) return asked;
         if (held.has(key) && !own.again) return held.get(key)!;
         sent.push({ key, ...own, ...(body.earlier ? { earlier: (body.earlier as { key: string }[]).map((e) => e.key) } : {}) });
         return put(key, body, { state: "queued", left: false, answer: null });
@@ -646,6 +710,24 @@ test("linked again: a computer that may hold a reply taken back or moved since i
   expect(w.sent).toEqual([{ key: `${alongKey}:ask:1` }, { key: `${key}:ask:1` }]);
 });
 
+for (const refused of [false, true]) {
+  test(`linked again while a newer reply is being taken back, then ${refused ? "refused: both go" : "taken back: the older one goes"}, once`, async () => {
+    const w = ended(null, dropped);
+    const newer = w.store.sendReply(w.reply.thread_id, { idempotency_key: "newer", words: "By name." }).reply;
+    const key = `far-wake:${newer.id}:${SESSION}`;
+    w.put(key, { reply_id: newer.id }, { ...dropped, left: true, settled_at: new Date().toISOString() });
+    let answer!: (entry: OutboxEntry) => void;
+    const far = w.start(true, new Promise((done) => (answer = done)));
+    const pressed = far.before(newer).then(() => void w.store.takeBack(newer.id), () => {});
+    far.relinked(w.machine);
+    expect(w.sent).toEqual([]);
+    answer(w.put(`${key}:ask:1`, { reply_id: newer.id, ask: true }, refused ? { ...dropped, left: true, settled_at: new Date().toISOString() } : { answer: { kept: false } }));
+    await pressed;
+    await Bun.sleep(50);
+    expect(w.sent.map(({ key: one, earlier }) => ({ key: one, earlier }))).toEqual(refused ? [{ key: `${key}:back:1`, earlier: [w.wake] }] : [{ key: w.wake, earlier: undefined }]);
+  });
+}
+
 test("linked again: a reply on its way back that had left goes for 7 days only: that computer then forgets that its agent took it", () => {
   const days = (n: number) => new Date(Date.now() - n * 24 * 60 * 60_000).toISOString();
   const back = (more: Partial<OutboxEntry>, ask: Partial<OutboxEntry> = { answer: { kept: false } }) => {
@@ -671,7 +753,7 @@ for (const [name, settle] of Object.entries<(w: ReturnType<typeof ended>) => unk
     store.sendMessage({ project_id: reply.project_id, reply_to: reply.thread_id, author: { kind: "agent", host: "pi", session: "ses_other", name: null }, body: "Here too.", wakes: true });
     store.removeFromThread(reply.thread_id, SESSION);
   },
-  "a newer reply delivered": ({ store, reply }) => {
+  "a newer reply delivered (only one whose Take back was refused follows it)": ({ store, reply }) => {
     const newer = store.sendReply(reply.thread_id, { idempotency_key: "newer", words: "By name." }).reply;
     store.recordDelivery(newer.id, { host: "pi", session: SESSION });
   },
@@ -684,7 +766,7 @@ for (const [name, settle] of Object.entries<(w: ReturnType<typeof ended>) => unk
       if (back) w.put(`${w.wake}:back:1`, {}, dropped);
       settle(w);
       w.start().relinked(w.machine);
-      expect(w.sent).toEqual([]);
+      expect(w.sent.map((one) => one.key)).toEqual(back && name.startsWith("a newer") ? [`${w.wake}:back:1`] : []);
     }
   });
 }
