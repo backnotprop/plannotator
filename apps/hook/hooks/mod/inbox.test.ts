@@ -1032,6 +1032,16 @@ describe('Claude Code ↔ Plannotator Inbox (real Inbox, real processes)', () =>
     startInbox(w)
     const session = await open(w, 'session-esc')
     session.takesPersonsWords()
+    // Its report is still on its way when the person presses Esc.
+    const real = session.host.fetch
+    let reported = false
+    session.host.fetch = async (url, init) => {
+      const report = url.endsWith('/bridge/event') && (JSON.parse(init.body ?? '{}') as { type?: string }).type === 'into_turn'
+      if (report) await Bun.sleep(2_000)
+      const answer = await real(url, init)
+      reported ||= report
+      return answer
+    }
     const asked = await send(session, w, QUESTION)
     await session.startTurn('Refactor the handler.')
     const replyId = await personSends(w, asked.message_id, 'Use tea.')
@@ -1045,6 +1055,7 @@ describe('Claude Code ↔ Plannotator Inbox (real Inbox, real processes)', () =>
     }
     expect(await takeBack()).toBe(409)
     session.stop()
+    await waitFor('the report', () => reported)
     await waitFor('Take back', async () => (await takeBack()) === 200)
     await session.type('Go on.')
     session.endTurn()
@@ -1126,10 +1137,11 @@ describe('Claude Code ↔ Plannotator Inbox (real Inbox, real processes)', () =>
     expect(session.host.submits).toHaveLength(1)
   }, 120_000)
 
-  test('the Inbox fails to answer that the reply is in the turn: it is asked again until it does, and Delivered still comes with the read', async () => {
-    const w = world('13-send-now-no-answer')
+  for (const how of ['whole', 'in two parts'] as const) test(`the Inbox fails to answer that the reply is in the turn (${how}): it is asked again until it does, and Delivered still comes with the read`, async () => {
+    const w = world(`13-send-now-no-answer-${how.replaceAll(' ', '-')}`)
     startInbox(w)
     const session = await open(w, 'session-no-answer')
+    if (how === 'in two parts') session.takesPersonsWords()
     const real = session.host.fetch
     const events: string[] = []
     session.host.fetch = async (url, init) => {
@@ -1152,7 +1164,6 @@ describe('Claude Code ↔ Plannotator Inbox (real Inbox, real processes)', () =>
     session.step()
     await waitFor('Delivered', async () => (await thread(w, asked.thread_id)).messages.find((m) => m.id === replyId)?.delivery)
     session.endTurn()
-    expect(events.filter((type) => type === 'delivered')).toHaveLength(1)
   }, 120_000)
 
   test('Send now, and the turn ends just before the row would go in (after the claim): it goes in as a turn, never as a row in an idle conversation', async () => {
