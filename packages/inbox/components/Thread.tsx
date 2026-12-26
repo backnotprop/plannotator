@@ -4707,8 +4707,7 @@ export function ThreadPane({ coordinatorChat = false, showSubagents, fileHost, f
       {worker ? worker.slot && createPortal(controls, worker.slot) : controls}
       {headLine}<div
         className={`ib-pbody${one ? '' : ' ib-folding'}`}
-        data-holds-place={holdsPlaceItself() ? '' : undefined}
-        ref={bodyRef}
+        ref={bodyRef} data-holds-place={holdsPlaceItself() ? '' : undefined}
         hidden={artifactsOn || questionsOnly.on}
         // A named session wrote here (issue #2450), or a model shows after a name: every head's name column is wider, so the rows still line up.
         data-session-labels={thread.messages.some((m) => m.author.kind === 'agent' && (m.author.subagent || labelOf(sessionLabels, m.author.session) || authors.modelOf(m))) ? '' : undefined}
