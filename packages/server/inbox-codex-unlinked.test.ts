@@ -95,7 +95,7 @@ esac
         swallowed += 1;
         return new Promise<Response>(() => {});
       }
-      return fetch(`${at(there)}${url.pathname}${url.search}`, { method: req.method, headers: req.headers, body: req.method === "GET" ? undefined : await req.arrayBuffer(), signal: req.signal });
+      return fetch(`${at(there)}${url.pathname}${url.search}`, { method: req.method, headers: req.headers, body: req.method === "GET" ? undefined : await req.arrayBuffer(), signal: req.signal, decompress: false });
     },
   });
   undo.push(() => toThere.stop(true));
