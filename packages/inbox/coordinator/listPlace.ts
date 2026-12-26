@@ -48,7 +48,7 @@ function keep(scroller: HTMLElement): Keeper {
     top = marks.slice(low, low + 3).map((el) => ({ el, at: el.getBoundingClientRect().top - viewTop + scroller.scrollTop }));
   };
   const hold = () => {
-    marks = [...scroller.querySelectorAll<HTMLElement>(MARKS)].filter((el) => el.offsetHeight > 0 && !el.classList.contains('ib-co-gap') && !el.parentElement!.closest('li'));
+    marks = [...scroller.querySelectorAll<HTMLElement>(MARKS)].filter((el) => el.getBoundingClientRect().height > 0 && !el.classList.contains('ib-co-gap') && !el.parentElement!.closest('li'));
     settle();
   };
   const onScroll = () => {
