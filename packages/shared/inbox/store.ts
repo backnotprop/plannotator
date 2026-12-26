@@ -7869,6 +7869,12 @@ export class InboxStore {
     return this.now().toISOString();
   }
 
+  /** Later than `before` whatever the clock says: a comment's `was` tells two saves apart by it. */
+  private stampAfter(before: string | undefined): string {
+    const at = this.stamp();
+    return before !== undefined && at <= before ? new Date(Date.parse(before) + 1).toISOString() : at;
+  }
+
   /** Persist one line through the log (`project`: the record's; null for an initiative), then apply it and tell every subscriber. */
   private write(project: InboxProject | null, line: InboxLine): void {
     this.applyAndTell(line, this.log.append(line, project) ?? undefined);
@@ -10393,7 +10399,7 @@ export class InboxStore {
     if (existing && (existing.sent_reply_id !== null || existing.removed_at !== null)) {
       throw new InboxError("annotation_closed", "This annotation was already sent or removed.");
     }
-    const at = this.stamp();
+    const at = this.stampAfter(existing?.updated_at);
     const record: InboxAnnotationRecord = {
       id,
       project_id: hit.message.project_id,
@@ -10607,7 +10613,7 @@ export class InboxStore {
     if (existing && (existing.sent_reply_id !== null || existing.removed_at !== null)) {
       throw new InboxError("annotation_closed", "This annotation was already sent or removed.");
     }
-    const at = this.stamp();
+    const at = this.stampAfter(existing?.updated_at);
     const record: InboxAnnotationRecord = {
       id,
       project_id: message.project_id,
