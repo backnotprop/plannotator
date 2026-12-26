@@ -2287,6 +2287,12 @@ export class InboxLink {
   private async watchTaken(busy: boolean, now: number): Promise<void> {
     const quiet = !busy && !this.compacting(now)
     for (const wake of [...this.taken]) {
+      if (wake.unread) {
+        const ran = await this.ranAfterAll(wake.group)
+        if (!ran) continue
+        wake.unread = false
+        await this.settleRan(wake, ran)
+      }
       if (wake.submitting || wake.flagged) continue
       const step = idleStepOf(now - wake.seenAt)
       wake.seenAt = now
@@ -2335,6 +2341,14 @@ export class InboxLink {
   }
 
   /** These of a taken wake ran: delivered, each once. The others go on waiting for a turn that names them. */
+  /** As `ranOf`, for replies said not run: null only when the conversation can't be read, which proves nothing. */
+  private async ranAfterAll(group: readonly TakenReply[]): Promise<TakenReply[] | null> {
+    const rows = await this.rowsNaming(group.map((one) => one.command.id))
+    if (!rows) return null
+    group.forEach((one, i) => (one.before ??= rows[i]!))
+    return group.filter((one, i) => rows[i]! > one.before!)
+  }
+
   private async settleRan(wake: TakenWake, ran: readonly TakenReply[], began = false): Promise<void> {
     if (ran.length === 0) return
     this.keepTaken(wake, wake.group.filter((one) => !ran.includes(one)))
@@ -2381,7 +2395,9 @@ export class InboxLink {
     }
     const wake: TakenWake = { group, since: since || now, seenAt: now, idleMs: 0, submitting: false, ran: new Set(), flagged: true, claimed: true }
     this.taken.push(wake)
-    await this.settleRan(wake, (await this.ranOf(group)) ?? [])
+    const ran = await this.ranAfterAll(group)
+    if (ran) await this.settleRan(wake, ran)
+    else wake.unread = true
     return true
   }
 
@@ -2397,6 +2413,10 @@ export class InboxLink {
         if (one.thread_id === thread && !this.goesDirect(one) && !isOwnNote(one)) next ||= !(await this.host.exists(this.claimDir(one.id)))
       }
       if (!next) continue
+      // It may have run since it was said not to. Not readable now: it stays, and goes along with a later one.
+      const ran = await this.ranAfterAll(wake.group)
+      if (!ran) continue
+      await this.settleRan(wake, ran)
       const back: TakenReply[] = []
       for (const one of wake.group) {
         await this.release(one.command.id)
