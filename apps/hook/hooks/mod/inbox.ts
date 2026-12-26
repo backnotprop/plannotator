@@ -1732,6 +1732,8 @@ export class InboxLink {
    * queue, or a compaction ran around it) tries again at `retryAt` or as the compaction ends.
    */
   private hold: WakeHold | null = null
+  /** The delivery under way gave up what it asked the Inbox for (`giveBackHold`). */
+  private nothingWentIn = false
   /** When the last tick ran (`startDelivery` reads a `retry` hold's time against it). */
   private tickAt = 0
   /** A compaction running since (`onCompactStart`), and when the last one ended. */
@@ -2210,9 +2212,7 @@ export class InboxLink {
     if (direct) {
       this.delivering = true
       const run = ++this.deliveryRun
-      void this.deliverToSubagent(direct).finally(() => {
-        if (this.deliveryRun === run) this.delivering = false
-      })
+      void this.deliverToSubagent(direct).finally(() => this.deliveryEnded(run))
       return
     }
     if (this.hold && !(this.hold.kind === 'retry' && this.tickAt >= this.hold.retryAt)) return
@@ -2229,9 +2229,23 @@ export class InboxLink {
     if (this.taken.some((one) => !one.flagged && !one.submitting) && !(urgent && this.steerableTurn() !== null)) return
     this.delivering = true
     const run = ++this.deliveryRun
-    void this.deliverNext(urgent).finally(() => {
-      if (this.deliveryRun === run) this.delivering = false
-    })
+    void this.deliverNext(urgent).finally(() => this.deliveryEnded(run))
+  }
+
+  private async deliveryEnded(run: number): Promise<void> {
+    if (this.deliveryRun !== run) return
+    await this.giveBackHold()
+    if (this.deliveryRun === run) this.delivering = false
+  }
+
+  /**
+   * Nothing went in: the ask just before it holds what waits here in the Inbox, and trying again renews that, so the
+   * person could never take it back. Awaited before the next ask, whose hold it would end. An older Inbox refuses it.
+   */
+  private async giveBackHold(): Promise<void> {
+    if (!this.nothingWentIn) return
+    this.nothingWentIn = false
+    await this.bridge(INBOX_BRIDGE_EVENT_PATH, { type: 'given_back', wake_id: this.options.instanceId }, 5_000)
   }
 
   /**
@@ -2692,7 +2706,7 @@ export class InboxLink {
     }
   }
 
-  private async bridge(path: string, body: Record<string, unknown>): Promise<HttpResult | null> {
+  private async bridge(path: string, body: Record<string, unknown>, timeoutMs?: number): Promise<HttpResult | null> {
     const registry = await this.registry()
     if (!registry) return null
     return this.host
@@ -2700,6 +2714,7 @@ export class InboxLink {
         method: 'POST',
         headers: { 'content-type': 'application/json', authorization: `Bearer ${registry.token}` },
         body: JSON.stringify({ session: this.agent.session, host: this.agent.host, ...body }),
+        ...(timeoutMs ? { timeoutMs } : {}),
       })
       .catch(() => null)
   }
@@ -2754,6 +2769,7 @@ export class InboxLink {
     }
     const response = await this.bridge(INBOX_BRIDGE_POLL_PATH, {
       waitMs,
+      wake_id: this.options.instanceId,
       // The session this conversation was branched from: the Inbox hands this one what waits for it once it is gone.
       ...(continues.length > 0 ? { [INBOX_CONTINUES_POLL_FIELD]: [...continues] } : {}),
       // Of those, the ones Claude Code handed over to it: the Inbox hands it their items even while the old id polls.
@@ -3270,17 +3286,23 @@ export class InboxLink {
             this.unacked.add(command.id)
             await this.acknowledge(command.id)
           } finally {
+            await this.giveBackHold()
             this.delivering = false
           }
         },
       }
     } finally {
-      if (!handed) this.delivering = false
+      if (!handed) {
+        this.nothingWentIn = true
+        await this.giveBackHold()
+        this.delivering = false
+      }
     }
   }
 
   /** One debug line for a reply not submitted now, at most once a minute per reason. */
   private async notDelivering(id: string, reason: string, why: string): Promise<void> {
+    this.nothingWentIn = true
     const now = await this.host.now()
     // The same reply failing before its claim, tick after tick: past the bound the poll says so, and the
     // breadcrumbs have one line with the reason, whatever PLANNOTATOR_MOD_DEBUG says.
@@ -3297,6 +3319,7 @@ export class InboxLink {
 
   /** Give back a claim nothing was submitted under; it stays pending here, for a later claim. */
   private async release(id: string): Promise<void> {
+    this.nothingWentIn = true
     this.held.delete(id)
     await this.aliveRefresh
     await this.script(inboxReleaseArgv(this.claimDir(id), this.options.instanceId)).catch(() => null)
