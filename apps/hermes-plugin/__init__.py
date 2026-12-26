@@ -15,7 +15,6 @@ from .link import Link, plannotator_command
 
 logger = logging.getLogger(__name__)
 
-NOT_OWNER = "The Plannotator Inbox belongs to the person who runs this Hermes. It is only available in their own sessions: the terminal, the TUI, the Desktop app, and their own direct messages."
 NO_WAKE = f"Replies will not come back into this session by themselves: Hermes has not allowed the Plannotator plugin to start turns. Read them later with read_thread, or tell the person to run: {hermes.GRANT_COMMAND}"
 START_TIMEOUT_S = 5.0
 REFRESH_S = 5.0
@@ -81,11 +80,15 @@ class InboxPlugin:
         self.told: set = known.setdefault("told", set())
 
     def start(self) -> None:
-        self.adopt()
-        self.refresh()
-        on_unload = getattr(self.ctx, "on_unload", None)
-        if callable(on_unload):
-            on_unload(self.unload)
+        try:
+            self.adopt()
+            self.refresh()
+            on_unload = getattr(self.ctx, "on_unload", None)
+            if callable(on_unload):
+                on_unload(self.unload)
+        except BaseException:
+            self.stop()
+            raise
         threading.Thread(target=self.follow, name="plannotator-follow", daemon=True).start()
 
     def stop(self) -> None:
@@ -235,7 +238,7 @@ class InboxPlugin:
         now = hermes.window_session(cli)
         if now and self.window.get("id") != now:
             key = self.window.get("key")
-            if key and hermes.compressed_from(cli, now, self.window["id"]):
+            if key and hermes.compressed_from(cli._session_db, now, self.window["id"]):
                 self.window["id"] = now
             else:
                 self.window.update(id=now, key=now)
@@ -275,9 +278,9 @@ class InboxPlugin:
             self.opened[key] = cwd
         link.send({"type": "open", "session": self.inbox_session(key), "cwd": cwd})
 
-    def handle(self, args, **kwargs):
-        if not hermes.owner_session(self.ctx):
-            return json.dumps({"error": NOT_OWNER})
+    def handle(self, args, session_id=None, **kwargs):
+        if not hermes.owner_session(self.ctx, session_id):
+            return json.dumps({"error": hermes.refusal(self.ctx)})
         link = self.link
         if link is None:
             return json.dumps({"error": "The Plannotator Inbox connection is not running."})
@@ -300,7 +303,7 @@ class InboxPlugin:
 
     def turn_started(self, session_id=None, turn_id=None, platform=None, **kwargs):
         link = self.link
-        if platform == "subagent" or link is None or not link.on or not hermes.owner_session(self.ctx) or not hermes.injection_granted(self.ctx):
+        if platform == "subagent" or link is None or not link.on or not hermes.owner_session(self.ctx, session_id) or not hermes.injection_granted(self.ctx):
             return None
         key = self.session_key()
         if session_id:
@@ -335,7 +338,7 @@ class InboxPlugin:
     def turn_ended(self, session_id=None, completed=False, platform=None, **kwargs):
         if platform == "subagent":
             return
-        key = self.keys.get(session_id) or self.session_key()
+        key = self.keys.get(session_id) or (self.session_key() if hermes.owner_session(self.ctx, session_id) else "")
         words = self.words.pop(session_id, None)
         link = self.link
         if link is not None and key in self.opened:
@@ -366,8 +369,11 @@ class InboxPlugin:
         if not self.window:
             return hermes.wake(self.ctx, key, text)
         cli = hermes.window(self.ctx)
-        # Hermes puts it into whatever conversation the window shows.
-        return cli is not None and hermes.window_rests(cli) and self.window_key(cli) == key and bool(self.ctx.inject_message(text, role="user"))
+        if cli is None:
+            return False
+        hermes.let_window_rest(cli)
+        # It goes into whatever conversation the window shows.
+        return self.window_key(cli) == key and hermes.wake_window(cli, text)
 
     def on_event(self, link, event: dict) -> None:
         session = event.get("session") or ""

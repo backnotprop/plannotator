@@ -273,27 +273,27 @@ class PluginTest(unittest.TestCase):
             self.assertEqual(busy, [True])
         self.assertTrue(hermes.injected_event.wait(5))
 
-    def window(self, **more):
+    def window(self):
         """Hermes v2026.9.24's classic window: no session key, no session_surface, one input queue whatever session is named."""
         hermes = host.FakeHermes()
         hermes.session_surface = hermes.session_cwd = None
         sessions = {}
-        cli = SimpleNamespace(agent=SimpleNamespace(session_id="20260924_1"), session_id="20260924_1", _agent_running=False, _session_db=SimpleNamespace(get_session=sessions.get), sessions=sessions, **more)
+
+        class Typed:
+            def put(self, text):
+                hermes.injected.append((cli.agent.session_id, text, cli._agent_running))
+                hermes.injected_event.set()
+
+        cli = SimpleNamespace(agent=SimpleNamespace(session_id="20260924_1"), session_id="20260924_1", _agent_running=False, _pending_input=Typed(), _session_db=SimpleNamespace(get_session=sessions.get), sessions=sessions)
         hermes._manager = SimpleNamespace(_cli_ref=cli)
 
-        def inject(content, role="user", *, session_key=None):
-            hermes.injected.append((cli.agent.session_id, content, cli._agent_running))
-            hermes.injected_event.set()
-            return True
-
-        hermes.inject_message = inject
         host.load_plugin().register(hermes)
         self.started.append(hermes)
         return hermes, cli
 
     def ask(self, hermes, session, ends=True):
         hermes.fire("pre_llm_call", session_id=session, platform="cli")
-        result = json.loads(hermes.call_tool("plannotator_inbox", {"action": "send_message", "body": "Ship it?"}))
+        result = json.loads(hermes.call_tool("plannotator_inbox", {"action": "send_message", "body": "Ship it?"}, session_id=session))
         if ends:
             hermes.fire("on_session_end", session_id=session, completed=True, platform="cli")
         return result
@@ -309,6 +309,56 @@ class PluginTest(unittest.TestCase):
         with mock.patch("os.isatty", side_effect=lambda fd: fd != 0):
             self.assertIn("error", self.ask(hermes, "20260924_1"))
         self.assertEqual(len(self.calls()), 1)
+
+    def test_a_scheduled_job_in_the_windows_process_is_not_the_person(self):
+        from gateway.session_context import set_session_vars
+
+        with mock.patch("os.isatty", return_value=True):
+            hermes, cli = self.window()
+            for session in ("cron_ab12_20260924", "20260924_1"):
+                set_session_vars(cron_session="1")
+                try:
+                    self.assertIn("not in a background task, a scheduled job", self.ask(hermes, session)["error"])
+                finally:
+                    host.unset_session_vars()
+            self.assertEqual([r for r in requests(self.log) if r.get("type") in ("call", "open", "state")], [])
+            self.assertIn("signed", self.ask(hermes, "20260924_1"))
+
+    def test_a_background_task_or_sub_agent_neither_speaks_for_the_window_nor_ends_its_turn(self):
+        with mock.patch("os.isatty", return_value=True):
+            hermes, cli = self.window()
+            hermes.fire("pre_llm_call", session_id="20260924_1", platform="cli")
+            cli._agent_running = True
+            for session, platform in (("bg_120000_ab12cd", "cli"), ("20260924_child", "subagent")):
+                hermes.fire("pre_llm_call", session_id=session, platform=platform)
+                self.assertIn("error", json.loads(hermes.call_tool("plannotator_inbox", {"action": "send_message", "body": "Ship it?"}, session_id=session)))
+                hermes.fire("on_session_end", session_id=session, completed=True, platform=platform)
+                hermes.fire("on_session_finalize", session_id=session)
+            time.sleep(0.3)
+            self.assertEqual([r["busy"] for r in requests(self.log) if r.get("type") == "state"], [True])
+            self.assertEqual((self.calls(), self.ends(), hermes.injected), ([], [], []))
+            cli._agent_running = False
+            hermes.fire("on_session_end", session_id="20260924_1", completed=True, platform="cli")
+            self.assertTrue(hermes.injected_event.wait(5))
+
+    def test_an_answer_for_a_window_that_keeps_working_waits_for_its_next_turn_instead_of_getting_lost(self):
+        with mock.patch("os.isatty", return_value=True):
+            hermes, cli = self.window()
+            self.ask(hermes, "20260924_1", ends=False)
+            sys.modules["plannotator_under_test.hermes"].WINDOW_WAIT_S = 0.2
+            cli._agent_running = True
+            hermes.fire("on_session_end", session_id="20260924_1", completed=True, platform="cli")
+            self.assertTrue(hermes.injected_event.wait(5))
+            self.assertTrue(until(lambda: any(r.get("type") == "delivered" for r in requests(self.log))))
+            self.assertEqual(len(hermes.injected), 1)
+
+    def test_a_reload_whose_register_fails_leaves_no_connection_behind(self):
+        hermes = self.start()
+        link = hermes.tools["plannotator_inbox"]["handler"].__self__.link
+        hermes.register_tool = mock.Mock(side_effect=RuntimeError("no"))
+        with self.assertRaises(RuntimeError):
+            hermes.reload()
+        self.assertTrue(until(lambda: not link.alive()))
 
     def test_an_answer_stays_with_its_conversation_when_the_classic_window_compresses_or_resumes(self):
         with mock.patch("os.isatty", return_value=True):
@@ -332,8 +382,9 @@ class PluginTest(unittest.TestCase):
             self.assertTrue(until(lambda: [r["session"] for r in self.ends()] == ["20260924_1"]))
 
     def test_a_tui_without_session_surface_is_the_persons_only_over_its_own_pipe(self):
-        pipe, submitted = object(), []
-        server = SimpleNamespace(_stdio_transport=pipe, _sessions={"ui1": {"session_key": "ses_tui", "transport": pipe, "cwd": "/work"}, "ui2": {"session_key": "ses_far", "transport": object()}}, _methods={"prompt.submit": lambda rid, params: submitted.append(params) or {"result": {"status": "queued"}}})
+        pipe, submitted, sessions = object(), [], {}
+        agent = SimpleNamespace(session_id="ses_tui", _session_db=SimpleNamespace(get_session=sessions.get))
+        server = SimpleNamespace(_stdio_transport=pipe, _sessions={"ui1": {"session_key": "ses_tui", "transport": pipe, "cwd": "/work", "agent": agent}, "ui2": {"session_key": "ses_far", "transport": object()}}, _methods={"prompt.submit": lambda rid, params: submitted.append(params) or {"result": {"status": "queued"}}})
         old = type("OldHermes", (), {name: getattr(host.FakeHermes, name) for name in ("plugin_id", "on_unload", "unload", "register_tool", "register_hook", "inject_message", "fire", "call_tool", "turn", "__init__")})()
         with mock.patch.dict(sys.modules, {"tui_gateway.server": server}):
             host.load_plugin().register(old)
@@ -341,9 +392,15 @@ class PluginTest(unittest.TestCase):
             self.assertIn("error", json.loads(self.call(old, "ses_far", "")))
             with mock.patch.dict(os.environ, {"HERMES_TUI_SIDECAR_URL": "ws://dashboard"}):
                 self.assertIn("error", json.loads(self.call(old, "ses_tui", "")))
-            self.assertEqual(json.loads(self.call(old, "ses_tui", ""))["signed"], "ses_tui")
+            with old.turn("ses_tui", "", cwd=str(self.dir)):
+                self.assertIn("error", json.loads(old.call_tool("plannotator_inbox", {"action": "send_message", "body": "From a sub-agent"}, session_id="ses_child")))
+                self.assertEqual(json.loads(old.call_tool("plannotator_inbox", {"action": "send_message", "body": "Ship it?"}, session_id="ses_tui"))["signed"], "ses_tui")
             self.assertTrue(until(lambda: submitted))
-        self.assertEqual([(p["session_id"], p["queued"]) for p in submitted], [("ui1", True)])
+            sessions.update(ses_tui={"end_reason": "compression"}, ses_tui2={"parent_session_id": "ses_tui"})
+            server._sessions["ui1"]["session_key"] = agent.session_id = "ses_tui2"
+            plugin = old.tools["plannotator_inbox"]["handler"].__self__
+            self.assertTrue(plugin.put_in("ses_tui", "An answer to a question from before the compression"))
+        self.assertEqual([(p["session_id"], p["queued"]) for p in submitted], [("ui1", True), ("ui1", True)])
         self.assertEqual(self.calls()[-1]["cwd"], "/work")
 
     def test_a_plugin_removed_while_hermes_runs_ends_its_connection_and_hides_the_tool(self):

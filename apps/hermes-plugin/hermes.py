@@ -13,6 +13,8 @@ DIRECT_CHAT_TYPES = frozenset({"dm", "direct", "private"})
 # Hermes puts these in what a chat, a job or another agent starts: a Hermes that has one was not opened by the person.
 STARTED_BY_HERMES = ("HERMES_SESSION_KEY", "HERMES_SESSION_PLATFORM", "HERMES_SESSION_CHAT_ID", "HERMES_SESSION_USER_ID", "HERMES_CRON_SESSION", "HERMES_KANBAN_TASK", "HERMES_SINGLE_QUERY_SESSION")
 WINDOW_WAIT_S = 25.0
+NOT_OWNER = "The Plannotator Inbox belongs to the person who runs this Hermes. It is only available in their own sessions: the terminal, the TUI, the Desktop app, and their own direct messages."
+NOT_OWNER_TERMINAL_ONLY = "The Plannotator Inbox belongs to the person who runs this Hermes. With this version of Hermes it is only available in the conversation they have open in a terminal (hermes or hermes --tui), not in a background task, a scheduled job, a sub-agent, the Desktop app, the dashboard or a chat."
 
 
 def session_value(name: str) -> str:
@@ -55,7 +57,7 @@ def owner_ids(platform: str) -> set:
 
 
 def opened_by_the_person(*also) -> bool:
-    return not any(os.environ.get(name, "").strip() for name in (*STARTED_BY_HERMES, *also))
+    return not any(os.environ.get(name, "").strip() for name in (*STARTED_BY_HERMES, *also)) and not session_value("HERMES_CRON_SESSION")
 
 
 def on_a_terminal() -> bool:
@@ -77,12 +79,12 @@ def window_session(cli) -> str:
     return str(getattr(getattr(cli, "agent", None), "session_id", None) or getattr(cli, "session_id", None) or "")
 
 
-def compressed_from(cli, session: str, earlier: str) -> bool:
+def compressed_from(db, session: str, earlier: str) -> bool:
     """Whether `session` is `earlier` after Hermes compressed it: the same conversation under a new id."""
     try:
         for _ in range(100):
-            parent = (cli._session_db.get_session(session) or {}).get("parent_session_id")
-            if not parent or (cli._session_db.get_session(parent) or {}).get("end_reason") != "compression":
+            parent = (db.get_session(session) or {}).get("parent_session_id")
+            if not parent or (db.get_session(parent) or {}).get("end_reason") != "compression":
                 return False
             if parent == earlier:
                 return True
@@ -101,10 +103,24 @@ def own_tui(ctx, key: str):
     pipe = getattr(server, "_stdio_transport", None)
     if pipe is None:
         return None
-    for sid, session in list(getattr(server, "_sessions", {}).items()):
-        if session.get("session_key") == key and session.get("transport") is pipe:
+    mine = [(sid, session) for sid, session in list(getattr(server, "_sessions", {}).items()) if session.get("transport") is pipe]
+    for sid, session in mine:
+        if session.get("session_key") == key:
+            return sid, session
+    # Compression gives the session a new key; an answer can still be for the old one.
+    for sid, session in mine:
+        if compressed_from(getattr(session.get("agent"), "_session_db", None), str(session.get("session_key") or ""), key):
             return sid, session
     return None
+
+
+def same_conversation(db, now: str, session) -> bool:
+    """/bg tasks, scheduled jobs and sub-agents run in the same process, some under the same key, each with a session id of its own."""
+    return bool(now and session) and (now == session or compressed_from(db, now, session) or compressed_from(db, session, now))
+
+
+def refusal(ctx) -> str:
+    return NOT_OWNER if callable(getattr(ctx, "session_surface", None)) else NOT_OWNER_TERMINAL_ONLY
 
 
 def session_cwd(ctx) -> str:
@@ -115,13 +131,17 @@ def session_cwd(ctx) -> str:
     return str((tui[1].get("cwd") if tui else "") or os.getcwd())
 
 
-def owner_session(ctx) -> bool:
+def owner_session(ctx, session=None) -> bool:
+    """`session` is the id of the agent that calls."""
     key = session_key()
     if not key:
-        return window(ctx) is not None
+        cli = window(ctx)
+        return cli is not None and same_conversation(getattr(cli, "_session_db", None), window_session(cli), session)
     read = getattr(ctx, "session_surface", None)
     if not callable(read):
-        return own_tui(ctx, key) is not None
+        tui = own_tui(ctx, key)
+        agent = tui[1].get("agent") if tui else None
+        return agent is not None and same_conversation(getattr(agent, "_session_db", None), str(getattr(agent, "session_id", None) or ""), session)
     surface = (read() or "").strip().lower()
     if surface in LOCAL_SURFACES:
         return True
@@ -141,13 +161,15 @@ def injection_granted(ctx) -> bool:
         return False
 
 
-def window_rests(cli) -> bool:
-    # Hermes takes a message to a working window as an interruption.
+def let_window_rest(cli) -> None:
     deadline = time.monotonic() + WINDOW_WAIT_S
-    while getattr(cli, "_agent_running", False):
-        if time.monotonic() > deadline:
-            return False
+    while getattr(cli, "_agent_running", False) and time.monotonic() < deadline:
         time.sleep(0.2)
+
+
+def wake_window(cli, text: str) -> bool:
+    # inject_message puts it here too while the window rests, but interrupts a running turn. This is where a next turn waits.
+    cli._pending_input.put(text)
     return True
 
 
