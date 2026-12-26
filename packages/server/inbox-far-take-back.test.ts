@@ -316,7 +316,7 @@ describe("the agent's connection there stopped with the reply claimed (Not deliv
   // Last: it ends the link.
   test("unlinked since: still the person's to move, so its agent is not given it once it is back", async () => {
     const id = await notDelivered("Unlinked.");
-    await waitFor("the laptop knows it was told", () => readFileSync(join(root, "laptop", "inbox", "far-wakes.jsonl"), "utf8").includes('"stuck_told":true'));
+    await waitFor("the laptop knows it was told", () => readFileSync(join(root, "laptop", "inbox", "far-wakes.jsonl"), "utf8").split("\n").some((line) => line.includes(id) && line.includes('"stuck_told":true')));
     expect((await post(here, `/api/inbox/machines/${thereId}/unlink`, {})).status).toBe(200);
     await waitFor("unlinked on both", async () => (await stateThere()) === undefined && (await stateHere()) === undefined);
     rmSync(claimOf(id), { recursive: true });
