@@ -11,7 +11,7 @@ GRANT_COMMAND = "hermes config set plugins.entries.plannotator.allow_gateway_inj
 LOCAL_SURFACES = frozenset({"cli", "tui", "desktop", "acp"})
 DIRECT_CHAT_TYPES = frozenset({"dm", "direct", "private"})
 # Hermes puts these in what a chat, a job or another agent starts: a Hermes that has one was not opened by the person.
-STARTED_BY_HERMES = ("HERMES_SESSION_KEY", "HERMES_SESSION_PLATFORM", "HERMES_SESSION_CHAT_ID", "HERMES_SESSION_USER_ID", "HERMES_GATEWAY_SESSION", "HERMES_CRON_SESSION", "HERMES_KANBAN_TASK", "HERMES_SINGLE_QUERY_SESSION")
+STARTED_BY_HERMES = ("HERMES_SESSION_KEY", "HERMES_SESSION_PLATFORM", "HERMES_SESSION_CHAT_ID", "HERMES_SESSION_USER_ID", "HERMES_CRON_SESSION", "HERMES_KANBAN_TASK", "HERMES_SINGLE_QUERY_SESSION")
 WINDOW_WAIT_S = 25.0
 
 
