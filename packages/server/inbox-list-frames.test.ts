@@ -189,9 +189,19 @@ test("with a list as long as a real one, a message between two turns costs no re
   for (const busy of [false, true, false]) {
     await w.send("ses-b");
     await w.reader.read();
-    const frame = await w.next(() => w.turn("ses-a", busy));
-    expect(frame.delta).toBeDefined();
-    await w.same(w.reader.take(frame) as Model);
+    let at = w.frames.length;
+    await w.turn("ses-a", busy);
+    // The message's own list can come first, from before the turn moved: every frame in order, as the window takes them.
+    let model: Model | undefined;
+    await until(() => {
+      for (; at < w.frames.length; at++) {
+        const taken = w.reader.take(w.frames[at]!.list!);
+        expect(taken).not.toBeNull();
+        if (taken !== "held") model = taken as Model;
+      }
+      return !!model && w.rowOf(model, w.sent.thread_id)!.delivery!.reason === (busy ? "working" : "idle");
+    });
+    await w.same(model!);
   }
   expect(w.reads()).toBe(w.before + 3);
   expect(w.tooBig()).toBe(0);
