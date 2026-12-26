@@ -23,10 +23,11 @@ import { processGroupAlive } from "@plannotator/acp-client/client";
 import type { SessionBridge, SessionBridgeAskRequest, SessionBridgeSink } from "@plannotator/ai/session-bridge";
 import { INBOX_ANTIGRAVITY_DATA_DIRS, INBOX_ANTIGRAVITY_HOST, isAntigravityConversationId } from "@plannotator/core/inbox-types";
 import type { InboxAskTurn } from "@plannotator/shared/inbox/ask";
-import { startAcpReview, type AcpReviewEvent, type AcpReviewProcess } from "./acp-review";
+import { startAcpReview, type AcpReviewProcess } from "./acp-review";
 import { agentHomeAllowed, type AgentEnvironment } from "./inbox-agents";
 import { agentInstallFolders, findLaunchCli } from "./inbox-launch-cli-lookup";
 import { launchSpawnEnv, type LaunchEnv } from "./inbox-launch-env";
+import type { AcpReviewEvent } from "./marker-review";
 
 /** The folder under `inbox/` the copies live in while they answer. */
 export const INBOX_ANTIGRAVITY_SIDE_DIR = "antigravity-side";

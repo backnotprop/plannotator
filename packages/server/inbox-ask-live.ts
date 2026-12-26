@@ -225,7 +225,7 @@ export function createInboxAskLive(options: {
 
   const makeBridge = (session: string, host: SessionBridgeHost): LiveBridge => {
     const pull: LiveBridge["pull"] = side?.answers(session, host)
-      ? { bridge: side.bridge(session, () => live.slot!), connected: true, handle: async () => null, dispose: () => {} }
+      ? { bridge: side.bridge(session, () => live.slot!), connected: true, handle: async () => new Response(null, { status: 404 }), dispose: () => {} }
       : createPullSessionBridge({
           token,
           host,
