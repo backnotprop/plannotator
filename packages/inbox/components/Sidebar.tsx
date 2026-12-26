@@ -52,6 +52,7 @@ import { inboxSearchShortcuts } from '../search/searchShortcut';
 import { ShortcutHint, useShortcutAria, withShortcut } from '../shortcuts/hint';
 import { inboxAppShortcuts } from '../shortcuts/app.shortcuts';
 import { ScheduledNav } from '../scheduled/ScheduledNav';
+import { NextRoutine } from '../scheduled/NextRoutine';
 import { SpacesNav } from '../spaces/SpacesNav';
 import { GridNav } from '../grid/GridNav';
 import { useStickyHeadings } from './stickyHeadings';
@@ -630,8 +631,13 @@ export function Sidebar(props: SidebarProps) {
         return <GridNav on={props.page === 'grid'} onClick={pick(() => props.onGrid?.())} />;
       case 'scheduled':
         // Super threads on: their group (super/SuperSection.tsx, the routines in it) takes the Routines row's place.
-        if (superOn) return <SuperSection rows={props.agentRows ?? NO_ROWS} pick={pick} phone={phone} toInbox={props.page !== 'inbox' ? props.onInbox : undefined} />;
-        return <ScheduledNav on={props.page === 'scheduled'} onClick={pick(() => props.onScheduled?.())} />;
+        return (
+          <>
+            {!superOn && <ScheduledNav on={props.page === 'scheduled'} onClick={pick(() => props.onScheduled?.())} />}
+            {props.page === 'inbox' && <NextRoutine />}
+            {superOn && <SuperSection rows={props.agentRows ?? NO_ROWS} pick={pick} phone={phone} toInbox={props.page !== 'inbox' ? props.onInbox : undefined} />}
+          </>
+        );
       case 'reviews':
         return (
         <button
