@@ -50,6 +50,13 @@ export function prioritySections(sections: readonly InboxListSection[], now: Pri
   return out;
 }
 
+/** Something is in the Priority of the list `cut` leaves (its project, machine, agent or tag): the view on it would draw a row. */
+export function anyInPriority(sections: readonly InboxListSection[], ranking: readonly InboxRankedThread[] | undefined, cut: (sections: InboxListSection[]) => InboxListSection[]): boolean {
+  if (!ranking?.length) return false;
+  const now = entriesOf(ranking);
+  return cut(prioritySections(sections, now, now)).some((section) => section.threads.length > 0);
+}
+
 /** Each row's place as a sort key (listView.ts `flatRows` draws the highest first): the server's order as of the last whole sort. */
 export function priorityKeys(held: PriorityEntries): (row: InboxListRow) => string {
   const at = new Map([...held.keys()].map((id, index) => [id, index]));

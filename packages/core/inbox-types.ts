@@ -3935,6 +3935,9 @@ export const INBOX_ROWS_OPTIONS = [
   // before it keeps every linked computer's name on its projects: a project on another computer reads bare unless
   // another project reads the same name (`projectMachineLabels`). No rival.
   "hideMachineNames",
+  // What the agent is doing, on its rows (Working, Starting, Cloning, "Waiting on …", a routine's Running), off by
+  // default and for every look saved before it: one agent can work in several threads at once. No rival.
+  "agentDoing",
 ] as const;
 export type InboxRowsOption = (typeof INBOX_ROWS_OPTIONS)[number];
 
@@ -5031,6 +5034,8 @@ export const INBOX_DRAFT_PASTED_LEAD_MAX = 2;
  * refused (`annotation_changed`) when the comment changed since. A window compares by itself first for one without it.
  * `take-back-asks`: asked whether a reply can be taken back from its agent there, it answers by its connections' claims
  * too, and hands the reply to that agent again when it was not taken back after all (server inbox-far-take-back.ts).
+ * `wakes-together`: it takes the older replies that wait with the newest one's wake (`earlier` on `far-wake`), in one
+ * write, so an agent is never handed the old words alone (server inbox-far-wakes.ts).
  * `project-writes`: its projects take Rename…, Combine, a picture and Delete from a linked machine's window
  * (`projects/:id/name`, `combine`, `picture`, `delete`), so that window offers them on its projects.
  * `command-by`: it records who made a change by command (`by`: an agent, or `terminal` when that cannot be told) on a
@@ -5043,7 +5048,7 @@ export const INBOX_DRAFT_PASTED_LEAD_MAX = 2;
  * `into-turn`: it takes `handed` on `far-delivered`: a reply is in its agent's running turn, not read yet. For an older
  * one the agent's computer says Delivered at once, or the reply could be taken back there and still be read.
  */
-export const INBOX_LINKED_MARKS = ["star", "priority", "agent-face", "agent-name", "take-back", "tags", "cards", "pulls", "tag-colours", "file-refs", "tidy", "combine", "pulls-looked", "branches", "project-tags", "agent-read", "agent-search", "combine-across", "remove-agent", "artifact-pins", "routines", "capabilities", "capability-note", "ships", "tag-across", "capability-set", "link-through", "linked-reads", "reply-drafts", "decisions", "decided", "answered-in-reply", "canvas", "thread-name", "unread-ends-read", "card-priority", "agent-rename", "cards-move", "plan-decisions", "coordinators", "cloud-move", "run-steps", "rules", "cloud-linked", "side-chat", "artifact-thumbnails", "artifact-previews", "super", "subagents", "subagents-placed", "looks", "looks-seen", "approvals", "project-writes", "command-by", "agent-command", "pulls-by", "send-later", "artifact-marks", "priority-items", "ranking", "priority-add", "card-create", "card-take", "comment-was", "into-turn", "take-back-asks"] as const;
+export const INBOX_LINKED_MARKS = ["star", "priority", "agent-face", "agent-name", "take-back", "tags", "cards", "pulls", "tag-colours", "file-refs", "tidy", "combine", "pulls-looked", "branches", "project-tags", "agent-read", "agent-search", "combine-across", "remove-agent", "artifact-pins", "routines", "capabilities", "capability-note", "ships", "tag-across", "capability-set", "link-through", "linked-reads", "reply-drafts", "decisions", "decided", "answered-in-reply", "canvas", "thread-name", "unread-ends-read", "card-priority", "agent-rename", "cards-move", "plan-decisions", "coordinators", "cloud-move", "run-steps", "rules", "cloud-linked", "side-chat", "artifact-thumbnails", "artifact-previews", "super", "subagents", "subagents-placed", "looks", "looks-seen", "approvals", "project-writes", "command-by", "agent-command", "pulls-by", "send-later", "artifact-marks", "priority-items", "ranking", "priority-add", "card-create", "card-take", "comment-was", "into-turn", "take-back-asks", "wakes-together"] as const;
 export type InboxLinkedMark = (typeof INBOX_LINKED_MARKS)[number];
 /** The mark of an Inbox whose door serves a linked machine's window its reads (`linked-reads` above). */
 export const INBOX_LINKED_READS_MARK: InboxLinkedMark = "linked-reads";

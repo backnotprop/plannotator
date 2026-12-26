@@ -975,6 +975,13 @@ describe('Claude Code ↔ Plannotator Inbox (real Inbox, real processes)', () =>
     expect(pressed.status).toBe(200)
   }
 
+  /** The person's Take back; its status (409: it may have gone in). */
+  async function pressTakeBack(w: World, replyId: string): Promise<number> {
+    const { port } = registry(w)
+    const health = (await (await fetch(`http://127.0.0.1:${port}/api/inbox/health`)).json()) as { serverSession: string }
+    return (await fetch(`http://127.0.0.1:${port}/api/inbox/messages/${replyId}/take-back`, { method: 'POST', headers: { 'Content-Type': 'application/json', Origin: `http://127.0.0.1:${port}` }, body: JSON.stringify({ serverSession: health.serverSession }) })).status
+  }
+
   /** Waits until the Inbox has heard this session busy (its poll said so). */
   async function busyKnown(w: World, threadId: string, session: string): Promise<void> {
     await waitFor('the busy connection', async () => {
@@ -1027,8 +1034,8 @@ describe('Claude Code ↔ Plannotator Inbox (real Inbox, real processes)', () =>
     }, 120_000)
   }
 
-  test("Esc before Claude's next step: the reply's words did not go in, so it can be taken back, and then reaches Claude never", async () => {
-    const w = world('13-own-words-esc-take-back')
+  for (const refused of ['Esc', 'a limit, and the turn runs on'] as const) test(`${refused} before Claude's next step: the reply's words did not go in, so it can be taken back, and then reaches Claude never`, async () => {
+    const w = world(`13-own-words-take-back-${refused.slice(0, 3)}`)
     startInbox(w)
     const session = await open(w, 'session-esc')
     session.takesPersonsWords()
@@ -1048,19 +1055,64 @@ describe('Claude Code ↔ Plannotator Inbox (real Inbox, real processes)', () =>
     await busyKnown(w, asked.thread_id, 'session-esc')
     await pressSendNow(w, replyId)
     await waitFor("the person's words", () => session.personsWords[0])
-    const { port } = registry(w)
-    const takeBack = async () => {
-      const health = (await (await fetch(`http://127.0.0.1:${port}/api/inbox/health`)).json()) as { serverSession: string }
-      return (await fetch(`http://127.0.0.1:${port}/api/inbox/messages/${replyId}/take-back`, { method: 'POST', headers: { 'Content-Type': 'application/json', Origin: `http://127.0.0.1:${port}` }, body: JSON.stringify({ serverSession: health.serverSession }) })).status
-    }
+    const takeBack = () => pressTakeBack(w, replyId)
     expect(await takeBack()).toBe(409)
-    session.stop()
+    if (refused === 'Esc') session.stop()
+    else session.refusePersonsWords()
     await waitFor('the report', () => reported)
+    // At once: not after the 10 s the Inbox keeps what a session just asked for.
+    const refusedAt = Date.now()
     await waitFor('Take back', async () => (await takeBack()) === 200)
+    expect(Date.now() - refusedAt).toBeLessThan(3_000)
     await session.type('Go on.')
     session.endTurn()
     await Bun.sleep(3_000)
     expect(session.turns.some((turn) => turn.text.includes(replyId))).toBe(false)
+  }, 120_000)
+
+  test("the person's words refused while another reply is on its way: that one stays reserved and goes in once; the refused one can be taken back once it has", async () => {
+    const w = world('13-own-words-refused-beside-another')
+    startInbox(w)
+    const session = await open(w, 'session-beside')
+    session.takesPersonsWords()
+    const one = await send(session, w, QUESTION)
+    const two = await send(session, w, QUESTION.replace('refund', 'payout'))
+    await session.startTurn('Refactor the handler.')
+    const refused = await personSends(w, one.message_id, 'Use tea.')
+    await busyKnown(w, one.thread_id, 'session-beside')
+    await pressSendNow(w, refused)
+    await waitFor("the person's words", () => session.personsWords[0])
+    const other = await personSends(w, two.message_id, 'Use coffee.')
+    // The other one was asked for, and its claim is not made yet: only the Inbox's short hold keeps it.
+    const run = session.host.run
+    let claiming = false
+    let goOn = () => {}
+    const gate = new Promise<void>((resolve) => (goOn = resolve))
+    session.host.run = async (argv, init) => {
+      if (!claiming && argv.includes('plannotator-inbox-claim') && argv.some((arg) => arg.includes(other))) {
+        claiming = true
+        await gate
+      }
+      return run(argv, init)
+    }
+    await pressSendNow(w, other)
+    await waitFor('its claim', () => claiming)
+    session.refusePersonsWords()
+    // Longer than the refusal needs to be told, shorter than the 10 s of that hold.
+    await Bun.sleep(3_000)
+    expect(await pressTakeBack(w, other)).toBe(409)
+    goOn()
+    const reached = () => [...session.host.appended, ...session.personsWords, ...session.turns.map((turn) => turn.text)]
+    await waitFor('the other one', () => reached().some((text) => text.includes('Use coffee.')))
+    const goneInAt = Date.now()
+    await waitFor('Take back', async () => (await pressTakeBack(w, refused)) === 200)
+    expect(Date.now() - goneInAt).toBeLessThan(3_000)
+    session.step()
+    await waitFor('Delivered', async () => (await thread(w, two.thread_id)).messages.find((m) => m.id === other)?.delivery)
+    session.endTurn()
+    await Bun.sleep(3_000)
+    expect(reached().filter((text) => text.includes('Use coffee.'))).toHaveLength(1)
+    expect(session.turns.some((turn) => turn.text.includes('Use tea.'))).toBe(false)
   }, 120_000)
 
   test('Esc after the reply had to be called Delivered (nobody could be told it waits): the words still reach Claude, whole, once', async () => {

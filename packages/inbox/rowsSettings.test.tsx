@@ -365,6 +365,14 @@ describe.if(hasDom)('Settings → Rows', () => {
     expect(tinted()).toEqual([]);
   });
 
+  test('What the agent is doing is off by default; on brings the word to the rows in "Your list", saved', async () => {
+    const el = render(false, [thread({ thread_id: 't1', run: 'working' })]);
+    const word = () => el.querySelector('[data-rows-preview] [data-count-words]')?.getAttribute('data-count-words') ?? null;
+    expect([sw(el, 'doing').getAttribute('aria-checked'), word()]).toEqual(['false', null]);
+    await flip(el, 'doing');
+    expect([saves, word(), said(el)]).toEqual([[['smallNames', 'agentDoing']], 'Working', 'Changed: What the agent is doing → on']);
+  });
+
   test('a phone brings a row that shows the change into its two pinned rows', async () => {
     const el = render(true, OWN);
     await flip(el, 'pulls');

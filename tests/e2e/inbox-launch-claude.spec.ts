@@ -211,7 +211,8 @@ test.beforeAll(async ({ browser }: { browser: Browser }) => {
   const fake = installFakeClaude({ bin, state: join(root, 'fake-claude') });
   world = { root, home, dataDir, url: '', port: 0, token: '', fake, projects: {} as World['projects'], context: undefined as never, page: undefined as never, errors: [], stopLive: [] };
   markTourDecided(dataDir);
-  writeConfig({ inboxLaunch: { enabled: false } });
+  // "What the agent is doing" on (Settings → Rows): the list's Starting and Working are part of the journey.
+  writeConfig({ inboxLaunch: { enabled: false }, inboxRows: ['smallNames', 'agentDoing'] });
   const env: Record<string, string> = {
     // Only the fakes and the system's own tools: never the agents installed on the machine running the spec.
     PATH: `${bin}:${join(root, 'codex', 'bin')}:${join(root, 'opencode', 'bin')}:${join(root, 'vibe', 'bin')}:/usr/bin:/bin`,
