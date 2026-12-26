@@ -97,10 +97,11 @@ export function useReturnPlace(threadId: string, bodyRef: RefObject<HTMLElement 
      * the place, it may only be late (a busy page starts its scroll late), so the place is forgotten when the person
      * scrolls or presses something. Not at `scrollend`: a scroll the link was pressed in ends here first. `away`: the
      * view had left the place at its last scroll event. Chromium scrolls before it tells of the wheel that did it, so
-     * where the view is at the wheel says nothing about the landing.
+     * where the view is at the wheel says nothing about the landing. A wheel from before the link may be told after it.
      */
     const watchLanding = (body: HTMLElement, away: boolean) => {
       unwatch.current?.();
+      const since = performance.now();
       const atPlace = () => !!hereRef.current && Math.abs(savedTop(body, hereRef.current) - body.scrollTop) < nearPlace(body);
       const over = () => {
         stop();
@@ -116,8 +117,8 @@ export function useReturnPlace(threadId: string, bodyRef: RefObject<HTMLElement 
           else over();
         }, LANDED_QUIET_MS);
       };
-      const acted = () => {
-        if (!away) forget();
+      const acted = (event: Event) => {
+        if (!away && event.timeStamp > since) forget();
       };
       const stop = () => {
         clearTimeout(timer);

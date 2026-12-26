@@ -345,6 +345,22 @@ test.skipIf(!hasDom)('the wheel right after a second link keeps the first place:
   expect(pillSays()).toBe('up:Back');
 });
 
+test.skipIf(!hasDom)('a wheel made before the link and told after it does not take Back from it', async () => {
+  const t = thread();
+  await render(t);
+  const before = new WheelEvent('wheel', { bubbles: true, deltaY: 100 });
+  await frames(5);
+  const land = HTMLElement.prototype.scrollIntoView;
+  stub(HTMLElement.prototype, 'scrollIntoView', { value: () => {} });
+  await rerender(t, linkTo('msg_A4'));
+  act(() => void bodyOf().dispatchEvent(before));
+  stub(HTMLElement.prototype, 'scrollIntoView', { value: land });
+  await frames();
+  scrollTo(2000);
+  await landed();
+  expect(pillSays()).toBe('up:Back');
+});
+
 test.skipIf(!hasDom)('the arrow points to the place: scrolled past it, "↑ Back" turns "↓ Back"; at the place it hides; scrolling never forgets it', async () => {
   const t = thread();
   await render(t);
