@@ -46,6 +46,9 @@ export function createFarTakeBack(deps: FarTakeBackDeps) {
   const { store } = deps;
   const waitMs = deps.waitMs ?? ANSWER_WAIT_MS;
   const running = new Map<string, Promise<unknown>>();
+  /** The computers `relinked` goes over again once a take-back or a move ended. */
+  const again = new Set<string>();
+  const away = (machine: string) => new InboxError("cannot_take_back", `${deps.nameOf(machine) ?? "The other computer"} cannot be reached now.`, { machine });
   const tagOf = (message: InboxMessage, session: string) => (store.isOwner(message, session) ? message : message.tags?.find((t) => t.session === session));
 
   /** The reply's wakes for `session` as sent, and the next free number for a question and its way back. */
@@ -64,12 +67,12 @@ export function createFarTakeBack(deps: FarTakeBackDeps) {
     return member ? deps.hold(member.machine, FAR_WAKE_ROUTE, { idempotency_key: key, reply_id: message.id, thread_id: message.thread_id, session, host: member.host, ...body }, message.thread_id, wait, own) : null;
   };
 
-  /** Nothing in the thread since says `session` is done with the reply: no archive, nothing from that agent, no later reply it has. */
-  const stillWaits = (message: InboxMessage, session: string): boolean => {
+  /** Nothing in the thread since says `session` is done with the reply: no archive, nothing from that agent, no later reply it has. `promised`: its Take back was refused, so the person expects it to arrive, also after a later one. */
+  const stillWaits = (message: InboxMessage, session: string, promised = false): boolean => {
     const thread = store.thread(message.thread_id);
     const at = thread?.messages.findIndex((m) => m.id === message.id) ?? -1;
     if (!thread || at < 0 || thread.messages[0]!.resolved_at || store.removedFrom(message.thread_id).has(session)) return false;
-    return !thread.messages.slice(at + 1).some((later) => (later.author.kind === "agent" && later.author.session === session) || (store.isFor(later, session) && tagOf(later, session)?.delivery));
+    return !thread.messages.slice(at + 1).some((later) => (later.author.kind === "agent" && later.author.session === session) || (!promised && store.isFor(later, session) && tagOf(later, session)?.delivery));
   };
 
   type Way = { key: string; own: { follows?: string; again?: boolean } };
@@ -124,11 +127,10 @@ export function createFarTakeBack(deps: FarTakeBackDeps) {
     const message = store.message(reply);
     if (!message || message.taken_back_at) return;
     for (const [session, { machine }] of store.farSessions(message.thread_id)) {
-      if (deps.online(machine) === null || (machine !== relinks && deps.justLinked(machine)) || !store.isFor(message, session) || tagOf(message, session)?.delivery || store.mayHaveGone(reply, session)) continue;
+      if (deps.online(machine) === null || (machine !== relinks && (deps.justLinked(machine) || again.has(machine))) || !store.isFor(message, session) || tagOf(message, session)?.delivery || store.mayHaveGone(reply, session)) continue;
       orLater(reply, () => {
         const way = wayBack(message, session, machine === relinks);
-        // What the unlink dropped on its way back goes by the rule of the other dropped ones.
-        if (way && (!way.own.again || stillWaits(message, session))) sendBack(message, session, way);
+        if (way && (!way.own.again || stillWaits(message, session, true))) sendBack(message, session, way);
       });
     }
   };
@@ -142,12 +144,12 @@ export function createFarTakeBack(deps: FarTakeBackDeps) {
 
   /**
    * `message` moves off `session`: whether its computer says the agent has it. One that is away is told once it is
-   * reached: the move does not wait for it. An older one is not told, as in `ask`; one just linked is told by `relinked`.
+   * reached: the move does not wait for it. An older one is not told, as in `ask`.
    */
   const keeps = async (message: InboxMessage, session: string): Promise<boolean> => {
     const far = store.farSessions(message.thread_id).get(session);
     const marks = far && deps.marks(far.machine);
-    if (!far || deps.online(far.machine) === null || deps.justLinked(far.machine) || (marks && !marks.includes(TAKE_BACK_ASKS_MARK))) return false;
+    if (!far || deps.online(far.machine) === null || (marks && !marks.includes(TAKE_BACK_ASKS_MARK))) return false;
     const { wakeKey, n, sent } = sentOf(message, session);
     if (calledBack(sent)) return false;
     const entry = await write(message, session, `${wakeKey}:ask:${n}`, { withdrawn: true, ask: true }, waitMs, {});
@@ -163,14 +165,30 @@ export function createFarTakeBack(deps: FarTakeBackDeps) {
       const { wakeKey, n, sent } = sentOf(message, session);
       // Unlinked since: nobody there is asked, and nothing there is told.
       if (deps.online(machine) === null || calledBack(sent)) continue;
-      const away = () => new InboxError("cannot_take_back", `${deps.nameOf(machine) ?? "The other computer"} cannot be reached now.`, { machine });
-      if (!marks || !deps.online(machine)) throw away();
+      if (!marks || !deps.online(machine)) throw away(machine);
       const entry = await write(message, session, `${wakeKey}:ask:${n}`, { withdrawn: true, ask: true }, waitMs, { send_by: new Date(Date.now() + waitMs).toISOString() });
       if (!entry) continue;
-      if (entry.state !== "delivered") throw away();
+      if (entry.state !== "delivered") throw away(machine);
       const answer = entry.answer as { had?: unknown; by?: unknown } | null;
       if (answer?.had === true) throw new InboxError("agent_has_it", "The agent already has this message.", { by: answer.by === "handing" ? "handing" : "handed", session, host });
     }
+  };
+
+  /** Whether `reply` is being taken back or moved now: `machine` is then gone over again once that ended. */
+  const underWay = (reply: string, machine: string): boolean => {
+    const busy = running.get(reply);
+    if (busy && !again.has(machine)) {
+      again.add(machine);
+      void busy
+        .catch(() => {})
+        // What it decided is written right after it.
+        .then(() => Bun.sleep(0))
+        .then(() => {
+          again.delete(machine);
+          if (deps.online(machine) !== null && !deps.justLinked(machine)) orLater(reply, () => relinked(machine));
+        });
+    }
+    return !!busy;
   };
 
   /** What `machine` may still hold for an agent that no longer gets it, with no word there of that: the unlink dropped it, or it was taken back or moved while unlinked. */
@@ -184,7 +202,7 @@ export function createFarTakeBack(deps: FarTakeBackDeps) {
     const told = (entry: OutboxEntry | null) => entry !== null && ["queued", "sending", "delivered"].includes(entry.state);
     for (const { reply, session, host } of went.values()) {
       const message = store.message(reply);
-      if (!message || running.has(reply) || (!message.taken_back_at && store.isFor(message, session))) continue;
+      if (!message || (!message.taken_back_at && store.isFor(message, session)) || underWay(reply, machine)) continue;
       const { wakeKey, n, sent } = sentOf(message, session);
       const takenKey = `${wakeKey}:taken`;
       const lastAsk = deps.held(`${wakeKey}:ask:${n - 1}`);
@@ -220,6 +238,44 @@ export function createFarTakeBack(deps: FarTakeBackDeps) {
     }
   };
 
+  /**
+   * `machine` is linked again: first what was taken back or moved off its agents is withdrawn there, then what its agents are still owed goes to them, what the unlink dropped and what was
+   * written since alike. A reply goes only with every newer one of its thread, in that one's own wake (`earlier`), so
+   * the old words never arrive without the ones that change them. A computer without the mark, or a wake too big to
+   * hold: each goes in a wake of its own, oldest first. Last, as at a start (`catchUp`), one it gave up whose Take back
+   * did not go through here: that computer has kept its place, so it comes before a newer one that still waits there.
+   */
+  const relinked = (machine: string): void => {
+    withdrawAgain(machine);
+    const asked = askedFor(machine);
+    const together = deps.marks(machine)?.includes(WAKES_TOGETHER_MARK) === true;
+    const owedBy = new Map<string, InboxMessage[]>();
+    for (const thread of store.threadsMaybeOwed()) {
+      for (const [session, member] of store.farSessions(thread)) {
+        if (member.machine !== machine) continue;
+        if (!owedBy.has(session)) owedBy.set(session, store.pendingReplies(session, { tags: true }));
+        const going: { message: InboxMessage; way: Way }[] = [];
+        for (const message of owedBy.get(session)!.filter((m) => m.thread_id === thread).reverse()) {
+          const way = !underWay(message.id, machine) && stillWaits(message, session, asked.has(message.id)) && !goneElsewhere(message, session) ? wayBack(message, session, true) : null;
+          if (!way) break;
+          going.unshift({ message, way });
+        }
+        const newest = going.pop();
+        if (!newest) continue;
+        if (together && going.length > 0) {
+          try {
+            sendBack(newest.message, session, newest.way, going.map((one) => one.message));
+            continue;
+          } catch {
+            // Too big to hold as one.
+          }
+        }
+        for (const { message, way } of [...going, newest]) orLater(message.id, () => sendBack(message, session, way));
+      }
+    }
+    for (const reply of asked) if (!underWay(reply, machine)) handAgain(reply, machine);
+  };
+
   return {
     /** Whether `reply` is being taken back or moved now, also as an earlier one that goes along. */
     leaving: (reply: string): boolean => running.has(reply),
@@ -232,10 +288,15 @@ export function createFarTakeBack(deps: FarTakeBackDeps) {
 
     /**
      * Before `message`, with the `earlier` ones that go with it, moves off `from`: that session's computer gives them up.
+     * A computer just linked is asked once `relinked` went over it: not in time, the move is refused, or both agents could run it.
      * Throws when its agent has `message`; `stays`: the earlier ones it has. `done`: after the move, or its refusal here.
      */
-    beforeMove: (message: InboxMessage, earlier: readonly InboxMessage[], from: string): Promise<{ stays: ReadonlySet<string>; done: (moved: boolean) => void }> =>
-      alone([message, ...earlier], async () => {
+    beforeMove: async (message: InboxMessage, earlier: readonly InboxMessage[], from: string): Promise<{ stays: ReadonlySet<string>; done: (moved: boolean) => void }> => {
+      const machine = store.farSessions(message.thread_id).get(from)?.machine;
+      for (const end = Date.now() + waitMs; machine && deps.justLinked(machine); await Bun.sleep(25)) {
+        if (Date.now() >= end) throw away(machine);
+      }
+      return alone([message, ...earlier], async () => {
         const all = [message, ...earlier];
         const kept = await Promise.all(all.map((one) => keeps(one, from)));
         if (kept[0]) {
@@ -252,47 +313,13 @@ export function createFarTakeBack(deps: FarTakeBackDeps) {
             }
           },
         };
-      }),
+      });
+    },
 
     catchUp: (): void => {
       for (const reply of askedFor()) handAgain(reply);
     },
 
-    /**
-     * `machine` is linked again: first what was taken back or moved off its agents is withdrawn there, then what its agents are still owed goes to them, what the unlink dropped and what was
-     * written since alike. A reply goes only with every newer one of its thread, in that one's own wake (`earlier`), so
-     * the old words never arrive without the ones that change them. A computer without the mark, or a wake too big to
-     * hold: each goes in a wake of its own, oldest first. Last, as at a start (`catchUp`), one it gave up whose Take back
-     * did not go through here: that computer has kept its place, so it comes before a newer one that still waits there.
-     */
-    relinked: (machine: string): void => {
-      withdrawAgain(machine);
-      const together = deps.marks(machine)?.includes(WAKES_TOGETHER_MARK) === true;
-      const owedBy = new Map<string, InboxMessage[]>();
-      for (const thread of store.threadsMaybeOwed()) {
-        for (const [session, member] of store.farSessions(thread)) {
-          if (member.machine !== machine) continue;
-          if (!owedBy.has(session)) owedBy.set(session, store.pendingReplies(session, { tags: true }));
-          const going: { message: InboxMessage; way: Way }[] = [];
-          for (const message of owedBy.get(session)!.filter((m) => m.thread_id === thread).reverse()) {
-            const way = !running.has(message.id) && stillWaits(message, session) && !goneElsewhere(message, session) ? wayBack(message, session, true) : null;
-            if (!way) break;
-            going.unshift({ message, way });
-          }
-          const newest = going.pop();
-          if (!newest) continue;
-          if (together && going.length > 0) {
-            try {
-              sendBack(newest.message, session, newest.way, going.map((one) => one.message));
-              continue;
-            } catch {
-              // Too big to hold as one.
-            }
-          }
-          for (const { message, way } of [...going, newest]) orLater(message.id, () => sendBack(message, session, way));
-        }
-      }
-      for (const reply of askedFor(machine)) if (!running.has(reply)) handAgain(reply, machine);
-    },
+    relinked,
   };
 }
