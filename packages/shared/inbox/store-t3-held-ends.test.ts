@@ -6,7 +6,7 @@ import { afterEach, expect, test } from "bun:test";
 import { mkdtempSync, realpathSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { inboxT3HeldOf, type InboxT3Held } from "@plannotator/core/inbox-t3";
+import { inboxT3HeldOf, type InboxT3Held } from "@plannotator/core/inbox-types";
 import { InboxStore } from "./store";
 
 const roots: string[] = [];
