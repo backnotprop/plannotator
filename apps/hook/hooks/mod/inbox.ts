@@ -473,6 +473,8 @@ export function requestTextsOf(messages: unknown): string[] {
 
 /** A reply missing from a resumed conversation is looked for again after this long: its saved rows can come in late. */
 export const INBOX_LOOK_AGAIN_MS = 3_000
+/** `alive` this old: its process missed a few ticks, so whether it is gone is looked at (`goneFrom`). */
+const HOLDER_QUIET_MS = 5_000
 /** `in_turn` of a reply its own process left unread: nobody holds it. */
 const LEFT_UNREAD = '0'
 /** `plannotator inbox --background` waits up to 20 s for the Inbox to answer. */
@@ -2695,10 +2697,7 @@ export class InboxLink {
     const dir = this.claimDir(id)
     const [, pid, words] = /^(\d+)\n([\s\S]*)$/.exec(await this.host.readFile(`${dir}/in_turn`).catch(() => '')) ?? []
     if (!pid || (words && rows.some((text) => text.trim() === words.trim()))) return false
-    if (pid !== LEFT_UNREAD) {
-      const alive = await this.script(aliveArgv(pid)).catch(() => null)
-      if (!alive || alive.exitCode === 0) return false
-    }
+    if (!(await this.goneFrom(dir, Number.POSITIVE_INFINITY))) return false
     entry.missingSince ??= now
     if (now - entry.missingSince < INBOX_LOOK_AGAIN_MS) return true
     await this.host.writeFile(`${dir}/by`, this.options.instanceId)
@@ -2709,6 +2708,15 @@ export class InboxLink {
     this.noSteer.add(id)
     this.pending.set(id, entry.command)
     return true
+  }
+
+  /** Whether nobody has the reply of `dir` in a turn any more: its process left it unread, or is gone. False when that can't be told. */
+  private async goneFrom(dir: string, quietMs: number): Promise<boolean> {
+    const pid = /^(\d+)\n/.exec(await this.host.readFile(`${dir}/in_turn`).catch(() => ''))?.[1]
+    if (!pid || pid === LEFT_UNREAD) return !!pid
+    if (quietMs < HOLDER_QUIET_MS) return false
+    const alive = await this.script(aliveArgv(pid)).catch(() => null)
+    return !!alive && alive.exitCode !== 0
   }
 
   private async takesPersonsWords(): Promise<boolean> {
@@ -3487,8 +3495,7 @@ export class InboxLink {
     }
     const alive = Number((await this.host.readFile(`${dir}/alive`).catch(() => '')).trim())
     const last = Number.isFinite(alive) && alive > 0 ? alive : entry.since
-    const left = (await this.host.readFile(`${dir}/in_turn`).catch(() => '')).startsWith(`${LEFT_UNREAD}\n`)
-    if ((!left && now - last < INBOX_UNDELIVERED_AFTER_MS) || !this.leader) return
+    if (!this.leader || (now - last < INBOX_UNDELIVERED_AFTER_MS && !(await this.goneFrom(dir, now - last)))) return
     if (await this.leftBehind(id, entry, now)) return
     this.elsewhere.delete(id)
     this.settled.add(id)

@@ -1112,7 +1112,8 @@ describe('Claude Code ↔ Plannotator Inbox (real Inbox, real processes)', () =>
       session.kill()
       expect(readFileSync(join(claim, 'in_turn'), 'utf8')).toBe(`${process.pid}\n${split ? 'Use tea.' : ''}`)
       if (gone) writeFileSync(join(claim, 'in_turn'), `${Bun.spawnSync(['true']).pid}\n${split ? 'Use tea.' : ''}`)
-      writeFileSync(join(claim, 'alive'), String(Date.now() - 120_000))
+      // Its process is gone: the minute a living one gets is not waited for.
+      writeFileSync(join(claim, 'alive'), String(Date.now() - (gone ? 0 : 120_000)))
       const resumed = await open(w, id)
       let looks = 0
       // The first look fails, and its saved rows come in late: the second finds none.
@@ -1120,8 +1121,8 @@ describe('Claude Code ↔ Plannotator Inbox (real Inbox, real processes)', () =>
       const delivery = async () => (await thread(w, asked.thread_id)).messages.find((m) => m.id === replyId)?.delivery
       const whole = () => resumed.turns.filter((turn) => turn.text.includes(replyId) && turn.text.includes('Use tea.'))
       const left = !gone || saved === null
-      if (left) await waitFor('left to the person', () => existsSync(join(claim, 'reported')), 60_000)
-      else await waitFor('Delivered', delivery, 60_000)
+      if (left) await waitFor('left to the person', () => existsSync(join(claim, 'reported')), 30_000)
+      else await waitFor('Delivered', delivery, 30_000)
       resumed.endTurn()
       await Bun.sleep(4_000)
       expect(whole()).toHaveLength(left || (saved && !split) ? 0 : 1)
