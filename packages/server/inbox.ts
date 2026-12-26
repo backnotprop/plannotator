@@ -629,7 +629,7 @@ import { inboxFarBranchReviewRow } from "@plannotator/core/inbox-branch-reports"
 import { runtime as gitRuntime } from "./git";
 import { isInboxBoardSeq, readInboxBoardSeen, writeInboxBoardSeen } from "@plannotator/shared/inbox/board-seen";
 import { createInboxTagsRoute } from "./inbox-tags";
-import { createInboxFarTags, FAR_DELIVERED_ROUTE } from "./inbox-far-tags";
+import { createInboxFarTags, FAR_DELIVERED_ROUTE, farWakeKey } from "./inbox-far-tags";
 import { farSendMessage } from "./inbox-far-send";
 import { createInboxFarWakes, type FarWake } from "./inbox-far-wakes";
 import { isInboxCloudSession } from "@plannotator/core/inbox-cloud";
@@ -2661,6 +2661,21 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
   /** The computers linked now; null until the links are read. */
   let linkedIds: ReadonlySet<string> | null = null;
   const computerGone = (session: string) => linkedIds !== null && store.sessionComputerGone(session, linkedIds);
+  /** Whether a reply was sent to its session's computer: null for one that never left, or that it refused. */
+  const wentThere = (id: string, session: string): "took" | "maybe" | null => {
+    // Before the links are read, `machines` is not made yet: a start asks this for every waiting reply.
+    const wake = linkedIds === null ? null : machines.heldWrite(farWakeKey(id, session));
+    return !wake?.left || wake.state === "refused" ? null : wake.state === "delivered" ? "took" : "maybe";
+  };
+  /** Sent to a computer that was unlinked before it answered: sent nowhere again, linked again or not, so its line promises no turn. */
+  const maybeThere = (id: string, session: string) => wentThere(id, session) === "maybe" && (computerGone(session) || machines.heldWrite(farWakeKey(id, session))?.state === "dropped");
+  /** Codex here not knowing a thread says nothing of one on a linked computer. */
+  const codexStatus = (session: string) => {
+    const status = codexWake.status(session);
+    return status === "dead" && !["here", null].includes(store.sessionMachine(session)) && !computerGone(session) ? "alive" : status;
+  };
+  const maybeThereOf = (session: string): string[] =>
+    !["here", null].includes(store.sessionMachine(session)) ? (store.pendingRepliesFor(new Set([session]), { tags: true }).get(session) ?? []).flatMap((item) => (maybeThere(item.id, session) ? [item.id] : [])) : [];
   const t3ComputerGone = (session: string) => computerGone(session) && store.hostOfSession(session) === INBOX_T3_HOST;
 
   // Local spaces (docs/agent-guides/inbox-spaces.md): reads and writes only while experimental.spaces is on.
@@ -6975,7 +6990,7 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
     // A Codex thread has no connection that polls: it is there until Codex says its thread is gone.
     // A Qwen Code session too, until its registry record goes (inbox-qwen-wake.ts).
     // A Claude Code session in an Orca chat that Orca put to sleep: there while Orca has the chat (inbox-orca-chat-wake.ts).
-    wakeOnlyStatus: (session) => codexWake.status(session) ?? qwenWake.status(session) ?? (t3ComputerGone(session) ? null : t3Wake.status(session)) ?? antigravityWake.status(session) ?? vibeWake.status(session) ?? antigravityStartedWake.status(session) ?? museStartedWake.status(session) ?? grokStartedWake.status(session) ?? acpTableStartedWake.status(session) ?? claudeBoatWake.status(session) ?? cloudWake.status(session) ?? orcaWake.status(session),
+    wakeOnlyStatus: (session) => codexStatus(session) ?? qwenWake.status(session) ?? (t3ComputerGone(session) ? null : t3Wake.status(session)) ?? antigravityWake.status(session) ?? vibeWake.status(session) ?? antigravityStartedWake.status(session) ?? museStartedWake.status(session) ?? grokStartedWake.status(session) ?? acpTableStartedWake.status(session) ?? claudeBoatWake.status(session) ?? cloudWake.status(session) ?? orcaWake.status(session),
     // An agy CLI conversation stays listed while an agy has it open, or its hand-over stands and its agy runs, however long since its last call.
     // A Codex thread a reply reaches through its own queue, and a reachable T3 Code thread, too (inbox-codex-reachable.ts, inbox-t3-reachable.ts).
     wakeOnlyHeld: (session) => antigravityOpen.holds(session) || antigravityHandovers.holds(session) || codexReach.holds(session) || (t3Reach?.holds(session) ?? false),
@@ -6989,7 +7004,7 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
       return thread ? sessionReopen(thread.messages, thread.project.root, sessions) : {};
     },
     sessionOff: offHold,
-    uncertainItemsOf: (session) => [...codexWake.uncertainItems(session), ...qwenWake.uncertainItems(session), ...t3Wake.uncertainItems(session), ...antigravityWake.uncertainItems(session), ...vibeWake.uncertainItems(session), ...antigravityStartedWake.uncertainItems(session), ...museStartedWake.uncertainItems(session), ...grokStartedWake.uncertainItems(session), ...acpTableStartedWake.uncertainItems(session), ...claudeBoatWake.uncertainItems(session)],
+    uncertainItemsOf: (session) => [...maybeThereOf(session), ...codexWake.uncertainItems(session), ...qwenWake.uncertainItems(session), ...t3Wake.uncertainItems(session), ...antigravityWake.uncertainItems(session), ...vibeWake.uncertainItems(session), ...antigravityStartedWake.uncertainItems(session), ...museStartedWake.uncertainItems(session), ...grokStartedWake.uncertainItems(session), ...acpTableStartedWake.uncertainItems(session), ...claudeBoatWake.uncertainItems(session)],
     linkCommandOf: (session) => (antigravityWake.linkNeeded(session) ? INBOX_ANTIGRAVITY_LINK_COMMAND : null),
     // A session that is an agent with a face (its conversation's earlier id, its launch): its threads show that face too.
     firstSeen: agentFirstSeen,
@@ -7034,7 +7049,7 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
   const farHosts = farWakeStore(store, farWakes, tellFarDelivered, (far, session, wait) => {
     // Never as a delivery, which an older computer would take it for: it names no `reply_id`, and is refused there.
     void machines?.holdWrite(far.machine, FAR_DELIVERED_ROUTE, { idempotency_key: `far-waits:${far.reply_id}:${session}:${wait}:${Date.now()}`, message_id: far.reply_id, session, t3_wait: wait }, far.thread_id, 0);
-  }, computerGone);
+  }, computerGone, (id, session) => wentThere(id, session) !== null);
   const wakeCommandOf = (item: InboxMessage, session: string) => {
     const far = farHosts.commandOf(item, session);
     return far ? asHandedNow(item, far, session) : replyCommand(item, false, session);
@@ -7435,7 +7450,7 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
     hostOf: live.hostOf,
     farHostOf: (session) => farTags.hostOf(session),
     // A Codex reply whose `codex queue` ran out of time may not have gone: its row says it is saved, not queued.
-    uncertain: (session, itemId) => codexWake.uncertain(session, itemId) || qwenWake.uncertain(session, itemId) || t3Wake.uncertain(session, itemId) || antigravityWake.uncertain(session, itemId) || vibeWake.uncertain(session, itemId) || antigravityStartedWake.uncertain(session, itemId) || museStartedWake.uncertain(session, itemId) || grokStartedWake.uncertain(session, itemId) || acpTableStartedWake.uncertain(session, itemId) || claudeBoatWake.uncertain(session, itemId),
+    uncertain: (session, itemId) => maybeThere(itemId, session) || codexWake.uncertain(session, itemId) || qwenWake.uncertain(session, itemId) || t3Wake.uncertain(session, itemId) || antigravityWake.uncertain(session, itemId) || vibeWake.uncertain(session, itemId) || antigravityStartedWake.uncertain(session, itemId) || museStartedWake.uncertain(session, itemId) || grokStartedWake.uncertain(session, itemId) || acpTableStartedWake.uncertain(session, itemId) || claudeBoatWake.uncertain(session, itemId),
     // Claimed by its session's connection and never to be delivered there (a wake killed mid-delivery).
     stuck: live.stuck,
     // Taken by Claude Code with no turn started: not delivered, with Try again.

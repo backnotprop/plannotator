@@ -54,7 +54,7 @@ export interface FarWakeStore {
   commandOf: (item: InboxMessage, session: string) => InboxReplyCommand | null;
 }
 
-export function farWakeStore(store: InboxStore, farWakes: InboxFarWakes, delivered: (wake: FarWake, session: string) => void, waits?: (wake: FarWake, session: string, wait: InboxT3Held | null) => void, computerGone: (session: string) => boolean = () => false): FarWakeStore {
+export function farWakeStore(store: InboxStore, farWakes: InboxFarWakes, delivered: (wake: FarWake, session: string) => void, waits?: (wake: FarWake, session: string, wait: InboxT3Held | null) => void, computerGone: (session: string) => boolean = () => false, wentThere: (id: string, session: string) => boolean = () => false): FarWakeStore {
   /** The far wake of `id` for `session`, only when `id` is no message of this store. */
   const farOf = (id: string, session?: string): FarWake | null => {
     if (store.message(id)) return null;
@@ -89,7 +89,14 @@ export function farWakeStore(store: InboxStore, farWakes: InboxFarWakes, deliver
     pendingRepliesFor: (sessions: ReadonlySet<string>, options?: { tags?: boolean }) => {
       const out = store.pendingRepliesFor(sessions, options);
       // A linked computer's agent: that computer wakes it. Tried from here, its reply could not be taken back.
-      for (const session of out.keys()) if (!wokenHere(session)) out.delete(session);
+      for (const [session, items] of out) {
+        // One that went to its computer may wait in the agent's own queue there: tried here too, it would run twice.
+        // One a wake here handed on while the link was gone stays that wake's: let go, it would be sent there too.
+        const here = wokenHere(session);
+        const owed = here && !computerGone(session) ? items : items.filter((item) => !wentThere(item.id, session) && (here || store.mayHaveGone(item.id, session)));
+        if (owed.length === 0) out.delete(session);
+        else if (owed.length < items.length) out.set(session, owed);
+      }
       if (options?.tags !== true) return out;
       for (const session of sessions) {
         const far = waitingFor(session).map(farWakeItem);
