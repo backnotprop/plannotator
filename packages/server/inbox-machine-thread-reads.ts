@@ -53,14 +53,23 @@ export function answersAwayAtOnce(peer: AwayPeer, method: string, route: string,
 export const MACHINE_LEFT_GRACE_MS = 1_000;
 
 /**
- * The signal of a read sent while that machine was online: it ends once the machine is marked offline, before the
+ * Any other read of a machine marked offline: this long, then `machine_offline` if it still is. The link dials again as
+ * the read goes, so a computer that just woke is online by then: a fresh TLS connection over a slow tailnet takes 1.2 s.
+ */
+export const MACHINE_AWAY_READ_WAIT_MS = 2_000;
+
+/**
+ * The signal of a forwarded read. It ends once the machine is marked offline, before the
  * read's own limit. A frozen computer is marked only after 20 s of silence, and a window has six connections in all:
  * reads left open there keep a Save waiting in the browser. `started`: its answer began, which this never ends.
  */
-export function untilAway(peer: AwayPeer & { whenAway(listener: () => void): () => void }, outer: AbortSignal, timers: SilenceTimers = REAL_TIMERS): { signal: AbortSignal; started: () => void } {
+export function untilAway(peer: AwayPeer & { whenAway(listener: () => void): () => void }, route: string, outer: AbortSignal, timers: SilenceTimers = REAL_TIMERS): { signal: AbortSignal; started: () => void } {
   const away = new AbortController();
-  let timer: unknown = null;
-  const forget = peer.whenAway(() => (timer = timers.set(() => peer.state === "offline" && away.abort(), MACHINE_LEFT_GRACE_MS)));
+  const endIn = (ms: number) => timers.set(() => peer.state === "offline" && away.abort(), ms);
+  const offline = peer.state === "offline" && !isMachineThreadRead(route);
+  if (offline) peer.poke();
+  let timer: unknown = offline ? endIn(MACHINE_AWAY_READ_WAIT_MS) : null;
+  const forget = peer.whenAway(() => (timer ??= endIn(MACHINE_LEFT_GRACE_MS)));
   return {
     signal: AbortSignal.any([outer, away.signal]),
     started: () => {

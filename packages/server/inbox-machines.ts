@@ -1330,7 +1330,7 @@ export function createInboxMachines(context: InboxMachinesContext) {
       // An attached page's own tab is made here from its door's `view` (inbox-machine-page.ts): no page route there.
       const page = MACHINE_PAGE_ROUTE.exec(route);
       // A thread read: a short wait while that machine is marked offline, a silence limit on its body.
-      const open = untilAway(peer, req.signal);
+      const open = untilAway(peer, route, req.signal);
       if (req.method === "GET" && isMachineThreadRead(route)) {
         const read = await forwardThreadRead(peer, route, search, headers, open.signal).finally(open.started);
         return read ? passAnswer(read) : offline();
