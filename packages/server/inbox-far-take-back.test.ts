@@ -583,13 +583,14 @@ test("linked again: a computer that may hold a reply taken back or moved since i
   taken.start().relinked(taken.machine);
   expect(taken.sent).toEqual([{ key: `${taken.wake}:taken`, again: true }]);
 
-  const w = ended(null, dropped);
-  const newer = w.store.sendReply(w.reply.thread_id, { idempotency_key: "newer", words: "Stop, do not." }).reply;
-  const key = `far-wake:${newer.id}:${SESSION}`;
-  w.put(key, { reply_id: newer.id, earlier: [{ reply_id: w.reply.id, key: w.wake }] }, there);
-  moved(w, newer.id);
+  // Written while unlinked: it only went along with the newer one, with no entry of its own.
+  const w = ended(null, { state: "refused" });
+  const [along, newer] = ["Along.", "Stop, do not."].map((words) => w.store.sendReply(w.reply.thread_id, { idempotency_key: words, words }).reply);
+  const [alongKey, key] = [along!, newer!].map(({ id }) => `far-wake:${id}:${SESSION}`);
+  w.put(key!, { reply_id: newer!.id, earlier: [{ reply_id: along!.id, key: alongKey }] }, there);
+  moved(w, newer!.id);
   w.start().relinked(w.machine);
-  expect(w.sent).toEqual([{ key: `${w.wake}:ask:1` }, { key: `${key}:ask:1` }]);
+  expect(w.sent).toEqual([{ key: `${alongKey}:ask:1` }, { key: `${key}:ask:1` }]);
 });
 
 test("linked again: a reply on its way back that had left goes for 7 days only: that computer then forgets that its agent took it", () => {
