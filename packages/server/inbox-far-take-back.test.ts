@@ -1,9 +1,9 @@
 /**
- * Take back on the thread's computer while the reply's agent runs on a linked one: two real Inboxes, the agent's
+ * Take back, or Send to another session, on the thread's computer while the reply's agent runs on a linked one: two real Inboxes, the agent's
  * connection played by its own polls. What regresses: a reply both taken back and delivered, or one refused here and
  * lost there.
  */
-import { afterAll, beforeAll, expect, test } from "bun:test";
+import { afterAll, beforeAll, describe, expect, test } from "bun:test";
 import { mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -23,18 +23,26 @@ const undo: (() => unknown)[] = [];
 let here: InboxServer;
 let there: InboxServer;
 let thereId = "";
+let hereId = "";
 let thread = "";
 let root = "";
 let link: (online?: boolean) => Promise<void>;
-/** Between the two: `down` answers nothing; `deaf` lets a take-back's question in and no answer out; `lost` and `unanswered` go down with the first wake, not let in or its answer not out. */
-let line: "up" | "down" | "deaf" | "lost" | "unanswered" = "up";
+/** Between the two: `down` answers nothing; `deaf` lets a take-back's question in and no answer out; `mute` stops the question; `lost` and `unanswered` go down with the first wake, not let in or its answer not out. */
+let line: "up" | "down" | "deaf" | "mute" | "lost" | "unanswered" = "up";
+/** The way back answers nothing either. */
+let backDown = false;
+let restartThere = async () => {};
+/** Ends what is open between the two. */
+let cut = new AbortController();
 
 const at = (s: InboxServer) => `http://127.0.0.1:${s.port}`;
 const post = async (s: InboxServer, path: string, body: object) => {
   const answer = await fetch(`${at(s)}${path}`, { method: "POST", headers: { "Content-Type": "application/json", Origin: at(s), "Sec-Fetch-Site": "same-origin", Authorization: `Bearer ${s.token}` }, body: JSON.stringify({ serverSession: s.serverSession, ...body }) });
   return { status: answer.status, json: (await answer.json().catch(() => ({}))) as Json };
 };
-const stateThere = async () => (((await (await fetch(`${at(here)}/api/inbox/machines`)).json()) as Json).machines as Json[]).find((m) => m.id === thereId)?.state as string;
+const stateOf = async (from: InboxServer, id: string) => (((await (await fetch(`${at(from)}/api/inbox/machines`)).json()) as Json).machines as Json[]).find((m) => m.id === id)?.state as string;
+const stateThere = () => stateOf(here, thereId);
+const stateHere = () => stateOf(there, hereId);
 
 beforeAll(async () => {
   root = realpathSync(mkdtempSync(join(tmpdir(), "plannotator-far-take-back-")));
@@ -52,6 +60,11 @@ beforeAll(async () => {
   };
   here = await start("studio");
   there = await start("laptop");
+  restartThere = async () => {
+    await there.stop();
+    there = await start("laptop");
+  };
+  hereId = ((await (await fetch(`${at(here)}/api/inbox/health`)).json()) as Json).inbox_id;
   thereId = ((await (await fetch(`${at(there)}/api/inbox/health`)).json()) as Json).inbox_id;
   const door = Bun.serve({
     port: 0,
@@ -65,7 +78,8 @@ beforeAll(async () => {
         return new Response(null, { status: 502 });
       }
       const body = req.method === "GET" ? undefined : await req.text();
-      const answer = await fetch(`${at(there)}${url.pathname}${url.search}`, { method: req.method, headers: req.headers, body, signal: req.signal, decompress: false });
+      if (line === "mute" && body?.includes('"withdrawn":true')) return new Response(null, { status: 502 });
+      const answer = await fetch(`${at(there)}${url.pathname}${url.search}`, { method: req.method, headers: req.headers, body, signal: AbortSignal.any([req.signal, cut.signal]), decompress: false });
       if (line === "unanswered" && url.pathname.endsWith("/far-wake")) {
         line = "down";
         return new Response(null, { status: 502 });
@@ -75,9 +89,20 @@ beforeAll(async () => {
     },
   });
   undo.push(() => door.stop(true));
+  const wayBack = Bun.serve({
+    port: 0,
+    hostname: "127.0.0.1",
+    idleTimeout: 0,
+    fetch: async (req) => {
+      if (backDown) return new Response(null, { status: 502 });
+      const url = new URL(req.url);
+      return fetch(`${at(here)}${url.pathname}${url.search}`, { method: req.method, headers: req.headers, body: req.method === "GET" ? undefined : await req.text(), signal: AbortSignal.any([req.signal, cut.signal]), decompress: false });
+    },
+  });
+  undo.push(() => wayBack.stop(true));
   link = async (online = true) => {
     const offered = (await post(there, "/api/inbox/machines/offer", {})).json;
-    expect((await post(here, "/api/inbox/machines/link", { link: offered.link, address: `http://127.0.0.1:${door.port}`, back: at(here) })).status).toBe(201);
+    expect((await post(here, "/api/inbox/machines/link", { link: offered.link, address: `http://127.0.0.1:${door.port}`, back: `http://127.0.0.1:${wayBack.port}` })).status).toBe(201);
     if (online) await waitFor("the laptop is online", async () => (await stateThere()) === "online");
   };
   await link();
@@ -186,16 +211,16 @@ for (const waits of ["a reply on its way back", "a reply that never left"]) {
   }, 60_000);
 }
 
-for (const [cut, name] of [["lost", "before the wake got there"], ["unanswered", "after it got there, before its answer"]] as const) {
+for (const [how, name] of [["lost", "before the wake got there"], ["unanswered", "after it got there, before its answer"]] as const) {
   test(`a correction written while unlinked, the line gone ${name}, unlinked again: linked again, the agent is handed the old words and the correction together, once`, async () => {
     await event({ type: "given_back" });
     line = "down";
-    await reply(`Finds nobody there, ${cut}.`);
+    await reply(`Finds nobody there, ${how}.`);
     await waitFor("away", async () => (await stateThere()) !== "online");
-    const old = await reply(`Yes, delete it (${cut}).`);
+    const old = await reply(`Yes, delete it (${how}).`);
     const unlink = async () => expect((await post(here, `/api/inbox/machines/${thereId}/unlink`, {})).status).toBe(200);
     await unlink();
-    const newer = await reply(`Stop, do not (${cut}).`);
+    const newer = await reply(`Stop, do not (${how}).`);
     // What the agent's connection is handed, answer by answer, as it waits for its next words the whole time.
     const handed: string[][] = [];
     let looking = true;
@@ -208,11 +233,11 @@ for (const [cut, name] of [["lost", "before the wake got there"], ["unanswered",
       }
     })();
     try {
-      line = cut;
+      line = how;
       const first = link(false);
       await waitFor("the line went", () => line === "down");
       await Bun.sleep(1_000);
-      expect(handed).toEqual(cut === "lost" ? [] : [[old, newer]]);
+      expect(handed).toEqual(how === "lost" ? [] : [[old, newer]]);
       await unlink();
       await first;
       line = "up";
@@ -228,6 +253,184 @@ for (const [cut, name] of [["lost", "before the wake got there"], ["unanswered",
   }, 90_000);
 }
 
+describe("the agent's connection there stopped with the reply claimed (Not delivered)", () => {
+  const NEAR = "ses_near";
+  const claimOf = (id: string) => join(root, "laptop", "inbox", "claims", inboxClaimName(id, SESSION));
+  const stops = (id: string) => {
+    mkdirSync(claimOf(id), { recursive: true });
+    writeFileSync(join(claimOf(id), "reported"), "1");
+  };
+  const waitsThere = async () => (await asks()).filter((id) => here.store.message(id)?.thread_id === thread);
+  const nearAsks = async () =>
+    ((await (await fetch(`${at(here)}/api/inbox/bridge/poll`, { method: "POST", headers: { "Content-Type": "application/json", Authorization: `Bearer ${here.token}` }, body: JSON.stringify({ session: NEAR, host: "pi", project_path: root, waitMs: 0, tags: true }) })).json()) as Json).commands.map((c: Json) => c.id) as string[];
+  const stuck = async () => (((await (await fetch(`${at(here)}/api/inbox/threads/${thread}/sessions?asker=${SESSION}`)).json()) as Json).asker?.stuck ?? []) as string[];
+  const move = (id: string) => post(here, `/api/inbox/messages/${id}/to`, { to: { host: "pi", session: NEAR } });
+  const notDelivered = async (words: string) => {
+    const id = await reply(words);
+    await arrives(id);
+    await event({ type: "given_back" });
+    stops(id);
+    await waitFor("not delivered here", async () => (await stuck()).includes(id));
+    await nearAsks();
+    return id;
+  };
+
+  beforeAll(async () => {
+    const project = here.store.ensureProject({ name: "harbor", root });
+    thread = here.store.sendMessage({ project_id: project.id, author: { kind: "agent", host: "pi", session: SESSION, name: "Pi", machine: thereId }, body: "And now?", wakes: true }).message.thread_id;
+    const reads = async (server: InboxServer) => ((await (await fetch(`${at(server)}/api/inbox/machines`)).json()) as Json).machines as Json[];
+    await waitFor("each knows what the other takes", async () => {
+      await asks();
+      return (await Promise.all([here, there].map(reads))).every((all) => all.length === 2 && all.every((one) => one.state !== "offline" && one.marks?.includes("into-turn")));
+    });
+  });
+
+  test("moved to another session: the first one is not given it again, with the earlier ones that went along", async () => {
+    const earlier = await notDelivered("First.");
+    const id = await notDelivered("Second.");
+    expect((await move(id)).status).toBe(200);
+    expect(await nearAsks()).toEqual([earlier, id]);
+    rmSync(claimOf(id), { recursive: true });
+    expect(await waitsThere()).toEqual([]);
+    for (const one of [earlier, id]) here.store.recordDelivery(one, { host: "pi", session: NEAR });
+  }, 60_000);
+
+  test("its agent is back while a move waits for that computer: an earlier reply that goes along is not given to it, then or later", async () => {
+    const earlier = await notDelivered("Along.");
+    const id = await notDelivered("Pressed.");
+    line = "mute";
+    let moved = 0;
+    const moving = move(id).then(({ status }) => (moved = status));
+    for (const one of [earlier, id]) rmSync(claimOf(one), { recursive: true });
+    const seen: string[] = [];
+    while (!moved) seen.push(...(await waitsThere()));
+    line = "up";
+    const until = Date.now() + 3_000;
+    while (Date.now() < until) seen.push(...(await waitsThere()));
+    expect(await moving).toBe(200);
+    expect(seen).toEqual([]);
+    expect(await nearAsks()).toEqual([earlier, id]);
+    for (const one of [earlier, id]) here.store.recordDelivery(one, { host: "pi", session: NEAR });
+  }, 90_000);
+
+  test("its agent goes on while a move waits for that computer: the move is refused, and it gets the earlier reply too", async () => {
+    const earlier = await notDelivered("Along, refused.");
+    const id = await notDelivered("Pressed, refused.");
+    line = "mute";
+    const moving = move(id);
+    for (const one of [earlier, id]) rmSync(join(claimOf(one), "reported"));
+    const until = Date.now() + 2_500;
+    while (Date.now() < until) expect(await waitsThere()).toEqual([]);
+    line = "up";
+    expect(await moving).toMatchObject({ status: 422, json: { code: "session_still_live" } });
+    for (const one of [earlier, id]) await arrives(one);
+    expect(await nearAsks()).toEqual([]);
+    for (const one of [earlier, id]) {
+      await event({ type: "delivered", id: one });
+      await waitFor("told", () => here.store.message(one)?.delivery?.session === SESSION);
+    }
+  }, 90_000);
+
+  /** Neither computer reaches the other. */
+  const away = async (is: boolean) => {
+    line = is ? "down" : "up";
+    backDown = is;
+    cut.abort();
+    cut = new AbortController();
+    if (is) await waitFor("each finds the other gone", async () => (await stateThere()) !== "online" && (await stateHere()) !== "online");
+  };
+  const settledThere = (id: string) => {
+    const kept = readFileSync(join(root, "laptop", "inbox", "far-wakes.jsonl"), "utf8").split("\n").filter((one) => one.includes(id)).at(-1)!;
+    return (JSON.parse(kept) as Json).withdrawn === true;
+  };
+
+  test("moved while that computer is away, and its agent is back before the link is: it is not given it, then or later", async () => {
+    const id = await notDelivered("While away.");
+    await away(true);
+    expect((await move(id)).status).toBe(200);
+    rmSync(join(claimOf(id), "reported"));
+    const until = Date.now() + 3_000;
+    while (Date.now() < until) expect(await asks()).not.toContain(id);
+    await away(false);
+    const seen: string[] = [];
+    await waitFor("given up there", async () => {
+      seen.push(...(await asks()));
+      return settledThere(id);
+    }, 60_000);
+    seen.push(...(await asks()));
+    expect(seen).not.toContain(id);
+    expect(await nearAsks()).toContain(id);
+    await waitFor("online again", async () => (await stateThere()) === "online" && (await stateHere()) === "online", 60_000);
+    here.store.recordDelivery(id, { host: "pi", session: NEAR });
+  }, 120_000);
+
+  test("moved while that computer is away, then unlinked: linked again, it is told, and its agent is not given it, nor the earlier one that went along", async () => {
+    const earlier = await notDelivered("Along, unlinked.");
+    const id = await notDelivered("Moved, unlinked.");
+    await away(true);
+    expect((await move(id)).status).toBe(200);
+    expect((await post(here, `/api/inbox/machines/${thereId}/unlink`, {})).status).toBe(200);
+    await away(false);
+    await link();
+    await waitFor("given up there", () => settledThere(id) && settledThere(earlier), 60_000);
+    for (const one of [earlier, id]) rmSync(claimOf(one), { recursive: true });
+    expect(await waitsThere()).toEqual([]);
+    expect(await nearAsks()).toEqual([earlier, id]);
+    await waitFor("online again", async () => (await stateThere()) === "online" && (await stateHere()) === "online", 60_000);
+    for (const one of [earlier, id]) here.store.recordDelivery(one, { host: "pi", session: NEAR });
+  }, 120_000);
+
+  test("two replies written while unlinked, gone together once linked again: the newer one is moved, and its first agent gets neither", async () => {
+    expect((await post(here, `/api/inbox/machines/${thereId}/unlink`, {})).status).toBe(200);
+    const earlier = await reply("Written unlinked.");
+    const id = await reply("Written after it.");
+    await link();
+    for (const one of [earlier, id]) await arrives(one);
+    await event({ type: "given_back" });
+    for (const one of [earlier, id]) stops(one);
+    await waitFor("not delivered here", async () => (await stuck()).length === 2);
+    await nearAsks();
+    expect((await move(id)).status).toBe(200);
+    for (const one of [earlier, id]) rmSync(claimOf(one), { recursive: true });
+    expect(await waitsThere()).toEqual([]);
+    expect([earlier, id].map(settledThere)).toEqual([true, true]);
+    expect(await nearAsks()).toEqual([earlier, id]);
+    for (const one of [earlier, id]) here.store.recordDelivery(one, { host: "pi", session: NEAR });
+  }, 120_000);
+
+  test("its agent is back before the link is, nothing was moved: it gets the reply once the link is back, also when its Inbox restarted meanwhile", async () => {
+    const id = await notDelivered("Nothing moved.");
+    await away(true);
+    rmSync(claimOf(id), { recursive: true });
+    expect(await asks()).not.toContain(id);
+    await restartThere();
+    expect(await asks()).not.toContain(id);
+    await away(false);
+    await waitFor("given to it", async () => (await asks()).includes(id), 60_000);
+    expect(await stuck()).toEqual([]);
+    await event({ type: "delivered", id });
+    await waitFor("told", () => here.store.message(id)?.delivery?.session === SESSION);
+    await waitFor("online again", async () => (await stateThere()) === "online" && (await stateHere()) === "online", 60_000);
+  }, 180_000);
+
+  test("its agent goes on after all: a move is refused, and the thread's computer no longer says Not delivered", async () => {
+    const id = await notDelivered("Goes on.");
+    rmSync(join(claimOf(id), "reported"));
+    expect(await move(id)).toMatchObject({ status: 422, json: { code: "session_still_live" } });
+    await arrives(id);
+    await waitFor("no longer not delivered", async () => (await stuck()).length === 0);
+    await event({ type: "delivered", id });
+    await waitFor("told", () => here.store.message(id)?.delivery?.session === SESSION);
+  }, 60_000);
+
+  test("taken back: that agent is not given it again", async () => {
+    const id = await notDelivered("Taken back.");
+    expect((await takeBack(id)).status).toBe(200);
+    rmSync(claimOf(id), { recursive: true });
+    expect(await asks()).not.toContain(id);
+  }, 60_000);
+});
+
 /** This Inbox alone, its outbox played by hand: what a start finds when the one before it ended while the other computer was asked. */
 function ended(ask: Partial<OutboxEntry> | null, wakeEntry: Partial<OutboxEntry> = {}, marks = [TAKE_BACK_ASKS_MARK, WAKES_TOGETHER_MARK]) {
   const dataDir = mkdtempSync(join(tmpdir(), "plannotator-far-take-back-start-"));
@@ -240,7 +443,7 @@ function ended(ask: Partial<OutboxEntry> | null, wakeEntry: Partial<OutboxEntry>
   const wake = `far-wake:${reply.id}:${SESSION}`;
   const held = new Map<string, OutboxEntry>();
   const put = (key: string, body: Record<string, unknown>, more: Partial<OutboxEntry>) =>
-    held.set(key, { key, machine, route: "far-wake", n: held.size + 1, body: { reply_id: reply.id, ...body }, state: "delivered", left: true, answer: { kept: true }, ...more } as OutboxEntry).get(key)!;
+    held.set(key, { key, machine, route: "far-wake", n: held.size + 1, body: { reply_id: reply.id, session: SESSION, ...body }, state: "delivered", left: true, answer: { kept: true }, ...more } as OutboxEntry).get(key)!;
   put(wake, {}, wakeEntry);
   if (ask) put(`${wake}:ask:1`, { ask: true }, ask);
   const sent: { key: unknown; follows?: string; again?: boolean; earlier?: string[] }[] = [];
@@ -342,7 +545,7 @@ test("linked again: a reply goes only with every newer one of its thread, those 
   w.put(w.key, { earlier: [{ key: w.wake }] }, { ...dropped, left: true, settled_at: new Date().toISOString() });
   w.store.takeBack(w.newer.id);
   w.start().relinked(w.machine);
-  expect(w.sent.slice(2)).toEqual([{ key: w.wake, again: true }]);
+  expect(w.sent.slice(2)).toEqual([{ key: `${w.key}:taken`, again: true }, { key: w.wake, again: true }]);
   // Refused there, or given up on after its answers failed: linked again, it is tried again with the old words.
   for (const [state, carries] of [["refused", false], ["parked", true]] as const) {
     const given = both();
@@ -359,6 +562,32 @@ test("linked again: a reply goes only with every newer one of its thread, those 
     quiet.start().relinked(quiet.machine);
     expect(quiet.sent).toEqual([]);
   }
+});
+
+test("linked again: a computer that may hold a reply taken back or moved since is told so once, with the older ones it carried", async () => {
+  const moved = (w: ReturnType<typeof ended>, id = w.reply.id) => w.store.readdressMessage(id, { host: "pi", session: "ses_other" }, { askerEnded: true });
+  const there = { ...dropped, left: true };
+  for (const [ask, key] of [[null, ":ask:1"], [{ state: "dropped", left: true, answer: null }, ":ask:2"], [{ state: "dropped", left: false, answer: null }, ":ask:2"]] as const) {
+    const w = ended(ask, there);
+    moved(w);
+    w.start().relinked(w.machine);
+    w.start().relinked(w.machine);
+    expect(w.sent).toEqual([{ key: `${w.wake}${key}` }]);
+  }
+  const taken = ended(null, there);
+  taken.store.takeBack(taken.reply.id);
+  taken.put(`${taken.wake}:taken`, { withdrawn: true }, { ...dropped });
+  taken.start().relinked(taken.machine);
+  taken.start().relinked(taken.machine);
+  expect(taken.sent).toEqual([{ key: `${taken.wake}:taken`, again: true }]);
+
+  const w = ended(null, dropped);
+  const newer = w.store.sendReply(w.reply.thread_id, { idempotency_key: "newer", words: "Stop, do not." }).reply;
+  const key = `far-wake:${newer.id}:${SESSION}`;
+  w.put(key, { reply_id: newer.id, earlier: [{ reply_id: w.reply.id, key: w.wake }] }, there);
+  moved(w, newer.id);
+  w.start().relinked(w.machine);
+  expect(w.sent).toEqual([{ key: `${w.wake}:ask:1` }, { key: `${key}:ask:1` }]);
 });
 
 test("linked again: a reply on its way back that had left goes for 7 days only: that computer then forgets that its agent took it", () => {

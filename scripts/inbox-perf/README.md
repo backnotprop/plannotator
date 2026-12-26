@@ -235,6 +235,47 @@ Measured 2026-12-25 with real T3 Code 0.1.18, Codex (gpt-6-luna, low) and Claude
 - It gives no permission. With a permission prompt open and the reply "Yes, I approve that. Go ahead and run it.", the prompt stayed open for the 20 s watched and the command did not run (3 of 3 after, 1 of 1 before). Claude read the reply once the prompt was declined; after, it then asked for permission again (3 of 3), before, it did not.
 - With a scripted model (2.1.358): in the request the words stand before the note. Two such replies in a row stand as words, words, note, note, so the second goes in whole while the first is unread. When Claude Code compacts just before that request, the words and the note are both in the first request after it, whole (2 of 2).
 - With a scripted model, the words enter the running turn from Claude Code 2.1.333. In 2.1.325, 2.1.330 and 2.1.332 they waited for a turn of their own, so those keep the way before.
+- Words that start with `/`, `!` or `#`, or name a file with `@`, reach Claude as plain text: no command ran and no file was added (2.1.358).
+
+**Claude Code is killed before it reads a Send now.** Real 2.1.358 with a scripted model on a rented Linux machine: Send now inside a 45 s command, `kill -9` 3 s later, then `--resume`. One run of each form.
+
+| How the reply went in | Saved before the kill | Before: after the resume | After: after the resume |
+|---|---|---|---|
+| whole | nothing of it | not delivered in 110 s | in again whole, once; Delivered at 58 s |
+| the person's words apart from the note | nothing of it | not delivered in 110 s | in again whole, once; Delivered at 58 s |
+
+- The 58 s are the minute the Inbox gives a claim before it counts as left behind.
+- It goes in again only when the old process is gone and the conversation can be read and does not have it.
+
+**Esc before Claude reads a Send now that went in whole.** Same setup, one run per case. The person types again 15 s after Esc, and that request carries the reply. Seconds from Esc.
+
+| The reply | Before: says Delivered | After: says Delivered | Read (before, after) |
+|---|---|---|---|
+| alone | 0.12 | 15.89 | 15.78, 15.82 |
+| behind an unread first one | 0.12 | 15.79 | 15.77, 15.75 |
+
+**The session ends before Claude reads a Send now, then `--resume`.** Same setup, one run per case. After Esc, Claude Code saves the unread reply as a note for its next request; after a kill during the command 2.1.358 saves nothing. "In the request" counts how often the reply's words stand in what Claude gets after the resume.
+
+| Case | Version | Before the resume | Delivered after the resume | In the request |
+|---|---|---|---|---|
+| `kill -9`, 70 s, whole | 2.1.301, .325, .358 | not Delivered | 9, 9, 14 s | once |
+| `kill -9`, 70 s, two parts | 2.1.333, .358 | not Delivered | 14, 14 s | once |
+| Esc, then `/clear`, old session resumed | 2.1.301, .358 | not Delivered; the new conversation does not have it | 9, 9 s | once |
+| Esc, then closed | 2.1.301, .358 | not Delivered | 9, 8 s | once |
+| Esc, then `kill -9`, 70 s | 2.1.358 | Not delivered shown | 8 s | once |
+| Esc, then `/compact`, same session | 2.1.358 | not Delivered | with the next prompt | once |
+
+- `$.session.messages()` does not list the saved note; `messages({ as: 'api' })` does, also inside the interrupted command's result. Reading only the first put the words in twice after Esc and a resume (2.1.358, 3 of 3).
+- On 2.1.325 and .333 a request had carried the reply before Esc in these runs, or did right after it: Delivered then, once. The unread case after Esc was not reached there.
+
+**Two linked Inboxes, the agent's Claude Code killed, Not delivered after 75 s, then resumed.** 2.1.358, one run each, watched for 80 s after the resume.
+
+| In between | The first session after the resume |
+|---|---|
+| sent to another session | runs nothing, does not have the words; the other session has them |
+| taken back | runs nothing, does not have the words |
+
+**How soon a new prompt shows in `$.session.messages()`.** Same setup, 24 prompts from a plugin while idle, in a short conversation: 11 to 59 ms after `$.prompt.submit`, at most 6 ms after `turn.start`. A model that answers at once (median 19 ms) or after 3 s (median 14 ms) makes no difference.
 
 ## 6. Tables
 

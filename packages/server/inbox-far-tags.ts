@@ -40,6 +40,11 @@ export const FAR_AGENT_REPLY_ROUTE = "agent-reply";
 export const FAR_DELIVERED_ROUTE = "far-delivered";
 
 export const farWakeKey = (reply: string, session: string) => `far-wake:${reply}:${session}`;
+/** The reply and the session of a `farWakeKey`; null for any other write's key. */
+export const farWakeOfKey = (key: string): { reply: string; session: string } | null => {
+  const [, reply, session] = /^far-wake:([^:]+):(.+)$/s.exec(key) ?? [];
+  return reply && session ? { reply, session } : null;
+};
 
 /** A computer's agents read within this long are not read again for the `@` list. */
 const FAR_AGENTS_FRESH_MS = 5_000;
@@ -62,6 +67,8 @@ export interface FarTagsDeps {
   sendAs: (input: FarReplyInput) => Promise<{ text: string; structured: Record<string, unknown> }>;
   /** Its session had already taken a message that was taken back here meanwhile. */
   arrived?: (message: InboxMessage) => void;
+  /** Whether a reply is being taken back or moved now (inbox-far-take-back.ts). */
+  leaving?: (reply: string) => boolean;
   /** Whether `session` is one of this computer's own (live here, or it wrote here with no other computer). */
   ownSession: (session: string) => boolean;
   /** Whether a tag naming no computer is for `session` here: live here, or an agent of this computer's that reads the Inbox. Absent: `ownSession`. */
@@ -135,7 +142,7 @@ export function createInboxFarTags(deps: FarTagsDeps) {
   // Replies in a linked session's running turn, not read yet: the hand-over is in memory and that session's claim on its
   // own computer, so they are kept here, or after a restart one could be taken back and still be read.
   const inTurnFile = join(store.dir, "far-in-turn.json");
-  let inTurn: { reply: string; session: string; host: string }[] = [];
+  let inTurn: { reply: string; session: string; host: string; stuck?: true }[] = [];
   const keepInTurn = (next: typeof inTurn) => {
     if (next.length === inTurn.length && next.every((one, i) => one === inTurn[i])) return;
     inTurn = next;
@@ -154,9 +161,9 @@ export function createInboxFarTags(deps: FarTagsDeps) {
       (one): one is (typeof inTurn)[number] => typeof one?.reply === "string" && typeof one.session === "string" && typeof one.host === "string",
     );
     inTurn = [...kept];
-    keepInTurn(kept.filter(({ reply, session, host }) => {
+    keepInTurn(kept.filter(({ reply, session, host, stuck }) => {
       const message = store.message(reply);
-      return !!message && !tookIt(message, session) && store.handover.hand(message, session, host);
+      return !!message && !tookIt(message, session) && (stuck ? !message.taken_back_at : store.handover.hand(message, session, host));
     }));
   } catch {
     // None kept, or not readable.
@@ -383,7 +390,7 @@ export function createInboxFarTags(deps: FarTagsDeps) {
     return deps.sendAs({ machine, machine_name: deps.nameOf(machine), session: body.session as string, host: sender, name: shortText(body.name, 80), args, ...(assistant ? { assistant: { name: assistant } } : {}) });
   };
 
-  /** `POST far-delivered` from `machine`: its session took the wake of `reply_id`, that `message_id` is in its running turn, not read yet, or no longer (`handed`), what `message_id` waits on in T3 Code there (`t3_wait`), or the turn it asked `message_id` in ended (`turn_ended`). */
+  /** `POST far-delivered` from `machine`: its session took the wake of `reply_id`, that `message_id` is in its running turn, not read yet, or no longer (`handed`), that it will never deliver it, or will after all (`stuck`), what `message_id` waits on in T3 Code there (`t3_wait`), or the turn it asked `message_id` in ended (`turn_ended`). */
   const delivered = (machine: string, body: Record<string, unknown>) => {
     if (body.turn_ended === true) {
       const { id, author } = messageOf(body.message_id, "message_id");
@@ -395,8 +402,28 @@ export function createInboxFarTags(deps: FarTagsDeps) {
       const session = body.session as string;
       const host = asSession(machine, message, session).host ?? "agent";
       const handed = !tookIt(message, session) && store.handover.hand(message, session, host);
-      if (handed && !inTurn.some((one) => one.reply === message.id && one.session === session)) keepInTurn([...inTurn, { reply: message.id, session, host }]);
+      if (handed && !inTurn.some((one) => one.reply === message.id && one.session === session && !one.stuck)) {
+        outOfTurn(message.id, session);
+        keepInTurn([...inTurn, { reply: message.id, session, host }]);
+      }
       return { ok: true, handed };
+    }
+    // Its session claimed it and will never deliver it (or goes on after all): not delivered, as one of this computer's reads.
+    if (typeof body.stuck === "boolean") {
+      const message = messageOf(body.message_id, "message_id");
+      const session = body.session as string;
+      const host = asSession(machine, message, session).host ?? "agent";
+      if (tookIt(message, session) || message.taken_back_at || !store.isFor(message, session)) return { ok: true, stuck: false, theirs: false };
+      if (!body.stuck) {
+        // On its way to another session, or being taken back: asked again once that ended.
+        if (deps.leaving?.(message.id)) return { ok: true, stuck: true };
+        if (stuck(session, message.id)) outOfTurn(message.id, session);
+        return { ok: true, stuck: false, theirs: true };
+      }
+      outOfTurn(message.id, session);
+      keepInTurn([...inTurn, { reply: message.id, session, host, stuck: true }]);
+      store.handover.giveBack(message.id, session);
+      return { ok: true, stuck: true };
     }
     // It did not stay in the turn: it waits again, as one of this computer's does.
     if (body.handed === false) {
@@ -423,6 +450,14 @@ export function createInboxFarTags(deps: FarTagsDeps) {
     outOfTurn(message.id, body.session as string);
     if (news && reply.delivery) deps.arrived?.(reply);
     return { ok: true, delivered: true, reply_id: reply.id };
+  };
+
+  const stuck = (session: string, reply: string): boolean => inTurn.some((one) => one.stuck && one.reply === reply && one.session === session);
+
+  /** `reply` moved off `session`: nothing its computer said of it there stands. */
+  const movedOff = (reply: string, session: string) => {
+    outOfTurn(reply, session);
+    store.handover.giveBack(reply, session);
   };
 
   /** This computer for the `@` list's answer, only while a linked computer takes tags from here. */
@@ -463,7 +498,7 @@ export function createInboxFarTags(deps: FarTagsDeps) {
       .sort()
       .join(";");
 
-  return { rows, prepare, targets, onPersonMessage, withdrawn, agentReply, delivered, self, lists, connectionOf, hostOf, liveSignature };
+  return { rows, prepare, targets, onPersonMessage, withdrawn, agentReply, delivered, stuck, movedOff, self, lists, connectionOf, hostOf, liveSignature };
 }
 
 export type InboxFarTags = ReturnType<typeof createInboxFarTags>;

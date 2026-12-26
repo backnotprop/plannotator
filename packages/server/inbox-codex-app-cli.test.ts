@@ -112,6 +112,20 @@ test("a Codex thread a reply reaches stays live past the hour and is listed at s
   expect(restarted.allLive().map((one) => one.session)).toEqual([THREAD]);
 });
 
+test("a linked computer's Codex that wrote in a thread here is not listed at start as this computer's own", async () => {
+  const { fake } = chatgptOnly();
+  const store = InboxStore.open(join(fake.root, "data", "inbox"));
+  const project = store.ensureProject({ name: "ledger", root: join(fake.root, "ledger") });
+  const there = "019a7c00-0000-7000-8000-0000000000b1";
+  const said = (session: string, machine?: string) =>
+    store.sendMessage({ project_id: project.id, author: { kind: "agent", host: "codex", session, name: "Codex", ...(machine ? { machine } : {}) }, body: "Ship it?", wakes: true });
+  said(THREAD);
+  said(there, "mach_laptop");
+  const reach = codexReachable(store, { knownCli: () => ({ path: "/x/codex", version: "0.160.0" }), status: () => "alive" });
+  expect([...reach.sessions().keys()]).toEqual([THREAD]);
+  expect([reach.holds(THREAD), reach.holds(there)]).toEqual([true, false]);
+});
+
 test("a Codex thread quiet for over a week is not listed, still takes replies, and a word there lists it again", async () => {
   const { fake } = chatgptOnly();
   const store = InboxStore.open(join(fake.root, "data", "inbox"));

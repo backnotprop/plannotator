@@ -63,6 +63,26 @@ function processGone(pid: number): boolean {
   }
 }
 
+/** The Claude Code process that has the reply in its turn (`in_turn`, its first line); null: none, or it left it unread (`0`). */
+const holderOf = (claimDir: string): number | null => {
+  try {
+    return Number(/^[1-9]\d*(?=\n)/.exec(readFileSync(join(claimDir, "in_turn"), "utf8"))?.[0]) || null;
+  } catch {
+    return null;
+  }
+};
+
+const holderRuns = (claimDir: string): boolean => {
+  const pid = holderOf(claimDir);
+  return pid !== null && !processGone(pid);
+};
+
+/** Whether a Claude Code process that still runs, or only stopped, has reply `replyId` in its turn, not read yet. */
+export function inboxHeldInTurn(inboxDir: string, replyId: string, session: string): boolean {
+  const dir = inboxModClaimDir(inboxDir, replyId, session);
+  return !!dir && !existsSync(join(dir, "delivered")) && !existsSync(join(dir, "reported")) && holderRuns(dir);
+}
+
 /** What `session`'s Claude Code claim on reply `replyId` says: `no_turn` (taken, never run), `open` (anything else), or null (no claim). */
 export function inboxModClaimState(inboxDir: string, replyId: string, session: string): "no_turn" | "open" | null {
   const dir = inboxModClaimDir(inboxDir, replyId, session);
@@ -79,6 +99,8 @@ export function inboxClaimAbandoned(inboxDir: string, replyId: string, session: 
       if (existsSync(join(dir, "delivered"))) return false;
       if (existsSync(join(dir, "reported"))) return true;
       if (wake.there) return false;
+      // Send now put it into the running turn: a process that only stopped (Ctrl+Z) still has it, however long that is.
+      if (holderRuns(dir)) return false;
       return now - (readNumber(join(dir, "alive")) ?? made) >= INBOX_UNDELIVERED_AFTER_MS;
     }
   }

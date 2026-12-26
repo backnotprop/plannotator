@@ -13004,12 +13004,12 @@ export class InboxStore {
    * session goes with it, so none stays owed there with no line saying so. A move is a new delivery for the session it
    * reaches: an old claim on it does not stand. `claimAbandoned` (the server's stuck reading): an earlier one its
    * session claimed and may still deliver (a claim it did not abandon) stays, so it never arrives twice. So does one the
-   * Inbox's own wake sent or may have sent (`mayHaveGone`).
+   * Inbox's own wake sent or may have sent (`mayHaveGone`), and one its agent has on another computer (`stays`).
    */
   readdressMessage(
     messageId: string,
     to: InboxAddressee | null,
-    options: { targetLive?: boolean; askerEnded?: boolean; tookOver?: boolean; sessionName?: string | null; claimAbandoned?: (session: string, id: string) => boolean } = {},
+    options: { targetLive?: boolean; askerEnded?: boolean; tookOver?: boolean; sessionName?: string | null; claimAbandoned?: (session: string, id: string) => boolean; stays?: ReadonlySet<string> } = {},
   ): InboxMessage {
     const message = this.messages.get(messageId);
     if (!message) throw new InboxError("message_not_found", `No message ${messageId}.`);
@@ -13073,7 +13073,7 @@ export class InboxStore {
       if (earlier.id === message.id) break;
       if (!isPersonAuthor(earlier.author) || earlier.delivery || earlier.passed_on || isInboxNote(earlier) || earlier.tidy) continue;
       if (!from || owedTo(earlier) !== from || tookIt(earlier)) continue;
-      if (this.settledFor(earlier, from) || this.mayHaveGone(earlier.id, from)) continue;
+      if (this.settledFor(earlier, from) || this.mayHaveGone(earlier.id, from) || options.stays?.has(earlier.id)) continue;
       const abandoned = options.claimAbandoned;
       if (abandoned && inboxClaimDirs(this.dir, earlier.id, from).some((dir) => existsSync(dir)) && !abandoned(from, earlier.id)) continue;
       this.appendMessage(moved(earlier), at, options.sessionName ?? null);
