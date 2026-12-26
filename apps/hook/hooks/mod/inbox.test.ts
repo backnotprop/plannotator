@@ -1014,13 +1014,12 @@ describe('Claude Code ↔ Plannotator Inbox (real Inbox, real processes)', () =>
         expect(await delivery()).toBeNull()
         await session.type('Go on.')
         session.endTurn()
-        const whole = await waitFor('the whole reply', () => session.host.submits.find((text) => text.includes('Use tea.')))
-        expect(whole).toContain(replyId)
+        await waitFor('the whole reply', () => session.turns.find((turn) => turn.text.includes('Use tea.') && turn.text.includes(replyId)))
       }
       await waitFor('the delivery record', delivery)
       await Bun.sleep(2_500)
       expect(session.personsWords).toHaveLength(1)
-      expect(session.host.submits.filter((text) => text.includes(replyId))).toHaveLength(ends === 'Esc' ? 1 : 0)
+      expect(session.turns.filter((turn) => turn.text.includes(replyId))).toHaveLength(ends === 'Esc' ? 1 : 0)
       if (ends === 'the turn ends first') expect(session.turns.at(-1)?.text).toBe('Use tea.')
     }, 120_000)
   }

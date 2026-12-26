@@ -160,7 +160,7 @@ describe("Send now through the server", () => {
     const handed = async (session: string, words: string, headers: Record<string, string>, pick?: string) => {
       const asked = await agentSends(client, project, session, ":::question\nWhich file first?\n\n- [ ] The April file\n- [ ] Delete everything\n:::");
       await poll(server, session, project, { busy: true, [INBOX_SEND_NOW_POLL_FIELD]: true });
-      const question = (await thread(server, asked.thread_id)).messages[0]!.questions![0]!;
+      const question = server.store.questionsOf(asked.message_id)[0]!;
       const questions = pick ? [{ key: question.key, revision: question.revision, answer: { v: 1, key: question.key, kind: question.parsed.kind, prompt: question.prompt, selected: [pick] } }] : undefined;
       const sent = await post(`messages/${asked.message_id}/reply`, { idempotency_key: `k-${session}`, words, ...(questions ? { questions } : {}) }, headers);
       expect(sent.status).toBe(200);

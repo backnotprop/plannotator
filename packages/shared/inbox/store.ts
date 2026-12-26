@@ -12562,7 +12562,7 @@ export class InboxStore {
    * typed, and their picks by number (a choice's words are the agent's). Null when anything in it might be another's.
    */
   ownWordsOf(messageId: string): InboxOwnWords | null {
-    const m = this.messages.get(messageId);
+    const m: InboxStoredMessage | undefined = this.messages.get(messageId);
     if (!m?.typed || !isPersonAuthor(m.author) || isInboxNote(m)) return null;
     const words = m.own_words ?? (m.started_by_person && m.thread_id === m.id ? withoutInboxSkillsBlock(m.body).trim() : null);
     if (words === null) return null;
