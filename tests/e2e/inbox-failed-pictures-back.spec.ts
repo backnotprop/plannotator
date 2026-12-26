@@ -167,8 +167,12 @@ for (const place of ['message', 'viewer', 'side pane', 'Review'] as const) {
     for (const one of open) one.destroy();
     open.clear();
     drop();
-    // Scrubbed to a part that is not here yet.
-    if (place === 'viewer') await film.evaluate((v: HTMLVideoElement, to) => void (v.currentTime = to), (moment = 6));
+    // Scrubbed to a part that is not here yet; an engine may not go there, so the moment is the last one it showed.
+    if (place === 'viewer') moment = await film.evaluate((v: HTMLVideoElement) => new Promise<number>((done) => {
+      v.currentTime = 6;
+      let last = v.currentTime;
+      const look = setInterval(() => (v.error ? (clearInterval(look), done(last)) : (last = v.currentTime)), 50);
+    }));
     const failed = place === 'message' ? page.locator('[data-image-unavailable]') : page.locator('[data-video-unplayable]');
     // Review's player says nothing of its own.
     const broken = () => film.evaluate((v: HTMLVideoElement) => v.error !== null);
