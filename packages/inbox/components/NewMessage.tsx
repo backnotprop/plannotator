@@ -11,7 +11,7 @@ import { usePhone } from '../phone';
 import { useVoiceSession } from '../voice';
 import { newUuid } from '../uuid';
 import { useKeptState } from '../data/keptState';
-import { pollWhileShown } from '../data/shownPoll';
+import { pollThread } from '../data/shownPoll';
 import { useNoProjectSkills } from '../data/skillScope';
 
 /**
@@ -89,8 +89,8 @@ export function useLiveSessions(threadId: string, asker: string | null = null, e
   useEffect(() => {
     // `enabled` false: nothing to watch (compose's "Not delivered" asks only while a message waits).
     if (!enabled || parked) return;
-    return pollWhileShown(() => void load(), refreshMs);
-  }, [load, enabled, refreshMs, parked]);
+    return pollThread(threadId, `sessions, asked by ${asker}`, load, refreshMs);
+  }, [load, threadId, asker, enabled, refreshMs, parked]);
   // A session the person named (Rename… in the sidebar) reads by that name; only its id is ever sent.
   const names = useAgentNames();
   const named = useMemo(() => {

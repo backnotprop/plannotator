@@ -7,6 +7,10 @@
  * too narrow for it) starts no poll at all: its effect starts one when it comes back, which reads once.
  */
 
+import { machineOf } from '../inboxUrl';
+import { machineAsleep } from './heard';
+import { onMachineBack } from './machineBack';
+
 /** The tab can be seen (true where there is no document). */
 export const tabShown = (): boolean => typeof document === 'undefined' || document.visibilityState !== 'hidden';
 
@@ -44,5 +48,49 @@ export function pollWhileShown(read: () => void, everyMs: number): () => void {
   return () => {
     stop();
     document.removeEventListener('visibilitychange', visibility);
+  };
+}
+
+const open = new Map<string, Promise<unknown>>();
+
+/**
+ * `pollWhileShown` for a read of one thread (`what` names it). A linked computer that does not answer holds each read
+ * for 15 s, and the browser has six connections, so none starts while that computer is known to be away: it is read
+ * once the moment it is back. A read is never sent while the same one is still open. None is ever ended.
+ */
+export function pollThread(threadId: string, what: string, read: () => Promise<unknown>, everyMs: number): () => void {
+  const machine = machineOf(threadId);
+  const key = `${threadId} ${what}`;
+  let stopped = false;
+  let owed = true;
+  let waiting = false;
+  let mine: Promise<unknown> | undefined;
+  const go = () => {
+    if (stopped || machineAsleep(machine)) return;
+    const first = open.get(key);
+    if (first) {
+      // What it brings may be from before, or for another pane.
+      if ((owed || first !== mine) && !waiting) {
+        waiting = true;
+        void first.finally(() => {
+          waiting = false;
+          if (tabShown()) go();
+        });
+      }
+      return;
+    }
+    owed = false;
+    mine = read().catch(() => {}).finally(() => void open.delete(key));
+    open.set(key, mine);
+  };
+  const poll = pollWhileShown(go, everyMs);
+  const back = machine ? onMachineBack(machine, () => {
+    owed = true;
+    if (tabShown()) go();
+  }) : null;
+  return () => {
+    stopped = true;
+    poll();
+    back?.();
   };
 }

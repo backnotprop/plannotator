@@ -8,7 +8,7 @@ import { hostName, sessionWords } from './NewMessage';
 import { addressedHostName } from '../thread/lineNames';
 import { ShortcutHint, useShortcutHintShown } from '../shortcuts/hint';
 import { inboxAppShortcuts } from '../shortcuts/app.shortcuts';
-import { pollWhileShown } from '../data/shownPoll';
+import { pollThread } from '../data/shownPoll';
 
 /**
  * Replying when the session that asked has ended (design record "replying
@@ -138,7 +138,7 @@ export function useEndedSessions(threadId: string, sessions: readonly string[], 
       if (current && withRead(drawn, threadId, read) !== drawn) setKnown((was) => withRead(was, threadId, read));
     };
     // Not while the tab is hidden or the pane parked; once the moment it shows again (data/shownPoll.ts).
-    const stop = parked ? null : pollWhileShown(() => void load(), 10_000);
+    const stop = parked ? null : pollThread(threadId, `ended of ${key}`, load, 10_000);
     return () => {
       current = false;
       stop?.();

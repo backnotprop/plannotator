@@ -11,6 +11,8 @@ import type { InboxDraft } from '@plannotator/core/inbox-types';
 import { get, post } from '../api';
 import { InboxApiError } from '../apiError';
 import { hasMachineMark, inboxUrl, linkedMachineFacts, machineOf } from '../inboxUrl';
+import { machineAsleep } from './heard';
+import { pollThread } from './shownPoll';
 
 export type LaterArm = { at: string } | { blocked: string };
 
@@ -41,7 +43,8 @@ export async function laterRefresh(threadId?: string | null): Promise<void> {
     const { later } = await get<{ later: InboxLaterRow[] }>(far ? urlFor(far, '', `thread=${encodeURIComponent(far)}`) : urlFor(null));
     rows.set(far ?? '', later);
   } catch {
-    if (far) rows.set(far, []);
+    // What is shown stays: a computer that is away still sends it at its time.
+    if (far && !rows.has(far)) rows.set(far, []);
   }
   changed();
 }
@@ -50,7 +53,7 @@ export async function laterRefresh(threadId?: string | null): Promise<void> {
 export function onLaterFrame(): void {
   void laterRefresh(null);
   for (const id of one.keys()) void laterRecordRead(id);
-  for (const key of rows.keys()) if (key) void laterRefresh(key);
+  for (const key of rows.keys()) if (key && !machineAsleep(machineOf(key))) void laterRefresh(key);
 }
 
 function useLaterVersion(): number {
@@ -62,10 +65,8 @@ export function useLaterRows(threadId: string | null): InboxLaterRow[] {
   useLaterVersion();
   const far = threadId && machineOf(threadId) ? threadId : null;
   useEffect(() => {
-    void laterRefresh(far);
     // The clock on that computer sends without telling this window: read again now and then while it is shown.
-    const timer = setInterval(() => void laterRefresh(far), 20_000);
-    return () => clearInterval(timer);
+    return pollThread(far ?? '', 'later', () => laterRefresh(far), 20_000);
   }, [far]);
   const list = rows.get(far ?? '') ?? [];
   const mine = threadId ? list.filter((row) => row.thread_id === threadId && !(row.state === 'sent' && !row.sent?.late)) : list.filter((row) => row.kind === 'new' && row.state !== 'sent');

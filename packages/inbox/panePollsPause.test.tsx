@@ -26,6 +26,10 @@ const { useTaggable, useTagConnections } = (hasDom ? await import('./components/
 const { useEndedSessions } = (hasDom ? await import('./components/ReplyRoute') : {}) as typeof import('./components/ReplyRoute');
 const { useThreadSteps } = (hasDom ? await import('./steps/useThreadSteps') : {}) as typeof import('./steps/useThreadSteps');
 
+const { noteMachine, resetHeardForTests } = (hasDom ? await import('./data/heard') : {}) as typeof import('./data/heard');
+const { noteMachineBack } = (hasDom ? await import('./data/machineBack') : {}) as typeof import('./data/machineBack');
+const { rememberMachine } = (hasDom ? await import('./inboxUrl') : {}) as typeof import('./inboxUrl');
+
 const THREAD = 'msg_T1';
 let root: Root | null = null;
 let host: HTMLElement | null = null;
@@ -181,6 +185,47 @@ describe.skipIf(!hasDom)('the pane polls', () => {
       expect(reads.count()).toBe(shownReads + 3);
     });
   }
+
+  test('a thread of a computer that is away: nothing is read, what is shown stays, one read once it is back; never two at once', async () => {
+    const MACHINE = 'ibx_01JZZZZZZZZZZZZZZZZZZZZZZZ';
+    const FAR = 'msg_FAR';
+    rememberMachine(FAR, MACHINE);
+    noteMachine({ id: MACHINE, state: 'online' });
+    restore.push(resetHeardForTests);
+    taggableAnswer = { serverSession: 's', owner: null, sessions: [] };
+    const reads = stubReads();
+    const seen: unknown[] = [];
+    render(<Hook use={() => seen.push(useTaggable(FAR, true))} />);
+    await settle();
+    expect(reads.count()).toBe(1);
+    const held = seen.at(-1);
+
+    // The computer stopped answering and nobody knows yet: the read stays open, and no second one joins it.
+    let answer = () => {};
+    const silent = spyOn(inboxApi, 'taggable').mockImplementation(() => {
+      silentReads++;
+      return new Promise((_, fail) => (answer = () => fail(new Error('away'))));
+    });
+    let silentReads = 0;
+    await wait(10_000);
+    await wait(10_000);
+    expect(silentReads).toBe(1);
+
+    noteMachine({ id: MACHINE, state: 'offline' });
+    answer();
+    await wait(60_000);
+    expect(silentReads).toBe(1);
+    expect(seen.at(-1)).toBe(held);
+
+    silent.mockRestore();
+    const back = stubReads();
+    noteMachine({ id: MACHINE, state: 'online' });
+    noteMachineBack(MACHINE);
+    await settle();
+    expect(back.count()).toBe(1);
+    await wait(10_000);
+    expect(back.count()).toBe(2);
+  });
 
   test('a parked pane keeps what it last read: nothing goes blank while it is off the page', async () => {
     sessionsAnswer = LIVE(true);

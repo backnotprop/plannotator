@@ -18,7 +18,7 @@ import type { MentionMenuState } from '@plannotator/ui/hooks/useMentionAutocompl
 import { inboxApi, type TaggableModel } from '../api';
 import type { RecipientConnection } from '../deliveryLine';
 import { useKeptState } from '../data/keptState';
-import { pollWhileShown } from '../data/shownPoll';
+import { pollThread } from '../data/shownPoll';
 
 /** How often an open reply box reads who can be tagged, so a session that started or stopped shows. */
 const TAGGABLE_REFRESH_MS = 10_000;
@@ -40,8 +40,8 @@ export function useTaggable(threadId: string, enabled: boolean, parked = false) 
   }, [threadId]);
   useEffect(() => {
     if (!enabled || parked) return;
-    return pollWhileShown(() => void load(), TAGGABLE_REFRESH_MS);
-  }, [load, enabled, parked]);
+    return pollThread(threadId, 'taggable', load, TAGGABLE_REFRESH_MS);
+  }, [load, threadId, enabled, parked]);
   return model;
 }
 
@@ -65,8 +65,8 @@ export function useTagConnections(threadId: string, sessions: readonly string[],
   useEffect(() => {
     // Not while the tab is hidden or the pane parked; once the moment it shows again (data/shownPoll.ts).
     if (!enabled || !key || parked) return;
-    return pollWhileShown(() => void load(), 3_000);
-  }, [load, enabled, key, parked]);
+    return pollThread(threadId, `sessions of ${key}`, load, 3_000);
+  }, [load, threadId, enabled, key, parked]);
   return { connections, load };
 }
 import type { ComponentProps } from 'react';
