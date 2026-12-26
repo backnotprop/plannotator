@@ -118,6 +118,10 @@ export interface HtmlSurfaceControlLabels {
   hideTools?: string;
   /** Eye tooltip description and screen-reader text while the tools are hidden. */
   showTools?: string;
+  /** Tooltip description and screen-reader text while saved highlights/pins are visible. */
+  hideMarks?: string;
+  /** Tooltip description and screen-reader text while saved highlights/pins are hidden. */
+  showMarks?: string;
   /** Refresh visible text while idle. */
   refresh?: string;
   /** Refresh visible text while a refresh is in flight. */
@@ -140,6 +144,8 @@ export const DEFAULT_HTML_SURFACE_CONTROL_LABELS: Required<
   interactTitle: 'Interact mode: clicks reach the page (text selection still comments). Click to annotate',
   hideTools: 'Hide tools',
   showTools: 'Show tools',
+  hideMarks: 'Hide highlights & pins',
+  showMarks: 'Show highlights & pins',
   refresh: 'Refresh',
   refreshing: 'Refreshing',
   refreshTitle: 'Refresh document',
@@ -163,6 +169,10 @@ export interface HtmlSurfaceControlsProps {
   toolsHidden?: boolean;
   /** Flip the tools. The eye renders only when provided. */
   onToggleTools?: () => void;
+  /** Whether saved on-page highlights and numbered pins are temporarily hidden. */
+  marksHidden?: boolean;
+  /** Flip saved on-page highlights and pins. Renders only when provided. */
+  onToggleMarks?: () => void;
   /** Whether a refresh is offered for this document. The refresh renders
    *  whenever this is true and `onRefresh` is passed, with or without the eye. */
   canRefresh?: boolean;
@@ -186,6 +196,8 @@ export function HtmlSurfaceControls({
   onToggleArmed,
   toolsHidden = false,
   onToggleTools,
+  marksHidden = false,
+  onToggleMarks,
   canRefresh = false,
   onRefresh,
   isRefreshing = false,
@@ -203,6 +215,7 @@ export function HtmlSurfaceControls({
   // place the name has to be stated, or the pen becomes an unnamed button.
   const penLabel = (armed ? labels?.annotateLabel : labels?.interactLabel) ?? penDescription;
   const toolsDescription = toolsHidden ? text.showTools : text.hideTools;
+  const marksDescription = marksHidden ? text.showMarks : text.hideMarks;
   const refreshDescription = isRefreshing ? text.refreshingTitle : text.refreshTitle;
   const showRefresh = canRefresh && !!onRefresh;
   const backLabel = backDescription ?? text.backTitle;
@@ -250,7 +263,7 @@ export function HtmlSurfaceControls({
           the comment/attachments cluster) from the DOM, leaving nothing over
           the page. This button is the only way back, so it never hides
           itself. Eye = tools visible, eye-off = hidden. */}
-      {(showRefresh || onToggleTools) && (
+      {(showRefresh || onToggleTools || onToggleMarks) && (
         <div className="ml-1 flex items-center gap-0.5">
           {showRefresh && (
             <ControlTooltip description={refreshDescription} binding={keys.refresh}>
@@ -309,6 +322,29 @@ export function HtmlSurfaceControls({
           </ControlTooltip>
           )}
           {onToggleTools && <ShortcutDescription id={TOOLS_SHORTCUT_ID} binding={keys.tools} />}
+          {onToggleMarks && (
+          <ControlTooltip description={marksDescription} binding={null}>
+          <button
+            type="button"
+            data-html-marks-toggle
+            onClick={onToggleMarks}
+            aria-pressed={marksHidden}
+            className={`cursor-pointer rounded-md border p-1.5 text-xs font-medium transition-all ${
+              marksHidden
+                ? 'border-primary/40 bg-primary/10 text-primary'
+                : 'border-transparent text-muted-foreground hover:bg-muted hover:text-foreground'
+            }`}
+          >
+            <svg aria-hidden="true" className="h-4 w-4" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={2}>
+              <path strokeLinecap="round" strokeLinejoin="round" d="M12 21s-6-5.686-6-10a6 6 0 1 1 12 0c0 4.314-6 10-6 10Z" />
+              <circle cx="12" cy="11" r="2" />
+              {marksHidden && <path strokeLinecap="round" strokeLinejoin="round" d="M3 3l18 18" />}
+            </svg>
+            <span className="sr-only">{marksDescription}</span>
+          </button>
+          </ControlTooltip>
+          )}
+
         </div>
       )}
 

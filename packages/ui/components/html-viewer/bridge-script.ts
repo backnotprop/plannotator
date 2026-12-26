@@ -1043,6 +1043,11 @@ ${SANDBOX_SHIM_SCRIPT}
       renderAnnotationOverlay();
     }
 
+    else if (type === PREFIX + 'set-marks-hidden') {
+      marksHidden = !!e.data.hidden;
+      applyMarksHidden();
+    }
+
     else if (type === PREFIX + 'clear-marks') {
       annRecords = [];
       annNumbers = null; // stale synced numbers must not leak onto future records
@@ -1935,6 +1940,16 @@ ${SANDBOX_SHIM_SCRIPT}
   var MARKER_SVG = '<svg class="pn-marker-icon" viewBox="0 0 26 25" aria-hidden="true" focusable="false"><path d="M13 1.1C6.55 1.1 1.4 5.83 1.4 11.62c0 3.62 2.02 6.8 5.08 8.68l-0.85 3.5 4.28-2.02c1.01 0.25 2.05 0.38 3.09 0.38 6.45 0 11.6-4.73 11.6-10.54C24.6 5.83 19.45 1.1 13 1.1Z"/></svg>';
 
   var overlayHostEl = null;
+  var marksHidden = false;
+
+  function applyMarksHidden() {
+    if (!overlayHostEl) return;
+    if (marksHidden) {
+      overlayHostEl.style.setProperty('display', 'none', 'important');
+    } else {
+      overlayHostEl.style.removeProperty('display');
+    }
+  }
   var overlayRootEl = null; // shadow root, or the host itself when unavailable
   var highlightsLayerEl = null;
   var markersLayerEl = null;
@@ -1980,6 +1995,7 @@ ${SANDBOX_SHIM_SCRIPT}
         (document.documentElement || document.body).appendChild(pinpointLabelEl);
       }
     }
+    applyMarksHidden();
     return overlayHostEl;
   }
 

@@ -42,6 +42,8 @@ interface AppHeaderProps {
    *  fully removed from the DOM while hidden; this button is the way back. */
   htmlToolsHidden?: boolean;
   onToggleHtmlTools?: () => void;
+  htmlMarksHidden?: boolean;
+  onToggleHtmlMarks?: () => void;
   canRefreshHtml?: boolean;
   isRefreshingHtml?: boolean;
   onRefreshHtml?: () => void;
@@ -185,6 +187,8 @@ export const AppHeader = React.memo<AppHeaderProps>(({
   onToggleHtmlAnnotate,
   htmlToolsHidden,
   onToggleHtmlTools,
+  htmlMarksHidden,
+  onToggleHtmlMarks,
   canRefreshHtml,
   isRefreshingHtml,
   onRefreshHtml,
@@ -427,6 +431,8 @@ export const AppHeader = React.memo<AppHeaderProps>(({
             onToggleArmed={onToggleHtmlAnnotate}
             toolsHidden={!!htmlToolsHidden}
             onToggleTools={onToggleHtmlTools}
+            marksHidden={!!htmlMarksHidden}
+            onToggleMarks={onToggleHtmlMarks}
             canRefresh={!!canRefreshHtml && !!onRefreshHtml}
             onRefresh={() => onRefreshHtml?.()}
             isRefreshing={!!isRefreshingHtml}
