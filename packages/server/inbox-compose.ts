@@ -40,6 +40,7 @@ import { basename } from "node:path";
 import { inboxHasUnsent, inboxRowArchived } from "@plannotator/shared/inbox/list";
 import { INBOX_CROSS_SITE_BODY, INBOX_MACHINE_WINDOW_ONLY_BODY, INBOX_WINDOW_ONLY_BODY, isCrossSiteRequest, isWindowRequest } from "./inbox-cross-site";
 import { readInboxCardGive, type InboxCardGive, type InboxCardWire, type InboxReplyDraftRow, type InboxTag } from "@plannotator/core/inbox-types";
+import type { createFarTakeBack } from "./inbox-far-take-back";
 import type { InboxComposeProject, InboxComposeSession, InboxDraft, InboxDraftStatus, InboxLaunchFrom, InboxMessage, InboxProject, InboxSentFrom } from "@plannotator/core/inbox-types";
 import { checkServerSession, INBOX_SERVER_SESSION_MISMATCH_ERROR, serverSessionMismatchBody } from "@plannotator/core/server-session";
 import { deleteInboxDraft, inboxDraftUploadFiles, listInboxDraftsAsync, saveInboxDraft } from "@plannotator/shared/inbox/drafts";
@@ -95,6 +96,8 @@ export interface InboxComposeDoor {
 
 export function createInboxCompose(options: {
   store: InboxStore;
+  /** Before a message moves off a session on a linked computer (`createFarTakeBack`). */
+  beforeMove?: ReturnType<typeof createFarTakeBack>["beforeMove"];
   serverSession: string;
   live: ReturnType<typeof createInboxLiveSessions>;
   /**
@@ -433,7 +436,34 @@ export function createInboxCompose(options: {
     message.launch ? { launch: { id: message.launch.id, state: message.launch.error ? "failed" : "starting", ...(message.launch.boat_branch ? { branch: message.launch.boat_branch } : {}), ...(message.launch.boat_from ? { starts_from: message.launch.boat_from.says } : {}) } } : {};
 
   /** "Send to another session": a message no session took yet, to a live session of its thread's project. */
-  const readdress = (messageId: string, body: Record<string, unknown>): Response => {
+  const readdress = async (messageId: string, body: Record<string, unknown>): Promise<Response> => {
+    const move = moveOf(messageId, body);
+    const { message, target, waitsOn } = move;
+    // The computer of the session it leaves gives it up first, with the earlier ones that go with it: else both run it.
+    const owed = waitsOn ? store.pendingReplies(waitsOn).filter((one) => one.thread_id === message.thread_id && store.isOwner(one, waitsOn)) : [];
+    const earlier = owed.slice(0, Math.max(0, owed.findIndex((one) => one.id === messageId)));
+    const left = waitsOn && target && target.session !== waitsOn && !move.targetLive && !message.delivery ? await options.beforeMove?.(message, earlier, waitsOn) : undefined;
+    let next: InboxMessage;
+    try {
+      const { target: to, targetLive, askerEnded, tookOver } = left ? moveOf(messageId, body) : move;
+      next = store.readdressMessage(messageId, to, {
+        targetLive,
+        askerEnded,
+        tookOver,
+        // An earlier reply that session claimed and may still deliver stays with it (never twice).
+        claimAbandoned: live.stuck,
+        stays: left?.stays,
+        sessionName: to ? (live.labelOf(to.session) ?? live.titleOf(to.session)) : null,
+      });
+    } catch (error) {
+      left?.done(false);
+      throw error;
+    }
+    left?.done(true);
+    return json({ message: next, row: store.listRow(next.thread_id) });
+  };
+
+  const moveOf = (messageId: string, body: Record<string, unknown>) => {
     const message = store.message(messageId);
     if (!message) throw new InboxError("message_not_found", `No message ${messageId}.`);
     const target = live.replyTarget(message.thread_id, body.to);
@@ -445,15 +475,14 @@ export function createInboxCompose(options: {
     // Its session's connection claimed it and will never deliver it (its wake was killed mid-delivery): that session
     // does not get it, running or not, so it moves as off an ended one. Nothing delivers it again by itself.
     const stuck = !!waitsOn && (live.stuck(waitsOn, messageId) || live.inboxOff(waitsOn));
-    const next = store.readdressMessage(messageId, target, {
+    return {
+      message,
+      target,
+      waitsOn,
       targetLive: !!waitsOn && !stuck && there.askerLive(waitsOn),
       askerEnded: stuck || replacesEndedAsker(asked, there),
       tookOver: takesOver(store, message.thread_id, asked, waitsOn, there),
-      // An earlier reply that session claimed and may still deliver stays with it (never twice).
-      claimAbandoned: live.stuck,
-      sessionName: target ? (live.labelOf(target.session) ?? live.titleOf(target.session)) : null,
-    });
-    return json({ message: next, row: store.listRow(next.thread_id) });
+    };
   };
 
   /** The folder To names (`?trust_agent=&trust_project=`, a project id or the scratch pick): the one whose files are read. */
@@ -524,7 +553,7 @@ export function createInboxCompose(options: {
     if (toMatch) {
       if (req.method !== "POST") return json({ error: "Use POST." }, 405);
       const body = await options.readBody(req);
-      return staleTab(body) ?? readdress(toMatch[1]!, body);
+      return staleTab(body) ?? (await readdress(toMatch[1]!, body));
     }
     if (path === "/api/inbox/drafts") {
       if (req.method !== "GET") return json({ error: "Use GET." }, 405);

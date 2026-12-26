@@ -457,6 +457,10 @@ export { INBOX_UNDELIVERED_AFTER_MS }
 export const INBOX_DISCOVER_TIMEOUT_MS = 2_000
 /** How long the conversation is waited for when it is asked whether a reply ran; later, it cannot be read. */
 export const INBOX_CONVERSATION_TIMEOUT_MS = 2_000
+/** A reply missing from a resumed conversation is looked for again after this long: its saved rows can come in late. */
+export const INBOX_LOOK_AGAIN_MS = 3_000
+/** `in_turn` of a reply its own process left unread: nobody holds it. */
+const LEFT_UNREAD = '0'
 /** `plannotator inbox --background` waits up to 20 s for the Inbox to answer. */
 const START_TIMEOUT_MS = 30_000
 
@@ -1714,7 +1718,7 @@ export class InboxLink {
   /** The last poll's `continues`, named again in an acknowledgement (an item taken for one of them is recorded there). */
   private lastContinues: readonly string[] = []
   /** Claimed by another process, watched until delivered or reported. */
-  private elsewhere = new Map<string, { command: InboxReplyCommand; since: number }>()
+  private elsewhere = new Map<string, { command: InboxReplyCommand; since: number; missingSince?: number }>()
   /** The reply whose turn this process is submitting, kept alive in its claim. */
   private submitting: string | null = null
   /**
@@ -1942,8 +1946,7 @@ export class InboxLink {
     if (this.leader) void this.host.writeFile(this.leasePath, JSON.stringify({ owner: null, at: 0, touchedAt: 0 })).catch(() => undefined)
     this.leader = false
     for (const wake of this.taken.splice(0)) if (!wake.submitting && !wake.flagged) void this.leaveTaken(wake)
-    // In the conversation, with no one left here to see the request that carries it.
-    for (const entry of this.sentNow.splice(0)) void this.markRead(entry)
+    for (const entry of this.sentNow.splice(0)) if (!entry.stepped && !entry.marked) void this.leaveUnread(entry.ids)
   }
 
   /** The person acted in this process: replies should land here, from now on. */
@@ -2643,11 +2646,22 @@ export class InboxLink {
   }
 
   /**
-   * A Send now whose process was killed before Claude read it. The conversation has it whole: Delivered. It does not,
-   * and that process is gone: the reply waits here again and goes in whole. False when either can't be told (the
-   * conversation can't be read, too): the person decides then.
+   * This link ends (the session closed, `/clear`) with replies in the conversation that no request carried: they wait
+   * for the session again, and the process that resumes it looks (`leftBehind`).
    */
-  private async leftBehind(id: string, command: InboxReplyCommand): Promise<boolean> {
+  private async leaveUnread(ids: readonly string[]): Promise<void> {
+    for (const id of ids) {
+      await this.host.writeFile(`${this.claimDir(id)}/in_turn`, `${LEFT_UNREAD}\n`).catch(() => undefined)
+      await this.bridge(INBOX_BRIDGE_EVENT_PATH, { type: 'send_now_failed', id })
+    }
+  }
+
+  /**
+   * A Send now whose process was killed, or ended, before Claude read it. The conversation has it whole: Delivered. It
+   * does not on two looks, and that process is gone: the reply waits here again and goes in whole. False when either
+   * can't be told (the conversation can't be read, too): the person decides then.
+   */
+  private async leftBehind(id: string, entry: { command: InboxReplyCommand; missingSince?: number }, now: number): Promise<boolean> {
     const read = async () => (await this.host.messages()).filter((row) => row.role === 'user').map((row) => row.text)
     const rows = await within(this.host, INBOX_CONVERSATION_TIMEOUT_MS, read()).catch(() => null)
     if (!rows) return false
@@ -2659,15 +2673,19 @@ export class InboxLink {
     const dir = this.claimDir(id)
     const [, pid, words] = /^(\d+)\n([\s\S]*)$/.exec(await this.host.readFile(`${dir}/in_turn`).catch(() => '')) ?? []
     if (!pid || (words && rows.some((text) => text.trim() === words.trim()))) return false
-    const alive = await this.script(aliveArgv(pid)).catch(() => null)
-    if (!alive || alive.exitCode === 0) return false
+    if (pid !== LEFT_UNREAD) {
+      const alive = await this.script(aliveArgv(pid)).catch(() => null)
+      if (!alive || alive.exitCode === 0) return false
+    }
+    entry.missingSince ??= now
+    if (now - entry.missingSince < INBOX_LOOK_AGAIN_MS) return true
     await this.host.writeFile(`${dir}/by`, this.options.instanceId)
     await this.release(id)
     if (await this.host.exists(dir)) return false
     this.host.debug(`inbox: ${id} was in the turn of a Claude Code process that is gone, and is not in the conversation; it goes in again`)
     this.elsewhere.delete(id)
     this.noSteer.add(id)
-    this.pending.set(id, command)
+    this.pending.set(id, entry.command)
     return true
   }
 
@@ -3447,8 +3465,9 @@ export class InboxLink {
     }
     const alive = Number((await this.host.readFile(`${dir}/alive`).catch(() => '')).trim())
     const last = Number.isFinite(alive) && alive > 0 ? alive : entry.since
-    if (now - last < INBOX_UNDELIVERED_AFTER_MS || !this.leader) return
-    if (await this.leftBehind(id, entry.command)) return
+    const left = (await this.host.readFile(`${dir}/in_turn`).catch(() => '')).startsWith(`${LEFT_UNREAD}\n`)
+    if ((!left && now - last < INBOX_UNDELIVERED_AFTER_MS) || !this.leader) return
+    if (await this.leftBehind(id, entry, now)) return
     this.elsewhere.delete(id)
     this.settled.add(id)
     await this.host.writeFile(`${dir}/reported`, '1').catch(() => undefined)

@@ -1114,7 +1114,9 @@ describe('Claude Code ↔ Plannotator Inbox (real Inbox, real processes)', () =>
       if (gone) writeFileSync(join(claim, 'in_turn'), `${Bun.spawnSync(['true']).pid}\n${split ? 'Use tea.' : ''}`)
       writeFileSync(join(claim, 'alive'), String(Date.now() - 120_000))
       const resumed = await open(w, id)
-      resumed.host.messages = async () => (saved === null ? Promise.reject(new Error('busy')) : conversation)
+      let looks = 0
+      // Its saved rows come in late: the first look finds none.
+      resumed.host.messages = async () => (saved === null ? Promise.reject(new Error('busy')) : looks++ ? conversation : [])
       const delivery = async () => (await thread(w, asked.thread_id)).messages.find((m) => m.id === replyId)?.delivery
       const whole = () => resumed.turns.filter((turn) => turn.text.includes(replyId) && turn.text.includes('Use tea.'))
       const left = !gone || saved === null
@@ -1230,6 +1232,32 @@ describe('Claude Code ↔ Plannotator Inbox (real Inbox, real processes)', () =>
     session.endTurn()
     await Bun.sleep(3_000)
     expect([...session.host.appended, ...session.turns.map((turn) => turn.text)].filter((text) => text.includes('Fail the job and alert.'))).toHaveLength(1)
+  }, 120_000)
+
+  for (const [how, saved] of [['the session closes', true], ['the session closes, and it was not saved', false], ['/clear', true]] as const) test(`a Send now that went in whole, Esc before Claude read it, then ${how}: never Delivered before the session is back`, async () => {
+    const w = world(`13-send-now-esc-${how.replaceAll(/[^a-z]+/g, '-')}`)
+    startInbox(w)
+    const session = await open(w, 'session-esc-left')
+    const asked = await send(session, w, QUESTION)
+    await session.startTurn('Write the summary.')
+    const replyId = await personSends(w, asked.message_id, 'Fail the job and alert.')
+    await busyKnown(w, asked.thread_id, 'session-esc-left')
+    await pressSendNow(w, replyId)
+    await waitFor('the row in the running turn', () => session.host.appended[0])
+    const delivery = async () => (await thread(w, asked.thread_id)).messages.find((m) => m.id === replyId)?.delivery ?? null
+    session.stop()
+    await Bun.sleep(1_500)
+    if (how === '/clear') session.clear('session-esc-new')
+    else session.quit()
+    await Bun.sleep(4_000)
+    expect(await delivery()).toBeNull()
+    const resumed = await open(w, 'session-esc-left')
+    resumed.host.messages = async () => (saved ? session.host.appended.map((text) => ({ role: 'user' as const, text })) : [])
+    await waitFor('Delivered', delivery, 30_000)
+    resumed.endTurn()
+    await Bun.sleep(3_000)
+    expect(resumed.turns.filter((turn) => turn.text.includes('Fail the job and alert.'))).toHaveLength(saved ? 0 : 1)
+    expect(session.host.submits.filter((text) => text.includes('Fail the job and alert.'))).toEqual([])
   }, 120_000)
 
   test('Send now, and the turn ends just before the row would go in (after the claim): it goes in as a turn, never as a row in an idle conversation', async () => {

@@ -2657,7 +2657,7 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
   };
 
   // Tag an agent on another computer: the wakes a linked computer hands this Inbox's sessions (inbox-far-wakes.ts).
-  const farWakes = createInboxFarWakes({ dataDir, hostOf: (session) => store.hostOfSession(session), inPlaceOf: (session) => store.sessionInPlaceOf(session), mayHaveGone: (id, session) => (store.unsure(id, session) ? "unsure" : store.mayHaveGone(id, session) ? "on_its_way" : null), onTaken: (far) => tellFarDelivered(far, far.session) });
+  const farWakes = createInboxFarWakes({ dataDir, hostOf: (session) => store.hostOfSession(session), inPlaceOf: (session) => store.sessionInPlaceOf(session), mayHaveGone: (id, session) => (store.unsure(id, session) ? "unsure" : store.mayHaveGone(id, session) ? "on_its_way" : null), abandoned: (session, id) => live.stuck(session, id), onTaken: (far) => tellFarDelivered(far, far.session) });
   /** A linked machine's thread for an id an agent has (a message's or a thread's), as send_message finds it; else the id as given. */
   const farThreadIdOf = async (id: string): Promise<string> => (machines ? ((await farReplyDeps(machines, farWakes, store.dir).placeOf(id.trim()).catch(() => null))?.thread_id ?? id) : id);
   /** A session took a far wake: the thread's computer is told through the outbox (`machines` is made further down). */
@@ -7625,18 +7625,13 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
   };
   const liveStateText = (state: ReturnType<typeof liveState>) => Object.values(state).join("\n");
   let cloudWasOn = cloudAgentsOn();
-  /** Linked computers' replies a session here claimed and will never deliver: that computer is told, once per start. */
-  const toldAbandoned = new Set<string>();
+  /** Linked computers' replies a session here claimed and will never deliver, or will after all: that computer is told, once. */
   const tellFarAbandoned = () => {
     for (const far of farWakes.waiting()) {
-      const key = farWakeKey(far.reply_id, far.session);
-      if (!live.stuck(far.session, far.command.id)) {
-        toldAbandoned.delete(key);
-        continue;
-      }
-      if (toldAbandoned.has(key) || !machines?.takes(far.machine, INBOX_INTO_TURN_MARK)) continue;
-      toldAbandoned.add(key);
-      for (const session of far.asked_as ?? [far.session]) void machines.holdWrite(far.machine, FAR_DELIVERED_ROUTE, { idempotency_key: `far-stuck:${far.reply_id}:${session}:${Date.now()}`, message_id: far.reply_id, session, stuck: true }, far.thread_id, 0);
+      const stuck = live.stuck(far.session, far.command.id);
+      if (stuck === (far.stuck === true) || !machines?.takes(far.machine, INBOX_INTO_TURN_MARK)) continue;
+      if (stuck) farWakes.holds.giveBack(far.command.id, far.session);
+      for (const session of farWakes.recordStuck(far, stuck)) void machines.holdWrite(far.machine, FAR_DELIVERED_ROUTE, { idempotency_key: `far-stuck:${far.reply_id}:${session}:${Date.now()}`, message_id: far.reply_id, session, stuck }, far.thread_id, 0);
     }
   };
   const deliveryWatch = setInterval(() => syncSection("timer:delivery", () => {
@@ -9518,6 +9513,7 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
   let combineUploads: () => string[] = () => [];
   let assistantUploads: () => string[] = () => [];
   const compose = createInboxCompose({
+    beforeMove: (message, earlier, from) => farTakeBack.beforeMove(message, earlier, from),
     coordinatorWorkers: () => coordinators.workerSessions(store),
     coordinator: {
       on: coordinatorOn,
@@ -9661,6 +9657,7 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
     allHeld: () => machines.linkedIds().flatMap((machine) => machines.heldWrites(machine)),
     cancel: (key) => machines.cancelHeld(key),
     commandFor: (reply, session, now) => replyCommandWorded(reply, now, session),
+    movedOff: (reply, session) => farTags.movedOff(reply, session),
   });
   const takeBack = createInboxTakeBack({ store, first: async (message) => (await standIns.beforeTakeBack(message), farTakeBack.before(message)), serverSession, readBody: (req) => readBody(req), json });
   // The saved line's Resume: a reply saved for an ended session brings that same session back (inbox-resume-saved.ts).
@@ -13891,7 +13888,7 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
         linkedIds = linked;
         store.dropT3HeldAway(linked);
         if (added) {
-          farWakes.tellT3Again(added);
+          farWakes.tellAgain(added);
           // Taken while the link was gone: that computer was never told.
           for (const far of farWakes.takenOf(added)) tellFarDelivered(far, far.session);
         } else for (const wake of [codexWake, antigravityWake, qwenWake]) void wake.sweep();

@@ -21,6 +21,8 @@ export interface InboxHandoverStore {
   /** This message is held now: a Board card it gave goes by that. */
   messageHeld(id: string): void;
   recipientOf(message: InboxMessage): { host: string | null; session: string } | null;
+  /** Whether the connection that claimed this message for `session` stopped and will never deliver it. */
+  abandoned?(id: string, session: string): boolean;
 }
 
 export interface InboxHandover {
@@ -115,7 +117,7 @@ export function createInboxHandover(store: InboxHandoverStore, now: () => number
       const held = (by: InboxHolder["by"], session: string): InboxHolder => ({ by, session: session || null, host: hostOf(message, session) });
       const kept = standing.find((h) => h.until === null);
       if (kept) return held("handed", kept.session);
-      for (const session of new Set([...recipients(message), ...(sessions.get(message.id) ?? [])])) if (claimed(message.id, session)) return held("handed", session);
+      for (const session of new Set([...recipients(message), ...(sessions.get(message.id) ?? [])])) if (claimed(message.id, session) && !store.abandoned?.(message.id, session)) return held("handed", session);
       return standing[0] ? held("handing", standing[0].session) : null;
     },
   };

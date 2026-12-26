@@ -240,10 +240,9 @@ describe("a session on a linked computer: turned off, and a reply its Claude Cod
         return { id, answer: (await (await bridge(laptop, INBOX_BRIDGE_EVENT_PATH, { session: "ses_turn", host: "claude-code", type: "into_turn", id })).json()) as Json };
       };
       const handed = (id: string) => studio.store.handover.holder(studio.store.message(id)!)?.session === "ses_turn";
-      const marksRead = () => waitFor("Studio's marks on Laptop", async () => {
-        const read = (await get(laptop.port, "/api/inbox/machines")) as Json;
-        const machines = (read.machines ?? []) as Json[];
-        return machines.length === 2 && machines.every((one) => (one.marks as string[] | undefined)?.includes("into-turn"));
+      const marksRead = () => waitFor("each one's marks on the other", async () => {
+        const read = await Promise.all([studio.port, laptop.port].map(async (one) => ((await get(one, "/api/inbox/machines")).machines ?? []) as Json[]));
+        return read.every((machines) => machines.length === 2 && machines.every((one) => one.state !== "offline" && (one.marks as string[] | undefined)?.includes("into-turn")));
       }, 60_000);
       await marksRead();
       const told = await intoTurn("Make it coffee.");
@@ -287,6 +286,7 @@ describe("a session on a linked computer: turned off, and a reply its Claude Cod
       studio.stop();
       studio = await start(dataStudio, port);
       expect(await stuck()).toEqual([killed.id]);
+      await marksRead();
       expect(await takeBack(killed.id)).toBe(200);
       expect(await stuck()).toBeUndefined();
 

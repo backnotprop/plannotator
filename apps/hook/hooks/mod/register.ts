@@ -386,7 +386,9 @@ function hostOf($: Engine, debugPath: string | null, dataDir: string | null = nu
     toast: (text) => $.ui.toast(text),
     messages: async () => {
       const messages = await $.session.messages()
-      return (Array.isArray(messages) ? messages : []).map((message: { role: 'user' | 'assistant'; text: string }) => ({
+      // Not read is not the same as empty: a reply missing from an empty conversation goes in again.
+      if (!Array.isArray(messages)) throw new Error('The conversation could not be read.')
+      return messages.map((message: { role: 'user' | 'assistant'; text: string }) => ({
         role: message.role,
         text: typeof message.text === 'string' ? message.text : '',
       }))
