@@ -190,12 +190,12 @@ for (const [cut, name] of [["lost", "before the wake got there"], ["unanswered",
   test(`a correction written while unlinked, the line gone ${name}, unlinked again: linked again, the agent is handed the old words and the correction together, once`, async () => {
     await event({ type: "given_back" });
     line = "down";
-    await reply("Finds nobody there either.");
+    await reply(`Finds nobody there, ${cut}.`);
     await waitFor("away", async () => (await stateThere()) !== "online");
-    const old = await reply("Yes, delete it.");
+    const old = await reply(`Yes, delete it (${cut}).`);
     const unlink = async () => expect((await post(here, `/api/inbox/machines/${thereId}/unlink`, {})).status).toBe(200);
     await unlink();
-    const newer = await reply("Stop, do not.");
+    const newer = await reply(`Stop, do not (${cut}).`);
     // What the agent's connection is handed, answer by answer, as it waits for its next words the whole time.
     const handed: string[][] = [];
     let looking = true;
