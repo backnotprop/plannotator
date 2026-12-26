@@ -303,12 +303,21 @@ const tagOfMember = (m: InboxSwarmMember): InboxTag => ({ host: m.host, session:
  * `swarm say` (an agent, `from` its session) or the ghost pane's box (the person, `from` null): words in the ghost
  * thread for every other member, or the one `to` names. Delivered only to members (store.ts `pendingFor`).
  */
-export function saySwarm(store: InboxStore, threadId: string, from: SwarmCaller | null, text: string, to?: string | null, key: string | null = null): { message: InboxMessage; to: string | null; alone: boolean } {
+export function saySwarm(store: InboxStore, threadId: string, from: SwarmCaller | null, text: string, to?: string | null, key: string | null = null, retryKey?: string): { message: InboxMessage; to: string | null; alone: boolean } {
   const swarm = onSwarm(store, threadId);
   const words = text.trim();
   if (!words) throw refuse("validation_error", SWARM_WORDS.emptySay);
   if (words.length > SWARM_SAY_MAX) throw refuse("validation_error", SWARM_WORDS.tooLong);
   const me = from ? memberOf(store, swarm, from.session) : null;
+  // Replay the original recipients even if members joined or left while the sender waited for the answer.
+  const say = from && retryKey ? { key: retryKey, to: to || null } : undefined;
+  if (say && swarm.ghost_id) {
+    const message = store.ghostMessages(swarm.ghost_id).find((m) => m.swarm_say?.key === say.key && m.author.kind === "agent" && m.author.session === from!.session);
+    if (message) {
+      if (message.body !== words || message.swarm_say!.to !== say.to) throw refuse("idempotency_key_reused", "This key was already used for different words or a different target.");
+      return { message, to: say.to ? message.tags?.[0]?.name ?? say.to : null, alone: !message.tags?.length };
+    }
+  }
   // "To everyone" is the members the person has not removed.
   const others = inSwarm(store, swarm).filter((m) => m.session !== from?.session);
   let targets = others;
@@ -323,7 +332,7 @@ export function saySwarm(store: InboxStore, threadId: string, from: SwarmCaller 
     ? { kind: "agent", host: from.host ?? me!.host, session: from.session, name: me!.name, ...(from.machine ? { machine: from.machine, ...(from.machine_name ? { machine_name: from.machine_name } : {}) } : {}) }
     : { kind: "person" };
   // `key`: a held say from a linked computer (inbox-swarm-far.ts), written once however often it is sent.
-  const message = store.writeGhostMessage(ghost, author, words, targets.map(tagOfMember), from ? key : null);
+  const message = store.writeGhostMessage(ghost, author, words, targets.map(tagOfMember), from ? key : null, say);
   return { message, to: to ? targets[0]!.name : null, alone: targets.length === 0 };
 }
 
