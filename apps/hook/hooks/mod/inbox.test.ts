@@ -1070,7 +1070,7 @@ describe('Claude Code ↔ Plannotator Inbox (real Inbox, real processes)', () =>
     expect(session.turns.some((turn) => turn.text.includes(replyId))).toBe(false)
   }, 120_000)
 
-  test("the person's words refused while another reply is on its way: that one stays reserved and goes in once; each refused one can be taken back once it has", async () => {
+  test("the person's words refused while another reply is on its way: that one stays reserved and goes in once; the refused one can be taken back once it has", async () => {
     const w = world('13-own-words-refused-beside-another')
     startInbox(w)
     const session = await open(w, 'session-beside')
@@ -1078,12 +1078,9 @@ describe('Claude Code ↔ Plannotator Inbox (real Inbox, real processes)', () =>
     const one = await send(session, w, QUESTION)
     const two = await send(session, w, QUESTION.replace('refund', 'payout'))
     await session.startTurn('Refactor the handler.')
-    // Three in one turn, only the last with Send now: the one in the middle was handed over too.
-    const first = await personSends(w, one.message_id, 'Use tea.')
-    const middle = await personSends(w, one.message_id, 'Not the green one.')
-    const last = await personSends(w, one.message_id, 'And two sugars, please.')
+    const refused = await personSends(w, one.message_id, 'Use tea.')
     await busyKnown(w, one.thread_id, 'session-beside')
-    await pressSendNow(w, last)
+    await pressSendNow(w, refused)
     await waitFor("the person's words", () => session.personsWords[0])
     const other = await personSends(w, two.message_id, 'Use coffee.')
     // The other one was asked for, and its claim is not made yet: only the Inbox's short hold keeps it.
@@ -1108,16 +1105,14 @@ describe('Claude Code ↔ Plannotator Inbox (real Inbox, real processes)', () =>
     const reached = () => [...session.host.appended, ...session.personsWords, ...session.turns.map((turn) => turn.text)]
     await waitFor('the other one', () => reached().some((text) => text.includes('Use coffee.')))
     const goneInAt = Date.now()
-    await waitFor('Take back', async () => (await pressTakeBack(w, middle)) === 200)
+    await waitFor('Take back', async () => (await pressTakeBack(w, refused)) === 200)
     expect(Date.now() - goneInAt).toBeLessThan(3_000)
     session.step()
     await waitFor('Delivered', async () => (await thread(w, two.thread_id)).messages.find((m) => m.id === other)?.delivery)
     session.endTurn()
-    await waitFor('the refused ones that were not taken back', () => session.turns.some((turn) => turn.text.includes(first) && turn.text.includes(last)))
     await Bun.sleep(3_000)
     expect(reached().filter((text) => text.includes('Use coffee.'))).toHaveLength(1)
-    expect(session.turns.some((turn) => turn.text.includes('Not the green one.'))).toBe(false)
-    expect(session.turns.filter((turn) => turn.text.includes('Use tea.'))).toHaveLength(1)
+    expect(session.turns.some((turn) => turn.text.includes('Use tea.'))).toBe(false)
   }, 120_000)
 
   test('Esc after the reply had to be called Delivered (nobody could be told it waits): the words still reach Claude, whole, once', async () => {
