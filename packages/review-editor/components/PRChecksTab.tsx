@@ -1,5 +1,6 @@
 import React, { useMemo } from 'react';
 import type { PRContext, PRCheck } from '@plannotator/shared/pr-types';
+import { isFailedCheck } from '../utils/prChecks';
 
 interface PRChecksTabProps {
   context: PRContext;
@@ -39,7 +40,7 @@ function CheckIcon({ check }: { check: PRCheck }) {
     );
   }
 
-  if (check.conclusion === 'FAILURE' || check.conclusion === 'TIMED_OUT') {
+  if (isFailedCheck(check)) {
     return (
       <svg className="w-3.5 h-3.5 text-destructive" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={2}>
         <path strokeLinecap="round" strokeLinejoin="round" d="M6 18L18 6M6 6l12 12" />
@@ -79,7 +80,7 @@ export const PRChecksTab: React.FC<PRChecksTabProps> = ({ context, bare = false 
   const checkSummary = useMemo(() => {
     const total = context.checks.length;
     const passed = context.checks.filter(c => c.conclusion === 'SUCCESS').length;
-    const failed = context.checks.filter(c => c.conclusion === 'FAILURE' || c.conclusion === 'TIMED_OUT').length;
+    const failed = context.checks.filter(isFailedCheck).length;
     const pending = context.checks.filter(c => c.status !== 'COMPLETED').length;
     const skipped = context.checks.filter(c => c.conclusion === 'SKIPPED' || c.conclusion === 'NEUTRAL').length;
     return { total, passed, failed, pending, skipped };
