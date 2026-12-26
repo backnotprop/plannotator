@@ -25,6 +25,7 @@ let there: InboxServer;
 let thereId = "";
 let thread = "";
 let root = "";
+let link: () => Promise<void>;
 /** Between the two: `down` answers nothing; `deaf` lets a take-back's question in and no answer out. */
 let line: "up" | "down" | "deaf" = "up";
 
@@ -66,9 +67,12 @@ beforeAll(async () => {
     },
   });
   undo.push(() => door.stop(true));
-  const offered = (await post(there, "/api/inbox/machines/offer", {})).json;
-  expect((await post(here, "/api/inbox/machines/link", { link: offered.link, address: `http://127.0.0.1:${door.port}`, back: at(here) })).status).toBe(201);
-  await waitFor("the laptop is online", async () => (await stateThere()) === "online");
+  link = async () => {
+    const offered = (await post(there, "/api/inbox/machines/offer", {})).json;
+    expect((await post(here, "/api/inbox/machines/link", { link: offered.link, address: `http://127.0.0.1:${door.port}`, back: at(here) })).status).toBe(201);
+    await waitFor("the laptop is online", async () => (await stateThere()) === "online");
+  };
+  await link();
   const project = here.store.ensureProject({ name: "harbor", root });
   thread = here.store.sendMessage({ project_id: project.id, author: { kind: "agent", host: "pi", session: SESSION, name: "Pi", machine: thereId }, body: "Which order?", wakes: true }).message.thread_id;
 }, 120_000);
@@ -84,6 +88,8 @@ const bridge = async (route: string, body: object) =>
 /** What the agent's connection is handed when it asks for something to put in now. */
 const asks = async () => ((await bridge("poll", { waitMs: 0, tags: true })).commands as Json[]).map((c) => c.id as string);
 const event = (body: object) => bridge("event", body);
+/** The laptop's own record says it gave the reply up. */
+const givenUp = (id: string) => readFileSync(join(root, "laptop", "inbox", "far-wakes.jsonl"), "utf8").split("\n").some((one) => one.includes(id) && one.includes('"withdrawn":true'));
 const arrives = (id: string) => waitFor("the reply is there", async () => (await asks()).includes(id));
 
 test("refused while the agent's connection there takes the reply or has claimed it, and it still goes in; given back, it is taken back", async () => {
@@ -115,8 +121,7 @@ test("no answer came: refused, and the reply the other computer had given up goe
   line = "deaf";
   const refused = await takeBack(id);
   expect(refused).toMatchObject({ status: 422, json: { code: "cannot_take_back" } });
-  const wakes = readFileSync(join(root, "laptop", "inbox", "far-wakes.jsonl"), "utf8").split("\n");
-  expect(wakes.some((one) => one.includes(id) && one.includes('"withdrawn":true'))).toBe(true);
+  expect(givenUp(id)).toBe(true);
   line = "up";
   await arrives(id);
   await event({ type: "given_back" });
@@ -142,6 +147,34 @@ test("while that computer is away: refused for a reply it may have, at once for 
   expect(await asks()).toContain(had);
   expect(await asks()).not.toContain(later);
 }, 60_000);
+
+for (const waits of ["a reply on its way back", "a reply that never left"]) {
+  test(`unlinked while ${waits} waits for that computer: linked again, its agent gets it, once`, async () => {
+    const id = await (async () => {
+      if (waits === "a reply that never left") {
+        line = "down";
+        return reply("Waits.");
+      }
+      const given = await reply("On its way back.");
+      await arrives(given);
+      await event({ type: "given_back" });
+      line = "deaf";
+      const refused = takeBack(given);
+      await waitFor("given up there", () => givenUp(given));
+      line = "down";
+      expect((await refused).status).toBe(422);
+      return given;
+    })();
+    expect((await post(here, `/api/inbox/machines/${thereId}/unlink`, {})).status).toBe(200);
+    line = "up";
+    await link();
+    await arrives(id);
+    await event({ type: "delivered", id });
+    await waitFor("told", () => !!here.store.message(id)?.delivery);
+    await Bun.sleep(500);
+    expect(await asks()).not.toContain(id);
+  }, 60_000);
+}
 
 /** This Inbox alone, its outbox played by hand: what a start finds when the one before it ended while the other computer was asked. */
 function ended(ask: Partial<OutboxEntry> | null, wakeEntry: Partial<OutboxEntry> = {}, marks = [TAKE_BACK_ASKS_MARK]) {
