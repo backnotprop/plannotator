@@ -157,6 +157,28 @@ test("both tagged from a thread on the other computer: one turn", async () => {
   }
 }, 90_000);
 
+test("a reply in the other computer's thread that T3 holds behind its running turn waits there on both, until its turn", async () => {
+  for (const [here, there] of pairs()) {
+    const root = here.server.store.message(here.other)!;
+    const asked = here.server.store.sendMessage({ project_id: root.project_id, reply_to: root.id, author: { kind: "agent", host: "t3", session: there.thread, name: "Claude Code", machine: there.id }, body: "Shall I?", wakes: true }).message;
+    there.t3.setState("busy");
+    const words = `Yes, from ${here.name}.`;
+    const seen = (await getJson(here, `/api/inbox/threads/${here.other}`)).cursor as number;
+    const sent = await fromWindow(here, `/api/inbox/messages/${asked.id}/reply`, { idempotency_key: `q-${here.name}`, seen_through_seq: seen, words });
+    expect(sent.status, await sent.clone().text()).toBe(200);
+    const reply = ((await sent.json()) as Json).reply.id as string;
+    const read = async (m: Machine) => ((await getJson(m, m === here ? `/api/inbox/threads/${here.other}` : `/api/inbox/m/${here.id}/threads/${here.other}`)).messages as Json[]).find((one) => one.id === reply)!;
+    for (const m of [here, there]) await waitFor(`${m.name} says it waits in T3`, async () => (await read(m)).t3_queued === true);
+    expect((await read(here)).delivery ?? null).toBeNull();
+    expect(() => here.server.store.takeBack(reply)).toThrow("already has");
+    there.t3.startQueued();
+    there.t3.setState("up");
+    for (const m of [here, there]) await waitFor(`${m.name} says it is delivered`, async () => !!(await read(m)).delivery);
+    expect((await read(here)).t3_queued ?? null).toBeNull();
+    expect(turnsWith(there, words)).toBe(1);
+  }
+}, 90_000);
+
 test("each computer lists what T3 says it runs now, and follows a change to another agent", async () => {
   for (const [here, there] of pairs()) {
     for (const m of [there, here]) {

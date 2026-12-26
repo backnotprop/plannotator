@@ -22,7 +22,7 @@ import {
   type InboxDeliverNowBy,
   inboxEngineTooOldForSendNow,
   inboxLoadedPredatesSendNow,
-  isInboxT3WaitReason,
+  inboxT3WaitOf,
   type InboxDeliveryReason,
   type InboxDeliveryState,
   type InboxReloadRuntime,
@@ -87,6 +87,7 @@ export function waitInputs(
     deliver_now_at?: string | null;
     into_turn?: boolean | null;
     t3_wait?: unknown;
+    t3_queued?: unknown;
     delivery?: unknown;
     taken_back_at?: string | null;
   },
@@ -99,7 +100,7 @@ export function waitInputs(
     nowBy: item.deliver_now_by ?? null,
     nowAt: item.deliver_now_at ?? null,
     intoTurn: item.into_turn ?? null,
-    waitsOnT3: !item.delivery && !item.taken_back_at && isInboxT3WaitReason(item.t3_wait),
+    waitsOnT3: !item.delivery && !item.taken_back_at && inboxT3WaitOf(item) !== null,
   };
 }
 

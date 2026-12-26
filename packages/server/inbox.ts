@@ -7017,7 +7017,10 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
   const noteT3Route = (route: T3Route) => t3Routes.note?.(route);
   // A linked computer's wake for a session one of these four wakes itself goes the same way as a tag here
   // (inbox-far-host-wakes.ts): their store holds it as one more item, worded as that computer worded it.
-  const farHosts = farWakeStore(store, farWakes, tellFarDelivered);
+  const farHosts = farWakeStore(store, farWakes, tellFarDelivered, (far, session, wait) => {
+    // Never as a delivery, which an older computer would take it for: it names no `reply_id`, and is refused there.
+    void machines?.holdWrite(far.machine, FAR_DELIVERED_ROUTE, { idempotency_key: `far-waits:${far.reply_id}:${session}:${wait}:${Date.now()}`, message_id: far.reply_id, session, t3_wait: wait }, far.thread_id, 0);
+  });
   const wakeCommandOf = (item: InboxMessage, session: string) => {
     const far = farHosts.commandOf(item, session);
     return far ? asHandedNow(item, far, session) : replyCommand(item, false, session);

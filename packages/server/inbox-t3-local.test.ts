@@ -136,11 +136,11 @@ describe("the read-back", () => {
     message("m2", "What did (msg_2) say?");
     db.query("INSERT INTO orchestration_v2_projection_runtime_requests VALUES ('r1', ?, 'n1', NULL, 'user_input', 'resolved', '', '', ?)").run(T3_THREAD, JSON.stringify({ answers: { q: "Plannotator Inbox: a reply (msg_3)\nYes" } }));
     db.close();
-    expect(await t3StateHolds(t3!.dir, T3_THREAD, "msg_1")).toBe("present");
-    expect(await t3StateHolds(t3!.dir, T3_THREAD, "msg_2")).toBe("absent");
-    expect(await t3StateHolds(t3!.dir, T3_THREAD, "msg_3")).toBe("present");
-    expect(await t3StateHolds(t3!.dir, "another-thread", "msg_1")).toBe("unknown");
-    expect(await t3StateHolds(world({ schema: "unknown" }).t3!.dir, T3_THREAD, "msg_1")).toBe("unknown");
+    expect((await t3StateHolds(t3!.dir, T3_THREAD, "msg_1")).said).toBe("present");
+    expect((await t3StateHolds(t3!.dir, T3_THREAD, "msg_2")).said).toBe("absent");
+    expect((await t3StateHolds(t3!.dir, T3_THREAD, "msg_3")).said).toBe("present");
+    expect((await t3StateHolds(t3!.dir, "another-thread", "msg_1")).said).toBe("unknown");
+    expect((await t3StateHolds(world({ schema: "unknown" }).t3!.dir, T3_THREAD, "msg_1")).said).toBe("unknown");
   });
 
   test("an error T3 prints over several lines is kept, not its closing brace", () => {
@@ -165,7 +165,9 @@ describe("a reply T3 holds behind the running turn", () => {
       expect(w.store.message(first.id)?.delivery ?? null).toBeNull();
       expect(w.store.handover.handedTo(session)).toEqual([first.id]);
       expect(wake.uncertain(session, first.id)).toBe(false);
-      expect(w.store.message(first.id)?.t3_wait).toBe("queued");
+      expect(w.store.message(first.id)).toMatchObject({ t3_queued: true });
+      // An older window throws on a reason it does not know.
+      expect("t3_wait" in w.store.message(first.id)!).toBe(false);
       const second = w.reply(w.ask(session, name, host), "Second.", "k2");
       await wake.sweep();
       expect(w.turnsOf(thread)).toEqual([first.id, second.id]);
@@ -195,24 +197,106 @@ describe("a reply T3 holds behind the running turn", () => {
       w.t3!.setState("down");
       w.clock.now += 1_500;
       await wake.sweep();
-      expect(replies.map((one) => w.store.message(one.id)?.delivery?.state ?? w.store.message(one.id)?.t3_wait)).toEqual(["delivered", "queued"]);
+      expect(replies.map((one) => w.store.message(one.id)?.delivery?.state ?? w.store.message(one.id)?.t3_queued)).toEqual(["delivered", true]);
+      expect(w.sends()).toHaveLength(2);
+      // A closed T3 starts no turn: not looked at every second, and at once when it runs again.
+      w.t3!.startQueued();
+      w.clock.now += 5_000;
+      await wake.sweep();
+      expect(w.store.message(replies[1]!.id)?.delivery ?? null).toBeNull();
+      w.t3!.setState("busy");
+      expect(await until(() => w.store.message(replies[1]!.id)?.delivery?.state === "delivered")).toBe(true);
       expect(w.sends()).toHaveLength(2);
     });
 
-    test(`${name}: removed from T3's queue by the person while the Inbox was stopped, it is never sent again`, async () => {
+    test(`${name}: taken out of T3's queue there, it is saved, can be taken back, and is never sent again, across a restart; the rest still go`, async () => {
       const w = world();
       w.t3!.setState("busy");
       const before = start(w);
-      w.reply(w.ask(session, name, host), "First.", "k1");
+      const [first, second] = ["First.", "Second."].map((words, i) => w.reply(w.ask(session, name, host), words, `k${i}`)) as [InboxMessage, InboxMessage];
       await before.sweep();
+      expect(() => w.store.takeBack(second.id)).toThrow("already has");
       before.stop();
-      w.t3!.dropQueued();
+      w.t3!.removeQueued();
       const wake = start(w);
       for (let i = 0; i < 3; i++) {
         w.clock.now += 6_000;
         await wake.sweep();
       }
-      expect(w.sends()).toHaveLength(1);
+      expect(w.store.message(second.id)?.delivery ?? null).toBeNull();
+      expect(w.store.message(second.id)?.t3_queued ?? null).toBeNull();
+      expect(wake.uncertain(session, second.id)).toBe(true);
+      expect(w.store.handover.handedTo(session)).toEqual([first.id]);
+      expect(w.store.takeBack(second.id).taken_back_at).toBeTruthy();
+      w.t3!.startQueued();
+      w.clock.now += 1_500;
+      await wake.sweep();
+      expect(w.store.message(first.id)?.delivery?.state).toBe("delivered");
+      expect(w.sends()).toHaveLength(2);
+      expect(w.claimsIn(claims)).toEqual([]);
+    });
+
+    test(`${name}: its words changed in T3's queue, it waits until its turn; T3's own Send now puts it in the running turn: delivered`, async () => {
+      const w = world();
+      w.t3!.setState("busy");
+      const wake = start(w);
+      const [first, second] = ["First.", "Second."].map((words, i) => w.reply(w.ask(session, name, host), words, `k${i}`)) as [InboxMessage, InboxMessage];
+      await wake.sweep();
+      const look = async () => {
+        w.clock.now += 1_500;
+        await wake.sweep();
+        return [first, second].map((one) => w.store.message(one.id)?.delivery?.state ?? w.store.message(one.id)?.t3_queued ?? null);
+      };
+      w.t3!.editQueued("Other words.");
+      expect(await look()).toEqual([true, true]);
+      w.t3!.startQueued();
+      expect(await look()).toEqual(["delivered", true]);
+      w.t3!.sendQueuedNow();
+      expect(await look()).toEqual(["delivered", "delivered"]);
+      expect(w.sends()).toHaveLength(2);
+    });
+
+    test(`${name}: read by the agent in the running turn, in a thread the person started: delivered then, its turn in T3 or not`, async () => {
+      const w = world();
+      w.t3!.setState("busy");
+      const wake = start(w);
+      const root = w.store.startPersonThread({ project_id: w.store.ensureProject({ name: "ledger", root: "/work/ledger" }).id, body: "Fix the totals.", to: { host, session }, idempotency_key: "root" });
+      const reply = w.store.sendReply(root.id, { words: "And the tax.", idempotency_key: "k1" }).reply!;
+      await wake.sweep();
+      expect(w.store.message(reply.id)).toMatchObject({ t3_queued: true });
+      w.store.recordOwnRead(root.thread_id, session);
+      w.clock.now += 1_500;
+      await wake.sweep();
+      expect(w.store.message(reply.id)?.delivery?.state).toBe("delivered");
+      expect(w.store.message(reply.id)?.t3_queued ?? null).toBeNull();
+    });
+
+    test(`${name}: T3 moved to a new state file, or its state is not readable: still waiting, nothing written, and T3 itself is asked`, async () => {
+      for (const broken of ["old file", "unreadable"]) {
+        const w = world();
+        w.t3!.setState("busy");
+        const wake = start(w);
+        const reply = w.reply(w.ask(session, name, host), "First.", "k1");
+        await wake.sweep();
+        const db = new Database(join(w.t3!.dir, "userdata", "statev2.sqlite"));
+        if (broken === "unreadable") db.run("ALTER TABLE orchestration_v2_projection_messages RENAME TO moved");
+        db.close();
+        let lines = 0;
+        const off = w.store.subscribe(() => void lines++);
+        for (let i = 0; i < 5; i++) {
+          w.clock.now += 1_500;
+          await wake.sweep();
+        }
+        off();
+        expect(w.store.message(reply.id)).toMatchObject({ t3_queued: true });
+        expect(lines).toBe(0);
+        // Its turn ran, which only T3's own answer says.
+        w.t3!.typed(thread, [w.t3!.turns()[0]![1]]);
+        w.clock.now += 5 * 60_000;
+        await wake.sweep();
+        expect(w.store.message(reply.id)?.delivery?.state).toBe("delivered");
+        expect(w.sends()).toHaveLength(1);
+      }
     });
   }
 });

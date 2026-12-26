@@ -195,7 +195,7 @@ const messageFields = record<InboxMessageWire>({
   combine_left: record<Message<'combine_left'>>({ open: list(record<Of<Message<'combine_left'>, 'open'>[number]>({ machine: line, subject: line })), files: texts }),
   live_sites: list(record<Message<'live_sites'>[number]>({ id: needed(text), url: needed(text), opened_by: always(text, 'agent'), opened_at: time, web: flag, framed: flag })),
   picture_it: record<Message<'picture_it'>>({ attachment_id: needed(text), title: line }),
-  delivery: orNull(delivery), taken_back_at: orNull(text), read_by_agent: orNull(record<Message<'read_by_agent'>>({ session: words, at: needed(text) })), cloud_wake: orNull(cloudWake), t3_wait: orNull(text),
+  delivery: orNull(delivery), taken_back_at: orNull(text), read_by_agent: orNull(record<Message<'read_by_agent'>>({ session: words, at: needed(text) })), cloud_wake: orNull(cloudWake), t3_wait: orNull(text), t3_queued: orNull(flag),
   deliver_now_at: orNull(text), deliver_now_by: orNull(text), wait_started_at: orNull(text), sent_again_to: orNull(text),
   passed_on: flag, read_to: text, turn_error: flag, machine_note: flag, launch_note: flag, swarm_plan: flag,
   plan_result: record<Plan>({ message_id: needed(text), outcome: needed(text), version: count, comments: count, checklist: flag, decisions: list(record<Of<Plan, 'decisions'>[number]>({ key: count, title: line, from: line, to: line })), at: time }),

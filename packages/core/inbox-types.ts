@@ -1017,6 +1017,8 @@ export interface InboxMessage {
    * nothing known holds it, and dropped when it is delivered.
    */
   t3_wait?: InboxT3WaitReason | null;
+  /** T3 Code took it and holds it behind the thread's running turn: its agent does not have it yet. */
+  t3_queued?: true | null;
   /**
    * On a person's reply or message not yet delivered: the person pressed
    * Send now in the Inbox, and when. The session's connection then delivers

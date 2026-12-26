@@ -52,16 +52,26 @@ export function isPlainT3ThreadId(value: unknown): value is string {
  * Why the T3 wake cannot put a person's reply into its T3 thread now, as the
  * thread's own machine knows it (`InboxMessage.t3_wait`): no sign-in is saved
  * (`sign_in`), T3 refused the saved one as lapsed or revoked
- * (`sign_in_again`), its mode does not cover the thread (`access`), T3
- * does not answer (`closed`), or T3 took it and holds it behind the thread's
- * running turn (`queued`). It never carries the grant or its URL.
+ * (`sign_in_again`), its mode does not cover the thread (`access`), or T3
+ * does not answer (`closed`). It never carries the grant or its URL. A window
+ * draws no reason it does not know, and 0.29.56 and older throw on one: a new
+ * one goes in a field of its own, as `t3_queued` does.
  */
-export type InboxT3WaitReason = "sign_in" | "sign_in_again" | "access" | "closed" | "queued";
+export type InboxT3WaitReason = "sign_in" | "sign_in_again" | "access" | "closed";
 
-export const INBOX_T3_WAIT_REASONS: readonly InboxT3WaitReason[] = ["sign_in", "sign_in_again", "access", "closed", "queued"];
+/** What a reply waits on in T3 Code: a reason T3 did not get it, or `queued`: T3 has it, behind the thread's running turn (`t3_queued`). */
+export type InboxT3Wait = InboxT3WaitReason | "queued";
+
+export const INBOX_T3_WAIT_REASONS: readonly InboxT3WaitReason[] = ["sign_in", "sign_in_again", "access", "closed"];
 
 export function isInboxT3WaitReason(value: unknown): value is InboxT3WaitReason {
   return typeof value === "string" && (INBOX_T3_WAIT_REASONS as readonly string[]).includes(value);
+}
+
+/** What a reply (or its row) says it waits on in T3 Code; null for nothing, or a reason this version does not know. */
+export function inboxT3WaitOf(item: { t3_wait?: unknown; t3_queued?: unknown }): InboxT3Wait | null {
+  if (item.t3_queued === true) return "queued";
+  return isInboxT3WaitReason(item.t3_wait) ? item.t3_wait : null;
 }
 
 /** The sign-in command (`plannotator t3 --help`); the URL is T3's Copy MCP URL. */
@@ -89,7 +99,7 @@ export interface InboxT3Status {
  * The line under a reply that waits on T3, and the command to copy beside it.
  * Proposed words: the owner approves them word for word before release.
  */
-export function inboxT3WaitLine(reason: InboxT3WaitReason): { text: string; command: string | null } {
+export function inboxT3WaitLine(reason: InboxT3Wait): { text: string; command: string | null } {
   switch (reason) {
     case "sign_in":
       return { text: `Waiting for T3 Code. ${INBOX_T3_SIGN_IN_TEXT}`, command: INBOX_T3_LOGIN_COMMAND };

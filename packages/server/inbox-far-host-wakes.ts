@@ -13,7 +13,7 @@
 
 import { isInboxCloudSession, type InboxCloudWake } from "@plannotator/core/inbox-cloud";
 import { SHIP_NOTE_WAKE_INSTRUCTION } from "@plannotator/core/inbox-pull-handoff";
-import { INBOX_ANTIGRAVITY_HOST, INBOX_CODEX_HOST, INBOX_QWEN_HOST, INBOX_T3_HOST, type InboxLine, type InboxMessage, type InboxThread } from "@plannotator/core/inbox-types";
+import { INBOX_ANTIGRAVITY_HOST, INBOX_CODEX_HOST, INBOX_QWEN_HOST, INBOX_T3_HOST, type InboxLine, type InboxMessage, type InboxT3Wait, type InboxThread } from "@plannotator/core/inbox-types";
 import type { InboxReplyCommand } from "@plannotator/shared/inbox/connection";
 import type { InboxStore } from "@plannotator/shared/inbox/store";
 import type { FarWake, InboxFarWakes } from "./inbox-far-wakes";
@@ -54,7 +54,7 @@ export interface FarWakeStore {
   commandOf: (item: InboxMessage, session: string) => InboxReplyCommand | null;
 }
 
-export function farWakeStore(store: InboxStore, farWakes: InboxFarWakes, delivered: (wake: FarWake, session: string) => void): FarWakeStore {
+export function farWakeStore(store: InboxStore, farWakes: InboxFarWakes, delivered: (wake: FarWake, session: string) => void, waits?: (wake: FarWake, session: string, wait: InboxT3Wait | null) => void): FarWakeStore {
   /** The far wake of `id` for `session`, only when `id` is no message of this store. */
   const farOf = (id: string, session?: string): FarWake | null => {
     if (store.message(id)) return null;
@@ -107,7 +107,15 @@ export function farWakeStore(store: InboxStore, farWakes: InboxFarWakes, deliver
       if (done && !far.delivered_at) delivered(done, by.session);
       return farWakeItem(done ?? far);
     },
-    recordT3Wait: (id: string, wait: Parameters<InboxStore["recordT3Wait"]>[1]) => (farOf(id) ? null : store.recordT3Wait(id, wait)),
+    // Whose reply it is, and so whether its line says it, is for the thread's computer to know.
+    recordT3Wait: (id: string, wait: InboxT3Wait | null, session: string) => {
+      const far = farOf(id, session);
+      if (!far) return store.recordT3Wait(id, wait, session);
+      const changed = farWakes.recordT3Wait(session, id, wait);
+      if (!changed) return null;
+      for (const asked of changed.asked) waits?.(changed.wake, asked, wait);
+      return farWakeItem(far);
+    },
     // The cloud wake: the thread's subject and the wake's own items, the details line its computer counted, and each
     // state kept on the far wake (a run that started is that wake delivered).
     thread: (threadId: string) => {

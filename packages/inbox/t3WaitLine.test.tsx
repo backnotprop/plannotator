@@ -197,7 +197,7 @@ test.skipIf(!hasDom)('waiting on a T3 that quit, while its Claude last read as i
 
 test.skipIf(!hasDom)('a reply T3 took and holds behind its running turn waits in T3, though it is handed over', async () => {
   askerConnection = { busy: true, idle_since: null, send_now: false, handed: [REPLY] };
-  const el = await render(thread({ t3_wait: 'queued' }));
+  const el = await render(thread({ t3_queued: true }));
   expect(waitLine(el)?.textContent).toBe(inboxT3WaitLine('queued').text);
   expect(el.querySelectorAll('[data-delivery]')).toHaveLength(1);
 });

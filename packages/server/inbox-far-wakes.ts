@@ -21,7 +21,7 @@
 import { appendFileSync, mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import type { InboxCloudWake } from "@plannotator/core/inbox-cloud";
-import { INBOX_SESSION_ID_PATTERN, isInboxId } from "@plannotator/core/inbox-types";
+import { INBOX_SESSION_ID_PATTERN, isInboxId, type InboxT3Wait } from "@plannotator/core/inbox-types";
 import type { InboxReplyCommand, InboxWakeContext, InboxWakeReplyingTo } from "@plannotator/shared/inbox/connection";
 import { InboxError } from "@plannotator/shared/inbox/schema";
 import { createInboxFarSessions } from "./inbox-far-sessions";
@@ -49,6 +49,8 @@ export interface FarWake {
   asked_as?: string[];
   /** A cloud agent's wake here (inbox-cloud-wake.ts), as it stands: kept so a wake that went is never sent twice. */
   cloud_wake?: InboxCloudWake;
+  /** What it waits on in T3 Code here, as the thread's computer was told. */
+  t3_wait?: InboxT3Wait;
 }
 
 /** The most a far wake's body may be: what an outbox entry holds (256 KB) bounds it there already. */
@@ -299,6 +301,13 @@ export function createInboxFarWakes(options: {
     return next;
   };
 
+  /** What `session`'s wake of `id` waits on in T3 Code changed: the wake and the sessions its computer asked for; null when nothing did. */
+  const recordT3Wait = (session: string, id: string, wait: InboxT3Wait | null): { wake: FarWake; asked: string[] } | null => {
+    const changed = [...wakes.values()].filter((w) => w.reply_id === id && !w.delivered_at && takerOf(w) === session && (w.t3_wait ?? null) !== wait);
+    for (const { t3_wait: _before, ...wake } of changed) save({ ...wake, ...(wait ? { t3_wait: wait } : {}) });
+    return changed[0] ? { wake: changed[0], asked: changed.map((w) => w.session) } : null;
+  };
+
   /** Every session a wake waits for, with its host. */
   const waiting = (): FarWake[] => all().filter((w) => !w.delivered_at);
 
@@ -316,6 +325,7 @@ export function createInboxFarWakes(options: {
     find,
     waiting,
     recordCloudWake,
+    recordT3Wait,
     /** Called with the session a new wake waits for (a held poll answers at once). */
     onWake: (listener: (session: string) => void) => {
       listeners.add(listener);

@@ -61,14 +61,14 @@
 
 import { existsSync, readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
-import { INBOX_CODEX_HOST, INBOX_T3_HOST, isT3ThreadId, type InboxMessage, type InboxT3Status, type InboxT3WaitReason } from "@plannotator/core/inbox-types";
+import { INBOX_CODEX_HOST, INBOX_T3_HOST, isT3ThreadId, type InboxMessage, type InboxT3Status, type InboxT3Wait } from "@plannotator/core/inbox-types";
 import { inboxClaimDirs } from "@plannotator/shared/inbox/claims";
 import type { InboxReplyCommand } from "@plannotator/shared/inbox/connection";
 import type { InboxStore } from "@plannotator/shared/inbox/store";
 import type { T3Credentials } from "@plannotator/t3-code/auth";
 import type { T3Rpc } from "@plannotator/t3-code/t3-client";
 import { codexQueueMessage } from "./inbox-codex-wake";
-import { createT3Claims, INBOX_T3_CLAIMS, INBOX_T3_CODEX_CLAIMS, INBOX_T3_READ_BACK_AFTER_MS, type T3Local, type T3Route, type T3Try, t3WakesItem, tryThroughT3 } from "./inbox-t3-local";
+import { createT3Claims, INBOX_T3_CLAIMS, INBOX_T3_CODEX_CLAIMS, INBOX_T3_READ_BACK_AFTER_MS, settleQueued, type T3Local, type T3Route, type T3Try, t3WakesItem, tryThroughT3 } from "./inbox-t3-local";
 import { ghostTagUnsettled } from "./inbox-wake-claims";
 import { createWakeWaits, nextWakeRetry, sendInOrder, startNoLater, stillOwed, type WakeRetry } from "./inbox-wake-order";
 import { createWakeRetryClock } from "./inbox-wake-retry-clock";
@@ -390,7 +390,7 @@ export function createInboxT3Wake(options: {
       if (one?.host !== INBOX_CODEX_HOST || !one.session) return false;
       const id = store.deliveryIdOf(item, one.session);
       // A claim cut short before it named its thread may be this one's.
-      return codexClaims.has(id, one.session) && (codexClaims.threadOf(id, one.session) ?? session) === session;
+      return (codexClaims.has(id, one.session) || codexClaims.removed(id, one.session)) && (codexClaims.threadOf(id, one.session) ?? session) === session;
     });
   };
   /** Items whose send may have gone, until the thread read back says (`checking`): saved, in the window. */
@@ -483,7 +483,7 @@ export function createInboxT3Wake(options: {
   };
   const modClaimed = (item: InboxMessage, session: string) => inboxClaimDirs(store.dir, store.deliveryIdOf(item, session), session).some((dir) => existsSync(dir));
   /** This wake works on the item now, or may have sent it. */
-  const mine = (item: InboxMessage, session: string) => working.get(session)?.has(item.id) === true || claims.has(store.deliveryIdOf(item, session), session);
+  const mine = (item: InboxMessage, session: string) => working.get(session)?.has(item.id) === true || claims.has(store.deliveryIdOf(item, session), session) || claims.removed(store.deliveryIdOf(item, session), session);
   /** A retry soon after a send that may have gone: the thread is read back then. */
   const checkSoon = (key: string) => {
     retryAt.set(key, nextWakeRetry(retryAt.get(key), now(), INBOX_T3_READ_BACK_AFTER_MS, RETRY_MAX_MS));
@@ -496,13 +496,21 @@ export function createInboxT3Wake(options: {
     // Picked before anything waited; asked again now, just before the claim.
     if (!claims.has(id, session) && takenElsewhere(item, session)) return "held";
     const command = options.commandOf(item, session);
-    const wasQueued = claims.queued(id, session);
+    const wasQueued = claims.queued(id, session) !== null;
     const tried = await tryThroughT3({ local: local!, claims, itemId: id, session, t3Thread: session, marker: command.id, text: codexQueueMessage(command), now, signal: stopping.signal, log });
     if (tried === "queued") {
       if (!wasQueued) routed("t3_send", item);
       checking.delete(key);
       localHas.add(session);
-      retryAt.set(key, nextWakeRetry(retryAt.get(key), now(), T3_QUEUE_LOOK_MS, T3_QUEUE_LOOK_MS));
+      // A closed T3 starts no turn: looked at once more for one that began before it closed, then when it runs again.
+      const wait = local!.running() ? T3_QUEUE_LOOK_MS : RETRY_MAX_MS;
+      if (wait === RETRY_MAX_MS) awaitLocal();
+      retryAt.set(key, { at: now() + wait, wait, since: retryAt.get(key)?.since ?? now() });
+      return tried;
+    }
+    if (tried === "removed") {
+      checking.add(key);
+      retryAt.delete(key);
       return tried;
     }
     if (tried === "delivered") {
@@ -531,7 +539,7 @@ export function createInboxT3Wake(options: {
   };
 
   /** What the item's wait reads after a try: a reason, null (nothing holds it), undefined (as it was). */
-  const deliverOne = async (link: Link, item: InboxMessage, session: string): Promise<InboxT3WaitReason | null | undefined> => {
+  const deliverOne = async (link: Link, item: InboxMessage, session: string): Promise<InboxT3Wait | null | undefined> => {
     const id = store.deliveryIdOf(item, session);
     const key = `${id}.${session}`;
     const text = codexQueueMessage(options.commandOf(item, session));
@@ -610,16 +618,16 @@ export function createInboxT3Wake(options: {
     /** Items this pass could send: a retry is kept only for those, so nothing that cannot go runs a timer. */
     const sendable = new Set<string>();
     /** Why each reply the thread owns waits, as this pass found it (`t3_wait`); one it did not look at keeps its own. */
-    const waits = new Map<string, InboxT3WaitReason | null>();
-    const waitOf = (item: InboxMessage, session: string, wait: InboxT3WaitReason | null | undefined) => {
-      if (wait !== undefined && store.isOwner(item, session) && store.deliveryIdOf(item, session) === item.id) waits.set(item.id, wait);
+    const waits = new Map<string, { id: string; session: string; wait: InboxT3Wait | null }>();
+    const waitOf = (item: InboxMessage, session: string, wait: InboxT3Wait | null | undefined) => {
+      if (wait !== undefined && store.deliveryIdOf(item, session) === item.id) waits.set(keyOf(item, session), { id: item.id, session, wait });
     };
     const recordWaits = () => {
-      for (const [id, wait] of waits) {
-        const before = store.message(id);
-        if (wait && before && before.t3_wait !== wait) routed("waiting", before, wait);
+      for (const { id, session, wait } of waits.values()) {
         try {
-          store.recordT3Wait(id, wait);
+          const before = store.message(id);
+          const after = store.recordT3Wait(id, wait, session);
+          if (wait && after && after !== before) routed("waiting", after, wait);
         } catch {
           // Gone meanwhile.
         }
@@ -627,21 +635,26 @@ export function createInboxT3Wake(options: {
     };
     for (const [session, items] of pending) {
       const held = items.filter((item) => wakesItem(item, session) && claims.has(store.deliveryIdOf(item, session), session));
-      const skipped = items.filter((item) => !held.includes(item) && wakesItem(item, session) && options.skip?.(item, session));
-      const work = items.filter((item) => !held.includes(item) && !skipped.includes(item) && wakesItem(item, session));
+      // Taken out of T3's queue there: saved for the agent's next read, never sent again, by this wake or the mod.
+      const removed = items.filter((item) => claims.removed(store.deliveryIdOf(item, session), session));
+      const skipped = items.filter((item) => !held.includes(item) && !removed.includes(item) && wakesItem(item, session) && options.skip?.(item, session));
+      const work = items.filter((item) => !held.includes(item) && !removed.includes(item) && !skipped.includes(item) && wakesItem(item, session));
       // Not the wake's to send (its connection delivers it, or it is withdrawn): nothing here holds it.
       for (const item of items) if (!work.includes(item) && !held.includes(item)) waitOf(item, session, null);
       // The mod's to deliver while T3 here runs: looked at again as soon as T3 stops.
       if (skipped.length > 0 && local?.installed() && local.running()) awaitStopped();
-      for (const item of [...held, ...work]) pendingKeys.add(keyOf(item, session));
+      for (const item of [...held, ...removed, ...work]) pendingKeys.add(keyOf(item, session));
+      for (const item of removed) checking.add(keyOf(item, session));
       if (options.hold?.(session)) {
         for (const item of work) waitOf(item, session, null);
         continue;
       }
       for (const item of held) {
         // A send that may have gone: this wake's alone, saved in the window until the thread is read back.
-        const queued = claims.queued(store.deliveryIdOf(item, session), session);
-        if (!queued) checking.add(keyOf(item, session));
+        // T3 gone from this computer runs nothing it held.
+        const queued = claims.queued(store.deliveryIdOf(item, session), session) !== null && local?.installed() === true;
+        if (queued) checking.delete(keyOf(item, session));
+        else checking.add(keyOf(item, session));
         sendable.add(keyOf(item, session));
         waitOf(item, session, queued ? "queued" : null);
       }
@@ -682,9 +695,14 @@ export function createInboxT3Wake(options: {
         const done = new Set<string>();
         const sendHere = async (item: InboxMessage): Promise<boolean> => {
           const tried = await tryLocal(item, session);
-          if (tried === "held" || tried === "delivered" || tried === "queued" || tried === "checking") {
+          if (tried === "held" || tried === "delivered" || tried === "queued" || tried === "removed" || tried === "checking") {
             done.add(item.id);
             if (tried === "held") return true;
+            if (tried === "removed") {
+              taken.delete(item.id);
+              waitOf(item, session, null);
+              return true;
+            }
             taken.add(item.id);
             waitOf(item, session, tried === "queued" ? "queued" : null);
             return tried !== "checking";
@@ -692,7 +710,7 @@ export function createInboxT3Wake(options: {
           localSaid = tried === "retry" ? "failed" : tried;
           return false;
         };
-        await sendInOrder(todo, { session: true, retries: retryAt, waits: behind, owed: stillOwed(store, session), keyOf: (item) => keyOf(item, session), now, send: sendHere, stopped: () => stopped, early: (item) => !isHeld(item) || claims.queued(store.deliveryIdOf(item, session), session) });
+        await sendInOrder(todo, { session: true, retries: retryAt, waits: behind, owed: stillOwed(store, session), keyOf: (item) => keyOf(item, session), now, send: sendHere, stopped: () => stopped, early: (item) => !isHeld(item) || claims.queued(store.deliveryIdOf(item, session), session) !== null });
         if (stopped) return recordWaits();
         // Not sent, and known not to be: a grant may send them, all due with the first.
         const rest = localSaid === null ? [] : todo.filter((item) => !claims.has(store.deliveryIdOf(item, session), session) && !done.has(item.id));
@@ -779,7 +797,9 @@ export function createInboxT3Wake(options: {
     // A claim whose item no longer waits (delivered, read, deleted) is done with; one transiently hidden is kept.
     for (const key of claims.keys()) {
       if (pendingKeys.has(key) || ghostTagUnsettled(store, itemOfKey(key), sessionOfKey(key))) continue;
-      claims.drop(itemOfKey(key), sessionOfKey(key));
+      const [id, session] = [itemOfKey(key), sessionOfKey(key)];
+      if (claims.queued(id, session) && !settleQueued(store, id, session, INBOX_T3_HOST)) continue;
+      claims.drop(id, session);
     }
     for (const key of [...checking]) if (!pendingKeys.has(key)) checking.delete(key);
     scheduleRetry();

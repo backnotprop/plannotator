@@ -150,8 +150,12 @@ export interface FakeT3Home {
   setState(state: FakeT3HomeState): void;
   /** T3 starts the oldest turn it holds queued. */
   startQueued(): void;
-  /** The person removes from T3's queue every message it holds. */
-  dropQueued(): void;
+  /** The person removes from T3's queue the newest message it holds: T3 keeps it, its turn cancelled before it began. */
+  removeQueued(): void;
+  /** The person edits the oldest message T3 holds: the same message, with these words. */
+  editQueued(text: string): void;
+  /** T3's Send now on the oldest message it holds: its own turn is cancelled, and it joins the running one. */
+  sendQueuedNow(): void;
   /** Messages the person typed in T3 itself. */
   typed(thread: string, texts: string[]): void;
   /** The status `thread show` gives every thread's run ("completed" until set; "running" has an active run). */
@@ -192,12 +196,13 @@ function writeStateDb(dir: string, threads: Record<string, string>, schema: "0.1
   if (schema !== "unknown") {
     db.run(`CREATE TABLE orchestration_v2_projection_messages (message_id TEXT PRIMARY KEY, thread_id TEXT NOT NULL, run_id TEXT, node_id TEXT, role TEXT NOT NULL, streaming INTEGER NOT NULL, created_at TEXT NOT NULL, updated_at TEXT NOT NULL, payload_json TEXT NOT NULL)`);
     db.run(`CREATE TABLE orchestration_v2_projection_runtime_requests (runtime_request_id TEXT PRIMARY KEY, thread_id TEXT NOT NULL, node_id TEXT NOT NULL, provider_turn_id TEXT, kind TEXT NOT NULL, status TEXT NOT NULL, created_at TEXT NOT NULL, resolved_at TEXT, payload_json TEXT NOT NULL)`);
-    db.run(`CREATE TABLE orchestration_v2_projection_runs (run_id TEXT PRIMARY KEY, thread_id TEXT NOT NULL, ordinal INTEGER, status TEXT NOT NULL)`);
+    db.run(`CREATE TABLE orchestration_v2_projection_runs (run_id TEXT PRIMARY KEY, thread_id TEXT NOT NULL, ordinal INTEGER, status TEXT NOT NULL, payload_json TEXT NOT NULL DEFAULT '{}')`);
     for (const thread of new Set([...Object.values(threads), ...t3Threads])) db.query(T3_MESSAGE_ROW).run(`first:${thread}`, thread, null, "assistant", JSON.stringify({ role: "assistant", text: "Hello." }));
   }
   db.close();
 }
 
+const OLDEST_QUEUED_RUN = `SELECT run_id FROM orchestration_v2_projection_runs WHERE status = 'queued' ORDER BY rowid LIMIT 1`;
 const T3_RUN_ROW = `INSERT INTO orchestration_v2_projection_runs (run_id, thread_id, status) VALUES (?, ?, ?)`;
 const T3_MESSAGE_ROW = `INSERT INTO orchestration_v2_projection_messages VALUES (?, ?, ?, NULL, ?, 0, '2026-11-14T00:00:00.000Z', '2026-11-14T00:00:00.000Z', ?)`;
 
@@ -399,7 +404,14 @@ else if (args[0] === "auth" && args[1] === "session" && args[2] === "issue") {
     starts: () => (existsSync(startsLog) ? readFileSync(startsLog, "utf8").split("\n").filter(Boolean).map((line) => JSON.parse(line) as ReturnType<FakeT3Home["starts"]>[number]) : []),
     setState,
     startQueued: () => withState((db) => db.run(`UPDATE orchestration_v2_projection_runs SET status = 'completed' WHERE rowid = (SELECT min(rowid) FROM orchestration_v2_projection_runs WHERE status = 'queued')`)),
-    dropQueued: () => withState((db) => db.run(`DELETE FROM orchestration_v2_projection_messages WHERE run_id IN (SELECT run_id FROM orchestration_v2_projection_runs WHERE status = 'queued')`)),
+    removeQueued: () => withState((db) => db.run(`UPDATE orchestration_v2_projection_runs SET status = 'cancelled' WHERE rowid = (SELECT max(rowid) FROM orchestration_v2_projection_runs WHERE status = 'queued')`)),
+    editQueued: (text: string) => withState((db) => db.query(`UPDATE orchestration_v2_projection_messages SET payload_json = ? WHERE run_id = (${OLDEST_QUEUED_RUN})`).run(JSON.stringify({ role: "user", text }))),
+    sendQueuedNow: () =>
+      withState((db) => {
+        const { run_id: run } = db.query(OLDEST_QUEUED_RUN).get() as { run_id: string };
+        db.query(`UPDATE orchestration_v2_projection_runs SET status = 'cancelled' WHERE run_id = ?`).run(run);
+        db.query(`UPDATE orchestration_v2_projection_messages SET run_id = 'run:active' WHERE run_id = ?`).run(run);
+      }),
     typed: (thread: string, texts: string[]) => appendFileSync(turnsLog, texts.map((text) => `${JSON.stringify([thread, text])}\n`).join("")),
     setRunStatus: (status: string) => writeFileSync(join(dir, "run-status"), status),
     /** The folders `t3 project add` added. */
