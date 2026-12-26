@@ -92,6 +92,11 @@ export interface ListLook {
    * project reads the same name (`projectMachineLabels`). Off by default: every linked computer's project names it.
    */
   hideMachineNames: boolean;
+  /**
+   * Settings → Rows only: "What the agent is doing" (Working, "Waiting on …", a routine's Running) at a row's end. Off
+   * by default: the row draws as one whose agent rests (`restingLook`, scheduled/rowLook.tsx).
+   */
+  agentDoing: boolean;
 }
 
 export type ListLookKey = keyof ListLook;
@@ -124,6 +129,7 @@ export const LIST_LOOK_OFF: ListLook = {
   hidePulls: false,
   agentProjectIcons: false,
   hideMachineNames: false,
+  agentDoing: false,
 };
 
 /** The look for someone who chose none (core `INBOX_ROWS_DEFAULT`): smaller thread names on, every other option off. */

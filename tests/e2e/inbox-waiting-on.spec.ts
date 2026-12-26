@@ -2,7 +2,7 @@
  * "Waiting on …" (docs/agent-guides/inbox-launch.md, "Waiting on background work"), in a real browser against two
  * compiled Inboxes on loopback, linked both ways through the real CLI pairing. On Studio a Codex thread (the fake
  * `codex app-server`) runs a command in a background terminal that outlives its turn; a coordinator on Studio adopted
- * that thread. With the turn over and the command still running, the thread's row and the coordinator's Threads panel
+ * that thread. With "What the agent is doing" on (Settings → Rows), the turn over and the command still running, the thread's row and the coordinator's Threads panel
  * say what the agent waits on and for how long, on Studio and on Laptop alike; the command exits and the
  * line goes from both windows by itself. A Codex thread of Laptop's own says the same on Studio. A Claude Code thread (the fake `claude`) is a plain row of the list: its turn's
  * background work comes through the Stop hook its own settings file names, run here as Claude Code runs it.
@@ -61,7 +61,7 @@ function machine(name: string): Machine & { claude: FakeClaude } {
   writeFileSync(join(bin, 'tailscale'), '#!/bin/sh\nexit 1\n');
   chmodSync(join(bin, 'tailscale'), 0o755);
   markTourDecided(dataDir);
-  writeFileSync(join(dataDir, 'config.json'), JSON.stringify({ inboxLaunch: { enabled: true, fullPermissions: false } }));
+  writeFileSync(join(dataDir, 'config.json'), JSON.stringify({ inboxRows: ['smallNames', 'agentDoing'], inboxLaunch: { enabled: true, fullPermissions: false } }));
   // A sandboxed Inbox finds agents only on the launch PATH named below, their home in its data folder.
   const home = join(dataDir, 'agents-home');
   for (const dir of ['.codex', '.claude']) mkdirSync(join(home, dir), { recursive: true });

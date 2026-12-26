@@ -3935,6 +3935,9 @@ export const INBOX_ROWS_OPTIONS = [
   // before it keeps every linked computer's name on its projects: a project on another computer reads bare unless
   // another project reads the same name (`projectMachineLabels`). No rival.
   "hideMachineNames",
+  // What the agent is doing, on its rows (Working, Starting, Cloning, "Waiting on …", a routine's Running), off by
+  // default and for every look saved before it: one agent can work in several threads at once. No rival.
+  "agentDoing",
 ] as const;
 export type InboxRowsOption = (typeof INBOX_ROWS_OPTIONS)[number];
 
