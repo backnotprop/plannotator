@@ -909,11 +909,17 @@ describe('Claude Code ↔ Plannotator Inbox (real Inbox, real processes)', () =>
     expect(session.host.notices).toHaveLength(1)
     expect(session.host.submits).toEqual([])
     w.proof(`$.session.append (user row, into the running turn):\n${row}\n`)
-    const delivered = await waitFor('the delivery record', async () => (await thread(w, asked.thread_id)).messages.find((m) => m.id === replyId)?.delivery)
-    expect(delivered).toMatchObject({ host: 'claude-code', session: 'session-send-now' })
+    // A tool runs: Claude has not read it, so it is handed over, not delivered, and stays so past a claim's refresh.
+    await Bun.sleep(6_500)
+    expect((await thread(w, asked.thread_id)).messages.find((m) => m.id === replyId)?.delivery ?? null).toBeNull()
+    const held = (await (await fetch(`http://127.0.0.1:${port}/api/inbox/threads/${asked.thread_id}/sessions?asker=session-send-now`)).json()) as { asker: { connection: { handed?: string[]; uncertain?: string[] } } }
+    expect(held.asker.connection.handed).toEqual([replyId])
+    expect(held.asker.connection.uncertain).toBeUndefined()
 
     // The turn's next model request carries it, then the turn ends: no extra turn, no second delivery.
     session.step()
+    const delivered = await waitFor('the delivery record', async () => (await thread(w, asked.thread_id)).messages.find((m) => m.id === replyId)?.delivery)
+    expect(delivered).toMatchObject({ host: 'claude-code', session: 'session-send-now' })
     session.endTurn()
     await Bun.sleep(2_500)
     expect(session.host.submits).toEqual([])
@@ -951,6 +957,7 @@ describe('Claude Code ↔ Plannotator Inbox (real Inbox, real processes)', () =>
     session.endTurn()
     const follow = await waitFor('the follow-up turn', () => session.host.submits[0])
     expect(follow).toBe(inboxSentNowFollowUpText({ id: replyId, subject: null, type: 'reply' }))
+    await waitFor('the delivery record', async () => (await thread(w, asked.thread_id)).messages.find((m) => m.id === replyId)?.delivery)
     await Bun.sleep(2_000)
     expect(session.host.submits).toHaveLength(1)
     w.proof(`the turn ended before reading it: one follow-up turn:\n${follow}\n`)
