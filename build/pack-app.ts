@@ -1,5 +1,6 @@
 import { extname } from 'node:path';
 import type { Plugin } from 'vite';
+import { withFirstPaintTheme } from './first-paint-theme';
 import { packApp, PACKED_ASSET_ROUTE_PREFIX, type PackedAsset } from '../packages/shared/packed-app';
 
 /**
@@ -136,7 +137,7 @@ export function packedApp(): Plugin {
         const head = `\n    ${headScript(core)}\n    ${fonts.join('\n    ')}`;
         const at = charset.index + charset[0].length;
         const source = page.source.slice(0, at) + head + page.source.slice(at);
-        page.source = packApp(source.replace('</head>', `${UPDATED_WHILE_OPEN_SCRIPT}\n  </head>`), assets);
+        page.source = packApp(withFirstPaintTheme(source, 'dark').replace('</head>', `${UPDATED_WHILE_OPEN_SCRIPT}\n  </head>`), assets);
       },
     },
   };

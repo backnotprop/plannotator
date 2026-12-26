@@ -122,6 +122,17 @@ describe.if(hasDom)('CodeFileView put-back seams', () => {
     expect(composer()).toBeNull();
   });
 
+  test('reopenComment: words waiting on those lines are in the box too', async () => {
+    const added: CodeFileAnnotationInput[] = [];
+    const rerender = await mount(view({ reopenComment: { lineStart: 1, lineEnd: 1, text: 'theirs' } }, added, []));
+    await frames();
+    await act(async () => { composer()!.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true })); });
+    await rerender(view({ reopenComment: { lineStart: 1, lineEnd: 1, text: 'mine' } }, added, []));
+    await frames();
+    expect(composer()?.value).toBe('theirs\n\nmine');
+    await submitKey(composer()!);
+  });
+
   test('reopenEdit: that inline comment opens its edit box holding the words; Save edits it', async () => {
     const added: CodeFileAnnotationInput[] = [];
     const edits: Array<[string, Partial<CodeAnnotation>]> = [];
