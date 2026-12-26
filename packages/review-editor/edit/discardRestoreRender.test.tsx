@@ -1,17 +1,17 @@
 /**
  * Discard must repaint the pristine diff PROMPTLY.
  *
- * Empirical repro of the QA-confirmed defect: after an edit session ends via
+ * Regression guard for the QA-confirmed defect: after an edit session ends via
  * Discard, `writeRestore` correctly writes the pristine fileDiff (fresh
  * cacheKey, edit off, version bump, updateItem) — app/item state ends fully
- * pristine — but @pierre/diffs 1.3.2's DiffHunksRenderer.renderDiff only
- * swaps its render cache for new content while the cache is UNhighlighted.
- * The ended session leaves `renderCache.highlighted === true`, so the
- * teardown repaint keeps painting the stale EDITED content and merely queues
- * an async worker highlight of the pristine diff (30ms-seconds away, or
- * never if that task is invalidated). The fix clears the live instance's
- * render cache after the restore write so the very next paint takes the
- * cold-render path and shows pristine immediately.
+ * pristine — but upstream's DiffHunksRenderer.renderDiff used to swap its
+ * render cache for new content only while the cache was UNhighlighted. The
+ * ended session leaves `renderCache.highlighted === true`, so the teardown
+ * repaint kept painting the stale EDITED content and merely queued an async
+ * worker highlight of the pristine diff (30ms-seconds away, or never if that
+ * task was invalidated). Our @pierre/diffs patch makes new content take the
+ * cold path even when the highlighted cache is present, so the very next paint
+ * shows pristine plaintext immediately and highlights it asynchronously.
  *
  * This is a full integration test: the REAL @pierre/diffs React CodeView +
  * EditProvider + worker pool (real Bun workers under happy-dom), the real
@@ -258,7 +258,7 @@ describe.if(hasDom)('edit-mode Discard repaints the pristine diff (DOM)', () => 
         );
       });
 
-      // Reach the live FileDiff instance the same way the fix does.
+      // Reach the live FileDiff instance to observe its render cache.
       const getInstance = () =>
         handle
           ?.getInstance()
@@ -270,8 +270,7 @@ describe.if(hasDom)('edit-mode Discard repaints the pristine diff (DOM)', () => 
           | undefined;
 
       // Wait for the initial render to reach a HIGHLIGHTED cache — the exact
-      // precondition under which upstream's renderDiff refuses to swap
-      // content on the restore repaint.
+      // precondition the fix has to handle on the restore repaint.
       expect(
         await waitFor(() => getInstance()?.hunksRenderer?.renderCache?.highlighted === true, 15_000),
       ).toBe(true);
