@@ -62,7 +62,7 @@ export function createFarTakeBack(deps: FarTakeBackDeps) {
     const thread = store.thread(message.thread_id);
     const at = thread?.messages.findIndex((m) => m.id === message.id) ?? -1;
     if (!thread || at < 0 || thread.messages[0]!.resolved_at || store.removedFrom(message.thread_id).has(session)) return false;
-    if (thread.messages.slice(at + 1).some((later) => later.author.session === session || (store.isFor(later, session) && tagOf(later, session)?.delivery))) return false;
+    if (thread.messages.slice(at + 1).some((later) => (later.author.kind === "agent" && later.author.session === session) || (store.isFor(later, session) && tagOf(later, session)?.delivery))) return false;
     return store.pendingReplies(session, { tags: true }).some((owed) => owed.id === message.id);
   };
 
