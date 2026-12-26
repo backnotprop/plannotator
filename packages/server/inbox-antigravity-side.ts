@@ -26,7 +26,7 @@ import type { InboxAskTurn } from "@plannotator/shared/inbox/ask";
 import { startAcpReview, type AcpReviewEvent, type AcpReviewProcess } from "./acp-review";
 import { agentHomeAllowed, type AgentEnvironment } from "./inbox-agents";
 import { agentInstallFolders, findLaunchCli } from "./inbox-launch-cli-lookup";
-import { launchSpawnEnv } from "./inbox-launch-env";
+import { launchSpawnEnv, type LaunchEnv } from "./inbox-launch-env";
 
 /** The folder under `inbox/` the copies live in while they answer. */
 export const INBOX_ANTIGRAVITY_SIDE_DIR = "antigravity-side";
@@ -141,7 +141,9 @@ export interface AntigravitySideAsk {
 export function createAntigravitySide(options: {
   /** The Inbox's folder. */
   dir: string;
-  environment: AgentEnvironment;
+  environment: Pick<AgentEnvironment, "platform" | "homeDir" | "env">;
+  /** The env New message starts agy with: the person's login shell's. */
+  loginEnv: () => Promise<Readonly<LaunchEnv>>;
   /** agy's own id for a session: the session's, or the one a launch keeps for it. */
   conversationOf: (session: string) => string;
 }) {
@@ -158,8 +160,8 @@ export function createAntigravitySide(options: {
     return Object.values(INBOX_ANTIGRAVITY_DATA_DIRS).map((product) => join(gemini, product, "conversations", `${id}.db`)).find((path) => existsSync(path)) ?? null;
   };
 
-  const findAgy = (): string | null => {
-    const { platform, env, homeDir } = environment;
+  const findAgy = (env: Readonly<LaunchEnv>): string | null => {
+    const { platform, homeDir } = environment;
     return findLaunchCli("agy", platform, env) ?? findLaunchCli("agy", platform, { PATH: agentInstallFolders(homeDir, env, platform).join(platform === "win32" ? ";" : ":") });
   };
 
@@ -177,7 +179,8 @@ export function createAntigravitySide(options: {
   };
 
   const answer = async (session: string, request: SessionBridgeAskRequest, about: AntigravitySideAsk, sink: SessionBridgeSink, signal: AbortSignal): Promise<void> => {
-    const agy = findAgy();
+    const env = await options.loginEnv();
+    const agy = findAgy(env);
     if (!agy) return sink.error("failed", ANTIGRAVITY_SIDE_NO_AGY);
     const saved = savedAt(session);
     if (!saved) return sink.error("failed", ANTIGRAVITY_SIDE_NOT_SAVED);
@@ -192,7 +195,7 @@ export function createAntigravitySide(options: {
       child = startAcpReview({
         command: [agy, "acp", "--sandbox", "--gemini-dir", folder.relative, "--app-data-dir", APP_DIR, "--include-default-customizations=false"],
         cwd: about.folder,
-        env: launchSpawnEnv(environment.env),
+        env: launchSpawnEnv(env),
         prompt: antigravitySideText(request.text, about.earlier),
         model: (offered) => conversationModel(copy, offered),
         session: (client) => {

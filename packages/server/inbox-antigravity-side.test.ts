@@ -11,7 +11,6 @@ import { join } from "node:path";
 import { installFakeAgyLaunch, type FakeAgyLaunchState } from "../../tests/helpers/fake-agy-launch";
 import { aiSession, fromWindow, postAsk, readAsk, runQuery, type AskAnswer } from "../../tests/helpers/inbox-ask-window";
 import { startInboxServer, type InboxServer } from "./inbox";
-import { createAgentEnvironmentFor } from "./inbox-agents";
 import { ANTIGRAVITY_SIDE_NO_AGY, ANTIGRAVITY_SIDE_NOTE, conversationModel, copyConversation, INBOX_ANTIGRAVITY_SIDE_DIR } from "./inbox-antigravity-side";
 
 const CONVERSATION = "0f1e2d3c-4b5a-4678-9abc-def012345678";
@@ -26,9 +25,19 @@ function tempRoot(): string {
   return root;
 }
 
+function setEnv(name: string, value: string): void {
+  const was = process.env[name];
+  process.env[name] = value;
+  undo.push(() => {
+    if (was === undefined) delete process.env[name];
+    else process.env[name] = was;
+  });
+}
+
 async function setup(agyState: FakeAgyLaunchState | null) {
   const root = tempRoot();
-  const home = join(root, "home");
+  const dataDir = join(root, "data");
+  const home = join(dataDir, "agents-home");
   const project = join(root, "api");
   const conversations = join(home, ".gemini", "antigravity-cli", "conversations");
   for (const dir of [project, conversations]) mkdirSync(dir, { recursive: true });
@@ -37,9 +46,9 @@ async function setup(agyState: FakeAgyLaunchState | null) {
   db.run("CREATE TABLE steps (idx INTEGER)");
   db.close();
   const agy = agyState && installFakeAgyLaunch(root, { forks: true, turnMs: 0, ...agyState });
-  const dataDir = join(root, "data");
-  const environment = createAgentEnvironmentFor({ platform: process.platform, homeDir: home, env: { HOME: home, PATH: agy ? `${join(root, "bin")}:${process.env.PATH}` : "" } });
-  const server: InboxServer = await startInboxServer({ dataDir, binaryPath: null, phones: false, agentEnvironment: environment });
+  setEnv("PLANNOTATOR_TEST_SANDBOX", root);
+  setEnv("PLANNOTATOR_TEST_LAUNCH_PATH", agy ? `${join(root, "bin")}:${process.env.PATH}` : "");
+  const server: InboxServer = await startInboxServer({ dataDir, binaryPath: null, phones: false });
   undo.push(() => server.stop());
   const sent = await fetch(`http://127.0.0.1:${server.port}/mcp`, {
     method: "POST",

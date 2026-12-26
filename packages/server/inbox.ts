@@ -9578,6 +9578,7 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
   const antigravitySide = createAntigravitySide({
     dir: store.dir,
     environment: agentEnvironment,
+    loginEnv: process.platform === "win32" ? async () => launchPlainEnv(launchOwnEnv(), [], "win32") : loginEnv,
     conversationOf: (session) => antigravityLaunchOf(session)?.session_ref ?? session,
   });
   // Ask AI: the conversation a thread keeps with its agent (packages/server/inbox-ask.ts).
