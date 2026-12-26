@@ -11,7 +11,9 @@ import { imageRowProps, ImageRowsContext } from './imageRow';
  * concerns (indent, data attributes, hover-prop spread, diff wrapper classes).
  * This component owns the parts that must stay identical: marker selection and
  * the single-paragraph `<span>` vs multi-paragraph `<div><p>...</p></div>`
- * split, so a fix to either never has to be repeated per surface.
+ * split, so a fix to either never has to be repeated per surface. The text's `min-w-0`:
+ * WebKit counts one long word drawn in several text nodes (InlineMarkdown) as the item's least width,
+ * even with `overflow-wrap: anywhere`.
  */
 interface ListItemBodyProps {
   level: number;
@@ -49,9 +51,9 @@ export const ListItemBody: React.FC<ListItemBodyProps> = ({
         onToggle={onToggle}
       />
       {paragraphs.length === 1 ? (
-        <ImageAwareSpan className={textClassName} text={content} enabled={imageRows}>{renderInline(content)}</ImageAwareSpan>
+        <ImageAwareSpan className={`min-w-0 ${textClassName}`} text={content} enabled={imageRows}>{renderInline(content)}</ImageAwareSpan>
       ) : (
-        <div className={textClassName}>
+        <div className={`min-w-0 ${textClassName}`}>
           {paragraphs.map((para, i) => {
             // Images only: one row of equal height (imageRow.tsx).
             const imageRow = imageRowProps(para, imageRows);

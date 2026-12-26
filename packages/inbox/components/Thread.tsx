@@ -106,6 +106,7 @@ import { threadLink } from '../rowMenu';
 import { ArmScope, createMessageArms } from '../messageArming';
 import { usePassedNew, useReturnPlace, useWatchNew } from '../thread/pillWatch';
 import { ReplyDraftStamp, ReplyWriting, useDraftLine } from './reply/ReplyDraftStatus';
+import { useScreenReport } from '../thread/useScreenReport';
 import { useReloadFlush } from '../thread/reloadFlush';
 import { VoiceRecoveryActions } from '../thread/VoiceRecoveryActions';
 import { LATE_VOICE_MISSED, useLateVoiceMiss } from '../lateVoice';
@@ -265,7 +266,7 @@ import { answersItself, replyKeysToRenew, routeReplyContents, routeSendAnnotatio
 import { carriedFile, FilePanePending, fileNamedIn, inFileHost } from '../thread/filePending';
 import { FOLD_STEP, isSuperseded, NO_ANNOTATIONS, NO_IDS, NO_OUTBOX, NO_SENT_ANSWERS, askingSessionOf, emptyAnswerFor, inView, isOtherAgent, isScriptPost, moveMessageFocus, newBelow, otherSendSessions, reducedMotion, replyKeyOf, reviewOutcomesOf, SCRIPT_AUTHOR_NAME, spanWords, stillHidden, threadAskerName, topVisibleMessage, type FoldState } from '../thread/helpers';
 import { ThreadTickRail } from '../parts/ThreadTickRail';
-import { drawnMessages, isPermissionPrompt, permissionAnswerReplies, withoutUndrawnNotes } from '../thread/drawnMessages';
+import { drawnMessages, isPermissionPrompt, permissionAnswerReplies, withoutUndrawnNotes } from '../thread/drawnMessages'; import { promptsAsCards, useWithoutPromptPicks } from '../thread/promptAnswers';
 import { isQuietNote, QuietNote } from '../parts/QuietNote'; import { formerAgents, isOthersPrompt, launchedAtOf } from '../thread/switchNotes';
 import { NO_SKILLS_HINT_MS, SHOW_NEW_MESSAGE_BUTTON, THREAD_GONE_TEXT, useCanvasReply, type SendOptions } from '../thread/replyBox';
 import { useSideCommand } from '../ask/sideCommand';
@@ -299,7 +300,7 @@ export function ThreadPane({ coordinatorChat = false, showSubagents, fileHost, f
   if (keptRead.current?.read !== threadRead || keptRead.current.saves !== savesLanded.current) {
     keptRead.current = { read: threadRead, saves: savesLanded.current, thread: keepSavedQuestions(withoutUndrawnNotes(threadRead), savedQuestions.current) };
   }
-  const thread = keptRead.current.thread;
+  const thread = useWithoutPromptPicks(keptRead.current.thread, runLine !== undefined);
   // "Open in" (OpenIn.tsx): apps on this computer; a new tab only through the tailnet or on a phone.
   const openIn: OpenInSurface | undefined = phone || remote === true ? 'tab' : remote === null ? undefined : 'apps';
   // The person answered since a list (a reply or a 👍): that list no longer waits, by the row's rule (`steps_waiting`).
@@ -317,7 +318,7 @@ export function ThreadPane({ coordinatorChat = false, showSubagents, fileHost, f
   // Thread steps (approval "inbox-thread-steps"): the lists with steps, newest first; none while the switch is off.
   const stepLists = useStepsAfterStop(useThreadSteps(thread.thread_id, threadSteps?.on ?? false, threadSteps?.subscribe ?? null, undefined, parked), !coordinatorChat && runLine?.state === 'stopped' ? inboxLaunchedSession(launchedAt) : null);
   // Launch is on for this thread (a launched thread whose read carries a run line).
-  const launchOn = !!launched && runLine !== undefined, promptsOn = launchOn || (!launched && otherPrompts.size > 0);
+  const launchOn = !!launched && runLine !== undefined, promptsOn = promptsAsCards({ launchedAt, otherPrompts }, runLine !== undefined);
   const [confirmDelete, setConfirmDelete] = useState(false);
   const [launchError, setLaunchError] = useState<string | null>(null);
   const htmlArmed = useThreadArmed(thread.thread_id);
@@ -1653,9 +1654,6 @@ export function ThreadPane({ coordinatorChat = false, showSubagents, fileHost, f
   );
   // On a phone the pill sits in the foot and covers none of the thread.
   useSeenOnSight({ bodyRef, element: arms.element, candidates, covered: covered || fileCovers || artifactsOn || questionsOnly.on, pill: chrome.pill && !phone, onSeen: sawOne });
-  // The thread on screen, for notifications: a question in it raises nothing while it is visible.
-  const screenRef = useRef(onScreenChange);
-  screenRef.current = onScreenChange;
   // The Artifacts view in the messages' place covers them: none of the thread's keys act under it.
   const paneCovered = covered || fileCovers || artifactsOn;
   showingRef.current = !paneCovered;
@@ -1663,10 +1661,10 @@ export function ThreadPane({ coordinatorChat = false, showSubagents, fileHost, f
   useEffect(() => {
     if (paneCovered) coverVoice(voice.session);
   }, [paneCovered, voice.session]);
-  useEffect(() => {
-    screenRef.current?.({ threadId: thread.thread_id, covered: paneCovered });
-  }, [thread.thread_id, paneCovered]);
-  useEffect(() => () => screenRef.current?.(null), []);
+  const reportArrivals = useScreenReport({
+    threadId: thread.thread_id, covered: paneCovered, messagesHidden: questionsOnly.on, onChange: onScreenChange,
+    body: () => bodyRef.current, articleOf, atEnd: () => stillAtEnd(bodyRef.current, endRef.current),
+  });
 
   // The Artifacts view: opening it moves focus to its heading, leaving it returns focus to the Artifacts
   // button (the messages keep the scroll they had: keptScroll.ts). Only on a change in this
@@ -1857,6 +1855,7 @@ export function ThreadPane({ coordinatorChat = false, showSubagents, fileHost, f
     const added = thread.messages.filter((m) => m.author.kind === 'agent' && !before.ids.has(m.id));
     if (added.length === 0) return;
     const first = added[0]!;
+    reportArrivals(added, atEndBefore);
     // Its questions come in records of their own, which can be drawn after it: its text says at once that it asks.
     const asks = added.some((m) => (m.questions ? m.questions.some((q) => q.state === 'open') : parseInboxQuestionBlocks(m.body).length > 0));
     announce(

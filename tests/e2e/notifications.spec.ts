@@ -14,8 +14,8 @@
  * reads as the recorded title, body and tag.
  *
  * The rules (approval "inbox-notify-every-thread"): every new thread an agent
- * starts notifies, the tab in front or not; a new question notifies unless it
- * is in the thread open on screen; plain news in a thread never does.
+ * starts notifies, the tab in front or not; a new question notifies unless the
+ * person sees it arrive in the open thread; plain news in a thread never does.
  *
  * Build the binary first (see inbox.spec.ts), then `bun run test:e2e:inbox`.
  * PNGs of the proved states land in .local/proof/notifications/.
@@ -502,11 +502,13 @@ test('in front: every new thread notifies, a question in the thread open on scre
   await pageSaw(news.thread_id);
   await shot('6.3-focused-new-thread');
 
-  // Open Codex's thread: a new question in it, on screen, raises nothing.
+  // Open Codex's thread: a new question the person sees arrive raises nothing.
   await page.evaluate((id) => {
     location.hash = `thread=${id}`;
   }, sent.thread_id);
   await expect(page.locator('section.ib-pane')).toContainText('Ship the install page?');
+  await page.mouse.move(700, 300);
+  await page.mouse.move(720, 320);
   const opened = (await calls()).length;
   const again = await codex.send({ project_path: world.docs, body: question('And publish the changelog with it?'), reply_to: sent.message_id });
   expect(again.thread_id).toBe(sent.thread_id);
