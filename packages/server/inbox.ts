@@ -360,7 +360,7 @@ import { dropCoordinatorFiles, keepCoordinatorFiles } from "./inbox-coordinator-
 import { inboxBodyForAgent, inboxDiskFullError, readInboxUpload, removeInboxAttachmentFiles, removeInboxUploads } from "@plannotator/shared/inbox/uploads";
 import { commentedFiles, replyAttachments } from "./inbox-reply-files";
 import { createInboxSessionsOff, inboxOffHold } from "./inbox-sessions-off";
-import { inboxModClaimState } from "./inbox-stuck-delivery";
+import { inboxModClaimState, inboxNoteHolder } from "./inbox-stuck-delivery";
 import { createInboxLiveSessions, takesOver, thereInThread } from "./inbox-sessions";
 import { inboxUndeliverableNotes } from "./inbox-undeliverable";
 import { parseInboxContinues } from "./inbox-continuations";
@@ -6817,6 +6817,7 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
     // `handed: false`: nobody could be told (an older app there), so the plugin says Delivered now.
     if (body.type === INBOX_BRIDGE_INTO_TURN_EVENT && typeof body.id === "string") {
       live.steerDone(session);
+      inboxNoteHolder(store.dir, body.id, session, body.pid);
       const item = store.message(body.id);
       if (item) store.handover.hand(item, acting, host);
       // Asked again by the plugin until the first try to reach that computer ended (this Inbox just started).
@@ -7657,11 +7658,14 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
       if (said?.stuck !== stuck) {
         const key = `far-stuck:${far.reply_id}:${session}:${Date.now()}`;
         if (machines.holdWrite(far.machine, FAR_DELIVERED_ROUTE, { idempotency_key: key, message_id: far.reply_id, session, stuck }, far.thread_id, 0)) farSaid.set(one, { stuck, key });
-        else if (!stuck && !machines.linkedIds().includes(far.machine)) farWakes.goesOn(far, true);
+        else if (!stuck && !machines.linkedIds().includes(far.machine)) farWakes.goesOn(far, !far.stuck_told);
         continue;
       }
-      if (stuck) continue;
       const entry = machines.heldWrite(said.key);
+      if (stuck) {
+        if (!far.stuck_told && entry?.state === "delivered" && (entry.answer as { stuck?: unknown } | null)?.stuck === true) farWakes.recordStuck(far, true);
+        continue;
+      }
       if (entry?.state === "queued" || entry?.state === "sending") continue;
       farSaid.delete(one);
       const answer = entry?.answer as { stuck?: unknown; theirs?: unknown; code?: unknown } | null | undefined;
