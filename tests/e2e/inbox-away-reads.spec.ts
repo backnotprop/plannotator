@@ -2,6 +2,7 @@
  * A linked computer that is away. What regresses: the open thread's repeated reads take the browser's six connections
  * and hold each for 15 s, so a Save waits in the browser for minutes; or, once it is back, they never start again.
  */
+import type { Request } from '@playwright/test';
 import { expect, test } from './inbox-test';
 import { SimAgent, scratchProject } from '../../scripts/inbox-sim';
 import { writeFileSync } from 'node:fs';
@@ -32,7 +33,11 @@ test('the reads an open thread repeats wait for its computer, and start again on
   const sent = (await claude.send({ project_path: project, subject: 'The checkout', body: 'Please look.', attachments: ['worker.ts'] })) as unknown as { thread_id: string; message_id: string; attachments: { id: string }[] };
   await press(laptop, '/api/inbox/later', { kind: 'reply', message_id: sent.message_id, request: { words: 'Merge it tomorrow.', questions: [] }, send_at: new Date(Date.now() + 86_400_000).toISOString(), idempotency_key: 'later-1' });
   const asked: { what: string; at: number }[] = [];
+  const open = new Map<Request, string>();
+  page.on('requestfinished', (r) => void open.delete(r));
+  page.on('requestfailed', (r) => void open.delete(r));
   page.on('request', (r) => {
+    if (/\/m\/ibx_/.test(r.url())) open.set(r, new URL(r.url()).pathname);
     const what = /\/m\/ibx_\w+\/(?:threads\/[^/]+\/)?(sessions|taggable|later)(\?|$)/.exec(r.url())?.[1];
     if (what) asked.push({ what, at: Date.now() });
   });
@@ -48,8 +53,8 @@ test('the reads an open thread repeats wait for its computer, and start again on
     // The window hears it a moment later.
     await page.waitForTimeout(1_000);
     const from = Date.now();
-    // Those sent before it was known to be away end by themselves within 15 s.
-    await page.waitForTimeout(16_000);
+    // Those sent before it was known to be away end by themselves, 15 s after they got a connection.
+    await expect.poll(() => [...open.values()].filter((path) => /(sessions|taggable|later|subagents)$/.test(path)), { timeout: 45_000 }).toEqual([]);
     const waits = await page.evaluate(async () => {
       const all: number[] = [];
       for (let i = 0; i < 24; i++) {
@@ -61,7 +66,7 @@ test('the reads an open thread repeats wait for its computer, and start again on
       return all.map(Math.round);
     });
     expect(asked.filter((one) => one.at >= from)).toEqual([]);
-    expect(waits.filter((ms) => ms > 1_000), JSON.stringify(waits)).toEqual([]);
+    expect(waits.filter((ms) => ms > 1_000), JSON.stringify({ waits, open: [...open.values()] })).toEqual([]);
     await expect(waiting).toContainText('Merge it tomorrow.');
   } finally {
     await signal('SIGCONT');
