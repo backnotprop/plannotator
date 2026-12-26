@@ -396,6 +396,19 @@ describe("thread ids: a linked machine never takes over this machine's", () => {
     expect(isKnownLocal(LOCAL)).toBe(true);
   });
 
+  test("a linked machine's chat opened cold with only its newest messages stays that machine's, and the list can't claim it here", async () => {
+    const message = 'msg_01KREMOTE0000000000000003';
+    const asked = await withFetch(() => {
+      const response = json({ thread: { thread_id: REMOTE, messages: [{ id: message, body: 'Ready' }] }, cursor: 1 });
+      response.headers.set('X-Plannotator-Thread-Owner', MAC);
+      return response;
+    }, () => inboxApi.thread(REMOTE, undefined, undefined, { newest: 24 }));
+    expect(asked).toEqual([`/api/inbox/threads/${REMOTE}?machines=1&newest=24`]);
+    expect(machineOf(REMOTE)).toBe(MAC);
+    expect(machineOf(message)).toBe(MAC);
+    expect(isKnownLocal(message)).toBe(false);
+  });
+
   test('a linked chat and its workers still open there when their agents arrive outside the sidebar group', async () => {
     const archived = 'msg_01KARCHIVED00000000000001';
     const held = 'msg_01KHELD000000000000000001';
