@@ -133,8 +133,8 @@ function registry(w: World): { pid: number; port: number; url: string; token: st
   return JSON.parse(readFileSync(join(w.dataDir, 'inbox', 'inbox.json'), 'utf8'))
 }
 
-async function open(w: World, sessionId: string): Promise<ClaudeSession> {
-  const session = await ClaudeSession.start({ env: w.env, cwd: w.project, store: w.store, sessionId, dataDir: w.dataDir })
+async function open(w: World, sessionId: string, t3Thread?: string): Promise<ClaudeSession> {
+  const session = await ClaudeSession.start({ env: w.env, cwd: w.project, store: w.store, sessionId, dataDir: w.dataDir, ...(t3Thread ? { t3Thread } : {}) })
   sessions.push(session)
   return session
 }
@@ -1129,6 +1129,27 @@ describe('Claude Code ↔ Plannotator Inbox (real Inbox, real processes)', () =>
       expect(!!(await delivery())).toBe(!left)
     }, 180_000)
   }
+
+  test('Claude Code is killed in a T3 Code thread before it reads a Send now: the process that resumes the thread runs it once', async () => {
+    const T3 = '7f0c1c52-6f0e-4a35-9d0b-0b7c2f1f7a11'
+    const w = world('13-killed-in-t3')
+    startInbox(w)
+    const session = await open(w, 'session-in-t3', T3)
+    const asked = await send(session, w, QUESTION)
+    await session.startTurn('Refactor the handler.')
+    const replyId = await personSends(w, asked.message_id, 'Use tea.')
+    await busyKnown(w, asked.thread_id, T3)
+    await pressSendNow(w, replyId)
+    const claim = join(w.dataDir, 'claude-code-mod', T3, 'inbox', 'claims', replyId)
+    await waitFor('in the turn', () => session.host.appended[0] && existsSync(join(claim, 'in_turn')))
+    await waitFor('handed over', async () => ((await (await fetch(`http://127.0.0.1:${registry(w).port}/api/inbox/threads/${asked.thread_id}/sessions?asker=${T3}`)).json()) as { asker: { connection?: { handed?: string[] } } }).asker.connection?.handed?.includes(replyId))
+    session.kill()
+    writeFileSync(join(claim, 'in_turn'), `${Bun.spawnSync(['true']).pid}\n`)
+    const resumed = await open(w, 'session-in-t3', T3)
+    await waitFor('Delivered', async () => (await thread(w, asked.thread_id)).messages.find((m) => m.id === replyId)?.delivery, 40_000)
+    await Bun.sleep(3_000)
+    expect(resumed.turns.filter((turn) => turn.text.includes(replyId) && turn.text.includes('Use tea.'))).toHaveLength(1)
+  }, 180_000)
 
   test("two Send nows before Claude's next step: the second goes in whole after the first, never its words beside the first one's note", async () => {
     const w = world('13-own-words-twice')

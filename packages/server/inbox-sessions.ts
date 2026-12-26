@@ -886,8 +886,8 @@ export function createInboxLiveSessions(options: {
       const fresh = !sessions.has(session);
       sessions.set(session, entry);
       trackWaitsOf(session, entry, at);
-      // What it had in its turn before this Inbox started is handed over still.
-      if (fresh) for (const { message, as } of pendingOf(session, { tags: true })) if (heldInTurn(session, message.id)) store.handover.hand(message, as, host);
+      // As at this Inbox's start, for the sessions its conversation continues.
+      if (fresh) handedBefore(session, pendingOf(session, { tags: true }));
     } catch (error) {
       // The poll never gets the call below, so its hold goes now (#4208): kept, the session read as live until a restart.
       entry.holding = Math.max(0, entry.holding - 1);
@@ -1200,6 +1200,11 @@ export function createInboxLiveSessions(options: {
     inboxClaimAbandoned(store.dir, itemId, session, { there: askerLive(session), polls: standInOf(session) !== null, startedAt: sessions.get(session)?.wakeStartedAt ?? null }, now());
   /** Whether `session`'s Claude Code has item `itemId` in its turn: it runs it, though it may be too quiet to count as there. */
   const heldInTurn = (session: string, itemId: string): boolean => inboxHeldInTurn(store.dir, itemId, session);
+  /** What `session`'s Claude Code had in its turn before this Inbox started is handed over still. */
+  const handedBefore = (session: string, items: readonly { message: InboxMessage; as: string }[]): void => {
+    for (const { message, as } of items) if (heldInTurn(session, message.id)) store.handover.hand(message, as, "claude-code");
+  };
+  for (const [session, list] of store.pendingRepliesFor("all", { tags: true })) handedBefore(session, list.map((message) => ({ message, as: session })));
   /**
    * Whether Claude Code took item `itemId` for `session` and never ran it: Try again sends it there again. Its
    * conversation may have gone on under other ids: the claim of the session that answers for it now decides, else the

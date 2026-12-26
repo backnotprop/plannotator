@@ -35,7 +35,8 @@ function world() {
   // The Inbox's clock: `later(ms)` moves it on, so a session that stops polling reads as gone.
   let offset = 0;
   const later = (ms: number) => void (offset += ms);
-  const live = createInboxLiveSessions({ store, serverSession: SERVER, resolveRoot: async (path) => path, now: () => Date.now() + offset });
+  const liveOf = (of: InboxStore) => createInboxLiveSessions({ store: of, serverSession: SERVER, resolveRoot: async (path) => path, now: () => Date.now() + offset });
+  const live = liveOf(store);
   // The rows read the sessions as the server wires them (inbox.ts `setDeliveryPresence`).
   store.setDeliveryPresence({ connection: live.deliveryConnectionOf, askerLive: live.askerLive, hostOf: live.hostOf, stuck: live.stuck, noTurn: live.noTurn });
   const compose = createInboxCompose({
@@ -64,9 +65,9 @@ function world() {
     }
   };
   /** The thread window's read of the session a reply waits on (`?asker=`). */
-  const asker = async (threadId: string, session: string) => {
+  const asker = async (threadId: string, session: string, from = live) => {
     const path = `/api/inbox/threads/${threadId}/sessions`;
-    const response = await live.route(new Request(`http://127.0.0.1${path}?asker=${session}`), path);
+    const response = await from.route(new Request(`http://127.0.0.1${path}?asker=${session}`), path);
     return ((await response!.json()) as { asker: { live: boolean; stuck?: string[]; no_turn?: string[]; connection: { handed?: string[] } | null } }).asker;
   };
   /** A Pi wake's claim on a reply (`InboxWake`): named for the session, or an older version's by the reply id alone. */
@@ -108,7 +109,7 @@ function world() {
     wake.start();
     return { wake, delivering: () => delivering };
   };
-  return { store, project, live, later, poll, move, asker, piClaim, modClaim, sendTo, reading, piWake };
+  return { store, project, live, liveOf, later, poll, move, asker, piClaim, modClaim, sendTo, reading, piWake };
 }
 
 const PI_A = { host: "pi", session: "ses-a" };
@@ -259,6 +260,8 @@ describe("a reply its session's wake took and never delivered", () => {
     const w = world();
     const sent = w.sendTo(CC, "cc-in-turn");
     const claim = w.modClaim(sent.id, "ses-cc", { by: "instance-1", alive: String(Date.now()), in_turn: `${process.pid}\n` });
+    // Before its first poll there, which a stopped one never makes.
+    expect((await w.asker(sent.thread_id, "ses-cc", w.liveOf(InboxStore.open(w.store.dir)))).connection?.handed).toEqual([sent.id]);
     await w.poll("ses-cc", "claude-code", Date.now());
     expect((await w.asker(sent.thread_id, "ses-cc")).connection?.handed).toEqual([sent.id]);
     w.later(100_000);

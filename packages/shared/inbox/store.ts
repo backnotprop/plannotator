@@ -11824,17 +11824,18 @@ export class InboxStore {
    * `pendingReplies` for many sessions in one pass over possible deliveries (the
    * Codex wake, which delivers for every Codex thread itself): each session
    * that has something waiting, with its items oldest first. A person's item
-   * is looked at only for its owner and the sessions it tags.
+   * is looked at only for its owner and the sessions it tags. `all`: every session something waits for.
    */
-  pendingRepliesFor(sessions: ReadonlySet<string>, options: { tags?: boolean } = {}): Map<string, InboxMessage[]> {
+  pendingRepliesFor(sessions: ReadonlySet<string> | "all", options: { tags?: boolean } = {}): Map<string, InboxMessage[]> {
     const found = new Map<string, { message: InboxMessage; seq: number }[]>();
-    if (sessions.size === 0) return new Map();
+    if (sessions !== "all" && sessions.size === 0) return new Map();
+    const asked = (session: string) => sessions === "all" || sessions.has(session);
     const checkTags = options.tags !== false;
     this.inSwarmPass(() => {
       for (const message of this.deliveryCandidates.values()) {
         if (!isPersonAuthor(message.author) && !this.isGhostSay(message)) continue;
         const owner = message.to ? message.to.session : this.askedSession(message);
-        if (owner && sessions.has(owner) && this.pendingFor(message, owner, options)) {
+        if (owner && asked(owner) && this.pendingFor(message, owner, options)) {
           const list = found.get(owner) ?? found.set(owner, []).get(owner)!;
           list.push({ message, seq: this.messageSeq.get(message.id) ?? 0 });
         }
@@ -11843,7 +11844,7 @@ export class InboxStore {
           let seen: Set<string> | null = null;
           for (const tag of tags) {
             const session = tag.session;
-            if (session === owner || !sessions.has(session)) continue;
+            if (session === owner || !asked(session)) continue;
             if (tags.length > 1) {
               seen ??= new Set();
               if (seen.has(session)) continue;
