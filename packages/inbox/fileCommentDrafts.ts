@@ -16,7 +16,7 @@
 import { createContext, useContext, useLayoutEffect, useRef, useState } from 'react';
 import type { Annotation, ImageAttachment } from '@plannotator/ui/types';
 import { onTakenOver, readKept, writeKept } from './tabKept';
-import { hasDraft, joinWords, type StoredCommentDraft } from '@plannotator/ui/utils/commentDraftStore';
+import { hasDraft, joinDrafts, joinWords, type StoredCommentDraft } from '@plannotator/ui/utils/commentDraftStore';
 import type { NaturalBox } from '@plannotator/ui/components/ImageZoomStage';
 import { readInboxVideoMark, type InboxAttachmentState, type InboxUpload, type InboxVideoMark } from '@plannotator/core/inbox-types';
 
@@ -60,7 +60,7 @@ function isDraft(one: unknown): one is FileCommentDraft {
 
 /** Read once: whoever asks again gets the same objects, by which the pane knows a draft its row took. */
 function waitingFor(key: string): FileCommentDraft[] {
-  const kept = drafts.get(key) ?? stored(key);
+  const kept = drafts.get(key) ?? onePerSpot(stored(key));
   if (kept.length > 0) drafts.set(key, kept);
   return kept;
 }
@@ -101,7 +101,42 @@ export function takeFileDrafts(key: string): FileCommentDraft[] {
   return kept;
 }
 
-const writtenOn = (kept: readonly FileCommentDraft[], sha: string | undefined) => (sha ? kept.map((one) => (one.sha ? one : { ...one, sha })) : kept);
+const writtenOn = (kept: readonly FileCommentDraft[], sha: string | undefined) => onePerSpot(sha ? kept.map((one) => (one.sha ? one : { ...one, sha })) : kept);
+
+/** Whether two drafts are one box's: on the same thing (or edits of the same comment), in the same version. */
+function sameSpot(a: FileCommentDraft, b: FileCommentDraft): boolean {
+  if (a.sha && b.sha && a.sha !== b.sha) return false;
+  if (a.kind === 'edit') return b.kind === 'edit' && a.id === b.id;
+  if (a.kind !== 'comment' || b.kind !== 'comment') return false;
+  if (a.box && b.box) return a.box === b.box;
+  return !a.annotation.imageRegion && !b.annotation.imageRegion && anchorKeyOf(a.annotation) === anchorKeyOf(b.annotation);
+}
+
+function joined(first: FileCommentDraft, then: FileCommentDraft): FileCommentDraft {
+  if (first.kind === 'edit' && then.kind === 'edit') return { ...first, text: joinWords(first.text, then.text) };
+  if (first.kind !== 'comment' || then.kind !== 'comment') return first;
+  const mentions = [...new Set([...(first.annotation.mentions ?? []), ...(then.annotation.mentions ?? [])])];
+  const files = [...(first.files ?? []), ...(then.files ?? [])];
+  const late = [...(first.late ?? []), ...(then.late ?? [])];
+  return {
+    ...first,
+    annotation: { ...first.annotation, ...joinDrafts(wordsOf(first.annotation), wordsOf(then.annotation)), ...(mentions.length > 0 ? { mentions } : {}) },
+    box: first.box ?? then.box,
+    ...(files.length > 0 ? { files } : {}),
+    ...(late.length > 0 ? { late } : {}),
+  };
+}
+
+/** One box opens on a thing, and saving it uses up what it shows: the words several tabs left there are one draft. */
+function onePerSpot(kept: readonly FileCommentDraft[]): FileCommentDraft[] {
+  const one: FileCommentDraft[] = [];
+  for (const draft of kept) {
+    const at = one.findIndex((other) => sameSpot(other, draft));
+    if (at < 0) one.push(draft);
+    else one[at] = joined(one[at]!, draft);
+  }
+  return one;
+}
 
 /** What the file held as it closed, in place of what waited before (nothing typed: nothing waits). `sha`: the bytes it showed. */
 export function keepFileDrafts(key: string, held: readonly FileCommentDraft[], sha?: string): void {
@@ -226,7 +261,7 @@ onTakenOver(STORED, (name, text) => {
   if (open.has(key)) return false;
   const own = waitingFor(key);
   const has = new Set(own.map((one) => JSON.stringify(one)));
-  const theirs = readDrafts(() => text).filter((one) => !has.has(JSON.stringify(one)) && !own.some((mine) => mine.kind === 'comment' && mine.box && isSpent(one, mine.box, [wordsOf(mine.annotation)])));
+  const theirs = readDrafts(() => text).filter((one) => !has.has(JSON.stringify(one)));
   if (own.length === 0) writeKept(name, text);
   else if (theirs.length > 0) keepFileDrafts(key, [...own, ...theirs]);
   return true;

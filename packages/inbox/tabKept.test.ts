@@ -117,6 +117,21 @@ test.skipIf(!hasDom)("words sent or thrown away go from a closed tab's copies of
   expect(JSON.parse(files)[0].annotation.text).toBe('theirs!');
 });
 
+test.skipIf(!hasDom)("what two tabs left on one thing is one draft with both's words, once; on another thing, or another version, its own", async () => {
+  keepFileDrafts(FILE, [comment('Second tab\n\nshared'), comment('elsewhere', `${SPOT} two`), { kind: 'edit', id: 'saved', text: 'their edit' }], 'sha');
+  newTab(true);
+  keepFileDrafts(FILE, [comment('First tab more\n\nshared'), { kind: 'edit', id: 'saved', text: 'my edit' }], 'sha');
+  await takeClosedTabs();
+  await takeClosedTabs();
+  const texts = () => peekFileDrafts(FILE).map((one) => (one.kind === 'comment' ? one.annotation.text : one.kind === 'edit' ? one.text : ''));
+  const both = ['First tab more\n\nshared\n\nSecond tab', 'my edit\n\ntheir edit', 'elsewhere'];
+  expect(texts()).toEqual(both);
+  keepFileDrafts(FILE, [...peekFileDrafts(FILE), comment('Second tab')], 'sha');
+  expect(texts()).toEqual(both);
+  keepFileDrafts(FILE, [...peekFileDrafts(FILE), { ...comment('older'), sha: 'other' }], 'sha');
+  expect(texts()).toEqual([...both, 'older']);
+});
+
 test.skipIf(!hasDom)("an open tab's copies stay its own when the same words are sent in another", async () => {
   keepFileDrafts(FILE, [comment('theirs')], 'sha');
   newTab(false);

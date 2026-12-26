@@ -417,6 +417,46 @@ for (const where of ['its own computer', 'a linked computer'] as const) {
   }
 }
 
+for (const where of ['its own computer', 'a linked computer'] as const) {
+  for (const name of [...TYPES, 'flow.mmd'] as const) {
+    test(`${where}, ${name}: words begun on one thing in two tabs are both in its box after one is closed and the other reloaded, and gone once cleared or sent`, async ({ browser }) => {
+      const at = await thread(browser, where === 'its own computer' ? laptop : studio, { attachments: [name] });
+      const { page, url, sent } = at;
+      await open(at, name);
+      for (const end of ['cleared', 'sent'] as const) {
+        const other = await page.context().newPage();
+        await other.goto(url(name));
+        await drawn(other, name);
+        await write(page, name, 'First tab');
+        await write(other, name, 'Second tab');
+        await other.goto('about:blank');
+        await other.close();
+        await box(page, name).fill('First tab more');
+        await page.reload();
+        await drawn(page, name);
+        await expect(box(page, name)).toHaveValue(/First tab more/);
+        await expect(box(page, name)).toHaveValue(/Second tab/);
+        if (end === 'cleared') {
+          await box(page, name).fill('');
+          await box(page, name).press('Escape');
+        } else await box(page, name).press('ControlOrMeta+Enter');
+        await expect(box(page, name)).toHaveCount(0);
+        await page.waitForTimeout(1_500);
+        await page.reload();
+        await drawn(page, name);
+        await page.waitForTimeout(1_500);
+        await expect(box(page, name), end).toHaveCount(0);
+        expect([await copies(page, 'First tab'), await copies(page, 'Second tab')], end).toEqual([0, 0]);
+      }
+      const saved = (await read<{ annotations?: { annotation: { text?: string } }[] }>(laptop, `/api/inbox/threads/${sent.thread_id}/attachments`)).annotations ?? [];
+      expect(saved).toHaveLength(1);
+      expect(saved[0]!.annotation.text).toContain('First tab more');
+      expect(saved[0]!.annotation.text).toContain('Second tab');
+      await page.context().close();
+    });
+  }
+}
+
 for (const name of TYPES) {
   test(`${name}: a tab the phone ends keeps its words beside a closed tab's on the same thing`, async ({ browser }) => {
     const at = await thread(browser, laptop, { attachments: [name] });

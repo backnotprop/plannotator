@@ -142,14 +142,22 @@ const diagramMemory = new Map<string, string>();
 /** `CommentPopover`'s drafts, by `draftKey`. */
 export const commentBoxDrafts: DraftBin<StoredCommentDraft> = draftBin('comment', popoverMemory, (draft) => draft, (draft) => draft);
 
-/** Whether `all` has `part` as whole paragraphs. */
-const hasWords = (all: string, part: string): boolean => `\n\n${all.trim()}\n\n`.includes(`\n\n${part.trim()}\n\n`);
+const paragraphs = (text: string): string[] => (text.trim() === '' ? [] : text.trim().split('\n\n'));
+/** The paragraphs of `part` that `all` has not, letter for letter. */
+const missingFrom = (all: string, part: string): string[] => {
+  const has = new Set(paragraphs(all));
+  return paragraphs(part).filter((one) => !has.has(one));
+};
+const hasWords = (all: string, part: string): boolean => missingFrom(all, part).length === 0;
 
-/** The words of two boxes in one, an empty line between; those one has already are not repeated. */
-export const joinWords = (first: string, then: string): string =>
-  then.trim() === '' || (first.trim() !== '' && hasWords(first, then)) ? first : first.trim() === '' || hasWords(then, first) ? then : `${first}\n\n${then}`;
+/** The words of two boxes in one, an empty line between; a paragraph one has already is not repeated. */
+export const joinWords = (first: string, then: string): string => {
+  const more = missingFrom(first, then);
+  if (more.length === 0) return first;
+  return hasWords(then, first) ? then : `${first}\n\n${more.join('\n\n')}`;
+};
 
-const joinDrafts = (first: StoredCommentDraft | undefined, then: StoredCommentDraft | undefined): StoredCommentDraft => {
+export const joinDrafts = (first: StoredCommentDraft | undefined, then: StoredCommentDraft | undefined): StoredCommentDraft => {
   const images = first?.images ?? [];
   return {
     text: joinWords(first?.text ?? '', then?.text ?? ''),
