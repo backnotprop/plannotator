@@ -35,7 +35,7 @@ const TABLE = `| Delivery | State | Owner | Checks | Last change | File |\n|---|
 
 const MESSAGES: [string, string][] = [
   ['prose', `# The fix for \`${PATH}\`\n\nIt failed with ${WORD} and the log is at ${URL_LONG}.\n\n## ${WORD}\n\nThe branch is \`${AGENTS.branch}\` in \`harbor-payments-reconciliation-service\`, see [${PATH}](${URL_LONG}).`],
-  ['lists', `1. Open \`${PATH}\`\n   - Nested: \`${PATH}\`\n     - Deeper: ${WORD}\n       - Deepest: ${URL_LONG}\n2. **${WORD}**\n\n- [ ] Read \`${PATH}\`\n- [x] ${WORD}\n- [ ] ${URL_LONG}`],
+  ['lists', `1. Open \`${PATH}\`\n   - Nested: \`${PATH}\`\n     - Deeper: ${WORD}\n       - Deepest: ${URL_LONG}\n2. **${WORD}**\n\n- [ ] Read \`${PATH}\`\n- [x] ${WORD}\n- [ ] ${URL_LONG}\n\n- ${`${WORD}_`.repeat(4)}\n\n> - ${`${WORD}_`.repeat(4)}`],
   ['table and code', `${TABLE}\n\n\`\`\`ts\n${CODE}\n\`\`\`\n\n- In a list:\n\n  \`\`\`bash\n  ${CODE}\n  \`\`\`\n\n\`\`\`\n${'x'.repeat(240)}\n\`\`\``],
   ['quotes and notes', `> ${URL_LONG}\n>\n> > ${WORD} in \`${PATH}\`\n\n> [!NOTE]\n> ${WORD} \`${PATH}\`\n\n> [!WARNING]\n> ${URL_LONG}\n\n:::note\n${WORD} \`${PATH}\`\n:::\n\n---\n\nTerm with a footnote ${WORD}. $$E = \\sum_{i=1}^{n} a_i x_i + b_i y_i + c_i z_i + d_i w_i + e_i v_i + f_i u_i + g_i t_i$$`],
   ['pictures', `![The deliveries dashboard after the retry queue was turned on](${FILES.png})\n\nand\n\n![${WORD}](${FILES.png})`],
