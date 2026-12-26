@@ -274,6 +274,7 @@
   "inbox-question-before-after.spec.ts": 8,
   "inbox-question-enlarge.spec.ts": 23,
   "inbox-question-groups.spec.ts": 7,
+  "inbox-question-in-front.spec.ts": 240,
   "inbox-question-paste.spec.ts": 3,
   "inbox-question-scenarios.spec.ts": 7,
   "inbox-question-skip-now.spec.ts": 3,
