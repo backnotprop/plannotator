@@ -93,6 +93,8 @@ export interface FakeAgyLaunchState {
   modes?: { currentModeId: string; availableModes: { id: string; name: string }[] };
   /** `initialize` advertises `session/close`, which is then never answered. */
   closeHangs?: boolean;
+  /** It copies a conversation saved under its `--gemini-dir` (`session/fork`, agy 1.6). */
+  forks?: boolean;
   /** Before the reply, ask the client for these files (`fs/read_text_file`), one at a time, each logged with its answer. */
   readFiles?: string[];
   /** The `start` event records agy's whole environment, not only the names above. */
@@ -250,7 +252,7 @@ function handle(msg) {
       if (now.hangInitialize) return;
       const info = { name: "Antigravity ACP Server" };
       if (now.version !== null) info.version = now.version || "1.6.0";
-      const more = { ...(now.closeHangs ? { close: {} } : {}), ...(now.takesFolders ? { additionalDirectories: {} } : {}) };
+      const more = { ...(now.closeHangs ? { close: {} } : {}), ...(now.takesFolders ? { additionalDirectories: {} } : {}), ...(now.forks ? { fork: {} } : {}) };
       const caps = Object.keys(more).length > 0 ? { loadSession: true, sessionCapabilities: more } : { loadSession: true };
       return reply({ protocolVersion: 1, agentCapabilities: caps, authMethods: [], agentInfo: info });
     }
@@ -269,6 +271,14 @@ function handle(msg) {
       configNow = now.configOptions || null;
       modeNow = now.modes ? now.modes.currentModeId : null;
       return reply({ sessionId: session, ...(configNow ? { configOptions: configNow } : {}), ...(now.modes ? { modes: now.modes } : {}) });
+    case "session/fork": {
+      const flag = (name) => args[args.indexOf(name) + 1];
+      const saved = path.join(process.env.HOME, flag("--gemini-dir"), flag("--app-data-dir"), "conversations", p.sessionId + ".db");
+      if (!fs.existsSync(saved)) return fail("conversation not found");
+      session = hex(8) + "-" + hex(4) + "-" + hex(4) + "-" + hex(4) + "-" + hex(12);
+      configNow = now.configOptions || null;
+      return reply({ sessionId: session, ...(configNow ? { configOptions: configNow } : {}) });
+    }
     case "session/set_config_option": {
       configNow = (configNow || []).map((o) => (o.id === p.configId ? { ...o, currentValue: p.value } : o));
       return reply({ configOptions: configNow });

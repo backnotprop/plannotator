@@ -386,6 +386,8 @@ import { createInboxAntigravityWake, type InboxAntigravityWake } from "./inbox-a
 import { antigravityHandoverAdmit, createAntigravityHandovers } from "./inbox-antigravity-handovers";
 import { antigravityOpenAdmit, createAntigravityOpen } from "./inbox-antigravity-open";
 import { INBOX_ANTIGRAVITY_LINKS_FOLDER, INBOX_ANTIGRAVITY_STEPS_FOLDER, isAntigravityConversationId } from "@plannotator/core/inbox-types";
+import { createAntigravitySide } from "./inbox-antigravity-side";
+import { readInboxAsk } from "@plannotator/shared/inbox/ask";
 import { createAntigravityNames } from "./inbox-antigravity-title";
 import { CloudAgentError, createInboxCloudAgents, hasCloudWake } from "./inbox-cloud-agents";
 import { createInboxOwnStarts, readInboxStarts } from "./inbox-own-start";
@@ -9567,6 +9569,17 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
   const takeBack = createInboxTakeBack({ store, first: (message) => standIns.beforeTakeBack(message), serverSession, readBody: (req) => readBody(req), json });
   // The saved line's Resume: a reply saved for an ended session brings that same session back (inbox-resume-saved.ts).
   const resumeSaved = createInboxResumeSaved({ store, launch, live, resolveProject, serverSession, readBody: (req) => readBody(req), json });
+  // A started session's launch by its Inbox id. Asked for every row of a list: gone over again only when a launch changed.
+  let antigravityLaunchBy = { at: -1, by: new Map<string, InboxLaunchRecord>() };
+  const antigravityLaunchOf = (session: string): InboxLaunchRecord | undefined => {
+    if (antigravityLaunchBy.at !== store.launchesVersion()) antigravityLaunchBy = { at: store.launchesVersion(), by: new Map(antigravityLaunches().flatMap((m) => (m.to ? [[m.to.session, m.launch!] as const] : []))) };
+    return antigravityLaunchBy.by.get(session);
+  };
+  const antigravitySide = createAntigravitySide({
+    dir: store.dir,
+    environment: agentEnvironment,
+    conversationOf: (session) => antigravityLaunchOf(session)?.session_ref ?? session,
+  });
   // Ask AI: the conversation a thread keeps with its agent (packages/server/inbox-ask.ts).
   const ask = createInboxAsk({
     store,
@@ -9582,6 +9595,16 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
     askerOf: (session, host) => live.askerOf(session, host),
     ended: (session) => store.hasWakingMessage(session) && !live.askerLive(session),
     connected: (session) => live.connectionOf(session) !== null,
+    side: {
+      answers: antigravitySide.answers,
+      bridge: (session, turn) =>
+        antigravitySide.bridge(session, () => {
+          const { threadId, turnId } = turn();
+          const turns = readInboxAsk(store.dir, threadId)?.turns ?? [];
+          const at = turns.findIndex((one) => one.id === turnId);
+          return { folder: antigravityLaunchOf(session)?.folder ?? store.thread(threadId)!.project.root, earlier: turns.slice(0, at < 0 ? turns.length : at).filter((one) => one.host === INBOX_ANTIGRAVITY_HOST) };
+        }),
+    },
     // A linked machine's window, through the door (mark `side-chat`): the person's own window there.
     linkedWindow: (req) => ((door) => door?.platform === MACHINE_PLATFORM && door.window)(fromDeviceDoor.get(req)),
     ...(options.askTimes ? { times: options.askTimes } : {}),
@@ -13971,6 +13994,7 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
     // An answer in progress is saved. Open clients lose the connection (the force below cuts their
     // `closing` short); one that polls the next Inbox gets a 404, and stops.
     ask.stop();
+    antigravitySide.stop();
     // No judgment written after stop, and no agent left running.
     pullRisk.stop();
     pullRiskAuto?.stop();

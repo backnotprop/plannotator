@@ -1,0 +1,281 @@
+/**
+ * The side chat's answers for an Antigravity thread. Antigravity takes one prompt at a time, so the question never goes
+ * into the session: a copy of it is made with the standard `session/fork` of `agy acp`, asked once, and removed. The
+ * session goes on undisturbed, whatever it is doing, and never sees the question (agy's own `/btw` works the same way).
+ *
+ * One way for every kind of session: agy's CLI, the App, the IDE and a session the Inbox started all save a
+ * conversation as `~/.gemini/<product>/conversations/<id>.db`. So a session that has ended answers too.
+ *
+ * - The copy lives in a folder of its own under the Inbox's data folder, with a `.gemini` of its own. The person's
+ *   Antigravity history never shows it, and their hooks, MCP servers and "always allow" rules do not load in it.
+ * - It reads and never changes anything: agy asks before every edit and command there, and the review agent's gate
+ *   (acp-review.ts) answers. This matters: work still running in the session shows as cancelled in the copy, and agy
+ *   was seen to try it again.
+ * - agy's sign-in is the computer's keychain; where agy keeps it in a file (Linux with no keyring), the copy's folder
+ *   links to that file. It is never read here.
+ */
+
+import { Database } from "bun:sqlite";
+import { constants, existsSync, mkdirSync, mkdtempSync, symlinkSync } from "node:fs";
+import { copyFile, rm, stat } from "node:fs/promises";
+import { isAbsolute, join, relative } from "node:path";
+import { processGroupAlive } from "@plannotator/acp-client/client";
+import type { SessionBridge, SessionBridgeAskRequest, SessionBridgeSink } from "@plannotator/ai/session-bridge";
+import { INBOX_ANTIGRAVITY_DATA_DIRS, INBOX_ANTIGRAVITY_HOST, isAntigravityConversationId } from "@plannotator/core/inbox-types";
+import type { InboxAskTurn } from "@plannotator/shared/inbox/ask";
+import { startAcpReview, type AcpReviewEvent, type AcpReviewProcess } from "./acp-review";
+import { agentHomeAllowed, type AgentEnvironment } from "./inbox-agents";
+import { agentInstallFolders, findLaunchCli } from "./inbox-launch-cli-lookup";
+import { launchSpawnEnv } from "./inbox-launch-env";
+
+/** The folder under `inbox/` the copies live in while they answer. */
+export const INBOX_ANTIGRAVITY_SIDE_DIR = "antigravity-side";
+
+/** Where agy keeps its sign-in when it uses a file, in its data folder (agy 1.6.4 on Linux, seen with strace). */
+const SIGN_IN_FILES = ["antigravity-oauth-token", "antigravity-oauth-token-unified-session"] as const;
+/** The copy's data folder, inside its own `.gemini`. */
+const APP_DIR = "app";
+/** Of the earlier questions of the same chat, the most the copy is told. */
+const EARLIER_MAX_CHARS = 24_000;
+/** How long a stopped agy may take to leave before its folder is removed anyway. */
+const LEAVE_MS = 10_000;
+
+export const ANTIGRAVITY_SIDE_NO_AGY = "Antigravity answers a side chat through its agy command, which is not on this computer. Install it, then ask again.";
+export const ANTIGRAVITY_SIDE_TOO_OLD = "This Antigravity is too old for a side chat. Run agy update, then ask again.";
+export const ANTIGRAVITY_SIDE_NOT_SAVED = "Antigravity's saved copy of this conversation is not on this computer.";
+export const ANTIGRAVITY_SIDE_NO_ANSWER = "Antigravity ended without an answer. Ask again.";
+
+/** What the copy is told before the question. */
+export const ANTIGRAVITY_SIDE_NOTE = [
+  "This is a side question from the person. You are a copy of the session, made only to answer it. The session itself goes on with its work and does not see this.",
+  "Anything that shows here as cancelled or interrupted is still running there. Do not continue it, repeat it or check on it.",
+  "Do not change files and do not make a plan. You may read files in the project. Answer the question in your next message.",
+].join("\n");
+
+const goOn = (refused: readonly string[]): string =>
+  `Refused, not run: ${refused.join("; ")}. A side question can only read files. Do not ask for that again. Answer the question now with what you know and can read; if it can't be answered that way, say so.`;
+
+/** The question as the copy gets it: the note, this chat's earlier questions (the session never saw them), the question. */
+export function antigravitySideText(question: string, earlier: readonly Pick<InboxAskTurn, "question" | "answer">[]): string {
+  const told: string[] = [];
+  let left = EARLIER_MAX_CHARS;
+  for (const turn of earlier.toReversed()) {
+    if (!turn.answer) continue;
+    const text = `Question: ${turn.question}\nYour answer: ${turn.answer}`;
+    if (text.length > left) break;
+    left -= text.length;
+    told.unshift(text);
+  }
+  return [ANTIGRAVITY_SIDE_NOTE, ...(told.length ? [`Earlier side questions in this chat:\n\n${told.join("\n\n")}`] : []), question].join("\n\n");
+}
+
+const statOf = (path: string) => stat(path).catch(() => null);
+
+/**
+ * A whole copy of a conversation agy may be writing to. While its write-ahead log is there, an open read keeps agy from
+ * folding the log back, so the file and then the log, copied under it, are one state. With no log the file is at rest,
+ * and is copied again if agy wrote meanwhile.
+ */
+export async function copyConversation(from: string, to: string): Promise<void> {
+  for (let tries = 0; ; tries++) {
+    let held: Database | null = null;
+    const before = await statOf(from);
+    try {
+      if (await statOf(`${from}-wal`)) {
+        try {
+          held = new Database(from, { readonly: true });
+          held.run("BEGIN");
+          held.query("SELECT 1 FROM sqlite_master LIMIT 1").get();
+        } catch {
+          held?.close();
+          held = null;
+        }
+      }
+      await rm(`${to}-wal`, { force: true });
+      await copyFile(from, to, constants.COPYFILE_FICLONE);
+      if (await statOf(`${from}-wal`)) await copyFile(`${from}-wal`, `${to}-wal`, constants.COPYFILE_FICLONE);
+      if (held) return;
+      const after = await statOf(from);
+      if (after?.mtimeMs === before?.mtimeMs && after?.size === before?.size && !(await statOf(`${from}-wal`))?.size) return;
+    } catch (error) {
+      if (tries >= 20) throw error;
+    } finally {
+      held?.close();
+    }
+    if (tries >= 20) throw new Error("Antigravity kept writing to the conversation. Ask again.");
+    await Bun.sleep(50);
+  }
+}
+
+/**
+ * The model the conversation last ran on, as one of the ids agy offers: a fork starts on agy's default. agy saves each
+ * call's own model name (`gemini-4-carbon-ultra-a` for the offered `gemini-4-carbon`); a record that names several
+ * offered ones is a list, not a call.
+ */
+export function conversationModel(db: string, offered: readonly string[]): string | undefined {
+  let open: Database | null = null;
+  try {
+    open = new Database(db);
+    const rows = open.query("SELECT data FROM gen_metadata WHERE length(data) < 65536 ORDER BY idx DESC LIMIT 20").all() as { data: Uint8Array }[];
+    const longest = offered.toSorted((a, b) => b.length - a.length);
+    for (const { data } of rows) {
+      const names = Buffer.from(data).toString("latin1").match(/[a-z][a-z0-9.]*(?:-[a-z0-9.]+)+/g) ?? [];
+      const models = new Set(names.flatMap((name) => longest.find((id) => name === id || name.startsWith(`${id}-`)) ?? []));
+      if (models.size === 1) return [...models][0];
+    }
+  } catch {
+    // Not a layout this build reads: agy's default answers.
+  } finally {
+    open?.close();
+  }
+  return undefined;
+}
+
+export interface AntigravitySideAsk {
+  /** The folder the session works in: what the copy may read. */
+  folder: string;
+  /** This chat's turns before the question. */
+  earlier: readonly InboxAskTurn[];
+}
+
+export function createAntigravitySide(options: {
+  /** The Inbox's folder. */
+  dir: string;
+  environment: AgentEnvironment;
+  /** agy's own id for a session: the session's, or the one a launch keeps for it. */
+  conversationOf: (session: string) => string;
+}) {
+  const { environment } = options;
+  const root = join(options.dir, INBOX_ANTIGRAVITY_SIDE_DIR);
+  const gemini = join(environment.homeDir, ".gemini");
+  const running = new Set<AcpReviewProcess>();
+  // An Inbox that ended mid-answer left its copies.
+  void rm(root, { recursive: true, force: true }).catch(() => {});
+
+  const savedAt = (session: string): string | null => {
+    const id = options.conversationOf(session).toLowerCase();
+    if (!isAntigravityConversationId(id) || !agentHomeAllowed(environment)) return null;
+    return Object.values(INBOX_ANTIGRAVITY_DATA_DIRS).map((product) => join(gemini, product, "conversations", `${id}.db`)).find((path) => existsSync(path)) ?? null;
+  };
+
+  const findAgy = (): string | null => {
+    const { platform, env, homeDir } = environment;
+    return findLaunchCli("agy", platform, env) ?? findLaunchCli("agy", platform, { PATH: agentInstallFolders(homeDir, env, platform).join(platform === "win32" ? ";" : ":") });
+  };
+
+  /** agy takes its `.gemini` only as a path relative to the home folder. */
+  const newFolder = (): { gemini: string; relative: string } => {
+    const under = isAbsolute(relative(environment.homeDir, root)) ? join(gemini, "plannotator-side") : root;
+    mkdirSync(under, { recursive: true, mode: 0o700 });
+    const own = mkdtempSync(join(under, "copy-"));
+    mkdirSync(join(own, APP_DIR, "conversations"), { recursive: true, mode: 0o700 });
+    for (const file of SIGN_IN_FILES) {
+      const kept = join(gemini, INBOX_ANTIGRAVITY_DATA_DIRS.cli, file);
+      if (existsSync(kept)) symlinkSync(kept, join(own, APP_DIR, file));
+    }
+    return { gemini: own, relative: relative(environment.homeDir, own) };
+  };
+
+  const answer = async (session: string, request: SessionBridgeAskRequest, about: AntigravitySideAsk, sink: SessionBridgeSink, signal: AbortSignal): Promise<void> => {
+    const agy = findAgy();
+    if (!agy) return sink.error("failed", ANTIGRAVITY_SIDE_NO_AGY);
+    const saved = savedAt(session);
+    if (!saved) return sink.error("failed", ANTIGRAVITY_SIDE_NOT_SAVED);
+    const id = options.conversationOf(session).toLowerCase();
+    const folder = newFolder();
+    let child: AcpReviewProcess | null = null;
+    const stop = () => void child?.kill();
+    try {
+      const copy = join(folder.gemini, APP_DIR, "conversations", `${id}.db`);
+      await copyConversation(saved, copy);
+      if (signal.aborted) return sink.error("aborted");
+      child = startAcpReview({
+        command: [agy, "acp", "--sandbox", "--gemini-dir", folder.relative, "--app-data-dir", APP_DIR, "--include-default-customizations=false"],
+        cwd: about.folder,
+        env: launchSpawnEnv(environment.env),
+        prompt: antigravitySideText(request.text, about.earlier),
+        model: (offered) => conversationModel(copy, offered),
+        session: (client) => {
+          if (!client.canForkSession) throw new Error(ANTIGRAVITY_SIDE_TOO_OLD);
+          return client.forkSession(id, about.folder, []);
+        },
+        goOn,
+        stream: true,
+      });
+      running.add(child);
+      signal.addEventListener("abort", stop, { once: true });
+      let said = "";
+      let ended: string | null = null;
+      let errors = "";
+      child.stderr.on("data", (chunk) => {
+        errors = `${errors}${chunk}`.slice(-2_000);
+      });
+      let line = "";
+      child.stdout.setEncoding("utf8");
+      const seen = new Set<string>();
+      for await (const chunk of child.stdout) {
+        const lines = (line + chunk).split("\n");
+        line = lines.pop() ?? "";
+        for (const one of lines) {
+          const event = JSON.parse(one) as AcpReviewEvent;
+          if (event.type === "text") {
+            said += event.text;
+            sink.delta(event.text);
+          } else if (event.type === "tool" && event.title && !seen.has(event.title)) {
+            seen.add(event.title);
+            sink.tool?.(event.title);
+          } else if (event.type === "end") ended = event.stopReason;
+        }
+      }
+      if (signal.aborted) return sink.error("aborted");
+      if (ended === "end_turn" && said.trim()) return sink.done(said.trim());
+      sink.error("failed", errors.trim().split("\n").at(-1) || ANTIGRAVITY_SIDE_NO_ANSWER);
+    } finally {
+      signal.removeEventListener("abort", stop);
+      if (child) running.delete(child);
+      void leave(child?.pid, folder.gemini);
+    }
+  };
+
+  /** The copy's folder goes once its agy has: one still leaving writes there. */
+  const leave = async (pid: number | undefined, folder: string): Promise<void> => {
+    const until = Date.now() + LEAVE_MS;
+    while (pid !== undefined && process.platform !== "win32" && processGroupAlive(pid) && Date.now() < until) await Bun.sleep(100);
+    await rm(folder, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 }).catch(() => {});
+  };
+
+  return {
+    /** Whether a side question to this session can be answered: Antigravity's, and saved on this computer. */
+    answers: (session: string, host: string | null): boolean => host === INBOX_ANTIGRAVITY_HOST && savedAt(session) !== null,
+    /** The session's bridge: never busy with the session's own work, one question at a time. */
+    bridge(session: string, about: () => AntigravitySideAsk): SessionBridge {
+      let asking = false;
+      return {
+        host: "antigravity",
+        modes: { turn: true, transient: false },
+        status: () => (asking ? "busy" : "ready"),
+        ask(request, sink, signal) {
+          asking = true;
+          // Free before the end is told: the next question may come right on it.
+          const ending: SessionBridgeSink = {
+            ...sink,
+            done: (text) => {
+              asking = false;
+              sink.done(text);
+            },
+            error: (code, message) => {
+              asking = false;
+              sink.error(code, message);
+            },
+          };
+          void answer(session, request, about(), ending, signal).catch((error: unknown) => ending.error("failed", error instanceof Error ? error.message : String(error)));
+        },
+      };
+    },
+    stop(): void {
+      for (const child of running) child.kill();
+    },
+  };
+}
+
+export type AntigravitySide = ReturnType<typeof createAntigravitySide>;

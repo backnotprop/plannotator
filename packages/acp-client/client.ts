@@ -35,6 +35,7 @@ import {
   type AuthMethod,
   type Client,
   type AgentCapabilities,
+  type ForkSessionResponse,
   type InitializeResponse,
   type LoadSessionResponse,
   type McpServer,
@@ -496,6 +497,17 @@ export class AcpClient {
    */
   loadSession(sessionId: string, cwd: string, mcpServers: McpServer[]): Promise<LoadSessionResponse> {
     return this.firstSession(this.raceExit(this.connection.loadSession({ sessionId, cwd, mcpServers }), "session/load"));
+  }
+
+  /** The agent advertised `session/fork` (`sessionCapabilities.fork`). */
+  get canForkSession(): boolean {
+    const caps = this.agentCapabilities as AgentCapabilities & { sessionCapabilities?: { fork?: unknown } };
+    return !!caps.sessionCapabilities?.fork;
+  }
+
+  /** `session/fork`: a copy of an earlier session, ready for a prompt; the session itself is left as it is. */
+  forkSession(sessionId: string, cwd: string, mcpServers: McpServer[]): Promise<ForkSessionResponse> {
+    return this.firstSession(this.raceExit(this.connection.unstable_forkSession({ sessionId, cwd, mcpServers }), "session/fork"));
   }
 
   async setConfigOption(sessionId: string, configId: string, value: string): Promise<SessionConfigOption[]> {
