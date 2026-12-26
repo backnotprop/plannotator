@@ -31,6 +31,8 @@ let line: "up" | "down" | "deaf" = "up";
 /** The way back answers nothing either. */
 let backDown = false;
 let restartThere = async () => {};
+/** Ends what is open between the two. */
+let cut = new AbortController();
 
 const at = (s: InboxServer) => `http://127.0.0.1:${s.port}`;
 const post = async (s: InboxServer, path: string, body: object) => {
@@ -71,7 +73,7 @@ beforeAll(async () => {
       if (line === "down") return new Response(null, { status: 502 });
       const url = new URL(req.url);
       const body = req.method === "GET" ? undefined : await req.text();
-      const answer = await fetch(`${at(there)}${url.pathname}${url.search}`, { method: req.method, headers: req.headers, body, signal: req.signal, decompress: false });
+      const answer = await fetch(`${at(there)}${url.pathname}${url.search}`, { method: req.method, headers: req.headers, body, signal: AbortSignal.any([req.signal, cut.signal]), decompress: false });
       if (line === "deaf" && body?.includes('"withdrawn":true')) return new Response(null, { status: 502 });
       return answer;
     },
@@ -84,7 +86,7 @@ beforeAll(async () => {
     fetch: async (req) => {
       if (backDown) return new Response(null, { status: 502 });
       const url = new URL(req.url);
-      return fetch(`${at(here)}${url.pathname}${url.search}`, { method: req.method, headers: req.headers, body: req.method === "GET" ? undefined : await req.text(), signal: req.signal, decompress: false });
+      return fetch(`${at(here)}${url.pathname}${url.search}`, { method: req.method, headers: req.headers, body: req.method === "GET" ? undefined : await req.text(), signal: AbortSignal.any([req.signal, cut.signal]), decompress: false });
     },
   });
   undo.push(() => wayBack.stop(true));
@@ -211,6 +213,8 @@ describe("the agent's connection there stopped with the reply claimed (Not deliv
   const away = async (is: boolean) => {
     line = is ? "down" : "up";
     backDown = is;
+    cut.abort();
+    cut = new AbortController();
     if (is) await waitFor("each finds the other gone", async () => (await stateThere()) !== "online" && (await stateHere()) !== "online");
   };
   const settledThere = (id: string) => {
