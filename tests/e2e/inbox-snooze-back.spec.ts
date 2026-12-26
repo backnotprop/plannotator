@@ -599,10 +599,10 @@ test('a phone in WebKit: on screen when the thread opens, with news, the agent l
   }
 });
 
-test('open at the return on a phone in WebKit, reading further down: the words under the eye do not move', async () => {
+for (const wide of [false, true]) test(`open at the return on a ${wide ? 'computer' : 'phone'} in WebKit, reading further down: the words under the eye do not move`, async () => {
   test.setTimeout(120_000);
   const browser = await webkit.launch({ args: [] });
-  const context = await browser.newContext({ ...devices['iPhone 15'], colorScheme: 'light' });
+  const context = await browser.newContext({ ...(wide ? { viewport: { width: 1440, height: 700 } } : devices['iPhone 15']), colorScheme: 'light' });
   const phone = await context.newPage();
   try {
     const t = await thread(['The rollout plan is ready.', LONG]);
