@@ -1485,6 +1485,25 @@ export function inboxReleaseArgv(dir: string, claimant: string): string[] {
   return shellArgv('inbox-release', INBOX_RELEASE_SCRIPT, 'plannotator-inbox-release', [dir, claimant])
 }
 
+/**
+ * The claim `$1` of a process that is gone (`$2`, the first line of `in_turn`), for the process `$3`, or given up when
+ * that is empty. Two processes can resume the session at once and both find it: `over` lets one in at a time, and the
+ * later one finds the claim no longer that process's (exit 3). Else it would give up the claim the first one made since.
+ */
+export const INBOX_TAKE_OVER_SCRIPT = [
+  'd=$1; owner=$2; mine=$3; over=$d/over',
+  'mkdir "$over" 2>/dev/null || exit 3',
+  'now=; read -r now 2>/dev/null < "$d/in_turn"',
+  'if [ "$now" != "$owner" ] || [ -e "$d/delivered" ] || [ -e "$d/reported" ]; then rmdir "$over"; exit 3; fi',
+  `if [ -n "$mine" ]; then printf '%s\\n' "$mine" > "$d/in_turn"; rmdir "$over"; exit 0; fi`,
+  'mv "$d" "$d.over-$$" 2>/dev/null || { rmdir "$over"; exit 4; }',
+  'rm -rf "$d.over-$$"',
+].join('\n')
+
+export function inboxTakeOverArgv(dir: string, owner: string, mine = ''): string[] {
+  return shellArgv('inbox-take-over', INBOX_TAKE_OVER_SCRIPT, 'plannotator-inbox-take-over', [dir, owner, mine])
+}
+
 async function mcpCall(host: Host, port: number, method: string, params: Record<string, unknown>, timeoutMs?: number): Promise<{ result?: unknown; error?: { message?: string } } | null> {
   const response = await host.fetch(`http://127.0.0.1:${port}/mcp`, {
     method: 'POST',
@@ -2209,6 +2228,9 @@ export class InboxLink {
       })()
       await this.aliveRefresh
       for (const id of [...this.elsewhere.keys()]) await this.watchElsewhere(id, now)
+    } else {
+      // Just found, or missed on one look: seen to on every tick, so a killed process's reply waits for no lease.
+      for (const [id, entry] of [...this.elsewhere]) if (!entry.unreadable && (entry.missingSince !== undefined || now - entry.since < 2 * HOLDER_QUIET_MS)) await this.watchElsewhere(id, now)
     }
     for (const id of [...this.unacked]) await this.acknowledge(id)
     for (const entry of [...this.sentNow, ...this.entering]) this.sayInTurn(entry)
@@ -2584,7 +2606,8 @@ export class InboxLink {
   }
 
   private async askInTurn(entry: InTurn): Promise<void> {
-    const answers = await Promise.all(entry.ids.map((id) => this.bridge(INBOX_BRIDGE_EVENT_PATH, { type: INBOX_BRIDGE_INTO_TURN_EVENT, id })))
+    const pid = (await this.options.hostPid?.().catch(() => null)) ?? undefined
+    const answers = await Promise.all(entry.ids.map((id) => this.bridge(INBOX_BRIDGE_EVENT_PATH, { type: INBOX_BRIDGE_INTO_TURN_EVENT, id, pid })))
     const unanswered = (answer: HttpResult | null) => !answer || answer.status === 401 || answer.status >= 500
     if (answers.some((answer) => !unanswered(answer) && (!answer!.ok || answer!.text.includes('"handed":false')))) {
       if (!entry.stepped) await this.markRead(entry)
@@ -2685,7 +2708,7 @@ export class InboxLink {
    * pointed at it. It does not on two looks, and that process is gone: the reply waits here again and goes in whole.
    * False when either can't be told (the conversation can't be read twice in a row, too): the person decides then.
    */
-  private async leftBehind(id: string, entry: { command: InboxReplyCommand; missingSince?: number; unreadable?: true }, now: number): Promise<boolean> {
+  private async leftBehind(id: string, entry: { command: InboxReplyCommand; missingSince?: number; unreadable?: true }, inTurn: string, now: number): Promise<boolean> {
     const read = async () => [...(await this.host.requestTexts!()), ...(await this.host.messages()).filter((row) => row.role === 'user').map((row) => row.text)]
     const rows = this.host.requestTexts ? await within(this.host, INBOX_CONVERSATION_TIMEOUT_MS, read()).catch(() => null) : null
     if (!rows) {
@@ -2694,16 +2717,19 @@ export class InboxLink {
       return true
     }
     entry.unreadable = undefined
+    const dir = this.claimDir(id)
+    const [, pid = '', words] = /^(\d+)\n([\s\S]*)$/.exec(inTurn) ?? []
+    const takeOver = async (mine = '') => (await this.script(inboxTakeOverArgv(dir, pid, mine)).catch(() => null))?.exitCode ?? null
     if (rows.some((text) => namesReply(text, id) && !text.includes(INBOX_OWN_WORDS_NOTE_LEAD))) {
+      const mine = (await this.options.hostPid?.().catch(() => null)) ?? null
+      await this.host.writeFile(`${dir}/alive`, String(now)).catch(() => undefined)
+      if (mine !== null && (await takeOver(String(mine))) === INBOX_CLAIM_EXIT.lost) return true
       this.elsewhere.delete(id)
       this.settled.add(id)
       this.held.add(id)
-      await this.keepInTurn([id])
       this.followUp(entry.command, [id])
       return true
     }
-    const dir = this.claimDir(id)
-    const [, pid, words] = /^(\d+)\n([\s\S]*)$/.exec(await this.host.readFile(`${dir}/in_turn`).catch(() => '')) ?? []
     if (!pid || (words && rows.some((text) => text.trim() === words.trim()))) return false
     if (!(await this.goneFrom(dir, Number.POSITIVE_INFINITY))) return false
     entry.missingSince ??= now
@@ -2711,9 +2737,11 @@ export class InboxLink {
     // It waits again there first, asked every tick until it answers: a T3 thread is never listed what it was handed and
     // nobody claims, so a claim given up before that would lose the reply.
     if (!answered(await this.bridge(INBOX_BRIDGE_EVENT_PATH, { type: 'send_now_failed', id }))) return true
-    await this.host.writeFile(`${dir}/by`, this.options.instanceId)
-    await this.release(id)
-    if (await this.host.exists(dir)) return false
+    const given = await takeOver()
+    // Another process has it. A minute on, that one ended half way: the person is told.
+    if (given === INBOX_CLAIM_EXIT.lost) return now - entry.missingSince < INBOX_UNDELIVERED_AFTER_MS
+    if (given !== INBOX_CLAIM_EXIT.won) return false
+    this.nothingWentIn = true
     this.host.debug(`inbox: ${id} was in the turn of a Claude Code process that is gone, and is not in the conversation; it goes in again`)
     this.elsewhere.delete(id)
     this.noSteer.add(id)
@@ -3501,10 +3529,13 @@ export class InboxLink {
       this.settled.add(id)
       return
     }
+    const by = () => this.host.readFile(`${dir}/by`).catch(() => '')
+    const claimant = await by()
+    const inTurn = await this.host.readFile(`${dir}/in_turn`).catch(() => '')
     const alive = Number((await this.host.readFile(`${dir}/alive`).catch(() => '')).trim())
     const last = Number.isFinite(alive) && alive > 0 ? alive : entry.since
     if (!this.leader || (now - last < INBOX_UNDELIVERED_AFTER_MS && !(await this.goneFrom(dir, now - last)))) return
-    if (await this.leftBehind(id, entry, now)) return
+    if ((await this.leftBehind(id, entry, inTurn, now)) || (await by()) !== claimant) return
     this.elsewhere.delete(id)
     this.settled.add(id)
     await this.host.writeFile(`${dir}/reported`, '1').catch(() => undefined)

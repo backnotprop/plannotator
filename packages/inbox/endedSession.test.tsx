@@ -928,7 +928,7 @@ test.skipIf(!hasDom)('a reply the session itself already read is not offered', a
   expect(!!el.querySelector('[data-readdress-open]')).toBe(false);
 });
 
-test.skipIf(!hasDom)('the session came back as the person moved the reply: the form closes, with no refusal to read', async () => {
+test.skipIf(!hasDom)('the session came back as the person moved the reply: the form says so', async () => {
   sessions = { sessions: [live('ses_other', 'pi')], asker: { session: 'ses_asker', live: false } };
   moveRefusal = 'session_still_live';
   const el = await render(threadOf(asking(), personReply()), { at: '2026-10-11T10:52:00.000Z', checked_at: null });
@@ -936,8 +936,7 @@ test.skipIf(!hasDom)('the session came back as the person moved the reply: the f
   await settle();
   act(() => (el.querySelector('[data-readdress-send]') as HTMLButtonElement).click());
   await settle();
-  expect(!!el.querySelector('[data-readdress-choice]')).toBe(false);
-  expect(!!el.querySelector('.ib-route-error')).toBe(false);
+  expect(el.querySelector('[data-readdress-choice] .ib-route-error')?.textContent).toBe('Refused.');
 });
 
 test.skipIf(!hasDom)('an older linked machine refuses a plain move: the form stays open and says so', async () => {

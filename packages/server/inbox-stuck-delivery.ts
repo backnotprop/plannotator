@@ -16,15 +16,18 @@
  * `delivered` in a claim: it went in (the acknowledgement is on its way). `reported`: the connection gave it up.
  * `no_turn` (the mod only): Claude Code took it and started no turn, so it never ran and may go to that session again.
  */
-import { existsSync, readFileSync, statSync } from "node:fs";
+import { existsSync, readFileSync, statSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { inboxClaimName, INBOX_UNDELIVERED_AFTER_MS } from "@plannotator/shared/inbox/connection";
 import { inboxModClaimDir } from "@plannotator/shared/inbox/claims";
+import { readProcessBirth, type ProcessBirth } from "@plannotator/shared/inbox/process-proof";
 
 /** The session's wake as the Inbox knows it now. */
 export interface InboxClaimWake {
   /** The session is there (`askerLive`, with its grace). */
   there: boolean;
+  /** A connection polls for it now (no grace). */
+  polls: boolean;
   /** When the wake that polls for it now started (its poll's `started_at`); null when its poll did not say. */
   startedAt: number | null;
 }
@@ -63,18 +66,65 @@ function processGone(pid: number): boolean {
   }
 }
 
-/** The Claude Code process that has the reply in its turn (`in_turn`, its first line); null: none, or it left it unread (`0`). */
-const holderOf = (claimDir: string): number | null => {
+/** A Claude Code process with a reply in its turn. `born`: its start, when this Inbox saw it run then (`inboxNoteHolder`). */
+interface Holder {
+  pid: number;
+  born: string | null;
+}
+
+const readText = (path: string): string => {
   try {
-    return Number(/^[1-9]\d*(?=\n)/.exec(readFileSync(join(claimDir, "in_turn"), "utf8"))?.[0]) || null;
+    return readFileSync(path, "utf8");
   } catch {
-    return null;
+    return "";
   }
 };
 
+/** Who has the reply in its turn (`in_turn`, its first line); null: none, or it left it unread (`0`). */
+const holderOf = (claimDir: string): Holder | null => {
+  const pid = Number(/^[1-9]\d*(?=\n)/.exec(readText(join(claimDir, "in_turn")))?.[0]);
+  if (!pid) return null;
+  const [, seen, born] = /^(\d+) (.+)$/.exec(readText(join(claimDir, "holder"))) ?? [];
+  return { pid, born: Number(seen) === pid ? born! : null };
+};
+
+/**
+ * Process `pid` says it has reply `replyId` in its turn: kept with its start (`holder`) when it is a Claude Code this
+ * Inbox can see. In a container with its own process list the number is nobody's here, or another program's.
+ */
+export function inboxNoteHolder(inboxDir: string, replyId: string, session: string, pid: unknown): void {
+  const dir = inboxModClaimDir(inboxDir, replyId, session);
+  const birth = dir && typeof pid === "number" ? readProcessBirth(pid) : null;
+  if (!birth || birth.zombie || !/claude/i.test(birth.command)) return;
+  try {
+    writeFileSync(join(dir!, "holder"), `${pid} ${birth.born}`);
+  } catch {
+    // The claim is gone already.
+  }
+}
+
+const PROCESS_READ_MS = 5_000;
+const processReads = new Map<number, { at: number; birth: ProcessBirth | null }>();
+
+/** `readProcessBirth`, at most once in `PROCESS_READ_MS` for one pid: the window and the rows ask every second. */
+const birthOf = (pid: number): ProcessBirth | null => {
+  const at = Date.now();
+  for (const [one, read] of processReads) if (Math.abs(at - read.at) >= PROCESS_READ_MS) processReads.delete(one);
+  let read = processReads.get(pid);
+  if (!read) processReads.set(pid, (read = { at, birth: readProcessBirth(pid) }));
+  return read.birth;
+};
+
+/** Whether that process is over: no such pid, and for one seen before also a zombie, or another process under its reused pid. */
+const holderGone = ({ pid, born }: Holder): boolean => {
+  if (processGone(pid)) return true;
+  const birth = born === null ? null : birthOf(pid);
+  return birth !== null && (birth.zombie || birth.born !== born);
+};
+
 const holderRuns = (claimDir: string): boolean => {
-  const pid = holderOf(claimDir);
-  return pid !== null && !processGone(pid);
+  const holder = holderOf(claimDir);
+  return holder !== null && !holderGone(holder);
 };
 
 /** Whether a Claude Code process that still runs, or only stopped, has reply `replyId` in its turn, not read yet. */
@@ -98,9 +148,12 @@ export function inboxClaimAbandoned(inboxDir: string, replyId: string, session: 
     if (made !== null) {
       if (existsSync(join(dir, "delivered"))) return false;
       if (existsSync(join(dir, "reported"))) return true;
-      if (wake.there) return false;
-      // Send now put it into the running turn: a process that only stopped (Ctrl+Z) still has it, however long that is.
-      if (holderRuns(dir)) return false;
+      // Send now put it into the running turn: its process has it while that exists, only stopped (Ctrl+Z) too, and nobody
+      // once it is gone. Only a process this Inbox saw then is known gone at once: a reply that runs twice is worse than a
+      // slow "Not delivered". While the session polls, its process now looks and says so (`reported`) or delivers it.
+      const holder = holderOf(dir);
+      if (holder && holder.born !== null && !wake.polls) return holderGone(holder);
+      if (wake.there || (holder && !holderGone(holder))) return false;
       return now - (readNumber(join(dir, "alive")) ?? made) >= INBOX_UNDELIVERED_AFTER_MS;
     }
   }

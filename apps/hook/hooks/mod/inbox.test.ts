@@ -1272,6 +1272,59 @@ describe('Claude Code ↔ Plannotator Inbox (real Inbox, real processes)', () =>
     expect([...(last === resumed ? [] : resumed.turns), ...last.turns].filter((turn) => turn.text.includes(replyId) && turn.text.includes('Use tea.'))).toHaveLength(1)
   }, 200_000)
 
+  test('A reply left unread by a killed Claude Code, resumed twice at once: the later process leaves the claim the first one made since, and it runs once', async () => {
+    const w = world('13-resumed-twice')
+    startInbox(w)
+    const id = 'session-resumed-twice'
+    const session = await open(w, id)
+    const asked = await send(session, w, QUESTION)
+    await session.startTurn('Refactor the handler.')
+    const replyId = await personSends(w, asked.message_id, 'Use tea.')
+    await busyKnown(w, asked.thread_id, id)
+    await pressSendNow(w, replyId)
+    const claim = join(w.dataDir, 'claude-code-mod', id, 'inbox', 'claims', replyId)
+    await waitFor('in the turn', () => session.host.appended[0] && existsSync(join(claim, 'in_turn')))
+    session.kill()
+    writeFileSync(join(claim, 'in_turn'), `${Bun.spawnSync(['true']).pid}\n`)
+
+    const slow = await open(w, id)
+    slow.host.requestTexts = async () => []
+    const told = Promise.withResolvers<void>()
+    const goOn = Promise.withResolvers<void>()
+    const real = slow.host.fetch
+    slow.host.fetch = async (url, init) => {
+      const answer = await real(url, init)
+      if (!url.endsWith('/bridge/event') || !init?.body?.includes('send_now_failed')) return answer
+      told.resolve()
+      await goOn.promise
+      return answer
+    }
+    await told.promise
+    const quick = await open(w, id)
+    quick.host.requestTexts = async () => []
+    const submit = quick.host.submit
+    const claimed = Promise.withResolvers<void>()
+    const goIn = Promise.withResolvers<void>()
+    quick.host.submit = async (text) => {
+      if (text.includes(replyId)) {
+        claimed.resolve()
+        await goIn.promise
+      }
+      return submit(text)
+    }
+    await quick.type('Go on.')
+    quick.endTurn()
+    await claimed.promise
+    const by = readFileSync(join(claim, 'by'), 'utf8')
+    goOn.resolve()
+    await Bun.sleep(3_000)
+    expect(existsSync(claim) && readFileSync(join(claim, 'by'), 'utf8')).toBe(by)
+    goIn.resolve()
+    await waitFor('Delivered', async () => (await thread(w, asked.thread_id)).messages.find((m) => m.id === replyId)?.delivery, 40_000)
+    await Bun.sleep(5_000)
+    expect([...slow.turns, ...quick.turns].filter((turn) => turn.text.includes(replyId) && turn.text.includes('Use tea.'))).toHaveLength(1)
+  }, 120_000)
+
   test("two Send nows before Claude's next step: the second goes in whole after the first, never its words beside the first one's note", async () => {
     const w = world('13-own-words-twice')
     startInbox(w)

@@ -518,6 +518,33 @@ if ($holder -ne $me) { exit 0 }
 if ((Test-Path -LiteralPath (Join-Child $dir 'delivered')) -or (Test-Path -LiteralPath (Join-Child $dir 'reported'))) { exit 0 }
 Remove-Item -LiteralPath $dir -Recurse -Force -ErrorAction SilentlyContinue
 exit 0`,
+
+  /** `INBOX_TAKE_OVER_SCRIPT`, with the same exit codes: the claim `argv[0]` of the process `argv[1]`, for `argv[2]` or given up. */
+  'inbox-take-over': String.raw`$dir = $argv[0]
+$owner = $argv[1]
+$mine = $argv[2]
+$over = Join-Child $dir 'over'
+$turn = Join-Child $dir 'in_turn'
+try { [IO.File]::Open($over, 'CreateNew', 'Write', 'None').Close() } catch { exit 3 }
+$now = try { [IO.File]::ReadAllText($turn).Split([char]10)[0].Trim() } catch { '' }
+if (($now -ne $owner) -or (Test-Path -LiteralPath (Join-Child $dir 'delivered')) -or (Test-Path -LiteralPath (Join-Child $dir 'reported'))) {
+  Remove-Item -LiteralPath $over -Force -ErrorAction SilentlyContinue
+  exit 3
+}
+try {
+  if ($mine) {
+    [IO.File]::WriteAllText($turn, $mine + [char]10)
+    Remove-Item -LiteralPath $over -Force
+    exit 0
+  }
+  $aside = "$dir.over-$PID"
+  [IO.Directory]::Move($dir, $aside)
+  Remove-Item -LiteralPath $aside -Recurse -Force -ErrorAction SilentlyContinue
+  exit 0
+} catch {
+  Remove-Item -LiteralPath $over -Force -ErrorAction SilentlyContinue
+  exit 4
+}`,
 }
 
 /** `text` as PowerShell's `-EncodedCommand` wants it: UTF-16LE, base64. Built by hand: a hooks module has no Buffer. */
