@@ -219,6 +219,8 @@ export interface InboxMachinesContext {
   /** A linked computer's live sessions moved, and its list is read again: the windows are told with this Inbox's own (`tellDeliveries`). */
   /** The computers linked now: at the start, and each time one is linked or unlinked (`added`: the one just linked). */
   onLinks?: (linked: ReadonlySet<string>, added: string | null) => void;
+  /** A link was made now, not opened again at a start. */
+  onLinked?: (machine: string) => void;
   onDeliveries?: (change: { sessions: boolean; agents: boolean; labels: boolean; moved: InboxMoved | null }) => void;
   /** A write whose file kept failing to go to a linked computer put its words and files in this Inbox's Drafts. */
   onDraftsKept?: () => void;
@@ -890,6 +892,7 @@ export function createInboxMachines(context: InboxMachinesContext) {
     links.put(record);
     if (old?.device_id && old.device_id !== record.device_id) context.door.revokeDevice(old.device_id);
     startPeer(record);
+    context.onLinked?.(record.id);
   };
 
   const startPeer = (link: InboxLinkRecord) => {

@@ -13864,6 +13864,7 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
       windows,
       coordinatorOn: () => coordinatorOn(),
       coordinatorThreadsThere,
+      onLinked: (machine) => farTakeBack.relinked(machine),
       onLinks: (linked, added) => {
         linkedIds = linked;
         store.dropT3HeldAway(linked);
@@ -13871,7 +13872,6 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
           farWakes.tellT3Again(added);
           // Taken while the link was gone: that computer was never told.
           for (const far of farWakes.takenOf(added)) tellFarDelivered(far, far.session);
-          farTakeBack.relinked(added);
         } else for (const wake of [codexWake, antigravityWake, qwenWake]) void wake.sweep();
       },
       onDeliveries: ({ labels, sessions, agents, moved }) => tellDeliveries(labels, sessions, agents, null, { moved }),
