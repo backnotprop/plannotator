@@ -4,6 +4,7 @@ import { createRoot, type Root } from 'react-dom/client';
 import { parseInboxQuestionBlocks } from '@plannotator/core/inbox-questions';
 import type { InboxMessageWire, InboxProject, InboxQuestion, InboxThread } from '@plannotator/core/inbox-types';
 import type { RecipientConnection } from './deliveryLine';
+import { setLinkedMachines } from './inboxUrl';
 
 const hasDom = typeof document !== 'undefined';
 const { ThreadPane } = (hasDom ? await import('./components/Thread') : {}) as typeof import('./components/Thread');
@@ -110,30 +111,37 @@ async function settle() {
   }
 }
 
-async function render(value: InboxThread, sent: { at: string; checked_at: string | null } | null = { at: '2026-10-16T17:05:00.000Z', checked_at: null }, onChanged: () => Promise<void> = async () => {}) {
+const SENT = { at: '2026-10-16T17:05:00.000Z', checked_at: null };
+const pane = (value: InboxThread, sent: { at: string; checked_at: string | null } | null, onChanged: () => Promise<void> = async () => {}) => (
+  <div className="pn-inbox">
+    <ThreadPane
+      thread={value}
+      sent={sent}
+      onQuestions={() => {}}
+      onChanged={onChanged}
+      onClose={() => {}}
+      file={null}
+      onOpenFile={() => {}}
+      onOpenGuide={() => {}}
+    />
+  </div>
+);
+
+async function render(value: InboxThread, sent: { at: string; checked_at: string | null } | null = SENT, onChanged?: () => Promise<void>) {
   host = document.createElement('div');
   document.body.appendChild(host);
   act(() => {
     root = createRoot(host!);
-    root.render(
-      <div className="pn-inbox">
-        <ThreadPane
-          thread={value}
-          sent={sent}
-          onQuestions={() => {}}
-          onChanged={onChanged}
-          onClose={() => {}}
-          file={null}
-          onOpenFile={() => {}}
-          onOpenGuide={() => {}}
-        />
-      </div>,
-    );
+    root.render(pane(value, sent, onChanged));
   });
   await settle();
   return host;
 }
 
+async function redraw(value: InboxThread) {
+  act(() => root!.render(pane(value, SENT)));
+  await settle();
+}
 
 const DRAFT = { v: 1, thread_id: ASKED, body: 'Yes: also bump the version.', created_at: '2026-10-16T17:08:00.000Z', updated_at: '2026-10-16T17:08:00.000Z' };
 const working = (): RecipientConnection => ({ busy: true, idle_since: null, send_now: true, waits: { [REPLY]: { since: new Date(Date.now() - 4 * 60_000).toISOString(), auto_since: null } } });
@@ -178,6 +186,54 @@ test.skipIf(!hasDom)('refused because the agent has it, or it was delivered: the
     expect(changed - before).toBe(reads);
     act(() => root?.unmount());
     host?.remove();
+  }
+});
+
+// QA of 0.29.57: the red line stayed under the reply after that computer was back, and after the reply was delivered.
+test.skipIf(!hasDom)('refused because the agent\'s computer is away: the line goes once that computer is back, or the reply is delivered or taken back', async () => {
+  const laptop = (state: string, name = 'Laptop', id = 'Q') => ({ id: `ibx_01K${'0'.repeat(22)}${id}`, name, state, marks: [], list_cursor: 1 });
+  const hear = async (...machines: ReturnType<typeof laptop>[]) => {
+    await act(async () => setLinkedMachines(machines));
+    await settle();
+  };
+  const line = () => host?.querySelector('[data-take-back-line]')?.textContent ?? null;
+  const words = 'Laptop cannot be reached now.';
+  const refused = async (state: string) => {
+    if (root) act(() => root?.unmount());
+    host?.remove();
+    connection = working();
+    takeBackAnswer = () => Response.json({ error: words, code: 'cannot_take_back' }, { status: 422 });
+    await hear(laptop(state), laptop('online', 'Desk', 'R'));
+    await press(await render(thread()));
+    expect(line()).toBe(words);
+  };
+  try {
+    await refused('offline');
+    await hear(laptop('connecting'), laptop('online', 'Desk', 'R'));
+    await hear(laptop('connecting'), laptop('offline', 'Desk', 'R'));
+    await hear(laptop('connecting'), laptop('online', 'Desk', 'R'));
+    expect(line()).toBe(words);
+    await hear(laptop('online'), laptop('online', 'Desk', 'R'));
+    expect(line()).toBeNull();
+    expect(host!.querySelector<HTMLButtonElement>('[data-take-back]')!.disabled).toBe(false);
+
+    // Refused before this window heard that the computer went away.
+    await refused('online');
+    await hear(laptop('offline'));
+    expect(line()).toBe(words);
+    await hear(laptop('online'));
+    expect(line()).toBeNull();
+
+    for (const reply of [
+      { delivery: { state: 'delivered', host: 'claude-code', session: 'ses_a', at: '2026-10-16T17:07:00.000Z' } },
+      { taken_back_at: '2026-10-16T17:07:00.000Z' },
+    ] as Partial<InboxMessageWire>[]) {
+      await refused('offline');
+      await redraw(thread({ reply }));
+      expect(line()).toBeNull();
+    }
+  } finally {
+    setLinkedMachines([]);
   }
 });
 

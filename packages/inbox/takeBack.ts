@@ -1,8 +1,9 @@
-import { useCallback, useState, type SetStateAction } from 'react';
+import { useCallback, useEffect, useState, type SetStateAction } from 'react';
 import { inboxSavedResume, type InboxDraft, type InboxMessageWire, type InboxReplyDraft, isPersonAuthor } from '@plannotator/core/inbox-types';
 import { bringsBack } from './broughtBack';
 import { InboxApiError, InboxHeldError, inboxApi } from './api';
 import { useHeldWrite, type HeldScope } from './components/heldWrite';
+import { linkedMachinesNamed, onLinkedMachines } from './inboxUrl';
 import { deliveredRefusal } from './machines';
 
 export const TAKE_BACK_LABEL = 'Take back';
@@ -28,6 +29,10 @@ export function takeBackRefusal(refusal: unknown, name: string): string {
   if (error instanceof InboxApiError && (error.code === 'cannot_take_back' || error.code === 'taken_back')) return error.message;
   return 'It was not taken back. Try again.';
 }
+
+const AWAY = ' cannot be reached now.';
+/** The computer a refusal line says is away (the server's words, inbox-far-take-back.ts), or null: another line. */
+export const awayIn = (line: string | null | undefined): string | null => (line?.endsWith(AWAY) ? line.slice(0, -AWAY.length) : null);
 
 /**
  * A reply that sent answers (to questions or action items) is taken back like words: its answers go back onto their
@@ -84,6 +89,19 @@ export function useTakeBack(host: {
   const [state, setState] = useState<TakeBackState | null>(null);
   const setLine = useCallback((next: SetStateAction<string | null>) => setState((s) => (s ? { ...s, line: typeof next === 'function' ? next(s.line) : next } : s)), []);
   const held = useHeldWrite(setLine, host.scope);
+  const line = state?.line;
+  const away = awayIn(line);
+  useEffect(() => {
+    if (away === null) return;
+    const isAway = () => linkedMachinesNamed(away).some((machine) => machine.state !== 'online');
+    // The refusal can come before this window hears the computer is away: only a return seen from here ends the line.
+    let was = isAway();
+    return onLinkedMachines(() => {
+      const now = isAway();
+      if (was && !now) setState((s) => (s?.line === line ? null : s));
+      was = now;
+    });
+  }, [away, line, state?.id]);
   /** `from`: the box's words when Take back was pressed, for one that landed late (the box may hold more by now). */
   const took = async (id: string, name: string, answer: Awaited<ReturnType<typeof inboxApi.takeBack>>, from: string, heldWrite = true) => {
     if (answer.compose) {

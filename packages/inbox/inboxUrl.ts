@@ -114,6 +114,8 @@ export function linkedMachineFacts(id: string): LinkedMachineFacts | null {
   return linkedFacts.get(id) ?? null;
 }
 
+export const linkedMachinesNamed = (name: string): LinkedMachineFacts[] => [...linkedFacts.values()].filter((facts) => facts.name === name);
+
 /**
  * Whether a machine takes `mark`: this Inbox itself always does (null, its own id, or no machine at all); a linked one
  * (its id, or its view) when its list says so; one not heard of yet, or an older one, does not.
