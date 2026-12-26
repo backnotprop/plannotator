@@ -34,10 +34,12 @@ test('the reads an open thread repeats wait for its computer, and start again on
   await press(laptop, '/api/inbox/later', { kind: 'reply', message_id: sent.message_id, request: { words: 'Merge it tomorrow.', questions: [] }, send_at: new Date(Date.now() + 86_400_000).toISOString(), idempotency_key: 'later-1' });
   const asked: { what: string; at: number }[] = [];
   const open = new Map<Request, string>();
+  const began = new Map<Request, number>();
   page.on('requestfinished', (r) => void open.delete(r));
   page.on('requestfailed', (r) => void open.delete(r));
   page.on('request', (r) => {
-    if (/\/m\/ibx_/.test(r.url())) open.set(r, new URL(r.url()).pathname);
+    open.set(r, new URL(r.url()).pathname.replace(/_\w+/g, ''));
+    began.set(r, Date.now());
     const what = /\/m\/ibx_\w+\/(?:threads\/[^/]+\/)?(sessions|taggable|later)(\?|$)/.exec(r.url())?.[1];
     if (what) asked.push({ what, at: Date.now() });
   });
@@ -54,7 +56,8 @@ test('the reads an open thread repeats wait for its computer, and start again on
     await page.waitForTimeout(1_000);
     const from = Date.now();
     // Those sent before it was known to be away end by themselves, 15 s after they got a connection.
-    await expect.poll(() => [...open.values()].filter((path) => !/\/threads\/[^/]+$/.test(path)), { timeout: 45_000 }).toEqual([]);
+    await expect.poll(() => [...open.values()].filter((path) => /\/m\//.test(path) && !/\/threads\/[^/]+$/.test(path)), { timeout: 45_000 }).toEqual([]);
+    const held = [...open].map(([r, path]) => `${path} ${Date.now() - began.get(r)!} ms`);
     const waits = await page.evaluate(async () => {
       const all: number[] = [];
       for (let i = 0; i < 24; i++) {
@@ -66,7 +69,7 @@ test('the reads an open thread repeats wait for its computer, and start again on
       return all.map(Math.round);
     });
     expect(asked.filter((one) => one.at >= from)).toEqual([]);
-    expect(waits.filter((ms) => ms > 1_000), JSON.stringify({ waits, open: [...open.values()] })).toEqual([]);
+    expect(waits.filter((ms) => ms > 1_000), JSON.stringify({ waits, held })).toEqual([]);
     await expect(waiting).toContainText('Merge it tomorrow.');
   } finally {
     await signal('SIGCONT');
