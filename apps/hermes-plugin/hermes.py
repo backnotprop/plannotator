@@ -13,7 +13,7 @@ DIRECT_CHAT_TYPES = frozenset({"dm", "direct", "private"})
 # Hermes puts these in what a chat, a job or another agent starts: a Hermes that has one was not opened by the person.
 STARTED_BY_HERMES = ("HERMES_SESSION_KEY", "HERMES_SESSION_PLATFORM", "HERMES_SESSION_CHAT_ID", "HERMES_SESSION_USER_ID", "HERMES_CRON_SESSION", "HERMES_KANBAN_TASK", "HERMES_SINGLE_QUERY_SESSION")
 WINDOW_WAIT_S = 25.0
-NOT_OWNER = "The Plannotator Inbox belongs to the person who runs this Hermes. It is only available in their own sessions: the terminal, the TUI, the Desktop app, and their own direct messages."
+NOT_OWNER = "The Plannotator Inbox belongs to the person who runs this Hermes. It is only available in their own sessions: the terminal, the TUI, the Desktop app, and their own direct messages, never a sub-agent."
 NOT_OWNER_TERMINAL_ONLY = "The Plannotator Inbox belongs to the person who runs this Hermes. With this version of Hermes it is only available in the conversation they have open in a terminal (hermes or hermes --tui), not in a background task, a scheduled job, a sub-agent, the Desktop app, the dashboard or a chat."
 
 
@@ -119,6 +119,12 @@ def same_conversation(db, now: str, session) -> bool:
     return bool(now and session) and (now == session or compressed_from(db, now, session) or compressed_from(db, session, now))
 
 
+def sub_agent(ctx) -> bool:
+    # It runs in a copy of its parent's context, session key and surface included.
+    ask = getattr(ctx, "in_delegated_child", None)
+    return callable(ask) and bool(ask())
+
+
 def refusal(ctx) -> str:
     return NOT_OWNER if callable(getattr(ctx, "session_surface", None)) else NOT_OWNER_TERMINAL_ONLY
 
@@ -133,6 +139,8 @@ def session_cwd(ctx) -> str:
 
 def owner_session(ctx, session=None) -> bool:
     """`session` is the id of the agent that calls."""
+    if sub_agent(ctx):
+        return False
     key = session_key()
     if not key:
         cli = window(ctx)
@@ -159,6 +167,21 @@ def injection_granted(ctx) -> bool:
         return (entries.get(ctx.plugin_id) or {}).get("allow_gateway_injection") is True
     except Exception:
         return False
+
+
+class NotNow(Exception):
+    """The reply did not go in; the Inbox keeps it and hands it out again."""
+
+
+def command_ahead(cli) -> bool:
+    """/new or /resume, waiting or asking for its confirmation, moves the window before what is queued behind it is read."""
+    if getattr(cli, "_slash_confirm_state", None) or getattr(cli, "_command_running", False):
+        return True
+    waiting = cli._pending_input
+    with waiting.mutex:
+        items = list(waiting.queue)
+    texts = (item[0] if isinstance(item, tuple) and item else item for item in items)
+    return any(isinstance(text, str) and text.startswith("/") for text in texts)
 
 
 def let_window_rest(cli) -> None:

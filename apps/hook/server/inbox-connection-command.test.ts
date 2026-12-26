@@ -194,6 +194,34 @@ test("--no-wake: the tool does not promise a wake and a session is never opened"
   expect(await done).toBe(0);
 });
 
+test("a reply the host could not take yet is handed out again and arrives once", async () => {
+  const w = await world();
+  const pipe = new Pipe();
+  const done = run(w.dataDir, pipe, ["--host", "hermes", "--plugin-version", "0.1.0"]);
+  await pipe.next("ready");
+  pipe.send({ type: "open", session: "ses_owner1", cwd: w.project });
+  pipe.send({ type: "call", id: 1, session: "ses_owner1", cwd: w.project, wakes: true, input: { action: "send_message", body: "Ship it?" } });
+  const messageId = /"message_id":"([^"]+)"/.exec(String((await pipe.next("result")).text))![1]!;
+  pipe.send({ type: "state", session: "ses_owner1", busy: false });
+  const id = await reply(w.server, messageId, "YES");
+  expect((await pipe.next("deliver")).id).toBe(id);
+  // The window moved to another conversation, and comes back later.
+  pipe.send({ type: "close", session: "ses_owner1" });
+  pipe.send({ type: "failed", later: true, session: "ses_owner1", id, why: "a command waits in the window" });
+  await Bun.sleep(300);
+  expect(w.server.store.message(id)?.delivery ?? null).toBeNull();
+  pipe.send({ type: "open", session: "ses_owner1", cwd: w.project });
+  pipe.send({ type: "state", session: "ses_owner1", busy: false });
+  expect((await pipe.next("deliver")).id).toBe(id);
+  pipe.send({ type: "delivered", session: "ses_owner1", id });
+  for (let waited = 0; waited < 4_000 && !w.server.store.message(id)?.delivery; waited += 50) await Bun.sleep(50);
+  expect(w.server.store.pendingReplies("ses_owner1")).toEqual([]);
+  await Bun.sleep(400);
+  expect(pipe.out.filter((event) => event.type === "deliver")).toEqual([]);
+  pipe.close();
+  expect(await done).toBe(0);
+});
+
 test("a reply the host refused stays the person's to send again after the next one is delivered", async () => {
   const w = await world();
   const pipe = new Pipe();

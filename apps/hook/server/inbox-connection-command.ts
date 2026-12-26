@@ -2,7 +2,7 @@ import { createInterface } from "node:readline";
 import { existsSync } from "node:fs";
 import { INBOX_HOST_NAMES } from "@plannotator/core/inbox-types";
 import { INBOX_TOOL_HOSTS, loadConfig, resolveInboxTool, type InboxToolHost } from "@plannotator/shared/config";
-import { discoverInboxTools, InboxAgentConnection, inboxRegistryFileOf, InboxWake } from "@plannotator/shared/inbox/agent-link";
+import { discoverInboxTools, InboxAgentConnection, inboxRegistryFileOf, InboxDeliverLater, InboxWake } from "@plannotator/shared/inbox/agent-link";
 import { isInboxTurnedOn } from "@plannotator/shared/inbox/turned-on";
 import { INBOX_OFF_LINE, inboxAgentTool, inboxAgentWords, type InboxToolInfo } from "@plannotator/shared/inbox/connection";
 
@@ -42,13 +42,14 @@ export const INBOX_CONNECTION_USAGE = [
   "      answer, sent before its state busy false. Never for a stopped or failed turn.",
   '  {"type":"delivered","session":"<id>","id":"<reply id>"}',
   '  {"type":"failed","session":"<id>","id":"<reply id>","why":"..."}',
-  "      the answer to one deliver event",
+  "      the answer to one deliver event. With \"later\":true on failed, nothing is lost: the",
+  "      reply stays waiting and is handed out again once the session is idle.",
   '  {"type":"close","session":"<id>"}   the session ended',
   "",
   "Events (stdout):",
   '  {"type":"deliver","session":"<id>","id":"<reply id>","text":"..."}',
   "      put text into that session as the person's next turn once it is idle, then",
-  "      answer delivered or failed. Each reply is handed out once.",
+  "      answer delivered or failed. Each reply is handed out once, unless failed said later.",
   '  {"type":"switch","on":true|false}   the switch changed',
   '  {"type":"notify","session":"<id>","text":"..."}   a line for the person, not the model',
 ].join("\n");
@@ -161,13 +162,13 @@ export async function runInboxConnectionCommand(argv: readonly string[], deps: I
     entry.wake.start();
   };
 
-  const settle = (key: string, why: string | null) => {
+  const settle = (key: string, why: string | null, later = false) => {
     const pending = waiting.get(key);
     if (!pending) return;
     waiting.delete(key);
     clearTimeout(pending.timer);
     if (why === null) pending.resolve();
-    else pending.reject(new Error(why));
+    else pending.reject(later ? new InboxDeliverLater(why) : new Error(why));
   };
 
   const call = async (request: Record<string, unknown>) => {
@@ -202,7 +203,7 @@ export async function runInboxConnectionCommand(argv: readonly string[], deps: I
       if (entry) entry.facts = { ...(text(request.model) ? { model: text(request.model)! } : {}), ...(typeof request.context === "number" ? { context: request.context } : {}) };
     } else if (request.type === "words" && session && text(request.text)) sessions.get(session)?.wake.turnWords(text(request.text)!);
     else if (request.type === "delivered" && session && text(request.id)) settle(`${session}\n${request.id}`, null);
-    else if (request.type === "failed" && session && text(request.id)) settle(`${session}\n${request.id}`, text(request.why) ?? "it could not be put into the session");
+    else if (request.type === "failed" && session && text(request.id)) settle(`${session}\n${request.id}`, text(request.why) ?? "it could not be put into the session", request.later === true);
     else if (request.type === "close" && session) {
       sessions.get(session)?.wake.dispose();
       sessions.delete(session);
