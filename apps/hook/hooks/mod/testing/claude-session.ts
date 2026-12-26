@@ -157,6 +157,7 @@ export function realHost(options: RealHostOptions): RealHost {
     log: (text) => host.logs.push(text),
     toast: (text) => host.toasts.push(text),
     messages: async () => [],
+    requestTexts: async () => [],
     fetch: async (url, init) => {
       host.fetches.push(`${init.method} ${url}`)
       const response = await fetch(url, { method: init.method, headers: init.headers, ...(init.body !== undefined ? { body: init.body } : {}) })
@@ -259,6 +260,13 @@ export class ClaudeSession {
     this.host.timers.clear()
   }
 
+  /** The process is killed: nothing in it runs again. */
+  kill(): void {
+    for (const timer of this.host.timers) clearInterval(timer)
+    this.host.timers.clear()
+    this.host.fetch = () => new Promise(() => undefined)
+  }
+
   /** When this session's own `endSession` disposed the instance (self-heal.ts `healAction`). */
   private endedAt: number | null = null
 
@@ -351,8 +359,9 @@ export class ClaudeSession {
    * `PromptDropped`) without starting a turn.
    */
   stop(reason: string = STOPPED_DROP_REASON): void {
-    this.endTurn('', true)
+    // Held already while the turn's end is told (seen on 2.1.358).
     this.inputHeld = reason
+    this.endTurn('', true)
   }
 
   /** The person presses Enter: at idle it starts a turn; mid-turn it joins the running one (take-over). */

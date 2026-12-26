@@ -18,7 +18,7 @@ import { ClaudeSession } from './testing/claude-session'
 import { removeStubbedHtml, stubBuiltHtml } from '../../../../tests/helpers/inbox-world'
 import { stubbedAgentClis } from '../../../../tests/helpers/agent-cli-guard'
 import { inboxEntryOf, isAlive, mustSignalInbox, stopInboxesUnder, stopInboxesUnderWhenGone, stopProvenInboxes } from '../../../../tests/helpers/inbox-process'
-import { INBOX_DISCOVER_TIMEOUT_MS, STORE_INBOX_TOOLS } from './inbox'
+import { INBOX_DISCOVER_TIMEOUT_MS, requestTextsOf, STORE_INBOX_TOOLS } from './inbox'
 import { realProcessTimeout } from '../../../../tests/helpers/real-process-timeout';
 realProcessTimeout();
 
@@ -1087,6 +1087,49 @@ describe('Claude Code ↔ Plannotator Inbox (real Inbox, real processes)', () =>
     expect(whole()).toHaveLength(1)
   }, 120_000)
 
+  for (const [what, split, saved, gone] of [
+    ['whole, and the conversation has it', false, true, true],
+    ['whole, and nothing of it was saved', false, false, true],
+    ['in two parts, and only the note was saved', true, true, true],
+    ['in two parts, and nothing was saved', true, false, true],
+    ['whole, not saved, but its process is still there', false, false, false],
+    ['whole, and the conversation can not be read', false, null, true],
+  ] as const) {
+    test(`Claude Code is killed before it reads a Send now, ${what}: what the resumed session does with it`, async () => {
+      const id = `session-killed-${what.replaceAll(/[ ,]+/g, '-')}`
+      const w = world(`13-${id}`)
+      startInbox(w)
+      const session = await open(w, id)
+      if (split) session.takesPersonsWords()
+      const asked = await send(session, w, QUESTION)
+      await session.startTurn('Refactor the handler.')
+      const replyId = await personSends(w, asked.message_id, 'Use tea.')
+      await busyKnown(w, asked.thread_id, id)
+      await pressSendNow(w, replyId)
+      const claim = join(w.dataDir, 'claude-code-mod', id, 'inbox', 'claims', replyId)
+      await waitFor('in the turn', () => (split ? session.personsWords[0] : session.host.appended[0]) && existsSync(join(claim, 'in_turn')))
+      const conversation = saved ? [...session.host.appended] : []
+      session.kill()
+      expect(readFileSync(join(claim, 'in_turn'), 'utf8')).toBe(`${process.pid}\n${split ? 'Use tea.' : ''}`)
+      if (gone) writeFileSync(join(claim, 'in_turn'), `${Bun.spawnSync(['true']).pid}\n${split ? 'Use tea.' : ''}`)
+      // Its process is gone: the minute a living one gets is not waited for.
+      writeFileSync(join(claim, 'alive'), String(Date.now() - (gone ? 0 : 120_000)))
+      const resumed = await open(w, id)
+      let looks = 0
+      // The first look fails, and its saved rows come in late: the second finds none.
+      resumed.host.requestTexts = async () => (saved === null || looks++ === 0 ? Promise.reject(new Error('busy')) : looks > 2 ? conversation : [])
+      const delivery = async () => (await thread(w, asked.thread_id)).messages.find((m) => m.id === replyId)?.delivery
+      const whole = () => resumed.turns.filter((turn) => turn.text.includes(replyId) && turn.text.includes('Use tea.'))
+      const left = !gone || saved === null
+      if (left) await waitFor('left to the person', () => existsSync(join(claim, 'reported')), 30_000)
+      else await waitFor('Delivered', delivery, 30_000)
+      resumed.endTurn()
+      await Bun.sleep(4_000)
+      expect(whole()).toHaveLength(left || (saved && !split) ? 0 : 1)
+      expect(!!(await delivery())).toBe(!left)
+    }, 180_000)
+  }
+
   test("two Send nows before Claude's next step: the second goes in whole after the first, never its words beside the first one's note", async () => {
     const w = world('13-own-words-twice')
     startInbox(w)
@@ -1164,6 +1207,61 @@ describe('Claude Code ↔ Plannotator Inbox (real Inbox, real processes)', () =>
     session.step()
     await waitFor('Delivered', async () => (await thread(w, asked.thread_id)).messages.find((m) => m.id === replyId)?.delivery)
     session.endTurn()
+    await Bun.sleep(3_000)
+    const words = [...session.host.appended, ...session.personsWords, ...session.turns.map((turn) => turn.text)]
+    expect(words.filter((text) => text.includes('Fail the job and alert.'))).toHaveLength(1)
+    expect(session.host.submits).toEqual([])
+  }, 120_000)
+
+  test('a Send now that went in whole, and Esc before Claude read it: Delivered only with the next request, read once', async () => {
+    const w = world('13-send-now-whole-esc')
+    startInbox(w)
+    const session = await open(w, 'session-whole-esc')
+    const asked = await send(session, w, QUESTION)
+    await session.startTurn('Write the summary.')
+    const replyId = await personSends(w, asked.message_id, 'Fail the job and alert.')
+    await busyKnown(w, asked.thread_id, 'session-whole-esc')
+    await pressSendNow(w, replyId)
+    await waitFor('the row in the running turn', () => session.host.appended[0])
+    const delivery = async () => (await thread(w, asked.thread_id)).messages.find((m) => m.id === replyId)?.delivery ?? null
+    session.stop()
+    await Bun.sleep(4_000)
+    expect(await delivery()).toBeNull()
+    await session.type('Go on.')
+    session.step()
+    await waitFor('Delivered', delivery)
+    session.endTurn()
+    await Bun.sleep(3_000)
+    expect([...session.host.appended, ...session.turns.map((turn) => turn.text)].filter((text) => text.includes('Fail the job and alert.'))).toHaveLength(1)
+  }, 120_000)
+
+  for (const [how, saved] of [['the session closes', true], ['the session closes, and it was not saved', false], ['/clear', true]] as const) test(`a Send now that went in whole, Esc before Claude read it, then ${how}: never Delivered before the session is back`, async () => {
+    const w = world(`13-send-now-esc-${how.replaceAll(/[^a-z]+/g, '-')}`)
+    startInbox(w)
+    const session = await open(w, 'session-esc-left')
+    const asked = await send(session, w, QUESTION)
+    await session.startTurn('Write the summary.')
+    const replyId = await personSends(w, asked.message_id, 'Fail the job and alert.')
+    await busyKnown(w, asked.thread_id, 'session-esc-left')
+    await pressSendNow(w, replyId)
+    await waitFor('the row in the running turn', () => session.host.appended[0])
+    const delivery = async () => (await thread(w, asked.thread_id)).messages.find((m) => m.id === replyId)?.delivery ?? null
+    session.stop()
+    await Bun.sleep(1_500)
+    if (how === '/clear') session.clear('session-esc-new')
+    else session.quit()
+    await Bun.sleep(4_000)
+    expect(await delivery()).toBeNull()
+    const resumed = await open(w, 'session-esc-left')
+    // As Claude Code 2.1.358 gives it: the unread note stands inside the interrupted command's result.
+    const note = session.host.appended.map((text) => `The tool use was rejected.\n\n<system-reminder>\nNote from the plannotator plugin, not from the user:\n${text}\n</system-reminder>`)
+    resumed.host.requestTexts = async () => requestTextsOf(saved ? [{ role: 'user', content: note.map((content) => ({ type: 'tool_result', content })) }] : [])
+    await waitFor('Delivered', delivery, 30_000)
+    resumed.endTurn()
+    await Bun.sleep(3_000)
+    expect(resumed.turns.filter((turn) => turn.text.includes('Fail the job and alert.'))).toHaveLength(saved ? 0 : 1)
+    expect(resumed.host.submits.filter((text) => text === inboxSentNowFollowUpText({ id: replyId, subject: null, type: 'reply' }))).toHaveLength(saved ? 1 : 0)
+    expect(session.host.submits.filter((text) => text.includes('Fail the job and alert.'))).toEqual([])
   }, 120_000)
 
   test('Send now, and the turn ends just before the row would go in (after the claim): it goes in as a turn, never as a row in an idle conversation', async () => {

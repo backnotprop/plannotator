@@ -242,6 +242,16 @@ describe("a reply its session's wake took and never delivered", () => {
     w.later(120_000);
     await w.poll("ses-b", "pi", Date.now());
     expect(await w.reading(toCc, "ses-cc")).toEqual({ row: true, thread: true });
+
+    // Sent into its running turn: a process that only stopped still runs it once it goes on, so the reply stays its own.
+    const held = w.sendTo(CC, "cc-stopped");
+    const inTurn = w.modClaim(held.id, "ses-cc", { by: "instance-3", alive: "1", in_turn: `${process.pid}\n5 more` });
+    expect(await w.reading(held, "ses-cc")).toEqual({ row: false, thread: false });
+    expect(await w.move(held.id, PI_B)).toBe("session_still_live");
+    for (const left of [`${spawnSync("true").pid}\n`, "0\n"]) {
+      writeFileSync(join(inTurn, "in_turn"), left);
+      expect(await w.reading(held, "ses-cc")).toEqual({ row: true, thread: true });
+    }
   });
 
   // #5897: the mod writes `no_turn` in the claim of each reply Claude Code took and never ran.

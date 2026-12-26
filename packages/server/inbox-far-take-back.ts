@@ -1,5 +1,5 @@
 /**
- * Take back a reply here that went to an agent on another linked computer: that computer says yes first. It alone
+ * Take back, or move to another session, a reply here that went to an agent on another linked computer: that computer says yes first. It alone
  * knows whether the agent has the reply, so one taken back here before it answered could be delivered there as well.
  * An older computer is never asked: what it gave up it can't hand its agent again. It is told afterwards
  * (`onPersonMessage` in inbox-far-tags.ts).
@@ -30,6 +30,8 @@ export interface FarTakeBackDeps {
   allHeld: () => OutboxEntry[];
   cancel: (key: string) => OutboxEntry | null;
   commandFor: (reply: InboxMessage, session: string, now: boolean) => InboxReplyCommand;
+  /** `reply` moved off `session`: what that computer said of it there no longer stands. */
+  movedOff?: (reply: string, session: string) => void;
   waitMs?: number;
 }
 
@@ -78,6 +80,27 @@ export function createFarTakeBack(deps: FarTakeBackDeps) {
     }
   };
 
+  /** Nothing of it is there: it never left, or was called back before it did. */
+  const calledBack = (sent: OutboxEntry[]): boolean => {
+    if (!sent.every(neverLanded)) return false;
+    const waiting = sent.filter((entry) => entry.state === "queued");
+    return waiting.filter((entry) => deps.cancel(entry.key)?.state === "cancelled").length === waiting.length;
+  };
+
+  /**
+   * `message` moves off `session`: whether its computer says the agent has it. One that is away is told once it is
+   * reached: the move does not wait for it. An older one is not told, as in `ask`.
+   */
+  const keeps = async (message: InboxMessage, session: string): Promise<boolean> => {
+    const far = store.farSessions(message.thread_id).get(session);
+    const marks = far && deps.marks(far.machine);
+    if (!far || deps.online(far.machine) === null || (marks && !marks.includes(TAKE_BACK_ASKS_MARK))) return false;
+    const { wakeKey, n, sent } = sentOf(message, session);
+    if (calledBack(sent)) return false;
+    const entry = await write(message, session, `${wakeKey}:ask:${n}`, { withdrawn: true, ask: true }, waitMs, {});
+    return entry?.state === "delivered" && (entry.answer as { had?: unknown } | null)?.had === true;
+  };
+
   const ask = async (message: InboxMessage): Promise<void> => {
     // Refused here anyway, in its own words.
     if (message.taken_back_at || !store.takeBackable(message.id)) return;
@@ -86,11 +109,7 @@ export function createFarTakeBack(deps: FarTakeBackDeps) {
       if (!store.isFor(message, session) || (marks && !marks.includes(TAKE_BACK_ASKS_MARK))) continue;
       const { wakeKey, n, sent } = sentOf(message, session);
       // Unlinked since: nobody there is asked, and nothing there is told.
-      if (sent.length === 0 || deps.online(machine) === null) continue;
-      if (sent.every(neverLanded)) {
-        const waiting = sent.filter((entry) => entry.state === "queued");
-        if (waiting.filter((entry) => deps.cancel(entry.key)?.state === "cancelled").length === waiting.length) continue;
-      }
+      if (deps.online(machine) === null || calledBack(sent)) continue;
       const away = () => new InboxError("cannot_take_back", `${deps.nameOf(machine) ?? "The other computer"} cannot be reached now.`);
       if (!marks || !deps.online(machine)) throw away();
       const entry = await write(message, session, `${wakeKey}:ask:${n}`, { withdrawn: true, ask: true }, waitMs, { send_by: new Date(Date.now() + waitMs).toISOString() });
@@ -111,25 +130,51 @@ export function createFarTakeBack(deps: FarTakeBackDeps) {
     return () => handAgain(message.id);
   };
 
+  /** One at a time for a reply: a second press's yes could be undone by the first one's. */
+  const alone = async <T>(messages: readonly InboxMessage[], work: () => Promise<T>): Promise<T> => {
+    for (let busy; (busy = messages.find(({ id }) => running.has(id))); await Bun.sleep(0)) await running.get(busy.id)!.catch(() => {});
+    const one = work();
+    for (const { id } of messages) running.set(id, one);
+    try {
+      return await one;
+    } finally {
+      for (const { id } of messages) running.delete(id);
+    }
+  };
+
   return {
+    /** Whether `reply` is being taken back or moved now, also as an earlier one that goes along. */
+    leaving: (reply: string): boolean => running.has(reply),
+
     /**
      * Before `message` is taken back here: every linked computer it went to gives it up, or this throws. Call what it
      * answers when the take-back is refused here after all: the reply then goes to its agents again.
      */
-    before: async (message: InboxMessage): Promise<() => void> => {
-      // One at a time: a second press's yes could be undone by the first one's.
-      while (running.has(message.id)) {
-        await running.get(message.id)!.catch(() => {});
-        await Bun.sleep(0);
-      }
-      const one = run(store.message(message.id) ?? message);
-      running.set(message.id, one);
-      try {
-        return await one;
-      } finally {
-        running.delete(message.id);
-      }
-    },
+    before: (message: InboxMessage): Promise<() => void> => alone([message], () => run(store.message(message.id) ?? message)),
+
+    /**
+     * Before `message`, with the `earlier` ones that go with it, moves off `from`: that session's computer gives them up.
+     * Throws when its agent has `message`; `stays`: the earlier ones it has. `done`: after the move, or its refusal here.
+     */
+    beforeMove: (message: InboxMessage, earlier: readonly InboxMessage[], from: string): Promise<{ stays: ReadonlySet<string>; done: (moved: boolean) => void }> =>
+      alone([message, ...earlier], async () => {
+        const all = [message, ...earlier];
+        const kept = await Promise.all(all.map((one) => keeps(one, from)));
+        if (kept[0]) {
+          for (const one of earlier) handAgain(one.id);
+          throw new InboxError("session_still_live", "That session is still running, so it still gets this. Nothing was changed.");
+        }
+        return {
+          stays: new Set(all.filter((_, i) => kept[i]).map((one) => one.id)),
+          done: (moved) => {
+            for (const { id } of all) {
+              const now = store.message(id);
+              if (moved && now && !store.isFor(now, from)) deps.movedOff?.(id, from);
+              handAgain(id);
+            }
+          },
+        };
+      }),
 
     atStart: (): void => {
       const given = deps.allHeld().filter((e) => e.route === FAR_WAKE_ROUTE && (e.body.ask === true || e.state === "cancelled"));
