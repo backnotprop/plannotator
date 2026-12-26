@@ -92,12 +92,13 @@ describe("take back and the one hand-over step", () => {
     store.handover.letGo("ses_a", "two");
     expect(refusal(a.id)).toBeNull();
     // Two asks while one has it claimed: one gives it back, and two still goes for it.
-    const claim = join(store.dir, "claims", inboxClaimName(a.id, "ses_a"));
+    const b = reply("And gzip.", "k2");
+    const claim = join(store.dir, "claims", inboxClaimName(b.id, "ses_a"));
     mkdirSync(claim, { recursive: true });
-    store.handover.asked([a], "ses_a", "two");
+    store.handover.asked([b], "ses_a", "two");
     rmdirSync(claim);
     store.handover.letGo("ses_a", "one");
-    expect(refusal(a.id)?.by).toBe("handing");
+    expect(refusal(b.id)?.by).toBe("handing");
   });
 
   test("a wake's hand holds it until it gives it back, and never hands what was taken back", () => {
