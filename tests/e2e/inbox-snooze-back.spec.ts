@@ -652,3 +652,39 @@ test('an agent archives a snoozed thread, the time passes, the person unarchives
   await expect(line(page)).toHaveCount(0);
   await close(page);
 });
+
+for (const wide of [false, true]) test(`open at the return on a ${wide ? 'computer' : 'phone'} in WebKit, scrolled by hand to the middle of a message: its words do not move`, async () => {
+  test.setTimeout(120_000);
+  const browser = await webkit.launch({ args: [] });
+  const context = await browser.newContext({ ...(wide ? { viewport: { width: 1440, height: 700 } } : devices['iPhone 15']), colorScheme: 'light' });
+  const page = await context.newPage();
+  try {
+    const t = await thread(['The rollout plan is ready.', LONG]);
+    await page.goto(`${world.url}/#thread=${t.id}`);
+    await expect(page.locator('section.ib-pane')).toBeVisible();
+    await snooze(t.id, 6000);
+    await expect(page.locator('[data-snooze-line]')).toBeVisible();
+    const body = page.locator('section.ib-pane .ib-pbody');
+    const goal = await body.evaluate((b) => Math.round((b.scrollHeight - b.clientHeight) / 2));
+    if (wide) {
+      await body.hover();
+      for (let left = goal; left > 0; left -= 120) await page.mouse.wheel(0, Math.min(120, left));
+    } else
+      await body.evaluate(async (b, to) => {
+        b.dispatchEvent(new Event('touchstart', { bubbles: true }));
+        while (b.scrollTop < to - 1) {
+          b.scrollTop += Math.min(30, to - b.scrollTop);
+          await new Promise((done) => requestAnimationFrame(done));
+        }
+      }, goal);
+    await page.waitForTimeout(600);
+    const bottom = () => page.locator(`[data-message-article="${t.last}"]`).evaluate((m) => m.getBoundingClientRect().bottom);
+    const before = await bottom();
+    await expect(page.locator('[data-snooze-line]'), 'still snoozed when measured').toHaveCount(1);
+    await expect(line(page)).toHaveText(WORDS, { timeout: 20_000 });
+    await page.waitForTimeout(500);
+    expect(Math.abs((await bottom()) - before)).toBeLessThanOrEqual(2);
+  } finally {
+    await browser.close();
+  }
+});
