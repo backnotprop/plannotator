@@ -459,22 +459,26 @@ describe.if(hasDom)('deferOffscreenCodeHighlight', () => {
     expect(highlighted(el)).toBe(false);
   });
 
-  test('in Safari the scrolled view has its anchoring off for the swap, and back on when the swap removes the fence or fails', () => {
+  test('in Safari the scrolled view has its anchoring off for the swap, and back on when the swap removes the fence or fails; the page itself is left alone', () => {
     const vendor = Object.getOwnPropertyDescriptor(navigator, 'vendor');
     const supports = CSS.supports;
     Object.defineProperty(navigator, 'vendor', { configurable: true, value: 'Apple Computer, Inc.' });
     CSS.supports = () => true;
+    const page = document.documentElement;
+    Object.defineProperty(document, 'scrollingElement', { configurable: true, value: page });
     try {
       setDeferOffscreenCodeHighlight(true);
-      for (const how of ['lands', 'removes', 'fails']) {
-        const view = document.createElement('div');
+      for (const how of ['lands', 'removes', 'fails', 'page']) {
+        const view = how === 'page' ? page : document.createElement('div');
         const el = fence(100);
-        document.body.appendChild(view);
-        fences.push(view);
-        view.appendChild(el);
+        if (view !== page) {
+          document.body.appendChild(view);
+          fences.push(view);
+          view.appendChild(el);
+        }
         view.scrollTop = 500;
         applyHighlight(el, `const ${how} = 1;`, LANG, THEME);
-        let during = '';
+        let during: string | undefined = 'no swap';
         Object.defineProperty(el, 'innerHTML', {
           configurable: true,
           set: () => {
@@ -485,10 +489,12 @@ describe.if(hasDom)('deferOffscreenCodeHighlight', () => {
         });
         if (how === 'fails') expect(layoutNotice).toThrow('swap failed');
         else layoutNotice();
-        expect(during, how).toBe('none');
+        expect(during ?? '', how).toBe(how === 'page' ? '' : 'none');
         expect(view.style.overflowAnchor ?? '', how).toBe('');
       }
     } finally {
+      page.scrollTop = 0;
+      delete (document as unknown as Record<string, unknown>).scrollingElement;
       if (vendor) Object.defineProperty(navigator, 'vendor', vendor);
       else delete (navigator as unknown as Record<string, unknown>).vendor;
       CSS.supports = supports;
