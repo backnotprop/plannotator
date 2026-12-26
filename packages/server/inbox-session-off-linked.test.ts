@@ -216,7 +216,7 @@ describe("a session on a linked computer: turned off, and a reply its Claude Cod
 
   test("a reply in the running turn on the other computer: the thread's computer is told, unless it is too old to keep that; the plugin hears which", async () => {
     const dataStudio = dataDir("studio-turn");
-    const studio = await start(dataStudio);
+    let studio = await start(dataStudio);
     const laptop = await start(dataDir("laptop-turn"));
     const marks = INBOX_LINKED_MARKS as unknown as string[];
     const was = [...marks];
@@ -245,6 +245,13 @@ describe("a session on a linked computer: turned off, and a reply its Claude Cod
       expect(told.answer).toEqual({ ok: true, handed: true });
       await waitFor("in the turn on Studio", async () => handed(told.id), 20_000);
       expect(studio.store.message(told.id)!.delivery ?? null).toBeNull();
+      const takeBack = async (id: string) => (await press(studio.port, `/api/inbox/messages/${id}/take-back`, {})).status;
+
+      const failed = await intoTurn("Make it milk.");
+      await waitFor("in the turn on Studio too", async () => handed(failed.id), 20_000);
+      await bridge(laptop, INBOX_BRIDGE_EVENT_PATH, { session: "ses_turn", host: "claude-code", type: "send_now_failed", id: failed.id });
+      await waitFor("waiting again on Studio", async () => !handed(failed.id), 20_000);
+      expect(await takeBack(failed.id)).toBe(200);
 
       marks.splice(marks.indexOf("into-turn"), 1);
       await waitFor("Studio's list without the mark", async () => {
@@ -253,6 +260,12 @@ describe("a session on a linked computer: turned off, and a reply its Claude Cod
         return !((await get(laptop.port, "/api/inbox/machines")).machines as Json[]).some((one) => (one.marks as string[] | undefined)?.includes("into-turn"));
       }, 30_000);
       expect((await intoTurn("Make it cocoa.")).answer).toEqual({ ok: true, handed: false });
+
+      // Studio's Inbox restarts while the turn goes on.
+      studio.stop();
+      studio = await start(dataStudio);
+      expect(handed(told.id)).toBe(true);
+      expect(await takeBack(told.id)).toBe(409);
     } finally {
       marks.splice(0, marks.length, ...was);
       studio.stop();

@@ -1674,6 +1674,15 @@ export interface InboxLinkReload {
   tick(): Promise<void>
 }
 
+/** Replies Send now put into a running turn. `stepped`: a request that carries them went out. `told`: the Inbox was asked to say so. `marked`: Delivered was said. */
+interface InTurn {
+  ids: readonly string[]
+  stepped: boolean
+  told?: boolean
+  marked?: boolean
+  asking?: Promise<unknown>
+}
+
 export class InboxLink {
   readonly tools: readonly InboxToolInfo[]
   private readonly host: Host
@@ -1748,9 +1757,9 @@ export class InboxLink {
    * it is handed over). A turn that ends with none read it, so a short turn
    * points Claude at it.
    */
-  private sentNow: { command: InboxReplyCommand; ids: readonly string[]; turnId: string; stepped: boolean; marked?: boolean }[] = []
+  private sentNow: (InTurn & { command: InboxReplyCommand; turnId: string })[] = []
   /** Send now's replies whose words wait in the engine for the running turn's next step. Delivered once they entered. */
-  private entering = new Set<string>()
+  private entering = new Set<InTurn>()
   private personsWordsOk: boolean | null = null
   /** Whether this engine has `$.session.append` (decided once, `Host.sessionAppendAvailable`). */
   private appendOk: boolean | null = null
@@ -1927,7 +1936,7 @@ export class InboxLink {
     this.leader = false
     for (const wake of this.taken.splice(0)) if (!wake.submitting && !wake.flagged) void this.leaveTaken(wake)
     // In the conversation, with no one left here to see the request that carries it.
-    for (const entry of this.sentNow.splice(0)) if (!entry.stepped && !entry.marked) void this.markDelivered(entry.ids)
+    for (const entry of this.sentNow.splice(0)) void this.markRead(entry)
   }
 
   /** The person acted in this process: replies should land here, from now on. */
@@ -2172,6 +2181,7 @@ export class InboxLink {
       for (const id of [...this.elsewhere.keys()]) await this.watchElsewhere(id, now)
     }
     for (const id of [...this.unacked]) await this.acknowledge(id)
+    for (const entry of [...this.sentNow, ...this.entering]) void this.sayInTurn(entry)
     await this.watchHandover(busy, now)
     await this.watchTaken(busy, now)
     if (!this.leader) return
@@ -2500,11 +2510,26 @@ export class InboxLink {
     if (this.hold?.kind === 'retry' && this.hold !== before) this.host.debug(`inbox: a compaction ended; the reply Claude Code refused (${this.hold.reason}) is tried again now`)
   }
 
-  /** Says the replies are in the running turn, not read yet. An app that cannot keep that (older, here or on the thread's computer) is told Delivered now, or they could be taken back and still be read. */
-  private async sayInTurn(entry: { ids: readonly string[]; stepped: boolean; marked?: boolean }): Promise<void> {
-    const answers = await Promise.all(entry.ids.map((id) => this.bridge(INBOX_BRIDGE_EVENT_PATH, { type: INBOX_BRIDGE_INTO_TURN_EVENT, id })))
-    const kept = answers.every((answer) => !answer || answer.status === 401 || answer.status >= 500 || (answer.status === 200 && !answer.text.includes('"handed":false')))
-    if (kept || entry.stepped || entry.marked) return
+  /**
+   * Says the replies are in the running turn, not read yet; asked again every tick until it is answered. An app that
+   * cannot keep that (older, here or on the thread's computer) is told Delivered now, or they could be taken back and
+   * still be read.
+   */
+  private async sayInTurn(entry: InTurn): Promise<void> {
+    if (entry.told || entry.marked || entry.stepped) return
+    entry.told = true
+    const asking = Promise.all(entry.ids.map((id) => this.bridge(INBOX_BRIDGE_EVENT_PATH, { type: INBOX_BRIDGE_INTO_TURN_EVENT, id })))
+    entry.asking = asking
+    const answers = await asking
+    const unanswered = (answer: HttpResult | null) => !answer || answer.status === 401 || answer.status >= 500
+    if (answers.some((answer) => !unanswered(answer) && (!answer!.ok || answer!.text.includes('"handed":false')))) {
+      if (!entry.stepped) await this.markRead(entry)
+    } else if (answers.some(unanswered)) entry.told = false
+  }
+
+  /** The replies of a Send now are read, or cannot be said to wait: Delivered, once. */
+  private async markRead(entry: InTurn): Promise<void> {
+    if (entry.marked) return
     entry.marked = true
     await this.markDelivered(entry.ids)
   }
@@ -2514,7 +2539,7 @@ export class InboxLink {
     for (const entry of this.sentNow) {
       if (entry.turnId !== turnId || entry.stepped) continue
       entry.stepped = true
-      if (!entry.marked) void this.markDelivered(entry.ids)
+      void this.markRead(entry)
     }
   }
 
@@ -2537,21 +2562,23 @@ export class InboxLink {
    */
   private enter(words: string, group: readonly InboxReplyCommand[]): void {
     const ids = group.map((one) => one.id)
-    for (const id of ids) this.entering.add(id)
-    const entry = { ids, stepped: false, marked: false }
+    const entry: InTurn = { ids, stepped: false }
+    this.entering.add(entry)
     void this.sayInTurn(entry)
     void this.host.submitPersonsWords!(words).then(
       async () => {
         entry.stepped = true
-        for (const id of ids) this.entering.delete(id)
-        if (!entry.marked) await this.markDelivered(ids)
+        this.entering.delete(entry)
+        await this.markRead(entry)
       },
       async (error: unknown) => {
         entry.stepped = true
+        this.entering.delete(entry)
+        // Its give-back comes after the report it takes back.
+        await entry.asking
         this.host.debug(`inbox: ${ids.join(', ')} did not enter the running turn (${error instanceof Error ? error.message : String(error)}); it waits for idle`)
         if (!(error instanceof PromptDropped)) this.personsWordsOk = false
         for (const one of group) {
-          this.entering.delete(one.id)
           this.settled.delete(one.id)
           this.noSteer.add(one.id)
           await this.release(one.id)
@@ -2568,12 +2595,12 @@ export class InboxLink {
   }
 
   /** One short turn pointing Claude at a reply that went into the conversation but no request carried. */
-  private followUp(command: InboxReplyCommand, ids: readonly string[], entry?: { marked?: boolean }): void {
+  private followUp(command: InboxReplyCommand, ids: readonly string[], entry: InTurn = { ids, stepped: false }): void {
     this.host.debug(`inbox: ${command.id} landed as the turn ended; pointing Claude at it`)
     void this.host
       .submit(inboxSentNowFollowUpText(command))
       .catch(() => undefined)
-      .then(() => (entry?.marked ? undefined : this.markDelivered(ids)))
+      .then(() => this.markRead(entry))
   }
 
   /**

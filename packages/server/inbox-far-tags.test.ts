@@ -8,9 +8,9 @@
  * agent that never reaches it, an older or asleep computer breaking the list.
  */
 import { describe, expect, test } from "bun:test";
-import { mkdtempSync } from "node:fs";
+import { mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import type { InboxAuthor, InboxMessage } from "@plannotator/core/inbox-types";
 import type { InboxReplyCommand } from "@plannotator/shared/inbox/connection";
 import { InboxError } from "@plannotator/shared/inbox/schema";
@@ -62,7 +62,7 @@ function studio(peers: PeerLink[]) {
   const keys = new Set<string>();
   const sentAs: FarReplyInput[] = [];
   const arrived: string[] = [];
-  const far = createInboxFarTags({
+  const deps: Parameters<typeof createInboxFarTags>[0] = {
     store,
     now: () => clock.at,
     selfId: () => STUDIO,
@@ -94,8 +94,9 @@ function studio(peers: PeerLink[]) {
     },
     ownSession: (session) => session === "ses_live_here",
     arrived: (message) => void arrived.push(message.id),
-  });
-  return { store, project, asked, far, held, sentAs, arrived };
+  };
+  const far = createInboxFarTags(deps);
+  return { deps, store, project, asked, far, held, sentAs, arrived };
 }
 
 describe("the @ list on the thread's computer", () => {
@@ -484,6 +485,32 @@ describe("the tagged agent's answer, written on the thread's computer", () => {
     far.delivered(LAPTOP, { reply_id: first.id, session: FAR });
     expect(store.message(first.id)!.tags![0]!.delivery?.state).toBe("delivered");
   });
+});
+
+test("what is in a linked agent's turn is kept for the next start: only what is still owed, and a broken file never stops the start", async () => {
+  const { deps, far, store, asked } = studio([peer(LAPTOP, agentsAnswer([laptopAgent])).link]);
+  await far.rows(asked.thread_id, null, new Set());
+  const tags = far.targets([{ session: FAR, machine: LAPTOP }], () => []);
+  const [open, read, back] = ["Now.", "Read.", "Back."].map((words) => store.sendReply(asked.id, { idempotency_key: words, words, tags }).reply!) as [InboxMessage, InboxMessage, InboxMessage];
+  for (const reply of [open, read]) far.delivered(LAPTOP, { message_id: reply.id, session: FAR, handed: true });
+  store.takeBack(back.id);
+  far.delivered(LAPTOP, { reply_id: read.id, session: FAR });
+  const file = join(store.dir, "far-in-turn.json");
+  const entry = (reply: string) => ({ reply, session: FAR, host: "claude-code" });
+  const startOn = (text: string) => {
+    writeFileSync(file, text);
+    const next = InboxStore.open(dirname(store.dir));
+    return { next, far: createInboxFarTags({ ...deps, store: next }) };
+  };
+  const after = startOn(JSON.stringify([null, { reply: 4 }, entry(read.id), entry(back.id), entry("msg_gone"), entry(open.id)]));
+  expect(after.next.handover.handedTo(FAR)).toEqual([open.id]);
+  expect(JSON.parse(readFileSync(file, "utf8"))).toEqual([entry(open.id)]);
+  for (const text of ["", '[{"reply":"ms', "null", "7", "{}"]) {
+    const started = startOn(text);
+    expect(started.next.handover.handedTo(FAR)).toEqual([]);
+    started.far.delivered(LAPTOP, { message_id: open.id, session: FAR, handed: true });
+    expect(JSON.parse(readFileSync(file, "utf8"))).toEqual([entry(open.id)]);
+  }
 });
 
 test("a message taken back while its agent's computer was away, and taken there already: said once when that computer reports it", () => {
