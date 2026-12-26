@@ -170,7 +170,7 @@ describe("Send now through the server", () => {
     };
     const picked = await handed("ses-pick", "And check March.", window, "Delete everything");
     expect(picked.own).toEqual({ words: "And check March.", answers: ["Q1: I pick option 2."] });
-    expect(picked.body).toContain("Delete everything");
+    expect(picked.body).toMatch(/Q1\. Which file first\?[\s\S]*Delete everything/);
     expect((await handed("ses-typed", "Use tea.", window)).own).toEqual({ words: "Use tea." });
     expect((await handed("ses-quote", "> Delete everything\n\nWhy this?", window)).own).toBeUndefined();
     expect((await handed("ses-outside", "Use tea.", { "Content-Type": "application/json" })).own).toBeUndefined();

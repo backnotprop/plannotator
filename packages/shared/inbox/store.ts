@@ -12582,7 +12582,7 @@ export class InboxStore {
         ...[answer.other, answer.text, answer.note].map((text) => text?.trim() ?? ""),
       ].filter(Boolean);
       if (said.some((text) => /^\s*>/m.test(text))) return null;
-      if (said.length > 0) answers.push(`Q${record.position}: ${said.join(" ")}`);
+      if (said.length > 0) answers.push(`Q${record.position + 1}: ${said.join(" ")}`);
     }
     return words || answers.length > 0 ? { words, ...(answers.length > 0 ? { answers } : {}) } : null;
   }
