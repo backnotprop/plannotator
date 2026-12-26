@@ -526,10 +526,13 @@ function swapInPlace(fences: HTMLElement[], swap: () => void): void {
       }
     }
   }
-  for (const view of views.keys()) view.style.overflowAnchor = 'none';
-  swap();
-  for (const view of views.keys()) void view.offsetHeight;
-  for (const [view, was] of views) view.style.overflowAnchor = was;
+  try {
+    for (const view of views.keys()) view.style.overflowAnchor = 'none';
+    swap();
+    for (const view of views.keys()) void view.offsetHeight;
+  } finally {
+    for (const [view, was] of views) view.style.overflowAnchor = was;
+  }
 }
 
 function ask(worker: CodeHighlightWorker, el: HTMLElement, job: PendingHighlight): void {

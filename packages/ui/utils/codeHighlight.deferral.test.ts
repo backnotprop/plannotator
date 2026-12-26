@@ -458,4 +458,40 @@ describe.if(hasDom)('deferOffscreenCodeHighlight', () => {
     expect(el.textContent).toBe('plain words');
     expect(highlighted(el)).toBe(false);
   });
+
+  test('in Safari the scrolled view has its anchoring off for the swap, and back on when the swap removes the fence or fails', () => {
+    const vendor = Object.getOwnPropertyDescriptor(navigator, 'vendor');
+    const supports = CSS.supports;
+    Object.defineProperty(navigator, 'vendor', { configurable: true, value: 'Apple Computer, Inc.' });
+    CSS.supports = () => true;
+    try {
+      setDeferOffscreenCodeHighlight(true);
+      for (const how of ['lands', 'removes', 'fails']) {
+        const view = document.createElement('div');
+        const el = fence(100);
+        document.body.appendChild(view);
+        fences.push(view);
+        view.appendChild(el);
+        view.scrollTop = 500;
+        applyHighlight(el, `const ${how} = 1;`, LANG, THEME);
+        let during = '';
+        Object.defineProperty(el, 'innerHTML', {
+          configurable: true,
+          set: () => {
+            during = view.style.overflowAnchor;
+            if (how === 'removes') el.remove();
+            if (how === 'fails') throw new Error('swap failed');
+          },
+        });
+        if (how === 'fails') expect(layoutNotice).toThrow('swap failed');
+        else layoutNotice();
+        expect(during, how).toBe('none');
+        expect(view.style.overflowAnchor ?? '', how).toBe('');
+      }
+    } finally {
+      if (vendor) Object.defineProperty(navigator, 'vendor', vendor);
+      else delete (navigator as unknown as Record<string, unknown>).vendor;
+      CSS.supports = supports;
+    }
+  });
 });
