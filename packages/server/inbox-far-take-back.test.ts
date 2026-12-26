@@ -27,11 +27,12 @@ let hereId = "";
 let thread = "";
 let root = "";
 let link: (online?: boolean) => Promise<void>;
-/** Between the two: `down` answers nothing; `deaf` lets a take-back's question in and no answer out; `mute` stops the question; `lost` and `unanswered` go down with the first wake, not let in or its answer not out. */
-let line: "up" | "down" | "deaf" | "mute" | "lost" | "unanswered" = "up";
+/** Between the two: `down` answers nothing; `deaf` lets a take-back's question in and no answer out; `mute` stops the question; `lost` and `unanswered` go down with the first wake, not let in or its answer not out; `unlisted` never answers for its list. */
+let line: "unlisted" | "up" | "down" | "deaf" | "mute" | "lost" | "unanswered" = "up";
 /** The way back answers nothing either. */
 let backDown = false;
 let restartThere = async () => {};
+let restartHere = async () => {};
 /** Ends what is open between the two. */
 let cut = new AbortController();
 
@@ -66,6 +67,10 @@ beforeAll(async () => {
     await there.stop();
     there = await start("laptop");
   };
+  restartHere = async () => {
+    await here.stop();
+    here = await start("studio");
+  };
   hereId = ((await (await fetch(`${at(here)}/api/inbox/health`)).json()) as Json).inbox_id;
   thereId = ((await (await fetch(`${at(there)}/api/inbox/health`)).json()) as Json).inbox_id;
   const door = Bun.serve({
@@ -75,6 +80,7 @@ beforeAll(async () => {
     fetch: async (req) => {
       if (line === "down") return new Response(null, { status: 502 });
       const url = new URL(req.url);
+      if (line === "unlisted" && url.pathname.endsWith("/threads")) return new Response(null, { status: 502 });
       if (line === "lost" && url.pathname.endsWith("/far-wake")) {
         line = "down";
         return new Response(null, { status: 502 });
@@ -211,6 +217,38 @@ for (const waits of ["a reply on its way back", "a reply that never left"]) {
     await Bun.sleep(500);
     expect(await asks()).not.toContain(id);
   }, 60_000);
+}
+
+for (const between of ["its Inbox restarts", "a correction is written"] as const) {
+  test(`linked again, and ${between} before it hears from that computer: the dropped reply goes there, a correction with it, and one taken back is withdrawn`, async () => {
+    const taken = await reply(`Taken back, ${between}.`);
+    await arrives(taken);
+    await event({ type: "given_back" });
+    line = "down";
+    await waitFor("away", async () => (await stateThere()) !== "online");
+    const old = await reply(`Dropped, ${between}.`);
+    expect((await post(here, `/api/inbox/machines/${thereId}/unlink`, {})).status).toBe(200);
+    expect((await takeBack(taken)).status).toBe(200);
+    line = "unlisted";
+    await link(false);
+    const newer = between === "a correction is written" ? await reply("Dropped: corrected.") : null;
+    if (!newer) await restartHere();
+    await Bun.sleep(1_000);
+    const mine = (ids: string[]) => ids.filter((id) => [taken, old, newer].includes(id));
+    expect(mine(await asks())).toEqual([taken]);
+    await event({ type: "given_back" });
+    line = "up";
+    let got: string[] = [];
+    await waitFor("handed", async () => (got = mine(await asks())).some((id) => id !== taken), 60_000);
+    expect(got).toEqual(newer ? [old, newer] : [old]);
+    for (const id of got) await event({ type: "delivered", id });
+    await waitFor("told", () => got.every((id) => here.store.message(id)?.delivery));
+    // Nothing of it goes again at a later start.
+    await restartHere();
+    await waitFor("online again", async () => (await stateThere()) === "online", 60_000);
+    await Bun.sleep(1_000);
+    expect(mine(await asks())).toEqual([]);
+  }, 120_000);
 }
 
 for (const [how, name] of [["lost", "before the wake got there"], ["unanswered", "after it got there, before its answer"]] as const) {
@@ -454,6 +492,7 @@ function ended(ask: Partial<OutboxEntry> | null, wakeEntry: Partial<OutboxEntry>
       store,
       online: () => false,
       marks: () => marks,
+      justLinked: () => false,
       nameOf: () => "Laptop",
       hold: async (_machine, _route, body, _thread, _wait, own) => {
         const key = String(body.idempotency_key);
@@ -526,7 +565,7 @@ test("linked again: a reply the unlink dropped goes once, never at a start, neve
   }
 });
 
-test("linked again: a reply goes only with every newer one of its thread, those written while unlinked too; an older computer gets the newest alone", () => {
+test("linked again: a reply goes only with every newer one of its thread, those written while unlinked too; an older computer gets each on its own, oldest first", () => {
   const both = (marks?: string[]) => {
     const w = ended(null, dropped, marks);
     const newer = w.store.sendReply(w.reply.thread_id, { idempotency_key: "newer", words: "Stop, do not." }).reply;
@@ -557,7 +596,7 @@ test("linked again: a reply goes only with every newer one of its thread, those 
   }
   const old = both([]);
   old.start().relinked(old.machine);
-  expect(old.sent).toEqual([{ key: old.key }]);
+  expect(old.sent).toEqual([{ key: old.wake, again: true }, { key: old.key }]);
   for (const newerEntry of [{ ...dropped, left: true }, { ...dropped, unlinked: undefined }]) {
     const quiet = both();
     quiet.put(quiet.key, { reply_id: quiet.newer.id }, newerEntry);

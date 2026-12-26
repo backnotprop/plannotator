@@ -25,6 +25,8 @@ export interface FarTakeBackDeps {
   online: (machine: string) => boolean | null;
   /** Null: not heard from since this start. */
   marks: (machine: string) => readonly string[] | null;
+  /** Linked, and `relinked` still to come. */
+  justLinked: (machine: string) => boolean;
   nameOf: (machine: string) => string | null;
   hold: (machine: string, route: string, body: Record<string, unknown>, thread: string, waitMs: number, own: { follows?: string; send_by?: string; again?: boolean }) => Promise<OutboxEntry | null> | null;
   held: (key: string) => OutboxEntry | null;
@@ -122,7 +124,7 @@ export function createFarTakeBack(deps: FarTakeBackDeps) {
     const message = store.message(reply);
     if (!message || message.taken_back_at) return;
     for (const [session, { machine }] of store.farSessions(message.thread_id)) {
-      if (deps.online(machine) === null || !store.isFor(message, session) || tagOf(message, session)?.delivery || store.mayHaveGone(reply, session)) continue;
+      if (deps.online(machine) === null || deps.justLinked(machine) || !store.isFor(message, session) || tagOf(message, session)?.delivery || store.mayHaveGone(reply, session)) continue;
       orLater(reply, () => {
         const way = wayBack(message, session, false);
         if (way) sendBack(message, session, way);
@@ -256,7 +258,7 @@ export function createFarTakeBack(deps: FarTakeBackDeps) {
      * `machine` is linked again: first what was taken back or moved off its agents is withdrawn there, then what its agents are still owed goes to them, what the unlink dropped and what was
      * written since alike. A reply goes only with every newer one of its thread, in that one's own wake (`earlier`), so
      * the old words never arrive without the ones that change them. A computer without the mark, or a wake too big to
-     * hold, gets the newest alone.
+     * hold: each goes in a wake of its own, oldest first.
      */
     relinked: (machine: string): void => {
       withdrawAgain(machine);
@@ -274,15 +276,15 @@ export function createFarTakeBack(deps: FarTakeBackDeps) {
           }
           const newest = going.pop();
           if (!newest) continue;
-          const { message, way } = newest;
-          orLater(message.id, () => {
-            if (!together || going.length === 0) return sendBack(message, session, way);
+          if (together && going.length > 0) {
             try {
-              sendBack(message, session, way, going.map((one) => one.message));
+              sendBack(newest.message, session, newest.way, going.map((one) => one.message));
+              continue;
             } catch {
-              sendBack(message, session, way);
+              // Too big to hold as one.
             }
-          });
+          }
+          for (const { message, way } of [...going, newest]) orLater(message.id, () => sendBack(message, session, way));
         }
       }
     },
