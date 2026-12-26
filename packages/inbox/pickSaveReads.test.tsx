@@ -289,6 +289,7 @@ for (const streams of [true, false]) {
     let thread = { messages: [] as { id: string }[] };
     let cursor = 0;
     let handed = false;
+    let letList = () => {};
     onReply = async () => {
       const { sections, snoozed, pins, coordinator_rows, serverSession, cursor: at, list_version, order_at, ...fields } = JSON.parse((await loopback(listPath('', false))).text) as Record<string, unknown> & { cursor: number };
       ({ thread } = JSON.parse((await loopback(threadRoute())).text) as { thread: typeof thread });
@@ -300,6 +301,8 @@ for (const streams of [true, false]) {
           const lists = Object.entries({ snoozed, pins, coordinator_rows }).filter(([, rows]) => rows).map(([name]) => name);
           frame('deliveries', { runs: [], steps: {}, list: { asked: listQuery(false), serverSession, order_at, cursor, list_version, delta: { since: named.list_version, rows: [], lists: {}, same: Object.keys(fields), order_same: ['sections', ...lists] } } });
         }
+        // On a slow connection the record's wait ends with the Send's read still out.
+        if (!streams) holdList = new Promise((done) => (letList = done));
         handed = true;
       }, 20);
     };
@@ -307,9 +310,6 @@ for (const streams of [true, false]) {
     act(() => send!.click());
     await until(() => handed, 'the Send');
     if (!streams) {
-      // On a slow connection the record's wait ends with the Send's read still out.
-      let letList = () => {};
-      holdList = new Promise((done) => (letList = done));
       await wait(900);
       letList();
       holdList = null;
