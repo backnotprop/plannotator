@@ -2674,6 +2674,10 @@ export class InboxLink {
           this.pending.set(one.id, one)
           if (one === group[0] || one.now) void this.bridge(INBOX_BRIDGE_EVENT_PATH, { type: 'send_now_failed', id: one.id })
         }
+        // Its delivery is over, and the next one may be long off. One under way now gives back as it ends.
+        if (this.delivering) return
+        this.delivering = true
+        await this.deliveryEnded(++this.deliveryRun)
       },
     )
   }

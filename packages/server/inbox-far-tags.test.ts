@@ -252,6 +252,23 @@ describe("the wake, on the agent's own computer", () => {
     first.receive(STUDIO, { ...ids, session: FAR, host: "claude-code", command: { type: "reply", ...{ id: ids.reply_id, thread_id: ids.thread_id }, reply_to: null, subject: null, body: "B" } }, () => "u");
     expect(createInboxFarWakes({ dataDir: dir }).pendingFor(FAR)).toHaveLength(1);
   });
+
+  test("Not delivered, taken back, then its agent's after all: handed again, and a later stop nobody was told of does not keep it from that agent", () => {
+    const ids = { reply_id: "msg_01JZ0000000000000000000001", thread_id: "msg_01JZ0000000000000000000000" };
+    const wakes = createInboxFarWakes({ dataDir: temp("laptop-restored") });
+    const send = (more: object) => wakes.receive(STUDIO, { ...ids, session: FAR, host: "claude-code", command: { type: "reply", id: ids.reply_id, thread_id: ids.thread_id, reply_to: null, subject: null, body: "B" }, ...more }, () => "u");
+    const kept = () => wakes.waiting()[0]!;
+    send({});
+    wakes.recordStuck(kept());
+    wakes.recordStuck(kept(), true);
+    send({ withdrawn: true, ask: true });
+    send({ replaces: true, restores: true });
+    expect(wakes.pendingFor(FAR)).toHaveLength(1);
+    // Unlinked before the thread's computer heard of it, its agent back: as `tellFarAbandoned` asks.
+    wakes.recordStuck(kept());
+    wakes.goesOn(kept(), !kept().stuck_told);
+    expect(wakes.pendingFor(FAR)).toHaveLength(1);
+  });
 });
 
 describe("the tagged agent's conversation was lost on its computer", () => {

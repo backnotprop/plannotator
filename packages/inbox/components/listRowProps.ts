@@ -60,6 +60,8 @@ export interface ListRowProps extends RowTintFields {
   noAgents?: boolean;
   /** Settings → Rows' Pull requests off (listLook.ts `hidePulls`): no PR mark at the row's end. */
   noPulls?: boolean;
+  /** Settings → Rows' "What the agent is doing" (listLook.ts `agentDoing`); absent or false: none on the row. */
+  agentDoing?: boolean;
   /** The list is picking rows (rowPicks.ts): a box on every row, and a click picks. */
   picking?: boolean;
   /** Picked: filled, `aria-pressed`. */
@@ -94,6 +96,7 @@ export function sameListRow(a: ListRowProps, b: ListRowProps): boolean {
     a.statusMark === b.statusMark &&
     a.noAgents === b.noAgents &&
     a.noPulls === b.noPulls &&
+    a.agentDoing === b.agentDoing &&
     sameTint(a, b) &&
     a.picking === b.picking &&
     a.picked === b.picked &&

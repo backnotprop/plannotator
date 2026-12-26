@@ -499,6 +499,7 @@ describe("the agent is not free", () => {
     const first = await query(server, posted.provider_id!, thread_id);
     await first.finished;
     expect(first.messages.map((message) => message.code)).toEqual(["agent_busy"]);
+    expect((await turnsOf(server, thread_id))[0]!.unanswered?.code).toBe("agent_busy");
     expect(agent.asks).toEqual([]);
     expect((await read(server, thread_id)).running).toBeNull();
 
@@ -875,7 +876,7 @@ describe("the agent cannot answer", () => {
     expect((await turnsOf(server, thread_id)).map((turn) => turn.answer)).toEqual(["So far", "Back."]);
   });
 
-  test("gone with no words writes nothing: the turn reads as no answer arrived, and can be asked again", async () => {
+  test("gone with no words keeps why, and can be asked again", async () => {
     const { server, client, project } = await setup({ goneAfterMs: 300 });
     const { thread_id } = await agentSends(client, project, "session-a", "Ship it?");
     const agent = await fakeAgent(server, project, "session-a");
@@ -887,7 +888,36 @@ describe("the agent cannot answer", () => {
     const [turn] = await turnsOf(server, thread_id);
     expect(turn!.answer).toBeUndefined();
     expect(turn!.failure).toBeUndefined();
+    expect(turn!.unanswered).toMatchObject({ code: "session_gone" });
     expect((await ask(server, thread_id, "turn-0001")).provider_id).toBeString();
+  });
+
+  test("a failed question keeps its own reason after the next one, until it is answered", async () => {
+    const { server, client, project } = await setup();
+    const { thread_id } = await agentSends(client, project, "session-a", "Ship it?");
+    const agent = await fakeAgent(server, project, "session-a");
+    const askOne = async (turnId: string) => {
+      const count = agent.asks.length;
+      const answering = await query(server, (await ask(server, thread_id, turnId)).provider_id!, thread_id);
+      await waitFor(() => agent.asks.length === count + 1);
+      return { answering, askId: agent.asks[count]!.askId };
+    };
+    const failed = await askOne("turn-0001");
+    await agent.event({ type: "error", askId: failed.askId, code: "failed", message: "Out of credits." });
+    await failed.answering.finished;
+    const next = await askOne("turn-0002");
+    await agent.answer(next.askId, ["Yes."]);
+    await next.answering.finished;
+    const [first, second] = await turnsOf(server, thread_id);
+    expect(first!.unanswered).toEqual({ code: "session_ask_failed", error: "Out of credits." });
+    expect(second!.unanswered).toBeUndefined();
+
+    const again = await askOne("turn-0001");
+    await agent.answer(again.askId, ["Now."]);
+    await again.answering.finished;
+    const [answered] = await turnsOf(server, thread_id);
+    expect(answered).toMatchObject({ answer: "Now." });
+    expect(answered!.unanswered).toBeUndefined();
   });
 
   test("taken over: the partial answer stays, with why", async () => {

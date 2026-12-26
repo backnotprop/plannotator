@@ -221,6 +221,8 @@ export interface InboxMachinesContext {
   /** A linked computer's live sessions moved, and its list is read again: the windows are told with this Inbox's own (`tellDeliveries`). */
   /** The computers linked now: at the start, and each time one is linked or unlinked (`added`: the one just linked). */
   onLinks?: (linked: ReadonlySet<string>, added: string | null) => void;
+  /** A link was made, and its computer said what it takes (`marks`): once per link, after a restart too. */
+  onLinked?: (machine: string) => void;
   onDeliveries?: (change: { sessions: boolean; agents: boolean; labels: boolean; moved: InboxMoved | null }) => void;
   /** A write whose file kept failing to go to a linked computer put its words and files in this Inbox's Drafts. */
   onDraftsKept?: () => void;
@@ -889,13 +891,14 @@ export function createInboxMachines(context: InboxMachinesContext) {
   /** Save a link (rule 19: a second link to the same id replaces the first) and start its line. A replaced link's old way back is revoked. */
   const save = (record: InboxLinkRecord) => {
     const old = links.get(record.id);
-    links.put(record);
+    links.put({ ...record, made: true });
     if (old?.device_id && old.device_id !== record.device_id) context.door.revokeDevice(old.device_id);
-    startPeer(record);
+    startPeer({ ...record, made: true });
   };
 
   const startPeer = (link: InboxLinkRecord) => {
     peers.get(link.id)?.stop();
+    let made = link.made === true;
     /** Online with the `coordinators` mark: when it becomes so, its coordinators are read (they may have changed while it was away). */
     let coordinatorsReady = false;
     /** Online with the `run-steps` mark: when it becomes so, it is told which of its launches the windows here show. */
@@ -920,6 +923,18 @@ export function createInboxMachines(context: InboxMachinesContext) {
         const stepsReady = peer.state === "online" && peer.list?.marks.includes(INBOX_RUN_STEPS_MARK) === true;
         if (stepsReady && !runStepsReady) runStepWatch.online(link.id);
         runStepsReady = stepsReady;
+        if (made && peer.list) {
+          made = false;
+          try {
+            context.onLinked?.(link.id);
+          } finally {
+            const kept = links.get(link.id);
+            if (kept) {
+              const { made: _made, ...record } = kept;
+              links.put(record);
+            }
+          }
+        }
         machinesChanged();
       },
       // A snooze or a star moves no cursor, so nothing in the machines block changes: the windows are told in a frame of its own.
@@ -2283,6 +2298,8 @@ export function createInboxMachines(context: InboxMachinesContext) {
     hasTailnetLinks: tailnetLinked,
     /** A linked machine's name, or null when it is not linked. */
     nameOf: (machine: string): string | null => links.get(machine)?.name ?? null,
+    /** Linked, and `onLinked` still to come: nothing is sent to its agents before that. */
+    justLinked: (machine: string): boolean => links.get(machine)?.made === true,
     /** Whether it answers now. */
     isOnline: (machine: string): boolean => peers.get(machine)?.state === "online",
     /** Every linked machine's id (a Ship tells each of them, inbox-ship-watch.ts `onStart`). */

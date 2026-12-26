@@ -18,7 +18,7 @@ import { notePressPointer, pressRow } from '../starPress';
 import { ListColumnEdge } from '../shell/ListColumnEdge';
 import { PhoneSidebarTrigger, useSidebar } from '../shell/sidebar';
 import { useNarrowerThan } from '../narrower';
-import { rowLabel, scheduledLook, scheduledOf, ScheduledTile, SuperCount, superLook, superOf, SuperTile, useScheduled, useSuperOn } from '../scheduled/rowLook';
+import { restingLook, rowLabel, scheduledLook, scheduledOf, ScheduledTile, SuperCount, superLook, superOf, SuperTile, useScheduled, useSuperOn } from '../scheduled/rowLook';
 import { HeldNoticeLine, HeldNoticeSaid, noticeLines, type ListNotice } from './HeldNoticeLine';
 import { listBarShows } from '../listNewState';
 import { useStraightInShow } from '../data/actions/straightIn';
@@ -798,9 +798,9 @@ export function InboxList(props: InboxListProps) {
   const queueBar = !pick.on && props.decisionQueue?.count ? props.decisionQueue : null;
   const closedKey = sections.map((section) => (groups.state(section.id).open ? '' : section.id)).join(',');
   // List draws every row but the Snoozed and Done bands' (no groups to close); the bands fold in both views.
-  const counts = useMemo(() => openCountsOf(pinColumn && settled ? sections.filter((section) => !(asList ? foldedBand(section.id) && !groups.state(section.id).open : !groups.state(section.id).open)) : []),
+  const counts = useMemo(() => openCountsOf(pinColumn && settled ? sections.filter((section) => !(asList ? foldedBand(section.id) && !groups.state(section.id).open : !groups.state(section.id).open)) : [], look.agentDoing),
     // eslint-disable-next-line react-hooks/exhaustive-deps
-    [pinColumn, settled, sections, closedKey, asList]);
+    [pinColumn, settled, sections, closedKey, asList, look.agentDoing]);
   const [openReasons] = useState(() => new Set<string>());
   const [menuRow, setMenuRow] = useState<string | null>(null);
   // Every row the open groups can draw: a screen of them or fewer (`DRAW_ALL`) are all drawn. Agents folds its own groups, so there it is the most they can hold.
@@ -925,7 +925,7 @@ export function InboxList(props: InboxListProps) {
       timeBelow={look.timeBelow}
       statusMark={look.statusMark}
       noAgents={look.hideAgents}
-      noPulls={look.hidePulls}
+      noPulls={look.hidePulls} agentDoing={look.agentDoing}
       picking={pick.on}
       picked={pick.on && pick.has(row.thread_id)}
       onPick={pick.onRowBox}
@@ -1124,9 +1124,9 @@ export function InboxList(props: InboxListProps) {
 }
 
 export const ListRow = memo(
-  function ListRow({ buttonRef, info, row, project, away, drawn, shape, full, filtered, selected, lit, onOpen, onMarkRead, onMarkUnread, onSendNow, onUnstar, onUnarchive, menu, pinned, pinColumn, keys, pill, compact, noPreview = false, relative = false, titleFirst = false, timeBelow = false, statusMark = false, noAgents = false, noPulls = false, picking = false, picked = false, onPick, tint, tintName, tintAlso }: ListRowProps & { buttonRef?: React.RefObject<HTMLButtonElement | null> }) {
+  function ListRow({ buttonRef, info, row: read, project, away, drawn, shape, full, filtered, selected, lit, onOpen, onMarkRead, onMarkUnread, onSendNow, onUnstar, onUnarchive, menu, pinned, pinColumn, keys, pill, compact, noPreview = false, relative = false, titleFirst = false, timeBelow = false, statusMark = false, noAgents = false, noPulls = false, agentDoing = false, picking = false, picked = false, onPick, tint, tintName, tintAlso }: ListRowProps & { buttonRef?: React.RefObject<HTMLButtonElement | null> }) {
+    const row = agentDoing ? read : restingLook(read), open = () => onOpen(row), pickState = { picking, picked };
     if (info) return <PriorityRow {...{ info, row, project, away, drawn, filtered, selected, lit, relative, menu, keys, picking, picked, tint, onPick, onOpen, onMarkRead, onMarkUnread, onSendNow }} phone={shape === 'phone'} />;
-    const open = () => onOpen(row), pickState = { picking, picked };
     const unstarRow = onUnstar && pinned ? () => onUnstar(row) : undefined;
     const rowLook: RowLook = { noPreview: !useListPreview(row) && noPreview, relative, titleFirst, timeBelow, statusMark, noAgents, noPulls }; // Last sent's line (`useListPreview`) is never folded away: the row takes a preview line for it, as with Preview on.
     const tagName = <RowTagName tint={tint} tintName={tintName} tintAlso={tintAlso} />;

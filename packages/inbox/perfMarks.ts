@@ -13,7 +13,7 @@
  *   pn:theme           the light/dark switch → the next frame (pn:theme-settled: → the main thread is free again)
  *   pn:expand-all      "Expand all messages" → drawn
  *   pn:keystroke       a key in the reply box → the next frame; only noted when ≥ 50 ms
- *   pn:send            a Send pressed → its box cleared → its reply drawn → the main thread free again
+ *   pn:send            a Send pressed → its box cleared, its words in the thread → the main thread free again
  *
  * A slow first-list, list-back, refresh, refresh-read, record-refresh, thread-open or send writes its `slow_ui` line with a breakdown of where the time went
  * (perfBreakdown.ts); a long frame of 200 ms or more writes a `stall` line, and what moved
@@ -122,8 +122,7 @@ function perfMeasure(what: PerfWhat, start: number, detail?: Record<string, numb
 
 /**
  * From `start` (perfStart) to the next frame drawn. Called when the moment's data is in hand (`landed`): a slow
- * moment of `BROKEN_DOWN` writes its line with the breakdown (perfBreakdown.ts), and its first drawn
- * record-refresh is the reply a Send waits for.
+ * moment of `BROKEN_DOWN` writes its line with the breakdown (perfBreakdown.ts).
  */
 export function perfUntilNextFrame(what: PerfWhat, start: PerfStart | null, detail?: Record<string, number>, extra?: Record<string, number>): void {
   if (!start || !perfOn()) return;
@@ -133,22 +132,18 @@ export function perfUntilNextFrame(what: PerfWhat, start: PerfStart | null, deta
     if (BROKEN_DOWN.has(what) && end - start.at >= SLOW_UI_MS) {
       writeSlowMoment(what, { start: start.at, landed, frame, end, spent: start.spent }, { n: detail?.messages ?? detail?.rows, ...extra });
     }
-    if (what === 'record-refresh') replyDrawn(end);
   });
 }
 
 // With the page's first read, so first-list's breakdown has the reads it waited for.
 whenDebugLogStarts(() => void perfOn());
 
-// ───────── a Send: pressed → cleared → its reply drawn → idle ─────────
-/** How long a cleared Send waits for its reply to be drawn before it is timed without one. */
-const REPLY_WAIT_MS = 4000;
+// ───────── a Send: pressed → cleared → idle ─────────
+// Its words are drawn from the press on (data/actions/sendDraw.ts). No record is waited for: a linked computer's thread brings none here.
 interface Sending {
   start: PerfStart;
   clear?: number;
   clearFrame?: number;
-  reply?: number;
-  done?: boolean;
 }
 let sending: Sending | null = null;
 
@@ -159,7 +154,7 @@ export function perfSendPress(thread: string): void {
   const start = perfAction('send');
   sending = start ? { start } : null;
 }
-/** Its `sending` turned off, the box cleared: `send_clear` as before, then its next frame, its reply, and idle. */
+/** Its `sending` turned off, the box cleared: `send_clear` as before, then its next frame, and idle. */
 export function perfSendClear(thread: string): void {
   debugNote('send_clear', { thread });
   const send = sending;
@@ -167,20 +162,12 @@ export function perfSendClear(thread: string): void {
   send.clear = performance.now();
   afterNextFrame('send', send.start, (now) => {
     send.clearFrame = now;
-    if (send.reply !== undefined) sendSettled(send);
-    else setTimeout(() => sendSettled(send), REPLY_WAIT_MS);
+    sendSettled(send);
   });
-}
-function replyDrawn(at: number): void {
-  const send = sending;
-  if (!send || send.reply !== undefined || at < send.start.at) return;
-  send.reply = at;
-  if (send.clearFrame !== undefined) sendSettled(send);
 }
 /** The Send's frames are in: the first idle moment after, then its line if it was slow. */
 function sendSettled(send: Sending): void {
-  if (send.done || sending !== send) return;
-  send.done = true;
+  if (sending !== send) return;
   const idle = (window as { requestIdleCallback?: (cb: () => void, opts?: { timeout: number }) => number }).requestIdleCallback ?? ((cb: () => void) => setTimeout(cb, 0));
   idle(
     () => {
@@ -191,7 +178,7 @@ function sendSettled(send: Sending): void {
       perfMeasure('send', at);
       if (end - at < SLOW_UI_MS) return;
       const since = (t: number | undefined) => (t === undefined ? undefined : Math.round(t - at));
-      writeSlowMoment('send', { start: at, end, spent: send.start.spent }, { clear: since(send.clear), clear_frame: since(send.clearFrame), reply: since(send.reply), idle: since(end) });
+      writeSlowMoment('send', { start: at, end, spent: send.start.spent }, { clear: since(send.clear), clear_frame: since(send.clearFrame), idle: since(end) });
     },
     { timeout: 2000 },
   );

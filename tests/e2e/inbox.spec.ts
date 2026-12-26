@@ -664,6 +664,9 @@ test("one project's list: three overlapping tiles, logos whole, with or without 
   const solo = await claudeA!.send({ project_path: ops, thread: 'one-mark', subject: 'One agent', body: ask('One tile?') });
   // The words that must stay (the longest, "Working", on the widest run, and a draft) and the Undelivered pill, put
   // on rows the server sent: each needs a live session or the reply box to arise for real (as inbox-row-badges.spec.ts does).
+  // "Working" is on rows only with Settings → Rows' "What the agent is doing" on.
+  const rowsLook = async (rows: string[]) => expect((await fetch(new URL('/api/inbox/settings', world.url), { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ rows }) })).ok).toBe(true);
+  await rowsLook(['smallNames', 'agentDoing']);
   const listRoute = '**/api/inbox/threads?archived=exclude*';
   await page.route(listRoute, async (route) => {
     // Asked without `since`, the whole list: an answer of changed rows has no sections to put these on.
@@ -891,6 +894,7 @@ test("one project's list: three overlapping tiles, logos whole, with or without 
   await pin(false);
   await expect(page.locator('.ib-listcol.ib-pincol')).toHaveCount(0);
   await page.unroute(listRoute);
+  await rowsLook(['smallNames']);
   await page.setViewportSize({ width: 1440, height: 900 });
   // The tile on a hovered row, light and dark: the hover pill is the tile's own grey at 45%, so the tile needs its
   // own step to hold on it. WCAG contrast, the colours resolved through a canvas.

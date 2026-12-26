@@ -7,7 +7,7 @@
  *
  * DOM-gated: runs under DOM_TESTS=1 (happy-dom), from tests/dom-test-list.txt.
  */
-import { afterEach, expect, test } from 'bun:test';
+import { afterEach, beforeEach, expect, test } from 'bun:test';
 import { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import type { InboxListRow, InboxListSection } from '@plannotator/core/inbox-types';
@@ -20,6 +20,7 @@ const hasDom = typeof document !== 'undefined';
 const { InboxList } = (hasDom ? await import('../components/InboxList') : {}) as typeof import('../components/InboxList');
 const { SidebarProvider } = (hasDom ? await import('../shell/sidebar') : {}) as typeof import('../shell/sidebar');
 const { resetScheduledForTests } = (hasDom ? await import('./store') : {}) as typeof import('./store');
+const { adoptSavedRows, resetListLookForTests } = (hasDom ? await import('../listLook') : {}) as typeof import('../listLook');
 const { dispatchInboxFrame } = (hasDom ? await import('../eventFrames') : {}) as typeof import('../eventFrames');
 
 const AGENT = { kind: 'agent' as const, host: 'claude-code', session: 'ses_a', name: null };
@@ -57,6 +58,13 @@ const ended = (outcome: 'replied' | 'didnt_finish'): InboxScheduledRow => ({ ...
 
 const realFetch = globalThis.fetch;
 const realVisibility = hasDom ? Object.getOwnPropertyDescriptor(document, 'visibilityState') : undefined;
+/** Settings → Rows' "What the agent is doing" on: Running shows on a row only then. */
+beforeEach(() => {
+  if (!hasDom) return;
+  resetListLookForTests();
+  adoptSavedRows(['smallNames', 'agentDoing'], 1);
+});
+
 let root: Root | null = null;
 afterEach(() => {
   globalThis.fetch = realFetch;
@@ -66,6 +74,8 @@ afterEach(() => {
   root = null;
   document.body.innerHTML = '';
   resetScheduledForTests(null, false);
+  adoptSavedRows(['smallNames'], 2);
+  resetListLookForTests();
 });
 
 /** The Inbox's routines read, answering `server.rows`; counts the reads. */

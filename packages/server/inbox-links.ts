@@ -44,6 +44,8 @@ export interface InboxLinkRecord {
   /** The device that machine holds on this Inbox's door (the way back), or null when it links one way. */
   device_id: string | null;
   linked_at: string;
+  /** Made, and what waits here for its agents was not gone over since (`onLinked`): kept, so a restart in between still does it. */
+  made?: true;
 }
 
 interface MachinesFile {

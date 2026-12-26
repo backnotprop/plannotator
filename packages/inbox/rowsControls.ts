@@ -9,7 +9,7 @@
  */
 import { LIST_LOOK_DEFAULT, LIST_LOOK_KEYS, LIST_LOOK_OFF, lookMarks, lookWithChange, markStyleLook, marksWhatLook, type ListLook, type ListLookKey, type MarkStyle, type MarksWhat } from './listLook';
 
-export type RowsControlId = 'spacing' | 'preview' | 'first' | 'time' | 'needs' | 'agents' | 'project' | 'pulls' | 'newer' | 'boldAll' | 'pill' | 'dividers' | 'timeAt' | 'badges' | 'shape' | 'logo' | 'github' | 'computerNames';
+export type RowsControlId = 'spacing' | 'preview' | 'first' | 'time' | 'needs' | 'agents' | 'project' | 'pulls' | 'newer' | 'boldAll' | 'pill' | 'dividers' | 'timeAt' | 'badges' | 'shape' | 'logo' | 'github' | 'computerNames' | 'doing';
 
 /** A control's value: a segmented choice's id, a switch's on or off, or null for a choice with none picked. */
 export type RowsControlValue = string | boolean | null;
@@ -41,7 +41,7 @@ const onSwitch = (id: RowsControlId, key: ListLookKey, label: string, desc?: str
 /** A switch that shows a part: on while its `hide…` option is off. */
 const showSwitch = (id: RowsControlId, key: ListLookKey, label: string, desc?: string): RowsSwitchControl => ({ kind: 'switch', id, label, keys: [key], desc: desc ? () => desc : undefined, get: (look) => !look[key], set: (on) => ({ [key]: !on }) });
 
-/** The first screen: eight choices over ten options. */
+/** The first screen: nine choices over eleven options. */
 export const ROWS_MAIN_CONTROLS: readonly RowsControl[] = [
   seg({
     id: 'spacing',
@@ -118,6 +118,7 @@ export const ROWS_MAIN_CONTROLS: readonly RowsControl[] = [
   }),
   showSwitch('project', 'hideProject', 'Project name'),
   showSwitch('pulls', 'hidePulls', 'Pull requests', 'Their state at the end of the row'),
+  onSwitch('doing', 'agentDoing', 'What the agent is doing', 'Working, or what it waits on'),
 ];
 
 /** Under "More choices": ten choices over the other thirteen options. */

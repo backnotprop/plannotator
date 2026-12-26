@@ -234,6 +234,7 @@ export async function farAgentReply(
   nextStep: () => Promise<string>,
   workingFolder: string | undefined,
   sent?: readonly InboxSendUpload[],
+  wakes?: boolean,
 ): Promise<{ text: string; structured: Record<string, unknown> } | null> {
   // The agent's whole wait with files, the far read and the copy here included, is FAR_FILES_WAIT_MS.
   const started = Date.now();
@@ -342,7 +343,7 @@ export async function farAgentReply(
   const held = deps.holdWrite(
     place.machine,
     FAR_AGENT_REPLY_ROUTE,
-    before && !again ? { ...before.body, idempotency_key: heldKey } : { idempotency_key: heldKey, session, ...(input.agent_host ? { host: input.agent_host } : {}), ...(input.agent_name ? { name: input.agent_name } : {}), ...(typeof assistantName === "string" ? { assistant: { name: assistantName } } : {}), args },
+    before && !again ? { ...before.body, idempotency_key: heldKey } : { idempotency_key: heldKey, session, ...(wakes === undefined ? {} : { wakes }), ...(input.agent_host ? { host: input.agent_host } : {}), ...(input.agent_name ? { name: input.agent_name } : {}), ...(typeof assistantName === "string" ? { assistant: { name: assistantName } } : {}), args },
     place.thread_id,
     withFiles ? Math.max(0, FAR_FILES_WAIT_MS - (Date.now() - started)) : FAR_REPLY_WAIT_MS,
     // Refused after the agent was told it waits: the person sees it under that thread.

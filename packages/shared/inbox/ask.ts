@@ -65,6 +65,8 @@ export interface InboxAskTurn {
   stopped?: boolean;
   /** Why `answer` is only part of one: the session went away, another message took the turn, or it failed. */
   failure?: "gone" | "taken_over" | "failed";
+  /** Why no answer came: the error the window was sent (`SESSION_BRIDGE_ERROR`). Gone once the question is answered. */
+  unanswered?: { code?: string; error: string };
   /**
    * A Show me, written only by an older Inbox (Show me is gone): kept and read back as stored, so the Ask window
    * shows the turn as the person asked it. Nothing writes these any more. Absent: a plain Ask, words only.

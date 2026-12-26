@@ -5,7 +5,8 @@
  *
  * - desktop (Chromium, 1440 wide), light and dark: Add to Priority puts a
  *   thread in the Priority view and Remove from Priority takes it out, an
- *   agent's item too, each with its Undo;
+ *   agent's item too, each with its Undo; the view's button is there only
+ *   while something is in it, or it is on;
  * - an iPhone 15 (WebKit), light and dark: a finger held on a row opens the
  *   sheet, which adds and removes too, on a thread that waits as well.
  *
@@ -61,9 +62,10 @@ test.afterAll(async () => {
 const body = (page: Page) => page.locator('.ib-listcol .ib-lbody');
 const row = (page: Page, id: string) => body(page).locator(`[data-thread-id="${id}"]`);
 const place = (page: Page, id: string) => body(page).locator(`[data-priority-list] [data-thread-id="${id}"] [data-priority-place]`);
+const priorityButton = (page: Page) => page.locator('[data-view-switch-to="priority"]');
 async function priorityView(page: Page) {
   // Pressed again, the switch leaves the view.
-  const to = page.locator('[data-view-switch-to="priority"]');
+  const to = priorityButton(page);
   await expect(to).toBeVisible();
   if ((await to.getAttribute('aria-pressed')) !== 'true') await to.click();
   await expect(to).toHaveAttribute('aria-pressed', 'true');
@@ -85,9 +87,8 @@ for (const scheme of ['light', 'dark'] as const)
     const errors: string[] = [];
     page.on('pageerror', (e) => errors.push(String(e)));
     await page.goto(world.url);
-    await priorityView(page);
-    await expect(page.locator('[data-priority-view-empty]')).toHaveText('Nothing in Priority. Add a thread from its menu.');
-    await page.locator('[data-view-switch-new]').click();
+    await expect(row(page, world.ask)).toBeVisible();
+    await expect(priorityButton(page)).toHaveCount(0);
     await row(page, world.ask).click({ button: 'right' });
     await page.screenshot({ path: join(shots, `desktop-${scheme}-menu.png`) });
     await menu(page).getByRole('menuitem', { name: 'Add to Priority' }).click();
@@ -96,6 +97,10 @@ for (const scheme of ['light', 'dark'] as const)
     await expect(place(page, world.ask)).toHaveText('1');
     await toast(page).locator('[data-toast-undo]').click();
     await expect(row(page, world.ask)).toHaveCount(0);
+    await expect(page.locator('[data-priority-view-empty]')).toHaveText('Nothing in Priority. Add a thread from its menu.');
+    await expect(priorityButton(page)).toHaveAttribute('aria-pressed', 'true');
+    await page.locator('[data-view-switch-new]').click();
+    await expect(priorityButton(page)).toHaveCount(0);
 
     const ranked = await world.send(`Release plan, ${scheme}`, 'Please look it over.', `ses_ranked_${scheme}`);
     await rank(page, ranked);
@@ -161,11 +166,14 @@ for (const scheme of ['light', 'dark'] as const)
       const asked = await world.send(`Phone question, ${scheme}`, ASK, `ses_phone_ask_${scheme}`);
       await page.goto(world.url);
       await expect(row(page, target)).toBeVisible();
+      await expect(priorityButton(page)).toHaveCount(0);
       await hold(page, target);
       await page.screenshot({ path: join(shots, `iphone-${scheme}-sheet.png`) });
       await menu(page).locator('[data-row-action="priority-add"]').tap();
       await expect(toast(page)).toContainText('Added to Priority');
+      await expect(priorityButton(page)).toBeVisible();
       await post(page, target, { priority: false });
+      await expect(priorityButton(page)).toHaveCount(0);
 
       const remove = async (id: string, put: Promise<unknown>) => {
         await put;
@@ -186,6 +194,7 @@ for (const scheme of ['light', 'dark'] as const)
       await page.screenshot({ path: join(shots, `iphone-${scheme}-removed.png`) });
       await page.locator('[data-view-switch-new]').tap();
       await expect(row(page, asked)).toBeVisible();
+      await expect(priorityButton(page)).toHaveCount(0);
       expect(errors).toEqual([]);
       await context.close();
     } finally {

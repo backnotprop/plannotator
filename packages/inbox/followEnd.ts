@@ -15,7 +15,7 @@
 
 import { useEffect, useLayoutEffect, useMemo, useRef, type RefObject } from 'react';
 import { AT_END_PX } from './seenOnSight';
-import { landingTop } from './threadPlace';
+import { landingTop, stopHolds } from './threadPlace';
 
 /** After a press in the thread, how long what it opens may take to draw before the view is looked at again. */
 export const PRESS_SETTLE_MS = 400;
@@ -263,7 +263,7 @@ export function useFollowEnd(bodyRef: RefObject<HTMLElement | null>, roomRef: Re
   useEffect(() => () => holdRef.current?.(), []);
   return useMemo(() => {
     const endHold = () => {
-      holdRef.current?.();
+      if (bodyRef.current) stopHolds(bodyRef.current);
       holdRef.current = null;
     };
     return {
@@ -283,5 +283,5 @@ export function useFollowEnd(bodyRef: RefObject<HTMLElement | null>, roomRef: Re
         arrived: (article: HTMLElement) => own.current?.arrived(article) ?? false,
       },
     };
-  }, [roomRef]);
+  }, [bodyRef, roomRef]);
 }
