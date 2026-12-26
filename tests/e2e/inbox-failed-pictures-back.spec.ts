@@ -137,7 +137,8 @@ for (const place of ['message', 'viewer', 'side pane', 'Review'] as const) {
       await page.screenshot({ path: join(project, 'old.png') });
       const worker = await say('ses-review-clip', project, 'The clip', 'Moved.\n\n![Before](old.png)\n\n![After](clip.webm)');
       cli(laptop, 'coordinator', 'adopt', worker, '--session', 'ses-review');
-      cli(laptop, 'coordinator', 'review', 'add', worker, '--why', 'The clip changed.', '--session', 'ses-review');
+      // A film is copied after its message is sent.
+      await expect(() => void cli(laptop, 'coordinator', 'review', 'add', worker, '--why', 'The clip changed.', '--session', 'ses-review')).toPass({ timeout: 30_000 });
       sent.thread_id = root;
     }
     await page.goto(`${studio.url.split('#')[0]}#thread=${sent.thread_id}`);
