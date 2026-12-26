@@ -7,8 +7,8 @@
     ".": "./index.ts"
   },
   "dependencies": {
-    "@pierre/diffs": "1.7.2",
+    "@pierre/diffs": "1.7.3",
     "@plannotator/ui": "workspace:*",
-    "shiki": "4.5.0"
+    "shiki": "4.6.1"
   }
 }
