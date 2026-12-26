@@ -22,7 +22,7 @@ import { noteReviews } from '../contextNotes/model';
 import { INBOX_PERMISSION_FULL, isInboxPermissionSession } from '@plannotator/core/inbox-permission';
 import { inboxLaunchedSession } from '@plannotator/core/inbox-run-line';
 import { ThreadTagLine } from './ThreadTagLine';
-import { INBOX_ASSISTANT_WAITING_HOST, INBOX_UPLOAD_MAX_BYTES, inboxActionInDraft, inboxActionPersonMark, inboxLaunchInOrca, inboxLaunchInRex, inboxLaunchInT3, inboxLaunchRexUnstoppable, inboxLaunchStops, inboxPersonAnsweredSince, inboxSessionlessSend, inboxTagsOnly, isInboxAssistantRelay, isInboxNote, isInboxT3WaitReason, type InboxAnnotationRecord, type InboxAttachmentState, type InboxDraftFile, type InboxMessageWire, type InboxQuestion, type InboxReplyDraft, type InboxReplyDraftTag, type InboxThread, type InboxUpload, isAgentAuthor, isPersonAuthor } from '@plannotator/core/inbox-types';
+import { INBOX_ASSISTANT_WAITING_HOST, INBOX_UPLOAD_MAX_BYTES, inboxActionInDraft, inboxActionPersonMark, inboxLaunchInOrca, inboxLaunchInRex, inboxLaunchInT3, inboxLaunchRexUnstoppable, inboxLaunchStops, inboxPersonAnsweredSince, inboxSessionlessSend, inboxTagsOnly, isInboxAssistantRelay, isInboxNote, inboxT3WaitOf, type InboxAnnotationRecord, type InboxAttachmentState, type InboxDraftFile, type InboxMessageWire, type InboxQuestion, type InboxReplyDraft, type InboxReplyDraftTag, type InboxThread, type InboxUpload, isAgentAuthor, isPersonAuthor } from '@plannotator/core/inbox-types';
 import type { QuestionAnswer } from '@plannotator/core/question-block';
 import { replySendTags, useSeenTags } from '../thread/sendTags';
 import { parseInboxQuestionBlocks } from '@plannotator/core/inbox-questions';
@@ -3507,7 +3507,7 @@ export function ThreadPane({ coordinatorChat = false, showSubagents, fileHost, f
             name: last.delivery ? toName(last, last.delivery) : last.to ? toName(last, last.to) : (authors.sessionName(lastTo.session) ?? addresseeName(lastTo.host, lastTo.session)),
             deliveredAt: last.delivery?.at ?? (recipientConnection?.polls ? (sent?.checked_at ?? null) : null),
             // A Codex reply whose `codex queue` ran out of time may not have gone: saved, not queued.
-            wakes: !recipientConnection?.polls && !uncertainItem(recipientConnection, last.id),
+            wakes: !recipientConnection?.polls && !uncertainItem(recipientConnection, last.id, last),
             undelivered: undelivered ? { host: authors.sessionName(lastTo.session) ?? addresseeName(lastTo.host, lastTo.session), ...(lastTo.host === INBOX_ASSISTANT_WAITING_HOST ? { assistant: true } : {}) } : null,
             ...lineInputs,
           })
@@ -3516,7 +3516,7 @@ export function ThreadPane({ coordinatorChat = false, showSubagents, fileHost, f
             // A reply that tags agents: the owner's own delivery, never another recipient's.
             deliveredAt: lastTags.length > 0 ? (last.delivery?.at ?? sent?.recipients?.find((r) => r.owner)?.delivered_at ?? null) : (sent?.checked_at ?? null),
             readBy: sent?.read_by ? hostName(sent.read_by) : null,
-            wakes: (wakingSession !== null || (askedSession !== null && recipientConnection != null)) && !uncertainItem(recipientConnection, last.id),
+            wakes: (wakingSession !== null || (askedSession !== null && recipientConnection != null)) && !uncertainItem(recipientConnection, last.id, last),
             askerEnded: wordsEnded && wordsAsking && !(repliedTo && inboxSessionlessSend(repliedTo)) ? { name: wordsAsking.name } : null, // never for a reply to a script's post
             ...lineInputs,
           });
@@ -3531,10 +3531,8 @@ export function ThreadPane({ coordinatorChat = false, showSubagents, fileHost, f
       ? { state: 'queued', text: `Goes to ${handoffName(last)} once the Undo window ends.` }
       : waitTogether(deliveredNow && { ...deliveredNow, text: withLeftBehind(last.idempotency_key, deliveredNow.text) }, waitingAlso, recipientConnection);
   // A reply the T3 wake cannot put in (its thread's machine says why): one line with the fix, until it is delivered.
-  const t3Wait =
-    delivered && !last.delivery && !last.taken_back_at && isInboxT3WaitReason(last.t3_wait) && (delivered.state === 'saved' || delivered.state === 'queued') && !handedItem(recipientConnection, last.id)
-      ? last.t3_wait
-      : null;
+  const t3Waits = delivered && !last.delivery && !last.taken_back_at && (delivered.state === 'saved' || delivered.state === 'queued') ? inboxT3WaitOf(last) : null;
+  const t3Wait = t3Waits === 'queued' || !handedItem(recipientConnection, last.id) ? t3Waits : null;
   // No Send now because that session runs an older plugin than a restart loads (the "Steps" line,
   // owner approval "restart-warning"): only while the reply waits for a working session.
   const restart = delivered?.state === 'queued' && !last.deliver_now_at ? restartNote(recipientConnection) : null;
