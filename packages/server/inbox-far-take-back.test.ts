@@ -153,6 +153,8 @@ for (const waits of ["a reply on its way back", "a reply that never left"]) {
     const id = await (async () => {
       if (waits === "a reply that never left") {
         line = "down";
+        await reply("Finds nobody there.");
+        await waitFor("away", async () => (await stateThere()) !== "online");
         return reply("Waits.");
       }
       const given = await reply("On its way back.");
@@ -188,10 +190,10 @@ function ended(ask: Partial<OutboxEntry> | null, wakeEntry: Partial<OutboxEntry>
   const wake = `far-wake:${reply.id}:${SESSION}`;
   const held = new Map<string, OutboxEntry>();
   const put = (key: string, body: Record<string, unknown>, more: Partial<OutboxEntry>) =>
-    held.set(key, { key, route: "far-wake", body: { reply_id: reply.id, ...body }, state: "delivered", left: true, answer: { kept: true }, ...more } as OutboxEntry).get(key)!;
+    held.set(key, { key, machine, route: "far-wake", body: { reply_id: reply.id, ...body }, state: "delivered", left: true, answer: { kept: true }, ...more } as OutboxEntry).get(key)!;
   put(wake, {}, wakeEntry);
   if (ask) put(`${wake}:ask:1`, { ask: true }, ask);
-  const sent: { key: unknown; follows?: string }[] = [];
+  const sent: { key: unknown; follows?: string; again?: boolean }[] = [];
   const start = () =>
     createFarTakeBack({
       store,
@@ -200,7 +202,7 @@ function ended(ask: Partial<OutboxEntry> | null, wakeEntry: Partial<OutboxEntry>
       nameOf: () => "Laptop",
       hold: async (_machine, _route, body, _thread, _wait, own) => {
         const key = String(body.idempotency_key);
-        if (held.has(key)) return held.get(key)!;
+        if (held.has(key) && !own.again) return held.get(key)!;
         sent.push({ key, ...own });
         return put(key, body, { state: "queued", left: false, answer: null });
       },
@@ -212,7 +214,7 @@ function ended(ask: Partial<OutboxEntry> | null, wakeEntry: Partial<OutboxEntry>
       },
       commandFor: () => ({ type: "reply", id: reply.id }) as unknown as InboxReplyCommand,
     });
-  return { store, reply, wake, sent, start };
+  return { store, machine, reply, wake, put, sent, start };
 }
 
 const late: Partial<OutboxEntry> = { state: "sending", left: true, answer: null };
@@ -248,3 +250,45 @@ test("an older computer is never asked: it could not hand the reply to its agent
   await w.start().before(w.reply);
   expect(w.sent).toEqual([]);
 });
+
+const dropped: Partial<OutboxEntry> = { state: "dropped", left: false, answer: null, unlinked: true };
+const other = { host: "pi", session: "ses_other" };
+
+test("linked again: a reply the unlink dropped goes once, never at a start, never one an older version dropped or one that had left", () => {
+  const w = ended(null, dropped);
+  w.start().catchUp();
+  expect(w.sent).toEqual([]);
+  w.start().relinked(w.machine);
+  w.start().relinked(w.machine);
+  expect(w.sent).toEqual([{ key: w.wake, again: true }]);
+  for (const quiet of [{ ...dropped, unlinked: undefined }, { ...dropped, left: true }]) {
+    const old = ended(null, quiet);
+    old.start().relinked(old.machine);
+    old.start().catchUp();
+    expect(old.sent).toEqual([]);
+  }
+});
+
+for (const [name, settle] of Object.entries<(w: ReturnType<typeof ended>) => unknown>({
+  "taken back": ({ store, reply }) => store.takeBack(reply.id),
+  "its thread archived": ({ store, reply }) => store.resolveThread(reply.thread_id, true, "person"),
+  "its thread deleted": ({ store, reply }) => store.deleteThread(reply.thread_id),
+  "sent to another agent": ({ store, reply }) => store.readdressMessage(reply.id, other as never),
+  "its agent removed from the thread": ({ store, reply }) => store.removeFromThread(reply.thread_id, SESSION),
+  "a newer reply delivered": ({ store, reply }) => {
+    const newer = store.sendReply(reply.thread_id, { idempotency_key: "newer", words: "By name." }).reply;
+    store.recordDelivery(newer.id, { host: "pi", session: SESSION });
+  },
+  "its agent wrote since": ({ store, reply, machine }) =>
+    store.sendMessage({ project_id: reply.project_id, reply_to: reply.thread_id, author: { kind: "agent", host: "pi", session: SESSION, name: null, machine }, body: "Done.", wakes: true }),
+})) {
+  test(`linked again, ${name}: the dropped reply and the one on its way back stay quiet`, () => {
+    for (const back of [false, true]) {
+      const w = ended(back ? { answer: { kept: false } } : null, back ? {} : dropped);
+      if (back) w.put(`${w.wake}:back:1`, {}, dropped);
+      settle(w);
+      w.start().relinked(w.machine);
+      expect(w.sent).toEqual([]);
+    }
+  });
+}

@@ -130,6 +130,8 @@ export interface OutboxEntry {
    * it left) takes this one with it, `cancelled`, never sent.
    */
   follows?: string;
+  /** An unlink dropped this write of this Inbox's own: its maker may send it again once linked again. Absent from what an older version dropped. */
+  unlinked?: true;
   /**
    * This Inbox's own write that is only worth sending until then (a Combine's archive there: its day): past it, it is
    * never sent again, even one that left once, and ends `cancelled` (`cancel` then takes it back too, unless a request
@@ -1006,6 +1008,7 @@ export class InboxOutbox {
       this.save({
         ...entry,
         state: "dropped",
+        ...(entry.auto ? { unlinked: true as const } : {}),
         settled_at: at,
         notice: { kind: entry.left ? "may_have_been_delivered" : "not_delivered", at },
         // The machine is forgotten with its link: its name stays with what was not sent to it.
