@@ -234,7 +234,8 @@ for (const width of [390, 430]) {
       const swinging = swing(60, words);
       await say(`${words}\n\n![The window](wide.png)`);
       expect.soft(await swinging).toEqual([]);
-      await expect(page.locator('.ib-pbody').getByText(words)).toHaveCount(1, { timeout: 30_000 });
+      // The message itself: the one it answers, when shown, has a link with the same words.
+      await expect(page.locator('.ib-pbody .ib-body').getByText(words)).toHaveCount(1, { timeout: 30_000 });
       console.log(`ARRIVAL ${width}: drawn ${Date.now() - t0} ms after it was sent`);
     } finally { await context.close(); }
   });
