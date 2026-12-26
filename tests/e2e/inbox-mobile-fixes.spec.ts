@@ -241,6 +241,8 @@ for (const phone of PHONES) {
       const second = cards.nth(1);
       await second.locator('label[data-question-option]').first().click();
       await second.getByRole('button', { name: 'Add note' }).click();
+      // Add note focuses the note a frame later; on a slow frame that focus landed after the blur below.
+      await expect(second.locator('textarea').last()).toBeFocused();
       await second.locator('textarea').last().fill('Shipped too, after a week.');
       await expect(second.locator('.ib-qfoot-st')).toContainText('in your draft');
       // Accept recommended steps aside while a note has focus, and is back once the note is left.
