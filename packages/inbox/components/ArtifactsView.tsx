@@ -243,7 +243,6 @@ function FileFace({ artifact }: { artifact: FileArtifact }) {
   const kind = readInboxAttachmentKind(attachment.kind);
   const version = readableVersion(attachment);
   const [preview, setPreview] = useState<{ text: string; html: string | null } | null>(null);
-  const [failed, setFailed] = useState(false);
   const media = useShownMedia(attachment.id, attachment.id);
   const wantsText = kind === 'markdown' || kind === 'text' || kind === 'code' || kind === 'html' || kind === 'mermaid' || kind === 'graphviz';
   const small = (attachment.current?.size ?? attachment.size) <= PREVIEW_MAX_BYTES;
@@ -252,7 +251,7 @@ function FileFace({ artifact }: { artifact: FileArtifact }) {
     let cancelled = false;
     previewOf(source, attachment).then(
       (next) => !cancelled && setPreview(next),
-      () => !cancelled && setFailed(true),
+      () => {},
     );
     return () => {
       cancelled = true;
