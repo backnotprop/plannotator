@@ -232,11 +232,20 @@ describe("Swarm's Add an agent and Remove for an agent on a linked computer, two
       // Its computer cannot speak for it there.
       expect((await swarmAsk(b, FAR_PI, { action: "say", thread, text: "Still here?" })).json.code).toBe("removed_from_swarm");
 
+      expect((await swarmAsk(b, FAR_PI, { action: "read", thread })).json.code).toBe("removed_from_swarm");
+
       // Undo: back, joined, and in "to everyone" again.
       expect((await press(a, `/api/inbox/threads/${thread}/remove-agent/undo`, { session: FAR_PI.session })).status).toBe(200);
       expect((await members(a, thread)).find((m) => m.session === FAR_PI.session)).toMatchObject({ joined: true });
       const again = await press(a, `/api/inbox/threads/${thread}/swarm`, { say: { text: "Bob Tully signs off on Friday." } });
       expect(((again.json.ghost as Json[]).at(-1)!.tags as Json[]).map((t) => t.session).sort()).toEqual([CLAUDE.session, FAR_PI.session].sort());
+
+      // The remembered far join routes a read to Studio, including the cursor and page size.
+      const cursor = (everyone.json.ghost as Json[]).at(-1)!.id;
+      const page = { action: "read", after: cursor, limit: 1 };
+      const local = await swarmAsk(a, CLAUDE, { ...page, thread });
+      expect(local.json.messages).toMatchObject([{ body: "Bob Tully signs off on Friday." }]);
+      expect((await swarmAsk(b, FAR_PI, page)).json).toEqual(local.json);
 
       // 4. Laptop asleep: adding its Codex is held in Studio's outbox, nothing delivered; Laptop back, it goes once.
       await pi.stop();

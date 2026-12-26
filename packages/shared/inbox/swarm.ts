@@ -47,7 +47,7 @@ export const SWARM_WORDS = {
   emptyDoing: "Write one line of what you are doing.",
   joined: (name: string, thread: string, again: boolean) => `${again ? "Already in" : "Joined"} the swarm of thread ${thread} as ${name}.`,
   /** A sub-agent that joined in its parent's session (a Claude Code sub-agent's shell names its parent's session). */
-  sharedSession: (name: string, parent: string) => `You share ${parent}'s session: add --as "${name}" to each other swarm command (propose, say, doing, status, leave), or it runs as ${parent}.`,
+  sharedSession: (name: string, parent: string) => `You share ${parent}'s session: add --as "${name}" to each other swarm command (propose, say, doing, status, read, leave), or it runs as ${parent}.`,
   next: 'Next: `swarm propose "<plan>"` puts the plan, or your part of it, in the thread; `swarm doing "<one line>"` now and when it changes; `swarm status` shows every member; `swarm say "<text>" [--to <name>]` talks to them; `swarm leave` when you are done.',
   said: (to: string) => `Said to ${to} in the ghost thread.`,
   saidAlone: "Said in the ghost thread. No other agent has joined yet: they read it when they join.",
@@ -56,6 +56,8 @@ export const SWARM_WORDS = {
   notIn: (thread: string) => `You were not in the swarm of thread ${thread}. Nothing changed.`,
   /** The refusal for an agent the person removed from the swarm's thread, on any swarm command there (approved as a CLI refusal line). */
   removed: "The person removed you from this swarm, so nothing was written. You are back in it only if the person adds you again.",
+  ghostAfterUnknown: "No such message in this ghost thread. Use an id from swarm read.",
+  ghostEnd: "No more ghost messages.",
   ghostNone: "Ghost thread: no messages yet.",
   ghostLatest: (shown: number, all: number) => (shown === all ? `Ghost thread (${all}):` : `Ghost thread, the latest ${shown} of ${all}:`),
   /** The wake's first line for a ghost message (one line, at most 300 characters). */
@@ -419,6 +421,24 @@ function ago(at: string, now: number): string {
 /** `swarm status`'s text. */
 export function swarmStatusText(threadId: string, wire: InboxThreadSwarm, now = Date.now()): string {
   return [`Swarm of thread ${threadId}${wire.on ? "" : " (turned off)"}: ${wire.members.length} member${wire.members.length === 1 ? "" : "s"}.`, ...wire.members.map((m) => memberLine(m, now))].join("\n");
+}
+
+/** Read in log order. The stored tags name the recipients at send time, even after a rename or leave. */
+export function readSwarm(store: InboxStore, threadId: string, session: string, after?: string, limit?: number) {
+  const swarm = onSwarm(store, threadId);
+  memberOf(store, swarm, session);
+  const ghost = swarm.ghost_id ? store.ghostMessages(swarm.ghost_id) : [];
+  const start = after === undefined ? 0 : ghost.findIndex((m) => m.id === after) + 1;
+  if (after !== undefined && !start) throw refuse("validation_error", SWARM_WORDS.ghostAfterUnknown);
+  const messages = ghost.slice(start, limit === undefined ? undefined : start + limit).map((m) => ({
+    id: m.id,
+    author: m.author.kind === "agent" ? (m.author.name ?? inboxAgentName(m.author)) : "The person",
+    to: (m.tags ?? []).map((tag) => tag.name ?? tag.session),
+    created_at: m.created_at,
+    body: m.body,
+  }));
+  const text = messages.map((m) => `${m.id} ${m.created_at} ${m.author} to ${m.to.join(", ") || "everyone"}:\n${m.body}`).join("\n\n");
+  return { thread_id: threadId, messages, text: text || (after ? SWARM_WORDS.ghostEnd : SWARM_WORDS.ghostNone) };
 }
 
 /** `swarm join`'s text: who is in, the ghost thread's latest words, and what to run next. */

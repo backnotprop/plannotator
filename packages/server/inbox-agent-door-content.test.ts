@@ -651,7 +651,8 @@ describe("a cloud agent names projects the Inbox has, and checks no address on t
     const w = contentWorld({}, answer);
     expect(w.error(await w.call("route", { method: "POST", path: "/api/inbox/swarm", body: { action: "status" } }))).toBeNull();
     expect(w.error(await w.call("route", { method: "GET", path: "/api/inbox/nowhere" }))).toContain("canvas, swarm and export-decisions");
-    expect(seen).toEqual(["POST /api/inbox/swarm"]);
+    expect(w.error(await w.call("route", { method: "POST", path: "/api/inbox/swarm", body: { action: "read", after: "msg_1", limit: 2 } }))).toBeNull();
+    expect(seen).toEqual(["POST /api/inbox/swarm", "POST /api/inbox/swarm"]);
   });
 });
 

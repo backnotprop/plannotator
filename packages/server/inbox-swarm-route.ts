@@ -27,6 +27,7 @@ import {
   leaveSwarm,
   markGhostSeen,
   proposeSwarm,
+  readSwarm,
   saySwarm,
   setSwarmDoing,
   setSwarmOn,
@@ -49,7 +50,7 @@ export const INBOX_SWARM_ROUTE = "/api/inbox/swarm";
 /** The door route a linked computer's agent's swarm command arrives by (inbox-devices.ts `DOOR_OWN_ROUTES`). */
 export const FAR_SWARM_ROUTE = "swarm";
 
-export const SWARM_ACTIONS = ["join", "propose", "say", "doing", "status", "leave"] as const;
+export const SWARM_ACTIONS = ["join", "propose", "say", "doing", "status", "read", "leave"] as const;
 export type SwarmAction = (typeof SWARM_ACTIONS)[number];
 
 /** What the command sends. `by`: the agent, as its shell names it (the agent door says it for a paired agent). */
@@ -60,6 +61,8 @@ export interface SwarmAsk {
   for?: string;
   text?: string;
   to?: string;
+  after?: string;
+  limit?: number;
   by?: { host?: string; session?: string; name?: string };
 }
 
@@ -97,7 +100,7 @@ const STATUS: Record<string, number> = { validation_error: 422, thread_not_found
 
 /** The command's ask, checked: an unknown field or action is refused. */
 export function swarmAskOf(body: Record<string, unknown>): SwarmAsk {
-  const extra = Object.keys(body).find((field) => !ASK_FIELDS.includes(field));
+  const extra = Object.keys(body).find((field) => !ASK_FIELDS.includes(field) && !(body.action === "read" && (field === "after" || field === "limit")));
   if (extra) throw new InboxError("validation_error", `${extra}: not taken here.`);
   if (!(SWARM_ACTIONS as readonly unknown[]).includes(body.action)) throw new InboxError("validation_error", `action: one of ${SWARM_ACTIONS.join(", ")}.`);
   const out: SwarmAsk = { action: body.action as SwarmAction };
@@ -106,6 +109,14 @@ export function swarmAskOf(body: Record<string, unknown>): SwarmAsk {
     if (value === undefined || value === null) continue;
     if (typeof value !== "string") throw new InboxError("validation_error", `${field}: a string.`);
     out[field] = value;
+  }
+  if (body.after !== undefined) {
+    if (typeof body.after !== "string" || !body.after.trim()) throw new InboxError("validation_error", "after: a ghost message id.");
+    out.after = body.after;
+  }
+  if (body.limit !== undefined) {
+    if (typeof body.limit !== "number" || !Number.isSafeInteger(body.limit) || body.limit < 1) throw new InboxError("validation_error", "limit: a positive integer.");
+    out.limit = body.limit;
   }
   const by = body.by && typeof body.by === "object" && !Array.isArray(body.by) ? (body.by as Record<string, unknown>) : null;
   if (by) out.by = { host: typeof by.host === "string" ? by.host : undefined, session: typeof by.session === "string" ? by.session : undefined, name: typeof by.name === "string" ? by.name : undefined };
@@ -119,7 +130,7 @@ const callerOf = (ask: SwarmAsk): SwarmCaller => {
 };
 
 /** The answer for an agent: `text` and the swarm. `caller.machine` set: the ask came from that linked computer. */
-export function swarmAgentAnswer(ctx: SwarmRouteContext, ask: SwarmAsk, caller: SwarmCaller, key: string | null = null): { text: string; swarm?: InboxThreadSwarm; thread_id?: string } {
+export function swarmAgentAnswer(ctx: SwarmRouteContext, ask: SwarmAsk, caller: SwarmCaller, key: string | null = null): { text: string; swarm?: InboxThreadSwarm; thread_id?: string; messages?: ReturnType<typeof readSwarm>["messages"] } {
   const { store } = ctx;
   const wire = (threadId: string) => swarmWire(store, threadId, ctx.live, ctx.far?.nameOf)!;
   // `--as` on any other command: the member of the caller's session it joined as (a sub-agent in its parent's shell).
@@ -147,6 +158,8 @@ export function swarmAgentAnswer(ctx: SwarmRouteContext, ask: SwarmAsk, caller: 
       const threadId = callerSwarmThread(store, caller, ask.thread);
       return { text: SWARM_WORDS.doing(setSwarmDoing(store, threadId, caller.session, ask.text ?? "")), thread_id: threadId };
     }
+    case "read":
+      return readSwarm(store, callerSwarmThread(store, caller, ask.thread), caller.session, ask.after, ask.limit);
     case "status": {
       const threadId = callerSwarmThread(store, caller, ask.thread);
       if (!store.swarmOf(threadId)) throw new InboxError("not_a_swarm", SWARM_WORDS.notSwarm(threadId));

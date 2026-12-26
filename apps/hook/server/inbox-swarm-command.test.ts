@@ -44,6 +44,9 @@ test("each subcommand's words and flags", () => {
   expect(parseSwarmCommand(["join", "msg_1", "--as", "Pricing", "--for", "Claude Code"])).toEqual({ ok: true, call: { action: "join", thread: "msg_1", as: "Pricing", for: "Claude Code" }, session: null, json: false });
   expect(parseSwarmCommand(["say", "Shape?", "--to", "Codex", "--thread", "msg_1"])).toEqual({ ok: true, call: { action: "say", text: "Shape?", to: "Codex", thread: "msg_1" }, session: null, json: false });
   expect(parseSwarmCommand(["doing", "Berth screen", "--session", "ses_1", "--json"])).toEqual({ ok: true, call: { action: "doing", text: "Berth screen" }, session: "ses_1", json: true });
+  expect(parseSwarmCommand(["read", "msg_1", "--after", "msg_2", "--limit", "3", "--json"])).toEqual({ ok: true, call: { action: "read", thread: "msg_1", after: "msg_2", limit: 3 }, session: null, json: true });
+  for (const limit of ["0", "-1", "1.5", "3x"]) expect(parseSwarmCommand(["read", "--limit", limit]).ok).toBe(false);
+  expect(parseSwarmCommand(["status", "--after", "msg_2"]).ok).toBe(false);
   expect(parseSwarmCommand(["status"])).toEqual({ ok: true, call: { action: "status" }, session: null, json: false });
   expect(parseSwarmCommand(["leave"])).toEqual({ ok: true, call: { action: "leave" }, session: null, json: false });
   // The plan, its lines in one argument, as `swarm propose` sends it.
@@ -121,7 +124,7 @@ test("the agent tool does not grow: no swarm action, and no swarm words in its t
 
 test("the help names every subcommand that exists and none that does not", () => {
   for (const text of [INBOX_SWARM_USAGE, INBOX_SWARM_HELP_SECTION.join("\n")]) {
-    for (const sub of ["join", "propose", "doing", "status", "say", "leave"]) expect(text).toContain(`plannotator inbox swarm ${sub}`);
+    for (const sub of ["join", "propose", "doing", "status", "read", "say", "leave"]) expect(text).toContain(`plannotator inbox swarm ${sub}`);
     for (const sub of ["add", "take", "done", "tasks"]) expect(text).not.toContain(`swarm ${sub}`);
   }
 });
