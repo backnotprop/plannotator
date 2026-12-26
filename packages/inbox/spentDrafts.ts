@@ -12,6 +12,11 @@ const KEY = 'plannotator-inbox-spent-drafts';
 const KEEP_MS = 30 * 24 * 60 * 60 * 1000;
 const MOST = 2_000;
 
+/** A held comment's words as they go back in a box: what is typed over them there is not joined with them again. */
+export const heldMark = (key: string): DraftMark => ({ ids: [`${HELD}${key}.0`], over: [] });
+/** Its press is not the end of it: heldComments.ts says when it was sent. */
+const HELD = 'held:';
+
 /** By writing: the last change of it that was dealt with. Words typed after that are not. */
 type Spent = Record<string, { change: number; at: number }>;
 /** This page's own, also when storage refuses them. */
@@ -40,6 +45,7 @@ onCommentDraftSpent((mark) => {
   const at = Date.now();
   const kept = new Map(Object.entries(stored()).filter(([, one]) => at - one.at < KEEP_MS));
   for (const { writing, change } of [...mark.ids, ...mark.over].map(readDraftId)) {
+    if (writing.startsWith(HELD)) continue;
     const to = Math.max(change, spentTo(writing));
     here.set(writing, to);
     kept.delete(writing);

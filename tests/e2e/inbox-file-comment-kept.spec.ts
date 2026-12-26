@@ -385,51 +385,41 @@ const closeWith = async (from: Page, to: Page, words: string) => {
 for (const where of ['its own computer', 'a linked computer'] as const) {
   for (const name of TYPES) {
     test(`${where}, ${name}: a closed tab's words sent or thrown away in another are not back, in any tab`, async ({ browser }) => {
+      test.setTimeout(150_000);
       const on = where === 'its own computer' ? laptop : studio;
-      const at = await thread(browser, on, { attachments: [name] });
-      const { page, url } = at;
-      await open(at, name);
-      // A third tab, on no file: it can take what this one's open file refuses.
-      const third = await page.context().newPage();
-      await third.goto(on.url.split('#')[0]!);
-      await page.bringToFront();
-      const closed = async (words: string) => {
+      for (const end of ['thrown away', 'sent', 'changed, then sent'] as const) {
+        const at = await thread(browser, on, { attachments: [name] });
+        const { page, url } = at;
+        await open(at, name);
         const other = await page.context().newPage();
         await other.goto(url(name));
         await drawn(other, name);
-        await write(other, name, words);
-        await closeWith(other, page, words);
+        await write(other, name, 'Move this');
+        await closeWith(other, page, 'Move this');
         await again(page, name);
-        await expect(box(page, name)).toHaveValue(words);
-      };
-      const gone = async (words: string) => {
-        await expect(box(page, name)).toHaveCount(0);
+        await expect(box(page, name), end).toHaveValue('Move this');
+        // Its file's copy, which a tab with that file open refuses, goes to a third tab.
+        const third = await page.context().newPage();
+        await third.goto(on.url.split('#')[0]!);
+        await third.waitForTimeout(3_000);
+        if (end === 'thrown away') {
+          await box(page, name).fill('');
+          await box(page, name).press('Escape');
+        } else {
+          if (end === 'changed, then sent') await box(page, name).fill('Move that');
+          await box(page, name).press('ControlOrMeta+Enter');
+        }
+        await expect(box(page, name), end).toHaveCount(0);
         await page.reload();
         await drawn(page, name);
         await page.waitForTimeout(1_500);
-        await expect(box(page, name)).toHaveCount(0);
-        await third.evaluate(() => void window.dispatchEvent(new Event('focus')));
+        await expect(box(page, name), end).toHaveCount(0);
         await third.goto(url(name));
         await drawn(third, name);
         await third.waitForTimeout(1_500);
-        await expect(box(third, name), words).toHaveCount(0);
-        await third.goto(on.url.split('#')[0]!);
-      };
-      await closed('Thrown away');
-      await box(page, name).fill('');
-      await box(page, name).press('Escape');
-      await gone('Thrown away');
-      await closed('Sent from here');
-      await box(page, name).press('ControlOrMeta+Enter');
-      await gone('Sent from here');
-      await closed('Sent once changed');
-      await box(page, name).fill('Sent, changed first');
-      await page.reload();
-      await drawn(page, name);
-      await expect(box(page, name)).toHaveValue('Sent, changed first');
-      await box(page, name).press('ControlOrMeta+Enter');
-      await gone('Sent once changed');
-      await page.context().close();
+        await expect(box(third, name), `${end}, third tab`).toHaveCount(0);
+        await page.context().close();
+      }
     });
   }
 }

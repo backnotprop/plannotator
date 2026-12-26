@@ -205,11 +205,11 @@ export function joinDrafts(first: StoredCommentDraft | undefined, then: StoredCo
   if (!first || !then) return first ?? then ?? { text: '', images: [] };
   if (isOver(first.mark, then.mark)) return first;
   if (isOver(then.mark, first.mark)) return then;
-  const [a, b] = [first.mark ?? newDraftMark(), then.mark ?? newDraftMark()];
+  const marks = first.mark || then.mark ? [first.mark ?? newDraftMark(), then.mark ?? newDraftMark()] : null;
   return {
     text: joinWords(first.text, then.text),
     images: [...first.images, ...then.images.filter((one) => !first.images.some((own) => own.path === one.path))],
-    mark: { ids: both(a.ids, b.ids), over: both(a.over, b.over) },
+    ...(marks ? { mark: { ids: both(marks[0]!.ids, marks[1]!.ids), over: both(marks[0]!.over, marks[1]!.over) } } : {}),
   };
 }
 

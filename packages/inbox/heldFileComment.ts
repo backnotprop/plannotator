@@ -24,6 +24,7 @@ import type { Reopening } from './components/reopenWatch';
 import type { CommentDraft, FileCommentDraft } from './fileCommentDrafts';
 import { draftIs, fileCommentOn, heldComments, onHeldCommentLanded, settleHeldComment, type HeldComment } from './heldComments';
 import { newKey, rowWrote, type RowSave } from './heldRowComment';
+import { heldMark } from './spentDrafts';
 
 type Pane = {
   /** The open file (fileDraftKey). */
@@ -54,7 +55,7 @@ export type FileSent = { annotation: Annotation; save?: RowSave; press?: number 
 const pictures = (annotation: Annotation) => (annotation.images ?? []).map((image) => image.path).join('\u0000');
 const isEdit = (one: HeldComment) => one.row.on?.startsWith('edit:') === true;
 const draftOf = (one: HeldComment): FileCommentDraft =>
-  isEdit(one) ? { kind: 'edit', id: one.annotation.id, text: one.annotation.text ?? '' } : { kind: 'comment', annotation: one.annotation };
+  isEdit(one) ? { kind: 'edit', id: one.annotation.id, text: one.annotation.text ?? '' } : { kind: 'comment', annotation: one.annotation, mark: heldMark(one.key) };
 // Listed with its words (a later write of the same id, still on its way, is not landed when the earlier one is listed).
 const landedIn = (one: HeldComment, listed: readonly Annotation[]) =>
   listed.some((annotation) => annotation.id === one.annotation.id && (annotation.text ?? '').trim() === one.row.text.trim());
