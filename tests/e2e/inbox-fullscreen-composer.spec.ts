@@ -445,7 +445,7 @@ test('a phone (390 px): the card spans the width under the toolbar, Comment and 
     await expect(card(page).locator('[data-fcomp-files] [data-compose-file="done"]')).toHaveCount(1);
     await page.evaluate(() => (document.activeElement as HTMLElement | null)?.blur());
     await shot(page, '2A-phone-attached');
-    await card(page).locator('[data-fcomp-files] [data-compose-file] button').first().tap();
+    await card(page).locator('[data-fcomp-files] [data-compose-file] button.ib-cp-fx').first().tap();
     await expect(card(page).locator('[data-fcomp-files]')).toHaveCount(0);
     // Many files: the tiles scroll inside a capped area, so the card never pushes the toolbar off the top.
     const many = Array.from({ length: 9 }, (_, i) => ({ name: `IMG_04${20 + i}.png`, mimeType: 'image/png', buffer: crop }));
@@ -455,7 +455,7 @@ test('a phone (390 px): the card spans the width under the toolbar, Comment and 
     expect(Math.round((await files.boundingBox())!.height)).toBeLessThanOrEqual(136);
     expect(await files.evaluate((el) => el.scrollHeight > el.clientHeight)).toBe(true);
     await expect(page.locator('[data-full-view-bar]')).toBeInViewport({ ratio: 1 });
-    for (let left = 9; left > 0; left--) await card(page).locator('[data-fcomp-files] [data-compose-file] button').first().tap();
+    for (let left = 9; left > 0; left--) await card(page).locator('[data-fcomp-files] [data-compose-file] button.ib-cp-fx').first().tap();
     await expect(card(page).locator('[data-fcomp-files]')).toHaveCount(0);
 
     await card(page).locator('[data-fcomp-minimize]').click();

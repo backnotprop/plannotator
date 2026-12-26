@@ -497,7 +497,7 @@ export function FloaterBox({ row, phone, frame, takeFocus, onMinimize, onPutAway
           />
           {files.files.length > 0 && (
             <div className="ib-rfiles">
-              <ComposeFileTiles files={files.files} onRemove={files.remove} onPutBack={files.putBack} />
+              <ComposeFileTiles key={threadId} files={files.files} onRemove={files.remove} onPutBack={files.putBack} onAttachFiles={files.attach} />
             </div>
           )}
         </div>

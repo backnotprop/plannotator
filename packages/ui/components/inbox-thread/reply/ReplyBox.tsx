@@ -152,7 +152,9 @@ export function ReplyBox<Scope extends ReplyMentionsScope = ReplyMentionsScope>(
       {files.length > 0 && FileTiles && (
         <div className="ib-rfiles" data-reply-files="">
           <FileTiles
+            key={threadId}
             files={files}
+            onAttachFiles={onAttachFiles}
             onRemove={(key) => {
               onRemoveFile(key);
               // The × goes with its tile: focus stays in the reply.

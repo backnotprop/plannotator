@@ -365,7 +365,7 @@ test.skipIf(!hasDom)('the reply box: two pasted images make two tiles (the secon
   // An image copied from a page brings HTML too: the image attaches and the browser's own paste still runs.
   expect(paste(text, { files: [image()], html: '<img src="x.png">' })).toBe(false);
   await until(() => tiles(replyBox(el)!).length === 1, 'the image beside text');
-  act(() => (replyBox(el)!.querySelector('[data-compose-file] button') as HTMLButtonElement).click());
+  act(() => (replyBox(el)!.querySelector('[data-compose-file] button.ib-cp-fx') as HTMLButtonElement).click());
   expect(el.querySelector('[data-reply-files]')).toBeNull();
 
   expect(paste(text, { files: [image()] })).toBe(true);
