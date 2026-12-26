@@ -3508,7 +3508,7 @@ export function ThreadPane({ coordinatorChat = false, showSubagents, fileHost, f
             name: last.delivery ? toName(last, last.delivery) : last.to ? toName(last, last.to) : (authors.sessionName(lastTo.session) ?? addresseeName(lastTo.host, lastTo.session)),
             deliveredAt: last.delivery?.at ?? (recipientConnection?.polls ? (sent?.checked_at ?? null) : null),
             // A Codex reply whose `codex queue` ran out of time may not have gone: saved, not queued.
-            wakes: !recipientConnection?.polls && !uncertainItem(recipientConnection, last.id),
+            wakes: !recipientConnection?.polls && !uncertainItem(recipientConnection, last.id, last),
             undelivered: undelivered ? { host: authors.sessionName(lastTo.session) ?? addresseeName(lastTo.host, lastTo.session), ...(lastTo.host === INBOX_ASSISTANT_WAITING_HOST ? { assistant: true } : {}) } : null,
             ...lineInputs,
           })
@@ -3517,7 +3517,7 @@ export function ThreadPane({ coordinatorChat = false, showSubagents, fileHost, f
             // A reply that tags agents: the owner's own delivery, never another recipient's.
             deliveredAt: lastTags.length > 0 ? (last.delivery?.at ?? sent?.recipients?.find((r) => r.owner)?.delivered_at ?? null) : (sent?.checked_at ?? null),
             readBy: sent?.read_by ? hostName(sent.read_by) : null,
-            wakes: (wakingSession !== null || (askedSession !== null && recipientConnection != null)) && !uncertainItem(recipientConnection, last.id),
+            wakes: (wakingSession !== null || (askedSession !== null && recipientConnection != null)) && !uncertainItem(recipientConnection, last.id, last),
             askerEnded: wordsEnded && wordsAsking && !(repliedTo && inboxSessionlessSend(repliedTo)) ? { name: wordsAsking.name } : null, // never for a reply to a script's post
             ...lineInputs,
           });

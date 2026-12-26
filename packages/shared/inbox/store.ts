@@ -187,10 +187,10 @@ import { agentWhenTime } from "@plannotator/core/inbox-format";
 import { parseQuestionAnswer, QUESTION_ANSWER_FIELDS, type QuestionAnswer, type QuestionAnswerField } from "@plannotator/core/question-block";
 import { answerFilesForAgent, answerFilesPending, answerFileUploads, sentAnswerFiles, withAnswerFiles } from "./answer-files";
 import { isInboxCloudAuthor, isInboxCloudHost, isInboxCloudSession, type InboxCloudWake } from "@plannotator/core/inbox-cloud";
-import type { InboxLineBy, InboxQuestionSummary, InboxT3Wait } from "@plannotator/core/inbox-types";
+import type { InboxLineBy, InboxQuestionSummary, InboxT3Held, InboxT3Wait } from "@plannotator/core/inbox-types";
 import { grillMeTipAnswered } from "./grill-me-tip";
 import { INBOX_HABIT_DAYS, inboxHabitAnswered } from "./habit";
-import { INBOX_ASSISTANT_WAITING_HOST, INBOX_CODEX_HOST, INBOX_T3_HOST, inboxT3WaitOf, isT3ThreadId } from "@plannotator/core/inbox-types";
+import { INBOX_ASSISTANT_WAITING_HOST, INBOX_CODEX_HOST, INBOX_T3_HOST, inboxT3HeldFields, inboxT3HeldOf, inboxT3WaitOf, isT3ThreadId } from "@plannotator/core/inbox-types";
 import { permissionThreadForReader } from "./permission-reader";
 import { INBOX_PERMISSION_FULL, INBOX_PERMISSION_SESSION_PREFIX, inboxPermissionCommandLine, isInboxPermissionSession } from "@plannotator/core/inbox-permission";
 import { inboxProjectKey } from "./project-key";
@@ -1146,6 +1146,7 @@ const ROW_MESSAGE_FIELDS = [
   "passed_on",
   "t3_wait",
   "t3_queued",
+  "t3_removed",
   "deliver_now_at",
   "deliver_now_by",
   "wait_started_at",
@@ -5321,7 +5322,7 @@ export class InboxStore {
       return connection ? { busy: connection.busy, send_now: connection.send_now, ...(connection.held ? { held: true } : {}), ...(connection.inbox_off ? { inbox_off: true } : {}), ...(connection.polls ? { polls: true } : {}), ...(connection.link_command ? { link_command: connection.link_command } : {}) } : null;
     };
     const askerLive = (session: string): boolean => (presence ? presence.askerLive(session) : true);
-    const uncertain = (session: string | null, itemId: string): boolean => !!session && presence?.uncertain?.(session, itemId) === true;
+    const uncertain = (session: string | null, itemId: string): boolean => (!!session && presence?.uncertain?.(session, itemId) === true) || (itemId === lastReal.id && lastReal.t3_removed === true);
     const stuck = (session: string | null, itemId: string): boolean => !!session && presence?.stuck?.(session, itemId) === true;
     const noTurn = (session: string | null, itemId: string): boolean => !!session && presence?.noTurn?.(session, itemId) === true;
     const handed = (session: string | null, itemId: string): boolean => !!session && (presence?.handed ?? ((s: string, id: string) => this.handover.handedTo(s).includes(id)))(session, itemId);
@@ -6421,7 +6422,7 @@ export class InboxStore {
     for (const message of this.threadMessages(note.thread_id)) {
       if (!isPersonAuthor(message.author) || message.delivery || message.launch || message.tidy || (isInboxNote(message) && !isInboxAssistantRelay(message)) || !this.isOwner(message, from)) continue;
       if (this.settledFor(message, from) || this.goneOrClaimed(message.id, from)) continue;
-      const { t3_wait: _wait, t3_queued: _queued, ...rest } = message;
+      const { t3_wait: _wait, t3_queued: _queued, t3_removed: _removed, ...rest } = message;
       this.appendMessage({ ...rest, to: { host: note.to.host, session: note.to.session }, deliver_now_at: null, deliver_now_by: null, wait_started_at: null }, this.stamp());
     }
   }
@@ -11910,15 +11911,23 @@ export class InboxStore {
   /**
    * What the person's reply or message waits on in T3 Code, as the wake of
    * `session`, whose it is, found it (null: nothing known holds it). One line
-   * per change; nothing once it is delivered, or for a session it only tags.
+   * per change; nothing once it is delivered. On the tag, for a session it only tags.
    */
-  recordT3Wait(messageId: string, wait: InboxT3Wait | null, session: string): InboxMessage | null {
+  recordT3Wait(messageId: string, wait: InboxT3Held | null, session: string): InboxMessage | null {
     const message = this.messages.get(messageId);
-    if (!message || !isPersonAuthor(message.author) || message.delivery || !this.isOwner(message, session)) return null;
-    if (inboxT3WaitOf(message) === wait) return message;
+    if (!message || !isPersonAuthor(message.author)) return null;
+    const owner = this.isOwner(message, session);
+    const tag = owner ? null : tagOf(message, session);
+    const whose = owner ? message : tag;
+    if (!whose || whose.delivery) return null;
+    // A tag's line has no room for why T3 did not get it: only that T3 holds it, or no longer does.
+    const held = owner || wait === "queued" || wait === "removed" ? wait : null;
+    if (inboxT3HeldOf(whose) === held) return message;
     const at = this.stamp();
-    const { t3_wait: _before, t3_queued: _queued, ...rest } = message;
-    const next: InboxMessage = wait === "queued" ? { ...rest, t3_queued: true } : wait ? { ...rest, t3_wait: wait } : rest;
+    const { t3_wait: _before, t3_queued: _queued, t3_removed: _removed, ...rest } = message;
+    const next: InboxMessage = owner
+      ? { ...rest, ...inboxT3HeldFields(held) }
+      : { ...message, tags: message.tags!.map(({ t3_queued, t3_removed, ...t }) => ({ ...t, ...(t.session === session ? inboxT3HeldFields(held) : { ...(t3_queued ? { t3_queued } : {}), ...(t3_removed ? { t3_removed } : {}) }) })) };
     this.appendMessage(next, at);
     return next;
   }
@@ -11953,7 +11962,7 @@ export class InboxStore {
       const delivered: InboxMessage = {
         ...reply,
         tags: reply.tags!.map((t) =>
-          t.session === by.session ? { ...t, delivery: { state: "delivered" as const, host: by.host, session: by.session, at, ...intoTurnOf(t.deliver_now_by, by.intoTurn) } } : t,
+          t.session === by.session ? { ...t, delivery: { state: "delivered" as const, host: by.host, session: by.session, at, ...intoTurnOf(t.deliver_now_by, by.intoTurn) }, t3_queued: undefined, t3_removed: undefined } : t,
         ),
       };
       this.appendMessage(delivered, at);
@@ -11963,7 +11972,7 @@ export class InboxStore {
     }
     if (reply.delivery) return reply;
     const at = this.stamp();
-    const { t3_wait: _t3Wait, t3_queued: _queued, ...kept } = this.withSwitch(withoutFailedResume(reply), at);
+    const { t3_wait: _t3Wait, t3_queued: _queued, t3_removed: _removed, ...kept } = this.withSwitch(withoutFailedResume(reply), at);
     const delivered: InboxMessage = { ...kept, delivery: { state: "delivered", host: by.host, session: by.session, at, ...intoTurnOf(reply.deliver_now_by, by.intoTurn), ...(by.together && by.together > 1 ? { together: by.together } : {}) } };
     this.appendMessage(delivered, at);
     if (delivered.handoff && !reply.handoff) this.moveUnreadTo(delivered, delivered.handoff.from?.session ?? null);
@@ -12515,7 +12524,10 @@ export class InboxStore {
   /** What keeps a message from being taken back: an agent has it, or it is on its way in (T3 Code on a linked computer too). */
   private holderOf(message: InboxMessage): InboxHolder | null {
     const holder = this.heldBy(message) ?? this.handover.holder(message);
-    return holder ?? (message.t3_queued ? { by: "handed", session: message.to?.session ?? null, host: message.to?.host ?? null } : null);
+    if (holder) return holder;
+    if (message.t3_queued) return { by: "handed", session: message.to?.session ?? null, host: message.to?.host ?? null };
+    const tag = message.tags?.find((one) => one.t3_queued && !one.delivery);
+    return tag ? { by: "handed", session: tag.session, host: tag.host } : null;
   }
 
   heldBy(message: InboxMessage): InboxHolder | null {
@@ -13112,7 +13124,7 @@ export class InboxStore {
     const at = this.stamp();
     const to = { host: outcome.to.host, session: outcome.to.session };
     const delivered = outcome.delivered === true && !message.delivery;
-    const { t3_wait: _t3Wait, t3_queued: _queued, ...kept } = delivered ? this.withSwitch(message, at, outcome.to.session) : message;
+    const { t3_wait: _t3Wait, t3_queued: _queued, t3_removed: _removed, ...kept } = delivered ? this.withSwitch(message, at, outcome.to.session) : message;
     // A limit the lost one waited for is over: what it refused waits as any message does, and is told whole.
     // `not_full`: the agent refused full permissions and runs without them.
     const { full_permissions: _full, ...notFull } = message.launch!;
@@ -13136,7 +13148,7 @@ export class InboxStore {
         if (later.id === message.id || !isPersonAuthor(later.author) || later.delivery || later.launch) continue;
         if (!later.to || !from.has(later.to.session)) continue;
         if (this.handover.handedTo(later.to.session).includes(later.id)) continue;
-        const { t3_wait: _wait, t3_queued: _queued, ...rest } = later;
+        const { t3_wait: _wait, t3_queued: _queued, t3_removed: _removed, ...rest } = later;
         this.appendMessage({ ...rest, to }, this.stamp());
       }
     }
@@ -13172,7 +13184,7 @@ export class InboxStore {
             this.moveTag(message, session, to);
             continue;
           }
-          const { t3_wait: _wait, t3_queued: _queued, ...rest } = message;
+          const { t3_wait: _wait, t3_queued: _queued, t3_removed: _removed, ...rest } = message;
           this.appendMessage({ ...rest, to, ...(message === last ? { took_over: true } : {}) }, this.stamp());
         }
       }

@@ -21,7 +21,7 @@
 import { appendFileSync, mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import type { InboxCloudWake } from "@plannotator/core/inbox-cloud";
-import { INBOX_SESSION_ID_PATTERN, isInboxId, type InboxT3Wait } from "@plannotator/core/inbox-types";
+import { INBOX_SESSION_ID_PATTERN, isInboxId, type InboxT3Held } from "@plannotator/core/inbox-types";
 import type { InboxReplyCommand, InboxWakeContext, InboxWakeReplyingTo } from "@plannotator/shared/inbox/connection";
 import { InboxError } from "@plannotator/shared/inbox/schema";
 import { createInboxFarSessions } from "./inbox-far-sessions";
@@ -50,7 +50,9 @@ export interface FarWake {
   /** A cloud agent's wake here (inbox-cloud-wake.ts), as it stands: kept so a wake that went is never sent twice. */
   cloud_wake?: InboxCloudWake;
   /** What it waits on in T3 Code here, as the thread's computer was told. */
-  t3_wait?: InboxT3Wait;
+  t3_wait?: InboxT3Held;
+  /** Taken back on the thread's computer while it was on its way in here: never sent again, and told when it is delivered. */
+  taken_back?: true;
 }
 
 /** The most a far wake's body may be: what an outbox entry holds (256 KB) bounds it there already. */
@@ -224,6 +226,8 @@ export function createInboxFarWakes(options: {
     return true;
   };
 
+  const onItsWay = (wake: FarWake) => options.mayHaveGone?.(wake.command.id, takerOf(wake)) === "on_its_way";
+
   /** `POST far-wake` from `machine` (its token said so): kept once per reply and session. */
   const receive = (machine: string, body: Record<string, unknown>, threadUrl: (threadId: string) => string): { kept: boolean; had?: true } => {
     if (!MACHINE_ID.test(machine)) throw new InboxError("validation_error", "machine: an ibx_ id.");
@@ -236,6 +240,10 @@ export function createInboxFarWakes(options: {
     const known = wakes.get(key);
     // Taken back on the thread's computer before the session took it: it is not handed.
     if (body.withdrawn === true) {
+      if (known && !known.delivered_at && onItsWay(known)) {
+        if (!known.taken_back) save({ ...known, taken_back: true });
+        return { kept: false, had: true };
+      }
       if (known && !known.delivered_at) save({ ...known, delivered_at: now().toISOString(), withdrawn: true });
       return { kept: false, ...(known?.delivered_at && !known.withdrawn ? { had: true as const } : {}) };
     }
@@ -257,7 +265,7 @@ export function createInboxFarWakes(options: {
   /** What waits for `session`, oldest first. */
   const pendingFor = (session: string): FarWake[] => {
     for (const wake of [...wakes.values()]) if (!wake.delivered_at && takerOf(wake) === session) tookAlready(wake);
-    const waits = all().filter((w) => !w.delivered_at).sort((a, b) => a.received_at.localeCompare(b.received_at));
+    const waits = all().filter((w) => !w.delivered_at && (!w.taken_back || onItsWay(w))).sort((a, b) => a.received_at.localeCompare(b.received_at));
     const own = waits.filter((w) => w.session === session);
     // One reply asked of the lost session and of the one in its place goes in once; none goes before one still on its way to the lost one.
     return own.filter((w, i) => {
@@ -302,7 +310,7 @@ export function createInboxFarWakes(options: {
   };
 
   /** What `session`'s wake of `id` waits on in T3 Code changed: the wake and the sessions its computer asked for; null when nothing did. */
-  const recordT3Wait = (session: string, id: string, wait: InboxT3Wait | null): { wake: FarWake; asked: string[] } | null => {
+  const recordT3Wait = (session: string, id: string, wait: InboxT3Held | null): { wake: FarWake; asked: string[] } | null => {
     const changed = [...wakes.values()].filter((w) => w.reply_id === id && !w.delivered_at && takerOf(w) === session && (w.t3_wait ?? null) !== wait);
     for (const { t3_wait: _before, ...wake } of changed) save({ ...wake, ...(wait ? { t3_wait: wait } : {}) });
     return changed[0] ? { wake: changed[0], asked: changed.map((w) => w.session) } : null;

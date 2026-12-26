@@ -68,6 +68,19 @@ export function isInboxT3WaitReason(value: unknown): value is InboxT3WaitReason 
   return typeof value === "string" && (INBOX_T3_WAIT_REASONS as readonly string[]).includes(value);
 }
 
+/** What a wake says of a reply it sent or could not: what it waits on, or `removed`: taken out of T3's queue there, so its agent reads it with the thread (`t3_removed`). */
+export type InboxT3Held = InboxT3Wait | "removed";
+
+/** The fields a reply, or its tag for one session, keeps of that. */
+export function inboxT3HeldFields(held: InboxT3Held | null): { t3_wait?: InboxT3WaitReason; t3_queued?: true; t3_removed?: true } {
+  if (held === null) return {};
+  return held === "queued" ? { t3_queued: true } : held === "removed" ? { t3_removed: true } : { t3_wait: held };
+}
+
+export function inboxT3HeldOf(item: { t3_wait?: unknown; t3_queued?: unknown; t3_removed?: unknown }): InboxT3Held | null {
+  return item.t3_removed === true ? "removed" : inboxT3WaitOf(item);
+}
+
 /** What a reply (or its row) says it waits on in T3 Code; null for nothing, or a reason this version does not know. */
 export function inboxT3WaitOf(item: { t3_wait?: unknown; t3_queued?: unknown }): InboxT3Wait | null {
   if (item.t3_queued === true) return "queued";

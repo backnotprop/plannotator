@@ -179,6 +179,68 @@ test("a reply in the other computer's thread that T3 holds behind its running tu
   }
 }, 90_000);
 
+/** A thread on `here` in which `there`'s T3 agent asked, and the person's reply to it, held in T3. */
+const heldIn = async (here: Machine, there: Machine, words: string): Promise<string> => {
+  const root = here.server.store.message(here.other)!;
+  const asked = here.server.store.sendMessage({ project_id: root.project_id, reply_to: root.id, author: { kind: "agent", host: "t3", session: there.thread, name: "Claude Code", machine: there.id }, body: "Shall I?", wakes: true }).message;
+  there.t3.setState("busy");
+  const seen = (await getJson(here, `/api/inbox/threads/${here.other}`)).cursor as number;
+  const sent = await fromWindow(here, `/api/inbox/messages/${asked.id}/reply`, { idempotency_key: crypto.randomUUID(), seen_through_seq: seen, words });
+  expect(sent.status, await sent.clone().text()).toBe(200);
+  const reply = ((await sent.json()) as Json).reply.id as string;
+  await waitFor("held in T3", () => here.server.store.message(reply)?.t3_queued === true);
+  return reply;
+};
+const rowOf = async (m: Machine, here: Machine) =>
+  ((await getJson(m, "/api/inbox/threads?machines=1")).sections as Json[]).flatMap((section) => section.threads as Json[]).find((row) => row.thread_id === here.other)?.delivery as Json | undefined;
+
+test("taken back before the other computer could say T3 holds it: that computer keeps it and says when its turn ran", async () => {
+  for (const [here, there] of pairs()) {
+    const words = `Never mind, from ${here.name}.`;
+    const reply = await heldIn(here, there, words);
+    // As if the link was down when T3 took it.
+    here.server.store.recordT3Wait(reply, null, there.thread);
+    here.server.store.takeBack(reply);
+    await Bun.sleep(2_500);
+    there.t3.startQueued();
+    there.t3.setState("up");
+    await waitFor("its delivery is told", () => !!here.server.store.message(reply)!.delivery);
+    expect(turnsWith(there, words)).toBe(1);
+  }
+}, 90_000);
+
+test("removed from T3's queue on the other computer: saved on the thread's computer, and can be taken back", async () => {
+  for (const [here, there] of pairs()) {
+    const words = `Later, from ${here.name}.`;
+    const reply = await heldIn(here, there, words);
+    there.t3.removeQueued();
+    there.t3.setState("up");
+    await waitFor("removal told", () => here.server.store.message(reply)?.t3_removed === true);
+    for (const m of [here, there]) await waitFor(`saved, on ${m.name}`, async () => (await rowOf(m, here))?.state === "saved");
+    expect(here.server.store.takeBack(reply).taken_back_at).toBeTruthy();
+    expect(turnsWith(there, words)).toBe(1);
+  }
+}, 90_000);
+
+test("a reply that only tags the other computer's agent: held in T3 its tag says so and it stays sent; then delivered", async () => {
+  for (const [here, there] of pairs()) {
+    there.t3.setState("busy");
+    const words = `And you, from ${here.name}?`;
+    const root = here.server.store.threadMessageIds(here.other)[0]!;
+    const sent = await fromWindow(here, `/api/inbox/messages/${root}/reply`, { idempotency_key: `h-${here.name}`, words, seen_through_seq: (await getJson(here, `/api/inbox/threads/${here.other}`)).cursor, tags: [{ host: "t3", session: there.thread, machine: there.id }] });
+    expect(sent.status, await sent.clone().text()).toBe(200);
+    const reply = ((await sent.json()) as Json).reply.id as string;
+    const tag = () => here.server.store.message(reply)!.tags![0]!;
+    await waitFor("its tag waits in T3", () => tag().t3_queued === true);
+    expect(() => here.server.store.takeBack(reply)).toThrow("already has");
+    there.t3.startQueued();
+    there.t3.setState("up");
+    await waitFor("its tag is delivered", () => !!tag().delivery);
+    expect(tag().t3_queued ?? null).toBeNull();
+    expect(turnsWith(there, words)).toBe(1);
+  }
+}, 90_000);
+
 test("each computer lists what T3 says it runs now, and follows a change to another agent", async () => {
   for (const [here, there] of pairs()) {
     for (const m of [there, here]) {

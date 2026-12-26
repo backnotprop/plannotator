@@ -1019,6 +1019,8 @@ export interface InboxMessage {
   t3_wait?: InboxT3WaitReason | null;
   /** T3 Code took it and holds it behind the thread's running turn: its agent does not have it yet. */
   t3_queued?: true | null;
+  /** Taken out of T3's queue there: never sent again, its agent reads it with the thread. */
+  t3_removed?: true | null;
   /**
    * On a person's reply or message not yet delivered: the person pressed
    * Send now in the Inbox, and when. The session's connection then delivers
@@ -1466,6 +1468,9 @@ export interface InboxTag {
   wait_started_at?: string | null;
   /** A session that is not woken read the thread with read_thread after the tag (its own read only). */
   read_at?: string | null;
+  /** As the message's own (`InboxMessage`), for this session. */
+  t3_queued?: true | null;
+  t3_removed?: true | null;
   /**
    * "Add instead" (approval "inbox-tag-handoff", A2): the person added this
    * session to the thread. It works alongside the owner and stays a member

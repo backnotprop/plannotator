@@ -88,7 +88,7 @@ import { ASSISTANT_RELAY_FENCE_END_ROOM, closeAssistantRelayFence, hasAssistantR
 import { agentHomeAllowed, codexHome, type AgentEnvironment } from "./inbox-agents";
 import { codexAppClis } from "@plannotator/shared/codex-cli";
 import type { LaunchDelivery } from "./inbox-launch-host";
-import { createT3Claims, INBOX_T3_CLAIMS, INBOX_T3_CODEX_CLAIMS, INBOX_T3_READ_BACK_AFTER_MS, settleQueued, type T3Local, type T3Route, tryThroughT3, t3WakesItem } from "./inbox-t3-local";
+import { createT3Claims, INBOX_T3_CLAIMS, INBOX_T3_CODEX_CLAIMS, INBOX_T3_READ_BACK_AFTER_MS, lookForMissing, settleQueued, T3_QUEUE_ASK_MS, type T3Local, type T3Route, tryThroughT3, t3WakesItem } from "./inbox-t3-local";
 import { ghostTagUnsettled } from "./inbox-wake-claims";
 import { createWakeWaits, nextWakeRetry, sendInOrder, stillOwed, type WakeRetry } from "./inbox-wake-order";
 import { createWakeRetryClock } from "./inbox-wake-retry-clock";
@@ -809,7 +809,7 @@ export function createInboxCodexWake(options: {
     const key = `${id}.${session}`;
     const routed = (route: T3Route["route"], reason?: string) =>
       options.route?.({ route, agent: "codex", thread: item.thread_id, reply: item.id, ...(reason ? { reason } : {}) });
-    const waits = (reason: "closed" | "queued" | null) => {
+    const waits = (reason: "closed" | "queued" | "removed" | null) => {
       if (id !== item.id) return;
       try {
         const before = store.message(item.id);
@@ -836,13 +836,20 @@ export function createInboxCodexWake(options: {
     };
     // Taken out of T3's queue there: saved for the agent's next read, never sent again.
     const removed = () => {
-      waits(null);
+      waits("removed");
       t3Saved.add(key);
       retryAt.delete(key);
       store.handover.giveBack(id, session);
       return true;
     };
-    if (t3Claims.removed(id, session)) return removed();
+    if (t3Claims.removed(id, session)) {
+      const next = await lookForMissing({ local: options.t3, claims: t3Claims, itemId: id, session, marker: item.id, now });
+      if (next !== "back") {
+        removed();
+        if (next !== null) retryAt.set(key, { at: next, wait: T3_QUEUE_ASK_MS, since: null });
+        return true;
+      }
+    }
     const t3 = options.t3;
     if (!t3?.installed()) {
       // No T3 command here (none installed, Windows): nothing here can put it in. Saved, never "Open T3".

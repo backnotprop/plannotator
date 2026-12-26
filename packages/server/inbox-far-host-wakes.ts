@@ -13,7 +13,7 @@
 
 import { isInboxCloudSession, type InboxCloudWake } from "@plannotator/core/inbox-cloud";
 import { SHIP_NOTE_WAKE_INSTRUCTION } from "@plannotator/core/inbox-pull-handoff";
-import { INBOX_ANTIGRAVITY_HOST, INBOX_CODEX_HOST, INBOX_QWEN_HOST, INBOX_T3_HOST, type InboxLine, type InboxMessage, type InboxT3Wait, type InboxThread } from "@plannotator/core/inbox-types";
+import { INBOX_ANTIGRAVITY_HOST, INBOX_CODEX_HOST, INBOX_QWEN_HOST, INBOX_T3_HOST, type InboxLine, type InboxMessage, type InboxT3Held, type InboxThread } from "@plannotator/core/inbox-types";
 import type { InboxReplyCommand } from "@plannotator/shared/inbox/connection";
 import type { InboxStore } from "@plannotator/shared/inbox/store";
 import type { FarWake, InboxFarWakes } from "./inbox-far-wakes";
@@ -54,7 +54,7 @@ export interface FarWakeStore {
   commandOf: (item: InboxMessage, session: string) => InboxReplyCommand | null;
 }
 
-export function farWakeStore(store: InboxStore, farWakes: InboxFarWakes, delivered: (wake: FarWake, session: string) => void, waits?: (wake: FarWake, session: string, wait: InboxT3Wait | null) => void): FarWakeStore {
+export function farWakeStore(store: InboxStore, farWakes: InboxFarWakes, delivered: (wake: FarWake, session: string) => void, waits?: (wake: FarWake, session: string, wait: InboxT3Held | null) => void): FarWakeStore {
   /** The far wake of `id` for `session`, only when `id` is no message of this store. */
   const farOf = (id: string, session?: string): FarWake | null => {
     if (store.message(id)) return null;
@@ -108,7 +108,7 @@ export function farWakeStore(store: InboxStore, farWakes: InboxFarWakes, deliver
       return farWakeItem(done ?? far);
     },
     // Whose reply it is, and so whether its line says it, is for the thread's computer to know.
-    recordT3Wait: (id: string, wait: InboxT3Wait | null, session: string) => {
+    recordT3Wait: (id: string, wait: InboxT3Held | null, session: string) => {
       const far = farOf(id, session);
       // A linked computer's agent: that computer says what its reply waits on, never a wake here.
       if (!far) return store.sessionMachine(session) !== null ? null : store.recordT3Wait(id, wait, session);

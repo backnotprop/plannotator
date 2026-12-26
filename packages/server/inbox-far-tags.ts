@@ -359,7 +359,7 @@ export function createInboxFarTags(deps: FarTagsDeps) {
     if (body.t3_wait !== undefined) {
       const { id } = messageOf(body.message_id, "message_id");
       asSession(machine, messageOf(id, "message_id"), body.session);
-      const wait = body.t3_wait === "queued" ? "queued" : inboxT3WaitOf(body);
+      const wait = body.t3_wait === "queued" || body.t3_wait === "removed" ? body.t3_wait : inboxT3WaitOf(body);
       return { ok: true, waits: store.recordT3Wait(id, wait, body.session as string) !== null };
     }
     const message = messageOf(body.reply_id, "reply_id");

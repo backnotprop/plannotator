@@ -276,6 +276,32 @@ describe("a reply T3 holds behind the running turn", () => {
       expect(w.store.message(reply.id)?.t3_queued ?? null).toBeNull();
     });
 
+    test(`${name}: gone from T3's state and back again: saved while it is away, delivered when its turn runs`, async () => {
+      const w = world();
+      w.t3!.setState("busy");
+      const wake = start(w);
+      const reply = w.reply(w.ask(session, name, host), "First.", "k1");
+      await wake.sweep();
+      const move = (from: string, to: string) => {
+        const db = new Database(join(w.t3!.dir, "userdata", "statev2.sqlite"));
+        db.query("UPDATE orchestration_v2_projection_messages SET thread_id = ? WHERE thread_id = ?").run(to, from);
+        db.close();
+      };
+      const look = async (after: number) => {
+        w.clock.now += after;
+        await wake.sweep();
+        const now = w.store.message(reply.id)!;
+        return now.delivery?.state ?? (now.t3_removed ? "saved" : now.t3_queued ? "waiting" : null);
+      };
+      move(thread, "elsewhere");
+      expect(await look(1_500)).toBe("saved");
+      move("elsewhere", thread);
+      expect(await look(5 * 60_000)).toBe("waiting");
+      w.t3!.startQueued();
+      expect(await look(1_500)).toBe("delivered");
+      expect(w.sends()).toHaveLength(1);
+    });
+
     test(`${name}: T3 moved to a new state file, or its state is not readable: still waiting, nothing written, and T3 itself is asked`, async () => {
       for (const broken of ["old file", "unreadable"]) {
         const w = world();

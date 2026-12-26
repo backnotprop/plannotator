@@ -65,9 +65,9 @@ export interface RecipientConnection {
   link_command?: string;
 }
 
-/** Whether an item may not have reached the session it was handed to (`connection.uncertain`). */
-export function uncertainItem(connection: RecipientConnection | null | undefined, itemId: string): boolean {
-  return connection?.uncertain?.includes(itemId) === true;
+/** Whether an item may not have reached the session it was handed to (`connection.uncertain`), or was taken out of T3's queue. */
+export function uncertainItem(connection: RecipientConnection | null | undefined, itemId: string, item?: { t3_removed?: unknown }): boolean {
+  return connection?.uncertain?.includes(itemId) === true || item?.t3_removed === true;
 }
 
 export function handedItem(connection: RecipientConnection | null | undefined, itemId: string): boolean {

@@ -469,6 +469,11 @@ export interface T3Claims {
   /** It was taken out of T3's queue there: no claim holds it, so it can be taken back, and it is never sent again. */
   noteRemoved(itemId: string, session: string): void;
   removed(itemId: string, session: string): boolean;
+  /** As removed, but T3's state only lacks it (another state file): it may come back, and `asked` is when it was last looked for. */
+  noteMissing(itemId: string, session: string): void;
+  missing(itemId: string, session: string): { thread: string; message: string | null; asked: number } | null;
+  /** T3 shows it again: held as before. */
+  back(itemId: string, session: string): void;
   drop(itemId: string, session: string): void;
   /** Every claim on disk, as `<item>.<session>` keys. */
   keys(): string[];
@@ -491,6 +496,21 @@ export function createT3Claims(root: string, now: () => number = Date.now): T3Cl
   // A session id is opaque and may be long: two T3 threads must never share a folder.
   const dirOf = (itemId: string, session: string) => join(root, inboxT3ClaimName(itemId, session));
   const removedOf = (itemId: string, session: string) => `${dirOf(itemId, session)}.removed`;
+  const missingOf = (itemId: string, session: string) => join(removedOf(itemId, session), "missing");
+  const read = (file: string): Record<string, unknown> => {
+    try {
+      return JSON.parse(readFileSync(file, "utf8")) as Record<string, unknown>;
+    } catch {
+      return {};
+    }
+  };
+  const noteRemoved = (itemId: string, session: string) => {
+    try {
+      renameSync(dirOf(itemId, session), removedOf(itemId, session));
+    } catch {
+      // Kept as a claim: looked for again, never sent.
+    }
+  };
   const queued = (itemId: string, session: string): { message: string | null; asked: number } | null => {
     try {
       const { message, asked } = JSON.parse(readFileSync(join(dirOf(itemId, session), "queued"), "utf8")) as { message?: unknown; asked?: unknown };
@@ -543,11 +563,27 @@ export function createT3Claims(root: string, now: () => number = Date.now): T3Cl
     },
     queued,
     noteAsked: (itemId, session) => writeQueued(itemId, session, { message: queued(itemId, session)?.message ?? null, asked: now() }),
-    noteRemoved: (itemId, session) => {
+    noteRemoved,
+    noteMissing: (itemId, session) => {
+      noteRemoved(itemId, session);
       try {
-        renameSync(dirOf(itemId, session), removedOf(itemId, session));
+        writeFileSync(missingOf(itemId, session), JSON.stringify({ asked: now() }));
       } catch {
-        // Kept as a claim: looked for again, never sent.
+        // As removed: not looked for again.
+      }
+    },
+    missing: (itemId, session) => {
+      const { asked } = read(missingOf(itemId, session));
+      const { thread } = read(join(removedOf(itemId, session), "claim.json"));
+      const { message } = read(join(removedOf(itemId, session), "queued"));
+      return typeof asked === "number" && typeof thread === "string" ? { thread, message: typeof message === "string" ? message : null, asked } : null;
+    },
+    back: (itemId, session) => {
+      try {
+        renameSync(removedOf(itemId, session), dirOf(itemId, session));
+        rmSync(join(dirOf(itemId, session), "missing"), { force: true });
+      } catch {
+        // Looked for again later.
       }
     },
     removed: (itemId, session) => existsSync(removedOf(itemId, session)),
@@ -606,6 +642,18 @@ export function settleQueued(store: Pick<InboxStore, "pendingRepliesFor" | "deli
   return true;
 }
 
+/** One that T3's state lacked is looked for every `T3_QUEUE_ASK_MS`: `back` when T3 has it again, when to look next, or null for one that is not looked for. */
+export async function lookForMissing(input: { local: T3Local | undefined | null; claims: T3Claims; itemId: string; session: string; marker: string; now: () => number }): Promise<"back" | number | null> {
+  const { local, claims, itemId, session, now } = input;
+  const lost = claims.missing(itemId, session);
+  if (!lost || !local?.installed()) return null;
+  if (now() - lost.asked < T3_QUEUE_ASK_MS) return lost.asked + T3_QUEUE_ASK_MS;
+  const { said } = await local.look(lost.thread, input.marker, lost.message ?? undefined);
+  if (said === "queued" || said === "present") return claims.back(itemId, session), "back";
+  claims.noteMissing(itemId, session);
+  return now() + T3_QUEUE_ASK_MS;
+}
+
 /**
  * What one try through `t3 thread send` came to:
  *  - `delivered`: its agent has it, or T3 took it and does not show whether it still waits;
@@ -645,7 +693,7 @@ export async function tryThroughT3(input: {
         if (asked === "present" || asked === "gone") shown = asked;
       }
       if (shown === "unknown") shown = "queued";
-      if (shown === "absent") shown = "removed";
+      if (shown === "absent") return claims.noteMissing(itemId, session), "removed";
     }
     if (shown === "queued") return claims.noteQueued(itemId, session, look.message), "queued";
     if (shown === "removed") return claims.noteRemoved(itemId, session), "removed";
