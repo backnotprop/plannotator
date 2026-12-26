@@ -2205,6 +2205,9 @@ export class InboxLink {
       })()
       await this.aliveRefresh
       for (const id of [...this.elsewhere.keys()]) await this.watchElsewhere(id, now)
+    } else {
+      // Just found, or missed on one look: seen to on every tick, so a killed process's reply waits for no lease.
+      for (const [id, entry] of [...this.elsewhere]) if (!entry.unreadable && (entry.missingSince !== undefined || now - entry.since < 2 * HOLDER_QUIET_MS)) await this.watchElsewhere(id, now)
     }
     for (const id of [...this.unacked]) await this.acknowledge(id)
     for (const entry of [...this.sentNow, ...this.entering]) this.sayInTurn(entry)
