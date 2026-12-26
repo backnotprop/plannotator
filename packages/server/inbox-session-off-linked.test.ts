@@ -4,7 +4,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { Client, StreamableHTTPClientTransport } from "@modelcontextprotocol/client";
 import type { TailscaleRunner } from "@plannotator/shared/tailscale";
-import { INBOX_BRIDGE_EVENT_PATH, INBOX_BRIDGE_POLL_PATH, INBOX_OFF_POLL_FIELD, INBOX_SEND_NOW_POLL_FIELD, INBOX_WAKES_META_KEY } from "@plannotator/shared/inbox/connection";
+import { INBOX_BRIDGE_EVENT_PATH, INBOX_BRIDGE_POLL_PATH, INBOX_OFF_POLL_FIELD, INBOX_SEND_NOW_POLL_FIELD, INBOX_TAGS_POLL_FIELD, INBOX_WAKES_META_KEY } from "@plannotator/shared/inbox/connection";
 import { waitFor } from "../../tests/helpers/inbox-world";
 import { dispatchInboxFrame, type InboxEventFrameName } from "../inbox/eventFrames";
 import { deliveriesReadList } from "../inbox/rowDelivery";
@@ -182,7 +182,7 @@ describe("a session on a linked computer: turned off, and a reply its Claude Cod
       const author = { kind: "agent" as const, host: "claude-code", session: "ses_own", name: "Claude Code" };
       const there = laptop.store.sendMessage({ project_id: laptop.store.ensureProject({ name: "cedar-api", root: project }).id, author, subject: "Tea", body: "Two sentences on tea.", wakes: true } as never).message;
       const here = studio.store.sendMessage({ project_id: studio.store.ensureProject({ name: "cedar-api", root: project }).id, author: { ...author, machine: laptopId }, subject: "Tea here", body: "Two sentences on tea.", wakes: true } as never).message;
-      const poll = async () => ((await (await bridge(laptop, INBOX_BRIDGE_POLL_PATH, { session: "ses_own", host: "claude-code", project_path: project, waitMs: 0, busy: true, [INBOX_SEND_NOW_POLL_FIELD]: true })).json()) as Json).commands as Json[];
+      const poll = async () => ((await (await bridge(laptop, INBOX_BRIDGE_POLL_PATH, { session: "ses_own", host: "claude-code", project_path: project, waitMs: 0, busy: true, [INBOX_SEND_NOW_POLL_FIELD]: true, [INBOX_TAGS_POLL_FIELD]: true })).json()) as Json).commands as Json[];
       await poll();
       const far = `/api/inbox/m/${laptopId}`;
       await waitFor("Laptop's thread on Studio", async () => (await get(studio.port, `${far}/threads/${there.thread_id}`)).thread !== undefined, 15_000);
