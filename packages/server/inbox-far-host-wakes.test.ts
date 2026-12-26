@@ -164,6 +164,21 @@ describe("a far tag for a session this Inbox wakes itself", () => {
     expect(w.told).toEqual([]);
   });
 
+  test("not delivered there, given up, then handed to its agent again, alone or with a newer one: that agent is given it", () => {
+    for (const along of [false, true]) {
+      const w = laptop();
+      const session = "ses_polls";
+      w.tag(7, session, "pi");
+      const far = w.farWakes.pendingFor(session)[0]!;
+      w.farWakes.recordStuck(far);
+      w.farWakes.receive(STUDIO, { reply_id: MSG(7), thread_id: MSG(1), session, host: "pi", withdrawn: true, ask: true }, () => "");
+      expect(w.farWakes.pendingFor(session)).toEqual([]);
+      if (along) w.tag(8, session, "pi", { replaces: true, restores: true, earlier: [{ reply_id: MSG(7), command: far.command }] });
+      else w.tag(7, session, "pi", { replaces: true, restores: true });
+      expect(w.farWakes.pendingFor(session).map((one) => one.reply_id)).toEqual(along ? [MSG(7), MSG(8)] : [MSG(7)]);
+    }
+  });
+
   test("a far wake for a session that polls is left to its poll, never added to the self-waking hosts' items", () => {
     const w = laptop();
     w.tag(4, "ses_claude_here", "claude-code");
