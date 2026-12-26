@@ -203,15 +203,17 @@ const topRow = (page: Page) => page.evaluate((sel) => {
 
 async function keepsReadingPlace(page: Page): Promise<void> {
   const { group, count } = await longest(page);
-  // In one jump from the top, past every drawn row.
+  // In one jump from the top, past every drawn row, and at rest before and after.
   await scrollTo(page, 0);
+  await page.waitForTimeout(300);
   await toMiddleOf(page, group);
+  await page.waitForTimeout(400);
   const was = await topRow(page);
   const gone = (await page.locator(`[data-co-group-of="${group}"] [data-co-row]`).first().getAttribute('data-co-row'))!;
   expect(gone).not.toBe(was.id);
   await coordinatorSays({ verb: 'done', thread: gone });
   await expect(page.locator(`[data-co-group-of="${group}"] .ib-co-gh .ib-co-n`)).toHaveText(String(count - 1), { timeout: 30_000 });
-  await frames(page);
+  await page.waitForTimeout(700);
   const y = await page.evaluate(([sel, id]) => document.querySelector(`[data-co-row="${id}"]`)!.getBoundingClientRect().top - document.querySelector(sel!)!.getBoundingClientRect().top, [SCROLLER, was.id]);
   expect(Math.abs(y - was.y)).toBeLessThanOrEqual(2);
   expect(await look(page)).toMatchObject({ blanks: 0, skips: 0 });
