@@ -1,4 +1,4 @@
-import React, { createContext, useContext, useEffect, useRef, useState, useMemo, useSyncExternalStore, type RefObject } from "react";
+import React, { createContext, useContext, useEffect, useState, useMemo, useSyncExternalStore } from "react";
 import { isCodeFilePath, isCodeFilePathStrict, CODE_PATH_BARE_REGEX, parseCodePath } from "@plannotator/core/code-file";
 import { BARE_MR_REF, findCrossRepoRef, forgeRefLinks, gitlabHostsSnapshot, matchCrossRepoRef, subscribeGitlabHosts, type CrossRepoRef } from "@plannotator/core/forge-refs";
 import { CodeSnippetPreview } from "./CodeSnippetPreview";
@@ -8,7 +8,6 @@ import { inlineScan } from '../utils/inlineScan';
 import { transformPlainText } from "../utils/inlineTransforms";
 import { hasLinkedDocExtension } from "../utils/markdownExtensions";
 import { getImageSrc } from "./ImageThumbnail";
-import { useFilmAgain } from '../utils/useFilmAgain';
 import { ImageRetryContext, InlineImageTagsContext, UNAVAILABLE_IMAGE_CLASS, useImageResolver } from "./ImageResolverContext";
 import { probeImage } from "./imageRetryProbe";
 import { useCodePathValidation, type CodePathValidationContextValue } from "./CodePathValidationContext";
@@ -548,12 +547,11 @@ const HostResolvedImage: React.FC<{
 };
 
 const HostResolvedMedia: React.FC<{ src: string; alt: string; writtenSrc: string; media: 'audio' | 'video' }> = ({ src, alt, writtenSrc, media }) => {
-  const element = useRef<HTMLMediaElement>(null);
-  const load = useFilmAgain(element, src);
-  const { failed } = load;
+  const [failedSrc, setFailedSrc] = useState<string | null>(null);
+  const failed = failedSrc === src;
   const noun = media === 'audio' ? 'Sound' : 'Video';
   const props = {
-    src: load.src,
+    src,
     controls: true,
     preload: 'metadata',
     'aria-label': failed ? undefined : alt || writtenSrc.replace(/[?#].*$/, '').split(/[\\/]/).pop() || noun,
@@ -562,7 +560,7 @@ const HostResolvedMedia: React.FC<{ src: string; alt: string; writtenSrc: string
     'aria-hidden': failed || undefined,
     'data-inline-media': media,
     className: failed ? undefined : media === 'video' ? 'annotation-exclude block max-w-full max-h-[70vh] rounded my-2' : 'annotation-exclude block max-w-full my-2',
-    onError: () => void load.onError(),
+    onError: () => setFailedSrc(src),
   } as const;
   return (
     <>
@@ -571,7 +569,7 @@ const HostResolvedMedia: React.FC<{ src: string; alt: string; writtenSrc: string
           {alt || noun}
         </span>
       )}
-      {media === 'audio' ? <audio key="media" ref={element as RefObject<HTMLAudioElement>} {...props} /> : <video key="media" ref={element as RefObject<HTMLVideoElement>} {...props} playsInline />}
+      {media === 'audio' ? <audio key="media" {...props} /> : <video key="media" {...props} playsInline />}
     </>
   );
 };

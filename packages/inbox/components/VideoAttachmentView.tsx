@@ -203,7 +203,7 @@ export const VideoAttachmentView = forwardRef<VideoAttachmentViewHandle, {
   const [again, setAgain] = useState(0);
   const played = useRef(false);
   const backTo = useRef<number | null>(null);
-  /** The film's last moment before an error: after one it may stand at 0 (WebKit). */
+  /** The film's last moment before an error, or the one asked for: after an error it may stand at 0 (WebKit). */
   const heardAt = useRef(0);
   const hear = (media: HTMLMediaElement) => {
     if (!media.error && media.readyState > 0) heardAt.current = filmTime(media);
@@ -215,7 +215,7 @@ export const VideoAttachmentView = forwardRef<VideoAttachmentViewHandle, {
   const loadedAt = useRef(back);
   const loadAgain = () => {
     loadedAt.current = back;
-    backTo.current ??= videoRef.current && !videoRef.current.error ? filmTime(videoRef.current) : heardAt.current;
+    backTo.current ??= videoRef.current && !videoRef.current.error ? filmTime(videoRef.current) : heardAt.current || current;
     played.current = false;
     setAgain((count) => count + 1);
   };
@@ -276,6 +276,7 @@ export const VideoAttachmentView = forwardRef<VideoAttachmentViewHandle, {
     if (!video) return;
     video.pause();
     seekFilm(video, time);
+    heardAt.current = time;
     setCurrent(time);
   }, []);
   const lastSelected = useRef<string | null>(null);
@@ -723,6 +724,7 @@ export const VideoAttachmentView = forwardRef<VideoAttachmentViewHandle, {
   /** A press or a drag on the recording's bar: the moment moves there, and it plays on if it was playing. */
   const scrubTo = (time: number) => {
     if (videoRef.current) seekFilm(videoRef.current, time);
+    heardAt.current = time;
     setCurrent(time);
   };
   const film: FilmComment[] = sorted.map((annotation) => ({

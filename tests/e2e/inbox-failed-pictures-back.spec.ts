@@ -2,7 +2,7 @@
  * A picture or a film of a linked computer that failed while that computer was away. What regresses: it stays failed
  * after the computer is back, until the thread is opened again; a film starts over or by itself; words lost.
  */
-import { expect, test } from './inbox-test';
+import { expect, test, type Browser } from './inbox-test';
 import { execFile } from 'node:child_process';
 import { request, createServer, type Server, type ServerResponse } from 'node:http';
 import { copyFileSync, readFileSync, statSync, writeFileSync } from 'node:fs';
@@ -114,17 +114,22 @@ const say = async (session: string, project: string, subject: string, body: stri
   return (JSON.parse(text.startsWith('{') ? text : text.split('\n').find((l) => l.startsWith('data: '))!.slice(6)) as { result: { structuredContent: { thread_id: string } } }).result.structuredContent.thread_id;
 };
 
-for (const place of ['message', 'viewer', 'side pane', 'Review'] as const) {
+/** `clip.webm`, eight seconds of noise. */
+const record = async (browser: Browser, project: string): Promise<void> => {
+  const recording = await browser.newContext({ viewport: { width: 640, height: 360 }, recordVideo: { dir: join(project, 'rec'), size: { width: 640, height: 360 } } });
+  const scene = await recording.newPage();
+  await scene.setContent('<body style="margin:0"><canvas width="640" height="360"></canvas><script>const c=document.querySelector("canvas").getContext("2d");setInterval(()=>{for(let i=0;i<300;i++){c.fillStyle="hsl("+Math.random()*360+",60%,50%)";c.fillRect(Math.random()*640,Math.random()*360,40,40)}},60)</script>');
+  await scene.waitForTimeout(8_000);
+  const made = scene.video()!;
+  await recording.close();
+  copyFileSync(await made.path(), join(project, 'clip.webm'));
+};
+
+for (const place of ['viewer', 'side pane', 'Review'] as const) {
   test(`a film that failed as its linked computer went away is back at its moment, paused, once it is back: ${place}`, async ({ browser }) => {
     test.setTimeout(180_000);
     const project = scratchProject(join(laptop.root, 'code'), 'harbor');
-    const recording = await browser.newContext({ viewport: { width: 640, height: 360 }, recordVideo: { dir: join(project, 'rec'), size: { width: 640, height: 360 } } });
-    const scene = await recording.newPage();
-    await scene.setContent('<body style="margin:0"><canvas width="640" height="360"></canvas><script>const c=document.querySelector("canvas").getContext("2d");setInterval(()=>{for(let i=0;i<300;i++){c.fillStyle="hsl("+Math.random()*360+",60%,50%)";c.fillRect(Math.random()*640,Math.random()*360,40,40)}},60)</script>');
-    await scene.waitForTimeout(8_000);
-    const made = scene.video()!;
-    await recording.close();
-    copyFileSync(await made.path(), join(project, 'clip.webm'));
+    await record(browser, project);
     // Never all here by the time the line breaks, however long the comment takes to write.
     filmRate = Math.ceil(statSync(join(project, 'clip.webm')).size / (place === 'viewer' && test.info().project.name === 'chromium' ? 40 : 10) / 10) * 10;
 
@@ -145,7 +150,7 @@ for (const place of ['message', 'viewer', 'side pane', 'Review'] as const) {
     if (place === 'Review') await page.locator('[data-co-chat] .ib-review-icon').click({ timeout: 40_000 });
     const inline = page.locator('video[data-inline-media]');
     if (place !== 'Review') await expect.poll(() => inline.evaluate((v: HTMLVideoElement) => v.readyState), { timeout: 40_000 }).toBeGreaterThan(0);
-    const film = place === 'message' ? inline : place === 'viewer' ? page.locator('[data-film-stage] video') : place === 'Review' ? page.locator('.ib-look-media video') : page.locator('[data-attachment-pane] video[data-video-player]');
+    const film = place === 'viewer' ? page.locator('[data-film-stage] video') : place === 'Review' ? page.locator('.ib-look-media video') : page.locator('[data-attachment-pane] video[data-video-player]');
     if (place === 'viewer') await page.locator('[data-ib-media-open] button').first().click();
     if (place === 'side pane') {
       const id = (await (await fetch(`${base(studio)}/api/inbox/m/${laptop.id}/threads/${sent.thread_id}/attachments`)).json() as { attachments: { id: string }[] }).attachments[0]!.id;
@@ -169,7 +174,7 @@ for (const place of ['message', 'viewer', 'side pane', 'Review'] as const) {
     drop();
     // Scrubbed to a part that is not here yet. WebKit may come back at the moment before that.
     if (place === 'viewer') await film.evaluate((v: HTMLVideoElement) => void (v.currentTime = 6));
-    const failed = place === 'message' ? page.locator('[data-image-unavailable]') : page.locator('[data-video-unplayable]');
+    const failed = page.locator('[data-video-unplayable]');
     // Review's player says nothing of its own.
     const broken = () => film.evaluate((v: HTMLVideoElement) => v.error !== null);
     if (place === 'Review') await expect.poll(broken, { timeout: 60_000 }).toBe(true);
@@ -189,3 +194,38 @@ for (const place of ['message', 'viewer', 'side pane', 'Review'] as const) {
     await page.close();
   });
 }
+
+test('a film that fails before it has loaded is back at the moment of the comment kept on it', async ({ browser }) => {
+  test.setTimeout(180_000);
+  const project = scratchProject(join(laptop.root, 'code'), 'harbor');
+  await record(browser, project);
+  filmRate = 0;
+  const sent = (await claude.send({ project_path: project, subject: 'A film, a comment kept', body: 'Look.', attachments: ['clip.webm'] })) as unknown as { thread_id: string; attachments: { id: string }[] };
+  await expect.poll(() => stateOf(studio, laptop), { timeout: 60_000 }).toBe('online');
+  const page = await browser.newPage({ viewport: { width: 1900, height: 1000 } });
+  await page.route((url) => /\/m\/ibx_\w+\/attachments\/[^/]+\/video$/.test(url.pathname), (route) => (away ? route.abort() : route.continue()));
+  const closed = `#thread=${sent.thread_id}`;
+  const opened = `${closed}&artifacts&file=${sent.attachments[0]!.id}&view=side`;
+  const go = (hash: string) => page.evaluate((to) => void (location.hash = to), hash);
+  await page.goto(`${studio.url.split('#')[0]}${opened}`);
+  const pane = page.locator('[data-attachment-pane]');
+  const film = pane.locator('video[data-video-player]');
+  const words = pane.locator('textarea').first();
+  await expect.poll(() => film.evaluate((v: HTMLVideoElement) => v.readyState), { timeout: 40_000 }).toBeGreaterThan(1);
+  await film.evaluate((v: HTMLVideoElement) => void (v.currentTime = 6));
+  await expect.poll(() => film.evaluate((v: HTMLVideoElement) => v.seeking)).toBe(false);
+  await words.fill('Half a thought');
+  await go(closed);
+  await expect(pane).toHaveCount(0);
+  away = true;
+  drop();
+  await go(opened);
+  await expect(pane.locator('[data-video-unplayable]')).toBeVisible({ timeout: 30_000 });
+  await expect(words).toHaveValue('Half a thought');
+  await expect.poll(() => stateOf(studio, laptop), { timeout: 60_000 }).toBe('offline');
+  away = false;
+  await expect(pane.locator('[data-video-unplayable]')).toHaveCount(0, { timeout: 60_000 });
+  await expect.poll(() => film.evaluate((v: HTMLVideoElement) => (v.seeking || v.readyState < 2 ? -1 : v.currentTime)), { timeout: 20_000 }).toBeGreaterThan(5.4);
+  await expect(words).toHaveValue('Half a thought');
+  await page.close();
+});

@@ -3236,7 +3236,7 @@ A document may name a picture before it exists (an agent writes the file after i
 
 ## `mediaBack`: a film that failed loads again once its server is back (unreleased; additive, opt-in, no core change)
 
-- **`configurePlannotatorUI({ mediaBack: (src, again) => stop })`** (`utils/mediaBack`): the host calls `again` each time the server that `src` is on can be reached again. A film or sound of a document (`InlineMarkdown`), a film in the media viewer (`FilmStage`) and a `VideoPlayer` with **`again`** that had failed then load again once (`utils/useFilmAgain`), at their moment and speed, paused.
+- **`configurePlannotatorUI({ mediaBack: (src, again) => stop })`** (`utils/mediaBack`): the host calls `again` each time the server that `src` is on can be reached again. A film in the media viewer (`FilmStage`) and a `VideoPlayer` with **`again`** that had failed then load again once (`utils/useFilmAgain`), at their moment and speed, paused.
 - **A host that provides nothing sees no change**: what failed stays failed. The Plannotator Inbox calls it as a linked computer comes back (`packages/inbox/data/machineBack.ts`).
 
 ## `RenderedMarkdown` `renderParagraph` and fullscreen in HTML frames (unreleased; one opt-in prop, fullscreen for every host)
