@@ -277,9 +277,11 @@ test.skipIf(!hasDom)('Back shows after a landing the page was too busy to draw: 
   const real = globalThis.requestAnimationFrame;
   globalThis.requestAnimationFrame = (run) => waiting.push(run);
   await frames(LANDED_QUIET_MS * 3);
+  // Then slow frames, the first few with no scroll yet: a smooth scroll starts from the frame after its own.
+  for (let i = 0; i < 4; i += 1) await act(async () => waiting.splice(0).forEach((run) => run(performance.now())));
   scrollTo(2000);
   globalThis.requestAnimationFrame = real;
-  await act(async () => waiting.forEach((run) => run(performance.now())));
+  await act(async () => waiting.splice(0).forEach((run) => run(performance.now())));
   stub(HTMLElement.prototype, 'scrollIntoView', { value: land });
   await landed();
   expect(pillSays()).toBe('up:Back');

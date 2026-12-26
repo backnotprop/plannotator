@@ -33,6 +33,9 @@ export function useWatchNew(watch: RefObject<PillWatch | null>, arrivals: Readon
 /** How long the thread's view must be still before a link's own landing scroll counts as over (Back waits for it). */
 export const LANDED_QUIET_MS = 150;
 
+/** Drawn frames with no scroll, after that wait, before a view still at the place counts as a landing that never moves: a busy page's smooth scroll starts frames late. */
+const STILL_FRAMES = 6;
+
 /** How near the saved place the view must be for Back to be of no use: 48 px, or a quarter of a short view. */
 const nearPlace = (body: HTMLElement): number => Math.min(48, body.clientHeight / 4);
 
@@ -103,11 +106,14 @@ export function useReturnPlace(threadId: string, bodyRef: RefObject<HTMLElement 
         if (atPlace()) setSaved(null);
         else setSaved((now) => (now?.landing ? { ...now, landing: false } : now));
       };
+      const settle = (left: number) => {
+        if (left === 0 || !atPlace()) over();
+        else last = requestAnimationFrame(() => settle(left - 1));
+      };
       const quiet = (ms: number) => {
         clearTimeout(timer);
         cancelAnimationFrame(last);
-        // A page too busy to draw does not scroll either: the place is forgotten only after a frame that brought no scroll.
-        timer = setTimeout(() => (atPlace() ? void (last = requestAnimationFrame(over)) : over()), ms);
+        timer = setTimeout(() => settle(STILL_FRAMES), ms);
       };
       const moved = () => quiet(LANDED_QUIET_MS);
       // The landing scrolls a frame or two after the save (two when a folded message opens first): the wait for a
