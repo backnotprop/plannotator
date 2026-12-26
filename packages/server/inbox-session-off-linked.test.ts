@@ -194,13 +194,12 @@ describe("a session on a linked computer: turned off, and a reply its Claude Cod
           : await fetch(`${at(studio.port)}${path}`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ idempotency_key: `call-${words}`, ...body }) });
         expect(sent.status, await sent.clone().text()).toBe(200);
         const id = ((await sent.json()) as Json).reply.id as string;
-        let answer = "";
         await waitFor("Send now taken", async () => {
           await poll();
-          const pressed = await press(studio.port, `${base}/messages/${id}/send-now`, {});
-          answer = `${pressed.status} ${await pressed.text()}`;
-          return pressed.status === 200;
-        }, 20_000).catch((error) => { throw new Error(`${error.message}: ${answer}`); });
+          // As an open thread's window does: how this computer knows what an agent on the other one can take.
+          await get(studio.port, `${base}/threads/${asked.thread_id}/taggable`);
+          return (await press(studio.port, `${base}/messages/${id}/send-now`, {})).status === 200;
+        }, 20_000);
         let command: Json | undefined;
         await waitFor("handed with Send now", async () => (command = (await poll()).find((one) => one.id === id && one.now)) !== undefined, 20_000);
         return command!;
