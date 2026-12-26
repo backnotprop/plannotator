@@ -54,6 +54,15 @@ class FakeHermes:
         self.injected_event = threading.Event()
         self.unloads: list = []
 
+    def reload(self):
+        """What Hermes does to a plugin it reloads: unload it, drop its modules and hooks, import it again, register it on a new context."""
+        self.unload()
+        self.tools.clear()
+        self.hooks.clear()
+        plugin = load_plugin()
+        plugin.register(self)
+        return plugin
+
     def on_unload(self, callback):
         self.unloads.append(callback)
 
