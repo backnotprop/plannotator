@@ -1493,14 +1493,14 @@ export const AttachmentPane = forwardRef<AttachmentPaneHandle, AttachmentPanePro
           // Reported inside its open editor: held, or a pin the other computer is too old to take.
           if (nativePin && (!place || isHeld || cause instanceof DOMException)) throw cause;
           // Not saved: kept and shown with the thread's comments (unsavedComments.ts), which a Send and a verdict wait for.
-          const notSaved = place ? (why: unknown) => keepNotSaved(place, sent.annotation, why, saved, onWay.key) : undefined;
+          const notSaved = place ? (why: unknown, unanswered?: string) => keepNotSaved(place, sent.annotation, why, saved, unanswered) : undefined;
           if (notSaved && !isHeld && !stillHeld(sent.save, cause)) {
             if (nativePin) markSaved();
-            notSaved(cause);
+            notSaved(cause, onWay.key);
             if (draftKeyRef.current === draftKey) sayNotSaved(cause instanceof InboxApiError ? cause.message : 'The annotation was not saved.');
             return 'not-saved';
           }
-          held.say(cause, 'The annotation was not saved.', fileHeld.wrote(sent, cause, props.onSaved, notSaved));
+          held.say(cause, 'The annotation was not saved.', fileHeld.wrote(sent, cause, props.onSaved, notSaved && ((why) => notSaved(why))));
           return false;
         }
       })();

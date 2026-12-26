@@ -12,7 +12,7 @@ import { createRoot, type Root } from 'react-dom/client';
 import { inboxApi, type OutboxView } from './api';
 import { failedCommentWrite, watchCommentWrites } from './commentSaves';
 import { clearHeldComments, forgetHeldCommentsInMemory } from './heldComments';
-import { keepNotSaved, keepWhileSaving, notRemoved, ownWrites, removeUnsaved, saveAgain, saveComment, saveFirst, saveMessageComment, unsavedOf } from './unsavedComments';
+import { keepNotSaved, keepWhileSaving, notRemoved, ownWrites, removeUnsaved, saveAgain, saveComment, saveFirst, saveMessageComment, sendCutOff, unsavedOf } from './unsavedComments';
 import { waitPageSessionOn } from './data/pageSessionWait';
 import { newPageForTests } from './pageAlive';
 import { takeClosedTabs } from './tabKept';
@@ -447,6 +447,15 @@ test.skipIf(!hasDom)('a removal tried again by itself says what it removes', asy
   for (const run of due.splice(0)) await act(async () => run());
   await settle();
   expect(removed.at(-1)).toMatchObject({ was: null, annotation: { text: 'First' } });
+});
+
+test.skipIf(!hasDom)('one the linked computer refused goes only when the person presses, as a new write', async () => {
+  rememberMachine([THREAD, FILE.id], LAPTOP);
+  keepNotSaved(PLACE, typed('refused'), { code: 'attachment_not_found', message: 'That file is gone.' });
+  await sendCutOff(THREAD);
+  await settle();
+  expect(saves).toEqual([]);
+  expect(unsavedOf(THREAD).map((one) => one.unsaved)).toEqual(['failed']);
 });
 
 test.skipIf(!hasDom)('a Send first saves a comment kept as not saved, as the same write', async () => {

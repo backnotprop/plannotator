@@ -287,14 +287,17 @@ export function keepWhileSaving(place: CommentPlace | null, annotation: Annotati
   };
 }
 
-/** Keep a comment whose save, made by the file viewer, failed. `was`: the save it changes; `sending`: its write's key. */
+/**
+ * Keep a comment whose save, made by the file viewer, failed. `was`: the save it changes. `sending`: its write's key,
+ * only while nobody said how that write ended: the outbox answers a key it settled with the same answer for ever.
+ */
 export function keepNotSaved(place: CommentPlace, annotation: Annotation, cause: unknown, was: string | null = null, sending?: string): void {
   const file = fileDraftKey(place.attachment, place.version);
   const before = heldComments(file).filter((one) => one.annotation.id === annotation.id);
   const changed = was !== null || before.some((one) => one.row.text.trim() !== (annotation.text ?? '').trim());
   const closed = changed && isClosed(cause);
   for (const one of before) settleHeldComment(file, one.key, false);
-  follow(annotation, { ...place, state: 'failed', edited: changed, was, closed, why: closed ? ALREADY_SENT : whyOf(cause), ...cutOff(cause, sending) });
+  follow(annotation, { ...place, state: 'failed', edited: changed, was, closed, why: closed ? ALREADY_SENT : whyOf(cause), ...(sending ? cutOff(cause, sending) : {}) });
 }
 
 const boxedIn = (place: CommentPlace) => heldComments(fileDraftKey(place.attachment, place.version)).filter((one) => !one.way);
