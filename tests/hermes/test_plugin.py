@@ -292,7 +292,7 @@ class PluginTest(unittest.TestCase):
             hermes, cli = self.window()
             self.assertEqual(self.ask(hermes, "20260924_1")["signed"], "20260924_1")
             self.assertTrue(hermes.injected_event.wait(5))
-            for name in ("HERMES_SESSION_KEY", "HERMES_SESSION_PLATFORM", "HERMES_SESSION_CHAT_ID", "HERMES_CRON_SESSION", "HERMES_KANBAN_TASK", "HERMES_SINGLE_QUERY_SESSION"):
+            for name in ("HERMES_SESSION_KEY", "HERMES_SESSION_PLATFORM", "HERMES_SESSION_CHAT_ID", "HERMES_GATEWAY_SESSION", "HERMES_CRON_SESSION", "HERMES_KANBAN_TASK", "HERMES_SINGLE_QUERY_SESSION"):
                 with mock.patch.dict(os.environ, {name: "1"}):
                     self.assertIn("error", self.ask(hermes, "20260924_1"), name)
         with mock.patch("os.isatty", side_effect=lambda fd: fd != 0):

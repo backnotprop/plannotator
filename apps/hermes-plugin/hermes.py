@@ -54,8 +54,8 @@ def owner_ids(platform: str) -> set:
     return allowed if len(allowed) == 1 and "*" not in allowed else set()
 
 
-def opened_by_the_person() -> bool:
-    return not any(os.environ.get(name, "").strip() for name in STARTED_BY_HERMES)
+def opened_by_the_person(*also) -> bool:
+    return not any(os.environ.get(name, "").strip() for name in (*STARTED_BY_HERMES, *also))
 
 
 def on_a_terminal() -> bool:
@@ -68,7 +68,7 @@ def on_a_terminal() -> bool:
 def window(ctx):
     """The classic window of a Hermes that runs its agent in the window's own process (v2026.9.24), at the person's terminal."""
     cli = getattr(getattr(ctx, "_manager", None), "_cli_ref", None)
-    if cli is None or getattr(cli, "_single_query_mode", False) or not opened_by_the_person() or not on_a_terminal():
+    if cli is None or getattr(cli, "_single_query_mode", False) or not opened_by_the_person("HERMES_GATEWAY_SESSION") or not on_a_terminal():
         return None
     return cli
 
