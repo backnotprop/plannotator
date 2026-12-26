@@ -293,8 +293,13 @@ describe("a reply T3 holds behind the running turn", () => {
         const now = w.store.message(reply.id)!;
         return now.delivery?.state ?? (now.t3_removed ? "saved" : now.t3_queued ? "waiting" : null);
       };
+      const before = new Database(join(w.t3!.dir, "userdata", "statev2.sqlite"));
+      before.query("INSERT INTO orchestration_v2_projection_messages (message_id, thread_id, role, payload_json) VALUES ('typed-1', ?, 'user', ?)").run("keeps", JSON.stringify({ text: "Hello." }));
+      before.close();
       move(thread, "elsewhere");
+      move("keeps", thread);
       expect(await look(1_500)).toBe("saved");
+      move(thread, "keeps");
       move("elsewhere", thread);
       expect(await look(5 * 60_000)).toBe("waiting");
       w.t3!.startQueued();

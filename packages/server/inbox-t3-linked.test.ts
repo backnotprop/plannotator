@@ -200,7 +200,8 @@ test("taken back before the other computer could say T3 holds it: that computer 
     const reply = await heldIn(here, there, words);
     // As if the link was down when T3 took it.
     here.server.store.recordT3Wait(reply, null, there.thread);
-    here.server.store.takeBack(reply);
+    const back = await fromWindow(here, `/api/inbox/messages/${reply}/take-back`, {});
+    expect(back.status, await back.clone().text()).toBe(200);
     await Bun.sleep(2_500);
     there.t3.startQueued();
     there.t3.setState("up");
@@ -217,7 +218,8 @@ test("removed from T3's queue on the other computer: saved on the thread's compu
     there.t3.setState("up");
     await waitFor("removal told", () => here.server.store.message(reply)?.t3_removed === true);
     for (const m of [here, there]) await waitFor(`saved, on ${m.name}`, async () => (await rowOf(m, here))?.state === "saved");
-    expect(here.server.store.takeBack(reply).taken_back_at).toBeTruthy();
+    const back = await fromWindow(here, `/api/inbox/messages/${reply}/take-back`, {});
+    expect(back.status, await back.clone().text()).toBe(200);
     expect(turnsWith(there, words)).toBe(1);
   }
 }, 90_000);

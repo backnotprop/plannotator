@@ -6732,6 +6732,17 @@
             }
           ]
         },
+        "t3_removed": {
+          "anyOf": [
+            {
+              "type": "boolean",
+              "const": true
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
         "deliver_now_at": {
           "anyOf": [
             {
@@ -10706,6 +10717,28 @@
           "anyOf": [
             {
               "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "t3_queued": {
+          "anyOf": [
+            {
+              "type": "boolean",
+              "const": true
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "t3_removed": {
+          "anyOf": [
+            {
+              "type": "boolean",
+              "const": true
             },
             {
               "type": "null"
