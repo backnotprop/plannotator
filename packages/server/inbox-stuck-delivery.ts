@@ -89,13 +89,20 @@ const holderOf = (claimDir: string): Holder | null => {
 };
 
 /**
+ * What runs Claude Code: `claude` itself (bare, a path to it, or one of its versions), or its script after node or bun.
+ * Never another program with it in an argument or a folder (`bash ~/.claude/hooks/x.sh`). Matched on the whole line, as
+ * `ps` gives it: a folder's name can hold a space.
+ */
+const CLAUDE_CODE = /^(?:\/(?:(?! [/-]).)*\/|\S*\/)?claude(?:\/versions\/[^\s/]+|\.exe)?(?:\s|$)|^\S*\b(?:node|bun)(?:\s-\S+)*\s(?:(?! [/-]).)*\/@anthropic-ai\/claude-(?:code|agent-sdk)\/(?:\S*\/)?cli[\w-]*\.[cm]?js(?:\s|$)/;
+
+/**
  * Process `pid` says it has reply `replyId` in its turn: kept with its start (`holder`) when it is a Claude Code this
  * Inbox can see. In a container with its own process list the number is nobody's here, or another program's.
  */
 export function inboxNoteHolder(inboxDir: string, replyId: string, session: string, pid: unknown): void {
   const dir = inboxModClaimDir(inboxDir, replyId, session);
   const birth = dir && typeof pid === "number" ? readProcessBirth(pid) : null;
-  if (!birth || birth.zombie || !/claude/i.test(birth.command)) return;
+  if (!birth || birth.zombie || !CLAUDE_CODE.test(birth.command)) return;
   try {
     writeFileSync(join(dir!, "holder"), `${pid} ${birth.born}`);
   } catch {

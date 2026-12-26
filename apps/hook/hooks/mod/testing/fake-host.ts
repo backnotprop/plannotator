@@ -108,7 +108,7 @@ export function fakeHost(): FakeHost {
       } else if (argv[3] === 'plannotator-inbox-take-over') {
         // INBOX_TAKE_OVER_SCRIPT: only while the claim is still that process's.
         const [dir, owner, mine] = argv.slice(4) as [string, string, string]
-        if (!host.files.has(dir) || (host.files.get(`${dir}/in_turn`) ?? '').split('\n')[0] !== owner || host.files.has(`${dir}/delivered`) || host.files.has(`${dir}/reported`)) return { exitCode: 3, stdout: '', stderr: '' }
+        if (!host.files.has(dir) || host.files.has(`${dir}/over`) || (host.files.get(`${dir}/in_turn`) ?? '').split('\n')[0] !== owner || host.files.has(`${dir}/delivered`) || host.files.has(`${dir}/reported`)) return { exitCode: 3, stdout: '', stderr: '' }
         if (mine) host.files.set(`${dir}/in_turn`, `${mine}\n`)
         else for (const path of [...host.files.keys()]) if (path === dir || path.startsWith(`${dir}/`)) host.files.delete(path)
       }

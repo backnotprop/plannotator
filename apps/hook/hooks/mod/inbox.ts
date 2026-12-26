@@ -2715,11 +2715,13 @@ export class InboxLink {
     entry.unreadable = undefined
     const dir = this.claimDir(id)
     const [, pid = '', words] = /^(\d+)\n([\s\S]*)$/.exec(inTurn) ?? []
+    // Another process has it, or one ended half way through taking it: after a minute the person is told.
+    const waitOn = (): boolean => now - (entry.missingSince ??= now) < INBOX_UNDELIVERED_AFTER_MS
     const takeOver = async (mine = '') => (await this.script(inboxTakeOverArgv(dir, pid, mine)).catch(() => null))?.exitCode ?? null
     if (rows.some((text) => namesReply(text, id) && !text.includes(INBOX_OWN_WORDS_NOTE_LEAD))) {
       const mine = (await this.options.hostPid?.().catch(() => null)) ?? null
       await this.host.writeFile(`${dir}/alive`, String(now)).catch(() => undefined)
-      if (mine !== null && (await takeOver(String(mine))) === INBOX_CLAIM_EXIT.lost) return true
+      if (mine !== null && (await takeOver(String(mine))) === INBOX_CLAIM_EXIT.lost) return waitOn()
       this.elsewhere.delete(id)
       this.settled.add(id)
       this.held.add(id)
@@ -2734,8 +2736,7 @@ export class InboxLink {
     // nobody claims, so a claim given up before that would lose the reply.
     if (!answered(await this.bridge(INBOX_BRIDGE_EVENT_PATH, { type: 'send_now_failed', id }))) return true
     const given = await takeOver()
-    // Another process has it. A minute on, that one ended half way: the person is told.
-    if (given === INBOX_CLAIM_EXIT.lost) return now - entry.missingSince < INBOX_UNDELIVERED_AFTER_MS
+    if (given === INBOX_CLAIM_EXIT.lost) return waitOn()
     if (given !== INBOX_CLAIM_EXIT.won) return false
     this.nothingWentIn = true
     this.host.debug(`inbox: ${id} was in the turn of a Claude Code process that is gone, and is not in the conversation; it goes in again`)

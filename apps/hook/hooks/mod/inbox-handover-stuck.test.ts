@@ -238,6 +238,31 @@ describe('a reply that cannot be claimed', () => {
   })
 })
 
+describe('the claim of a killed process, and the next one ended half way through taking it over', () => {
+  test.each([
+    ['the conversation has the reply', true],
+    ['the conversation does not have it', false],
+  ])('%s: the person is told after a minute, not never', async (_what, has) => {
+    const host = fakeHost()
+    const { delivered } = world([FIRST], { host })
+    const claim = `${DIR}/claims/${FIRST.id}`
+    for (const [file, text] of [['', ''], ['/by', 'killed'], ['/in_turn', '41\n'], ['/alive', String(host.clock)], ['/over', '']] as const) host.files.set(claim + file, text)
+    host.onRun = (call) => (call.argv[3] === 'plannotator-alive' && call.argv[4] === '41' ? { exitCode: 1, stdout: '', stderr: '' } : undefined)
+    host.requestTexts = async () => (has ? [`Reply (${FIRST.id})`] : [])
+    host.messages = async () => []
+    // The conversation is read before its time limit, which this host's `sleep` would end at once.
+    host.sleep = () => new Promise(() => undefined)
+    const link = new InboxLink({ host, dataDir: DATA, sessionId: SESSION, tools: [], isBusy: () => false, instanceId: 'me', hostPid: async () => 42 })
+    link.start()
+    await ticks(host, 50)
+    expect(host.files.has(`${claim}/reported`)).toBe(false)
+    await ticks(host, 40)
+    expect(host.files.has(`${claim}/reported`)).toBe(true)
+    expect([host.submits, delivered]).toEqual([[], []])
+    link.dispose()
+  })
+})
+
 describe('the session\'s working folder was removed', () => {
   test('the link\'s own scripts run in the data dir, so the folder, the claim and a release still work', async () => {
     let busy = false

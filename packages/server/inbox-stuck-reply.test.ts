@@ -259,8 +259,8 @@ describe("a reply its session's wake took and never delivered", () => {
   });
 
   /** A running Claude Code, as `ps` shows it. Killed, it is gone. */
-  const claudeRuns = async () => {
-    const child = spawn("sleep", ["60"], { argv0: "claude", stdio: "ignore" });
+  const claudeRuns = async (argv0 = "claude") => {
+    const child = spawn("sleep", ["60"], { argv0, stdio: "ignore" });
     cleanups.push(() => void child.kill("SIGKILL"));
     await new Promise((up) => child.once("spawn", up));
     return { pid: child.pid!, kill: () => new Promise<void>((gone) => (child.once("exit", () => gone()), child.kill("SIGKILL"))) };
@@ -328,10 +328,18 @@ describe("a reply its session's wake took and never delivered", () => {
       expect(await w.reading(sent, "ses-cc")).toEqual({ row: false, thread: false });
       expect(await w.move(sent.id, { host: "claude-code", session: "ses-b" })).toBe("session_still_live");
     });
-    test("its pid is another program's here, which then ends: there", async () => {
-      const other = spawn("sleep", ["60"], { stdio: "ignore" });
-      const ended = new Promise((gone) => other.once("exit", gone));
-      expect(await held(other.pid!, () => (other.kill("SIGKILL"), ended))).toEqual(THERE);
+    test.each([
+      ["another program's", THERE, "sleep"],
+      ["a hook's, run from Claude Code's folder", THERE, "/bin/bash /home/a/.claude/hooks/claude.sh"],
+      ["an MCP server's in Claude Code's folder", THERE, "node /home/a/.claude/plugins/claude-tools/server.js"],
+      ["a program's with Claude Code as an argument", THERE, "/usr/bin/tmux new-session /home/a/.local/bin/claude"],
+      ["Claude Code's by its path", GONE, "/home/a/.local/bin/claude --resume x"],
+      ["Claude Code's in a folder with a space", GONE, "/Users/a/Library/Application Support/Claude/claude-code/2.1.358/claude --print"],
+      ["Claude Code's by its version", GONE, "/home/a/.local/share/claude/versions/2.1.358"],
+      ["Claude Code's script in node", GONE, "node --max-old-space-size=8192 /usr/lib/node_modules/@anthropic-ai/claude-code/cli.js --resume x"],
+    ])("its pid is %s here, and then ends", async (_whose, says, argv0) => {
+      const one = await claudeRuns(argv0);
+      expect(await held(one.pid, () => one.kill())).toEqual(says);
     });
     test("another process has its pid now: gone", async () => {
       const { pid } = await claudeRuns();
