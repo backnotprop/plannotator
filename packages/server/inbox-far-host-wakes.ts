@@ -64,11 +64,11 @@ export function farWakeStore(store: InboxStore, farWakes: InboxFarWakes, deliver
 
   const handover: InboxStore["handover"] = {
     hand: (item, session, way) => (farOf(item.id, session) ? true : store.handover.hand(item, session, way)),
-    asked: (items, session) => store.handover.asked(items, session),
+    asked: (items, session, by) => store.handover.asked(items, session, by),
     giveBack: (id, session) => {
       if (!farOf(id, session)) store.handover.giveBack(id, session);
     },
-    letGo: (session) => store.handover.letGo(session),
+    letGo: (session, by) => store.handover.letGo(session, by),
     holder: (message) => store.handover.holder(message),
     handedTo: (session) => store.handover.handedTo(session),
     handedVersion: store.handover.handedVersion,

@@ -82,6 +82,17 @@ describe("take back and the one hand-over step", () => {
     expect(refusal(d.id)).toBeNull();
   });
 
+  test("two connections of one session: giving back ends only the hold of the one that gave back", () => {
+    const { store, reply, refusal } = setup();
+    const a = reply("Parquet.", "k1");
+    store.handover.asked([a], "ses_a", "one");
+    store.handover.asked([a], "ses_a", "two");
+    store.handover.letGo("ses_a", "one");
+    expect(refusal(a.id)?.by).toBe("handing");
+    store.handover.letGo("ses_a", "two");
+    expect(refusal(a.id)).toBeNull();
+  });
+
   test("a wake's hand holds it until it gives it back, and never hands what was taken back", () => {
     const { store, reply, refusal } = setup();
     const a = reply("Parquet.", "k1");

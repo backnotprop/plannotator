@@ -9,6 +9,8 @@ export const INBOX_ASK_HOLD_MS = 10_000;
 interface Hand {
   session: string;
   way: string;
+  /** Which of the session's connections asked; null: it did not say (an older one). */
+  by: string | null;
   until: number | null;
   batch: ReadonlySet<string> | null;
 }
@@ -23,10 +25,10 @@ export interface InboxHandoverStore {
 
 export interface InboxHandover {
   hand(item: InboxMessage, session: string, way: string): boolean;
-  asked(items: readonly InboxMessage[], session: string): void;
+  asked(items: readonly InboxMessage[], session: string, by?: string | null): void;
   giveBack(messageId: string, session: string): void;
-  /** What the session last asked for did not go in and waits again. */
-  letGo(session: string): void;
+  /** What this connection last asked for did not go in and waits again. Without `by`, every connection of the session. */
+  letGo(session: string, by?: string | null): void;
   holder(message: InboxMessage): InboxHolder | null;
   handedTo(session: string): string[];
   /** Changes to the list's handed state that write no store record. Short Ask holds do not count. */
@@ -39,7 +41,7 @@ export function createInboxHandover(store: InboxHandoverStore, now: () => number
   const sessions = new Map<string, Set<string>>();
 
   const record = (id: string, hand: Hand) => {
-    hands.set(id, [...(hands.get(id) ?? []).filter((h) => h.session !== hand.session || h.way !== hand.way), hand]);
+    hands.set(id, [...(hands.get(id) ?? []).filter((h) => h.session !== hand.session || h.way !== hand.way || h.by !== hand.by), hand]);
     (sessions.get(id) ?? sessions.set(id, new Set()).get(id)!).add(hand.session);
   };
   // On disk, so a restart of the Inbox still knows it: the wakes' own claims too.
@@ -64,7 +66,7 @@ export function createInboxHandover(store: InboxHandoverStore, now: () => number
     const fresh = store.message(item.id);
     if (!fresh || fresh.taken_back_at || fresh.passed_on || (fresh.launch?.deleted_at && inboxLaunchedSession(fresh) === session)) return false;
     if (!hands.get(item.id)?.some((h) => h.session === session && h.until === null)) version++;
-    record(item.id, { session, way, until: null, batch: null });
+    record(item.id, { session, way, by: null, until: null, batch: null });
     store.messageHeld(item.id);
     return true;
   };
@@ -72,11 +74,11 @@ export function createInboxHandover(store: InboxHandoverStore, now: () => number
   return {
     hand,
     handedVersion: () => version,
-    asked(items, session) {
+    asked(items, session, by = null) {
       const open = items.filter((item) => !item.taken_back_at && !taken(item.id, session));
       const batch = new Set(open.map((item) => item.id));
       const until = now() + INBOX_ASK_HOLD_MS;
-      for (const item of open) record(item.id, { session, way: "ask", until, batch });
+      for (const item of open) record(item.id, { session, way: "ask", by, until, batch });
       for (const item of open) store.messageHeld(item.id);
     },
     giveBack(messageId, session) {
@@ -88,9 +90,9 @@ export function createInboxHandover(store: InboxHandoverStore, now: () => number
       if (left.length > 0) hands.set(messageId, left);
       else hands.delete(messageId);
     },
-    letGo(session) {
+    letGo(session, by = null) {
       for (const [id, list] of hands) {
-        const left = list.filter((h) => h.session !== session || h.until === null);
+        const left = list.filter((h) => h.session !== session || h.until === null || (by !== null && h.by !== by));
         if (left.length === list.length) continue;
         if (left.length > 0) hands.set(id, left);
         else hands.delete(id);

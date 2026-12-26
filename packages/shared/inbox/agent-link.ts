@@ -934,6 +934,7 @@ export class InboxWake {
       this.sessionId,
       {
         waitMs,
+        wake_id: this.instanceId,
         ...(typeof projectPath === "string" && projectPath ? { project_path: projectPath } : {}),
         // Where the host lives: a hint the Inbox checks against Rex or Herdr before it shows a pane or closes one.
         ...(place ? { [INBOX_PLACE_POLL_FIELD]: place } : {}),
@@ -1140,7 +1141,7 @@ export class InboxWake {
         // reply waits, as after a failed Send now, and a later wake of this session delivers it.
         giveBack();
         // Trying again renews the Inbox's hold each time: without this the person could never take it back.
-        await this.connection.bridge(INBOX_BRIDGE_EVENT_PATH, this.sessionId, { type: "given_back" }, AbortSignal.timeout(5_000));
+        await this.connection.bridge(INBOX_BRIDGE_EVENT_PATH, this.sessionId, { type: "given_back", wake_id: this.instanceId }, AbortSignal.timeout(5_000));
         return;
       }
       for (const one of group) {
