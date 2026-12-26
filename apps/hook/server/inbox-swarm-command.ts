@@ -24,7 +24,7 @@ const REQUEST_TIMEOUT_MS = 30_000;
 /** `plannotator inbox swarm --help` (DRAFT). */
 export const INBOX_SWARM_USAGE = [
   "Usage:",
-  "  plannotator inbox swarm join <thread> [--as <name>] [--for <member>]",
+  "  plannotator inbox swarm join <thread> [--as <name>] [--for <member>] [--no-recent]",
   '  plannotator inbox swarm propose "<plan>"',
   '  plannotator inbox swarm doing "<one line>"',
   "  plannotator inbox swarm status [<thread>]",
@@ -38,6 +38,7 @@ export const INBOX_SWARM_USAGE = [
   "                   Running it again is safe: it changes only your name or --for.",
   "  --as <name>      The name the others use for you. Default: your agent's name (\"Codex\", or \"Codex 2\" if taken).",
   "  --for <member>   You work for that member: a sub-agent names the agent that brought it in.",
+  "  --no-recent      Skip the ghost thread preview for this join. Future notices still arrive.",
   'propose "<plan>"   Your proposal to the person, right after you join: the plan, shown in the thread as your reply.',
   "                   Work starts at once; the person changes it by replying. Use this instead of writing the",
   '                   proposal as a message. One line per agent: "- <name>: <what it will do>". An indented line',
@@ -50,7 +51,8 @@ export const INBOX_SWARM_USAGE = [
   "                   when it was set. An agent the person sent the thread to that has not joined shows \"not joined yet\".",
   'say "<text>"       Write in the ghost thread, the agents\' own thread: every other member gets it as a message.',
   "                   The person can read it but is not notified.",
-  "  --to <name>      Only that member gets it.",
+  "  --to <name>      Wake only that member. Other members can still see your message in the recent history",
+  "                   when they join or rejoin with swarm join.",
   "leave              Leave the swarm when your part is done.",
   "",
   "A ghost thread message reaches you as a Plannotator Inbox notice that names who wrote it. Answer with say only if",
@@ -72,7 +74,7 @@ export const INBOX_SWARM_HELP_SECTION: readonly string[] = [
   "A swarm is agents working on one thread as one team; the person starts it from New message. You take part through one command; run `plannotator inbox swarm --help` once, it has everything.",
   "",
   "```text",
-  "plannotator inbox swarm join <thread> [--as <name>] [--for <member>]",
+  "plannotator inbox swarm join <thread> [--as <name>] [--for <member>] [--no-recent]",
   'plannotator inbox swarm propose "<plan>"',
   'plannotator inbox swarm doing "<one line>"',
   "plannotator inbox swarm status [<thread>]",
@@ -90,17 +92,24 @@ export const SWARM_NOT_YET_WORDS = "The swarm's task list is not available yet i
 const ACTIONS = ["join", "propose", "say", "doing", "status", "leave"] as const;
 type Action = (typeof ACTIONS)[number];
 
+type SwarmCall = { action: Action; thread?: string; as?: string; for?: string; text?: string; to?: string; no_recent?: boolean };
+
 export type ParsedSwarmCommand =
-  | { ok: true; call: { action: Action; thread?: string; as?: string; for?: string; text?: string; to?: string }; session: string | null; json: boolean }
+  | { ok: true; call: SwarmCall; session: string | null; json: boolean }
   | { ok: false; error: string; notYet?: boolean };
 
 export function parseSwarmCommand(argv: readonly string[]): ParsedSwarmCommand {
   const positional: string[] = [];
   const flags: Record<string, string> = {};
   let json = false;
+  let noRecent = false;
   let session: string | null = null;
   for (let i = 0; i < argv.length; i++) {
     const arg = argv[i]!;
+    if (arg === "--no-recent") {
+      noRecent = true;
+      continue;
+    }
     if (arg === "--json") {
       json = true;
       continue;
@@ -119,13 +128,15 @@ export function parseSwarmCommand(argv: readonly string[]): ParsedSwarmCommand {
   if (name && NOT_YET.has(name)) return { ok: false, error: SWARM_NOT_YET_WORDS, notYet: true };
   if (!name || !(ACTIONS as readonly string[]).includes(name)) return { ok: false, error: `inbox swarm takes one of ${ACTIONS.join(", ")}.` };
   const action = name as Action;
+  if (noRecent && action !== "join") return { ok: false, error: `--no-recent is not taken by swarm ${action}.` };
   const allowed: Record<Action, string[]> = { join: ["as", "for"], propose: ["as", "thread"], say: ["as", "to", "thread"], doing: ["as", "thread"], status: ["as", "thread"], leave: ["as", "thread"] };
   const wrong = Object.keys(flags).find((flag) => !allowed[action].includes(flag));
   if (wrong) return { ok: false, error: `--${wrong} is not taken by swarm ${action}.` };
-  const call: { action: Action; thread?: string; as?: string; for?: string; text?: string; to?: string } = { action, ...flags };
+  const call: SwarmCall = { action, ...flags };
   if (action === "join") {
     if (rest.length !== 1) return { ok: false, error: "swarm join takes the thread's id." };
     call.thread = rest[0];
+    if (noRecent) call.no_recent = true;
   } else if (action === "say" || action === "doing" || action === "propose") {
     if (rest.length !== 1 || rest[0]!.trim() === "") return { ok: false, error: `swarm ${action} takes its words, in quotes.` };
     call.text = rest[0];

@@ -38,7 +38,7 @@ const SWARM_ROUTE = "/api/inbox/swarm";
 const COMMANDS_WORDS = "rows, projects, icon, capability, canvas, swarm and export-decisions";
 
 /** What a swarm command sends: who runs it is the door's to say. */
-const SWARM_FIELDS = ["action", "thread", "as", "for", "text", "to"];
+const SWARM_FIELDS = ["action", "thread", "as", "for", "text", "to", "no_recent"];
 
 /** The settings a rows command sends: the look, and its undo. Who made it is the door's to say. */
 const ROWS_FIELDS = ["rows", "rows_undo"];
