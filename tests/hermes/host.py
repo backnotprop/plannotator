@@ -29,6 +29,13 @@ def load_plugin(name: str = "plannotator_under_test"):
     return module
 
 
+def unset_session_vars() -> None:
+    from gateway import session_context
+
+    for var in session_context._VARS.values():
+        var.set(session_context._UNSET)
+
+
 def grant(on: bool = True, plugin_id: str = "plannotator") -> None:
     hermes_config.CURRENT.clear()
     if on:
@@ -53,6 +60,15 @@ class FakeHermes:
         self.live: set = set()
         self.injected_event = threading.Event()
         self.unloads: list = []
+
+    def reload(self):
+        """What Hermes does to a plugin it reloads: unload it, drop its modules and hooks, import it again, register it on a new context."""
+        self.unload()
+        self.tools.clear()
+        self.hooks.clear()
+        plugin = load_plugin()
+        plugin.register(self)
+        return plugin
 
     def on_unload(self, callback):
         self.unloads.append(callback)
@@ -112,11 +128,11 @@ class FakeHermes:
             _surface.reset(surface_token)
             clear_session_vars(tokens)
 
-    def call_tool(self, name, args):
+    def call_tool(self, name, args, session_id="s1"):
         handler = self.tools[name]["handler"]
         context = contextvars.copy_context()
         out = {}
-        worker = threading.Thread(target=lambda: out.update(result=context.run(handler, args, task_id="t1", session_id="s1")))
+        worker = threading.Thread(target=lambda: out.update(result=context.run(handler, args, task_id="t1", session_id=session_id)))
         worker.start()
         worker.join(60)
         return out.get("result")
