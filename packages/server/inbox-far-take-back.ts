@@ -160,7 +160,7 @@ export function createFarTakeBack(deps: FarTakeBackDeps) {
       const { wakeKey, n, sent } = sentOf(message, session);
       // Unlinked since: nobody there is asked, and nothing there is told.
       if (deps.online(machine) === null || calledBack(sent)) continue;
-      const away = () => new InboxError("cannot_take_back", `${deps.nameOf(machine) ?? "The other computer"} cannot be reached now.`);
+      const away = () => new InboxError("cannot_take_back", `${deps.nameOf(machine) ?? "The other computer"} cannot be reached now.`, { machine });
       if (!marks || !deps.online(machine)) throw away();
       const entry = await write(message, session, `${wakeKey}:ask:${n}`, { withdrawn: true, ask: true }, waitMs, { send_by: new Date(Date.now() + waitMs).toISOString() });
       if (!entry) continue;

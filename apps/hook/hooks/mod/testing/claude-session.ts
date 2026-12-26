@@ -16,7 +16,7 @@ import { existsSync, readFileSync, realpathSync, statSync, writeFileSync } from 
 import { folderRealPath } from '../folder-stat'
 import { PlannotatorMod } from '../controller'
 import { submitOrThrow, type Host, type HttpResult, type ProcessResult } from '../host'
-import { discoverInboxTools } from '../inbox'
+import { discoverInboxTools, inboxT3Agent } from '../inbox'
 import { disposesOnSessionEnd, healAction } from '../self-heal'
 import type { InboxToolInfo } from '../inbox-contract'
 
@@ -215,7 +215,7 @@ export class ClaudeSession {
   }
 
   /** `session.start`: decide the Inbox connection once (inbox.ts), then make the session's mod. */
-  static async start(options: RealHostOptions & { sessionId: string; dataDir: string }): Promise<ClaudeSession> {
+  static async start(options: RealHostOptions & { sessionId: string; dataDir: string; t3Thread?: string }): Promise<ClaudeSession> {
     const host = realHost(options)
     const inboxTools = await discoverInboxTools(host, options.dataDir)
     const mod = new PlannotatorMod(host, {
@@ -223,6 +223,7 @@ export class ClaudeSession {
       dataDir: options.dataDir,
       interactive: true,
       ...(inboxTools ? { inboxTools, cwd: async () => options.cwd } : {}),
+      ...(options.t3Thread ? { inboxAs: inboxT3Agent(options.t3Thread) } : {}),
     })
     return new ClaudeSession(host, mod, inboxTools, options.dataDir, options.cwd)
   }

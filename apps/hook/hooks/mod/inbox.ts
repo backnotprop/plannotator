@@ -1498,6 +1498,10 @@ async function mcpCall(host: Host, port: number, method: string, params: Record<
 /** The Inbox's own words, not the person's. */
 const isOwnNote = (one: InboxReplyCommand): boolean => !!(one.note || one.ack_of || one.moved || one.tidy || one.handed_away)
 
+/** Whether the Inbox took an event: 200, or a refusal that will not change (the reply is gone or not ours, an older Inbox). */
+const answered = (response: HttpResult | null): boolean =>
+  !!response && (response.status === 200 || (response.status >= 400 && response.status < 500 && response.status !== 401))
+
 /** `work`'s answer, or null once `ms` passed first; the bounding sleep is aborted as soon as `work` settles. */
 async function within<T>(host: Host, ms: number, work: Promise<T>): Promise<T | null> {
   const stop = new AbortController()
@@ -2700,6 +2704,9 @@ export class InboxLink {
     if (!(await this.goneFrom(dir, Number.POSITIVE_INFINITY))) return false
     entry.missingSince ??= now
     if (now - entry.missingSince < INBOX_LOOK_AGAIN_MS) return true
+    // It waits again there first, asked every tick until it answers: a T3 thread is never listed what it was handed and
+    // nobody claims, so a claim given up before that would lose the reply.
+    if (!answered(await this.bridge(INBOX_BRIDGE_EVENT_PATH, { type: 'send_now_failed', id }))) return true
     await this.host.writeFile(`${dir}/by`, this.options.instanceId)
     await this.release(id)
     if (await this.host.exists(dir)) return false
@@ -3459,12 +3466,9 @@ export class InboxLink {
     // longer has this session standing in for it (it restarted, or another session stands in now). An older Inbox ignores it.
     const continues = this.lastContinues.length > 0 ? { [INBOX_CONTINUES_POLL_FIELD]: [...this.lastContinues] } : {}
     const response = await this.bridge(INBOX_BRIDGE_EVENT_PATH, { type: 'delivered', id, ...(began ? { began_turn: true } : {}), ...(together ? { [INBOX_TOGETHER_EVENT_FIELD]: together } : {}), ...continues })
-    if (!response) return
-    // 200, or a refusal that will not change (the reply is gone or not ours): done.
-    if (response.status === 200 || (response.status >= 400 && response.status < 500 && response.status !== 401)) {
-      this.unacked.delete(id)
-      this.wentTogether.delete(id)
-    }
+    if (!answered(response)) return
+    this.unacked.delete(id)
+    this.wentTogether.delete(id)
   }
 
   /**
