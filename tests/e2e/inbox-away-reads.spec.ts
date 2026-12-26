@@ -4,6 +4,7 @@
  */
 import { expect, test } from './inbox-test';
 import { SimAgent, scratchProject } from '../../scripts/inbox-sim';
+import { writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { inboxEntryOf, mustSignalInbox } from '../helpers/inbox-process';
 import { base, binary, computer, link, press, stateOf, stopComputers, type Computer } from './linked-computers';
@@ -27,14 +28,16 @@ test.afterAll(async () => {
 test('the reads an open thread repeats wait for its computer, and start again once it is back', async ({ page }) => {
   test.setTimeout(180_000);
   const project = scratchProject(join(laptop.root, 'code'), 'harbor');
-  const sent = (await claude.send({ project_path: project, subject: 'The checkout', body: 'Please look.' })) as unknown as { thread_id: string; message_id: string };
+  writeFileSync(join(project, 'worker.ts'), 'export const tries = 5;\n');
+  const sent = (await claude.send({ project_path: project, subject: 'The checkout', body: 'Please look.', attachments: ['worker.ts'] })) as unknown as { thread_id: string; message_id: string; attachments: { id: string }[] };
   await press(laptop, '/api/inbox/later', { kind: 'reply', message_id: sent.message_id, request: { words: 'Merge it tomorrow.', questions: [] }, send_at: new Date(Date.now() + 86_400_000).toISOString(), idempotency_key: 'later-1' });
   const asked: { what: string; at: number }[] = [];
   page.on('request', (r) => {
     const what = /\/m\/ibx_\w+\/(?:threads\/[^/]+\/)?(sessions|taggable|later)(\?|$)/.exec(r.url())?.[1];
     if (what) asked.push({ what, at: Date.now() });
   });
-  await page.goto(`${base(studio)}/#thread=${sent.thread_id}`);
+  await page.setViewportSize({ width: 1900, height: 1000 });
+  await page.goto(`${base(studio)}/#thread=${sent.thread_id}&file=${sent.attachments[0]!.id}&view=side`);
   const waiting = page.locator('[data-later-line]');
   await expect(waiting).toContainText('Merge it tomorrow.', { timeout: 30_000 });
   await expect.poll(() => new Set(asked.map((one) => one.what)).size, { timeout: 30_000 }).toBe(3);
