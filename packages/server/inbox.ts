@@ -314,6 +314,8 @@ import { SpaceStore } from "@plannotator/shared/inbox/spaces/store";
 import { wireInboxAssistant } from "./inbox-assistant-wire";
 import { noSignInTerminal, oncePerSignIn, systemSignInTerminal, type SignInTerminal } from "./inbox-super-signin";
 import { execLoginCommand, removeInboxLoginItem } from "./inbox-scheduled-login";
+import { setStartAtLogin, startsAtLogin } from "./inbox-start-at-login";
+import { isManagedBinary, managedBinaryPath } from "./auto-update";
 import { bitbucketRefReader, createForgejoRefReader, createRefCards, readSignedInHosts, refCliRunner, type BitbucketRefReader, type RefRunner } from "./ref-cards";
 import { closePull, reopenAllowed, reopenPull, PULL_REOPEN_WINDOW_MS } from "@plannotator/shared/inbox-pull-close";
 import { createLinearCards, linearRefsRoute, withLinearCards } from "./inbox-linear-cards";
@@ -452,6 +454,7 @@ import { macMemoryOf, macSysctl, readComputerLoad } from "./inbox-computer-load"
 import { createUsageRefresh } from "./inbox-usage-refresh";
 import { COORDINATOR_USAGE_OLD_MS } from "@plannotator/shared/inbox/coordinator-usage";
 import { launchDataDirArg, type LaunchHost, type LaunchHostContext } from "./inbox-launch-host";
+import { desktopEnv } from "./desktop-env";
 import { createLoginEnv, launchPlainEnv } from "./inbox-launch-env";
 import { createInboxRunSetup } from "./inbox-run-setup";
 import { replyDraftPreview } from "@plannotator/core/inbox-reply-draft";
@@ -1286,6 +1289,7 @@ const ERROR_STATUS: Record<string, number> = {
   // The project menu: a batch_id already answered another project or action.
   batch_id_reused: 409,
   config_not_saved: 500,
+  start_at_login_not_saved: 500,
   // pins.json from a newer Plannotator: kept as it is (packages/shared/inbox/pins.ts).
   pins_newer: 409,
   tags_newer: 409,
@@ -4639,6 +4643,34 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
   };
 
   /**
+   * Settings → General → Start at login (inbox-start-at-login.ts), this computer's own: null where there is none (Windows,
+   * a source run, Linux without a systemd user manager). An Inbox under a test keeps the item under its own home.
+   */
+  const startAtLoginOptions = () => {
+    const { platform, env } = process;
+    if (!binaryPath || (platform !== "darwin" && platform !== "linux")) return null;
+    if (platform === "linux" && !existsSync(join(env.XDG_RUNTIME_DIR || `/run/user/${process.getuid?.()}`, "systemd"))) return null;
+    const home = env.PLANNOTATOR_TEST_SANDBOX || env.NODE_ENV === "test" ? join(dataDir, "agents-home") : homedir();
+    return { platform, home, dataDir, program: isManagedBinary(binaryPath) ? managedBinaryPath() : binaryPath };
+  };
+  const startAtLoginWire = () => {
+    const options = startAtLoginOptions();
+    return options ? { start_at_login: { on: startsAtLogin(options) } } : {};
+  };
+  const checkStartAtLogin = (input: unknown): boolean => {
+    const on = (input as { on?: unknown } | null)?.on;
+    if (typeof on !== "boolean" || !startAtLoginOptions()) throw new InboxError("validation_error", "start_at_login: { on: boolean }, on macOS and on Linux with systemd.", { field: "start_at_login" });
+    return on;
+  };
+  const saveStartAtLogin = (on: boolean) => {
+    try {
+      setStartAtLogin(startAtLoginOptions()!, on);
+    } catch (error) {
+      throw new InboxError("start_at_login_not_saved", `Start at login could not be changed: ${error instanceof Error ? error.message : String(error)}`);
+    }
+  };
+
+  /**
    * Decision mode (Settings → Capabilities, the owner 2026-11-24): on unless the person turned it off (config.json
    * `inboxDecisionMode`, or the old `experimental.decisionMode`: shared `inboxDecisionModeOn`). A window feature
    * only: nothing an agent reads changes. Read on every request; every window follows a save through
@@ -5781,6 +5813,8 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
     updates: updatesState(),
     /** Settings → General: "Open Plannotator at plannotator.localhost" (#2184). */
     cookie_host: cookieHostWire(),
+    /** Settings → General: Start at login, read from the item on this computer. */
+    ...startAtLoginWire(),
     /** Plannotator's appearance (config.json `theme`), shared with plan review; null when never chosen. */
     theme: themeState(),
     /** The name on this person's comments (config.json `displayName`), shared with plan and code review; null when never set. */
@@ -7804,7 +7838,7 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
     ? async () => ({ HOME: join(dataDir, "agents-home"), PATH: process.env.PLANNOTATOR_TEST_LAUNCH_PATH ?? "" })
     : createLoginEnv({
         run: (argv, o) => createAgentEnvironmentFor({ platform: process.platform, homeDir: homedir(), env: o.env }).run(argv, { timeoutMs: o.timeoutMs }),
-        env: () => process.env,
+        env: async () => ({ ...process.env, ...(await desktopEnv()) }),
         log: (line) => process.stderr.write(`${line}\n`),
       });
   // Rex (superlogical.com/rex): where agents live and what their panes say, starting agents in Rex, Show in Rex. Only an existing server is ever reached.
@@ -11910,11 +11944,12 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
           body.chapter_diagrams === undefined &&
           body.canvas === undefined &&
           body.cookie_host === undefined &&
+          body.start_at_login === undefined &&
           body.voice === undefined &&
           body.show_archived === undefined &&
           !updateSwitches
         ) {
-          throw new InboxError("validation_error", "body: inbox_tool, notifications, sound, tailscale, theme, text_size, font, reactions, reaction_change, rows, sidebar, diff_style, diff_options, review_analysis, experimental, tour, prompts, board, decision_mode, steps, agent_status, float_drafts, mark_read_warning, straight_in, split_view, thread_ticks, code_review, full_inbox, system, scheduled_threads, chapter_diagrams, canvas, voice, update_check, auto_update, auto_reload, show_archived or cookie_host is required.");
+          throw new InboxError("validation_error", "body: inbox_tool, notifications, sound, tailscale, theme, text_size, font, reactions, reaction_change, rows, sidebar, diff_style, diff_options, review_analysis, experimental, tour, prompts, board, decision_mode, steps, agent_status, float_drafts, mark_read_warning, straight_in, split_view, thread_ticks, code_review, full_inbox, system, scheduled_threads, chapter_diagrams, canvas, voice, update_check, auto_update, auto_reload, show_archived, start_at_login or cookie_host is required.");
         }
         // System: a malformed value throws here.
         system.check(body);
@@ -11968,12 +12003,14 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
         if (body.full_inbox !== undefined) await reviewOnly.save(body.full_inbox, true);
         if (body.chapter_diagrams !== undefined) saveChapterDiagrams(body.chapter_diagrams, true);
         if (body.cookie_host !== undefined) saveCookieHostSwitch(body.cookie_host, true);
+        const startAtLogin = body.start_at_login === undefined ? undefined : checkStartAtLogin(body.start_at_login);
         if (body.voice !== undefined) voice.save(body.voice, true);
         const showArchivedOn = body.show_archived === undefined ? undefined : showArchivedSwitch(body.show_archived);
         const tailnet = tailscaleChange === undefined ? tailscale.state() : await tailscale.set(tailscaleChange.on, { via, replaceExposed: tailscaleChange.replaceExposed });
         // After the tailnet change, so a tailnet refusal saves nothing; the cookie switch can be
         // refused too (the env var, another urlHost), so it comes before the other saves.
         const cookieHost = body.cookie_host === undefined ? undefined : saveCookieHostSwitch(body.cookie_host);
+        if (startAtLogin !== undefined) saveStartAtLogin(startAtLogin);
         const notifications = body.notifications === undefined ? notificationsState() : saveNotifications(body.notifications);
         const sound = body.sound === undefined ? soundState() : saveSound(body.sound);
         const inboxTool = body.inbox_tool === undefined ? inboxToolState() : saveInboxTool(body.inbox_tool);
@@ -12023,7 +12060,7 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
           }
         }
         const showArchivedNow = showArchivedOn === undefined ? showArchived.state() : saveShowArchived(showArchivedOn);
-        return json({ show_archived: { on: showArchivedNow.on, rev: showArchivedNow.rev }, inbox_tool: inboxTool, notifications, sound, ...(body.sound === undefined ? {} : { sound_rev: soundRev }), tailscale: tailnet, updates: updateState, theme, text_size: textSize, font, ...reactions, ...rows, ...sidebar, diff_style: diffOptions.diff_style, diff_options: diffOptions, review_analysis: reviewAnalysis, experimental, tour, board, decision_mode: decisionMode, steps, agent_status: agentStatusNow, float_drafts: floatDrafts, mark_read_warning: markReadWarning, straight_in: straightIn, split_view: splitView, thread_ticks: threadTicks, code_review: { on: body.full_inbox === undefined ? codeReview.on : codeReviewOn() }, ...reviewOnly.wire(), ...systemAnswer, ...scheduledAnswer, ...chapterDiagrams, voice: voice.settings(via), prompts: promptsState(), cookie_host: cookieHost ?? cookieHostWire() });
+        return json({ ...(startAtLogin === undefined ? {} : startAtLoginWire()), show_archived: { on: showArchivedNow.on, rev: showArchivedNow.rev }, inbox_tool: inboxTool, notifications, sound, ...(body.sound === undefined ? {} : { sound_rev: soundRev }), tailscale: tailnet, updates: updateState, theme, text_size: textSize, font, ...reactions, ...rows, ...sidebar, diff_style: diffOptions.diff_style, diff_options: diffOptions, review_analysis: reviewAnalysis, experimental, tour, board, decision_mode: decisionMode, steps, agent_status: agentStatusNow, float_drafts: floatDrafts, mark_read_warning: markReadWarning, straight_in: straightIn, split_view: splitView, thread_ticks: threadTicks, code_review: { on: body.full_inbox === undefined ? codeReview.on : codeReviewOn() }, ...reviewOnly.wire(), ...systemAnswer, ...scheduledAnswer, ...chapterDiagrams, voice: voice.settings(via), prompts: promptsState(), cookie_host: cookieHost ?? cookieHostWire() });
       }
       // Routines (inbox-scheduled-routes.ts): the window's list, editor, Run now and Stop.
       if (path === "/api/inbox/scheduled" || path.startsWith("/api/inbox/scheduled/")) {

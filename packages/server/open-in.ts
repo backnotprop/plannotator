@@ -36,6 +36,7 @@ import { resolveOpenInTarget } from "@plannotator/shared/html-assets-node";
 import { locateOpenInApp } from "@plannotator/shared/open-in-locate";
 import { isSameOriginOrNoOrigin } from "@plannotator/shared/request-origin";
 import { checkServerSession, serverSessionMismatchBody } from "@plannotator/shared/server-session";
+import { desktopEnv } from "./desktop-env";
 import { isRemoteSession } from "./remote";
 
 export type OpenInLaunchResult = { ok: true } | { ok: false; error: string };
@@ -75,12 +76,13 @@ const LAUNCH_STDERR_CAP_BYTES = 8192;
  * the app quits. stderr is drained from spawn time so a chatty child can
  * never fill the pipe and deadlock inside the grace window.
  */
-function runArgv(
+async function runArgv(
   cmd: string,
   args: string[],
   friendlyName: string,
   opts?: { cwd?: string },
 ): Promise<OpenInLaunchResult> {
+  const desktop = await desktopEnv();
   return new Promise((resolve) => {
     const failure = (msg: string): OpenInLaunchResult =>
       /ENOENT|not found/i.test(msg)
@@ -93,6 +95,7 @@ function runArgv(
       child = spawn(cmd, args, {
         detached: true,
         stdio: ["ignore", "ignore", "pipe"],
+        env: childEnv(desktop),
         ...(opts?.cwd && { cwd: opts.cwd }),
       });
     } catch (err) {
