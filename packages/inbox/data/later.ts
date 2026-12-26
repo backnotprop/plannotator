@@ -66,7 +66,7 @@ export function useLaterRows(threadId: string | null): InboxLaterRow[] {
   const far = threadId && machineOf(threadId) ? threadId : null;
   useEffect(() => {
     // The clock on that computer sends without telling this window: read again now and then while it is shown.
-    return pollThread(far ?? '', 'later', () => laterRefresh(far), 20_000);
+    return pollThread(far ?? '', 'later', () => laterRefresh(far), (answer) => answer, 20_000);
   }, [far]);
   const list = rows.get(far ?? '') ?? [];
   const mine = threadId ? list.filter((row) => row.thread_id === threadId && !(row.state === 'sent' && !row.sent?.late)) : list.filter((row) => row.kind === 'new' && row.state !== 'sent');

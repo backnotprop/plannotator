@@ -53,39 +53,42 @@ export function pollWhileShown(read: () => void, everyMs: number): () => void {
 
 const open = new Map<string, Promise<unknown>>();
 
+/** The same question asked while its answer is still on its way waits for that answer. */
+function askOnce<T>(key: string, ask: () => Promise<T>): Promise<T> {
+  const first = open.get(key) as Promise<T> | undefined;
+  if (first) return first;
+  const asked = ask();
+  open.set(key, asked);
+  const over = () => void open.delete(key);
+  asked.then(over, over);
+  return asked;
+}
+
 /**
- * `pollWhileShown` for a read of one thread (`what` names it). A linked computer that does not answer holds each read
- * for 15 s, and the browser has six connections, so none starts while that computer is known to be away: it is read
- * once the moment it is back. A read is never sent while the same one is still open. None is ever ended.
+ * `pollWhileShown` for a question about one thread (`what` names it), whose answer goes to `take`. A linked computer
+ * that does not answer holds each one for 15 s, and the browser has six connections: so the same one is never on its
+ * way twice, and none starts while that computer is known to be away, but one does the moment it is back. None is
+ * ever ended.
  */
-export function pollThread(threadId: string, what: string, read: () => Promise<unknown>, everyMs: number): () => void {
+export function pollThread<T>(threadId: string, what: string, ask: () => Promise<T>, take: (answer: Promise<T>) => Promise<unknown>, everyMs: number): () => void {
   const machine = machineOf(threadId);
-  const key = `${threadId} ${what}`;
   let stopped = false;
-  let owed = true;
   let waiting = false;
-  let mine: Promise<unknown> | undefined;
+  let again = false;
   const go = () => {
-    if (stopped || machineAsleep(machine)) return;
-    const first = open.get(key);
-    if (first) {
-      // What it brings may be from before, or for another pane.
-      if ((owed || first !== mine) && !waiting) {
-        waiting = true;
-        void first.finally(() => {
-          waiting = false;
-          if (tabShown()) go();
-        });
-      }
-      return;
-    }
-    owed = false;
-    mine = read().catch(() => {}).finally(() => void open.delete(key));
-    open.set(key, mine);
+    if (stopped || waiting || machineAsleep(machine)) return;
+    waiting = true;
+    const over = () => {
+      waiting = false;
+      if (!again) return;
+      again = false;
+      if (tabShown()) go();
+    };
+    take(askOnce(`${threadId} ${what}`, ask)).then(over, over);
   };
   const poll = pollWhileShown(go, everyMs);
   const back = machine ? onMachineBack(machine, () => {
-    owed = true;
+    again = waiting;
     if (tabShown()) go();
   }) : null;
   return () => {
