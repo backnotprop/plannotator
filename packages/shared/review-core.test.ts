@@ -394,6 +394,35 @@ describe("review-core", () => {
     expect(result.patch).toContain("+++ b/untracked.txt");
   });
 
+  test("a file removed from the index but kept on disk is shown, and identified, by its untracked content", async () => {
+    const repoDir = initRepo();
+    git(repoDir, ["rm", "-q", "--cached", "tracked.txt"]);
+    writeFileSync(join(repoDir, "tracked.txt"), "kept on disk\n", "utf-8");
+    const onDisk = git(repoDir, ["hash-object", "tracked.txt"]).trim();
+
+    const result = await runGitDiff(makeRuntime(repoDir), "uncommitted", "main", undefined, { captureFileIdentities: true });
+
+    expect(result.patch).toContain("+kept on disk");
+    expect(result.fileIdentities?.["tracked.txt"]).toContain(onDisk);
+  });
+
+  test("hiding whitespace hides an oversized file whose only change is whitespace", async () => {
+    const repoDir = initRepo();
+    const line = `${"a".repeat(99)}\n`;
+    const lines = Math.ceil(MAX_REVIEW_FILE_CONTENT_BYTES / line.length) + 1;
+    writeFileSync(join(repoDir, "large.txt"), line.repeat(lines), "utf-8");
+    git(repoDir, ["add", "large.txt"]);
+    git(repoDir, ["commit", "-q", "-m", "add large file"]);
+    writeFileSync(join(repoDir, "large.txt"), `  ${line}`.repeat(lines), "utf-8");
+    const runtime = makeRuntime(repoDir);
+
+    const shown = await runGitDiff(runtime, "uncommitted", "main");
+    const hidden = await runGitDiff(runtime, "uncommitted", "main", { hideWhitespace: true });
+
+    expect(shown.patch).toContain("large.txt");
+    expect(hidden.patch).toBe("");
+  }, 20_000);
+
   test("large untracked files stay visible without diffing their contents", async () => {
     const repoDir = initRepo();
     const runtime = makeRuntime(repoDir);
@@ -526,15 +555,12 @@ describe("review-core", () => {
     expect(direct.patch).toContain("Binary files");
 
     const baseRuntime = makeRuntime(repoDir);
-    const renderedPatches: string[] = [];
+    const gitOutputs: string[] = [];
     const runtime: ReviewGitRuntime = {
       ...baseRuntime,
       async runGit(args, options) {
         const result = await baseRuntime.runGit(args, options);
-        const commandArgs = args[0] === "--no-optional-locks" ? args.slice(1) : args;
-        if (commandArgs[0] === "diff" && !commandArgs.includes("--raw")) {
-          renderedPatches.push(result.stdout);
-        }
+        gitOutputs.push(result.stdout);
         return result;
       },
     };
@@ -545,11 +571,10 @@ describe("review-core", () => {
     const second = await getGitDiffFingerprint(runtime, "uncommitted", "main");
     expect(second).not.toBeNull();
     expect(second).not.toBe(first);
-    expect(renderedPatches).toHaveLength(2);
-    for (const patch of renderedPatches) {
-      expect(patch.length).toBeLessThan(2_000);
-      expect(patch).not.toContain("bbbbbbbbbb");
-      expect(patch).not.toContain("cccccccccc");
+    for (const output of gitOutputs) {
+      expect(output.length).toBeLessThan(2_000);
+      expect(output).not.toContain("bbbbbbbbbb");
+      expect(output).not.toContain("cccccccccc");
     }
   }, 20_000);
 
