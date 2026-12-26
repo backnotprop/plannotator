@@ -203,6 +203,8 @@ const topRow = (page: Page) => page.evaluate((sel) => {
 
 async function keepsReadingPlace(page: Page): Promise<void> {
   const { group, count } = await longest(page);
+  // In one jump from the top, past every drawn row.
+  await scrollTo(page, 0);
   await toMiddleOf(page, group);
   const was = await topRow(page);
   const gone = (await page.locator(`[data-co-group-of="${group}"] [data-co-row]`).first().getAttribute('data-co-row'))!;
