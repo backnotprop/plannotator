@@ -237,6 +237,25 @@ Measured 2026-12-25 with real T3 Code 0.1.18, Codex (gpt-6-luna, low) and Claude
 - With a scripted model, the words enter the running turn from Claude Code 2.1.333. In 2.1.325, 2.1.330 and 2.1.332 they waited for a turn of their own, so those keep the way before.
 - Words that start with `/`, `!` or `#`, or name a file with `@`, reach Claude as plain text: no command ran and no file was added (2.1.358).
 
+**Claude Code is killed before it reads a Send now.** Real 2.1.358 with a scripted model on a rented Linux machine: Send now inside a 45 s command, `kill -9` 3 s later, then `--resume`. One run of each form.
+
+| How the reply went in | Saved before the kill | Before: after the resume | After: after the resume |
+|---|---|---|---|
+| whole | nothing of it | not delivered in 110 s | in again whole, once; Delivered at 58 s |
+| the person's words apart from the note | nothing of it | not delivered in 110 s | in again whole, once; Delivered at 58 s |
+
+- The 58 s are the minute the Inbox gives a claim before it counts as left behind.
+- It goes in again only when the old process is gone and the conversation can be read and does not have it.
+
+**Esc before Claude reads a Send now that went in whole.** Same setup, one run per case. The person types again 15 s after Esc, and that request carries the reply. Seconds from Esc.
+
+| The reply | Before: says Delivered | After: says Delivered | Read (before, after) |
+|---|---|---|---|
+| alone | 0.12 | 15.89 | 15.78, 15.82 |
+| behind an unread first one | 0.12 | 15.79 | 15.77, 15.75 |
+
+**How soon a new prompt shows in `$.session.messages()`.** Same setup, 24 prompts from a plugin while idle, in a short conversation: 11 to 59 ms after `$.prompt.submit`, at most 6 ms after `turn.start`. A model that answers at once (median 19 ms) or after 3 s (median 14 ms) makes no difference.
+
 ## 6. Tables
 
 ```sh
