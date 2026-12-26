@@ -166,6 +166,7 @@ test('Ask takes the lines and the words to the Ask window', async () => {
   const { page } = world;
   await openReview(page);
   await line(page, 13).click();
+  await expect(box(page)).toBeVisible();
   await page.keyboard.type('Why await here?');
   await box(page).getByRole('button', { name: 'Ask', exact: true }).click();
   await expect(box(page)).toHaveCount(0);
