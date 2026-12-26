@@ -1154,9 +1154,10 @@ export function createInboxLiveSessions(options: {
     };
   };
   /** `uncertain` on a connection: the items that may not have reached the session (absent when none). */
-  const uncertainOf = (session: string): { uncertain?: string[]; handed?: string[] } => {
+  const uncertainOf = (session: string, asked = session): { uncertain?: string[]; handed?: string[] } => {
     const items = options.uncertainItemsOf?.(session) ?? [];
-    const handed = store.handover.handedTo(session).filter((id) => !items.includes(id));
+    // A reply to the session `asked` whose conversation goes on under `session` is handed over as `asked`'s.
+    const handed = [...new Set([asked, session].flatMap((one) => store.handover.handedTo(one)))].filter((id) => !items.includes(id));
     return { ...(items.length > 0 ? { uncertain: items } : {}), ...(handed.length > 0 ? { handed } : {}) };
   };
 
@@ -1602,7 +1603,7 @@ export function createInboxLiveSessions(options: {
           { since: iso(clock.since), auto_since: clock.autoSince === null ? null : iso(clock.autoSince), sending_since: clock.sendingSince === null ? null : iso(clock.sendingSince) },
         ]),
       ),
-      ...uncertainOf(session),
+      ...uncertainOf(session, asked),
     };
   };
 
