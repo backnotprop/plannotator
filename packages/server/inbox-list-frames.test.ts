@@ -369,6 +369,24 @@ test("a started thread is named when its agent goes on in another one: its line 
   expect((await w.run(thread))!.quiet).toBe(true);
 }, 40_000);
 
+test("a turn that starts and ends between two frames, its thread read meanwhile, is named: the window read a line that is gone", async () => {
+  const w = await waiting();
+  const thread = w.launched("lch_short", "ses-l");
+  await w.poll("ses-l", false);
+  await until(() => w.frames.some((frame) => frame.runs?.includes(thread)));
+  await Bun.sleep(1_500);
+  expect((await w.run(thread))?.state).not.toBe("working");
+  await w.next(() => w.turn("ses-a", false));
+  const heard = w.frames.length;
+  await w.turn("ses-l", true);
+  const read = await w.run(thread);
+  await w.turn("ses-l", false);
+  expect(read?.state).toBe("working");
+  expect((await w.run(thread))?.state).not.toBe("working");
+  expect(w.frames.length).toBe(heard);
+  await until(() => w.frames.slice(heard).some((frame) => frame.runs?.includes(thread)), 4_000);
+}, 30_000);
+
 test("a frame has the presence of a steps list the window read, once it moved", async () => {
   const w = await waiting();
   w.steps(w.sent.thread_id, "ses-a");
