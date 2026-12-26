@@ -95,9 +95,11 @@ export function useReturnPlace(threadId: string, bodyRef: RefObject<HTMLElement 
     /**
      * The landing is over once the view has moved away from the place and been still a moment: Back may show. Still at
      * the place, it may only be late (a busy page starts its scroll late), so the place is forgotten when the person
-     * scrolls or presses something. Not at `scrollend`: a scroll the link was pressed in ends here first.
+     * scrolls or presses something. Not at `scrollend`: a scroll the link was pressed in ends here first. `away`: the
+     * view had left the place at its last scroll event. Chromium scrolls before it tells of the wheel that did it, so
+     * where the view is at the wheel says nothing about the landing.
      */
-    const watchLanding = (body: HTMLElement) => {
+    const watchLanding = (body: HTMLElement, away: boolean) => {
       unwatch.current?.();
       const atPlace = () => !!hereRef.current && Math.abs(savedTop(body, hereRef.current) - body.scrollTop) < nearPlace(body);
       const over = () => {
@@ -107,6 +109,7 @@ export function useReturnPlace(threadId: string, bodyRef: RefObject<HTMLElement 
       };
       let timer = setTimeout(over, LANDING_LATEST_MS);
       const moved = () => {
+        away = !atPlace();
         clearTimeout(timer);
         timer = setTimeout(() => {
           if (atPlace()) timer = setTimeout(over, LANDING_LATEST_MS);
@@ -114,7 +117,7 @@ export function useReturnPlace(threadId: string, bodyRef: RefObject<HTMLElement 
         }, LANDED_QUIET_MS);
       };
       const acted = () => {
-        if (atPlace()) over();
+        if (!away) forget();
       };
       const stop = () => {
         clearTimeout(timer);
@@ -137,7 +140,7 @@ export function useReturnPlace(threadId: string, bodyRef: RefObject<HTMLElement 
         // Back on a new preview belongs to that reply, even when the previous jump still has a saved place.
         if (!quote && hereRef.current) {
           setSaved((now) => (now ? { ...now, landing: true } : now));
-          watchLanding(body);
+          watchLanding(body, Math.abs(savedTop(body, hereRef.current) - body.scrollTop) >= nearPlace(body));
           return;
         }
         const place = capturePlace(body, quote);
@@ -146,7 +149,7 @@ export function useReturnPlace(threadId: string, bodyRef: RefObject<HTMLElement 
         const articleOffset = article ? article.getBoundingClientRect().top - body.getBoundingClientRect().top : 0;
         const quoteTail = quote ? threadRef.current.messages.at(-1)?.id : undefined;
         setSaved({ threadId: threadRef.current.thread_id, place, quoteTail, messageId: article?.getAttribute('data-message-article') ?? null, articleOffset, landing: true });
-        watchLanding(body);
+        watchLanding(body, false);
       },
       /**
        * What the pill shows: Back while the view is away from the place and no arrival is still to be seen below or in
