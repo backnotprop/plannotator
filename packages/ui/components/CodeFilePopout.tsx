@@ -16,7 +16,7 @@ import { useHighlightCopy } from '../utils/highlightCopy';
 import { alignedColumns } from '../utils/codeHighlight';
 import { findCodeLineElement, scrollCodeLineIntoView, whenCodeLineRendered, whenCodeLineScrolls } from '../utils/codeLineScroll';
 import { hashDraftScope } from '../utils/draftScopeHash';
-import { joinCommentBoxDraft, moveCommentBoxDraft, type StoredCommentDraft } from '../utils/commentDraftStore';
+import { joinCommentBoxDraft, moveCommentBoxDraft, returningMark, type StoredCommentDraft } from '../utils/commentDraftStore';
 import { usePrefersReducedMotion } from '../hooks/usePrefersReducedMotion';
 
 const prefersReducedMotion = (): boolean =>
@@ -1094,7 +1094,7 @@ export const CodeFileView: React.FC<CodeFileViewProps> = ({
     const request = reopenComment;
     return whenCodeLineRendered(area, start, (lineEl) => {
       reopenedCommentRef.current = request;
-      openCommentForRange({ start, end }, undefined, lineEl.getBoundingClientRect(), request.text, { text: request.text, images: request.images ?? [] });
+      openCommentForRange({ start, end }, undefined, lineEl.getBoundingClientRect(), request.text, { text: request.text, images: request.images ?? [], mark: returningMark(request) });
     }, { lineCount });
   }, [reopenComment, onAddAnnotation, openCommentForRange, lineCount]);
 

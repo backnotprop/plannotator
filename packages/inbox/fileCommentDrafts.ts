@@ -16,14 +16,15 @@
 import { createContext, useContext, useLayoutEffect, useRef, useState } from 'react';
 import type { Annotation, ImageAttachment } from '@plannotator/ui/types';
 import { onTakenOver, readKept, writeKept } from './tabKept';
-import { hasDraft, joinDrafts, joinWords, type StoredCommentDraft } from '@plannotator/ui/utils/commentDraftStore';
+import { joinDrafts, joinWords, type DraftMark, type StoredCommentDraft } from '@plannotator/ui/utils/commentDraftStore';
+import { isSpentDraft } from './spentDrafts';
 import type { NaturalBox } from '@plannotator/ui/components/ImageZoomStage';
 import { readInboxVideoMark, type InboxAttachmentState, type InboxUpload, type InboxVideoMark } from '@plannotator/core/inbox-types';
 
 /** `sha`: the bytes it was written on (absent: a draft kept before that was). */
 export type FileCommentDraft = { sha?: string } & (
   /** A comment composer of the viewer (a selection's, a pin's, code lines', a diagram part's): its anchor, its words as `text`; a phone page's pin card, the files added to it (`late`: still uploading as it closed). */
-  | { kind: 'comment'; annotation: Annotation; files?: readonly InboxUpload[]; late?: readonly Promise<InboxUpload | null>[]; /** The comment box it was in (its `draftKey`). */ box?: string }
+  | { kind: 'comment'; annotation: Annotation; files?: readonly InboxUpload[]; late?: readonly Promise<InboxUpload | null>[]; /** The comment box it was in (its `draftKey`), and which writing it is. */ box?: string; mark?: DraftMark }
   /** A saved comment's edit box, its words changed and not saved. */
   | { kind: 'edit'; id: string; text: string }
   /** The file's own comment row (an image's, a film's): its words, a drawing not yet added, the image's spot or area it is on (`box`), a film's pinned moment, its mark and frame, the files added to it (`late`: still uploading as it closed). */
@@ -37,18 +38,7 @@ const STORED = 'plannotator-inbox-file-drafts:';
 /** Before a file's draft key, in the `draftKey` of a box on it (boxDraftsReload.ts). */
 export const SCOPE = 'inbox-file:';
 
-const wordsOf = ({ text, images }: Annotation): StoredCommentDraft => ({ text: text ?? '', images: images ?? [] });
-/** A stored comment of the `box` box whose very words are among `words`. */
-const isSpent = (one: FileCommentDraft, box: string, words: readonly StoredCommentDraft[]) =>
-  one.kind === 'comment' && one.box === box && !one.files?.length && words.some((sent) => hasDraft(sent, wordsOf(one.annotation)));
-
-/** What a closed tab kept under `name`, without the `box` box's comments that are among `words` (null: nothing left). */
-export function withoutSpent(name: string, text: string, box: string, words: readonly StoredCommentDraft[]): string | null {
-  if (!name.startsWith(STORED)) return text;
-  const kept = readDrafts(() => text);
-  const left = kept.filter((one) => !isSpent(one, box, words));
-  return left.length === kept.length ? text : left.length > 0 ? JSON.stringify(left) : null;
-}
+const wordsOf = ({ annotation, mark }: Extract<FileCommentDraft, { kind: 'comment' }>): StoredCommentDraft => ({ text: annotation.text ?? '', images: annotation.images ?? [], mark });
 
 function isDraft(one: unknown): one is FileCommentDraft {
   if (typeof one !== 'object' || one === null) return false;
@@ -60,7 +50,8 @@ function isDraft(one: unknown): one is FileCommentDraft {
 
 /** Read once: whoever asks again gets the same objects, by which the pane knows a draft its row took. */
 function waitingFor(key: string): FileCommentDraft[] {
-  const kept = drafts.get(key) ?? onePerSpot(stored(key));
+  const all = drafts.get(key) ?? onePerSpot(stored(key));
+  const kept = all.some(isSpent) ? all.filter((one) => !isSpent(one)) : all;
   if (kept.length > 0) drafts.set(key, kept);
   return kept;
 }
@@ -115,22 +106,27 @@ function sameSpot(a: FileCommentDraft, b: FileCommentDraft): boolean {
 function joined(first: FileCommentDraft, then: FileCommentDraft): FileCommentDraft {
   if (first.kind === 'edit' && then.kind === 'edit') return { ...first, text: joinWords(first.text, then.text) };
   if (first.kind !== 'comment' || then.kind !== 'comment') return first;
+  const { mark, ...words } = joinDrafts(wordsOf(first), wordsOf(then));
   const mentions = [...new Set([...(first.annotation.mentions ?? []), ...(then.annotation.mentions ?? [])])];
   const files = [...(first.files ?? []), ...(then.files ?? [])];
   const late = [...(first.late ?? []), ...(then.late ?? [])];
   return {
     ...first,
-    annotation: { ...first.annotation, ...joinDrafts(wordsOf(first.annotation), wordsOf(then.annotation)), ...(mentions.length > 0 ? { mentions } : {}) },
+    annotation: { ...first.annotation, ...words, ...(mentions.length > 0 ? { mentions } : {}) },
     box: first.box ?? then.box,
+    mark,
     ...(files.length > 0 ? { files } : {}),
     ...(late.length > 0 ? { late } : {}),
   };
 }
 
+const isSpent = (one: FileCommentDraft): boolean => one.kind === 'comment' && isSpentDraft(one.mark) && !one.files?.length;
+
 /** One box opens on a thing, and saving it uses up what it shows: the words several tabs left there are one draft. */
 function onePerSpot(kept: readonly FileCommentDraft[]): FileCommentDraft[] {
   const one: FileCommentDraft[] = [];
   for (const draft of kept) {
+    if (isSpent(draft)) continue;
     const at = one.findIndex((other) => sameSpot(other, draft));
     if (at < 0) one.push(draft);
     else one[at] = joined(one[at]!, draft);

@@ -16,6 +16,7 @@
 import { useEffect, useRef, type MutableRefObject, type RefObject } from 'react';
 import type { Annotation } from '@plannotator/ui/types';
 import type { ViewerHandle } from '@plannotator/ui/components/Viewer';
+import { withoutSpending } from '@plannotator/ui/utils/commentDraftStore';
 import type { InboxAnnotationRecord } from '@plannotator/core/inbox-types';
 import { InboxHeldError } from './api';
 import type { HeldThen } from './components/heldWrite';
@@ -174,7 +175,7 @@ export function useHeldFileComments(pane: Pane) {
           for (const area of boxesOf(p, landed)) {
             if (area.value.trim() !== landed.row.text.trim()) continue;
             own.current.delete(area);
-            pressEnter(area);
+            withoutSpending(() => pressEnter(area));
           }
         } finally {
           p.capturing.current = null;

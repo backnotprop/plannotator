@@ -117,32 +117,6 @@ export async function takeClosedTabs(): Promise<void> {
   }
 }
 
-/** Change what closed tabs still keep: `change` gives a name's new text, the same, or null when nothing is left. Again a moment later, for a tab just closed. */
-export function changeClosedTabs(change: (name: string, text: string) => string | null): void {
-  const run = async () => {
-    try {
-      const storage = localStore();
-      if (!storage) return;
-      for (const [page, names] of others(storage)) {
-        await ifPageGone(page, () => {
-          for (const name of names) {
-            const key = `${PREFIX}${page}:${name}`;
-            const kept = parse(storage.getItem(key));
-            const next = kept && change(name, kept.text);
-            if (!kept || next === kept.text) continue;
-            if (next === null) storage.removeItem(key);
-            else storage.setItem(key, JSON.stringify({ text: next, at: kept.at }));
-          }
-        });
-      }
-    } catch {
-      // Refused: they stay.
-    }
-  };
-  void run();
-  setTimeout(() => void run(), LOOK_AGAIN_MS);
-}
-
 let firstLook: Promise<void> | null = null;
 /** Null: no other page keeps anything. A file opened before its closed tab's words are here keeps its own, so the window draws after. */
 export const closedTabsTaken = (): Promise<void> | null => firstLook;

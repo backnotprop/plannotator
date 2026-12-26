@@ -12,7 +12,7 @@ import { SparklesIcon } from './SparklesIcon';
 import { PlanIcon } from './inbox-thread/planIcons';
 import { commentCardAimX, getCommentCardEnabled, getCommentCardLayout } from '../utils/commentCardPolicy';
 import { hasUnsavedCommentContent } from '../utils/commentContent';
-import { commentBoxDrafts, commentDraftEpoch, mayRestoreCommentDraft, noteBoxDraftKey, noteCommentDraftSent, onCommentDraftsReset, spendCommentDraft, type StoredCommentDraft } from '../utils/commentDraftStore';
+import { commentBoxDrafts, commentDraftEpoch, draftMarkNow, mayRestoreCommentDraft, newDraftMark, noteCommentBox, noteCommentDraftSent, onCommentDraftsReset, spendCommentDraft, type DraftMark, type StoredCommentDraft } from '../utils/commentDraftStore';
 import { isCommentSubmitKey, isImeCompositionKey } from '../utils/commentSubmitKey';
 import { useConfigValue } from '../config/useConfig';
 import { useSkillReferenceAutocomplete } from '../hooks/useSkillReferenceAutocomplete';
@@ -224,15 +224,17 @@ export function hasCommentDraft(draftKey: string): boolean {
 const NO_IMAGES: ImageAttachment[] = [];
 
 /** Mirrors the latest text + images into `draftStore[draftKey]` so they outlive popover unmount. No-op without a key. */
-function useCommentDraftSync(draftKey: string | undefined, text: string, images: ImageAttachment[], openedAt: number, saving: boolean, opened: { readonly current: StoredCommentDraft }) {
+function useCommentDraftSync(draftKey: string | undefined, text: string, images: ImageAttachment[], openedAt: number, saving: boolean, marks: { now: () => DraftMark; spend: (key: string) => void }) {
+  const marksRef = useRef(marks);
+  marksRef.current = marks;
   useEffect(() => {
     if (!draftKey || !saving) return;
     if (hasUnsavedCommentContent(text, images)) {
-      draftStore.set(draftKey, { text, images }, openedAt);
-    } else {
-      spendCommentDraft(draftKey, opened.current);
+      draftStore.set(draftKey, { text, images, mark: marksRef.current.now() }, openedAt);
+    } else if (draftStore.has(draftKey)) {
+      marksRef.current.spend(draftKey);
     }
-  }, [draftKey, text, images, openedAt, saving, opened]);
+  }, [draftKey, text, images, openedAt, saving]);
 }
 
 interface CommentPopoverPosition {
@@ -514,8 +516,16 @@ export const CommentPopover: React.FC<CommentPopoverProps> = ({
   const lettersRef = useRef({ at: text.length - letters.length, letters });
   const [images, setImages] = useState<ImageAttachment[]>(allowImages ? initialDraft?.images ?? [] : []);
   const keptImages = allowImages ? images : NO_IMAGES;
-  /** What the box opened with, letters typed to open it left out: emptied or thrown away, those words are done with too. */
-  const openedWords = useRef<StoredCommentDraft>({ text: text.slice(0, text.length - letters.length), images: initialDraft?.images ?? NO_IMAGES });
+  /** What the box opened with, letters typed to open it left out, and the id of what is written in it since. */
+  const writing = useRef<{ opened: StoredCommentDraft; own: string } | null>(null);
+  writing.current ??= { opened: { text: text.slice(0, text.length - letters.length), images: initialDraft?.images ?? NO_IMAGES, mark: initialDraft?.mark }, own: newDraftMark().ids[0]! };
+  const markNow = () => draftMarkNow(writing.current!.opened, { text, images: keptImages }, writing.current!.own);
+  /** Sent, cleared or thrown away: what is typed here next is another writing. */
+  const spend = (key: string) => {
+    const mark = markNow();
+    writing.current = { opened: { text: '', images: NO_IMAGES }, own: newDraftMark().ids[0]! };
+    spendCommentDraft(key, mark);
+  };
   /** What is shown and not saved: a draft is saved when you type in the box. State, so it always belongs to the text drawn with it. */
   const [unsaved, setUnsaved] = useState<StoredCommentDraft | null>(() => typed?.inFrame && initialDraft ? { text, images: keptImages } : null);
   const saving = unsaved?.text !== text || unsaved.images !== keptImages;
@@ -642,7 +652,7 @@ export const CommentPopover: React.FC<CommentPopoverProps> = ({
       const added = typedAgain ? letters : '';
       const before = nextDraft?.text ?? initialText.slice(0, initialText.length - added.length);
       setText(before + added);
-      openedWords.current = { text: before, images: nextDraft?.images ?? NO_IMAGES };
+      writing.current = { opened: { text: before, images: nextDraft?.images ?? NO_IMAGES, mark: nextDraft?.mark }, own: newDraftMark().ids[0]! };
       lettersRef.current = { at: before.length, letters: added };
       setUnsaved(null);
       // The box is another comment's now: it takes the focus as it does when it opens.
@@ -651,9 +661,9 @@ export const CommentPopover: React.FC<CommentPopoverProps> = ({
     setImages(allowImages ? nextDraft?.images ?? [] : []);
   }, [draftKey, initialText, allowImages, typed?.id]);
 
-  useCommentDraftSync(draftKey, text, keptImages, openedAt, saving, openedWords);
+  useCommentDraftSync(draftKey, text, keptImages, openedAt, saving, { now: markNow, spend });
   useLayoutEffect(() => {
-    if (textareaRef.current) noteBoxDraftKey(textareaRef.current, draftKey);
+    if (textareaRef.current) noteCommentBox(textareaRef.current, draftKey, markNow());
   });
   // `resetCommentDrafts()` (a host's change of person) while this box is open: the last person's words go from the
   // screen, and what is typed next is kept as the new session's.
@@ -766,7 +776,7 @@ export const CommentPopover: React.FC<CommentPopoverProps> = ({
     (focusDisposition: 'restore-opener' | 'preserve-pointer-target' = 'restore-opener') => {
       if (draftKey && saving) {
         if (hasUnsavedCommentContent(text, allowImages ? images : [])) {
-          draftStore.set(draftKey, { text, images: allowImages ? images : [] }, openedAt);
+          draftStore.set(draftKey, { text, images: allowImages ? images : [], mark: markNow() }, openedAt);
         } else {
           draftStore.delete(draftKey);
         }
@@ -924,7 +934,7 @@ export const CommentPopover: React.FC<CommentPopoverProps> = ({
 
   const runExtraAction = (action: NonNullable<CommentPopoverProps['extraActions']>[number]) => {
     if (action.spends && draftKey) {
-      spendCommentDraft(draftKey, { text, images: keptImages });
+      spend(draftKey);
       hostDraft.clear();
     }
     action.onSelect(text.trim());
@@ -935,7 +945,7 @@ export const CommentPopover: React.FC<CommentPopoverProps> = ({
     if (picturesPending || toolsBusy) return;
     if (hasUnsavedContent || canSubmitEmpty) {
       if (draftKey) {
-        spendCommentDraft(draftKey, { text, images: keptImages });
+        spend(draftKey);
         noteCommentDraftSent(draftKey);
       }
       hostDraft.clear();
@@ -969,7 +979,7 @@ export const CommentPopover: React.FC<CommentPopoverProps> = ({
       return;
     }
     countToolbarAction('ask_ai');
-    if (draftKey) spendCommentDraft(draftKey, { text, images: keptImages });
+    if (draftKey) spend(draftKey);
     hostDraft.clear();
     onDraftChange?.('', allowImages ? [] : undefined);
     onClose();
@@ -978,7 +988,7 @@ export const CommentPopover: React.FC<CommentPopoverProps> = ({
   const handleExtra = useCallback(() => {
     if (!extraAction) return;
     extraAction.onAction(text.trim());
-    if (draftKey) spendCommentDraft(draftKey, { text, images: keptImages });
+    if (draftKey) spend(draftKey);
     hostDraft.clear();
     onDraftChange?.('', allowImages ? [] : undefined);
     onClose();
@@ -1133,7 +1143,7 @@ export const CommentPopover: React.FC<CommentPopoverProps> = ({
       ? { left: dragPosition.left, top: dragPosition.top, width: cardGeo.style.width, maxHeight: Math.max(CARD_NEED, window.innerHeight - dragPosition.top) }
       : {};
     const discard = () => {
-      if (draftKey) spendCommentDraft(draftKey, { text, images: keptImages }, openedWords.current);
+      if (draftKey) spend(draftKey);
       hostDraft.clear();
       setText('');
       setImages([]);

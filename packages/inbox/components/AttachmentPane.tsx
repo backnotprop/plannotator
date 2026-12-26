@@ -30,7 +30,7 @@ import { groupAnnotationsByDocument, type AnnotationScope } from '@plannotator/u
 import { InboxApiError, InboxHeldError } from '../api';
 import { unsavedFoot } from '../pictureComments';
 import { editUnsaved, keepNotSaved, removeUnsaved, useNotSavedLine, type ShownComment } from '../unsavedComments';
-import { boxDraftScope, boxImages } from '../boxDraftsReload'; import { boxDraftKeyOf } from '@plannotator/ui/utils/commentDraftStore'; import { onTabHidden } from '../pageLeave'; import { attachmentDrawReady } from '../threadDrawReady';
+import { boxDraftScope, boxImages } from '../boxDraftsReload'; import { commentBoxOf, withDraftMark } from '@plannotator/ui/utils/commentDraftStore'; import { onTabHidden } from '../pageLeave'; import { attachmentDrawReady } from '../threadDrawReady';
 import { useFileStage, useStageNeighbours, viewerImageUrl } from '../fileStage';
 import { pageFrameTooLarge, suggestionFor, useInboxFileSource } from '../fileSource';
 import { folderOf, resolveInboxHtmlLink } from '../htmlLinks';
@@ -1734,7 +1734,7 @@ export const AttachmentPane = forwardRef<AttachmentPaneHandle, AttachmentPanePro
           : live.current?.area === box
             ? live.current.anchor
             : null;
-      if (anchor) read.push({ kind: 'comment', annotation: { ...anchor, text: box.value, images: boxImages(box.value) }, box: boxDraftKeyOf(box) });
+      if (anchor) read.push({ kind: 'comment', annotation: { ...anchor, text: box.value, images: boxImages(box.value) }, box: commentBoxOf(box)?.key, mark: commentBoxOf(box)?.mark });
     }
     const scope = sectionRef.current;
     if (scope) {
@@ -1807,7 +1807,7 @@ export const AttachmentPane = forwardRef<AttachmentPaneHandle, AttachmentPanePro
     const caught: FileCommentDraft[] = [];
     capturing.current = caught;
     try {
-      area.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', code: 'Enter', metaKey: true, ctrlKey: true, bubbles: true, cancelable: true, composed: true }));
+      takeWords(area, caught);
     } finally {
       capturing.current = null;
     }
@@ -1906,7 +1906,7 @@ export const AttachmentPane = forwardRef<AttachmentPaneHandle, AttachmentPanePro
         return;
       }
       trackReopen(draft, popoverShown);
-      setCodeReopen({ lineStart: at.lineStart, lineEnd: at.lineEnd, text: annotation.text ?? '', images: annotation.images });
+      setCodeReopen(withDraftMark({ lineStart: at.lineStart, lineEnd: at.lineEnd, text: annotation.text ?? '', images: annotation.images }, draft.mark));
       return;
     }
     const viewer = viewerRef.current;
@@ -1916,7 +1916,7 @@ export const AttachmentPane = forwardRef<AttachmentPaneHandle, AttachmentPanePro
     }
     trackReopen(draft, () => popoverShown() || (annotation.diagramAnchor != null && sectionRef.current?.querySelector('[data-diagram-composer] textarea') != null) || htmlComment.open);
     if (phoneHtml && hasComposer) htmlComment.expect(draft);
-    if (!viewer.reopenComment?.(annotation, missing, (full ? null : props.host?.globalAnchor?.()))) missing();
+    if (!viewer.reopenComment?.(withDraftMark(annotation, draft.mark), missing, (full ? null : props.host?.globalAnchor?.()))) missing();
   };
   const reopenInViewerRef = useRef(reopenInViewer);
   reopenInViewerRef.current = reopenInViewer;

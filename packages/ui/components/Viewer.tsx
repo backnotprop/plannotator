@@ -112,7 +112,7 @@ import { type AnnotationRestoreReport, type CommentDraftShelf } from '../hooks/u
 import { pickAnnotationHighlighter } from '../hooks/pickAnnotationHighlighter';
 import { getVisibleCommentDrafts } from '../utils/commentCardPolicy';
 import { shelveCommentDraft, shelvedCommentDrafts } from '../utils/commentDraftShelf';
-import { joinCommentBoxDraft } from '../utils/commentDraftStore';
+import { joinCommentBoxDraft, returningMark } from '../utils/commentDraftStore';
 import { CommentDraftBadges } from './CommentDraftBadges';
 import { CommentDraftScopeContext } from '../utils/commentDraftScope';
 import { useVimSelection } from '../hooks/useVimSelection';
@@ -1358,7 +1358,7 @@ export const Viewer = forwardRef<ViewerHandle, ViewerProps>(({
   // unless the hidden touch-select switch picked the second way for this page
   // (hooks/pickAnnotationHighlighter: decided once, never changes between renders).
   /** A comment the host puts back opens with the words waiting on the same thing too (`draftKey` without the document). */
-  const joinReturning = useCallback((draftKey: string, { text, images }: Annotation) => joinCommentBoxDraft(`plan:${draftScopeRef.current}:${draftKey}`, { text: text ?? '', images: images ?? [] }), []);
+  const joinReturning = useCallback((draftKey: string, comment: Annotation) => joinCommentBoxDraft(`plan:${draftScopeRef.current}:${draftKey}`, { text: comment.text ?? '', images: comment.images ?? [], mark: returningMark(comment) }), []);
   const useHighlighter = pickAnnotationHighlighter();
   const {
     toolbarState,
