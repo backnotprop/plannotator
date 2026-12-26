@@ -31,7 +31,7 @@ export function pageAttentive(doc: Document = document): boolean {
  * and is no overlay), the Ask AI window (`data-popover-layer`, `data-chat-window`), an image being marked up, the
  * annotation toolbar and its comment, picker and table floats.
  */
-export const PAGE_OVERLAYS = [
+const OVERLAYS = [
   'dialog[open]',
   '[aria-modal="true"]',
   '[role="dialog"]',
@@ -46,7 +46,11 @@ export const PAGE_OVERLAYS = [
   '[data-comment-popover]',
   '[data-floating-picker]',
   '[data-table-toolbar]',
-].join(', ');
+];
+export const PAGE_OVERLAYS = OVERLAYS.join(', ');
+
+const FLOATING = ['[data-popover-layer]', '[data-chat-window]'];
+const COVERS = OVERLAYS.filter((one) => !FLOATING.includes(one)).join(', ');
 
 /** An element shown with the Popover API is open (`:popover-open`; false where the engine has no such selector). */
 function popoverOpen(doc: Document): boolean {
@@ -57,11 +61,19 @@ function popoverOpen(doc: Document): boolean {
   }
 }
 
-/** Something is typed or open: a focused field, or an overlay (`PAGE_OVERLAYS`, an open popover). */
+/** As `overlayOpen`, but a floating Ask AI or draft window, which leaves the page in view, does not count. */
+export const pageCovered = (doc: Document = document): boolean => overlayOpen(doc, COVERS);
+
+export function overlayOpen(doc: Document = document, overlays: string = PAGE_OVERLAYS): boolean {
+  for (const el of doc.querySelectorAll(overlays)) if (!el.closest('dialog:not([open])') && el.checkVisibility?.() !== false) return true;
+  return popoverOpen(doc);
+}
+
+/** Something is typed or open: a focused field, or an overlay. */
 export function pageBusy(doc: Document = document): boolean {
   const active = doc.activeElement as HTMLElement | null;
   if (active && (active.tagName === 'INPUT' || active.tagName === 'TEXTAREA' || active.tagName === 'SELECT' || active.isContentEditable)) return true;
-  return doc.querySelector(PAGE_OVERLAYS) !== null || popoverOpen(doc);
+  return overlayOpen(doc);
 }
 
 export interface IdleClockInput {
