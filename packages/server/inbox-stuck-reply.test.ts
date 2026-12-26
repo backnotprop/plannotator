@@ -275,6 +275,15 @@ describe("a reply its session's wake took and never delivered", () => {
     expect(await w.reading(sent, "ses-cc")).toEqual({ row: true, thread: true });
   });
 
+  test("in the turn of the session its conversation goes on under: handed over again once that polls an Inbox that just started", async () => {
+    const w = world();
+    const sent = w.sendTo(CC, "cc-goes-on");
+    w.modClaim(sent.id, "ses-2", { by: "instance-1", alive: String(Date.now()), in_turn: `${process.pid}\n` });
+    const live = w.liveOf(InboxStore.open(join(w.store.dir, "..")));
+    (await live.pollStarted("ses-2", "claude-code", { continues: ["ses-cc"], handed_over: ["ses-cc"] }))();
+    expect((await w.asker(sent.thread_id, "ses-cc", live)).connection?.handed).toEqual([sent.id]);
+  });
+
   // Else a killed Claude Code's reply is refused a move for as long as its session stays closed.
   describe.skipIf(process.platform === "win32")("the process in `in_turn` is there by its pid", () => {
     const LONG_AGO = Date.parse("2001-01-01T00:00:00Z");
