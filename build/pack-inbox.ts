@@ -4,6 +4,7 @@ import { packApp, PACKED_ASSET_ROUTE_PREFIX, type PackedAsset } from '../package
 import { withFirstPaintTheme } from './first-paint-theme';
 import { FIRST_LIST_SCRIPT } from './inbox-first-list';
 import { PRELOADED_FONTS } from './pack-app';
+import { withLateEntryInWebKit } from './webkit-late-entry';
 
 /**
  * The fonts and pictures the window's build emits as files (`assetsInlineLimit`, apps/inbox/vite.config.ts) and the
@@ -222,7 +223,7 @@ export function packedInboxApp(): Plugin {
         html = `${html.slice(0, at)}\n    ${inboxPreloads(Object.keys(assets))}${FIRST_LIST_SCRIPT}${html.slice(at)}`;
         const entries = [...html.matchAll(/<script type="module"[^>]*\ssrc="(\/assets\/[^"]+\.js)"/g)].map((m) => m[1]);
         if (entries.length !== 1 || !assets[entries[0]!]) throw new Error(`packed-inbox: expected one packed entry script, found ${JSON.stringify(entries)}`);
-        page.source = packApp(withFirstPaintTheme(html, 'system'), assets);
+        page.source = packApp(withLateEntryInWebKit(withFirstPaintTheme(html, 'system'), entries[0]!), assets);
       },
     },
   };
