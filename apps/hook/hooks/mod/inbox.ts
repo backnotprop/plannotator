@@ -2657,17 +2657,20 @@ export class InboxLink {
   }
 
   /**
-   * A Send now whose process was killed, or ended, before Claude read it. The conversation has it whole: Delivered. It
-   * does not on two looks, and that process is gone: the reply waits here again and goes in whole. False when either
-   * can't be told (the conversation can't be read, too): the person decides then.
+   * A Send now whose process was killed, or ended, before Claude read it. The conversation has it whole: Claude is
+   * pointed at it. It does not on two looks, and that process is gone: the reply waits here again and goes in whole.
+   * False when either can't be told (the conversation can't be read, too): the person decides then.
    */
   private async leftBehind(id: string, entry: { command: InboxReplyCommand; missingSince?: number }, now: number): Promise<boolean> {
-    const read = async () => (await this.host.messages()).filter((row) => row.role === 'user').map((row) => row.text)
-    const rows = await within(this.host, INBOX_CONVERSATION_TIMEOUT_MS, read()).catch(() => null)
+    const read = async () => [...(await this.host.requestTexts!()), ...(await this.host.messages()).filter((row) => row.role === 'user').map((row) => row.text)]
+    const rows = this.host.requestTexts ? await within(this.host, INBOX_CONVERSATION_TIMEOUT_MS, read()).catch(() => null) : null
     if (!rows) return false
     if (rows.some((text) => namesReply(text, id) && !text.includes(INBOX_OWN_WORDS_NOTE_LEAD))) {
       this.elsewhere.delete(id)
-      await this.markDelivered([id])
+      this.settled.add(id)
+      this.held.add(id)
+      await this.keepInTurn([id])
+      this.followUp(entry.command, [id])
       return true
     }
     const dir = this.claimDir(id)

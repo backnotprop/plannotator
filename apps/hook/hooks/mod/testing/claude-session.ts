@@ -157,6 +157,7 @@ export function realHost(options: RealHostOptions): RealHost {
     log: (text) => host.logs.push(text),
     toast: (text) => host.toasts.push(text),
     messages: async () => [],
+    requestTexts: async () => [],
     fetch: async (url, init) => {
       host.fetches.push(`${init.method} ${url}`)
       const response = await fetch(url, { method: init.method, headers: init.headers, ...(init.body !== undefined ? { body: init.body } : {}) })

@@ -1108,7 +1108,7 @@ describe('Claude Code ↔ Plannotator Inbox (real Inbox, real processes)', () =>
       await pressSendNow(w, replyId)
       const claim = join(w.dataDir, 'claude-code-mod', id, 'inbox', 'claims', replyId)
       await waitFor('in the turn', () => (split ? session.personsWords[0] : session.host.appended[0]) && existsSync(join(claim, 'in_turn')))
-      const conversation = saved ? session.host.appended.map((text) => ({ role: 'user' as const, text })) : []
+      const conversation = saved ? [...session.host.appended] : []
       session.kill()
       expect(readFileSync(join(claim, 'in_turn'), 'utf8')).toBe(`${process.pid}\n${split ? 'Use tea.' : ''}`)
       if (gone) writeFileSync(join(claim, 'in_turn'), `${Bun.spawnSync(['true']).pid}\n${split ? 'Use tea.' : ''}`)
@@ -1116,7 +1116,7 @@ describe('Claude Code ↔ Plannotator Inbox (real Inbox, real processes)', () =>
       const resumed = await open(w, id)
       let looks = 0
       // Its saved rows come in late: the first look finds none.
-      resumed.host.messages = async () => (saved === null ? Promise.reject(new Error('busy')) : looks++ ? conversation : [])
+      resumed.host.requestTexts = async () => (saved === null ? Promise.reject(new Error('busy')) : looks++ ? conversation : [])
       const delivery = async () => (await thread(w, asked.thread_id)).messages.find((m) => m.id === replyId)?.delivery
       const whole = () => resumed.turns.filter((turn) => turn.text.includes(replyId) && turn.text.includes('Use tea.'))
       const left = !gone || saved === null
@@ -1252,11 +1252,12 @@ describe('Claude Code ↔ Plannotator Inbox (real Inbox, real processes)', () =>
     await Bun.sleep(4_000)
     expect(await delivery()).toBeNull()
     const resumed = await open(w, 'session-esc-left')
-    resumed.host.messages = async () => (saved ? session.host.appended.map((text) => ({ role: 'user' as const, text })) : [])
+    resumed.host.requestTexts = async () => (saved ? session.host.appended : [])
     await waitFor('Delivered', delivery, 30_000)
     resumed.endTurn()
     await Bun.sleep(3_000)
     expect(resumed.turns.filter((turn) => turn.text.includes('Fail the job and alert.'))).toHaveLength(saved ? 0 : 1)
+    expect(resumed.host.submits.filter((text) => text === inboxSentNowFollowUpText({ id: replyId, subject: null, type: 'reply' }))).toHaveLength(saved ? 1 : 0)
     expect(session.host.submits.filter((text) => text.includes('Fail the job and alert.'))).toEqual([])
   }, 120_000)
 
