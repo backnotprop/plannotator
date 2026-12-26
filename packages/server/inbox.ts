@@ -1323,6 +1323,7 @@ const ERROR_STATUS: Record<string, number> = {
   annotation_not_allowed: 422,
   annotation_not_found: 404,
   annotation_closed: 409,
+  annotation_changed: 409,
   // A comment on a guided review's diff, on a message that carries none.
   guide_not_found: 404,
   // A verdict on a review while the person has Code review off (Settings → Capabilities).
@@ -6762,6 +6763,10 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
       const posted = typeof body.text === "string" && !!turn?.turnItem && postTurnWords({ store, onChange: () => {} }, { item: turn.turnItem, since: turn.turnAt ?? 0, author: { host, session }, text: body.text }, (line) => process.stderr.write(`${line}\n`));
       return json({ ok: true, posted });
     }
+    if (body.type === "given_back") {
+      store.handover.letGo(session);
+      return json({ ok: true });
+    }
     // An item this session took for a session its conversation continues is recorded for that one, the session
     // the thread knows (`continues`, inbox-continuations.ts).
     // The acknowledgement names those ids again (`continues`), so it lands even after the stand-in changed.
@@ -7472,6 +7477,8 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
   interface Deliveries { labels: boolean; sessions: boolean; agents: boolean; moved: InboxMoved | null }
   const deliveryListeners = new Set<(change: { all: Deliveries | null; own: Deliveries | null; far: Deliveries | null; lines: boolean }, watched: string | null) => void>();
   let lastLaunchLines = new Set<string>();
+  /** Threads read with a run line no frame has told: the next frame names them, even if the line is back to the told one by then. */
+  const readAhead = new Set<string>();
   let deliveriesOwed: { own: Deliveries | null; far: Deliveries | null; lines: boolean; watched: string | null } | null = null;
   let deliveriesTimer: ReturnType<typeof setTimeout> | null = null;
   let deliveriesSentAt = -Infinity;
@@ -7507,7 +7514,8 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
       deliveriesSentAt = performance.now();
       askRecheck();
       const lines = launch.lines();
-      const runs = [...new Set(lines.flatMap(({ thread_id, line }) => (lastLaunchLines.has(line) ? [] : [thread_id])))];
+      const runs = [...new Set(lines.flatMap(({ thread_id, line }) => (lastLaunchLines.has(line) && !readAhead.has(thread_id) ? [] : [thread_id])))];
+      readAhead.clear();
       lastLaunchLines = new Set(lines.map(({ line }) => line));
       const here: Deliveries = { labels: false, sessions: false, agents: false, ...moved.own, moved: { runs, steps: stepsRoute.presenceMoved() } };
       // A linked computer's move can change this Inbox's own threads (an agent there works in one): then it is told of that.
@@ -10207,6 +10215,10 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
     // `attach_command` (with `run`): the host's attach command, there while the agent rests too.
     // An own start's thread (inbox-own-start.ts) has its line from there: no launch record of the engine's.
     const run = ownStarts.runOf(thread.thread_id) ?? (await launch.runOf(thread.thread_id, true));
+    if (run !== undefined && launch.lines(thread.thread_id).some(({ line }) => !lastLaunchLines.has(line))) {
+      readAhead.add(thread.thread_id);
+      lastDeliverySignature = "";
+    }
     if (run?.state === "waiting_limit") run.waiting_agents = launch.limitCount(run.agent);
     // Its session works in other open threads too: no working line here (inbox-shared-session.ts).
     else if (run?.state === "working" && quietNow(thread.thread_id)) run.quiet = true;

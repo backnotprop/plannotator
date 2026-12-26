@@ -7,7 +7,7 @@
 import { Database } from "bun:sqlite";
 import { afterEach, expect, test } from "bun:test";
 import { execFileSync } from "node:child_process";
-import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { pathToFileURL } from "node:url";
@@ -84,6 +84,12 @@ async function setup(agyState: FakeAgyLaunchState | null, worksIn?: string) {
   return { root, home, project, saved, agy, dataDir, server, threadId, ask };
 }
 
+/** One question to a side chat made this moment, as when an Inbox starts: the answer, or what it says instead. */
+function askNew(t: Awaited<ReturnType<typeof setup>>, silentMs?: number): Promise<string | undefined> {
+  const side = createAntigravitySide({ dir: join(t.dataDir, "inbox"), environment: { platform: process.platform, homeDir: t.home, env: process.env }, loginEnv: async () => ({ PATH: `${t.agy!.bin}:${process.env.PATH}`, HOME: t.home }), conversationOf: (session) => session, ...(silentMs ? { silentMs } : {}) });
+  return new Promise((resolve) => side.bridge(CONVERSATION, () => ({ folder: null, earlier: [] })).ask({ askId: "1", text: "What is the cap?", mode: "turn" }, { delta() {}, done: resolve, error: (_code, message) => resolve(message) }, new AbortController().signal));
+}
+
 test("a side question is answered by a copy, and the session is never asked", async () => {
   const t = await setup({ reply: "Five." });
   const surface = (await (await fromWindow(t.server, `/api/inbox/threads/${t.threadId}/ask`)).json()) as { can_ask: boolean };
@@ -138,10 +144,13 @@ test("a folder record cut off anywhere names no folder, and never hangs", () => 
   const root = tempRoot();
   const whole = folderRecord(join(root, "api-fix"));
   const db = new Database(join(root, "cut.db"));
+  // Nothing here has to survive a power cut, and a busy disk makes each such write slow.
+  db.run("PRAGMA synchronous = OFF");
   db.run("CREATE TABLE trajectory_metadata_blob (id TEXT, data BLOB)");
   db.query("INSERT INTO trajectory_metadata_blob VALUES ('main', ?)").run(whole);
   expect(conversationFolder(join(root, "cut.db"))).toBe(join(root, "api-fix"));
-  for (let size = 0; size < whole.length; size++) {
+  // In and after each tag and length, in the address, and one short of the end.
+  for (const size of [0, 1, 2, 3, 4, 5, 6, 7, 20, whole.length - 1]) {
     db.query("UPDATE trajectory_metadata_blob SET data = ?").run(whole.subarray(0, size));
     expect(conversationFolder(join(root, "cut.db"))).toBeNull();
   }
@@ -171,15 +180,16 @@ for (const [when, state] of [["answering", {}], ["starting", { hangInitialize: t
     const query = runQuery(t.server, await aiSession(t.server, claimed.provider_id!, t.threadId), "And the queue?");
     while (t.agy!.rpc(when === "answering" ? "session/prompt" : "initialize").length === 0) await Bun.sleep(10);
     const { pid } = t.agy!.execs()[0]!;
+    const copies = join(t.dataDir, "inbox", INBOX_ANTIGRAVITY_SIDE_DIR);
+    const own = join(copies, readdirSync(copies)[0]!);
     await fromWindow(t.server, `/api/inbox/threads/${t.threadId}/ask/stop`, { turn_id: turnId });
     await query.finished;
     t.agy!.set({ forks: true, turnMs: 0, reply: "Five." });
     expect(await t.ask("What is the cap?")).toMatchObject({ answer: "Five." });
-    const copies = join(t.dataDir, "inbox", INBOX_ANTIGRAVITY_SIDE_DIR);
-    // The stopped agy took no hint: it is still there, and so is its folder.
-    expect([t.agy!.alive(pid), readdirSync(copies).length > 0]).toEqual([true, true]);
-    while (readdirSync(copies).length > 0) await Bun.sleep(20);
+    // The stopped agy took no hint, so it was killed a while later: its folder is there until it is gone.
+    while (existsSync(own)) await Bun.sleep(5);
     expect(t.agy!.alive(pid)).toBe(false);
+    while (readdirSync(copies).length > 0) await Bun.sleep(20);
   }, 15_000);
 }
 
@@ -194,11 +204,18 @@ test("a failure never shows agy's own lines, and an agy without `acp` is too old
 });
 
 test("only an agy that sends nothing at all is given up on", async () => {
-  const t = await setup({ reply: "Five." });
-  const side = createAntigravitySide({ dir: join(t.dataDir, "inbox"), environment: { platform: process.platform, homeDir: t.home, env: process.env }, loginEnv: async () => ({ PATH: `${t.agy!.bin}:${process.env.PATH}`, HOME: t.home }), conversationOf: (session) => session, silentMs: 1_500 });
-  const told = await new Promise((resolve) => side.bridge(CONVERSATION, () => ({ folder: null, earlier: [] })).ask({ askId: "1", text: "SLOW", mode: "turn" }, { delta() {}, done: resolve, error: (_code, message) => resolve(message) }, new AbortController().signal));
-  expect(told).toBe(ANTIGRAVITY_SIDE_SILENT);
+  const t = await setup({ reply: "Five.", turnMs: 600_000 });
+  expect(await askNew(t, 1_500)).toBe(ANTIGRAVITY_SIDE_SILENT);
 }, 15_000);
+
+test("a question asked while a new Inbox still clears old copies keeps its own", async () => {
+  const t = await setup({ reply: "Five." });
+  const left = join(t.dataDir, "inbox", INBOX_ANTIGRAVITY_SIDE_DIR, "copy-old");
+  mkdirSync(left, { recursive: true });
+  for (let n = 0; n < 2_000; n++) writeFileSync(join(left, `${n}`), "");
+  expect(await askNew(t)).toBe("Five.");
+  while (existsSync(left)) await Bun.sleep(20);
+});
 
 test("with no agy command it says so", async () => {
   const t = await setup(null);

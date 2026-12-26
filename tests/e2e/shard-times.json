@@ -142,7 +142,7 @@
   "inbox-feedback-search-phone-webkit.spec.ts": 14,
   "inbox-feedback-search.spec.ts": 23,
   "inbox-field-voice.spec.ts": 31,
-  "inbox-file-comment-kept.spec.ts": 1500,
+  "inbox-file-comment-kept.spec.ts": 1900,
   "inbox-filter-by-typing.spec.ts": 8,
   "inbox-filter-section-fields.spec.ts": 8,
   "inbox-first-paint.spec.ts": 45,

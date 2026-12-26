@@ -1,5 +1,6 @@
 import json
 import os
+import queue
 import stat
 import sys
 import tempfile
@@ -279,8 +280,9 @@ class PluginTest(unittest.TestCase):
         hermes.session_surface = hermes.session_cwd = None
         sessions = {}
 
-        class Typed:
+        class Typed(queue.Queue):
             def put(self, text):
+                super().put(text)
                 hermes.injected.append((cli.agent.session_id, text, cli._agent_running))
                 hermes.injected_event.set()
 
@@ -352,6 +354,50 @@ class PluginTest(unittest.TestCase):
             self.assertTrue(until(lambda: any(r.get("type") == "delivered" for r in requests(self.log))))
             self.assertEqual(len(hermes.injected), 1)
 
+    def test_an_answer_never_waits_behind_a_command_that_moves_the_window(self):
+        with mock.patch("os.isatty", return_value=True):
+            hermes, cli = self.window()
+            self.ask(hermes, "20260924_1", ends=False)
+            queue.Queue.put(cli._pending_input, "/new")
+            hermes.fire("on_session_end", session_id="20260924_1", completed=True, platform="cli")
+            later = lambda: [r["why"] for r in requests(self.log) if r.get("type") == "failed" and r.get("later")]
+            self.assertTrue(until(lambda: len(later()) == 1))
+            plugin = hermes.tools["plannotator_inbox"]["handler"].__self__
+            NotNow = sys.modules["plannotator_under_test.hermes"].NotNow
+            cli._pending_input.get()
+            cli._slash_confirm_state = {"choices": []}
+            with self.assertRaises(NotNow):
+                plugin.put_in("20260924_1", "while /new asks for its confirmation")
+            cli._slash_confirm_state = None
+            hermes.fire("on_session_finalize", session_id="20260924_1")
+            with self.assertRaises(NotNow):
+                plugin.put_in("20260924_1", "while /new changes the conversation")
+            self.assertEqual(hermes.injected, [])
+            self.ask(hermes, "20260924_1", ends=False)
+            self.assertTrue(plugin.put_in("20260924_1", "back with /resume"))
+
+    def test_an_app_that_cannot_hand_a_reply_out_again_gets_it_queued_unless_the_window_moved(self):
+        with mock.patch("os.isatty", return_value=True), mock.patch.dict(os.environ, {"FAKE_BEFORE_LATER": "1"}):
+            hermes, cli = self.window()
+            self.ask(hermes, "20260924_1", ends=False)
+            cli._slash_confirm_state = {"choices": []}
+            hermes.fire("on_session_end", session_id="20260924_1", completed=True, platform="cli")
+            self.assertTrue(until(lambda: any(r.get("type") == "delivered" for r in requests(self.log))))
+            self.assertEqual(len(hermes.injected), 1)
+            hermes.fire("on_session_finalize", session_id="20260924_1")
+            with self.assertRaises(sys.modules["plannotator_under_test.hermes"].NotNow):
+                hermes.tools["plannotator_inbox"]["handler"].__self__.put_in("20260924_1", "after an approved /new")
+            self.assertEqual(len(hermes.injected), 1)
+
+    def test_a_sub_agent_does_not_speak_for_its_parent(self):
+        hermes = self.start()
+        hermes.in_delegated_child = lambda: True
+        with hermes.turn("ses_tui", "tui", cwd=str(self.dir)):
+            self.assertIn("error", json.loads(hermes.call_tool("plannotator_inbox", {"action": "send_message", "body": "From a sub-agent"})))
+            self.assertEqual(self.calls(), [])
+            hermes.in_delegated_child = lambda: False
+            self.assertIn("signed", json.loads(hermes.call_tool("plannotator_inbox", {"action": "send_message", "body": "Ship it?"})))
+
     def test_a_reload_whose_register_fails_leaves_no_connection_behind(self):
         hermes = self.start()
         link = hermes.tools["plannotator_inbox"]["handler"].__self__.link
@@ -377,7 +423,8 @@ class PluginTest(unittest.TestCase):
             self.ask(hermes, "20260924_2", ends=False)
             plugin = hermes.tools["plannotator_inbox"]["handler"].__self__
             cli.agent.session_id = "20251111_other"
-            self.assertFalse(plugin.put_in("20260924_1", "An answer for the first conversation"))
+            with self.assertRaises(sys.modules["plannotator_under_test.hermes"].NotNow):
+                plugin.put_in("20260924_1", "An answer for the first conversation")
             self.assertEqual(len(hermes.injected), 1)
             self.assertTrue(until(lambda: [r["session"] for r in self.ends()] == ["20260924_1"]))
 

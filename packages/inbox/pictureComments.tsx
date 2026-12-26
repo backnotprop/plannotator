@@ -140,7 +140,7 @@ export function usePictureComments(files: readonly PictureFile[]): LightboxRegio
         ...(moment.attachments ? { images: moment.attachments } : {}),
         ...(moment.quick ? { isQuickLabel: true } : {}),
       },
-      false,
+      null,
       async () => {
         const start = async () => {
           const first = await moment.frame;
@@ -167,7 +167,7 @@ export function usePictureComments(files: readonly PictureFile[]): LightboxRegio
     const record = records.find((r) => r.id === id);
     if (!record) return;
     clearLines();
-    saveComment({ thread: threadId, attachment: record.attachment_id, version: record.version, path: record.path, message: record.message_id }, { ...annotationOf(record), ...updates }, true);
+    saveComment({ thread: threadId, attachment: record.attachment_id, version: record.version, path: record.path, message: record.message_id }, { ...annotationOf(record), ...updates }, record.updated_at);
   };
 
   const remove = async (id: string) => {
