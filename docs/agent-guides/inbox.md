@@ -15,6 +15,7 @@ The Inbox details are split by topic. Read the foundation guide for command, ser
 - [`inbox-super-threads.md`](inbox-super-threads.md) — Super Threads: event-driven threads from external sources (Step 1: GitHub, every event, no AI; experimental switch `super`, off by default); shared clock, per-thread sidecar ledger, 2s/10s pacer firewall, and `/api/inbox/super*` routes.
 - [`inbox-files-and-guides.md`](inbox-files-and-guides.md) — attachments, annotations, images, and guided reviews.
 - [`inbox-notifications-and-agents.md`](inbox-notifications-and-agents.md) — search, event streams, notifications, Board, and agent connections.
+- [`inbox-hooks.md`](inbox-hooks.md) — Inbox hooks: a command or URL the person names in `~/.plannotator/hooks.json`, run on thread, message, answer, action, archive and session events; the event's shape, signing, retries, linked machines.
 - [`inbox-phones-and-security.md`](inbox-phones-and-security.md) — phone pairing and surface, security boundaries, and proofs.
 - [`inbox-cloudflare-access.md`](inbox-cloudflare-access.md) — reach through the person's own Cloudflare Tunnel and Access: the door's checks, session routing, setup and teardown.
 - [`inbox-ship.md`](inbox-ship.md) — Ship in Reviews: a pull request handed to an agent until it is merged; the menu and agent picker, the watch and its notes, the `thread_pulls` `ship` log, ship mode on the row ("Glint"), the ship log and Stop, linked machines.

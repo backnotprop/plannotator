@@ -327,6 +327,7 @@ import { claudeTranscriptFile, codexRolloutFile, createCloudMoves } from "./inbo
 import { createInboxAccountRoutes } from "./inbox-account-routes";
 import { createPlannotatorAccount, type PlannotatorAccount } from "./plannotator-account";
 import { computerName as thisComputerName } from "./computer-name";
+import { createInboxHooks } from "./inbox-hooks";
 import { resolveBrowserIntent } from "@plannotator/shared/browser-intent";
 import { isRemoteSessionEnv } from "@plannotator/shared/remote-session";
 import { approveHeadNow, mergePull } from "@plannotator/shared/inbox-pull-merge";
@@ -9869,6 +9870,14 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
   let cfAccess: InboxCfAccess | null = null;
   let cfRoutes: ReturnType<typeof createCfAccessRoutes> | null = null;
   const fromCfDoor = new WeakSet<Request>();
+  // Inbox hooks (inbox-hooks.ts): this machine's threads' events to the commands and URLs in hooks.json.
+  const inboxHooks = createInboxHooks({
+    store,
+    dataDir,
+    machine: () => ({ id: machines?.selfId ?? null, name: thisComputerName() }),
+    threadUrl: (threadId) => threadPageUrl(threadId),
+    presentSessions: () => live.presentSessions(),
+  });
   /**
    * Where the person wrote a message, told from this request (inbox-sent-from.ts): `here` for this computer's own
    * window (its marks are in `body`, `isWindowRequest`), null when not known (a program's call, among others).
@@ -14110,6 +14119,7 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
     ownStarts.close();
     unsubscribeCoordinatorGhost();
     unsubscribeConnectPill();
+    inboxHooks.stop();
     // Every `:::run` still running stops with the Inbox: no command outlives it.
     runRoutes.stop();
     combine.close();

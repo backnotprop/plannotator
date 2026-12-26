@@ -343,7 +343,12 @@ import { inboxDontAskParagraph, withDontAskAnswer, withDontAskSent } from "./don
 /** The local person, the only picker on a local Inbox. */
 export const INBOX_PERSON: InboxPicker = { id: "person", name: null };
 
-export type InboxListener = (line: InboxLine) => void;
+/**
+ * Told of every line, after it is applied. `previous`: for a question line, its record as it was before this line
+ * (absent for its first line, and for every other kind), so a listener can tell what the line changed (a pick sent,
+ * an action item marked) without keeping its own copy of every question.
+ */
+export type InboxListener = (line: InboxLine, previous?: InboxQuestionRecord) => void;
 
 export interface InboxSendInput {
   project_id: string;
@@ -7896,10 +7901,11 @@ export class InboxStore {
   }
 
   private applyAndTell(line: InboxLine, place?: InboxLinePlace): void {
+    const previous = line.kind === "question" && this.listeners.size > 0 ? this.questions.get(line.id) : undefined;
     this.apply(line, place);
     for (const listener of this.listeners) {
       try {
-        listener(line);
+        listener(line, previous);
       } catch {
         // A subscriber's failure never undoes a write or blocks the others.
       }
