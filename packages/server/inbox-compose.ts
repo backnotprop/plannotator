@@ -479,7 +479,7 @@ export function createInboxCompose(options: {
       message,
       target,
       waitsOn,
-      targetLive: !!waitsOn && !stuck && there.askerLive(waitsOn),
+      targetLive: !!waitsOn && !stuck && (there.askerLive(waitsOn) || live.heldInTurn(waitsOn, messageId)),
       askerEnded: stuck || replacesEndedAsker(asked, there),
       tookOver: takesOver(store, message.thread_id, asked, waitsOn, there),
     };

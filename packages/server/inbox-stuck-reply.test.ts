@@ -247,7 +247,7 @@ describe("a reply its session's wake took and never delivered", () => {
     const held = w.sendTo(CC, "cc-stopped");
     const inTurn = w.modClaim(held.id, "ses-cc", { by: "instance-3", alive: "1", in_turn: `${process.pid}\n5 more` });
     expect(await w.reading(held, "ses-cc")).toEqual({ row: false, thread: false });
-    expect(await w.move(held.id, PI_B)).not.toBe("ok");
+    expect(await w.move(held.id, PI_B)).toBe("session_still_live");
     for (const left of [`${spawnSync("true").pid}\n`, "0\n"]) {
       writeFileSync(join(inTurn, "in_turn"), left);
       expect(await w.reading(held, "ses-cc")).toEqual({ row: true, thread: true });
