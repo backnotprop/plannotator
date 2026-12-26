@@ -724,7 +724,7 @@ export async function get<T>(path: string, signal?: AbortSignal, arriving?: (res
   if (machine && (await localInstead(response))) return get<T>(localRoute(path), signal, arriving);
   const answer = await readJson<T>(arriving ? await arriving(response) : response);
   // A cold read names its owner in this Inbox's header. Learn its ids before threadModelOf can claim them here.
-  const owner = machine ?? (path.endsWith('?machines=1') ? response.headers.get('X-Plannotator-Thread-Owner') : null);
+  const owner = machine ?? (new URLSearchParams(path.split('?')[1] ?? '').get('machines') === '1' ? response.headers.get('X-Plannotator-Thread-Owner') : null);
   if (owner) rememberMachine(idsIn(answer), owner);
   return answer;
 }

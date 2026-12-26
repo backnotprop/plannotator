@@ -396,6 +396,25 @@ describe("thread ids: a linked machine never takes over this machine's", () => {
     expect(isKnownLocal(LOCAL)).toBe(true);
   });
 
+  test("a chat opened cold, with or without only its newest messages, belongs to the machine that owns it: a linked one's stays there, this one's stays here", async () => {
+    for (const options of [undefined, { newest: 24 } as const]) {
+      for (const [thread, owner] of [[REMOTE, MAC], [LOCAL, null]] as const) {
+        resetMachineRoutes();
+        const message = `msg_01K${thread === REMOTE ? 'REMOTE' : 'LOCAL0'}000000000000000009`;
+        const asked = await withFetch(() => {
+          const response = json({ thread: { thread_id: thread, messages: [{ id: message, body: 'Ready' }] }, cursor: 1 });
+          if (owner) response.headers.set('X-Plannotator-Thread-Owner', owner);
+          return response;
+        }, () => inboxApi.thread(thread, undefined, undefined, options));
+        const label = `${owner ? 'linked' : 'own'} ${options ? 'newest=24' : 'whole'}`;
+        expect(asked, label).toEqual([`/api/inbox/threads/${thread}?machines=1${options ? '&newest=24' : ''}`]);
+        expect(machineOf(thread), label).toBe(owner);
+        expect(machineOf(message), label).toBe(owner);
+        expect(isKnownLocal(message), label).toBe(!owner);
+      }
+    }
+  });
+
   test('a linked chat and its workers still open there when their agents arrive outside the sidebar group', async () => {
     const archived = 'msg_01KARCHIVED00000000000001';
     const held = 'msg_01KHELD000000000000000001';
