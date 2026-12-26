@@ -6721,6 +6721,28 @@
             }
           ]
         },
+        "t3_queued": {
+          "anyOf": [
+            {
+              "type": "boolean",
+              "const": true
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "t3_removed": {
+          "anyOf": [
+            {
+              "type": "boolean",
+              "const": true
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
         "deliver_now_at": {
           "anyOf": [
             {
@@ -9120,6 +9142,10 @@
           ],
           "x-open": true
         },
+        "t3_queued": {
+          "type": "boolean",
+          "const": true
+        },
         "may_have_gone": {
           "type": "boolean"
         }
@@ -10691,6 +10717,28 @@
           "anyOf": [
             {
               "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "t3_queued": {
+          "anyOf": [
+            {
+              "type": "boolean",
+              "const": true
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "t3_removed": {
+          "anyOf": [
+            {
+              "type": "boolean",
+              "const": true
             },
             {
               "type": "null"
