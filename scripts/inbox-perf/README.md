@@ -204,6 +204,7 @@ Measured 2026-12-25 with real T3 Code 0.1.18, Codex (gpt-6-luna, low) and Claude
 - The fix changes what the window says, not when the agent reads.
 - What is done with a held reply in T3's own queue (one run each): removed, it stops waiting, can be taken back and is never said to be delivered; edited, it waits until its turn (read 40.5, says Delivered 40.9); T3's Send now puts it in the running turn (read 2.8, says Delivered 3.3).
 - While a reply waits, the Inbox looks at T3's state once a second: median 7.3 ms, longest 10.8 ms, on a thread of 5,000 messages of 8 kB (a rented Linux machine).
+- What T3 on a computer no longer linked held is looked for at every start: 1.2 ms the first time, 0.13 ms after, with 1,456 messages waiting in a history of 48,000 (`lopsided`); 0.3 and 0.03 ms with 605 waiting in 60,000 (`huge`). Nothing is written when nothing is dropped. (A rented Linux machine.)
 - Claude Code in T3, unchanged by it: read 30.5 to 30.9 mid-turn (3 runs), 36.2 and 37.2 inside a 40 s command, 0.03 when idle. It says Delivered when it is read.
 - The same message typed in T3 joins the running turn: Codex answered in 1.1 and 2.8, Claude in 1.7 and 2.0; the sleeping Codex read it in 0.02 to 0.03 (4 runs). `codex queue` did not wake it in 30 s (3 runs).
 

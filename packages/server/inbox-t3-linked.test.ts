@@ -274,6 +274,8 @@ test("T3 runs on both, closed on the agent's computer: this computer's T3 never 
     const seen = (await getJson(here, `/api/inbox/threads/${here.other}`)).cursor as number;
     const sent = (await (await fromWindow(here, `/api/inbox/messages/${asked.id}/reply`, { idempotency_key: crypto.randomUUID(), seen_through_seq: seen, words })).json()) as Json;
     await waitFor("T3 is closed there", () => here.server.store.message(sent.reply.id)?.t3_wait === "closed");
+    // Long enough for this computer's own T3 to have been tried, had it been.
+    await Bun.sleep(4_000);
     expect(turnsWith(here, words)).toBe(0);
     const back = await fromWindow(here, `/api/inbox/messages/${sent.reply.id}/take-back`, {});
     expect(back.status, await back.clone().text()).toBe(200);
