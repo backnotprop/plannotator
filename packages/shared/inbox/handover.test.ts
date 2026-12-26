@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, test } from "bun:test";
-import { mkdirSync, mkdtempSync, rmSync } from "node:fs";
+import { mkdirSync, mkdtempSync, rmSync, rmdirSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { InboxAuthor } from "@plannotator/core/inbox-types";
@@ -91,6 +91,13 @@ describe("take back and the one hand-over step", () => {
     expect(refusal(a.id)?.by).toBe("handing");
     store.handover.letGo("ses_a", "two");
     expect(refusal(a.id)).toBeNull();
+    // Two asks while one has it claimed: one gives it back, and two still goes for it.
+    const claim = join(store.dir, "claims", inboxClaimName(a.id, "ses_a"));
+    mkdirSync(claim, { recursive: true });
+    store.handover.asked([a], "ses_a", "two");
+    rmdirSync(claim);
+    store.handover.letGo("ses_a", "one");
+    expect(refusal(a.id)?.by).toBe("handing");
   });
 
   test("a wake's hand holds it until it gives it back, and never hands what was taken back", () => {

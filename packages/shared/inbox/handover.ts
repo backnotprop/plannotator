@@ -46,10 +46,11 @@ export function createInboxHandover(store: InboxHandoverStore, now: () => number
   };
   // On disk, so a restart of the Inbox still knows it: the wakes' own claims too.
   const claimed = (id: string, session: string) => inboxClaimDirs(store.dir, id, session).some((dir) => existsSync(dir)) || inboxWakeClaimed(store.dir, id, session);
-  const taken = (id: string, session: string) => {
+  const delivered = (id: string, session: string) => {
     const message = store.message(id);
-    return !message || !!message.delivery || !!message.tags?.some((t) => t.session === session && t.delivery) || claimed(id, session);
+    return !message || !!message.delivery || !!message.tags?.some((t) => t.session === session && t.delivery);
   };
+  const taken = (id: string, session: string) => delivered(id, session) || claimed(id, session);
   const live = (id: string, hand: Hand) => {
     if (hand.until === null) return true;
     if (now() >= hand.until) return false;
@@ -78,7 +79,8 @@ export function createInboxHandover(store: InboxHandoverStore, now: () => number
       const open = items.filter((item) => !item.taken_back_at && !taken(item.id, session));
       const batch = new Set(open.map((item) => item.id));
       const until = now() + INBOX_ASK_HOLD_MS;
-      for (const item of open) record(item.id, { session, way: "ask", by, until, batch });
+      // One another connection has claimed too: it may give it back while this one still goes for it.
+      for (const item of items) if (!item.taken_back_at && !delivered(item.id, session)) record(item.id, { session, way: "ask", by, until, batch });
       for (const item of open) store.messageHeld(item.id);
     },
     giveBack(messageId, session) {
