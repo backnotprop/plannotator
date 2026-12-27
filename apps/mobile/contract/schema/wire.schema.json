@@ -3158,6 +3158,9 @@
             "machine_name": {
               "type": "string"
             },
+            "machine_project": {
+              "type": "string"
+            },
             "subagent": {
               "type": "object",
               "properties": {
@@ -10752,6 +10755,9 @@
           "type": "boolean"
         },
         "machine": {
+          "type": "string"
+        },
+        "machine_project": {
           "type": "string"
         },
         "cloud_wake": {

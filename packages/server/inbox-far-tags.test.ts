@@ -162,9 +162,9 @@ describe("the tag, recorded on the thread's computer", () => {
     const local = (value: unknown) => (value as { session: string }[]).map((t) => ({ host: "pi", session: t.session, wakes: true }));
     const tags = far.targets([{ session: FAR, host: "claude-code", label: "Claude Code (Laptop)", machine: LAPTOP }, { session: "ses_pi" }], local);
     expect(tags.map((t) => t.session)).toEqual([FAR, "ses_pi"]);
-    expect(tags[0]).toEqual({ host: "claude-code", session: FAR, label: "Claude Code (Laptop)", wakes: true, machine: LAPTOP });
+    expect(tags[0]).toEqual({ host: "claude-code", session: FAR, label: "Claude Code (Laptop)", wakes: true, machine: LAPTOP, machine_project: "web" });
     const reply = store.sendReply(asked.id, { idempotency_key: "k1", words: "@Claude Code (Laptop) check the order", tags: [tags[0]!] }).reply;
-    expect(store.message(reply.id)!.tags).toEqual([expect.objectContaining({ session: FAR, machine: LAPTOP, wakes: true })]);
+    expect(store.message(reply.id)!.tags).toEqual([expect.objectContaining({ session: FAR, machine: LAPTOP, machine_project: "web", wakes: true })]);
     expect(store.farSessions(asked.thread_id).get(FAR)).toEqual({ machine: LAPTOP, host: "claude-code" });
   });
 
@@ -380,6 +380,13 @@ describe("the tagged agent's answer, written on the thread's computer", () => {
     expect(sentAs.at(-1)!.assistant).toBeUndefined();
     await send("cloud.0123456789ab", "cloud", "d3");
     expect(sentAs.at(-1)!.assistant).toBeUndefined();
+  });
+
+  test("an agent's message keeps the project it works in there, also before that computer's agents were read here", async () => {
+    const laptop = peer(LAPTOP, agentsAnswer([laptopAgent]));
+    const { far, asked, sentAs } = studio([laptop.link]);
+    await far.agentReply(LAPTOP, { session: FAR, args: { body: "Seen it.", idempotency_key: "p1", reply_to: asked.id } });
+    expect(sentAs.at(-1)).toMatchObject({ session: FAR, machine_project: "web" });
   });
 
   test("any session of the sending computer writes, tagged or not; never as this computer's own or another computer's; a reply to it is sent there", async () => {

@@ -27,7 +27,7 @@ const texts = list<string>(text);
 const some = always(texts, []);
 
 const agent = record<Agent>({
-  kind: always(text, 'agent'), host: words, session: words, name: words, machine: text, machine_name: text,
+  kind: always(text, 'agent'), host: words, session: words, name: words, machine: text, machine_name: text, machine_project: text,
   subagent: record<NonNullable<Agent['subagent']>>({ id: needed(text), name: line }),
 });
 const author: Read<InboxAuthor> = (value) => (object(value)?.kind === 'person' ? (value as InboxAuthor) : agent(value));
@@ -229,7 +229,7 @@ const messageFields = record<InboxMessageWire>({
   })),
   tags: list(record<Tag>({
     host: words, session: needed(text), name: orNull(text), label: orNull(text), wakes: always(flag, false), delivery: orNull(delivery), deliver_now_at: orNull(text), deliver_now_by: orNull(text), wait_started_at: orNull(text), read_at: orNull(text),
-    joined: flag, handed_away: flag, ended: flag, machine: text, cloud_wake: orNull(cloudWake), t3_queued: orNull(flag), t3_removed: orNull(flag),
+    joined: flag, handed_away: flag, ended: flag, machine: text, machine_project: text, cloud_wake: orNull(cloudWake), t3_queued: orNull(flag), t3_removed: orNull(flag),
   })),
   handoff: orNull(record<Message<'handoff'>>({
     from: nullable(record<Of<Message<'handoff'>, 'from'>>({ host: words, session: needed(text) })), as: record<Of<Message<'handoff'>, 'as'>>({ host: words, session: needed(text) }), label: orNull(text), at: time, settled_at: orNull(text), undone_at: orNull(text),

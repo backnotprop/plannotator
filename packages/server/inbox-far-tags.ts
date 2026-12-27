@@ -84,6 +84,8 @@ export interface FarTagsDeps {
 export interface FarReplyInput {
   machine: string;
   machine_name: string | null;
+  /** The project it works in there, by name; null: its computer did not say. */
+  machine_project: string | null;
   session: string;
   host: string | null;
   name: string | null;
@@ -201,6 +203,14 @@ export function createInboxFarTags(deps: FarTagsDeps) {
     return run;
   };
 
+  /** The project `session` works in on `machine`, by name: as last read, else read now. */
+  const projectThere = async (machine: string, session: string): Promise<string | null> => {
+    const known = () => agents.get(machine)?.rows.find((row) => row.session === session);
+    const peer = known() ? undefined : deps.peers().find((p) => p.id === machine && takes(p));
+    if (peer) await Promise.race([readAgents(peer), Bun.sleep(FAR_AGENTS_WAIT_MS)]);
+    return known()?.project?.name ?? null;
+  };
+
   /** Every linked computer's agents for the `@` list of `threadId` here. */
   const rows = async (threadId: string, owner: string | null, writers: ReadonlySet<string>): Promise<InboxTaggableSession[]> => {
     const peers = deps.peers().filter(takes);
@@ -295,7 +305,7 @@ export function createInboxFarTags(deps: FarTagsDeps) {
         old.push(row.session);
         continue;
       }
-      far.push({ host: row.host, session: row.session, ...label, wakes: true, machine });
+      far.push({ host: row.host, session: row.session, ...label, wakes: true, machine, ...(row.project ? { machine_project: row.project.name } : {}) });
     }
     if (old.length > 0) {
       throw new InboxError("tag_needs_update", "A session you tagged runs an older Plannotator that can't be tagged: nothing was sent. Update Plannotator where it runs, or remove the tag.", { sessions: old });
@@ -401,7 +411,8 @@ export function createInboxFarTags(deps: FarTagsDeps) {
     // Only from a paired cloud session of the assistant's kind: any other sender's claim is dropped, an ordinary send.
     const claimed = body.assistant && typeof body.assistant === "object" ? shortText((body.assistant as { name?: unknown }).name, 60) : null;
     const assistant = claimed && isInboxCloudSession(body.session) && sender === INBOX_CLOUD_HOSTS["chatgpt-dot"] ? claimed : null;
-    return deps.sendAs({ machine, machine_name: deps.nameOf(machine), session: body.session as string, host: sender, name: shortText(body.name, 80), args, ...(typeof body.wakes === "boolean" ? { wakes: body.wakes } : {}), ...(assistant ? { assistant: { name: assistant } } : {}) });
+    const project = await projectThere(machine, body.session as string);
+    return deps.sendAs({ machine, machine_name: deps.nameOf(machine), machine_project: project, session: body.session as string, host: sender, name: shortText(body.name, 80), args, ...(typeof body.wakes === "boolean" ? { wakes: body.wakes } : {}), ...(assistant ? { assistant: { name: assistant } } : {}) });
   };
 
   /** `POST far-delivered` from `machine`: its session took the wake of `reply_id`, that `message_id` is in its running turn, not read yet, or no longer (`handed`), that it will never deliver it, or will after all (`stuck`), what `message_id` waits on in T3 Code there (`t3_wait`), or the turn it asked `message_id` in ended (`turn_ended`). */
