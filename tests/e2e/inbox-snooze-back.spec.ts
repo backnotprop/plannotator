@@ -24,7 +24,7 @@
 
 import { chromium, devices, expect, test, webkit, type Browser, type BrowserContext, type Page } from './inbox-test';
 import { spawnSync } from 'node:child_process';
-import { existsSync, mkdirSync } from 'node:fs';
+import { existsSync, mkdirSync, writeFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import { SimAgent, scratchProject } from '../../scripts/inbox-sim';
 import { NO_BROWSER } from '../helpers/no-browser';
@@ -137,6 +137,10 @@ test.beforeAll(async ({ browser }: { browser: Browser }) => {
   mkdirSync(shots, { recursive: true });
   const root = inboxScratch('plannotator-inbox-snooze-back-e2e-');
   const dataDir = join(root, 'data');
+  // A release build shows the one-time list and voice dialogs once the list has five threads: over the rows this file clicks.
+  const shownAt = '2026-10-01T10:00:00.000Z';
+  mkdirSync(dataDir, { recursive: true });
+  writeFileSync(join(dataDir, 'config.json'), JSON.stringify({ inboxListIntro: { shownAt, version: 2 }, inboxVoiceIntro: { shownAt } }));
   const env: Record<string, string> = {
     PATH: process.env.PATH ?? '',
     HOME: root,
