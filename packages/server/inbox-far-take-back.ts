@@ -183,7 +183,8 @@ export function createFarTakeBack(deps: FarTakeBackDeps) {
   const underWay = (reply: string, machine: string): boolean => {
     const busy = running.get(reply);
     if (!busy) return false;
-    left.get(machine)?.add(store.message(reply)!.thread_id);
+    const thread = store.message(reply)?.thread_id;
+    if (thread) left.get(machine)?.add(thread);
     if (!waiting.has(machine)) {
       waiting.add(machine);
       void busy
@@ -256,6 +257,11 @@ export function createFarTakeBack(deps: FarTakeBackDeps) {
   const relinked = (machine: string): boolean => {
     const later = new Set<string>();
     left.set(machine, later);
+    orLater(`what waited for ${machine}`, () => passOver(machine, later));
+    return later.size === 0;
+  };
+
+  const passOver = (machine: string, later: ReadonlySet<string>): void => {
     withdrawAgain(machine);
     const asked = askedFor(machine);
     const together = deps.marks(machine)?.includes(WAKES_TOGETHER_MARK) === true;
@@ -286,7 +292,6 @@ export function createFarTakeBack(deps: FarTakeBackDeps) {
       }
     }
     for (const reply of asked) if (!underWay(reply, machine) && !later.has(store.message(reply)?.thread_id ?? "")) handAgain(reply, machine);
-    return later.size === 0;
   };
 
   return {

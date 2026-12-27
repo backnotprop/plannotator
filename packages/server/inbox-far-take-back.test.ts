@@ -824,6 +824,29 @@ for (const refused of [false, true]) {
   });
 }
 
+test("linked again while a reply of a thread deleted meanwhile is still being taken back: another thread left for later is still called again", async () => {
+  const w = ended(null, dropped);
+  const author: InboxAuthor = { kind: "agent", host: "pi", session: SESSION, name: null, machine: w.machine };
+  const question = w.store.sendMessage({ project_id: w.reply.project_id, author, body: "And this?", wakes: true }).message;
+  const gone = w.store.sendReply(question.id, { idempotency_key: "gone", words: "Never mind." }).reply;
+  w.put(`far-wake:${gone.id}:${SESSION}`, { reply_id: gone.id }, { ...dropped, left: true });
+  w.put(`far-wake:${gone.id}:${SESSION}:ask:1`, { reply_id: gone.id, ask: true }, { state: "sending", answer: null });
+  let answer!: (entry: OutboxEntry) => void;
+  const far = w.start(true, new Promise((done) => (answer = done)));
+  const newer = w.store.sendReply(w.reply.thread_id, { idempotency_key: "newer", words: "By name." }).reply;
+  w.put(`far-wake:${newer.id}:${SESSION}`, { reply_id: newer.id }, { ...dropped, left: true, settled_at: new Date().toISOString() });
+  const pressed = [gone, newer].map((one) => far.before(one).catch(() => {}));
+  w.store.deleteThread(question.id);
+  expect(w.store.message(gone.id)).toBeNull();
+  expect(far.relinked(w.machine)).toBe(false);
+  expect(far.waits(w.machine, w.reply.thread_id)).toBe(true);
+  answer(w.put(`far-wake:${newer.id}:${SESSION}:ask:1`, { reply_id: newer.id, ask: true }, { ...dropped, left: true, settled_at: new Date().toISOString() }));
+  await Promise.all(pressed);
+  await waitFor("called again", () => w.again.length > 0);
+  expect(far.relinked(w.machine)).toBe(true);
+  expect(w.sent.at(-1)).toMatchObject({ earlier: [w.wake] });
+});
+
 test("linked again: a reply on its way back that had left goes for 7 days only: that computer then forgets that its agent took it", () => {
   const days = (n: number) => new Date(Date.now() - n * 24 * 60 * 60_000).toISOString();
   const back = (more: Partial<OutboxEntry>, ask: Partial<OutboxEntry> = { answer: { kept: false } }) => {
