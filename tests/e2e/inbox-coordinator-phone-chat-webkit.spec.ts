@@ -140,18 +140,17 @@ for (const wide of [false, true]) test(`a thread of code messages (${wide ? 'com
   const by = { agent_session: `ses_latest_${wide}` };
   const thread = await say('The parts follow.', undefined, { ...by, subject: `Latest code ${wide}` });
   for (let i = 0; i < 5; i++) await say(`Part ${i}.\n\n${fence(i)}\n\nBetween them.\n\n${fence(i + 10)}`, undefined, { ...by, reply_to: thread });
+  // Read: a thread with something new opens at that instead.
+  const { serverSession } = (await (await fetch(`http://127.0.0.1:${port}/api/inbox/threads?archived=exclude`)).json()) as { serverSession: string };
+  const read = await fetch(`http://127.0.0.1:${port}/api/inbox/threads/${thread}/seen`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ serverSession }) });
+  expect(read.status).toBe(200);
   const { userAgent, deviceScaleFactor, isMobile, hasTouch } = devices['iPhone 15'];
   const context = await browser.newContext(wide ? { viewport: { width: 1440, height: 900 } } : { userAgent, deviceScaleFactor, isMobile, hasTouch, viewport: { width: 390, height: 664 } });
   try {
     const page = await context.newPage();
-    // Read once: a thread never read opens at its top.
-    for (const visit of [1, 2]) {
-      await page.goto('about:blank');
-      await page.goto(`${url}#thread=${thread}`);
-      await expect(page.locator('.ib-pbody pre code').last()).toBeAttached({ timeout: 60_000 });
-      await page.waitForTimeout(visit === 1 ? 1500 : 800);
-    }
-    await expect(page.locator('.ib-pbody [data-message-article][data-new]')).toHaveCount(0);
+    await page.goto(`${url}#thread=${thread}`);
+    await expect(page.locator('.ib-pbody pre code').last()).toBeAttached({ timeout: 60_000 });
+    await page.waitForTimeout(800);
     const place = await page.evaluate(() => {
       const b = document.querySelector<HTMLElement>('.ib-pbody')!, latest = [...b.querySelectorAll<HTMLElement>('[data-message-article]')].at(-1)!;
       return { top: Math.round(b.scrollTop), wanted: Math.min(b.scrollHeight - b.clientHeight, latest.offsetTop) };
