@@ -7734,7 +7734,7 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
     peers: () => machines?.peerLinks() ?? [],
     nameOf: (machine) => machines?.nameOf(machine) ?? null,
     holdWrite: (machine, route, body, thread, waitMs) => machines?.holdWrite(machine, route, body, thread, waitMs) ?? null,
-    heldWrite: (key) => machines?.heldWrite(key) ?? null,
+    heldWrite: (key) => machines?.heldWrite(key) ?? null, gone: { computer: computerGone, went: (reply, session) => wentThere(reply, session) !== null },
     commandFor: (reply, session, now) => replyCommandWorded(reply, now, session),
     sendAs: (input) => farSendMessage(mcpContext, input),
     arrived: (message) => coordinatorUnread.arrived(message),
