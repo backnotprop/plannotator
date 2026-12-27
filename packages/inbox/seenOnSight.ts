@@ -17,6 +17,7 @@
  */
 
 import { useEffect, useRef } from 'react';
+import { inboxSideNotesOf } from '@plannotator/core/inbox-folding';
 import type { InboxMessageWire } from '@plannotator/core/inbox-types';
 import { shownFeed } from './coordinator/floatingFoot';
 import { personLookSeq } from './folding';
@@ -91,7 +92,7 @@ export function samplePoints(lines: Span, article: { left: number; right: number
 }
 
 /**
- * The seq of the newest agent message in a thread the window read: what the
+ * The seq of the newest agent message or side note in a thread the window read: what the
  * look recorded for that read covers (`through_seq`). Null when the thread
  * carries no seqs (an older Inbox: the look then goes without the cap) or no
  * agent message.
@@ -100,20 +101,30 @@ export function latestAgentSeq(thread: { messages: readonly InboxMessageWire[] }
   if (thread.messages.some((m) => typeof m.seq !== 'number')) return null;
   let latest: number | null = null;
   for (const message of thread.messages) if (message.author.kind === 'agent') latest = Math.max(latest ?? 0, message.seq!);
+  for (const note of inboxSideNotesOf(thread.messages)) latest = Math.max(latest ?? 0, note.seq);
   return latest;
 }
 
+/** What arrived in the open thread: an agent's message, or a side note. */
+export interface Arrival {
+  id: string;
+  seq?: number;
+}
+
 /**
- * The agent messages that arrived after what the window's looks covered
- * (`through`), in thread order: those still to be seen on sight. The person's
+ * The agent messages and side notes that arrived after what the window's looks covered
+ * (`through`), in the order they came: those still to be seen on sight. The person's
  * own reply is a look at everything before it (the store's rule), so a
  * message they answered is not waiting to be seen. Null `through`: the
  * thread carries no seqs (an older Inbox), and nothing is tracked.
  */
-export function unseenArrivals(messages: readonly InboxMessageWire[], through: number | null): InboxMessageWire[] {
+export function unseenArrivals(messages: readonly InboxMessageWire[], through: number | null): Arrival[] {
   if (through === null) return [];
   const floor = Math.max(through, personLookSeq(messages));
-  return messages.filter((m) => m.author.kind === 'agent' && typeof m.seq === 'number' && m.seq > floor);
+  const arrived = (one: Arrival) => (typeof one.seq === 'number' && one.seq > floor ? [{ id: one.id, seq: one.seq }] : []);
+  const notes = inboxSideNotesOf(messages).flatMap(arrived);
+  const agent = messages.filter((m) => m.author.kind === 'agent').flatMap(arrived);
+  return notes.length > 0 ? [...agent, ...notes].sort((a, b) => a.seq - b.seq) : agent;
 }
 
 /**
@@ -122,11 +133,11 @@ export function unseenArrivals(messages: readonly InboxMessageWire[], through: n
  * the first one still waits (the look never passes a message the person was
  * not shown: the store keeps one high-water mark per thread).
  */
-export function lookThrough(arrivals: readonly InboxMessageWire[], seen: ReadonlySet<string>): number | null {
+export function lookThrough(arrivals: readonly Arrival[], seen: ReadonlySet<string>): number | null {
   let through: number | null = null;
-  for (const message of arrivals) {
-    if (!seen.has(message.id)) break;
-    through = message.seq ?? through;
+  for (const arrival of arrivals) {
+    if (!seen.has(arrival.id)) break;
+    through = arrival.seq ?? through;
   }
   return through;
 }

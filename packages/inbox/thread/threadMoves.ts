@@ -6,13 +6,14 @@
  */
 import { isPersonAuthor } from '@plannotator/core/inbox-types';
 import type { InboxAgentMove } from '@plannotator/core/inbox-cloud-accounts';
+import type { InboxSideNote } from '@plannotator/core/inbox-folding';
 import type { InboxLineBy, InboxRemoval, InboxThread } from '@plannotator/core/inbox-types';
 import { isSwitchNote } from './switchNotes';
 import { agentName, handoffName, messageTags, namesList } from '../tags';
 
 export interface ThreadMove {
-  /** `priority`: an agent added the thread to Priority by command. */
-  kind: 'handoff' | 'added' | 'removed' | 'moved' | 'back' | 'priority';
+  /** `priority`: an agent added the thread to Priority by command. `note`: Claude Code's "You should know" (parts/SideNoteLine.tsx). */
+  kind: 'handoff' | 'added' | 'removed' | 'moved' | 'back' | 'priority' | 'note';
   /** An agent did it by command, not the person: its name as the line says it ("Codex · Mini"). */
   by?: string;
   names: string;
@@ -22,6 +23,7 @@ export interface ThreadMove {
   session?: string;
   /** A move to boat (`moved`) or back: what went with it (core `InboxAgentMove`). */
   cloud?: Pick<InboxAgentMove, 'branch' | 'uncommitted' | 'commits' | 'aside' | 'computer'>;
+  note?: InboxSideNote;
 }
 
 /**
@@ -39,21 +41,26 @@ export function threadMovesOf(
   const end: ThreadMove[] = [];
   const root = thread.messages.find((m) => m.id === thread.thread_id) ?? thread.messages[0];
   const index = new Map(thread.messages.map((m, at) => [m.id, at]));
-  for (const removal of (root?.removed ?? []) as InboxRemoval[]) {
-    const move: ThreadMove = { kind: 'removed', names: nameOf(removal.session, agentName(removal.host, removal.name), 'removed'), host: removal.host, at: removal.at, session: removal.session, ...(removal.by ? { by: byName(removal.by) } : {}) };
-    const after = index.get(removal.after);
-    const next = after === undefined ? thread.messages.find((m) => m.created_at > removal.at) : thread.messages[after + 1];
+  /** After message `after` (gone from the read: by time), so above the next one or at the thread's end. */
+  const placeAfter = (after: string, at: string, move: ThreadMove) => {
+    const before = index.get(after);
+    const next = before === undefined ? thread.messages.find((m) => m.created_at > at) : thread.messages[before + 1];
     if (next) put(next.id, move);
     else end.push(move);
+  };
+  for (const removal of (root?.removed ?? []) as InboxRemoval[]) {
+    const move: ThreadMove = { kind: 'removed', names: nameOf(removal.session, agentName(removal.host, removal.name), 'removed'), host: removal.host, at: removal.at, session: removal.session, ...(removal.by ? { by: byName(removal.by) } : {}) };
+    placeAfter(removal.after, removal.at, move);
   }
   // Each move to boat and back (server inbox-cloud-move.ts), after the message that was last when it happened.
   for (const m of (root?.moves ?? []) as InboxAgentMove[]) {
     const kind = m.to === 'boat' ? 'moved' : 'back';
     const move: ThreadMove = { kind, names: nameOf(m.session, agentName(m.host, m.name), kind), host: m.host, at: m.at, session: m.session, cloud: { branch: m.branch, uncommitted: m.uncommitted, commits: m.commits, aside: m.aside, computer: m.computer } };
-    const after = index.get(m.after);
-    const next = after === undefined ? thread.messages.find((x) => x.created_at > m.at) : thread.messages[after + 1];
-    if (next) put(next.id, move);
-    else end.push(move);
+    placeAfter(m.after, m.at, move);
+  }
+  // Each side note, after the message that was last when it came.
+  for (const note of root?.side_notes ?? []) {
+    placeAfter(note.after, note.at, { kind: 'note', names: '', host: note.host, at: note.at, session: note.session, note });
   }
   // An agent's add to Priority (the window's read, `priority_by`): after the message that was last when it happened.
   if (thread.priority_by) {

@@ -4320,6 +4320,7 @@ button.ib-vtime:hover { background: color-mix(in oklab, var(--primary) 22%, tran
   :is(.ib-body, .ib-docscroll) [data-question-key] > [data-pinpoint-ignore]:first-child,
   :is(.ib-body, .ib-docscroll) [data-question-key] > [data-pinpoint-ignore]:first-child > span:last-child { flex-wrap: wrap; row-gap: 4px; }
   .ib-msg, .ib-pane.ib-withfile .ib-msg { padding-left: 0; }
+  .ib-snote { margin-left: 0; }
   /* a message landed on from search: its ring clears the text (the message has no padding of its own here), and nothing moves */
   .pn-inbox [data-message-article].ib-q-target, .pn-inbox [data-message-article].ib-q-target-out { margin-inline: -8px; padding-inline: 8px; }
   /* the head row's attachments count takes a thumb's height */
@@ -6767,6 +6768,19 @@ svg.ib-ic.ib-openin-check { width: 14px; height: 14px; stroke: currentColor; fil
 }
 [data-thread-owner] b { font-weight: 600; color: var(--foreground); }
 
+/* Claude Code's "You should know" note (issue #6574, parts/SideNoteLine.tsx): a quiet line at the messages' own left edge. */
+.ib-snote { display: flex; gap: 10px; margin: 0 0 20px 34px; scroll-margin-top: 12px; color: var(--muted-foreground); font-size: var(--ib-fs-14, 14px); line-height: 1.5; }
+.ib-snote > svg { flex: none; margin-top: 2px; }
+.ib-snote-t { min-width: 0; overflow-wrap: anywhere; }
+.ib-snote-t b { font-weight: 600; color: var(--foreground); }
+.pn-inbox .ib-snote-act { position: relative; padding: 0; border: 0; background: none; font: inherit; font-weight: 600; color: var(--foreground); white-space: nowrap; cursor: pointer; border-radius: 4px; }
+.pn-inbox .ib-snote-act:hover { text-decoration: underline; }
+.pn-inbox .ib-snote-act:focus-visible { outline: 2px solid var(--ring); outline-offset: 2px; }
+.ib-snote-body { margin-top: 10px; color: var(--foreground); }
+.ib-snote-foot { display: flex; align-items: baseline; gap: 12px; margin-top: 10px; font-size: var(--ib-fs-12-5, 12.5px); }
+.ib-snote-foot .ib-snote-act { font-size: var(--ib-fs-14, 14px); }
+.ib-pane.ib-withfile .ib-snote { margin-left: 0; }
+
 /* Per-agent delivery under a sent reply (Lines). */
 .ib-tg-dl { list-style: none; margin: 10px 0 0; padding: 0; display: flex; flex-direction: column; gap: 5px; }
 .pn-inbox .ib-tg-dl > li { display: grid; grid-template-columns: 16px minmax(0, 1fr) auto; align-items: center; column-gap: 7px; row-gap: 4px; margin: 0; padding: 0; text-align: left; font-size: var(--ib-fs-12-5, 12.5px); color: var(--muted-foreground); }
@@ -6848,6 +6862,8 @@ svg.ib-ic.ib-openin-check { width: 14px; height: 14px; stroke: currentColor; fil
   .pn-inbox .ib-tg-dl > li > .ib-sendnow { grid-column: 2; min-height: 44px; }
   /* A finger's 44 px on the line's links and the hand-off's Undo, with the words as they are. */
   .pn-inbox .ib-tg-mode-link, .pn-inbox .ib-tmove-undo { min-height: 44px; }
+  /* A 44 px touch target that leaves the text's lines as they are. */
+  .ib-snote-act::after { content: ''; position: absolute; inset: -12px -8px; }
 }
 @media (max-width: 360px) {
   .ib-tg-opt { flex-wrap: wrap; row-gap: 2px; }

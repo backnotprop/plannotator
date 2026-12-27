@@ -7194,7 +7194,8 @@ export class InboxStore {
     if (kept) return kept;
     const at = this.stamp();
     // Its seq is its own root line's, so a look at the messages before it does not cover it.
-    const entry: InboxSideNote = { ...note, seq: this.seq + 1, at, after: this.threadMessages(threadId).at(-1)!.id };
+    const last = this.threadMessages(threadId).filter((m) => !isUnlistedNote(m)).at(-1)!;
+    const entry: InboxSideNote = { ...note, seq: this.seq + 1, at, after: last.id };
     this.appendMessage({ ...root, side_notes: [...(root.side_notes ?? []), entry] }, at);
     return entry;
   }

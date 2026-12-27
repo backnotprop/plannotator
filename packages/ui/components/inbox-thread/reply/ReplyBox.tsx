@@ -54,6 +54,7 @@ export function ReplyBox<Scope extends ReplyMentionsScope = ReplyMentionsScope>(
   onClose,
   quote,
   quotedMessage,
+  quotedNote,
   onRemoveQuote,
   scrollRef,
   replyText,
@@ -219,7 +220,7 @@ export function ReplyBox<Scope extends ReplyMentionsScope = ReplyMentionsScope>(
       >
         {!chat && close}
         {/* The message the words answer (approval "inbox-reply-quote"): one quiet line over them, × drops it. */}
-        {quote && quotedMessage && QuoteLine && <QuoteLine message={quotedMessage} words={quote.words} phone={phone} onRemove={onRemoveQuote} />}
+        {quote && quotedMessage && QuoteLine && <QuoteLine message={quotedMessage} words={quote.words} note={quotedNote} phone={phone} onRemove={onRemoveQuote} />}
         {/* The words, files, answers and actions scroll in one region capped near half the window (decision D1), so
             the row with Send under it is always in view however much the reply holds. */}
         {!chat && editor}

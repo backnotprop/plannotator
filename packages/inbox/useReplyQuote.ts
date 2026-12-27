@@ -1,7 +1,8 @@
 import { useEffect, useRef, useState, type RefObject } from 'react';
 import type { InboxMessageWire, InboxReplyQuote } from '@plannotator/core/inbox-types';
-import { flashQuoteWords, REPLY_QUOTE_WORDS } from './replyQuote';
+import { flashQuoteWords, quotedNoteOf, REPLY_QUOTE_WORDS } from './replyQuote';
 import type { useReplyDraft } from './replyDraft';
+import { reducedMotion } from './thread/helpers';
 
 interface ReplyQuoteHost {
   threadId: string;
@@ -22,6 +23,7 @@ export function useReplyQuote({ threadId, messages, replyDraft, boxOpen, boxOpen
   quoteRef.current = quote;
   const quoteChosen = useRef(false);
   const quotedMessage = quote ? messages.find((m) => m.id === quote.of) : undefined;
+  const quotedNote = quotedNoteOf(messages, quote);
   const setQuote = (next: InboxReplyQuote | null) => {
     quoteChosen.current = true;
     setQuoteState(next);
@@ -61,6 +63,9 @@ export function useReplyQuote({ threadId, messages, replyDraft, boxOpen, boxOpen
     textRef.current?.focus();
   };
   const jumpToQuote = (target: InboxReplyQuote) => {
+    // A side note's line, while it is drawn; else the message it stands after.
+    const note = target.note === undefined ? null : bodyRef.current?.querySelector(`[data-side-note="${CSS.escape(target.note)}"]`);
+    if (note) return note.scrollIntoView?.({ block: 'center', behavior: reducedMotion() ? 'auto' : 'smooth' });
     jumpToMessage(target.of);
     if (target.words === undefined) return;
     const words = target.words;
@@ -70,5 +75,5 @@ export function useReplyQuote({ threadId, messages, replyDraft, boxOpen, boxOpen
     }, 250);
   };
   const quoteWordsAtPress = useRef<{ id: string; words: string | null } | null>(null);
-  return { quote, quoteRef, quotedMessage, setQuote, forgetQuote, removeQuote, jumpToQuote, quoteWordsAtPress };
+  return { quote, quoteRef, quotedMessage, quotedNote, setQuote, forgetQuote, removeQuote, jumpToQuote, quoteWordsAtPress };
 }

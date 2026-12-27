@@ -58,6 +58,12 @@ export function inboxSideNoteTold(raw: unknown): InboxSideNoteTold | null {
 
 type Noted = { side_notes?: readonly InboxSideNote[] | null };
 
+const NO_NOTES: readonly InboxSideNote[] = [];
+
+/** The notes of a thread the window read: they are on its root. */
+export const inboxSideNotesOf = (messages: readonly (Noted & { id: string; thread_id: string })[]): readonly InboxSideNote[] =>
+  messages.find((message) => message.id === message.thread_id)?.side_notes ?? NO_NOTES;
+
 /** The newest seq of a root's notes, of those at or below `through`; 0 for none. */
 export function inboxSideNoteSeq(root: Noted | null | undefined, through = Number.POSITIVE_INFINITY): number {
   let latest = 0;

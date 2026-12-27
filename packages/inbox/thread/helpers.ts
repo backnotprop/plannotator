@@ -130,7 +130,7 @@ export function newBelow(body: HTMLElement, passed: Set<string>, mark: boolean, 
   const end = mark && body.scrollHeight > 0 && atEnd(body);
   const below = (selector: string, watched?: HTMLElement[]) =>
     (watched ?? [...body.querySelectorAll<HTMLElement>(selector)]).filter((a) => {
-      const id = a.getAttribute('data-message-article') ?? '';
+      const id = a.getAttribute('data-message-article') ?? a.getAttribute('data-side-note') ?? '';
       if (passed.has(id)) return false;
       if (end || a.getBoundingClientRect().top <= bottom) {
         if (mark) passed.add(id);
@@ -167,7 +167,7 @@ function watchedArticles(body: HTMLElement, passed: Set<string>, watch: PillWatc
     }
     return found.length > 1 ? found.sort((x, y) => (x.compareDocumentPosition(y) & Node.DOCUMENT_POSITION_FOLLOWING ? -1 : 1)) : found;
   };
-  const unsighted = (a: HTMLElement) => a.hasAttribute('data-message-article') && !a.hasAttribute('data-sighted');
+  const unsighted = (a: HTMLElement) => a.matches('[data-message-article], [data-side-note]') && !a.hasAttribute('data-sighted');
   return {
     arrivals: drawn(watch.arrivals, (a) => unsighted(a) && a.hasAttribute('data-arrival')),
     atOpen: drawn(watch.atOpen, (a) => unsighted(a) && a.hasAttribute('data-new') && !a.hasAttribute('data-arrival')),

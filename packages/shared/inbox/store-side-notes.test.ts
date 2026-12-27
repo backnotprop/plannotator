@@ -63,6 +63,17 @@ test("a note that came after what the window showed stays new", () => {
   expect(rowOf(store, first.id)).toMatchObject({ unseen: 0 });
 });
 
+test("after a 👍 went to the agent, a note stands after the message it marks, not after the 👍's own record", () => {
+  const { store, clock, first } = setup();
+  store.ackMessage(first.id, true);
+  clock.now += 60_000;
+  expect(store.settleAcks(10_000)).toHaveLength(1);
+  const note = store.addSideNote(first.id, NOTE);
+  // No window lists the 👍's record: the line would lose its place, and a reply that quotes the note would be refused.
+  expect(note.after).toBe(first.id);
+  expect(store.sendReply(first.id, { words: "Add the count.", idempotency_key: "r1", questions: [], quote: { of: note.after, note: note.id } }).reply.quote).toEqual({ of: first.id, note: note.id });
+});
+
 test("the same note told twice is kept once", () => {
   const { store, first } = setup();
   store.addSideNote(first.id, NOTE);

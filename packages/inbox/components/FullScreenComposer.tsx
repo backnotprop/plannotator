@@ -54,6 +54,7 @@ import { Icon } from '../icons';
 import { Tip } from './Tip';
 import { ReplyQuoteLine } from './ReplyQuote';
 import type { InboxMessageWire } from '@plannotator/core/inbox-types';
+import type { QuotedNote } from '@plannotator/ui/components/inbox-thread/reply/types';
 import { useComposerState, type ComposerMode } from '../fullScreenComposer';
 import { CORNERS, useComposerDrag } from '../composerDrag';
 import { openItemsLabel } from '../openQuestions';
@@ -127,7 +128,7 @@ export interface FullScreenReply {
   /** The thread's skill rule (skills.ts `inboxSkillFilter`), as the reply box's. */
   skillFilter?: (entry: SkillCatalogEntry) => boolean;
   /** The message the reply quotes (approval "inbox-reply-quote"), drawn over the words as in the reply box; × drops it. Absent: none. */
-  quote?: { message: InboxMessageWire; words?: string; onRemove: () => void } | null;
+  quote?: { message: InboxMessageWire; words?: string; note?: QuotedNote; onRemove: () => void } | null;
 }
 
 export interface FullScreenComposerValue {
@@ -676,7 +677,7 @@ export function FullScreenComposer({
       )}
       {mode === 'reply' && !reply.sending && reply.quote && (
         <div className="ib-fcomp-quote" data-fcomp-quote="">
-          <ReplyQuoteLine message={reply.quote.message} words={reply.quote.words} phone={phone} onRemove={reply.quote.onRemove} />
+          <ReplyQuoteLine message={reply.quote.message} words={reply.quote.words} note={reply.quote.note} phone={phone} onRemove={reply.quote.onRemove} />
         </div>
       )}
       <div className="ib-fcomp-body" data-fcomp-body="">

@@ -8,6 +8,7 @@
  */
 
 import { agentWhenTime } from '@plannotator/core/inbox-format';
+import { inboxSideNotesOf, type InboxSideNote } from '@plannotator/core/inbox-folding';
 import { inboxReplyQuoteExcerpt } from '@plannotator/core/inbox-reply-quote';
 import type { InboxMessageWire, InboxReplyQuote } from '@plannotator/core/inbox-types';
 import { diagramPartQuoteShown } from './ask/diagramPartQuote';
@@ -20,6 +21,9 @@ export const REPLY_QUOTE_WORDS = {
   goTo: 'Go to the message',
   /** What a screen reader hears for the quote: "Replying to Claude Code's message from 10:04 AM". */
   label: (who: string, time: string, words: boolean) => `Replying to ${words ? 'words in ' : ''}${who === 'You' ? 'your message' : `${who}'s message`}${time ? ` from ${time}` : ''}`,
+  /** The same for a side note (parts/SideNoteLine.tsx): "Replying to the note “Heads up” from 10:04 AM". */
+  noteLabel: (label: string, time: string) => `Replying to the note “${label}”${time ? ` from ${time}` : ''}`,
+  goToNote: 'Go to the note',
   /** Said when the × takes the quote away. */
   removed: 'Quote removed.',
   /** The link under the person's message down to a reply. */
@@ -90,15 +94,24 @@ export function arrowReply(
   return { quote, aim: message.author.kind === 'agent' ? (message.author.session ?? null) : null };
 }
 
+/** The side note a quote names, when the thread holds it. */
+export const quotedNoteOf = (messages: readonly InboxMessageWire[], quote: InboxReplyQuote | null | undefined): InboxSideNote | undefined =>
+  quote?.note === undefined ? undefined : inboxSideNotesOf(messages).find((note) => note.id === quote.note);
+
 /**
  * The quote the reply carries to the Inbox, with the quoted message's time on this computer's clock. The time goes
  * into the lead the agent reads ("Replying to your message from 8:22 PM"), so it is the agent's fixed en-US form
  * (`agentWhenTime`), never the person's locale.
  */
-export function quoteToSend(quote: InboxReplyQuote | null, messages: readonly InboxMessageWire[], now: Date = new Date()): { of: string; words?: string; time?: string } | undefined {
+export function quoteToSend(quote: InboxReplyQuote | null, messages: readonly InboxMessageWire[], now: Date = new Date()): (InboxReplyQuote & { time?: string }) | undefined {
   if (!quote) return undefined;
   const message = messages.find((m) => m.id === quote.of);
   if (!message) return undefined;
+  if (quote.note !== undefined) {
+    const note = quotedNoteOf(messages, quote);
+    const at = note && agentWhenTime(note.at, now);
+    return note && { of: quote.of, note: note.id, ...(at ? { time: at } : {}) };
+  }
   const at = agentWhenTime(message.created_at, now);
   return { of: quote.of, ...(quote.words !== undefined ? { words: quote.words } : {}), ...(at ? { time: at } : {}) };
 }

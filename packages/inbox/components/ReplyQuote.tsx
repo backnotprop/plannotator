@@ -7,6 +7,7 @@
  */
 
 import { useState } from 'react';
+import type { QuotedNote } from '@plannotator/ui/components/inbox-thread/reply/types';
 import { inboxAuthorShownName, inboxNoteAuthor, type InboxMessageWire } from '@plannotator/core/inbox-types';
 import { whenTime } from '../format';
 import { messageAuthorName } from '../scriptAuthor';
@@ -28,24 +29,36 @@ function QuoteMark({ message, tip }: { message: InboxMessageWire; tip?: boolean 
   return message.author.kind === 'agent' ? <AuthorMark author={message.author} tip={tip} /> : null;
 }
 
-/** The reply box's quote line, with its ×. */
-export function ReplyQuoteLine({ message, words, phone, onRemove }: { message: InboxMessageWire; words?: string; phone: boolean; onRemove: () => void }) {
-  const who = useSharedAuthorName()(message) ?? whoOf(message);
+/** What the line names: the message and its words, or a side note (`note`), which is no agent's message. */
+function useQuoted(message: InboxMessageWire | undefined, words: string | undefined, note: QuotedNote | undefined) {
+  const shared = useSharedAuthorName();
+  if (note) {
+    const time = whenTime(note.at);
+    return { who: note.label, time, text: note.line, label: REPLY_QUOTE_WORDS.noteLabel(note.label, time), goTo: REPLY_QUOTE_WORDS.goToNote };
+  }
+  if (!message) return null;
+  const who = shared(message) ?? whoOf(message);
   const time = whenTime(message.created_at);
-  const text = quoteLineText(message, words);
+  return { who, time, text: quoteLineText(message, words), label: REPLY_QUOTE_WORDS.label(who, time, words !== undefined), goTo: REPLY_QUOTE_WORDS.goTo };
+}
+
+/** The reply box's quote line, with its ×. */
+export function ReplyQuoteLine({ message, words, note, phone, onRemove }: { message: InboxMessageWire; words?: string; note?: QuotedNote; phone: boolean; onRemove: () => void }) {
+  const { who, time, text, label } = useQuoted(message, words, note)!;
+  const mark = note ? <Icon name="bulb" size={14} /> : <QuoteMark message={message} />;
   return (
-    <div className="ib-rquote" role="group" aria-label={REPLY_QUOTE_WORDS.label(who, time, words !== undefined)} data-reply-quote={message.id} data-quote-words={words !== undefined ? '' : undefined}>
+    <div className="ib-rquote" role="group" aria-label={label} data-reply-quote={message.id} data-quote-words={words !== undefined ? '' : undefined}>
       <Icon name="reply" size={14} className="ib-rquote-ic" />
       <div className="ib-rquote-t" dir="auto">
         {phone ? (
           <span className="ib-rquote-one">
-            <QuoteMark message={message} />
+            {mark}
             <span className="ib-rquote-w">{text}</span>
           </span>
         ) : (
           <span className="ib-rquote-clip">
             <span className="ib-rquote-src">
-              <QuoteMark message={message} />
+              {mark}
               <span className="ib-rquote-nm">{who}</span>
               <span className="ib-rquote-tm">· {time}</span>
             </span>{' '}
@@ -63,17 +76,15 @@ export function ReplyQuoteLine({ message, words, phone, onRemove }: { message: I
 }
 
 /** A sent reply's quote line: the original's mark, name, time and words; a press goes to it. Null when the original is not in the thread. */
-export function SentQuoteLine({ message, words, phone, onJump }: { message: InboxMessageWire | undefined; words?: string; phone: boolean; onJump: () => void }) {
-  const shared = useSharedAuthorName();
-  if (!message) return null;
-  const who = shared(message) ?? whoOf(message);
-  const time = whenTime(message.created_at);
-  const text = quoteLineText(message, words);
+export function SentQuoteLine({ message, words, note, phone, onJump }: { message: InboxMessageWire | undefined; words?: string; note?: QuotedNote; phone: boolean; onJump: () => void }) {
+  const quoted = useQuoted(message, words, note);
+  if (!message || !quoted) return null;
+  const { who, time, text, label, goTo } = quoted;
   return (
-    <Tip content={REPLY_QUOTE_WORDS.goTo}>
-      <button type="button" className="ib-squote" onClick={onJump} aria-label={`${REPLY_QUOTE_WORDS.label(who, time, words !== undefined)}. ${REPLY_QUOTE_WORDS.goTo}`} data-sent-quote={message.id}>
+    <Tip content={goTo}>
+      <button type="button" className="ib-squote" onClick={onJump} aria-label={`${label}. ${goTo}`} data-sent-quote={message.id}>
         <Icon name="reply" size={14} className="ib-rquote-ic" />
-        <QuoteMark message={message} tip={false} />
+        {note ? <Icon name="bulb" size={14} /> : <QuoteMark message={message} tip={false} />}
         {!phone && (
           <span className="ib-squote-src">
             <span className="ib-squote-nm">{who}</span>

@@ -179,6 +179,7 @@ const messageFields = record<InboxMessageWire>({
     out: orNull(record<Of<Message<'approvals'>[string], 'out'>>({ at: needed(text), why: line })), told: orNull(record<Of<Message<'approvals'>[string], 'told'>>({ at: needed(text), quote: text })),
   }))),
   moves: orNull(list(record<Message<'moves'>[number]>({ host: words, session: needed(text), name: orNull(text), to: needed(text), computer: text, at: time, after: line, branch: line, uncommitted: count, commits: number, aside: orNull(text) }))),
+  side_notes: orNull(list(record<Message<'side_notes'>[number]>({ id: needed(text), seq: needed(number), at: time, after: line, host: words, session: line, name: orNull(text), label: line, line, explanation: line }))),
   idempotency_key: words, thread_name: orNull(text), person_seen_seq: orNull(number), person_read_seq: orNull(number), person_read_at: orNull(text), person_seen_before_read: orNull(number), set_aside: texts,
   ship_note: record<Message<'ship_note'>>({ ship: needed(text), kind: needed(text) }),
   ship_it: orNull(record<Message<'ship_it'>>({
@@ -203,7 +204,7 @@ const messageFields = record<InboxMessageWire>({
   guide_reviewed: orNull(list<boolean>(flag)), guide_viewed: orNull(texts),
   review_verdict: record<Message<'review_verdict'>>({ of: needed(text), verdict: needed(text), comments: count }),
   attachment_verdict: record<Message<'attachment_verdict'>>({ attachment_id: needed(text), sha256: line, verdict: needed(text), comments: count }),
-  review_comments_of: texts, quote: record<Message<'quote'>>({ of: line, words: text }), goal_key: text,
+  review_comments_of: texts, quote: record<Message<'quote'>>({ of: line, words: text, note: text }), goal_key: text,
   to: orNull(record<Message<'to'>>({ host: needed(text), session: needed(text), machine: text })), base_path: orNull(text),
   from_project: orNull(record<Message<'from_project'>>({ name: needed(text), root: line, repo: orNull(repo) })), wakes: flag, supersedes: texts, done: texts,
   answered_in_reply: list(record<Message<'answered_in_reply'>[number]>({ question: needed(text), reply: text, quote: text })), action_report: texts, run_note: flag, subject_question: orNull(text),

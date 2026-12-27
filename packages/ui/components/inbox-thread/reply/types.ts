@@ -504,6 +504,13 @@ export interface HostMarkProps {
   tip?: boolean;
 }
 
+/** A side note a reply quotes: its label, headline and time. Its shape is written out, so this package needs no newer core. */
+export interface QuotedNote {
+  label: string;
+  line: string;
+  at: string;
+}
+
 /**
  * What the box draws from the host. Each is absent unless given, and then not drawn, except the marks (absent: ui's
  * own, `inbox-thread/icons`). FileTiles is needed with a files engine. `Scope`: the drafts engine's (`FieldParts`).
@@ -518,7 +525,7 @@ export interface ReplyBoxParts<Scope extends ReplyMentionsScope = ReplyMentionsS
   /** `chat`, `compact`: a coordinator's box, where two or more rows stand behind one line that opens them. */
   Answers?(props: { answers: readonly DraftAnswer[]; onJump: (target: JumpTarget) => void; chat?: boolean }): ReactNode;
   Actions?(props: { actions: readonly ActionRow[]; onJump?: (target: JumpTarget) => void; compact?: boolean }): ReactNode;
-  QuoteLine?(props: { message: InboxMessageWire; words?: string; phone: boolean; onRemove: () => void }): ReactNode;
+  QuoteLine?(props: { message: InboxMessageWire; words?: string; note?: QuotedNote; phone: boolean; onRemove: () => void }): ReactNode;
   Summary?(props: { skip: FootSkip; dropped: number; comments: ReplyBoxComments | null }): ReactNode;
   DraftOffer?(props: { onRestore: () => void }): ReactNode;
   DraftHead?(props: { conflict: DraftConflict }): ReactNode;
@@ -726,6 +733,8 @@ export interface ReplyBoxProps<Scope extends ReplyMentionsScope = ReplyMentionsS
   quote: InboxReplyQuote | null;
   /** The message `quote` is from, when this thread holds it. */
   quotedMessage: InboxMessageWire | undefined;
+  /** The side note `quote` names (the Inbox's "You should know" lines), standing after `quotedMessage`. */
+  quotedNote?: QuotedNote;
   onRemoveQuote: () => void;
   scrollRef: RefObject<HTMLDivElement | null>;
   // The words.

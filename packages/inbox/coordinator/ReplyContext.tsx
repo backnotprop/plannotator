@@ -4,13 +4,13 @@ import { isInboxNote, type InboxMessageWire, type InboxReplyQuote, isPersonAutho
 import { attachmentImageUrl } from '../attachments';
 import { inboxMessageImageUrl, namedImageUrl, scaledImageUrl } from '../images';
 import { fileNowSha } from '../data/artifactMarks';
-import { quoteLineText, REPLY_QUOTE_WORDS } from '../replyQuote';
+import { quotedNoteOf, quoteLineText, REPLY_QUOTE_WORDS } from '../replyQuote';
 import { whenTime } from '../format';
 import type { SentAnswerGroup } from '../sentReply';
 import { replyGroups } from '../replyGroups';
 import { useFileAway } from '../data/artifactMarks';
 
-type Original = { message: InboxMessageWire; text: string; picture?: string; file?: string; words?: string };
+type Original = { message: InboxMessageWire; text: string; picture?: string; file?: string; words?: string; note?: string };
 
 /** A message as its one-line link: the selected or first words, else its picture, answer, question or file. */
 export function originalOf(message: InboxMessageWire, answers: ReadonlyMap<string, SentAnswerGroup[]>, words?: string): Original {
@@ -36,7 +36,9 @@ export function replyContexts(messages: readonly InboxMessageWire[], answers: Re
     const source = id && seen.get(id);
     if (source && !isInboxNote(source) && source.thread_id === reply.thread_id && (person || isPersonAuthor(source.author))) {
       const group = groups.get(reply.id);
-      if (group) previews.set(reply.id, group.map(m => originalOf(m, answers)));
+      const note = quotedNoteOf(messages, reply.quote);
+      if (note) previews.set(reply.id, [{ message: source, text: `${note.label} · ${note.line}`, note: note.id }]);
+      else if (group) previews.set(reply.id, group.map(m => originalOf(m, answers)));
       else if (source !== previous || reply.quote?.words) previews.set(reply.id, [originalOf(source, answers, reply.quote?.words)]);
     }
     seen.set(reply.id, reply);
@@ -60,7 +62,7 @@ export function ReplyContext({ originals, name, jump, down }: {
   const more = originals.length - 1;
   return (
     <div className={down ? 'ib-co-context ib-co-replies' : 'ib-co-context'}>
-      {(open ? originals : [newest]).map(({ message, text, picture, file, words }) => (
+      {(open ? originals : [newest]).map(({ message, text, picture, file, words, note }) => (
         <div className="ib-co-original" key={message === newest.message ? 'newest' : message.id}>
           <button type="button" data-sent-quote={down ? undefined : message.id} data-reply-link={down ? message.id : undefined}
             aria-label={down
@@ -69,7 +71,7 @@ export function ReplyContext({ originals, name, jump, down }: {
             onClick={event => {
               // Safari does not focus a tapped button. Give Back the same anchor on touch and keyboard.
               event.currentTarget.focus({ preventScroll: true });
-              jump({ of: message.id, words });
+              jump({ of: message.id, words, note });
             }}>
             {down && <i aria-hidden="true">{'\u21AA\uFE0E'}</i>}
             <Shown picture={picture} file={file} text={text} />

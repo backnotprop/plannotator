@@ -53,6 +53,7 @@ export interface ReplyBoxProps {
   onClose: () => void;
   quote: ReplyQuote['quote'];
   quotedMessage: ReplyQuote['quotedMessage'];
+  quotedNote?: ReplyQuote['quotedNote'];
   onRemoveQuote: () => void;
   scrollRef: RefObject<HTMLDivElement | null>;
   // The words.
