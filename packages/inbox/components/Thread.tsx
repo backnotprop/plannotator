@@ -265,7 +265,7 @@ import { paneOverThread, useThreadSidePane } from '../threadPane/useThreadSidePa
 import { leftoverWords } from '../thread/leftover';
 import { answersItself, replyKeysToRenew, routeReplyContents, routeSendAnnotations, sendContentsOf, sendTargetsOf, targetsAtPress, tookOverReply, wordsMessage, type SendTarget, type SentContents } from '../sendTargets';
 import { carriedFile, FilePanePending, fileNamedIn, inFileHost } from '../thread/filePending';
-import { FOLD_STEP, isSuperseded, NO_ANNOTATIONS, NO_IDS, NO_OUTBOX, NO_SENT_ANSWERS, askingSessionOf, emptyAnswerFor, inView, isOtherAgent, isScriptPost, moveMessageFocus, newBelow, otherSendSessions, reducedMotion, replyKeyOf, reviewOutcomesOf, SCRIPT_AUTHOR_NAME, spanWords, stillHidden, threadAskerName, topVisibleMessage, type FoldState } from '../thread/helpers';
+import { FOLD_STEP, isSuperseded, newsWith, NO_ANNOTATIONS, NO_IDS, NO_OUTBOX, NO_SENT_ANSWERS, askingSessionOf, emptyAnswerFor, inView, isOtherAgent, isScriptPost, moveMessageFocus, newBelow, otherSendSessions, reducedMotion, replyKeyOf, reviewOutcomesOf, SCRIPT_AUTHOR_NAME, spanWords, stillHidden, threadAskerName, topVisibleMessage, type FoldState } from '../thread/helpers';
 import { ThreadTickRail } from '../parts/ThreadTickRail';
 import { drawnMessages, isPermissionPrompt, permissionAnswerReplies, withoutUndrawnNotes } from '../thread/drawnMessages'; import { promptsAsCards, useWithoutPromptPicks } from '../thread/promptAnswers';
 import { isQuietNote, QuietNote } from '../parts/QuietNote'; import { formerAgents, isOthersPrompt, launchedAtOf } from '../thread/switchNotes';
@@ -1971,7 +1971,7 @@ export function ThreadPane({ coordinatorChat = false, showSubagents, fileHost, f
    */
   const jumpNew = useCallback((below = false) => {
     const body = bodyRef.current;
-    const first = body?.querySelector<HTMLElement>(':is([data-message-article], [data-side-note])[data-new]');
+    const first = body?.querySelector<HTMLElement>(newsWith('[data-new]'));
     if (!body || !first) return;
     const target = below ? (newBelow(body, passedIds(), false)[0] ?? first) : first;
     const divider = target === first ? body.querySelector<HTMLElement>('[data-new-divider]') : null;
@@ -1990,7 +1990,7 @@ export function ThreadPane({ coordinatorChat = false, showSubagents, fileHost, f
       frame = requestAnimationFrame(() => {
         if (!takeArrivalFocus(id)) return;
         const body = bodyRef.current;
-        if (body?.querySelector(':is([data-message-article], [data-side-note])[data-new]')) return jumpNew();
+        if (body?.querySelector(newsWith('[data-new]'))) return jumpNew();
         const heads = body ? [...body.querySelectorAll<HTMLElement>('[data-fold-head]')] : [];
         const last = heads.at(-1) ?? sectionRef.current?.querySelector<HTMLElement>('.ib-subject');
         last?.focus({ preventScroll: true });

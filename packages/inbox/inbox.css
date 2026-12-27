@@ -4320,7 +4320,6 @@ button.ib-vtime:hover { background: color-mix(in oklab, var(--primary) 22%, tran
   :is(.ib-body, .ib-docscroll) [data-question-key] > [data-pinpoint-ignore]:first-child,
   :is(.ib-body, .ib-docscroll) [data-question-key] > [data-pinpoint-ignore]:first-child > span:last-child { flex-wrap: wrap; row-gap: 4px; }
   .ib-msg, .ib-pane.ib-withfile .ib-msg { padding-left: 0; }
-  .ib-snote { margin-left: 0; }
   /* a message landed on from search: its ring clears the text (the message has no padding of its own here), and nothing moves */
   .pn-inbox [data-message-article].ib-q-target, .pn-inbox [data-message-article].ib-q-target-out { margin-inline: -8px; padding-inline: 8px; }
   /* the head row's attachments count takes a thumb's height */
@@ -6862,6 +6861,7 @@ svg.ib-ic.ib-openin-check { width: 14px; height: 14px; stroke: currentColor; fil
   .pn-inbox .ib-tg-dl > li > .ib-sendnow { grid-column: 2; min-height: 44px; }
   /* A finger's 44 px on the line's links and the hand-off's Undo, with the words as they are. */
   .pn-inbox .ib-tg-mode-link, .pn-inbox .ib-tmove-undo { min-height: 44px; }
+  .ib-snote { margin-left: 0; }
   /* A 44 px touch target that leaves the text's lines as they are. */
   .ib-snote-act::after { content: ''; position: absolute; inset: -12px -8px; }
 }

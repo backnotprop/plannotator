@@ -108,6 +108,9 @@ export function spanWords(from: string, to: string, now: Date = new Date(), loca
 
 export const reducedMotion = () => typeof matchMedia === 'function' && matchMedia('(prefers-reduced-motion: reduce)').matches;
 
+/** What can be new in a thread, a message or a side note (parts/SideNoteLine.tsx), with these marks. */
+export const newsWith = (marks: string): string => `[data-message-article]${marks}, [data-side-note]${marks}`;
+
 /**
  * What the "↓ N new" pill counts and goes to, in thread order, of the
  * messages whose top is below the view (under the pill's band): the arrivals
@@ -138,8 +141,8 @@ export function newBelow(body: HTMLElement, passed: Set<string>, mark: boolean, 
       }
       return true;
     });
-  const arrivals = below('[data-message-article][data-arrival]:not([data-sighted])', lookUp?.arrivals);
-  const atOpen = below('[data-message-article][data-new]:not([data-arrival]):not([data-sighted])', lookUp?.atOpen);
+  const arrivals = below(newsWith('[data-arrival]:not([data-sighted])'), lookUp?.arrivals);
+  const atOpen = below(newsWith('[data-new]:not([data-arrival]):not([data-sighted])'), lookUp?.atOpen);
   return arrivals.length > 0 ? arrivals : atOpen;
 }
 
@@ -167,7 +170,7 @@ function watchedArticles(body: HTMLElement, passed: Set<string>, watch: PillWatc
     }
     return found.length > 1 ? found.sort((x, y) => (x.compareDocumentPosition(y) & Node.DOCUMENT_POSITION_FOLLOWING ? -1 : 1)) : found;
   };
-  const unsighted = (a: HTMLElement) => a.matches('[data-message-article], [data-side-note]') && !a.hasAttribute('data-sighted');
+  const unsighted = (a: HTMLElement) => a.matches(newsWith(':not([data-sighted])'));
   return {
     arrivals: drawn(watch.arrivals, (a) => unsighted(a) && a.hasAttribute('data-arrival')),
     atOpen: drawn(watch.atOpen, (a) => unsighted(a) && a.hasAttribute('data-new') && !a.hasAttribute('data-arrival')),

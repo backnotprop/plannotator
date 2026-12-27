@@ -52,7 +52,8 @@ function makeCase(random: () => number): Case {
     // Behind a fold: in the sets, not drawn.
     if (random() < 0.15) continue;
     const article = document.createElement('article');
-    article.setAttribute('data-message-article', id);
+    // A side note's line counts as a message does.
+    article.setAttribute(i % 4 === 3 ? 'data-side-note' : 'data-message-article', id);
     if (arrival) article.setAttribute('data-arrival', '');
     if (fresh) article.setAttribute('data-new', '');
     if ((arrival || fresh) && random() < 0.25) article.setAttribute('data-sighted', '');
@@ -64,7 +65,7 @@ function makeCase(random: () => number): Case {
   return { body, watch: { arrivals, atOpen, article: (id) => byId.get(id) ?? null }, passed, mark: random() < 0.7 };
 }
 
-const ids = (found: HTMLElement[]) => found.map((a) => a.getAttribute('data-message-article'));
+const ids = (found: HTMLElement[]) => found.map((a) => a.getAttribute('data-message-article') ?? a.getAttribute('data-side-note'));
 
 describe.skipIf(!hasDom)('the pill by id', () => {
   test('counts and marks passed exactly as the sweep of the whole thread, in every state of the marks', () => {

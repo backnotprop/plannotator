@@ -180,6 +180,21 @@ coordinator's chat), `prompt.submit` asks the Inbox before a prompt from another
 older Inbox or any doubt: it goes in. See "Words from outside a thread" in `inbox-coordinator.md`. Tests:
 `inbox-messages.test.ts`, `packages/server/inbox-coordinator-outside.test.ts`.
 
+**Side notes (#6574).** Claude Code's built-in plugin
+`cc-plugin-you-should-know` keeps each note it shows the person with
+`$.store.set('sessions', …)`. The mod hears that save (`on('store.set')` in
+`register.ts`, matched on the key; `isSideNoteSave` takes only the built-in's),
+lets it go on as it came, and reads this session's entry (`savedSideNote` in
+`side-notes.ts`). `SideNoteFeed` tells the Inbox each note once
+(`{ type: "side_note", note: { id, label, line, explanation } }` on the event
+route), after a poll answer carried `side_notes_wanted`, and again on the next
+tick until the Inbox took it. An older Inbox never asks, so nothing is sent.
+The built-in's shape is Claude Code's own: an entry the mod does not know is no
+note, so after a change there the Inbox shows no notes, and nothing else
+breaks. `store.set` is accepted from Claude Code 2.1.287. What the Inbox does
+with a note: "Side notes" in `inbox-messages.md`. Tests: `side-notes.test.ts`,
+`tests/register.test.ts`.
+
 **The Orca doorbell (#3869).** The Inbox wakes a sleeping chat with an Orca
 message that only rings (`INBOX_ORCA_DOORBELL_BODY`, "Wake signal from the
 Plannotator Inbox. No reply needed."); Orca shows it as a turn inside its
