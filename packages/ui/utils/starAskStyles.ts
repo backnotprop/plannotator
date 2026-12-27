@@ -41,7 +41,7 @@ export const STAR_ASK_CSS = `${STAR_ASK_FONT_FACES}
 .psa .psa-btn:focus-visible,.psa .psa-done a:focus-visible{outline:2px solid var(--ring);outline-offset:2px}
 .psa .psa-btn[aria-busy="true"]{cursor:progress}
 .psa .psa-done{margin:0;display:inline-flex;align-items:center;flex-wrap:wrap;gap:4px 8px;min-height:32px;font-size:var(--psa-fs-m);font-weight:500;color:var(--foreground)}
-.psa .psa-done i{width:10px;height:10px;background:#FFC926;box-shadow:0 0 0 1px color-mix(in oklch,#0F0D16 30%,transparent);flex:none}
+.psa .psa-done i{width:10px;height:10px;background:#FFC926;box-shadow:0 0 0 1px color-mix(in oklab,#0F0D16 30%,transparent);flex:none}
 .psa .psa-done a{color:var(--primary);text-decoration:underline;text-underline-offset:3px;border-radius:3px}
 .psa.psa-corner{position:fixed;z-index:45;right:20px;bottom:20px;width:340px;background:var(--card);border:1px solid var(--border);border-radius:12px;overflow:hidden;box-shadow:var(--ib-float-shadow,0 16px 40px -14px rgb(0 0 0 / .4))}
 .psa.psa-corner .psa-body{display:grid;gap:10px;padding:14px 16px}

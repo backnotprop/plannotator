@@ -119,7 +119,7 @@
 
 /* Line selection highlight */
 .line-selected {
-  background: oklch(from var(--primary) l c h / 0.3) !important;
+  background: oklab(from var(--primary) l a b / 0.3) !important;
 }
 
 /* =====================================================
@@ -177,31 +177,31 @@
 
 .cc-tag.active {
   font-weight: 600;
-  border-color: oklch(from var(--muted-foreground) l c h / 0.2);
+  border-color: oklab(from var(--muted-foreground) l a b / 0.2);
 }
 
 .cc-tag.cc-tone-danger.active {
   color: var(--destructive);
-  background: oklch(from var(--destructive) l c h / 0.1);
-  border-color: oklch(from var(--destructive) l c h / 0.2);
+  background: oklab(from var(--destructive) l a b / 0.1);
+  border-color: oklab(from var(--destructive) l a b / 0.2);
 }
 
 .cc-tag.cc-tone-warn.active {
   color: var(--warning);
-  background: oklch(from var(--warning) l c h / 0.1);
-  border-color: oklch(from var(--warning) l c h / 0.2);
+  background: oklab(from var(--warning) l a b / 0.1);
+  border-color: oklab(from var(--warning) l a b / 0.2);
 }
 
 .cc-tag.cc-tone-success.active {
   color: var(--success);
-  background: oklch(from var(--success) l c h / 0.1);
-  border-color: oklch(from var(--success) l c h / 0.2);
+  background: oklab(from var(--success) l a b / 0.1);
+  border-color: oklab(from var(--success) l a b / 0.2);
 }
 
 .cc-tag.cc-tone-info.active {
   color: var(--primary);
-  background: oklch(from var(--primary) l c h / 0.1);
-  border-color: oklch(from var(--primary) l c h / 0.2);
+  background: oklab(from var(--primary) l a b / 0.1);
+  border-color: oklab(from var(--primary) l a b / 0.2);
 }
 
 .cc-tag.cc-tone-neutral.active {
@@ -262,8 +262,8 @@
 
 /* Blocking ON state */
 .cc-blocking-toggle.is-blocking .cc-toggle-track {
-  background: oklch(from var(--destructive) l c h / 0.15);
-  border-color: oklch(from var(--destructive) l c h / 0.3);
+  background: oklab(from var(--destructive) l a b / 0.15);
+  border-color: oklab(from var(--destructive) l a b / 0.3);
 }
 
 .cc-blocking-toggle.is-blocking .cc-toggle-thumb {
@@ -277,8 +277,8 @@
 
 /* Generic ON state for cc-toggle (non-destructive) */
 .cc-blocking-toggle.is-on .cc-toggle-track {
-  background: oklch(from var(--accent) l c h / 0.20);
-  border-color: oklch(from var(--accent) l c h / 0.40);
+  background: oklab(from var(--accent) l a b / 0.20);
+  border-color: oklab(from var(--accent) l a b / 0.40);
 }
 
 .cc-blocking-toggle.is-on .cc-toggle-thumb {
@@ -309,31 +309,31 @@
 
 .cc-inline-badge.cc-tone-danger {
   color: var(--destructive);
-  background: oklch(from var(--destructive) l c h / 0.08);
+  background: oklab(from var(--destructive) l a b / 0.08);
   border-left-color: var(--destructive);
 }
 
 .cc-inline-badge.cc-tone-warn {
   color: var(--warning);
-  background: oklch(from var(--warning) l c h / 0.08);
+  background: oklab(from var(--warning) l a b / 0.08);
   border-left-color: var(--warning);
 }
 
 .cc-inline-badge.cc-tone-success {
   color: var(--success);
-  background: oklch(from var(--success) l c h / 0.08);
+  background: oklab(from var(--success) l a b / 0.08);
   border-left-color: var(--success);
 }
 
 .cc-inline-badge.cc-tone-info {
   color: var(--primary);
-  background: oklch(from var(--primary) l c h / 0.08);
+  background: oklab(from var(--primary) l a b / 0.08);
   border-left-color: var(--primary);
 }
 
 .cc-inline-badge.cc-tone-neutral {
   color: var(--muted-foreground);
-  background: oklch(from var(--muted-foreground) l c h / 0.08);
+  background: oklab(from var(--muted-foreground) l a b / 0.08);
   border-left-color: var(--muted-foreground);
 }
 
@@ -371,7 +371,7 @@
   color: var(--popover-foreground, var(--foreground));
   border-radius: 7px;
   overflow: hidden;
-  box-shadow: 0 0 0 1px color-mix(in oklch, var(--foreground) 13%, transparent), 0 6px 16px -10px color-mix(in oklch, var(--foreground) 30%, transparent);
+  box-shadow: 0 0 0 1px color-mix(in oklab, var(--foreground) 13%, transparent), 0 6px 16px -10px color-mix(in oklab, var(--foreground) 30%, transparent);
   font-size: 12.5px;
   white-space: nowrap;
 }
@@ -387,8 +387,8 @@
   font-weight: 500;
   cursor: pointer;
 }
-.review-selpop-btn + .review-selpop-btn { border-left: 1px solid color-mix(in oklch, var(--foreground) 11%, transparent); }
-.review-selpop-btn:hover { background: color-mix(in oklch, var(--foreground) 7%, transparent); }
+.review-selpop-btn + .review-selpop-btn { border-left: 1px solid color-mix(in oklab, var(--foreground) 11%, transparent); }
+.review-selpop-btn:hover { background: color-mix(in oklab, var(--foreground) 7%, transparent); }
 .review-selpop-btn:focus-visible { outline: 2px solid var(--primary); outline-offset: -2px; }
 @media (pointer: coarse) { .review-selpop-btn { height: 44px; padding: 0 12px; } }
 /* The diff's + mark offers the same thing as Comment: gone while the bar is open. Custom properties reach into the diff's shadow root (usePierreTheme). */
@@ -458,7 +458,7 @@ html:has([data-selection-chooser]) { --review-selection-plus: none; }
 .suggested-code-input:focus {
   outline: none;
   border-color: var(--success);
-  box-shadow: 0 0 0 1px oklch(from var(--success) l c h / 0.3);
+  box-shadow: 0 0 0 1px oklab(from var(--success) l a b / 0.3);
 }
 
 .light .suggested-code-input {
@@ -468,7 +468,7 @@ html:has([data-selection-chooser]) { --review-selection-plus: none; }
 /* GitHub-style suggestion block. The colored header is the sole identity
    marker; no left accent bar on the card body. */
 .suggestion-block {
-  border: 1px solid oklch(from var(--success) l c h / 0.3);
+  border: 1px solid oklab(from var(--success) l a b / 0.3);
   border-radius: var(--radius-sm);
   min-width: 0;
   max-width: 100%;
@@ -485,8 +485,8 @@ html:has([data-selection-chooser]) { --review-selection-plus: none; }
   text-transform: uppercase;
   letter-spacing: 0.03em;
   color: var(--success);
-  background: oklch(from var(--success) l c h / 0.08);
-  border-bottom: 1px solid oklch(from var(--success) l c h / 0.15);
+  background: oklab(from var(--success) l a b / 0.08);
+  border-bottom: 1px solid oklab(from var(--success) l a b / 0.15);
 }
 
 .suggestion-block-code {
@@ -515,12 +515,12 @@ html:has([data-selection-chooser]) { --review-selection-plus: none; }
 }
 
 .light .suggestion-block {
-  border-color: oklch(from var(--success) l c h / 0.3);
+  border-color: oklab(from var(--success) l a b / 0.3);
 }
 
 .light .suggestion-block-header {
-  background: oklch(from var(--success) l c h / 0.06);
-  border-bottom-color: oklch(from var(--success) l c h / 0.12);
+  background: oklab(from var(--success) l a b / 0.06);
+  border-bottom-color: oklab(from var(--success) l a b / 0.12);
 }
 
 /* Suggestion modal original code pane */
@@ -560,11 +560,11 @@ html:has([data-selection-chooser]) { --review-selection-plus: none; }
 }
 
 .suggestion-diff-line.removed {
-  background: oklch(from var(--destructive) l c h / 0.15);
+  background: oklab(from var(--destructive) l a b / 0.15);
 }
 
 .suggestion-diff-line.added {
-  background: oklch(from var(--success) l c h / 0.15);
+  background: oklab(from var(--success) l a b / 0.15);
 }
 
 .suggestion-diff-indicator {
@@ -590,7 +590,7 @@ html:has([data-selection-chooser]) { --review-selection-plus: none; }
 .suggestion-diff.removal .suggestion-diff-struck,
 .suggestion-modal-original.removal code {
   text-decoration: line-through;
-  text-decoration-color: oklch(from var(--destructive) l c h / 0.7);
+  text-decoration-color: oklab(from var(--destructive) l a b / 0.7);
 }
 
 /* The removal preview under the emptied box: long lines wrap inside the
@@ -611,9 +611,9 @@ html:has([data-selection-chooser]) { --review-selection-plus: none; }
 }
 
 .light .suggestion-diff-line.removed {
-  background: oklch(from var(--destructive) l c h / 0.1);
+  background: oklab(from var(--destructive) l a b / 0.1);
 }
 
 .light .suggestion-diff-line.added {
-  background: oklch(from var(--success) l c h / 0.1);
+  background: oklab(from var(--success) l a b / 0.1);
 }

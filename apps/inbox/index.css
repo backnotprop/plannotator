@@ -189,9 +189,9 @@
    to the value its Soft switch turns off, the way inbox.css does. */
 @theme inline {
   --color-tertiary: color-mix(in oklab, var(--muted-foreground) 85%, var(--card));
-  --color-surface-hover: var(--ib-hover-s, color-mix(in oklch, var(--muted) 80%, transparent));
-  --color-ring-soft: color-mix(in oklch, var(--ring) 50%, transparent);
-  --color-border-subtle: color-mix(in oklch, var(--border) 60%, transparent);
+  --color-surface-hover: var(--ib-hover-s, color-mix(in oklab, var(--muted) 80%, transparent));
+  --color-ring-soft: color-mix(in oklab, var(--ring) 50%, transparent);
+  --color-border-subtle: color-mix(in oklab, var(--border) 60%, transparent);
   --color-soft-quiet-fill: var(--ib-bt-bg-s, var(--muted));
   --color-soft-quiet-fill-hover: var(--ib-bt-hover-s, var(--muted));
   --radius-dialog: var(--ib-r10-s, 10px);

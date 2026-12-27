@@ -13,7 +13,7 @@
 .ib-vsw-b[aria-pressed="true"] { color: var(--foreground); font-weight: 550; }
 .ib-vsw-b:focus-visible { outline: 2px solid var(--ring); outline-offset: 3px; }
 @media (hover: hover) and (pointer: fine) {
-  .ib-vsw-b[aria-pressed="false"]:hover { color: color-mix(in oklch, var(--foreground) 78%, var(--muted-foreground)); }
+  .ib-vsw-b[aria-pressed="false"]:hover { color: color-mix(in var(--pn-mix, oklab), var(--foreground) 78%, var(--muted-foreground)); }
 }
 @media (prefers-reduced-motion: no-preference) { .ib-vsw-b { transition: color 120ms ease; } }
 .ib-vsw-div { flex: none; width: 1px; height: 11px; background: var(--ib-line); }
@@ -32,7 +32,7 @@
 @media (hover: hover) and (pointer: fine) {
   .ib-vsw-re { display: inline-flex; }
   .ib-vsw:hover .ib-vsw-re, .ib-vsw-re[data-refreshing] { opacity: 1; }
-  .ib-vsw-re:hover { color: color-mix(in oklch, var(--foreground) 78%, var(--muted-foreground)); }
+  .ib-vsw-re:hover { color: color-mix(in var(--pn-mix, oklab), var(--foreground) 78%, var(--muted-foreground)); }
 }
 @media (prefers-reduced-motion: no-preference) { .ib-vsw-re { transition: opacity 120ms ease-out, color 120ms ease; } }
 /* A phone: each word a thumb's target, 44 px tall. */
@@ -45,4 +45,4 @@
 }
 /* The funnel's hover list (components/ViewPeekMenu.tsx) highlights a row under the mouse without focusing it (Base UI's
    hover highlight is off there: it would take focus from a reply being typed). */
-@media (hover: hover) { .ib-vpeek .ib-pmi:hover { background: var(--ib-hover-s, color-mix(in oklch, var(--muted) 80%, transparent)); } }
+@media (hover: hover) { .ib-vpeek .ib-pmi:hover { background: var(--ib-hover-s, color-mix(in oklab, var(--muted) 80%, transparent)); } }

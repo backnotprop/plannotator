@@ -85,7 +85,7 @@
 .ib-pmi .ib-shp-end { margin-left: auto; display: inline-flex; align-items: center; gap: 3px; padding-left: 18px; color: var(--muted-foreground); }
 .ib-pm.ib-shp-agents { width: 340px; max-width: calc(100vw - 24px); padding: 6px; }
 .ib-shp-agents .ib-rpick-row { cursor: default; outline: none; }
-.ib-shp-agents .ib-rpick-row[data-highlighted] { background: color-mix(in oklch, var(--muted) 55%, transparent); }
+.ib-shp-agents .ib-rpick-row[data-highlighted] { background: color-mix(in oklab, var(--muted) 55%, transparent); }
 .ib-shp-agents .ib-rpick-name { pointer-events: none; }
 .ib-shp-agents .ib-rpick-tick { pointer-events: none; }
 .ib-shp-agents .ib-rpick-row[data-on] .ib-rpick-tick > span { background: var(--primary); box-shadow: none; color: var(--primary-foreground); }
