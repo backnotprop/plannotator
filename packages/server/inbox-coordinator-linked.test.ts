@@ -40,7 +40,20 @@ const env = (m: Pick<Machine, "w" | "name">) => ({
   NO_ANON_PING: "1",
   NO_BROWSER: "1",
   PLANNOTATOR_BROWSER: NO_BROWSER,
+  ...(existsSync(clockOf(m)) ? { BUN_OPTIONS: `--preload ${clockOf(m)}` } : {}),
 });
+/** Put in an Inbox's folder, its clock runs ahead by the milliseconds in `ahead` beside it (read every 50 ms). */
+const CLOCK = `const real = Date;
+let ahead = 0;
+const read = () => { try { ahead = Number(require("node:fs").readFileSync(__dirname + "/ahead", "utf8")) || 0; } catch {} };
+read();
+setInterval(read, 50).unref();
+globalThis.Date = new Proxy(real, {
+  construct: (t, args, as) => Reflect.construct(t, args.length ? args : [real.now() + ahead], as),
+  get: (t, key) => (key === "now" ? () => real.now() + ahead : Reflect.get(t, key)),
+});
+`;
+const clockOf = (m: Pick<Machine, "w">) => join(m.w.root, "clock.cjs");
 const base = (m: Pick<Machine, "w">) => `http://127.0.0.1:${registry(m.w).port}`;
 const cli = (m: Machine, ...args: string[]) => {
   const run = Bun.spawnSync([join(m.w.bin, "plannotator"), "inbox", ...args], { env: env(m), cwd: m.w.root });
@@ -1500,5 +1513,89 @@ describe("a coordinator's agents on a linked computer", () => {
       await Bun.sleep(1_000);
       expect(there.fake.starts()).toHaveLength(before + 1);
     }
+  }, 120_000);
+
+  // Last: it sets both computers' clocks days ahead.
+  test("a kept goal that waits on the person on the other computer stays quiet past a day, and the day starts when they answer there", async () => {
+    const H = 3_600_000;
+    let hours = 0;
+    const ahead = async (h: number) => {
+      hours += h;
+      for (const m of all) writeFileSync(join(m.w.root, "ahead"), String(hours * H));
+      await Bun.sleep(300);
+    };
+    for (const m of all) {
+      await stopInbox(m.w);
+      writeFileSync(clockOf(m), CLOCK);
+      cli(m, "--background");
+    }
+    const linked = () => waitFor("both online", async () => (await online(all[0]!, all[1]!)) && (await online(all[1]!, all[0]!)), 60_000);
+    await linked();
+    for (const [here, there] of pairs()) {
+      // The test before ended their coordinators.
+      const chat = (await agentThread(here, join(here.w.root, "goals-desk"), "ses-goals")).thread;
+      const { serverSession } = await getJson(here, "/api/inbox/health");
+      expect((await post(here, "/api/inbox/coordinators", { serverSession, thread_id: chat, name: "Goals" }, true)).status).toBe(200);
+      const run = (call: Json) => command(here, call, "ses-goals");
+
+      const thread = (await run({ verb: "start", agent: "claude-code", computer: there.name, project: there.project.id, name: "Worker", body: "Pick a rule." })).json.thread as string;
+      const messages = async (id: string) => (await getJson(there, `/api/inbox/threads/${id}`)).thread.messages as Json[];
+      await waitFor("its first answer", async () => (await messages(thread)).some((m) => m.author.kind === "agent"));
+      const worker = (await messages(thread)).find((m) => m.author.kind === "agent")!.author.session as string;
+      const own = await agentThread(there, join(there.w.root, "goals-own"), "ses-goals-own");
+      const ask = async (id: string, session: string, root: string) => {
+        await mcp(there, { body: ":::question\nWhich secret rule?\n\n- [ ] Up\n- [ ] Even\n:::", reply_to: id, project_path: root, agent_session: session, agent_host: "claude-code" });
+        const asked = (await messages(id)).findLast((m) => m.questions?.length)!;
+        return { message: asked.id as string, q: asked.questions[0] as Json, id: `${asked.id}/${asked.questions[0].key}` };
+      };
+
+      for (const [key, name, threads] of [["thread", "Rounding is right", [thread]], ["held", "Names are picked"], ["stranger", "Old files are gone"], ["plain", "Vendor has answered"]] as const) {
+        expect((await run({ verb: "ask", key, name, state: "in-progress", from: chat, ...(threads ? { threads } : {}) })).status).toBe(200);
+      }
+      const named = async () => ((await run({ verb: "asks", check: true })).json.check as Json[]).map((f) => f.key as string).sort();
+      await ahead(25);
+      await linked();
+      await waitFor("each named once", async () => (await named()).length === 4);
+
+      const held = await ask(thread, worker, there.project.root);
+      const stranger = await ask(own.thread, "ses-goals-own", own.project.root);
+      await waitFor("the worker's question, read here", async () => ((await run({ verb: "show", thread })).json.questions as Json[]).some((q) => q.id === held.id));
+      const keep = (key: string, waits_on?: string) => run({ verb: "ask", key, keep: "Asked.", ...(waits_on ? { waits_on } : {}) });
+      const kept = [await keep("thread"), await keep("plain"), await keep("held", held.id), await keep("stranger", stranger.id)];
+      expect(kept.map((one) => one.status)).toEqual([200, 200, 200, 200]);
+      expect(JSON.stringify(kept)).not.toContain("secret");
+      // It gives no right to the thread.
+      expect((await run({ verb: "show", thread: own.thread })).code).toBe("thread_not_managed");
+
+      const settled = async (want: string[]) => {
+        await linked();
+        await waitFor(`named: ${want.join(", ")}`, async () => (await named()).join() === want.join(), 20_000);
+        // A read on its way to the other computer lands meanwhile.
+        await Bun.sleep(1_500);
+        expect(await named()).toEqual(want);
+      };
+      await ahead(50);
+      await settled(["plain"]);
+
+      for (const { message, q } of [held, stranger]) {
+        const { serverSession: session } = await getJson(there, "/api/inbox/health");
+        const sent = await post(there, `/api/inbox/messages/${message}/reply`, { serverSession: session, idempotency_key: `goal-${message}`, words: "", questions: [{ key: q.key, revision: q.revision, answer: { v: 1, key: q.key, kind: q.kind, prompt: q.prompt, selected: ["Even"] } }] }, true);
+        expect(sent.status).toBe(200);
+      }
+      await ahead(23);
+      await settled(["plain"]);
+      await ahead(3);
+      await settled(["held", "plain", "stranger", "thread"]);
+    }
+  }, 240_000);
+
+  test("a question on a computer that is away is refused by that computer's name", async () => {
+    const [here, there] = pairs()[0]!;
+    const own = await agentThread(there, join(there.w.root, "goals-away"), "ses-goals-away");
+    await stopInbox(there.w);
+    await waitFor("away", async () => !(await online(here, there)));
+    const refused = await command(here, { verb: "ask", key: "plain", keep: "Asked.", waits_on: `${own.thread}/q-1` }, "ses-goals");
+    expect(refused).toMatchObject({ status: 404, code: "question_not_found" });
+    expect(refused.error).toContain(there.name);
   }, 120_000);
 });

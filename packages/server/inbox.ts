@@ -563,7 +563,7 @@ import { createInboxGridHidden, gridHiddenAnswer } from "./inbox-grid-hidden";
 import { gridRowDecorator, gridRowStripped } from "./inbox-grid-row";
 import { doneRowDecorator } from "./inbox-done-row";
 import { gridNudgeCheck, gridNudgeReader, gridStretchReader } from "./inbox-grid-nudge";
-import { createGoalReleases, goalQuestionFact, goalThreadAsks, goalThreadFact } from "./inbox-coordinator-goal-facts";
+import { createFarQuestions, createGoalReleases, goalQuestionFact, goalThreadAsks, goalThreadFact } from "./inbox-coordinator-goal-facts";
 import { createInboxPullHidden, pullHiddenBodyOf, reviewRowsShown, threadPullsHidden, threadStaysHidden, type PullToHide } from "./inbox-pull-hidden";
 import { localProjectsShown, localRepoUnread, pullProjectsOf, reposChangedOf } from "./inbox-pull-hidden-reads";
 import { chosenPullKeys, createForkUpstreams, forkParentReader } from "./inbox-pull-upstream";
@@ -8791,11 +8791,29 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
       return fact && { ...fact, ...goalThreadAsks(reads.thread(id), row) };
     };
   };
-  /** The question a goal waits on, in any thread read here: it says how it stands and gives no right to the thread. */
-  const goalQuestion = (id: string) => {
+  // Read there as a followed thread is (`op: "read"`), for this one answer: the coordinator gets nothing of the thread.
+  const farQuestions = createFarQuestions(async (coordinator, message) => {
+    const place = await farReplyDeps(machines, farWakes, store.dir).placeOf(message);
+    if (!place) return null;
+    const answer = await machines.askCoordinatorLinked(place.machine, { op: "read", coordinator: { id: coordinator }, threads: { [place.thread_id]: "" }, follow: [place.thread_id] });
+    return (answer.threads as Record<string, { reading?: { thread?: InboxThread | null } }> | undefined)?.[place.thread_id]?.reading?.thread ?? null;
+  });
+  /** A question in a thread of this computer or a linked one's read already; undefined: neither has it. */
+  const questionHere = (id: string) => {
     const parts = questionParts(id);
-    const threadId = parts && (store.message(parts.message)?.thread_id ?? linkedThreads.threadOfMessage(parts.message));
-    return threadId ? goalQuestionFact(linkedThreads.get(threadId)?.thread ?? store.windowThread(threadId), parts.message, parts.key) : null;
+    if (!parts) return null;
+    const local = store.message(parts.message)?.thread_id;
+    if (local) return goalQuestionFact(store.windowThread(local), parts.message, parts.key);
+    const linked = linkedThreads.threadOfMessage(parts.message);
+    return (linked && goalQuestionFact(linkedThreads.get(linked)?.thread ?? null, parts.message, parts.key)) || undefined;
+  };
+  const goalQuestion = (c: InboxCoordinator, id: string) => {
+    const here = questionHere(id);
+    return here === undefined ? farQuestions.fact(c.id, id) : here;
+  };
+  const readGoalQuestion = async (c: InboxCoordinator, id: string) => {
+    const here = questionHere(id);
+    return here === undefined ? await farQuestions.look(c.id, id) : here;
   };
   /** What is left to see of a thread's work: steps not done, a PR still open. */
   const rowWorkLeft = (row: InboxListRow): boolean => (!!row.steps_progress && row.steps_progress.done < row.steps_progress.total) || (row.pulls?.items ?? (row.pulls ? [row.pulls.headline] : [])).some((pull) => pull.state === "open" || pull.state === "draft");
@@ -9136,6 +9154,7 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
     selfId: () => machines.selfId,
     goalFacts,
     goalQuestion,
+    readGoalQuestion,
     items: coordinatorItems,
     where: (threadId) => {
       if (store.message(threadId)?.thread_id === threadId) return { machine: null, name: null };

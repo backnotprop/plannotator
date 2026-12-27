@@ -6,6 +6,7 @@ import type { InboxListRow, InboxQuestion, InboxThread } from "@plannotator/core
 import type { InboxCoordinatorThread } from "@plannotator/shared/inbox/coordinator-types";
 import { byVersion, type GoalQuestionFact, type GoalThreadFact } from "@plannotator/shared/inbox/coordinator-goal-flags";
 import { answeredAt, waiting } from "@plannotator/shared/inbox/coordinator-view";
+import { questionParts } from "@plannotator/shared/inbox/coordinator-pass-up";
 import { goalReleaseOf } from "./inbox-pull-release";
 
 /** A merged PR's release: the stable release it went out in; merged in none yet (since: when it merged, null while read); undefined: not known. */
@@ -38,6 +39,54 @@ function questionFact(thread: InboxThread, q: InboxQuestion): GoalQuestionFact {
 export function goalQuestionFact(thread: InboxThread | null, message: string, key: string): GoalQuestionFact | null {
   const q = thread?.messages.find((m) => m.id === message)?.questions?.find((one) => one.key === key);
   return thread && q ? questionFact(thread, q) : null;
+}
+
+/** How long the state of a question on a linked computer stands before a goal check asks for it again. */
+export const GOAL_QUESTION_RECHECK_MS = 10 * 60_000;
+/** The most of them remembered; the one read longest ago goes first and is read again when needed. */
+const FAR_QUESTIONS_MAX = 500;
+
+/**
+ * Questions goals wait on in threads of linked computers that the coordinator neither manages nor follows. `read`: the
+ * thread a message is in, read there once. Only a goal check asks, in the background, so a later one has it: not read
+ * yet counts as open, a computer that is away keeps the last known state, and one never read is not known.
+ */
+export function createFarQuestions(read: (coordinator: string, message: string) => Promise<InboxThread | null>, now: () => number = Date.now) {
+  const known = new Map<string, { fact: GoalQuestionFact | null; at: number }>();
+  const busy = new Map<string, Promise<GoalQuestionFact | null>>();
+  const keep = (id: string, fact: GoalQuestionFact | null) => {
+    known.delete(id);
+    known.set(id, { fact, at: now() });
+    if (known.size > FAR_QUESTIONS_MAX) known.delete(known.keys().next().value!);
+  };
+  /** Read there now; rejects when it cannot be. */
+  const look = (coordinator: string, id: string): Promise<GoalQuestionFact | null> => {
+    const running = busy.get(id);
+    if (running) return running;
+    const parts = questionParts(id);
+    if (!parts) return Promise.resolve(null);
+    const run = read(coordinator, parts.message)
+      .then(
+        (thread) => {
+          const fact = goalQuestionFact(thread, parts.message, parts.key);
+          keep(id, fact);
+          return fact;
+        },
+        (error) => {
+          keep(id, known.get(id)?.fact ?? null);
+          throw error;
+        },
+      )
+      .finally(() => busy.delete(id));
+    busy.set(id, run);
+    return run;
+  };
+  const fact = (coordinator: string, id: string): GoalQuestionFact | null => {
+    const was = known.get(id);
+    if (!was || Math.abs(now() - was.at) >= GOAL_QUESTION_RECHECK_MS) void look(coordinator, id).catch(() => {});
+    return was ? was.fact : { open: true };
+  };
+  return { look, fact };
 }
 
 /** What waits for the person in a thread; from its row alone when its messages were not read (a linked computer that is away). */

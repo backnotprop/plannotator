@@ -71,8 +71,10 @@ export interface CoordinatorAgentDeps {
   on: () => boolean;
   /** What the threads linked to its goals came to, for the goals to check (coordinator-goal-flags.ts). Absent: none is read, so only goals with no thread or the same name are named. */
   goalFacts?: (c: InboxCoordinator) => (threadId: string) => GoalThreadFact | null;
-  /** The question a goal waits on (`--waits-on`), in any thread read here. Absent: none is known. */
-  goalQuestion?: (id: string) => GoalQuestionFact | null;
+  /** The question a goal waits on (`--waits-on`), in any thread here or on a linked computer. Absent: none is known. */
+  goalQuestion?: (c: InboxCoordinator, id: string) => GoalQuestionFact | null;
+  /** The same, asked on its computer now; rejects when that one cannot be read. */
+  readGoalQuestion?: (c: InboxCoordinator, id: string) => Promise<GoalQuestionFact | null>;
   coordinators: InboxCoordinatorStore;
   /** The session that owns a thread now (`store.threadOwner`). */
   threadOwner: (threadId: string) => { host: string | null; session: string } | null;
@@ -698,7 +700,7 @@ export function createCoordinatorAgentRoute(deps: CoordinatorAgentDeps) {
         const key = JSON.stringify(asks);
         if (flagsRead?.asks !== key) {
           facts ??= deps.goalFacts?.(c) ?? (() => null);
-          flagsRead = { asks: key, flags: coordinatorGoalFlags({ asks, fact: facts, askedAt: (id) => Date.parse(chat.thread?.messages.find((m) => m.id === id)?.created_at ?? "") || null, question: deps.goalQuestion, at: t }) };
+          flagsRead = { asks: key, flags: coordinatorGoalFlags({ asks, fact: facts, askedAt: (id) => Date.parse(chat.thread?.messages.find((m) => m.id === id)?.created_at ?? "") || null, question: (id) => deps.goalQuestion?.(c, id) ?? null, at: t }) };
         }
         return flagsRead.flags;
       };
@@ -725,7 +727,9 @@ export function createCoordinatorAgentRoute(deps: CoordinatorAgentDeps) {
         if (!c.asks?.some((one) => one.key === ask.key)) throw noAsk();
         const waitsOn = ask.waits_on;
         if (waitsOn !== undefined) {
-          const question = deps.goalQuestion?.(waitsOn) ?? null;
+          const question = await (deps.readGoalQuestion?.(c, waitsOn) ?? Promise.resolve(null)).catch((error) => {
+            throw error instanceof InboxError ? new InboxError("question_not_found", `${waitsOn} could not be read. ${error.message} Nothing changed.`) : error;
+          });
           if (!question) throw new InboxError("question_not_found", `No question or action item ${waitsOn} is known here. Nothing changed.`);
           if (!question.open) throw new InboxError("question_not_open", `${waitsOn} does not wait for the person any more. Nothing changed.`);
         }
@@ -733,7 +737,8 @@ export function createCoordinatorAgentRoute(deps: CoordinatorAgentDeps) {
         const fact = flagOf(ask.key!)?.fact ?? (waitsOn && `waits:${waitsOn}`);
         if (!fact) throw new InboxError("nothing_to_keep", `Nothing is named on ${ask.key} now, so there is nothing to keep. Nothing changed.`);
         const why = cleanLine(ask.keep, COORDINATOR_CAPS.status_line)!;
-        const item = deps.coordinators.keepAsk(c.id, ask.key!, { fact, why, at: new Date(t).toISOString(), ...(waitsOn ? { waits_on: waitsOn } : {}) })!;
+        const item = deps.coordinators.keepAsk(c.id, ask.key!, { fact, why, at: new Date(t).toISOString(), ...(waitsOn ? { waits_on: waitsOn } : {}) });
+        if (!item) throw noAsk();
         deps.coordinators.log(c.id, { kind: "note", thread_id: null, text: `Kept "${item.name}" open: ${why}` }, new Date(t));
         const noNow = item.now ? "" : `\n--keep is not shown on the Goal page. To set what the person sees: plannotator inbox coordinator ask ${item.key} --now "…"`;
         const again = waitsOn

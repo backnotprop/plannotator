@@ -62,7 +62,7 @@ function setup(start: { agents?: number; on?: boolean; chat?: InboxThread; cloud
   const route = createCoordinatorAgentRoute({
     on: () => state.on,
     ...(start.goalFacts ? { goalFacts: () => start.goalFacts! } : {}),
-    ...(start.goalQuestion ? { goalQuestion: start.goalQuestion } : {}),
+    ...(start.goalQuestion ? { goalQuestion: (_c: unknown, id: string) => start.goalQuestion!(id), readGoalQuestion: async (_c: unknown, id: string) => start.goalQuestion!(id) } : {}),
     coordinators,
     arrived: (session) => void state.marks.push(session),
     continues: (session) => (session === "ses_worker_again" ? ["ses_worker"] : []),

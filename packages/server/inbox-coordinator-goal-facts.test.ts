@@ -2,13 +2,13 @@ import { afterEach, describe, expect, test } from "bun:test";
 import { mkdirSync, mkdtempSync, realpathSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import type { InboxListRow } from "@plannotator/core/inbox-types";
+import type { InboxListRow, InboxThread } from "@plannotator/core/inbox-types";
 import type { InboxCoordinatorThread } from "@plannotator/shared/inbox/coordinator-types";
 import { INBOX_BRIDGE_POLL_PATH } from "@plannotator/shared/inbox/connection";
 import type { TailscaleRunner } from "@plannotator/shared/tailscale";
 import { startInboxServer } from "./inbox";
 import { InboxStore } from "@plannotator/shared/inbox/store";
-import { createGoalReleases, GOAL_RELEASE_RECHECK_MS, goalQuestionFact, goalThreadAsks, goalThreadFact, type GoalReleaseRead } from "./inbox-coordinator-goal-facts";
+import { createFarQuestions, createGoalReleases, GOAL_QUESTION_RECHECK_MS, GOAL_RELEASE_RECHECK_MS, goalQuestionFact, goalThreadAsks, goalThreadFact, type GoalReleaseRead } from "./inbox-coordinator-goal-facts";
 import { COORDINATOR_WATCH_SETTLE_MS } from "./inbox-coordinator-watch";
 
 const entry = (over: Partial<InboxCoordinatorThread> = {}): InboxCoordinatorThread => ({ thread_id: "msg_A", how: "started", from_message_id: null, added_at: "2026-12-10T00:00:00Z", ...over });
@@ -73,6 +73,41 @@ describe("what waits for the person", () => {
     expect(goalThreadAsks(null, row({ questions: { open: 1, picked: 0, stopped: false, holds_up: [], prompt: null } }))).toEqual({ asks: true });
     expect(goalThreadAsks(null, row({ questions: null }))).toEqual({});
     expect(goalThreadAsks(null, null)).toEqual({});
+  });
+});
+
+describe("createFarQuestions", () => {
+  const Q = "msg_Q/q-1";
+  const thread = (state: string) => ({ messages: [{ id: "msg_Q", questions: [{ key: "q-1", state, picked_at: "2026-12-10T00:00:00Z" }] }] }) as unknown as InboxThread;
+
+  test("not read yet names nothing; away keeps the last known state; never read falls back to the daily look; read again only after a while", async () => {
+    let at = 0;
+    let there: InboxThread | null | "away" = "away";
+    let reads = 0;
+    const far = createFarQuestions(async () => {
+      reads += 1;
+      if (there === "away") throw new Error("away");
+      return there;
+    }, () => at);
+    const next = async () => {
+      at += GOAL_QUESTION_RECHECK_MS;
+      far.fact("coo_1", Q);
+      await Bun.sleep(0);
+      return far.fact("coo_1", Q);
+    };
+    expect(far.fact("coo_1", Q)).toEqual({ open: true });
+    await Bun.sleep(0);
+    expect(far.fact("coo_1", Q)).toBeNull();
+    expect(reads).toBe(1);
+    there = thread("open");
+    expect(await next()).toEqual({ open: true });
+    there = "away";
+    expect(await next()).toEqual({ open: true });
+    there = thread("sent");
+    expect(await next()).toEqual({ open: false, ended: Date.parse("2026-12-10T00:00:00Z") });
+    there = null;
+    expect(await next()).toBeNull();
+    expect(reads).toBe(5);
   });
 });
 
@@ -215,7 +250,7 @@ describe("archived goal threads with scoped coordinator list", () => {
     // Unrelated archived threads to ensure scoped list skips them without dropping archived goal threads.
     for (let i = 0; i < 15; i++) {
       const extra = store.sendMessage({ project_id: project.id, author: { kind: "agent", host: "claude-code", session: `ses-extra-${i}`, name: "Claude Code" }, subject: `Archive ${i}`, body: "Done." }).message;
-      store.resolveThread(extra.id);
+      store.resolveThread(extra.id, true);
     }
 
     await post("/api/inbox/coordinators", own, { serverSession: server.serverSession, thread_id: chat.id, name: "Desk" });
@@ -225,9 +260,9 @@ describe("archived goal threads with scoped coordinator list", () => {
     await command({ verb: "ask", key: "g-stopped", name: "Try old idea", state: "in-progress", from: chat.id, threads: [stoppedThread.id] });
 
     // Archive both goal threads (and release stoppedThread): goals must still see both rows.
-    store.resolveThread(mergedThread.id);
+    store.resolveThread(mergedThread.id, true);
     await command({ verb: "release", thread: stoppedThread.id });
-    store.resolveThread(stoppedThread.id);
+    store.resolveThread(stoppedThread.id, true);
 
     const check = (await command({ verb: "asks", check: true })) as { text: string; json: { flags?: { key: string; kind: string }[] } };
     expect(check.text).toContain("g-merged");

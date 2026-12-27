@@ -147,7 +147,7 @@ export interface CoordinatorWatchDeps<L = unknown> {
   /** What the threads linked to its goals came to (inbox-coordinator-goal-facts.ts), reusing `look` when given. Absent: no goal is checked. */
   goalFacts?: (c: InboxCoordinator, look?: L) => (threadId: string) => GoalThreadFact | null;
   /** The question a kept goal waits on (`--waits-on`). Absent: none is known. */
-  goalQuestion?: (id: string) => GoalQuestionFact | null;
+  goalQuestion?: (c: InboxCoordinator, id: string) => GoalQuestionFact | null;
   /** Writes the note in the chat to its agent; false when it could not. */
   note: (c: InboxCoordinator, to: { host: string; session: string }, body: string) => boolean;
   /**
@@ -536,7 +536,7 @@ export function createCoordinatorWatch<L>(deps: CoordinatorWatchDeps<L>): Coordi
     const kept = goalChecks.get(c.id);
     if (!fresh && kept && kept.asks === asks && at - kept.at >= 0 && at - kept.at < GOAL_LOOK_MS) return kept.flags;
     try {
-      const flags = coordinatorGoalFlags({ asks: c.asks, fact: deps.goalFacts(c, look), askedAt: (id) => deps.messageAt?.(c, id) ?? null, question: deps.goalQuestion, at });
+      const flags = coordinatorGoalFlags({ asks: c.asks, fact: deps.goalFacts(c, look), askedAt: (id) => deps.messageAt?.(c, id) ?? null, question: (id) => deps.goalQuestion?.(c, id) ?? null, at });
       goalChecks.set(c.id, { at, asks, flags });
       return flags;
     } catch (error) {
