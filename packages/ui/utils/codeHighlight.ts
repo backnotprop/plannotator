@@ -514,26 +514,16 @@ function writeColoured(el: HTMLElement, fence: Fence, html: string): void {
 const safariAnchors = () => navigator.vendor?.startsWith('Apple') === true && typeof CSS !== 'undefined' && CSS.supports?.('overflow-anchor', 'none') === true;
 
 /**
- * Swaps made while the person scrolls: Safari's scroll anchoring can answer one by putting back an older scroll
- * position, though the fence keeps its size. Off while the swaps are laid out, it starts again from where the view is.
- * Not for the page's own scroll: it was never seen there, and the change would repaint the whole page.
+ * In Safari a swap gets a layout of its own. Laid out together with another change of the thread's view (its style, its
+ * scroll anchoring), WebKit can take the view for shorter by the fence and pull someone who is scrolling up by it.
  */
-function swapInPlace(fences: HTMLElement[], swap: () => void): void {
-  const views = new Map<HTMLElement, string>();
-  if (safariAnchors()) {
-    for (const fence of fences) {
-      for (let el = fence.parentElement; el && !views.has(el); el = el.parentElement) {
-        if (el !== document.scrollingElement && el.scrollTop > 0 && el.style.overflowAnchor !== 'none') views.set(el, el.style.overflowAnchor);
-      }
-    }
-  }
-  try {
-    for (const view of views.keys()) view.style.overflowAnchor = 'none';
-    swap();
-    for (const view of views.keys()) void view.offsetHeight;
-  } finally {
-    for (const [view, was] of views) view.style.overflowAnchor = was;
-  }
+function swapInPlace(swap: () => void): void {
+  const layOut = () => {
+    if (safariAnchors()) document.documentElement.getBoundingClientRect();
+  };
+  layOut();
+  swap();
+  layOut();
 }
 
 function ask(worker: CodeHighlightWorker, el: HTMLElement, job: PendingHighlight): void {
@@ -570,7 +560,7 @@ function highlightNear(): void {
     else if (highlightWorker && job.html === undefined) ask(highlightWorker, el, job);
     else if (!inUse(el)) due.push([el, job]);
   }
-  if (due.length > 0) swapInPlace(due.map(([el]) => el), () => {
+  if (due.length > 0) swapInPlace(() => {
     for (const [el, job] of due) highlightPending(el, job);
   });
   if (farther) scheduleBacklog();
@@ -600,7 +590,7 @@ function drainBacklog(): boolean {
   }
   const end = performance.now() + BACKLOG_SLICE_MS;
   let done = 0;
-  if (order.length > 0) swapInPlace(order.map(([el]) => el), () => {
+  if (order.length > 0) swapInPlace(() => {
     for (const [el, job] of order) {
       highlightPending(el, job);
       done++;
