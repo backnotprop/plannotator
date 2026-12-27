@@ -1537,6 +1537,7 @@ describe("a coordinator's agents on a linked computer", () => {
       const { serverSession } = await getJson(here, "/api/inbox/health");
       expect((await post(here, "/api/inbox/coordinators", { serverSession, thread_id: chat, name: "Goals" }, true)).status).toBe(200);
       const run = (call: Json) => command(here, call, "ses-goals");
+      const from = await personSends(here.w, chat, "Look after these.");
 
       const thread = (await run({ verb: "start", agent: "claude-code", computer: there.name, project: there.project.id, name: "Worker", body: "Pick a rule." })).json.thread as string;
       const messages = async (id: string) => (await getJson(there, `/api/inbox/threads/${id}`)).thread.messages as Json[];
@@ -1550,7 +1551,7 @@ describe("a coordinator's agents on a linked computer", () => {
       };
 
       for (const [key, name, threads] of [["thread", "Rounding is right", [thread]], ["held", "Names are picked"], ["stranger", "Old files are gone"], ["plain", "Vendor has answered"]] as const) {
-        expect((await run({ verb: "ask", key, name, state: "in-progress", from: chat, ...(threads ? { threads } : {}) })).status).toBe(200);
+        expect(await run({ verb: "ask", key, name, state: "in-progress", from, ...(threads ? { threads } : {}) })).toMatchObject({ status: 200 });
       }
       const named = async () => ((await run({ verb: "asks", check: true })).json.check as Json[]).map((f) => f.key as string).sort();
       await ahead(25);

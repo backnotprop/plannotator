@@ -145,6 +145,7 @@ import {
   type InboxProjectRepo,
   type InboxRestartAgents,
   type InboxTag,
+  type InboxThread,
 } from "@plannotator/core/inbox-types";
 import { checkServerSession, createServerSessionNonce, INBOX_SERVER_SESSION_MISMATCH_ERROR, serverSessionMismatchBody } from "@plannotator/core/server-session";
 import {
