@@ -167,8 +167,8 @@ export function buildLineBgOverrides(intensity: DiffLineBgIntensity, mode: 'ligh
       --mix-dark: ${hoverEmittedMix(cfg.hoverMixDark, PIERRE_HOVER_KEEP_DARK)}%;
     }
     ${changedLine} {
-      --diffs-bg-addition-emphasis: oklch(from var(--diffs-computed-diff-line-bg) calc(l ${lShift}) c h);
-      --diffs-bg-deletion-emphasis: oklch(from var(--diffs-computed-diff-line-bg) calc(l ${lShift}) c h);
+      --diffs-bg-addition-emphasis: oklab(from var(--diffs-computed-diff-line-bg) calc(l ${lShift}) a b);
+      --diffs-bg-deletion-emphasis: oklab(from var(--diffs-computed-diff-line-bg) calc(l ${lShift}) a b);
     }
     ${hideEmphasisWithoutBg}
   `;

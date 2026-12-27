@@ -43,7 +43,7 @@
 .ib-up { --ib-usage-heat: color-mix(in oklab, var(--warning) 80%, var(--foreground)); display: flex; flex-direction: column; width: 320px; max-width: calc(100vw - 24px); padding: 6px 4px 4px; white-space: normal; font-size: var(--ib-fs-12-5, 12.5px); line-height: 18px; font-variant-numeric: tabular-nums; color: var(--muted-foreground); }
 .ib-up-head { display: flex; justify-content: space-between; align-items: baseline; padding-bottom: 6px; }
 .ib-up-head > strong { color: var(--popover-foreground); font-weight: 600; font-size: var(--ib-fs-13, 13px); }
-.ib-up-acct { display: flex; flex-direction: column; gap: 2px; padding: 7px 0; border-top: 1px solid color-mix(in oklch, var(--border) 55%, transparent); }
+.ib-up-acct { display: flex; flex-direction: column; gap: 2px; padding: 7px 0; border-top: 1px solid color-mix(in oklab, var(--border) 55%, transparent); }
 .ib-up-acct[data-stale] { opacity: .6; }
 .ib-up-who { display: flex; align-items: center; gap: 6px; min-width: 0; padding-bottom: 2px; }
 .ib-up-who > strong { color: var(--popover-foreground); font-weight: 550; white-space: nowrap; }
@@ -59,4 +59,4 @@
 .ib-up-limit[data-hot] .ib-up-pct { color: var(--ib-usage-heat); font-weight: 600; }
 .ib-up-note { display: block; padding: 2px 0 0 22px; }
 .ib-up > .ib-up-note { padding: 0 0 4px; }
-.ib-up-foot { padding-top: 6px; border-top: 1px solid color-mix(in oklch, var(--border) 55%, transparent); }
+.ib-up-foot { padding-top: 6px; border-top: 1px solid color-mix(in oklab, var(--border) 55%, transparent); }

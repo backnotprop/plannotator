@@ -538,6 +538,15 @@ The 55 built-in themes are hand-written files, `packages/ui/themes/<id>.css` (da
 - Every other pair below 4.5:1 is pinned with its ratio in `packages/ui/utils/themeContrastAllowList.json`: a new one, or a pinned one getting worse, fails the test; one that is fixed must leave the list.
 - **`--accent-text`** is accent drawn as text on the page (`text-accent-text`). `theme.css`'s `:root` defaults it to `--accent`, and `--annotation-comment` defaults to it. A theme sets its own when its accent is a pale fill that text in it would vanish against (Simple, Neutral, Quantum Rose light).
 
+## Mixing theme colours
+
+Chrome up to 159 drops the hue of a colour it converts to oklch when the chroma is 0.02 or less, and keeps the chroma, so the hue reads as 0 and a slate surface turns mauve. A colour written as `oklch()` in the theme is not converted and keeps its hue. `packages/ui/utils/themeMixes.test.ts` guards these rules:
+
+- With `transparent`, black or white: `color-mix(in oklab, …)`. It gives the same colour as oklch, without the fault.
+- Two theme greys (card, muted, background, foreground, border): `color-mix(in var(--pn-mix, oklab), …)`. A theme whose greys Chrome reads correctly, and whose look depends on oklch's hue arc, sets `--pn-mix: oklch` (Plannotator does); any other theme, and a person's own, mixes in oklab.
+- A theme colour made lighter, darker or translucent: `oklab(from var(--x) l a b / 0.5)`, not `oklch(from var(--x) l c h / 0.5)`.
+- An accent with a grey or another accent stays `in oklch`: the accent brings the hue.
+
 ## Theme files (your own colour theme)
 
 `plannotator theme add <file>` keeps a theme of the person's own next to the 55 built-ins (`plannotator theme --help`; `apps/hook/server/theme-command.ts`). A theme sets every colour; fonts and corner radius stay Plannotator's. Bun CLI only; the pages that draw it are in both runtimes.

@@ -65,4 +65,6 @@
 
   --code-bg: #eee8d5;
   --focus-highlight: #268bd2;
+
+  --pn-mix: oklch;
 }

@@ -31,6 +31,8 @@
   --radius: 0.625rem;
 
   --code-bg: oklch(0.205 0.006 285.885);
+
+  --pn-mix: oklch;
 }
 
 .theme-neutral.light {

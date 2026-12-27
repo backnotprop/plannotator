@@ -4,8 +4,8 @@
 /* The PR page's button fills (prs.css sets them on .ib-prs only), so Select, Done and Move to look as they do there. */
 .ib-bhead,
 .ib-bsel-sheet {
-  --ib-prt-fill: color-mix(in oklch, var(--foreground) 6%, transparent);
-  --ib-prt-hover: color-mix(in oklch, var(--foreground) 11%, transparent);
+  --ib-prt-fill: color-mix(in oklab, var(--foreground) 6%, transparent);
+  --ib-prt-hover: color-mix(in oklab, var(--foreground) 11%, transparent);
 }
 /* A phone: the PR board's sheet (prs.css .ib-prs-picksheet); the last cards scroll clear of its real height
    (toastAbove.ts sets it on the root, the safe area included). */

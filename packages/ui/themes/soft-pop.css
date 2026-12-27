@@ -29,6 +29,8 @@
 
   --code-bg: oklch(0.08 0 0);
   --focus-highlight: oklch(0.70 0.20 200);
+
+  --pn-mix: oklch;
 }
 
 .theme-soft-pop.light {

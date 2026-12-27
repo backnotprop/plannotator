@@ -26,7 +26,7 @@
 
 /* A phone's corner button. */
 .pn-inbox .ib-rf-round { display: inline-flex; align-items: center; justify-content: center; width: 44px; height: 44px; padding: 0; border: 0; border-radius: 50%; background: var(--popover); color: var(--foreground); box-shadow: var(--ib-float-s, 0 0 0 1px var(--border), 0 6px 16px -8px rgb(0 0 0 / 0.25)); cursor: pointer; pointer-events: auto; transition: transform 120ms ease-out; }
-.pn-inbox .ib-rf-round:hover { background: color-mix(in oklch, var(--popover) 92%, var(--foreground)); }
+.pn-inbox .ib-rf-round:hover { background: color-mix(in var(--pn-mix, oklab), var(--popover) 92%, var(--foreground)); }
 .pn-inbox .ib-rf-round:active { transform: scale(0.96); }
 .pn-inbox .ib-rf-round .ib-ic, .pn-inbox .ib-rf-round svg { width: 20px; height: 20px; }
 
@@ -50,7 +50,7 @@
 .ib-rf-stack[data-spread] .ib-rf-card:hover:has(.ib-rf-cardx) .ib-rf-cardkind { display: none; }
 .pn-inbox .ib-rf-morecard { border: 0; padding: 0 14px; color: var(--muted-foreground); cursor: pointer; text-align: left; }
 .pn-inbox .ib-rf-morecard:hover { color: var(--foreground); }
-.pn-inbox .ib-rf-cardopen:hover { background: color-mix(in oklch, var(--popover) 94%, var(--foreground)); }
+.pn-inbox .ib-rf-cardopen:hover { background: color-mix(in var(--pn-mix, oklab), var(--popover) 94%, var(--foreground)); }
 /* A draft arriving: the pile takes it with one small bump. */
 .ib-rf-card[data-arrive="0"], .ib-rf-card[data-arrive="1"] { animation: ib-rf-arrive-a 260ms cubic-bezier(0.23, 1, 0.32, 1); }
 .ib-rf-card[data-arrive="1"] { animation-name: ib-rf-arrive-b; }
@@ -75,10 +75,10 @@
 /* T6's box: its 16 px corners, hairline, soft shadow and card ground, as the thread's foot draws it. */
 .pn-inbox .ib-rbox.ib-rf-t6 {
   display: flex; flex: 1; flex-direction: column; min-height: 0; margin: 10px 12px 12px;
-  border: 1px solid color-mix(in oklch, var(--foreground) 10%, transparent); border-radius: 16px;
+  border: 1px solid color-mix(in oklab, var(--foreground) 10%, transparent); border-radius: 16px;
   background: var(--card); box-shadow: 0 1px 3px rgb(0 0 0 / 0.06), 0 8px 24px -12px rgb(0 0 0 / 0.18);
 }
-.pn-inbox .ib-rbox.ib-rf-t6:focus-within { border-color: color-mix(in oklch, var(--foreground) 22%, transparent); }
+.pn-inbox .ib-rbox.ib-rf-t6:focus-within { border-color: color-mix(in oklab, var(--foreground) 22%, transparent); }
 .ib-rf-t6 .ib-rscroll { flex: 1 1 auto; max-height: none; display: flex; flex-direction: column; }
 .ib-rf-t6 .ib-rscroll > :first-child { flex: 1; display: flex; flex-direction: column; }
 .ib-rf-t6 .ib-rscroll :is(.ib-rtext, .ib-rmirror) { flex: 1; max-height: none; min-height: 96px; padding: 12px 16px 8px; overflow-wrap: anywhere; unicode-bidi: plaintext; text-align: start; }
@@ -128,12 +128,12 @@
    "Ask AI · <thread>", and a ground tinted by the theme's accent (the selected row's recipe, lighter) over the
    popover colour: 7% in light themes, 13% in dark ones, where 10% read too faint. */
 .pn-inbox svg.ib-ic.ib-ask-sparkle { color: var(--primary); }
-.pn-inbox [data-ask-window] { background-color: var(--popover); background-image: linear-gradient(color-mix(in oklch, var(--primary) 7%, transparent), color-mix(in oklch, var(--primary) 7%, transparent)); }
-:root:not(.light) .pn-inbox [data-ask-window] { background-image: linear-gradient(color-mix(in oklch, var(--primary) 13%, transparent), color-mix(in oklch, var(--primary) 13%, transparent)); }
+.pn-inbox [data-ask-window] { background-color: var(--popover); background-image: linear-gradient(color-mix(in oklab, var(--primary) 7%, transparent), color-mix(in oklab, var(--primary) 7%, transparent)); }
+:root:not(.light) .pn-inbox [data-ask-window] { background-image: linear-gradient(color-mix(in oklab, var(--primary) 13%, transparent), color-mix(in oklab, var(--primary) 13%, transparent)); }
 /* Ask's box as T6's box, on the card colour over the tinted window, as the draft window's box is. */
 .pn-inbox .ib-askfoot { flex: none; display: flex; flex-direction: column; gap: 8px; padding: 6px 12px 12px; }
-.pn-inbox .ib-rbox.ib-askbox { display: flex; flex-direction: column; margin: 0; border: 1px solid color-mix(in oklch, var(--foreground) 10%, transparent); border-radius: 16px; background: var(--card); box-shadow: 0 1px 3px rgb(0 0 0 / 0.06), 0 8px 24px -12px rgb(0 0 0 / 0.18); }
-.pn-inbox .ib-rbox.ib-askbox:focus-within { border-color: color-mix(in oklch, var(--foreground) 22%, transparent); }
+.pn-inbox .ib-rbox.ib-askbox { display: flex; flex-direction: column; margin: 0; border: 1px solid color-mix(in oklab, var(--foreground) 10%, transparent); border-radius: 16px; background: var(--card); box-shadow: 0 1px 3px rgb(0 0 0 / 0.06), 0 8px 24px -12px rgb(0 0 0 / 0.18); }
+.pn-inbox .ib-rbox.ib-askbox:focus-within { border-color: color-mix(in oklab, var(--foreground) 22%, transparent); }
 .ib-askbox .ib-rscroll { max-height: 160px; }
 .pn-inbox .ib-askbox .ib-rtext { min-height: 52px; max-height: none; padding: 12px 16px 6px; unicode-bidi: plaintext; text-align: start; }
 .pn-inbox .ib-askbox .ib-rtext:disabled { cursor: default; }
@@ -144,10 +144,10 @@
 .pn-inbox .ib-askq[data-ask-stop] svg.ib-ic { width: 14px; height: 14px; }
 .pn-inbox .ib-askq:disabled { opacity: 0.6; cursor: default; }
 .pn-inbox .ib-askq[data-ready], .pn-inbox .ib-askq[data-ask-stop] { color: var(--primary); }
-.pn-inbox .ib-askq:hover:not(:disabled) { background: color-mix(in oklch, var(--primary) 14%, transparent); }
+.pn-inbox .ib-askq:hover:not(:disabled) { background: color-mix(in oklab, var(--primary) 14%, transparent); }
 .pn-inbox .ib-askq:focus-visible { outline: 2px solid var(--ring); outline-offset: 1px; }
 .pn-inbox .ib-askq > .ib-spin { color: var(--primary); }
-:root:not(.light) .pn-inbox .ib-askq:hover:not(:disabled) { background: color-mix(in oklch, var(--primary) 20%, transparent); }
+:root:not(.light) .pn-inbox .ib-askq:hover:not(:disabled) { background: color-mix(in oklab, var(--primary) 20%, transparent); }
 @media (max-width: 767px), (max-height: 500px) and (max-width: 1023px) and (pointer: coarse) {
   .pn-inbox .ib-rrow .ib-askq { width: 44px; height: 44px; margin: 0; border-radius: 10px; }
   .pn-inbox .ib-askq svg.ib-ic { width: 22px; height: 22px; }

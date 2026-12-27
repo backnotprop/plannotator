@@ -69,7 +69,7 @@
   --dv-inactivegroup-hiddenpanel-tab-color: var(--muted-foreground);
   --dv-separator-border: var(--border);
   --dv-paneview-header-border-color: var(--border);
-  --dv-drag-over-background-color: oklch(from var(--primary) l c h / 0.1);
+  --dv-drag-over-background-color: oklab(from var(--primary) l a b / 0.1);
   --dv-drag-over-border-color: var(--primary);
   --dv-icon-hover-background-color: var(--muted);
   --dv-tabs-and-actions-container-height: 33px;
@@ -156,7 +156,7 @@
 }
 
 .dv-dockview .dv-tab.dv-inactive-tab:hover {
-  background-color: color-mix(in oklch, var(--foreground) 6%, transparent) !important;
+  background-color: color-mix(in oklab, var(--foreground) 6%, transparent) !important;
 }
 
 /* @pierre/diffs theme integration — pass plannotator theme colors into shadow DOM */
@@ -169,7 +169,7 @@ diffs-container {
 
 /* Review-specific file tree states; shared base styles live in theme.css. */
 .file-tree-item.scroll-active {
-  background: oklch(from var(--foreground) l c h / 0.06);
+  background: oklab(from var(--foreground) l a b / 0.06);
 }
 
 
@@ -204,7 +204,7 @@ diffs-container {
   min-width: 0;
   padding: 0 0.5rem 0.375rem;
   margin-bottom: 0.25rem;
-  border-bottom: 1px solid oklch(from var(--border) l c h / 0.7);
+  border-bottom: 1px solid oklab(from var(--border) l a b / 0.7);
 }
 
 .semantic-diff-path {
@@ -291,7 +291,7 @@ diffs-container {
 @media (hover: hover) {
   .semantic-diff-row:hover,
   .semantic-diff-retry:hover {
-    background: oklch(from var(--foreground) l c h / 0.045);
+    background: oklab(from var(--foreground) l a b / 0.045);
   }
 }
 
@@ -432,7 +432,7 @@ diffs-container {
   height: 7px;
   border-radius: 999px;
   background: transparent;
-  box-shadow: inset 0 0 0 1.25px oklch(from var(--muted-foreground) l c h / 0.7);
+  box-shadow: inset 0 0 0 1.25px oklab(from var(--muted-foreground) l a b / 0.7);
 }
 .call-flow-marker-added {
   background: var(--success);
@@ -481,7 +481,7 @@ diffs-container {
 .call-flow-view-switch button[aria-pressed="true"] {
   background: var(--background);
   color: var(--foreground);
-  box-shadow: 0 1px 2px oklch(from var(--foreground) l c h / 0.08);
+  box-shadow: 0 1px 2px oklab(from var(--foreground) l a b / 0.08);
 }
 
 .call-flow-info {
@@ -534,7 +534,7 @@ diffs-container {
   align-items: center;
   gap: 0.5rem 1rem;
   padding: 0.25rem 0 0.5rem;
-  border-bottom: 1px solid oklch(from var(--border) l c h / 0.5);
+  border-bottom: 1px solid oklab(from var(--border) l a b / 0.5);
   color: var(--muted-foreground);
   font-family: var(--font-sans);
   font-size: 0.6875rem;
@@ -553,8 +553,8 @@ diffs-container {
   --call-flow-toggle: 14px;
   --call-flow-marker-cell: 14px;
   --call-flow-row-height: 30px;
-  --call-flow-line: oklch(from var(--muted-foreground) l c h / 0.32);
-  --call-flow-dim: oklch(from var(--muted-foreground) l c h / 0.78);
+  --call-flow-line: oklab(from var(--muted-foreground) l a b / 0.32);
+  --call-flow-dim: oklab(from var(--muted-foreground) l a b / 0.78);
   display: grid;
   gap: 1.25rem;
   padding-top: 0.5rem;
@@ -617,10 +617,10 @@ diffs-container {
 
 /* Each entry point is a card. */
 .call-flow-entry {
-  border: 1px solid oklch(from var(--border) l c h / 0.8);
+  border: 1px solid oklab(from var(--border) l a b / 0.8);
   border-radius: var(--radius-lg);
   background: var(--card);
-  box-shadow: 0 1px 2px oklch(from var(--foreground) l c h / 0.04);
+  box-shadow: 0 1px 2px oklab(from var(--foreground) l a b / 0.04);
   content-visibility: auto;
   contain-intrinsic-block-size: auto 20rem;
 }
@@ -642,7 +642,7 @@ diffs-container {
   cursor: pointer;
 }
 .call-flow-entry-header[aria-expanded="true"] {
-  border-bottom: 1px solid oklch(from var(--border) l c h / 0.6);
+  border-bottom: 1px solid oklab(from var(--border) l a b / 0.6);
   border-radius: var(--radius-lg) var(--radius-lg) 0 0;
 }
 
@@ -687,7 +687,7 @@ diffs-container {
   outline-offset: -2px;
 }
 @media (hover: hover) and (pointer: fine) {
-  .call-flow-entry-header:hover { background: oklch(from var(--foreground) l c h / 0.04); }
+  .call-flow-entry-header:hover { background: oklab(from var(--foreground) l a b / 0.04); }
 }
 
 .call-flow-tree,
@@ -708,13 +708,13 @@ diffs-container {
   padding-left: calc(var(--call-flow-depth) * var(--call-flow-indent) + var(--call-flow-base));
 }
 .call-flow-row.call-flow-row-search-current {
-  background: oklch(from var(--warning) l c h / 0.08);
-  box-shadow: inset 2px 0 0 oklch(from var(--warning) l c h / 0.72);
+  background: oklab(from var(--warning) l a b / 0.08);
+  box-shadow: inset 2px 0 0 oklab(from var(--warning) l a b / 0.72);
 }
 .call-flow-tree-match {
   border-radius: 2px;
   padding: 0;
-  background: oklch(from var(--warning) l c h / 0.32);
+  background: oklab(from var(--warning) l a b / 0.32);
   color: inherit;
 }
 
@@ -765,16 +765,16 @@ diffs-container {
 
 .call-flow-row-selectable:hover::after,
 .call-flow-row-selectable:focus-within::after {
-  border-color: oklch(from var(--primary) l c h / 0.58);
-  background: oklch(from var(--primary) l c h / 0.035);
-  box-shadow: 0 0 0 1px oklch(from var(--background) l c h / 0.7);
+  border-color: oklab(from var(--primary) l a b / 0.58);
+  background: oklab(from var(--primary) l a b / 0.035);
+  box-shadow: 0 0 0 1px oklab(from var(--background) l a b / 0.7);
 }
 
 .call-flow-row-selected::after,
 .call-flow-row-selected:hover::after {
   border-color: var(--primary);
-  background: oklch(from var(--primary) l c h / 0.075);
-  box-shadow: 0 0 0 1px oklch(from var(--primary) l c h / 0.12);
+  background: oklab(from var(--primary) l a b / 0.075);
+  box-shadow: 0 0 0 1px oklab(from var(--primary) l a b / 0.12);
 }
 
 .call-flow-row > * {
@@ -784,7 +784,7 @@ diffs-container {
 
 .call-flow-row-focused {
   box-shadow: inset 2px 0 0 var(--primary);
-  background: oklch(from var(--primary) l c h / 0.06);
+  background: oklab(from var(--primary) l a b / 0.06);
 }
 
 /* Positioned so a coarse pointer's larger touch area (::after) is placed
@@ -810,8 +810,8 @@ diffs-container {
   pointer-events: none;
 }
 /* A changed step's dot carries a soft halo. */
-.call-flow-row .call-flow-marker-added { box-shadow: 0 0 0 3px oklch(from var(--success) l c h / 0.16); }
-.call-flow-row .call-flow-marker-removed { box-shadow: 0 0 0 3px oklch(from var(--destructive) l c h / 0.16); }
+.call-flow-row .call-flow-marker-added { box-shadow: 0 0 0 3px oklab(from var(--success) l a b / 0.16); }
+.call-flow-row .call-flow-marker-removed { box-shadow: 0 0 0 3px oklab(from var(--destructive) l a b / 0.16); }
 
 .call-flow-node-target {
   display: flex;
@@ -932,7 +932,7 @@ diffs-container {
 }
 .call-flow-node-location-cross-file .call-flow-node-chip {
   background: var(--muted);
-  box-shadow: inset 0 0 0 1px oklch(from var(--border) l c h / 0.7);
+  box-shadow: inset 0 0 0 1px oklab(from var(--border) l a b / 0.7);
 }
 .call-flow-node-location-cross-file .call-flow-node-file {
   color: var(--foreground);
@@ -950,7 +950,7 @@ diffs-container {
 
 @media (hover: hover) and (pointer: fine) {
   .call-flow-row:hover {
-    background: oklch(from var(--foreground) l c h / 0.035);
+    background: oklab(from var(--foreground) l a b / 0.035);
   }
   .call-flow-node-location:not(:disabled):hover .call-flow-node-file,
   .call-flow-node-location:not(:disabled):hover .call-flow-node-line {
@@ -1020,9 +1020,9 @@ diffs-container {
 .call-flow-raw {
   margin-top: 1rem;
   overflow: hidden;
-  border: 1px solid oklch(from var(--border) l c h / 0.72);
+  border: 1px solid oklab(from var(--border) l a b / 0.72);
   border-radius: var(--radius-md);
-  background: oklch(from var(--muted) l c h / 0.16);
+  background: oklab(from var(--muted) l a b / 0.16);
 }
 
 .call-flow-raw-toolbar {
@@ -1033,7 +1033,7 @@ diffs-container {
   min-height: 2.25rem;
   gap: 0.25rem;
   padding: 0.1875rem 0.5rem;
-  border-bottom: 1px solid oklch(from var(--border) l c h / 0.6);
+  border-bottom: 1px solid oklab(from var(--border) l a b / 0.6);
   color: var(--muted-foreground);
   font-family: var(--font-sans);
   font-size: 0.6875rem;
@@ -1103,7 +1103,7 @@ diffs-container {
 .call-flow-search input::-webkit-search-cancel-button { display: none; }
 .call-flow-search input:focus-visible {
   border-color: var(--ring);
-  box-shadow: 0 0 0 1px oklch(from var(--ring) l c h / 0.18);
+  box-shadow: 0 0 0 1px oklab(from var(--ring) l a b / 0.18);
 }
 .call-flow-search-count {
   min-width: 3.5rem;
@@ -1148,22 +1148,22 @@ diffs-container {
   user-select: text;
 }
 .call-flow-raw-line-added {
-  background: oklch(from var(--success) l c h / 0.08);
-  color: oklch(from var(--success) 0.78 c h);
+  background: oklab(from var(--success) l a b / 0.08);
+  color: oklab(from var(--success) 0.78 a b);
 }
 .call-flow-raw-line-removed {
-  background: oklch(from var(--destructive) l c h / 0.075);
-  color: oklch(from var(--destructive) 0.76 c h);
+  background: oklab(from var(--destructive) l a b / 0.075);
+  color: oklab(from var(--destructive) 0.76 a b);
 }
 @media (hover: hover) and (pointer: fine) {
   .call-flow-raw-line:hover {
-    box-shadow: inset 0 0 0 1px oklch(from var(--primary) l c h / 0.38);
+    box-shadow: inset 0 0 0 1px oklab(from var(--primary) l a b / 0.38);
   }
 }
 .call-flow-raw-line[aria-pressed="true"] {
   box-shadow:
     inset 2px 0 0 var(--primary),
-    inset 0 0 0 1px oklch(from var(--primary) l c h / 0.68);
+    inset 0 0 0 1px oklab(from var(--primary) l a b / 0.68);
 }
 .call-flow-raw-line:focus-visible {
   position: relative;
@@ -1174,12 +1174,12 @@ diffs-container {
 .call-flow-raw mark {
   border-radius: 2px;
   padding: 0;
-  background: oklch(from var(--warning) l c h / 0.28);
+  background: oklab(from var(--warning) l a b / 0.28);
   color: inherit;
 }
 .call-flow-raw mark.call-flow-raw-match-current {
-  background: oklch(from var(--warning) l c h / 0.58);
-  box-shadow: 0 0 0 1px oklch(from var(--warning) l c h / 0.65);
+  background: oklab(from var(--warning) l a b / 0.58);
+  box-shadow: 0 0 0 1px oklab(from var(--warning) l a b / 0.65);
 }
 
 .call-flow-raw pre:focus-visible {
@@ -1190,7 +1190,7 @@ diffs-container {
 .call-flow-diagnostics {
   margin-top: 1rem;
   padding: 0.625rem 0.75rem;
-  border: 1px solid oklch(from var(--warning) l c h / 0.3);
+  border: 1px solid oklab(from var(--warning) l a b / 0.3);
   border-radius: var(--radius-md);
   color: var(--muted-foreground);
   font-size: 0.6875rem;
@@ -1204,7 +1204,7 @@ diffs-container {
   justify-content: space-between;
   gap: 0.75rem;
   padding: 0.625rem 0.75rem;
-  border-bottom: 1px solid oklch(from var(--border) l c h / 0.55);
+  border-bottom: 1px solid oklab(from var(--border) l a b / 0.55);
   color: var(--muted-foreground);
   font-size: 0.6875rem;
 }
@@ -1274,7 +1274,7 @@ diffs-container {
   min-height: 3rem;
   gap: 0.75rem;
   padding: 0.5rem 0.75rem;
-  border-bottom: 1px solid oklch(from var(--border) l c h / 0.45);
+  border-bottom: 1px solid oklab(from var(--border) l a b / 0.45);
 }
 .call-flow-languages-popover li:last-child { border-bottom: 0; }
 .call-flow-languages-popover li > span { display: grid; min-width: 0; gap: 0.125rem; }
@@ -1312,13 +1312,13 @@ diffs-container {
   min-width: 1.5em;
   padding: 0.0625rem 0.3125rem;
   border-radius: calc(var(--radius-sm) - 2px);
-  background: oklch(from var(--primary) l c h / 0.14);
+  background: oklab(from var(--primary) l a b / 0.14);
   color: var(--primary);
   font-variant-numeric: tabular-nums;
   text-align: center;
 }
 .call-flow-file-badge-disabled .call-flow-file-badge-count { background: var(--muted); color: var(--muted-foreground); }
-.call-flow-file-badge-error .call-flow-file-badge-count { background: oklch(from var(--destructive) l c h / 0.12); color: var(--destructive); }
+.call-flow-file-badge-error .call-flow-file-badge-count { background: oklab(from var(--destructive) l a b / 0.12); color: var(--destructive); }
 @media (hover: hover) and (pointer: fine) {
   .call-flow-file-badge:not(:disabled):hover,
   .call-flow-file-badge[data-popup-open] { background: var(--muted); color: var(--foreground); }
@@ -1400,7 +1400,7 @@ diffs-container {
 .call-flow-popover-view-switch button[aria-pressed="true"] {
   background: var(--popover);
   color: var(--foreground);
-  box-shadow: 0 1px 2px oklch(from var(--foreground) l c h / 0.08);
+  box-shadow: 0 1px 2px oklab(from var(--foreground) l a b / 0.08);
 }
 .call-flow-popover-view-switch button:focus-visible {
   outline: 1px solid var(--ring);
@@ -1441,7 +1441,7 @@ diffs-container {
   gap: 0.25rem;
   margin-inline: -0.375rem;
   padding: 0.125rem 0.375rem;
-  border-bottom: 1px solid oklch(from var(--border) l c h / 0.6);
+  border-bottom: 1px solid oklab(from var(--border) l a b / 0.6);
   background: var(--popover);
 }
 .call-flow-trees-compact .call-flow-tree-toolbar button {
@@ -1476,7 +1476,7 @@ diffs-container {
   z-index: 1;
   overflow: hidden;
   padding: 0.25rem 0.625rem;
-  border-bottom: 1px solid oklch(from var(--border) l c h / 0.45);
+  border-bottom: 1px solid oklab(from var(--border) l a b / 0.45);
   background: var(--popover);
   color: var(--muted-foreground);
   font-family: var(--font-sans);
@@ -1545,7 +1545,7 @@ diffs-container {
   width: 100%;
   margin-top: 0.75rem;
   padding-top: 1.125rem;
-  border-top: 1px solid oklch(from var(--border) l c h / 0.55);
+  border-top: 1px solid oklab(from var(--border) l a b / 0.55);
 }
 
 .call-flow-install-cta {
@@ -1673,14 +1673,14 @@ diffs-container {
 
 /* Search result highlight in sidebar */
 .search-match-highlight {
-  background: oklch(from var(--warning) l c h / 0.25);
+  background: oklab(from var(--warning) l a b / 0.25);
   color: var(--foreground);
   border-radius: 2px;
   padding: 0 1px;
 }
 
 .light .search-match-highlight {
-  background: oklch(from var(--warning) l c h / 0.3);
+  background: oklab(from var(--warning) l a b / 0.3);
 }
 
 /* Toast animations */
@@ -1732,7 +1732,7 @@ diffs-container {
 }
 
 .ai-line-ref:hover {
-  background: oklch(from var(--primary) l c h / 0.1);
+  background: oklab(from var(--primary) l a b / 0.1);
   color: var(--primary);
 }
 
@@ -1759,8 +1759,8 @@ diffs-container {
   margin-top: 0.5rem;
   padding: 0.375rem 0.5rem;
   border-radius: var(--radius-sm);
-  background: oklch(from var(--primary) l c h / 0.05);
-  border: 1px solid oklch(from var(--primary) l c h / 0.12);
+  background: oklab(from var(--primary) l a b / 0.05);
+  border: 1px solid oklab(from var(--primary) l a b / 0.12);
   font-size: 0.625rem;
   color: var(--muted-foreground);
   cursor: pointer;
@@ -1769,20 +1769,20 @@ diffs-container {
 }
 
 .ai-preview-link:hover {
-  background: oklch(from var(--primary) l c h / 0.1);
-  border-color: oklch(from var(--primary) l c h / 0.2);
+  background: oklab(from var(--primary) l a b / 0.1);
+  border-color: oklab(from var(--primary) l a b / 0.2);
 }
 
 /* AI inline markers in diff */
 .ai-marker {
   color: var(--muted-foreground);
-  border-left: 2px solid oklch(from var(--primary) l c h / 0.3);
+  border-left: 2px solid oklab(from var(--primary) l a b / 0.3);
   border-radius: 0 var(--radius-sm) var(--radius-sm) 0;
   transition: background 0ms, border-color 0ms;
 }
 
 .ai-marker:hover {
-  background: oklch(from var(--primary) l c h / 0.08);
+  background: oklab(from var(--primary) l a b / 0.08);
   border-left-color: var(--primary);
   transition: background 150ms ease, border-color 150ms ease;
 }
@@ -1951,7 +1951,7 @@ diffs-container {
   position: absolute;
   inset: 0;
   width: 25%;
-  background: linear-gradient(90deg, transparent, oklch(from var(--accent) l c h / 0.8), transparent);
+  background: linear-gradient(90deg, transparent, oklab(from var(--accent) l a b / 0.8), transparent);
   animation: shimmer-slide 1.2s ease-in-out infinite;
 }
 
@@ -1975,7 +1975,7 @@ diffs-container {
   width: 6px;
   height: 6px;
   border-radius: 1px;
-  background: oklch(from var(--accent) l c h);
+  background: oklab(from var(--accent) l a b);
   opacity: 0.1;
   animation: block-chase 1s linear infinite;
 }
