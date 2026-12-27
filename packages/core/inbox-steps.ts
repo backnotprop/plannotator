@@ -89,17 +89,27 @@ export function inboxStepsProgress(steps: readonly Pick<InboxStep, "step" | "sta
 }
 
 export const INBOX_STEPS_STALE_MS = 24 * 60 * 60_000;
+/** A step that waits on the person: only they can move it, but one they settled elsewhere must not stand for ever. */
+export const INBOX_STEPS_WAITING_STALE_MS = 3 * INBOX_STEPS_STALE_MS;
 
-/** Open steps the agent can move itself: one that waits on the person never makes a list stale. */
 export interface InboxStepsLeftOpen {
   days: number;
   open: { step: string; status: InboxStepStatus }[];
 }
 
-export function inboxStepsLeftOpen(record: Pick<InboxSteps, "steps" | "updated_at" | "checked_at">, now: number): InboxStepsLeftOpen | null {
+type InboxStepsDated = Pick<InboxSteps, "steps" | "updated_at" | "checked_at">;
+/** How long the list was neither changed nor sent again. */
+const quietFor = (record: InboxStepsDated, now: number) => now - Math.max(Date.parse(record.updated_at), Date.parse(record.checked_at ?? "") || 0);
+
+/** The same list sent again is worth noting (`checked_at`): it is a day old and has an open step, waiting ones too, whose 3 days start anew. */
+export const inboxStepsCheckedAgain = (record: InboxStepsDated, now: number): boolean =>
+  quietFor(record, now) >= INBOX_STEPS_STALE_MS && record.steps.some((step) => step.status !== "done" && step.status !== "dropped");
+
+export function inboxStepsLeftOpen(record: InboxStepsDated, now: number): InboxStepsLeftOpen | null {
   const changed = Date.parse(record.updated_at);
-  if (!(now - Math.max(changed, Date.parse(record.checked_at ?? "") || 0) >= INBOX_STEPS_STALE_MS)) return null;
-  const open = record.steps.filter((step) => step.status === "todo" || step.status === "doing").map(({ step, status }) => ({ step, status }));
+  const quiet = quietFor(record, now);
+  if (!(quiet >= INBOX_STEPS_STALE_MS)) return null;
+  const open = record.steps.filter((step) => step.status === "todo" || step.status === "doing" || (step.status === "waiting" && quiet >= INBOX_STEPS_WAITING_STALE_MS)).map(({ step, status }) => ({ step, status }));
   return open.length > 0 ? { days: Math.floor((now - changed) / INBOX_STEPS_STALE_MS), open } : null;
 }
 

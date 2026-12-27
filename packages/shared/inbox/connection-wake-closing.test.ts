@@ -148,15 +148,6 @@ test("the steps line stays its own paragraph before the closing line", () => {
   expect(text.endsWith(`\n\nYour checklist here: 2 of 5 done; doing: Replay. If you're still working on this, keep it current.\n\n${INBOX_WAKE_CLOSING_LINE}`)).toBe(true);
 });
 
-test("a stale list never names a step that waits on the person, also from an older Inbox that sends it", () => {
-  const steps = { done: 0, total: 2, doing: null };
-  const waiting = { step: "Pick a name", status: "waiting" };
-  expect(wake({ steps: { ...steps, stale: { days: 3, open: [waiting] } }, context: context() })).toBe(wake({ steps, context: context() }));
-  const mixed = wake({ steps: { ...steps, stale: { days: 3, open: [waiting, { step: "Ship it", status: "todo" }] } }, context: context() });
-  expect(mixed).toContain('"Ship it" (todo)');
-  expect(mixed).not.toContain("Pick a name");
-});
-
 const STILL_OPEN = "You have 1 other question open in this thread. It stays open; the person will answer it in the Inbox. Don't re-ask it.";
 
 test("the still-open sentence comes out of the wake only when the Inbox named it, and the rest of the body stays whole", () => {

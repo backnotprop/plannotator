@@ -686,7 +686,7 @@ function wakeSteps(value: unknown): InboxStepsWake | null {
   const { days, open } = (stale && typeof stale === 'object' ? stale : {}) as Record<string, unknown>
   const left = (Array.isArray(open) ? open.slice(0, 12) : [])
     .map((one) => ({ step: line(one?.step), status: line(one?.status) }))
-    .filter((one) => one.step !== '' && ['todo', 'doing'].includes(one.status))
+    .filter((one) => one.step !== '' && ['todo', 'doing', 'waiting'].includes(one.status))
   const old = typeof days === 'number' && Number.isInteger(days) && days >= 1 && left.length > 0
   return { done, total, doing: line(doing) || null, ...(old ? { stale: { days, open: left } } : {}) }
 }

@@ -179,12 +179,18 @@ describe("every agent, whatever the person's Checklist switch says", () => {
       const fresh = (await w.poll()).at(-1)!;
       expect(inboxWakeText(fresh)).toContain(APPROVED_WAKE);
 
+      setSystemTime(new Date(written + 3 * DAY - 60_000));
+      await w.personReplies("Waiting.");
+      const early = inboxWakeText((await w.poll()).at(-1)!);
+      for (const part of ["2 days", '"Replay the failures in staging" (doing)', '"Admin retry view" (todo)']) expect(early).toContain(part);
+      expect(early).not.toContain("Ship it behind a flag");
+
       setSystemTime(new Date(written + 4 * DAY + 60_000));
       await w.personReplies("Two.");
       const stale = inboxWakeText((await w.poll()).at(-1)!);
       expect(stale).not.toContain(APPROVED_WAKE);
-      for (const part of ["4 days", '"Replay the failures in staging" (doing)', '"Admin retry view" (todo)']) expect(stale).toContain(part);
-      for (const settled of ["Classify failed charges", "Retry Stripe 409s", "Ship it behind a flag"]) expect(stale).not.toContain(settled);
+      for (const part of ["4 days", '"Replay the failures in staging" (doing)', '"Ship it behind a flag" (waiting)', '"Admin retry view" (todo)']) expect(stale).toContain(part);
+      for (const settled of ["Classify failed charges", "Retry Stripe 409s"]) expect(stale).not.toContain(settled);
 
       await w.call("steps", { ...w.agent, thread_id: w.thread, steps: PLAN });
       expect(Date.parse(list().updated_at)).toBe(written);
@@ -195,15 +201,27 @@ describe("every agent, whatever the person's Checklist switch says", () => {
     }
   });
 
-  test("a list whose open steps all wait on the person is never stale", async () => {
+  test("a list whose open steps all wait on the person is stale after 3 days, and the same list sent again starts that anew", async () => {
     const w = await world();
-    await w.call("steps", { ...w.agent, thread_id: w.thread, steps: [{ step: "Build it", status: "done" }, { step: "Pick a name", status: "waiting" }] });
+    const steps = [{ step: "Build it", status: "done" }, { step: "Pick a name", status: "waiting" }];
+    const send = () => w.call("steps", { ...w.agent, thread_id: w.thread, steps });
+    await send();
+    const DAY = 24 * 60 * 60_000;
     const written = Date.parse(w.server.store.stepsOf(w.thread, "ses_a")!.updated_at);
+    const openAt = async (at: number) => {
+      setSystemTime(new Date(at));
+      await w.personReplies(`At ${at}.`);
+      return (await w.poll()).at(-1)!.steps?.stale?.open ?? null;
+    };
     try {
-      setSystemTime(new Date(written + 4 * 24 * 60 * 60_000));
-      await w.personReplies("One.");
-      const wake = (await w.poll()).at(-1)!;
-      expect(wake.steps).toEqual({ done: 1, total: 2, doing: null });
+      expect(await openAt(written + 3 * DAY - 60_000)).toBeNull();
+      expect(await openAt(written + 3 * DAY)).toEqual([{ step: "Pick a name", status: "waiting" }]);
+      setSystemTime(new Date(written + 4 * DAY));
+      await send();
+      setSystemTime(new Date(written + 6 * DAY));
+      await send();
+      expect(await openAt(written + 9 * DAY - 60_000)).toBeNull();
+      expect(await openAt(written + 9 * DAY + 60_000)).toEqual([{ step: "Pick a name", status: "waiting" }]);
     } finally {
       setSystemTime();
     }
