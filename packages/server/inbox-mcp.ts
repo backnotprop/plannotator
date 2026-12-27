@@ -724,7 +724,7 @@ export type AgentSendInput = {
    * Not a tool field: a session on another linked computer writing here (inbox-far-tags.ts), that computer's id and
    * name. Its paths are that computer's, so nothing in its body is read from this disk.
    */
-  agent_machine?: { id: string; name: string | null };
+  agent_machine?: { id: string; name: string | null; project?: string | null };
 };
 
 /** The project a send lands in: reply_to's, else the one at project_path. */
@@ -1118,7 +1118,7 @@ export async function sendAgentMessage(
         session: input.agent_session?.trim() || null,
         name: inboxStoredAgentName(input.agent_name),
         ...(input.subagent ? { subagent: input.subagent } : {}),
-        ...(farAuthor ? { machine: farAuthor.id, ...(farAuthor.name ? { machine_name: farAuthor.name } : {}) } : {}),
+        ...(farAuthor ? { machine: farAuthor.id, ...(farAuthor.name ? { machine_name: farAuthor.name } : {}), ...(farAuthor.project ? { machine_project: farAuthor.project } : {}) } : {}),
       },
       body: input.body,
       subject: input.subject ?? null,

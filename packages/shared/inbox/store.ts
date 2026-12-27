@@ -913,7 +913,7 @@ export function normalizeInboxTags(value: unknown, owner: string | null): InboxT
   const out: InboxTag[] = [];
   for (const entry of value) {
     if (!entry || typeof entry !== "object" || Array.isArray(entry)) throw new InboxError("validation_error", "tags: each one { host, session, wakes }.", { field: "tags" });
-    const { host, session, name, wakes, ended, label, joined, machine } = entry as Record<string, unknown>;
+    const { host, session, name, wakes, ended, label, joined, machine, machine_project } = entry as Record<string, unknown>;
     if (!isInboxTagSessionId(host, session)) {
       throw new InboxError("validation_error", "tags: each session an id.", { field: "tags" });
     }
@@ -939,7 +939,7 @@ export function normalizeInboxTags(value: unknown, owner: string | null): InboxT
       ...(ended === true && !wakes ? { ended: true } : {}),
       // "Add instead": the session joins the thread (a member: a later reply reaches it when the box names it).
       ...(joined === true ? { joined: true } : {}),
-      ...(typeof machine === "string" ? { machine } : {}),
+      ...(typeof machine === "string" ? { machine, ...(typeof machine_project === "string" && machine_project ? { machine_project } : {}) } : {}),
     });
   }
   return out;

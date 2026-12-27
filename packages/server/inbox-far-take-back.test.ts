@@ -205,6 +205,36 @@ for (const [taken, when] of [[false, "at once"], [true, "at once"], [false, "wit
   }, 120_000);
 }
 
+test("unlinked: a reply that waits promises no next turn, though its agent was last seen there; one that may have gone stays saved", async () => {
+  const get = async (path: string) => (await (await fetch(`${at(here)}${path}`, { headers: { "Sec-Fetch-Site": "same-origin" } })).json()) as Json;
+  const reasonOf = async () => ((await get("/api/inbox/threads")).sections as Json[]).flatMap((s) => s.threads as Json[]).find((r) => r.thread_id === thread)?.delivery?.reason as string;
+  const asker = async () => (await get(`/api/inbox/threads/${thread}/sessions?asker=${SESSION}`)).asker as Json;
+  await bridge("poll", { waitMs: 0, tags: true, project_path: root, started_at: Date.now() });
+  await waitFor("its agent is listed here", async () => ((await get(`/api/inbox/threads/${thread}/taggable`)).sessions as Json[]).some((s) => s.session === SESSION), 20_000);
+
+  const maybe = await reply("May have gone.");
+  await arrives(maybe);
+  await event({ type: "given_back" });
+  await event({ type: "delivered", id: maybe });
+  await waitFor("told", () => !!here.store.message(maybe)?.delivery);
+  line = "unanswered";
+  const gone = await reply("No answer to its wake.");
+  await waitFor("it went, unanswered", () => line === "down");
+  expect((await post(here, `/api/inbox/machines/${thereId}/unlink`, {})).status).toBe(200);
+  expect(await asker()).toMatchObject({ connection: { busy: null, send_now: false, uncertain: [gone] } });
+  expect(await reasonOf()).toBe("reads");
+
+  const written = await reply("Written while unlinked.");
+  expect(await asker()).toMatchObject({ session: SESSION, connection: null });
+  expect(await reasonOf()).toBe("away");
+
+  line = "up";
+  await link();
+  await arrives(written);
+  for (const id of [gone, written]) await event({ type: "delivered", id });
+  await waitFor("told", () => !!here.store.message(written)?.delivery);
+}, 120_000);
+
 describe("agents on two linked computers", () => {
   const OTHER = "ses_far_two";
   let third: InboxServer;

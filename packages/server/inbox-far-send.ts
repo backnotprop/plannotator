@@ -35,7 +35,7 @@ export async function farSendMessage(base: InboxMcpContext, input: FarReplyInput
   const sent = new Set(uploads.map((upload) => upload.id));
   const context: InboxMcpContext = {
     ...base,
-    farAuthor: { id: input.machine, name: input.machine_name },
+    farAuthor: { id: input.machine, name: input.machine_name, project: input.machine_project },
     cloudAgent: { homeRoot: FAR_HOME },
     inlineImageFiles: uploads,
     recordAttachments: async (items) => {

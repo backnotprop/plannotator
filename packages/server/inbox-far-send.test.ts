@@ -38,7 +38,7 @@ function studio(options: { stepsOn?: boolean } = {}) {
   const asked = store.sendMessage({ project_id: project.id, author: OWNER, body: "Should the retry queue keep its order?", wakes: true }).message;
   const base = { store, baseUrl: () => "http://localhost:1/", resolveProject: async () => project, stepsOn: () => options.stepsOn ?? false } as unknown as InboxMcpContext;
   const send = (args: Record<string, unknown>, extra: Partial<FarReplyInput> = {}) =>
-    farSendMessage(base, { machine: LAPTOP, machine_name: "Laptop", session: FAR, host: "claude-code", name: "Builder", args, ...extra });
+    farSendMessage(base, { machine: LAPTOP, machine_name: "Laptop", machine_project: "web", session: FAR, host: "claude-code", name: "Builder", args, ...extra });
   return { store, asked, send, projectRoot };
 }
 
@@ -63,7 +63,7 @@ describe("a far agent's send_message on the thread's computer", () => {
     const message = w.store.message(id)!;
     expect(message.thread_id).toBe(w.asked.thread_id);
     expect(message.body).toBe("Keep the order: the consumer depends on it.");
-    expect(message.author).toEqual(expect.objectContaining({ kind: "agent", host: "claude-code", session: FAR, name: "Builder", machine: LAPTOP, machine_name: "Laptop" }));
+    expect(message.author).toEqual(expect.objectContaining({ kind: "agent", host: "claude-code", session: FAR, name: "Builder", machine: LAPTOP, machine_name: "Laptop", machine_project: "web" }));
     expect(message.attachments?.map((a) => a.name)).toEqual(["trace.txt"]);
     expect(message.idempotency_key).toBe("far-1");
     // Priority, as a local send marks it: the tool's own answer says the thread is in the person's Priority now.

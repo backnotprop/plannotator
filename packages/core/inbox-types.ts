@@ -345,10 +345,11 @@ export type InboxAuthor =
       /**
        * A session on another linked computer that wrote here (tagged into this thread from there): that computer's
        * Inbox id (`ibx_…`) and the name this computer knew it by when the message was written. Absent for this
-       * computer's own sessions.
+       * computer's own sessions. `machine_project`: its project there, by name (that computer's list, which says it, goes with the link).
        */
       machine?: string;
       machine_name?: string;
+      machine_project?: string;
       /**
        * The subagent of that session that wrote it (experimental switch `subagents`, inbox-subagents.md): `session` stays
        * the one that owns the thread and gets the reply.
@@ -1487,9 +1488,10 @@ export interface InboxTag {
   handed_away?: boolean;
   /**
    * A session on another linked computer (inbox-far-tags.ts): that computer's Inbox id. This computer pushes the
-   * wake there, and takes that session's answer from there only. Absent for this computer's own sessions.
+   * wake there, and takes that session's answer from there only. Absent for this computer's own sessions. `machine_project`: as an author's.
    */
   machine?: string;
+  machine_project?: string;
   /** In a swarm's ghost thread: this member's own cloud wake (elsewhere a message has one, `InboxMessage.cloud_wake`). */
   cloud_wake?: InboxCloudWake | null;
 }
