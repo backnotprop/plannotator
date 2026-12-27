@@ -152,10 +152,8 @@ export interface AttachmentPaneProps {
    * image both shown and attached). Pin / Unpin sits in the viewer's bar and the pane's header. Absent (the tour): none.
    */
   pin?: { threadId: string; key: string } | null;
-  /** The file is in the person's own message (an image their reply shows): the header and the changed line say "You", not the agent. */
-  fromPerson?: boolean;
-  /** That message is an agent's words for the person: its name, in place of "You". */
-  noteName?: string;
+  /** The file is in the person's own message (an image their reply shows): the header and the changed line say "You", not the agent; `noteName` names the agent whose words the store keeps under them. */
+  fromPerson?: boolean; noteName?: string;
   /** Every attachment of the thread, for the panel's files and the strip. */
   attachments: readonly InboxAttachmentState[];
   /** The thread's annotations waiting for a Send. */

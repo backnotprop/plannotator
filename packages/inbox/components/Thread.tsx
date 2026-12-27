@@ -5364,8 +5364,7 @@ export function ThreadPane({ coordinatorChat = false, showSubagents, fileHost, f
         onKeepView={() => pickView(currentView)}
         focusId={file!.focus}
         focusRequest={paneFocus}
-        fromPerson={thread.messages.find((m) => m.id === openAttachment.message_id)?.author.kind === 'person'}
-        noteName={inboxNoteAuthor(thread.messages.find((m) => m.id === openAttachment.message_id) ?? {})?.name}
+        fromPerson={thread.messages.find((m) => m.id === openAttachment.message_id)?.author.kind === 'person'} noteName={inboxNoteAuthor(thread.messages.find((m) => m.id === openAttachment.message_id) ?? {})?.name}
         readOnly={fileReadOnly(thread.messages.find((m) => m.id === openAttachment.message_id) ?? root)}
         onSaved={saveRecord}
         onRemoved={dropRecord}
