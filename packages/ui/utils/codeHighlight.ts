@@ -516,6 +516,8 @@ const safariAnchors = () => navigator.vendor?.startsWith('Apple') === true && ty
 /**
  * Swaps made while the person scrolls: Safari's scroll anchoring can answer one by putting back an older scroll
  * position, though the fence keeps its size. Off while the swaps are laid out, it starts again from where the view is.
+ * The switch is laid out on its own, before and after: in one layout with the swap, WebKit takes the view for shorter by
+ * the fence and pulls it up.
  * Not for the page's own scroll: it was never seen there, and the change would repaint the whole page.
  */
 function swapInPlace(fences: HTMLElement[], swap: () => void): void {
@@ -527,12 +529,17 @@ function swapInPlace(fences: HTMLElement[], swap: () => void): void {
       }
     }
   }
+  const layOut = () => {
+    for (const view of views.keys()) void view.offsetHeight;
+  };
   try {
     for (const view of views.keys()) view.style.overflowAnchor = 'none';
+    layOut();
     swap();
-    for (const view of views.keys()) void view.offsetHeight;
+    layOut();
   } finally {
     for (const [view, was] of views) view.style.overflowAnchor = was;
+    layOut();
   }
 }
 
