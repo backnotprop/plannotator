@@ -145,6 +145,7 @@ import {
   type InboxProjectRepo,
   type InboxRestartAgents,
   type InboxTag,
+  type InboxThread,
 } from "@plannotator/core/inbox-types";
 import { checkServerSession, createServerSessionNonce, INBOX_SERVER_SESSION_MISMATCH_ERROR, serverSessionMismatchBody } from "@plannotator/core/server-session";
 import {
@@ -563,7 +564,7 @@ import { createInboxGridHidden, gridHiddenAnswer } from "./inbox-grid-hidden";
 import { gridRowDecorator, gridRowStripped } from "./inbox-grid-row";
 import { doneRowDecorator } from "./inbox-done-row";
 import { gridNudgeCheck, gridNudgeReader, gridStretchReader } from "./inbox-grid-nudge";
-import { createGoalReleases, goalThreadFact } from "./inbox-coordinator-goal-facts";
+import { createFarQuestions, createGoalReleases, goalQuestionFact, goalThreadAsks, goalThreadFact } from "./inbox-coordinator-goal-facts";
 import { createInboxPullHidden, pullHiddenBodyOf, reviewRowsShown, threadPullsHidden, threadStaysHidden, type PullToHide } from "./inbox-pull-hidden";
 import { localProjectsShown, localRepoUnread, pullProjectsOf, reposChangedOf } from "./inbox-pull-hidden-reads";
 import { chosenPullKeys, createForkUpstreams, forkParentReader } from "./inbox-pull-upstream";
@@ -609,6 +610,7 @@ import { createCoordinatorAnswer, type CoordinatorAnswerDeps } from "./inbox-coo
 import { coordinatorHolding, coordinatorOfChat, isLiveEntry } from "@plannotator/shared/inbox/coordinator";
 import { createCoordinatorStandIn, type CoordinatorStandIn } from "./inbox-coordinator-stand-in";
 import { questionOfItem } from "./inbox-coordinator-inbox";
+import { questionParts } from "@plannotator/shared/inbox/coordinator-pass-up";
 import { coordinatorStartAgents } from "@plannotator/shared/inbox/coordinator-fields";
 import { createInboxShipStore } from "./inbox-ship-store";
 import { createInboxShipWatch, shipEndedWaiting } from "./inbox-ship-watch";
@@ -8786,8 +8788,33 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
       }
       // A PR's release is the repository's, not the thread's: every thread, here or on a linked computer, reads it from a
       // Plannotator checkout here, so the same PR reads the same on both computers (ops, 2026-12-16).
-      return goalThreadFact(id, entry, row, merged, (pr) => goalRelease(null, pr));
+      const fact = goalThreadFact(id, entry, row, merged, (pr) => goalRelease(null, pr));
+      return fact && { ...fact, ...goalThreadAsks(reads.thread(id), row) };
     };
+  };
+  // Read there as a followed thread is (`op: "read"`), for this one answer: the coordinator gets nothing of the thread.
+  const farQuestions = createFarQuestions(async (coordinator, message) => {
+    const place = await farReplyDeps(machines, farWakes, store.dir).placeOf(message);
+    if (!place) return null;
+    const answer = await machines.askCoordinatorLinked(place.machine, { op: "read", coordinator: { id: coordinator }, threads: { [place.thread_id]: "" }, follow: [place.thread_id] });
+    return (answer.threads as Record<string, { reading?: { thread?: InboxThread | null } }> | undefined)?.[place.thread_id]?.reading?.thread ?? null;
+  });
+  /** A question in a thread of this computer or a linked one's read already; undefined: neither has it. */
+  const questionHere = (id: string) => {
+    const parts = questionParts(id);
+    if (!parts) return null;
+    const local = store.message(parts.message)?.thread_id;
+    if (local) return goalQuestionFact(store.windowThread(local), parts.message, parts.key);
+    const linked = linkedThreads.threadOfMessage(parts.message);
+    return (linked && goalQuestionFact(linkedThreads.get(linked)?.thread ?? null, parts.message, parts.key)) || undefined;
+  };
+  const goalQuestion = (c: InboxCoordinator, id: string) => {
+    const here = questionHere(id);
+    return here === undefined ? farQuestions.fact(c.id, id) : here;
+  };
+  const readGoalQuestion = async (c: InboxCoordinator, id: string) => {
+    const here = questionHere(id);
+    return here === undefined ? await farQuestions.look(c.id, id) : here;
   };
   /** What is left to see of a thread's work: steps not done, a PR still open. */
   const rowWorkLeft = (row: InboxListRow): boolean => (!!row.steps_progress && row.steps_progress.done < row.steps_progress.total) || (row.pulls?.items ?? (row.pulls ? [row.pulls.headline] : [])).some((pull) => pull.state === "open" || pull.state === "draft");
@@ -9127,6 +9154,8 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
     },
     selfId: () => machines.selfId,
     goalFacts,
+    goalQuestion,
+    readGoalQuestion,
     items: coordinatorItems,
     where: (threadId) => {
       if (store.message(threadId)?.thread_id === threadId) return { machine: null, name: null };
@@ -9246,6 +9275,7 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
   // The Inbox watches a coordinator's threads and wakes it only when one changed (inbox-coordinator-watch.ts): no tokens.
   coordinatorWatch = createCoordinatorWatch({
     goalFacts,
+    goalQuestion,
     on: coordinatorOn,
     coordinators,
     items: coordinatorItems,

@@ -79,6 +79,7 @@ export interface CoordinatorCall {
   threads?: string[];
   remove?: boolean;
   keep?: string;
+  waits_on?: string;
   into?: string;
   check?: boolean;
   unfold?: boolean;
@@ -135,7 +136,7 @@ const REVIEW_USAGE = 'coordinator review alone reads the list (--all for everyth
 /** A thread's or an event's id: `tell` reads these as its threads, and the first other word starts its text. */
 const TARGET = /^(msg_[A-Za-z0-9_]+|i[1-9]\d*)$/;
 const QUESTION_TARGET = /^(msg_[A-Za-z0-9_]+(\/[A-Za-z0-9_-]+)?|i[1-9]\d*)$/;
-const VALUE_FLAGS = ["--of", "--until", "--kind", "--text", "--after", "--except", "--from", "--state", "--why", "--session", "--agent", "--model", "--effort", "--project", "--folder", "--computer", "--name", "--body", "--in", "--at", "--thread", "--on", "--quiet", "--note", "--timeout", "--pick", "--words", "--comments", "--details", "--result", "--show", "--now", "--quote", "--link", "--unlink", "--to", "--as", "--keep", "--into", "--pause", "--starts-with", "--looks-after", "--workers", "--cloud", "--cloud-rule", "--instructions", "--tot", "--answer"];
+const VALUE_FLAGS = ["--of", "--until", "--kind", "--text", "--after", "--except", "--from", "--state", "--why", "--session", "--agent", "--model", "--effort", "--project", "--folder", "--computer", "--name", "--body", "--in", "--at", "--thread", "--on", "--quiet", "--note", "--timeout", "--pick", "--words", "--comments", "--details", "--result", "--show", "--now", "--quote", "--link", "--unlink", "--to", "--as", "--keep", "--waits-on", "--into", "--pause", "--starts-with", "--looks-after", "--workers", "--cloud", "--cloud-rule", "--instructions", "--tot", "--answer"];
 const BOOL_FLAGS = ["--long", "--json", "--any", "--clear", "--all", "--no-thread", "--remove", "--hold", "--check", "--unfold", "--cancel", "--question"];
 /** As inbox-coordinator-choices.ts on the Inbox's side. */
 const INBOX_OPS = ["every", "silence", "unsilence", "snooze", "unsnooze", "settings", "brief"] as const;
@@ -149,7 +150,7 @@ export const TAKES: Record<Verb, string[]> = {
   show: ["--any"],
   person: ["--after"],
   agent: [],
-  ask: ["--from", "--name", "--state", "--thread", "--no-thread", "--remove", "--details", "--result", "--show", "--answer", "--now", "--quote", "--link", "--unlink", "--keep", "--into", "--unfold", "--pause"],
+  ask: ["--from", "--name", "--state", "--thread", "--no-thread", "--remove", "--details", "--result", "--show", "--answer", "--now", "--quote", "--link", "--unlink", "--keep", "--waits-on", "--into", "--unfold", "--pause"],
   asks: ["--state", "--after", "--check"],
   review: ["--why", "--hold", "--all", "--after"],
   status: [],
@@ -315,7 +316,8 @@ function parseWords(argv: readonly string[], cwd: string): ParsedCoordinatorComm
       const now = value("--now"), quote = value("--quote"), answer = value("--answer");
       const given = { ...(show !== undefined ? { show } : {}), ...(answer !== undefined ? { answer } : {}), ...(now !== undefined ? { now } : {}), ...(quote !== undefined ? { quote } : {}), ...(links.length ? { links } : {}), ...(unlinks.length ? { unlinks } : {}) };
       const gives = Object.keys(given).length > 0;
-      const keep = value("--keep"), into = value("--into");
+      const keep = value("--keep"), waits_on = value("--waits-on"), into = value("--into");
+      if (waits_on !== undefined && (keep === undefined || !waits_on.trim())) return { ok: false, error: ASK_USAGE };
       if (flags.has("--unfold")) {
         const alone = [...flags.keys()].every((flag) => ["--json", "--session", "--of", "--unfold"].includes(flag));
         if (rest.length !== 1 || !alone) return { ok: false, error: ASK_USAGE };
@@ -331,10 +333,10 @@ function parseWords(argv: readonly string[], cwd: string): ParsedCoordinatorComm
       }
       if (keep !== undefined || into !== undefined) {
         // One answer to a goal the Inbox named: keep it with why, or fold it into the goal it repeats. Nothing else with it.
-        const alone = [...flags.keys()].every((flag) => ["--json", "--session", "--of", "--keep", "--into"].includes(flag)) && !(keep !== undefined && into !== undefined);
+        const alone = [...flags.keys()].every((flag) => ["--json", "--session", "--of", "--keep", "--waits-on", "--into"].includes(flag)) && !(keep !== undefined && into !== undefined);
         if (rest.length !== 1 || !alone || (keep !== undefined && !keep.trim()) || (into !== undefined && !isAskKey(into))) return { ok: false, error: ASK_USAGE };
         if (!isAskKey(key)) return { ok: false, error: ASK_KEY_ERROR };
-        return done(keep !== undefined ? { key, keep } : { key, into });
+        return done(keep !== undefined ? { key, keep, ...(waits_on !== undefined ? { waits_on: waits_on.trim() } : {}) } : { key, into });
       }
       if (flags.has("--remove")) {
         if (rest.length !== 1 || from !== undefined || name !== undefined || state !== undefined || details !== undefined || unlink || threads.length > 0 || gives) return { ok: false, error: ASK_USAGE };
