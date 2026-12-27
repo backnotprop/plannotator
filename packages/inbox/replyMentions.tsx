@@ -34,6 +34,9 @@ import {
 import { isTouchScreen } from './phone';
 import { LINK_TAIL } from '@plannotator/core';
 
+/** The words with every non-breaking space as a plain one. */
+const plainSpaces = (words: string) => words.replace(/\u00a0/g, ' ');
+
 /** A thread link this Inbox gave out (`…/#thread=msg_…`, Copy link), or a bare thread id: the thread's id, else null. */
 export function pastedThreadId(text: string): string | null {
   // The punctuation a sentence put after the link (`…/#thread=msg_…).`) is not the id's: no thread id ends with it.
@@ -302,7 +305,8 @@ export function useReplyMentions({ threadId, text, fieldRef, wrapRef, voiceLive,
       // `replaceUndoably` can write and still answer false (the words came out different): typed in again only while
       // the field holds the words it had, so a pick never lands twice.
       if (!over || (!replaceUndoably(field, over.from, over.to, put.insert) && field.value === now)) typeIn(field, put.at, put.insert, put.caret, over ? over.to : put.at);
-      if (field.value === put.text) addReplyMentions(threadId, field.value, fresh.map((ref, i) => mentionAt(ref, labels[i]!, put.starts[i]!)));
+      // A browser can write the typed-in space as a non-breaking one (same length, so the ranges hold).
+      if (plainSpaces(field.value) === plainSpaces(put.text)) addReplyMentions(threadId, field.value, fresh.map((ref, i) => mentionAt(ref, labels[i]!, put.starts[i]!)));
       // A floating draft (`reach` typed) is never the reply a phone's Mention in reply goes to.
       if (outside) noteReplyThread(threadId);
       requestAnimationFrame(() => flash(fresh.map((ref) => ref.id)));
