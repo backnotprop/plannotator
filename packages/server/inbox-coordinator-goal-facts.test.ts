@@ -58,7 +58,7 @@ describe("what waits for the person", () => {
       answer(skipped!.id, { selected: [], skipped: true });
       const newer = send("Not needed any more.", { reply_to: withdrawn!.id, supersedes: [withdrawn!.id] });
       expect(fact(withdrawn!.id)).toEqual({ open: false, ended: Date.parse(newer.created_at) });
-      store.resolveThread(archived!.id);
+      store.resolveThread(archived!.id, true);
       for (const one of [skipped, archived]) expect(fact(one!.id)).toEqual({ open: false, ended: expect.any(Number) });
       expect(goalQuestionFact(store.windowThread(picked!.thread_id), picked!.id, "q-none")).toBeNull();
 

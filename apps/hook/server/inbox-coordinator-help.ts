@@ -408,7 +408,7 @@ plannotator inbox coordinator show <thread> [--any]
 plannotator inbox coordinator person [<thread> | --after <thread>]
 plannotator inbox coordinator agent <thread>
 plannotator inbox coordinator ask <key> [--from <message> --name <work>] [--state <open|in-progress|complete>] [--thread <thread>]... [--no-thread] [--details <text | ->] [--now "<sentence>"] [--quote "<their words>"] [--link "<what> [<name>]"]... [--unlink <what>]... [--show "<message/n> [<name>], ..."] [--result "<sentence>"] [--answer <message>]
-plannotator inbox coordinator ask <key> --keep "<why>"
+plannotator inbox coordinator ask <key> --keep "<why>" [--waits-on <message>/<question>]
 plannotator inbox coordinator ask <key> --into <other key>
 plannotator inbox coordinator ask <key> --unfold
 plannotator inbox coordinator ask <key> --pause "<why>"
