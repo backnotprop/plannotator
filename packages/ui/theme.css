@@ -62,9 +62,6 @@
 @import "./themes/neutral.css";
 @import "./print.css";
 
-/* A theme inside another (a sample) never takes the outer one's way of mixing greys (docs/agent-guides: Mixing theme colours). */
-:where([class^="theme-"], [class*=" theme-"]) { --pn-mix: initial; --pn-lch: initial; --pn-mix-ink: initial; --pn-mix-fill: initial; }
-
 /* Skill-reference composer input (CommentPopover). The textarea's own glyphs
  * are transparent — a mirrored aria-hidden overlay behind it paints the text,
  * with reference tokens in the theme's primary color. The caret and the

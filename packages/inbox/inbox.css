@@ -68,6 +68,10 @@
   --ib-soft-nav: initial;
   --ib-soft-quiet: initial;
 }
+/* A theme inside another (a sample) never takes the outer one's way of mixing greys; docs/agent-guides: Mixing theme colours. */
+:where([class^="theme-"], [class*=" theme-"]) { --pn-mix: initial; --pn-lch: initial; --pn-mix-ink: initial; --pn-mix-fill: initial; }
+.theme-one-dark-pro { --pn-mix-ink: oklch; }
+.theme-material { --pn-mix-fill: oklch; }
 .pn-inbox, .ib-lightscope {
   /* The shadows' colour: the palette's own background taken toward black in its own hue (dark); the text
      colour (light, below). Without relative colours it is the background, and the ground is the background. */
