@@ -1558,11 +1558,13 @@ describe("a coordinator's agents on a linked computer", () => {
       await linked();
       await waitFor("each named once", async () => (await named()).length === 4);
 
+      const keep = (key: string, waits_on?: string) => run({ verb: "ask", key, keep: "Asked.", ...(waits_on ? { waits_on } : {}) });
+      // Before the question: a new one is news of its own, so then there is nothing to keep.
+      const kept = [await keep("thread"), await keep("plain")];
       const held = await ask(thread, worker, there.project.root);
       const stranger = await ask(own.thread, "ses-goals-own", own.project.root);
       await waitFor("the worker's question, read here", async () => ((await run({ verb: "show", thread })).json.questions as Json[]).some((q) => q.id === held.id));
-      const keep = (key: string, waits_on?: string) => run({ verb: "ask", key, keep: "Asked.", ...(waits_on ? { waits_on } : {}) });
-      const kept = [await keep("thread"), await keep("plain"), await keep("held", held.id), await keep("stranger", stranger.id)];
+      kept.push(await keep("held", held.id), await keep("stranger", stranger.id));
       expect(kept.map((one) => one.status)).toEqual([200, 200, 200, 200]);
       expect(JSON.stringify(kept)).not.toContain("secret");
       // It gives no right to the thread.
