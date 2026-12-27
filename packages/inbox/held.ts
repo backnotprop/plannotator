@@ -87,12 +87,13 @@ function lastAgentAt(row: InboxListRow): string | null {
  * is never news, whatever an agent wrote there (approval "inbox-snooze"), and
  * its return is: a row that comes to the top by the clock waits behind "N new"
  * as an agent's message does, so the list never moves under the reader. So
- * does one a side note moved (`last_note_at`), whoever wrote last there.
+ * does one a side note moved (`last_note_at`), unless the person replied after it.
  */
 function hasNewAgentActivity(old: InboxListRow | undefined, row: InboxListRow, openedHere?: ReadonlySet<string>): boolean {
   if (row.snoozed) return false;
   if (row.snooze_back && row.snooze_back !== old?.snooze_back) return true;
-  if (old && (row.last_note_at ?? '') > (old.last_note_at ?? '')) return true;
+  const noted = row.last_note_at ?? '';
+  if (old && noted > (old.last_note_at ?? '') && noted > (row.sent?.at ?? '')) return true;
   const at = lastAgentAt(row);
   // The person's own reply came after the agent's last message (`sent` reads
   // past the notes): whatever the agent wrote before it, they answered, on

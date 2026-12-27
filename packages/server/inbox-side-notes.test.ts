@@ -15,10 +15,10 @@ import { mkdirSync, mkdtempSync, realpathSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { Client, StreamableHTTPClientTransport } from "@modelcontextprotocol/client";
-import { INBOX_BRIDGE_EVENT_PATH, INBOX_BRIDGE_POLL_PATH, INBOX_BRIDGE_SIDE_NOTE_EVENT, parseInboxSideNotesWanted } from "@plannotator/shared/inbox/connection";
+import { INBOX_BRIDGE_EVENT_PATH, INBOX_BRIDGE_POLL_PATH, INBOX_BRIDGE_SIDE_NOTE_EVENT, INBOX_SUBAGENT_META_KEY, parseInboxSideNotesWanted } from "@plannotator/shared/inbox/connection";
 import type { TailscaleRunner } from "@plannotator/shared/tailscale";
 import { startInboxServer, type InboxServer } from "./inbox";
-import { type SideNoteEvidence, sideNotePlace, type SideNotePlace } from "./inbox-side-notes";
+import { createInboxSideNotes, type SideNoteEvidence, sideNotePlace, type SideNotePlace, type SideNotesDeps } from "./inbox-side-notes";
 import { waitFor } from "../../tests/helpers/inbox-world";
 import { realProcessTimeout } from "../../tests/helpers/real-process-timeout";
 realProcessTimeout();
@@ -47,6 +47,27 @@ describe("which thread a note goes to", () => {
   }
 });
 
+// A thread there counts as one here does (inbox-shared-session.ts), or a note stays in the terminal for a thread nobody works in.
+test("a linked computer's thread stands beside the one here only while it is open there: not archived, something in it lately, still linked", () => {
+  const days = (n: number) => new Date(Date.now() - n * 86_400_000).toISOString();
+  const placed = (rows: Json[] | null, linked = true) => {
+    const kept: string[] = [];
+    const notes = createInboxSideNotes({
+      store: { message: () => ({ resolved_at: null }), lastWroteOf: () => null, sessionThreads: () => [], addSideNote: (thread: string) => kept.push(thread) },
+      turnOf: () => ({ turnAt: 1 }),
+      sameAs: (session: string) => [session],
+      open: () => ["here"],
+      farWakes: { find: () => [], wokeFrom: () => [{ machine: "ibx_laptop", thread_id: "there" }] },
+      machines: () => ({ heldWrite: () => null, holdWrite: () => null, listedRows: () => rows, machinesView: () => (linked ? [{ id: "ibx_laptop" }] : []) }),
+    } as unknown as SideNotesDeps);
+    notes.take({ host: "claude-code", session: "ses" }, { id: "ses:1", ...NOTE });
+    return kept;
+  };
+  const row = { thread_id: "there", resolved_at: null, last_at: days(1) };
+  for (const beside of [placed([row]), placed(null)]) expect(beside).toEqual([]);
+  for (const alone of [placed([{ ...row, resolved_at: days(0) }]), placed([{ ...row, last_at: days(5) }]), placed([]), placed(null, false)]) expect(alone).toEqual(["here"]);
+});
+
 describe("on two linked computers", () => {
   /** No real tailscale ever runs. */
   const tailscale: TailscaleRunner = (args) => ({ status: 0, stdout: args[1] === "status" ? "{}" : "", stderr: "" });
@@ -62,8 +83,8 @@ describe("on two linked computers", () => {
     return answer.text();
   };
   const poll = (m: Machine, more: object = {}) => bridge(m, INBOX_BRIDGE_POLL_PATH, { waitMs: 0, project_path: m.folder, started_at: 1, busy: true, tags: true, ...more });
-  const say = async (m: Machine, body: string, replyTo?: string): Promise<string> => {
-    const sent = (await m.client.callTool({ name: "send_message", arguments: { project_path: m.folder, body, agent_session: `sess-${m.name}`, agent_host: "claude-code", ...(replyTo ? { reply_to: replyTo } : {}) } })) as { structuredContent: Json };
+  const say = async (m: Machine, body: string, replyTo?: string, subagent?: string): Promise<string> => {
+    const sent = (await m.client.callTool({ name: "send_message", arguments: { project_path: m.folder, body, agent_session: `sess-${m.name}`, agent_host: "claude-code", ...(replyTo ? { reply_to: replyTo } : {}) }, ...(subagent ? { _meta: { [INBOX_SUBAGENT_META_KEY]: { id: subagent, name: "Header row" } } } : {}) })) as { structuredContent: Json };
     return sent.structuredContent.thread_id as string;
   };
   const tell = (m: Machine, id: string) => bridge(m, INBOX_BRIDGE_EVENT_PATH, { type: INBOX_BRIDGE_SIDE_NOTE_EVENT, note: { id, ...NOTE } });
@@ -173,7 +194,11 @@ describe("on two linked computers", () => {
       await tell(there, `${session}:far-1`);
       await tell(there, `${session}:far-1`);
       await inThread(`${session}:far-1`)();
-      // A turn begun in its terminal that writes there.
+      // A turn begun in its terminal that wrote nothing yet: its own thread, or the one it is tagged in. Nothing says which.
+      await poll(there, { busy: false });
+      await poll(there);
+      expect(JSON.parse(await tell(there, `${session}:either`))).toEqual({ ok: true, thread: null });
+      // One that writes there.
       await poll(there, { busy: false });
       await poll(there);
       await say(there, "Counted: 12 rows.", here.thread);
@@ -181,6 +206,18 @@ describe("on two linked computers", () => {
       await inThread(`${session}:far-2`)();
       expect(((await rootOf(here, here, here.thread)).side_notes as Json[]).filter((note) => note.id === `${session}:far-1`)).toHaveLength(1);
       expect(await own()).toEqual(before);
+    }
+  }, 60_000);
+
+  test("a subagent's message in a thread on the other computer is not where its session works", async () => {
+    for (const [here, there] of both()) {
+      const id = `sess-${there.name}:after-subagent`;
+      await poll(there, { busy: false });
+      await poll(there);
+      await say(there, "The dates are next.", there.thread);
+      await say(there, "Looked at the header row.", here.thread, "a1");
+      expect(JSON.parse(await tell(there, id))).toEqual({ ok: true, thread: there.thread });
+      expect((await rootOf(there, there, there.thread)).side_notes).toContainEqual(expect.objectContaining({ id }));
     }
   }, 60_000);
 

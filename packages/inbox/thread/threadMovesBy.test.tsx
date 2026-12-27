@@ -22,6 +22,14 @@ function thread(by: typeof BY | undefined, priority = false): InboxThread {
 
 const drawn = (t: InboxThread) => threadMovesOf(t, (_s, fallback) => fallback).end.map((line) => renderToStaticMarkup(<ThreadMoveLine move={line as ThreadMove} time="10:00 AM" quiet={false} />).replace(/<[^>]+>/g, ""));
 
+// A reply that failed keeps its place above the one that landed after it (replyQueue.ts `replyFeed`).
+test("a line at the thread's end stands above the first reply on its way, never above an older one that failed", () => {
+  const at = (...sends: { message: { id: string }; before?: string }[]) => threadMovesOf(thread(BY), (_s, fallback) => fallback, sends);
+  const failed = { message: { id: "send_1" }, before: "msg_reply" };
+  expect(at(failed).end).toHaveLength(1);
+  expect([...at(failed, { message: { id: "send_2" } }).byMessage.keys()]).toEqual(["send_2"]);
+});
+
 describe("an agent's command reads as the agent's in the thread", () => {
   test("a removal by command names the agent; the person's says You", () => {
     expect(drawn(thread(BY))[0]).toStartWith("Codex · Mini removed ");

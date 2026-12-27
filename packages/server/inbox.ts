@@ -2817,10 +2817,10 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
     farThreadMachine: (threadId) => machines?.farThreadMachine(threadId) ?? null,
     heldFarReplies: (ids, session) => (machines ? heldFarReplies(machines.agentAnswers(), machines.nameOf, ids, session) : []),
     // A send into a thread on another computer goes there, and runs there (inbox-mcp-far-reply.ts).
-    farReply: async (input, nextStep, working, sent, wakes) => {
+    farReply: async (input, nextStep, working, sent, wakes, subagent) => {
       const said = machines ? await farAgentReply(farReplyDeps(machines, farWakes, store.dir), input, nextStep, working, sent, wakes) : null;
       if (said) farWakes.noteWriter(typeof input.agent_session === "string" ? input.agent_session.trim() : null, input.agent_host, input.project_path);
-      sideNotes.wroteThere(input.agent_session, said?.structured);
+      if (!subagent) sideNotes.wroteThere(input.agent_session, said?.structured);
       const asked = said?.structured as { message_id?: unknown; questions?: unknown; machine?: { id: string } } | undefined;
       if (typeof asked?.message_id === "string" && asked.machine && Array.isArray(asked.questions) && asked.questions.length > 0 && typeof input.agent_session === "string" && typeof input.agent_host === "string") {
         alertHold.askedFar({ session: input.agent_session.trim(), host: input.agent_host, machine: asked.machine.id, messageId: asked.message_id });

@@ -3562,7 +3562,7 @@ export function ThreadPane({ coordinatorChat = false, showSubagents, fileHost, f
   // The lines that say who the thread is with now (thread/threadMoves.ts): a hand-off not taken back and the sessions a
   // reply added, above that reply, and an agent the person removed. The given name, else the header's (a removed one's
   // title), else the tag's label or the agent.
-  const threadMoves = threadMovesOf(thread, (session, fallback, kind) => (kind === 'handoff' ? null : authors.sessionName(session)) ?? givenName(agentNames, session) ?? (kind === 'removed' ? labelOf(sessionLabels, session) : null) ?? fallback, questionsOnly.on ? undefined : sendsDrawn[0]?.message.id);
+  const threadMoves = threadMovesOf(thread, (session, fallback, kind) => (kind === 'handoff' ? null : authors.sessionName(session)) ?? givenName(agentNames, session) ?? (kind === 'removed' ? labelOf(sessionLabels, session) : null) ?? fallback, questionsOnly.on ? [] : sendsDrawn);
   const moveLine = (move: ThreadLine, message?: InboxMessageWire) => {
     if (move.kind === 'note') return <SideNoteLine key={`note-${move.note.id}`} note={move.note} isNew={newNotes.has(move.note.id)} arrival={arrivalIds.has(move.note.id)} sighted={sightedIds.has(move.note.id)} refRepo={refRepos.refRepoOf(move.note.after)} onReply={() => replyToNote(move.note)} />;
     const handoff = move.kind === 'handoff' && message ? message : null;

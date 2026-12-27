@@ -6,7 +6,7 @@
 import { describe, expect, test } from 'bun:test'
 import { InboxLink, inboxRegistryPathOf } from './inbox'
 import { INBOX_BRIDGE_EVENT_PATH, INBOX_BRIDGE_POLL_PATH, INBOX_BRIDGE_SIDE_NOTE_EVENT, INBOX_SIDE_NOTES_WANTED_FIELD } from './inbox-contract'
-import { isSideNoteSave, savedSideNote } from './side-notes'
+import { isSideNoteSave, savedSideNote, SideNoteFeed } from './side-notes'
 import { fakeHost } from './testing/fake-host'
 
 const BUILT_IN = { plugin: 'cc-plugin-you-should-know', tier: 'builtin', pluginId: 'cc-plugin-you-should-know@builtin' }
@@ -83,6 +83,25 @@ describe('telling the Inbox', () => {
     w.away = false
     await w.ticks(5)
     expect(w.told).toEqual([NOTE, later])
+  })
+
+  test('a note that comes while another is on its way is not lost, though the list is full or was emptied', async () => {
+    const note = (n: number) => ({ ...NOTE, id: `sess-1:${n}` })
+    for (const emptied of [false, true]) {
+      const told: string[] = []
+      let took = (_: boolean) => {}
+      const feed = new SideNoteFeed((one) => (told.push(one.id), told.length > 1 ? Promise.resolve(true) : new Promise((done) => (took = done))))
+      feed.asked(true)
+      feed.add(note(0))
+      if (emptied) feed.asked(false)
+      const later = Array.from({ length: emptied ? 1 : 20 }, (_, n) => note(n + 1))
+      for (const one of later) feed.add(one)
+      feed.asked(true)
+      took(true)
+      await new Promise((done) => setTimeout(done, 0))
+      await feed.tick()
+      expect(told).toEqual(['sess-1:0', ...later.map((one) => one.id)])
+    }
   })
 
   test('an older Inbox is told nothing, and once it is updated only what comes then', async () => {

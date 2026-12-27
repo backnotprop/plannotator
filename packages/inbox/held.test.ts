@@ -38,10 +38,13 @@ describe('heldNotice', () => {
   test("a note Claude Code told counts, in a thread whose last word is the person's too, and once shown it is no news", () => {
     const at = '2026-10-07T10:00:00Z';
     const quiet = { ...row('a', 'billing-svc', at, 'agent'), last_agent_at: at };
-    const answered = { ...row('b', 'billing-svc', at, 'person'), last_agent_at: at, sent: { checked_at: null } } as InboxListRow;
+    const answered = { ...row('b', 'billing-svc', at, 'person'), last_agent_at: at, sent: { at: '2026-10-07T10:05:00Z', checked_at: null } } as InboxListRow;
     const noted = (r: InboxListRow): InboxListRow => ({ ...r, last_at: '2026-10-07T10:09:00Z', last_note_at: '2026-10-07T10:09:00Z' });
     expect(heldNotice(sections(quiet, answered), sections(noted(quiet), noted(answered)))).toMatchObject({ count: 2 });
     expect(heldNotice(sections(noted(quiet)), sections(noted(quiet))).count).toBe(0);
+    // The person replied after it, on the phone say: as with an agent's message, the row moves at once.
+    const replied = { ...noted(quiet), sent: { at: '2026-10-07T10:10:00Z', checked_at: null } } as InboxListRow;
+    expect(heldNotice(sections(quiet), sections(replied)).count).toBe(0);
   });
 
   // The stress test of 2026-10-12, row 5: two projects named "api" (work and

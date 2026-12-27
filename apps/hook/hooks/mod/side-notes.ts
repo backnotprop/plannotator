@@ -55,7 +55,10 @@ export class SideNoteFeed {
     if (!this.wanted || this.sending) return
     this.sending = true
     try {
-      while (this.waiting.length > 0 && (await this.send(this.waiting[0]!).catch(() => false))) this.waiting.shift()
+      for (let note = this.waiting[0]; note && (await this.send(note).catch(() => false)); note = this.waiting[0]) {
+        // By itself, not the first: the list may have changed while it was on its way.
+        this.waiting = this.waiting.filter((one) => one !== note)
+      }
     } finally {
       this.sending = false
     }

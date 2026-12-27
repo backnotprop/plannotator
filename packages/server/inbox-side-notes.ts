@@ -12,6 +12,7 @@ import type { InboxListRow } from "@plannotator/core/inbox-types";
 import type { InboxStore } from "@plannotator/shared/inbox/store";
 import { FAR_DELIVERED_ROUTE } from "./inbox-far-tags";
 import type { InboxFarWakes } from "./inbox-far-wakes";
+import { SHARED_DAYS } from "./inbox-shared-session";
 
 export interface SideNotePlace {
   thread: string;
@@ -41,17 +42,18 @@ export interface SideNotesDeps {
   sameAs: (session: string) => readonly string[];
   /** Its open threads here (inbox-shared-session.ts). */
   open: (sessions: readonly string[]) => readonly string[];
-  farWakes: Pick<InboxFarWakes, "find" | "threadsOf">;
+  farWakes: Pick<InboxFarWakes, "find" | "wokeFrom">;
   machines: () => {
     holdWrite: (machine: string, route: string, body: Record<string, unknown>, thread: string | null, waitMs: number) => unknown;
     heldWrite: (key: string) => { thread?: string | null } | null;
     listedRows: (machine: string) => readonly InboxListRow[] | null;
+    machinesView: () => readonly { id: string }[];
   } | null | undefined;
 }
 
 export function createInboxSideNotes({ store, turnOf, sameAs, open, farWakes, machines }: SideNotesDeps) {
   /** Where each session last wrote on a linked computer: that message is only there. */
-  const wroteFar = new Map<string, SideNotePlace & { at: number }>();
+  const wroteFar = new Map<string, { thread: string; machine: string; at: number }>();
   const here = (thread: string): SideNotePlace => ({ thread, machine: null });
 
   const threadOf = (id: string): SideNotePlace | null => {
@@ -63,6 +65,14 @@ export function createInboxSideNotes({ store, turnOf, sameAs, open, farWakes, ma
   const archived = ({ thread, machine }: SideNotePlace): boolean =>
     machine ? (machines()?.listedRows(machine)?.find((row) => row.thread_id === thread)?.resolved_at ?? null) !== null : store.message(thread)?.resolved_at !== null;
 
+  /** Whether a linked computer's thread is open as one here is (inbox-shared-session.ts). With no list of that computer yet, it is. */
+  const openThere = ({ thread, machine }: { thread: string; machine: string }): boolean => {
+    const rows = machines()?.listedRows(machine);
+    if (!rows) return !!machines()?.machinesView().some((one) => one.id === machine);
+    const row = rows.find((one) => one.thread_id === thread);
+    return !!row && row.resolved_at === null && Date.parse(row.last_at) >= Date.now() - SHARED_DAYS * 86_400_000;
+  };
+
   const evidence = (session: string, state: { turnAt: number | null; turnItem?: string }): SideNoteEvidence => {
     const sessions = sameAs(session);
     // A subagent signs with its session, and its thread may be another (inbox-subagent-place.ts).
@@ -71,11 +81,11 @@ export function createInboxSideNotes({ store, turnOf, sameAs, open, farWakes, ma
       const far = wroteFar.get(one);
       return [...(last?.author.kind === "agent" && !last.author.subagent ? [{ ...here(last.thread_id), at: Date.parse(last.created_at) }] : []), ...(far ? [far] : [])];
     });
-    const farOpen = new Map(sessions.flatMap((one) => [...farWakes.threadsOf(one).map((wake) => ({ thread: wake.thread_id, machine: wake.machine })), ...(wroteFar.has(one) ? [wroteFar.get(one)!] : [])]).map((place) => [place.thread, place]));
+    const there = sessions.flatMap((one) => [...farWakes.wokeFrom(one).map((wake) => ({ thread: wake.thread_id, machine: wake.machine })), ...(wroteFar.has(one) ? [wroteFar.get(one)!] : [])]);
     return {
       turn: state.turnAt === null ? null : { since: state.turnAt, thread: state.turnItem ? threadOf(state.turnItem) : null },
       wrote: wrote.sort((a, b) => b.at - a.at)[0] ?? null,
-      open: [...open(sessions).map(here), ...[...farOpen.values()].filter((place) => !archived(place))],
+      open: [...open(sessions).map(here), ...[...new Map(there.map((place) => [place.thread, place])).values()].filter(openThere)],
     };
   };
 
@@ -87,7 +97,7 @@ export function createInboxSideNotes({ store, turnOf, sameAs, open, farWakes, ma
   };
 
   return {
-    /** `session` wrote in a linked computer's thread: send_message's answer from there (inbox-mcp-far-reply.ts). */
+    /** `session` itself wrote in a linked computer's thread: send_message's answer from there (inbox-mcp-far-reply.ts). */
     wroteThere(session: unknown, said: unknown): void {
       const { thread_id, machine } = (said ?? {}) as { thread_id?: unknown; machine?: { id?: unknown } };
       if (typeof session === "string" && typeof thread_id === "string" && typeof machine?.id === "string") wroteFar.set(session.trim(), { thread: thread_id, machine: machine.id, at: Date.now() });

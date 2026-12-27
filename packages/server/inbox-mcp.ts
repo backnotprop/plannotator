@@ -1560,7 +1560,7 @@ export function createInboxMcpServer(context: InboxMcpContext): McpServer {
         // A thread on another computer: the send runs there, with every field, by that computer's rules (inbox-mcp-far-reply.ts).
         const farReply = input.reply_to && !store.message(ownMessageId(store, input.reply_to)) ? context.farReply : undefined;
         const wakesHere = farReply ? senderWakes(context, ctx, input) : null;
-        const farSent = farReply ? await farReply(input, async () => replyNextStepText((await wakesHere) === true, input.agent_host, false, false, noticeMissed(context, null)), callerWorkingFolder(ctx), context.noLocalReads ? (context.inlineImageFiles ?? []) : undefined, (await within(wakesHere!, FAR_WAKES_WAIT_MS)) ?? undefined) : null;
+        const farSent = farReply ? await farReply(input, async () => replyNextStepText((await wakesHere) === true, input.agent_host, false, false, noticeMissed(context, null)), callerWorkingFolder(ctx), context.noLocalReads ? (context.inlineImageFiles ?? []) : undefined, (await within(wakesHere!, FAR_WAKES_WAIT_MS)) ?? undefined, !!callerSubagent(ctx)) : null;
         if (farSent) {
           // The long-message note (long-message.ts), when that computer's answer has not given it already.
           const farLong = farSent.structured.long_message !== true && farSent.structured.replayed !== true && isLongInboxMessage(input.body);

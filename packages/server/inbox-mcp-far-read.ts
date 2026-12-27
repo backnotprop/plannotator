@@ -38,8 +38,8 @@ export interface InboxFarReadMcpContext {
    * send_message's answer in a thread on another computer that tagged this session there (inbox-mcp-far-reply.ts).
    * Null: not such a thread (the send goes on as before). Absent: no machines here.
    */
-  /** `sent`: a cloud agent's call (`noLocalReads`): the files it sent as bytes, the only ones its reply carries. */
-  farReply?: (input: Record<string, unknown> & { body: string }, nextStep: () => Promise<string>, workingFolder: string | undefined, sent?: readonly InboxSendUpload[], wakes?: boolean) => Promise<{ text: string; structured: Record<string, unknown> } | null>;
+  /** `sent`: a cloud agent's call (`noLocalReads`): the files it sent as bytes, the only ones its reply carries. `subagent`: the session's subagent sends it. */
+  farReply?: (input: Record<string, unknown> & { body: string }, nextStep: () => Promise<string>, workingFolder: string | undefined, sent?: readonly InboxSendUpload[], wakes?: boolean, subagent?: boolean) => Promise<{ text: string; structured: Record<string, unknown> } | null>;
   /** What `session` sent to a thread on a linked machine that is not there: it waits, or was given up (inbox-mcp-far-reply.ts). Absent: no machines here. */
   heldFarReplies?: (ids: readonly string[], session: string) => HeldFarReply[];
   /** A send run here for a session on another linked computer (inbox-far-send.ts): its message names that computer. */

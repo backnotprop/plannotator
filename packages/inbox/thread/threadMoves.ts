@@ -31,17 +31,19 @@ export type ThreadLine = ThreadMove | { kind: 'note'; note: InboxSideNote };
 /**
  * `nameOf(session, fallback, kind)`: the name the thread shows a session by (the given name, the header's, …), else
  * `fallback`. Returns the lines above each message (by its id), in the order they happened, and those after the
- * thread's last message, which stand above `sending`, the first reply on its way, as they will once it is there.
+ * thread's last message, which stand above the first of `sends` that stands at the end too, as they will once it is there
+ * (one that failed can stand further up, above the reply that landed `before` it: thread/replyQueue.ts `replyFeed`).
  */
 export function threadMovesOf(
   thread: InboxThread,
   nameOf: (session: string, fallback: string, kind: ThreadMove['kind']) => string,
-  sending?: string,
+  sends: readonly { message: { id: string }; before?: string }[] = [],
 ): { byMessage: Map<string, ThreadLine[]>; end: ThreadLine[] } {
   const byMessage = new Map<string, ThreadLine[]>();
   const put = (id: string, line: ThreadLine) => byMessage.set(id, [...(byMessage.get(id) ?? []), line]);
   // The removals first: one came before the message it is drawn above.
   const end: ThreadLine[] = [];
+  const sending = sends.find((send) => !send.before)?.message.id;
   const atEnd = (line: ThreadLine) => (sending ? put(sending, line) : end.push(line));
   const root = thread.messages.find((m) => m.id === thread.thread_id) ?? thread.messages[0];
   const index = new Map(thread.messages.map((m, at) => [m.id, at]));
