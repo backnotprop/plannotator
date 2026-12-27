@@ -518,12 +518,25 @@ const safariAnchors = () => navigator.vendor?.startsWith('Apple') === true && ty
  * scroll anchoring), WebKit can take the view for shorter by the fence and pull someone who is scrolling up by it.
  */
 function swapInPlace(swap: () => void): void {
-  const layOut = () => {
-    if (safariAnchors()) document.documentElement.getBoundingClientRect();
-  };
   layOut();
   swap();
   layOut();
+}
+
+const layOut = () => {
+  if (safariAnchors()) document.documentElement.getBoundingClientRect();
+};
+
+/** The same for the fences one commit writes as a thread opens, each from its own effect: one layout before them all, one after. */
+let writing = false;
+function layOutAroundWrites(): void {
+  if (writing || !safariAnchors()) return;
+  writing = true;
+  layOut();
+  queueMicrotask(() => {
+    writing = false;
+    layOut();
+  });
 }
 
 function ask(worker: CodeHighlightWorker, el: HTMLElement, job: PendingHighlight): void {
@@ -704,6 +717,7 @@ export function applyHighlight(
 ): void {
   const seq = ++seqCounter;
   renderSeq.set(el, seq);
+  layOutAroundWrites();
 
   // #1212: a fence with no language stays plain. Never guess.
   if (!lang) {
@@ -747,6 +761,7 @@ export function applyHighlight(
     if (!ok || renderSeq.get(el) !== seq || !el.isConnected) return;
     const html = highlightToHtml(code, grammar, theme);
     if (html === null) return;
+    layOutAroundWrites();
     el.innerHTML = html;
     notifyHighlightSwap(el);
   });
