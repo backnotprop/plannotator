@@ -1282,7 +1282,7 @@ export function resolvePackageLookup(config: PlannotatorConfig, env: NodeJS.Proc
 function getConfigDir(): string {
   return getPlannotatorDataDir();
 }
-function getConfigPath(): string {
+export function getConfigPath(): string {
   return join(getConfigDir(), "config.json");
 }
 function getStatePath(): string {
