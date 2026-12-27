@@ -22,7 +22,7 @@ import { noteReviews } from '../contextNotes/model';
 import { INBOX_PERMISSION_FULL, isInboxPermissionSession } from '@plannotator/core/inbox-permission';
 import { inboxLaunchedSession } from '@plannotator/core/inbox-run-line';
 import { ThreadTagLine } from './ThreadTagLine';
-import { INBOX_ASSISTANT_WAITING_HOST, INBOX_UPLOAD_MAX_BYTES, inboxActionInDraft, inboxActionPersonMark, inboxLaunchInOrca, inboxLaunchInRex, inboxLaunchInT3, inboxLaunchRexUnstoppable, inboxLaunchStops, inboxPersonAnsweredSince, inboxSessionlessSend, inboxTagsOnly, isInboxAssistantRelay, isInboxNote, inboxT3WaitOf, type InboxAnnotationRecord, type InboxAttachmentState, type InboxDraftFile, type InboxMessageWire, type InboxQuestion, type InboxReplyDraft, type InboxReplyDraftTag, type InboxThread, type InboxUpload, isAgentAuthor, isPersonAuthor } from '@plannotator/core/inbox-types';
+import { inboxNoteAuthor, INBOX_ASSISTANT_WAITING_HOST, INBOX_UPLOAD_MAX_BYTES, inboxActionInDraft, inboxActionPersonMark, inboxLaunchInOrca, inboxLaunchInRex, inboxLaunchInT3, inboxLaunchRexUnstoppable, inboxLaunchStops, inboxPersonAnsweredSince, inboxSessionlessSend, inboxTagsOnly, isInboxAssistantRelay, isInboxNote, inboxT3WaitOf, type InboxAnnotationRecord, type InboxAttachmentState, type InboxDraftFile, type InboxMessageWire, type InboxQuestion, type InboxReplyDraft, type InboxReplyDraftTag, type InboxThread, type InboxUpload, isAgentAuthor, isPersonAuthor } from '@plannotator/core/inbox-types';
 import type { QuestionAnswer } from '@plannotator/core/question-block';
 import { replySendTags, useSeenTags } from '../thread/sendTags';
 import { parseInboxQuestionBlocks } from '@plannotator/core/inbox-questions';
@@ -1313,7 +1313,7 @@ export function ThreadPane({ coordinatorChat = false, showSubagents, fileHost, f
   /** A message comment's row in the reply box's list: "Claude Code's message, 2:58 PM"; on the person's own, "Your message, 2:58 PM". */
   const messageCommentName = (record: InboxAnnotationRecord) => {
     const message = thread.messages.find((m) => m.id === record.message_id);
-    if (message?.author.kind === 'person') return `${OWN_MESSAGE_COMMENT_ROW} ${whenTime(record.message?.at ?? message.created_at)}`;
+    if (message?.author.kind === 'person' && !inboxNoteAuthor(message)) return `${OWN_MESSAGE_COMMENT_ROW} ${whenTime(record.message?.at ?? message.created_at)}`;
     const who = message ? authors.nameOf(message) : 'Agent';
     return `${who}'s message, ${whenTime(record.message?.at ?? message?.created_at ?? '')}`;
   };
@@ -3006,7 +3006,7 @@ export function ThreadPane({ coordinatorChat = false, showSubagents, fileHost, f
     const previewTo = chosen ?? aimedAway;
     const preview = pendingReply(thread, drawnWords, pending, boxFiles ? boxFiles.shown : replyDraft.draft?.files ?? [], authors.nameOf, drawnWords ? sendQuote : undefined, noteOpenIn(bodyRef.current), previewTo);
     ownSends.current.add(preview.message.id);
-    if (coordinatorChat && records.length) preview.comments = commentGroups(records, thread.messages, allFiles);
+    if (coordinatorChat && records.length) preview.comments = commentGroups(records, thread.messages, allFiles, authors.nameOf);
     const drawing = drawSend(preview);
     if (!empty || drawnWords !== '') {
       if (box.open && !coordinatorChat && !options.stayFull) pauseSingleKeysAfterSend();
@@ -5365,6 +5365,7 @@ export function ThreadPane({ coordinatorChat = false, showSubagents, fileHost, f
         focusId={file!.focus}
         focusRequest={paneFocus}
         fromPerson={thread.messages.find((m) => m.id === openAttachment.message_id)?.author.kind === 'person'}
+        noteName={inboxNoteAuthor(thread.messages.find((m) => m.id === openAttachment.message_id) ?? {})?.name}
         readOnly={fileReadOnly(thread.messages.find((m) => m.id === openAttachment.message_id) ?? root)}
         onSaved={saveRecord}
         onRemoved={dropRecord}

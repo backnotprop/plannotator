@@ -45,6 +45,13 @@ function file(name: string): InboxAttachment {
 }
 
 describe("which message the line shows", () => {
+  test("a thread a coordinator started reads under its name, one the person started as You: …", () => {
+    const { store, row } = open();
+    const start = (key: string, name?: string) =>
+      store.startPersonThread({ project_id: store.ensureProject({ name: "web", root: "/work/web" }).id, idempotency_key: key, thread_name: `Changelog ${key}`, to: { host: "pi", session: "ses_p" }, body: "Draft the changelog.", ...(name ? { coordinator_note: { coordinator: "coo_1", name, host: "claude-code", kind: "start" as const } } : {}) }).message.id;
+    expect([start("k-1", "Release desk"), start("k-2")].map((id) => row(id).latest_preview)).toEqual(["Release desk: Draft the changelog.", "You: Draft the changelog."]);
+  });
+
   test("the newest message, and the person's own reply as You: …", () => {
     const { store, send, row } = open();
     const root = send("Migration plan for the billing tables.", { thread: "billing" });
