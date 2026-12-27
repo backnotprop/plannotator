@@ -8,12 +8,13 @@
  * - else an open action item ("Action item: …"), its files ("2 files: a.zip, b.png"), its guided review's title;
  * - the person's reply: "You: <their words>"; with no words, "You answered: <the picks>" (or "You skipped 2
  *   questions"), else "You: <the comments it carried>", else "You: <its files>", else (comments the caller
- *   cannot read) "You sent comments". Never the Inbox's own feedback text after the words.
+ *   cannot read) "You sent comments". Never the Inbox's own feedback text after the words. Words an agent wrote that
+ *   the store keeps under the person (a coordinator's start or answer) read the same way under that agent's name.
  *
  * Pure, and bounded: the text is cut at a word near `INBOX_ROW_PREVIEW_MAX` characters, whatever the body's size.
  */
 
-import { isPersonAuthor } from './inbox-author';
+import { inboxNoteAuthor, isPersonAuthor } from './inbox-author';
 import { answerWords, carriesSendSections, cleanInline, cutAtWord, firstWords, joinAnswers, replyWords, SENT_COMMENTS } from './inbox-folding';
 import type { InboxListRow, InboxMessage, InboxQuestion } from './inbox-types';
 import { inboxPermissionCommandPreview, isInboxPermissionSession, INBOX_PERMISSION_ALLOW_ONCE, INBOX_PERMISSION_DENY, INBOX_PERMISSION_TERMINAL } from './inbox-permission';
@@ -49,7 +50,7 @@ function filesLine(names: readonly string[]): string {
 }
 
 export interface InboxRowPreviewInput {
-  message: Pick<InboxMessage, 'author' | 'body' | 'attachments' | 'guide' | 'reask' | 'skill_reaction' | 'plan_result'>;
+  message: Pick<InboxMessage, 'author' | 'body' | 'attachments' | 'guide' | 'reask' | 'skill_reaction' | 'plan_result' | 'coordinator_note'>;
   /** `inboxRowPreviewWords(message)`, when the caller keeps it. */
   words?: string;
   /** An agent message's own questions and action items. */
@@ -84,32 +85,33 @@ function rowText(input: InboxRowPreviewInput, asking?: InboxRowPreviewQuestion):
   const cut = (text: string) => (text ? cutAtWord(text, INBOX_ROW_PREVIEW_MAX) : null);
   const files = (message.attachments ?? []).map((file) => file.name).filter(Boolean);
   if (isPersonAuthor(message.author)) {
+    const who = inboxNoteAuthor(message)?.name ?? 'You';
     // A Re-ask note: what the person did (the thread's folded line says it the same way).
     const reasked = message.reask?.length ?? 0;
-    if (reasked > 0) return `You: ${reasked === 1 ? 'Asked to re-ask the open question' : `Asked to re-ask ${reasked} open questions in one message`}`;
+    if (reasked > 0) return `${who}: ${reasked === 1 ? 'Asked to re-ask the open question' : `Asked to re-ask ${reasked} open questions in one message`}`;
     // A plan card's Start or Send back: "You started the plan" (never the lead line the agent reads).
     const planDid = inboxPlanDidWords(message);
-    if (planDid) return `You ${planDid.charAt(0).toLowerCase()}${planDid.slice(1)}`;
+    if (planDid) return `${who} ${planDid.charAt(0).toLowerCase()}${planDid.slice(1)}`;
     const words = wordsOf();
-    if (words) return cut(`You: ${words}`);
+    if (words) return cut(`${who}: ${words}`);
     const answers = (input.answered ?? []).filter((q) => q.answer !== null && q.kind !== 'action');
     const picked = answers.filter((q) => q.answer!.skipped !== true);
     if (picked.length === 1 && picked[0]!.permission) {
       const selected = picked[0]!.answer!.selected[0];
-      if (selected === INBOX_PERMISSION_ALLOW_ONCE) return 'You approved';
-      if (selected === INBOX_PERMISSION_TERMINAL) return 'You continued in Claude Code';
-      if (selected === INBOX_PERMISSION_DENY) return 'You denied';
+      if (selected === INBOX_PERMISSION_ALLOW_ONCE) return `${who} approved`;
+      if (selected === INBOX_PERMISSION_TERMINAL) return `${who} continued in Claude Code`;
+      if (selected === INBOX_PERMISSION_DENY) return `${who} denied`;
     }
     // A note-only answer reads as its note, the sent reply's "Note: …" (no empty part between the semicolons).
     const said = picked.map((q) => answerWords(q.answer!) || (q.answer!.note?.trim() ? `Note: ${q.answer!.note.trim()}` : '')).filter(Boolean);
-    if (said.length > 0) return cut(`You answered: ${joinAnswers(said)}`);
-    if (answers.length > 0 && picked.length === 0) return `You skipped ${answers.length} ${answers.length === 1 ? 'question' : 'questions'}`;
+    if (said.length > 0) return cut(`${who} answered: ${joinAnswers(said)}`);
+    if (answers.length > 0 && picked.length === 0) return `${who} skipped ${answers.length} ${answers.length === 1 ? 'question' : 'questions'}`;
     // Only comments: they are the person's words (the Last sent view reads them the same way, inbox-last-sent.ts).
     const commented = firstWords((input.comments?.() ?? []).join('\n\n'), INBOX_ROW_PREVIEW_MAX, INBOX_ROW_PREVIEW_MAX * 2);
-    if (commented) return cut(`You: ${commented}`);
-    if (files.length > 0) return cut(`You: ${filesLine(files)}`);
+    if (commented) return cut(`${who}: ${commented}`);
+    if (files.length > 0) return cut(`${who}: ${filesLine(files)}`);
     // Comments the caller cannot read (the feedback text after the words is the Inbox's, never shown as theirs).
-    if (carriesSendSections(message.body)) return `You ${SENT_COMMENTS.toLowerCase()}`;
+    if (carriesSendSections(message.body)) return `${who} ${SENT_COMMENTS.toLowerCase()}`;
     return null;
   }
   if (asking) return cut(`Asked: ${plain(asking.prompt)}`);

@@ -32,7 +32,7 @@
  * from (ties only, never a filter), then the newest.
  */
 
-import { inboxAuthorShownName, isAgentAuthor, isPersonAuthor } from "@plannotator/core/inbox-types";
+import { inboxAuthorShownName, inboxNoteAuthor, isAgentAuthor, isPersonAuthor } from "@plannotator/core/inbox-types";
 import {
   inboxSearchMarksFound,
   inboxSearchPhraseOf,
@@ -876,7 +876,10 @@ export class InboxSearchIndex {
   /** A message: the person's own reply words; or an agent's body, each question's texts, then the agent's name. */
   /** `root`: the thread's root, already read with the message (the build). */
   private messageFields(message: InboxMessage, root?: InboxMessage, peeked?: ReadonlyMap<string, InboxQuestionRecord>): FieldSet {
-    if (isPersonAuthor(message.author)) return { title: [], other: [{ body: replyWordsMarkdown(message.body, message) }] };
+    if (isPersonAuthor(message.author)) {
+      const noted = inboxNoteAuthor(message);
+      return { title: [], other: [{ body: replyWordsMarkdown(message.body, message) }, ...(noted ? [noted.name] : [])] };
+    }
     const questions = root ? this.store.questionsOfRead(message, root, peeked) : this.store.questionsOf(message.id);
     return { title: [], other: [{ body: message.body }, ...questions.flatMap(questionTexts), inboxAgentName(message.author)] };
   }
@@ -914,7 +917,7 @@ export class InboxSearchIndex {
       if (isInboxNote(message) || isInboxRunNote(message)) return;
       if (message.taken_back_at) return this.remove(`m:${message.id}`);
       // A message's body never changes once stored: its length stands for it.
-      this.put(`m:${message.id}`, "message", { ...meta, from: "me" }, this.messageFields(message, root, peeked), `${message.body.length}`);
+      this.put(`m:${message.id}`, "message", { ...meta, from: inboxNoteAuthor(message) ? "agent" : "me" }, this.messageFields(message, root, peeked), `${message.body.length}`);
       return;
     }
     const fields = this.messageFields(message, root, peeked);
@@ -946,7 +949,7 @@ export class InboxSearchIndex {
     let me = false;
     for (const message of messages ?? this.store.threadMessageIds(threadId).map((id) => this.store.message(id))) {
       if (!message) continue;
-      if (message.author.kind === "agent") agent = true;
+      if (message.author.kind === "agent" || inboxNoteAuthor(message)) agent = true;
       else if (!isInboxNote(message) && !isInboxRunNote(message)) me = true;
     }
     const facts: ThreadFacts = {
@@ -1307,7 +1310,7 @@ export class InboxSearchIndex {
         const admitted = admit(doc);
         if (!admitted) continue;
         if (query.thread && !this.saysInThread(doc, parsed)) continue;
-        const held = reader === "agent" && doc.type === "message" && doc.from === "me" ? this.heldBody(doc.ref) : null;
+        const held = reader === "agent" && doc.type === "message" ? this.heldBody(doc.ref) : null;
         if (held !== null && inboxSearchMarksFound(replyWordsMarkdown(held), parsed.marks) < parsed.marks.length) continue;
         const archived = admitted.facts?.archived ?? false;
         // Newest: by the latest message alone (a thread's latest message, a message's own time, a project's latest
@@ -1352,7 +1355,8 @@ export class InboxSearchIndex {
   /** Whether the message itself, not only its author's name, holds the query. */
   private saysInThread(doc: Doc, parsed: InboxSearchParsedQuery): boolean {
     if (parsed.exact.length === 0) {
-      const author = this.store.message(doc.ref)?.author;
+      const message = this.store.message(doc.ref);
+      const author = message && (inboxNoteAuthor(message) ?? message.author);
       if (!author || isPersonAuthor(author)) return !!author;
       const last = parsed.terms.length - 1;
       const name = tokenizeInboxSearchText(inboxAgentName(author));
@@ -1413,13 +1417,14 @@ export class InboxSearchIndex {
         const message = this.store.message(doc.ref);
         if (!message || !facts) return null;
         const held = reader === "agent" ? this.heldBody(message.id) : null;
+        const noted = inboxNoteAuthor(message);
         const best = this.bestMessageText(held === null ? message : { ...message, body: held }, terms, quotedTerms);
         return {
           type: "message",
           id: message.id,
           thread_id: message.thread_id,
           ...where,
-          author: isAgentAuthor(message.author) ? { kind: "agent", name: inboxAgentName(message.author), host: message.author.host ?? null, session: message.author.session ?? undefined } : isPersonAuthor(message.author) ? { kind: "me", name: "You", host: null } : { kind: "agent", name: inboxAuthorShownName(message.author), host: null, unknown: true },
+          author: noted ? { kind: "agent", name: noted.name, host: noted.host } : isAgentAuthor(message.author) ? { kind: "agent", name: inboxAgentName(message.author), host: message.author.host ?? null, session: message.author.session ?? undefined } : isPersonAuthor(message.author) ? { kind: "me", name: "You", host: null } : { kind: "agent", name: inboxAuthorShownName(message.author), host: null, unknown: true },
           title: facts.subject || "(no subject)",
           thread_name: facts.threadName,
           snippet: inboxSearchSnippet(best.text, inboxSearchRanges(best.text, terms)),
@@ -1500,6 +1505,8 @@ export class InboxSearchIndex {
     if (isPersonAuthor(message.author)) {
       // A Re-ask note's body is the Inbox's words, not the person's: nothing to draw a row from.
       if ((message.reask?.length ?? 0) === 0) candidates.push({ text: bodyText(replyWordsOf(near(withoutInboxSkillsBlock(message.body)))), question: null });
+      const noted = inboxNoteAuthor(message);
+      if (noted) candidates.push({ text: noted.name, question: null });
     } else {
       candidates.push({ text: bodyText(near(message.body)), question: null });
       for (const q of this.store.questionsOf(message.id)) {
