@@ -130,6 +130,7 @@ import { T3WaitLine } from './T3WaitLine';
 import { TakeBackButton, UndeliveredText } from './Undelivered';
 import { useThreadTakeBack } from '../thread/useThreadTakeBack';
 import { useBoxAway } from '../thread/useBoxAway';
+import { useStopAtComment } from '../thread/useStopAtComment';
 import { useSendNow } from '../useSendNow';
 import { TakeBackLine } from '../parts/TakeBackLines';
 import { useHandoffUndo } from '../useHandoffUndo';
@@ -199,7 +200,7 @@ import type { FullScreenComposerValue } from './FullScreenComposer';
 import type { ActionRow } from './ReplyAnswers';
 import { actionSavesPending, actionSavesSettled } from '../actionSaves';
 import { failedCommentWrite, noteLeftBehind, watchCommentWrites, withCommentWrites, withLeftBehind } from '../commentSaves';
-import { notSavedWords, editUnsaved, saveEdit, saveMessageComment, removeUnsaved, ownWrites, saveFirst, savedOnly, notRemoved, unsavedOf, useUnsavedLine, useThreadComments, waitingWords } from '../unsavedComments';
+import { notSavedLine, editUnsaved, saveEdit, saveMessageComment, removeUnsaved, ownWrites, saveFirst, savedOnly, notRemoved, unsavedOf, useUnsavedLine, useThreadComments, waitingWords } from '../unsavedComments';
 import { createPickQueue, keepSavedQuestions } from '../pickQueue';
 import { draftAnswersOf, messageAnswersOf } from '../thread/draftAnswers';
 import { optionPick, optionSetOpener } from '../thread/optionSetOpener';
@@ -1334,7 +1335,7 @@ export function ThreadPane({ coordinatorChat = false, showSubagents, fileHost, f
       setError(line);
       setErrorUpdate({ for: line, machine: home });
     } else sayUnsaved(refused, footHeld.say);
-    return refused.kept;
+    return refused.kept !== null;
   };
   /** Something here takes annotations: an attached file, or a guided review's diffs. */
   const takesAnnotations = allFiles.length > 0 || records.length > 0 || thread.messages.some((m) => m.guide);
@@ -1543,9 +1544,9 @@ export function ThreadPane({ coordinatorChat = false, showSubagents, fileHost, f
   /** The list of comments: open or not, one state for its four ways in (reply box, foot, highlights, full-screen card). */
   const [commentsList, setCommentsList] = useState<CommentsListAt | null>(null);
   const [commentEdit, setCommentEdit] = useState<CommentEdit | null>(null);
-  const openListAt = (id: string | null) => {
+  const openListAt = (id: string | null, card?: boolean) => {
     if (id === null) setCommentsList(null);
-    else if (listHome && records.some((record) => record.id === id)) setCommentsList((open) => ({ at: id, press: (open?.press ?? 0) + 1 }));
+    else if (listHome && records.some((record) => record.id === id)) setCommentsList((open) => ({ at: id, press: (open?.press ?? 0) + 1, card }));
   };
   const commentsListProps: AnnotationsListProps = {
     records,
@@ -2087,13 +2088,14 @@ export function ThreadPane({ coordinatorChat = false, showSubagents, fileHost, f
           // a question's field or choice, an action row, a file beside it. The one place this is decided; the reply
           // box's (and compose's) own keydown prevents the default first, so it never doubles here. Not typing-guarded:
           // Mod+Enter is no character, so a field is where it is most needed. A menu, dialog or popover layer keeps its
-          // keys, a link keeps ⌘Enter (open in a tab), a held key sends once (and `send` ignores a second). Never while
+          // keys (not the list of comments, which a stopped Send opens: the next one goes from it), a link keeps ⌘Enter
+          // (open in a tab), a held key sends once (and `send` ignores a second). Never while
           // something covers the thread (a file in full screen, a guide, Artifacts): its Send is not on screen.
           if (event.defaultPrevented || event.repeat || event.isComposing || event.keyCode === 229 || paneCovered) return false;
           // The open-items list is up (focus may not have reached its first row yet): its keys are the menu's.
           if (reaskRef.current?.getAttribute('aria-expanded') === 'true') return false;
           const target = keyTarget(event);
-          if (target && (inOverlay(target) || target.closest('[role="menu"], [role="listbox"], iframe, a[href]'))) return false;
+          if (target && ((inOverlay(target) && !target.closest('[data-comments-list]')) || target.closest('[role="menu"], [role="listbox"], iframe, a[href]'))) return false;
           const origin = keyOrigin(event);
           if ((origin !== 'thread' && origin !== 'row' && origin !== 'file') || modalOpen()) return false;
           const button = sendRef.current;
@@ -3138,15 +3140,11 @@ export function ThreadPane({ coordinatorChat = false, showSubagents, fileHost, f
       // `records` is the list as this Send was pressed: a comment whose save had not answered yet is not in it. Every
       // comment write on its way is answered first and the reply names what the server holds. One that failed stops
       // the Send, so the reply never goes without a comment the person made (or with one they removed).
-      const blocked = await savedFirst;
-      if (blocked) return fail(notSavedWords(blocked));
+      if (await savedFirst) return stopAtComment(sendThread, options.stayFull === true);
       const writes = await commentWrites.settled(); // after `savedFirst`: a film's comment is written only once its frames are read
       const ours = new Set([current.thread_id, ...current.messages.map((m) => m.id), ...allFiles.map((a) => a.id), ...records.map((r) => r.id)]);
       const failed = failedCommentWrite(ownWrites(writes, current.thread_id), ours);
-      if (failed) {
-        fail(failed.remove ? 'The comment was not removed.' : 'The comment was not saved.');
-        return;
-      }
+      if (failed) return fail(failed.remove ? 'The comment was not removed.' : 'The comment was not saved.');
       const pendingAnnotations = notRemoved(withCommentWrites(savedOnly(records), writes, current.thread_id));
       const carries = words !== '' || pendingAnnotations.length > 0 || uploads.length > 0 || shipping !== null || !!handingTo; // a hand-off goes with no words too
       // One reply per session, its picks, skips and action items in the draft. The latest agent message rides
@@ -3780,7 +3778,7 @@ export function ThreadPane({ coordinatorChat = false, showSubagents, fileHost, f
   const composerShown = !!file && shownFull && !resolved;
   const recovery = !box.open && voice.view.kept && !lateMiss;
   const notSaved = records.find((r) => r.unsaved === 'failed');
-  const lineError = error ?? (notSaved ? notSavedWords(notSaved) : null) ?? (recovery ? 'Unfinished dictation in this browser.' : lateMiss ? LATE_VOICE_MISSED : null);
+  const lineError = error ?? (notSaved ? notSavedLine(notSaved) : null) ?? (recovery ? 'Unfinished dictation in this browser.' : lateMiss ? LATE_VOICE_MISSED : null);
   const lateMissActions = (recovery || lateMiss) && (
     <VoiceRecoveryActions threadId={thread.thread_id} session={voice.session} recovery={recovery} lateMiss={lateMiss} />
   );
@@ -4021,6 +4019,7 @@ export function ThreadPane({ coordinatorChat = false, showSubagents, fileHost, f
   const footStatusShown = (waiting || draftKept) && !phone;
   // The list lives where it opened: another thread, another view, the box opening or closing, or anything taking the foot's place, takes it away.
   useEffect(() => setCommentsList(null), [thread.thread_id, shownFull, box.open, route.open, artifactsOn, listHome, boxAway.away]);
+  const stopAtComment = useStopAtComment({ threadId: thread.thread_id, busy: sending || boxAway.away, records, setLine: setError, open: openListAt }); // its effect runs after the one above
   /**
    * Closes the foot's list. `back`: to the count that shows at this width; where the foot has none (a phone, approval
    * "reply-bar-pairs") to the highlight it was opened at; else the foot's first button (no comment left).

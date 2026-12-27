@@ -98,7 +98,9 @@ export function AnnotationsList({
   useLayoutEffect(() => {
     const pop = popRef.current;
     const row = showRow ? pop?.querySelector<HTMLElement>(`[data-annotation-row="${CSS.escape(showRow)}"]`) : null;
-    if (pop && row) pop.scrollTop = row.offsetTop - Math.max(0, (pop.clientHeight - row.offsetHeight) / 2);
+    // One taller than the list shows its top: its name, why it is not saved, and its buttons.
+    const header = pop?.querySelector<HTMLElement>('.ib-aph')?.offsetHeight ?? 0;
+    if (pop && row) pop.scrollTop = row.offsetTop - Math.max(header, (pop.clientHeight - row.offsetHeight) / 2);
   }, [at, press]);
 
   // Read at the key press, not from the render that bound the listener: an Escape that lands right after a
@@ -241,7 +243,7 @@ export function AnnotationsList({
                   Unanchored
                 </span>
               )}
-              {record.unsaved === 'failed' && <span className="ib-mini" data-comment-not-saved="" title={record.why}>{record.closed ? 'Already sent' : 'Not saved'}</span>}
+              {record.unsaved === 'failed' && <span className="ib-mini" data-comment-not-saved="">{record.closed ? 'Already sent' : 'Not saved'}</span>}
               {record.unsaved === 'held' && <span className="ib-mini">{waitingWords(record)}</span>}
               {!isEditing && (
                 <>
@@ -265,6 +267,7 @@ export function AnnotationsList({
                 </>
               )}
             </div>
+            {record.unsaved === 'failed' && record.why && <p className="ib-awhy">{record.why}</p>}
             {mark ? <p className="ib-aq" data-picture-mark="">{mark}</p> : quote && <p className="ib-aq">"{quote}"</p>}
             {isEditing ? (
               <>

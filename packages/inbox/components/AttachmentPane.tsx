@@ -1496,11 +1496,11 @@ export const AttachmentPane = forwardRef<AttachmentPaneHandle, AttachmentPanePro
           const notSaved = place ? (why: unknown, unanswered?: string) => keepNotSaved(place, sent.annotation, why, saved, unanswered) : undefined;
           if (notSaved && !isHeld && !stillHeld(sent.save, cause)) {
             if (nativePin) markSaved();
-            notSaved(cause, onWay.key);
-            if (draftKeyRef.current === draftKey) sayNotSaved(cause instanceof InboxApiError ? cause.message : 'The annotation was not saved.');
+            const kept = notSaved(cause, onWay.key);
+            if (draftKeyRef.current === draftKey) sayNotSaved(kept);
             return 'not-saved';
           }
-          held.say(cause, 'The annotation was not saved.', fileHeld.wrote(sent, cause, props.onSaved, notSaved && ((why) => notSaved(why))));
+          held.say(cause, 'The annotation was not saved.', fileHeld.wrote(sent, cause, props.onSaved, notSaved && ((why) => void notSaved(why))));
           return false;
         }
       })();

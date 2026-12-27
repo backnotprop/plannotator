@@ -136,7 +136,7 @@ for (const where of ['its own computer', 'a linked computer'] as const) {
     await comment(page, message(page, sent), 'Say why in the docs.');
     await away(at, async () => {
       await popover(page).press('ControlOrMeta+Enter');
-      await expect(page.locator('section.ib-pane').getByText('The comment was not saved.')).toBeVisible();
+      await expect(page.locator('section.ib-pane').getByText(/^The comment on “\S+” was not saved\.$/)).toBeVisible();
     });
     await at.open();
     await expect(page.locator(`[data-message-id="${sent.message_id}"] mark.annotation-highlight`)).toBeVisible();
@@ -258,7 +258,7 @@ for (const where of ['its own computer', 'a linked computer'] as const) {
     await stopScratchInbox(at.on.dataDir);
     try {
       await popover(at.page).press('ControlOrMeta+Enter');
-      await expect(at.page.locator('section.ib-pane').getByText('The comment was not saved.')).toBeVisible();
+      await expect(at.page.locator('section.ib-pane').getByText(/^The comment on “\S+” was not saved\.$/)).toBeVisible();
       await closeTab(at.page);
     } finally {
       cli(at.on, '--background');

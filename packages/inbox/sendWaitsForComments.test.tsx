@@ -3,8 +3,9 @@
  * server holds the comment, its answer has not reached the window yet). What
  * regresses: the reply going out with the comments the window had confirmed
  * at the press and the newest one left behind as a draft, so the person's
- * reply is split in two; and a comment the server did not take letting the
- * reply go without it.
+ * reply is split in two; a comment the server did not take letting the
+ * reply go without it; and a comment the server refused stopping every Send
+ * without saying which comment it is, why, or what frees the Send (#6576).
  *
  * The comments are made through the message's own toolbar and composer; the
  * Inbox's doors are stubbed at `fetch`, the comment's save held until the
@@ -57,12 +58,15 @@ let held: InboxAnnotationRecord[] = [];
 let replies: { annotation_ids?: string[] }[] = [];
 /** Set: each comment save waits here (the server already holds it) until the test lets its answer through. */
 let gate: { answer: () => void; refuse: () => void }[] | null = null;
+/** Set: a comment with these words is refused, each time, with this reason. */
+let refusal: { words: string; why: string } | null = null;
 
 beforeEach(() => {
   if (!hasDom) return;
   held = [];
   replies = [];
   gate = null;
+  refusal = null;
   savedFetch = globalThis.fetch;
   globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
     const path = String(input);
@@ -83,6 +87,7 @@ beforeEach(() => {
         removed_at: null,
         sent_reply_id: null,
       };
+      if (refusal && annotation.text === refusal.words) return Response.json({ error: refusal.why, code: 'validation_error' }, { status: 422 });
       const waiting = gate;
       if (waiting) {
         const taken = await new Promise<boolean>((resolve) => waiting.push({ answer: () => resolve(true), refuse: () => resolve(false) }));
@@ -229,4 +234,38 @@ test.skipIf(!hasDom)('a comment the server did not take stops the Send: no reply
   // The Send is over (the button is back) and the line under the reply says why.
   await until(() => sendButton(el) !== null && !sendButton(el)!.disabled, 'the Send back');
   expect(el.querySelector('.ib-error[role="alert"]')).not.toBeNull();
+});
+
+const errorLine = (el: HTMLElement) => el.querySelector('.ib-error[role="alert"]')?.textContent ?? null;
+const listRow = (words: string) => [...document.querySelectorAll<HTMLElement>('[data-comments-list] [data-annotation-row]')].find((row) => row.textContent?.includes(words)) ?? null;
+
+test.skipIf(!hasDom)('a Send stopped by a refused comment opens the list at that comment with the reason; without the comment, the rest goes', async () => {
+  const el = await render();
+  await until(() => messageBody()?.textContent?.includes('eight seconds') === true, 'the message');
+  refusal = { words: 'See the crash report.', why: 'That is more than this computer takes.' };
+  await commentOn('two, four and eight seconds', 'Cap the total wait.');
+  await commentOn('gives up', refusal.words);
+  await commentOn('upstream service', 'Name the service.');
+  await until(() => held.length === 2, 'the other two saved');
+
+  await press(el);
+  await until(() => listRow(refusal!.words) !== null, 'the list of comments');
+  expect(replies).toHaveLength(0);
+  expect(listRow(refusal.words)!.getAttribute('aria-current')).toBe('true');
+  expect(listRow(refusal.words)!.textContent).toContain(refusal.why);
+  expect(listRow('Cap the total wait.')!.getAttribute('aria-current')).toBeNull();
+  // The line under the reply names the comment by the words it is on, and says why.
+  expect(errorLine(el)).toContain('“gives up”');
+  expect(errorLine(el)).toContain(refusal.why);
+
+  const remove = [...listRow(refusal.words)!.querySelectorAll('button')].find((b) => b.textContent === 'Remove')!;
+  await act(async () => remove.click());
+  await until(() => listRow('See the crash report.') === null, 'the comment gone');
+  expect(errorLine(el)).toBeNull();
+  // The list opened under the person's hands and has focus: the key that sends still does.
+  const list = document.querySelector<HTMLElement>('[data-comments-list]')!;
+  expect(list.contains(document.activeElement)).toBe(true);
+  await act(async () => void document.activeElement!.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', metaKey: /Mac/.test(navigator.platform), ctrlKey: !/Mac/.test(navigator.platform), bubbles: true, cancelable: true })));
+  await until(() => replies.length === 1, 'the reply');
+  expect([...(replies[0]!.annotation_ids ?? [])].sort()).toEqual(held.map((r) => r.id).sort());
 });
