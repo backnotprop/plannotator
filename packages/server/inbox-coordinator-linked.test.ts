@@ -1585,6 +1585,8 @@ describe("a coordinator's agents on a linked computer", () => {
         const sent = await post(there, `/api/inbox/messages/${message}/reply`, { serverSession: session, idempotency_key: `goal-${message}`, words: "", questions: [{ key: q.key, revision: q.revision, answer: { v: 1, key: q.key, kind: q.kind, prompt: q.prompt, selected: ["Even"] } }] }, true);
         expect(sent.status).toBe(200);
       }
+      // Its reply counts as news in the thread: it has to come before the clock moves.
+      await waitFor("the worker's reply to the answer", async () => (await messages(thread)).at(-1)!.author.kind === "agent");
       await ahead(23);
       await settled(["plain"]);
       await ahead(3);
