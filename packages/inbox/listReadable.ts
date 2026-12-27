@@ -43,6 +43,7 @@ const RULES: Partial<Record<keyof InboxListRow, Rule>> = {
   latest_preview: [words, nothing],
   waiting_since: [words, nothing],
   last_agent_at: [words, nothing],
+  last_note_at: [words, none],
   read_at: [words, nothing],
   pinned_at: [words, nothing],
   snooze_back: [words, nothing],

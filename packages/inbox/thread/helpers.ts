@@ -7,7 +7,7 @@ import { InboxApiError, type OutboxView } from '../api';
 import { annotationOf } from '../attachments';
 import { shownFeed } from '../coordinator/floatingFoot';
 import { agentName, clockTime, dateTime, dayWords } from '../format';
-import { PILL_BAND_PX, atEnd } from '../seenOnSight';
+import { PILL_BAND_PX, atEnd, newsWith } from '../seenOnSight';
 import type { AskingSession } from '../components/ReplyRoute';
 import type { ReviewOutcome } from '../components/ReviewCard';
 import type { SentAnswerGroup } from '../sentReply';
@@ -107,9 +107,6 @@ export function spanWords(from: string, to: string, now: Date = new Date(), loca
 }
 
 export const reducedMotion = () => typeof matchMedia === 'function' && matchMedia('(prefers-reduced-motion: reduce)').matches;
-
-/** What can be new in a thread, a message or a side note (parts/SideNoteLine.tsx), with these marks. */
-export const newsWith = (marks: string): string => `[data-message-article]${marks}, [data-side-note]${marks}`;
 
 /**
  * What the "↓ N new" pill counts and goes to, in thread order, of the

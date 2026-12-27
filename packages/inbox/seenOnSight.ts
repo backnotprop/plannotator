@@ -147,9 +147,12 @@ export function atEnd(body: Pick<HTMLElement, 'scrollTop' | 'scrollHeight' | 'cl
   return body.scrollHeight - body.scrollTop - body.clientHeight <= AT_END_PX;
 }
 
-/** Where the thread's messages end in its content, or null with none drawn. What stands under them (a working line) is not theirs. */
+/** What can be new in a thread, a message or a side note (parts/SideNoteLine.tsx), with these marks. */
+export const newsWith = (marks = ''): string => `[data-message-article]${marks}, [data-side-note]${marks}`;
+
+/** Where the thread's messages and notes end in its content, or null with none drawn. What stands under them (a working line) is not theirs. */
 function messagesEnd(body: HTMLElement): number | null {
-  const articles = body.querySelectorAll('[data-message-article]');
+  const articles = body.querySelectorAll(newsWith());
   const last = articles[articles.length - 1];
   return last ? last.getBoundingClientRect().bottom - body.getBoundingClientRect().top + body.scrollTop : null;
 }

@@ -18,7 +18,7 @@ import { Client, StreamableHTTPClientTransport } from "@modelcontextprotocol/cli
 import { INBOX_BRIDGE_EVENT_PATH, INBOX_BRIDGE_POLL_PATH, INBOX_BRIDGE_SIDE_NOTE_EVENT, parseInboxSideNotesWanted } from "@plannotator/shared/inbox/connection";
 import type { TailscaleRunner } from "@plannotator/shared/tailscale";
 import { startInboxServer, type InboxServer } from "./inbox";
-import { sideNoteThread } from "./inbox-side-notes";
+import { type SideNoteEvidence, sideNotePlace, type SideNotePlace } from "./inbox-side-notes";
 import { waitFor } from "../../tests/helpers/inbox-world";
 import { realProcessTimeout } from "../../tests/helpers/real-process-timeout";
 realProcessTimeout();
@@ -27,29 +27,22 @@ type Json = Record<string, any>;
 const NOTE = { label: "Heads up", line: "The import now skips rows without a date.", explanation: "* Nothing in the summary says how many were skipped." };
 
 describe("which thread a note goes to", () => {
-  const T0 = Date.parse("2026-12-27T15:00:00.000Z");
-  const threads: Record<string, { thread_id: string; resolved_at: string | null }> = {
-    a: { thread_id: "a", resolved_at: null }, b: { thread_id: "b", resolved_at: null }, old: { thread_id: "old", resolved_at: "2026-12-27T14:00:00.000Z" }, "reply-in-a": { thread_id: "a", resolved_at: null },
-  };
-  const cases: [string, { item?: string | null; idle?: true; wrote?: [string, number]; open?: string[] }, string | null][] = [
-    ["the turn's own writing beats the message that began it", { item: "reply-in-a", wrote: ["b", 5], open: ["a", "b"] }, "b"],
-    ["an earlier turn's writing does not", { item: "reply-in-a", wrote: ["b", -5], open: ["a", "b"] }, "a"],
-    ["a turn begun in the terminal that wrote nothing, with two open threads: nowhere", { item: null, wrote: ["b", -5], open: ["a", "b"] }, null],
-    ["the only open thread", { item: null, wrote: ["a", -5], open: ["a"] }, "a"],
-    ["an archived thread: nowhere", { item: null, wrote: ["old", 5], open: ["a"] }, null],
-    ["no thread at all", { item: null, open: [] }, null],
-    ["nothing known of its turn, one open thread", { idle: true, wrote: ["b", 5], open: ["a"] }, "a"],
+  const SINCE = 1_000;
+  const here = (thread: string): SideNotePlace => ({ thread, machine: null });
+  const far = (thread: string): SideNotePlace => ({ thread, machine: "ibx_laptop" });
+  const cases: [string, SideNoteEvidence, SideNotePlace | null][] = [
+    ["the turn's own writing beats the message that began it", { turn: { since: SINCE, thread: here("a") }, wrote: { ...here("b"), at: SINCE + 5 }, open: [here("a"), here("b")] }, here("b")],
+    ["an earlier turn's writing does not", { turn: { since: SINCE, thread: here("a") }, wrote: { ...here("b"), at: SINCE - 5 }, open: [here("a"), here("b")] }, here("a")],
+    ["a turn begun in the terminal that wrote nothing, with two open threads: nowhere", { turn: { since: SINCE, thread: null }, wrote: { ...here("b"), at: SINCE - 5 }, open: [here("a"), here("b")] }, null],
+    ["the same with one of the two on another computer", { turn: { since: SINCE, thread: null }, wrote: null, open: [here("a"), far("b")] }, null],
+    ["the only open thread", { turn: { since: SINCE, thread: null }, wrote: { ...here("a"), at: SINCE - 5 }, open: [here("a")] }, here("a")],
+    ["no thread at all", { turn: { since: SINCE, thread: null }, wrote: null, open: [] }, null],
+    ["nothing known of its turn: its writing counts for nothing", { turn: null, wrote: { ...here("b"), at: SINCE }, open: [here("a")] }, here("a")],
   ];
-  for (const [name, c, expected] of cases) {
+  for (const [name, evidence, expected] of cases) {
     test(name, () => {
-      expect(
-        sideNoteThread({
-          turn: () => (c.idle ? null : { since: T0, item: c.item ?? null }),
-          lastWrote: () => (c.wrote ? { thread_id: c.wrote[0], created_at: new Date(T0 + c.wrote[1] * 1000).toISOString() } : null),
-          open: () => c.open ?? [],
-          message: (id) => threads[id],
-        }, "ses"),
-      ).toBe(expected);
+      const place = sideNotePlace(evidence);
+      expect(place && { thread: place.thread, machine: place.machine }).toEqual(expected);
     });
   }
 });
@@ -68,9 +61,9 @@ describe("on two linked computers", () => {
     expect(answer.status).toBe(200);
     return answer.text();
   };
-  const poll = (m: Machine) => bridge(m, INBOX_BRIDGE_POLL_PATH, { waitMs: 0, project_path: m.folder, started_at: 1, busy: true });
-  const say = async (m: Machine, body: string): Promise<string> => {
-    const sent = (await m.client.callTool({ name: "send_message", arguments: { project_path: m.folder, body, agent_session: `sess-${m.name}`, agent_host: "claude-code" } })) as { structuredContent: Json };
+  const poll = (m: Machine, more: object = {}) => bridge(m, INBOX_BRIDGE_POLL_PATH, { waitMs: 0, project_path: m.folder, started_at: 1, busy: true, tags: true, ...more });
+  const say = async (m: Machine, body: string, replyTo?: string): Promise<string> => {
+    const sent = (await m.client.callTool({ name: "send_message", arguments: { project_path: m.folder, body, agent_session: `sess-${m.name}`, agent_host: "claude-code", ...(replyTo ? { reply_to: replyTo } : {}) } })) as { structuredContent: Json };
     return sent.structuredContent.thread_id as string;
   };
   const tell = (m: Machine, id: string) => bridge(m, INBOX_BRIDGE_EVENT_PATH, { type: INBOX_BRIDGE_SIDE_NOTE_EVENT, note: { id, ...NOTE } });
@@ -119,7 +112,8 @@ describe("on two linked computers", () => {
 
   test("a note told on one computer shows once in both windows, new in the list, and no agent reads it", async () => {
     for (const [here, there] of both()) {
-      expect(parseInboxSideNotesWanted(await poll(there))).toBe(true);
+      // Asked for on an answer at once, and on one that was held first.
+      for (const waitMs of [0, 50]) expect(parseInboxSideNotesWanted(await poll(there, { waitMs }))).toBe(true);
       const id = `sess-${there.name}:1`;
       await tell(there, id);
       // Its answer was lost, so the connection tells it again.
@@ -154,5 +148,49 @@ describe("on two linked computers", () => {
     await tell(studio, "sess-Studio:2");
     expect((await rootOf(studio, studio, other)).side_notes).toMatchObject([{ id: "sess-Studio:2" }]);
     expect((await rootOf(studio, studio, studio.thread)).side_notes).toMatchObject([{ id: "sess-Studio:1" }]);
+  });
+
+  test("a note of a session that works for a thread on the other computer goes into that thread, on both windows", async () => {
+    for (const [here, there] of both()) {
+      const session = `sess-${there.name}`;
+      const own = async () => ((await rootOf(there, there, there.thread)).side_notes ?? []).map((note: Json) => note.id);
+      const before = await own();
+      const inThread = (id: string) => async () => {
+        for (const from of [here, there]) {
+          await waitFor(`${id} in ${from.name}'s window`, async () => ((await rootOf(from, here, here.thread)).side_notes ?? []).some((note: Json) => note.id === id && note.session === session && note.explanation === NOTE.explanation));
+        }
+      };
+      // The person tags it there: that message begins its turn, and it writes nothing yet.
+      await poll(there, { busy: false });
+      const window = { Origin: at(here), "Sec-Fetch-Site": "same-origin" };
+      const words = `Check the count, ${there.name}.`;
+      const tagged = await post(here, `/api/inbox/messages/${here.thread}/reply`, { words, tags: [{ host: "claude-code", session, machine: there.id }], idempotency_key: `tag-${there.name}` }, window);
+      expect(tagged.status).toBeLessThan(300);
+      let command: Json | undefined;
+      await waitFor("the tag on its poll", async () => !!(command = (JSON.parse(await poll(there, { busy: false })).commands as Json[]).find((one) => one.body === words)));
+      await bridge(there, INBOX_BRIDGE_EVENT_PATH, { type: "delivered", id: command!.id });
+      await poll(there);
+      await tell(there, `${session}:far-1`);
+      await tell(there, `${session}:far-1`);
+      await inThread(`${session}:far-1`)();
+      // A turn begun in its terminal that writes there.
+      await poll(there, { busy: false });
+      await poll(there);
+      await say(there, "Counted: 12 rows.", here.thread);
+      await tell(there, `${session}:far-2`);
+      await inThread(`${session}:far-2`)();
+      expect(((await rootOf(here, here, here.thread)).side_notes as Json[]).filter((note) => note.id === `${session}:far-1`)).toHaveLength(1);
+      expect(await own()).toEqual(before);
+    }
+  }, 60_000);
+
+  test("a note waits until this Inbox has heard from its session, and an archived thread takes none", async () => {
+    const note = (session: string, id: string) => post(studio, INBOX_BRIDGE_EVENT_PATH, { session, host: "claude-code", type: INBOX_BRIDGE_SIDE_NOTE_EVENT, note: { id, ...NOTE } }, { Authorization: `Bearer ${studio.server.token}` });
+    // An Inbox that just started: "taken" would lose the note, so its connection keeps it and tells it again.
+    expect((await note("sess-new", "sess-new:1")).status).toBe(503);
+    const thread = await say(studio, "A third piece of work.");
+    expect((await post(studio, `/api/inbox/messages/${thread}/resolve`, { resolved: true }, { Origin: at(studio), "Sec-Fetch-Site": "same-origin" })).status).toBe(200);
+    expect(await (await note("sess-Studio", "sess-Studio:3")).json()).toEqual({ ok: true, thread: null });
+    expect((await rootOf(studio, studio, thread)).side_notes).toBeUndefined();
   });
 });

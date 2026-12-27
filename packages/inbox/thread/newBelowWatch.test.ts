@@ -71,6 +71,7 @@ describe.skipIf(!hasDom)('the pill by id', () => {
   test('counts and marks passed exactly as the sweep of the whole thread, in every state of the marks', () => {
     const random = seeded(7);
     let counted = 0;
+    let notes = 0;
     for (let n = 0; n < 400; n++) {
       const c = makeCase(random);
       document.body.appendChild(c.body);
@@ -81,6 +82,7 @@ describe.skipIf(!hasDom)('the pill by id', () => {
         const byId = newBelow(c.body, watched, c.mark, c.watch);
         expect({ n, count: ids(byId), passed: [...watched].sort() }).toEqual({ n, count: ids(bySweep), passed: [...swept].sort() });
         if (bySweep.length > 0) counted++;
+        notes += bySweep.filter((one) => one.hasAttribute('data-side-note')).length;
       } finally {
         c.body.remove();
       }
@@ -88,6 +90,8 @@ describe.skipIf(!hasDom)('the pill by id', () => {
     // The cases reach both sides: some count something, some nothing.
     expect(counted).toBeGreaterThan(40);
     expect(counted).toBeLessThan(360);
+    // And both ways count a side note.
+    expect(notes).toBeGreaterThan(40);
   });
 
   test('with nothing left to count (none new, or every new one passed), nothing of the thread is read', () => {

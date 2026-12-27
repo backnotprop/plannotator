@@ -3142,6 +3142,8 @@ export interface InboxListRow extends InboxThreadSummary {
    * agent activity by it. Absent from an older Inbox.
    */
   last_agent_at?: string | null;
+  /** When the thread's latest side note came (`InboxSideNote`). Absent without one, and from an older Inbox. */
+  last_note_at?: string;
   /**
    * Who wrote the latest agent message, when more than one agent is in the thread (`participants`): the window's
    * held line names the agent that wrote ("Codex replied in …"). Absent with one agent (that is the row's own agent),

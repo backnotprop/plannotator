@@ -188,7 +188,8 @@ lets it go on as it came, and reads this session's entry (`savedSideNote` in
 `side-notes.ts`). `SideNoteFeed` tells the Inbox each note once
 (`{ type: "side_note", note: { id, label, line, explanation } }` on the event
 route), after a poll answer carried `side_notes_wanted`, and again on the next
-tick until the Inbox took it. An older Inbox never asks, so nothing is sent.
+tick until the Inbox took it. An older Inbox never asks, so nothing is sent,
+and nothing is kept for the day it is updated.
 The built-in's shape is Claude Code's own: an entry the mod does not know is no
 note, so after a change there the Inbox shows no notes, and nothing else
 breaks. `store.set` is accepted from Claude Code 2.1.287. What the Inbox does

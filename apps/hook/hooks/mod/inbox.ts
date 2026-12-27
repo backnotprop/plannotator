@@ -2985,7 +2985,7 @@ export class InboxLink {
     this.stepsWanted = !!response && response.status === 200 && parseInboxStepsWanted(response.text)
     if (!response || response.status !== 200) return null
     this.messagesWanted = parseInboxMessagesWanted(response.text)
-    this.sideNotes.wanted = parseInboxSideNotesWanted(response.text)
+    this.sideNotes.asked(parseInboxSideNotesWanted(response.text))
     const told = parseInboxSubagentsWanted(response.text)
     this.subagents.wanted(parseInboxSubagentsWanted(response.text, INBOX_SUBAGENTS_SEEN_FIELD) ?? told, told !== null)
     this.subagents.order(parseInboxSubagentOrders(response.text))

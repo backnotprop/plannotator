@@ -37,15 +37,22 @@ let root: Root | null = null;
 let host: HTMLElement | null = null;
 let savedFetch: typeof fetch;
 let sent: Record<string, unknown>[] = [];
+let postedTo: string[] = [];
+/** A reply waits for this before it is answered. */
+let held: Promise<void> | null = null;
 
 beforeEach(() => {
   if (!hasDom) return;
   savedFetch = globalThis.fetch;
   sent = [];
+  postedTo = [];
+  held = null;
   globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
     const path = String(input);
     if (init?.method === 'POST' && path.endsWith('/reply')) {
       sent.push(JSON.parse(String(init.body)));
+      postedTo.push(path);
+      await held;
       return Response.json({ reply: {}, questions: [], replayed: false });
     }
     if (path.endsWith('/draft')) return Response.json({ draft: null });
@@ -67,13 +74,14 @@ afterEach(() => {
 
 const settle = () => act(async () => void (await new Promise((resolve) => setTimeout(resolve, 0))));
 
+/** Draws the thread, or draws a later read of it over the one before. */
 async function render(thread: InboxThread, coordinatorChat = false) {
-  host = document.createElement('div');
-  document.body.appendChild(host);
-  act(() => {
-    root = createRoot(host!);
-    root.render(<div className="pn-inbox"><ThreadPane coordinatorChat={coordinatorChat} thread={thread} sent={null} onQuestions={() => {}} onChanged={async () => {}} onClose={() => {}} file={null} onOpenFile={() => {}} onOpenGuide={() => {}} phone={false} /></div>);
-  });
+  if (!host) {
+    host = document.createElement('div');
+    document.body.appendChild(host);
+    root = createRoot(host);
+  }
+  act(() => root!.render(<div className="pn-inbox"><ThreadPane coordinatorChat={coordinatorChat} thread={thread} sent={null} onQuestions={() => {}} onChanged={async () => {}} onClose={() => {}} file={null} onOpenFile={() => {}} onOpenGuide={() => {}} phone={false} /></div>));
   await settle();
   await settle();
   return host;
@@ -86,15 +94,36 @@ const press = async (el: Element, text: string) => {
   await settle();
 };
 const noteIn = (el: HTMLElement) => el.querySelector<HTMLElement>('[data-side-note]')!;
+const orderIn = (el: HTMLElement) => [...el.querySelectorAll('[data-message-article], [data-side-note]')].map((e) => e.getAttribute('data-message-article') ?? 'note');
+/** Reply in the note, these words, and Send. */
+const answerNote = async (el: HTMLElement, words: string) => {
+  await press(noteIn(el), 'Learn more');
+  await press(noteIn(el), 'Reply');
+  const text = el.querySelector('textarea:not([data-question-other])') as HTMLTextAreaElement;
+  act(() => {
+    Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value')!.set!.call(text, words);
+    text.dispatchEvent(new Event('input', { bubbles: true }));
+  });
+  await settle();
+  act(() => el.querySelector<HTMLButtonElement>('.ib-rbox [data-reply-send]')!.click());
+  await settle();
+  await settle();
+};
 
 test.skipIf(!hasDom)('the note stands where it came, after the message before it, and Learn more opens its explanation there', async () => {
   const el = await render(threadOf(FIRST, NEXT));
-  const order = [...el.querySelectorAll('[data-message-article], [data-side-note]')].map((e) => e.getAttribute('data-message-article') ?? 'note');
-  expect(order).toEqual([M1, 'note', M2]);
+  expect(orderIn(el)).toEqual([M1, 'note', M2]);
   expect(noteIn(el).textContent).toContain('The import now skips rows without a date.');
   expect(noteIn(el).textContent).not.toContain('says how many');
   await press(noteIn(el), 'Learn more');
   expect(noteIn(el).textContent).toContain('Nothing in the summary says how many.');
+});
+
+// Before any test that sends: the single keys rest for a moment after a Send (shortcuts/guards.ts).
+test.skipIf(!hasDom)('N puts the focus on a new note, in a thread of one message too', async () => {
+  const el = await render(threadOf({ ...FIRST, person_seen_seq: 1 }));
+  act(() => void document.body.dispatchEvent(new KeyboardEvent('keydown', { key: 'n', bubbles: true })));
+  expect(document.activeElement).toBe(noteIn(el));
 });
 
 test.skipIf(!hasDom)('Reply in the note names the note in the box, and the reply carries it', async () => {
@@ -102,16 +131,52 @@ test.skipIf(!hasDom)('Reply in the note names the note in the box, and the reply
   await press(noteIn(el), 'Learn more');
   await press(noteIn(el), 'Reply');
   expect(el.querySelector('[data-reply-quote]')?.textContent).toContain('The import now skips rows without a date.');
-  const text = el.querySelector('textarea:not([data-question-other])') as HTMLTextAreaElement;
-  act(() => {
-    Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value')!.set!.call(text, 'Add the count.');
-    text.dispatchEvent(new Event('input', { bubbles: true }));
-  });
-  await settle();
-  act(() => el.querySelector<HTMLButtonElement>('.ib-rbox [data-reply-send]')!.click());
-  await settle();
-  await settle();
+  await press(noteIn(el), 'Show less');
+  await answerNote(el, 'Add the count.');
   expect(sent).toMatchObject([{ words: 'Add the count.', quote: { of: M1, note: NOTE.id } }]);
+});
+
+test.skipIf(!hasDom)('the message a note stands after is not drawn (taken back, or a coordinator chat\'s own): the reply still quotes the note', async () => {
+  const el = await render(threadOf({ ...FIRST, side_notes: [{ ...NOTE, after: 'msg_01M4H7CCCCCCCCCCCCCCCCCCCC' }] }, NEXT));
+  await answerNote(el, 'Add the count.');
+  expect(sent).toMatchObject([{ quote: { of: M1, note: NOTE.id } }]);
+});
+
+test.skipIf(!hasDom)('with two agents in the thread, Reply in a note goes to the agent the note is about, not to the one that wrote last', async () => {
+  const other = message(M2, 3, 'I checked the totals.', { author: { kind: 'agent', host: 'codex', session: 'ses_b', name: null } });
+  const el = await render(threadOf(FIRST, other));
+  await answerNote(el, 'Add the count.');
+  expect(postedTo).toEqual([expect.stringContaining(`/messages/${M1}/reply`)]);
+});
+
+test.skipIf(!hasDom)('an explanation the person opened stays open when the next message comes, and the news says both', async () => {
+  const later: InboxSideNote = { ...NOTE, id: 'ses_a:2', seq: 4, after: M2, at: '2026-12-27T10:09:00.000Z', line: 'Two rows had no amount.' };
+  const el = await render(threadOf(FIRST));
+  await press(noteIn(el), 'Learn more');
+  const drawn = noteIn(el);
+  await render(threadOf({ ...FIRST, side_notes: [NOTE, later] }, NEXT));
+  expect(orderIn(el)).toEqual([M1, 'note', M2, 'note']);
+  expect(noteIn(el)).toBe(drawn);
+  expect(drawn.textContent).toContain('Nothing in the summary says how many.');
+  await act(async () => void (await new Promise((resolve) => setTimeout(resolve, 60))));
+  expect(el.querySelector('[data-fold-live]')!.textContent).toBe('New message from Claude Code. New note. Heads up: Two rows had no amount.');
+});
+
+test.skipIf(!hasDom)('a reply on its way stands under the note it answers', async () => {
+  held = new Promise(() => {});
+  const el = await render(threadOf(FIRST));
+  await answerNote(el, 'Add the count.');
+  const order = orderIn(el);
+  expect(order.slice(0, 2)).toEqual([M1, 'note']);
+  expect(order).toHaveLength(3);
+});
+
+test.skipIf(!hasDom)("a sent reply's quote line puts the focus on the note", async () => {
+  const reply = message('msg_01M4H7BBBBBBBBBBBBBBBBBBBB', 4, 'Add the count.', { author: { kind: 'person' }, quote: { of: M1, note: NOTE.id } });
+  const el = await render(threadOf(FIRST, NEXT, reply));
+  act(() => el.querySelector<HTMLElement>('[data-sent-quote] button, button[data-sent-quote]')!.click());
+  await settle();
+  expect(document.activeElement).toBe(noteIn(el));
 });
 
 for (const chat of [false, true]) test.skipIf(!hasDom)(`a sent reply to a note shows the note, not the message it stood after${chat ? ', in a coordinator chat' : ''}`, async () => {

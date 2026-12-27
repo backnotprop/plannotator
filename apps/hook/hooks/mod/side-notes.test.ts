@@ -41,7 +41,7 @@ describe('telling the Inbox', () => {
     const host = fakeHost()
     host.files.set(inboxRegistryPathOf('/data'), JSON.stringify({ v: 1, pid: 1, port: 4100, token: 't'.repeat(40), serverSession: 'srv', url: 'http://127.0.0.1:4100' }))
     const told: unknown[] = []
-    const w = { told, away: false, link: null as unknown as InboxLink, async ticks(n: number) {
+    const w = { told, wanted, away: false, link: null as unknown as InboxLink, async ticks(n: number) {
       for (let i = 0; i < n; i += 1) {
         host.clock += 1_000
         await host.tick()
@@ -50,7 +50,7 @@ describe('telling the Inbox', () => {
     } }
     host.onFetch = (url, body) => {
       const record = body as Record<string, unknown>
-      if (url.endsWith(INBOX_BRIDGE_POLL_PATH)) return { status: 200, ok: true, text: JSON.stringify({ commands: [], ...(wanted ? { [INBOX_SIDE_NOTES_WANTED_FIELD]: true } : {}) }) }
+      if (url.endsWith(INBOX_BRIDGE_POLL_PATH)) return { status: 200, ok: true, text: JSON.stringify({ commands: [], ...(w.wanted ? { [INBOX_SIDE_NOTES_WANTED_FIELD]: true } : {}) }) }
       if (url.endsWith(INBOX_BRIDGE_EVENT_PATH) && record.type === INBOX_BRIDGE_SIDE_NOTE_EVENT) {
         if (w.away) return { status: 503, ok: false, text: '' }
         told.push(record.note)
@@ -85,10 +85,17 @@ describe('telling the Inbox', () => {
     expect(w.told).toEqual([NOTE, later])
   })
 
-  test('an older Inbox is told nothing', async () => {
+  test('an older Inbox is told nothing, and once it is updated only what comes then', async () => {
     const w = world(false)
     w.link.sideNotes.add(NOTE)
     await w.ticks(8)
     expect(w.told).toEqual([])
+    // Hours of kept notes would all land at once, in whatever thread the session works for by then.
+    w.wanted = true
+    await w.ticks(5)
+    const later = { ...NOTE, id: 'sess-1:2' }
+    w.link.sideNotes.add(later)
+    await w.ticks(5)
+    expect(w.told).toEqual([later])
   })
 })

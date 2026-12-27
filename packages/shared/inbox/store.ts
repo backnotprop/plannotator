@@ -1297,6 +1297,8 @@ export interface InboxThreadFacts {
   superEventCount: number;
   draftMarks: { done: number; cant: number; skipped: number };
   guideUnanswered: boolean;
+  /** A side note (core/inbox-side-notes.ts) the person has not seen. */
+  newNote: boolean;
   /** What Decide's queue reads of the thread (`openDecisions`); null when nothing in it can wait. */
   decide: InboxDecideFacts | null;
   /** `threadOwner` without live sessions. */
@@ -4950,7 +4952,8 @@ export class InboxStore {
       }
     }
     const seenSeq = Math.max(root.person_seen_seq ?? 0, lastPersonSeq);
-    const unseen = messages.filter((m) => m.author.kind === "agent" && seqOf(m) > seenSeq && !m.alert_held_until).length + inboxSideNotesAfter(root, seenSeq).length;
+    const newNotes = inboxSideNotesAfter(root, seenSeq).length;
+    const unseen = messages.filter((m) => m.author.kind === "agent" && seqOf(m) > seenSeq && !m.alert_held_until).length + newNotes;
     // A reply that tags agents is read for each recipient by its own delivery:
     // it stays Sent until every session a connection wakes has it (an agent
     // that only reads the Inbox never holds it there).
@@ -5068,6 +5071,7 @@ export class InboxStore {
       // An agent's plan waits for Start or Send back (core inbox-plan-block.ts): Waiting on you, as an open question.
       ...((root.resolved_at === null || backFromArchive) && inboxPlanWaiting(messages, isInboxNote) ? { plan_waiting: true as const } : {}),
       last_agent_at: lastAgentAt,
+      ...(root.side_notes?.length ? { last_note_at: root.side_notes.at(-1)!.at } : {}),
       ...(root.started_by_person && root.to ? { addressee: { host: root.to.host, session: root.to.session } } : {}),
       // One session too when a script's post started the thread (`inboxScriptAuthor`; it has no session of its own):
       // the window draws that session, not the script, once it took the thread over (packages/inbox/scriptAuthor.ts).
@@ -5104,6 +5108,7 @@ export class InboxStore {
       superEventCount,
       draftMarks: draftDone + draftCant + draftSkipped === 0 ? NO_DRAFT_MARKS : { done: draftDone, cant: draftCant, skipped: draftSkipped },
       guideUnanswered,
+      newNote: newNotes > 0,
       decide: this.decideFactsIn(all),
       owner: this.pooled(this.ownerOf(all)),
       lastSent: undefined,
@@ -5170,11 +5175,12 @@ export class InboxStore {
     // An action item's report that lands after agent news the person has not looked at: the row shows the news
     // (New), not Sent; `sent` stays on the row for its delivery tick. So does a routine's run divider (its run starting,
     // or one that didn't start) after an earlier run's result the person has not opened. So does the person's
-    // coordinator's answer or plan reply (`isInboxCoordinatorReply`): the person has not seen what it answered.
+    // coordinator's answer or plan reply (`isInboxCoordinatorReply`): the person has not seen what it answered. And so
+    // does any reply a side note came after.
     // The Inbox assistant could not place it: the person's message alone, to a session that never takes it.
     const unplaced = root.started_by_person === true && root.to?.host === INBOX_ASSISTANT_WAITING_HOST && lastReal.id === root.id;
     const sentNotLook = isInboxActionReport(lastReal) || isInboxRunDivider(lastReal) || isInboxCoordinatorReply(lastReal);
-    const section = inboxSectionOf({ ...(sentNotLook && unseen > 0 ? { ...facts, sent: null } : facts), ...(unplaced ? { unplaced } : {}) });
+    const section = inboxSectionOf({ ...(f.newNote || (sentNotLook && unseen > 0) ? { ...facts, sent: null } : facts), ...(unplaced ? { unplaced } : {}) });
     // In New only for the person's own unsent words or comments, or a guided review not answered: not bold.
     const shownOnly = inboxRowShownOnly(section, unseen, facts.answered_not_sent, unsent, f.guideUnanswered);
     const row: InboxListRow = { ...facts, ...(sessionEnded && section !== "quiet" ? { session_ended: true } : {}), section, unread: inboxRowUnread(section, unseen, shownOnly) };
@@ -7194,7 +7200,7 @@ export class InboxStore {
     if (kept) return kept;
     const at = this.stamp();
     // Its seq is its own root line's, so a look at the messages before it does not cover it.
-    const last = this.threadMessages(threadId).filter((m) => !isUnlistedNote(m)).at(-1)!;
+    const last = this.threadMessages(threadId).filter((m) => !isUnlistedNote(m) && !isInboxUndrawnNote(m)).at(-1)!;
     const entry: InboxSideNote = { ...note, seq: this.seq + 1, at, after: last.id };
     this.appendMessage({ ...root, side_notes: [...(root.side_notes ?? []), entry] }, at);
     return entry;
@@ -7566,25 +7572,30 @@ export class InboxStore {
    * cap at or below the look already recorded writes nothing (a look never
    * goes back), and one past the newest message is the newest message.
    * Without it: every agent message so far (older clients, the phone door).
+   * `knowsNotes` false: the window names the newest message it drew and draws no
+   * side note, so the look also covers those before the next agent message.
    */
-  markSeen(threadId: string, throughSeq?: number): InboxListRow {
+  markSeen(threadId: string, throughSeq?: number, knowsNotes = true): InboxListRow {
     const root = this.messages.get(threadId);
     if (!root || root.thread_id !== threadId) throw new InboxError("thread_not_found", `No thread ${threadId}.`);
     // What listRow counts as seen: the last look, or the person's own last
     // reply (never the Inbox's notes). Only an agent message after both is
     // new, so only then is a write due.
     let seen = root.person_seen_seq ?? 0;
-    let latestAgent = inboxSideNoteSeq(root, throughSeq);
+    let latestNews = 0;
+    let nextAgent = Number.POSITIVE_INFINITY;
     for (const id of this.memberIds(threadId)) {
       const seq = this.messageSeq.get(id) ?? 0;
       const message = this.messages.get(id);
       if (message?.author.kind === "agent") {
-        if (throughSeq === undefined || seq <= throughSeq) latestAgent = Math.max(latestAgent, seq);
+        if (throughSeq === undefined || seq <= throughSeq) latestNews = Math.max(latestNews, seq);
+        else nextAgent = Math.min(nextAgent, seq);
       } else if (message && isPersonLook(message)) seen = Math.max(seen, this.lookSeq(message));
     }
-    if (latestAgent > seen) {
+    latestNews = Math.max(latestNews, inboxSideNoteSeq(root, knowsNotes ? throughSeq : nextAgent));
+    if (latestNews > seen) {
       const at = this.stamp();
-      this.appendMessage({ ...root, person_seen_seq: latestAgent }, at);
+      this.appendMessage({ ...root, person_seen_seq: latestNews }, at);
     }
     // A look reads a thread back from its snooze (its small clock goes); before the snooze's time it does nothing to it.
     this.endLapsedSnooze(threadId);

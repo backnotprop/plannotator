@@ -49,6 +49,15 @@ describe('the line for news in the list on screen', () => {
     expect(said(hereLine([A('back', 'Claude')]))).toBe('1 new in storefront · Show');
     expect(said(hereLine([A('back', 'Claude'), A('reply', 'Codex', 'y', 'billing-svc')]))).toBe('2 new · Show');
   });
+
+  test('a note Claude Code told (no agent replied): the line says how many too', () => {
+    const was = { thread_id: 'a', project: { id: 'prj_storefront', name: 'storefront' }, last_agent_at: '2026-10-07T10:00:00Z', last_author: 'agent', author: { kind: 'agent', host: 'claude-code' }, questions: { open: 0 } } as unknown as InboxListRow;
+    const note = { ...was, last_note_at: '2026-10-07T10:09:00Z' };
+    expect(said(hereLine([arrivalOf(note, was)]))).toBe('1 new in storefront · Show');
+    expect(said(elsewhereLine([arrivalOf(note, was)]))).toBe('1 new in storefront · Show all');
+    // The agent wrote as well: its reply is what came.
+    expect(arrivalOf({ ...note, last_agent_at: '2026-10-07T10:08:00Z' }, was).kind).toBe('reply');
+  });
 });
 
 describe('the line for news outside a project or filter view', () => {

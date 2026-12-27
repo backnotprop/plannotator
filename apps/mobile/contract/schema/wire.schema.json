@@ -1076,6 +1076,9 @@
             "words": {
               "type": "string"
             },
+            "note": {
+              "type": "string"
+            },
             "time": {
               "type": "string"
             }
@@ -1146,6 +1149,9 @@
               "type": "null"
             }
           ]
+        },
+        "side_notes": {
+          "type": "boolean"
         }
       },
       "required": [
@@ -5693,6 +5699,9 @@
               "type": "null"
             }
           ]
+        },
+        "last_note_at": {
+          "type": "string"
         },
         "last_agent": {
           "type": "object",

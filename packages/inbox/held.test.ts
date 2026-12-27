@@ -33,6 +33,17 @@ describe('heldNotice', () => {
     expect(heldNotice(shown, across)).toEqual({ count: 3, text: '3 new' });
   });
 
+  // A side note (core/inbox-side-notes.ts) moves the row and is no agent's message: unsaid, the row would stay where it was
+  // on screen, and the list would jump on the next Show.
+  test("a note Claude Code told counts, in a thread whose last word is the person's too, and once shown it is no news", () => {
+    const at = '2026-10-07T10:00:00Z';
+    const quiet = { ...row('a', 'billing-svc', at, 'agent'), last_agent_at: at };
+    const answered = { ...row('b', 'billing-svc', at, 'person'), last_agent_at: at, sent: { checked_at: null } } as InboxListRow;
+    const noted = (r: InboxListRow): InboxListRow => ({ ...r, last_at: '2026-10-07T10:09:00Z', last_note_at: '2026-10-07T10:09:00Z' });
+    expect(heldNotice(sections(quiet, answered), sections(noted(quiet), noted(answered)))).toMatchObject({ count: 2 });
+    expect(heldNotice(sections(noted(quiet)), sections(noted(quiet))).count).toBe(0);
+  });
+
   // The stress test of 2026-10-12, row 5: two projects named "api" (work and
   // personal) changed, and the notice said "2 new in api".
   test('two projects that share a name are two projects', () => {

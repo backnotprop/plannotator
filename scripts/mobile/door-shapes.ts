@@ -86,6 +86,8 @@ export interface DoorSeenBody {
   idempotency_key: string;
   /** The seq of the newest message the phone showed; absent: every agent message so far. */
   through_seq?: number | null;
+  /** The phone draws side notes (`InboxSideNote`), so `through_seq` counts them; absent: the look clears those it stands before. */
+  side_notes?: boolean;
 }
 
 /** One question in a pick or a reply. */
@@ -133,7 +135,8 @@ export interface DoorReplyBody {
    * written); `title` and `from`, when sent, must be the plan's own. Optional: none sent is no switch.
    */
   plan?: { outcome: 'start' | 'start_anyway' | 'send_back'; message_id: string; decisions?: { key: number; to: string; title?: string; from?: string }[] };
-  quote?: { of: string; words?: string; time?: string };
+  /** `note`: a side note of the thread (`InboxSideNote.id`) in place of words. */
+  quote?: { of: string; words?: string; note?: string; time?: string };
   /** The reply draft's `updated_at`, only for words prefilled from that draft. */
   clear_draft?: string;
   /** Add `thread_read` to the answer. */

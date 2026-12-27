@@ -18,8 +18,10 @@ import { inboxAgentName, type InboxListRow } from '@plannotator/core/inbox-types
 import { rowAgentName } from './scriptAuthor';
 import { superOnNow } from './super/superOn';
 
-/** What came on a thread: a thread new to the list, an agent's question, an agent's reply, or a snoozed thread back. */
-export type ArrivalKind = 'thread' | 'question' | 'reply' | 'back';
+/** What came on a thread: a thread new to the list, an agent's question, an agent's reply, a snoozed thread back, or a note Claude Code told (core/inbox-side-notes.ts). */
+export type ArrivalKind = 'thread' | 'question' | 'reply' | 'back' | 'note';
+/** The arrivals no agent wrote: the line says only how many came. */
+const unwritten = (kind: ArrivalKind): kind is 'back' | 'note' => kind === 'back' || kind === 'note';
 
 export interface Arrival {
   id: string;
@@ -68,8 +70,10 @@ function writer(row: InboxListRow): string {
  */
 export function arrivalOf(row: InboxListRow, was: InboxListRow | undefined, names?: ReadonlyMap<string, string>): Arrival {
   let kind: ArrivalKind;
+  const wrote = !!was && (agentAt(row) ?? '') > (agentAt(was) ?? was.last_at);
   if (!was) kind = 'thread';
-  else if (row.snooze_back && row.snooze_back !== was.snooze_back && !((agentAt(row) ?? '') > (agentAt(was) ?? was.last_at))) kind = 'back';
+  else if (row.snooze_back && row.snooze_back !== was.snooze_back && !wrote) kind = 'back';
+  else if ((row.last_note_at ?? '') > (was.last_note_at ?? '') && !wrote) kind = 'note';
   else if (row.questions.open > was.questions.open) kind = 'question';
   else kind = 'reply';
   const sup = row.super && superOnNow() ? row.super : null;
@@ -96,7 +100,7 @@ function superLine(arrivals: readonly Arrival[]): NewsLine | null {
 }
 
 const plural = new Intl.PluralRules('en-US');
-const NOUNS: Record<Exclude<ArrivalKind, 'back'>, readonly [string, string]> = {
+const NOUNS: Record<Exclude<ArrivalKind, 'back' | 'note'>, readonly [string, string]> = {
   thread: ['new thread', 'new threads'],
   question: ['question', 'questions'],
   reply: ['reply', 'replies'],
@@ -143,8 +147,7 @@ function oneProject(arrivals: readonly Arrival[]): string | null {
 /** The line for news in the list on screen (Show), or null when none waits. */
 export function hereLine(arrivals: readonly Arrival[]): NewsLine | null {
   if (arrivals.length === 0) return null;
-  // A snoozed thread back by the clock: no agent wrote, so the line says only how many came.
-  if (arrivals.some((a) => a.kind === 'back')) return countLine(arrivals.length, oneProject(arrivals));
+  if (arrivals.some((a) => unwritten(a.kind))) return countLine(arrivals.length, oneProject(arrivals));
   const sup = superLine(arrivals);
   if (sup) return sup;
   if (arrivals.length === 1) {
@@ -160,7 +163,7 @@ export function hereLine(arrivals: readonly Arrival[]): NewsLine | null {
   return line(parts.join(', '), 'Show', undefined, fromWords(agents));
 }
 
-const VERB: Record<ArrivalKind, string> = { thread: 'wrote in', question: 'asked in', reply: 'replied in', back: '' };
+const VERB: Record<ArrivalKind, string> = { thread: 'wrote in', question: 'asked in', reply: 'replied in', back: '', note: '' };
 
 /** The line for news outside the project or filter view on screen (Show all), or null when none. */
 export function elsewhereLine(arrivals: readonly Arrival[]): NewsLine | null {
@@ -168,6 +171,6 @@ export function elsewhereLine(arrivals: readonly Arrival[]): NewsLine | null {
   const project = oneProject(arrivals);
   if (project === null) return line(`${arrivals.length} new in other projects`, 'Show all');
   const [a] = arrivals as [Arrival];
-  if (arrivals.length === 1 && a.kind !== 'back' && !a.super) return line(`${a.agent} ${VERB[a.kind]}`, 'Show all', project);
+  if (arrivals.length === 1 && !unwritten(a.kind) && !a.super) return line(`${a.agent} ${VERB[a.kind]}`, 'Show all', project);
   return countLine(arrivals.length, project, 'Show all');
 }

@@ -12,8 +12,8 @@ import { isSwitchNote } from './switchNotes';
 import { agentName, handoffName, messageTags, namesList } from '../tags';
 
 export interface ThreadMove {
-  /** `priority`: an agent added the thread to Priority by command. `note`: Claude Code's "You should know" (parts/SideNoteLine.tsx). */
-  kind: 'handoff' | 'added' | 'removed' | 'moved' | 'back' | 'priority' | 'note';
+  /** `priority`: an agent added the thread to Priority by command. */
+  kind: 'handoff' | 'added' | 'removed' | 'moved' | 'back' | 'priority';
   /** An agent did it by command, not the person: its name as the line says it ("Codex · Mini"). */
   by?: string;
   names: string;
@@ -23,30 +23,34 @@ export interface ThreadMove {
   session?: string;
   /** A move to boat (`moved`) or back: what went with it (core `InboxAgentMove`). */
   cloud?: Pick<InboxAgentMove, 'branch' | 'uncommitted' | 'commits' | 'aside' | 'computer'>;
-  note?: InboxSideNote;
 }
+
+/** What is drawn between messages: one of those lines, or Claude Code's "You should know" (parts/SideNoteLine.tsx). */
+export type ThreadLine = ThreadMove | { kind: 'note'; note: InboxSideNote };
 
 /**
  * `nameOf(session, fallback, kind)`: the name the thread shows a session by (the given name, the header's, …), else
- * `fallback`. Returns the lines above each message (by its id), in the order they happened, and the removals after
- * the thread's last message.
+ * `fallback`. Returns the lines above each message (by its id), in the order they happened, and those after the
+ * thread's last message, which stand above `sending`, the first reply on its way, as they will once it is there.
  */
 export function threadMovesOf(
   thread: InboxThread,
   nameOf: (session: string, fallback: string, kind: ThreadMove['kind']) => string,
-): { byMessage: Map<string, ThreadMove[]>; end: ThreadMove[] } {
-  const byMessage = new Map<string, ThreadMove[]>();
-  const put = (id: string, move: ThreadMove) => byMessage.set(id, [...(byMessage.get(id) ?? []), move]);
+  sending?: string,
+): { byMessage: Map<string, ThreadLine[]>; end: ThreadLine[] } {
+  const byMessage = new Map<string, ThreadLine[]>();
+  const put = (id: string, line: ThreadLine) => byMessage.set(id, [...(byMessage.get(id) ?? []), line]);
   // The removals first: one came before the message it is drawn above.
-  const end: ThreadMove[] = [];
+  const end: ThreadLine[] = [];
+  const atEnd = (line: ThreadLine) => (sending ? put(sending, line) : end.push(line));
   const root = thread.messages.find((m) => m.id === thread.thread_id) ?? thread.messages[0];
   const index = new Map(thread.messages.map((m, at) => [m.id, at]));
   /** After message `after` (gone from the read: by time), so above the next one or at the thread's end. */
-  const placeAfter = (after: string, at: string, move: ThreadMove) => {
+  const placeAfter = (after: string, at: string, line: ThreadLine) => {
     const before = index.get(after);
     const next = before === undefined ? thread.messages.find((m) => m.created_at > at) : thread.messages[before + 1];
-    if (next) put(next.id, move);
-    else end.push(move);
+    if (next) put(next.id, line);
+    else atEnd(line);
   };
   for (const removal of (root?.removed ?? []) as InboxRemoval[]) {
     const move: ThreadMove = { kind: 'removed', names: nameOf(removal.session, agentName(removal.host, removal.name), 'removed'), host: removal.host, at: removal.at, session: removal.session, ...(removal.by ? { by: byName(removal.by) } : {}) };
@@ -59,16 +63,14 @@ export function threadMovesOf(
     placeAfter(m.after, m.at, move);
   }
   // Each side note, after the message that was last when it came.
-  for (const note of root?.side_notes ?? []) {
-    placeAfter(note.after, note.at, { kind: 'note', names: '', host: note.host, at: note.at, session: note.session, note });
-  }
+  for (const note of root?.side_notes ?? []) placeAfter(note.after, note.at, { kind: 'note', note });
   // An agent's add to Priority (the window's read, `priority_by`): after the message that was last when it happened.
   if (thread.priority_by) {
     const { at, by } = thread.priority_by;
     const move: ThreadMove = { kind: 'priority', names: '', host: by.host ?? null, at, by: byName(by) };
     const next = thread.messages.find((m) => m.created_at > at);
     if (next) put(next.id, move);
-    else end.push(move);
+    else atEnd(move);
   }
   const joined = new Set<string>();
   for (const m of thread.messages) {

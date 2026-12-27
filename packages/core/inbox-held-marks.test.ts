@@ -60,9 +60,9 @@ test("read by the person closes its questions; read by an agent's command leaves
   ]);
 });
 
-test("a message from after the press brings the thread back; the person's own held reply landing does not", () => {
-  const later = withHeldMarks(list([row("a", { last_at: T2 }), row("b", { last_at: T2, last_author: "person" })]), [archive("a"), archive("b")]);
-  expect(later.rows.map((r) => r.resolved_at)).toEqual([null, T1]);
+test("a message or a side note from after the press brings the thread back; the person's own held reply landing does not", () => {
+  const later = withHeldMarks(list([row("a", { last_at: T2 }), row("b", { last_at: T2, last_author: "person" }), row("c", { last_at: T2, last_author: "person", last_note_at: T2 })]), [archive("a"), archive("b"), archive("c")]);
+  expect(later.rows.map((r) => r.resolved_at)).toEqual([null, T1, null]);
 });
 
 test("Archive all on a project: every open thread of it that is not snoozed, and nothing newer than the press", () => {

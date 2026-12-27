@@ -38,7 +38,7 @@ import { activeHandoff, threadParticipants } from '../tags';
 import { errorText } from '../toastError';
 import { useVoiceSession } from '../voice';
 import { floaterName, messagePeekText, onFloaterEvent } from './model';
-import { quoteLineText, quoteToSend } from '../replyQuote';
+import { quotedNoteOf, quoteLineText, quoteToSend } from '../replyQuote';
 
 const NO_UPLOADS: readonly InboxDraftFile[] = [];
 /** How long the press waits to learn whether the agent ended (as the thread's Send does). */
@@ -351,10 +351,11 @@ export function FloaterBox({ row, phone, frame, takeFocus, onMinimize, onPutAway
   const drop = useFileDrop((list) => files.add(list));
   const name = floaterName(row);
   const whole = `${row.subject ?? name}, ${row.project.name}`;
-  // A draft that quotes a message (approval "inbox-reply-quote"): the peek is that message, or the words quoted.
+  // A draft that quotes a message (approval "inbox-reply-quote"): the peek is that message, the words quoted, or the side note.
   const draftQuote = draft.draft?.quote ?? null;
   const quoted = draftQuote && thread ? thread.messages.find((m) => m.id === draftQuote.of) : undefined;
-  const peek = quoted ? quoteLineText(quoted, draftQuote?.words) : latest ? messagePeekText(latest) : '';
+  const quotedNote = quotedNoteOf(thread?.messages ?? [], draftQuote);
+  const peek = quotedNote ? `${quotedNote.label} · ${quotedNote.line}` : quoted ? quoteLineText(quoted, draftQuote?.words) : latest ? messagePeekText(latest) : '';
   const questions = quoted ? 0 : (latest?.questions ?? []).filter((q) => q.state === 'open').length;
   const conflictId = `ib-rf-conflict-${threadId}`;
   const peekId = `ib-rf-peek-${threadId}`;

@@ -78,7 +78,7 @@ export function FoldedBlocker({ rows, group }: { rows: readonly InboxListRow[]; 
   );
 }
 
-/** Something new came into a closed group since it was closed: an unread row whose latest agent message came after. */
+/** Something new came into a closed group since it was closed: an unread row whose latest agent message or side note came after. */
 export function newSince(rows: readonly InboxListRow[], since: number): boolean {
-  return rows.some((row) => row.unread && Date.parse(row.last_agent_at ?? row.last_at) > since);
+  return rows.some((row) => row.unread && Math.max(Date.parse(row.last_agent_at ?? row.last_at), Date.parse(row.last_note_at ?? '') || 0) > since);
 }

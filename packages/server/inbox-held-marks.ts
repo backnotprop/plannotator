@@ -9,6 +9,8 @@ export function markMovedOn(store: InboxStore, messageId: string, newestAt: unkn
   if (typeof newestAt !== "string") return false;
   const root = store.message(messageId)?.thread_id;
   if (!root || (store.threadSummary(root)?.last_at ?? "") <= newestAt) return false;
+  // Claude Code's side notes too: news that is nobody's message.
+  if (store.message(root)?.side_notes?.some((note) => note.at > newestAt)) return true;
   return (store.thread(root)?.messages ?? []).some((message: InboxMessage) => message.author.kind !== "person" && message.created_at > newestAt);
 }
 

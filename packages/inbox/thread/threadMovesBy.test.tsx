@@ -6,7 +6,7 @@ import { describe, expect, test } from "bun:test";
 import { renderToStaticMarkup } from "react-dom/server";
 import type { InboxThread } from "@plannotator/core/inbox-types";
 import { ThreadMoveLine } from "../parts/ThreadMoveLine";
-import { threadMovesOf } from "./threadMoves";
+import { threadMovesOf, type ThreadMove } from "./threadMoves";
 
 const BY: { host?: string; session?: string; name?: string; computer: string; terminal?: true } = { host: "codex", session: "ses_codex", name: "Codex", computer: "Mini" };
 const message = (id: string, at: string, extra: object = {}) => ({ id, thread_id: "msg_root", created_at: at, author: { kind: "agent", host: "claude-code", session: "ses_api" }, ...extra });
@@ -20,7 +20,7 @@ function thread(by: typeof BY | undefined, priority = false): InboxThread {
   } as unknown as InboxThread;
 }
 
-const drawn = (t: InboxThread) => threadMovesOf(t, (_s, fallback) => fallback).end.map((move) => renderToStaticMarkup(<ThreadMoveLine move={move} time="10:00 AM" quiet={false} />).replace(/<[^>]+>/g, ""));
+const drawn = (t: InboxThread) => threadMovesOf(t, (_s, fallback) => fallback).end.map((line) => renderToStaticMarkup(<ThreadMoveLine move={line as ThreadMove} time="10:00 AM" quiet={false} />).replace(/<[^>]+>/g, ""));
 
 describe("an agent's command reads as the agent's in the thread", () => {
   test("a removal by command names the agent; the person's says You", () => {

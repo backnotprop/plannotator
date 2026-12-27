@@ -29,7 +29,7 @@ export function SideNoteLine({
   const [open, setOpen] = useState(false);
   const id = useId();
   return (
-    <aside className="ib-snote" aria-label={note.label} data-side-note={note.id} data-new={isNew ? '' : undefined} data-arrival={arrival ? '' : undefined} data-sighted={sighted ? '' : undefined}>
+    <aside className="ib-snote" tabIndex={-1} aria-label={note.label} data-side-note={note.id} data-new={isNew ? '' : undefined} data-arrival={arrival ? '' : undefined} data-sighted={sighted ? '' : undefined}>
       <Icon name="bulb" size={17} />
       <div className="ib-snote-t">
         <p dir="auto">

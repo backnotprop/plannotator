@@ -62,6 +62,16 @@ test("every kind of message an agent or the Inbox writes: the row's time is neve
   }
 });
 
+test("a note Claude Code told after the press: the thread stays, so the note is not archived unseen", async () => {
+  const { store, start, rowAt } = world();
+  const thread = start("noted");
+  const before = rowAt(thread);
+  await Bun.sleep(3);
+  store.addSideNote(thread, { id: "ses_a:1", host: "claude-code", session: "ses_a", label: "Heads up", line: "The import skips rows.", explanation: "" });
+  expect(markMovedOn(store, thread, before)).toBe(true);
+  expect(markMovedOn(store, thread, rowAt(thread))).toBe(false);
+});
+
 for (const [press, run] of [["Archive all", archiveProject], ["Mark all as read", markProjectRead]] as const) {
   test(`${press}: a thread with news from after the press stays, a quieter one too, and the rest go`, async () => {
     const { store, project, start, add, rowAt } = world();

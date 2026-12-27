@@ -15,7 +15,7 @@ import { firstWindow } from '../panes/firstWindow';
 import { completeFold, useFirstHistory } from '../thread/firstHistory';
 import { ChatHistory } from '../thread/ChatHistory';
 import { openOrder, useOpenAll } from '../thread/openAll';
-import { capturePlace, holdPlace, landingBlock, landOn, openerOf, opensFile, parsePlaceLayout, placeInView, placeLayoutKey, placeSelector, placeShown, restorePlace, type ThreadPlace } from '../threadPlace';
+import { capturePlace, goTo, holdPlace, landOn, openerOf, opensFile, parsePlaceLayout, placeInView, placeLayoutKey, placeSelector, placeShown, restorePlace, type ThreadPlace } from '../threadPlace';
 import { AnnotationType, type Annotation } from '@plannotator/ui/types';
 import type { InboxNoteBlock } from '@plannotator/core/inbox-context-notes';
 import { noteReviews } from '../contextNotes/model';
@@ -25,7 +25,6 @@ import { ThreadTagLine } from './ThreadTagLine';
 import { inboxNoteAuthor, INBOX_ASSISTANT_WAITING_HOST, INBOX_UPLOAD_MAX_BYTES, inboxActionInDraft, inboxActionPersonMark, inboxLaunchInOrca, inboxLaunchInRex, inboxLaunchInT3, inboxLaunchRexUnstoppable, inboxLaunchStops, inboxPersonAnsweredSince, inboxSessionlessSend, inboxTagsOnly, isInboxAssistantRelay, isInboxNote, inboxT3WaitOf, type InboxAnnotationRecord, type InboxAttachmentState, type InboxDraftFile, type InboxMessageWire, type InboxQuestion, type InboxReplyDraft, type InboxReplyDraftTag, type InboxThread, type InboxUpload, isAgentAuthor, isPersonAuthor } from '@plannotator/core/inbox-types';
 import type { QuestionAnswer } from '@plannotator/core/question-block';
 import { replySendTags, useSeenTags } from '../thread/sendTags';
-import { parseInboxQuestionBlocks } from '@plannotator/core/inbox-questions';
 import { SentBy, StartedBy } from './StartedBy';
 import { EarlierMessages, useEarlierUsage } from '../thread/EarlierMessages';
 import { ThreadMetaLine } from '../thread/ThreadMetaLine';
@@ -75,14 +74,14 @@ import { takeArrivalFocus } from '../threadStep';
 import { AnnotationsChip, AnnotationsList, type AnnotationsListProps, type CommentEdit, type CommentsListAt } from './AnnotationsChip';
 import { agentName, formatCount, fullTime, plural, whenTime } from '../format';
 import { inboxRowSnoozed, inboxSnoozeWhen } from '@plannotator/core/inbox-snooze';
-import { foldSnippet, holdingsOf, inboxSideNotesOf, isDelivered, isPersonReply, keptFirstWords, lastNonNote, lookBoundary, newSinceLook, personLookSeq, planFolds, snippetText, startWithdrawn, type InboxSideNote } from '../folding';
+import { foldSnippet, holdingsOf, isDelivered, isPersonReply, keptFirstWords, lastNonNote, lookBoundary, newSinceLook, personLookSeq, planFolds, snippetText, startWithdrawn, type InboxSideNote } from '../folding';
 import { highlightSearchHits } from '../search/highlight';
 import { HostMark, Icon } from '../icons';
 import { createCountStore, NewPill } from '../parts/NewPill';
 import { HoldingChips, SnippetText } from '../parts/FoldLine';
 import { useOpenNewLast, waitTogether, waitingWith } from '../waitingTogether';
 import { useFollowEnd } from '../followEnd';
-import { endHere, followBy, lookThrough, measureFirstLines, stillAtEnd, unseenArrivals, useSeenOnSight } from '../seenOnSight';
+import { endHere, followBy, lookThrough, measureFirstLines, newsWith, stillAtEnd, unseenArrivals, useSeenOnSight } from '../seenOnSight';
 import { GuideCard } from './GuideCard';
 import { ReviewCard } from './ReviewCard';
 import { ReviewViewNote, reviewOpenPlan } from '../pulls/reviewsModel';
@@ -187,7 +186,8 @@ import type { ReplyBoxRecipients } from './reply/replyBoxSeams';
 import { aimable, headFolder, knownRecipients, latestBy, RECIPIENTS_MAX, sessionFolder, toggleRecipient, type RecipientRow } from '../replyRecipients';
 import { replyRecipientList } from '../thread/recipientList';
 import { recipientRowActions } from '../thread/recipientRowActions';
-import { threadMovesOf, type ThreadMove } from '../thread/threadMoves';
+import { newsOf, useDrawnNews, useSideNotes } from '../thread/sideNotes';
+import { threadMovesOf, type ThreadLine } from '../thread/threadMoves';
 import { SideNoteLine } from '../parts/SideNoteLine';
 import { CloudMoveLive, ThreadMoveLine } from '../parts/ThreadMoveLine';
 import { followedSession, useReplyAim, wordsHeldAt, wordsSession } from '../thread/replyAim';
@@ -265,7 +265,7 @@ import { paneOverThread, useThreadSidePane } from '../threadPane/useThreadSidePa
 import { leftoverWords } from '../thread/leftover';
 import { answersItself, replyKeysToRenew, routeReplyContents, routeSendAnnotations, sendContentsOf, sendTargetsOf, targetsAtPress, tookOverReply, wordsMessage, type SendTarget, type SentContents } from '../sendTargets';
 import { carriedFile, FilePanePending, fileNamedIn, inFileHost } from '../thread/filePending';
-import { FOLD_STEP, isSuperseded, newsWith, NO_ANNOTATIONS, NO_IDS, NO_OUTBOX, NO_SENT_ANSWERS, askingSessionOf, emptyAnswerFor, inView, isOtherAgent, isScriptPost, moveMessageFocus, newBelow, otherSendSessions, reducedMotion, replyKeyOf, reviewOutcomesOf, SCRIPT_AUTHOR_NAME, spanWords, stillHidden, threadAskerName, topVisibleMessage, type FoldState } from '../thread/helpers';
+import { FOLD_STEP, isSuperseded, NO_ANNOTATIONS, NO_IDS, NO_OUTBOX, NO_SENT_ANSWERS, askingSessionOf, emptyAnswerFor, inView, isOtherAgent, isScriptPost, moveMessageFocus, newBelow, otherSendSessions, reducedMotion, replyKeyOf, reviewOutcomesOf, SCRIPT_AUTHOR_NAME, spanWords, stillHidden, threadAskerName, topVisibleMessage, type FoldState } from '../thread/helpers';
 import { ThreadTickRail } from '../parts/ThreadTickRail';
 import { drawnMessages, isPermissionPrompt, permissionAnswerReplies, withoutUndrawnNotes } from '../thread/drawnMessages'; import { promptsAsCards, useWithoutPromptPicks } from '../thread/promptAnswers';
 import { isQuietNote, QuietNote } from '../parts/QuietNote'; import { formerAgents, isOthersPrompt, launchedAtOf } from '../thread/switchNotes';
@@ -676,9 +676,7 @@ export function ThreadPane({ coordinatorChat = false, showSubagents, fileHost, f
   );
   const fresh = useMemo(() => newSinceLook(thread.messages, boundary), [thread.messages, boundary]);
   const showNew = !one && fresh.size > 0 && !sendsDrawn.length;
-  /** Claude Code's side notes new since the look: the "↓ N new" pill counts them too. The divider is the messages' alone. */
-  const sideNotes = inboxSideNotesOf(thread.messages);
-  const newNotes = useMemo<ReadonlySet<string>>(() => (boundary === null || sendsDrawn.length > 0 ? NO_IDS : new Set(sideNotes.filter((note) => note.seq > boundary).map((note) => note.id))), [sideNotes, boundary, sendsDrawn.length]);
+  const { sideNotes, newNotes } = useSideNotes(thread.messages, boundary, sendsDrawn.length > 0); // the "↓ N new" pill counts them too, the divider only messages
   // "Back from snooze" (snoozeBack.ts): the message it sits above is decided once, like the fold below.
   const snoozeBackPlace = useRef<{ threadId: string; until: string; above: string | null } | null>(null);
   if (!snoozeBack) snoozeBackPlace.current = null;
@@ -893,10 +891,7 @@ export function ThreadPane({ coordinatorChat = false, showSubagents, fileHost, f
           : body.querySelector<HTMLElement>(`${inMessage} [data-question-key="${CSS.escape(target.key)}"]`);
     if (!element) return;
     stopHold();
-    const reduced = typeof matchMedia === 'function' && matchMedia('(prefers-reduced-motion: reduce)').matches;
-    element.scrollIntoView?.({ block: landingBlock(body, element), behavior: reduced ? 'auto' : 'smooth' });
-    if (!element.hasAttribute('tabindex')) element.setAttribute('tabindex', '-1');
-    element.focus({ preventScroll: true });
+    goTo(body, element, reducedMotion());
     if (target.kind !== 'message' || target.ring) {
       element.classList.remove('ib-q-target-out');
       element.classList.add('ib-q-target');
@@ -1208,6 +1203,7 @@ export function ThreadPane({ coordinatorChat = false, showSubagents, fileHost, f
     textRef,
     bodyRef,
     jumpToMessage: (messageId) => jumpTo({ kind: 'message', messageId }),
+    jumpToNote: (note) => { returnPlace.save(); stopHold(); goTo(bodyRef.current!, note, reducedMotion()); },
   });
   // The choice (thread/replyAim.ts): the first answers its own latest message, the rest ride as tags. It follows the
   // agent that wrote last until the box holds something or the person picks; kept with the draft (its `recipients`).
@@ -1633,9 +1629,7 @@ export function ThreadPane({ coordinatorChat = false, showSubagents, fileHost, f
   const arrivals = useMemo(() => (onSeen ? unseenArrivals(thread.messages, seenThrough) : []), [onSeen, thread.messages, seenThrough]);
   /** The arrivals still to be seen (and those seen whose look is not recorded yet): the pill counts these first. */
   const arrivalIds = useMemo(() => new Set(arrivals.map((m) => m.id)), [arrivals]);
-  /** What a new thing is drawn as: a message's article, or a side note's line. */
-  const drawnNew = useCallback((id: string) => arms.element(id) ?? bodyRef.current?.querySelector<HTMLElement>(`[data-side-note="${CSS.escape(id)}"]`) ?? null, [arms]);
-  const newAtOpen = useMemo(() => (newNotes.size > 0 ? new Set([...(showNew ? fresh : []), ...newNotes]) : showNew ? fresh : NO_IDS), [showNew, fresh, newNotes]);
+  const { drawnNew, newAtOpen } = useDrawnNews(bodyRef, arms.element, showNew ? fresh : NO_IDS, newNotes);
   useWatchNew(pillWatch, arrivalIds, newAtOpen, drawnNew);
   const candidates = arrivals.filter((m) => !sightedIds.has(m.id) && !fold.folded.has(m.id) && !hiddenNow.has(m.id) && !openAll.waits(m.id)).map((m) => m.id);
   /** A file over the thread: full screen, or where it cannot sit beside it (a phone, a stacked window). */
@@ -1859,19 +1853,14 @@ export function ThreadPane({ coordinatorChat = false, showSubagents, fileHost, f
     known.current = { threadId: thread.thread_id, ids: new Set(ids) };
     if (!before || before.threadId !== thread.thread_id) return;
     const added = thread.messages.filter((m) => m.author.kind === 'agent' && !before.ids.has(m.id));
-    const note = added.length === 0 ? sideNotes.find((one) => !before.ids.has(one.id)) : undefined;
-    const first = added[0] ?? note;
-    if (!first) return;
+    const news = newsOf(added, sideNotes.filter((one) => !before.ids.has(one.id)), authors.nameOf);
+    if (!news) return;
     if (added.length > 0) reportArrivals(added, atEndBefore);
-    // Its questions come in records of their own, which can be drawn after it: its text says at once that it asks.
-    const asks = added.some((m) => (m.questions ? m.questions.some((q) => q.state === 'open') : parseInboxQuestionBlocks(m.body).length > 0));
-    announce(
-      note ? `New note. ${note.label}: ${note.line}` : added.length === 1 ? `New message from ${authors.nameOf(added[0]!)}${asks ? ', with a question' : ''}` : `${added.length} new messages${asks ? ', with a question' : ''}`,
-    );
+    announce(news.words);
     // Room a fold step borrowed keeps only its part still in view under the arrival, so following it ends on the thread, not in blank.
     shrinkRoom();
     const body = bodyRef.current;
-    const article = note ? drawnNew(note.id) : articleOf(first.id);
+    const article = articleOf(news.first) ?? drawnNew(news.first);
     if (!body || !article || followEnd.arrived(article) || !atEndBefore) return;
     const by = followBy(measureFirstLines(article), shownFeed(body));
     if (by > 0) {
@@ -1979,7 +1968,7 @@ export function ThreadPane({ coordinatorChat = false, showSubagents, fileHost, f
     stopHold();
     if (target.dataset.messageArticle) drawAway(target.dataset.messageArticle);
     (divider ?? target).scrollIntoView?.({ block: 'start', behavior: reducedMotion() ? 'auto' : 'smooth' });
-    target.querySelector<HTMLElement>('[data-fold-head]')?.focus({ preventScroll: true });
+    (target.querySelector<HTMLElement>('[data-fold-head]') ?? target).focus({ preventScroll: true });
   }, [passedIds, returnPlace.forget]);
 
   // Opened by J / K from inside a thread (App.tsx, threadStep.ts): focus where N puts it, the first
@@ -2022,7 +2011,7 @@ export function ThreadPane({ coordinatorChat = false, showSubagents, fileHost, f
   const [openItemsRequest, setOpenItemsRequest] = useState(0);
   // H (approval "inbox-keyboard-keys-2026-11-07", item 3): opens the header ⋯ menu at Snooze's times; it never snoozes by itself.
   const [snoozeRequest, setSnoozeRequest] = useState(0);
-  const readKeysOn = !one && !artifactsOn && !questionsOnly.on;
+  const readKeysOn = (!one || newNotes.size > 0) && !artifactsOn && !questionsOnly.on;
   const readKeyAllowed = (event: KeyboardEvent) => {
     if (!readKeysOn || !bareKeyAllowed(event)) return false;
     const origin = keyOrigin(event);
@@ -3573,12 +3562,9 @@ export function ThreadPane({ coordinatorChat = false, showSubagents, fileHost, f
   // The lines that say who the thread is with now (thread/threadMoves.ts): a hand-off not taken back and the sessions a
   // reply added, above that reply, and an agent the person removed. The given name, else the header's (a removed one's
   // title), else the tag's label or the agent.
-  const threadMoves = threadMovesOf(thread, (session, fallback, kind) => (kind === 'handoff' ? null : authors.sessionName(session)) ?? givenName(agentNames, session) ?? (kind === 'removed' ? labelOf(sessionLabels, session) : null) ?? fallback);
-  const moveLine = (move: ThreadMove, message?: InboxMessageWire) => {
-    if (move.note) {
-      const { note } = move;
-      return <SideNoteLine key={`note-${note.id}`} note={note} isNew={newNotes.has(note.id)} arrival={arrivalIds.has(note.id)} sighted={sightedIds.has(note.id)} refRepo={refRepos.refRepoOf(note.after)} onReply={() => replyToNote(note)} />;
-    }
+  const threadMoves = threadMovesOf(thread, (session, fallback, kind) => (kind === 'handoff' ? null : authors.sessionName(session)) ?? givenName(agentNames, session) ?? (kind === 'removed' ? labelOf(sessionLabels, session) : null) ?? fallback, questionsOnly.on ? undefined : sendsDrawn[0]?.message.id);
+  const moveLine = (move: ThreadLine, message?: InboxMessageWire) => {
+    if (move.kind === 'note') return <SideNoteLine key={`note-${move.note.id}`} note={move.note} isNew={newNotes.has(move.note.id)} arrival={arrivalIds.has(move.note.id)} sighted={sightedIds.has(move.note.id)} refRepo={refRepos.refRepoOf(move.note.after)} onReply={() => replyToNote(move.note)} />;
     const handoff = move.kind === 'handoff' && message ? message : null;
     const mine = !!handoff && handoffUndo?.id === handoff.id;
     const undo = handoff ? { busy: mine && (handoffUndo!.busy || handoffHeld.waiting), error: mine ? handoffUndo!.error : null, view: handoffHeld.view, onUndo: () => void undoHandoff(handoff.id) } : null;
@@ -3853,17 +3839,10 @@ export function ThreadPane({ coordinatorChat = false, showSubagents, fileHost, f
   const draftNoteId = `ib-foot-draft-${thread.thread_id}`;
   const skipNoteId = `ib-foot-skip-${thread.thread_id}`;
   const footStatusIds = [draftNoteId, waiting && unanswered.length > 0 ? skipNoteId : null].filter(Boolean).join(' ');
-  /** The reply box open, aimed at the session when the box offers more than one. */
+  /** The reply box open, aimed at the session when it offers more than one. Open already: focus goes to it, the caret after its words (never left on the arrow, where keys are shortcuts). */
   const openReplyTo = (session: string | null) => {
-    // The box open already: focus goes to it, the caret after its words (never left on the arrow, where keys are shortcuts).
-    if (!pillActive || !session) return boxRef.current.open ? focusReplyEnd() : openBox();
-    aimReply([session]);
-    setRcptOpen(false);
-    if (boxRef.current.open) {
-      focusReplyEnd();
-      return;
-    }
-    openBox();
+    if (pillActive && session) aimReply([session]), setRcptOpen(false);
+    return boxRef.current.open ? focusReplyEnd() : openBox();
   };
   /**
    * The Reply arrow on a message: the pill aims at that message's agent, and the words stay. On an older message the
@@ -3883,9 +3862,9 @@ export function ThreadPane({ coordinatorChat = false, showSubagents, fileHost, f
     if (words) window.getSelection()?.removeAllRanges();
     openReplyTo(session);
   };
-  /** Reply on a side note quotes the note, to the session Claude Code showed it beside. */
+  /** Reply on a side note quotes the note, to the session Claude Code showed it beside. The message it stands after can be gone. */
   const replyToNote = (note: InboxSideNote) => {
-    nextChat.selectQuote({ of: note.after, note: note.id });
+    nextChat.selectQuote({ of: messagesById.has(note.after) ? note.after : thread.thread_id, note: note.id });
     openReplyTo(note.session);
   };
   /** Discard: the Draft line's (a phone, above the box) and the bin's (a computer, the row's far right). */
@@ -5155,9 +5134,9 @@ export function ThreadPane({ coordinatorChat = false, showSubagents, fileHost, f
             </article>,
           );
           return before;
-        })())).concat(work.markersAt(feed.length) ?? [])}
+        })())).concat(work.markersAt(feed.length) ?? [], threadMoves.end.map((move) => moveLine(move)))}
         </ChatHistory>
-        {threadMoves.end.map((move) => moveLine(move))}<CloudMoveLive threadId={thread.thread_id} />
+        <CloudMoveLive threadId={thread.thread_id} />
         {(coordinatorChat || footWork) && shownRun && !runInCard && <RunStopPlace value={!coordinatorChat || (footWork && !chatStop) ? false : stopSlot}><div className="ib-co-runfoot" data-co-run-foot={coordinatorChat ? '' : undefined}><RunLine coordinatorChat={coordinatorChat} footWork={footWork} run={shownRun} canOpen={!!openTerminal} canReaddress={waitingCanMove && anotherCanTake} machine={machine?.id ?? null} machineName={machine?.name ?? null} onChanged={() => onRunChanged?.()} onChangeUrl={changeCloneUrl} /></div></RunStopPlace>}
         {reviewView && <ReviewViewNote view={reviewView} />}
         {/* Held replies, "Sending…", the live regions (thread/SendStrip.tsx, the foot's held status): at the questions view's end while it is on. */}

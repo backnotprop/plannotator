@@ -23,6 +23,7 @@ import { readFileSync, renameSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { endedTagRefusal, isPlainTag } from "./inbox-tags";
 import { INBOX_CLOUD_HOSTS, isInboxCloudSession } from "@plannotator/core/inbox-cloud";
+import { inboxSideNoteTold } from "@plannotator/core/inbox-folding";
 import type { InboxReplyCommand } from "@plannotator/shared/inbox/connection";
 import { InboxError } from "@plannotator/shared/inbox/schema";
 import type { InboxStore } from "@plannotator/shared/inbox/store";
@@ -419,12 +420,20 @@ export function createInboxFarTags(deps: FarTagsDeps) {
     return deps.sendAs({ machine, machine_name: deps.nameOf(machine), machine_project: project, session: body.session as string, host: sender, name: shortText(body.name, 80), args, ...(typeof body.wakes === "boolean" ? { wakes: body.wakes } : {}), ...(assistant ? { assistant: { name: assistant } } : {}) });
   };
 
-  /** `POST far-delivered` from `machine`: its session took the wake of `reply_id`, that `message_id` is in its running turn, not read yet, or no longer (`handed`), that it will never deliver it, or will after all (`stuck`), what `message_id` waits on in T3 Code there (`t3_wait`), or the turn it asked `message_id` in ended (`turn_ended`). */
+  /** `POST far-delivered` from `machine`: its session took the wake of `reply_id`, that `message_id` is in its running turn, not read yet, or no longer (`handed`), that it will never deliver it, or will after all (`stuck`), what `message_id` waits on in T3 Code there (`t3_wait`), the turn it asked `message_id` in ended (`turn_ended`), or a note Claude Code showed beside its work for `message_id`'s thread (`side_note`, inbox-side-notes.ts). */
   const delivered = (machine: string, body: Record<string, unknown>) => {
     if (body.turn_ended === true) {
       const { id, author } = messageOf(body.message_id, "message_id");
       if (author.kind !== "agent" || author.session !== body.session || author.machine !== machine) throw new InboxError("not_your_session", "That session is not one of your computer's: nothing was written.");
       return { ok: true, released: store.releaseAlert(id) };
+    }
+    if (body.side_note !== undefined) {
+      const root = messageOf(messageOf(body.message_id, "message_id").thread_id, "message_id");
+      const { host } = asSession(machine, root, body.session);
+      const note = inboxSideNoteTold(body.side_note);
+      // Archived meanwhile: a note never brings a thread back.
+      const kept = note && root.resolved_at === null ? store.addSideNote(root.id, { ...note, host: host ?? shortText(body.host, 64), session: body.session as string }) : null;
+      return { ok: true, kept: kept !== null };
     }
     if (body.handed === true) {
       const message = messageOf(body.message_id, "message_id");

@@ -70,7 +70,11 @@ function marksOf(rows: readonly FarRow[], held: readonly HeldMarkWrite[]): Map<s
     if (!mark) marks.set(id, (mark = {}));
     return mark;
   };
-  const movedOn = (row: FarRow | undefined, { row_at }: HeldMarkWrite) => !row || (!!row_at && row.last_at > (row_at[row.thread_id] ?? "") && row.last_author !== "person");
+  const movedOn = (row: FarRow | undefined, { row_at }: HeldMarkWrite) => {
+    if (!row || !row_at) return !row;
+    const pressed = row_at[row.thread_id] ?? "";
+    return (row.last_at > pressed && row.last_author !== "person") || (row.last_note_at ?? "") > pressed;
+  };
   const archive = (id: string, write: HeldMarkWrite) => {
     if (!movedOn(byId.get(id), write)) at(id).archived = write.queued_at;
   };

@@ -593,4 +593,4 @@ export { INBOX_ROW_PREVIEW_MAX, inboxRowPreview, inboxRowPreviewParts, inboxRowP
 // A skill emoji's reply as the person reads it (inbox-skill-reaction.ts), through this subpath for the same reason.
 export { skillReactionShownBody, skillReactionText } from './inbox-skill-reaction';
 // Claude Code's "You should know" notes (inbox-side-notes.ts), through this subpath for the same reason.
-export { inboxSideNotesAfter, inboxSideNotesOf, inboxSideNoteSeq, inboxSideNoteTold, type InboxSideNote } from './inbox-side-notes';
+export { inboxSideNotesAfter, inboxSideNotesOf, inboxSideNoteSeq, inboxSideNoteTold, type InboxSideNote, type InboxSideNoteTold } from './inbox-side-notes';

@@ -1911,15 +1911,8 @@ export function register(on: On) {
     return decision ? { decision } : next(e)
   })
 
-  // CLAUDE_CODE_EVEN_MORE_DANGEROUSLY_SKIP_PERMISSIONS (skip-rm-prompts.ts):
-  // Plannotator's plan hook turns the variable off, so where it would have
-  // waived a removal prompt in bypass mode, the mod answers that prompt with
-  // allow. The `tool.check` hook only watches the call's own verdict (which
-  // rule, hook or plugin asked); the person's own rules, a hook that asked on
-  // the call, and every PermissionRequest hook that could run for Bash (the
-  // person's or an enabled plugin's) win.
   // Claude Code's built-in "You should know" keeps each note it shows the person here (side-notes.ts). Only heard: the
-  // save goes on as it came and never waits for the Inbox. Matched on its key, so no other plugin's saves pass here.
+  // save goes on as it came and never waits for the Inbox, and another plugin's `sessions` is left alone (`isSideNoteSave`).
   on('store.set', { key: 'sessions' }, async ($: Engine, e: any, next: Next) => {
     const saved = await next(e)
     const inbox = allowed && mod && !mod.isDisposed ? mod.inbox : null
@@ -1931,6 +1924,13 @@ export function register(on: On) {
     return saved
   })
 
+  // CLAUDE_CODE_EVEN_MORE_DANGEROUSLY_SKIP_PERMISSIONS (skip-rm-prompts.ts):
+  // Plannotator's plan hook turns the variable off, so where it would have
+  // waived a removal prompt in bypass mode, the mod answers that prompt with
+  // allow. The `tool.check` hook only watches the call's own verdict (which
+  // rule, hook or plugin asked); the person's own rules, a hook that asked on
+  // the call, and every PermissionRequest hook that could run for Bash (the
+  // person's or an enabled plugin's) win.
   on('tool.check', { tool: SHELL_TOOL }, async ($: Engine, e: any, next: Next) => {
     const verdict = await next(e)
     if (!allowed || typeof e.tool_use_id !== 'string') return verdict

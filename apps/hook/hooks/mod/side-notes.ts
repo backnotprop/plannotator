@@ -26,18 +26,23 @@ export function savedSideNote(saved: unknown, session: string): InboxBridgeSideN
   }
 }
 
-/** Notes wait here until an Inbox that takes them has them. */
+/** Notes wait here until the Inbox has them: before the first poll answer, or while it is away. */
 const WAITING_MAX = 20
 
 export class SideNoteFeed {
-  /** The last poll answer asked for them; an older Inbox never does. */
-  wanted = false
+  private wanted = false
   private readonly heard = new Set<string>()
   private waiting: InboxBridgeSideNote[] = []
   private sending = false
 
   /** `send`: true once the Inbox took it. */
   constructor(private readonly send: (note: InboxBridgeSideNote) => Promise<boolean>) {}
+
+  /** What a poll answer said. An older Inbox never asks: those notes stay in the terminal, and none waits for its update. */
+  asked(wanted: boolean): void {
+    this.wanted = wanted
+    if (!wanted) this.waiting = []
+  }
 
   add(note: InboxBridgeSideNote | null): void {
     if (!note || this.heard.has(note.id)) return

@@ -148,6 +148,13 @@ export function landingBlock(body: HTMLElement, el: HTMLElement): ScrollLogicalP
   return el.getBoundingClientRect().height > body.getBoundingClientRect().height ? 'start' : 'center';
 }
 
+/** A jump's way to its element: there, with the focus on it. */
+export function goTo(body: HTMLElement, el: HTMLElement, still: boolean): void {
+  el.scrollIntoView?.({ block: landingBlock(body, el), behavior: still ? 'auto' : 'smooth' });
+  if (!el.hasAttribute('tabindex')) el.setAttribute('tabindex', '-1');
+  el.focus({ preventScroll: true });
+}
+
 /** Bring a landing's element there and hold it (`holdPlace`): counted from the view's top, so a reply bar opening below leaves it where it is. */
 export function landOn(body: HTMLElement, el: HTMLElement, still: boolean, inputRoot: HTMLElement): () => void {
   const view = getComputedStyle(body);

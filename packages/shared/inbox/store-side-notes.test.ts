@@ -103,13 +103,41 @@ test("Mark read covers a note, and Mark unread makes the note new again", () => 
   expect(rowOf(store, first.id)).toMatchObject({ unseen: 0 });
 });
 
-test("a note is no answer: the person's reply still waits for the agent", () => {
+test("a note shows as new while the person's reply waits, and is no answer to it: once looked at, the row is Sent again", () => {
   const { store, first } = setup();
   const { reply } = store.sendReply(first.id, { words: "Also count the skipped rows.", idempotency_key: "r1", questions: [] });
   expect(rowOf(store, first.id)).toMatchObject({ section: "sent" });
   store.addSideNote(first.id, NOTE);
-  expect(rowOf(store, first.id)).toMatchObject({ section: "sent", last_author: "person", sent: { checked_at: null } });
+  expect(rowOf(store, first.id)).toMatchObject({ section: "new", unread: true, last_author: "person", sent: { checked_at: null } });
+  store.markSeen(first.id);
+  expect(rowOf(store, first.id)).toMatchObject({ section: "sent", unread: false });
   expect(store.wakeContext(store.message(reply.id)!, "ses_a").messages).toBe(2);
+});
+
+test("an agent's message after an unseen note is what the row says", () => {
+  const { store, clock, project, first } = setup();
+  store.addSideNote(first.id, NOTE);
+  clock.now += 60_000;
+  store.sendMessage({ project_id: project.id, author: AGENT, reply_to: first.id, body: "The import is done." });
+  expect(rowOf(store, first.id)).toMatchObject({ unseen: 2, latest_preview: "The import is done.", last_at: "2026-12-27T15:02:00.000Z", last_note_at: "2026-12-27T15:01:00.000Z" });
+});
+
+test("a window or phone that does not know notes clears one it stands before, never an agent's message it was not shown", () => {
+  const { store, project, first } = setup();
+  const shown = store.messageCursor(first.id)!;
+  store.addSideNote(first.id, NOTE);
+  // It sends the newest message it drew: without this the thread would stay new there however often it is opened.
+  expect(store.markSeen(first.id, shown, false)).toMatchObject({ unseen: 0, unread: false });
+  store.sendMessage({ project_id: project.id, author: AGENT, reply_to: first.id, body: "The import is done." });
+  store.addSideNote(first.id, { ...NOTE, id: "ses_a:2" });
+  expect(store.markSeen(first.id, shown, false)).toMatchObject({ unseen: 2 });
+});
+
+test("in a coordinator's chat a note stands after a message the window draws, not after the note that wakes the coordinator", () => {
+  const { store, first } = setup();
+  store.tellAsCoordinator(first.id, { body: "Look at the board.", to: { host: "claude-code", session: "ses_a" }, coordinator_note: { coordinator: "crd_1", name: "Lead", host: "claude-code", kind: "watch" } } as Parameters<InboxStore["tellAsCoordinator"]>[1]);
+  expect(store.threadMessageIds(first.id)).toHaveLength(2);
+  expect(store.addSideNote(first.id, NOTE).after).toBe(first.id);
 });
 
 test("no agent reads a note", () => {
@@ -126,6 +154,13 @@ test("a reply that quotes the note tells the agent the whole note, and the windo
   for (const said of ["Heads up", NOTE.line, "how many were skipped", "10:04 AM"]) expect(reply.body).toContain(said);
   expect(reply.body.endsWith("\n\nAdd the count to the summary.")).toBe(true);
   expect(replyWords(reply.body)).toBe("Add the count to the summary.");
+});
+
+test("a reply saved for later keeps which note it answers", () => {
+  const { store, first } = setup();
+  store.addSideNote(first.id, NOTE);
+  const saved = store.saveReplyDraft(first.id, { body: "Add the count.", base: null, quote: { of: first.id, note: NOTE.id } })!;
+  expect(store.saveReplyDraft(first.id, { body: "Add the count, please.", base: saved.updated_at })!.quote).toEqual({ of: first.id, note: NOTE.id });
 });
 
 test("a quote of a note the thread does not have is refused, and nothing is written", () => {

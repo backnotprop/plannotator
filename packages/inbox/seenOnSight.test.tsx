@@ -81,7 +81,8 @@ const A3 = message('msg_A3', AGENT, 8, 'And the dashboard shows them.');
 
 // ── the stand-ins: boxes, the observer, the window in front ──
 
-/** Each message's box in the view (the body is 0..800). Absent: far below. */
+const idOf = (article: HTMLElement) => (article.getAttribute('data-message-article') ?? article.getAttribute('data-side-note'))!;
+/** Each message's (or side note's) box in the view (the body is 0..800). Absent: far below. */
 let boxes: Record<string, { top: number; height: number }> = {};
 /** Things drawn over the thread (a sheet, a popover, the toast): the vertical span each covers. */
 let covers: { top: number; bottom: number }[] = [];
@@ -124,8 +125,8 @@ beforeEach(() => {
   stub(HTMLElement.prototype, 'getBoundingClientRect', {
     value(this: HTMLElement) {
       if (this.classList.contains('ib-pbody')) return rect(0, 800);
-      const article = this.closest<HTMLElement>('[data-message-article]');
-      const box = article ? (boxes[article.getAttribute('data-message-article')!] ?? { top: 5000, height: 300 }) : null;
+      const article = this.closest<HTMLElement>('[data-message-article], [data-side-note]');
+      const box = article ? (boxes[idOf(article)] ?? { top: 5000, height: 300 }) : null;
       if (!box) return rect(0, 0);
       // The sender row: the top 30 px of its message.
       if (this.classList.contains('ib-fline')) return rect(box.top, 30);
@@ -136,8 +137,8 @@ beforeEach(() => {
   stub(document, 'elementFromPoint', {
     value: (_x: number, y: number) => {
       if (covers.some((c) => y >= c.top && y < c.bottom)) return coverElement;
-      for (const article of document.querySelectorAll<HTMLElement>('[data-message-article]')) {
-        const box = boxes[article.getAttribute('data-message-article')!];
+      for (const article of document.querySelectorAll<HTMLElement>('[data-message-article], [data-side-note]')) {
+        const box = boxes[idOf(article)];
         if (box && y >= box.top && y < box.top + box.height) return article.querySelector('.ib-fline') ?? article;
       }
       return document.querySelector('.ib-pbody');
@@ -298,6 +299,21 @@ describe.skipIf(!hasDom)('seen on sight in the thread pane', () => {
     await wait(SEEN_DWELL_MS / 2 + 150);
     expect(seen).toEqual([6]);
     expect(el.querySelector('[data-message-article="msg_A2"]')!.hasAttribute('data-sighted')).toBe(true);
+  });
+
+  test('a side note that arrives is seen on sight as a message is: not below the view, and once its line stayed on screen', async () => {
+    const note = { id: 'ses_a:1', seq: 6, at: '2026-10-12T17:36:00.000Z', after: 'msg_P1', host: 'claude-code', session: 'ses_a', label: 'Heads up', line: 'Refunds over 90 days are skipped.', explanation: '' };
+    const seen: number[] = [];
+    const el = await openThenArrive({ onSeen: (through) => seen.push(through) });
+    const noted = pane({ onSeen: (through) => seen.push(through), thread: threadOf([{ ...OPENED[0]!, side_notes: [note] }, OPENED[1]!]) });
+    act(() => root!.render(noted));
+    await wait(SEEN_DWELL_MS + 200);
+    expect(seen).toEqual([]);
+    boxes = { 'ses_a:1': { top: 400, height: 40 } };
+    fireObservers();
+    await wait(SEEN_DWELL_MS + 200);
+    expect(seen).toEqual([6]);
+    expect(el.querySelector('[data-side-note]')!.hasAttribute('data-sighted')).toBe(true);
   });
 
   for (const [when, extra] of Object.entries<Partial<InboxMessageWire>>({ 'with its record': { questions: [{ key: 'q-1', state: 'open' } as never] }, 'drawn before its record comes': {} })) test(`a question that arrives is announced as one, ${when}`, async () => {
