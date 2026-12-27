@@ -90,7 +90,7 @@ export function createOutsideSteps(deps: OutsideStepsDeps) {
     tracks.delete(thread);
   };
   const start = (thread: string, track: Track, at: number): void => {
-    deps.steps.turnStart(thread, at);
+    deps.steps.turnStart(thread, at, track.session);
     Object.assign(track, { open: true, startedAt: at, waiting: null });
   };
   /** Closed for quiet, not ended: no `endedAt`, so its own busy run can open it again. */

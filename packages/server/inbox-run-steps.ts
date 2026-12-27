@@ -45,8 +45,8 @@ interface Turn {
 }
 
 export interface RunSteps {
-  /** `at`: when it began, when that was before now. */
-  turnStart(launchId: string, at?: number): void;
+  /** `at`: when it began, when that was before now. `session`: whose turn, for one kept under a thread's id. */
+  turnStart(launchId: string, at?: number, session?: string): void;
   /** What the turn waits on the person for, where the agent runs; null: nothing. */
   waiting(launchId: string, kind: InboxRunSteps["waiting"] | null): void;
   begin(launchId: string, step: RunStepStart): void;
@@ -237,11 +237,12 @@ export function createRunSteps(options: { now?: () => number; frameMs?: number }
   };
 
   return {
-    turnStart(launchId, at) {
+    turnStart(launchId, at, session) {
       const t = turns.get(launchId);
       if (t && t.turn.ended_at === undefined && t.turn.count === 0) return;
       const next = fresh(launchId);
       if (at !== undefined) next.turn.turn_at = at;
+      if (session) next.turn.session = session;
       changed(next, true);
     },
     waiting(launchId, kind) {

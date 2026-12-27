@@ -220,7 +220,7 @@ test.skipIf(!hasDom)("a row's tooltips wait with two hooks each and one handler;
   const tiles = () => rowEls(el)[1]!.querySelector<HTMLElement>('[data-row-agents]')!;
   hover(tiles());
   await settle();
-  expect(openTooltips()).toEqual(['Docs pass (Claude Code)']);
+  expect(openTooltips()).toEqual(['Docs passClaude Code']);
   unhover(tiles());
   await settle();
   expect(openTooltips()).toEqual([]);

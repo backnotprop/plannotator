@@ -1,6 +1,6 @@
 import { ProjectMark, showsProjects, useRowMarks } from '../letterMarks';
 import { knownProjectName, useKnownProjects } from '../projectPictures';
-import { inboxAgentName, type InboxCardMark, type InboxCardWire, type InboxListRow } from '@plannotator/core/inbox-types';
+import { type InboxCardMark, type InboxCardWire, type InboxListRow } from '@plannotator/core/inbox-types';
 import { fullTime } from '../format';
 import { AuthorMark, Icon } from '../icons';
 import { RowTip } from '../components/RowTip';
@@ -73,11 +73,9 @@ export function CardMeta({ card, state, mark, now, priority = true }: { card: In
       {mark && <RefMark mark={mark} />}
       <BoardProjectMark projectId={card.project_id} />
       {agent && (
-        <RowTip lazy content={inboxAgentName(agent)}>
-          <span className="ib-bc-who" data-host={agent.host}>
-            <AuthorMark author={agent} tip={false} />
-          </span>
-        </RowTip>
+        <span className="ib-bc-who" data-host={agent.host}>
+          <AuthorMark author={agent} />
+        </span>
       )}
       <RowTip lazy content={`Last heard ${fullTime(card.heard_at)}`}>
         <span className="ib-bc-age">{age.short.replace(' ago', '')}</span>

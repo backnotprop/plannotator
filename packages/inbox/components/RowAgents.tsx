@@ -3,6 +3,7 @@ import { memo, useContext, type ReactElement, type Ref } from 'react';
 import type { InboxListRow, InboxParticipant } from '@plannotator/core/inbox-types';
 import { inboxMarkHost } from '@plannotator/core/agents';
 import { HostMark } from '../icons';
+import { RowAgentsTip, type TipAgent } from '../agents/AgentTip';
 import { labelOf, shortLabel, useSessionLabels, type SessionLabels } from '../sessionLabels';
 import { agentName } from '../tags';
 import { RowTip } from './RowTip';
@@ -20,9 +21,15 @@ export function rowScriptOf(row: Pick<InboxListRow, 'participants'>, agent: RowA
   return rowIsScript(row, agent) ? { project } : undefined;
 }
 
-/** The tiles' tooltip: the agents in words; a script's says where it posted ("Script in billing-svc"). */
+/** A script's tooltip says where it posted ("Script in billing-svc"). */
 export function scriptTip(words: string, script: RowScript | undefined): string {
   return script ? `${words} in ${script.project}` : words;
+}
+
+/** Every agent of the row for its tooltip: the thread's sessions when it has several, else its one agent. */
+function tipAgents({ participants, agent, lastAgent }: Pick<RowAgentsProps, 'participants' | 'agent' | 'lastAgent'>): readonly TipAgent[] {
+  if (participants && participants.length > 0) return participants.map((p) => ({ id: p.session, host: p.host, name: p.name }));
+  return [agent.kind === 'agent' ? { id: agent.session, host: agent.host, name: agent.name ?? lastAgent?.name } : { id: null, host: null }];
 }
 
 /**
@@ -150,9 +157,10 @@ function OwnRowAgents(props: RowAgentsProps) {
   return drawRowAgents(props, useSessionLabels(), useAgentPlaces());
 }
 
-/** The tiles' one tooltip: every agent in words. */
-function agentsTip(drawn: ReactElement<{ ref?: Ref<HTMLElement> }>, words: string, { tip = true, script }: RowAgentsProps) {
-  return tip ? <RowTip content={scriptTip(words, script)}>{drawn}</RowTip> : drawn;
+/** The tiles' one tooltip: the agent's, or each of several, those behind "+N" too (agents/AgentTip.tsx). */
+function agentsTip(drawn: ReactElement<{ ref?: Ref<HTMLElement> }>, words: string, props: RowAgentsProps) {
+  const { tip = true, script } = props;
+  return tip ? <RowTip content={script ? scriptTip(words, script) : <RowAgentsTip agents={tipAgents(props)} />}>{drawn}</RowTip> : drawn;
 }
 
 function drawRowAgents(props: RowAgentsProps, labels: SessionLabels, places: AgentPlaces | null) {
