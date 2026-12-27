@@ -183,13 +183,27 @@ describe("every agent, whatever the person's Checklist switch says", () => {
       await w.personReplies("Two.");
       const stale = inboxWakeText((await w.poll()).at(-1)!);
       expect(stale).not.toContain(APPROVED_WAKE);
-      for (const part of ["4 days", '"Replay the failures in staging" (doing)', '"Ship it behind a flag" (waiting)', '"Admin retry view" (todo)']) expect(stale).toContain(part);
-      for (const settled of ["Classify failed charges", "Retry Stripe 409s"]) expect(stale).not.toContain(settled);
+      for (const part of ["4 days", '"Replay the failures in staging" (doing)', '"Admin retry view" (todo)']) expect(stale).toContain(part);
+      for (const settled of ["Classify failed charges", "Retry Stripe 409s", "Ship it behind a flag"]) expect(stale).not.toContain(settled);
 
       await w.call("steps", { ...w.agent, thread_id: w.thread, steps: PLAN });
       expect(Date.parse(list().updated_at)).toBe(written);
       await w.personReplies("Three.");
       expect(inboxWakeText((await w.poll()).at(-1)!)).toContain(APPROVED_WAKE);
+    } finally {
+      setSystemTime();
+    }
+  });
+
+  test("a list whose open steps all wait on the person is never stale", async () => {
+    const w = await world();
+    await w.call("steps", { ...w.agent, thread_id: w.thread, steps: [{ step: "Build it", status: "done" }, { step: "Pick a name", status: "waiting" }] });
+    const written = Date.parse(w.server.store.stepsOf(w.thread, "ses_a")!.updated_at);
+    try {
+      setSystemTime(new Date(written + 4 * 24 * 60 * 60_000));
+      await w.personReplies("One.");
+      const wake = (await w.poll()).at(-1)!;
+      expect(wake.steps).toEqual({ done: 1, total: 2, doing: null });
     } finally {
       setSystemTime();
     }

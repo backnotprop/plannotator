@@ -90,6 +90,7 @@ export function inboxStepsProgress(steps: readonly Pick<InboxStep, "step" | "sta
 
 export const INBOX_STEPS_STALE_MS = 24 * 60 * 60_000;
 
+/** Open steps the agent can move itself: one that waits on the person never makes a list stale. */
 export interface InboxStepsLeftOpen {
   days: number;
   open: { step: string; status: InboxStepStatus }[];
@@ -98,7 +99,7 @@ export interface InboxStepsLeftOpen {
 export function inboxStepsLeftOpen(record: Pick<InboxSteps, "steps" | "updated_at" | "checked_at">, now: number): InboxStepsLeftOpen | null {
   const changed = Date.parse(record.updated_at);
   if (!(now - Math.max(changed, Date.parse(record.checked_at ?? "") || 0) >= INBOX_STEPS_STALE_MS)) return null;
-  const open = record.steps.filter((step) => step.status !== "done" && step.status !== "dropped").map(({ step, status }) => ({ step, status }));
+  const open = record.steps.filter((step) => step.status === "todo" || step.status === "doing").map(({ step, status }) => ({ step, status }));
   return open.length > 0 ? { days: Math.floor((now - changed) / INBOX_STEPS_STALE_MS), open } : null;
 }
 
