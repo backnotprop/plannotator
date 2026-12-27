@@ -144,9 +144,14 @@ for (const wide of [false, true]) test(`a thread of code messages (${wide ? 'com
   const context = await browser.newContext(wide ? { viewport: { width: 1440, height: 900 } } : { userAgent, deviceScaleFactor, isMobile, hasTouch, viewport: { width: 390, height: 664 } });
   try {
     const page = await context.newPage();
-    await page.goto(`${url}#thread=${thread}`);
-    await expect(page.locator('.ib-pbody pre code').last()).toBeVisible({ timeout: 60_000 });
-    await page.waitForTimeout(800);
+    // Read once: a thread never read opens at its top.
+    for (const visit of [1, 2]) {
+      await page.goto('about:blank');
+      await page.goto(`${url}#thread=${thread}`);
+      await expect(page.locator('.ib-pbody pre code').last()).toBeAttached({ timeout: 60_000 });
+      await page.waitForTimeout(visit === 1 ? 1500 : 800);
+    }
+    await expect(page.locator('.ib-pbody [data-message-article][data-new]')).toHaveCount(0);
     const place = await page.evaluate(() => {
       const b = document.querySelector<HTMLElement>('.ib-pbody')!, latest = [...b.querySelectorAll<HTMLElement>('[data-message-article]')].at(-1)!;
       return { top: Math.round(b.scrollTop), wanted: Math.min(b.scrollHeight - b.clientHeight, latest.offsetTop) };
