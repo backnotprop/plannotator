@@ -40,7 +40,7 @@ import type { CoordinatorEvent, InboxCoordinator } from "@plannotator/shared/inb
 import { coordinatorOfChat, isLiveCoordinator, isLiveEntry } from "@plannotator/shared/inbox/coordinator";
 import { COORDINATOR_ASK_GRACE_MS } from "@plannotator/shared/inbox/coordinator-asks";
 import { activePulls, ageWords, chatPersonOf, stateOf, type CoordinatorChatIn, type CoordinatorThreadIn } from "@plannotator/shared/inbox/coordinator-view";
-import { coordinatorGoalFlags, coordinatorGoalsPart, goalsOwe, type GoalFlag, type GoalThreadFact } from "@plannotator/shared/inbox/coordinator-goal-flags";
+import { coordinatorGoalFlags, coordinatorGoalsPart, goalsOwe, type GoalFlag, type GoalQuestionFact, type GoalThreadFact } from "@plannotator/shared/inbox/coordinator-goal-flags";
 import { batchCauses, batchDue, breaksBatchGap, COORDINATOR_BATCH_CHARS, COORDINATOR_BATCH_GAP_MS, COORDINATOR_BATCH_LINES, coordinatorBatch, nextBatchPace } from "@plannotator/shared/inbox/coordinator-batch";
 import { heldSnoozes, isSilenced } from "@plannotator/shared/inbox/coordinator-inbox-prefs";
 import { inItemOrder, rowLine } from "@plannotator/shared/inbox/coordinator-item-words";
@@ -146,6 +146,8 @@ export interface CoordinatorWatchDeps<L = unknown> {
   messageAt?: (c: InboxCoordinator, messageId: string) => number | null;
   /** What the threads linked to its goals came to (inbox-coordinator-goal-facts.ts), reusing `look` when given. Absent: no goal is checked. */
   goalFacts?: (c: InboxCoordinator, look?: L) => (threadId: string) => GoalThreadFact | null;
+  /** The question a kept goal waits on (`--waits-on`). Absent: none is known. */
+  goalQuestion?: (id: string) => GoalQuestionFact | null;
   /** Writes the note in the chat to its agent; false when it could not. */
   note: (c: InboxCoordinator, to: { host: string; session: string }, body: string) => boolean;
   /**
@@ -534,7 +536,7 @@ export function createCoordinatorWatch<L>(deps: CoordinatorWatchDeps<L>): Coordi
     const kept = goalChecks.get(c.id);
     if (!fresh && kept && kept.asks === asks && at - kept.at >= 0 && at - kept.at < GOAL_LOOK_MS) return kept.flags;
     try {
-      const flags = coordinatorGoalFlags({ asks: c.asks, fact: deps.goalFacts(c, look), askedAt: (id) => deps.messageAt?.(c, id) ?? null, at });
+      const flags = coordinatorGoalFlags({ asks: c.asks, fact: deps.goalFacts(c, look), askedAt: (id) => deps.messageAt?.(c, id) ?? null, question: deps.goalQuestion, at });
       goalChecks.set(c.id, { at, asks, flags });
       return flags;
     } catch (error) {

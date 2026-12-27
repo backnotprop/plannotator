@@ -266,6 +266,8 @@ export interface InboxCoordinatorGoalKeep {
   fact: string;
   why: string;
   at: string;
+  /** `--waits-on`: the question or action item (`<message id>/<key>`) it waits on. The newest keep's counts. */
+  waits_on?: string;
 }
 
 /** One picture or film of a goal's page, from a message of the coordinator's chat or of one of its threads. */

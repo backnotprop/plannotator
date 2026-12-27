@@ -203,7 +203,7 @@ function lastActivity(t: CoordinatorThreadIn): { at: string; by: "agent" | "pers
   return { at: last.created_at, by, words: line.startsWith(":::") && last.questions?.[0] ? firstLine(last.questions[0].prompt) : line };
 }
 
-const messageOf = (t: CoordinatorThreadIn, id: string) => t.thread?.messages.find((m) => m.id === id) ?? null;
+const messageOf = (t: Pick<CoordinatorThreadIn, "thread">, id: string) => t.thread?.messages.find((m) => m.id === id) ?? null;
 
 /** What changed since a question was asked: steps done, PR changes, messages from its agent. */
 function sinceAsked(t: CoordinatorThreadIn, askedAt: number) {
@@ -213,7 +213,7 @@ function sinceAsked(t: CoordinatorThreadIn, askedAt: number) {
   return { steps_done: steps, prs, messages };
 }
 
-export function answeredAt(t: CoordinatorThreadIn, q: InboxQuestion): string | null {
+export function answeredAt(t: Pick<CoordinatorThreadIn, "thread">, q: InboxQuestion): string | null {
   if (q.answered_in_reply) return q.answered_in_reply.at;
   if (q.sent_reply_id) return messageOf(t, q.sent_reply_id)?.created_at ?? q.picked_at;
   return q.picked_at;

@@ -7,7 +7,8 @@ import type { InboxCoordinatorThread } from "@plannotator/shared/inbox/coordinat
 import { INBOX_BRIDGE_POLL_PATH } from "@plannotator/shared/inbox/connection";
 import type { TailscaleRunner } from "@plannotator/shared/tailscale";
 import { startInboxServer } from "./inbox";
-import { createGoalReleases, GOAL_RELEASE_RECHECK_MS, goalThreadFact, type GoalReleaseRead } from "./inbox-coordinator-goal-facts";
+import { InboxStore } from "@plannotator/shared/inbox/store";
+import { createGoalReleases, GOAL_RELEASE_RECHECK_MS, goalQuestionFact, goalThreadAsks, goalThreadFact, type GoalReleaseRead } from "./inbox-coordinator-goal-facts";
 import { COORDINATOR_WATCH_SETTLE_MS } from "./inbox-coordinator-watch";
 
 const entry = (over: Partial<InboxCoordinatorThread> = {}): InboxCoordinatorThread => ({ thread_id: "msg_A", how: "started", from_message_id: null, added_at: "2026-12-10T00:00:00Z", ...over });
@@ -30,6 +31,48 @@ describe("goalThreadFact", () => {
     expect(goalThreadFact("msg_A", entry(), row({ pulls: pulls("open") } as never), false)).toEqual({ id: "msg_A", end: null, prs: [], moved: Date.parse("2026-12-13T00:00:00Z") });
     expect(goalThreadFact("msg_A", entry(), null, false)).toBeNull();
     expect(goalThreadFact("msg_A", null, null, false)).toBeNull();
+  });
+});
+
+describe("what waits for the person", () => {
+  const agent = { kind: "agent" as const, host: "claude-code", session: "ses_a", name: "Claude Code" };
+  const ASK = ":::question\nWhich name?\n\n- [ ] Harbor\n- [ ] Ledger\n:::";
+
+  test("a question and an action item are open until answered, skipped, withdrawn or archived, and then carry when that was", () => {
+    const dir = mkdtempSync(join(tmpdir(), "plannotator-goal-waits-"));
+    try {
+      const store = InboxStore.open(dir);
+      const project = store.ensureProject({ name: "app", root: "/work/app" });
+      const send = (body: string, over: Record<string, unknown> = {}) => store.sendMessage({ project_id: project.id, author: agent, body, ...over }).message;
+      const answer = (id: string, given: Record<string, unknown>) => {
+        const q = store.questionsOf(id)[0]!;
+        return store.sendReply(id, { idempotency_key: id, words: "", questions: [{ key: q.key, revision: q.revision, answer: { v: 1, key: q.key, kind: q.kind, prompt: q.prompt, ...given } as never }] }).reply!;
+      };
+      const fact = (id: string) => goalQuestionFact(store.windowThread(store.message(id)!.thread_id), id, store.questionsOf(id)[0]!.key);
+      const [picked, skipped, withdrawn, archived] = ["a", "b", "c", "d"].map((thread) => send(ASK, { thread }));
+      const action = send(":::action\nPress the button.\n:::", { thread: "e" });
+      for (const one of [picked, skipped, withdrawn, archived, action]) expect(fact(one!.id)).toEqual({ open: true });
+
+      const reply = answer(picked!.id, { selected: ["Harbor"] });
+      expect(fact(picked!.id)).toEqual({ open: false, ended: Date.parse(reply.created_at) });
+      answer(skipped!.id, { selected: [], skipped: true });
+      const newer = send("Not needed any more.", { reply_to: withdrawn!.id, supersedes: [withdrawn!.id] });
+      expect(fact(withdrawn!.id)).toEqual({ open: false, ended: Date.parse(newer.created_at) });
+      store.resolveThread(archived!.id);
+      for (const one of [skipped, archived]) expect(fact(one!.id)).toEqual({ open: false, ended: expect.any(Number) });
+      expect(goalQuestionFact(store.windowThread(picked!.thread_id), picked!.id, "q-none")).toBeNull();
+
+      expect(goalThreadAsks(store.windowThread(action.thread_id), null)).toEqual({ asks: true });
+      expect(goalThreadAsks(store.windowThread(picked!.thread_id), null)).toEqual({ answered: Date.parse(reply.created_at) });
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  test("a linked computer that is away: its row says it, and one that says nothing waits for nobody", () => {
+    expect(goalThreadAsks(null, row({ questions: { open: 1, picked: 0, stopped: false, holds_up: [], prompt: null } }))).toEqual({ asks: true });
+    expect(goalThreadAsks(null, row({ questions: null }))).toEqual({});
+    expect(goalThreadAsks(null, null)).toEqual({});
   });
 });
 
@@ -209,5 +252,12 @@ describe("archived goal threads with scoped coordinator list", () => {
       await Bun.sleep(25);
     }
     expect(found).toBe(true);
+
+    // A question in a thread it does not manage: how it stands is read, and nothing of it is said.
+    const asked = store.sendMessage({ project_id: project.id, author: { kind: "agent", host: "claude-code", session: "ses-other", name: "Claude Code" }, subject: "Names", body: ":::question\nWhich secret name?\n\n- [ ] Harbor\n- [ ] Ledger\n:::" }).message;
+    const question = `${asked.id}/${store.questionsOf(asked.id)[0]!.key}`;
+    const kept = JSON.stringify(await command({ verb: "ask", key: "g-stopped", keep: "Waits for a name.", waits_on: question }));
+    expect(kept).toContain(question);
+    expect(kept).not.toContain("secret");
   });
 });

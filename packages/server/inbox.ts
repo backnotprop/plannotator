@@ -563,7 +563,7 @@ import { createInboxGridHidden, gridHiddenAnswer } from "./inbox-grid-hidden";
 import { gridRowDecorator, gridRowStripped } from "./inbox-grid-row";
 import { doneRowDecorator } from "./inbox-done-row";
 import { gridNudgeCheck, gridNudgeReader, gridStretchReader } from "./inbox-grid-nudge";
-import { createGoalReleases, goalThreadFact } from "./inbox-coordinator-goal-facts";
+import { createGoalReleases, goalQuestionFact, goalThreadAsks, goalThreadFact } from "./inbox-coordinator-goal-facts";
 import { createInboxPullHidden, pullHiddenBodyOf, reviewRowsShown, threadPullsHidden, threadStaysHidden, type PullToHide } from "./inbox-pull-hidden";
 import { localProjectsShown, localRepoUnread, pullProjectsOf, reposChangedOf } from "./inbox-pull-hidden-reads";
 import { chosenPullKeys, createForkUpstreams, forkParentReader } from "./inbox-pull-upstream";
@@ -609,6 +609,7 @@ import { createCoordinatorAnswer, type CoordinatorAnswerDeps } from "./inbox-coo
 import { coordinatorHolding, coordinatorOfChat, isLiveEntry } from "@plannotator/shared/inbox/coordinator";
 import { createCoordinatorStandIn, type CoordinatorStandIn } from "./inbox-coordinator-stand-in";
 import { questionOfItem } from "./inbox-coordinator-inbox";
+import { questionParts } from "@plannotator/shared/inbox/coordinator-pass-up";
 import { coordinatorStartAgents } from "@plannotator/shared/inbox/coordinator-fields";
 import { createInboxShipStore } from "./inbox-ship-store";
 import { createInboxShipWatch, shipEndedWaiting } from "./inbox-ship-watch";
@@ -8786,8 +8787,15 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
       }
       // A PR's release is the repository's, not the thread's: every thread, here or on a linked computer, reads it from a
       // Plannotator checkout here, so the same PR reads the same on both computers (ops, 2026-12-16).
-      return goalThreadFact(id, entry, row, merged, (pr) => goalRelease(null, pr));
+      const fact = goalThreadFact(id, entry, row, merged, (pr) => goalRelease(null, pr));
+      return fact && { ...fact, ...goalThreadAsks(reads.thread(id), row) };
     };
+  };
+  /** The question a goal waits on, in any thread read here: it says how it stands and gives no right to the thread. */
+  const goalQuestion = (id: string) => {
+    const parts = questionParts(id);
+    const threadId = parts && (store.message(parts.message)?.thread_id ?? linkedThreads.threadOfMessage(parts.message));
+    return threadId ? goalQuestionFact(linkedThreads.get(threadId)?.thread ?? store.windowThread(threadId), parts.message, parts.key) : null;
   };
   /** What is left to see of a thread's work: steps not done, a PR still open. */
   const rowWorkLeft = (row: InboxListRow): boolean => (!!row.steps_progress && row.steps_progress.done < row.steps_progress.total) || (row.pulls?.items ?? (row.pulls ? [row.pulls.headline] : [])).some((pull) => pull.state === "open" || pull.state === "draft");
@@ -9127,6 +9135,7 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
     },
     selfId: () => machines.selfId,
     goalFacts,
+    goalQuestion,
     items: coordinatorItems,
     where: (threadId) => {
       if (store.message(threadId)?.thread_id === threadId) return { machine: null, name: null };
@@ -9246,6 +9255,7 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
   // The Inbox watches a coordinator's threads and wakes it only when one changed (inbox-coordinator-watch.ts): no tokens.
   coordinatorWatch = createCoordinatorWatch({
     goalFacts,
+    goalQuestion,
     on: coordinatorOn,
     coordinators,
     items: coordinatorItems,

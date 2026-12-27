@@ -2,9 +2,10 @@
  * What a thread linked to a coordinator's goal came to, for the goals to check (shared coordinator-goal-flags.ts): from
  * its place in the coordinator's record and its list row, this computer's or a linked one's. Bun only (the Inbox).
  */
-import type { InboxListRow } from "@plannotator/core/inbox-types";
+import type { InboxListRow, InboxQuestion, InboxThread } from "@plannotator/core/inbox-types";
 import type { InboxCoordinatorThread } from "@plannotator/shared/inbox/coordinator-types";
-import { byVersion, type GoalThreadFact } from "@plannotator/shared/inbox/coordinator-goal-flags";
+import { byVersion, type GoalQuestionFact, type GoalThreadFact } from "@plannotator/shared/inbox/coordinator-goal-flags";
+import { answeredAt, waiting } from "@plannotator/shared/inbox/coordinator-view";
 import { goalReleaseOf } from "./inbox-pull-release";
 
 /** A merged PR's release: the stable release it went out in; merged in none yet (since: when it merged, null while read); undefined: not known. */
@@ -21,6 +22,30 @@ const ms = (iso: string | null | undefined) => {
 function mergedKeys(row: InboxListRow | null): string[] {
   const items = row?.pulls?.items ?? (row?.pulls ? [row.pulls.headline] : []);
   return items.filter((p) => p.state === "merged").map((p) => p.key);
+}
+
+/** How a question or an action item of `thread` stands: open for the person, or when that ended. */
+function questionFact(thread: InboxThread, q: InboxQuestion): GoalQuestionFact {
+  if (waiting(q)) return { open: true };
+  const at =
+    q.state === "superseded" ? thread.messages.find((m) => m.id === q.superseded_by?.message_id)?.created_at
+    : q.state === "closed" ? (q.set_aside_at ?? q.action_result?.at ?? q.stand_in?.settled?.at ?? thread.resolved_at)
+    : (answeredAt({ thread }, q) ?? q.action_result?.at);
+  return { open: false, ended: ms(at) };
+}
+
+/** The question a goal waits on (`<message id>/<key>`), read from its thread; null: not there. */
+export function goalQuestionFact(thread: InboxThread | null, message: string, key: string): GoalQuestionFact | null {
+  const q = thread?.messages.find((m) => m.id === message)?.questions?.find((one) => one.key === key);
+  return thread && q ? questionFact(thread, q) : null;
+}
+
+/** What waits for the person in a thread; from its row alone when its messages were not read (a linked computer that is away). */
+export function goalThreadAsks(thread: InboxThread | null, row: InboxListRow | null): Pick<GoalThreadFact, "asks" | "answered"> {
+  if (!thread) return row?.questions && row.questions.open + row.questions.picked > 0 ? { asks: true } : {};
+  const all = thread.messages.flatMap((m) => (m.questions ?? []).map((q) => questionFact(thread, q)));
+  const ends = all.flatMap((q) => (!q.open && q.ended !== null ? [q.ended] : []));
+  return { ...(all.some((q) => q.open) ? { asks: true as const } : {}), ...(ends.length ? { answered: Math.max(...ends) } : {}) };
 }
 
 /**
