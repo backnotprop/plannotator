@@ -160,6 +160,7 @@ export const AnnotationToolbar: React.FC<AnnotationToolbarProps> = ({
   };
   const [toolbarHeight, setToolbarHeight] = useState<number | null>(null);
   const enterSavesComment = useConfigValue('enterSavesComment');
+  const wrapLines = useConfigValue('diffOverflow') === 'wrap';
   const handleTabIndent = useTabIndent(setSuggestedCode);
   const { dragPosition, dragHandleProps, wasDragged, reset: resetDrag } = useDraggable(toolbarRef);
 
@@ -366,6 +367,7 @@ export const AnnotationToolbar: React.FC<AnnotationToolbarProps> = ({
                 onChange={(e) => setSuggestedCode(e.target.value)}
                 placeholder={selectedOriginalCode ? 'Remove these lines' : 'Enter code suggestion...'}
                 className="suggested-code-input"
+                data-wrap-lines={wrapLines || undefined}
                 rows={removingLines ? 1 : 4}
                 autoFocus={!coarsePointer}
                 spellCheck={false}
