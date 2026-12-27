@@ -144,6 +144,8 @@ export function buildThemeListenerScript(): string {
     if(!applied)return;
     for(var i=0;i<pairs.length;i++)root.style.removeProperty(pairs[i][1]);
     root.style.removeProperty("--muted");
+    root.style.removeProperty("--pn-mix");
+    root.style.removeProperty("--pn-lch");
     applied=false;
   }
   function applyOverrides(){
@@ -151,7 +153,11 @@ export function buildThemeListenerScript(): string {
     for(var i=0;i<pairs.length;i++){
       var val=tokens[pairs[i][0]];
       if(val)root.style.setProperty(pairs[i][1],val);
+      else root.style.removeProperty(pairs[i][1]);
     }
+    /* VS Code's greys are hex: Chrome drops their hue in the oklch mix Plannotator's own palette asks for. */
+    root.style.setProperty("--pn-mix","oklab");
+    root.style.setProperty("--pn-lch","initial");
     var bg=tokens["--vscode-editor-background"];
     if(bg){
       var muted=adjustBrightness(bg,ideIsLight(latest.themeKind)?-20:20);
