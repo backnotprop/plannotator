@@ -22,6 +22,7 @@ import type { QuestionAnswer, QuestionKind } from "./question-block";
 import type { InboxAnnotationRecord, InboxAttachment, InboxAttachmentKind, InboxInlineImage, InboxLiveSiteRef } from "./inbox-attachments";
 import type { InboxDeliverNowBy, InboxRowDelivery } from "./inbox-delivery";
 import type { InboxAgentMove, InboxAgentMoved, InboxCloudProvider } from "./inbox-cloud-accounts";
+import type { InboxSideNote } from "./inbox-side-notes";
 import type { InboxSwarmRecord, InboxThreadSwarm } from "./inbox-swarm-types";
 import type { InboxCard } from "./inbox-cards";
 import type { InboxCloudWake } from "./inbox-cloud";
@@ -800,6 +801,8 @@ export interface InboxMessage {
   approvals?: Record<string, InboxApprovalLinks> | null;
   /** On a root: each finished move of one of the thread's agents to boat or back (`InboxAgentMove`). Additive. */
   moves?: InboxAgentMove[] | null;
+  /** On a root, in the window's read only: the "You should know" notes Claude Code showed the person (`InboxSideNote`). Additive. */
+  side_notes?: InboxSideNote[] | null;
   /** The sender's idempotency key, when one was given. */
   idempotency_key: string | null;
   /**
@@ -4909,6 +4912,8 @@ export interface InboxReplyQuote {
   of: string;
   /** The words selected in it, as shown on screen. Absent: the message as a whole. */
   words?: string;
+  /** The side note quoted instead (`InboxSideNote.id`); `of` is then the message its line stands after. Additive. */
+  note?: string;
 }
 
 /** How many sessions a reply draft names as its recipients: the one it answers and as many tags as a reply takes (any number). */

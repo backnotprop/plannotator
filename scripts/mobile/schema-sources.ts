@@ -61,6 +61,7 @@ export const SCHEMA_SOURCES = [
   'packages/core/inbox-sent-from.ts',
   'packages/core/inbox-ship-words.ts',
   'packages/core/inbox-ship.ts',
+  'packages/core/inbox-side-notes.ts',
   'packages/core/inbox-snooze.ts',
   'packages/core/inbox-steps.ts',
   'packages/core/inbox-super-types.ts',

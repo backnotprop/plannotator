@@ -235,7 +235,9 @@ import {
   INBOX_BRIDGE_WORDS_EVENT,
   INBOX_BRIDGE_MESSAGE_EVENT,
   INBOX_MESSAGES_WANTED_FIELD,
+  INBOX_BRIDGE_SIDE_NOTE_EVENT,
   INBOX_BRIDGE_SUBAGENTS_EVENT,
+  INBOX_SIDE_NOTES_WANTED_FIELD,
   INBOX_SUBAGENTS_DO_FIELD,
   INBOX_SUBAGENTS_SEEN_FIELD,
   INBOX_SUBAGENTS_WANTED_FIELD,
@@ -426,6 +428,7 @@ import { inboxCloudFactsChecked } from "@plannotator/shared/inbox/cloud-facts";
 import { createCloudFacts } from "./inbox-cloud-facts";
 import { createCoordinatorOutside } from "./inbox-coordinator-outside";
 import { createInboxSubagents } from "./inbox-subagents";
+import { takeSideNote } from "./inbox-side-notes";
 import { createSubagentEnds } from "./inbox-subagent-ends";
 import { readSubagentWork } from "./inbox-subagent-work";
 import { createStepWatches, stepWatchLaunches } from "./inbox-machine-run-steps";
@@ -6679,6 +6682,7 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
       const stepsWanted = () => (stepsLaunched || (stepsSent && outsideSteps.answer(session, body.started_at ?? null)) ? { [INBOX_STEPS_WANTED_FIELD]: true } : {});
       if (bridgeHost(body) === "claude-code") subagents.polled(session, body[INBOX_SUBAGENTS_DO_FIELD] === true);
       // Their list from every Claude Code session; `subagents_wanted` (the switch) also tells each subagent of the Inbox.
+      const sideNotesAsked = bridgeHost(body) === "claude-code" ? { [INBOX_SIDE_NOTES_WANTED_FIELD]: true } : {};
       const subagentsAsked = bridgeHost(body) === "claude-code" ? { [INBOX_SUBAGENTS_SEEN_FIELD]: subagentsWanted, ...(subagentsOn() ? { [INBOX_SUBAGENTS_WANTED_FIELD]: subagentsWanted } : {}) } : {};
       const firstAsked = INBOX_SUBAGENTS_SEEN_FIELD in subagentsAsked && subagentsToldTo.get(session) !== (body.started_at ?? null);
       if (firstAsked) {
@@ -6701,7 +6705,7 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
       }
       if (handed.length > 0 || reload.first || waitMs === 0 || ask.waits(session) || firstAsked || stepsDue || INBOX_SUBAGENTS_DO_FIELD in ordered) {
         answered();
-        return json({ commands: handed, ...askWaits(), ...reload.answer, ...stepsWanted(), ...subagentsAsked, ...messagesAsked, ...ordered });
+        return json({ commands: handed, ...askWaits(), ...reload.answer, ...stepsWanted(), ...subagentsAsked, ...sideNotesAsked, ...messagesAsked, ...ordered });
       }
       return new Promise<Response>((resolve) => {
         let done = false;
@@ -6723,7 +6727,7 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
           const list = commands();
           // A connection that went away reads nothing: a hold starts only on an answer that arrives.
           const reload = req.signal.aborted ? { answer: {}, holdMs: null } : reloadFor(list);
-          resolve(json({ commands: reload.holdMs === null ? list : [], ...askWaits(), ...reload.answer, ...stepsWanted(), ...subagentsAsked, ...messagesAsked, ...subagentOrders() }));
+          resolve(json({ commands: reload.holdMs === null ? list : [], ...askWaits(), ...reload.answer, ...stepsWanted(), ...subagentsAsked, ...sideNotesAsked, ...messagesAsked, ...subagentOrders() }));
         };
         const timer = setTimeout(finish, Math.min(waitMs, reload.holdMs ?? waitMs));
         const unsubscribe = store.subscribe((line) => {
@@ -6785,6 +6789,10 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
     if (body.type === INBOX_BRIDGE_SUBAGENTS_EVENT) {
       if (host === "claude-code") subagents.take(session, body);
       return json({ ok: true });
+    }
+    if (body.type === INBOX_BRIDGE_SIDE_NOTE_EVENT) {
+      const thread = host === "claude-code" ? takeSideNote(sideNoteDeps, { host, session }, body.note) : null;
+      return json({ ok: true, thread });
     }
     if (body.type === INBOX_BRIDGE_MESSAGE_EVENT) return json({ ok: true, kept: host === "claude-code" && coordinatorOutside.claudeMessage(session, body.text) });
     if (body.type === INBOX_BRIDGE_WORDS_EVENT) {
@@ -7784,6 +7792,18 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
     work: (threadId) => readSubagentWork(store, threadId),
     file: join(dataDir, "inbox", "subagents.json"),
   });
+  // Claude Code's "You should know" notes, each into the thread its session works for (inbox-side-notes.ts).
+  const sideNoteDeps: Parameters<typeof takeSideNote>[0] = {
+    turn: (session) => {
+      const state = live.runStateOf(session);
+      return state?.turnBegan != null ? { since: state.turnBegan, item: state.turnItem ?? null } : null;
+    },
+    lastWrote: (session) => store.lastWroteOf(session),
+    open: (session) => sharedSessions.open([session, ...live.continuesOf(session)]),
+    threads: (session) => store.sessionThreads((one) => one === session),
+    message: (id) => store.message(id),
+    add: (thread, note) => store.addSideNote(thread, note),
+  };
   // The ones that ended, for the coordinators (the switch), here and on linked computers (inbox-subagent-ends.ts).
   const subagentEnds = createSubagentEnds();
   subagents.onEnd((end) => {

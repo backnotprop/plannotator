@@ -16,6 +16,7 @@
 
 import { isPersonAuthor } from './inbox-author';
 import { cutAtWord, firstWords, replyWords } from './inbox-folding';
+import type { InboxSideNote } from './inbox-side-notes';
 import type { InboxReplyQuote } from './inbox-types';
 
 export type { InboxReplyQuote };
@@ -34,6 +35,9 @@ export const INBOX_REPLY_QUOTE_LEAD = {
   theirs: (name: string) => `${name}'s message`,
   /** Before the time. */
   from: 'from',
+  /** A side note's label and the time part, before `(after msg_…)`: the agent was never shown the note. */
+  note: (label: string, from: string) => `a "${label}" note${from}, which Claude Code showed to me and not to you`,
+  after: 'after',
 } as const;
 
 /** The most characters of selected words a quote carries (more is cut, with "…"). */
@@ -100,6 +104,17 @@ export function inboxReplyQuoteLead(input: { whose: InboxReplyQuoteWhose; id: st
 }
 
 /**
+ * The lead of a reply to a side note (`InboxSideNote`), which carries the whole note, since the agent has not seen it:
+ * `Replying to a "Heads up" note from 10:04 AM, which Claude Code showed to me and not to you (after msg_…):`.
+ */
+export function inboxSideNoteQuoteLead(note: Pick<InboxSideNote, 'label' | 'line' | 'explanation' | 'after'>, time?: string): string {
+  const L = INBOX_REPLY_QUOTE_LEAD;
+  const at = inboxReplyQuoteTime(time);
+  const text = [note.line, note.explanation].filter(Boolean).join('\n\n');
+  return `${L.opening} ${L.note(note.label, at ? ` ${L.from} ${at}` : '')} (${L.after} ${note.after}):\n${quoteLines(text)}`;
+}
+
+/**
  * What a whole message is quoted as: its first words as plain text (code fences, question blocks and markup left
  * out; a person's reply, its own words), about INBOX_REPLY_QUOTE_EXCERPT_MAX characters. '' when it has none.
  */
@@ -114,7 +129,10 @@ const LEAD_HEAD = (() => {
   const esc = (text: string) => text.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
   const theirs = esc(L.theirs('\u0000')).replace('\u0000', '[^\\n]{1,64}');
   const whose = `(?:${esc(L.yours)}|${esc(L.mine)}|${theirs})`;
-  return new RegExp(`^${esc(L.opening)} (?:${esc(L.selected)} )?${whose}(?: ${esc(L.from)} [^\\n]{1,${INBOX_REPLY_QUOTE_TIME_MAX}})?(?: · Goal [A-Za-z0-9_-]{1,64})? \\((msg_[A-Za-z0-9]+)\\)(?::\\n(?:>[^\\n]*(?:\\n|$))+|\\.(?:\\n|$))`);
+  const time = `(?: ${esc(L.from)} [^\\n]{1,${INBOX_REPLY_QUOTE_TIME_MAX}})?`;
+  const message = `(?:${esc(L.selected)} )?${whose}${time}(?: · Goal [A-Za-z0-9_-]{1,64})? \\(`;
+  const note = `${esc(L.note('\u0000', '\u0001')).replace('\u0000', '[^"\\n]{1,64}').replace('\u0001', time)} \\(${esc(L.after)} `;
+  return new RegExp(`^${esc(L.opening)} (?:${message}|${note})(msg_[A-Za-z0-9]+)\\)(?::\\n(?:>[^\\n]*(?:\\n|$))+|\\.(?:\\n|$))`);
 })();
 
 /**

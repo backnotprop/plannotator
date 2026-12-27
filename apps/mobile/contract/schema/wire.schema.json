@@ -6376,6 +6376,19 @@
             }
           ]
         },
+        "side_notes": {
+          "anyOf": [
+            {
+              "type": "array",
+              "items": {
+                "$ref": "#/$defs/InboxSideNote"
+              }
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
         "idempotency_key": {
           "anyOf": [
             {
@@ -8683,6 +8696,9 @@
         },
         "words": {
           "type": "string"
+        },
+        "note": {
+          "type": "string"
         }
       },
       "required": [
@@ -10141,6 +10157,68 @@
       ],
       "additionalProperties": true,
       "x-source": "packages/core/inbox-types.ts"
+    },
+    "InboxSideNote": {
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string"
+        },
+        "seq": {
+          "type": "integer"
+        },
+        "at": {
+          "type": "string"
+        },
+        "after": {
+          "type": "string"
+        },
+        "host": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "session": {
+          "type": "string"
+        },
+        "name": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "label": {
+          "type": "string"
+        },
+        "line": {
+          "type": "string"
+        },
+        "explanation": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "id",
+        "seq",
+        "at",
+        "after",
+        "host",
+        "session",
+        "label",
+        "line",
+        "explanation"
+      ],
+      "additionalProperties": true,
+      "x-source": "packages/core/inbox-side-notes.ts"
     },
     "InboxSkillReaction": {
       "type": "object",

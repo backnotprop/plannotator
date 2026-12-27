@@ -109,11 +109,12 @@ function recipientList(value: unknown): string[] | null {
   return [...(value as string[])];
 }
 
-/** A reply's quote as a draft keeps it (`{ of, words? }`), or null when it is not one. */
+/** A reply's quote as a draft keeps it (`{ of, words? }`, or a side note's `{ of, note }`), or null when it is not one. */
 export function replyQuote(value: unknown): InboxReplyQuote | null {
   if (!value || typeof value !== "object" || Array.isArray(value)) return null;
-  const { of, words } = value as Record<string, unknown>;
+  const { of, words, note } = value as Record<string, unknown>;
   if (!isInboxId("msg", of)) return null;
+  if (typeof note === "string" && note !== "" && note.length <= 200) return { of, note };
   if (words !== undefined && (typeof words !== "string" || words.trim() === "" || words.length > INBOX_MESSAGE_COMMENT_QUOTE_MAX)) return null;
   return { of, ...(typeof words === "string" ? { words } : {}) };
 }

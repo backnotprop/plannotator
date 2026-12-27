@@ -60,7 +60,7 @@ import { composeInboxAnsweredReopenedBody, composeInboxNotMarkedBody, normalizeI
 import { inboxFileQuestionTwin } from "@plannotator/core/inbox-file-question-twin";
 import { inboxTwinChoicesRefusal } from "@plannotator/core/inbox-choice-twins";
 import type { InboxReviewAnchor, InboxReviewBatch, InboxReviewLive } from "@plannotator/core/review-threads";
-import { inboxRowPreviewParts, inboxRowPreviewWords } from "@plannotator/core/inbox-folding";
+import { inboxRowPreviewParts, inboxRowPreviewWords, inboxSideNotePreview, inboxSideNotesAfter, inboxSideNoteSeq, type InboxSideNote } from "@plannotator/core/inbox-folding";
 import { inboxLastSent, isInboxPersonSend, type InboxRowLastSent } from "@plannotator/core/inbox-last-sent";
 import { isCoordinatorPersonWords, type CoordinatorAnsweredBy } from "./coordinator-asks";
 import {
@@ -183,7 +183,7 @@ import { planSkillReaction } from "./skill-reaction";
 import { planGridNudge } from "./grid-nudge-mark";
 import { laterActed, personActOfAnnotation, personActOfMessage, personActOfMessageLine, personActOfQuestion } from "./acted";
 import { isNewThreadFromMessageAsk } from "@plannotator/core/inbox-reply-quote";
-import { inboxReplyQuoteExcerpt, inboxReplyQuoteLead, inboxReplyQuoteTime, type InboxReplyQuote, type InboxReplyQuoteWhose } from "@plannotator/core/inbox-reply-quote";
+import { inboxReplyQuoteExcerpt, inboxReplyQuoteLead, inboxSideNoteQuoteLead, inboxReplyQuoteTime, type InboxReplyQuote, type InboxReplyQuoteWhose } from "@plannotator/core/inbox-reply-quote";
 import { agentWhenTime } from "@plannotator/core/inbox-format";
 import { parseQuestionAnswer, QUESTION_ANSWER_FIELDS, type QuestionAnswer, type QuestionAnswerField } from "@plannotator/core/question-block";
 import { answerFilesForAgent, answerFilesPending, answerFileUploads, sentAnswerFiles, withAnswerFiles } from "./answer-files";
@@ -4316,8 +4316,9 @@ export class InboxStore {
   private wire(message: InboxStoredMessage): InboxMessageWire {
     const questions = this.questionsOf(message.id);
     // A subject is served as shown (displayInboxSubject), never as stored.
-    // The person's own words are the window's (`windowThread` adds them back): an agent reads the body.
-    const { own_words: _ownWords, ...wired } = withoutInboxStoreOnlyFields(message);
+    // The person's own words are the window's (`windowThread` adds them back): an agent reads the body. Side notes too:
+    // Claude Code showed them to the person, never to the agent.
+    const { own_words: _ownWords, side_notes: _sideNotes, ...wired } = withoutInboxStoreOnlyFields(message);
     const shown = message.subject ? { ...wired, subject: displayInboxSubject(message.subject) } : { ...wired };
     if (message.moved_to) shown.moved_to = this.movedToShown(message.moved_to);
     return questions.length > 0 ? { ...shown, questions } : shown;
@@ -4694,6 +4695,7 @@ export class InboxStore {
           ...(isPersonAuthor(message.author) ? { sent_annotations: carried.get(message.id) ?? 0 } : {}),
           // The person's own words as typed, when the store kept them apart (`sendReply`): the window draws them as they are.
           ...(isPersonAuthor(message.author) && typeof this.messages.get(message.id)?.own_words === "string" ? { own_words: this.messages.get(message.id)!.own_words } : {}),
+          ...(message.id === threadId && this.messages.get(threadId)?.side_notes?.length ? { side_notes: this.messages.get(threadId)!.side_notes } : {}),
           // When the 👍 reached the agent: its note delivered as a turn, or an agent read it.
           ...(message.ack ? { ack: { ...message.ack, delivered_at: this.ackDeliveredAt(message.ack), ...this.ackNoteWire(message.ack) } } : {}),
         };
@@ -4759,7 +4761,8 @@ export class InboxStore {
       subject: this.threadSubject(threadId),
       author: root.author,
       created_at: root.created_at,
-      last_at: last.created_at,
+      // A side note moves the row as news does, and is nobody's last word (inbox-side-notes.ts).
+      last_at: (root.side_notes ?? []).reduce((at, note) => (note.at > at ? note.at : at), last.created_at),
       last_author: last.author.kind,
       message_count: messages.length,
       resolved_at: root.resolved_at,
@@ -4947,7 +4950,7 @@ export class InboxStore {
       }
     }
     const seenSeq = Math.max(root.person_seen_seq ?? 0, lastPersonSeq);
-    const unseen = messages.filter((m) => m.author.kind === "agent" && seqOf(m) > seenSeq && !m.alert_held_until).length;
+    const unseen = messages.filter((m) => m.author.kind === "agent" && seqOf(m) > seenSeq && !m.alert_held_until).length + inboxSideNotesAfter(root, seenSeq).length;
     // A reply that tags agents is read for each recipient by its own delivery:
     // it stays Sent until every session a connection wakes has it (an agent
     // that only reads the Inbox never holds it there).
@@ -5196,6 +5199,9 @@ export class InboxStore {
       const message = messages[i]!;
       if (unreadAfter !== null ? message.author.kind === "agent" && (this.messageSeq.get(message.id) ?? 0) > unreadAfter : !isInboxNote(message)) latest = message;
     }
+    // A side note newer than what else is new: its label and headline.
+    const note = unreadAfter === null ? undefined : inboxSideNotesAfter(root, Math.max(unreadAfter, latest ? (this.messageSeq.get(latest.id) ?? 0) : 0)).at(-1);
+    if (note) return { latest_preview: inboxSideNotePreview(note) };
     if (!latest || (latest === root && !root.thread_name?.trim())) return { latest_preview: null };
     if (isPersonAuthor(latest.author)) {
       const kept = this.previewLines.get(latest);
@@ -5838,6 +5844,8 @@ export class InboxStore {
       if ((message.set_aside || isUnlistedNote(message) || isInboxUndrawnNote(message)) && isPersonAuthor(message.author)) continue;
       if ((this.messageSeq.get(message.id) ?? 0) > readSeq) return null;
     }
+    // A side note not looked at yet is news the Mark read did not cover. Once seen it asked nothing, so the Mark read stands again.
+    if (inboxSideNoteSeq(root) > Math.max(readSeq, root.person_seen_seq ?? 0)) return null;
     return root.person_read_at ?? null;
   }
 
@@ -5874,7 +5882,7 @@ export class InboxStore {
         // An action item the person marked (in their reply draft, or its Undo window running) is theirs: Mark read leaves it.
         return state === "open" || (state === "picked" && r.kind !== "action");
       });
-      let latestAgent = 0;
+      let latestAgent = inboxSideNoteSeq(root);
       for (const m of members) if (m.author.kind === "agent") latestAgent = Math.max(latestAgent, this.messageSeq.get(m.id) ?? 0);
       if (this.readAt(root, members) === null || waiting.length > 0) {
         const at = this.stamp();
@@ -6075,7 +6083,7 @@ export class InboxStore {
     };
     const members = this.threadMessages(threadId);
     // Nothing since in the thread but what Mark unread wrote: the read it ended would hold again as it was.
-    const changed = members.some((m) => (this.messageSeq.get(m.id) ?? 0) > (undo?.after_seq ?? 0));
+    const changed = Math.max(inboxSideNoteSeq(root), ...members.map((m) => this.messageSeq.get(m.id) ?? 0)) > (undo?.after_seq ?? 0);
     if (!undo || root.resolved_at !== null || root.person_read_seq != null || changed) return { thread: row(), wrote: false };
     const at = this.stamp();
     this.appendMessage(
@@ -6101,7 +6109,7 @@ export class InboxStore {
     if (!root || root.thread_id !== threadId) throw new InboxError("thread_not_found", `No thread ${threadId}.`);
     if (root.resolved_at !== null) throw new InboxError("thread_resolved", "This thread is archived; unarchive it first.");
     const members = this.threadMessages(threadId);
-    let latestAgent = 0;
+    let latestAgent = inboxSideNoteSeq(root);
     let lastPerson = 0;
     for (const message of members) {
       const seq = this.messageSeq.get(message.id) ?? 0;
@@ -7178,6 +7186,19 @@ export class InboxStore {
     return entry;
   }
 
+  /** A note Claude Code showed the person beside a session's work (inbox-side-notes.ts): its line in the thread, once. */
+  addSideNote(threadId: string, note: Omit<InboxSideNote, "seq" | "at" | "after">): InboxSideNote {
+    const root = this.messages.get(threadId);
+    if (!root || root.thread_id !== root.id) throw new InboxError("thread_not_found", `No thread ${threadId}.`);
+    const kept = root.side_notes?.find((one) => one.id === note.id);
+    if (kept) return kept;
+    const at = this.stamp();
+    // Its seq is its own root line's, so a look at the messages before it does not cover it.
+    const entry: InboxSideNote = { ...note, seq: this.seq + 1, at, after: this.threadMessages(threadId).at(-1)!.id };
+    this.appendMessage({ ...root, side_notes: [...(root.side_notes ?? []), entry] }, at);
+    return entry;
+  }
+
   /** Undo of a Remove: the session's latest removal goes, so the thread is as it was before the press. */
   undoRemoveFromThread(threadId: string, session: string): InboxMessage {
     const root = this.messages.get(threadId);
@@ -7552,7 +7573,7 @@ export class InboxStore {
     // reply (never the Inbox's notes). Only an agent message after both is
     // new, so only then is a write due.
     let seen = root.person_seen_seq ?? 0;
-    let latestAgent = 0;
+    let latestAgent = inboxSideNoteSeq(root, throughSeq);
     for (const id of this.memberIds(threadId)) {
       const seq = this.messageSeq.get(id) ?? 0;
       const message = this.messages.get(id);
@@ -9578,15 +9599,20 @@ export class InboxStore {
    * of the person's (a quote rides their words only). Whose message it is, as the agent reading it is told: "your"
    * when the session the reply goes to wrote it, "my" for the person's own, else the other agent named by its host.
    */
-  private planQuote(message: InboxMessage, input: InboxReplyInput, words: string): { quote: { of: string; words?: string }; lead: string } | null {
+  private planQuote(message: InboxMessage, input: InboxReplyInput, words: string): { quote: InboxReplyQuote; lead: string } | null {
     const raw = input.quote;
     if (raw === undefined || raw === null) return null;
     if (typeof raw !== "object" || Array.isArray(raw)) throw new InboxError("validation_error", "quote: { of, words? }.", { field: "quote" });
-    const { of, words: selected, time } = raw as Record<string, unknown>;
+    const { of, words: selected, note: noteId, time } = raw as Record<string, unknown>;
     if (typeof of !== "string" || !isInboxId("msg", of)) throw new InboxError("validation_error", "quote.of: a message id.", { field: "quote.of" });
     const target = this.messages.get(of);
     if (!target || target.thread_id !== message.thread_id || isUnlistedNote(target)) {
       throw new InboxError("validation_error", "quote.of: a message of this thread.", { field: "quote.of" });
+    }
+    if (noteId !== undefined) {
+      const note = this.messages.get(message.thread_id)?.side_notes?.find((one) => one.id === noteId);
+      if (!note) throw new InboxError("validation_error", "quote.note: a side note of this thread.", { field: "quote.note" });
+      return words.trim() === "" ? null : { quote: { of: target.id, note: note.id }, lead: inboxSideNoteQuoteLead(note, inboxReplyQuoteTime(time) || agentWhenTime(note.at)) };
     }
     if (selected !== undefined && (typeof selected !== "string" || selected.trim() === "" || selected.length > INBOX_MESSAGE_COMMENT_QUOTE_MAX)) {
       throw new InboxError("validation_error", `quote.words: the words selected, at most ${INBOX_MESSAGE_COMMENT_QUOTE_MAX} characters.`, { field: "quote.words" });
@@ -13821,11 +13847,16 @@ export class InboxStore {
 
   /** The thread `session` last wrote in, or null: one look-up, for what asks often (inbox-subagents.ts). */
   lastThreadOf(session: string): string | null {
+    return this.lastWroteOf(session)?.thread_id ?? null;
+  }
+
+  /** The message `session` (or a subagent of it) wrote last, or null: one look-up. */
+  lastWroteOf(session: string): InboxAgentHead | null {
     if (this.latestAgentMoved) {
       const message = this.messages.get(this.latestAgentIds.get(session) ?? "");
-      return message?.author.kind === "agent" && message.author.session === session ? message.thread_id : null;
+      return message?.author.kind === "agent" && message.author.session === session ? agentHead(message) : null;
     }
-    return this.latestAgentHeads.get(session)?.thread_id ?? null;
+    return this.latestAgentHeads.get(session) ?? null;
   }
 
   /** The thread each agent session last wrote in (any project): compose's "Last: <subject>". */

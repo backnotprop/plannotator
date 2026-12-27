@@ -2542,6 +2542,23 @@ export function parseInboxMessagesWanted(text: string): boolean {
   }
 }
 
+/**
+ * On every poll answer to a Claude Code session: tell the "You should know" notes Claude Code shows the person beside
+ * its work. Older peers never meet it.
+ */
+export const INBOX_SIDE_NOTES_WANTED_FIELD = 'side_notes_wanted'
+
+/** The bridge event: `{ type: 'side_note', note: { id, label, line, explanation } }`; the same `id` told again is one note. */
+export const INBOX_BRIDGE_SIDE_NOTE_EVENT = 'side_note'
+
+export function parseInboxSideNotesWanted(text: string): boolean {
+  try {
+    return (JSON.parse(text) as Record<string, unknown>)[INBOX_SIDE_NOTES_WANTED_FIELD] === true
+  } catch {
+    return false
+  }
+}
+
 export const INBOX_BRIDGE_STEPS_EVENT = 'steps'
 
 /** The bridge event: `{ type: 'into_turn', id, pid }`, the message is in the running turn of process `pid` and the agent reads it with its next request (`delivered` then). */

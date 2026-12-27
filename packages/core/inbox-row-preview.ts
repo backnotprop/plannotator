@@ -66,6 +66,9 @@ export function inboxRowPreview(input: InboxRowPreviewInput): string | null {
   return inboxRowPreviewParts(input).latest_preview ?? null;
 }
 
+/** The line of a side note the person has not seen (inbox-side-notes.ts): "Heads up · <headline>". */
+export const inboxSideNotePreview = (note: { label: string; line: string }): string => cutAtWord(`${note.label} · ${note.line}`, INBOX_ROW_PREVIEW_MAX);
+
 /** Keep the boundary between code and the Inbox's words, even when the command itself contains “· +N lines”. */
 export function inboxRowPreviewParts(input: InboxRowPreviewInput): Pick<InboxListRow, 'latest_preview' | 'latest_command'> {
   const { message } = input;
