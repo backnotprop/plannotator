@@ -58,8 +58,8 @@ let held: InboxAnnotationRecord[] = [];
 let replies: { annotation_ids?: string[] }[] = [];
 /** Set: each comment save waits here (the server already holds it) until the test lets its answer through. */
 let gate: { answer: () => void; refuse: () => void }[] | null = null;
-/** Set: a comment with these words is refused, each time, with this reason. */
-let refusal: { words: string; why: string } | null = null;
+/** Set: a comment with these words is refused, each time, with this reason, after `ms`. */
+let refusal: { words: string; why: string; code?: string; status?: number; ms?: number } | null = null;
 
 beforeEach(() => {
   if (!hasDom) return;
@@ -87,7 +87,11 @@ beforeEach(() => {
         removed_at: null,
         sent_reply_id: null,
       };
-      if (refusal && annotation.text === refusal.words) return Response.json({ error: refusal.why, code: 'validation_error' }, { status: 422 });
+      if (refusal && annotation.text === refusal.words) {
+        const { why, code = 'validation_error', status = 422, ms = 0 } = refusal;
+        if (ms) await new Promise((resolve) => setTimeout(resolve, ms));
+        return Response.json({ error: why, code }, { status });
+      }
       const waiting = gate;
       if (waiting) {
         const taken = await new Promise<boolean>((resolve) => waiting.push({ answer: () => resolve(true), refuse: () => resolve(false) }));
@@ -236,6 +240,8 @@ test.skipIf(!hasDom)('a comment the server did not take stops the Send: no reply
   expect(el.querySelector('.ib-error[role="alert"]')).not.toBeNull();
 });
 
+const sendKey = (on: Element) =>
+  act(async () => void on.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', metaKey: /Mac/.test(navigator.platform), ctrlKey: !/Mac/.test(navigator.platform), bubbles: true, cancelable: true })));
 const errorLine = (el: HTMLElement) => el.querySelector('.ib-error[role="alert"]')?.textContent ?? null;
 const listRow = (words: string) => [...document.querySelectorAll<HTMLElement>('[data-comments-list] [data-annotation-row]')].find((row) => row.textContent?.includes(words)) ?? null;
 
@@ -265,7 +271,60 @@ test.skipIf(!hasDom)('a Send stopped by a refused comment opens the list at that
   // The list opened under the person's hands and has focus: the key that sends still does.
   const list = document.querySelector<HTMLElement>('[data-comments-list]')!;
   expect(list.contains(document.activeElement)).toBe(true);
-  await act(async () => void document.activeElement!.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', metaKey: /Mac/.test(navigator.platform), ctrlKey: !/Mac/.test(navigator.platform), bubbles: true, cancelable: true })));
+  await sendKey(document.activeElement!);
   await until(() => replies.length === 1, 'the reply');
   expect([...(replies[0]!.annotation_ids ?? [])].sort()).toEqual(held.map((r) => r.id).sort());
+});
+
+test.skipIf(!hasDom)('a refusal says why again when Try again is refused too, a full disk included', async () => {
+  const el = await render();
+  await until(() => messageBody()?.textContent?.includes('eight seconds') === true, 'the message');
+  refusal = { words: 'See the crash report.', why: 'The disk is full. Free some space and try again.', code: 'upload_no_space', status: 507 };
+  await commentOn('gives up', refusal.words);
+  await press(el);
+  await until(() => listRow(refusal!.words) !== null, 'the list of comments');
+  expect(listRow(refusal.words)!.textContent).toContain(refusal.why);
+  expect(errorLine(el)).toContain(refusal.why);
+
+  await act(async () => listRow(refusal!.words)!.querySelector<HTMLElement>('[data-comment-try-again]')!.click());
+  await until(() => listRow(refusal!.words)?.textContent?.includes(refusal!.why) === true, 'the second refusal');
+  await settle(20);
+  expect(errorLine(el)).toContain(refusal.why);
+});
+
+test.skipIf(!hasDom)('a Send that stops while the person types somewhere else leaves the focus there', async () => {
+  const el = await render();
+  await until(() => messageBody()?.textContent?.includes('eight seconds') === true, 'the message');
+  refusal = { words: 'See the crash report.', why: 'That is more than this computer takes.', ms: 100 };
+  await commentOn('gives up', refusal.words);
+  await settle(150);
+  await press(el);
+  const elsewhere = document.createElement('textarea');
+  messageBody().appendChild(elsewhere);
+  elsewhere.focus();
+  await until(() => listRow(refusal!.words) !== null, 'the list of comments');
+  await settle(20);
+  expect(document.activeElement === elsewhere).toBe(true);
+});
+
+test.skipIf(!hasDom)('Mod+Enter with a comment being edited in the list saves the edit, never sends the words before it', async () => {
+  const el = await render();
+  await until(() => messageBody()?.textContent?.includes('eight seconds') === true, 'the message');
+  await commentOn('gives up', 'Old words.');
+  await until(() => held.length === 1, 'the comment saved');
+  await act(async () => el.querySelector<HTMLElement>('[data-comments-link]')!.click());
+  const button = (name: string) => [...document.querySelectorAll<HTMLButtonElement>('[data-comments-list] button')].find((b) => b.textContent === name)!;
+  await act(async () => button('Edit').click());
+  const field = document.querySelector<HTMLTextAreaElement>('[data-comments-list] textarea')!;
+  await act(async () => {
+    Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value')!.set!.call(field, 'New words.');
+    field.dispatchEvent(new Event('input', { bubbles: true }));
+  });
+  button('Cancel').focus();
+  await sendKey(document.activeElement!);
+  await until(() => held[0]?.annotation.text === 'New words.' && document.querySelector('[data-comments-list] textarea') === null, 'the edit saved');
+  expect(replies).toHaveLength(0);
+  await sendKey(document.activeElement!);
+  await until(() => replies.length === 1, 'the reply');
+  expect(JSON.stringify(replies[0])).toContain('New words.');
 });

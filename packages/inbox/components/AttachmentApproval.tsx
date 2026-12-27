@@ -24,7 +24,7 @@ import { commentPictureUploads } from '../commentPictureFiles';
 import { shownThreadFiles, threadFilesStale } from '../data/queries/files';
 import { failedCommentWrite, watchCommentWrites, withCommentWrites } from '../commentSaves';
 import { heldCommentsVersion, onHeldCommentsChange } from '../heldComments';
-import { boxedOf, NOT_SAVED, notSavedWords, ownWrites, removeUnsaved, saveFirst, takeFromBoxes, withUnsaved, type CommentPlace, type ShownComment } from '../unsavedComments';
+import { boxedOf, NOT_SAVED, notSavedWithWhy, ownWrites, removeUnsaved, saveFirst, takeFromBoxes, withUnsaved, type CommentPlace, type ShownComment } from '../unsavedComments';
 import { Icon } from '../icons';
 import { linkedMachineFacts, machineOf } from '../inboxUrl';
 import { outboxLine, outboxPending } from '../machines';
@@ -142,7 +142,7 @@ export function AttachmentApproval({ files, onOpenNewer, waitedBefore = false, t
           if (failed) return setError(failed.remove ? 'The comment was not removed.' : NOT_SAVED);
           const ofFile = (all: readonly ShownComment[]) => approvalComments(all, attachment);
           const blocked = await saveFirst(thread, ofFile);
-          if (blocked) return setError(notSavedWords(blocked));
+          if (blocked) return setError(notSavedWithWhy(blocked));
           // One held for the linked computer is named too: the outbox sends it first, and the verdict only if it lands.
           carried = ofFile(withUnsaved(thread, withCommentWrites(shownThreadFiles(thread)?.annotations ?? records, ended, thread)));
         }

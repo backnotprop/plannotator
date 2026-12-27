@@ -11,7 +11,7 @@ import { isQuestionAnswerEmpty, type QuestionAnswer } from '@plannotator/core/qu
 import type { InboxQuestion } from '@plannotator/core/inbox-types';
 import { InboxApiError, inboxApi } from '../api';
 import { failedCommentWrite, noteLeftBehind, watchCommentWrites } from '../commentSaves';
-import { notSavedWords, ownWrites, saveFirst, unsavedOf, waitingWords, type ShownComment } from '../unsavedComments';
+import { notSavedWithWhy, ownWrites, saveFirst, unsavedOf, waitingWords, type ShownComment } from '../unsavedComments';
 import { useInboxQueryClient } from '../data/client';
 import { keepSavedQuestions, skipCloses, unskipAnswer, usePickSave } from '../data/actions/picks';
 import { rereadThreadFiles } from '../data/queries/files';
@@ -224,7 +224,7 @@ export function usePassedUpAnswers(items: readonly PassedUpItem[]): PassedUpAnsw
         const thread = heldThread(client, threadId)?.thread ?? null;
         const files = (thread?.messages ?? []).flatMap((m) => [...(m.attachments ?? []), ...(m.inline_images ?? [])].map((file) => file.id));
         const blocked = await savedFirst;
-        if (blocked) return { left: true, line: notSavedWords(blocked) };
+        if (blocked) return { left: true, line: notSavedWithWhy(blocked) };
         const writes = await comments.settled();
         if (failedCommentWrite(ownWrites(writes, threadId), new Set([messageId, threadId, ...files]))) return { left: true };
         const carried = await carriedComments(thread, messageId, [key], writes);

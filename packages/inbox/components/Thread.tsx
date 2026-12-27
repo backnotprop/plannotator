@@ -2088,14 +2088,14 @@ export function ThreadPane({ coordinatorChat = false, showSubagents, fileHost, f
           // a question's field or choice, an action row, a file beside it. The one place this is decided; the reply
           // box's (and compose's) own keydown prevents the default first, so it never doubles here. Not typing-guarded:
           // Mod+Enter is no character, so a field is where it is most needed. A menu, dialog or popover layer keeps its
-          // keys (not the list of comments, which a stopped Send opens: the next one goes from it), a link keeps ⌘Enter
+          // keys (not this thread's list of comments, which a stopped Send opens: the next one goes from it), a link keeps ⌘Enter
           // (open in a tab), a held key sends once (and `send` ignores a second). Never while
           // something covers the thread (a file in full screen, a guide, Artifacts): its Send is not on screen.
           if (event.defaultPrevented || event.repeat || event.isComposing || event.keyCode === 229 || paneCovered) return false;
           // The open-items list is up (focus may not have reached its first row yet): its keys are the menu's.
           if (reaskRef.current?.getAttribute('aria-expanded') === 'true') return false;
           const target = keyTarget(event);
-          if (target && ((inOverlay(target) && !target.closest('[data-comments-list]')) || target.closest('[role="menu"], [role="listbox"], iframe, a[href]'))) return false;
+          if (target && ((inOverlay(target) && !target.closest('.ib-pfoot [data-comments-list]')) || target.closest('[role="menu"], [role="listbox"], iframe, a[href]'))) return false;
           const origin = keyOrigin(event);
           if ((origin !== 'thread' && origin !== 'row' && origin !== 'file') || modalOpen()) return false;
           const button = sendRef.current;
@@ -3140,7 +3140,8 @@ export function ThreadPane({ coordinatorChat = false, showSubagents, fileHost, f
       // `records` is the list as this Send was pressed: a comment whose save had not answered yet is not in it. Every
       // comment write on its way is answered first and the reply names what the server holds. One that failed stops
       // the Send, so the reply never goes without a comment the person made (or with one they removed).
-      if (await savedFirst) return stopAtComment(sendThread, options.stayFull === true);
+      const stopsAt = await savedFirst;
+      if (stopsAt) return stopAtComment(sendThread, stopsAt.id, options.stayFull === true);
       const writes = await commentWrites.settled(); // after `savedFirst`: a film's comment is written only once its frames are read
       const ours = new Set([current.thread_id, ...current.messages.map((m) => m.id), ...allFiles.map((a) => a.id), ...records.map((r) => r.id)]);
       const failed = failedCommentWrite(ownWrites(writes, current.thread_id), ours);

@@ -17,18 +17,18 @@ interface StopAtCommentInput {
   open: (id: string, card: boolean) => void;
 }
 
-/** What a stopped Send calls, with the thread it was for and whether full screen's card sent it. */
-export function useStopAtComment({ threadId, busy, records, setLine, open }: StopAtCommentInput): (thread: string, card: boolean) => void {
+/** What a stopped Send calls: the thread it was for, the comment it stopped at, and whether full screen's card sent it. */
+export function useStopAtComment({ threadId, busy, records, setLine, open }: StopAtCommentInput): (thread: string, comment: string, card: boolean) => void {
   const say = useNotSavedLine(records, setLine);
-  const [stopped, setStopped] = useState<{ thread: string; card: boolean } | null>(null);
+  const [stopped, setStopped] = useState<{ thread: string; comment: string; card: boolean } | null>(null);
   useEffect(() => {
     if (!stopped || busy) return;
     setStopped(null);
-    const at = stopped.thread === threadId ? records.find((record) => record.unsaved === 'failed') : undefined;
+    const at = stopped.thread === threadId ? records.find((record) => record.id === stopped.comment && record.unsaved === 'failed') : undefined;
     if (!at) return;
     say(at);
     open(at.id, stopped.card);
     // eslint-disable-next-line react-hooks/exhaustive-deps -- once per stopped Send, as it ends
   }, [stopped, busy]);
-  return (thread, card) => setStopped({ thread, card });
+  return (thread, comment, card) => setStopped({ thread, comment, card });
 }

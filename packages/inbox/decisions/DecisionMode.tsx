@@ -87,7 +87,7 @@ import {
 } from './model';
 import { EndScreen, agentLabel, chipSend } from './EndScreen';
 import { noteLeftBehind, watchCommentWrites } from '../commentSaves';
-import { notSavedWords, removedStillThere, saveFirst, unsavedOf, type ShownComment } from '../unsavedComments';
+import { notSavedWithWhy, removedStillThere, saveFirst, unsavedOf, type ShownComment } from '../unsavedComments';
 import { carriedComments, commentsWithQuestion, type CarriedComments } from '../coordinator/passedUpComments';
 import { SENT_SHOWN_MS, noteOpenOn, singleOf } from './singleDecision';
 import { skipCloses } from '../data/actions/picks';
@@ -635,8 +635,8 @@ export function DecisionMode(props: DecisionModeProps) {
           // The question it is on comes back, with the comment in its list.
           const on = targets.flatMap((target) => target.questions.map((q) => ({ id: `${target.message.id}/${q.key}`, has: commentsWithQuestion([blocked], thread, target.message.id, q.key).length > 0 }))).find((q) => q.has);
           if (on) setQueue((q) => (q.cache.has(on.id) ? { ...q, current: on.id } : q));
-          blockedWhy.current = notSavedWords(blocked);
-          setSend(key, { kind: 'failed', error: notSavedWords(blocked), why: notSavedWords(blocked) });
+          blockedWhy.current = notSavedWithWhy(blocked);
+          setSend(key, { kind: 'failed', error: notSavedWithWhy(blocked), why: notSavedWithWhy(blocked) });
           return 'failed';
         }
         // Those just saved are in the thread's count too.

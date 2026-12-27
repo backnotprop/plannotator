@@ -4,6 +4,7 @@ import { annotationOf, pictureMarks, recordQuote, recordTag } from '../attachmen
 import { plural } from '../format';
 import { saveAgain, saveAsNew, waitingWords, type ShownComment } from '../unsavedComments';
 import { Icon } from '../icons';
+import { isEditableTarget } from '../shortcuts/guards';
 import { useConfigValue } from '@plannotator/ui/config';
 import { isCommentSubmitKey, isImeCompositionKey } from '@plannotator/ui/utils/commentSubmitKey';
 
@@ -88,7 +89,10 @@ export function AnnotationsList({
   closeRef.current = onClose;
 
   // A dialog takes focus as it opens, without scrolling anything behind it (back at an edit, the edit has it already).
+  // Not from a field outside the reply: a Send that stops opens the list while the person may be typing there.
   useEffect(() => {
+    const field = document.activeElement;
+    if (at !== null && isEditableTarget(field) && !field!.closest('.ib-pfoot:not([data-next-reply]), [data-fcomp]')) return;
     if (!popRef.current?.contains(document.activeElement)) focusNoScroll(popRef.current);
   }, []);
 
@@ -198,10 +202,25 @@ export function AnnotationsList({
     }
   };
 
+  const saveEdit = () => {
+    const record = records.find((one) => one.id === editing?.id);
+    if (!editing || !record) return;
+    void run(async () => {
+      await onEdit(record, editing.text);
+      onEditing(null);
+    });
+  };
+
   return (
     <div
       ref={popRef}
       className="ib-annpop"
+      // With an edit open, the key that saves it does so from its buttons too: it never sends the words from before.
+      onKeyDown={(event) => {
+        if (!editing || event.defaultPrevented || !isCommentSubmitKey(event, false)) return;
+        event.preventDefault();
+        if (!busy) saveEdit();
+      }}
       role="dialog"
       tabIndex={-1}
       aria-label={plural(records.length, 'comment')}
@@ -281,10 +300,7 @@ export function AnnotationsList({
                   onKeyDown={(event) => {
                     if (isCommentSubmitKey(event, enterSavesComment)) {
                       event.preventDefault();
-                      void run(async () => {
-                        await onEdit(record, editing.text);
-                        onEditing(null);
-                      });
+                      saveEdit();
                     }
                   }}
                 />
@@ -300,12 +316,7 @@ export function AnnotationsList({
                     type="button"
                     className="ib-btn ib-sm ib-pri"
                     disabled={busy}
-                    onClick={() =>
-                      void run(async () => {
-                        await onEdit(record, editing.text);
-                        onEditing(null);
-                      })
-                    }
+                    onClick={saveEdit}
                   >
                     Save
                   </button>

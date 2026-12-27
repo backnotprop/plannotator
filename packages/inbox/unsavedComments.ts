@@ -39,7 +39,8 @@ export type ShownComment = InboxAnnotationRecord & {
 
 export const NOT_SAVED = 'The comment was not saved.';
 const REMOVE_AGAIN_MS = 5_000;
-const ALREADY_SENT = 'This comment was already sent.';
+export const ALREADY_SENT = 'This comment was already sent.';
+const CHANGED_SINCE = 'This comment was changed since.';
 
 const nameOf = (thread: string) => `thread:${thread}`;
 /** The writes this window waits on: one kept as `saving` without its write here was cut off by a reload. */
@@ -80,7 +81,7 @@ const isChanged = (cause: unknown) => (cause as { code?: unknown } | null | unde
 /** Nothing said about the comment itself: no answer, a failing server, or one restarted under the page (it refuses every write until the page follows). */
 const unanswered = (cause: unknown) => !(cause instanceof InboxApiError) || cause.status === 0 || cause.status >= 500 || cause.code === SERVER_SESSION_MISMATCH_CODE;
 const whyOf = (cause: unknown): string | undefined =>
-  cause instanceof InboxApiError && (!unanswered(cause) || cause.code === SERVER_SESSION_MISMATCH_CODE) ? cause.message : undefined;
+  cause instanceof InboxApiError && (!unanswered(cause) || cause.code === SERVER_SESSION_MISMATCH_CODE || cause.code === 'upload_no_space') ? cause.message : undefined;
 
 /** No answer at all: whether the comment landed is not known. */
 const cutOff = (cause: unknown, sending: string | undefined): Pick<CommentWay, 'cut' | 'sending'> =>
@@ -124,7 +125,7 @@ async function changedSince(one: Unsaved | undefined): Promise<'yes' | 'no' | 'u
 /** Changed elsewhere since: what is there stands. Words the person changed here stay, not saved, for them to decide. */
 function changedThere(one: Unsaved): void {
   if (one.way.gone || !one.way.edited) forget(one, false);
-  else keep(one, { state: 'failed', again: false, write: undefined, sending: undefined, cut: undefined, changed: true, why: undefined });
+  else keep(one, { state: 'failed', again: false, write: undefined, sending: undefined, cut: undefined, changed: true, why: CHANGED_SINCE });
   threadFilesStale.emit();
 }
 const wasSaving = (thread: string, id: string) => heldComments(nameOf(thread)).some((one) => one.key === id && one.way?.state === 'saving');
@@ -331,15 +332,19 @@ export function takeFromBoxes(place: CommentPlace): void {
   if (outbox) settleHeld(place.thread, outbox);
 }
 
-/** A place's own red line for a comment not saved: it goes once that comment is saved or removed. */
+/** A place's own red line for a comment not saved: it goes once that comment is saved or removed, and is back if the comment is refused again. */
 export function useNotSavedLine(records: readonly ShownComment[], setLine: Dispatch<SetStateAction<string | null>>): (kept: ShownComment) => void {
   const said = useRef<{ id: string; words: string } | null>(null);
-  const failed = records.some((record) => record.unsaved === 'failed' && record.id === said.current?.id);
+  const failed = records.find((record) => record.unsaved === 'failed' && record.id === said.current?.id);
+  const words = failed ? notSavedWithWhy(failed) : null;
   useEffect(() => {
-    if (!failed && said.current !== null) setLine((line) => (line === said.current?.words ? null : line));
-  }, [failed, setLine]);
+    if (said.current === null) return;
+    const before = said.current.words;
+    if (words !== null) said.current.words = words;
+    setLine((line) => (line === null || line === before ? words : line));
+  }, [words, setLine]);
   return (kept) => {
-    said.current = { id: kept.id, words: notSavedWords(kept) };
+    said.current = { id: kept.id, words: notSavedWithWhy(kept) };
     setLine(said.current.words);
   };
 }
@@ -427,7 +432,7 @@ export function notSavedLine(record: ShownComment): string {
   return on ? `The comment on “${on}” was not saved.` : NOT_SAVED;
 }
 /** With why: for the save that just failed, and the Send or verdict it stops. */
-export const notSavedWords = (record: ShownComment): string => [notSavedLine(record), record.why].filter(Boolean).join(' ');
+export const notSavedWithWhy = (record: ShownComment): string => [notSavedLine(record), record.why].filter(Boolean).join(' ');
 
 /**
  * The writes a Send judges by itself. A save this file made (`kept`), or one it made again after, is judged by

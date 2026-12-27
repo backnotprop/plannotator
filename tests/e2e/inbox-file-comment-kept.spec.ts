@@ -278,14 +278,14 @@ for (const where of ['its own computer', 'a linked computer'] as const) {
       await expect(pane(page).getByRole('alert').first()).toBeVisible();
       const verdict = page.locator('[data-approval-decision] [data-decision-primary]');
       await verdict.click();
-      await expect(page.locator('[data-approval-error]')).toHaveText('The comment was not saved.');
+      await expect(page.locator('[data-approval-error]')).toHaveText(/^The comment on “\S+” was not saved\.$/);
       await page.waitForTimeout(500);
       await expect(verdict).toBeVisible();
       // A reload keeps the comment, and still holds the verdict back.
       await page.reload();
       await drawn(page, name);
       await verdict.click();
-      await expect(page.locator('[data-approval-error]')).toHaveText('The comment was not saved.');
+      await expect(page.locator('[data-approval-error]')).toHaveText(/^The comment on “\S+” was not saved\.$/);
       if (process.env.PLANNOTATOR_FILE_COMMENT_SHOTS) await page.screenshot({ path: join(process.env.PLANNOTATOR_FILE_COMMENT_SHOTS, `${name}-held-back.png`) });
       await page.unroute(isSave);
       await verdict.click();
@@ -602,7 +602,7 @@ test('a phone: a verdict held back says so above the bar, and nothing in the bar
     const before = await places();
     await page.locator('[data-approval-primary]').click();
     const line = page.locator('[data-approval-error]');
-    await expect(line).toHaveText('The comment was not saved.');
+    await expect(line).toHaveText(/^The comment on “\S+” was not saved\.$/);
     expect.soft(await page.locator('.ib-fvchip').isVisible(), `${width} ${size}: the file's name is not over the line`).toBe(false);
     await expect(page.locator('[data-approval-primary]')).toBeEnabled();
     if (shots) await page.screenshot({ path: join(shots, `phone-${width}-${size}-${test.info().project.name}.png`) });

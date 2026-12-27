@@ -708,6 +708,10 @@ function landedBefore(existing: InboxAnnotationRecord | undefined, was: string |
   throw new InboxError("annotation_changed", "This comment was changed since.");
 }
 
+/** A comment's words, as long as the person wrote them. */
+const hasWords = (text: unknown): text is string => typeof text === "string" && text.trim() !== "";
+const noCommentWords = () => new InboxError("validation_error", "annotation.text: the words of the comment.", { field: "annotation.text" });
+
 /** An annotation as stored: without the exporter's `exportLocation`, which only the window sets, on its export copies. */
 function withoutExportLocation(annotation: Record<string, unknown>): Record<string, unknown> {
   if (!("exportLocation" in annotation)) return annotation;
@@ -10551,9 +10555,7 @@ export class InboxStore {
     }
     const text = fields.text;
     const images = this.commentPictures(fields.images);
-    if (!(images && (text === undefined || text === "")) && (typeof text !== "string" || text.trim() === "")) {
-      throw new InboxError("validation_error", "annotation.text: the words of the comment.", { field: "annotation.text" });
-    }
+    if (!(images && (text === undefined || text === "")) && !hasWords(text)) throw noCommentWords();
     const kept = guideCommentFields({ ...fields, images: undefined }, "general");
     if (this.closedByArchive(message)) throw new InboxError("thread_resolved", "This thread is resolved; reopen it to annotate.");
     const existing = this.annotations.get(id);
@@ -10625,9 +10627,7 @@ export class InboxStore {
     const text = fields.text;
     const noText = text === undefined || text === null || text === "";
     const pictured = Array.isArray(fields.images) && fields.images.length > 0;
-    if (!((deletion || pictured) && noText) && (typeof text !== "string" || text.trim() === "")) {
-      throw new InboxError("validation_error", "annotation.text: the words of the comment.", { field: "annotation.text" });
-    }
+    if (!((deletion || pictured) && noText) && !hasWords(text)) throw noCommentWords();
     // A comment on an element of a live html block in the message (the owner's pick "A · In place", 2026-11-20): the
     // anchor names the block (its place, its source, its lines), and the element is the page's own anchor.
     const htmlBlockAnchor = fields.htmlBlockAnchor === undefined ? undefined : parseHtmlBlockAnchor(fields.htmlBlockAnchor);
@@ -10725,9 +10725,7 @@ export class InboxStore {
     const text = fields.text;
     // A picture of the page alone (the browser panel's picture button) is a comment too.
     const pictureOnly = Array.isArray(fields.images) && fields.images.length > 0 && (text === undefined || text === "");
-    if (!pictureOnly && (typeof text !== "string" || text.trim() === "")) {
-      throw new InboxError("validation_error", "annotation.text: the words of the comment.", { field: "annotation.text" });
-    }
+    if (!pictureOnly && !hasWords(text)) throw noCommentWords();
     // What the page itself supplies (the words or element text, the element's context and anchor) is
     // capped, since it rides into the agent's feedback: a page cannot fill a reply or the store.
     const quoted = fields.originalText;
