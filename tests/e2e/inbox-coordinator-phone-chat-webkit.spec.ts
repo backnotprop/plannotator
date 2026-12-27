@@ -5,6 +5,7 @@
  * - Nothing in the chat makes it wider than the screen, so it never slides sideways; a wide table or code block scrolls
  *   in its own box. The same for a wide table in an ordinary thread.
  * - "Show 20 earlier" leaves the message under it where it was, in every frame drawn.
+ * - A thread full of code, on a phone and a computer: the code getting its colours moves nothing.
  * - Pictures that come slowly move nothing under a swing, and neither does a message that arrives.
  *
  * WebKit here has no real thumb: a slide is asked of the feed itself, so it fails on the cause and not only on what a thumb can do.
@@ -102,6 +103,37 @@ const open = async (browser: Browser, width: number, how: { scheme?: 'light' | '
 };
 
 const toEnd = (page: Page) => page.evaluate(() => { const b = document.querySelector<HTMLElement>('.ib-pbody')!; b.scrollTop = b.scrollHeight; });
+
+for (const wide of [false, true]) test(`a thread full of code, scrolled to its end as it opens (${wide ? 'computer' : 'phone'}): the code getting its colours leaves the view there`, async ({ browser }) => {
+  test.setTimeout(120_000);
+  const code = Array.from({ length: 14 }, (_, k) => `export async function step${k}(input: string, retries = ${k}): Promise<{ ok: boolean }> { return { ok: input.length > retries }; }`).join('\n');
+  const thread = await say(Array.from({ length: 6 }, (_, i) => `Part ${i}: the worker reads the event and writes the row.\n\n\`\`\`ts\n${code}\n\`\`\``).join('\n\n'), undefined, { agent_session: `ses_code_${wide}`, subject: 'The worker, step by step' });
+  let before = 0;
+  for (const k of [1, 2, 3, 4]) {
+    const { userAgent, deviceScaleFactor, isMobile, hasTouch } = devices['iPhone 15'];
+    const context = await browser.newContext(wide ? { viewport: { width: 1440, height: 900 } } : { userAgent, deviceScaleFactor, isMobile, hasTouch, viewport: { width: 390, height: 664 } });
+    try {
+      const page = await context.newPage();
+      await page.goto(`${url}#thread=${thread}`);
+      await expect(page.locator('.ib-pbody pre code').last()).toBeAttached({ timeout: 60_000 });
+      const seen = await page.evaluate(async () => {
+        const b = document.querySelector<HTMLElement>('.ib-pbody')!, code = [...b.querySelectorAll('pre code')].at(-1)!, end = () => b.scrollHeight - b.clientHeight;
+        const coloured = () => code.childElementCount > 0, frame = () => new Promise((done) => requestAnimationFrame(done)), until = performance.now() + 15_000;
+        b.dispatchEvent(new Event('touchstart', { bubbles: true }));
+        while (b.scrollTop < end() - 1 && performance.now() < until) { b.scrollTop += 300; await frame(); }
+        const plain = !coloured();
+        let off = 0, more = 20;
+        while (performance.now() < until && more > 0) { await frame(); off = Math.max(off, end() - b.scrollTop); if (coloured()) more -= 1; }
+        return { plain, coloured: coloured(), off: Math.round(off) };
+      });
+      console.log(`CODE ${wide ? 'computer' : 'phone'} ${k}: ${JSON.stringify(seen)}`);
+      expect(seen.coloured).toBe(true);
+      if (seen.plain) before += 1;
+      expect.soft(seen.off, `thrown back, time ${k}`).toBeLessThanOrEqual(2);
+    } finally { await context.close(); }
+  }
+  expect(before, 'was at the end before the colours came').toBeGreaterThan(0);
+});
 
 for (const width of [390, 430]) {
   test(`${width} px: nothing slides the chat sideways, and a wide table scrolls in its own box`, async ({ browser }) => {
