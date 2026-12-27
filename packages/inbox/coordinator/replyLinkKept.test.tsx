@@ -2,6 +2,7 @@ import { expect, test } from 'bun:test';
 import { act } from 'react';
 import { createRoot } from 'react-dom/client';
 import type { InboxMessageWire } from '@plannotator/core/inbox-types';
+import { expectFocusOn } from '../../../tests/helpers/focus';
 
 test.skipIf(typeof document === 'undefined')('a new reply: the link down to the newest reply is updated in place, so focus and the reader stay put', async () => {
   const { ReplyContext } = await import('./ReplyContext');
@@ -16,7 +17,7 @@ test.skipIf(typeof document === 'undefined')('a new reply: the link down to the 
     link.focus();
     await draw('one', 'two');
     expect(host.querySelector('[data-reply-link]')).toBe(link);
-    expect(document.activeElement).toBe(link);
+    expectFocusOn(link);
     expect(link.textContent).toContain('Words of two');
     act(() => link.click());
     expect(jumps).toEqual(['two']);
