@@ -1745,7 +1745,7 @@ CODEX_CONFIG_EOF
                 }
 
                 if (in_features && $0 ~ /^[[:space:]]*(codex_hooks|hooks)[[:space:]]*=/) {
-                    print "hooks = true"
+                    if (!saw_hook) print "hooks = true"
                     saw_hook = 1
                     next
                 }

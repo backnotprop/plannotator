@@ -287,6 +287,26 @@ describe("install.sh", () => {
     expect(script).toContain("Leaving Codex hook support unchanged");
   });
 
+  test("a Codex config with both hooks and codex_hooks keeps a single hooks key", () => {
+    // Two `hooks` keys are invalid TOML, and Codex then refuses to load its config.
+    const start = script.indexOf("enable_codex_hooks_config() {");
+    const fn = script.slice(start, script.indexOf("\n    }\n", start) + 7);
+    const dir = mkdtempSync(join(tmpdir(), "plannotator-codex-config-"));
+    try {
+      const config = join(dir, "config.toml");
+      for (const keys of ["hooks = true\ncodex_hooks = true", "codex_hooks = true\nhooks = true"]) {
+        writeFileSync(config, `[features]\n${keys}\njs_repl = false\n\n[tui]\nx = 1\n`);
+        const r = Bun.spawnSync(["bash", "-c", `${fn}\nenable_codex_hooks_config`], {
+          env: { PATH: "/usr/bin:/bin", TMPDIR: dir, CODEX_CONFIG: config },
+        });
+        expect(r.exitCode).toBe(0);
+        expect(readFileSync(config, "utf-8")).toBe("[features]\nhooks = true\njs_repl = false\n\n[tui]\nx = 1\n");
+      }
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
   test("does not treat a skills-only Codex home as configured", () => {
     expect(script).toContain("codex_home_has_user_config");
     expect(script).toContain("! -name skills");
