@@ -74,6 +74,7 @@
   --chart-5: oklch(0.645 0.246 16.439);
 
   --pn-mix: oklch;
+  --pn-lch: ;
 }
 
 .theme-simple.light {

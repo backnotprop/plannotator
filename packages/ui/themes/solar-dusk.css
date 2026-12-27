@@ -53,6 +53,7 @@
   --focus-highlight: oklch(0.70 0.20 200);
 
   --pn-mix: oklch;
+  --pn-lch: ;
 }
 
 .theme-solar-dusk.light {

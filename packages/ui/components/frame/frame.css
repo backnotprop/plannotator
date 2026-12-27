@@ -99,7 +99,7 @@
   :root {
     --frame-shadow-ink: oklab(from var(--background) calc(l * 0.2) calc(a * 0.5) calc(b * 0.5));
     --frame-card-ink: oklch(from var(--card) calc(0.5 - sign(l - 0.6) * 0.5) 0 none);
-    --frame-quiet-fg: color-mix(in oklab, var(--muted-foreground) 82%, var(--frame-card-ink));
+    --frame-quiet-fg: color-mix(in var(--pn-mix, oklab), var(--muted-foreground) 82%, var(--frame-card-ink));
   }
   .light {
     --frame-shadow-ink: var(--foreground);

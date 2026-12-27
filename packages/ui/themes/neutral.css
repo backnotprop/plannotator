@@ -33,6 +33,7 @@
   --code-bg: oklch(0.205 0.006 285.885);
 
   --pn-mix: oklch;
+  --pn-lch: ;
 }
 
 .theme-neutral.light {

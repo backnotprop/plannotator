@@ -311,13 +311,13 @@
     /* No hue (`none`): mixed into a colour, the ink moves its lightness and keeps its hue. */
     --ib-ink: oklch(from var(--ib-ground) calc(0.5 - sign(l - 0.6) * 0.5) 0 none);
     --ib-card-ink: oklch(from var(--card) calc(0.5 - sign(l - 0.6) * 0.5) 0 none);
-    --ib-side-fg-soft: color-mix(in oklab, var(--foreground) 88%, var(--ib-ink));
-    --ib-side-mfg-soft: color-mix(in oklab, var(--muted-foreground) 78%, var(--ib-ink));
-    --ib-quiet-fg-soft: color-mix(in oklab, var(--muted-foreground) 82%, var(--ib-card-ink));
-    --ib-raise-fg-soft: color-mix(in oklab, var(--foreground) 84%, var(--ib-card-ink));
-    --ib-raise-mfg-soft: color-mix(in oklab, var(--muted-foreground) 68%, var(--ib-card-ink));
-    --ib-raise-fg-keep: color-mix(in oklab, var(--foreground) 90%, var(--ib-card-ink));
-    --ib-raise-mfg-keep: color-mix(in oklab, var(--muted-foreground) 82%, var(--ib-card-ink));
+    --ib-side-fg-soft: color-mix(in var(--pn-mix-ink, var(--pn-mix, oklab)), var(--foreground) 88%, var(--ib-ink));
+    --ib-side-mfg-soft: color-mix(in var(--pn-mix, oklab), var(--muted-foreground) 78%, var(--ib-ink));
+    --ib-quiet-fg-soft: color-mix(in var(--pn-mix, oklab), var(--muted-foreground) 82%, var(--ib-card-ink));
+    --ib-raise-fg-soft: color-mix(in var(--pn-mix-ink, var(--pn-mix, oklab)), var(--foreground) 84%, var(--ib-card-ink));
+    --ib-raise-mfg-soft: color-mix(in var(--pn-mix, oklab), var(--muted-foreground) 68%, var(--ib-card-ink));
+    --ib-raise-fg-keep: color-mix(in var(--pn-mix-ink, var(--pn-mix, oklab)), var(--foreground) 90%, var(--ib-card-ink));
+    --ib-raise-mfg-keep: color-mix(in var(--pn-mix, oklab), var(--muted-foreground) 82%, var(--ib-card-ink));
     /* The badge's words step toward the card's ink rather than the text colour, so a palette's red or amber
        reads on its own tint. */
     --ib-badge-stop-fg-soft: color-mix(in oklab, var(--destructive) 50%, var(--ib-card-ink));
@@ -343,12 +343,14 @@
    keeping its own hue. */
 @supports (color: oklch(from red calc(0.5 - sign(l - 0.6) * 0.5) 0 h)) {
   .pn-inbox, .ib-lightscope {
-    --ib-ground-soft: var(--inbox-ground, color-mix(in var(--pn-mix, oklab), color-mix(in var(--pn-mix, oklab), var(--background) 82%, var(--ib-shadow-ink)) 35%, oklab(from var(--card) calc(l - 0.08) a b)));
-    --ib-raise: var(--inbox-raise, color-mix(in var(--pn-mix, oklab), color-mix(in var(--pn-mix, oklab), var(--muted) 40%, var(--card)) 35%, oklab(from var(--card) calc(l - sign(l - 0.6) * 0.055) a b)));
+    --ib-card-deep: var(--pn-lch) oklch(from var(--card) calc(l - 0.08) c h);
+    --ib-card-lift: var(--pn-lch) oklch(from var(--card) calc(l - sign(l - 0.6) * 0.055) c h);
+    --ib-ground-soft: var(--inbox-ground, color-mix(in var(--pn-mix, oklab), color-mix(in var(--pn-mix, oklab), var(--background) 82%, var(--ib-shadow-ink)) 35%, var(--ib-card-deep, oklab(from var(--card) calc(l - 0.08) a b))));
+    --ib-raise: var(--inbox-raise, color-mix(in var(--pn-mix, oklab), color-mix(in var(--pn-mix, oklab), var(--muted) 40%, var(--card)) 35%, var(--ib-card-lift, oklab(from var(--card) calc(l - sign(l - 0.6) * 0.055) a b))));
   }
   :root.light .pn-inbox,
   .ib-lightscope.light {
-    --ib-ground-soft: var(--inbox-ground, color-mix(in var(--pn-mix, oklab), color-mix(in var(--pn-mix, oklab), var(--muted) 55%, var(--background)) 35%, oklab(from var(--card) calc(l - 0.08) a b)));
+    --ib-ground-soft: var(--inbox-ground, color-mix(in var(--pn-mix, oklab), color-mix(in var(--pn-mix, oklab), var(--muted) 55%, var(--background)) 35%, var(--ib-card-deep, oklab(from var(--card) calc(l - 0.08) a b))));
   }
 }
 /* Today's ground under the floating panes, in the palettes whose background is their card's colour (a contrast
@@ -754,7 +756,7 @@ html[data-pn-inbox] [data-skill-human-only-notice] > p { padding-left: 0; }
   --ib-pill-shadow: inset 0 1px 0 var(--card), 0 0 0 0.5px color-mix(in oklab, var(--foreground) 13%, transparent), 0 1px 1px color-mix(in oklab, var(--ib-shadow-ink) 9%, transparent), 0 2px 4px -2px color-mix(in oklab, var(--ib-shadow-ink) 16%, transparent);
   --ib-pill-shadow-hover: inset 0 1px 0 var(--card), 0 0 0 0.5px color-mix(in oklab, var(--foreground) 16%, transparent), 0 1px 1px color-mix(in oklab, var(--ib-shadow-ink) 10%, transparent), 0 3px 6px -2px color-mix(in oklab, var(--ib-shadow-ink) 18%, transparent);
   --ib-pill-shadow-down: inset 0 1px 2px color-mix(in oklab, var(--ib-shadow-ink) 14%, transparent), 0 0 0 0.5px color-mix(in oklab, var(--foreground) 10%, transparent);
-  --ib-pill-on: color-mix(in oklch, var(--primary) 11%, color-mix(in var(--pn-mix, oklab), var(--muted) 52%, var(--card)));
+  --ib-pill-on: color-mix(in oklch, var(--primary) 11%, color-mix(in var(--pn-mix-fill, var(--pn-mix, oklab)), var(--muted) 52%, var(--card)));
   --ib-pill-on-shadow: inset 0 1px 2px color-mix(in oklab, var(--ib-shadow-ink) 12%, transparent), inset 0 0 0 0.5px color-mix(in oklab, var(--primary) 26%, transparent);
 }
 :root:not(.light) .pn-inbox {

@@ -32,6 +32,7 @@
   --focus-highlight: #86a5ff;
 
   --pn-mix: oklch;
+  --pn-lch: ;
 }
 
 .theme-aurora-x.light {
