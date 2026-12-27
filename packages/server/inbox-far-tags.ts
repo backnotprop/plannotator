@@ -203,10 +203,12 @@ export function createInboxFarTags(deps: FarTagsDeps) {
     return run;
   };
 
-  /** The project `session` works in on `machine`, by name: as last read, else read now. */
+  const readLately = (machine: string) => now() - (agents.get(machine)?.at ?? 0) <= FAR_AGENTS_FRESH_MS;
+
+  /** The project `session` works in on `machine`, by name: as last read, else read now (an agent no list has costs one read per `FAR_AGENTS_FRESH_MS`, not one per message). */
   const projectThere = async (machine: string, session: string): Promise<string | null> => {
     const known = () => agents.get(machine)?.rows.find((row) => row.session === session);
-    const peer = known() ? undefined : deps.peers().find((p) => p.id === machine && takes(p));
+    const peer = known() || readLately(machine) ? undefined : deps.peers().find((p) => p.id === machine && takes(p));
     if (peer) await Promise.race([readAgents(peer), Bun.sleep(FAR_AGENTS_WAIT_MS)]);
     return known()?.project?.name ?? null;
   };
@@ -214,7 +216,7 @@ export function createInboxFarTags(deps: FarTagsDeps) {
   /** Every linked computer's agents for the `@` list of `threadId` here. */
   const rows = async (threadId: string, owner: string | null, writers: ReadonlySet<string>): Promise<InboxTaggableSession[]> => {
     const peers = deps.peers().filter(takes);
-    const stale = peers.filter((peer) => peer.state === "online" && now() - (agents.get(peer.id)?.at ?? 0) > FAR_AGENTS_FRESH_MS);
+    const stale = peers.filter((peer) => peer.state === "online" && !readLately(peer.id));
     if (stale.length > 0) {
       let timer: ReturnType<typeof setTimeout> | undefined;
       await Promise.race([Promise.all(stale.map(readAgents)), new Promise((resolve) => (timer = setTimeout(resolve, FAR_AGENTS_WAIT_MS)))]);
@@ -485,6 +487,14 @@ export function createInboxFarTags(deps: FarTagsDeps) {
     store.handover.giveBack(reply, session);
   };
 
+  /** The agents last read on the computers still linked: an unlinked one's list says nothing of its agents now. */
+  const linkedAgents = () => {
+    // A start asks for every waiting reply before the links are read.
+    if (agents.size === 0) return [];
+    const linked = new Set(deps.peers().map((peer) => peer.id));
+    return [...agents.entries()].filter(([machine]) => linked.has(machine));
+  };
+
   /** This computer for the `@` list's answer, only while a linked computer takes tags from here. */
   const self = () => {
     const id = deps.selfId();
@@ -496,7 +506,7 @@ export function createInboxFarTags(deps: FarTagsDeps) {
 
   /** A far session's connection as its computer last said (busy, and whether it takes Send now), for Send now here. */
   const connectionOf = (session: string): { busy: boolean | null; send_now: boolean; inbox_off?: true } | null => {
-    for (const entry of agents.values()) {
+    for (const [, entry] of linkedAgents()) {
       const row = entry.rows.find((r) => r.session === session);
       if (row) return { busy: row.busy, send_now: row.send_now === true, ...(row.inbox_off === true ? { inbox_off: true as const } : {}) };
     }
@@ -518,7 +528,7 @@ export function createInboxFarTags(deps: FarTagsDeps) {
    * inbox.ts tells the windows, which then read their swarm's thread again.
    */
   const liveSignature = (): string =>
-    [...agents.entries()]
+    linkedAgents()
       .map(([machine, entry]) => `${machine}:${entry.rows.map((row) => `${row.session}=${row.busy}`).sort().join(",")}`)
       .sort()
       .join(";");

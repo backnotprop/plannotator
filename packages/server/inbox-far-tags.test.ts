@@ -134,6 +134,17 @@ describe("the @ list on the thread's computer", () => {
     expect(await far.rows(asked.thread_id, null, new Set())).toEqual([]);
   });
 
+  test("a computer unlinked: its agents have no connection any more, and the windows are told (a swarm member there is not idle or working)", async () => {
+    const peers = [peer(LAPTOP, agentsAnswer([laptopAgent])).link];
+    const { far, asked } = studio(peers);
+    await far.rows(asked.thread_id, null, new Set());
+    const linked = far.liveSignature();
+    expect(far.connectionOf(FAR)).not.toBeNull();
+    peers.length = 0;
+    expect(far.connectionOf(FAR)).toBeNull();
+    expect(far.liveSignature()).not.toBe(linked);
+  });
+
   test("the live signature (what the delivery watch tells the windows by) moves when a far agent goes or starts working, not on the same list read again", async () => {
     let sessions: Record<string, unknown>[] = [laptopAgent, { ...laptopAgent, session: "ses_far_pi", host: "pi" }];
     const laptop = peer(LAPTOP, () => Response.json({ sessions }));
@@ -387,6 +398,21 @@ describe("the tagged agent's answer, written on the thread's computer", () => {
     const { far, asked, sentAs } = studio([laptop.link]);
     await far.agentReply(LAPTOP, { session: FAR, args: { body: "Seen it.", idempotency_key: "p1", reply_to: asked.id } });
     expect(sentAs.at(-1)).toMatchObject({ session: FAR, machine_project: "web" });
+  });
+
+  test("the messages of an agent its computer does not list ask that computer for its agents once per 5 s, not each time", async () => {
+    let reads = 0;
+    const laptop = peer(LAPTOP, () => {
+      reads++;
+      return Response.json({ sessions: [laptopAgent] });
+    });
+    const { far, asked } = studio([laptop.link]);
+    const write = (key: string) => far.agentReply(LAPTOP, { session: "ses_unlisted", host: "pi", args: { body: key, idempotency_key: key, reply_to: asked.id } });
+    for (const key of ["u1", "u2", "u3"]) await write(key);
+    expect(reads).toBe(1);
+    clock.at += 6_000;
+    await write("u4");
+    expect(reads).toBe(2);
   });
 
   test("any session of the sending computer writes, tagged or not; never as this computer's own or another computer's; a reply to it is sent there", async () => {
