@@ -94,6 +94,7 @@
  */
 
 import { stepTap, stepThrough, type StepSink } from './run-steps'
+import { isSideNoteSave, savedSideNote } from './side-notes'
 import { AUTO_RELOAD_ARGS, AUTO_RELOAD_COMMAND, hidesReloadOutput } from './auto-reload'
 import { PlannotatorMod } from './controller'
 import {
@@ -1917,6 +1918,19 @@ export function register(on: On) {
   // rule, hook or plugin asked); the person's own rules, a hook that asked on
   // the call, and every PermissionRequest hook that could run for Bash (the
   // person's or an enabled plugin's) win.
+  // Claude Code's built-in "You should know" keeps each note it shows the person here (side-notes.ts). Only heard: the
+  // save goes on as it came and never waits for the Inbox. Matched on its key, so no other plugin's saves pass here.
+  on('store.set', { key: 'sessions' }, async ($: Engine, e: any, next: Next) => {
+    const saved = await next(e)
+    const inbox = allowed && mod && !mod.isDisposed ? mod.inbox : null
+    if (inbox && isSideNoteSave(next.origin, e?.key)) {
+      void Promise.resolve($.session.id())
+        .then((id: unknown) => inbox.sideNotes.add(savedSideNote(e.value, String(id))))
+        .catch(() => undefined)
+    }
+    return saved
+  })
+
   on('tool.check', { tool: SHELL_TOOL }, async ($: Engine, e: any, next: Next) => {
     const verdict = await next(e)
     if (!allowed || typeof e.tool_use_id !== 'string') return verdict

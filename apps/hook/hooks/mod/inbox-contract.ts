@@ -2548,8 +2548,16 @@ export function parseInboxMessagesWanted(text: string): boolean {
  */
 export const INBOX_SIDE_NOTES_WANTED_FIELD = 'side_notes_wanted'
 
-/** The bridge event: `{ type: 'side_note', note: { id, label, line, explanation } }`; the same `id` told again is one note. */
+/** The bridge event: `{ type: 'side_note', note }`, an `InboxBridgeSideNote`; the same `id` told again is one note. */
 export const INBOX_BRIDGE_SIDE_NOTE_EVENT = 'side_note'
+
+export interface InboxBridgeSideNote {
+  id: string
+  /** "You should know" or "Heads up", as Claude Code words it. */
+  label: string
+  line: string
+  explanation: string
+}
 
 export function parseInboxSideNotesWanted(text: string): boolean {
   try {

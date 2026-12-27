@@ -694,6 +694,48 @@ describe('register', () => {
 
   // --- The Plannotator Inbox (plannotator_inbox and the reply wake, inbox.ts) ---
 
+  // Issue #6574. Claude Code's built-in plugin, stood in for by one of its name and tier that saves a note as it does.
+  // What regresses: a note the Inbox never hears of; the built-in's save changed, or held up by an Inbox that hangs.
+  const YOU_SHOULD_KNOW = (name: string) => ({
+    name,
+    tier: 'builtin' as const,
+    register(on: any) {
+      on('turn.complete', async ($: any, e: any, next: any) => {
+        const done = await next(e)
+        const view = { kind: 'offer', line: 'The import now skips rows.', explanation: '* Nothing says how many.', shownAt: 1798408619213 }
+        await $.store.set('sessions', [{ id: 'session-1', tag: 'Heads up', view }])
+        await $.ui.log('saved')
+        return done
+      })
+    },
+  })
+  const heardNotes = async ($: any, on: any) => {
+    const calls: { url: string; body: any }[] = []
+    const answers = inbox(TOOLS, calls, () => ({ commands: [], side_notes_wanted: true }))
+    const w = world(on, { files: withRegistry(), fetch: (e: any) => (e.init?.body?.includes('"side_note"') ? (answers(e), new Promise(() => {})) : answers(e)) })
+    on('turn.start', ($: any, e: any) => ({ turnId: e.turnId }))
+    on('turn.complete', ($: any, e: any) => ({ text: e.answer }))
+    await $.session.start(SESSION)
+    await w.clock.advance(5_000)
+    await $.turn.start({ turnId: 'turn-1', text: 'go' })
+    await $.turn.complete({ turnId: 'turn-1', answer: 'done', durationMs: 5, isAborted: false, reason: 'answer' as const })
+    await w.clock.advance(3_000)
+    return { w, told: calls.filter((c) => c.body?.type === 'side_note').map((c) => c.body) }
+  }
+
+  test("Claude Code's \"You should know\" note is told to the Inbox, and its save goes on though the Inbox hangs", { plugins: [YOU_SHOULD_KNOW('cc-plugin-you-should-know')] }, async ($: any, on: any) => {
+    const { w, told } = await heardNotes($, on)
+    expect(told).toMatchObject([{ session: 'session-1', host: 'claude-code', note: { id: 'session-1:1798408619213', label: 'Heads up', line: 'The import now skips rows.', explanation: '* Nothing says how many.' } }])
+    expect(w.logs).toContain('saved')
+    expect(w.store.get('sessions')).toMatchObject([{ id: 'session-1', tag: 'Heads up' }])
+  })
+
+  test("another plugin's save under the same key is no note", { plugins: [YOU_SHOULD_KNOW('my-sessions')] }, async ($: any, on: any) => {
+    const { w, told } = await heardNotes($, on)
+    expect(w.logs).toContain('saved')
+    expect(told).toEqual([])
+  })
+
 
   test('no inbox/inbox.json yet: plannotator_inbox is registered from the bundled list, and nothing asks the Inbox or writes a file', async ($: any, on: any) => {
     const calls: { url: string; body: any }[] = []

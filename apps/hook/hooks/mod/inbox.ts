@@ -59,6 +59,7 @@
 import { bridgeBaseUrl, createBridge, type BridgeHandle } from './bridge'
 import { PromptDropped, type Host, type HttpResult, type LoadedPluginInfo } from './host'
 import { COMPACT_DROP_WINDOW_MS, COMPACTING_MAX_MS, holdAfterCompaction, holdAfterDrop, holdAfterStop, type WakeHold } from './inbox-wake-hold'
+import { SideNoteFeed } from './side-notes'
 import { SubagentFeed } from './subagents'
 import { isAbsolutePath } from './paths'
 import { statFailureText } from './folder-stat'
@@ -80,11 +81,13 @@ import {
   INBOX_BRIDGE_EVENT_PATH,
   INBOX_BRIDGE_MESSAGE_EVENT,
   INBOX_BRIDGE_INTO_TURN_EVENT,
+  INBOX_BRIDGE_SIDE_NOTE_EVENT,
   INBOX_BRIDGE_STEPS_EVENT,
   INBOX_BRIDGE_WORDS_EVENT,
   INBOX_BRIDGE_SUBAGENTS_EVENT,
   parseInboxStepsWanted,
   parseInboxMessagesWanted,
+  parseInboxSideNotesWanted,
   parseInboxSubagentsWanted,
   type InboxBridgeStep,
   INBOX_BRIDGE_POLL_PATH,
@@ -1832,6 +1835,8 @@ export class InboxLink {
   /** The Ask AI client, from a poll saying a question waits until it stops (`startAskClient`). */
   private askClient: BridgeHandle | null = null
   private stepsWanted = false
+  /** The "You should know" notes Claude Code shows beside this session's work (side-notes.ts). */
+  readonly sideNotes = new SideNoteFeed(async (note) => (await this.bridge(INBOX_BRIDGE_EVENT_PATH, { type: INBOX_BRIDGE_SIDE_NOTE_EVENT, note }))?.status === 200)
   /** This session's subagents, told to the Inbox while it asks (subagents.ts). */
   readonly subagents: SubagentFeed
   private stepQueue: InboxBridgeStep[] = []
@@ -2193,6 +2198,7 @@ export class InboxLink {
   private async tick(): Promise<void> {
     void this.sendSteps()
     if (!this.disposed && this.leader) void this.subagents.tick().catch(() => undefined)
+    if (!this.disposed && this.leader) void this.sideNotes.tick()
     if (this.disposed || !(await this.ownsSession())) return
     // Silent until an Inbox exists (the first plannotator_inbox call starts one): no HTTP, no files.
     if (this.disposed || !(await this.host.exists(this.registryPath)) || !(await this.ensureDir())) return
@@ -2979,6 +2985,7 @@ export class InboxLink {
     this.stepsWanted = !!response && response.status === 200 && parseInboxStepsWanted(response.text)
     if (!response || response.status !== 200) return null
     this.messagesWanted = parseInboxMessagesWanted(response.text)
+    this.sideNotes.wanted = parseInboxSideNotesWanted(response.text)
     const told = parseInboxSubagentsWanted(response.text)
     this.subagents.wanted(parseInboxSubagentsWanted(response.text, INBOX_SUBAGENTS_SEEN_FIELD) ?? told, told !== null)
     this.subagents.order(parseInboxSubagentOrders(response.text))
