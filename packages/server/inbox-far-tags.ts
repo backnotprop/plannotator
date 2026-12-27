@@ -64,6 +64,8 @@ export interface FarTagsDeps {
   nameOf: (machine: string) => string | null;
   holdWrite: (machine: string, route: string, body: Record<string, unknown>, thread: string | null, waitMs: number) => Promise<OutboxEntry | null> | null;
   heldWrite: (key: string) => OutboxEntry | null;
+  /** Whether `session`'s computer is not linked any more; and whether a reply was sent to it there, or may have been (inbox.ts `wentThere`). Absent: no session is on one. */
+  gone?: { computer: (session: string) => boolean; went: (reply: string, session: string) => boolean };
   /** The wake this Inbox would hand `session` for `reply` if it polled here (inbox.ts `replyCommand`); `now`: its Send now. */
   commandFor: (reply: InboxMessage, session: string, now: boolean) => InboxReplyCommand;
   /** An agent's send_message run here as a far session, the tool's own answer (inbox-far-send.ts). */
@@ -480,8 +482,13 @@ export function createInboxFarTags(deps: FarTagsDeps) {
     return id && deps.peers().some(takes) ? { id, name: deps.selfName() } : null;
   };
 
-  /** Whether a linked computer's agents, as last read, list `session` (it is live there). */
-  const lists = (session: string): boolean => [...agents.values()].some((entry) => entry.rows.some((row) => row.session === session));
+  /**
+   * Whether `session` counts as there: a linked computer's agents, as last read, list it, or its computer was unlinked
+   * with a reply that waits for it there. That agent may still run it, so it is nobody else's until it is taken back.
+   */
+  const lists = (session: string): boolean =>
+    [...agents.values()].some((entry) => entry.rows.some((row) => row.session === session)) ||
+    (!!deps.gone?.computer(session) && (store.pendingRepliesFor(new Set([session]), { tags: true }).get(session) ?? []).some((reply) => deps.gone!.went(reply.id, session)));
 
   /** A far session's connection as its computer last said (busy, and whether it takes Send now), for Send now here. */
   const connectionOf = (session: string): { busy: boolean | null; send_now: boolean; inbox_off?: true } | null => {

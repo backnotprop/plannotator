@@ -13,6 +13,7 @@ import { InboxStore } from "@plannotator/shared/inbox/store";
 import { waitFor } from "../../tests/helpers/inbox-world";
 import { realProcessTimeout } from "../../tests/helpers/real-process-timeout";
 import { startInboxServer, type InboxServer } from "./inbox";
+import { INBOX_ASKER_RESTART_GRACE_MS } from "./inbox-sessions";
 import { createFarTakeBack, TAKE_BACK_ASKS_MARK, WAKES_TOGETHER_MARK } from "./inbox-far-take-back";
 import type { OutboxEntry } from "./inbox-outbox";
 realProcessTimeout();
@@ -31,6 +32,8 @@ let link: (online?: boolean) => Promise<void>;
 let line: "unlisted" | "up" | "down" | "deaf" | "mute" | "lost" | "unanswered" = "up";
 /** The way back answers nothing either. */
 let backDown = false;
+/** How far this computer's clock for its sessions is ahead: past the time after a start in which every agent counts as there. */
+let ahead = 0;
 let restartThere = async () => {};
 let restartHere = async () => {};
 /** Ends what is open between the two. */
@@ -57,7 +60,7 @@ beforeAll(async () => {
   }
   const start = async (name: string) => {
     mkdirSync(join(root, name), { recursive: true });
-    const server = await startInboxServer({ dataDir: join(root, name), binaryPath: null, phones: false, tailscale: () => ({ status: 0, stdout: "{}", stderr: "" }) });
+    const server = await startInboxServer({ dataDir: join(root, name), binaryPath: null, phones: false, ...(name === "studio" ? { sessionsNow: () => Date.now() + ahead } : {}), tailscale: () => ({ status: 0, stdout: "{}", stderr: "" }) });
     undo.push(() => server.stop());
     return server;
   };
@@ -334,6 +337,41 @@ for (const waits of ["a reply on its way back", "a reply that never left"]) {
     await waitFor("told", () => !!here.store.message(id)?.delivery);
     await Bun.sleep(500);
     expect(await asks()).not.toContain(id);
+  }, 60_000);
+}
+
+for (const how of ["it went there", "it went there, its answer lost", "it never left"] as const) {
+  test(`unlinked, then this Inbox restarts and the agent reads as ended, ${how}: ${how === "it never left" ? "it moves to another session" : "it is moved to no other session"}, and linked again one agent gets it, once`, async () => {
+    const FAR = `ses_far ${how}`.replace(/\W+/g, "_");
+    const OTHER = `ses_other ${how}`.replace(/\W+/g, "_");
+    const poll = async (server: InboxServer, session: string) =>
+      ((await (await fetch(`${at(server)}/api/inbox/bridge/poll`, { method: "POST", headers: { "Content-Type": "application/json", Authorization: `Bearer ${server.token}` }, body: JSON.stringify({ session, host: "pi", wake_id: "w1", project_path: root, waitMs: 0, tags: true }) })).json()) as Json).commands.map((c: Json) => c.id) as string[];
+    const unlink = async () => expect((await post(here, `/api/inbox/machines/${thereId}/unlink`, {})).status).toBe(200);
+    await poll(there, FAR);
+    const project = here.store.ensureProject({ name: "harbor", root });
+    const asked = here.store.sendMessage({ project_id: project.id, author: { kind: "agent", host: "pi", session: FAR, name: "Pi", machine: thereId }, body: "Ship it?", wakes: true }).message.id;
+    if (how === "it never left") await unlink();
+    if (how === "it went there, its answer lost") line = "unanswered";
+    const id = (await post(here, `/api/inbox/messages/${asked}/reply`, { idempotency_key: how, words: "Yes, once." })).json.reply.id as string;
+    if (how === "it went there") await waitFor("it is there", async () => (await poll(there, FAR)).includes(id));
+    if (how === "it went there, its answer lost") await waitFor("the line went", () => line === "down");
+    if (how !== "it never left") await unlink();
+    await restartHere();
+    ahead += INBOX_ASKER_RESTART_GRACE_MS + 1_000;
+    await poll(here, OTHER);
+
+    const moved = await post(here, `/api/inbox/messages/${id}/to`, { to: { host: "pi", session: OTHER } });
+    line = "up";
+    await link();
+    await Bun.sleep(1_500);
+    const got = [...(await poll(there, FAR)).map((one) => [FAR, one]), ...(await poll(here, OTHER)).map((one) => [OTHER, one])];
+    if (how === "it never left") {
+      expect(moved.status).toBe(200);
+      expect(got).toEqual([[OTHER, id]]);
+    } else {
+      expect(got).toEqual([[FAR, id]]);
+      expect(moved).toMatchObject({ status: 422, json: { code: "session_still_live" } });
+    }
   }, 60_000);
 }
 
