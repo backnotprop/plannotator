@@ -169,7 +169,7 @@ function readInline(text: string, repo: RefRepo, out: WrittenLink[], fallbackHos
       const bare = BARE.exec(text.slice(i));
       if (bare) {
         // The renderer reads `**url**` from inside the bold: its marks are never the url's.
-        const url = trimUrlTail(bare[0].replace(/[*_~]+$/, ''));
+        const url = trimUrlTail(bare[0].replace(/(?<![*_~])[*_~]+$/, ''));
         if (url) {
           out.push({ href: url, words: null, fromRef: false });
           i += url.length;
@@ -364,7 +364,7 @@ function titleOf(words: string | null, says: readonly (string | null)[]): string
       .toLowerCase()
       .replace(/^https?:\/\//, '')
       .replace(/^(pr|pull request|mr|merge request|issue)\s*/, '')
-      .replace(/[/\s]+$/, '');
+      .replace(/(?<![/\s])[/\s]+$/, '');
   return says.some((s) => s !== null && plain(s) === plain(title)) ? null : title;
 }
 
