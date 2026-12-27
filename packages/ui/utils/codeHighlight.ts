@@ -413,6 +413,11 @@ function findMade(fence: Fence): string | undefined {
 /** The fence whose colours an element last showed. */
 const coloured = new WeakMap<HTMLElement, Fence>();
 
+/** Text already there is not written again: as a thread opens, Safari takes that for the fence going away and loses the place the thread opened at. */
+function writeText(el: HTMLElement, code: string): void {
+  if (el.childNodes.length !== 1 || el.firstChild!.nodeType !== Node.TEXT_NODE || el.textContent !== code) el.textContent = code;
+}
+
 /**
  * What `el` shows until `fence` is highlighted: its text, in the colours the element already has for the text that
  * did not change (a new theme, an answer still being written).
@@ -421,7 +426,7 @@ function writeInterim(el: HTMLElement, fence: Fence): void {
   const before = coloured.get(el);
   const html = before?.lang === fence.lang ? made.get(madeKey(before)) : undefined;
   if (!before || html === undefined) {
-    el.textContent = fence.code;
+    writeText(el, fence.code);
     return;
   }
   const text = before.code.split('\n');
@@ -518,25 +523,12 @@ const safariAnchors = () => navigator.vendor?.startsWith('Apple') === true && ty
  * scroll anchoring), WebKit can take the view for shorter by the fence and pull someone who is scrolling up by it.
  */
 function swapInPlace(swap: () => void): void {
+  const layOut = () => {
+    if (safariAnchors()) document.documentElement.getBoundingClientRect();
+  };
   layOut();
   swap();
   layOut();
-}
-
-const layOut = () => {
-  if (safariAnchors()) document.documentElement.getBoundingClientRect();
-};
-
-/** The same for the fences one commit writes as a thread opens, each from its own effect: one layout before them all, one after. */
-let writing = false;
-function layOutAroundWrites(): void {
-  if (writing || !safariAnchors()) return;
-  writing = true;
-  layOut();
-  queueMicrotask(() => {
-    writing = false;
-    layOut();
-  });
 }
 
 function ask(worker: CodeHighlightWorker, el: HTMLElement, job: PendingHighlight): void {
@@ -717,12 +709,11 @@ export function applyHighlight(
 ): void {
   const seq = ++seqCounter;
   renderSeq.set(el, seq);
-  layOutAroundWrites();
 
   // #1212: a fence with no language stays plain. Never guess.
   if (!lang) {
     if (pending.has(el)) forgetPending(el);
-    el.textContent = code;
+    writeText(el, code);
     notifyHighlightSwap(el);
     return;
   }
@@ -755,13 +746,12 @@ export function applyHighlight(
     return;
   }
 
-  el.textContent = code;
+  writeText(el, code);
   notifyHighlightSwap(el);
   void ensureHighlight(grammar, theme).then((ok) => {
     if (!ok || renderSeq.get(el) !== seq || !el.isConnected) return;
     const html = highlightToHtml(code, grammar, theme);
     if (html === null) return;
-    layOutAroundWrites();
     el.innerHTML = html;
     notifyHighlightSwap(el);
   });

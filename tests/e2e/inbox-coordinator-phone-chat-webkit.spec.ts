@@ -41,7 +41,7 @@ function png(w: number, h: number, rgb: [number, number, number]): Buffer {
 
 const WIDE_TABLE = `The plan as a table:\n\n<table><tr>${'<td style="white-space:nowrap">A cell that does not wrap at all</td>'.repeat(5)}</tr></table>`;
 
-const say = async (body: string, attachments?: string[], own?: { agent_session: string; subject: string }) => {
+const say = async (body: string, attachments?: string[], own?: { agent_session: string; subject?: string; reply_to?: string }) => {
   const res = await fetch(`http://127.0.0.1:${port}/mcp`, {
     method: 'POST', headers: { 'Content-Type': 'application/json', Accept: 'application/json, text/event-stream' },
     body: JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'tools/call', params: { name: 'send_message', arguments: { project_path: folder, agent_host: 'claude-code', ...(own ?? { agent_session: 'ses_phone_chat', reply_to: last }), body, ...(attachments ? { attachments } : {}) } } }),
@@ -133,6 +133,28 @@ for (const wide of [false, true]) test(`a thread full of code, scrolled to its e
     } finally { await context.close(); }
   }
   expect(before, 'was at the end before the colours came').toBeGreaterThan(0);
+});
+
+for (const wide of [false, true]) test(`a thread of code messages (${wide ? 'computer' : 'phone'}) opens at its latest message`, async ({ browser }) => {
+  const fence = (n: number) => `\`\`\`ts\n${Array.from({ length: 14 }, (_, k) => `export const row${n}_${k} = (input: string) => input.length > ${k};`).join('\n')}\n\`\`\``;
+  const by = { agent_session: `ses_latest_${wide}` };
+  const thread = await say('The parts follow.', undefined, { ...by, subject: `Latest code ${wide}` });
+  for (let i = 0; i < 5; i++) await say(`Part ${i}.\n\n${fence(i)}\n\nBetween them.\n\n${fence(i + 10)}`, undefined, { ...by, reply_to: thread });
+  const { userAgent, deviceScaleFactor, isMobile, hasTouch } = devices['iPhone 15'];
+  const context = await browser.newContext(wide ? { viewport: { width: 1440, height: 900 } } : { userAgent, deviceScaleFactor, isMobile, hasTouch, viewport: { width: 390, height: 664 } });
+  try {
+    const page = await context.newPage();
+    await page.goto(`${url}#thread=${thread}`);
+    await expect(page.locator('.ib-pbody pre code').last()).toBeVisible({ timeout: 60_000 });
+    await page.waitForTimeout(800);
+    const place = await page.evaluate(() => {
+      const b = document.querySelector<HTMLElement>('.ib-pbody')!, latest = [...b.querySelectorAll<HTMLElement>('[data-message-article]')].at(-1)!;
+      return { top: Math.round(b.scrollTop), wanted: Math.min(b.scrollHeight - b.clientHeight, latest.offsetTop) };
+    });
+    console.log(`LATEST ${wide ? 'computer' : 'phone'}: ${JSON.stringify(place)}`);
+    expect(place.wanted, 'the latest message is below the first view').toBeGreaterThan(40);
+    expect(Math.abs(place.top - place.wanted)).toBeLessThanOrEqual(8);
+  } finally { await context.close(); }
 });
 
 for (const width of [390, 430]) {
