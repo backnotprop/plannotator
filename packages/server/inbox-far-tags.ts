@@ -70,8 +70,8 @@ export interface FarTagsDeps {
   sendAs: (input: FarReplyInput) => Promise<{ text: string; structured: Record<string, unknown> }>;
   /** Its session had already taken a message that was taken back here meanwhile. */
   arrived?: (message: InboxMessage) => void;
-  /** Its link was made and what waits for its agents goes there as one, in order, once it says its marks (`relinked` in inbox-far-take-back.ts). */
-  justLinked?: (machine: string) => boolean;
+  /** Its link was made and what waits for its agents in `thread` goes there as one, in order, later (`waits` in inbox-far-take-back.ts). */
+  waits?: (machine: string, thread: string) => boolean;
   /** Whether a reply is being taken back or moved now (inbox-far-take-back.ts). */
   leaving?: (reply: string) => boolean;
   /** Whether `session` is one of this computer's own (live here, or it wrote here with no other computer). */
@@ -328,10 +328,9 @@ export function createInboxFarTags(deps: FarTagsDeps) {
     // A T3 Code thread before a Codex it may run: that computer then knows the words reach the thread itself, once.
     const members = [...store.farSessions(record.thread_id)].sort(([, a], [, b]) => Number(b.host === INBOX_T3_HOST) - Number(a.host === INBOX_T3_HOST));
     for (const [session, member] of members) {
-      if (deps.justLinked?.(member.machine)) continue;
       // This reply's own change after its wake went: taken back (not handed there), or Send now (into the running turn).
       const first = deps.heldWrite(farWakeKey(record.id, session));
-      if (first && store.isFor(record, session)) {
+      if (first && store.isFor(record, session) && !(first.state === "dropped" && deps.waits?.(member.machine, record.thread_id))) {
         const tag = store.isOwner(record, session) ? null : (record.tags?.find((t) => t.session === session) ?? null);
         const nowAt = tag ? tag.deliver_now_at : record.deliver_now_at;
         const change = record.taken_back_at ? "taken" : nowAt ? `now:${nowAt}` : null;
@@ -354,7 +353,7 @@ export function createInboxFarTags(deps: FarTagsDeps) {
       for (const reply of owed) {
         const key = farWakeKey(reply.id, session);
         // Held by the agent's own queue here, since its computer was unlinked: sent there too, it would run twice.
-        if (deps.heldWrite(key) || store.mayHaveGone(reply.id, session)) continue;
+        if (deps.heldWrite(key) || store.mayHaveGone(reply.id, session) || deps.waits?.(member.machine, reply.thread_id)) continue;
         try {
           const command = deps.commandFor(reply, session, false);
           void deps.holdWrite(member.machine, FAR_WAKE_ROUTE, { idempotency_key: key, reply_id: reply.id, thread_id: reply.thread_id, session, host: member.host, ...(reply.sent_again_to === session ? {} : { written_at: reply.created_at }), command }, reply.thread_id, 0);
