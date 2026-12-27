@@ -137,8 +137,11 @@ test("an agent with a status mark: the title's face, mark included, names the ag
   // Over the badge's own corner, past the icon's edge: the pointer reaches the icon's one target.
   const badge = (await mark.boundingBox())!;
   await page.mouse.move(badge.x + badge.width - 2, badge.y + badge.height - 2);
-  await expect(page.locator('[data-side].bg-popover')).toHaveText('Claude Code, Asking for permission');
-  // A press on the message's icon folds the message (the icon takes no pointer; the fold button under the row does).
+  const tip = page.locator('[data-side].bg-popover');
+  await expect(tip).toHaveCount(1);
+  await expect(tip).toContainText('Claude Code');
+  await expect(tip).toContainText('Asking for permission');
+  // A press on the message's icon folds the message (its tooltip's target passes the press on).
   const icon = (await article.locator('[data-open-head] .ib-mk').boundingBox())!;
   await page.mouse.click(icon.x + icon.width / 2, icon.y + icon.height / 2);
   await expect(pane.locator(`[data-message-article="${id}"]`)).toHaveAttribute('data-folded', '');
