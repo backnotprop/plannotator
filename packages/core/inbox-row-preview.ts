@@ -121,7 +121,7 @@ function rowText(input: InboxRowPreviewInput, asking?: InboxRowPreviewQuestion):
   const words = wordsOf();
   if (words) return words;
   const todo = input.questions?.find((q) => live(q) && q.kind === 'action' && q.state === 'open');
-  if (todo) return cut(`Action item: ${plain(todo.prompt).replace(/[?.!:]+$/, '')}`);
+  if (todo) return cut(`Action item: ${plain(todo.prompt).replace(/(?<![?.!:])[?.!:]+$/, '')}`);
   if (files.length > 0) return cut(filesLine(files));
   if (message.guide?.title) return cut(plain(message.guide.title));
   return null;

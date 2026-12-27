@@ -216,7 +216,7 @@ export const SNIPPET_PROMPT_MAX = 40;
 
 /** A prompt without its inline markdown and its closing punctuation. */
 function plainPrompt(prompt: string): string {
-  return cleanInline(prompt).replace(/\s+/g, ' ').trim().replace(/[?.!:]+$/, '');
+  return cleanInline(prompt).replace(/\s+/g, ' ').trim().replace(/(?<![?.!:])[?.!:]+$/, '');
 }
 
 /** Cut at a word boundary near `max` characters, with "…". */

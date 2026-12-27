@@ -1369,7 +1369,7 @@ export function inboxDontAskAnswered(answer: QuestionAnswer | null | undefined):
  */
 export function inboxDontAskDraft(prompt: string, answer: QuestionAnswer | null | undefined): string {
   const said = [...(answer?.selected ?? []), answer?.other?.trim() ?? "", answer?.text?.trim() ?? ""].filter((part) => part !== "").join(", ");
-  const words = said.replace(/[.\s]+$/, "");
+  const words = said.replace(/(?<![.\s])[.\s]+$/, "");
   const line = inboxRuleLine(prompt);
   const asks = line.split(/(?<=[.!?])\s+/).filter((sentence) => sentence.endsWith("?"));
   const question = asks.at(-1) ?? line;
