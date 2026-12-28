@@ -681,7 +681,7 @@ describe('commands', () => {
         idle()
         await host.tick()
       }
-      return { host, joined, end }
+      return { host, mod, joined, end }
     }
 
     test('feedback joins the turn, and comes again whole when it ends; an approval before it waits for the end and does not hold it up', async () => {
@@ -708,12 +708,41 @@ describe('commands', () => {
     })
 
     test('feedback whose turn ended before Claude read it ran as its own turn, so it does not come again', async () => {
-      const { host, end } = await working()
-      host.submitIntoTurn = () => end()
+      const { host, mod, end } = await working()
+      host.submitIntoTurn = async (text) => {
+        await end()
+        await mod.onTurnStart('turn-2', `The plannotator plugin sent a message:\n${text}`)
+      }
       decide(host, launches(host)[0]!, FEEDBACK)
       await host.tick()
       await host.tick()
+      mod.onTurnComplete('turn-2', 'Fixed.', false)
+      await host.tick()
       expect(host.submits).toEqual([])
+    })
+
+    test('feedback dropped by Esc joins the next turn just before it starts, and still comes again when that turn ends', async () => {
+      const { host, mod, joined, end } = await working()
+      host.submitIntoTurn = async () => {
+        throw new PromptDropped('the prompt was removed from the queue before it ran')
+      }
+      decide(host, launches(host)[0]!, FEEDBACK)
+      await host.tick()
+      mod.onTurnComplete('turn-1', '', true)
+      let read = () => {}
+      host.submitIntoTurn = (text) => new Promise((resolve) => (read = () => (joined.push(text), resolve())))
+      // The retry runs on their Enter, before the engine reports the turn.
+      mod.onPromptEntered({ text: 'Also this.', fromUs: false, originKind: 'composer' })
+      await host.tick()
+      await mod.onTurnStart('turn-2', 'Also this.')
+      read()
+      await host.tick()
+      expect(joined).toHaveLength(1)
+      expect(joined[0]).toContain('the user has just reviewed')
+      mod.onTurnComplete('turn-2', 'Done.', false)
+      await end()
+      expect(host.submits).toHaveLength(1)
+      expect(host.submits[0]).toMatch(/while you were working[^]+fix it$/)
     })
 
     test("it stays out of a turn another plugin started, and waits on an engine that can't take it and for a model not seen to act on it", async () => {

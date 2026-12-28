@@ -396,6 +396,8 @@ export class PlannotatorMod {
   private delivering: Promise<void> = Promise.resolve()
   private deliveringAtOnce: Promise<void> = Promise.resolve()
   /** Feedback that joined a turn still running: it comes again when that turn ends. */
+  /** The words the running main turn started with. */
+  private turnWords = ''
   private joined: { turn: string; review: string; text: string; cameAgain: (taken: boolean) => void }[] = []
   /** Decisions Claude Code dropped (`PromptDropped`), waiting for the next prompt, turn start or dispose to try again. */
   private inputWaiters: (() => void)[] = []
@@ -1980,14 +1982,18 @@ export class PlannotatorMod {
    * plugin's, or the model is not one that acts on it there.
    */
   private async submitDecision(subject: string, text: string, options: { quiet?: boolean; atOnce?: { review: string; joined: (turn: string) => void } } = {}): Promise<boolean> {
+    let dropped = false
     for (;;) {
       try {
         const joins = options.atOnce !== undefined && (await this.joinsTurn())
         const turn = this.steerableTurn()
         if (joins && (!this.turns.busy || turn !== null)) {
-          await this.host.submitIntoTurn!(turn !== null ? feedbackMidTurnText(options.atOnce!.review, text) : text)
-          // Another turn runs, or none: it ended first, and the feedback is a turn of its own.
-          if (turn !== null && this.turns.runningTurn === turn) options.atOnce!.joined(turn)
+          // After a drop, what they typed is a turn about to start: the retry comes just before its turn.start.
+          const sent = turn !== null || dropped ? feedbackMidTurnText(options.atOnce!.review, text) : text
+          await this.host.submitIntoTurn!(sent)
+          // Judged by the turn that runs now, not the one seen before: the feedback joined it unless it started it.
+          const now = this.turns.runningTurn
+          if (now !== null && !this.turnWords.includes(sent.trim().slice(0, 200))) options.atOnce!.joined(now)
         } else await this.host.submit(text)
         return true
       } catch (error) {
@@ -1996,6 +2002,7 @@ export class PlannotatorMod {
           return true
         }
         if (this.disposed) return false
+        dropped = true
         this.host.debug(`decision for ${subject} was not taken (${error.reason}); it waits for the next input`)
         await new Promise<void>((resolve) => this.inputWaiters.push(resolve))
         if (this.disposed) return false
@@ -2153,6 +2160,7 @@ export class PlannotatorMod {
     // Auto reload does not wait for subagents either.
     if (agentId) return
     this.host.debug(`turn.start ${turnId}: ${JSON.stringify(text.slice(0, 160))}`)
+    this.turnWords = text
     const drop = this.turns.onTurnStart(turnId, text)
     // A taken Inbox wake is delivered by its turn: one of the mod's own (inbox-taken-wake.ts).
     this.inbox?.onMainTurnStart({ text, ours: this.turns.isOwnPlainTurn(turnId) })
