@@ -98,16 +98,17 @@ export interface Host {
   /**
    * `$.session.append` of a user-role row (the model reads it; the person
    * does not see it as typed): in a running turn it is in the turn's next
-   * model request, the one way a plugin puts words into a running turn
-   * (`$.prompt.submit` never folds into one). Rejects when the row was
+   * model request. Rejects when the row was
    * refused, or the engine has no `$.session.append`. Optional for hosts
    * (tests) that model an engine without it.
    */
   appendUserRow?(text: string): Promise<void>
   /** The person's own words into the running turn, as their message; resolves once they entered it (or, when it ended, a turn of their own). */
   submitPersonsWords?(text: string): Promise<void>
-  /** Whether this engine takes them (`$.prompt.submit` with `wait: false` and `asUser`). */
-  personsWordsAvailable?(): Promise<boolean>
+  /** As `submit`, but read at the running turn's next step; a turn of its own when that turn ended first. */
+  submitIntoTurn?(text: string): Promise<void>
+  /** Whether this engine lets a prompt join the running turn (`$.prompt.submit` with `wait: false`). */
+  joinsTurnAvailable?(): Promise<boolean>
   /**
    * Whether this engine has `$.session.append` (a build that documents it;
    * `claude plugin validate` refuses reading `$.session.append` as a value,
