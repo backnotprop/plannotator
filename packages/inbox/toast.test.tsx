@@ -328,12 +328,13 @@ test('splitFirst: what happened, then the rest; a dot in a file name or inside a
   expect(splitFirst('“Dr. Who. The return” did not move. Try again.').first).toBe('“Dr. Who. The return” did not move');
 });
 
-test('toastShape: what was done is one line, whatever its name; a problem, and news too long for a line, is a card', () => {
+test('toastShape: what was done is one line, whatever its name; words too long for a line, and a phone’s problems, are a card', () => {
   const name = 'Fix flaky tests '.repeat(12);
   const onUndo = () => {};
   for (const phone of [false, true]) {
     expect(toastShape({ icon: 'archive', lead: 'Archived', name, onUndo }, phone)).toBe('named');
-    expect(toastShape({ icon: 'warn', lead: 'The thread did not change.' }, phone)).toBe('card');
+    expect(toastShape({ icon: 'warn', lead: 'The Inbox did not answer. Try again in a moment.', wrap: true }, phone)).toBe(phone ? 'card' : 'line');
+    expect(toastShape({ icon: 'warn', lead: 'Studio needs an update to delete words. Update Plannotator there, then delete them again.', wrap: true }, phone)).toBe('card');
     expect(toastShape({ icon: 'check', lead: 'Already has a thread', detail: 'It is open now, with your words in its reply box, not sent.' }, phone)).toBe('card');
   }
 });

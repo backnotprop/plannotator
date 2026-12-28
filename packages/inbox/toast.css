@@ -1,4 +1,4 @@
-/* The window's one toast (components/Toast.tsx): one line for what was done, a small card for what has to be read.
+/* The window's one toast (components/Toast.tsx): one line, or a card for more words than a line holds.
    The layer holds it (components/ToastHost.tsx) in the window, or in the dialog over it, 16 px from the bottom or just
    above what it would cover (`--tell-up`). Colours and sizes are look.css's. */
 .ib-tell-layer {
@@ -47,10 +47,10 @@
 @media (pointer: coarse) and (hover: none) { .ib-tell-btn kbd { display: none; } }
 
 /* The card: the first row as the line's, the rest whole under it. */
-.ib-tell[data-shape="card"] { max-width: min(480px, 100%); }
+.ib-tell[data-shape="card"] { min-width: min(400px, 100%); max-width: min(480px, 100%); padding: 10px 10px 14px; border-radius: 12px; }
 .ib-tell[data-shape="card"] .ib-tell-say { display: contents; }
-.ib-tell[data-shape="card"] .ib-tell-lead { grid-area: 1 / 2; padding: 6px 10px 6px 8px; overflow-wrap: anywhere; text-wrap: pretty; }
-.ib-tell[data-shape="card"] :is(.ib-tell-name, .ib-tell-rest) { grid-column: 2 / 5; margin-top: -3px; padding: 0 12px 8px 8px; overflow-wrap: anywhere; text-wrap: pretty; }
+.ib-tell[data-shape="card"] .ib-tell-lead { grid-area: 1 / 2; padding: 6px 16px 6px 10px; overflow-wrap: anywhere; text-wrap: pretty; }
+.ib-tell[data-shape="card"] :is(.ib-tell-name, .ib-tell-rest) { grid-column: 2 / 5; padding: 0 20px 0 10px; overflow-wrap: anywhere; text-wrap: pretty; }
 .ib-tell[data-shape="card"] .ib-tell-rest::first-letter { text-transform: uppercase; }
 .pn-inbox .ib-tell[data-shape="card"] .ib-tell-btn { height: 26px; margin-top: 3px; padding: 0 9px; }
 
@@ -82,6 +82,6 @@
   .ib-tell > .ib-tell-emoji { margin-block: 10px; }
   .ib-tell-say { padding-block: 10px; }
   .ib-tell[data-shape="card"] .ib-tell-lead { padding-block: 10px; }
-  .ib-tell[data-shape="card"] :is(.ib-tell-name, .ib-tell-rest) { margin-top: -6px; }
+  .ib-tell[data-shape="card"] :is(.ib-tell-name, .ib-tell-rest) { margin-top: -4px; }
   .pn-inbox .ib-tell[data-shape="card"] .ib-tell-btn { height: 34px; }
 }
