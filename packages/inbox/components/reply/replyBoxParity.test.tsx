@@ -336,7 +336,7 @@ test.skipIf(!hasDom)('a saved draft waiting: Restore draft above the box', async
   await until(() => drafts.get(ONE)?.body === 'Started on the Mac. Added on the iPad. More.', 'both saved');
 });
 
-test.skipIf(!hasDom)('a save that did not land: "Not saved" over the row', async () => {
+test.skipIf(!hasDom)('a save that did not land: "Not saved" by the bin', async () => {
   const el = await open();
   await reply(el);
   typeOn(el, 'Older words.');
