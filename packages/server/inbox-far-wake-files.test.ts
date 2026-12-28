@@ -54,7 +54,7 @@ test("a file on a message that tags an agent on the other computer", async () =>
     const response = await fetch(`${at(laptop)}${INBOX_BRIDGE_POLL_PATH}`, {
       method: "POST",
       headers: { "Content-Type": "application/json", Authorization: `Bearer ${laptop.token}` },
-      body: JSON.stringify({ session: "ses-laptop", host: "pi", waitMs: 0, project_path: folder, started_at: Date.now(), busy: false }),
+      body: JSON.stringify({ session: "ses-laptop", host: "pi", waitMs: 0, project_path: folder, started_at: Date.now(), busy: false, tags: true }),
     });
     return parseInboxBridgeCommands(await response.text());
   };
