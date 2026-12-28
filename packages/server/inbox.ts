@@ -3020,12 +3020,6 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
    */
   const inboxStepsWaitOnPerson = (list: Parameters<typeof stepsListWaitsOnPerson>[0], now: number): boolean =>
     stepsListWaitsOnPerson(list, live, now, (threadId, since) => store.personAnsweredSince(threadId, since));
-  /** Reads without the coordinator's step counts omit a linked machine's checklist mark. */
-  const withoutStepsWaiting = (row: InboxListRow): InboxListRow => {
-    if (!("steps_waiting" in row)) return row;
-    const { steps_waiting: _dropped, ...rest } = row;
-    return rest;
-  };
 
   // Both fields describe the same sessions. The old Claude-only field reads
   // from this response's snapshot so it never rechecks the plugin folders.
@@ -3249,7 +3243,6 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
     hiddenPulls?.keep();
     // A linked machine never lists an id this store holds (archived and pinned included): its row is dropped, never merged.
     // The same clock over its rows: a machine asleep past a thread's `until` still gives that thread back.
-    // The coordinator needs the owner's waiting flag alongside its step counts, even on another computer.
     // Tags across machines (approval "inbox-thread-tags"): one tag per name over this Inbox and every linked machine that
     // takes tags, and a far row's tags read as those; a row of a machine that does not take them carries none here.
     // Each tag with its colour (inbox-tag-colours.ts), merged by name with the linked machines' as the tags are.
@@ -3264,7 +3257,7 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
     const machineTags = merged ? inboxMachineTags(machines.selfId, ownTags, farTagLists) : null;
     const tagsTaken = new Set(farTagLists.map((list) => list.machine));
     const farTagsOf = (row: InboxListRow & { machine: string }) => (row.tags && tagsTaken.has(row.machine) ? [...new Set(row.tags.flatMap((id) => machineTags?.idOn(row.machine, id) ?? []))] : []);
-    const keptFar = merged ? keptRows.read(`far|${grid ? "grid" : ""}|${coordinatorRows ? "steps" : ""}`) : null;
+    const keptFar = merged ? keptRows.read(`far|${grid ? "grid" : ""}`) : null;
     // `row` is what that machine sent, replaced when it sends another (inbox-peer-link.ts); this store holds nothing of the thread.
     const linkedRow = (row: InboxListRow & { machine: string }) => {
       const tags = farTagsOf(row);
@@ -3272,7 +3265,7 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
       return keptFar!.row(`${row.machine} ${row.thread_id}`, from, () => {
         const { tags: _theirs, ...rest } = grid ? row : gridRowStripped(row);
         const tagged: InboxListRow = tags.length > 0 ? { ...rest, tags } : rest;
-        return withActed(inboxRowAsOf(coordinatorRows ? tagged : withoutStepsWaiting(tagged), now));
+        return withActed(inboxRowAsOf(tagged, now));
       });
     };
     // Send later's waiting New messages (inbox-later-rows.ts): rows of the person's list, never of a coordinator's wake.
