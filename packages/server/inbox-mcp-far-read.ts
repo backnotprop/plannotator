@@ -27,7 +27,7 @@ export interface InboxFarReadMcpContext {
    * Throws when it is there and cannot be read now. Absent: no machines here.
    */
   readOnMachine?: (ask: FarReadAsk) => Promise<{ machine: string; name: string; answer: FarReadAnswer } | null>;
-  /** `session` read these messages on `machine`: only this computer keeps it (inbox-far-wakes.ts `noteRead`). */
+  /** `session` read these messages, whole, on `machine`: only this computer keeps it (inbox-far-wakes.ts `noteRead`). */
   noteReadOnMachine?: (session: string, machine: string, ids: readonly string[]) => void;
   /**
    * One piece of a file of a message a linked machine holds, for a paired cloud agent's fetch_file (the pieces
@@ -124,6 +124,7 @@ export async function farThreadRead(context: InboxFarReadMcpContext, input: FarR
   const { text, result } = farThreadReadText(answer, far.name, url);
   // What it showed whole, as its computer says (one that predates it says nothing: none).
   const whole = idsOf(answer.whole);
-  shownTo(machine, idsOf(answer.order));
+  // A one-line preview is no read: it would tell that computer the agent has words it never saw.
+  shownTo(machine, whole);
   return wholeTo(whole, okComplete(`${text}${heldText(held)}`, { ...result, machine: where, ...waiting, ...(answer.steps ? { steps: answer.steps } : {}), ...(answer.pulls ? { pulls: answer.pulls } : {}) }));
 }
