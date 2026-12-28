@@ -559,11 +559,16 @@ html:root .pn-inbox.pn-inbox :is(.ib-main > .ib-view, .ib-main .ib-panedock > .i
 .pn-inbox.pn-inbox .ib-drafts .ib-drafts-h { color: var(--look-quiet); font-weight: 500; }
 @media (hover: hover) { .pn-inbox.pn-inbox .ib-drafts .ib-draft:hover::before { background: var(--look-step); } }
 
-/* ── News above the list: a quiet line, its action in the accent ── */
+/* ── News above the list: a tint of the theme's accent (the owner, 2026-12-28: "gray's easy to miss"); Reviews' slim line stays gray ── */
 .pn-inbox.pn-inbox .ib-notice-stick > .ib-notice { border-color: transparent; background: var(--look-raised); color: var(--foreground); }
 .pn-inbox.pn-inbox .ib-notice-stick > .ib-notice > svg { color: var(--look-quiet-2); }
 .pn-inbox.pn-inbox .ib-notice-stick > .ib-notice > b { color: var(--look-new-2); }
-@media (hover: hover) { .pn-inbox.pn-inbox .ib-notice-stick > .ib-notice:hover { background: color-mix(in oklab, var(--foreground) 4%, var(--look-raised)); } }
+.pn-inbox.pn-inbox .ib-lbody:not(.ib-prlist) > .ib-notice-stick > .ib-notice { background: color-mix(in oklab, var(--primary) 20%, var(--look-face)); }
+.pn-inbox.pn-inbox .ib-lbody:not(.ib-prlist) > .ib-notice-stick > .ib-notice > :is(svg, b) { color: color-mix(in oklab, var(--primary) 55%, var(--foreground)); }
+@media (hover: hover) {
+  .pn-inbox.pn-inbox .ib-notice-stick > .ib-notice:hover { background: color-mix(in oklab, var(--foreground) 4%, var(--look-raised)); }
+  .pn-inbox.pn-inbox .ib-lbody:not(.ib-prlist) > .ib-notice-stick > .ib-notice:hover { background: color-mix(in oklab, var(--primary) 26%, var(--look-face)); }
+}
 
 /* ── Approvals: a permission, a file that waits for a yes ── */
 .pn-inbox.pn-inbox .pc-card { --muted-foreground: var(--look-mute-2); }
