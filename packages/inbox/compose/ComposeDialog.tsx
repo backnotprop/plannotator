@@ -583,8 +583,8 @@ export function ComposeDialog(props: ComposeDialogProps) {
     return () => window.removeEventListener('resize', measure);
   }, [tipUp, phone]);
 
-  // The idempotency key of one Send: new whenever what would be sent changes.
-  const sendKey = useRef(newUuid()); // Beside the list a suggested name that settles as the words go makes no other Send of them (the Inbox compares a typed name only).
+  // The idempotency key of one Send: new whenever what would be sent changes. A suggested thread name is the words' own, and settles after them: no change.
+  const sendKey = useRef(newUuid());
   const uploadIds = files.uploaded.map((u) => u.upload_id);
   // The chip's suggestion, worked out a moment after typing stops; the same name again changes nothing on screen.
   const { suggested, suggestNow, mentioned } = useSuggestedName((text) => shipIt.split(text).words, body, files.files, request.draft?.mentions);
@@ -606,7 +606,7 @@ export function ComposeDialog(props: ComposeDialogProps) {
   const said = topicWords(body, mentions.standing); // The person's own words: a mentioned title names no skill.
   useEffect(() => {
     sendKey.current = newUuid();
-  }, [body, mentions.key, chosen, start?.agent, start?.project.id, start?.machine, threadName, nameState.edited || props.beside ? '' : suggested, uploadIds.join(','), boardChip && boardRequest, reviewKind, reviewChanges, boxPull?.id]);
+  }, [body, mentions.key, chosen, start?.agent, start?.project.id, start?.machine, threadName, uploadIds.join(','), boardChip && boardRequest, reviewKind, reviewChanges, boxPull?.id]);
   const imeHold = useImeCancelHold();
 
   // Nothing written: no words, no files, no typed thread name. An empty compose is never kept as a draft.
@@ -790,8 +790,8 @@ export function ComposeDialog(props: ComposeDialogProps) {
       // Another machine's project (remote launch) or running agent: through the forward, so that machine's Inbox takes it.
       if (!transport && (await composeSendLater(draftId.current, input, machine))) return void (draft && void inboxApi.deleteDraft(draft.id).catch(() => {}), props.onClose()); // Send later: it starts at its time.
       const result = transport ? await transport.startThread(input) : await inboxApi.startThread(input, machine);
-      // Drafts stay on this computer (the forward drops `draft_id`), and a Send repeated beside the list leaves its own: the one this was sent from is done here.
-      if ((machine || props.beside) && draft) void inboxApi.deleteDraft(draft.id).catch(() => {});
+      // Drafts stay on this computer (the forward drops `draft_id`): the one this was sent from is done here.
+      if (machine && draft) void inboxApi.deleteDraft(draft.id).catch(() => {});
       // A launch's answer names its launch (the window's own startThread; a transport never starts one); a name typed over To's words is its given name.
       const launchId = (result as { launch?: { id: string } }).launch?.id ?? null;
       if (launchId && given && 'name' in given) keepStartedAgentName(launchId, given.name, machine);
