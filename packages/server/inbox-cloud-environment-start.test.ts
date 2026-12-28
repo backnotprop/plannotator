@@ -168,7 +168,7 @@ describe("an environment that starts sessions", () => {
     const started = e.as({ kind: "claude-code", id: "cse_01Started0001", repo: "acme/api", branch: "main" });
     await started("send_message", { body: "On it.", reply_to: threadId, idempotency_key: "s1" });
     const children = (await e.agents()).filter((agent) => agent.parent === e.parent.session);
-    expect(children.map((agent) => [agent.name, agent.repo, agent.branch])).toEqual([["Claude Code", "acme/api", "main"]]);
+    expect(children.map((agent) => [agent.name, agent.repo, agent.branch])).toEqual([[e.parent.name, "acme/api", "main"]]);
     expect((await e.w.thread(threadId)).messages.at(-1)!.author).toMatchObject({ session: children[0]!.session, host: "cloud-claude-session" });
     // Only now is the start known to have worked.
     await until(async () => !!(await e.wake(threadId))?.heard_at);

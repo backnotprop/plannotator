@@ -33,7 +33,7 @@ import { linkThroughText } from "@plannotator/core/inbox-link-through";
 import { inboxDir } from "@plannotator/shared/inbox/schema";
 import { encodeInboxAgentPairing } from "@plannotator/shared/inbox/agent-pairing";
 import type { InboxDevice } from "@plannotator/shared/inbox/devices";
-import { INBOX_HOST_NAMES, type InboxAgentCloudSession, type InboxProject } from "@plannotator/core/inbox-types";
+import type { InboxAgentCloudSession, InboxProject } from "@plannotator/core/inbox-types";
 import type { InboxStore } from "@plannotator/shared/inbox/store";
 import { writeAgentFileAtomic } from "./agent-files";
 import { postCloudWebhook } from "./inbox-cloud-post";
@@ -544,7 +544,7 @@ export function createInboxCloudAgents(options: {
     const at = now().toISOString();
     const made: InboxCloudAgent = {
       session: `cloud.${randomBytes(6).toString("hex")}`,
-      name: INBOX_HOST_NAMES[kind],
+      name: parent.name,
       preset: parent.preset,
       url: null,
       key: null,

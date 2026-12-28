@@ -275,6 +275,8 @@ export interface InboxCloudWake {
   status?: number;
   /** Why a session's wake or start failed, in the CLI's or the Inbox's own words. */
   words?: string;
+  /** The linked computer whose `claude` it was, on a message this Inbox handed there: its name here, never as it was sent. Additive. */
+  computer?: string;
   /** This message starts a new session in an environment pairing. Absent: it wakes the agent named. */
   starts?: true;
   /** With `starts`: the folder's `origin` is missing or not on github.com, so `claude --cloud` may upload the folder. Additive. */
@@ -517,7 +519,16 @@ export function inboxCloudStatusWords(status: number | undefined, preset?: Inbox
 /** Said on a start's "Starting…" and "Started…" lines when the folder will be uploaded (`InboxCloudWake.uploads`). */
 export const INBOX_CLOUD_UPLOADS_WORDS = "This folder isn't on GitHub, so Claude may upload it to start.";
 
-export function inboxCloudWakeLine(wake: InboxCloudWake, time: (iso: string) => string): string {
+/** Words from the computer that ran `claude`, read on another: its "this computer" is `computer` (null: this one). */
+export function inboxCloudWordsOn(words: string, computer: string | null): string {
+  return computer ? words.replace(/\bthis computer\b/gi, () => computer).replace("Run claude and ", "Run claude there and ") : words;
+}
+
+/** `on`: the linked computer the message is on, by name; null here. */
+export function inboxCloudWakeLine(wake: InboxCloudWake, time: (iso: string) => string, on: string | null = null): string {
+  const computer = wake.computer ?? on;
+  const words = wake.words && inboxCloudWordsOn(wake.words, computer);
+  const from = computer && !words?.includes(computer) ? ` from ${computer}` : "";
   const name = wake.name;
   const preset = wake.preset ?? null;
   const session = !!preset && INBOX_CLOUD_WAKE_ROUTES[preset] === "session";
@@ -534,10 +545,10 @@ export function inboxCloudWakeLine(wake: InboxCloudWake, time: (iso: string) => 
         if (wake.silent) return `Started, but it can't reach your Inbox. Finish setting up Claude cloud.${note}`;
         return `Started. Waiting to hear from it.${note}`;
       case "uncertain":
-        return `${name} did not answer in time. A session may have started; this is not sent again.${wake.words ? ` It showed: ${wake.words}` : ""}`;
+        return `${name} did not answer in time. A session may have started; this is not sent again.${words ? ` It showed: ${words}` : ""}`;
       case "retrying":
-        if (wake.stopped) return `Could not start a session in ${name}: ${wake.words ?? "it needs you"}`;
-        if (wake.words) return `Could not start a session in ${name}: ${wake.words.replace(/\.$/, "")}. Trying again at ${time(wake.next_at ?? wake.at)}.`;
+        if (wake.stopped) return `Could not start a session in ${name}${from}: ${words ?? "it needs you"}`;
+        if (words) return `Could not start a session in ${name}${from}: ${words.replace(/\.$/, "")}. Trying again at ${time(wake.next_at ?? wake.at)}.`;
         break;
       case "unpaired":
         if (wake.run_url) return `Started, but ${name} was removed, so it can't answer here.`;
@@ -554,8 +565,8 @@ export function inboxCloudWakeLine(wake: InboxCloudWake, time: (iso: string) => 
     case "uncertain":
       return `${name} did not answer in time. A run may have started; this is not sent again.`;
     case "retrying":
-      if (wake.stopped) return `Could not reach ${name}: ${wake.words ?? "it needs you"}`;
-      if (wake.words) return `Could not reach ${name}: ${wake.words.replace(/\.$/, "")}. Trying again at ${time(wake.next_at ?? wake.at)}.`;
+      if (wake.stopped) return `Could not reach ${name}${from}: ${words ?? "it needs you"}`;
+      if (words) return `Could not reach ${name}${from}: ${words.replace(/\.$/, "")}. Trying again at ${time(wake.next_at ?? wake.at)}.`;
       return `Could not reach ${name} (${inboxCloudStatusWords(wake.status, preset)}). Trying again at ${time(wake.next_at ?? wake.at)}.`;
     case "rate_limited":
       return `${name} is at its hourly limit. Next wake at ${time(wake.next_at ?? wake.at)}.`;

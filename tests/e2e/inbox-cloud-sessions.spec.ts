@@ -231,6 +231,9 @@ test('the first Claude cloud session: set up in one sheet, started by the Send, 
   expect(runs()[1]).toMatch(/^send (cse|session)_01Started000001$/);
 
   await expect(wake.locator('[data-cloud-run]')).toBeVisible({ timeout: 40_000 });
+  // One agent, one name in every line.
+  await expect(wake).toContainText('Woke Claude Code (Cloud)');
+  await expect(pane).toContainText('Delivered to Claude Code (Cloud)');
   await shot(page, 'light-5b-thread-woken');
 
   // Two sessions begun on claude.ai, in two repositories, one of them with no project here.

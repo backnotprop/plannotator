@@ -5,7 +5,7 @@ import { useHeldWrite } from '../components/heldWrite';
 import { TakeBackButton } from '../components/Undelivered';
 import { SendToAnotherSession } from '../compose/SendToAnotherSession';
 import { Icon } from '../icons';
-import { inboxUrl, machineOf } from '../inboxUrl';
+import { inboxUrl, linkedMachineFacts, machineOf } from '../inboxUrl';
 
 type Tone = 'delivered' | 'queued' | 'undelivered';
 const TONE: Record<InboxCloudWake['state'], Tone> = {
@@ -37,6 +37,7 @@ export function CloudWakeLine({ id, wake, fallbackName, time, takeBack, move, on
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const held = useHeldWrite(setError);
+  const machine = machineOf(id);
   const shown: InboxCloudWake = wake ?? { state: 'sending', name: fallbackName, at: '' };
   const tone = toneOf(shown);
   const session = shown.preset === 'claude-environment';
@@ -50,7 +51,7 @@ export function CloudWakeLine({ id, wake, fallbackName, time, takeBack, move, on
     setBusy(true);
     setError(null);
     try {
-      await post(inboxUrl(`/messages/${encodeURIComponent(id)}/cloud-retry`, undefined, machineOf(id)), {});
+      await post(inboxUrl(`/messages/${encodeURIComponent(id)}/cloud-retry`, undefined, machine), {});
       await onChanged();
     } catch (cause) {
       held.say(cause, 'That did not work. Try again.', { delivered: () => void onChanged() });
@@ -63,7 +64,7 @@ export function CloudWakeLine({ id, wake, fallbackName, time, takeBack, move, on
       <span className="ib-dl-main">
         <Icon name={tone === 'delivered' ? 'check' : tone === 'queued' ? 'clock' : 'warn'} size={14} />
         <span className="ib-dl-text">
-          {inboxCloudWakeLine(shown, time)}
+          {inboxCloudWakeLine(shown, time, machine && (linkedMachineFacts(machine)?.name ?? null))}
           {linked && (
             <>
               {' · '}
@@ -72,7 +73,7 @@ export function CloudWakeLine({ id, wake, fallbackName, time, takeBack, move, on
               </a>
             </>
           )}
-          {shown.silent && !machineOf(id) && (
+          {shown.silent && !machine && (
             <>
               {' · '}
               <a href="#settings/cloud-agents" data-cloud-setup-again="">

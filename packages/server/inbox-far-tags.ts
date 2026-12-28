@@ -482,7 +482,7 @@ export function createInboxFarTags(deps: FarTagsDeps) {
       const wake = inboxCloudWakeChecked(body.cloud_wake);
       if (!wake) throw new InboxError("validation_error", "cloud_wake: a cloud session's wake.", { field: "cloud_wake" });
       if (!store.isFor(message, body.session as string)) return { ok: true, noted: false };
-      store.recordCloudWake(message.id, wake, body.session as string, host ?? "cloud");
+      store.recordCloudWake(message.id, { ...wake, computer: deps.nameOf(machine) ?? "A linked computer" }, body.session as string, host ?? "cloud");
       return { ok: true, noted: true };
     }
     if (body.t3_wait !== undefined) {

@@ -1,6 +1,7 @@
 /**
  * The line under a message to Claude cloud (cloud/CloudWakeLine.tsx). What regresses: a check mark for a session that
- * never called in; a failed start with no way to try again or take it back; an archived session as a dead end.
+ * never called in; a failed start with no way to try again or take it back; an archived session as a dead end; a linked
+ * computer's failure read as this computer's.
  *
  * DOM-gated: runs under DOM_TESTS=1 (happy-dom), from tests/dom-test-list.txt.
  */
@@ -11,6 +12,7 @@ import type { InboxCloudWake } from '@plannotator/core/inbox-cloud';
 
 const hasDom = typeof document !== 'undefined';
 const { CloudWakeLine } = (hasDom ? await import('./cloud/CloudWakeLine') : {}) as typeof import('./cloud/CloudWakeLine');
+const { rememberMachine, resetMachineRoutes, setLinkedMachines } = await import('./inboxUrl');
 
 const ID = 'msg_01ARZ3NDEKTSV4RRFFQ69G5FT1';
 const URL_ = 'https://claude.ai/code/session_01Made000001';
@@ -70,6 +72,24 @@ test.skipIf(!hasDom)('a failed start: Try again asks once more, Take back takes 
   expect(posts).toEqual([`/api/inbox/messages/${ID}/cloud-retry`]);
   act(() => host!.querySelector<HTMLElement>('[data-take-back]')!.click());
   expect(tookBack).toBe(1);
+});
+
+test.skipIf(!hasDom)("a failure on a linked computer names that computer; here it says this one", () => {
+  const signedOut = { starts: true, state: 'retrying', stopped: true, words: 'Claude Code is signed out on this computer. Run claude and sign in.' } as const;
+  const failed = 'Could not start a session in Claude cloud';
+  expect(draw(signedOut).textContent).toStartWith(`${failed}: Claude Code is signed out on this computer. Run claude and sign in.`);
+  // Handed to a linked computer's agent from a thread here.
+  expect(draw({ ...signedOut, computer: 'Mini' }).textContent).toStartWith(`${failed}: Claude Code is signed out on Mini. Run claude there and sign in.`);
+  const machine = 'ibx_01ARZ3NDEKTSV4RRFFQ69G5FAV';
+  setLinkedMachines([{ id: machine, name: 'Studio' }]);
+  rememberMachine([ID], machine);
+  try {
+    expect(draw(signedOut).textContent).toStartWith(`${failed}: Claude Code is signed out on Studio. Run claude there and sign in.`);
+    expect(draw({ ...signedOut, words: 'No route to host.' }).textContent).toStartWith(`${failed} from Studio: No route to host.`);
+  } finally {
+    setLinkedMachines([]);
+    resetMachineRoutes();
+  }
 });
 
 test.skipIf(!hasDom)('an archived session: the reply can go to another session, and the page is still linked', () => {

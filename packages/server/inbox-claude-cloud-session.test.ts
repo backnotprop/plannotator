@@ -30,7 +30,7 @@ test.each<{ name: string; error?: string; stderr?: string; answer: object }>([
   { name: "an archived session is gone", error: "cloud session session_01A is archived and cannot accept new messages", answer: { kind: "gone", archived: true } },
   { name: "a computer that is offline did not lose the session", error: `${PREFIX}getaddrinfo ENOTFOUND api.anthropic.com`, answer: { kind: "failed", words: "getaddrinfo ENOTFOUND api.anthropic.com" } },
   { name: "a refusal on stderr alone says why", stderr: "Error: Cloud sessions are off for your organization\n", answer: { kind: "failed", words: "Cloud sessions are off for your organization" } },
-  { name: "a lapsed login is the person's to fix", stderr: "Error: Login expired. Please run /login\n", answer: { kind: "failed", words: "Claude Code is signed out on this computer. Run claude there and sign in.", person: true } },
+  { name: "a lapsed login is the person's to fix", stderr: "Error: Login expired. Please run /login\n", answer: { kind: "failed", words: "Claude Code is signed out on this computer. Run claude and sign in.", person: true } },
   { name: "a pairing or key in what it printed is never shown", stderr: "Error: refused plannotator-pairing-2.abcDEF123 for sk-ant-api03-xyz\n", answer: { kind: "failed", words: "refused … for …" } },
 ])("$name", async ({ error, stderr, answer }) => {
   const waker = createClaudeCodeSessionWaker({ run: async () => ({ kind: "exited", code: 1, stdout: error ? JSON.stringify({ ok: false, error }) : "", ...(stderr ? { stderr } : {}) }) });

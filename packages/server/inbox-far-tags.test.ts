@@ -215,6 +215,10 @@ describe("the wake, on the agent's own computer", () => {
     expect(wakes[0]!.machine).toBe(LAPTOP);
     expect(wakes[0]!.body).toMatchObject({ reply_id: reply.id, thread_id: asked.thread_id, session: FAR, command: { tagged: { owner: "Claude Code" } } });
 
+    // A cloud session's failed start there: the name is this computer's for it, never what it sent.
+    far.delivered(LAPTOP, { message_id: reply.id, session: FAR, cloud_wake: { state: "retrying", name: "Claude Code (Cloud)", at: "2026-11-24T09:00:00.000Z", starts: true, stopped: true, words: "Claude Code is signed out on this computer.", computer: "Studio" } });
+    expect(store.cloudWakeOf(store.message(reply.id)!, FAR)).toMatchObject({ stopped: true, computer: "Laptop" });
+
     const laptopWakes = createInboxFarWakes({ dataDir: temp("laptop") });
     const url = (id: string) => `http://laptop/#thread=${id}`;
     expect(laptopWakes.receive(STUDIO, wakes[0]!.body, url)).toEqual({ kept: true });

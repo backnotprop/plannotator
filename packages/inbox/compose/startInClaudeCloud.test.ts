@@ -1,12 +1,13 @@
 /**
  * New message's "Starts in: Claude cloud" (claudeCloud.ts). What regresses: a start sent with no pairing or through one
  * no session ever used while a proven one is there; Claude cloud offered as startable where it can't start (no project
- * folder, not ready, a phone with nothing set up) or without saying why; a coordinator started there.
+ * folder, not ready, a phone with nothing set up) or without saying why, or naming the wrong computer; a coordinator or
+ * the Priority assistant started there.
  */
 import { expect, test } from 'bun:test';
 import { cloudFor, cloudPairing, startInBlockFor } from './claudeCloud';
 import type { InboxComposeClaudeCloud, InboxComposeStartIn } from '@plannotator/core/inbox-types';
-import { startInDefault, startInOnComputer, startInRows, startInUsable } from './startIn';
+import { startInDefault, startInOnComputer, startInRows, startInRowsHere, startInUsable } from './startIn';
 
 const A = { session: 'cloud.aaaaaaaaaaaa', name: 'Claude cloud', connected: false };
 const B = { session: 'cloud.bbbbbbbbbbbb', name: 'Work', connected: true };
@@ -24,6 +25,7 @@ test('listed only where the computer offers it, for the agents it takes, and nev
   expect(row(block({}))).toMatchObject({ name: 'Claude cloud', off: false, note: null });
   expect(startInDefault(block({ pairings: [B] }), 'claude-code')).toBe('inbox');
   expect(row(startInOnComputer(block({ pairings: [B] })))).toBeUndefined();
+  expect(startInRowsHere(block({ pairings: [B] }), 'claude-code').map((r) => r.id)).toEqual(['inbox']);
 });
 
 test('nothing paired: the row can be pressed (it opens the setup), but is no place to start yet; the pairing just made is', () => {
@@ -36,6 +38,8 @@ test('nothing paired: the row can be pressed (it opens the setup), but is no pla
 test("where it can't start, the row says why", () => {
   const why = (cloud: Partial<InboxComposeClaudeCloud>, over = {}) => row(startInBlockFor(block(cloud), at(over)));
   expect(why({ ready: false, blocked: 'Sign in to Claude Code on Studio.' })).toMatchObject({ off: true, note: 'Sign in to Claude Code on Studio' });
+  const far = startInRows(block({ ready: false, blocked: 'Claude Code isn’t on this computer’s PATH' }), 'claude-code', 'Studio');
+  expect(far.find((r) => r.id === 'claude-cloud')?.note).toBe('Claude Code isn’t on Studio’s PATH');
   expect(why({ pairings: [B] }, { listable: false })).toMatchObject({ off: true, note: 'Needs a project folder' });
   expect(why({}, { phone: true })).toMatchObject({ off: true, note: 'Set it up on a computer first' });
   expect(why({ pairings: [B] }, { phone: true })).toMatchObject({ off: false, note: null });

@@ -10,6 +10,7 @@
  * has it linked, for the agents it runs; an agent that can't start on that computer itself starts there only. Claude
  * cloud (claudeCloud.ts) is listed while that computer says so; when it can't start one, its row says why.
  */
+import { inboxCloudWordsOn } from '@plannotator/core/inbox-cloud';
 import { INBOX_START_IN_PLACES, type InboxComposeStartIn, type InboxStartIn, type InboxStartInPlace } from '@plannotator/core/inbox-types';
 import { inboxOwnStartName, inboxOwnStartNothing, isInboxStartInOwn } from '@plannotator/core/inbox-types';
 import { tildePath } from '../format';
@@ -92,7 +93,7 @@ export function startInRows(block: InboxComposeStartIn, agent: string, machineNa
     rows.push({ id, name: START_IN_NAMES[id], note: off ? notHere : block.default === id ? 'default' : null, off });
   }
   if (onBoat(block, agent)) rows.push({ id: 'boat', name: START_IN_NAMES.boat, note: block.default === 'boat' ? 'default' : null, off: false });
-  if (cloud) rows.push({ id: CLAUDE_CLOUD, name: START_IN_NAMES[CLAUDE_CLOUD], note: cloud.ready ? null : (cloud.blocked ?? null), off: !cloud.ready });
+  if (cloud) rows.push({ id: CLAUDE_CLOUD, name: START_IN_NAMES[CLAUDE_CLOUD], note: cloud.ready ? null : (cloud.blocked ? inboxCloudWordsOn(cloud.blocked, machineName) : null), off: !cloud.ready });
   // The person's own start commands, in config.json's order, after the runtimes: never the setting, always there.
   for (const own of block.own ?? []) rows.push({ id: own.id, name: own.name, note: null, off: false });
   return rows;

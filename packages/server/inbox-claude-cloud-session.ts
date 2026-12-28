@@ -20,7 +20,7 @@ const TOO_OLD = /\bunknown option\b|\bnewer version of claude code\b|\bupdate cl
 /** Linux refuses one argument over 128 KB. */
 const ARGUMENT_BYTES = 100_000;
 const NOT_FOUND = { kind: "failed", words: "Claude Code is not on this computer's PATH.", person: true } as const;
-const SIGN_IN = { kind: "failed", words: "Claude Code is signed out on this computer. Run claude there and sign in.", person: true } as const;
+const SIGN_IN = { kind: "failed", words: "Claude Code is signed out on this computer. Run claude and sign in.", person: true } as const;
 
 /** Claude's own words for the thread and the log: no key, token or signed link (a sign-in screen prints one). */
 export function claudeWordsShown(words: string): string {
