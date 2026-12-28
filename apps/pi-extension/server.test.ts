@@ -1318,8 +1318,9 @@ describe("pi review server", () => {
         )
       ));
       expect(concurrentExpansions.every((response) => response.status === 200)).toBe(true);
-      // All six expansion requests share one probe after the switch capture.
-      expect(fingerprintCalls).toBe(1);
+      // Six expansions share probes: one for the first text read, one more for those read while it ran.
+      expect(fingerprintCalls).toBeGreaterThan(0);
+      expect(fingerprintCalls).toBeLessThanOrEqual(2);
 
       const fileContentResponse = await fetch(`${server.url}/api/file-content?path=api/tracked.txt`);
       expect(fileContentResponse.status).toBe(200);

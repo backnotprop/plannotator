@@ -1,5 +1,5 @@
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
-import { lstatSync, mkdtempSync, readlinkSync, rmSync, utimesSync, writeFileSync } from "node:fs";
+import { chmodSync, lstatSync, mkdtempSync, readlinkSync, rmSync, utimesSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve as resolvePath } from "node:path";
 import {
@@ -120,6 +120,20 @@ describe("getGitDiffFingerprint", () => {
     await git("reset", "--soft", "HEAD~1");
     await git("rm", "--cached", "--", path);
     rmSync(path);
+  });
+
+  test("uncommitted: editing any one of many new files is a change, and so is making it executable", async () => {
+    const paths = Array.from({ length: 30 }, (_, n) => join(repo, `many-${String(n).padStart(2, "0")}.txt`));
+    for (const path of paths) writeFileSync(path, "new\n");
+    const before = await getGitDiffFingerprint(runtime, "uncommitted", "main", repo);
+    writeFileSync(paths[29]!, "edited\n");
+    const edited = await getGitDiffFingerprint(runtime, "uncommitted", "main", repo);
+    expect(edited).not.toBe(before!);
+    if (process.platform !== "win32") {
+      chmodSync(paths[0]!, 0o755);
+      expect(await getGitDiffFingerprint(runtime, "uncommitted", "main", repo)).not.toBe(edited!);
+    }
+    for (const path of paths) rmSync(path);
   });
 
   test("uncommitted: changes when an untracked file appears and when its CONTENT changes", async () => {

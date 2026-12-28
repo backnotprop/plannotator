@@ -292,10 +292,8 @@ test("oversized untracked files stay bounded and cannot restore viewed marks", a
 for (const first of ["render", "hash"] as const) {
   test(`an edit between the diff's ${first} and the other read cannot mark an unseen version`, async () => {
     const firstDone = Promise.withResolvers<void>();
-    let diffing = false; // the freshness baseline before it hashes files too
     const runtime = { ...gitRuntime, runGit: async (...args: Parameters<typeof gitRuntime.runGit>) => {
-      if (args[0][0] === "diff") diffing = true;
-      const read = !diffing ? null : args[0].includes("--stdin-paths") ? "hash" : args[0].includes("--patch") ? "render" : null;
+      const read = args[0].includes("--stdin-paths") ? "hash" : args[0].includes("--patch") ? "render" : null;
       if (!read) return gitRuntime.runGit(...args);
       if (read === first) {
         const result = await gitRuntime.runGit(...args);
@@ -341,9 +339,9 @@ test("worktree identities are hashed in one batch and match the displayed index 
   expect(JSON.parse(ids["line.crlf"])[5]).toBe(crlfId);
   expect(JSON.parse(ids["new\nline.txt"])[5]).toBe(git("hash-object", "--", "new\nline.txt"));
   expect(result.patch).toContain("new\\nline.txt");
-  expect(calls.filter(args => args.includes("--stdin-paths"))).toHaveLength(3); // freshness baseline + tracked + untracked
+  expect(calls.filter(args => args.includes("--stdin-paths"))).toHaveLength(2); // tracked + untracked
   expect(calls.filter(args => args.includes("--stdin"))).toHaveLength(1); // the symlink
-  expect(calls.filter(args => args[0] === "rev-parse" && args.includes("--show-toplevel")).length).toBeLessThanOrEqual(5);
+  expect(calls.filter(args => args[0] === "rev-parse" && args.includes("--show-toplevel")).length).toBeLessThanOrEqual(4);
 });
 
 test("workspace and non-Git reviews retain legacy draft persistence", async () => {

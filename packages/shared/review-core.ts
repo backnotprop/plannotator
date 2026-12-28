@@ -190,6 +190,9 @@ export interface GitContext {
   recentCommits?: RecentCommit[];
 }
 
+/** Far more changed files than a review shows; a runaway build folder must not hold up the diff. */
+const MAX_REPO_STATE_FILES = 10_000;
+
 /** A diff's freshness baseline, or a function when reading it would hold up the diff. */
 export type DiffFingerprint = string | (() => Promise<string | null>);
 
@@ -1886,6 +1889,39 @@ export async function resolveGitCommitRange(
   return { baseRef, label, count };
 }
 
+const fileStamp = (info: ReviewFileInfo | null) => info && [info.size, info.mtimeMs, info.isExecutable];
+
+/**
+ * What a save, a stage or a commit moves, read without opening a file: HEAD and
+ * the base, Git's own list of changes with their index blobs, and each changed
+ * file's size and time. Cheap enough to wait for before a diff.
+ */
+async function readRepoState(runtime: ReviewGitRuntime, base: string, cwd?: string): Promise<string | null> {
+  const [status, tips, root] = await Promise.all([
+    runtime.runGit(["--no-optional-locks", "status", "--porcelain=v2", "--branch", "--no-ahead-behind", "-z", "-uall"], { cwd }),
+    runtime.runGit(["rev-parse", "--verify", "--quiet", "--end-of-options", base], { cwd }),
+    resolveRepoToplevel(runtime, cwd),
+  ]);
+  if (status.exitCode !== 0) return null;
+  const upstream = status.stdout.match(/# branch\.upstream ([^\0]+)/)?.[1];
+  const upstreamTip = upstream && await runtime.runGit(["rev-parse", "--verify", "--quiet", "--end-of-options", upstream], { cwd });
+  const paths: string[] = [];
+  const records = status.stdout.split("\0");
+  // Fields before the path: changed 8, renamed 9 (its old path is the next record), conflicted 10, untracked 1.
+  const fieldsBefore: Record<string, number> = { "1": 8, "2": 9, u: 10, "?": 1 };
+  for (let index = 0; index < records.length; index++) {
+    const fields = records[index]!.split(" ");
+    const skip = fieldsBefore[fields[0]!];
+    if (skip) paths.push(fields.slice(skip).join(" "));
+    if (fields[0] === "2") index++;
+  }
+  const infos = await Promise.all(paths.slice(0, MAX_REPO_STATE_FILES).map((path) => runtime.getFileInfo(root, path)));
+  return JSON.stringify([
+    status.stdout, tips.stdout, upstreamTip && upstreamTip.stdout,
+    infos.map(fileStamp),
+  ]);
+}
+
 export async function runGitDiff(
   runtime: ReviewGitRuntime,
   diffType: DiffType,
@@ -1913,9 +1949,12 @@ export async function runGitDiff(
   }
 
   const wFlag = options?.hideWhitespace ? ["-w"] : [];
-  // Read before the diff: a file saved while it renders then shows as out of
-  // date. Read after it, that save would pass for part of the diff.
-  const readState = () => getGitDiffFingerprint(runtime, diffType, defaultBranch, externalCwd);
+  // Looked at before the diff: a file saved while it renders then shows as out
+  // of date. Looked at only after it, that save would pass for part of the diff.
+  // Commits and the index are named by a few ids, so there the fingerprint itself is cheap.
+  const readState = ["since-base", "uncommitted", "unstaged", "local-vs-remote"].includes(effectiveDiffType)
+    ? () => readRepoState(runtime, defaultBranch, cwd)
+    : () => getGitDiffFingerprint(runtime, diffType, defaultBranch, externalCwd);
   const before = options?.captureFileIdentities ? await readState() : null;
 
   try {
@@ -2124,14 +2163,12 @@ export async function runGitDiff(
         : `${cwd.split("/").pop()}: ${label}`;
   }
 
-  // With whitespace hidden the baseline is a whole render, too slow to wait
-  // for. It counts only if nothing changed since before the diff.
-  const fingerprint: DiffFingerprint | null = before === null || !options?.hideWhitespace ? before : async () => {
+  const fingerprint: DiffFingerprint | undefined = before === null ? undefined : async () => {
     const baseline = await getGitDiffFingerprint(runtime, diffType, defaultBranch, externalCwd, options);
-    return await readState() === before ? baseline : `changed-while-loading:${before}`;
+    return await readState() === before ? baseline : "changed-while-loading";
   };
 
-  return { patch, label, ...(fingerprint !== null && { fingerprint }), ...(fileIdentities ? {
+  return { patch, label, ...(fingerprint && { fingerprint }), ...(fileIdentities ? {
     fileIdentities: Object.fromEntries(Object.entries(fileIdentities).sort(([a], [b]) => a.localeCompare(b))),
   } : {}) };
 }
@@ -2291,11 +2328,11 @@ async function untrackedFingerprint(
     collapsedUntrackedCwds.add(cwdKey);
   }
   const parts = [hashFingerprintPart(status.stdout)];
-  const untracked = status.stdout
+  const allUntracked = status.stdout
     .split("\n")
     .filter((line) => line.startsWith("?? "))
-    .map((line) => unquoteGitPath(line.slice(3)))
-    .slice(0, MAX_UNTRACKED_FINGERPRINT_FILES);
+    .map((line) => unquoteGitPath(line.slice(3)));
+  const untracked = allUntracked.slice(0, MAX_UNTRACKED_FINGERPRINT_FILES);
   if (untracked.length > 0) {
     const baseDir = await resolveRepoToplevel(runtime, cwd);
     for (const path of untracked) {
@@ -2324,11 +2361,14 @@ async function untrackedFingerprint(
           continue;
         }
         const content = await runtime.readTextFile(fileInfo.path);
-        parts.push(content != null ? hashFingerprintPart(content) : "unreadable");
+        parts.push(content != null ? `${hashFingerprintPart(content)}${fileInfo.isExecutable ? "x" : ""}` : "unreadable");
       } catch {
         parts.push("unreadable");
       }
     }
+    const rest = allUntracked.slice(MAX_UNTRACKED_FINGERPRINT_FILES, MAX_REPO_STATE_FILES);
+    const infos = await Promise.all(rest.map((path) => runtime.getFileInfo(baseDir, path)));
+    parts.push(hashFingerprintPart(JSON.stringify(infos.map(fileStamp))));
   }
   return parts;
 }
