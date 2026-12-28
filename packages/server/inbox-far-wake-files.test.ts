@@ -9,7 +9,7 @@ import { chmodSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, 
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { Client, StreamableHTTPClientTransport } from "@modelcontextprotocol/client";
-import { INBOX_BRIDGE_POLL_PATH, inboxWakeText, parseInboxBridgeCommands } from "@plannotator/shared/inbox/connection";
+import { INBOX_BRIDGE_POLL_PATH, parseInboxBridgeCommands } from "@plannotator/shared/inbox/connection";
 import { writeInboxMarkup } from "@plannotator/shared/inbox/markups";
 import { fakeBoat, FAKE_BOAT_KEY } from "../../tests/helpers/fake-boat";
 import { waitFor } from "../../tests/helpers/inbox-world";
@@ -125,7 +125,6 @@ test("an agent on the other computer is told how to fetch each file and drawing,
     expect(tagged.body.match(/the command after each saves a copy on this computer and prints its path\./g)).toHaveLength(1);
     expect(tagged.body).not.toContain(join(root, here.name, "inbox", "uploads"));
     expect(await runCommands(root, there, tagged.body)).toEqual([base64("# Colours\n"), base64("blue"), PNG.toString("base64")]);
-    if (here === first) console.log(inboxWakeText(tagged as never));
 
     // Its own message there, answered: the reply is to it, not a tag.
     const answered = await says(there, { reply_to: asked.message_id, body: "Blue or green?", agent_session: there.session, agent_host: "pi" });
