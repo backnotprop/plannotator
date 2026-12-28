@@ -249,6 +249,9 @@ export function createInboxCompose(options: {
     const noGoal = !!setup && typeof body.body === "string" && body.body.trim() === "" && !(Array.isArray(body.uploads) && body.uploads.length > 0);
     if (noGoal) body = { ...body, body: COORDINATOR_NO_GOAL, ...(body.thread_name ? {} : { thread_name: "Coordinator", thread_name_auto: true, thread_name_numbered: true }) };
     const give = readInboxCardGive(body.card);
+    // New message's `/ship`: the agent reads the instruction after the person's words, if any (inbox-ship-it.ts). Before the replay below, which compares the words as they were kept.
+    const shipIt = body.ship_it === true && !!options.shipIt && typeof body.body === "string";
+    if (shipIt) body = { ...body, body: (body.body as string).trim() ? `${body.body as string}\n\n${SHIP_IT_INSTRUCTION}` : SHIP_IT_INSTRUCTION };
     // A replayed Send answers the thread it wrote, whatever the session's state now.
     const replay = store.personThreadByKey(key);
     if (replay) {
@@ -261,9 +264,6 @@ export function createInboxCompose(options: {
     if (give) store.checkCardGive(give);
     const uploads = body.uploads === undefined || body.uploads === null ? [] : body.uploads;
     if (!Array.isArray(uploads)) throw new InboxError("validation_error", "uploads: a list of upload ids.", { field: "uploads" });
-    // New message's `/ship`: the agent reads the instruction after the person's words, if any (inbox-ship-it.ts).
-    const shipIt = body.ship_it === true && !!options.shipIt && typeof body.body === "string";
-    if (shipIt) body = { ...body, body: (body.body as string).trim() ? `${body.body as string}\n\n${SHIP_IT_INSTRUCTION}` : SHIP_IT_INSTRUCTION };
     // Words or files, as a reply takes (approval "inbox-paste-attachment"): a long paste attached alone is a message.
     if (typeof body.body !== "string" || (body.body.trim() === "" && uploads.length === 0)) {
       throw new InboxError("validation_error", "body: write a message.", { field: "body" });
