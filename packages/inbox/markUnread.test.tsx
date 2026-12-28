@@ -80,7 +80,7 @@ async function serverSection(threadId: string): Promise<string | undefined> {
   return model.sections.find((s) => s.threads.some((t) => t.thread_id === threadId))?.id;
 }
 
-const TESTS = 12;
+const TESTS = 13;
 
 /** An agent writing while a test runs (inbox-dom-server.ts `send`). */
 function agentWrites(send: { project: string; session: string; body: string; reply_to: string }) {
@@ -324,6 +324,34 @@ test.skipIf(!hasDom)('a confirmed look and reply stay on the row when list refre
   await act(async () => button('Send').click());
   await until(() => rowButton(id)?.textContent?.includes('You: Phone reply') === true, 'the sent reply on the row');
   expect(rowButton(id)!.classList.contains('ib-u')).toBe(false);
+}, 15_000);
+
+test.skipIf(!hasDom)('a look held for a linked computer that is offline keeps the row read until the list lands', async () => {
+  const id = ids.news[0]!;
+  await renderList(id);
+  const get = globalThis.fetch;
+  let looked = false;
+  let asked = false;
+  let land = () => {};
+  const held = new Promise<void>((done) => (land = done));
+  globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
+    const path = String(input).split('?')[0]!;
+    if (path.endsWith(`/threads/${id}/seen`)) {
+      looked = true;
+      // inbox-machines.ts: the held write's answer names no thread.
+      return new Response(JSON.stringify({ outbox: { state: 'queued' }, machine: null }), { status: 202, headers: { 'Content-Type': 'application/json' } });
+    }
+    if (looked && path === '/api/inbox/threads') {
+      asked = true;
+      await held;
+    }
+    return get(input, init);
+  }) as typeof fetch;
+  await act(async () => rowButton(id)!.click());
+  await until(() => asked && !!head(), 'the list read after the held look');
+  await act(async () => { await new Promise((done) => setTimeout(done, 50)); });
+  expect(rowButton(id)!.classList.contains('ib-u')).toBe(false);
+  await act(async () => land());
 }, 15_000);
 
 test.skipIf(!hasDom)('a fresh list can show another window’s Mark unread after a failed refresh', async () => {

@@ -1802,8 +1802,8 @@ function Inbox() {
     const look = (async () => {
       await firstList.current!.tried;
       const answer = await inboxApi.seen(threadId, latestAgentSeq(opened), personOpened(threadId)).catch(() => null);
-      confirmed.take(answer?.thread); stopLooking(threadId);
-      because('look'); await refreshList(false);
+      confirmed.take(answer?.thread); if (answer?.thread) stopLooking(threadId);
+      because('look'); await refreshList(false); if (!answer?.thread) stopLooking(threadId);
     })();
     trackLook(threadId, look);
   }, (through) => lookPoster.post(threadId, through)));
