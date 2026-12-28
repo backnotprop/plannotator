@@ -688,6 +688,32 @@ test("a new message while its login's limit is waited for goes in at once, on a 
   }
 }, 60_000);
 
+test("a limit refuses the first message before its delivery is recorded: it waits with no error in the thread, and a new message goes in at once", async () => {
+  const w = await claudeWorld({ onBoat: true, cleanup: push });
+  w.set({ limit: { text: LIMIT, resetsAt: Math.ceil(Date.now() / 1000) + 3_600, keeps: false } });
+  const { deliver } = w.launch;
+  let early = 0;
+  w.launch.deliver = async (...given) => {
+    const result = await deliver(...given);
+    if (result === "delivered" && early === 0) {
+      for (; early < 10; early++) (w.launch.sweep(true), await Bun.sleep(30));
+      expect(w.store.message(first.id)!.delivery).toBeUndefined();
+    }
+    return result;
+  };
+  const first = w.begin("Fix the build.");
+  await refusedByLimit(w, first.id);
+  expect(early).toBe(10);
+  expect(threadOf(w, first.id).map((m) => m.body)).toEqual(["Fix the build."]);
+  w.set({});
+  reply(w, first.id, "And the lint.");
+  await until("taken", () => (w.look(), timesTold(w, "And the lint.") === 1));
+  await idle(w, first.id);
+  expect(inConversation(w, first.id, "Fix the build.")).toBe(1);
+  expect(inConversation(w, first.id, "And the lint.")).toBe(1);
+  expect(w.store.message(first.id)!.launch!.lost_sessions).toBeUndefined();
+}, 60_000);
+
 for (const [when, sendMs, again] of [["with the words on their way to it", 0, "a new message"], ["before the words go", 900, "a new message"], ["with the words on their way to it", 0, "Try again"]] as const) {
   test(`a refused first message was not kept, and Claude Code says so late, ${when} (${again}): the conversation begins at once, each message in it once`, async () => {
     const work: LaunchBoatWork = { send: async () => (await Bun.sleep(sendMs), null), bring: async () => {} };
