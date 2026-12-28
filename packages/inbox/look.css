@@ -378,7 +378,6 @@
   html:root .pn-inbox .ib-side .ib-co-nav .ib-co-face { transform: scale(0.82); }
   html:root .pn-inbox .ib-side .ib-side-sec { height: calc(28px * var(--look-t)); font-size: var(--ib-fs-12-5, 12.5px); font-weight: 500; color: var(--look-quiet); }
   html:root .pn-inbox .ib-side .ib-nav.ib-on .ib-ic { color: var(--foreground); }
-  html:root .pn-inbox .ib-side .ib-brand .ib-tater { display: none; }
   html:root .pn-inbox .ib-side .ib-brand { padding-left: 9px; }
   html:root .pn-inbox .ib-side .ib-brand-name { font-size: var(--ib-fs-14, 14px); }
 }
