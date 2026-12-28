@@ -123,7 +123,7 @@ test.skipIf(!hasDom)('a row already drawn adds its parent once a row from anothe
     expect(projectOf(el, 'msg_repo')).toBe('plannotator');
     // The same row data (a fresh object, as each list read brings), and the old worktree's thread arriving.
     draw(shape, [{ id: 'waiting', label: 'Waiting on you', threads: [{ ...repo }, row('msg_wt', PROJECTS[1]!)] }]);
-    expect(projectOf(el, 'msg_repo')).toBe('plannotator · plannotator');
+    expect(projectOf(el, 'msg_repo')).toBe('plannotator');
     expect(projectOf(el, 'msg_wt')).toBe('plannotator · old');
     act(() => root?.unmount());
     host?.remove();
