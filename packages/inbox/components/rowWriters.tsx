@@ -2,7 +2,7 @@ import type { CSSProperties } from 'react';
 import type { InboxListRow } from '@plannotator/core/inbox-types';
 import { readOwedInboxAgents } from '../agentsList';
 import { scheduledOf, superOf } from '../scheduled/rowLook';
-import { labelOf, useSessionLabels, type SessionLabels } from '../sessionLabels';
+import { labelOf, titledOnly, useSessionLabels, type SessionLabels } from '../sessionLabels';
 import { agentName } from '../tags';
 import { reads } from '../thread/speaker';
 import { rowAgentsOf } from './LeadLine';
@@ -13,7 +13,8 @@ import { RowTip } from './RowTip';
 
 /**
  * Who writes in a row's thread, for after its project's name: the last to write first, "+N" past three. Null when it
- * says nothing: one agent (or several of one kind) with no name but its tool, its thread's or its project's.
+ * says nothing: one agent (or several of one kind) with no name but its tool, its thread's or its project's, or a title its
+ * host made up.
  */
 export function rowWriters(row: InboxListRow, project: string, labels: SessionLabels): string | null {
   const one = rowAgent(row);
@@ -23,7 +24,7 @@ export function rowWriters(row: InboxListRow, project: string, labels: SessionLa
   const wrote = last?.session ? agents.find((a) => a.session === last.session) : agents.filter((a) => a.host === last?.host).length === 1 ? agents.find((a) => a.host === last?.host) : undefined;
   const names = (wrote ? [wrote, ...agents.filter((a) => a !== wrote)] : agents).map(({ host, session, name }) => {
     const tool = host ? agentName(host, name) : (name ?? 'Script');
-    const own = labelOf(labels, session);
+    const own = titledOnly(session) ? null : labelOf(labels, session);
     return own && ![tool, titleOf(row), row.subject, project].some((said) => reads(own, said)) ? { text: own, own: true } : { text: tool, own: false };
   });
   const texts = [...new Set(names.map((n) => n.text))];
