@@ -63,6 +63,7 @@ import type { FolderFiles } from "@plannotator/shared/inbox/folder-files";
 import type { InboxCoordinator } from "@plannotator/shared/inbox/coordinator-types";
 import { COORDINATOR_NO_GOAL } from "@plannotator/shared/inbox/coordinator";
 import { coordinatorWelcomeOf, isFieldRefusal, settingsPatchOf } from "@plannotator/shared/inbox/coordinator-fields";
+import type { InboxCloudStart } from "./inbox-cloud-start";
 import type { InboxLaunch } from "./inbox-launch";
 import { agentCommandNote, agentCommandReplay, agentCommandSend, checkSenderKnown } from "./inbox-agent-command";
 import { commandByOf } from "./inbox-command-by";
@@ -113,6 +114,8 @@ export function createInboxCompose(options: {
   launch?: Pick<InboxLaunch, "enabled" | "resumes" | "gone" | "target" | "prepare" | "acceptTrust" | "abandon" | "begin" | "composeBlock">;
   /** New message's own start commands (inbox-own-start.ts): a Send to `start_in: "own:<name>"`, only while launch is on. */
   ownStarts?: Pick<InboxOwnStarts, "target" | "prepare" | "abandon" | "begin" | "composeOwn">;
+  /** New message's Claude cloud (inbox-cloud-start.ts), only while launch is on. */
+  claudeCloud?: InboxCloudStart;
   now?: () => Date;
   /** Whether the person has the Board on: a Send's `board_request` is kept only then. Absent: off. */
   boardOn?: () => boolean;
@@ -179,9 +182,11 @@ export function createInboxCompose(options: {
     const lastThreads = store.lastThreadsBySession();
     const groups = new Map<string, { project: InboxComposeProject["project"]; sessions: (InboxComposeSession & { activity: number })[] }>();
     const background = options.background?.();
+    const environments = new Set(options.claudeCloud?.block()?.pairings.map((one) => one.session));
     for (const entry of live.allLive()) {
       // An own start's agent answers its one thread only: never a To to pick. Nor is a background run.
-      if (entry.unlisted || background?.has(entry.session)) continue;
+      // A Claude cloud environment is a "Starts in", never a session.
+      if (entry.unlisted || background?.has(entry.session) || environments.has(entry.session)) continue;
       const root = placeOf(entry.root, entry.session, lastThreads);
       if (root === null) continue;
       // The folders of a combined project are one group, under the project the person sees.
@@ -254,7 +259,7 @@ export function createInboxCompose(options: {
     if (replay) {
       // A replayed launch answers its thread and never starts a second agent.
       const result = store.startPersonThread({ project_id: replay.project_id, body: body.body, to: replay.to ?? null, idempotency_key: key, thread_name: body.thread_name, thread_name_auto: body.thread_name_auto });
-      return json({ thread_id: result.message.thread_id, message: result.message, replayed: true, coordinator: coordinator?.byChat(result.message.thread_id), ...launchAnswer(result.message), ...(give ? givenCard(give, result.message) : {}) });
+      return json({ thread_id: result.message.thread_id, message: result.message, replayed: true, coordinator: coordinator?.byChat(result.message.thread_id), ...launchAnswer(result.message), ...cloudAnswer(result.message), ...(give ? givenCard(give, result.message) : {}) });
     }
     if (give) store.checkCardGive(give);
     const uploads = body.uploads === undefined || body.uploads === null ? [] : body.uploads;
@@ -268,9 +273,11 @@ export function createInboxCompose(options: {
     }
     // Launch: the folder and the agent are checked first; nothing is written when either fails.
     // The person's own start command (inbox-own-start.ts): its entry and project checked here, its pairing made below.
-    const own = options.launch?.enabled() ? (options.ownStarts?.target(body.to) ?? null) : null;
-    const launchTarget = own ? null : (options.launch?.target(body.to) ?? null);
-    if (!own && !launchTarget && body.to && typeof body.to === "object" && "launch" in body.to) {
+    const cloud = options.launch?.enabled() ? ((await options.claudeCloud?.target(body.to)) ?? null) : null;
+    if (cloud && setup !== undefined) throw new InboxError("validation_error", "A coordinator runs on a computer, not in Claude cloud. Nothing was sent.", { field: "to.launch.start_in" });
+    const own = !cloud && options.launch?.enabled() ? (options.ownStarts?.target(body.to) ?? null) : null;
+    const launchTarget = own || cloud ? null : (options.launch?.target(body.to) ?? null);
+    if (!own && !cloud && !launchTarget && body.to && typeof body.to === "object" && "launch" in body.to) {
       // From a linked machine (remote launch), the words that machine's window shows: say whose switch it is.
       throw new InboxError("launch_off", from ? "Starting agents is off on that computer. Turn it on in its Settings → Agents." : "Starting agents from the Inbox is off. Turn it on in Settings → Agents.");
     }
@@ -292,9 +299,11 @@ export function createInboxCompose(options: {
     if (own && !ownProject) throw new InboxError("project_not_found", "That session's project is gone.");
     const target = prepared
       ? { ...prepared.to, root: prepared.project.root }
-      : ownProject
-        ? { host: INBOX_CLOUD_HOST, session: "", root: ownProject.root }
-        : live.composeTarget(body.to);
+      : cloud
+        ? { ...cloud.to, root: cloud.project.root }
+        : ownProject
+          ? { host: INBOX_CLOUD_HOST, session: "", root: ownProject.root }
+          : live.composeTarget(body.to);
     if (!target) {
       throw new InboxError("session_not_live", "That session is not live any more: nothing was sent. Pick a live session, or save it as a draft.");
     }
@@ -304,7 +313,7 @@ export function createInboxCompose(options: {
     const picks = resolveTags ? resolveTags(body.tags).filter((tag) => tag.session !== target.session) : [];
     const root = placeOf(target.root, target.session, store.lastThreadsBySession());
     if (root === null) throw new InboxError("session_not_live", "That session has not said where it works yet; try again in a moment.");
-    const project = prepared ? prepared.project : ownProject ? ownProject : target.root !== null ? await options.resolveProject(root) : store.projectByRoot(root);
+    const project = prepared ? prepared.project : cloud ? cloud.project : ownProject ? ownProject : target.root !== null ? await options.resolveProject(root) : store.projectByRoot(root);
     if (!project) throw new InboxError("project_not_found", "That session's project is gone.");
     const at = now().toISOString();
     let attachments: Awaited<ReturnType<typeof inboxUploadAttachments>> = [];
@@ -324,12 +333,13 @@ export function createInboxCompose(options: {
       if (uploads.length > 0 && !store.personThreadByKey(key)) assertInboxUploadsPending(store.dir, uploads, attachments);
       // Trust and start: every check first, the trust next, and only then the thread. A name the thread would be
       // refused must not leave the folder trusted, and `trust_failed` sends nothing.
-      if (prepared?.trust) {
+      const trust = prepared?.trust ?? cloud?.trust;
+      if (trust) {
         const name = { project_id: project.id, thread_name: body.thread_name, thread_name_auto: body.thread_name_auto, thread_name_numbered: body.thread_name_numbered };
         store.checkPersonThreadName(name);
         // Again under the agent's lock, whose wait can run to 12 s: a name taken meanwhile saves nothing, and the write
         // below refuses the thread as usual.
-        await options.launch!.acceptTrust(prepared.trust, () => {
+        await options.launch!.acceptTrust(trust, () => {
           try {
             store.checkPersonThreadName(name);
             return true;
@@ -397,6 +407,7 @@ export function createInboxCompose(options: {
       if (shipIt) options.shipIt!.started(result.message);
       if (body.review) options.onReviewStart?.(result.message.thread_id, body.review, { host: target.host, project_id: project.id, at });
       if (prepared) options.launch!.begin(result.message);
+      if (cloud) options.claudeCloud!.reserve(result.message, project.root, (typeof body.thread_name === "string" && body.thread_name.trim()) || result.message.subject || "");
       if (own && ownPaired) {
         options.ownStarts!.begin({
           thread_id: result.message.thread_id,
@@ -420,15 +431,23 @@ export function createInboxCompose(options: {
       coordinator: made,
       coordinator_error: coordinatorError,
       ...launchAnswer(result.message),
+      ...cloudAnswer(result.message),
       ...(give ? givenCard(give, result.message) : {}),
     });
   };
 
-  /** The launch block's Starts in, with config.json's own start commands (`start_in.own`) when there are any. */
+  /** A Claude cloud start's Send answer: its session's agent id, which takes the name the person typed. */
+  const cloudAnswer = (message: InboxMessage): { cloud_session?: string } => {
+    const session = options.claudeCloud?.sessionOf(message);
+    return session ? { cloud_session: session } : {};
+  };
+
+  /** The launch block's Starts in, with config.json's own start commands (`start_in.own`) and Claude cloud when there are any. */
   const withOwnStarts = <T>(block: T): T => {
     const own = options.ownStarts?.composeOwn() ?? [];
+    const cloud = options.claudeCloud?.block();
     const startIn = block && typeof block === "object" ? (block as { start_in?: object }).start_in : undefined;
-    return own.length > 0 && startIn ? { ...block, start_in: { ...startIn, own } } : block;
+    return startIn && (own.length > 0 || cloud) ? { ...block, start_in: { ...startIn, ...(own.length > 0 ? { own } : {}), ...(cloud ? { claude_cloud: cloud } : {}) } } : block;
   };
 
   /** A launched thread's Send answer: `launch: { id, state }` (the run line says the rest). */

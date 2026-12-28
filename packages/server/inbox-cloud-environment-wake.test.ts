@@ -11,7 +11,7 @@ import { coordinatorTellNotice } from "@plannotator/shared/inbox/coordinator-wor
 import { SWARM_WORDS, joinSwarm, saySwarm, startSwarm } from "@plannotator/shared/inbox/swarm";
 import { doorCleanups, until } from "../../tests/helpers/inbox-agent-door-world";
 import { ALPHA, BETA, cloudEnvironments, stubClaude, type Answer } from "../../tests/helpers/inbox-cloud-environment-world";
-import { runClaudeAt } from "./inbox-claude-cloud-session";
+import { createClaudeCodeSessionWaker, runClaudeAt, type ClaudeCloudRun } from "./inbox-claude-cloud-session";
 import { cloudAgentsPath, type InboxCloudAgent, type InboxCloudAgents } from "./inbox-cloud-agents";
 import { createInboxCloudWake } from "./inbox-cloud-wake";
 
@@ -55,7 +55,7 @@ describe("an environment pairing", () => {
 
   test("a failed wake is sent again, and the session starts once it goes through", async () => {
     const e = await environment(stubClaude(), { retryMs: 100 });
-    e.claude.answers.push({ kind: "exited", code: 1, stdout: JSON.stringify({ ok: false, error: "not logged in" }) });
+    e.claude.answers.push({ kind: "exited", code: 1, stdout: JSON.stringify({ ok: false, error: "fetch failed" }) });
     const sent = await e.alpha("send_message", { body: "Merge it?", idempotency_key: "a1" });
     const threadId = sent.result!.structuredContent!.thread_id as string;
     const first = (await e.w.thread(threadId)).messages[0]!;
@@ -65,6 +65,35 @@ describe("an environment pairing", () => {
       [ALPHA.id, true],
       [ALPHA.id, true],
     ]);
+  });
+
+  test("a session that was not found once is tried again by the next reply, with the words it never got", async () => {
+    const e = await environment();
+    e.claude.answers.push({ kind: "exited", code: 1, stdout: JSON.stringify({ ok: false, error: "Session not found" }) });
+    const threadId = (await e.alpha("send_message", { body: "Merge it?", idempotency_key: "a1" })).result!.structuredContent!.thread_id as string;
+    await e.w.call(`/api/inbox/messages/${threadId}/reply`, { words: "Yes.", idempotency_key: "r1" });
+    await until(async () => (await e.w.thread(threadId)).messages.some((m) => m.cloud_wake?.state === "unpaired"));
+    expect((await e.w.thread(threadId)).messages.at(-1)!.cloud_wake!.run_url).toBe("https://claude.ai/code/session_01Alpha000001");
+    await e.w.call(`/api/inbox/messages/${threadId}/reply`, { words: "And tag it.", idempotency_key: "r2" });
+    await until(() => e.claude.runs.length === 2);
+    expect(e.claude.runs[1]!.stdin).toContain("Yes.");
+    expect(e.claude.runs[1]!.stdin).toContain("And tag it.");
+    await until(async () => !(await e.agents()).find((agent) => agent.parent === e.parent.session)!.ended_at);
+  });
+
+  test("a claude that hangs for one session holds no other session's wake", async () => {
+    const runs: string[] = [];
+    const run: ClaudeCloudRun = async (args) => {
+      runs.push(args[2]!);
+      return args[2] === ALPHA.id ? new Promise<Answer>(() => {}) : { kind: "exited", code: 0, stdout: JSON.stringify({ ok: true }) };
+    };
+    const e = await environment({ runs: [], answers: [], waker: createClaudeCodeSessionWaker({ run, onPath: () => true }) });
+    const ask = async (as: typeof e.alpha, key: string) => (await as("send_message", { body: "Merge it?", idempotency_key: key })).result!.structuredContent!.thread_id as string;
+    const [a, b] = [await ask(e.alpha, "a1"), await ask(e.beta, "b1")];
+    await e.w.call(`/api/inbox/messages/${a}/reply`, { words: "Yes.", idempotency_key: "r1" });
+    await until(() => runs.length === 1);
+    await e.w.call(`/api/inbox/messages/${b}/reply`, { words: "Yes.", idempotency_key: "r2" });
+    await until(async () => (await e.w.thread(b)).messages.at(-1)!.cloud_wake?.state === "started");
   });
 
   test("with no claude on this computer nothing runs", async () => {
@@ -145,7 +174,7 @@ describe("a cloud session among other agents", () => {
     cleanups.push(() => rmSync(root, { recursive: true, force: true }));
     const store = InboxStore.open(join(root, "data"));
     const claude = stubClaude();
-    const agents = { list: () => list, agent: (s: string) => list.find((a) => a.session === s) ?? null, markKeyRejected: () => {}, markEnded: () => {}, homeRoot: () => null } as unknown as InboxCloudAgents;
+    const agents = { list: () => list, agent: (s: string) => list.find((a) => a.session === s) ?? null, markKeyRejected: () => {}, markEnded: () => {}, reopened: () => {}, homeRoot: () => null } as unknown as InboxCloudAgents;
     const wake = createInboxCloudWake({ store, agents, pin: () => {}, threadUrl: (id) => `http://127.0.0.1/#thread=${id}`, gapMs: 0, log: () => {}, sessionWakers: { "claude-code": claude.waker } });
     cleanups.push(() => wake.stop());
     const project = store.ensureProject({ name: "ledger", root: "/work/ledger" });

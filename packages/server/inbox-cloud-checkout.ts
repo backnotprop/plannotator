@@ -1,22 +1,18 @@
 import { inboxRepoOfRemote } from "@plannotator/core/inbox-cloud";
 import { childEnv } from "@plannotator/shared/child-env";
+import { runWithTimeout } from "./inbox-agents";
 
-const git = (root: string, ...args: string[]): string | null => {
-  try {
-    const ran = Bun.spawnSync(["git", ...args], { cwd: root, stdout: "pipe", stderr: "ignore", timeout: 5000, env: childEnv(), windowsHide: true });
-    return (ran.exitCode === 0 && ran.stdout.toString().trim()) || null;
-  } catch {
-    return null;
-  }
+const git = async (root: string, ...args: string[]): Promise<string | null> => {
+  const ran = await runWithTimeout(["git", "-C", root, ...args], childEnv(), 5_000);
+  return (ran.exitCode === 0 && ran.stdout.trim()) || null;
 };
 
 /**
  * A checkout's `owner/name` (from `origin`) and current branch, each left out when git can't say, and whether `origin`
- * is on github.com: without that, `claude --cloud` uploads the folder to start a session.
+ * is on github.com: without that, `claude --cloud` may upload the folder to start a session.
  */
-export function cloudCheckoutOf(root: string): { repo?: string; branch?: string; github: boolean } {
-  const remote = git(root, "remote", "get-url", "origin");
+export async function cloudCheckoutOf(root: string): Promise<{ repo?: string; branch?: string; github: boolean }> {
+  const [remote, branch] = await Promise.all([git(root, "remote", "get-url", "origin"), git(root, "branch", "--show-current")]);
   const repo = remote ? inboxRepoOfRemote(remote) : null;
-  const branch = git(root, "branch", "--show-current");
   return { ...(repo ? { repo } : {}), ...(branch ? { branch } : {}), github: !!remote && /(^|[@/])github\.com[:/]/.test(remote) };
 }

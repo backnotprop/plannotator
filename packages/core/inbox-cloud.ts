@@ -163,6 +163,12 @@ export function inboxCloudSessionFromEnv(env: Record<string, string | undefined>
   return null;
 }
 
+/** The session's page on claude.ai, built from its checked id alone. Null for an id that is not one. */
+export function inboxCloudSessionUrl(session: { kind: InboxCloudSessionKindId; id: string }): string | null {
+  const id = /^(?:cse|session)_([A-Za-z0-9]{1,128})$/.exec(session.id)?.[1];
+  return session.kind === "claude-code" && id ? `https://claude.ai/code/session_${id}` : null;
+}
+
 export function inboxCloudSessionLabel(session: { kind: InboxCloudSessionKindId; id: string; repo?: string | null; branch?: string | null }): string {
   const repo = session.repo?.trim();
   const branch = session.branch?.trim();
@@ -248,8 +254,8 @@ export interface InboxCloudAgentView {
   wakes_through?: string;
   /** Why this computer can't wake or start its sessions now. */
   wake_blocked?: string;
-  /** An environment pairing whose host can start sessions: the fallback folder the person set, and whether a start works now. */
-  launch?: { folder: string; ready: boolean };
+  /** An environment pairing whose host can start sessions: whether a start works now. */
+  launch?: { ready: boolean };
 }
 
 export type InboxCloudLinkState = "waiting" | "connected" | "no_relay" | "relay_down";
@@ -271,9 +277,49 @@ export interface InboxCloudWake {
   words?: string;
   /** This message starts a new session in an environment pairing. Absent: it wakes the agent named. */
   starts?: true;
-  /** With `starts`: the folder's `origin` is missing or not on github.com, so `claude --cloud` uploads the folder. Additive. */
+  /** With `starts`: the folder's `origin` is missing or not on github.com, so `claude --cloud` may upload the folder. Additive. */
   uploads?: true;
+  /** With `starts`: what Claude said it left out or uploaded, or where the session runs. Additive. */
+  note?: string;
+  /** With `starts`: when the session called in. Until then a start is not known to have worked. Additive. */
+  heard_at?: string;
+  /** With `starts`: nothing was heard for INBOX_CLOUD_SILENT_MS after it started. Additive. */
+  silent?: true;
+  /** `retrying` that waits for the person (a sign-in, a folder's trust): no `next_at`, sent again by Try again or their next message. Additive. */
+  stopped?: true;
 }
+
+const WAKE_STATES: readonly unknown[] = ["held", "sending", "started", "uncertain", "retrying", "rate_limited", "key_rejected", "failed", "unpaired"] satisfies InboxCloudWakeState[];
+
+/** A wake as a linked computer sent it: only well-formed fields. Null: not one. */
+export function inboxCloudWakeChecked(value: unknown): InboxCloudWake | null {
+  if (!value || typeof value !== "object" || Array.isArray(value)) return null;
+  const raw = value as Record<string, unknown>;
+  const text = (field: string, max: number) => (typeof raw[field] === "string" && raw[field] !== "" ? { [field]: (raw[field] as string).replace(/[\u0000-\u001f\u007f]/g, " ").slice(0, max) } : {});
+  const time = (field: string) => (typeof raw[field] === "string" && Number.isFinite(Date.parse(raw[field] as string)) ? { [field]: raw[field] } : {});
+  const flag = (field: string) => (raw[field] === true ? { [field]: true as const } : {});
+  if (!WAKE_STATES.includes(raw.state) || typeof raw.name !== "string" || typeof raw.at !== "string" || !Number.isFinite(Date.parse(raw.at))) return null;
+  return {
+    state: raw.state as InboxCloudWakeState,
+    name: "",
+    at: raw.at,
+    ...text("name", 60),
+    ...(isInboxCloudPreset(raw.preset) ? { preset: raw.preset } : {}),
+    ...(typeof raw.run_url === "string" && /^https:\/\/claude\.ai\/[A-Za-z0-9/_\-.?=&]{1,300}$/.test(raw.run_url) ? { run_url: raw.run_url } : {}),
+    ...time("next_at"),
+    ...time("heard_at"),
+    ...(typeof raw.status === "number" && Number.isSafeInteger(raw.status) ? { status: raw.status } : {}),
+    ...text("words", 700),
+    ...text("note", 700),
+    ...flag("starts"),
+    ...flag("uploads"),
+    ...flag("silent"),
+    ...flag("stopped"),
+  };
+}
+
+/** How long a started session may take to call in before its thread says that nothing was heard. */
+export const INBOX_CLOUD_SILENT_MS = 5 * 60_000;
 
 export type InboxCloudWakeState = "held" | "sending" | "started" | "uncertain" | "retrying" | "rate_limited" | "key_rejected" | "failed" | "unpaired";
 
@@ -466,23 +512,32 @@ export function inboxCloudStatusWords(status: number | undefined, preset?: Inbox
 }
 
 /** Said on a start's "Starting…" and "Started…" lines when the folder will be uploaded (`InboxCloudWake.uploads`). */
-export const INBOX_CLOUD_UPLOADS_WORDS = "This folder isn't on GitHub, so Claude uploads it to start.";
+export const INBOX_CLOUD_UPLOADS_WORDS = "This folder isn't on GitHub, so Claude may upload it to start.";
 
 export function inboxCloudWakeLine(wake: InboxCloudWake, time: (iso: string) => string): string {
   const name = wake.name;
   const preset = wake.preset ?? null;
   const session = !!preset && INBOX_CLOUD_WAKE_ROUTES[preset] === "session";
   if (wake.starts) {
-    const uploads = wake.uploads ? ` ${INBOX_CLOUD_UPLOADS_WORDS}` : "";
+    const note = wake.note ? ` ${wake.note}` : wake.uploads ? ` ${INBOX_CLOUD_UPLOADS_WORDS}` : "";
     switch (wake.state) {
+      case "held":
+        if (wake.next_at) return `Waiting for the session to answer. If it hasn't by ${time(wake.next_at)}, this goes to a new one.`;
+        break;
       case "sending":
-        return `Starting a session in ${name}…${uploads}`;
+        return `Starting a session in ${name}…${note}`;
       case "started":
-        return uploads ? `Started a session in ${name}.${uploads}` : `Started a session in ${name}`;
+        if (wake.heard_at) return note ? `Started a session in ${name}.${note}` : `Started a session in ${name}`;
+        if (wake.silent) return `Started, but it can't reach your Inbox. Finish setting up Claude cloud.${note}`;
+        return `Started. Waiting to hear from it.${note}`;
       case "uncertain":
-        return `${name} did not answer in time. A session may have started; this is not sent again.`;
+        return `${name} did not answer in time. A session may have started; this is not sent again.${wake.words ? ` It showed: ${wake.words}` : ""}`;
       case "retrying":
+        if (wake.stopped) return `Could not start a session in ${name}: ${wake.words ?? "it needs you"}`;
         if (wake.words) return `Could not start a session in ${name}: ${wake.words.replace(/\.$/, "")}. Trying again at ${time(wake.next_at ?? wake.at)}.`;
+        break;
+      case "unpaired":
+        if (wake.run_url) return `Started, but ${name} was removed, so it can't answer here.`;
     }
   }
   switch (wake.state) {
@@ -496,6 +551,7 @@ export function inboxCloudWakeLine(wake: InboxCloudWake, time: (iso: string) => 
     case "uncertain":
       return `${name} did not answer in time. A run may have started; this is not sent again.`;
     case "retrying":
+      if (wake.stopped) return `Could not reach ${name}: ${wake.words ?? "it needs you"}`;
       if (wake.words) return `Could not reach ${name}: ${wake.words.replace(/\.$/, "")}. Trying again at ${time(wake.next_at ?? wake.at)}.`;
       return `Could not reach ${name} (${inboxCloudStatusWords(wake.status, preset)}). Trying again at ${time(wake.next_at ?? wake.at)}.`;
     case "rate_limited":
@@ -505,7 +561,7 @@ export function inboxCloudWakeLine(wake: InboxCloudWake, time: (iso: string) => 
     case "failed":
       return `Could not wake ${name}: ${inboxCloudStatusWords(wake.status, preset)}. Nothing was started.`;
     case "unpaired":
-      return session ? `Not sent: ${name} ended or was removed.` : `Not sent: ${name} was removed.`;
+      return session && wake.run_url ? `Not sent: ${name} was archived, or belongs to another Claude login.` : `Not sent: ${name} was removed.`;
   }
 }
 
@@ -537,6 +593,25 @@ ${CLOUD_INSTALL_COMMAND}
 ln -sf ~/.local/bin/plannotator /usr/local/bin/plannotator
 plannotator --version`;
 
+/**
+ * An environment's setup script. The pairing goes into a command of its own (`plannotator` on every session's PATH runs
+ * the installed binary with it), so it is one paste, and `env` in a session never prints it. The binary leaves
+ * `~/.local/bin`, which can come first on PATH: found there, it would run without the pairing.
+ */
+const environmentSetupScript = (pairing: string) => `#!/bin/bash
+${CLOUD_INSTALL_COMMAND} || exit 1
+mkdir -p /usr/local/lib/plannotator ~/.claude
+mv -f ~/.local/bin/plannotator /usr/local/lib/plannotator/plannotator || exit 1
+rm -f /usr/local/bin/plannotator
+cat > /usr/local/bin/plannotator <<'EOF'
+#!/bin/bash
+export PLANNOTATOR_PAIRING='${pairing}'
+exec /usr/local/lib/plannotator/plannotator "$@"
+EOF
+chmod 755 /usr/local/bin/plannotator
+echo '${INBOX_CLOUD_SESSION_NOTE}' >> ~/.claude/CLAUDE.md
+/usr/local/bin/plannotator --version`;
+
 export function inboxCloudRelayHost(pairingRelayUrl: string): string {
   try {
     return new URL(pairingRelayUrl).hostname;
@@ -553,9 +628,9 @@ export function inboxCloudSetup(preset: InboxCloudPreset, pairing: string, relay
       title: `Set up ${name}`,
       lead: "On claude.ai/code, open your environment’s settings and paste these. Sessions you start from the Inbox use your default environment.",
       steps: [
-        { id: "variable", label: "Environment variables · shown only now", text: `PLANNOTATOR_PAIRING=${pairing}` },
-        { id: "domains", label: "Network access: Limited. Allowed domains", text: domains },
-        { id: "script", label: "Setup script", text: `${CLAUDE_SETUP_SCRIPT} || exit 1\nmkdir -p ~/.claude\necho '${INBOX_CLOUD_SESSION_NOTE}' >> ~/.claude/CLAUDE.md` },
+        // GitHub's own hosts are on Claude's default list.
+        { id: "domains", label: "Network access → Allowed domains", text: ["plannotator.ai", relayHost].filter((host, i, all) => all.indexOf(host) === i).join("\n") },
+        { id: "script", label: "Setup script", text: environmentSetupScript(pairing) },
       ],
     };
   }

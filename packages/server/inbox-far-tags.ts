@@ -22,7 +22,7 @@ import type { InboxMessage } from "@plannotator/core/inbox-types";
 import { readFileSync, renameSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { endedTagRefusal, isPlainTag } from "./inbox-tags";
-import { INBOX_CLOUD_HOSTS, isInboxCloudSession } from "@plannotator/core/inbox-cloud";
+import { INBOX_CLOUD_HOSTS, inboxCloudWakeChecked, isInboxCloudSession } from "@plannotator/core/inbox-cloud";
 import type { InboxReplyCommand } from "@plannotator/shared/inbox/connection";
 import { InboxError } from "@plannotator/shared/inbox/schema";
 import type { InboxStore } from "@plannotator/shared/inbox/store";
@@ -475,6 +475,15 @@ export function createInboxFarTags(deps: FarTagsDeps) {
       store.handover.giveBack(message.id, session);
       store.clearDeliverNow(message.id, session);
       return { ok: true, handed: false };
+    }
+    if (body.cloud_wake !== undefined) {
+      const message = messageOf(body.message_id, "message_id");
+      const { host } = asSession(machine, message, body.session);
+      const wake = inboxCloudWakeChecked(body.cloud_wake);
+      if (!wake) throw new InboxError("validation_error", "cloud_wake: a cloud session's wake.", { field: "cloud_wake" });
+      if (!store.isFor(message, body.session as string)) return { ok: true, noted: false };
+      store.recordCloudWake(message.id, wake, body.session as string, host ?? "cloud");
+      return { ok: true, noted: true };
     }
     if (body.t3_wait !== undefined) {
       const { id } = messageOf(body.message_id, "message_id");

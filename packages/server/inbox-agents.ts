@@ -34,6 +34,7 @@
 import { accessSync, closeSync, constants as fsConstants, existsSync, fstatSync, lstatSync, mkdirSync, openSync, readdirSync, readFileSync, readlinkSync, readSync, realpathSync, rmSync, statSync, unlinkSync } from "node:fs";
 import { homedir, tmpdir } from "node:os";
 import { spawn as spawnChild } from "node:child_process";
+import { randomUUID } from "node:crypto";
 import { StringDecoder } from "node:string_decoder";
 import { basename, isAbsolute, join, posix, resolve, sep, win32 } from "node:path";
 import { cutText } from "@plannotator/core/inbox-questions";
@@ -253,12 +254,12 @@ export function runUntilExit(
   env: Readonly<Record<string, string | undefined>>,
   hardLimitMs: number,
   /** `cwd`: the folder it runs in (default: this process's). `platform` with `which`: a Windows `.cmd` CLI runs through cmd.exe (`windowsShimOf`), as `AgentEnvironment.run` does. */
-  /** `stdin`: written, then closed. `outputCap`: the most of stdout kept (default 64 KiB). */
-  options: { cwd?: string; platform?: NodeJS.Platform; which?: (command: string) => string | null; stdin?: string; outputCap?: number } = {},
+  /** `stdin`: written, then closed. `outputCap`: the most of stdout kept (default 64 KiB). `keepStderr`: answered too, through a file (made new, 0600, removed after). */
+  options: { cwd?: string; platform?: NodeJS.Platform; which?: (command: string) => string | null; stdin?: string; outputCap?: number; keepStderr?: boolean } = {},
 ): Promise<AgentRunResult> {
   const plan = options.platform && options.which ? windowsRunOf(argv, options.platform, options.which) : { argv, script: null };
   if ("refused" in plan) return Promise.resolve({ exitCode: 127, timedOut: false, stdout: "", stderr: plan.refused });
-  return spawnRun(plan.argv, env, hardLimitMs, undefined, options.cwd, true, true, plan.script, options.stdin, options.outputCap);
+  return spawnRun(plan.argv, env, hardLimitMs, undefined, options.cwd, true, true, plan.script, options.stdin, options.outputCap, undefined, undefined, options.keepStderr ? join(tmpdir(), `plannotator-run-${randomUUID()}.err`) : undefined);
 }
 
 /**
@@ -284,6 +285,7 @@ function spawnRun(
   stdoutFile?: string,
   /** POSIX group runs: a stop sends SIGTERM, then SIGKILL after this long if it still runs (`AgentEnvironment.run`). */
   termFirstMs?: number,
+  stderrFile?: string,
 ): Promise<AgentRunResult> {
   return new Promise((resolveRun) => {
     if (signal?.aborted) {
@@ -300,7 +302,25 @@ function spawnRun(
       }
     }
     const outFile = outFd === null ? null : stdoutFile!;
-    const done = (result: AgentRunResult) => {
+    let errFd: number | null = null;
+    if (stderrFile !== undefined) {
+      try {
+        errFd = openSync(stderrFile, "wx", 0o600);
+      } catch {
+        errFd = null;
+      }
+    }
+    const errFile = errFd === null ? null : stderrFile!;
+    const done = (answer: AgentRunResult) => {
+      let result = answer;
+      if (errFile !== null) {
+        if (!answer.timedOut) result = { ...answer, stderr: answer.stderr || readRunOutputFile(errFile, outputCap) };
+        try {
+          unlinkSync(errFile);
+        } catch {
+          // Already gone.
+        }
+      }
       if (outFile === null) return resolveRun(result);
       const text = result.timedOut ? "" : readRunOutputFile(outFile, outputCap);
       try {
@@ -313,7 +333,7 @@ function spawnRun(
     let child: ReturnType<typeof spawnChild>;
     try {
       child = spawnChild(argv[0]!, argv.slice(1), {
-        stdio: [stdin === undefined ? "ignore" : "pipe", outFd ?? "pipe", outlivesThisProcess ? "ignore" : "pipe"],
+        stdio: [stdin === undefined ? "ignore" : "pipe", outFd ?? "pipe", errFd ?? (outlivesThisProcess ? "ignore" : "pipe")],
         env: { ...env } as NodeJS.ProcessEnv,
         ...(cwd ? { cwd } : {}),
         detached: process.platform !== "win32",
@@ -322,11 +342,13 @@ function spawnRun(
       });
     } catch (error) {
       if (outFd !== null) closeSync(outFd);
+      if (errFd !== null) closeSync(errFd);
       done({ exitCode: 127, timedOut: false, stdout: "", stderr: error instanceof Error ? error.message : String(error) });
       return;
     }
     // The child has its own copy of the file: this one is never written through.
     if (outFd !== null) closeSync(outFd);
+    if (errFd !== null) closeSync(errFd);
     if (stdin !== undefined && child.stdin) {
       // A child that exits without reading it closes the pipe: that is its answer, not this process's error.
       child.stdin.on("error", () => {});

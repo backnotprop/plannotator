@@ -76,7 +76,7 @@ export interface FarWakeStore {
   commandOf: (item: InboxMessage, session: string) => InboxReplyCommand | null;
 }
 
-export function farWakeStore(store: InboxStore, farWakes: InboxFarWakes, delivered: (wake: FarWake, session: string) => void, waits?: (wake: FarWake, session: string, wait: InboxT3Held | null) => void, computerGone: (session: string) => boolean = () => false, wentThere: (id: string, session: string) => boolean = () => false, started: (session: string) => boolean = () => false): FarWakeStore {
+export function farWakeStore(store: InboxStore, farWakes: InboxFarWakes, delivered: (wake: FarWake, session: string) => void, waits?: (wake: FarWake, session: string, wait: InboxT3Held | null) => void, computerGone: (session: string) => boolean = () => false, wentThere: (id: string, session: string) => boolean = () => false, started: (session: string) => boolean = () => false, cloudWoke?: (wake: FarWake, session: string, cloud: InboxCloudWake) => void): FarWakeStore {
   /** The far wake of `id` for `session`, only when `id` is no message of this store. */
   const farOf = (id: string, session?: string): FarWake | null => {
     if (store.message(id)) return null;
@@ -173,6 +173,7 @@ export function farWakeStore(store: InboxStore, farWakes: InboxFarWakes, deliver
       const far = farOf(id, session);
       if (!far) return store.recordCloudWake(id, cloud, session, host);
       const kept = farWakes.recordCloudWake(session, id, cloud);
+      cloudWoke?.(far, session, cloud);
       if (cloud.state === "started" && !far.delivered_at) {
         const done = farWakes.delivered(session, id);
         if (done) delivered(done, session);

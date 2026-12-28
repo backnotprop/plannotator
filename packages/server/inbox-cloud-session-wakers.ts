@@ -1,5 +1,4 @@
 import { INBOX_CLOUD_WAKE_TIMEOUT_MS, type InboxCloudSessionKindId } from "@plannotator/core/inbox-cloud";
-import { createClaudeCodeSessionWaker } from "./inbox-claude-cloud-session";
 
 /** The session a wake goes to: its id, and its repository and branch for a host whose wake is sent to a branch or pull request. */
 export interface InboxCloudSessionTarget {
@@ -8,9 +7,13 @@ export interface InboxCloudSessionTarget {
   branch?: string;
 }
 
-export type InboxCloudSessionSend = { kind: "started"; run_url?: string } | { kind: "gone" } | { kind: "timeout" } | { kind: "failed"; words: string };
+/** Nothing was queued or started. `person`: only the person can fix it (a sign-in, a question on screen), so it is not tried again by itself. */
+type Failed = { kind: "failed"; words: string; person?: true };
+/** `late`: what it answered after all; null when it never did. */
+export type InboxCloudSessionSend = { kind: "started"; run_url?: string } | { kind: "gone"; archived?: true } | { kind: "timeout"; late?: Promise<InboxCloudSessionSend | null> } | Failed;
 
-export type InboxCloudSessionStart = { kind: "started"; id: string; run_url?: string } | { kind: "timeout" } | { kind: "failed"; words: string };
+/** `note`: what the host said it left out or uploaded. `words` of a timeout: the last thing on its screen. */
+export type InboxCloudSessionStart = { kind: "started"; id: string; run_url?: string; note?: string } | { kind: "timeout"; words?: string; late?: Promise<InboxCloudSessionStart | null> } | Failed;
 
 export interface InboxCloudSessionStartInput {
   /** The first prompt. */
@@ -27,17 +30,13 @@ export interface InboxCloudSessionWaker {
   blocked(): string | null;
   /** What the wake goes through, for Settings ("Wakes through …"). */
   through: string;
-  /** Queue `text` into the session. It answers `gone` for a session that is archived or does not exist, which then reads ended. */
+  /** Queue `text` into the session. It answers `gone` for a session that is archived, or that this computer's login does not find: it reads ended, and the next message tries it again. */
   send(target: InboxCloudSessionTarget, text: string, timeoutMs: number): Promise<InboxCloudSessionSend>;
   /** Start a new session with `text` as its first prompt. Absent for a host that can't start one from here. */
   start?(input: InboxCloudSessionStartInput, timeoutMs: number): Promise<InboxCloudSessionStart>;
 }
 
 export type InboxCloudSessionWakers = Partial<Record<InboxCloudSessionKindId, InboxCloudSessionWaker>>;
-
-export function defaultCloudSessionWakers(): InboxCloudSessionWakers {
-  return { "claude-code": createClaudeCodeSessionWaker() };
-}
 
 export function sendToCloudSession(waker: InboxCloudSessionWaker, target: InboxCloudSessionTarget, text: string, timeoutMs?: number): Promise<InboxCloudSessionSend> {
   return waker.send(target, text, timeoutMs ?? INBOX_CLOUD_WAKE_TIMEOUT_MS);

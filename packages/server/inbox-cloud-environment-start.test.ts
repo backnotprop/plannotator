@@ -3,7 +3,7 @@
  * (or a stand-in script for the real runner), and every call stays on this computer.
  */
 import { afterEach, describe, expect, test } from "bun:test";
-import { chmodSync, mkdtempSync, mkdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdtempSync, mkdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { INBOX_CLOUD_UPLOADS_WORDS, inboxCloudWakeLine } from "@plannotator/core/inbox-cloud";
@@ -28,32 +28,99 @@ describe("an environment that starts sessions", () => {
 
   async function starting(claude = stubClaude(), options: { retryMs?: number } = {}) {
     const e = await checkout(claude, options);
-    const set = await e.w.call(`/api/inbox/cloud-agents/${e.parent.session}/launch`, { folder: e.w.project });
-    expect(set.json.agent.launch).toEqual({ folder: e.w.project, ready: true });
-    const sessions = async () => ((await e.w.call("/api/inbox/sessions")).json.projects as { sessions: { session: string; host: string; label?: string }[] }[]).flatMap((group) => group.sessions);
-    await until(async () => (await sessions()).some((entry) => entry.session === e.parent.session));
-    const write = (body: string, key: string) => e.w.call("/api/inbox/messages", { body, to: { host: "cloud-claude-session", session: e.parent.session }, thread_name: "Flaky login test", idempotency_key: key });
-    return { ...e, sessions, write };
+    const projectId = (await e.w.thread(e.w.local.thread_id)).project.id;
+    const write = (body: string, key: string, launch: Record<string, unknown> = {}) =>
+      e.w.call("/api/inbox/messages", { body, to: { launch: { agent: "claude-code", project_id: projectId, start_in: "claude-cloud", ...launch } }, thread_name: "Flaky login test", idempotency_key: key });
+    const wake = async (threadId: string) => (await e.w.thread(threadId)).messages[0]!.cloud_wake;
+    return { ...e, write, wake };
   }
 
-  test("is listed with no setup, and a folder that is not a checkout is refused", async () => {
-    const e = await environment();
-    expect(e.parent.launch).toEqual({ folder: "", ready: true });
-    const gone = await e.w.call(`/api/inbox/cloud-agents/${e.parent.session}/launch`, { folder: join(e.w.root, "nowhere") });
-    expect([gone.status, gone.json.field]).toEqual([422, "folder"]);
+  test("New message offers it as a place to start in, with its pairings, and never as a session", async () => {
+    const e = await starting();
+    const answer = (await e.w.call("/api/inbox/sessions")).json;
+    expect(answer.launch.start_in.claude_cloud).toEqual({ agents: ["claude-code"], ready: true, pairings: [{ session: e.parent.session, name: "Claude Code (Cloud)", connected: false }] });
+    expect(JSON.stringify(answer.projects)).not.toContain(e.parent.session);
   });
 
-  test("a thread outside a checkout, with no folder set, says where to set one and starts nothing", async () => {
+  test("a start that can't work is refused before anything is written", async () => {
     const e = await environment();
-    await until(async () => ((await e.w.call("/api/inbox/sessions")).json.projects as { sessions: { session: string }[] }[]).some((group) => group.sessions.some((entry) => entry.session === e.parent.session)));
-    const sent = await e.w.call("/api/inbox/messages", { body: "Fix it.", to: { host: "cloud-claude-session", session: e.parent.session }, idempotency_key: "n1" });
-    await until(async () => !!(await e.w.thread(sent.json.thread_id)).messages[0]!.cloud_wake?.words?.includes("Settings"));
+    const projectId = (await e.w.thread(e.w.local.thread_id)).project.id;
+    const field = async (launch: Record<string, unknown>) => {
+      const sent = await e.w.call("/api/inbox/messages", { body: "Fix it.", to: { launch: { agent: "claude-code", project_id: projectId, start_in: "claude-cloud", ...launch } }, idempotency_key: JSON.stringify(launch) });
+      return [sent.status >= 400, sent.json.field];
+    };
+    expect(await field({})).toEqual([true, "to.launch.project_id"]);
+    expect(await field({ pairing: "cloud.000000000000" })).toEqual([true, "to.launch.pairing"]);
+    expect(await field({ model: "opus" })).toEqual([true, "to.launch.model"]);
     expect(e.claude.runs).toHaveLength(0);
+  });
+
+  test("a signed-out Claude Code waits for the person: not tried again by itself, started by Try again", async () => {
+    const e = await starting(stubClaude(), { retryMs: 40 });
+    e.claude.answers.push({ kind: "exited", code: 1, stdout: "Select login method:\r\n1. Claude account\r\nhttps://claude.ai/oauth?code=SECRET123\r\n" }, STARTED);
+    const threadId = (await e.write("Fix it.", "n1")).json.thread_id as string;
+    await until(async () => !!(await e.wake(threadId))?.stopped);
+    await Bun.sleep(300);
+    expect(e.claude.runs).toHaveLength(1);
+    const wake = (await e.wake(threadId))!;
+    expect(wake.next_at).toBeUndefined();
+    expect(wake.words).toContain("signed out");
+    expect(JSON.stringify(wake)).not.toContain("SECRET123");
+    expect((await e.w.call(`/api/inbox/messages/${threadId}/cloud-retry`, {})).status).toBe(200);
+    await until(async () => (await e.wake(threadId))?.state === "started");
+    expect(e.claude.runs).toHaveLength(2);
+    expect((await e.w.call(`/api/inbox/messages/${threadId}/cloud-retry`, {})).status).toBe(409);
+  });
+
+  test("Take back cancels a start that waits, and is refused once Claude was run for it", async () => {
+    const e = await starting(stubClaude(), { retryMs: 60_000 });
+    e.claude.answers.push({ kind: "exited", code: 1, stdout: "Error: no route to host\r\n" }, { kind: "timeout" });
+    const waiting = (await e.write("Fix it.", "n1")).json.thread_id as string;
+    await until(async () => (await e.wake(waiting))?.state === "retrying");
+    expect((await e.w.call(`/api/inbox/messages/${waiting}/take-back`, {})).status).toBe(200);
+    expect((await e.w.call(`/api/inbox/messages/${waiting}/cloud-retry`, {})).status).toBe(409);
+    const gone = (await e.write("Fix that.", "n2")).json.thread_id as string;
+    await until(async () => (await e.wake(gone))?.state === "uncertain");
+    expect((await e.w.call(`/api/inbox/messages/${gone}/take-back`, {})).status).toBeGreaterThanOrEqual(400);
+    expect(e.claude.runs).toHaveLength(2);
+  });
+
+  test("a start that answers after its time is the thread's session after all", async () => {
+    const e = await starting();
+    let late!: (value: Extract<Answer, { kind: "exited" }>) => void;
+    e.claude.answers.push({ kind: "timeout", late: new Promise((resolve) => (late = resolve)) });
+    const threadId = (await e.write("Fix it.", "n1")).json.thread_id as string;
+    await until(async () => (await e.wake(threadId))?.state === "uncertain");
+    late(STARTED as Extract<Answer, { kind: "exited" }>);
+    await until(async () => (await e.wake(threadId))?.state === "started");
+    expect((await e.wake(threadId))!.run_url).toBe("https://claude.ai/code/session_01Started0001");
+  });
+
+  test("Send later starts it at its time", async () => {
+    const e = await starting();
+    e.claude.answers.push(STARTED);
+    const projectId = (await e.w.thread(e.w.local.thread_id)).project.id;
+    const made = await e.w.call("/api/inbox/later", { kind: "new", send_at: new Date(Date.now() + 1_500).toISOString(), request: { to: { launch: { agent: "claude-code", project_id: projectId, start_in: "claude-cloud" } }, body: "Fix it tonight." } });
+    expect([made.status, made.json.error]).toEqual([200, undefined]);
+    expect(e.claude.runs).toHaveLength(0);
+    if (made.json.later.needs_ok) await e.w.call(`/api/inbox/later/${made.json.later.id}`, { op: "ok" });
+    await until(() => e.claude.runs.length === 1, 10_000);
+    expect(e.claude.runs[0]!.args[1]).toContain("Fix it tonight.");
+  }, 20_000);
+
+  test("a thread whose session was archived goes on in a new one", async () => {
+    const e = await starting();
+    e.claude.answers.push(STARTED, { kind: "exited", code: 1, stdout: JSON.stringify({ ok: false, error: "cloud session session_01Started0001 is archived and cannot accept new messages" }) }, { kind: "exited", code: 0, stdout: (STARTED as { stdout: string }).stdout.replaceAll("01Started0001", "01Started0002") });
+    const threadId = (await e.write("Fix it.", "n1")).json.thread_id as string;
+    await until(async () => (await e.wake(threadId))?.state === "started");
+    await e.w.call(`/api/inbox/messages/${threadId}/reply`, { words: "And the docs.", idempotency_key: "r1" });
+    await until(async () => (await e.w.thread(threadId)).messages.at(-1)!.cloud_wake?.state === "started");
+    expect(e.claude.runs.map((run) => run.args[0])).toEqual(["--cloud", "-p", "--cloud"]);
+    expect(e.claude.runs[2]!.args[1]).toContain("And the docs.");
   });
 
   test("a new thread to it starts one session from the folder with the words as its first prompt; a second message goes to that session; its first call is that agent", async () => {
     const e = await starting();
-    expect((await e.sessions()).find((entry) => entry.session === e.parent.session)?.label).toBe("New session · Claude Code (Cloud)");
     e.claude.answers.push(STARTED);
     const sent = await e.write("Fix the flaky login test.", "n1");
     expect(sent.status).toBe(200);
@@ -66,7 +133,8 @@ describe("an environment that starts sessions", () => {
     expect((await e.w.thread(threadId)).messages[0]!.cloud_wake?.run_url).toBe("https://claude.ai/code/session_01Started0001");
     // The test project has no `origin`, so the CLI uploads the folder, and the line says so.
     expect((await e.w.thread(threadId)).messages[0]!.cloud_wake?.uploads).toBe(true);
-    expect(inboxCloudWakeLine((await e.w.thread(threadId)).messages[0]!.cloud_wake!, String)).toBe(`Started a session in Claude Code (Cloud). ${INBOX_CLOUD_UPLOADS_WORDS}`);
+    expect(inboxCloudWakeLine((await e.w.thread(threadId)).messages[0]!.cloud_wake!, String)).toBe(`Started. Waiting to hear from it. ${INBOX_CLOUD_UPLOADS_WORDS}`);
+    expect((await e.agents()).find((agent) => agent.parent === e.parent.session)?.session).toBe(sent.json.cloud_session);
 
     const root = (await e.w.thread(threadId)).messages[0]!;
     await e.w.call(`/api/inbox/messages/${root.id}/reply`, { words: "Also check the retry path.", idempotency_key: "r1" });
@@ -82,30 +150,30 @@ describe("an environment that starts sessions", () => {
     const children = (await e.agents()).filter((agent) => agent.parent === e.parent.session);
     expect(children.map((agent) => agent.name)).toEqual(["acme/api · main"]);
     expect((await e.w.thread(threadId)).messages.at(-1)!.author).toMatchObject({ session: children[0]!.session, host: "cloud-claude-session" });
+    // Only now is the start known to have worked.
+    await until(async () => !!(await e.wake(threadId))?.heard_at);
+    expect(inboxCloudWakeLine((await e.wake(threadId))!, String)).toStartWith("Started a session in Claude Code (Cloud)");
   });
 
   test("a checkout whose origin is on GitHub starts with no word about an upload", async () => {
-    const e = await environment();
+    const e = await starting();
+    rmSync(join(e.w.project, ".git"), { recursive: true });
     const git = (...args: string[]) => Bun.spawnSync(["git", ...args], { cwd: e.w.project, env: { ...process.env, GIT_CONFIG_GLOBAL: "/dev/null", GIT_CONFIG_NOSYSTEM: "1" } });
     git("init", "-q");
     git("remote", "add", "origin", "git@github.com:acme/api.git");
-    await e.w.call(`/api/inbox/cloud-agents/${e.parent.session}/launch`, { folder: e.w.project });
-    await until(async () => ((await e.w.call("/api/inbox/sessions")).json.projects as { sessions: { session: string }[] }[]).some((group) => group.sessions.some((entry) => entry.session === e.parent.session)));
     e.claude.answers.push(STARTED);
-    const sent = await e.w.call("/api/inbox/messages", { body: "Fix it.", to: { host: "cloud-claude-session", session: e.parent.session }, idempotency_key: "n1" });
+    const sent = await e.write("Fix it.", "n1");
     const threadId = sent.json.thread_id as string;
     await until(async () => (await e.w.thread(threadId)).messages[0]!.cloud_wake?.state === "started");
     const wake = (await e.w.thread(threadId)).messages[0]!.cloud_wake!;
     expect(wake.uploads).toBeUndefined();
-    expect(inboxCloudWakeLine(wake, String)).toBe("Started a session in Claude Code (Cloud)");
+    expect(inboxCloudWakeLine(wake, String)).toBe("Started. Waiting to hear from it.");
   });
 
   test("a start that fails is tried again and starts one session", async () => {
-    const e = await checkout(stubClaude(), { retryMs: 40 });
-    await e.w.call(`/api/inbox/cloud-agents/${e.parent.session}/launch`, { folder: e.w.project });
-    await until(async () => ((await e.w.call("/api/inbox/sessions")).json.projects as { sessions: { session: string }[] }[]).some((group) => group.sessions.some((entry) => entry.session === e.parent.session)));
+    const e = await starting(stubClaude(), { retryMs: 40 });
     e.claude.answers.push({ kind: "exited", code: 1, stdout: "Error: Branch topic is not on GitHub\r\n" }, STARTED);
-    const sent = await e.w.call("/api/inbox/messages", { body: "Fix it.", to: { host: "cloud-claude-session", session: e.parent.session }, idempotency_key: "n1" });
+    const sent = await e.write("Fix it.", "n1");
     const threadId = sent.json.thread_id as string;
     await until(async () => (await e.w.thread(threadId)).messages[0]!.cloud_wake?.state === "started");
     expect(e.claude.runs).toHaveLength(2);
@@ -125,23 +193,6 @@ describe("an environment that starts sessions", () => {
     await Bun.sleep(300);
     expect(e.claude.runs).toHaveLength(1);
     expect((await e.w.thread(threadId)).messages[0]!.cloud_wake?.state).toBe("uncertain");
-  });
-
-  test("a start that failed is tried again from the folder as it is now, after the person changes it", async () => {
-    const e = await checkout(stubClaude(), { retryMs: 1500 });
-    await e.w.call(`/api/inbox/cloud-agents/${e.parent.session}/launch`, { folder: e.w.project });
-    await until(async () => ((await e.w.call("/api/inbox/sessions")).json.projects as { sessions: { session: string }[] }[]).some((group) => group.sessions.some((entry) => entry.session === e.parent.session)));
-    const fixed = realpathSync(mkdtempSync(join(tmpdir(), "plannotator-cloud-fixed-")));
-    cleanups.push(() => rmSync(fixed, { recursive: true, force: true }));
-    mkdirSync(join(fixed, ".git"));
-    e.claude.answers.push({ kind: "exited", code: 1, stdout: "Error: not trusted\r\n" }, STARTED);
-    const sent = await e.w.call("/api/inbox/messages", { body: "Fix it.", to: { host: "cloud-claude-session", session: e.parent.session }, idempotency_key: "n1" });
-    const threadId = sent.json.thread_id as string;
-    await until(async () => (await e.w.thread(threadId)).messages[0]!.cloud_wake?.state === "retrying");
-    await e.w.call(`/api/inbox/cloud-agents/${e.parent.session}/launch`, { folder: fixed });
-    await until(async () => (await e.w.thread(threadId)).messages[0]!.cloud_wake?.state === "started");
-    expect(e.claude.runs.map((run) => run.cwd)).toEqual([e.w.project, fixed]);
-    expect((await e.agents()).filter((agent) => agent.parent === e.parent.session)).toHaveLength(1);
   });
 
   test("a start that ran out of time is not sent again, its thread's replies wait for the session it made, and that session is the thread's agent when it calls", async () => {
@@ -240,4 +291,18 @@ describe("an environment that starts sessions", () => {
     expect(started).toEqual({ kind: "started", id: "session_01Real00000001", run_url: "https://claude.ai/code/session_01Real00000001" });
     expect(readFileSync(join(root, "seen"), "utf8")).toBe(`2\nFix it.\nThread id: msg_1\n${root}\n`);
   });
+
+  test.skipIf(process.platform === "win32")("the real runner answers once the session is made, with what Claude left out, and leaves the CLI running", async () => {
+    const root = realpathSync(mkdtempSync(join(tmpdir(), "plannotator-cloud-open-")));
+    cleanups.push(() => rmSync(root, { recursive: true, force: true }));
+    const cli = join(root, "claude");
+    writeFileSync(cli, `#!/bin/sh\ntrap 'touch "${root}/killed"; exit 1' TERM HUP INT\nprintf 'Branch topic is not pushed to origin; remote agents will run against the repository default branch.\\r\\nCreated cloud session: Ready\\r\\nView: https://claude.ai/code/session_01Open00000001\\r\\n'\nsleep 6\ntouch "${root}/finished"\n`);
+    chmodSync(cli, 0o755);
+    const waker = createClaudeCodeSessionWaker({ run: runClaudeAt(() => cli), onPath: () => true });
+    const started = await waker.start!({ text: "Fix it.", root }, 20_000);
+    expect(started).toMatchObject({ kind: "started", id: "session_01Open00000001", note: "Your branch isn’t on GitHub, so it started from the default branch." });
+    expect(existsSync(join(root, "finished"))).toBe(false);
+    await until(() => existsSync(join(root, "finished")));
+    expect(existsSync(join(root, "killed"))).toBe(false);
+  }, 20_000);
 });

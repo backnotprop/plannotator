@@ -19,15 +19,16 @@ import { coordinatorWelcomeOf, isFieldRefusal } from "./coordinator-fields";
 import { mkdirSync, readdirSync, readFileSync, renameSync, statSync, unlinkSync, writeFileSync } from "node:fs";
 import { readdir, readFile } from "node:fs/promises";
 import { join } from "node:path";
+import { isInboxCloudSession } from "@plannotator/core/inbox-cloud";
 import { parseInboxGitUrl } from "@plannotator/core/inbox-git-url";
 import { startPlaceOf, startPlaceRuntime } from "@plannotator/core/inbox-start-place";
 import {
   type InboxDraftStartPlace,
-  type InboxStartIn,
   INBOX_CARD_TITLE_MAX,
   INBOX_DRAFT_BODY_MAX,
   INBOX_DRAFT_PASTED_LEAD_MAX,
   INBOX_DRAFT_PASTED_PREVIEW_MAX,
+  INBOX_START_IN_CLAUDE_CLOUD,
   INBOX_START_IN_PLACES,
   isInboxId,
   isInboxStartIn,
@@ -345,8 +346,9 @@ export function saveInboxDraft(
   const start = checkStart(input.start);
   // New message's "Starts in" for this message: one of the places, or none (Settings decides).
   const startIn = input.start_in === undefined || input.start_in === null ? null : input.start_in;
-  if (startIn !== null && !isInboxStartIn(startIn)) throw new InboxError("validation_error", `start_in: ${["inbox", ...INBOX_START_IN_PLACES].map((p) => `"${p}"`).join(", ")}, or null.`, { field: "start_in" });
+  if (startIn !== null && startIn !== INBOX_START_IN_CLAUDE_CLOUD && !isInboxStartIn(startIn)) throw new InboxError("validation_error", `start_in: ${["inbox", ...INBOX_START_IN_PLACES].map((p) => `"${p}"`).join(", ")}, or null.`, { field: "start_in" });
   const startPlace = checkStartPlace(input.start_place, startIn);
+  const pairing = startIn === INBOX_START_IN_CLAUDE_CLOUD && isInboxCloudSession(input.pairing) ? input.pairing : null;
   const base = input.base === undefined ? null : input.base;
   if (base !== null && typeof base !== "string") throw new InboxError("validation_error", "base: the updated_at you read, or null to create.", { field: "base" });
   const existing = readInboxDraft(inboxDirPath, id);
@@ -389,6 +391,7 @@ export function saveInboxDraft(
     ...(welcome ? { coordinator_welcome: welcome } : {}),
     ...(start ? { start } : {}),
     ...(startIn ? { start_in: startIn } : {}),
+    ...(pairing ? { pairing } : {}),
     ...(startPlace ? { start_place: startPlace } : {}),
   };
   const dir = draftsDir(inboxDirPath);
@@ -401,7 +404,7 @@ export function saveInboxDraft(
 }
 
 /** A draft's "Starts in" place (approval "starts-in-places"): a place of the draft's own runtime and its words, or none. */
-function checkStartPlace(value: unknown, startIn: InboxStartIn | null): InboxDraftStartPlace | null {
+function checkStartPlace(value: unknown, startIn: InboxDraft["start_in"] | null): InboxDraftStartPlace | null {
   if (value === undefined || value === null) return null;
   const v = value as { place?: unknown; name?: unknown };
   const place = startPlaceOf(v?.place);

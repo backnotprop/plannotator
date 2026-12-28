@@ -387,7 +387,7 @@ describe("a far tag for a Claude Code cloud session paired here", () => {
     const told: string[] = [];
     const far = farWakeStore(store, farWakes, (wake, session) => told.push(`${wake.reply_id} ${session}`));
     const agent = { session: CLOUD, name: "acme/api · fix-login", preset: "claude-environment", url: null, key: null, project_id: null, created_at: "2026-11-24T09:00:00.000Z", key_set_at: null, key_rejected_at: null, parent: "cloud.aaaaaaaaaaaa", remote: { kind: "claude-code", id: "cse_01Alpha000001" }, repo: "acme/api", branch: "fix-login" } as InboxCloudAgent;
-    const agents = { list: () => [agent], agent: (s: string) => (s === CLOUD ? agent : null), homeRoot: () => null, markEnded: () => {}, markKeyRejected: () => {} } as unknown as InboxCloudAgents;
+    const agents = { list: () => [agent], agent: (s: string) => (s === CLOUD ? agent : null), homeRoot: () => null, markEnded: () => {}, reopened: () => {}, markKeyRejected: () => {} } as unknown as InboxCloudAgents;
     const runs: { args: string[]; stdin: string }[] = [];
     const waker = createClaudeCodeSessionWaker({
       onPath: () => true,
@@ -414,22 +414,24 @@ describe("a far tag for a Claude Code cloud session paired here", () => {
 });
 
 describe("a far tag for an environment that starts sessions", () => {
-  test("starts one session from the pairing's folder with the far thread's words", async () => {
+  test("starts one session in the checkout here of the far thread's repository; with none here it says so and starts nothing", async () => {
     const root = realpathSync(mkdtempSync(join(tmpdir(), "plannotator-far-cloud-start-")));
     roots.push(root);
     const store = InboxStore.open(join(root, "data"));
     const farWakes = createInboxFarWakes({ dataDir: join(root, "data") });
     const told: string[] = [];
     const far = farWakeStore(store, farWakes, (wake, session) => told.push(`${wake.reply_id} ${session}`));
-    const parent = { session: CLOUD, name: "Claude Code (Cloud)", preset: "claude-environment", url: null, key: null, project_id: null, created_at: "2026-11-24T09:00:00.000Z", key_set_at: null, key_rejected_at: null, launch: { root } } as InboxCloudAgent;
+    const parent = { session: CLOUD, name: "Claude Code (Cloud)", preset: "claude-environment", url: null, key: null, project_id: null, created_at: "2026-11-24T09:00:00.000Z", key_set_at: null, key_rejected_at: null } as InboxCloudAgent;
     const list = [parent];
     const agents = {
       list: () => list,
       agent: (s: string) => list.find((a) => a.session === s) ?? null,
       homeRoot: () => null,
       markEnded: () => {},
+      startedOf: (session: string, thread: string) => list.find((a) => a.parent === session && a.launched_for === thread),
+      startCarries: () => {},
       reserve: (_parent: InboxCloudAgent, thread: string, folder: string, label: string) => {
-        const made = { ...parent, session: "cloud.bbbbbbbbbbbb", name: label, parent: CLOUD, remote: { kind: "claude-code", id: "" }, launched_for: thread, launch_root: folder, launch: undefined } as InboxCloudAgent;
+        const made = { ...parent, session: "cloud.bbbbbbbbbbbb", name: label, parent: CLOUD, remote: { kind: "claude-code", id: "" }, launched_for: thread, launch_root: folder } as InboxCloudAgent;
         list.push(made);
         return made;
       },
@@ -443,11 +445,25 @@ describe("a far tag for an environment that starts sessions", () => {
         return { kind: "exited", code: 0, stdout: "Created cloud session: Login fix\r\nView: https://claude.ai/code/session_01Far00000001\r\n" };
       },
     });
-    const cloud = createInboxCloudWake({ store: far.store, agents, pin: () => {}, threadUrl: (threadId) => `http://laptop/#thread=${threadId}`, gapMs: 0, log: () => {}, sessionWakers: { "claude-code": waker } });
+    const cloud = createInboxCloudWake({
+      store: far.store,
+      agents,
+      pin: () => {},
+      threadUrl: (threadId) => `http://laptop/#thread=${threadId}`,
+      gapMs: 0,
+      log: () => {},
+      sessionWakers: { "claude-code": waker },
+      repositoryOf: (item, session) => far.commandOf(item, session)?.repository ?? null,
+      checkoutOf: async (repository) => (repository === "github.com/acme/api" ? root : null),
+    });
     stops.push(() => cloud.stop());
+    const other = { type: "reply", id: MSG(7), thread_id: MSG(2), reply_to: MSG(2), subject: "Docs", body: "Fix the docs.", url: "http://studio/", repository: "github.com/acme/docs" };
+    farWakes.receive(STUDIO, { reply_id: MSG(7), thread_id: MSG(2), session: CLOUD, host: "cloud-claude-session", command: other }, () => "http://laptop/#thread");
+    await until(() => far.store.message(MSG(7))?.cloud_wake?.stopped === true);
+    expect(far.store.message(MSG(7))!.cloud_wake!.words).toContain("github.com/acme/docs isn't a project");
     farWakes.receive(
       STUDIO,
-      { reply_id: MSG(6), thread_id: MSG(1), session: CLOUD, host: "cloud-claude-session", command: { type: "reply", id: MSG(6), thread_id: MSG(1), reply_to: MSG(1), subject: "Login fix", body: "Take the flaky test.", url: "http://studio/", tagged: { owner: "Claude Code" } } },
+      { reply_id: MSG(6), thread_id: MSG(1), session: CLOUD, host: "cloud-claude-session", command: { type: "reply", id: MSG(6), thread_id: MSG(1), reply_to: MSG(1), repository: "github.com/acme/api", subject: "Login fix", body: "Take the flaky test.", url: "http://studio/", tagged: { owner: "Claude Code" } } },
       () => "http://laptop/#thread",
     );
     await until(() => told.length === 1);

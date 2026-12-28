@@ -385,7 +385,7 @@ const ALLOWLIST: readonly DoorRoute[] = [
   { method: "GET", route: /^events$/, window: () => "/api/inbox/events" },
   // `to`: Send to another session (7.41), a person message no session took yet. `ack`: 👍 Looks good and its Undo (7.56).
   // `reask`: Re-ask, the agent asks its open questions again in one message (7.61).
-  { method: "POST", route: /^messages\/([^/]+)\/(picks|reply|resolve|to|ack|send-now|take-back|reask|reopen)$/, window: (m) => `/api/inbox/messages/${m[1]}/${m[2]}` },
+  { method: "POST", route: /^messages\/([^/]+)\/(picks|reply|resolve|to|ack|send-now|take-back|cloud-retry|reask|reopen)$/, window: (m) => `/api/inbox/messages/${m[1]}/${m[2]}` },
   // Review (mark `looks`, inbox-looks.ts): the items here, and the person's Looks good on one or on all of them.
   { method: "GET", route: /^looks$/, window: () => "/api/inbox/looks", machineOnly: true },
   { method: "POST", route: /^looks$/, window: () => "/api/inbox/looks", machineOnly: true },
@@ -486,6 +486,8 @@ const ALLOWLIST: readonly DoorRoute[] = [
   // Tags (7.60): who the person can tag with `@`; the tags ride the reply's `tags`, forwarded unchanged.
   { method: "GET", route: /^threads\/([^/]+)\/taggable$/, window: (m) => `/api/inbox/threads/${m[1]}/taggable` },
   { method: "POST", route: /^threads\/([^/]+)\/message$/, window: (m) => `/api/inbox/threads/${m[1]}/message` },
+  // Claude cloud's setup from a linked computer's window. `live`: its answer holds the pairing, so nothing keeps it.
+  { method: "POST", route: /^cloud-agents$/, window: () => "/api/inbox/cloud-agents", machineOnly: true, live: true, takes: ["preset"] },
   // Compose (7.39, 7.40): every live session, and a thread the person starts (the body's key is also the store's own).
   { method: "GET", route: /^sessions$/, window: () => "/api/inbox/sessions" },
   // `draft_id` deletes a shared draft, and drafts stay on the computer (never seen by phones).

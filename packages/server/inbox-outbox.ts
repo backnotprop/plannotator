@@ -415,6 +415,10 @@ export const DOOR_WRITES: Readonly<Record<string, DoorWriteKind>> = {
   "POST looks": "set",
   "POST messages/:id/send-now": "set",
   "POST messages/:id/take-back": "set",
+  // Try again on a cloud session's failed start: at the press, never hours later.
+  "POST messages/:id/cloud-retry": "now",
+  // Claude cloud's setup: its answer is shown once, and an old pairing nobody used stops working.
+  "POST cloud-agents": "now",
   // The saved line's Resume: a launch put on the saved reply there; a second copy finds it under way and starts nothing.
   "POST messages/:id/resume": "set",
   "POST messages/:id/reask": "append",
