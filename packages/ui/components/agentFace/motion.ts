@@ -839,8 +839,18 @@ function unwatch(el: Element) {
 
 /** An uploaded picture plays by itself: only its still stops it, at rest and under reduced motion. */
 const ownArtSrc = (icon: Icon, face: AgentFace) => ownIconSrc(face, icon.off || (reduceQuery?.matches ?? false));
+/** Changed only once the other one has loaded: on a dropped link the picture that shows stays. */
 function syncOwnArt(icon: Icon): void {
-  for (const [face, f] of icon.faces) if (face.startsWith('own:')) f.querySelector<HTMLImageElement>('img[data-own]')?.setAttribute('src', ownArtSrc(icon, face));
+  for (const [face, f] of icon.faces) {
+    const img = face.startsWith('own:') ? f.querySelector<HTMLImageElement>('img[data-own]') : null;
+    const src = ownArtSrc(icon, face);
+    if (!img || img.getAttribute('src') === src) continue;
+    const next = new Image();
+    next.addEventListener('load', () => {
+      if (img.isConnected && ownArtSrc(icon, face) === src) img.setAttribute('src', src);
+    });
+    next.src = src;
+  }
 }
 
 function syncMotion(icon: Icon, off: boolean): void {
