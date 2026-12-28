@@ -57,6 +57,14 @@ export function replyReaderMachine(threadId: string): string | null {
   return machineOf(threadId) ?? selfMachineId();
 }
 
+/** Who reads words that answer no thread yet (New message): the linked machine To's agent is on, null for this one. */
+export interface MentionReader {
+  machine: string | null;
+}
+
+/** The machine that reads: the one `reader` names, else the reply thread's own. */
+const readerMachine = (threadId: string, reader: MentionReader | undefined): string | null => (reader ? (reader.machine ?? selfMachineId()) : replyReaderMachine(threadId));
+
 /**
  * Whether the agent the reply to `threadId` goes to can read the mentioned thread: its own Inbox holds it, or reads it
  * from a linked machine (mark `agent-read`). That is this window's machine and one it links to, in either direction:
@@ -64,12 +72,12 @@ export function replyReaderMachine(threadId: string): string | null {
  * linked machine too old for it must update first: the thread's machine when the thread is there, the reader's own
  * when the thread is here, each named. A linked machine whose list is not read yet (asleep since a restart here) is not
  * called old: its marks are not known, so the agent is told to read it, and the read says if it cannot be reached. A
- * third machine, or one not heard of yet: false.
+ * third machine, or one not heard of yet: false. `by`: who reads instead (New message's To).
  */
-export function mentionReach(threadId: string, mention: { machine?: string | null }): InboxThreadMentionReach {
+export function mentionReach(threadId: string, mention: { machine?: string | null }, by?: MentionReader): InboxThreadMentionReach {
   const self = selfMachineId();
   const at = mention.machine ?? self;
-  const reader = replyReaderMachine(threadId);
+  const reader = readerMachine(threadId, by);
   if (at === reader) return true;
   if (at !== self && reader !== self) return false;
   const far = at === self ? reader : at;
@@ -82,8 +90,8 @@ export function mentionReach(threadId: string, mention: { machine?: string | nul
 }
 
 /** Whether the agent the reply to `threadId` goes to can open the mentioned thread (`mentionReach`). */
-export function mentionReadable(threadId: string, mention: { machine?: string | null }): boolean {
-  return mentionReach(threadId, mention) === true;
+export function mentionReadable(threadId: string, mention: { machine?: string | null }, by?: MentionReader): boolean {
+  return mentionReach(threadId, mention, by) === true;
 }
 
 /** What a typed pick sits right before, with no space: the pairs of `inboxHashtagMayFollow`'s openers, and a sentence's marks. */
@@ -317,11 +325,11 @@ function resetReplyMentionsForTests(): void {
   changed();
 }
 
-/** The words the agent reads for this reply: each mention standing in them in its place, then the list (core). */
-function replyWordsWithMentions(threadId: string, words: string): string {
+/** The words the agent reads for this reply (`by`: for New message, whose agent is To's): each mention standing in them in its place, then the list (core). */
+function replyWordsWithMentions(threadId: string, words: string, by?: MentionReader): string {
   const mentions = mentionsFor(threadId, words);
   if (mentions.length === 0) return words;
-  return inboxThreadMentionWords(words, mentions, (m) => mentionReach(threadId, m));
+  return inboxThreadMentionWords(words, mentions, (m) => mentionReach(threadId, m, by));
 }
 
 // ── The way in from outside the box ────────────────────────────────────────────────────────────────────────────────

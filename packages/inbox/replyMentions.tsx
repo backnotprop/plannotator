@@ -15,6 +15,7 @@ import { useCallback, useEffect, useId, useMemo, useRef, useState, useSyncExtern
 import { createPortal } from 'react-dom';
 import type { SkillReferenceToken } from '@plannotator/ui/utils/skillReferences';
 import { replaceUndoably } from '@plannotator/ui/utils/undoableEdit';
+import type { FieldMentionReader } from '@plannotator/ui/components/inbox-thread/reply';
 import { findThreadTrigger } from './threadPicker';
 import type { InboxReplyMention } from '@plannotator/core/inbox-types';
 import { useInboxQueryClientUnless } from './data/client';
@@ -57,11 +58,12 @@ function spokenMention(m: Pick<InboxReplyMention, 'title' | 'archived'> & { proj
   return `${m.title}${notes.length ? ` (${notes.join(', ')})` : ''}`;
 }
 
-/** The quiet line under the field when the reply's agent cannot open a mentioned thread (another machine's). */
-export function unreadableMentionLine(titles: readonly string[]): string {
+/** The quiet line under the field when the reply's agent (`starts`: New message's, in To) cannot open a mentioned thread (another machine's). */
+export function unreadableMentionLine(titles: readonly string[], starts = false): string {
+  const agent = starts ? 'The agent in To' : 'The agent you reply to';
   return titles.length === 1
-    ? `The agent you reply to is on another machine and cannot open “${titles[0]}”: it gets the title only.`
-    : `The agent you reply to is on another machine and cannot open ${titles.length} of these threads: it gets their titles only.`;
+    ? `${agent} is on another machine and cannot open “${titles[0]}”: it gets the title only.`
+    : `${agent} is on another machine and cannot open ${titles.length} of these threads: it gets their titles only.`;
 }
 
 /** The field's words at a point on screen, through its painted mirror (the textarea itself has no text positions). */
@@ -161,7 +163,7 @@ type DropLook = { answer: DropAnswer; over: boolean; count: number; caret: { lef
 const NO_LOOK: DropLook = { answer: null, over: false, count: 0, caret: null };
 
 export interface ReplyMentionsHost {
-  /** The thread the reply answers. */
+  /** The thread the reply answers, or with `reader` New message's draft (`drf_…`). */
   threadId: string;
   text: string;
   fieldRef: RefObject<HTMLTextAreaElement | null>;
@@ -174,23 +176,27 @@ export interface ReplyMentionsHost {
   off?: boolean;
   /** Where the reply's mentions are kept (default: the Inbox's own, threadMentions.ts `inboxThreadMentions`). Keep its identity stable. */
   scope?: ThreadMentions;
+  /** New message: the words answer no thread, and go to this agent. Never the reply a phone's Mention in reply goes to. */
+  reader?: FieldMentionReader;
 }
 
 /**
  * Which thread mentions a field takes. `all`: the thread's own reply box (and full screen's), the place where the row
  * menu's Mention in reply, a dropped row and a phone's last reply land. `typed`: a floating draft, which takes typed `[[`
- * picks and pasted links in its words while those keep going to the thread. `none`: no mentions (New message, compose,
- * a comment), and nothing here runs.
+ * picks and pasted links in its words while those keep going to the thread. `none`: no mentions (New review, a
+ * comment), and nothing here runs.
  */
 export type MentionReach = 'all' | 'typed' | 'none';
 
 const NO_MENTIONS: readonly InboxReplyMention[] = [];
 
-export function useReplyMentions({ threadId, text, fieldRef, wrapRef, voiceLive, reach: given = 'all', off: none = false, scope = inboxThreadMentions }: ReplyMentionsHost) {
+export function useReplyMentions({ threadId, text, fieldRef, wrapRef, voiceLive, reach: given = 'all', off: none = false, scope = inboxThreadMentions, reader }: ReplyMentionsHost) {
   const reach: MentionReach = none ? 'none' : given;
   const off = reach === 'none';
   /** Mentions from outside the words land here: the row menu's, a drop, a phone's last reply. */
   const outside = reach === 'all';
+  /** What the words are, as they are named to the person. */
+  const what = reader ? 'message' : 'reply';
   const { subscribeReplyMentions, replyMentionsVersion, mentionsFor, commitReplyEdit, addReplyMentions, noteReplyThread, forgetReplyThread, registerMentionTaker } = scope;
   // How a thread id becomes a mention: the scope's own (a host's), else the Inbox's, through its query client.
   const client = useInboxQueryClientUnless(!!scope.refs);
@@ -204,9 +210,9 @@ export function useReplyMentions({ threadId, text, fieldRef, wrapRef, voiceLive,
   const noteId = `${describedId}-note`;
   const standing = useMemo(() => [...new Map(mentions.map((m) => [m.thread_id, m])).values()], [mentions]);
   // Worked out for the reply's own agent at every draw, so a change of reply (or of its machine) shows at once.
-  const unreadable = standing.filter((m) => !mentionReadable(threadId, m));
-  const live = useRef({ voiceLive });
-  live.current = { voiceLive };
+  const unreadable = standing.filter((m) => !mentionReadable(threadId, m, reader));
+  const live = useRef({ voiceLive, reader });
+  live.current = { voiceLive, reader };
   /** The words as the field last had them: an edit is told from them to the new words. */
   const seen = useRef(text);
   seen.current = text;
@@ -284,10 +290,11 @@ export function useReplyMentions({ threadId, text, fieldRef, wrapRef, voiceLive,
       const again = refs.filter((ref) => there.has(ref.id)).map((ref) => ref.id);
       if (again.length) flash(again);
       if (fresh.length === 0) {
-        if (again.length) sayThreadDrag('Already mentioned in your reply.');
+        if (again.length) sayThreadDrag(`Already mentioned in your ${what}.`);
         return true;
       }
-      const replyProject = mentionRefs.known(threadId)?.project ?? null;
+      const to = live.current.reader;
+      const replyProject = (to ? to.project?.name : mentionRefs.known(threadId)?.project) ?? null;
       const labels = fresh.map((ref) => mentionLabel(ref, replyProject));
       const focused = field.ownerDocument.activeElement === field;
       // A typed pick goes exactly where the person typed it, dictation or not, its spaces fitted to the words left
@@ -304,12 +311,12 @@ export function useReplyMentions({ threadId, text, fieldRef, wrapRef, voiceLive,
       if (!over || (!replaceUndoably(field, over.from, over.to, put.insert) && field.value === now)) typeIn(field, put.at, put.insert, put.caret, over ? over.to : put.at);
       if (field.value === put.text) addReplyMentions(threadId, field.value, fresh.map((ref, i) => mentionAt(ref, labels[i]!, put.starts[i]!)));
       // A floating draft (`reach` typed) is never the reply a phone's Mention in reply goes to.
-      if (outside) noteReplyThread(threadId);
+      if (outside && !to) noteReplyThread(threadId);
       requestAnimationFrame(() => flash(fresh.map((ref) => ref.id)));
-      sayThreadDrag(`Mentioned ${fresh.map((ref) => spokenMention(ref, !mentionReadable(threadId, ref))).join(', ')} in your reply.`);
+      sayThreadDrag(`Mentioned ${fresh.map((ref) => spokenMention(ref, !mentionReadable(threadId, ref, to))).join(', ')} in your ${what}.`);
       return true;
     },
-    [mentionRefs, fieldRef, flash, threadId, mentionsFor, addReplyMentions, noteReplyThread, outside],
+    [mentionRefs, fieldRef, flash, threadId, mentionsFor, addReplyMentions, noteReplyThread, outside, what],
   );
   const putInRef = useRef(putIn);
   putInRef.current = putIn;
@@ -325,10 +332,10 @@ export function useReplyMentions({ threadId, text, fieldRef, wrapRef, voiceLive,
 
   // The reply the person writes in is the one a phone's Mention in reply goes to, until they empty it.
   useEffect(() => {
-    if (!outside || !fieldRef.current || fieldRef.current.ownerDocument.activeElement !== fieldRef.current) return;
+    if (!outside || reader || !fieldRef.current || fieldRef.current.ownerDocument.activeElement !== fieldRef.current) return;
     if (text.trim() !== '') noteReplyThread(threadId);
     else forgetReplyThread(threadId);
-  }, [outside, text, threadId, fieldRef, noteReplyThread, forgetReplyThread]);
+  }, [outside, !reader, text, threadId, fieldRef, noteReplyThread, forgetReplyThread]);
 
   // The way in from outside: the row menu's Mention in reply, a phone's sheet.
   useEffect(() => (outside ? registerMentionTaker(threadId, (refs) => void putInRef.current(refs, null)) : undefined), [threadId, outside, registerMentionTaker]);
@@ -441,7 +448,7 @@ export function useReplyMentions({ threadId, text, fieldRef, wrapRef, voiceLive,
       )}
       {unreadable.length > 0 && (
         <p id={noteId} className="ib-tmnote" data-mention-unreadable="">
-          {unreadableMentionLine(unreadable.map((m) => m.title))}
+          {unreadableMentionLine(unreadable.map((m) => m.title), !!reader)}
         </p>
       )}
       {look.over && look.caret && <span className="ib-tcaret" aria-hidden="true" style={{ left: look.caret.left, top: look.caret.top, height: look.caret.height }} />}
