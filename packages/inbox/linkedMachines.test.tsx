@@ -21,6 +21,7 @@ import { InboxHeldError, inboxApi, type MachineView, type OutboxView } from './a
 import { machineOf, rememberMachine, resetMachineRoutes, setSelfMachine } from './inboxUrl';
 import { canTagThread, filterTagRows, rowTagsHere, tagWaitingCounts, tagWrite, ThreadTagsContext, type ListTag, type ThreadTagsHost } from './threadTags';
 import { errorToast } from './toastError';
+import type { PriorityInfo } from './priorityView/model';
 import type { SidebarProps } from './components/Sidebar';
 
 const hasDom = typeof document !== 'undefined';
@@ -227,6 +228,17 @@ test.skipIf(!hasDom)("another machine's row reads its machine beside its project
   // Online: nothing greyed, no line.
   expect(document.querySelector('[data-away]')).toBeNull();
   expect(document.querySelector('[data-machine-away]')).toBeNull();
+});
+
+test.skipIf(!hasDom)("a Priority row says its machine beside its project, and not again in that project's own list", () => {
+  const info: PriorityInfo = { place: 1, tone: 'rest', lead: 'You added it', since: '2026-10-30T10:00:00.000Z', rest: null, why: null, added: true, blocks: [], blockedBy: [], above: null };
+  const sort = { epoch: 1, keep: null, by: () => '1', priority: new Map([['msg_far', info]]) };
+  const said = () => [document.querySelectorAll('[data-priority-place]').length, document.querySelector('[data-thread-id="msg_far"]')!.textContent!.includes('MacBook')];
+  const machines = [machine(SELF, 'Studio', 'online'), machine(MAC, 'MacBook', 'online')];
+  list(machines, [FAR], { sort });
+  expect(said()).toEqual([1, true]);
+  list(machines, [FAR], { sort, filtered: true });
+  expect(said()).toEqual([1, false]);
 });
 
 test.skipIf(!hasDom)("Star is offered on another machine's row only when that machine takes stars from here; an older one's row has none", async () => {

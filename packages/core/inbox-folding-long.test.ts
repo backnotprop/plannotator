@@ -1,5 +1,5 @@
 import { expect, test } from 'bun:test';
-import { cleanInline } from './inbox-folding';
+import { cleanInline, firstWords } from './inbox-folding';
 
 // One long message must not stall the row builder: a mark that never closes once cost 5 s at 100k characters.
 test('cleanInline grows with the text, not its square, on marks that never close', () => {
@@ -15,4 +15,11 @@ test('code spans and emphasis read as before', () => {
   expect(cleanInline('``a`b`` and `c` but ``` d')).toBe('a`b and c but ``` d');
   expect(cleanInline('``a`')).toBe('`a');
   expect(cleanInline('**bold** *em* _u_ ~~s~~ **open')).toBe('bold em u s **open');
+});
+
+test('a preview cut inside a picture or a link never shows its raw marks', () => {
+  const picture = 'After: ![After: ant shows a blue AT, compute-ops a green CO](/Users/x/built.png) and more';
+  const link = 'See [the guide](https://example.com/a/long/address/to/it) and more';
+  for (let enough = 1; enough < picture.length; enough++) expect(firstWords(picture, 200, enough)).not.toMatch(/\[|\]|\/Users/);
+  for (let enough = 'See [the guide]('.length; enough < link.length; enough++) expect(firstWords(link, 200, enough)).toStartWith('See the guide');
 });

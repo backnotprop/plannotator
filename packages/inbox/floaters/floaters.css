@@ -88,7 +88,7 @@
 .pn-inbox .ib-rf-t6 .ib-rmid > .ib-vline { display: flex; align-items: center; gap: 10px; height: 100%; padding: 0 2px 0 8px; overflow: hidden; white-space: nowrap; }
 .ib-rf-rides { margin: 0; padding: 0 16px 4px; font-size: var(--ib-fs-12, 12px); color: var(--muted-foreground); }
 .ib-rf-err { margin: 0; padding: 0 16px 4px; font-size: var(--ib-fs-12-5, 12.5px); color: var(--destructive); }
-.ib-rf-drop { position: absolute; inset: 0; z-index: 2; display: flex; align-items: center; justify-content: center; gap: 8px; border-radius: inherit; background: color-mix(in oklch, var(--popover) 88%, var(--primary)); font-size: var(--ib-fs-13, 13px); }
+.ib-rf-drop { position: absolute; inset: 0; z-index: 2; display: flex; align-items: center; justify-content: center; gap: 8px; border-radius: inherit; background: color-mix(in oklab, var(--popover) 88%, var(--primary)); font-size: var(--ib-fs-13, 13px); }
 /* A phone: T6's "Draft · Saved · Discard" line above the box. */
 .ib-rf-draftline { display: flex; align-items: baseline; justify-content: flex-end; gap: 8px; padding: 6px 16px 2px; font-size: var(--ib-fs-13, 13px); color: var(--muted-foreground); }
 

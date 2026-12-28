@@ -168,14 +168,14 @@
   /* From one edge of the list to the other, the words 22px in. */
   html:root .pn-inbox .ib-listcol.ib-lk-pic[data-three-lines] > .ib-lbody { padding-inline: 0; }
   html:root .pn-inbox .ib-listcol.ib-lk-pic[data-three-lines] > .ib-lbody > :not(.ib-group), html:root .pn-inbox .ib-listcol.ib-lk-pic[data-three-lines] > .ib-lbody > .ib-group > .ib-band { margin-inline: 10px; max-width: calc(100% - 20px); }
+  html:root .pn-inbox .ib-listcol.ib-lk-pic[data-three-lines] > .ib-lbody > .ib-notice-stick { margin-inline: 0; max-width: none; padding-inline: 10px; }
   html:root .pn-inbox .ib-listcol.ib-lk-pic [data-priority-list] .ib-rw:has(> .ib-rk) { background-image: linear-gradient(var(--look-row-line), var(--look-row-line)); background-size: 100% 1px; background-position: bottom; background-repeat: no-repeat; }
   html:root .pn-inbox .ib-listcol.ib-lk-pic .ib-nrow.ib-rk::before { inset: 0 0 1px; border-radius: 0; }
   html:root .pn-inbox .ib-listcol.ib-lk-pic [data-priority-list] .ib-rw:has(> .ib-rk-more) { border-radius: 0; }
   html:root .pn-inbox .ib-listcol.ib-lk-pic.ib-fullw .ib-nrow.ib-rk .ib-t { font-size: var(--ib-fs-13, 13px); }
   html:root .pn-inbox .ib-listcol.ib-lk-pic .ib-nrow.ib-rk.ib-u .ib-t { font-weight: 600; color: var(--look-ink); }
-  html:root .pn-inbox .ib-listcol.ib-lk-pic[data-three-lines] .ib-nrow.ib-rk { --ib-rk-in: 50px; padding-right: 22px; }
-  html:root .pn-inbox .ib-listcol.ib-lk-pic[data-three-lines] .ib-rk-n { width: 44px; padding-left: 22px; }
-  html:root .pn-inbox .ib-listcol.ib-lk-pic[data-three-lines] .ib-rk-more { margin-inline: 50px 22px; }
+  html:root .pn-inbox .ib-listcol.ib-lk-pic[data-three-lines] .ib-nrow.ib-rk { --ib-rk-in: 22px; padding-right: 22px; }
+  html:root .pn-inbox .ib-listcol.ib-lk-pic[data-three-lines] .ib-rk-more { margin-inline: 22px; }
   html:root .pn-inbox .ib-listcol.ib-lk-pic[data-three-lines] .ib-rk-open { margin-right: 10px; }
   html:root .pn-inbox .ib-listcol.ib-lk-pic[data-three-lines] .ib-rw > .ib-rk ~ .ib-ract { right: 42px; }
   html:root .pn-inbox .ib-listcol.ib-lk-pic[data-three-lines] .ib-rw:is(:hover, :has(:focus-visible), [data-action-focus]):has(> .ib-rk):has(.ib-tick) > .ib-ract { right: 62px; }
@@ -381,10 +381,6 @@
   html:root .pn-inbox .ib-side .ib-brand { padding-left: 9px; }
   html:root .pn-inbox .ib-side .ib-brand-name { font-size: var(--ib-fs-14, 14px); }
 }
-
-/* Priority: the dot stands on its line's middle, in the shared colours. */
-.pn-inbox .ib-nrow.ib-rk .ib-l3.ib-rk-why { align-items: center; }
-.pn-inbox .ib-rk-why::before { width: 6px; height: 6px; }
 
 /* ── Who wrote: a bare mark, a name one step up, the rest quiet ── */
 .pn-inbox .ib-fline .ib-mk, .pn-inbox .ib-tface .ib-mk { background: transparent; box-shadow: none; }
@@ -739,8 +735,6 @@ html:root .pn-inbox.pn-inbox .ib-viewer.ib-prreview.ib-prr-wide { grid-template-
 .pn-inbox.pn-inbox .ib-pin-st[data-k="new"] { color: var(--look-new-2); }
 .pn-inbox.pn-inbox .ib-apill-n { color: var(--look-new-2); }
 .pn-inbox.pn-inbox .ib-fvposb small { color: var(--look-mute-2); }
-.pn-inbox.pn-inbox .ib-rk-why[data-tone="stop"] > .ib-rk-lead { color: var(--look-stop-2); }
-.pn-inbox.pn-inbox .ib-rk-why[data-tone="hold"] > .ib-rk-lead { color: var(--look-wait); }
 .pn-inbox.pn-inbox .question-block td { color: color-mix(in oklab, var(--foreground) 90%, transparent); }
 html:root .pn-inbox.pn-inbox .ib-cp-field .ib-rtext::placeholder { color: var(--look-quiet); }
 .pn-inbox.pn-inbox .ib-nav.ib-on svg.ib-ic { color: var(--look-new-dot); }
