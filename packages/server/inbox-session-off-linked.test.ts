@@ -287,6 +287,14 @@ describe("a session on a linked computer: turned off, and a reply its Claude Cod
       studio = await start(dataStudio, port);
       expect(await stuck()).toEqual([killed.id]);
       await marksRead();
+      // A later one delivered: Studio's window is still given the one before it as not delivered.
+      const later = await intoTurn("Make it tea.");
+      await bridge(laptop, INBOX_BRIDGE_EVENT_PATH, { session: "ses_turn", host: "claude-code", type: "delivered", id: later.id });
+      await waitFor("the later one delivered on Studio", async () => !!studio.store.message(later.id)!.delivery, 20_000);
+      const shown = (await get(studio.port, `/api/inbox/threads/${asked.thread_id}`)).thread as Json;
+      expect((shown.messages as Json[]).filter((one) => one.stuck).map((one) => [one.id, one.stuck])).toEqual([[killed.id, ["ses_turn"]]]);
+      const row = ((await get(studio.port, "/api/inbox/threads")).sections as Json[]).flatMap((section) => section.threads as Json[]).find((one) => one.thread_id === asked.thread_id)!;
+      expect(row.delivery).toMatchObject({ state: "undelivered", reason: "stuck", message_id: killed.id });
       expect(await takeBack(killed.id)).toBe(200);
       expect(await stuck()).toBeUndefined();
 

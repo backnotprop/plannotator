@@ -39,8 +39,8 @@
  *    window says "Saved for Codex. It sees it when it next reads this thread.";
  *  - a call the Inbox's own end cut short: at the next start Codex's queue and
  *    the thread's record are asked for the item (inbox-codex-cut.ts). In
- *    either, it went; in neither, it is sent, unless a later reply went
- *    before it; that one, or one not known in INBOX_CODEX_CUT_WAIT_MS, is
+ *    either, it went; in neither, it is sent, unless a later reply of its
+ *    thread went before it; that one, or one not known in INBOX_CODEX_CUT_WAIT_MS, is
  *    never sent again and the window says it was not delivered (`lost`). The
  *    thread's later items wait for that;
  *  - a thread Codex does not know (exit 1, "no rollout found") is ended: the
@@ -1133,47 +1133,58 @@ export function createInboxCodexWake(options: {
       // Kept in memory.
     }
   };
-  /** Asks Codex about each claim left mid-call: it went, it did not (sent now), or nobody can say (`lost`). */
-  const settleCut = async (): Promise<void> => {
-    for (const [key, one] of [...cut]) {
-      const [itemId, session] = [itemOfKey(key), sessionOfKey(key)];
-      const found = await cli();
-      const { signal } = stopping;
-      const codex: CodexHas = found && agentHomeAllowed(environment)
-        ? await codexHasItem({ environment, cli: found.path, thread: session, itemId, since: one.since, files: () => findRollouts(codexHome(environment), session), signal }).catch(() => ({ has: "unknown" as const }))
-        : { has: "unknown" };
-      if (signal.aborted) return;
-      // Read, moved or launched meanwhile.
-      if (cut.get(key) !== one) continue;
-      one.no = codex.has === "no" ? one.no + 1 : 0;
-      if (codex.has === "queued") {
-        cut.delete(key);
-        uncertain.delete(key);
-        (queued.get(session) ?? queued.set(session, new Map()).get(session)!).set(itemId, one.since);
-        if (codex.id) queuedIds.set(key, codex.id);
-        saveQueued(key, one.since);
-        options.queued?.(session, itemId, one.since);
-        log(`Codex holds ${itemId} for thread ${session} in its queue: the call the Inbox's end cut short had gone.`);
-      } else if (codex.has === "taken") {
-        log(`the Codex thread ${session} has ${itemId}: the call the Inbox's end cut short had gone.`);
-        delivered(itemId, session);
-      } else if (one.no >= 2) {
-        const later = store.laterFor(itemId, session);
-        // A later one not settled yet: known first.
-        if (later.some(({ id }) => cut.has(`${id}.${session}`))) continue;
-        if (later.some(({ id, had }) => had || claimed.has(`${id}.${session}`))) {
-          log(`Codex never got ${itemId} for thread ${session} (the Inbox ended first), and a later reply went before it; it is not sent now.`);
-          leaveLost(key, one.since);
-          continue;
-        }
-        log(`Codex never got ${itemId} for thread ${session} (the Inbox ended first); it is sent now.`);
-        dropClaim(itemId, session);
-      } else if (codex.has === "unknown" && (Date.now() >= cutWaitUntil || environment.platform === "win32")) {
-        log(`nobody can say whether Codex got ${itemId} for thread ${session} (the Inbox ended mid-call); it is not sent again.`);
+  const cutOverdue = () => Date.now() >= cutWaitUntil || environment.platform === "win32";
+  /** Asks Codex about one claim left mid-call: it went, it did not (sent now), or nobody can say (`lost`). */
+  const settleOne = async (key: string, one: { since: number; no: number }): Promise<void> => {
+    const [itemId, session] = [itemOfKey(key), sessionOfKey(key)];
+    const found = await cli();
+    const { signal } = stopping;
+    const codex: CodexHas = found && agentHomeAllowed(environment)
+      ? await codexHasItem({ environment, cli: found.path, thread: session, itemId, since: one.since, files: () => findRollouts(codexHome(environment), session), signal }).catch(() => ({ has: "unknown" as const }))
+      : { has: "unknown" };
+    // Read, moved or launched meanwhile.
+    if (signal.aborted || cut.get(key) !== one) return;
+    one.no = codex.has === "no" ? one.no + 1 : 0;
+    if (codex.has === "queued") {
+      cut.delete(key);
+      uncertain.delete(key);
+      (queued.get(session) ?? queued.set(session, new Map()).get(session)!).set(itemId, one.since);
+      if (codex.id) queuedIds.set(key, codex.id);
+      saveQueued(key, one.since);
+      options.queued?.(session, itemId, one.since);
+      log(`Codex holds ${itemId} for thread ${session} in its queue: the call the Inbox's end cut short had gone.`);
+    } else if (codex.has === "taken") {
+      log(`the Codex thread ${session} has ${itemId}: the call the Inbox's end cut short had gone.`);
+      delivered(itemId, session);
+    } else if (one.no >= 2) {
+      const later = store.laterFor(itemId, session);
+      // A later one not settled yet: known first.
+      if (later.some(({ id }) => cut.has(`${id}.${session}`))) return;
+      if (later.some(({ id, had }) => had || claimed.has(`${id}.${session}`))) {
+        log(`Codex never got ${itemId} for thread ${session} (the Inbox ended first), and a later reply went before it; it is not sent now.`);
         leaveLost(key, one.since);
+        return;
       }
+      log(`Codex never got ${itemId} for thread ${session} (the Inbox ended first); it is sent now.`);
+      dropClaim(itemId, session);
+    } else if (codex.has === "unknown" && cutOverdue()) {
+      log(`nobody can say whether Codex got ${itemId} for thread ${session} (the Inbox ended mid-call); it is not sent again.`);
+      leaveLost(key, one.since);
     }
-    await sweep();
+  };
+  /** Every claim left mid-call, until none is left: one that fails holds up no other, and is `lost` once its time is over. */
+  const settleCut = async (): Promise<void> => {
+    const failed = (what: string, error: unknown) => log(`${what} failed: ${error instanceof Error ? error.message : String(error)}`);
+    for (const [key, one] of [...cut]) {
+      try {
+        await settleOne(key, one);
+      } catch (error) {
+        failed(`settling the cut-short ${itemOfKey(key)} for thread ${sessionOfKey(key)}`, error);
+        if (cut.get(key) === one && cutOverdue()) leaveLost(key, one.since);
+      }
+      if (stopping.signal.aborted) return;
+    }
+    await sweep().catch((error: unknown) => failed("the Codex wake's look", error));
     if (cut.size === 0 || stopping.signal.aborted) return;
     cutTimer = setTimeout(() => void settleCut(), options.cutLookMs ?? INBOX_CODEX_CUT_LOOK_MS);
   };
@@ -1349,7 +1360,7 @@ export function createInboxCodexWake(options: {
   });
   // The first look: items left from before a restart. The CLI is probed only when something waits. After the caller has
   // its wake: the look's first part runs at once and reaches its callbacks, which may name the wake (the Inbox's do).
-  const firstLook = setTimeout(() => void sweep().then(() => (cut.size > 0 ? settleCut() : undefined)).catch((error: unknown) => log(`the Codex wake could not settle a call cut short: ${error instanceof Error ? error.message : String(error)}`)), 0);
+  const firstLook = setTimeout(() => void sweep().catch((error: unknown) => log(`the Codex wake's first look failed: ${error instanceof Error ? error.message : String(error)}`)).then(() => (cut.size > 0 ? settleCut() : undefined)), 0);
 
   const noteToolCall = (session: string, turnStartedAt: number | null) => {
     if (!isCodexThreadId(session)) return;

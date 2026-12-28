@@ -281,7 +281,7 @@ describe("a far tag for a session this Inbox wakes itself", () => {
     expect(w.store.thread(MSG(1))).toBeNull();
   });
 
-  test("a linked computer's later reply counts as later here, and whether the session has it", async () => {
+  test("a linked computer's later reply in the same thread counts as later here, and whether the session has it", async () => {
     const w = laptop();
     w.tag(2);
     await new Promise((resolve) => setTimeout(resolve, 5));
@@ -289,6 +289,9 @@ describe("a far tag for a session this Inbox wakes itself", () => {
     expect(w.far.store.laterFor(MSG(2), THREAD)).toEqual([{ id: MSG(3), had: false }]);
     w.farWakes.delivered(THREAD, MSG(3));
     expect(w.far.store.laterFor(MSG(2), THREAD)).toEqual([{ id: MSG(3), had: true }]);
+    expect(w.far.store.laterFor(MSG(3), THREAD)).toEqual([]);
+    w.tag(4, THREAD, "codex", { thread_id: MSG(9), command: { type: "reply", id: MSG(4), thread_id: MSG(9), reply_to: MSG(9), subject: "Other", body: "Another thread.", url: "http://studio/" } });
+    expect(w.farWakes.wakesOf(THREAD)).toHaveLength(3);
     expect(w.far.store.laterFor(MSG(3), THREAD)).toEqual([]);
   });
 

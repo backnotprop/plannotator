@@ -1287,6 +1287,11 @@ describe("an Inbox that ended while codex queue ran", () => {
     const { sections } = (await (await fetch(`${base(s)}/api/inbox/threads`)).json()) as { sections: { threads: { thread_id: string; delivery: { state: string; reason: string } | null }[] }[] };
     return sections.flatMap((section) => section.threads).find((t) => t.thread_id === threadId)!.delivery;
   };
+  /** Not delivered as the window is given it, with later messages under it: on the message, and on the thread's row. */
+  const shownLost = async (s: InboxServer, threadId: string, id: string) => {
+    expect((await thread(s, threadId)).messages.filter((m) => m.stuck).map((m) => [m.id, m.stuck])).toEqual([[id, [THREAD]]]);
+    expect(await rows(s, threadId)).toMatchObject({ state: "undelivered", reason: "stuck", message_id: id, lost: [`${id} ${THREAD}`] });
+  };
   const deliveries = async (s: InboxServer, threadId: string) => (await thread(s, threadId)).messages.slice(1).map((m) => !!m.delivery);
   /** FIRST's call was cut short: its claim is on disk, with no word of how it went. */
   async function cutShort(options: { cutWaitMs?: number; before?: (w: World, asked: string) => void; list?: (wake: string) => string; rollout?: (wake: string) => object[] } = {}) {
@@ -1330,7 +1335,7 @@ describe("an Inbox that ended while codex queue ran", () => {
 
   for (const how of ["delivered", "queued"] as const) {
     test(`a later reply ${how} before it: not sent after that one, and shown as not delivered`, async () => {
-      const { w, first } = await cutShort({
+      const { w, sent, first } = await cutShort({
         before: (w, asked) => {
           const { id } = w.server.store.sendReply(asked, { idempotency_key: "b", words: "SECOND" }).reply;
           if (how === "delivered") return void w.server.store.recordDelivery(id, { host: "codex", session: THREAD });
@@ -1344,6 +1349,42 @@ describe("an Inbox that ended while codex queue ran", () => {
       await Bun.sleep(300);
       expect(server.codexWake.lost(THREAD, first)).toBe(true);
       expect(words(w)).toEqual(["FIRST"]);
+      await shownLost(server, sent.thread_id, first);
+    }, 20_000);
+  }
+
+  test("a later reply delivered in another thread says nothing about it: sent", async () => {
+    const { w, first } = await cutShort({
+      before: (w) => {
+        const project = w.server.store.ensureProject({ name: "ledger", root: w.project });
+        const other = w.server.store.sendMessage({ project_id: project.id, author: { kind: "agent", host: "codex", session: THREAD, name: "Codex" }, subject: "Other", body: "Other?", wakes: true } as never).message;
+        w.server.store.recordDelivery(w.server.store.sendReply(other.id, { idempotency_key: "o", words: "OTHER" }).reply.id, { host: "codex", session: THREAD });
+      },
+    });
+    const server = await w.start();
+    await settle(() => queues(w.fake).length === 2 || server.codexWake.lost(THREAD, first));
+    expect(words(w)).toEqual(["FIRST", "FIRST"]);
+  }, 20_000);
+
+  for (const times of [1, Infinity]) {
+    test(`looking for a later reply fails ${times === 1 ? "once: sent by the next look" : "every time: not delivered once its time is over"}, and the session's next reply goes`, async () => {
+      const { w, sent, first } = await cutShort({ cutWaitMs: 800 });
+      const server = await w.start();
+      let left = times;
+      const laterFor = server.store.laterFor.bind(server.store);
+      server.store.laterFor = (...args) => {
+        if (left-- > 0) throw new Error("no such thread");
+        return laterFor(...args);
+      };
+      await reply(server, sent.message_id, { idempotency_key: "b", words: "SECOND" });
+      await settle(() => queues(w.fake).some((call) => call.args.join(" ").includes("SECOND")));
+      expect(left).toBeLessThan(times === 1 ? 1 : Infinity);
+      expect(words(w)).toEqual(times === 1 ? ["FIRST", "FIRST", "SECOND"] : ["FIRST", "SECOND"]);
+      if (times === 1) return;
+      expect(server.codexWake.lost(THREAD, first)).toBe(true);
+      server.codexWake.noteToolCall(THREAD, Date.now() + 1_000);
+      expect(await deliveries(server, sent.thread_id)).toEqual([false, true]);
+      await shownLost(server, sent.thread_id, first);
     }, 20_000);
   }
 

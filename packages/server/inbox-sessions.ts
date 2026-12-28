@@ -1238,15 +1238,14 @@ export function createInboxLiveSessions(options: {
     const ids = noTurnIn(threadId, session);
     return ids.length > 0 ? { no_turn: ids } : {};
   };
+  /** The thread's items for `session` that it claimed and will never deliver, oldest first. */
+  const stuckField = (threadId: string, session: string): { stuck?: string[] } => {
+    const ids = store.pendingReplies(session, { tags: true }).filter((m) => m.thread_id === threadId && stuck(session, m.id)).map((m) => m.id);
+    return ids.length > 0 ? { stuck: ids } : {};
+  };
   const withMarks = <C extends object>(threadId: string, session: string, connection: C | null) => {
     if (!connection) return null;
-    const ids = store.pendingReplies(session, { tags: true }).filter((m) => m.thread_id === threadId && stuck(session, m.id)).map((m) => m.id);
-    return { ...connection, ...noTurnField(threadId, session), ...(ids.length > 0 ? { stuck: ids } : {}) };
-  };
-  /** The thread's latest person item `session` owes, when that session claimed it and will never deliver it (`stuck`). */
-  const stuckField = (threadId: string, session: string): { stuck?: string[] } => {
-    const owed = (store.thread(threadId)?.messages ?? []).filter((m) => isPersonAuthor(m.author) && store.isOwner(m, session)).at(-1);
-    return owed && !owed.delivery && stuck(session, owed.id) ? { stuck: [owed.id] } : {};
+    return { ...connection, ...noTurnField(threadId, session), ...stuckField(threadId, session) };
   };
 
   /**
