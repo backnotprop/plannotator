@@ -325,7 +325,7 @@ test('the journey: To rows, the To sentence, the folder menu; Send writes the th
   await expect(d.locator('[data-compose-cap]')).toHaveText(['Running', 'Start new']);
   await expect(d.locator('[data-compose-start="claude-code"]')).toContainText('in plannotator');
   const order = await d.locator('[role="option"]').evaluateAll((els) => els.map((el) => el.getAttribute('data-compose-session') ?? `start:${el.getAttribute('data-compose-start')}`));
-  expect(order).toEqual(['ses-ws-live', 'start:claude-code']);
+  expect(order).toEqual(['ses-ws-live', 'start:claude-code', 'start:claude-cloud']);
   // A filter word naming another project offers the start rows there.
   await d.getByRole('combobox', { name: 'Find an agent or project' }).fill('billing');
   await expect(d.locator('[data-compose-start="claude-code"]')).toHaveAttribute('data-compose-start-project', 'billing-svc');
