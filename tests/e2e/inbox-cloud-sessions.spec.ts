@@ -137,6 +137,8 @@ case "$1 $2" in
   "auth status") echo '{"loggedIn":true}' ;;
   "--cloud "*)
     if [ -e "${root}/signed-out" ]; then echo 'Not logged in. Run /login'; exit 1; fi
+    if [ -e "${root}/slow" ]; then sleep 6; fi
+    if [ -e "${root}/unpushed" ]; then printf 'Branch berth-prices is not pushed to origin; remote agents will run against the repository default branch.\\r\\n'; fi
     echo start >> "${root}/runs"; n=$(wc -l < "${root}/runs" | tr -d ' ')
     printf 'Created cloud session: Fix the login test\\r\\nView: https://claude.ai/code/session_01Started00000%s?from=cli\\r\\n' "$n" ;;
   *) exec "${bin}/claude-here" "$@" ;;
@@ -201,11 +203,14 @@ test('the first Claude cloud session: set up in one sheet, started by the Send, 
   await expect(sheet).toHaveCount(0);
   await expect(startsIn(page)).toHaveAttribute('data-compose-starts-in', 'claude-cloud');
   await shot(page, 'light-3-ready');
+  writeFileSync(join(root, 'slow'), '');
   await send(page);
+  await expect(wake).toHaveAttribute('data-cloud-wake', 'sending', { timeout: 20_000 });
+  await shot(page, 'light-4a-thread-starting');
   await expect(wake).toHaveAttribute('data-cloud-wake', 'started', { timeout: 60_000 });
   await expect(wake).toHaveAttribute('data-delivery', 'queued');
   await expect(wake.locator('[data-cloud-run]')).toHaveAttribute('href', 'https://claude.ai/code/session_01Started000001');
-  await shot(page, 'light-4-thread-started');
+  await shot(page, 'light-4b-thread-started');
   expect(runs()).toEqual(['start']);
 
   const thread = /msg_[0-9A-Z]{26}/.exec(page.url())![0];
@@ -278,13 +283,21 @@ test('the first Claude cloud session: set up in one sheet, started by the Send, 
     await other.goto(failed);
     await expect(other.locator('[data-cloud-try-again]')).toBeVisible();
     await shot(other, `${name}-4-failed`, wide);
+    if (wide) {
+      await other.context().addCookies([{ name: 'plannotator-inbox-sidebar-open', value: 'true', url: origin() }]);
+      await other.goto(url);
+      await expect(other.locator('.ib-side [data-cloud-env] [data-sidebar-agent]').first()).toBeVisible();
+      await shot(other, 'dark-5-sidebar');
+    }
     await other.context().close();
   }
 
   rmSync(join(root, 'signed-out'));
+  writeFileSync(join(root, 'unpushed'), '');
   await page.goto(failed);
   await wake.locator('[data-cloud-try-again]').click();
   await expect(wake).toHaveAttribute('data-cloud-wake', 'started', { timeout: 60_000 });
   expect(runs().filter((run) => run === 'start')).toHaveLength(2);
+  await shot(page, 'light-10-unpushed');
   await page.context().close();
 });
