@@ -67,8 +67,8 @@ export function lostOnTheWay(files: readonly ComposeFile[], voice: Pick<VoiceVie
 /** A held form's row: its draft as it stands in the form, saved or not. */
 export function heldRow(id: string, written: Record<string, unknown>, files: readonly ComposeFile[], saved: DraftView | null): DraftView {
   const now = new Date().toISOString();
-  const { body, to, project, thread_name } = written as unknown as Pick<DraftView, 'body' | 'to' | 'project' | 'thread_name'>;
-  return { v: 1, id, created_at: saved?.created_at ?? now, updated_at: saved?.updated_at ?? now, body, to, project, thread_name, status: saved?.status ?? (to ? 'live' : 'none'), files: files.flatMap((file) => (file.upload ? [file.upload] : [])) as DraftView['files'] };
+  const { body, mentions, to, project, thread_name } = written as unknown as Pick<DraftView, 'body' | 'mentions' | 'to' | 'project' | 'thread_name'>;
+  return { v: 1, id, created_at: saved?.created_at ?? now, updated_at: saved?.updated_at ?? now, body, mentions, to, project, thread_name, status: saved?.status ?? (to ? 'live' : 'none'), files: files.flatMap((file) => (file.upload ? [file.upload] : [])) as DraftView['files'] };
 }
 
 /** A held form's row in the drafts list. */

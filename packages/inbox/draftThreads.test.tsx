@@ -29,6 +29,7 @@ const { EMPTY_LAYOUT, follow, openAt } = await import('./panes/layoutModel');
 const { LAYOUT_KEY, encodeLayout } = await import('./panes/savedLayout');
 const { PHONE_QUERY } = (hasDom ? await import('./phone') : {}) as typeof import('./phone');
 const { adoptVoiceSettings } = (hasDom ? await import('./voice') : {}) as typeof import('./voice');
+const { setThreadDragHitTestForTests } = (hasDom ? await import('./threadDrag') : {}) as typeof import('./threadDrag');
 const { goesBeside } = await import('./compose/draftThreads');
 const { ASSISTANT_DRAFT_TO } = await import('./assistant/assistantStore');
 
@@ -924,6 +925,74 @@ test.skipIf(!hasDom)('too long for a draft is said in words a person can use', a
   await leave();
   await until(() => toast().includes('Draft not saved'), 'said', 200);
   expect(toast()).toContain('Too long to save as a draft');
+}, 60_000);
+
+// ── threads dragged from the list into the words ──
+
+/** The list's row carried over `target` (a real press on the row; happy-dom lays nothing out, so the test says what is under it). */
+async function carry(id: string, target: () => Element) {
+  const at = (x: number, y: number, buttons = 1) => ({ clientX: x, clientY: y, button: 0, buttons, pointerType: 'mouse', pointerId: 1, bubbles: true });
+  setThreadDragHitTestForTests(target);
+  await act(async () => void row(id)!.dispatchEvent(new PointerEvent('pointerdown', at(5, 5))));
+  await act(async () => void window.dispatchEvent(new PointerEvent('pointermove', at(40, 40))));
+  await act(async () => void window.dispatchEvent(new PointerEvent('pointermove', at(60, 60))));
+  return async () => {
+    await act(async () => void window.dispatchEvent(new PointerEvent('pointerup', at(60, 60, 0))));
+    setThreadDragHitTestForTests(null);
+    await wait(60);
+  };
+}
+const dragSaid = () => document.querySelector('[data-thread-drag-live]')?.textContent ?? '';
+const mentioned = () => [...box()!.querySelectorAll('[data-skill-ref-token^="ib-mention"]')].map((el) => el.textContent);
+
+test.skipIf(!hasDom)('a row dropped anywhere on the new thread\'s box is mentioned once, stays through leaving, and its Send names the thread', async () => {
+  await start();
+  const id = await newThread();
+  type('Do this after');
+  const drop = await carry(seeded!.waiting, () => box()!.querySelector('[data-compose-to]')!);
+  // The whole box takes it, To's row too, and says what a drop does.
+  expect(box()!.getAttribute('data-thread-drop')).toBe('over');
+  expect(box()!.querySelector(':scope > .ib-tdrop')?.textContent).toContain('Drop to mention this thread');
+  await drop();
+  expect(box()!.hasAttribute('data-thread-drop')).toBe(false);
+  const title = mentioned()[0]!;
+  expect(field().value).toBe(`Do this after ${title} `);
+  expect(openRoute()).toBe(id);
+  await (await carry(seeded!.waiting, field))();
+  expect(field().value).toBe(`Do this after ${title} `);
+  expect(dragSaid()).toBe('Already mentioned in your message.');
+
+  await leave();
+  await until(async () => (await drafts()).length === 1, 'the draft kept');
+  await showDrafts();
+  await click(row(id));
+  await until(() => !!box(), 'the draft again');
+  expect(mentioned()).toEqual([title]);
+  await poll('ses_dragged', 'claude-code', projects[0]!);
+  await pickTo('ses_dragged');
+  posted = [];
+  await click(sendButton());
+  await until(() => (openRoute() ?? '').startsWith('msg_') && openRoute() !== seeded!.waiting, 'the started thread');
+  expect(String(sends()[0]!.body.body)).toContain(seeded!.waiting);
+}, 60_000);
+
+test.skipIf(!hasDom)('a draft thread the Inbox did not take keeps its mentions through Delete and Undo', async () => {
+  await start();
+  const id = await newThread();
+  type('Do this after');
+  await until(async () => (await drafts()).length === 1, 'the pause saves it');
+  draftAnswer = { status: 400, body: { error: 'Refused for a reason.', code: 'validation_error' } };
+  await (await carry(seeded!.waiting, field))();
+  await leave();
+  await until(() => toast().includes('Draft not saved'), 'said');
+  act(() => void (window.location.hash = '#drafts'));
+  await until(() => document.querySelector(`[data-draft-id="${id}"]`)?.textContent?.includes('Not saved') === true, 'its row');
+  draftAnswer = null;
+  await click(document.querySelector<HTMLElement>(`[data-draft-id="${id}"] [data-draft-delete]`));
+  await until(async () => (await drafts()).length === 0, 'deleted');
+  await click(document.querySelector<HTMLElement>('[data-toast-undo]'));
+  await until(async () => (await drafts()).length === 1, 'back');
+  expect((JSON.parse((await loopback('/api/inbox/drafts')).text) as { drafts: { mentions?: { thread_id: string }[] }[] }).drafts[0]!.mentions?.map((m) => m.thread_id)).toEqual([seeded!.waiting]);
 }, 60_000);
 
 test.skipIf(!hasDom)('what a toast says of a draft goes with it: "Draft saved" as a new thread opens, "Draft not saved" as its own form is back', async () => {

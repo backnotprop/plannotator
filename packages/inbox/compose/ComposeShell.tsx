@@ -5,9 +5,8 @@
  * (draftThread.css). The form is the same either way and knows only `beside`; what a modal alone has (the top layer, the
  * backdrop's close, the browser's own close request) stays with the dialog.
  *
- * Seam: threads dragged from the list into a new thread. A reply box is a drop target of the window's one thread drag
- * (threadDrag.ts `registerThreadDropTarget`, at `THREAD_DROP_LAYER.reply`); the box below is where the same call goes
- * once a New message draft can hold picked threads. Until then a dragged thread has nowhere to be kept here.
+ * A thread dragged from the list onto the box below becomes a mention in the words, as on a reply box: the field's own
+ * drop target (replyMentions.tsx) takes the whole of `.ib-cp-beside`.
  */
 import { useLayoutEffect, useRef, type ComponentProps, type RefObject } from 'react';
 import { createPortal } from 'react-dom';
