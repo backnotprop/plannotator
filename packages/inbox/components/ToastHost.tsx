@@ -3,6 +3,7 @@ import { createPortal } from 'react-dom';
 import type { LiveWords } from '../app/liveWords';
 import { NO_TOASTS, TOAST_PLACES, type ToastPlace, type ToastView, type ToastViews, type WindowToast } from '../app/useWindowToast';
 import { STRANGERS_MARKUP } from '../selectionToolbar';
+import { keyboardFocused } from '../shortcuts/guards';
 import { floorOver, watchFloors } from '../toastFloor';
 import { InboxToast, toastSpeech, type InboxToastModel } from './Toast';
 
@@ -12,6 +13,8 @@ const LEAVE_MS = 200;
 const BEHIND = 2;
 /** A place makes room for one coming or going under it as a toast comes in (toast.css). */
 const MOVE = { duration: 220, easing: 'cubic-bezier(0.23, 1, 0.32, 1)', composite: 'add' } as const;
+/** Between two toasts (toast.css). */
+const GAP_PX = 8;
 const REST_PX = 16;
 const PHONE_REST_PX = 20;
 
@@ -30,16 +33,23 @@ interface Leaving {
 }
 
 const idOf = ({ toast }: ToastView) => toast.id;
+const onToast = (target: EventTarget | null) => target instanceof Element && target.closest('[data-toast-place]') !== null;
 
 /**
  * Where the window's toasts are drawn: one layer that sits in the window, and in the dialog over it while there is one,
- * above whatever they would cover (toastFloor.ts). A place with none takes no room; one with several is a stack.
+ * above whatever they would cover (toastFloor.ts). A place with none takes no room; one with several is a stack. It opens
+ * into a list once the pointer moves on it, until the pointer has left the toasts, while the keyboard is in it, or from a
+ * finger's or a pen's tap on it to the next tap outside the toasts.
  * `covered`: something the toasts stay out of is up; they wait.
  */
 export const ToastHost = memo(function ToastHost({ toasts, root, phone, covered }: { toasts: WindowToast; root: RefObject<HTMLElement | null>; phone: boolean; covered: boolean }) {
   const views = useSyncExternalStore(toasts.subscribe, toasts.get, () => NO_TOASTS);
   const now = covered ? NO_TOASTS : views;
   const [shown, setShown] = useState<{ now: ToastViews; old: readonly Leaving[] }>({ now: NO_TOASTS, old: [] });
+  const [pointed, setPointed] = useState<ToastPlace | null>(null);
+  const [within, setWithin] = useState<ToastPlace | null>(null);
+  const isOpen = (place: ToastPlace) => (place === pointed || place === within) && shown.now[place].length > 1;
+  const open = TOAST_PLACES.filter(isOpen).join(' ');
   // In the same render, so one that leaves is never out of the page for a frame.
   if (shown.now !== now) {
     const left = TOAST_PLACES.flatMap((place): Leaving[] => {
@@ -47,11 +57,15 @@ export const ToastHost = memo(function ToastHost({ toasts, root, phone, covered 
       const covers = (view: ToastView) => still[0] !== undefined && still[0] > idOf(view);
       return shown.now[place].flatMap((view, index) => {
         if (still.includes(idOf(view))) return [];
+        if (isOpen(place)) return [{ place, view, behind: 0, how: 'out' }];
         return [{ place, view, behind: index, how: index > 0 ? 'behind' : covers(view) ? 'replaced' : 'out' }];
       });
     });
     const back = ({ place, view }: Leaving) => now[place].some((one) => idOf(one) === idOf(view));
     setShown({ now, old: [...shown.old, ...left].filter((one) => !back(one)) });
+    // A toast that goes from under the pointer, or with focus in it, does not say so.
+    if (pointed && now[pointed].length === 0) setPointed(null);
+    if (within && now[within].length === 0) setWithin(null);
   }
   const { old } = shown;
   useEffect(() => {
@@ -64,6 +78,23 @@ export const ToastHost = memo(function ToastHost({ toasts, root, phone, covered 
     toasts.hold('covered', covered);
     return () => toasts.hold('covered', false);
   }, [toasts, covered]);
+  useEffect(() => {
+    toasts.hold('open', open !== '');
+    return () => toasts.hold('open', false);
+  }, [toasts, open]);
+  useEffect(() => {
+    if (!pointed) return;
+    // A mouse that left without a word (the toast under it was closed) closes the list as it moves on, a finger as it taps.
+    const elsewhere = (event: PointerEvent) => {
+      if (!onToast(event.target) && (event.type === 'pointerdown' || event.pointerType !== 'touch')) setPointed(null);
+    };
+    document.addEventListener('pointerdown', elsewhere, true);
+    document.addEventListener('pointermove', elsewhere, true);
+    return () => {
+      document.removeEventListener('pointerdown', elsewhere, true);
+      document.removeEventListener('pointermove', elsewhere, true);
+    };
+  }, [pointed]);
   useEffect(() => {
     const away = () => toasts.hold('away', document.hidden);
     away();
@@ -85,20 +116,32 @@ export const ToastHost = memo(function ToastHost({ toasts, root, phone, covered 
   useEffect(() => {
     if (!any) origin.current = null;
   }, [any]);
+  /** A finger, or a pen, which many a screen does not feel before it touches. */
+  const byTap = useRef(false);
   useLayoutEffect(() => {
     if (!layer || !any) return;
     const measure = () => {
       const drawn = [...layer.querySelectorAll<HTMLElement>('[data-inbox-toast]')];
       if (drawn.length === 0) return;
       for (const stack of layer.querySelectorAll<HTMLElement>('[data-toast-place]')) {
-        const top = [...stack.querySelectorAll<HTMLElement>('.ib-tell:not([data-leaving])')].at(-1);
+        const cards = [...stack.querySelectorAll<HTMLElement>('.ib-tell:not([data-leaving])')].reverse();
+        const [top] = cards;
         if (!top) continue;
         // The top one is as wide as the widest there was in its place, until the place is empty: no button moves sideways
-        // while others come and go. The cards under it are as large as it is.
-        const wide = Math.max(top.offsetWidth, parseFloat(stack.style.getPropertyValue('--tell-wide')) || 0);
+        // while others come and go. Closed, the cards under it are as large as it is; open, each stands above those after it.
+        const listed = stack.hasAttribute('data-open');
+        const wide = Math.max(...(listed ? cards : [top]).map((card) => card.offsetWidth), parseFloat(stack.style.getPropertyValue('--tell-wide')) || 0);
         stack.style.setProperty('--tell-wide', `${wide}px`);
         stack.style.setProperty('--tell-w', `${top.offsetWidth}px`);
         stack.style.setProperty('--tell-h', `${top.offsetHeight}px`);
+        let below = 0;
+        for (const card of cards) {
+          if (listed) card.style.setProperty('--tell-y', `${-below}px`);
+          else card.style.removeProperty('--tell-y');
+          below += card.offsetHeight + GAP_PX;
+        }
+        if (listed) stack.style.setProperty('--tell-over', `${below - top.offsetHeight}px`);
+        else stack.style.removeProperty('--tell-over');
       }
       const boxes = drawn.map((toast) => toast.getBoundingClientRect());
       // One box around all of them; the layer is as high as they are together.
@@ -144,7 +187,7 @@ export const ToastHost = memo(function ToastHost({ toasts, root, phone, covered 
       document.removeEventListener('toggle', again, true);
       unwatch();
     };
-  }, [layer, any, shown.now, root, phone, dialog]);
+  }, [layer, any, shown.now, open, root, phone, dialog]);
 
   // How far each place stands from the bottom of the layer, to move it from there when that changes.
   const stood = useRef(new Map<string, number>());
@@ -159,18 +202,20 @@ export const ToastHost = memo(function ToastHost({ toasts, root, phone, covered 
       if (by !== 0 && !window.matchMedia?.('(prefers-reduced-motion: reduce)').matches) place.animate?.([{ translate: `0 ${by}px` }, { translate: '0 0' }], MOVE);
     }
     stood.current = stands;
-  }, [layer, shown]);
+  }, [layer, shown, open]);
 
   // React listens for every event on what a portal draws into (143 listeners): none until a toast shows.
   if (!layer || (!any && old.length === 0)) return null;
-  const one = ({ toast, busy }: ToastView, behind: number, leaving?: Leaving['how']) => (
+  const one = ({ toast, busy }: ToastView, behind: number, listed: boolean, leaving?: Leaving['how']) => (
     <InboxToast
       key={toast.id}
       toast={toast}
       phone={phone}
       busy={leaving ? false : busy}
-      noKeys={dialog !== null}
+      // `Z` takes the newest: no other says so.
+      noKeys={dialog !== null || behind > 0}
       behind={Math.min(behind, BEHIND + 1)}
+      open={listed}
       leaving={leaving}
       origin={origin}
       onDismiss={(swiped) => toasts.close(toast.id, swiped)}
@@ -188,8 +233,22 @@ export const ToastHost = memo(function ToastHost({ toasts, root, phone, covered 
         // By age, so a card keeps its place in the page, and its movement, while others come and go.
         cards.sort((a, b) => idOf(a.view) - idOf(b.view));
         return (
-          <div key={place} className="ib-tell-place" data-toast-place={place} data-under={under > 0 ? under : undefined}>
-            {cards.map(({ view, behind, how }) => one(view, behind, how))}
+          <div
+            key={place}
+            className="ib-tell-place"
+            data-toast-place={place}
+            data-under={under > 0 ? under : undefined}
+            data-open={isOpen(place) ? '' : undefined}
+            // Not on enter: a toast often comes up under a pointer that rests where it just clicked.
+            onPointerMove={(event) => event.pointerType !== 'touch' && shown.now[place].length > 1 && setPointed(place)}
+            // Not on the way to the toast above, which would drop from under the pointer as the list closes.
+            onPointerLeave={(event) => event.pointerType === 'mouse' && !onToast(event.relatedTarget) && setPointed(null)}
+            onPointerDown={(event) => void (byTap.current = event.pointerType !== 'mouse')}
+            onClick={(event) => byTap.current && !(event.target as Element).closest('button') && shown.now[place].length > 1 && setPointed(place)}
+            onFocus={(event) => keyboardFocused(event.target) && setWithin(place)}
+            onBlur={(event) => !event.currentTarget.contains(event.relatedTarget) && setWithin((was) => (was === place ? null : was))}
+          >
+            {cards.map(({ view, behind, how }) => one(view, behind, !how && isOpen(place), how))}
           </div>
         );
       })}

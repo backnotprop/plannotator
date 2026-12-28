@@ -104,8 +104,10 @@ export interface ToastProps {
   busy?: boolean;
   /** Inside a dialog, which has the keys: no `Z`. */
   noKeys?: boolean;
-  /** How many toasts of its place lie on it: any, and only its card is drawn, with nothing to read or press. */
+  /** How many toasts of its place lie on it: any, and only its card is drawn, with nothing to read or press, unless `open`. */
   behind?: number;
+  /** Its place is open: they are listed above each other, each whole. */
+  open?: boolean;
   /** On its way out: by itself or closed, under the one that took its place, or from under others. */
   leaving?: 'out' | 'replaced' | 'behind';
   /** `swiped`: by a swipe, not its ×. */
@@ -120,11 +122,11 @@ export interface ToastProps {
 const nothing = () => {};
 
 /** A toast of the window (toast.css has its look). It never takes focus; the live region says it, whole. */
-export function InboxToast({ toast, phone = false, busy = false, noKeys = false, behind = 0, leaving, onDismiss = nothing, onUndo = toast.onUndo, onAction = toast.action?.onPress, onHold = nothing, origin }: ToastProps) {
+export function InboxToast({ toast, phone = false, busy = false, noKeys = false, behind = 0, open = false, leaving, onDismiss = nothing, onUndo = toast.onUndo, onAction = toast.action?.onPress, onHold = nothing, origin }: ToastProps) {
   const ref = useRef<HTMLDivElement>(null);
   const own = useRef<HTMLElement | null>(null);
   const cameFrom = origin ?? own;
-  const away = !!leaving || behind > 0;
+  const away = !!leaving || (behind > 0 && !open);
   const swipe = useSwipeAway(ref, () => onDismiss(true), (held) => !away && onHold('swipe', held));
   // Gone, on its way, or under another: what it held is let go, and focus inside it goes back where it came from, never to the page.
   const letGo = useRef(nothing);
@@ -157,7 +159,8 @@ export function InboxToast({ toast, phone = false, busy = false, noKeys = false,
       ref={ref}
       className="ib-tell"
       data-inbox-toast={away ? undefined : ''}
-      data-behind={behind || undefined}
+      data-behind={open ? undefined : behind || undefined}
+      data-listed={open && behind > 0 ? '' : undefined}
       data-shape={shape}
       data-tone={toast.icon === 'warn' ? 'warn' : undefined}
       data-leaving={leaving}

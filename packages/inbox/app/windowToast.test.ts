@@ -176,6 +176,19 @@ test('nor when the Undo closes its own toast before it has landed', async () => 
   expect(undone).toEqual(['b']);
 });
 
+test('any one of a stack can be undone, and a double click on it does not undo the older one that comes to its place', () => {
+  const toasts = start();
+  const undone: string[] = [];
+  const [a, b, c] = ['a', 'b', 'c'].map((name) => toasts.show({ icon: 'archive', lead: 'Archived', name, onUndo: () => void undone.push(name) }) as number);
+  toasts.undo(b);
+  toasts.undo(a);
+  expect(undone).toEqual(['b']);
+  toasts.undo(c);
+  jest.advanceTimersByTime(400);
+  toasts.undo(a);
+  expect(undone).toEqual(['b', 'c', 'a']);
+});
+
 test('a double click on × closes no problem that comes down from above; one swipe after the other closes each', () => {
   const toasts = start();
   const show = (icon: 'warn' | 'check', lead: string) => toasts.show({ icon, lead }) as number;

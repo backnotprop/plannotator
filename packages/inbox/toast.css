@@ -8,8 +8,8 @@
 }
 /* As high as its toast and the gap over it: with none, or only one on its way out, it takes no room. */
 .ib-tell-place { --tell-step: 0; position: relative; isolation: isolate; display: grid; justify-items: center; align-items: end; margin-left: calc(1px * var(--tell-step)); }
-.ib-tell-place > .ib-tell { min-width: min(var(--tell-wide, 0px), 100%); z-index: calc(3 - var(--tell-depth, 0)); margin-top: calc(8px + 1px * var(--tell-step)); }
-.ib-tell-place > .ib-tell:is([data-behind], [data-leaving]) { position: absolute; bottom: 0; }
+.ib-tell-place > .ib-tell { min-width: min(var(--tell-wide, 0px), 100%); z-index: calc(3 - var(--tell-depth, 0)); margin-top: var(--tell-over, calc(8px + 1px * var(--tell-step))); transform: translateY(var(--tell-y, 0)); }
+.ib-tell-place > .ib-tell:is([data-behind], [data-listed], [data-leaving]) { position: absolute; bottom: 0; }
 /* The cards under the top one, two at most, go off to a point far up and to the left (700 px): with each step (px) a card is
    further up, further left and smaller, and the last is nearer to the page's colour. The place leans by the last one's step, so the
    stack is centred as a whole. */
@@ -23,7 +23,7 @@
   box-shadow: 0 0 0 1px color-mix(in oklab, var(--foreground) 7%, transparent), 0 8px 28px rgb(0 0 0 / 0.24), 0 1px 3px rgb(0 0 0 / 0.12);
   font-size: var(--ib-fs-13, 13px); line-height: 20px; text-align: left;
   pointer-events: auto; touch-action: pan-y; transform-origin: 0 0;
-  transition: opacity 220ms cubic-bezier(0.23, 1, 0.32, 1), translate 220ms cubic-bezier(0.23, 1, 0.32, 1), scale 220ms cubic-bezier(0.23, 1, 0.32, 1), background-color 220ms;
+  transition: opacity 220ms cubic-bezier(0.23, 1, 0.32, 1), translate 220ms cubic-bezier(0.23, 1, 0.32, 1), scale 220ms cubic-bezier(0.23, 1, 0.32, 1), transform 220ms cubic-bezier(0.23, 1, 0.32, 1), background-color 220ms;
 }
 :root[data-thread-drag] .ib-tell { pointer-events: none; }
 .ib-tell > :is(.ib-ic, .ib-tell-emoji) { grid-area: 1 / 1; margin: 8px 2px 8px 8px; color: var(--look-mute-2); }
@@ -75,6 +75,10 @@
 .ib-tell[data-behind="3"] { --tell-depth: 3; --tell-fade: 25%; opacity: 0; }
 .ib-tell-place > .ib-tell > * { transition: opacity 160ms; }
 .ib-tell[data-behind] > * { opacity: 0; }
+
+/* Open: each whole, above the next (ToastHost.tsx says how far, `--tell-y`). The whole list is the pointer's, gaps too,
+   also while cards move into the room of one that left. */
+.ib-tell-place[data-open]::before { content: ""; position: absolute; inset: 0 auto; justify-self: center; width: var(--tell-wide); pointer-events: auto; }
 
 /* In from below and out the way it came (or the way it was swiped); one that is replaced fades under the next. */
 @starting-style {

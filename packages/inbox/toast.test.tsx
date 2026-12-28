@@ -344,6 +344,82 @@ test.skipIf(!hasDom)('the toasts under the top one are drawn, two in sight, and 
   }
 });
 
+test.skipIf(!hasDom)('a pointer that moves on a stack opens it: each toast can be read and pressed, until the pointer has left', () => {
+  const { toasts, stop } = toastWindow();
+  try {
+    const undone: string[] = [];
+    act(() => {
+      toasts.show({ icon: 'check', lead: 'Link copied', name: 'news' });
+      for (const name of ['a', 'b', 'c']) toasts.show({ icon: 'archive', lead: 'Archived', name, onUndo: () => void undone.push(name) });
+    });
+    const reach = () => [...document.querySelectorAll<HTMLElement>('.ib-tell:not([data-leaving])')].filter((card) => !card.inert).map((card) => card.querySelector('[data-toast-name]')!.textContent);
+    const point = (type: 'pointerover' | 'pointermove' | 'pointerout', pointerType = 'mouse', relatedTarget: Element = document.body) => act(() => void document.querySelector('[data-toast-place="undo"] [data-inbox-toast]')!.dispatchEvent(new PointerEvent(type, { bubbles: true, pointerType, relatedTarget })));
+    expect(reach()).toEqual(['news', 'c']);
+    // It came up under a pointer that rests there (the click that raised it): nothing opens.
+    point('pointerover');
+    expect(reach()).toEqual(['news', 'c']);
+    point('pointermove');
+    expect(reach()).toEqual(['news', 'a', 'b', 'c']);
+    // `Z` takes the newest, so only that one names it.
+    expect([...document.querySelectorAll('[data-toast-undo]')].map((undo) => undo.getAttribute('aria-keyshortcuts'))).toEqual([null, null, 'Z']);
+    act(() => document.querySelectorAll<HTMLElement>('[data-toast-place="undo"] [data-toast-undo]')[1]!.click());
+    expect([undone, reach()]).toEqual([['b'], ['news', 'a', 'c']]);
+    // On to the toast above: were the list to close, that toast would drop from under the pointer.
+    point('pointerout', 'mouse', document.querySelector('[data-toast-place="news"] [data-inbox-toast]')!);
+    expect(reach()).toEqual(['news', 'a', 'c']);
+    point('pointerout');
+    expect(reach()).toEqual(['news', 'c']);
+    // Gone without a word (the toast under it was closed).
+    point('pointermove');
+    act(() => void document.body.dispatchEvent(new PointerEvent('pointermove', { bubbles: true, pointerType: 'mouse' })));
+    expect(reach()).toEqual(['news', 'c']);
+    // A finger that swipes a toast opens nothing: its tap does.
+    point('pointermove', 'touch');
+    expect(reach()).toEqual(['news', 'c']);
+  } finally {
+    stop();
+  }
+});
+
+test.skipIf(!hasDom)('a tap on a stack, by a finger or a pen, opens it, on a computer with a mouse too, and it stays until a tap outside the toasts', () => {
+  jest.useFakeTimers();
+  const { toasts, stop } = toastWindow();
+  try {
+    act(() => {
+      toasts.show({ icon: 'check', lead: 'Link copied', name: 'news' }, 90_000);
+      for (const name of ['a', 'b']) toasts.show({ icon: 'archive', lead: 'Archived', name, onUndo: () => {} });
+    });
+    const reach = () => [...document.querySelectorAll<HTMLElement>('.ib-tell:not([data-leaving])')].filter((card) => !card.inert).map((card) => card.querySelector('[data-toast-name]')!.textContent);
+    const tap = (at: Element, pointerType = 'touch') =>
+      act(() => {
+        for (const type of ['pointerdown', 'pointerup']) at.dispatchEvent(new PointerEvent(type, { bubbles: true, pointerType, isPrimary: true }));
+        at.dispatchEvent(new MouseEvent('click', { bubbles: true }));
+      });
+    const words = (place: string) => document.querySelector(`[data-toast-place="${place}"] [data-inbox-toast] [data-toast-name]`)!;
+    tap(words('undo'), 'mouse');
+    expect(reach()).toEqual(['news', 'b']);
+    tap(words('undo'));
+    expect(reach()).toEqual(['news', 'a', 'b']);
+    tap(words('news'));
+    act(() => jest.advanceTimersByTime(60_000));
+    expect(reach()).toEqual(['news', 'a', 'b']);
+    tap(document.body);
+    expect(reach()).toEqual(['news', 'b']);
+    tap(words('undo'), 'pen');
+    expect(reach()).toEqual(['news', 'a', 'b']);
+    // The pen lifts.
+    act(() => document.querySelector('[data-toast-place="undo"]')!.dispatchEvent(new PointerEvent('pointerout', { bubbles: true, pointerType: 'pen' })));
+    expect(reach()).toEqual(['news', 'a', 'b']);
+    tap(document.body, 'pen');
+    expect(reach()).toEqual(['news', 'b']);
+    act(() => jest.advanceTimersByTime(8_000));
+    expect(reach()).toEqual(['news']);
+  } finally {
+    stop();
+    jest.useRealTimers();
+  }
+});
+
 test.skipIf(!hasDom)('a finger that starts to swipe a toast as it leaves stops no other toast’s clock', () => {
   jest.useFakeTimers();
   const { toasts, stop } = toastWindow();
