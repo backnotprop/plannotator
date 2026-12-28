@@ -108,7 +108,7 @@ test('a right-click opens the menu without opening the thread; Copy link copies 
   await row.click({ button: 'right' });
   await expect(menu(page)).toBeVisible();
   // No tag used yet in this Inbox: Add tag waits in the thread's ⋯ (inbox-thread-tags.spec.ts).
-  await expect(menu(page).getByRole('menuitem')).toHaveText(['Open in its own tab', 'Select', 'Star thread', 'Add to Priority', 'Rename thread…', 'Copy thread', 'Copy link', 'Copy thread ID', 'Mention in new thread', 'Snooze', 'Mark read', 'Archive']);
+  await expect(menu(page).getByRole('menuitem')).toHaveText(['Open in its own tab', 'Select', 'Star thread', 'Add to Priority', 'Rename thread…', 'Copy thread', 'Copy link', 'Copy thread ID', 'Snooze', 'Mark read', 'Archive']);
   await expect(page.locator(`[data-row="${threads.search}"]`)).toHaveAttribute('data-menu', '');
   expect(page.url()).not.toContain('thread=');
   await shot(page, '01-menu-light.png');
@@ -120,27 +120,6 @@ test('a right-click opens the menu without opening the thread; Copy link copies 
   expect(page.url()).not.toContain('thread=');
   await shot(page, '02-link-copied-light.png');
   await expect(page.locator(`[data-row="${threads.search}"]`)).not.toHaveAttribute('data-menu', '');
-});
-
-test('Mention in new thread opens New message with the thread mentioned, and the mention outlives its draft being deleted and taken back', async () => {
-  const { page, threads } = world;
-  const mention = page.locator(`dialog[data-compose] [data-skill-ref-token="ib-mention:${threads.search}"]`);
-  await rowButton(page, threads.search).click({ button: 'right' });
-  await menu(page).getByRole('menuitem', { name: 'Mention in new thread' }).click();
-  await expect(mention).toBeAttached();
-  await expect(page.locator('dialog[data-compose] textarea')).toBeFocused();
-  await page.keyboard.type('has what billing needs too');
-  await page.keyboard.press('Escape');
-  await page.goto(`${new URL(world.url).origin}/#drafts`);
-  await page.locator('[data-draft-delete]').click();
-  await expect(page.locator('[data-draft-delete]')).toHaveCount(0);
-  await page.locator('[data-toast-undo]').click();
-  await page.locator('.ib-draft-open').click();
-  await expect(mention).toBeAttached();
-  await page.keyboard.press('Escape');
-  await page.locator('[data-draft-delete]').click();
-  await expect(page.locator('[data-draft-delete]')).toHaveCount(0);
-  await page.goto(world.url);
 });
 
 test('Copy thread ID copies the id', async () => {

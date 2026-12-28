@@ -10,7 +10,6 @@ import { useEffect, useRef } from 'react';
 import type { ComposeHeld, ComposeRequest, ComposeSent } from './ComposeDialog';
 import type { ComposeProjectRequest } from './model';
 import type { DraftView } from '../api';
-import type { MentionRef } from '../threadMentions';
 import { makeSentCoordinator, type CoordinatorSentToast } from '../coordinator/makeSentCoordinator';
 
 export interface ComposerPrefill {
@@ -18,8 +17,6 @@ export interface ComposerPrefill {
   subject?: string;
   /** The message's words. */
   body: string;
-  /** Threads the message starts with, mentioned (the row menu's Mention in new thread), in place of `body`: a plain New message else. */
-  mentions?: readonly MentionRef[];
   /** Files the message starts with (uploaded as a picked file is). */
   files?: readonly File[];
   /**
@@ -66,7 +63,6 @@ export function composeRequestOf(prefill: ComposerPrefill, lastAgent: string | n
       };
   // A draft reopens as the Drafts page opens it: its own words, files, To and start.
   if (prefill.draft) return { body: prefill.draft.body, draft: prefill.draft, ...(onSent ? { onSent } : {}) };
-  if (prefill.mentions?.length) return { mentions: prefill.mentions };
   return {
     body: prefill.body,
     ...(prefill.subject ? { threadName: prefill.subject } : {}),

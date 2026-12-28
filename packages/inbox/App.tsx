@@ -32,6 +32,7 @@ import { listCursorOf, listHasRecord, putList, readListTaking, useListModel, typ
 import { changeDrafts, heldReplyDrafts, readDrafts, useDrafts } from './data/queries/drafts';
 import { applyDraftList, takeDraftRow } from './data/apply/draft';
 import { applyListRecord } from './data/apply/list';
+import { useConfirmedRows } from './app/useConfirmedRows';
 import { createRecordPause } from './data/apply/recordPause';
 import { createLookPoster } from './data/actions/seen';
 import { applyStreamRecord, outboxDelivered, staleMachineRecord } from './data/apply/stream';
@@ -844,16 +845,20 @@ function Inbox() {
     sortedWhole(keep);
     settleHeldRead();
   }, [armSlide, sortedWhole, settleHeldRead, lateLook]);
+  const confirmed = useConfirmedRows(queryClient, latestRef, setShown, heldOpen);
   const landing = useRefreshLanding(shownRef, routeRef, () => listBody(rootRef.current));
   const refreshList = useCallback(async (adopt: boolean, slide = false, refresh?: { light?: boolean; keepOpen?: boolean; pressed?: boolean; /** The list a frame brought (`takeList`): taken as a read's answer is, with no read. */ given?: ListModel }) => {
-    if (!refresh?.given) listAsked(); try {
+    if (!refresh?.given) listAsked();
+    const pending = confirmed.watch();
+    try {
       const machinesMark = machineViewsGate.mark();
-      const { next, held, taken } = await readListTaking(queryClient, () => latestRef.current, () => listCursor.current, { firstDone: firstList.current!.done, adopt, settings: routeRef.current.page === 'settings', pressed: refresh?.pressed, given: refresh?.given });
+      const { next: read, held, taken } = await readListTaking(queryClient, () => latestRef.current, () => listCursor.current, { firstDone: firstList.current!.done, adopt, settings: routeRef.current.page === 'settings', pressed: refresh?.pressed, given: refresh?.given });
       const failedBefore = listReadFailure.current !== null;
       listReadFailure.current = null;
       // A read that lands after a newer one (a slow answer on a bad network, a catch-up's): the newer list stays.
       if (taken === 'older') return held;
-      listCursor.current = listCursorOf(next);
+      listCursor.current = listCursorOf(read);
+      const next = pending.apply(read, held);
       // Each machine's agents (agentsList.ts): their own store, so a read that moved only them never draws the list.
       setInboxAgentsRead(next);
       // Nothing new (listSame.ts): the list held stays, and nothing is drawn again. A row's own state shows in place
@@ -916,7 +921,7 @@ function Inbox() {
       setLoadError(errorText(cause, INBOX_UNREACHABLE));
       linkFailed(cause);
       return null;
-    }
+    } finally { pending.done(); }
   }, [armSlide, adoptGroups, queryClient, lateLook]);
   // A link that fails fast (a phone back from the background): the list is read again on a short backoff (linkRetry.ts).
   useLinkRetry(() => (because('link-retry'), refreshList(false)).then((next) => next !== null || listReadFailure.current));
@@ -1795,15 +1800,10 @@ function Inbox() {
     if (listCovered() && COVERED_LIST_SETTLES === 'while-covered') settleList('own', false, { threadId });
     setLooking((current) => (current.has(threadId) ? current : new Set(current).add(threadId)));
     const look = (async () => {
-      try {
-        await firstList.current!.tried;
-        await inboxApi.seen(threadId, latestAgentSeq(opened), personOpened(threadId)).catch(() => {});
-        // Read the list even when another thread opened meanwhile: this row leaves `looking` next, and must
-        // then show the server's row (read), not the one from before the look (bold).
-        because('look'); await refreshList(false);
-      } finally {
-        stopLooking(threadId);
-      }
+      await firstList.current!.tried;
+      const answer = await inboxApi.seen(threadId, latestAgentSeq(opened), personOpened(threadId)).catch(() => null);
+      confirmed.take(answer?.thread); if (answer?.thread) stopLooking(threadId);
+      because('look'); await refreshList(false); if (!answer?.thread) stopLooking(threadId);
     })();
     trackLook(threadId, look);
   }, (through) => lookPoster.post(threadId, through)));
@@ -5410,7 +5410,7 @@ function Inbox() {
             route, routeRef, chatPage, review: { rows: latestRows, subscribeQuestions, summary: decisionQueue?.items, back: machinesBack }, rowsPending: reviewRowsPending, paneReads, outbox, dismissOutbox,
             phone, stack, full, fromCard, fileOpen, staleNotice, reconnectLine, notifyAgainIn: notifyAgain ? notifyAgainThread : null, notifications,
             soundOn: sound.settings.enabled, settings, saveTour, go, leave, close, openCompose, pullReviewOf, reviewView, pullsShown, stepsBus,
-            boardEnabled, cards, backToCard, openThreadRow, rowOf: (id) => latestRows.get(id) ?? null, snoozeBack, refreshThread, readReply: paneReads.readReply, refreshList, listOfSend: (id, seq) => streamReads.current.ofSend(id, seq), shown,
+            boardEnabled, cards, backToCard, openThreadRow, rowOf: (id) => latestRows.get(id) ?? null, snoozeBack, refreshThread, readReply: paneReads.readReply, refreshList, listOfSend: (id, seq) => confirmed.sent(id, seq, streamReads.current), shown,
             markRead, markUnread, acknowledge, markAction, archive, pinnedIds, pinsOn, machines, setPin, setPriority, snoozeOn, snooze, unsnooze,
             setMachineUpdateOpen, threadAgentContext, replyFor, setReplyFor, draftSignals, filesSignals, ask, askReply, setAskReply,
             patchQuestions, onPickSaves, afterWrite, rowPatches, decideInThread, decideQuestion, searchLanding, decideLanding, landed, canvasReply, setCanvasReply,
