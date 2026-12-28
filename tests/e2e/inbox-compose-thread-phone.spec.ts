@@ -14,6 +14,8 @@
  * - A name typed first, then the agent picked (To is the pill in the foot's row, its list a bottom sheet): the row is on
  *   screen with the keyboard up, under the top bar, over the message, and holds the typed name; To and Send stay in reach.
  * - The agent picked first, then the message typed: the row is on screen with its suggestion.
+ * - An unsent draft offered in the empty message (compose/UnsentDraftLine.tsx) steps aside with the keyboard up: a tap in
+ *   the field writes there and never opens the draft.
  * - A narrow desktop window (Chromium, 600 x 800, so the phone's layout): the row and its name survive the pick.
  *
  * Build the binary first (see inbox.spec.ts). PLANNOTATOR_E2E_SHOTS_DIR names a folder for the pictures (default
@@ -286,6 +288,30 @@ for (const engine of ENGINES) {
         const l = await read(page);
         threadOnScreen(l, 'picked first');
         sendInReach(l, 'picked first');
+        await page.context().close();
+      });
+
+      test(`${at}: a tap in the empty field with the keyboard up leaves New message open, never the unsent draft it offers`, async () => {
+        const page = await phone(size);
+        await openCompose(page);
+        const sheet = sheetOf(page);
+        const field = sheet.locator('[data-compose-text] textarea');
+        await field.fill(MESSAGE);
+        await sheet.locator('[data-compose-cancel]').tap();
+        await expect(sheet).toHaveCount(0);
+
+        await openCompose(page);
+        const offered = sheet.locator('[data-unsent-draft-open]');
+        await expect(offered).toBeVisible();
+        await pickAgent(page, true);
+        await engine.up(page, size.keyboard);
+        await expect(page.locator('html')).toHaveAttribute('data-ib-keyboard', '');
+        await expect(offered).toBeHidden();
+        // The middle of the field, where a finger lands to write.
+        await field.tap();
+        await expect(field).toBeFocused();
+        await expect(field).toHaveValue('');
+        await expect(sheet.locator('.ib-cp-bar h2')).toHaveText('New message');
         await page.context().close();
       });
     }

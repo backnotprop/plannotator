@@ -17,5 +17,8 @@
 /* A phone: each link is pressed across 44 px. */
 dialog.ib-cp[data-phone] .ib-udl { inset: auto 18px 0; }
 dialog.ib-cp[data-phone] .ib-udl > button { min-width: 44px; min-height: 44px; }
+/* The keyboard up leaves the field little room, all of it under the line: a tap to write would open the old draft. It
+   steps aside with New message's other notes (inbox.css). */
+:root[data-ib-keyboard] dialog.ib-cp[data-phone] .ib-cp-udl { display: none; }
 /* A draft opened from the line takes the empty message's place: no second entrance, and the ground behind stays dim. */
 dialog.ib-cp[data-in-place][open], dialog.ib-cp[data-in-place][open]::backdrop { animation: none; }
