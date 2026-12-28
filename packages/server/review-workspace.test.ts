@@ -177,7 +177,7 @@ describe("review-workspace", () => {
         "diff --git a/src/index.ts b/src/index.ts",
         "--- a/src/index.ts",
         "+++ b/src/index.ts",
-        "         -1 +1         ",
+        "@@ -1 +1 @@",
         "-old",
         "+new",
       ].join("\n");
@@ -194,7 +194,7 @@ describe("review-workspace", () => {
         "diff --git a/foo b/bar.ts b/foo b/bar.ts",
         "--- a/foo b/bar.ts",
         "+++ b/foo b/bar.ts",
-        "         -1 +1         ",
+        "@@ -1 +1 @@",
         "-old",
         "+new",
       ].join("\n");
@@ -211,7 +211,7 @@ describe("review-workspace", () => {
         "diff --git \"a/path with space.ts\" \"b/path with space.ts\"",
         "--- \"a/path with space.ts\"",
         "+++ \"b/path with space.ts\"",
-        "         -1 +1         ",
+        "@@ -1 +1 @@",
         "-old",
         "+new",
       ].join("\n");
@@ -228,7 +228,7 @@ describe("review-workspace", () => {
         "diff --git a/src/index.ts b/src/index.ts",
         "--- a/src/index.ts",
         "+++ /dev/null",
-        "         -1 +0,0         ",
+        "@@ -1 +0,0 @@",
         "-content",
       ].join("\n");
 
@@ -348,7 +348,7 @@ describe("review-workspace", () => {
         "diff --git a/src/file.txt b/src/file.txt",
         "--- a/src/file.txt",
         "+++ b/src/file.txt",
-        "         -1,2 +1,2         ",
+        "@@ -1,2 +1,2 @@",
         "---- a/not-a-header.txt",
         "++++ b/not-a-header.txt",
       ].join("\n");
@@ -374,7 +374,7 @@ describe("review-workspace", () => {
         selected: true,
         rawPatch: [
           "diff --git a/api/file.txt b/api/file.txt",
-          "         -1 +1         ",
+          "@@ -1 +1 @@",
           "-before",
           "+after   ",
           "",
@@ -855,7 +855,7 @@ describe("review-workspace", () => {
               "diff --git a/file.txt b/file.txt",
               "--- a/file.txt",
               "+++ b/file.txt",
-              "         -1 +1         ",
+              "@@ -1 +1 @@",
               "-old",
               "+new",
             ].join("\n"),
@@ -981,7 +981,7 @@ describe("review-workspace", () => {
               "diff --git a/src/file.ts b/src/file.ts",
               "--- a/src/file.ts",
               "+++ b/src/file.ts",
-              "         -1 +1         ",
+              "@@ -1 +1 @@",
               "-old",
               "+new",
             ].join("\n"),
@@ -1041,7 +1041,7 @@ describe("review-workspace", () => {
               "diff --git a/src/file.ts b/src/file.ts",
               "--- a/src/file.ts",
               "+++ b/src/file.ts",
-              "         -1 +1         ",
+              "@@ -1 +1 @@",
               "-old",
               "+new",
             ].join("\n"),
