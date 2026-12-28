@@ -1,106 +1,79 @@
 /**
- * Claude Code cloud sessions, with the real binary on both sides and a stand-in `claude`: no session runs and nothing
- * leaves this computer. What breaks if one fails: a session that calls in is not its own agent, a reply is sent to
- * another session or twice, or a message to the pairing starts more than one session.
+ * Claude cloud from New message to its thread, with the real binary on both sides and a stand-in `claude`: no session
+ * runs and nothing leaves this computer. What breaks if one fails: the first use has no way in but Settings, a Send
+ * starts no session or two, a session that never called in reads as delivered, a reply wakes another session or none,
+ * a failed start can't be tried again.
  *
  * The relay here only answers 404, so the setup steps are filled in with the text `inboxCloudSetup` makes.
- * Pictures (dark, 1900 wide, sidebar closed) go to .local/proof/cloud-sessions/.
+ * Pictures (light then dark at 1900 wide, sidebar closed, then a phone) go to .local/proof/cloud-sessions/.
  */
 import { expect, test } from './inbox-test';
-import type { Page } from '@playwright/test';
-import { execFileSync, spawnSync } from 'node:child_process';
-import { chmodSync, existsSync, mkdirSync, readFileSync, symlinkSync, writeFileSync } from 'node:fs';
+import type { Browser, BrowserContextOptions, Page } from '@playwright/test';
+import { spawnSync } from 'node:child_process';
+import { chmodSync, existsSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs';
 import { createServer, type Server } from 'node:http';
 import { join, resolve } from 'node:path';
 import { inboxCloudSetup } from '../../packages/core/inbox-cloud';
-import { inboxScratch, removeInboxScratch } from './inbox-scratch';
 import { NO_BROWSER } from '../helpers/no-browser';
+import { installFakeClaude, type FakeClaude } from '../helpers/fake-claude';
+import { markTourDecided } from '../helpers/tour-decided';
+import { E2E_GROUP_TIP_SEEN, inboxScratch, rememberInboxOf, removeInboxScratch } from './inbox-scratch';
 
 const repo = resolve(__dirname, '../..');
 const binary = resolve(process.env.PLANNOTATOR_E2E_BINARY ?? join(repo, '.local/plannotator'));
 const shots = join(resolve(process.env.PLANNOTATOR_E2E_PROOF_DIR ?? join(repo, '.local/proof')), 'cloud-sessions');
-const STARTED = 'session_01Started000001';
 
 let root = '';
 let env: Record<string, string> = {};
 let url = '';
 let pairing = '';
 let relay: Server | null = null;
+let fake: FakeClaude | null = null;
 
 /** What the stand-in `claude` was run with: one line a run, `start` or `send <id>`. */
 const runs = () => (existsSync(join(root, 'runs')) ? readFileSync(join(root, 'runs'), 'utf8').trim().split('\n').filter(Boolean) : []);
+const origin = () => new URL(url).origin;
 
 const checkout = (name: string, branch: string) => {
-  const dir = join(root, 'src', name);
+  const dir = join(root, 'data', 'agents-home', 'src', name);
   mkdirSync(dir, { recursive: true });
-  execFileSync('git', ['init', '-q', '-b', branch], { cwd: dir });
-  execFileSync('git', ['remote', 'add', 'origin', `https://github.com/acme/${name}.git`], { cwd: dir });
+  const git = (...args: string[]) => expect(spawnSync('git', args, { cwd: dir, env: { PATH: process.env.PATH!, HOME: root } }).status).toBe(0);
+  git('init', '-q', '-b', branch);
+  git('remote', 'add', 'origin', `https://github.com/acme/${name}.git`);
   return dir;
 };
 
+/** A call from inside cloud session `id`, as the installed CLI there makes it. */
 const call = (id: string, cwd: string, action: string, args: Record<string, unknown>) => {
   const ran = spawnSync(binary, ['inbox', 'call', action, JSON.stringify(args)], {
     cwd,
     encoding: 'utf8',
     timeout: 60_000,
-    env: { PATH: env.PATH!, HOME: join(root, 'cloud'), PLANNOTATOR_DATA_DIR: join(root, 'cloud-data'), PLANNOTATOR_BROWSER: NO_BROWSER, PLANNOTATOR_PAIRING: pairing, PLANNOTATOR_PAIRING_DOOR: new URL(url).origin, CLAUDE_CODE_REMOTE: 'true', CLAUDE_CODE_REMOTE_SESSION_ID: id },
+    env: { PATH: env.PATH!, HOME: join(root, 'cloud'), PLANNOTATOR_DATA_DIR: join(root, 'cloud-data'), PLANNOTATOR_BROWSER: NO_BROWSER, PLANNOTATOR_PAIRING: pairing, PLANNOTATOR_PAIRING_DOOR: origin(), CLAUDE_CODE_REMOTE: 'true', CLAUDE_CODE_REMOTE_SESSION_ID: id },
   });
-  expect(ran.status, ran.stderr).toBe(0);
-  return ran.stdout;
+  expect(ran.status, `${ran.stderr}${ran.stdout}`).toBe(0);
 };
 
-const shot = async (page: Page, name: string) => {
-  await page.mouse.move(1890, 1090);
+/** An agent on this computer writes, which makes its folder a project. */
+const local = async (folder: string, session: string, subject: string, body: string) => {
+  const response = await fetch(`${origin()}/mcp`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', Accept: 'application/json, text/event-stream' },
+    body: JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'tools/call', params: { name: 'send_message', arguments: { subject, body, project_path: folder, agent_session: session, agent_host: 'claude-code' } } }),
+  });
+  expect(response.status).toBe(200);
+  await response.text();
+};
+
+const shot = async (page: Page, name: string, away = true) => {
+  if (away) await page.mouse.move(1890, 1090);
+  await page.waitForTimeout(400);
   await page.screenshot({ path: join(shots, `${name}.png`), animations: 'disabled' });
 };
 
-test.describe.configure({ mode: 'serial' });
-
-test.beforeAll(async () => {
-  expect(existsSync(binary), `build the binary first: ${binary}`).toBe(true);
-  mkdirSync(shots, { recursive: true });
-  root = inboxScratch('plannotator-cloud-sessions-');
-  const dataDir = join(root, 'data');
-  const bin = join(root, 'bin');
-  mkdirSync(dataDir, { recursive: true });
-  mkdirSync(bin, { recursive: true });
-  mkdirSync(join(root, 'cloud'), { recursive: true });
-  writeFileSync(join(dataDir, 'config.json'), JSON.stringify({ theme: { mode: 'dark', light: 'plannotator', dark: 'plannotator' }, inboxTextSize: 14 }));
-  writeFileSync(
-    join(bin, 'claude'),
-    `#!/bin/sh
-case "$1" in
-  -p) [ "$2" = --cloud ] || exit 1; cat > /dev/null; echo "send $3" >> "${root}/runs"; echo '{"ok":true,"session_id":"'"$3"'","url":"https://claude.ai/code/session_01Alpha000001"}' ;;
-  --cloud) echo start >> "${root}/runs"; printf 'Created cloud session: Rename session_id\\r\\nView: https://claude.ai/code/${STARTED}?from=cli\\r\\n' ;;
-  *) echo '2.1.357 (Claude Code)' ;;
-esac
-`,
-  );
-  chmodSync(join(bin, 'claude'), 0o755);
-  symlinkSync(execFileSync('which', ['git'], { encoding: 'utf8' }).trim(), join(bin, 'git'));
-  relay = createServer((_req, res) => {
-    res.writeHead(404, { 'Content-Type': 'application/json' });
-    res.end('{"error":"Not found","code":"not_found"}');
-  });
-  await new Promise<void>((done) => relay!.listen(0, '127.0.0.1', done));
-  const address = relay.address();
-  const relayUrl = `http://127.0.0.1:${typeof address === 'object' && address ? address.port : 0}`;
-  env = { PATH: [bin, '/usr/bin', '/bin'].join(':'), HOME: root, PLANNOTATOR_DATA_DIR: dataDir, PLANNOTATOR_BROWSER: NO_BROWSER, PLANNOTATOR_INBOX_CONNECT: '0', PLANNOTATOR_UPDATE_CHECK: '0', PLANNOTATOR_RELAY_URL: relayUrl };
-  const started = spawnSync(binary, ['inbox', '--background'], { env, encoding: 'utf8', timeout: 60_000 });
-  expect(started.status, started.stderr).toBe(0);
-  url = started.stdout.trim();
-  await fetch(`${new URL(url).origin}/api/inbox/settings`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ notifications: { dismissed: true } }) });
-});
-
-test.afterAll(async () => {
-  await new Promise((done) => (relay ? relay.close(done) : done(undefined)));
-  await removeInboxScratch();
-});
-
-test('pair an environment; its sessions are agents; a reply wakes the one it is for, once; a message to the pairing starts one session', async ({ browser }) => {
-  test.setTimeout(240_000);
-  const context = await browser.newContext({ viewport: { width: 1900, height: 1100 }, colorScheme: 'dark' });
-  await context.addCookies(['plannotator-inbox-sidebar-open=false', 'plannotator-inbox-coordinator-panel-open=0'].map((pair) => ({ name: pair.split('=')[0]!, value: pair.split('=')[1]!, url: new URL(url).origin })));
+const open = async (browser: Browser, options: BrowserContextOptions) => {
+  const context = await browser.newContext(options);
+  await context.addCookies(['plannotator-inbox-sidebar-open=false', 'plannotator-inbox-coordinator-panel-open=0'].map((pair) => ({ name: pair.split('=')[0]!, value: pair.split('=')[1]!, url: origin() })));
   const page = await context.newPage();
   await page.route('**/api/inbox/cloud-agents', async (route) => {
     if (route.request().method() !== 'POST') return route.continue();
@@ -110,66 +83,180 @@ test('pair an environment; its sessions are agents; a reply wakes the one it is 
     json.setup = inboxCloudSetup('claude-environment', 'plannotator-pairing-2-example-not-a-real-pairing', 'relay.plannotator.ai', json.agent.name);
     await route.fulfill({ response: answer, json });
   });
+  return page;
+};
 
-  const api = checkout('api', 'fix-login');
-  const web = checkout('web', 'dark-mode');
-  await page.goto(`${url}#settings/cloud-agents`);
-  const section = page.locator('[data-settings-cloud]');
-  await section.locator('[data-cloud-pair-start]').click();
-  await section.locator('[data-cloud-way="claude-environment"]').click();
-  await expect(section.locator('[data-cloud-kind="devin"]')).toBeVisible();
-  await section.locator('[data-cloud-pair-form]').scrollIntoViewIfNeeded();
-  await shot(page, '01-settings-pair');
-  await section.locator('[data-cloud-pair-submit]').click();
-  await expect(section.locator('[data-cloud-copy-block]')).toHaveCount(3);
-  call('cse_01Alpha000001', api, 'whoami', {});
-  await expect(section.locator('[data-cloud-status]')).toHaveAttribute('data-cloud-status', 'connected', { timeout: 40_000 });
-  await section.locator('[data-cloud-done]').scrollIntoViewIfNeeded();
-  await shot(page, '02-settings-steps');
-  await section.locator('[data-cloud-done]').click();
-  await section.locator('[data-cloud-launch-open]').click();
-  await section.locator('[data-cloud-launch-folder]').fill(api);
-  await section.locator('[data-cloud-launch-save]').click();
-  await expect(section.locator('[data-cloud-launch]')).toContainText(api);
+const dialog = (page: Page) => page.locator('dialog[data-compose]');
+const startsIn = (page: Page) => dialog(page).locator('button[data-compose-starts-in]');
+const cloudRow = (page: Page) => page.locator('[data-compose-starts-in-value="claude-cloud"]');
 
-  call('cse_01Alpha000001', api, 'send_message', { subject: 'Login retries', body: 'The login test fails one time in five. It waits 200 ms for the token, and CI needs up to 900.\n\n:::question\nHow should the test wait?\n\n- [ ] Poll until the token is there\n- [ ] Raise the wait to 2 seconds\n\nRecommended: Poll until the token is there\n:::', idempotency_key: 'a1' });
-  call('cse_01Beta0000002', web, 'send_message', { subject: 'Dark mode', body: 'Dark mode is on the branch. The charts still use the light palette.', idempotency_key: 'b1' });
-  await expect(section.locator('[data-cloud-agent]')).toContainText('2 sessions have called', { timeout: 40_000 });
-  await section.locator('[data-cloud-agent]').scrollIntoViewIfNeeded();
-  await shot(page, '03-settings-paired');
-
+async function newMessage(page: Page, text: string) {
   await page.goto(url);
-  await expect(page.locator('[data-cloud-slot]')).toHaveCount(2);
-  await shot(page, '04-list');
+  await page.locator('[data-open-compose]:visible').first().click();
+  const to = dialog(page).locator('button[data-compose-to]');
+  await expect(to).not.toHaveAttribute('data-loading', /.*/, { timeout: 20_000 });
+  await to.click();
+  await page.locator('[data-compose-start="claude-code"]').first().click();
+  await expect(dialog(page).locator('[data-compose-folder]')).toContainText('harbor');
+  await dialog(page).getByRole('textbox', { name: 'Message' }).fill(text);
+}
 
-  await page.locator('[data-cloud-slot]').filter({ hasText: 'fix-login' }).click();
+async function send(page: Page) {
+  await dialog(page).locator('[data-compose-send]').click();
+  await expect(dialog(page)).toHaveCount(0);
+  await page.locator('[data-inbox-toast] [data-toast-action]').click();
+}
+
+test.describe.configure({ mode: 'serial' });
+
+test.beforeAll(async () => {
+  expect(existsSync(binary), `build the binary first: ${binary}`).toBe(true);
+  mkdirSync(shots, { recursive: true });
+  root = inboxScratch('plannotator-cloud-sessions-');
+  const dataDir = join(root, 'data');
+  const bin = join(root, 'fakes');
+  for (const dir of [join(dataDir, 'agents-home', '.claude'), join(root, 'cloud')]) mkdirSync(dir, { recursive: true });
+  writeFileSync(join(dataDir, 'config.json'), JSON.stringify({ inboxLaunch: { enabled: true }, inboxReveals: E2E_GROUP_TIP_SEEN }));
+  writeFileSync(join(dataDir, 'agents-home', '.claude', 'settings.json'), JSON.stringify({ enabledPlugins: { 'plannotator@plannotator': true } }));
+  markTourDecided(dataDir);
+  fake = installFakeClaude({ bin, state: join(root, 'fake-claude') });
+  renameSync(join(bin, 'claude'), join(bin, 'claude-here'));
+  writeFileSync(
+    join(bin, 'claude'),
+    `#!/bin/sh
+case "$1 $2" in
+  "-p --cloud") cat > /dev/null; echo "send $3" >> "${root}/runs"; echo '{"ok":true,"session_id":"'"$3"'","url":"https://claude.ai/code/'"$3"'"}' ;;
+  "auth status") echo '{"loggedIn":true}' ;;
+  "--cloud "*)
+    if [ -e "${root}/signed-out" ]; then echo 'Not logged in. Run /login'; exit 1; fi
+    echo start >> "${root}/runs"; n=$(wc -l < "${root}/runs" | tr -d ' ')
+    printf 'Created cloud session: Fix the login test\\r\\nView: https://claude.ai/code/session_01Started00000%s?from=cli\\r\\n' "$n" ;;
+  *) exec "${bin}/claude-here" "$@" ;;
+esac
+`,
+  );
+  chmodSync(join(bin, 'claude'), 0o755);
+  relay = createServer((_req, res) => {
+    res.writeHead(404, { 'Content-Type': 'application/json' });
+    res.end('{"error":"Not found","code":"not_found"}');
+  });
+  await new Promise<void>((done) => relay!.listen(0, '127.0.0.1', done));
+  const address = relay.address();
+  env = {
+    PATH: `${bin}:/usr/bin:/bin`,
+    HOME: root,
+    SHELL: fake.shell,
+    PLANNOTATOR_DATA_DIR: dataDir,
+    PLANNOTATOR_TEST_SANDBOX: root,
+    PLANNOTATOR_TEST_LAUNCH_PATH: `${bin}:/usr/bin:/bin`,
+    PLANNOTATOR_BROWSER: NO_BROWSER,
+    NO_BROWSER,
+    NO_ANON_PING: '1',
+    PLANNOTATOR_MACHINE_NAME: 'MacBook',
+    PLANNOTATOR_INBOX_CONNECT: '0',
+    PLANNOTATOR_INBOX_TAILSCALE: '0',
+    PLANNOTATOR_INBOX_PHONES: '0',
+    PLANNOTATOR_INBOX_NOTES: '0',
+    PLANNOTATOR_UPDATE_CHECK: '0',
+    PLANNOTATOR_RELAY_URL: `http://127.0.0.1:${typeof address === 'object' && address ? address.port : 0}`,
+  };
+  const started = spawnSync(binary, ['inbox', '--background'], { env, encoding: 'utf8', timeout: 60_000 });
+  rememberInboxOf(dataDir);
+  expect(started.status, started.stderr).toBe(0);
+  url = started.stdout.trim();
+  await fetch(`${origin()}/api/inbox/settings`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ notifications: { dismissed: true } }) });
+  await local(checkout('ferry', 'main'), 'ses-ferry', 'Timetable import is done', 'All 412 sailings are in. Two had no return time, so I left those out.');
+  await local(checkout('harbor', 'main'), 'ses-harbor', 'Berth map loads in half the time', 'It drew every berth twice. Now it draws each one once.');
+});
+
+test.afterAll(async () => {
+  fake?.stopAll();
+  await new Promise((done) => (relay ? relay.close(done) : done(undefined)));
+  await removeInboxScratch();
+});
+
+test('the first Claude cloud session: set up in one sheet, started by the Send, answered, woken by a reply; a failed start tried again', async ({ browser }) => {
+  test.setTimeout(300_000);
+  const page = await open(browser, { viewport: { width: 1900, height: 1100 }, colorScheme: 'light' });
   const pane = page.locator('section.ib-pane');
-  await expect(pane.locator('.question-block')).toBeVisible();
-  await shot(page, '05-thread');
+  const wake = pane.locator('[data-cloud-wake]').last();
+
+  await newMessage(page, 'The login test fails one time in five. Find out why and fix it.');
+  await startsIn(page).click();
+  await expect(cloudRow(page)).toBeEnabled();
+  await shot(page, 'light-1-starts-in');
+  await cloudRow(page).click();
+  const sheet = page.locator('[data-dialog="claude-cloud-setup"]');
+  await expect(sheet.locator('[data-cloud-copy-block]')).toHaveCount(2);
+  await shot(page, 'light-2-setup');
+  await sheet.locator('[data-claude-cloud-done]').click();
+  await expect(sheet).toHaveCount(0);
+  await expect(startsIn(page)).toHaveAttribute('data-compose-starts-in', 'claude-cloud');
+  await shot(page, 'light-3-ready');
+  await send(page);
+  await expect(wake).toHaveAttribute('data-cloud-wake', 'started', { timeout: 60_000 });
+  await expect(wake).toHaveAttribute('data-delivery', 'queued');
+  await expect(wake.locator('[data-cloud-run]')).toHaveAttribute('href', 'https://claude.ai/code/session_01Started000001');
+  await shot(page, 'light-4-thread-started');
+  expect(runs()).toEqual(['start']);
+
+  const thread = /msg_[0-9A-Z]{26}/.exec(page.url())![0];
+  const harbor = join(root, 'data', 'agents-home', 'src', 'harbor');
+  call('cse_01Started000001', harbor, 'send_message', { reply_to: thread, body: 'The test waits 200 ms for the token, and CI needs up to 900.\n\n:::question\nHow should the test wait?\n\n- [ ] Poll until the token is there\n- [ ] Raise the wait to 2 seconds\n\nRecommended: Poll until the token is there\n:::', idempotency_key: 'a1' });
+  await expect(pane.locator('.question-block')).toBeVisible({ timeout: 40_000 });
+  await shot(page, 'light-5-thread');
   const box = pane.locator('.ib-pfoot').getByRole('textbox').first();
   if (!(await box.isVisible())) await pane.locator('[data-reply-button]').first().click();
   await box.fill('Poll, with a limit of 5 seconds.');
   await pane.locator('[data-reply-send]').first().click();
-  const wake = pane.locator('[data-cloud-wake]');
-  await expect(wake).toHaveAttribute('data-cloud-wake', 'started', { timeout: 60_000 });
-  await expect(wake).toContainText('Woke acme/api · fix-login');
-  await shot(page, '06-thread-answered');
-  expect(runs()).toEqual(['send cse_01Alpha000001']);
+  await expect.poll(runs, { timeout: 60_000 }).toHaveLength(2);
+  expect(runs()[1]).toMatch(/^send (cse|session)_01Started000001$/);
+
+  writeFileSync(join(root, 'signed-out'), '');
+  await newMessage(page, 'Move the berth prices to the new table.');
+  await startsIn(page).click();
+  await cloudRow(page).click();
+  await expect(sheet).toHaveCount(0);
+  await send(page);
+  await expect(wake.locator('[data-cloud-try-again]')).toBeVisible({ timeout: 60_000 });
+  await expect(wake.locator('[data-take-back]')).toBeVisible();
+  await shot(page, 'light-6-failed');
+  const failed = page.url();
 
   await page.goto(url);
-  await page.locator('[data-open-compose]:visible').first().click();
-  const dialog = page.locator('dialog[data-compose]');
-  const to = dialog.locator('.ib-cp-tobtn');
-  await expect(to).not.toHaveAttribute('data-loading', /.*/, { timeout: 20_000 });
-  await to.click();
-  await dialog.locator('[data-compose-session^="cloud."]').filter({ hasText: 'New session' }).click();
-  await dialog.getByRole('textbox', { name: 'Message' }).fill('Rename session_id to sessionId in the API.');
-  await dialog.locator('[data-compose-send]').click();
-  await expect(dialog).toHaveCount(0);
-  await page.locator('[data-inbox-toast] [data-toast-action]').click();
-  await expect(wake).toContainText('Started a session in Claude Code (Cloud)', { timeout: 60_000 });
-  await expect(wake.getByRole('link')).toHaveAttribute('href', `https://claude.ai/code/${STARTED}`);
-  await shot(page, '07-thread-started');
-  expect(runs()).toEqual(['send cse_01Alpha000001', 'start']);
-  await context.close();
+  await expect(page.locator('.ib-row').first()).toBeVisible();
+  await shot(page, 'light-7-list');
+
+  for (const [name, options] of [
+    ['dark', { viewport: { width: 1900, height: 1100 }, colorScheme: 'dark' }],
+    ['phone', { viewport: { width: 390, height: 844 }, deviceScaleFactor: 2, colorScheme: 'light', isMobile: true, hasTouch: true }],
+  ] as const) {
+    const other = await open(browser, options);
+    const wide = name === 'dark';
+    await newMessage(other, 'Add a test for the berth prices.');
+    await startsIn(other).click();
+    await expect(cloudRow(other)).toBeEnabled();
+    await shot(other, `${name}-1-starts-in`, wide);
+    if (wide) {
+      await cloudRow(other).click();
+      await expect(other.locator('[data-claude-cloud-again]')).toHaveCount(0);
+    }
+    await other.goto(url);
+    await expect(other.locator('.ib-row').first()).toBeVisible();
+    await shot(other, `${name}-2-list`, wide);
+    await other.goto(`${origin()}${new URL(failed).pathname}${new URL(failed).search}${new URL(failed).hash}`.replace(/msg_[0-9A-Z]{26}/, thread));
+    await expect(other.locator('.question-block').first()).toBeVisible();
+    await shot(other, `${name}-3-thread`, wide);
+    await other.goto(failed);
+    await expect(other.locator('[data-cloud-try-again]')).toBeVisible();
+    await shot(other, `${name}-4-failed`, wide);
+    await other.context().close();
+  }
+
+  rmSync(join(root, 'signed-out'));
+  await page.goto(failed);
+  await wake.locator('[data-cloud-try-again]').click();
+  await expect(wake).toHaveAttribute('data-cloud-wake', 'started', { timeout: 60_000 });
+  expect(runs().filter((run) => run === 'start')).toHaveLength(2);
+  await page.context().close();
 });
