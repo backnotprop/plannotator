@@ -1180,6 +1180,7 @@ const ROW_MESSAGE_FIELDS = [
   "action_report",
   "ship_it",
   "agent_checked_seq",
+  "cloud_wake",
 ] as const satisfies readonly (keyof InboxMessage)[];
 export type InboxRowMessage = Pick<InboxMessage, (typeof ROW_MESSAGE_FIELDS)[number]>;
 
@@ -5419,6 +5420,12 @@ export class InboxStore {
           connection,
           ...waitOf(last, lastTo.session),
         });
+        // A cloud session's start is delivered once the session calls in, as its thread's line says.
+        const start = last.cloud_wake?.starts && !last.cloud_wake.heard_at ? last.cloud_wake : null;
+        if (start && (start.state === "started" || start.stopped)) {
+          const missed = start.silent || start.stopped;
+          return { kind, state: missed ? "undelivered" : "queued", reason: missed ? "undelivered" : "handed", send_now: false, message_id: last.id, at: null, host: to.host ?? null, name: null };
+        }
         return {
           kind,
           state: decision.state,
@@ -11964,6 +11971,21 @@ export class InboxStore {
     return (this.ghostParents.has(message.thread_id) ? tagOf(message, session)?.cloud_wake : message.cloud_wake) ?? null;
   }
 
+  /**
+   * The session an environment (`from`) started called in: what the environment took in the thread is that session's,
+   * so the thread has one agent. What still waits keeps its address until it is sent.
+   */
+  private cloudStartTook(threadId: string, from: string, session: string): void {
+    for (const message of this.threadMessages(threadId)) {
+      const tag = tagOf(message, from);
+      const owned = message.to?.session === from && message.delivery?.session === from;
+      if (!owned && !tag?.delivery) continue;
+      const has = message.to?.session === session || !!tagOf(message, session);
+      const tags = message.tags?.flatMap((t) => (t !== tag || !t.delivery ? [t] : has ? [] : [{ ...t, session, delivery: { ...t.delivery, session } }]));
+      this.appendMessage({ ...message, ...(owned ? { to: { ...message.to!, session }, delivery: { ...message.delivery!, session } } : {}), ...(tags ? { tags } : {}) }, this.stamp());
+    }
+  }
+
   recordCloudWake(messageId: string, wake: InboxCloudWake, session?: string, host = "cloud"): InboxMessage {
     const message = this.messages.get(messageId);
     if (!message || (!isPersonAuthor(message.author) && !this.isGhostSay(message))) throw new InboxError("message_not_found", `No message ${messageId}.`);
@@ -11971,12 +11993,15 @@ export class InboxStore {
     const ghost = this.ghostParents.has(message.thread_id);
     if (ghost && (!session || !tagOf(message, session))) throw new InboxError("message_not_found", `No message ${messageId} for ${session ?? "that session"}.`);
     const before = ghost ? this.cloudWakeOf(message, session!) : message.cloud_wake;
-    if (before && before.state === wake.state && before.at === wake.at && before.next_at === wake.next_at && before.run_url === wake.run_url && before.heard_at === wake.heard_at && before.silent === wake.silent && before.stopped === wake.stopped) return message;
+    if (before && before.state === wake.state && before.at === wake.at && before.next_at === wake.next_at && before.run_url === wake.run_url && before.heard_at === wake.heard_at && before.silent === wake.silent && before.stopped === wake.stopped && before.session === wake.session) return message;
     const at = this.stamp();
     const next: InboxMessage = ghost ? { ...message, tags: message.tags!.map((t) => (t.session === session ? { ...t, cloud_wake: wake } : t)) } : { ...message, cloud_wake: wake };
     this.appendMessage(next, at);
-    if (wake.state === "started" && session && this.isFor(next, session)) return this.recordDelivery(this.deliveryIdOf(next, session), { host, session });
-    return next;
+    if (wake.state !== "started" || !session || !this.isFor(next, session)) return next;
+    const delivered = this.recordDelivery(this.deliveryIdOf(next, session), { host, session });
+    if (!wake.session || wake.session === session) return delivered;
+    this.cloudStartTook(message.thread_id, session, wake.session);
+    return this.messages.get(messageId)!;
   }
 
   /**

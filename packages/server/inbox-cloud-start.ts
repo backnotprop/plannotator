@@ -42,13 +42,17 @@ export function createInboxCloudStart(options: { agents: InboxCloudAgents; waker
     },
 
     /** The session a just written thread starts, kept before its wake looks. */
-    reserve(message: InboxMessage, root: string, label: string): void {
+    reserve(message: InboxMessage, root: string): void {
       const pairing = message.to ? agents.agent(message.to.session) : null;
-      if (pairing) agents.reserve(pairing, message.thread_id, root, label);
+      if (pairing) agents.reserve(pairing, message.thread_id, root);
     },
 
     /** The agent id of the session a thread's first message started, or is starting. */
-    sessionOf: (message: InboxMessage): string | null => (message.to?.host === HOST ? (agents.startedOf(message.to.session, message.thread_id)?.session ?? null) : null),
+    sessionOf: (message: InboxMessage): string | null => {
+      if (message.to?.host !== HOST) return null;
+      const started = agents.startedOf(message.to.session, message.thread_id);
+      return started?.session ?? (agents.agent(message.to.session)?.parent ? message.to.session : null);
+    },
   };
 }
 

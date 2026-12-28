@@ -33,7 +33,7 @@ import { linkThroughText } from "@plannotator/core/inbox-link-through";
 import { inboxDir } from "@plannotator/shared/inbox/schema";
 import { encodeInboxAgentPairing } from "@plannotator/shared/inbox/agent-pairing";
 import type { InboxDevice } from "@plannotator/shared/inbox/devices";
-import type { InboxAgentCloudSession, InboxProject } from "@plannotator/core/inbox-types";
+import { INBOX_HOST_NAMES, type InboxAgentCloudSession, type InboxProject } from "@plannotator/core/inbox-types";
 import type { InboxStore } from "@plannotator/shared/inbox/store";
 import { writeAgentFileAtomic } from "./agent-files";
 import { postCloudWebhook } from "./inbox-cloud-post";
@@ -290,17 +290,30 @@ export function createInboxCloudAgents(options: {
     return realpathSync(dir);
   };
 
+  /** A session the Inbox started is in its thread's project, whose folder it started from. */
+  const startedIn = (agent: InboxCloudAgent): InboxProject | null => {
+    if (!agent.launch_root) return null;
+    const thread = agent.launched_for ? store.message(agent.launched_for)?.project_id : undefined;
+    return (thread ? store.project(store.canonicalProjectId(thread)) : null) ?? store.projectByRoot(agent.launch_root) ?? null;
+  };
+
   const homeRoot = (agent: InboxCloudAgent): string => {
+    const started = startedIn(agent);
+    if (started) return started.root;
     const base = baseOf(agent);
     return chosen(base)?.root ?? placeRoot(base);
   };
 
   const home = (agent: InboxCloudAgent): InboxProject => {
+    const started = startedIn(agent);
+    if (started) return started;
     const base = baseOf(agent);
     return chosen(base) ?? store.ensureProject({ name: base.name, root: placeRoot(base) });
   };
 
   const homeName = (agent: InboxCloudAgent): string => {
+    const started = startedIn(agent);
+    if (started) return started.name;
     const base = baseOf(agent);
     const project = chosen(base) ?? store.projectByRoot(placeRoot(base));
     return project ? project.name : base.name;
@@ -469,7 +482,7 @@ export function createInboxCloudAgents(options: {
       const moved = repo !== undefined && (repo !== known.repo || branch !== known.branch);
       if (moved) {
         const { branch: _old, ...rest } = known;
-        const name = known.auto_named ? sessionName(inboxCloudSessionLabel({ kind: remote.kind, id: remote.id, repo, branch }), parent.session, remote.id, known.session) : known.name;
+        const name = known.auto_named && !known.launch_root ? sessionName(inboxCloudSessionLabel({ kind: remote.kind, id: remote.id, repo, branch }), parent.session, remote.id, known.session) : known.name;
         replace({ ...rest, repo, ...(branch ? { branch } : {}), name, ended_at: null, last_call_at: now().toISOString() });
       } else if (known.ended_at || now().getTime() - Date.parse(known.last_call_at ?? known.created_at) > CALL_STAMP_MS) replace({ ...known, ended_at: null, last_call_at: now().toISOString() });
       return agents.find((candidate) => candidate.session === known.session)!;
@@ -515,7 +528,7 @@ export function createInboxCloudAgents(options: {
   };
 
   /** The session an environment starts for a thread: the one it already reserved there, else a new one. */
-  const reserve = (parent: InboxCloudAgent, threadId: string, root: string, label: string): InboxCloudAgent => {
+  const reserve = (parent: InboxCloudAgent, threadId: string, root: string): InboxCloudAgent => {
     const kind = inboxCloudSessionKindOf(parent.preset)!;
     const found = startedOf(parent.session, threadId);
     const lapsed = !!found?.start_timed_out_at && !found.remote?.id && now().getTime() - Date.parse(found.start_timed_out_at) >= INBOX_CLOUD_START_WAIT_MS;
@@ -531,7 +544,7 @@ export function createInboxCloudAgents(options: {
     const at = now().toISOString();
     const made: InboxCloudAgent = {
       session: `cloud.${randomBytes(6).toString("hex")}`,
-      name: label.replace(/\s+/g, " ").trim().slice(0, 60) || `${parent.name} session`,
+      name: INBOX_HOST_NAMES[kind],
       preset: parent.preset,
       url: null,
       key: null,
@@ -564,7 +577,7 @@ export function createInboxCloudAgents(options: {
     if (agent.remote?.id) return agent;
     const called = agents.find((candidate) => !!candidate.parent && candidate.session !== session && !!candidate.remote?.id && remoteKey(agent.remote!.kind, candidate.remote.id) === remoteKey(agent.remote!.kind, id));
     if (called) {
-      save(agents.filter((candidate) => candidate.session !== session).map((candidate) => (candidate.session === called.session ? { ...candidate, launched_for: agent.launched_for, launched_by: agent.launched_by, launch_items: agent.launch_items, heard_at: now().toISOString() } : candidate)));
+      save(agents.filter((candidate) => candidate.session !== session).map((candidate) => (candidate.session === called.session ? { ...candidate, ...(candidate.auto_named ? { name: agent.name } : {}), launch_root: agent.launch_root, launched_for: agent.launched_for, launched_by: agent.launched_by, launch_items: agent.launch_items, heard_at: now().toISOString() } : candidate)));
       return agents.find((candidate) => candidate.session === called.session)!;
     }
     const next = { ...agent, remote: { kind: agent.remote!.kind, id }, last_call_at: now().toISOString() };
@@ -583,7 +596,7 @@ export function createInboxCloudAgents(options: {
   const nameFromThread = (session: string, subject: string) => {
     const agent = agents.find((candidate) => candidate.session === session);
     const name = subject.replace(/\s+/g, " ").trim().slice(0, 60);
-    if (!agent || !agent.auto_named || agent.repo || !name) return;
+    if (!agent || !agent.auto_named || agent.launch_root || agent.repo || !name) return;
     replace({ ...agent, name: agent.parent && agent.remote ? sessionName(name, agent.parent, agent.remote.id, agent.session) : name, auto_named: false });
   };
 

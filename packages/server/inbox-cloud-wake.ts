@@ -105,7 +105,7 @@ export function createInboxCloudWake(options: {
       // An environment is listed while a message to it starts a session.
       if (environment ? !cloudAgentLaunches(agent, wakers) : !cloudAgentRunning(agent, now())) continue;
       seen.add(agent.session);
-      options.pin(agent.session, agents.homeRoot(agent), environment ? `New session · ${agent.name}` : agent.name, inboxCloudHostOf(agent.preset), !!agent.started);
+      options.pin(agent.session, agents.homeRoot(agent), environment ? `New session · ${agent.name}` : agent.launch_root && agent.auto_named ? "" : agent.name, inboxCloudHostOf(agent.preset), !!agent.started);
       pinned.set(agent.session, agent.name);
       if (agent.started) started.add(agent.session);
     }
@@ -195,7 +195,7 @@ export function createInboxCloudWake(options: {
     const launches = cloudAgentLaunches(agent, wakers);
     const known = launches ? agents.startedOf(agent.session, threadId) : undefined;
     const folder = launches && !known?.remote?.id ? await startFolder(agent, threadId, items[0]!) : null;
-    const target = !launches ? agent : folder === null ? known! : "root" in folder ? agents.reserve(agent, threadId, folder.root, thread.thread_name || thread.subject || "") : null;
+    const target = !launches ? agent : folder === null ? known! : "root" in folder ? agents.reserve(agent, threadId, folder.root) : null;
     const starts = !!target && isCloudSessionChild(target) && cloudSessionPending(target);
     // A start that ran out of time may still have made this thread's session. Its messages wait for its first call.
     if (starts && target.start_timed_out_at) {
@@ -272,12 +272,13 @@ export function createInboxCloudWake(options: {
           backoff.delete(slot);
           if (!starts) {
             if (target) agents.reopened(target.session);
-            settle({ state: "started", ...(answer.run_url ? { run_url: answer.run_url } : {}) });
+            const took = target && target.session !== agent.session && agents.agent(target.session)?.heard_at ? target.session : null;
+            settle({ state: "started", ...(answer.run_url ? { run_url: answer.run_url } : {}), ...(took ? { session: took } : {}) });
             return null;
           }
           const made = agents.launched(target.session, (answer as { id: string }).id);
           const said = (answer as { note?: string }).note;
-          settle({ state: "started", ...(answer.run_url ? { run_url: answer.run_url } : {}), ...(said ? { note: said } : {}) });
+          settle({ state: "started", ...(answer.run_url ? { run_url: answer.run_url } : {}), ...(said ? { note: said } : {}), ...(made.heard_at && !agents.agent(made.session)?.launch_items ? { heard_at: made.heard_at, session: made.session } : {}) });
           noteStarts();
           // Replies that waited for this session go to it now.
           return made.heard_at ? null : done + INBOX_CLOUD_SILENT_MS;
@@ -372,7 +373,7 @@ export function createInboxCloudWake(options: {
           if (wake.state !== "started" && wake.state !== "uncertain") continue;
           const { silent: _silent, words: _words, ...rest } = wake;
           const said = [rest.note, elsewhere && `It runs in ${elsewhere}, Claude’s default environment.`].filter(Boolean).join(" ");
-          setWake(item, by, { ...rest, state: "started", heard_at: agent.heard_at, ...(said ? { note: said } : {}) });
+          setWake(item, by, { ...rest, state: "started", heard_at: agent.heard_at, session, ...(said ? { note: said } : {}) });
         }
         continue;
       }

@@ -407,7 +407,7 @@ export function createInboxCompose(options: {
       if (shipIt) options.shipIt!.started(result.message);
       if (body.review) options.onReviewStart?.(result.message.thread_id, body.review, { host: target.host, project_id: project.id, at });
       if (prepared) options.launch!.begin(result.message);
-      if (cloud) options.claudeCloud!.reserve(result.message, project.root, (typeof body.thread_name === "string" && body.thread_name.trim()) || result.message.subject || "");
+      if (cloud) options.claudeCloud!.reserve(result.message, project.root);
       if (own && ownPaired) {
         options.ownStarts!.begin({
           thread_id: result.message.thread_id,
