@@ -1,5 +1,5 @@
 import { placesSaid, type AgentPlaces, ListPlaces, useAgentPlaces } from '../agents/placeMark';
-import { memo, useContext, type ReactElement, type ReactNode, type Ref } from 'react';
+import { memo, useContext, type ReactElement, type Ref } from 'react';
 import type { InboxListRow, InboxParticipant } from '@plannotator/core/inbox-types';
 import { inboxMarkHost } from '@plannotator/core/agents';
 import { HostMark } from '../icons';
@@ -161,15 +161,15 @@ function OwnRowAgents(props: RowAgentsProps) {
   return drawRowAgents(props, useSessionLabels(), useAgentPlaces());
 }
 
-/** On a row that leads with its project's picture: resting on it opens what the tiles' tooltip says. */
-export function RowWho({ children, ...props }: Omit<RowAgentsProps, 'said'> & { children: ReactNode }) {
-  return agentsTip(<span className="ib-rwho">{children}</span>, SCRIPT_AUTHOR_NAME, props, 'bottom');
+/** What resting on a row's project opens (LeadLine.tsx): who is in the thread, the last to write first, and the project. */
+export function RowWhoTip(props: Pick<RowAgentsProps, 'participants' | 'agent' | 'lastAgent' | 'script'> & { project: string }) {
+  return props.script ? scriptTip(SCRIPT_AUTHOR_NAME, props.script) : <RowAgentsTip agents={tipAgents(props)} last={props.lastAgent} project={props.project} />;
 }
 
 /** The tiles' one tooltip: the agent's, or each of several, those behind "+N" too (agents/AgentTip.tsx). */
-function agentsTip(drawn: ReactElement<{ ref?: Ref<HTMLElement> }>, words: string, props: RowAgentsProps, side?: 'bottom') {
+function agentsTip(drawn: ReactElement<{ ref?: Ref<HTMLElement> }>, words: string, props: RowAgentsProps) {
   const { tip = true, script } = props;
-  return tip ? <RowTip side={side} content={script ? scriptTip(words, script) : <RowAgentsTip agents={tipAgents(props)} />}>{drawn}</RowTip> : drawn;
+  return tip ? <RowTip content={script ? scriptTip(words, script) : <RowAgentsTip agents={tipAgents(props)} />}>{drawn}</RowTip> : drawn;
 }
 
 function drawRowAgents(props: RowAgentsProps, labels: SessionLabels, places: AgentPlaces | null) {

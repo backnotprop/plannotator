@@ -363,7 +363,7 @@ export function ThreadMore(
     launch?: ThreadMoreLaunch | null;
     /** Details (parts/ThreadDetails.tsx): what the thread's top no longer says, one press away above Archive. */
     details?: ThreadDetailsProps;
-    /** Search this thread, where the bar has no room for its button. */
+    /** Search this thread: the bar has no button for it. */
     find?: () => void;
     /** The coordinator keeps space for the active tab and its neighbors. */
     chatActions?: {

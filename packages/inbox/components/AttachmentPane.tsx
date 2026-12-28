@@ -1465,7 +1465,7 @@ export const AttachmentPane = forwardRef<AttachmentPaneHandle, AttachmentPanePro
     for (const id of listedIds.current) if (!ids.has(id)) viewerRef.current?.removeHighlight(id);
     listedIds.current = ids;
   }, [annotations]);
-  const sayNotSaved = useNotSavedLine(props.records, setError);
+  const sayNotSaved = useNotSavedLine(fileRecords, setError); // this file's: another file's refusal is not said here
   const save = useCallback(
     (annotation: Annotation, row?: RowSave): Promise<boolean | 'not-saved'> => {
       // The file is closing (or Escape set a comment aside): the composer's words become its draft, not a comment.
@@ -1496,11 +1496,11 @@ export const AttachmentPane = forwardRef<AttachmentPaneHandle, AttachmentPanePro
           const notSaved = place ? (why: unknown, unanswered?: string) => keepNotSaved(place, sent.annotation, why, saved, unanswered) : undefined;
           if (notSaved && !isHeld && !stillHeld(sent.save, cause)) {
             if (nativePin) markSaved();
-            notSaved(cause, onWay.key);
-            if (draftKeyRef.current === draftKey) sayNotSaved(cause instanceof InboxApiError ? cause.message : 'The annotation was not saved.');
+            const kept = notSaved(cause, onWay.key);
+            if (draftKeyRef.current === draftKey) sayNotSaved(kept);
             return 'not-saved';
           }
-          held.say(cause, 'The annotation was not saved.', fileHeld.wrote(sent, cause, props.onSaved, notSaved && ((why) => notSaved(why))));
+          held.say(cause, 'The annotation was not saved.', fileHeld.wrote(sent, cause, props.onSaved, notSaved && ((why) => void notSaved(why))));
           return false;
         }
       })();

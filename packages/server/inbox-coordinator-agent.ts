@@ -833,7 +833,7 @@ export function createCoordinatorAgentRoute(deps: CoordinatorAgentDeps) {
       const item = deps.coordinators.setAsk(c.id, { ...(result ? { result } : {}), ...given, key: ask.key!, state, message_id: messageId, name, ...(ask.threads ? { threads: ask.threads } : {}) }, ask.details, new Date(t), from);
       // The person reads an ask's description by pointing at it, so one still worked on without it is asked for here.
       const missing = ask.details === undefined && item.state !== "complete" && !item.details_at;
-      if (ask.state === "complete") return { text: [row(item), ...goals.left(deps.coordinators.get(c.id) ?? c, item)].join("\n"), json: goalOf(item, nameIn(rows())) };
+      if (ask.state === "complete") return { text: [row(item), ...goals.left(deps.coordinators.get(c.id) ?? c, item, existing?.state !== "complete" && ask.answer === undefined)].join("\n"), json: goalOf(item, nameIn(rows())) };
       return { text: missing ? `${row(item)}\nThis ask has no description yet. Write what the person wants, what is decided and what is left: plannotator inbox coordinator ask ${item.key} --details -` : row(item), json: goalOf(item, nameIn(rows())) };
     }
     /** The linked computer its agent is on; nothing for this one. */

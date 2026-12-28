@@ -188,7 +188,7 @@ test.skipIf(!hasDom)('a comment on the file that was not saved is saved before t
   });
   await press();
   expect(posts.map((post) => post.url.split('/').pop())).toEqual(['annotations']);
-  expect(host!.querySelector('[data-approval-error]')?.textContent).toBe('The comment was not saved.');
+  expect(host!.querySelector('[data-approval-error]')?.textContent).toContain('“Four tries”');
   down = false;
   await press();
   expect(posts.map((post) => post.url.split('/').pop())).toEqual(['annotations', 'annotations', 'reply']);
@@ -263,7 +263,7 @@ test.skipIf(!hasDom)('a comment held for a linked computer and still in its box 
       expect(heldComments(key)).toEqual([]);
       if (state === 'refused') {
         expect(replies).toEqual([]);
-        expect(host!.querySelector('[data-approval-error]')?.textContent).toBe('The comment was not saved.');
+        expect(host!.querySelector('[data-approval-error]')?.textContent).toMatch(/“Four tries”.*Gone\./);
       } else expect(replies.map((body) => body.annotation_ids)).toEqual([[made.id]]);
       act(() => root?.unmount());
       host?.remove();

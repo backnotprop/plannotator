@@ -1686,6 +1686,9 @@ export function createInboxLaunch(options: {
     if (found?.limit && found.promptOutsideTail && launch.agent === "claude-code" && live?.turnItem && live.tookAt != null && live.tookAt <= found.at) {
       found = { ...found, item: live.turnItem };
     }
+    // Refused so soon that the wake has not recorded its message yet: once it has, the limit is waited for. Never for a tag.
+    const refused = found?.limit && launch.boat && !found.noted && found.item ? store.message(found.item) : null;
+    if (refused && store.isOwner(refused, session) && !refused.delivery) return;
     if (found?.limit && !isAppOwned(launch) && !stopping.has(launch.id) && !deleting.has(launch.id) && limits.pause(root, session, found)) {
       memo.turnError = null;
       // The same message starts it again after this wait.

@@ -103,7 +103,8 @@ export function createInboxTakeBack(options: {
   const composeDraft = (message: InboxMessage, uploads: readonly InboxUpload[]): InboxDraft => {
     const kept = store.replyDraft(message.thread_id);
     const project = store.project(message.project_id);
-    const taken = inboxThreadMentionsTakenBack(rootWordsOf(message)).body;
+    const taken = inboxThreadMentionsTakenBack(rootWordsOf(message));
+    const shift = shiftOf(taken.body, kept);
     const where = project ? { id: project.id, root: project.root, name: project.name } : null;
     // A Claude cloud start names its pairing, which is no session to write to: the draft starts there again.
     const cloud = message.to?.host === INBOX_CLOUD_HOSTS["claude-environment"] && message.cloud_wake?.starts ? { start_in: INBOX_START_IN_CLAUDE_CLOUD, pairing: message.to.session } : null;
@@ -111,11 +112,12 @@ export function createInboxTakeBack(options: {
       store.dir,
       inboxId("drf"),
       {
-        body: joined(taken, kept),
+        body: joined(taken.body, kept),
+        mentions: [...taken.mentions, ...(kept?.mentions ?? []).map((m) => ({ ...m, at: m.at + shift }))],
         ...cloud,
         to: message.to && !cloud ? { host: message.to.host, session: message.to.session, project_root: where?.root ?? null, project_name: where?.name ?? null, started_at: null } : null,
         project: where,
-        files: filesOf(taken, uploads, kept),
+        files: filesOf(taken.body, uploads, kept),
         ...(message.thread_name ? { thread_name: message.thread_name } : {}),
       },
       now().toISOString(),

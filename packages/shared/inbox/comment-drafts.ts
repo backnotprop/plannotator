@@ -1,7 +1,7 @@
 import { createHash } from "node:crypto";
 import { chmodSync, mkdirSync, readFileSync, renameSync, unlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { INBOX_COMMENT_PICTURES_MAX, INBOX_MESSAGE_COMMENT_TEXT_MAX, inboxCommentPicture, isInboxId } from "@plannotator/core/inbox-types";
+import { INBOX_COMMENT_PICTURES_MAX, inboxCommentPicture, isInboxId } from "@plannotator/core/inbox-types";
 import { FolderFiles } from "./folder-files";
 import { InboxError } from "./schema";
 import { inInboxSweepSteps, inboxUploadIdsIn, readInboxUpload, type InboxSweepSteps } from "./uploads";
@@ -101,9 +101,7 @@ export function saveInboxCommentDraft(inboxDir: string, threadId: string, input:
   const base = typeof input.base === "string" ? input.base : null;
   if ((existing?.updated_at ?? null) !== base && input.force !== true) return { conflict: existing };
   const text = input.text;
-  if (typeof text !== "string" || text.length > INBOX_MESSAGE_COMMENT_TEXT_MAX) {
-    throw new InboxError("validation_error", `text: at most ${INBOX_MESSAGE_COMMENT_TEXT_MAX} characters.`, { field: "text" });
-  }
+  if (typeof text !== "string") throw new InboxError("validation_error", "text: a string.", { field: "text" });
   const images = checkImages(inboxDir, input.images);
   if (text.trim() === "" && images.length === 0) {
     remove(inboxDir, threadId, key);

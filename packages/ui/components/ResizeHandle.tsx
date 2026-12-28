@@ -55,7 +55,70 @@ export const ResizeHandle: React.FC<Props> = ({
   onCollapse,
 }) => {
   const [tip, setTip] = React.useState<{ x: number; y: number } | null>(null);
+  const grabRef = React.useRef<HTMLDivElement>(null);
+  const handledByPointerRef = React.useRef(false);
+  const cleanupButtonDragRef = React.useRef<(() => void) | null>(null);
   const showTip = tooltip != null && tip != null && !isDragging;
+
+  React.useEffect(() => {
+    return () => {
+      cleanupButtonDragRef.current?.();
+      cleanupButtonDragRef.current = null;
+    };
+  }, []);
+
+  const handleCollapsePointerDown = (e: React.PointerEvent<HTMLButtonElement>) => {
+    if (e.button !== 0) return;
+    e.stopPropagation();
+    handledByPointerRef.current = false;
+    cleanupButtonDragRef.current?.();
+
+    const startX = e.clientX;
+    const startY = e.clientY;
+    const pointerId = e.pointerId;
+    let moved = false;
+
+    // Forward immediately so useResizablePanel sets isDragging=true (mounting the
+    // iframe drag shield) and captures the pointer on grabRef before the first move.
+    onPointerDown({
+      ...e,
+      button: 0,
+      pointerId,
+      clientX: startX,
+      clientY: startY,
+      currentTarget: grabRef.current ?? e.currentTarget,
+      preventDefault: () => e.preventDefault(),
+    } as unknown as React.PointerEvent);
+
+    const onMove = (ev: PointerEvent) => {
+      if (ev.pointerId !== pointerId) return;
+      if (Math.hypot(ev.clientX - startX, ev.clientY - startY) > 4) {
+        moved = true;
+      }
+    };
+    const onEnd = (ev: PointerEvent) => {
+      if (ev.pointerId !== pointerId) return;
+      const cancelled = ev.type === 'pointercancel';
+      cleanup();
+      // The browser's own click, when it reaches the button, comes in this same task; a later Enter is a press of its own.
+      handledByPointerRef.current = true;
+      setTimeout(() => { handledByPointerRef.current = false; }, 0);
+      if (!moved && !cancelled) {
+        onCollapse?.();
+      }
+    };
+    const cleanup = () => {
+      window.removeEventListener('pointermove', onMove);
+      window.removeEventListener('pointerup', onEnd);
+      window.removeEventListener('pointercancel', onEnd);
+      if (cleanupButtonDragRef.current === cleanup) cleanupButtonDragRef.current = null;
+    };
+
+    cleanupButtonDragRef.current = cleanup;
+    window.addEventListener('pointermove', onMove);
+    window.addEventListener('pointerup', onEnd);
+    window.addEventListener('pointercancel', onEnd);
+  };
 
   return (
     <div
@@ -74,6 +137,7 @@ export const ResizeHandle: React.FC<Props> = ({
           Pointer events + setPointerCapture live here; touch-action:none (from
           style) stops touch drags from scroll-hijacking. */}
       <div
+        ref={grabRef}
         className={`absolute inset-y-0 ${
           side === 'left' ? '-right-2 -left-1' :
           side === 'right' ? '-right-3 left-0' :
@@ -97,22 +161,28 @@ export const ResizeHandle: React.FC<Props> = ({
         </div>,
         document.body,
       )}
-      {/* Hover-reveal collapse button, centered on the handle. stopPropagation on
-          pointerdown so clicking it never starts a drag. Hidden mid-drag. */}
-      {onCollapse && !isDragging && (
+      {/* Hover-reveal collapse button, centered on the handle. Pointerdown forwards
+          immediately so dragging works over iframes; a tap without moving collapses. */}
+      {onCollapse && (
         <button
           type="button"
-          onPointerDown={(e) => e.stopPropagation()}
+          onPointerDown={handleCollapsePointerDown}
           onClick={(e) => {
             e.stopPropagation();
+            if (handledByPointerRef.current) {
+              handledByPointerRef.current = false;
+              return;
+            }
             onCollapse();
           }}
           title="Collapse sidebar"
           aria-label="Collapse sidebar"
           data-collapse={side}
-          className={`absolute top-1/2 ${side === 'right' ? 'left-2.5' : side === 'left' ? '-left-2.5' : 'left-1/2'} z-20 flex h-6 w-4 -translate-x-1/2 -translate-y-1/2 items-center justify-center before:absolute before:-inset-2 before:content-[''] rounded-sm bg-surface-1 text-muted-foreground/60 opacity-0 ring-1 ring-border/40 transition-opacity hover:text-foreground group-hover/handle:opacity-100 focus-visible:opacity-100`}
+          className={`absolute top-1/2 ${side === 'right' ? 'left-2.5' : side === 'left' ? '-left-2.5' : 'left-1/2'} z-20 flex h-6 w-4 -translate-x-1/2 -translate-y-1/2 items-center justify-center before:absolute before:-inset-2 before:content-[''] rounded-sm bg-surface-1 text-muted-foreground/60 ring-1 ring-border/40 transition-opacity ${
+            isDragging ? 'pointer-events-none opacity-0' : 'opacity-0 hover:text-foreground group-hover/handle:opacity-100 focus-visible:opacity-100'
+          }`}
         >
-          <svg className="size-3" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={2}>
+          <svg className="size-3 pointer-events-none" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={2}>
             <path
               strokeLinecap="round"
               strokeLinejoin="round"

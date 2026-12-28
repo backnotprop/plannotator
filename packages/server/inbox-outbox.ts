@@ -878,7 +878,7 @@ export class InboxOutbox {
     const key = typeof body.idempotency_key === "string" ? body.idempotency_key.trim() : "";
     if (!key) throw new InboxError("validation_error", "idempotency_key: required on a write to another machine.", { field: "idempotency_key" });
     if (JSON.stringify(body).length > OUTBOX_MAX_BODY_BYTES) {
-      throw new InboxError("validation_error", `body: at most ${OUTBOX_MAX_BODY_BYTES} bytes are held for another machine; send files while it is online.`, { field: "body" });
+      throw new InboxError("validation_error", `Too long to send to another computer: at most ${OUTBOX_MAX_BODY_BYTES / 1024} KB. Attach the text as a file instead.`, { field: "body" });
     }
     const existing = this.entries.get(key);
     if (existing) {

@@ -325,7 +325,7 @@ export function FullScreenComposer({
   const pillRef = useRef<HTMLButtonElement | null>(null);
   const replyRef = useRef<HTMLTextAreaElement | null>(null);
   const commentsRef = useRef<HTMLButtonElement | null>(null);
-  /** The card's height when the list opened: the list sits just above the card. */
+  /** The card's height while the list is open: the list sits just above the card. */
   const [cardHeight, setCardHeight] = useState(0);
   const voice = useVoiceSession(!value.covered && !value.tucked && mode === 'reply' && !state.minimized, reply.onLateVoice, undefined, `reply:${threadId}`);
   // The sheet, or the tools gathered into the corner, hide the status and Stop, so no microphone stays open behind
@@ -408,6 +408,9 @@ export function FullScreenComposer({
   useEffect(() => {
     if (listAt && !listShown) reply.comments.onList(null);
   });
+  useLayoutEffect(() => {
+    if (listShown) setCardHeight(cardRef.current?.offsetHeight ?? 0);
+  }, [listShown, reply.error, !!reply.held]);
 
   const nounText = noun === 'video' ? 'this video' : noun === 'recording' ? 'this recording' : noun === 'page' ? 'this page' : 'this image';
   const commentLabel = `Comment on ${nounText}`;
@@ -560,10 +563,7 @@ export function FullScreenComposer({
             reply={reply}
             phone={phone}
             linkRef={commentsRef}
-            onComments={() => {
-              setCardHeight(cardRef.current?.offsetHeight ?? 0);
-              reply.comments.onList(listAt ? null : { at: null });
-            }}
+            onComments={() => reply.comments.onList(listAt ? null : { at: null })}
           />
         )}
         <button type="button" className="ib-fcomp-link" onClick={reply.onOpenThread} data-fcomp-open-thread="">
@@ -588,10 +588,21 @@ export function FullScreenComposer({
       </div>
     ) : null;
 
+  // Mod+Enter sends the reply from anywhere in the card (the tabs, the buttons, the tags) and from its list of comments,
+  // as it does from the reply field, whose own handler has stopped it by now. Never from the comment tab (its Enter is
+  // the file's).
+  const sendByKey = (event: KeyboardEvent) => {
+    if (mode !== 'reply' || event.key !== 'Enter' || !(event.metaKey || event.ctrlKey) || event.defaultPrevented || event.repeat || event.shiftKey || event.altKey || event.nativeEvent.isComposing) return;
+    if (!reply.canSend || reply.sending || voice.busy) return;
+    event.preventDefault();
+    event.stopPropagation();
+    sendReply();
+  };
+
   return (
     <>
     {listShown && (
-      <div className="ib-annat ib-anncard" style={{ '--ib-fcomp-h': `${cardHeight}px` } as CSSProperties}>
+      <div className="ib-annat ib-anncard" style={{ '--ib-fcomp-h': `${cardHeight}px` } as CSSProperties} onKeyDown={sendByKey}>
         <div className="ib-annat-in">
           <AnnotationsList
             {...reply.comments}
@@ -619,15 +630,7 @@ export function FullScreenComposer({
       data-drop-over={drop.over ? '' : undefined}
       onInput={readCommentWords}
       {...drop.handlers}
-      onKeyDown={(event) => {
-        // Mod+Enter sends the reply from anywhere in the card (the tabs, the buttons, the tags), as it does from the
-        // reply field, whose own handler has stopped it by now. Never from the comment tab (its Enter is the file's).
-        if (mode !== 'reply' || event.key !== 'Enter' || !(event.metaKey || event.ctrlKey) || event.defaultPrevented || event.repeat || event.shiftKey || event.altKey || event.nativeEvent.isComposing) return;
-        if (!reply.canSend || reply.sending || voice.busy) return;
-        event.preventDefault();
-        event.stopPropagation();
-        sendReply();
-      }}
+      onKeyDown={sendByKey}
     >
       <div className="ib-fcomp-top" {...dragHandle}>
         {takesComments ? (

@@ -93,6 +93,7 @@
 .ib-agtip-now { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .ib-agtip[data-many] { gap: 8px; }
 .ib-agtip[data-many] .ib-agtip-t { -webkit-line-clamp: 1; }
+.ib-agtip[data-wrote] > .ib-agtip-h ~ .ib-agtip-h .ib-agtip-t { font-weight: 400; }
 .ib-agtip-dl { display: grid; grid-template-columns: auto 1fr; gap: 3px 12px; padding-left: 24px; }
 .ib-agtip-r { display: contents; }
 .ib-agtip-k { color: var(--muted-foreground); }
