@@ -10,6 +10,7 @@ import { join } from "node:path";
 import { INBOX_PERMISSION_DENY, inboxPermissionDenyMessage } from "@plannotator/core/inbox-permission";
 import { answerCard, claudeWorld, pressStop, threadOf, until, type ClaudeWorld } from "../../tests/helpers/fake-claude-stream";
 import { FAKE_BOAT_KEY, loseInput } from "../../tests/helpers/fake-boat";
+import { joinSwarm, saySwarm, startSwarm } from "@plannotator/shared/inbox/swarm";
 import { boatCall } from "./inbox-boat-machine";
 import type { LaunchBoatWork } from "./inbox-launch-boat";
 import { claudeBoatArgv, claudeStreamSteps } from "./inbox-launch-claude-boat";
@@ -713,6 +714,30 @@ test("a limit refuses the first message before its delivery is recorded: it wait
   expect(inConversation(w, first.id, "And the lint.")).toBe(1);
   expect(w.store.message(first.id)!.launch!.lost_sessions).toBeUndefined();
 }, 60_000);
+
+for (const from of ["the person's tag", "a swarm's words", "a linked computer's tag"]) {
+  test(`a limit refuses a turn that ${from} began, in a thread whose owner has not taken the message: it says so at once`, async () => {
+    const { w, first } = await idleAgent();
+    const session = sessionOf(w, first.id);
+    const me = { host: "claude-code", session };
+    const owner = { host: "pi", session: "ses_owner" };
+    const other = w.store.sendMessage({ project_id: w.project.id, author: { kind: "agent", ...owner, name: "Pi" }, body: "The plan.", subject: "Plan" }).message.id;
+    w.set({ limit: { text: LIMIT, resetsAt: Math.ceil(Date.now() / 1000) + 3_600, keeps: true } });
+    let said: string | null = null;
+    if (from === "the person's tag") said = w.store.sendReply(other, { idempotency_key: "tag", words: "Check the lint.", tags: [{ ...me, wakes: true }] }).reply!.id;
+    else if (from === "a swarm's words") {
+      startSwarm(w.store, other);
+      for (const member of [owner, me]) joinSwarm(w.store, other, { ...member, name: null });
+      said = saySwarm(w.store, other, { ...owner, name: null }, "Check the lint.").message.id;
+    } else expect(await w.launch.deliver("claude-code", session, () => ({ text: "Check the lint.", item: "msg_there", items: ["msg_there"], without: () => "" }), "msg_there")).toBe("delivered");
+    await until("failed", async () => (w.look(), (await runOf(w, first.id))?.state === "failed"));
+    expect(threadOf(w, first.id).filter((m) => m.body.includes(LIMIT))).toHaveLength(1);
+    expect(timesTold(w, "Check the lint.")).toBe(1);
+    if (!said) return;
+    expect(w.store.message(said)!.delivery).toBeUndefined();
+    expect(w.store.message(said)!.tags!.find((t) => t.session === session)!.delivery?.state).toBe("delivered");
+  }, 60_000);
+}
 
 for (const [when, sendMs, again] of [["with the words on their way to it", 0, "a new message"], ["before the words go", 900, "a new message"], ["with the words on their way to it", 0, "Try again"]] as const) {
   test(`a refused first message was not kept, and Claude Code says so late, ${when} (${again}): the conversation begins at once, each message in it once`, async () => {
