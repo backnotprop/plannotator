@@ -39,9 +39,10 @@
  *    window says "Saved for Codex. It sees it when it next reads this thread.";
  *  - a call the Inbox's own end cut short: at the next start Codex's queue and
  *    the thread's record are asked for the item (inbox-codex-cut.ts). In
- *    either, it went; in neither, it is sent; not known in
- *    INBOX_CODEX_CUT_WAIT_MS, it is never sent again and the window says it
- *    was not delivered (`lost`). The thread's later items wait for that;
+ *    either, it went; in neither, it is sent, unless a later reply went
+ *    before it; that one, or one not known in INBOX_CODEX_CUT_WAIT_MS, is
+ *    never sent again and the window says it was not delivered (`lost`). The
+ *    thread's later items wait for that;
  *  - a thread Codex does not know (exit 1, "no rollout found") is ended: the
  *    reply is saved for the next agent, and the session is alive again the
  *    next time it calls the Inbox;
@@ -203,7 +204,7 @@ export interface InboxCodexWake {
   uncertain(session: string, itemId: string): boolean;
   /** The items of `session` that are uncertain (see `uncertain`). */
   uncertainItems(session: string): string[];
-  /** Whether nobody can say if this item reached this session (its call was cut short): never sent again, and shown as not delivered. */
+  /** Whether this item's call was cut short and it stays unsent (nobody can say if it went, or a later one went before it): shown as not delivered. */
   lost(session: string, itemId: string): boolean;
   /** Its agent is up again: what a failed start made wait goes at the next look. */
   startedAgain(session: string): void;
@@ -557,7 +558,7 @@ export function createInboxCodexWake(options: {
   const uncertain = new Set<string>();
   /** The uncertain claims an Inbox that ended left mid-call, and when each was made (ms): Codex is asked about them. */
   const cut = new Map<string, { since: number; no: number }>();
-  /** The uncertain claims Codex could not be asked about in time. */
+  /** The uncertain claims Codex could not be asked about in time, or that a later reply overtook. */
   const lost = new Set<string>();
   /** Codex's own id for each item it holds in its queue (what `codex queue` printed), by claim key. */
   const queuedIds = new Map<string, string>();
@@ -1122,6 +1123,16 @@ export function createInboxCodexWake(options: {
   };
   const cutWaitUntil = Date.now() + (options.cutWaitMs ?? INBOX_CODEX_CUT_WAIT_MS);
   let cutTimer: ReturnType<typeof setTimeout> | null = null;
+  const leaveLost = (key: string, at: number) => {
+    cut.delete(key);
+    lost.add(key);
+    store.handover.giveBack(itemOfKey(key), sessionOfKey(key));
+    try {
+      writeWhole(join(dir, key, "queued.json"), `${JSON.stringify({ at, uncertain: true, lost: true })}\n`);
+    } catch {
+      // Kept in memory.
+    }
+  };
   /** Asks Codex about each claim left mid-call: it went, it did not (sent now), or nobody can say (`lost`). */
   const settleCut = async (): Promise<void> => {
     for (const [key, one] of [...cut]) {
@@ -1147,18 +1158,19 @@ export function createInboxCodexWake(options: {
         log(`the Codex thread ${session} has ${itemId}: the call the Inbox's end cut short had gone.`);
         delivered(itemId, session);
       } else if (one.no >= 2) {
+        const later = store.laterFor(itemId, session);
+        // A later one not settled yet: known first.
+        if (later.some(({ id }) => cut.has(`${id}.${session}`))) continue;
+        if (later.some(({ id, had }) => had || claimed.has(`${id}.${session}`))) {
+          log(`Codex never got ${itemId} for thread ${session} (the Inbox ended first), and a later reply went before it; it is not sent now.`);
+          leaveLost(key, one.since);
+          continue;
+        }
         log(`Codex never got ${itemId} for thread ${session} (the Inbox ended first); it is sent now.`);
         dropClaim(itemId, session);
       } else if (codex.has === "unknown" && (Date.now() >= cutWaitUntil || environment.platform === "win32")) {
         log(`nobody can say whether Codex got ${itemId} for thread ${session} (the Inbox ended mid-call); it is not sent again.`);
-        cut.delete(key);
-        lost.add(key);
-        store.handover.giveBack(itemId, session);
-        try {
-          writeWhole(join(dir, key, "queued.json"), `${JSON.stringify({ at: one.since, uncertain: true, lost: true })}\n`);
-        } catch {
-          // Kept in memory.
-        }
+        leaveLost(key, one.since);
       }
     }
     await sweep();

@@ -140,6 +140,13 @@ export function farWakeStore(store: InboxStore, farWakes: InboxFarWakes, deliver
     agentSessionsOfHost: (host: string) => new Set([...store.agentSessionsOfHost(host), ...farWakes.sessionsOf(host)]),
     isOwner: (message: InboxMessage, session: string) => (farOf(message.id, session) ? false : store.isOwner(message, session)),
     deliveryIdOf: (message: InboxMessage, session: string) => farOf(message.id, session)?.command.id ?? store.deliveryIdOf(message, session),
+    // By this computer's clock: when it was written here, or came here.
+    laterFor: (id: string, session: string) => {
+      const far = farOf(id, session);
+      const after = Date.parse((far ? far.received_at : store.message(id)?.created_at) ?? "");
+      const others = farWakes.wakesOf(session).filter((w) => Date.parse(w.received_at) > after);
+      return [...store.laterFor(id, session, after), ...others.map((w) => ({ id: w.command.id, had: w.delivered_at !== null }))];
+    },
     recordDelivery: (id: string, by: { host: string; session: string }) => {
       const far = farOf(id, by.session);
       if (!far) return store.recordDelivery(id, by);

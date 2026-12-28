@@ -6,7 +6,10 @@
  * missed by neither. What makes a "no" wrong is waited for, as `unknown`:
  * - the call itself outlives a killed Inbox, and may still queue the item: no process with it runs any more;
  * - Codex takes an item off its queue once its turn started, and records the words later (its MCP servers start, and a
- *   full thread is compacted, first): no turn began since the claim whose words are not recorded.
+ *   full thread is compacted, first): no turn is open whose words are not recorded, nor began and ended so since the claim.
+ * The claim's time and Codex's are one clock, which may have been set back in between: the words are looked for in the
+ * whole record, and an open turn counts whenever it says it began. (A record older than its claim says nothing by
+ * itself: that is every reply to a thread nobody has open.)
  */
 
 import { existsSync, createReadStream } from "node:fs";
@@ -49,8 +52,24 @@ async function queueHolds(environment: AgentEnvironment, cli: string, thread: st
   return nextCursor ? "unknown" : null;
 }
 
-/** Where to start reading for lines written since `since`: a rollout runs to hundreds of MB, so not from its start. */
-async function startOf(file: string, size: number, since: number): Promise<number> {
+/** Where the item is first named, by bytes; -1: nowhere. */
+async function firstNamed(file: string, size: number, itemId: string): Promise<number> {
+  for (let at = 0; at < size; at += STEP_BACK_BYTES) {
+    const found = Buffer.from(await Bun.file(file).slice(at, at + STEP_BACK_BYTES + itemId.length).arrayBuffer()).indexOf(itemId);
+    if (found >= 0) return at + found;
+  }
+  return -1;
+}
+
+/** Where to start reading, line by line: a rollout runs to hundreds of MB, so before its first naming of the item and the claim (`since`), not at its start. */
+async function startOf(file: string, size: number, itemId: string, since: number): Promise<number> {
+  const named = await firstNamed(file, size, itemId);
+  const recent = await claimedAt(file, size, since);
+  return named < 0 ? recent : Math.max(0, Math.min(recent, named - 64 * 1024));
+}
+
+/** At least the record's last STEP_BACK_BYTES, and back to `since` by its own times. */
+async function claimedAt(file: string, size: number, since: number): Promise<number> {
   for (let at = size - STEP_BACK_BYTES; at > 0; at -= STEP_BACK_BYTES) {
     const stamp = /\n\{"timestamp":"([^"]+)"/.exec(await Bun.file(file).slice(at, at + 64 * 1024).text())?.[1];
     if (stamp && Date.parse(stamp) < since) return at;
@@ -61,11 +80,12 @@ async function startOf(file: string, size: number, since: number): Promise<numbe
 /** What the thread's rollout says of the item since its claim (`since`, ms). */
 export async function codexRecordSays(file: string, itemId: string, since: number): Promise<"taken" | "no" | "unknown"> {
   let unread = false;
-  let begun = false;
+  let recent = false;
+  let turn: "none" | "open" | "ended" = "none";
   try {
     const { size } = await stat(file);
     if (size === 0) return "unknown";
-    const start = await startOf(file, size, since - 60_000);
+    const start = await startOf(file, size, itemId, since - 60_000);
     let partial = start > 0;
     for await (const line of createInterface({ input: createReadStream(file, { start, end: size - 1 }), crlfDelay: Infinity })) {
       if (partial) {
@@ -73,7 +93,7 @@ export async function codexRecordSays(file: string, itemId: string, since: numbe
         continue;
       }
       const named = line.includes(itemId);
-      if (!named && !/"(?:task_started|turn_started|user_message|UserMessage)"/.test(line)) continue;
+      if (!named && !/"(?:task_started|turn_started|task_complete|turn_complete|turn_aborted|user_message|UserMessage)"/.test(line)) continue;
       let record: { timestamp?: unknown; type?: unknown; payload?: { type?: unknown; role?: unknown; content?: unknown; message?: unknown; item?: { type?: unknown; content?: unknown } } };
       try {
         record = JSON.parse(line);
@@ -85,13 +105,17 @@ export async function codexRecordSays(file: string, itemId: string, since: numbe
       const prompt = record.type === "event_msg" && (said?.type === "user_message" || (said?.type === "item_completed" && said.item?.type === "UserMessage"));
       const words = prompt ? [said!.message, ...texts(said!.item?.content)] : record.type === "response_item" && said?.type === "message" && said.role === "user" ? texts(said.content) : [];
       if (named && words.some((text) => isItem(text, itemId))) return "taken";
-      if (prompt) begun = false;
-      else if (record.type === "event_msg" && (said?.type === "task_started" || said?.type === "turn_started") && Date.parse(String(record.timestamp)) >= since - CLOCK_SLACK_MS) begun = true;
+      if (prompt) turn = "none";
+      else if (record.type !== "event_msg") continue;
+      else if (said?.type === "task_started" || said?.type === "turn_started") {
+        turn = "open";
+        recent = Date.parse(String(record.timestamp)) >= since - CLOCK_SLACK_MS;
+      } else if (turn === "open") turn = "ended";
     }
   } catch {
     return "unknown";
   }
-  return unread || begun ? "unknown" : "no";
+  return unread || turn === "open" || (turn === "ended" && recent) ? "unknown" : "no";
 }
 
 export async function codexHasItem(options: {

@@ -3956,6 +3956,20 @@ export class InboxStore {
     return this.messages.get(id) ?? null;
   }
 
+  /**
+   * The person's messages for `session` written after the one delivered as `deliveryId`, by their delivery ids, and
+   * whether it has each. `after`: when that one came (ms), for one of another computer's thread.
+   */
+  laterFor(deliveryId: string, session: string, after?: number): { id: string; had: boolean }[] {
+    const seq = this.messageSeq.get(inboxStopNoticeReply(deliveryId) ?? deliveryId);
+    const isLater = (one: InboxMessage) => (seq !== undefined ? (this.messageSeq.get(one.id) ?? 0) > seq : after !== undefined && Date.parse(one.created_at) > after);
+    return [...this.messages.values()].flatMap((one) =>
+      isPersonAuthor(one.author) && !isInboxNote(one) && isLater(one) && this.isFor(one, session)
+        ? [{ id: this.deliveryIdOf(one, session), had: one.delivery?.session === session || one.read_by_agent?.session === session || !!tagOf(one, session)?.delivery }]
+        : [],
+    );
+  }
+
   /** The seq of a message's first line. */
   messageCursor(id: string): number | null {
     return this.messageSeq.get(id) ?? null;
