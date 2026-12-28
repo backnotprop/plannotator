@@ -6769,8 +6769,9 @@ svg.ib-ic.ib-openin-check { width: 14px; height: 14px; stroke: currentColor; fil
 
 /* Claude Code's "You should know" note (issue #6574, parts/SideNoteLine.tsx): a box at the messages' own left edge, so its text and its Reply never read as the message's. */
 .ib-snote { display: flex; gap: 10px; margin: 0 0 20px 34px; padding: 12px 14px; border: 1px solid var(--border); border-radius: var(--ib-lr-xl, 12px); background: var(--background); scroll-margin-top: 12px; color: var(--muted-foreground); font-size: var(--ib-fs-14, 14px); line-height: 1.5; }
-/* A folded message has no space of its own below it. */
+/* A folded message has no space of its own below it, and neither does a thread's only message. */
 .ib-message.ib-folded + .ib-snote { margin-top: 10px; }
+.ib-pbody:not(.ib-folding) .ib-snote { margin-top: 20px; }
 .ib-snote > svg { flex: none; margin-top: 2px; }
 .ib-snote-t { min-width: 0; overflow-wrap: anywhere; }
 .ib-snote-t b { font-weight: 600; color: var(--foreground); }

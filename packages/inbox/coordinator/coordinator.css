@@ -745,6 +745,8 @@ button.ib-co-reason:hover { background: var(--co-step); }
 .pn-inbox [data-co-chat] .ib-message[data-sending], .pn-inbox [data-co-chat] .ib-message + .ib-message { padding: 0; margin-top: var(--co-turn); }
 .pn-inbox [data-co-chat] .ib-message[data-author="person"] + .ib-message[data-author="person"],
 .pn-inbox [data-co-chat] .ib-message[data-co-reply] + .ib-message[data-co-reply] { margin-top: var(--co-near); }
+/* Claude Code's "You should know" note: from the bubbles' left edge, held apart as a change of speaker is. */
+.pn-inbox [data-co-chat] .ib-snote { margin: var(--co-turn) 0; }
 
 .pn-inbox [data-co-chat] .ib-message > .ib-msg { display: flex; flex-direction: column; align-items: flex-start; gap: 8px; min-width: 0; padding: 0; }
 .pn-inbox [data-co-chat] .ib-message > .ib-msg > * { min-width: 0; max-width: 100%; }
