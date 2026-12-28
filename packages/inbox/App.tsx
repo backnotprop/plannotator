@@ -617,12 +617,13 @@ function Inbox() {
   const [filesSignals] = useState(createKeyedSignal);
   const [draftsError, setDraftsError] = useState<string | null>(null);
   const [lastSent, setLastSent] = useState<string | null>(() => storage.getItem(COMPOSE_LAST_COOKIE));
-  /** What the live region says, and the window's one toast (app/useWindowToast.ts): neither draws the window again. */
+  /** What the live region says, and the window's toasts (app/useWindowToast.ts): neither draws the window again. */
   const [liveWords] = useState(createLiveWords);
   const { say } = liveWords;
   // A narrow desktop window (the phone layout, a mouse and keys) keeps Z, so it hears "Press Z to undo".
   const [toasts] = useState(() => createWindowToast((toast) => say(toastSpeech(toast, isTouchPhone() || modalOpen()))));
   const { show: showToast, dismiss: dismissToast } = toasts;
+  const dismissAbout = (about: string) => toasts.dismissWhere((toast) => toast.about === about);
   /**
    * The live stream is dead (liveStream.ts: silent past its window, and a reconnect brought nothing): the list's
    * quiet "Reconnecting…" line, until the stream is heard again.
@@ -2617,7 +2618,7 @@ function Inbox() {
         armSlide();
         setShown((current) => (current ? (putReadRowBack(current, drawnBefore, now) ?? current) : current));
       }
-      toasts.dismissWhere((toast) => toast.about === `read ${threadId}`);
+      dismissAbout(`read ${threadId}`);
       // The row has not left its place, so it has nowhere to come back from.
       say('Moved back.');
       return;
@@ -2721,6 +2722,7 @@ function Inbox() {
     showToast({
       ...markUnreadToast(before ?? { subject: null }),
       icon: 'unread',
+      about: `read ${threadId}`,
       onUndo: async () => {
         try {
           await undoMarkUnread(threadId, written.through_seq, wasRead);
@@ -2743,15 +2745,15 @@ function Inbox() {
     }
     await afterWrite([threadId]);
     if (!on) {
-      // Only a 👍's own toast goes with it; an error or another Undo on screen stays.
-      toasts.dismissWhere((toast) => toast.icon === 'thumb');
+      // Only its own toast goes with it: an error or another Undo stays, another 👍's too.
+      dismissAbout(`ack ${messageId}`);
       say(`${reaction ? reactionSpeech(reaction) : 'Looks good'} taken back.`);
       return;
     }
     if (reaction !== undefined) {
       const words = reaction ? reactionSpeech(reaction) : 'Looks good';
       showToast({
-        hidden: true, until,
+        hidden: true, until, about: `ack ${messageId}`,
         icon: 'thumb',
         lead: words,
         speech: was !== undefined ? `Changed to ${words}.` : `${words}. Goes to ${agent} in 10 seconds.`,
@@ -2773,7 +2775,7 @@ function Inbox() {
     }
     // Only the open thread's foot offers 👍, so the toast always speaks of that thread.
     showToast({
-      icon: 'thumb', until,
+      icon: 'thumb', until, about: `ack ${messageId}`,
       lead: 'Looks good',
       // One line at 520 px with Undo and its Z for a name up to 40 characters (longer ones are cut, shortAgentName).
       detail: `Goes to ${shortAgentName(agent)} in 10 s`,
@@ -2814,7 +2816,7 @@ function Inbox() {
   const closeOpenThread = () => (fromCard ? backToCard() : close({ ...routeRef.current, thread: null, file: null }));
   // Every archive made here: its rows leave the list at once, and the open thread closes (archiveLeave.ts).
   const archiveLeaves = archiveLeave({ shownRef, setShown, armSlide, leaving, routeRef, closeThread: closeOpenThread, panesBeside: () => routeRef.current.page === 'inbox' && paneCount(windowPanes.layout) > 1 });
-  const { archive } = archiveWrites({ rowOf, shownRef, routeRef, rowWrites, leave: archiveLeaves, afterWrite, showError, showToast, dismissAbout: (about) => toasts.dismissWhere((toast) => toast.about === about), say, restoreSnooze });
+  const { archive } = archiveWrites({ rowOf, shownRef, routeRef, rowWrites, leave: archiveLeaves, afterWrite, showError, showToast, dismissAbout, say, restoreSnooze });
   const bulk = useBulkWrites({ rowOf, rowWrites, setShown, shownRef, latestRef, routeRef, listCovered, armSlide, afterWrite, showToast, say, warnSetAside, restoreSnooze, sortPriority, leave: archiveLeaves, closeThread: closeOpenThread, openThread: (thread) => go({ page: 'inbox', project: null, thread }), outbox }, machines);
 
   /**
@@ -2855,6 +2857,7 @@ function Inbox() {
     const canUndo = index >= 0 && pinnedAt !== null;
     showToast({
       icon: 'unpin',
+      about: `star ${row.thread_id}`,
       lead: 'Unstarred',
       detail: unpinnedWhere(listed),
       speech: `Unstarred “${subject}”. ${unpinnedWhere(listed)}.`,
@@ -2933,7 +2936,7 @@ function Inbox() {
   };
   const made = (answer: number | boolean | void) => (typeof answer === 'number' ? false : answer);
   /**
-   * A thread row's right-click menu and its swipe. Copy link and Copy thread ID say so in the window's one toast; Mark
+   * A thread row's right-click menu and its swipe. Copy link and Copy thread ID say so in a toast; Mark
    * read, Mark unread and Archive are the row's hover action and the header's, with their toasts. Mark read, Mark unread
    * and Archive hand back their write (a row's swipe brings an archived row back once it lands), false when it was refused.
    */
@@ -4930,7 +4933,7 @@ function Inbox() {
           go({ page: 'board', project: route.project, initiative, thread: null, board: route.board ?? 'lanes', card: shows ? open.id : null });
         }}
         onMove={moveCard}
-        // A card that leaves the lanes from its right-click menu: the one toast, with Undo (`Z`).
+        // A card that leaves the lanes from its right-click menu: a toast with Undo (`Z`).
         onToast={(next, id) => (next ? showToast(next) : dismissToast(id))}
         // One card, or select mode's several: all in one update, then one read (board/boardChanged.ts).
         onChanged={(changed) => takeBoardChanged(changed, { boardCard, handleCard, setCards, refreshBoard, refreshList })}

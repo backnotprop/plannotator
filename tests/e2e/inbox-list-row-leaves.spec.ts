@@ -116,7 +116,7 @@ test('Archive clicked again and again in one spot takes the next thread each tim
   const taken = before.slice(5, 8).map((r) => r.id);
   await expect.poll(async () => (await archived(before.map((r) => r.id))).sort(), { timeout: 15_000 }).toEqual([...taken].sort());
   await closedUp(before, taken, 'three clicks');
-  await page.locator('[data-toast-undo]').click();
+  await page.locator('[data-inbox-toast] [data-toast-undo]').click();
   await expect(body().locator(`.ib-group [data-row="${taken[2]}"]`)).toHaveCount(1);
   await page.waitForTimeout(600);
   const now = await seen();
@@ -308,7 +308,7 @@ const undoAfterAnArrival = async (archive: (id: string) => Promise<unknown>, und
 
 test('Undo shows the row it brings back, though another came back above the view first', async () => {
   await plain();
-  await undoAfterAnArrival((id) => menu(id, 'archive'), () => page.locator('[data-toast-undo]').click());
+  await undoAfterAnArrival((id) => menu(id, 'archive'), () => page.locator('[data-inbox-toast] [data-toast-undo]').click());
 });
 
 test('the Agents view: Undo shows the first two threads of a group archived together, the first cut by the edge', async () => {
@@ -329,7 +329,7 @@ test('the Agents view: Undo shows the first two threads of a group archived toge
     await page.locator('[data-pick-bar] [aria-label="Archive"]').click();
     await inList(first, 0);
     await stays(next, place, 'the next row at the second one’s place');
-    await page.locator('[data-toast-undo]').click();
+    await page.locator('[data-inbox-toast] [data-toast-undo]').click();
     await inList(second, 1);
     await page.waitForTimeout(600);
     expect(await topOf(first), 'the first is back in view').toBeGreaterThanOrEqual(-1);

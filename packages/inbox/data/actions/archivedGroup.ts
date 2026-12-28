@@ -29,7 +29,7 @@ export interface ArchivedGroupApp {
   project: string | null;
   merged: boolean;
   filter: ArchivedGroupHost['filter'];
-  showToast: (toast: { icon: 'check'; lead: string; name: string; onUndo: () => unknown }) => void;
+  showToast: (toast: { icon: 'check'; about: string; lead: string; name: string; onUndo: () => unknown }) => void;
   showError: (cause: unknown) => void;
   afterWrite: (written?: readonly string[]) => Promise<unknown>;
   archive: (threadId: string, rootId: string, next: boolean) => Promise<unknown>;
@@ -52,7 +52,7 @@ export function useArchivedGroup(app: ArchivedGroupApp): { host: ArchivedGroupHo
       return;
     }
     await app.afterWrite([row.thread_id]);
-    app.showToast({ icon: 'check', lead: 'Back in your Inbox', name: subjectOf(row), onUndo: () => app.archive(row.thread_id, row.thread_id, true) });
+    app.showToast({ icon: 'check', about: `archive ${row.thread_id}`, lead: 'Back in your Inbox', name: subjectOf(row), onUndo: () => app.archive(row.thread_id, row.thread_id, true) });
   };
   const setOn = async (on: boolean) => {
     const draw = drawShowArchived(on);
@@ -76,7 +76,7 @@ export function useArchivedGroup(app: ArchivedGroupApp): { host: ArchivedGroupHo
     }
     app.go({ page: 'inbox', project: null, thread: row.thread_id });
     because('own-act'); await app.refreshList(true);
-    app.showToast({ icon: 'check', lead: 'Back in your Inbox', name: subjectOf(row), onUndo: () => app.archive(row.thread_id, row.thread_id, true) });
+    app.showToast({ icon: 'check', about: `archive ${row.thread_id}`, lead: 'Back in your Inbox', name: subjectOf(row), onUndo: () => app.archive(row.thread_id, row.thread_id, true) });
     return true;
   };
   // The host keeps its identity while project, machines and filters stand, so the list does not draw again for it.

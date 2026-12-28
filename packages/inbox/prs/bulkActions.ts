@@ -218,7 +218,7 @@ export async function reopenClosed(batchId: number, toast: Toast | undefined, re
   putBackClosed(batch, outcomes.flatMap((o) => (!o.ok && !reopenRefusedForGood(o.code) ? [o.pull] : [])));
   const reopened = outcomes.filter((o) => o.ok).length;
   const refused = outcomes.find((o) => !o.ok);
-  if (reopened > 0) toast?.({ icon: 'check', lead: toastLead('reopen', reopened) }, CLOSE_UNDO_MS);
+  if (reopened > 0) toast?.({ icon: 'check', about: `close ${batch.id}`, lead: toastLead('reopen', reopened) }, CLOSE_UNDO_MS);
   else if (refused && !refused.ok) toast?.({ icon: 'warn', lead: refusedLine(refused.pull, refused.why), wrap: true }, CLOSE_UNDO_MS);
   if (reopened === 0) return;
   await restoreClosedMarks(batch.marks, new Set(outcomes.flatMap((o) => (o.ok ? [o.pull.key] : []))));

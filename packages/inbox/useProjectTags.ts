@@ -66,6 +66,7 @@ export function useProjectTags({ projects, machines, tagsOfRow, showError, showT
     if (!undo) return;
     showToast({
       icon: 'check',
+      about: `tag ${tag.name} ${projectId}`,
       lead: on ? 'Tagged' : 'Removed',
       name: on ? tag.name : `from ${tag.name}`,
       speech: on ? `Tagged ${tag.name}.` : `Removed from ${tag.name}.`,

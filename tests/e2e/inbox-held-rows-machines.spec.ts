@@ -135,7 +135,7 @@ for (const way of ['MacBook away from Studio', 'Studio away from MacBook'] as co
     const archive = await read(here, '/api/inbox/threads/archived?machines=1');
     expect(archive.threads.map((t: any) => t.thread_id)).toEqual(expect.arrayContaining(ids.slice(0, 4)));
 
-    await page.locator('[data-toast-undo]').click();
+    await page.locator('[data-inbox-toast] [data-toast-undo]').click();
     await expect(row(page, ids[3]!)).toBeVisible();
     await comesBack(second, ids[3]!);
 
@@ -150,7 +150,7 @@ for (const way of ['MacBook away from Studio', 'Studio away from MacBook'] as co
     await expect.poll(async () => (await counts(here, there)).waiting).toBe(before.waiting - 4);
     await page.waitForTimeout(2_000);
     expect(await page.evaluate(() => (window as any).__bold)).toEqual([true, false]);
-    await page.locator('[data-toast-undo]').click();
+    await page.locator('[data-inbox-toast] [data-toast-undo]').click();
     await expect.poll(async () => isRead(ids[4]!)).toEqual([true, 'waiting']);
 
     await start(there);
@@ -277,8 +277,9 @@ test('Archive all on a project with news from after the press: the toast says wh
   }
   known = {};
   await archiveAll();
-  await expect(toast).toContainText('An agent just wrote there, so the thread stays.');
-  await expect(toast).not.toContainText('Archived');
+  const refused = page.locator('[data-toast-place="error"] [data-inbox-toast]');
+  await expect(refused).toContainText('An agent just wrote there, so the thread stays.');
+  await expect(refused).not.toContainText('Archived');
   await expect(row(page, ids[2]!)).toBeVisible();
   await page.context().close();
 });

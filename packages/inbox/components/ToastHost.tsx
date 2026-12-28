@@ -33,7 +33,7 @@ const idOf = ({ toast }: ToastView) => toast.id;
 
 /**
  * Where the window's toasts are drawn: one layer that sits in the window, and in the dialog over it while there is one,
- * above whatever they would cover (toastFloor.ts). A place with none takes no room.
+ * above whatever they would cover (toastFloor.ts). A place with none takes no room; one with several is a stack.
  * `covered`: something the toasts stay out of is up; they wait.
  */
 export const ToastHost = memo(function ToastHost({ toasts, root, phone, covered }: { toasts: WindowToast; root: RefObject<HTMLElement | null>; phone: boolean; covered: boolean }) {
@@ -44,8 +44,11 @@ export const ToastHost = memo(function ToastHost({ toasts, root, phone, covered 
   if (shown.now !== now) {
     const left = TOAST_PLACES.flatMap((place): Leaving[] => {
       const still = now[place].map(idOf);
-      const over = (view: ToastView) => still[0] !== undefined && still[0] > idOf(view);
-      return shown.now[place].flatMap((view, behind) => (still.includes(idOf(view)) ? [] : [{ place, view, behind, how: behind > 0 ? 'behind' : over(view) ? 'replaced' : 'out' }]));
+      const covers = (view: ToastView) => still[0] !== undefined && still[0] > idOf(view);
+      return shown.now[place].flatMap((view, index) => {
+        if (still.includes(idOf(view))) return [];
+        return [{ place, view, behind: index, how: index > 0 ? 'behind' : covers(view) ? 'replaced' : 'out' }];
+      });
     });
     const back = ({ place, view }: Leaving) => now[place].some((one) => idOf(one) === idOf(view));
     setShown({ now, old: [...shown.old, ...left].filter((one) => !back(one)) });
@@ -78,34 +81,26 @@ export const ToastHost = memo(function ToastHost({ toasts, root, phone, covered 
   const [dialog, setDialog] = useState<HTMLDialogElement | null>(null);
   const newest = TOAST_PLACES.flatMap((place) => shown.now[place].slice(0, 1)).reduce<ToastView | null>((last, view) => (last && idOf(last) > idOf(view) ? last : view), null);
   const any = newest !== null;
-  // How far each place stands from the bottom of the layer, to move it from there when that changes.
-  const stood = useRef(new Map<string, number>());
-  useLayoutEffect(() => {
-    if (!layer) return;
-    const stands = new Map<string, number>();
-    for (const place of layer.querySelectorAll<HTMLElement>('[data-toast-place]')) {
-      const name = place.dataset.toastPlace!;
-      const up = layer.offsetHeight - place.offsetTop - place.offsetHeight;
-      const by = up - (stood.current.get(name) ?? up);
-      stands.set(name, up);
-      if (by !== 0 && !window.matchMedia?.('(prefers-reduced-motion: reduce)').matches) place.animate?.([{ translate: `0 ${by}px` }, { translate: '0 0' }], MOVE);
-    }
-    stood.current = stands;
-  }, [layer, shown]);
+  const origin = useRef<HTMLElement | null>(null);
+  useEffect(() => {
+    if (!any) origin.current = null;
+  }, [any]);
   useLayoutEffect(() => {
     if (!layer || !any) return;
     const measure = () => {
-      const tops = [...layer.querySelectorAll<HTMLElement>('[data-inbox-toast]')];
-      if (tops.length === 0) return;
-      // The cards under a toast are as large as it is, and it is as wide as the widest there was in its place, until the
-      // place is empty: no button moves sideways while others come and go.
-      for (const top of tops) {
-        const stack = top.parentElement!;
-        stack.style.setProperty('--tell-wide', `${Math.max(top.offsetWidth, parseFloat(stack.style.getPropertyValue('--tell-wide')) || 0)}px`);
+      const drawn = [...layer.querySelectorAll<HTMLElement>('[data-inbox-toast]')];
+      if (drawn.length === 0) return;
+      for (const stack of layer.querySelectorAll<HTMLElement>('[data-toast-place]')) {
+        const top = [...stack.querySelectorAll<HTMLElement>('.ib-tell:not([data-leaving])')].at(-1);
+        if (!top) continue;
+        // The top one is as wide as the widest there was in its place, until the place is empty: no button moves sideways
+        // while others come and go. The cards under it are as large as it is.
+        const wide = Math.max(top.offsetWidth, parseFloat(stack.style.getPropertyValue('--tell-wide')) || 0);
+        stack.style.setProperty('--tell-wide', `${wide}px`);
         stack.style.setProperty('--tell-w', `${top.offsetWidth}px`);
         stack.style.setProperty('--tell-h', `${top.offsetHeight}px`);
       }
-      const boxes = tops.map((toast) => toast.getBoundingClientRect());
+      const boxes = drawn.map((toast) => toast.getBoundingClientRect());
       // One box around all of them; the layer is as high as they are together.
       const box = { left: Math.min(...boxes.map((b) => b.left)), right: Math.max(...boxes.map((b) => b.right)), height: Math.max(layer.offsetHeight, boxes[0]!.height) };
       const over = layer.parentElement?.tagName === 'DIALOG' ? layer.parentElement : null;
@@ -151,6 +146,21 @@ export const ToastHost = memo(function ToastHost({ toasts, root, phone, covered 
     };
   }, [layer, any, shown.now, root, phone, dialog]);
 
+  // How far each place stands from the bottom of the layer, to move it from there when that changes.
+  const stood = useRef(new Map<string, number>());
+  useLayoutEffect(() => {
+    if (!layer) return;
+    const stands = new Map<string, number>();
+    for (const place of layer.querySelectorAll<HTMLElement>('[data-toast-place]')) {
+      const name = place.dataset.toastPlace!;
+      const up = layer.offsetHeight - place.offsetTop - place.offsetHeight;
+      const by = up - (stood.current.get(name) ?? up);
+      stands.set(name, up);
+      if (by !== 0 && !window.matchMedia?.('(prefers-reduced-motion: reduce)').matches) place.animate?.([{ translate: `0 ${by}px` }, { translate: '0 0' }], MOVE);
+    }
+    stood.current = stands;
+  }, [layer, shown]);
+
   // React listens for every event on what a portal draws into (143 listeners): none until a toast shows.
   if (!layer || (!any && old.length === 0)) return null;
   const one = ({ toast, busy }: ToastView, behind: number, leaving?: Leaving['how']) => (
@@ -162,7 +172,8 @@ export const ToastHost = memo(function ToastHost({ toasts, root, phone, covered 
       noKeys={dialog !== null}
       behind={Math.min(behind, BEHIND + 1)}
       leaving={leaving}
-      onDismiss={() => toasts.close(toast.id)}
+      origin={origin}
+      onDismiss={(swiped) => toasts.close(toast.id, swiped)}
       onUndo={() => toasts.undo(toast.id)}
       onAction={() => toasts.press(toast.id)}
       onHold={(why, held) => toasts.hold(`${why} ${toast.id}`, held)}

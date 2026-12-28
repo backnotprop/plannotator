@@ -1396,6 +1396,7 @@ export function ThreadPane({ coordinatorChat = false, showSubagents, fileHost, f
     const detail = next === 'side' ? 'until you choose Full screen' : 'until you choose Side by side';
     onToast?.({
       icon: 'check',
+      about: 'how files open',
       lead,
       detail,
       speech: `${lead}, ${detail}.`,

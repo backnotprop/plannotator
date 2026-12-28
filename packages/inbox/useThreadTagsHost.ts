@@ -121,6 +121,7 @@ const [tagPatches, setTagPatches] = useState<ReadonlyMap<string, readonly string
     if (!undo) return;
     showToast({
       icon: 'check',
+      about: `tag ${tag.name} ${threadId}`,
       lead: on ? 'Tagged' : 'Removed',
       name: on ? tag.name : `from ${tag.name}`,
       speech: on ? `Tagged ${tag.name}.` : `Removed from ${tag.name}.`,

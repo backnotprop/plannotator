@@ -142,6 +142,12 @@ export function EditColumnsDialog({
     offer({ lead: 'Default columns restored', back: before });
   };
   const undoIt = async (undo: ColumnsUndo) => {
+    // It puts back all columns as they were then, so what was done after it is undone too: those Undos go.
+    const all = [...offered.current];
+    for (const [later, id] of all.slice(all.findIndex(([one]) => one === undo) + 1)) {
+      offered.current.delete(later);
+      if (id) onToast?.(null, id);
+    }
     if (!open.current) return undoClosed(undo);
     offered.current.delete(undo);
     if (await save(undo.back.columns, undo.back.placed)) setFocusTo('[data-column-new]');

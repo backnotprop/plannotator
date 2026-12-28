@@ -363,6 +363,9 @@ const writeHidden = (change: { hide?: readonly { key: string; title: string; url
 
 export type Toast = (toast: Omit<InboxToastModel, 'id'>, ms: number) => ToastShown;
 
+/** What a Hide and its Show again are both about, so the second one's toast takes the Undo of the first away. */
+const aboutHide = (keys: readonly string[]) => `hide ${[...keys].sort().join(' ')}`;
+
 /** How long the toast, and so its Undo, stays: the board's Close's. */
 export const HIDE_UNDO_MS = 8_000;
 
@@ -383,6 +386,7 @@ export async function hideWithUndo(pulls: readonly InboxPull[], toast: Toast | u
   toast?.(
     {
       icon: 'check',
+      about: aboutHide(keys),
       lead: hidLead(hidToast(pulls), threads, pulls.length),
       detail: `Still open on ${stillOpenOn(keys)}`,
       onUndo: () => showWithToast(keys, labels, toast),
@@ -429,6 +433,7 @@ export async function hideThreadsWithUndo(threadIds: readonly string[], toast: T
   toast?.(
     {
       icon: 'check',
+      about: aboutHide([...hid, ...rehid]),
       lead,
       detail: hid.length > 0 ? `Still open on ${stillOpenOn(hid)}` : 'Its pull requests were hidden already',
       onUndo: () =>
@@ -450,7 +455,7 @@ export async function showWithToast(keys: readonly string[], labels: readonly st
   } catch (cause) {
     return toast?.({ icon: 'warn', lead: 'Couldn’t show it again', detail: cause instanceof Error ? cause.message : undefined, wrap: true }, HIDE_UNDO_MS) ?? false;
   }
-  toast?.({ icon: 'check', lead: shownToast(labels) }, HIDE_UNDO_MS);
+  toast?.({ icon: 'check', about: aboutHide(keys), lead: shownToast(labels) }, HIDE_UNDO_MS);
   return true;
 }
 
@@ -498,6 +503,7 @@ export async function hideRepoWithUndo(repo: Pick<InboxRepoHidden, 'key' | 'labe
   toast?.(
     {
       icon: 'check',
+      about: aboutHide([repo.key]),
       lead: `Hid ${repo.label}`,
       detail: 'New pull requests stay hidden too',
       onUndo: () => showRepoWithToast({ key: repo.key, label: repo.label }, toast),
@@ -515,6 +521,6 @@ export async function showRepoWithToast(repo: Pick<InboxRepoHidden, 'key' | 'lab
   } catch (cause) {
     return toast?.({ icon: 'warn', lead: 'Couldn’t show it again', detail: cause instanceof Error ? cause.message : undefined, wrap: true }, HIDE_UNDO_MS) ?? false;
   }
-  toast?.({ icon: 'check', lead: shownToast([repo.label]) }, HIDE_UNDO_MS);
+  toast?.({ icon: 'check', about: aboutHide([repo.key]), lead: shownToast([repo.label]) }, HIDE_UNDO_MS);
   return true;
 }

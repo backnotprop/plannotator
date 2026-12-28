@@ -212,7 +212,7 @@ export function useBoardSelect(input: BoardSelectInput): BoardSelect {
       const placed = placing ? await input.onPlace([...moved.map((m) => m.now.id), ...shifted.map((card) => card.id)], lane.id) : machine === null ? lane : (first ?? lane);
       const landed = placed ?? first ?? lane;
       const count = placed ? moved.length + shifted.length : moved.length;
-      const toast = { icon: 'check' as const, ...bulkMoveToast(count, column, landed.name), ...(moved.length > 0 ? { onUndo: () => undo(moved, machine, from) } : {}) };
+      const toast = { icon: 'check' as const, ...bulkMoveToast(count, column, landed.name), ...(moved.length > 0 ? { about: `cards ${moved.map((m) => m.now.id).sort().join(' ')}`, onUndo: () => undo(moved, machine, from) } : {}) };
       if (!placed) input.setFailed(`${bulkCardsWord(moved.length + shifted.length)} did not go to ${name}${moved.length > 0 ? `: ${bulkCardsWord(moved.length)} moved to ${landed.name}` : ''}.`);
       // Moves held for an asleep computer land when it is back: neither moved nor failed, the clock toast says they wait.
       const waits = held ? { ...errorToast(held.cause, ''), ...(moved.length > 0 ? { detail: bulkMovedNow(moved.length, column) } : {}) } : null;

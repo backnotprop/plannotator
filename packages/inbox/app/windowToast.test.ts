@@ -1,6 +1,6 @@
 /** When a toast of the window comes and goes, and in which place (useWindowToast.ts), and that the live region says every one of two at once. */
 import { afterEach, beforeEach, expect, jest, test } from 'bun:test';
-import { InboxApiError } from '../api';
+import { InboxApiError, InboxHeldError } from '../api';
 import { errorToast } from '../toastError';
 import { createLiveWords } from './liveWords';
 import { createWindowToast } from './useWindowToast';
@@ -21,7 +21,8 @@ const all = (toasts: Toasts, place: 'error' | 'news' | 'undo') => toasts.get()[p
 
 test('it leaves by itself, never while held, and never the moment it is let go', () => {
   const toasts = start();
-  toasts.show({ icon: 'archive', lead: 'Archived', onUndo: () => {} });
+  let gone = 0;
+  toasts.show({ icon: 'archive', lead: 'Archived', onUndo: () => {}, onGone: () => void gone++ });
   jest.advanceTimersByTime(6_900);
   toasts.hold('pointer', true);
   toasts.hold('focus', true);
@@ -31,9 +32,9 @@ test('it leaves by itself, never while held, and never the moment it is let go',
   expect(up(toasts)).toBe('Archived');
   toasts.hold('focus', false);
   jest.advanceTimersByTime(1_400);
-  expect(up(toasts)).toBe('Archived');
+  expect([up(toasts), gone]).toEqual(['Archived', 0]);
   jest.advanceTimersByTime(200);
-  expect(up(toasts)).toBeNull();
+  expect([up(toasts), gone]).toEqual([null, 1]);
 });
 
 test('a problem stays until it is closed', () => {
@@ -83,22 +84,58 @@ test('time takes the oldest Undo, the person the newest', () => {
   expect([undone, all(toasts, 'undo')]).toEqual([['c'], ['b']]);
   toasts.undo();
   expect([undone, toasts.canUndo()]).toEqual([['c', 'b'], false]);
+  // One that comes up with its time nearly over can still be seen.
+  archive('d');
+  jest.advanceTimersByTime(6_900);
+  archive('e');
+  toasts.undo();
+  jest.advanceTimersByTime(1_400);
+  expect(all(toasts, 'undo')).toEqual(['d']);
+  jest.advanceTimersByTime(200);
+  expect(all(toasts, 'undo')).toEqual([]);
 });
 
-test('Z pressed twice undoes two, the second once the first has landed', async () => {
+test('Z pressed again undoes the next, each once the one before has landed', async () => {
   const toasts = start();
   const said: string[] = [];
-  let land = () => {};
-  toasts.show({ icon: 'check', lead: 'Marked read', onUndo: () => void said.push('unread') });
-  toasts.show({ icon: 'archive', lead: 'Archived', onUndo: () => (said.push('unarchive'), new Promise<void>((resolve) => (land = resolve))) });
+  const lands: (() => void)[] = [];
+  for (const name of ['a', 'b', 'c']) toasts.show({ icon: 'archive', lead: 'Archived', name, onUndo: () => (said.push(name), new Promise<void>((resolve) => void lands.push(resolve))) });
+  toasts.undo();
   toasts.undo();
   toasts.undo();
   await settle();
-  expect(said).toEqual(['unarchive']);
-  land();
+  jest.advanceTimersByTime(6_000);
+  expect(said).toEqual(['c']);
+  lands[0]!();
   await settle();
-  expect(said).toEqual(['unarchive', 'unread']);
+  expect(said).toEqual(['c', 'b']);
+  // However long the presses were ago: each Undo has its own time to answer.
+  jest.advanceTimersByTime(6_000);
+  await settle();
+  expect(said).toEqual(['c', 'b']);
+  lands[1]!();
+  await settle();
+  expect(said).toEqual(['c', 'b', 'a']);
+  lands[2]!();
+  await settle();
   expect(up(toasts)).toBeNull();
+});
+
+test('an Undo that gets no answer can be closed, and does not keep the next one from running', async () => {
+  const toasts = start();
+  let undone = 0;
+  toasts.show({ icon: 'check', lead: 'Marked read', onUndo: () => void undone++ });
+  const stuck = toasts.show({ icon: 'archive', lead: 'Archived', onUndo: () => new Promise(() => {}) }) as number;
+  toasts.undo();
+  toasts.close(stuck);
+  expect(up(toasts)).toBe('Marked read');
+  jest.advanceTimersByTime(500);
+  toasts.undo();
+  await settle();
+  expect(undone).toBe(0);
+  jest.advanceTimersByTime(10_000);
+  await settle();
+  expect([undone, up(toasts)]).toEqual([1, null]);
 });
 
 test('the second click of a double click never undoes the toast that came up under it', () => {
@@ -115,6 +152,55 @@ test('the second click of a double click never undoes the toast that came up und
   expect(undone).toEqual(['b', 'a']);
 });
 
+test('nor when the Undo closes its own toast before it has landed', async () => {
+  const toasts = start();
+  const undone: string[] = [];
+  const archive = (name: string) =>
+    toasts.show({
+      icon: 'archive',
+      lead: 'Archived',
+      name,
+      about: name,
+      onUndo: async () => {
+        undone.push(name);
+        await Promise.resolve();
+        toasts.dismissWhere(({ about }) => about === name);
+      },
+    }) as number;
+  const [first, second] = [archive('a'), archive('b')];
+  toasts.undo(second);
+  await settle();
+  expect(all(toasts, 'undo')).toEqual(['a']);
+  toasts.undo(first);
+  await settle();
+  expect(undone).toEqual(['b']);
+});
+
+test('a double click on × closes no problem that comes down from above; one swipe after the other closes each', () => {
+  const toasts = start();
+  const show = (icon: 'warn' | 'check', lead: string) => toasts.show({ icon, lead }) as number;
+  const problem = show('warn', 'The Inbox did not answer.');
+  toasts.close(show('check', 'Link copied'));
+  toasts.close(problem);
+  expect(tops(toasts)).toEqual(['The Inbox did not answer.']);
+  const [a, b] = [show('check', 'a'), show('check', 'b')];
+  toasts.close(b, true);
+  toasts.close(a, true);
+  toasts.close(problem, true);
+  expect(tops(toasts)).toEqual([]);
+});
+
+test('news takes a press as an Undo under it runs out', () => {
+  const toasts = start();
+  let opened = 0;
+  toasts.show({ icon: 'archive', lead: 'Archived', onUndo: () => {} });
+  const news = toasts.show({ icon: 'check', lead: 'Sent', action: { label: 'Open', onPress: () => void opened++ } }, 9_000) as number;
+  jest.advanceTimersByTime(7_100);
+  expect(tops(toasts)).toEqual(['Sent']);
+  toasts.press(news);
+  expect(opened).toBe(1);
+});
+
 test('a problem that was read goes with the next thing done; several wait for each other, and the same one is not told twice', () => {
   const toasts = start();
   const fail = (lead: string) => toasts.show({ icon: 'warn', lead });
@@ -129,6 +215,15 @@ test('a problem that was read goes with the next thing done; several wait for ea
   jest.advanceTimersByTime(3_000);
   toasts.show({ icon: 'check', lead: 'Link copied' });
   expect(all(toasts, 'error')).toEqual([]);
+  // The next thing done may fail too. While a toast is held none goes.
+  fail('The pin did not change.');
+  jest.advanceTimersByTime(3_000);
+  toasts.hold('pointer', true);
+  toasts.show({ icon: 'check', lead: 'Marked read', onUndo: () => {} });
+  expect(all(toasts, 'error')).toEqual(['The pin did not change.']);
+  toasts.hold('pointer', false);
+  fail('The Inbox did not answer.');
+  expect(all(toasts, 'error')).toEqual(['The Inbox did not answer.']);
 });
 
 test('what gives its own button to take it back lies with the Undos, and is on its way until it ends', async () => {
@@ -207,10 +302,51 @@ test('an Undo that did not go offers Try again on what it said, which runs the U
   await settle();
   for (const at of [1, 2]) {
     expect([tries, tops(toasts), toasts.get().error[0]?.toast.action?.label]).toEqual([at, ['The Inbox did not answer.'], 'Try again']);
+    jest.advanceTimersByTime(400);
     toasts.press(toasts.get().error[0]!.toast.id);
     await settle();
   }
   expect([tries, up(toasts)]).toEqual([3, null]);
+});
+
+test('two Undos that did not go each offer Try again, and `Z` presses neither', async () => {
+  const toasts = start();
+  const tried: string[] = [];
+  const archive = (name: string) => toasts.show({ icon: 'archive', lead: 'Archived', name, onUndo: async () => {
+    tried.push(name);
+    await new Promise((answer) => setTimeout(answer, 3_000));
+    return toasts.show({ icon: 'warn', lead: 'The Inbox did not answer.' });
+  } });
+  archive('a');
+  archive('b');
+  toasts.undo();
+  toasts.undo();
+  // The second one's problem comes when the first has been read.
+  for (const _ of 'ba') {
+    await settle();
+    jest.advanceTimersByTime(3_000);
+    await settle();
+  }
+  expect(toasts.get().error.map(({ toast }) => [toast.action?.label, toast.noKey])).toEqual([['Try again', true], ['Try again', true]]);
+  toasts.undo();
+  jest.advanceTimersByTime(400);
+  toasts.press(toasts.get().error[1]!.toast.id);
+  await settle();
+  expect(tried).toEqual(['b', 'a', 'b']);
+});
+
+test('an Undo that waits for a computer that sleeps is not sent again', async () => {
+  const toasts = start();
+  let sent = 0;
+  const held = new InboxHeldError({ id: 'out_1', state: 'queued' } as never, { name: 'Studio', state: 'asleep' } as never);
+  toasts.show({ icon: 'archive', lead: 'Archived', onUndo: async () => (sent++, toasts.show(errorToast(held, ''))) });
+  toasts.undo();
+  await settle();
+  const [waits] = toasts.get().news;
+  expect(waits?.toast.icon).toBe('clock');
+  toasts.press(waits!.toast.id);
+  await settle();
+  expect(sent).toBe(1);
 });
 
 test('a reaction made while a problem is up is undone by Z, and one Z cannot reach is not said to be', () => {

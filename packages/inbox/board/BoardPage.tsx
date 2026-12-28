@@ -128,7 +128,7 @@ export interface BoardPageProps {
   /** Show all: both parts of the filter cleared in one step (one history entry). Absent: each part's own. */
   onClearFilter?: () => void;
   /**
-   * The window's one toast, with its Undo (`Z`), or null to take it down. Shown only when a card leaves
+   * A toast of the window, with its Undo (`Z`), or null to take it down. Shown only when a card leaves
    * the lanes from its right-click menu (`cardMenuToast`). Absent: no toast, the live region alone.
    */
   onToast?: (toast: Omit<InboxToastModel, 'id'> | null, id?: number) => ToastShown;

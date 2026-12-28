@@ -1,4 +1,4 @@
-import { useLayoutEffect, useRef, type ReactNode } from 'react';
+import { useLayoutEffect, useRef, type ReactNode, type RefObject } from 'react';
 import { Icon, type IconName } from '../icons';
 import { hintText, ShortcutHint, useShortcutAria } from '../shortcuts/hint';
 import { shortcutPrefs } from '../shortcuts/prefs';
@@ -107,25 +107,32 @@ export interface ToastProps {
   behind?: number;
   /** On its way out: by itself or closed, under the one that took its place, or from under others. */
   leaving?: 'out' | 'replaced' | 'behind';
-  onDismiss?: () => void;
+  /** `swiped`: by a swipe, not its ×. */
+  onDismiss?: (swiped?: boolean) => void;
   onUndo?: () => void;
   onAction?: () => unknown;
   onHold?: (why: 'pointer' | 'focus' | 'swipe', held: boolean) => void;
+  /** Where focus was before it came to the toasts, kept for all of the window's together. */
+  origin?: RefObject<HTMLElement | null>;
 }
 
 const nothing = () => {};
 
 /** A toast of the window (toast.css has its look). It never takes focus; the live region says it, whole. */
-export function InboxToast({ toast, phone = false, busy = false, noKeys = false, behind = 0, leaving, onDismiss = nothing, onUndo = toast.onUndo, onAction = toast.action?.onPress, onHold = nothing }: ToastProps) {
+export function InboxToast({ toast, phone = false, busy = false, noKeys = false, behind = 0, leaving, onDismiss = nothing, onUndo = toast.onUndo, onAction = toast.action?.onPress, onHold = nothing, origin }: ToastProps) {
   const ref = useRef<HTMLDivElement>(null);
-  const cameFrom = useRef<HTMLElement | null>(null);
-  const swipe = useSwipeAway(ref, onDismiss, (held) => onHold('swipe', held));
+  const own = useRef<HTMLElement | null>(null);
+  const cameFrom = origin ?? own;
   const away = !!leaving || behind > 0;
+  const swipe = useSwipeAway(ref, () => onDismiss(true), (held) => !away && onHold('swipe', held));
   // Gone, on its way, or under another: what it held is let go, and focus inside it goes back where it came from, never to the page.
   const letGo = useRef(nothing);
   letGo.current = () => {
     for (const why of ['pointer', 'focus', 'swipe'] as const) onHold(why, false);
-    if (ref.current?.contains(document.activeElement)) returnFocus(cameFrom.current);
+    if (!ref.current?.contains(document.activeElement)) return;
+    const from = cameFrom.current;
+    cameFrom.current = null;
+    returnFocus(from);
   };
   useLayoutEffect(() => {
     if (away) letGo.current();
@@ -158,7 +165,7 @@ export function InboxToast({ toast, phone = false, busy = false, noKeys = false,
       onPointerLeave={() => !away && onHold('pointer', false)}
       onFocus={(event) => {
         const from = event.relatedTarget;
-        if (from instanceof HTMLElement && !event.currentTarget.contains(from)) cameFrom.current = from;
+        if (from instanceof HTMLElement && !from.closest('.ib-tell')) cameFrom.current = from;
         if (!away) onHold('focus', true);
       }}
       onBlur={(event) => !away && !event.currentTarget.contains(event.relatedTarget) && onHold('focus', false)}
@@ -207,7 +214,7 @@ export function InboxToast({ toast, phone = false, busy = false, noKeys = false,
       </span>
       {/* A touch phone swipes a line away; a card, which may stay, has its × there too. */}
       {!(touchPhone && shape !== 'card') && (
-        <button type="button" className="ib-tell-x" onClick={onDismiss} aria-label="Dismiss" data-toast-dismiss="">
+        <button type="button" className="ib-tell-x" onClick={() => onDismiss()} aria-label="Dismiss" data-toast-dismiss="">
           <Icon name="x" size={14} />
         </button>
       )}

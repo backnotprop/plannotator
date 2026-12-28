@@ -1,9 +1,9 @@
 /**
- * The window's one toast: its words and what it stands clear of (pure, always run), and under DOM_TESTS=1 (happy-dom,
- * from tests/dom-test-list.txt) its shape, its actions and its swipe. When it comes and goes: app/windowToast.test.ts;
+ * The window's toasts: their words and what they stand clear of (pure, always run), and under DOM_TESTS=1 (happy-dom,
+ * from tests/dom-test-list.txt) their shape, actions, swipe and stack. When one comes and goes: app/windowToast.test.ts;
  * how it looks: tests/e2e/inbox-toast-fit.spec.ts.
  */
-import { afterEach, describe, expect, test } from 'bun:test';
+import { afterEach, describe, expect, jest, test } from 'bun:test';
 import { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import type { InboxListRow } from '@plannotator/core/inbox-types';
@@ -339,6 +339,52 @@ test.skipIf(!hasDom)('the toasts under the top one are drawn, two in sight, and 
     expect(cards()).toEqual([under[0]!, ...['b', 'c'].map((name) => ({ name, sight: true, reach: false })), { name: 'd', sight: true, reach: true }]);
   } finally {
     stop();
+  }
+});
+
+test.skipIf(!hasDom)('a finger that starts to swipe a toast as it leaves stops no other toast’s clock', () => {
+  jest.useFakeTimers();
+  const { toasts, stop } = toastWindow();
+  try {
+    act(() => void toasts.show({ icon: 'archive', lead: 'Archived', onUndo: () => {} }));
+    const toast = document.querySelector('[data-inbox-toast]')!;
+    act(() => void toast.dispatchEvent(pointer('pointerdown', 100, 10, 5, 0)));
+    act(() => jest.advanceTimersByTime(7_000));
+    act(() => void toast.dispatchEvent(pointer('pointermove', 120, 10, 5, 7_010)));
+    act(() => jest.advanceTimersByTime(300));
+    act(() => void toasts.show({ icon: 'check', lead: 'Link copied' }));
+    act(() => jest.advanceTimersByTime(7_100));
+    expect(toasts.get().news).toEqual([]);
+  } finally {
+    stop();
+    jest.useRealTimers();
+  }
+});
+
+test.skipIf(!hasDom)('focus that went from toast to toast goes back to where it was before the first', () => {
+  const field = document.createElement('input');
+  document.body.appendChild(field);
+  const { toasts, stop } = toastWindow();
+  try {
+    act(() => {
+      toasts.show({ icon: 'warn', lead: 'The Inbox did not answer.' });
+      toasts.show({ icon: 'archive', lead: 'Archived', onUndo: () => {} });
+    });
+    const close = (place: string) => document.querySelector<HTMLElement>(`[data-toast-place="${place}"] [data-inbox-toast] [data-toast-dismiss]`)!;
+    act(() => field.focus());
+    act(() => close('error').focus());
+    act(() => close('undo').focus());
+    act(() => close('undo').click());
+    expectFocusOn(field, 'the field the person came from');
+    // The person left the field since: what is typed next is not for it.
+    act(() => field.blur());
+    act(() => void toasts.show({ icon: 'archive', lead: 'Archived', onUndo: () => {} }));
+    act(() => close('undo').focus());
+    act(() => close('undo').click());
+    expect(document.activeElement).not.toBe(field);
+  } finally {
+    stop();
+    field.remove();
   }
 });
 

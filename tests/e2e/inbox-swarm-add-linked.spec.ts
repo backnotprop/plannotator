@@ -310,7 +310,7 @@ test('2. Remove: gone from the status view and the ghost box\'s "to"; "to everyo
   const row = page.locator(`[data-swarm-member="${FAR_PI.session}"]`);
   await row.hover();
   await page.locator(`[data-swarm-remove="${FAR_PI.session}"]`).click();
-  const toast = page.locator('[data-inbox-toast]');
+  const toast = page.locator('[data-toast-place="undo"] [data-inbox-toast]');
   await expect(toast).toContainText('Removed');
   await expect(page.locator(`[data-swarm-member="${FAR_PI.session}"]`)).toHaveCount(0);
   await expect.poll(async () => (await membersOn(studio, thread)).map((m) => m.session)).not.toContain(FAR_PI.session);

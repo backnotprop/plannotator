@@ -54,6 +54,7 @@ export function snoozeWrites({ rowOf, threadRow, showError, showToast, afterWrit
     const when = inboxSnoozeWhen(until);
     showToast({
       icon: 'clock',
+      about: `snooze ${threadId}`,
       lead: 'Snoozed',
       detail: when,
       speech: `Snoozed “${row.subject ?? '(no subject)'}” until ${when}.`,
@@ -110,6 +111,7 @@ export function snoozeWrites({ rowOf, threadRow, showError, showToast, afterWrit
     const cameBack = !drawnBefore && !routeRef.current.thread && moveRowAlone(threadId);
     showToast({
       icon: 'clock',
+      about: `snooze ${threadId}`,
       lead: 'Unsnoozed',
       speech: `Unsnoozed “${row.subject ?? '(no subject)'}”.`,
       onUndo: earlier

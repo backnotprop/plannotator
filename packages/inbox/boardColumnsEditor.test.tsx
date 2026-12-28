@@ -216,6 +216,23 @@ test.if(hasDom)('a stale save takes every Undo back, and leaves a problem that i
   expect($$('[data-inbox-toast]').map((toast) => toast.textContent?.trim())).toEqual(['The thread did not change.']);
 });
 
+test.if(hasDom)('of two deletes the older undone first brings both back, and no Undo is left that would delete one again', async () => {
+  await openEditor();
+  for (let i = 0; i < 2; i++) {
+    click($('[data-column-new]')!);
+    await wait(20);
+  }
+  const before = saved().at(-1)!.columns as { id: string }[];
+  for (const { id } of before.slice(-2)) {
+    click($(`[data-column-row="${id}"] [data-column-delete]`)!);
+    await wait(20);
+  }
+  expect(saved().at(-1)!.columns).toHaveLength(before.length - 2);
+  act(() => windowToasts().undo(windowToasts().get().undo[1]!.toast.id));
+  await wait(20);
+  expect([saved().at(-1)!.columns, windowToasts().get().undo]).toEqual([before, []]);
+});
+
 test.if(hasDom)('columns a newer Plannotator wrote: the defaults, read-only, and one line saying to update', async () => {
   const model = { serverSession: 's', cursor: 1, cards: [], dropped_unseen: 0, seen_seq: 10, board_columns: { rev: 0, columns: defaultInboxBoardColumns(), placed: {}, newer: true as const } };
   await openEditor({ model });

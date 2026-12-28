@@ -1,15 +1,15 @@
 /**
  * The window's toasts, kept outside React: showing one draws ToastHost.tsx alone, never the window around it.
  *
- * Each kind has a place of its own, so none takes another kind's away: what can be taken back, news, and a problem.
+ * Each kind has a place of its own, so none covers another kind: what can be taken back, news, and a problem.
  * What is up, how long it has left and whether its Undo is running all live here, in one list, the oldest first; a
  * place shows its newest on top:
  * - Each has its own time, on top or under another. So time takes the oldest Undo, and the person (`Z`, ×) the newest.
- * - The same news, or the same problem, twice is one.
+ * - The same news, or the same problem, twice is one (two Undos that did not go are two, each with its Try again).
  * - A problem with no Undo stays until it is closed, or until the next thing done once it was up long enough to be read.
  * - The clocks stop while anything holds them: a pointer or focus on a toast, a swipe, a hidden tab. A toast's `until`
  *   is the server's clock: nothing stops it, and past it the toast is gone wherever it is.
- * - An Undo runs once, and after the one before it has landed. Its handler returns a promise that ends with what `show`
+ * - An Undo runs once, and after the one before it has landed (or got no answer for a while). Its handler returns a promise that ends with what `show`
  *   answered for the problem it raised, when it did not go: that problem, and no other, then offers Try again.
  * - A toast never drawn (`hidden`) is kept beside the list: `Z` reaches its Undo while nothing drawn has one.
  */
@@ -37,8 +37,10 @@ const LEAST_MS = 1_500;
 const READ_MS = 2_500;
 /** An Undo on its way keeps its toast this long at most; its end is told either way. */
 const BUSY_MS = 30_000;
-/** Up from under another, a toast takes no press this long: a double click was for the one before. */
-const UP_MS = 400;
+/** One that gets no answer keeps the next from running this long at most, from when it began. */
+const LAND_MS = 10_000;
+/** A toast takes no press this long after a press took away one under it (a newer one of its place, or one of a place below), for it comes to where that one was: a double click was for that one. */
+const DOWN_MS = 400;
 
 interface Entry {
   toast: InboxToastModel;
@@ -47,8 +49,8 @@ interface Entry {
   /** How long it was on top of its place. */
   seen: number;
   busy: boolean;
-  /** When it came up from under another. */
-  up: number;
+  /** When a press took away one under it, and it came down. */
+  downAt: number;
 }
 
 export function isProblem(toast: ToastWords): boolean {
@@ -107,7 +109,7 @@ export function createWindowToast(announce: (toast: ToastWords) => void) {
     views = { error: of('error'), news: of('news'), undo: of('undo') };
     for (const hear of heard) hear();
   };
-  const set = (asked: Entry[]) => {
+  const set = (asked: Entry[], byPress = false) => {
     stop();
     const next = asked.filter(live);
     const old = list;
@@ -115,16 +117,18 @@ export function createWindowToast(announce: (toast: ToastWords) => void) {
     list = next;
     for (const place of TOAST_PLACES) {
       const entry = top(place);
-      if (!entry || tops.includes(entry)) continue;
-      entry.left = Math.max(entry.left, LEAST_MS);
-      if (old.includes(entry)) entry.up = Date.now();
+      if (entry && !tops.includes(entry)) entry.left = Math.max(entry.left, LEAST_MS);
+      const gone = old.findLast((other) => other.place === place && !list.includes(other));
+      const over = (entry: Entry) => (entry.place === place ? entry.toast.id < gone!.toast.id : TOAST_PLACES.indexOf(entry.place) < TOAST_PLACES.indexOf(place));
+      // One on its way was pressed, though it goes only now.
+      if (gone && (byPress || gone.busy)) for (const entry of list) if (over(entry)) entry.downAt = Date.now();
     }
     start();
     changed();
     for (const entry of old) if (!entry.busy && !find(entry.toast.id)) entry.toast.onGone?.();
   };
-  const drop = (entry: Entry) => {
-    if (list.includes(entry)) set(list.filter((other) => other !== entry));
+  const drop = (entry: Entry, byPress = true) => {
+    if (list.includes(entry)) set(list.filter((other) => other !== entry), byPress);
   };
 
   const keepQuiet = (next: Entry | null) => {
@@ -140,7 +144,7 @@ export function createWindowToast(announce: (toast: ToastWords) => void) {
     if (words.hidden && top('undo')) return announce({ ...words, onUndo: undefined });
     announce(words);
     const place = placeOf(words);
-    const entry: Entry = { toast: { ...words, id: ++ids }, place, left: place === 'error' ? Infinity : ms, seen: 0, busy: false, up: -Infinity };
+    const entry: Entry = { toast: { ...words, id: ++ids }, place, left: place === 'error' ? Infinity : ms, seen: 0, busy: false, downAt: -Infinity };
     if (words.hidden) {
       keepQuiet(entry);
       return entry.toast.id;
@@ -149,8 +153,10 @@ export function createWindowToast(announce: (toast: ToastWords) => void) {
     const stays = (other: Entry) => {
       if (words.about !== undefined && other.toast.about === words.about) return false;
       if (other.busy || other.place === 'undo') return true;
-      if (other.place === place) return !sameWords(other.toast, words);
-      return other.place === 'news' || other.seen < READ_MS;
+      // Its Try again is the only way left to take that back.
+      if (other.place === place && other.toast.action?.back) return true;
+      if (other.place === place && sameWords(other.toast, words)) return false;
+      return other.place === 'news' || other.seen < READ_MS || holds.size > 0;
     };
     set([...list.filter(stays), entry]);
     if (words.until !== undefined) setTimeout(() => set(list), words.until - Date.now());
@@ -163,7 +169,7 @@ export function createWindowToast(announce: (toast: ToastWords) => void) {
       drop(entry);
       const why = list.find(({ toast }) => toast.id === went);
       if (!why || why.place !== 'error' || why.toast.action || why.toast.final) return;
-      const again: Entry = { ...why, toast: { ...why.toast, action: { label: 'Try again', back: true, onPress: go } } };
+      const again: Entry = { ...why, toast: { ...why.toast, noKey: true, action: { label: 'Try again', back: true, onPress: go } } };
       set(list.map((other) => (other === why ? again : other)));
     };
     stop();
@@ -179,10 +185,12 @@ export function createWindowToast(announce: (toast: ToastWords) => void) {
       throw cause;
     }
     if (!(going instanceof Promise)) return end(going);
-    const landed = going.then(
-      () => {},
-      () => {},
-    );
+    const sent = going;
+    const begun = landing ?? Promise.resolve();
+    const landed = new Promise<void>((next) => {
+      sent.then(() => next(), () => next());
+      void begun.then(() => setTimeout(next, LAND_MS));
+    });
     landing = landed;
     void landed.then(() => {
       if (landing === landed) landing = null;
@@ -193,17 +201,18 @@ export function createWindowToast(announce: (toast: ToastWords) => void) {
   /** Takes away every toast `which` names, on top, under another or never drawn. */
   const dismissWhere = (which: (toast: InboxToastModel) => boolean) => {
     if (quiet && which(quiet.toast)) keepQuiet(null);
-    if (list.some(({ toast }) => which(toast))) set(list.filter(({ toast }) => !which(toast)));
+    if (list.some(({ toast }) => which(toast))) set(list.filter(({ toast }) => !which(toast)), pressed !== undefined);
   };
   /** Whose Undo `Z` runs: the newest one not on its way, or with none drawn the one never drawn. One by its button only (`noKey`) is not passed over. */
   const undoable = () => {
     const entry = list.findLast(({ place, busy }) => place === 'undo' && !busy) ?? quiet;
     return entry?.toast.onUndo && !entry.toast.noKey && live(entry) ? entry : undefined;
   };
+  const settled = (entry: Entry) => Date.now() - entry.downAt >= DOWN_MS;
   /** The toast a button of `id` was pressed on, when it takes the press. */
   const pressable = (id: number) => {
     const entry = find(id);
-    return entry && !entry.busy && Date.now() - entry.up >= UP_MS ? entry : undefined;
+    return entry && !entry.busy && settled(entry) ? entry : undefined;
   };
 
   return {
@@ -239,10 +248,10 @@ export function createWindowToast(announce: (toast: ToastWords) => void) {
         pressed = undefined;
       }
     },
-    /** Its ×, or a swipe. */
-    close: (id: number) => {
-      const entry = pressable(id);
-      if (entry) drop(entry);
+    /** Its ×, also while its Undo is on its way, or a swipe: no double click, so one toast after the other can be swiped away. */
+    close: (id: number, swiped = false) => {
+      const entry = find(id);
+      if (entry && (swiped || settled(entry))) drop(entry, !swiped);
     },
     hold: (why: string, on: boolean) => {
       if (holds.has(why) === on) return;

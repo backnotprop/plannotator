@@ -359,6 +359,8 @@ test('Mark read quiets the thread’s row (no words on it); a new agent message 
 
 test('Mark read on a thread an agent is stopped on warns with Reply; Z undoes it', async () => {
   const { page, threads } = world;
+  // A stack leans to the side: none from before may lie under this toast.
+  await expect(page.locator('[data-toast-place]')).toHaveCount(0);
   await page.locator(`.ib-lbody [data-thread-id="${threads.worker}"]`).click();
   expect(await readAction(page)).toBe('Mark read');
   await page.locator('body').press('e');
@@ -465,6 +467,8 @@ test('the toast closes early: the × (focus back, Z no longer undoes), a mouse s
 
 test('the row hover action marks read without opening the thread, in place; its Undo makes it bold again; no page errors', async () => {
   const { page, threads } = world;
+  // A stack leans to the side: none from before may lie under this toast.
+  await expect(page.locator('[data-toast-place]')).toHaveCount(0);
   const row = page.locator(`.ib-lbody [data-row="${threads.news}"]`);
   await row.hover();
   const action = row.locator('[data-row-mark-read]');
