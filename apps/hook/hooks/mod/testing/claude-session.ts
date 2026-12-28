@@ -16,7 +16,7 @@ import { existsSync, readFileSync, realpathSync, statSync, writeFileSync } from 
 import { folderRealPath } from '../folder-stat'
 import { PlannotatorMod } from '../controller'
 import { submitOrThrow, type Host, type HttpResult, type ProcessResult } from '../host'
-import { discoverInboxTools } from '../inbox'
+import { discoverInboxTools, inboxT3Agent } from '../inbox'
 import { disposesOnSessionEnd, healAction } from '../self-heal'
 import type { InboxToolInfo } from '../inbox-contract'
 
@@ -157,6 +157,7 @@ export function realHost(options: RealHostOptions): RealHost {
     log: (text) => host.logs.push(text),
     toast: (text) => host.toasts.push(text),
     messages: async () => [],
+    requestTexts: async () => [],
     fetch: async (url, init) => {
       host.fetches.push(`${init.method} ${url}`)
       const response = await fetch(url, { method: init.method, headers: init.headers, ...(init.body !== undefined ? { body: init.body } : {}) })
@@ -183,6 +184,9 @@ export class ClaudeSession {
   turns: { id: string; text: string }[] = []
   /** Keep the plugin's turns running until `endTurn` (default: they answer at once). */
   holdPluginTurns = false
+  /** The person's words handed to the engine (`submitPersonsWords`), in order; and those waiting for the running turn's next step. */
+  personsWords: string[] = []
+  private entering: ((result: { drop: string } | undefined) => void)[] = []
   /** Why plugin prompts are dropped now (`stop`), until the person types; null: they go in. */
   inputHeld: string | null = null
   private idleWaiters: ((discarded: boolean) => void)[] = []
@@ -196,8 +200,27 @@ export class ClaudeSession {
     host.onSubmit = (text) => this.pluginTurn(text)
   }
 
+  /** An engine that takes a person's words into the running turn: they enter at its next step, or as a turn of their own once it ended. */
+  takesPersonsWords(): void {
+    this.host.personsWordsAvailable = async () => true
+    this.host.submitPersonsWords = (text) =>
+      submitOrThrow(async () => {
+        this.personsWords.push(text)
+        if (this.inputHeld !== null) return { drop: this.inputHeld }
+        if (!this.running) return void (await this.startTurn(text))
+        const result = await new Promise<{ drop: string } | undefined>((resolve) => this.entering.push(resolve))
+        if (!result && !this.running) await this.startTurn(text)
+        return result
+      })
+  }
+
+  /** The engine refuses the person's words waiting for the next step (a limit) while the turn runs on. */
+  refusePersonsWords(): void {
+    for (const enter of this.entering.splice(0)) enter({ drop: 'a limit' })
+  }
+
   /** `session.start`: decide the Inbox connection once (inbox.ts), then make the session's mod. */
-  static async start(options: RealHostOptions & { sessionId: string; dataDir: string }): Promise<ClaudeSession> {
+  static async start(options: RealHostOptions & { sessionId: string; dataDir: string; t3Thread?: string }): Promise<ClaudeSession> {
     const host = realHost(options)
     const inboxTools = await discoverInboxTools(host, options.dataDir)
     const mod = new PlannotatorMod(host, {
@@ -205,6 +228,7 @@ export class ClaudeSession {
       dataDir: options.dataDir,
       interactive: true,
       ...(inboxTools ? { inboxTools, cwd: async () => options.cwd } : {}),
+      ...(options.t3Thread ? { inboxAs: inboxT3Agent(options.t3Thread) } : {}),
     })
     return new ClaudeSession(host, mod, inboxTools, options.dataDir, options.cwd)
   }
@@ -240,6 +264,13 @@ export class ClaudeSession {
     this.mod.dispose()
     for (const timer of this.host.timers) clearInterval(timer)
     this.host.timers.clear()
+  }
+
+  /** The process is killed: nothing in it runs again. */
+  kill(): void {
+    for (const timer of this.host.timers) clearInterval(timer)
+    this.host.timers.clear()
+    this.host.fetch = () => new Promise(() => undefined)
   }
 
   /** When this session's own `endSession` disposed the instance (self-heal.ts `healAction`). */
@@ -311,6 +342,7 @@ export class ClaudeSession {
   /** A main-loop model request of the running turn goes out (`turn.step`). */
   step(): void {
     if (this.running) this.mod.onMainStep(this.running.id)
+    for (const enter of this.entering.splice(0)) enter(undefined)
   }
 
   /** The running turn completes; `aborted` as the engine reports a turn `$.turn.abort` stopped. */
@@ -322,6 +354,7 @@ export class ClaudeSession {
     const discarded = this.discarding
     this.discarding = false
     for (const wake of this.idleWaiters.splice(0)) wake(discarded)
+    for (const enter of this.entering.splice(0)) enter(aborted ? { drop: STOPPED_DROP_REASON } : undefined)
   }
 
   /**
@@ -332,8 +365,9 @@ export class ClaudeSession {
    * `PromptDropped`) without starting a turn.
    */
   stop(reason: string = STOPPED_DROP_REASON): void {
-    this.endTurn('', true)
+    // Held already while the turn's end is told (seen on 2.1.358).
     this.inputHeld = reason
+    this.endTurn('', true)
   }
 
   /** The person presses Enter: at idle it starts a turn; mid-turn it joins the running one (take-over). */

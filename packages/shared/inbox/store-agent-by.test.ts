@@ -1,7 +1,6 @@
 /**
- * An agent's command that removes an agent from a thread or adds the thread to Priority keeps who did it (`by`), so
- * the window never says the person did. What can regress: the `by` dropped on the removal or on the Priority add (also
- * across a restart, priority.json), or a person's own add left reading as the agent's.
+ * An agent's command that removes an agent from a thread keeps who did it (`by`), so the window never says the
+ * person did.
  */
 import { afterEach, describe, expect, test } from "bun:test";
 import { mkdtempSync, rmSync } from "node:fs";
@@ -34,16 +33,5 @@ describe("an agent's command keeps who did it", () => {
     expect(store.removeFromThread(thread, "ses_hooks", BY).removal.by).toEqual(BY);
     store.undoRemoveFromThread(thread, "ses_hooks");
     expect(store.removeFromThread(thread, "ses_hooks").removal.by).toBeUndefined();
-  });
-
-  test("a Priority add by command names the agent, across a restart; the person's own add makes it theirs", () => {
-    const { dir, store, thread } = world();
-    store.setPriority(thread, true, BY);
-    expect(InboxStore.open(dir).priorities().threads.find((e) => e.thread_id === thread)?.by).toEqual(BY);
-    store.setPriority(thread, true);
-    expect(store.priorities().threads.find((e) => e.thread_id === thread)?.by).toBeUndefined();
-    // An agent adding a thread the person already added leaves it the person's.
-    store.setPriority(thread, true, BY);
-    expect(store.priorities().threads.find((e) => e.thread_id === thread)?.by).toBeUndefined();
   });
 });

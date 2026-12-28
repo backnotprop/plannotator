@@ -7,13 +7,13 @@ import type { InboxListDeltaModel } from '@plannotator/core/inbox-list-delta';
 import { INBOX_SECTIONS, type InboxListRow } from '@plannotator/core/inbox-types';
 import { debugNote } from './debugLog';
 
-type Said = Record<string, unknown>;
+export type Said = Record<string, unknown>;
 type Fine = (value: unknown) => boolean;
 /** What reads well, and what stands in for a value that does not. */
 type Rule = readonly [fine: Fine, absent: (value: unknown, row: Said) => unknown];
 
-const object = (value: unknown): Said | null => (value && typeof value === 'object' && !Array.isArray(value) ? (value as Said) : null);
-const text = (value: unknown): value is string => typeof value === 'string';
+export const object = (value: unknown): Said | null => (value && typeof value === 'object' && !Array.isArray(value) ? (value as Said) : null);
+export const text = (value: unknown): value is string => typeof value === 'string';
 const number = (value: unknown): value is number => typeof value === 'number';
 const listOf = (value: unknown, each: Fine) => Array.isArray(value) && value.every(each);
 const maybe = (fine: Fine): Fine => (value) => value == null || fine(value);
@@ -51,6 +51,7 @@ const RULES: Partial<Record<keyof InboxListRow, Rule>> = {
   unseen: [maybe(number), () => 0],
   message_count: [maybe(number), () => 0],
   latest_command: [maybe(number), none],
+  subject_line: [words, none],
   author: [
     (value) => text(object(value)?.kind) && oneAgent(value),
     (value) => ({ kind: 'agent', host: null, session: null, name: null, ...object(value), ...wordsOf(object(value), AUTHOR), ...(text(object(value)?.kind) ? {} : { kind: 'agent' }) }),
@@ -88,6 +89,7 @@ const RULES: Partial<Record<keyof InboxListRow, Rule>> = {
   delivery: part(has('state')),
   plan_limit: part(has('state', 'plan')),
   waiting_on: part(has('what')),
+  steps_count: part((value) => number(object(value)!.done) && number(object(value)!.total)),
   steps_progress: part((value) => number(object(value)!.done) && number(object(value)!.total) && words(object(value)!.doing)),
   grid_seen: part(),
   grid_nudge: part(has('to')),

@@ -186,7 +186,7 @@ test.skipIf(!hasDom)('an answers section that names no question here, or a Re-as
 });
 
 test.skipIf(!hasDom)('a comment that is only a picture shows the picture in its row', async () => {
-  const picture: InboxAnnotationRecord = { ...onText(0, ''), annotation: { id: 'c0', type: 'COMMENT', originalText: 'the tide table', text: '', images: [{ path: 'upl_1/halden-star.png', name: 'halden-star' }] } };
+  const picture: InboxAnnotationRecord = { ...onText(0, ''), annotation: { id: 'c0', type: 'COMMENT', originalText: 'the tide table', text: '', images: [{ path: 'https://pictures.test/halden-star.png', name: 'halden-star' }] } };
   const el = await draw(reply(`Patch it.\n\n${FEEDBACK}`), { sentComments: { groups: commentGroups([picture], [AGENT], []), agent: 'Claude Code' } });
   const row = el.querySelector('[data-sent-row]')!;
   expect(row.querySelector('.ib-sf-words')).toBeNull();
@@ -197,6 +197,13 @@ test.skipIf(!hasDom)('a comment that is only a picture shows the picture in its 
   // Valid inside the row's button: phrasing content only, no div.
   expect(row.tagName).toBe('BUTTON');
   expect(row.querySelector('div')).toBeNull();
+  // Loaded, a very tall one is not cut as a message's own picture is: no "Show all" in the row.
+  const img = pictures.querySelector('img')!;
+  Object.defineProperty(img, 'naturalWidth', { value: 300 });
+  Object.defineProperty(img, 'naturalHeight', { value: 9000 });
+  await act(async () => void img.dispatchEvent(new Event('load')));
+  expect(img.hasAttribute('data-ib-cut')).toBe(false);
+  expect(row.querySelector('[data-ib-imgmore]')).toBeNull();
 });
 
 test.skipIf(!hasDom)("a reply whose only comments are on a running app's pages: the person's words and the comments, never the own words alone", async () => {

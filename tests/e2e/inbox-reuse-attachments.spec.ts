@@ -30,6 +30,7 @@ import { INBOX_BRIDGE_EVENT_PATH, INBOX_BRIDGE_POLL_PATH, parseInboxBridgeComman
 import { SimAgent, scratchProject } from '../../scripts/inbox-sim';
 import { NO_BROWSER } from '../helpers/no-browser';
 import { fakeTailscale } from './fake-tailscale';
+import { openInFileViewer } from './option-viewer';
 import { inboxScratch, rememberInboxOf, removeInboxScratch } from './inbox-scratch';
 
 const repo = resolve(__dirname, '../..');
@@ -325,6 +326,7 @@ test("a tile's ⋯ rests on it; the button shows on hover and moves nothing, on 
   expect(spot.y).toBeGreaterThanOrEqual(picture.y);
   // Each opens what it did: the frame and the tile still open the file.
   await preview(page, REF_A).click();
+  await openInFileViewer(page);
   await expect(await viewerReuse(page)).toBeVisible();
   await page.keyboard.press('Escape');
 });
@@ -480,6 +482,7 @@ test('full screen: More offers Add to reply, and the card shows the file under R
   const { thread_id } = await threadWithFiles();
   await open(page, thread_id);
   await preview(page, REF_A).click();
+  await openInFileViewer(page);
   await page.locator('[data-full-screen-toggle]').first().click();
   const bar = await viewerReuse(page);
   await expect(bar).toBeVisible();
@@ -508,6 +511,7 @@ test("a phone: no button rests on a picture; every file tile's ⋯ rests at 44 p
     }
     await preview(phone, REF_A).scrollIntoViewIfNeeded();
     await preview(phone, REF_A).tap();
+    await openInFileViewer(phone);
     const bar = await viewerReuse(phone);
     await expect(bar).toBeVisible();
     // More scales in from 95%. Measure the settled touch target.
@@ -570,6 +574,7 @@ test("a phone's tiles: Open sits clear of the ⋯ inside the tile, a size is who
     }
     await preview(phone, REF_A).scrollIntoViewIfNeeded();
     await preview(phone, REF_A).tap();
+    await openInFileViewer(phone);
     const bar = await viewerReuse(phone);
     await bar.tap();
     await expectAdded(phone);
@@ -684,6 +689,7 @@ test("a phone reaches a file that downloads through the viewer's steps: Add to r
   try {
     await open(phone, thread_id);
     await preview(phone, REF_A).tap();
+    await openInFileViewer(phone);
     await phone.locator('[data-full-view-position].ib-fvpill').tap();
     await phone.getByRole('gridcell', { name: new RegExp(SHEET.replace('.', '\\.')) }).first().tap();
     await expect(phone.locator('[data-download-card]')).toBeVisible();
@@ -810,6 +816,7 @@ test('the viewer adds the version on screen: the version it sent stays the versi
   await open(page, thread_id);
   await tile(page, 'versions.png').scrollIntoViewIfNeeded();
   await tile(page, 'versions.png').click();
+  await openInFileViewer(page);
   const pane = page.locator('[data-attachment-pane]').first();
   await expect(pane).toHaveAttribute('data-version', 'current');
   await pane.locator('[data-versions], [data-full-view-more]').click();
@@ -958,6 +965,7 @@ test("a linked machine's thread offers no button, on any surface", async () => {
   await page.keyboard.press('Escape');
   await expect(tileMenu(page)).toHaveCount(0);
   await preview(page, 'away.png').click();
+  await openInFileViewer(page);
   await expect(page.locator('[data-attachment-pane], [data-full-view-bar]').first()).toBeVisible();
   await expect(page.locator('[data-reuse]')).toHaveCount(0);
 });

@@ -17,6 +17,7 @@ import { afterAll, afterEach, beforeAll, describe, expect, test } from "bun:test
 import { existsSync, mkdirSync, readdirSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { pathToFileURL } from "node:url";
+import type { InboxAgentsGroup } from "@plannotator/core/inbox-types";
 import { INBOX_NAME_THREAD_LINE, INBOX_NEW_THREAD_INSTRUCTION, INBOX_REMINDER_TEXT, INBOX_WAKE_CLOSING_LINE, INBOX_WAKE_INSTRUCTION, inboxWakeText } from "./generated/inbox/connection.ts";
 import { entriesCarryReminder, PI_INBOX_REMINDER_CUSTOM_TYPE } from "./inbox.ts";
 import { INBOX_INSTALL_TEXT } from "./generated/inbox/agent-link.ts";
@@ -71,6 +72,8 @@ interface RpcClientLike {
 	onEvent(listener: (event: RpcEvent) => void): () => void;
 	prompt(message: string): Promise<void>;
 	steer(message: string): Promise<void>;
+	setModel(provider: string, modelId: string): Promise<unknown>;
+	setThinkingLevel(level: "minimal"): Promise<void>;
 	getState(): Promise<{ sessionId: string; sessionFile?: string; isStreaming: boolean; pendingMessageCount: number }>;
 }
 
@@ -130,7 +133,10 @@ async function openPi(w: InboxWorld, m: ScriptedModel, options: { cli?: string; 
 					api: "openai-completions",
 					apiKey: "scripted",
 					compat: { supportsDeveloperRole: false, supportsReasoningEffort: false },
-					models: [{ id: "scripted", name: "Scripted", reasoning: false, contextWindow: 200_000, maxTokens: 8_192 }],
+					models: [
+						{ id: "scripted", name: "Scripted", reasoning: false, contextWindow: 200_000, maxTokens: 8_192 },
+						{ id: "scripted-thinking", name: "Scripted thinking", reasoning: true, contextWindow: 100_000, maxTokens: 8_192 },
+					],
 				},
 			},
 		}),
@@ -565,6 +571,32 @@ describe.skipIf(!piRuns)("Pi ↔ Plannotator Inbox (the real Pi in RPC mode, a r
 		expect(named).toBe("Relay retry budget");
 		w.proof(`the wake:\n${wake}\n\nthe answer landed in ${message.thread_id}, named "${named}"`);
 	}, 120_000);
+
+	test("a live Pi session reports context usage and picks up a model and thinking change without relaunch", async () => {
+		const w = world("02c-session-facts");
+		knob(w, true);
+		startInbox(w);
+		const pi = await openPi(w, model(() => ({ text: "A local response." })));
+		await ask(pi, "Check the live context.");
+		const { port } = registry(w);
+		const agent = async () => {
+			const res = await fetch(`http://127.0.0.1:${port}/api/inbox/threads`);
+			const { agents } = (await res.json()) as { agents: InboxAgentsGroup[] };
+			return agents.flatMap((group) => group.agents).find((one) => one.session === pi.sessionId);
+		};
+		const before = await waitFor("Pi's current context usage", async () => {
+			const one = await agent();
+			return one?.context !== undefined ? one : null;
+		}, 35_000);
+		expect(before).toMatchObject({ model: "scripted", effort: "off", context: expect.any(Number) });
+		await pi.client.setModel("scripted", "scripted-thinking");
+		await pi.client.setThinkingLevel("minimal");
+		const after = await waitFor("Pi's model and thinking changes", async () => {
+			const one = await agent();
+			return one?.model === "scripted-thinking" && one.effort === "minimal" ? one : null;
+		}, 35_000);
+		expect(after.context).toBeDefined();
+	}, 90_000);
 
 	test("a typed prompt goes first, and a prompt typed into the wake's turn takes it over: one delivery, no abort", async () => {
 		const w = world("03-take-over");

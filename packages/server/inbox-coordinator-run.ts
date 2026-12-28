@@ -36,6 +36,7 @@ import { coordinatorSettings, type InboxCoordinatorStore } from "./inbox-coordin
 import { readsAsYou } from "./inbox-sessions";
 import { createCoordinatorClose, type CoordinatorCloseDeps } from "./inbox-coordinator-close";
 import type { InboxRunsInReader } from "./inbox-runs-in";
+import type { CoordinatorUnread } from "./inbox-coordinator-unread";
 import type { InboxThreadAgents, ThreadAgent } from "./inbox-thread-agent";
 import { createCoordinatorStop, personStoppedRefusal, type CoordinatorLaunches } from "./inbox-coordinator-stop";
 import { launchOff } from "./inbox-coordinator-linked";
@@ -159,6 +160,8 @@ export interface CoordinatorRunDeps {
   /** New message's Send with a new session in To, marked as the coordinator's; `replayed`: its key had written the thread already. */
   start: (body: Record<string, unknown>, note: NonNullable<InboxMessage["coordinator_note"]>) => Promise<{ thread_id: string; project?: { name: string }; replayed?: boolean; launch?: { state: string; branch?: string; starts_from?: string } }>;
   tell: (threadId: string, input: { body: string; to: { host: string; session: string; machine?: string } | null; answers?: string; coordinator_note: NonNullable<InboxMessage["coordinator_note"]> }) => InboxMessage | null;
+  /** Names what a done thread's agent has not had of the coordinator's words. */
+  unread?: Pick<CoordinatorUnread, "done">;
   /** The newest message the coordinator's agent wrote in its chat: a thread it starts hangs under it. */
   newestChatMessage: (chatId: string, session: string) => string | null;
   /** The launch of the chat's agent now (after a switch, not the root's), or null. Absent: the root's. */
@@ -655,16 +658,17 @@ export function createCoordinatorRun(deps: CoordinatorRunDeps) {
     return { text: already ? `You already look after ${threadId}.` : `Adopted ${threadId}.`, json: { thread: threadId, state: "adopted", started_open: coordinatorStartsOf(deps.coordinators.get(c.id) ?? c).open } };
   };
 
-  const letGo = (ask: CoordinatorRunAsk, c: InboxCoordinator, verb: "release" | "done") => {
+  const letGo = async (ask: CoordinatorRunAsk, c: InboxCoordinator, verb: "release" | "done") => {
     const threadId = ask.thread!;
-    ownLive(c, threadId);
+    const entry = ownLive(c, threadId);
     const at = new Date(deps.now());
     if (verb === "release") {
       deps.coordinators.release(c.id, threadId, at);
       deps.coordinators.log(c.id, { kind: "released", thread_id: threadId, text: deps.root(threadId)?.thread_name ?? threadId }, at);
     } else deps.coordinators.done(c.id, threadId, at, deps.root(threadId)?.thread_name ?? threadId);
-    const json = { thread: threadId, state: verb === "release" ? "released" : "done", started_open: coordinatorStartsOf(deps.coordinators.get(c.id) ?? c).open };
-    return { text: verb === "release" ? `Released ${threadId}. It and its agent go on unchanged.` : `Marked ${threadId} done. It is off your open list; archiving stays the person's.`, json };
+    const unread = verb === "done" ? await deps.unread?.done(c, entry) : undefined;
+    const json = { ...unread?.json, thread: threadId, state: verb === "release" ? "released" : "done", started_open: coordinatorStartsOf(deps.coordinators.get(c.id) ?? c).open };
+    return { text: verb === "release" ? `Released ${threadId}. It and its agent go on unchanged.` : `Marked ${threadId} done. It is off your open list; archiving stays the person's.${unread?.text ? ` ${unread.text}` : ""}`, json };
   };
 
   const stops = deps.launches

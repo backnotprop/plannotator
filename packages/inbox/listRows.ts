@@ -5,7 +5,7 @@
  * until something asks.
  */
 import { createContext, useContext, useLayoutEffect } from 'react';
-import { drawListRows } from './components/phoneRowMount';
+import { listWindowOf } from './listWindow/listWindow';
 
 export interface ListRowsGroup {
   /** The group's `data-section-id`; the quiet band (super/QuietBand.tsx), which has none: `QUIET`. */
@@ -142,16 +142,17 @@ export function stopElement(body: ParentNode, stop: ListStop): HTMLElement | nul
 export function bringRow(body: ParentNode, id: string): HTMLElement | null {
   const drawn = rowElement(body, id);
   if (drawn || !inList(body, id)) return drawn;
-  drawListRows(body, [id]);
+  listWindowOf(body)?.bring(id);
   return rowElement(body, id);
 }
 
-/** Focus a row of the list, also from a layout effect: one not drawn yet takes focus in the next task, if nothing else did. */
+/** Focus a row of the list, from an effect too: React draws nothing there, so one not drawn yet takes focus in the next task, if focus has not moved since. */
 export function focusRow(body: ParentNode, id: string): void {
   const drawn = rowElement(body, id);
   if (drawn) return drawn.focus({ preventScroll: true });
+  const had = document.activeElement;
   setTimeout(() => {
     const active = document.activeElement;
-    if (!active || active === document.body) bringRow(body, id)?.focus({ preventScroll: true });
+    if (!active || active === document.body || active === had) bringRow(body, id)?.focus({ preventScroll: true });
   });
 }

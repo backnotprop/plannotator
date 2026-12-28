@@ -15,6 +15,7 @@ import { inboxBadgeIdsChecked, inboxCardsEndedChecked, inboxAgentNamesChecked, r
 import { inboxAgentsTogether } from '@plannotator/core/inbox-list-delta';
 import { agentListFilter, type AgentListFilter } from './agents/model';
 import { givenName, useAgentNames, type AgentNames } from './agents/agentNames';
+import { setListAgents } from './listAsked';
 import type { MachinesModel } from './machines';
 
 const STATES = new Set<InboxAgent['state']>(['waiting', 'working', 'idle', 'ended']);
@@ -28,6 +29,8 @@ const listeners = new Set<() => void>();
  * once something draws them again (`subscribeInboxAgents`). Any list read since brings them, and clears it.
  */
 let owed: (() => void) | null = null;
+/** `owed` was asked for by an agent's tooltip (`readOwedInboxAgents`) and has not landed. */
+let asked = false;
 
 
 const isAgent = (value: unknown): value is InboxAgent => {
@@ -86,6 +89,7 @@ export function setInboxAgents(next: unknown): void {
 /** A list read's agents, with the ones it keeps apart (`agents_more`, `boats`, `places`) put back in their groups. */
 export const setInboxAgentsRead = (read: Parameters<typeof inboxAgentsTogether>[0]): void => {
   owed = null;
+  asked = false;
   setInboxAgents(inboxAgentsTogether(read));
 };
 
@@ -109,13 +113,17 @@ export function onInboxAgentsSet(listener: () => void): () => void {
 /** Hear each change (the hook's subscription; while one is held, `inboxAgentsWatched`). */
 export function subscribeInboxAgents(listener: () => void): () => void {
   listeners.add(listener);
+  setListAgents(true);
   // The first thing to draw them since an agents change was heard unread: the list is read once now.
   if (owed && listeners.size === 1) {
     const read = owed;
     owed = null;
     read();
   }
-  return () => listeners.delete(listener);
+  return () => {
+    listeners.delete(listener);
+    setListAgents(listeners.size > 0);
+  };
 }
 
 const snapshot = () => current;
@@ -257,9 +265,25 @@ export function useAgentListFilter(id: string | null, machines: MachinesModel, r
  */
 export function inboxAgentsWatched(moved = false, read?: () => void): boolean {
   const watched = listeners.size > 0;
-  if (moved && !watched && read) owed = read;
+  if (moved && !watched && read) {
+    owed = read;
+    asked = false;
+  }
   return watched;
 }
+
+/**
+ * The pointer came to an agent's icon (agents/AgentTip.tsx): a change heard while nothing drew the agents is read now,
+ * once. With none, nothing is fetched. Never a subscription: that would tell the server on every hover.
+ */
+export function readOwedInboxAgents(): void {
+  if (!owed || asked) return;
+  asked = true;
+  owed();
+}
+
+/** The agents have moved since the list was read: what one is doing now is not known. */
+export const inboxAgentsOwed = (): boolean => owed !== null;
 
 /** The agents now, outside React (tests, a handler). */
 export function inboxAgentsNow(): readonly InboxAgentsGroup[] | null {

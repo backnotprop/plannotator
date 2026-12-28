@@ -10,7 +10,7 @@
  * It presses the same buttons a person does (Base UI opens a menu on the pointer's press), so a change to those menus
  * reaches it. True when a Snooze menu is on screen.
  */
-import { drawListRows } from './components/phoneRowMount';
+import { bringRow } from './listRows';
 import { listBody } from './settle';
 
 export interface SnoozeTryTarget {
@@ -63,7 +63,8 @@ async function sheet(root: ParentNode): Promise<boolean> {
 /** The row's right-click menu, swapped to its times. */
 async function rowMenu(root: ParentNode, threadId: string): Promise<boolean> {
   const id = CSS.escape(threadId);
-  drawListRows(listBody(root), [threadId]);
+  const list = listBody(root);
+  if (list) bringRow(list, threadId);
   const row = root.querySelector<HTMLElement>(`.ib-lbody [data-row="${id}"] [data-thread-id], .ib-lbody .ib-mrow[data-thread-id="${id}"]`);
   if (!row) return false;
   row.scrollIntoView?.({ block: 'nearest' });

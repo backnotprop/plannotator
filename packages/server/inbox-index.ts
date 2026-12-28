@@ -19,6 +19,9 @@ import { atBackgroundPriority } from "./update-stage";
 /** The internal subcommand the child runs (apps/hook/server/index.ts). */
 export const INBOX_INDEX_COMMAND = "inbox-index";
 
+/** Set on the Inbox's own helpers (index, compact). An entry that ignores the subcommand starts another Inbox instead: it starts no helper, so copies never multiply. */
+export const INBOX_HELPER_ENV = "PLANNOTATOR_INBOX_HELPER";
+
 const AFTER_REBUILD_MS = 60_000;
 const AFTER_STALE_MS = 60_000;
 const SAVE_SEQS = 20_000;
@@ -39,6 +42,7 @@ export interface InboxIndexSavesOptions {
 
 /** Start the saves; returns `tick` (call it each minute), `stale` (a file was compacted), `installed` (another version is on disk) and `stop` (a child running is killed). */
 export function startInboxIndexSaves(store: Pick<InboxStore, "indexStatus" | "noteIndexWritten">, dataDir: string, options: InboxIndexSavesOptions = {}): { tick: () => void; stale: () => void; installed: () => void; stop: () => void } {
+  if (process.env[INBOX_HELPER_ENV]) return { tick: () => {}, stale: () => {}, installed: () => {}, stop: () => {} };
   const run = options.run ?? ((dir, signal) => runInChild(dir, signal, options.invocation ?? updatePrepareInvocation()));
   const now = options.now ?? Date.now;
   const abort = new AbortController();
@@ -113,7 +117,7 @@ export function startInboxIndexSaves(store: Pick<InboxStore, "indexStatus" | "no
 
 async function runInChild(dataDir: string, signal: AbortSignal, invocation: { binary: string; entry: string }): Promise<InboxIndexSave> {
   const command = atBackgroundPriority([invocation.binary, ...(invocation.entry ? [invocation.entry] : []), INBOX_INDEX_COMMAND]);
-  const child = Bun.spawn(command, { stdin: "pipe", stdout: "pipe", stderr: "ignore", windowsHide: true, env: childEnv() });
+  const child = Bun.spawn(command, { stdin: "pipe", stdout: "pipe", stderr: "ignore", windowsHide: true, env: childEnv({ [INBOX_HELPER_ENV]: "1" }) });
   if (process.platform === "win32") {
     try {
       setPriority(child.pid, osConstants.priority.PRIORITY_LOW);

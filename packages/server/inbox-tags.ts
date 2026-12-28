@@ -64,6 +64,8 @@ export interface InboxTaggableSession {
   /** Its connection takes Send now (a reply into the running turn): in a far computer's list (`taggable-agents`) only. */
   send_now?: boolean;
   inbox_off?: boolean;
+  /** Never polls, woken because its Inbox started it: a swarm does not take it as one it wakes. */
+  started?: true;
   /** A session on another linked computer (inbox-far-tags.ts): that computer's Inbox id and its name here. */
   machine?: string;
   machine_name?: string;
@@ -86,8 +88,25 @@ export function createInboxTagsRoute(options: {
   far?: InboxTaggableFar;
   /** A session with no poll this Inbox wakes itself, so a linked computer's tag reaches it. Default: Codex, Qwen, T3, Antigravity. */
   wokenHere?: (session: string, host: string) => boolean;
+  /** A session this Inbox started and wakes itself though it never polls (inbox-far-host-wakes.ts `startedAndWoken`). */
+  started?: (session: string) => boolean;
 }) {
   const { store, live, json } = options;
+
+  /** The live sessions, and the agents this Inbox started that never poll: a tag wakes each. */
+  const wakeable = (): (ReturnType<typeof live.allLive>[number] & { started?: true; name?: string | null })[] => {
+    const now = live.allLive();
+    const listed = new Set(now.map((entry) => entry.session));
+    const agents = live.mcpAgents().filter((agent) => !listed.has(agent.session) && options.started?.(agent.session));
+    if (agents.length === 0) return now;
+    const launches = new Map(store.launchedRoots().map((root) => [root.to?.session, root]));
+    const started = agents.flatMap((agent) => {
+      if (!agent.host) return [];
+      const launch = launches.get(agent.session);
+      return [{ session: agent.session, host: agent.host, root: store.project(agent.project_id ?? launch?.project_id ?? "")?.root ?? null, startedAt: Date.parse(launch?.created_at ?? agent.last_at), lastSeen: Date.parse(agent.last_at), busy: null, idleSince: null, tags: true, sendNow: false, inboxOff: false, label: null, polls: false, started: true as const, name: agent.name }];
+    });
+    return [...now, ...started];
+  };
 
   /** The thread's owner now: the session it was last handed to, else its latest agent writer, else the session a thread the person started is addressed to. */
   // A hand-off (approval "inbox-tag-handoff") makes its new owner the owner, whoever writes after it.
@@ -110,7 +129,7 @@ export function createInboxTagsRoute(options: {
       return project ? { id: project.id, name: project.name, root: project.root } : null;
     };
     // An own start's agent (`unlisted`) answers its one thread only: never one to tag.
-    const pickable = live.allLive().filter((entry) => !entry.unlisted);
+    const pickable = wakeable().filter((entry) => !entry.unlisted);
     const liveRows: (InboxTaggableSession & { rank: number; activity: number })[] = pickable.map((entry) => {
       const project = projectOfRoot(entry.root, entry.session);
       const isOwner = owner?.session === entry.session;
@@ -119,7 +138,7 @@ export function createInboxTagsRoute(options: {
         session: entry.session,
         host: entry.host,
         kind: "live" as const,
-        name: null,
+        name: entry.name ?? null,
         ...(withLabels && entry.label ? { label: entry.label } : {}),
         project,
         started_at: iso(entry.startedAt),
@@ -127,6 +146,7 @@ export function createInboxTagsRoute(options: {
         busy: entry.busy,
         idle_since: entry.idleSince === null ? null : iso(entry.idleSince),
         taggable: entry.tags,
+        ...(entry.started ? { started: true as const } : {}),
         owner: isOwner,
         wrote_thread: writers.has(entry.session),
         rank: isOwner ? 0 : writers.has(entry.session) ? 1 : sameProject ? 2 : 3,
@@ -168,8 +188,7 @@ export function createInboxTagsRoute(options: {
    */
   const wokenHere = options.wokenHere ?? ((_session: string, host: string) => FAR_WOKEN_HOSTS.has(host));
   const liveHere = (): InboxTaggableSession[] =>
-    live
-      .allLive()
+    wakeable()
       .filter((entry) => !entry.unlisted && (entry.polls || wokenHere(entry.session, entry.host)))
       .map((entry) => {
         const known = entry.root !== null ? store.projectByRoot(entry.root) : null;
@@ -178,7 +197,7 @@ export function createInboxTagsRoute(options: {
           session: entry.session,
           host: entry.host,
           kind: "live" as const,
-          name: null,
+          name: entry.name ?? null,
           ...(entry.label ? { label: entry.label } : {}),
           project,
           started_at: iso(entry.startedAt),
@@ -186,6 +205,7 @@ export function createInboxTagsRoute(options: {
           busy: entry.busy,
           idle_since: entry.idleSince === null ? null : iso(entry.idleSince),
           taggable: entry.tags,
+          ...(entry.started ? { started: true as const } : {}),
           ...(entry.sendNow ? { send_now: true } : {}),
           ...(entry.inboxOff ? { inbox_off: true } : {}),
           owner: false,

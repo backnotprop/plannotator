@@ -674,10 +674,12 @@ describe("linked machines", () => {
     const far = inboxPeerAgentsGroup([{ agents: [
       { ...base, id: "ses-set", session: "ses-set", model: "claude-opus-5-5", effort: "high", context: 63 },
       { ...base, id: "ses-odd", session: "ses-odd", model: "<b>opus</b>", effort: "turbo", context: 140 },
-    ], total: 2, ended_today: 0 }], "ibx_far")!;
+      { ...base, host: "pi", id: "ses-pi", session: "ses-pi", model: "gpt-example", effort: "minimal", context: 21 },
+    ], total: 3, ended_today: 0 }], "ibx_far")!;
     expect(far.agents.map((agent) => [agent.id, agent.model, agent.effort, agent.context])).toEqual([
       ["ses-set", "claude-opus-5-5", "high", 63],
       ["ses-odd", undefined, undefined, undefined],
+      ["ses-pi", "gpt-example", "minimal", 21],
     ]);
   });
 
@@ -921,6 +923,60 @@ test("linked windows and phones get both computers' badges beyond the sidebar wi
     for (const server of servers) server.stop();
   }
 }, 30000);
+
+test("two linked Inboxes keep Pi's live model, thinking and context with the machine that reported them", async () => {
+  const { startInboxServer } = await import("./inbox");
+  const { waitFor } = await import("../../tests/helpers/inbox-world");
+  const servers = [];
+  try {
+    for (let i = 0; i < 2; i++) {
+      const dataDir = realpathSync(mkdtempSync(join(tmpdir(), "inbox-pi-facts-")));
+      roots.push(dataDir);
+      servers.push(await startInboxServer({ dataDir, binaryPath: null }));
+    }
+    const [a, b] = servers.map((server) => `http://127.0.0.1:${server.port}`);
+    const post = (url: string, body: object, token?: string) => fetch(url, {
+      method: "POST",
+      headers: { "Content-Type": "application/json", ...(token ? { Authorization: `Bearer ${token}` } : {}) },
+      body: JSON.stringify(body),
+    });
+    const offer = await (await post(`${b}/api/inbox/machines/offer`, {})).json() as { link: string };
+    expect((await post(`${a}/api/inbox/machines/link`, { link: offer.link, address: b, back: a })).status).toBe(201);
+
+    // The same id on each machine must not collapse the two reports into one.
+    const session = "same-pi-session";
+    const say = async (i: number, facts: { model: string; effort: string; context?: number }) => {
+      const res = await post(`http://127.0.0.1:${servers[i]!.port}${INBOX_BRIDGE_POLL_PATH}`, { session, host: "pi", waitMs: 0, ...facts }, servers[i]!.token);
+      expect(res.ok).toBe(true);
+      await res.text();
+    };
+    const report = async (i: number, local: boolean) => {
+      const url = `http://127.0.0.1:${servers[i]!.port}/api/inbox/threads?machines=1`;
+      const { agents } = (await (await fetch(url)).json()) as { agents: InboxAgentsGroup[] };
+      return agents[local ? 0 : 1]?.agents.find((agent) => agent.session === session);
+    };
+    for (const [i, context, effort] of [[0, 21, "off"], [1, 72, "minimal"]] as const) {
+      await say(i, { model: `model-${i}`, effort, context });
+    }
+    for (const [i, context, effort] of [[0, 21, "off"], [1, 72, "minimal"]] as const) {
+      expect(await report(i, true)).toMatchObject({ model: `model-${i}`, effort, context });
+      const peer = await waitFor("the other machine's usage", async () => {
+        const agent = await report(1 - i, false);
+        return agent?.context === context ? agent : null;
+      });
+      expect(peer).toMatchObject({ model: `model-${i}`, effort });
+    }
+    for (const i of [0, 1]) await say(i, { model: `model-${i}`, effort: "minimal" });
+    for (const i of [0, 1]) {
+      await waitFor("the other machine clears its old usage", async () => {
+        const agent = await report(i, false);
+        return agent?.model === `model-${1 - i}` && agent.context === undefined;
+      });
+    }
+  } finally {
+    for (const server of servers) server.stop();
+  }
+}, 30_000);
 
 test("a thousand waiting workers use none of the forty ordinary slots, on either side of a link", () => {
   const waits = Array.from({ length: 1000 }, (_, i) => ({

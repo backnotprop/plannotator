@@ -24,7 +24,7 @@ import { codeFenceCloseIndex } from './markdown-structure';
 /**
  * Where "new since you looked" starts: the seq of the person's last look at
  * the thread, or of their own last reply (a reply is a look at everything
- * before it), whichever is later. The Inbox's own notes (Mark read's
+ * before it, unless it came from a card: `read_to`), whichever is later. The Inbox's own notes (Mark read's
  * set-aside note, a late Undo's reopened note) are not a reply and not a
  * look. Read from the thread as it was BEFORE the window records the next
  * look, and kept until the person leaves the thread. Null when the payload
@@ -32,8 +32,18 @@ import { codeFenceCloseIndex } from './markdown-structure';
  */
 export function lookBoundary(thread: InboxThread): number | null {
   if (thread.messages.length === 0 || thread.messages.some((m) => typeof m.seq !== 'number')) return null;
-  let seen = thread.messages[0]!.person_seen_seq ?? 0;
-  for (const message of thread.messages) if (isPersonLook(message)) seen = Math.max(seen, message.seq!);
+  const seen = thread.messages[0]!.person_seen_seq ?? 0;
+  return Math.max(seen, personLookSeq(thread.messages));
+}
+
+/** How far the person's own replies are a look: everything before each, or the message its card showed (`read_to`). 0 for none. */
+export function personLookSeq(messages: readonly InboxMessageWire[]): number {
+  let seen = 0;
+  for (const message of messages) {
+    if (!isPersonLook(message)) continue;
+    const at = message.read_to === undefined ? message : messages.find((m) => m.id === message.read_to);
+    seen = Math.max(seen, at?.seq ?? 0);
+  }
   return seen;
 }
 
@@ -147,7 +157,7 @@ export function planFolds(messages: readonly InboxMessageWire[], fresh: Readonly
     early = [];
   };
   messages.forEach((message, index) => {
-    const pick = holdsUnsentPick(message) || message.approval_waits === true || holdsRunCard(message) || startWithdrawn(message);
+    const pick = holdsUnsentPick(message) || message.approval_waits === true || message.no_turn !== undefined || holdsRunCard(message) || startWithdrawn(message);
     if (many && index >= firstNew && index < newestFrom) {
       flush();
       if (pick) {
@@ -206,7 +216,7 @@ export const SNIPPET_PROMPT_MAX = 40;
 
 /** A prompt without its inline markdown and its closing punctuation. */
 function plainPrompt(prompt: string): string {
-  return cleanInline(prompt).replace(/\s+/g, ' ').trim().replace(/[?.!:]+$/, '');
+  return cleanInline(prompt).replace(/\s+/g, ' ').trim().replace(/(?<![?.!:])[?.!:]+$/, '');
 }
 
 /** Cut at a word boundary near `max` characters, with "…". */
@@ -386,10 +396,7 @@ export function snippetText(snippet: FoldSnippet): string {
  */
 export function cleanInline(text: string, options: { keepTags?: boolean } = {}): string {
   const code: string[] = [];
-  let out = text.replace(/(`+)([^`]|[^`][\s\S]*?[^`])\1(?!`)/g, (_m, _ticks: string, inner: string) => {
-    code.push(inner.trim());
-    return `\u0000${code.length - 1}\u0000`;
-  });
+  let out = setAsideCode(text, code);
   // Escaped characters are set aside so no rule below reads them as marks.
   const escaped: string[] = [];
   out = out.replace(ESCAPED, (_m, ch: string) => {
@@ -402,9 +409,52 @@ export function cleanInline(text: string, options: { keepTags?: boolean } = {}):
   const close = `(?=$|\\s|[,;:!?)\\]"'’]|\\.(?!\\w))`;
   for (const mark of ['\\*\\*', '__', '~~', '\\*', '_']) {
     const pair = new RegExp(`(^|[^\\w*~])${mark}(?=\\S)([\\s\\S]*?\\S)${mark}${close}`, 'g');
-    out = out.replace(pair, '$1$2');
+    // No pair ends past the last closing mark: an opener there would scan to the end in vain, for every opener.
+    let end = 0;
+    for (const m of out.matchAll(new RegExp(`(?<=\\S)${mark}${close}`, 'g'))) end = m.index + m[0].length;
+    out = out.slice(0, end).replace(pair, '$1$2') + out.slice(end);
   }
   return out.replace(/\u0001(\d+)\u0001/g, (_m, i: string) => escaped[Number(i)] ?? '').replace(/\u0000(\d+)\u0000/g, (_m, i: string) => code[Number(i)] ?? '');
+}
+
+/**
+ * Inline code spans as `/(`+)([^`]|[^`][\s\S]*?[^`])\1(?!`)/g` reads them: an opener is the end of a backtick run, closed
+ * by the next run of exactly its length. `at`..`end` is the whole span, `open`..`close` its words. Found run by run, so
+ * a long run costs its length, not its square.
+ */
+export function inlineCodeSpans(text: string): { at: number; open: number; close: number; end: number }[] {
+  const runs = [...text.matchAll(/`+/g)].map((m) => ({ at: m.index, len: m[0].length }));
+  const closer: ({ len: number; run: number } | undefined)[] = [];
+  const nextOfLen = new Map<number, number>();
+  for (let r = runs.length - 1; r >= 0; r--) {
+    for (let len = runs[r]!.len; len >= 1 && !closer[r]; len--) {
+      const run = nextOfLen.get(len);
+      if (run !== undefined) closer[r] = { len, run };
+    }
+    nextOfLen.set(runs[r]!.len, r);
+  }
+  const spans: { at: number; open: number; close: number; end: number }[] = [];
+  for (let r = 0; r < runs.length; r++) {
+    const span = closer[r];
+    if (!span) continue;
+    const open = runs[r]!.at + runs[r]!.len;
+    const close = runs[span.run]!.at;
+    spans.push({ at: open - span.len, open, close, end: close + span.len });
+    r = span.run;
+  }
+  return spans;
+}
+
+/** Code spans set aside as `\u0000i\u0000`. */
+function setAsideCode(text: string, code: string[]): string {
+  let out = '';
+  let from = 0;
+  for (const span of inlineCodeSpans(text)) {
+    code.push(text.slice(span.open, span.close).trim());
+    out += `${text.slice(from, span.at)}\u0000${code.length - 1}\u0000`;
+    from = span.end;
+  }
+  return out + text.slice(from);
 }
 
 /** The characters a backslash escapes, as the inline renderer reads them (ui's InlineMarkdown). */
@@ -476,8 +526,13 @@ export function firstWords(markdown: string, max = 240, enough = Infinity): stri
   }
   const joined = lines.join(' ');
   // Past `enough` the words are never shown: a long paragraph is cleaned only as far as that.
-  const text = cleanInline(joined.length > enough ? sliceText(joined, enough) : joined).replace(/\s+/g, ' ').trim();
+  const text = cleanInline(joined.length > enough ? withoutCutMark(sliceText(joined, enough)) : joined).replace(/\s+/g, ' ').trim();
   return cutAtWord(text, max);
+}
+
+/** `text` cut inside a picture or a link's address: the picture goes, the link keeps its label, never their raw marks. */
+function withoutCutMark(text: string): string {
+  return text.replace(/!\[[^\]]*(?:\](?:\([^)]*)?)?$/, '').replace(/\[([^[\]]*)\]\([^)]*$/, '$1');
 }
 
 /** With `enough`, the most lines `firstWords` reads (a body of thousands of short lines, or fences, stays bounded). */
@@ -539,6 +594,6 @@ export function isDelivered(message: InboxMessageWire, root: InboxMessageWire): 
 
 // A list row's grey line (inbox-row-preview.ts), through this subpath: core 0.25.22 is published, and a new subpath
 // would need a core release (packages/ui smoke:package), as inbox-rows-words goes through inbox-types.
-export { INBOX_ROW_PREVIEW_MAX, inboxRowPreview, inboxRowPreviewParts, inboxRowPreviewWords, type InboxRowPreviewInput, type InboxRowPreviewQuestion } from './inbox-row-preview';
+export { INBOX_ROW_PREVIEW_MAX, inboxRowPreview, inboxRowPreviewParts, inboxRowPreviewWords, inboxRowSubjectLine, type InboxRowPreviewInput, type InboxRowPreviewQuestion } from './inbox-row-preview';
 // A skill emoji's reply as the person reads it (inbox-skill-reaction.ts), through this subpath for the same reason.
 export { skillReactionShownBody, skillReactionText } from './inbox-skill-reaction';

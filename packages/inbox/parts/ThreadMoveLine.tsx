@@ -50,7 +50,7 @@ export function ThreadMoveLine({
       <span className="ib-tmove-t">
         {who}
         {move.kind === 'handoff' ? 'handed this thread to ' : move.kind === 'removed' ? 'removed ' : 'added '}
-        {!plain && <HostMark host={move.host} agent={move.session} noStatus />}
+        {!plain && <HostMark host={move.host} agent={move.session} />}
         <b>{move.names}</b>
         {move.kind === 'removed' ? ' from this thread' : move.kind === 'added' && !plain ? ' to this thread' : ''}
       </span>

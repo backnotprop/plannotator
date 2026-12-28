@@ -5,11 +5,8 @@
  * conflict or "Not saved" line shows by itself (replyDraft.ts). One entry per page and thread, with the `updated_at` of
  * the draft the words were typed over. Written as they change, removed where the page lets them go.
  *
- * Several tabs of one origin share the storage: each page holds a Web Lock named for it for its life, and a page takes
- * back only the words of a page that is gone (its lock is free; the browser frees it when a tab closes, crashes or is
- * ended). Without Web Locks (plain http on a LAN, as a phone's page) a page keeping words writes a heartbeat instead,
- * every few seconds and as it hides or shows, and removes it as it goes for good: another page's words are taken back
- * only once its heartbeat is gone or older than KEPT_ALIVE_MS.
+ * Several tabs of one origin share the storage: a page takes back only the words of a page that is gone
+ * (pageAlive.ts).
  *
  * Kept at most 14 days, at most 20 entries and 200 KB in all (the oldest go first, a Send's record before any words);
  * a full or blocked storage keeps nothing (the page still has the words). Words over MAX_CHARS keep only their entry here
@@ -19,15 +16,10 @@
  * reload before Send again still sends that reply under its keys, never a second one.
  */
 
+import { beatsFor, dropStoppedBeats, holdPage, letPage, localStore as store, newPageForTests, openPages, pageId } from './pageAlive';
 import { dropLongWords, longWordsOf, putLongWords, sweepLongWords } from './replyWordsLong';
 
 const PREFIX = 'plannotator-inbox-reply-kept:';
-const LOCK_PREFIX = 'plannotator-inbox-reply-kept-page:';
-/** No Web Locks: a page's heartbeat (when it last said it is open), and how often it beats while it keeps words. */
-const ALIVE_PREFIX = 'plannotator-inbox-reply-kept-alive:';
-const BEAT_MS = 5_000;
-/** A page whose heartbeat is older than this (or gone) is gone: its words are free to take. */
-export const KEPT_ALIVE_MS = 30_000;
 /** The most entries kept, and their size in all (characters of key and value): the oldest go first. */
 const MAX_ENTRIES = 20;
 const MAX_TOTAL = 200_000;
@@ -57,96 +49,7 @@ interface Entry extends Omit<KeptWords, 'kind'> {
   send?: unknown;
 }
 
-const newPageId = (): string => {
-  try {
-    return crypto.randomUUID();
-  } catch {
-    return `${Date.now().toString(36)}-${Math.random().toString(36).slice(2)}`;
-  }
-};
-/** This page's id: its entries' keys name it, and so does the lock it holds while it is open. */
-let page = newPageId();
-let locked: string | null = null;
 let swept = false;
-
-function store(): Storage | null {
-  try {
-    return typeof window === 'undefined' ? null : window.localStorage;
-  } catch {
-    return null;
-  }
-}
-
-type Locks = { request: (name: string, callback: () => Promise<void>) => Promise<unknown>; query: () => Promise<{ held?: { name?: string }[] }> };
-const locks = (): Locks | null => {
-  try {
-    return ((typeof navigator !== 'undefined' && (navigator as unknown as { locks?: Locks }).locks) || null) ?? null;
-  } catch {
-    return null;
-  }
-};
-
-let beating: ReturnType<typeof setInterval> | null = null;
-/** The page went for good (`pagehide`, not into the back/forward cache): it beats no more. */
-let gone = false;
-let listening = false;
-
-function beat(): void {
-  const storage = store();
-  if (!storage || gone) return;
-  try {
-    storage.setItem(ALIVE_PREFIX + page, String(Date.now()));
-  } catch {
-    // Full or blocked: nothing is kept here either.
-  }
-}
-
-function stopBeat(storage: Storage): void {
-  if (beating) clearInterval(beating);
-  beating = null;
-  remove(storage, ALIVE_PREFIX + page);
-}
-
-function listen(): void {
-  if (listening || typeof window === 'undefined') return;
-  listening = true;
-  // Back from the back/forward cache: the lock is taken again (the browser may have let it go), the heartbeat goes on.
-  window.addEventListener('pageshow', (event) => {
-    if (!event.persisted || locked !== page) return;
-    gone = false;
-    locked = null;
-    holdPageLock();
-  });
-  // Gone for good (a reload, a closed tab): no longer open, so the next page takes these words back at once.
-  window.addEventListener('pagehide', (event) => {
-    if (event.persisted) return;
-    gone = true;
-    const storage = store();
-    if (storage) stopBeat(storage);
-  });
-  document.addEventListener('visibilitychange', () => beating && beat());
-}
-
-/**
- * Held until the page is gone (a promise that never settles): another page reading the locks knows it is open. Without
- * Web Locks the page beats while it keeps words.
- */
-function holdPageLock(): void {
-  listen();
-  if (locked === page) return;
-  locked = page;
-  const known = locks();
-  if (!known) {
-    beat();
-    beating ??= setInterval(beat, BEAT_MS);
-    return;
-  }
-  try {
-    void known.request(LOCK_PREFIX + page, () => new Promise<void>(() => {})).catch(() => {});
-  } catch {
-    // The lock could not be asked for: other pages read it as free.
-  }
-}
 
 function parse(key: string, raw: string | null): Entry | null {
   if (!raw || !key.startsWith(PREFIX)) return null;
@@ -185,13 +88,7 @@ const remove = (storage: Storage, key: string) => {
 /** Entries that cannot be read or are older than 14 days go; then at most MAX_ENTRIES and MAX_TOTAL, the oldest first. */
 function trim(storage: Storage): void {
   const now = Date.now();
-  // Another page's heartbeat that stopped (it is gone, or beats again once back) says nothing: it goes.
-  const stopped: string[] = [];
-  for (let i = 0; i < storage.length; i += 1) {
-    const key = storage.key(i);
-    if (key?.startsWith(ALIVE_PREFIX) && key !== ALIVE_PREFIX + page && now - (Number(storage.getItem(key)) || 0) > KEPT_ALIVE_MS) stopped.push(key);
-  }
-  for (const key of stopped) remove(storage, key);
+  dropStoppedBeats(storage);
   const kept = entries(storage).filter(({ key, entry }) => {
     if (entry && now - entry.at <= KEPT_MAX_AGE_MS) return true;
     remove(storage, key);
@@ -216,7 +113,7 @@ function sweepOnce(storage: Storage): void {
 }
 
 /** `remote`: a thread's words kept while its draft is not kept there, beside (never over) its other words. `late`: a Send's record. */
-const keyOf = (threadId: string, slot: '' | ':remote' | ':late' = '') => `${PREFIX}${page}:${threadId}${slot}`;
+const keyOf = (threadId: string, slot: '' | ':remote' | ':late' = '') => `${PREFIX}${pageId()}:${threadId}${slot}`;
 
 /**
  * The newest words another page kept for the thread whose page is gone (null: none): its entry's key goes with it, for
@@ -250,20 +147,12 @@ async function goneEntries(threadId: string, slotOf: (entry: Entry) => boolean):
   if (!storage) return [];
   sweepOnce(storage);
   const theirs = entries(storage)
-    .flatMap(({ key, entry }) => (entry && entry.thread === threadId && entry.page !== page && slotOf(entry) ? [{ key, entry }] : []))
+    .flatMap(({ key, entry }) => (entry && entry.thread === threadId && entry.page !== pageId() && slotOf(entry) ? [{ key, entry }] : []))
     .sort((a, b) => b.entry.at - a.entry.at);
   if (theirs.length === 0) return [];
-  const open = new Set<string>();
-  const known = locks();
-  if (known) {
-    const held = await known.query().catch(() => null);
-    // The locks could not be read: no page is known gone, so none is taken.
-    if (!held) return [];
-    for (const lock of held.held ?? []) if (lock.name?.startsWith(LOCK_PREFIX)) open.add(lock.name.slice(LOCK_PREFIX.length));
-  } else {
-    // No Web Locks: a page whose heartbeat is fresh is open.
-    for (const { entry } of theirs) if (Date.now() - (Number(storage.getItem(ALIVE_PREFIX + entry.page)) || 0) <= KEPT_ALIVE_MS) open.add(entry.page);
-  }
+  // Not known which are open: none is taken.
+  const open = await openPages(theirs.map(({ entry }) => entry.page));
+  if (!open) return [];
   return theirs.filter(({ entry }) => !open.has(entry.page));
 }
 
@@ -293,12 +182,12 @@ export function keepWords(threadId: string, kept: KeptWords): void {
   const slot = kept.kind === 'remote' ? ':remote' : '';
   const long = kept.words.length > MAX_CHARS;
   if (kept.words.trim() === '' || kept.words.length > MAX_LONG) return forgetWords(threadId, slot);
-  holdPageLock();
+  holdPage('reply');
   sweepOnce(storage);
   try {
     const key = keyOf(threadId, slot);
     const from = takenFrom.get(key);
-    const entry: Entry = { ...kept, ...(long ? { words: '', long } : {}), ...(from ? { from } : {}), thread: threadId, page, at: Date.now() };
+    const entry: Entry = { ...kept, ...(long ? { words: '', long } : {}), ...(from ? { from } : {}), thread: threadId, page: pageId(), at: Date.now() };
     if (!long && parse(key, storage.getItem(key))?.long) dropLongWords(key);
     storage.setItem(key, JSON.stringify(entry));
     if (long) putLongWords(key, kept.words, () => remove(storage, key));
@@ -313,10 +202,10 @@ export function keepLate(threadId: string, words: string, send: object): void {
   const storage = store();
   if (!storage) return;
   if (words.length > MAX_CHARS) return forgetWords(threadId, ':late');
-  holdPageLock();
+  holdPage('reply');
   sweepOnce(storage);
   try {
-    const entry: Entry = { kind: 'late', words, base: null, send, thread: threadId, page, at: Date.now() };
+    const entry: Entry = { kind: 'late', words, base: null, send, thread: threadId, page: pageId(), at: Date.now() };
     storage.setItem(keyOf(threadId, ':late'), JSON.stringify(entry));
   } catch {
     // Full or blocked: the page still holds the record.
@@ -330,19 +219,12 @@ export function forgetWords(threadId: string, slot: '' | ':remote' | ':late' = '
   remove(storage, keyOf(threadId, slot));
   if (slot !== ':late') letKeptGo(threadId, slot === ':remote');
   // Nothing of this page's kept any more: its heartbeat stops (the next words kept start it again).
-  if (beating && !entries(storage).some(({ entry }) => entry?.page === page)) {
-    stopBeat(storage);
-    locked = null;
-  }
+  if (beatsFor('reply') && !entries(storage).some(({ entry }) => entry?.page === pageId())) letPage('reply');
 }
 
 /** DOM tests: a new page (another id, its lock not taken yet, no heartbeat, the sweep on load still to run). */
 export function newKeptPageForTests(): void {
-  if (beating) clearInterval(beating);
-  beating = null;
-  gone = false;
-  page = newPageId();
+  newPageForTests();
   takenFrom.clear();
-  locked = null;
   swept = false;
 }

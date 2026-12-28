@@ -177,7 +177,7 @@ describe("packedInboxApp packs fonts and pictures as files", () => {
     const bundle: Record<string, unknown> = {
       "index.html": asset(
         "index.html",
-        '<!doctype html><html><head><meta charset="UTF-8" /><meta name="viewport" content="width=device-width"><title>Inbox</title><script type="module" crossorigin src="/assets/index-AAAAAAAA.js"></script><link rel="stylesheet" crossorigin href="/assets/index-BBBBBBBB.css"></head><body><div id="root"></div></body></html>',
+        '<!doctype html><html><head><meta charset="UTF-8" /><meta name="viewport" content="width=device-width"><title>Inbox</title><script  src="/plannotator-themes.js"></script><script type="module" crossorigin src="/assets/index-AAAAAAAA.js"></script><link rel="stylesheet" crossorigin href="/assets/index-BBBBBBBB.css"></head><body><div id="root"></div></body></html>',
       ),
       "assets/index-AAAAAAAA.js": { type: "chunk", fileName: "assets/index-AAAAAAAA.js", code: 'export const mascot="/assets/tater-sidebar-2H6kayZj.webp";' },
       "assets/index-BBBBBBBB.css": asset(

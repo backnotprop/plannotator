@@ -75,3 +75,9 @@ describe("the cloud wake's words: whose they are", () => {
     expect(text.split(TELL)).toHaveLength(2);
   });
 });
+
+test("a cloud wake says above its words that a message waited for hours", () => {
+  const late = "This was written 43 hours ago.";
+  const text = inboxCloudWakeText({ name: "Cloud", thread: { id: "msg_t", subject: "S", url: "http://x" }, items: [{ id: "msg_a", at: "2026-12-23T06:07:19.000Z", body: "Merge it.", files: 0, late }], open: { questions: 0, actions: 0 } });
+  expect(text).toContain(`${late}\n\nMerge it.`);
+});

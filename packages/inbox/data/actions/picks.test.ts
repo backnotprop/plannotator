@@ -4,17 +4,24 @@
  * (longer on a linked machine), or staying closed after the Inbox refused the skip.
  */
 import { afterEach, expect, test } from 'bun:test';
-import { MutationObserver, QueryClient } from '@tanstack/react-query';
+import { MutationObserver, QueryClient, QueryObserver, skipToken } from '@tanstack/react-query';
 import type { InboxQuestion } from '@plannotator/core/inbox-types';
 import type { QuestionAnswer } from '@plannotator/core/question-block';
 import { inboxKeys } from '../keys';
 import type { HeldThread } from '../apply/record';
 import { InboxHeldError } from '../../api';
+import { hearMachines, resetMachineStates } from '../machineStates';
+import { noteWrite } from '../heard';
+import { putThread, resetThreadReadsForTests } from '../queries/thread';
+import { rememberMachine, resetMachineRoutes } from '../../inboxUrl';
 import { drawCardPress, keepSavedQuestions, pickSaveOptions } from './picks';
 
 const realFetch = globalThis.fetch;
 afterEach(() => {
   globalThis.fetch = realFetch;
+  resetMachineStates();
+  resetMachineRoutes();
+  resetThreadReadsForTests();
 });
 
 const T = 'msg_01M7SKIPSKIPSKIPSKIPSKIPSK';
@@ -116,4 +123,32 @@ test('a skip held for an offline linked machine stays closed (no flip back to th
   drawCardPress(client, { messageId: T, key: 'q1', answer: skip, card: 'skip' });
   await new MutationObserver(client, options).mutate({ messageId: T, key: 'q1', revision: 0, answer: skip, card: 'skip' }).catch(() => {});
   expect(drawn(client)).toMatchObject({ state: 'sent', sent_reply_id: null, answer: { skipped: true } });
+});
+
+test('a linked computer back from an older backup: a pick it lost is gone with the next read, one still on its way to it stays', async () => {
+  const MAC = 'ibx_01HZZZZZZZZZZZZZZZZZZZZZZZ';
+  const afterBackup = async (onItsWay: (client: QueryClient) => unknown) => {
+    resetMachineStates();
+    rememberMachine([T], MAC);
+    const client = held();
+    const before = client.getQueryData<HeldThread>(inboxKeys.thread(T))!;
+    const leave = new QueryObserver(client, { queryKey: inboxKeys.thread(T), queryFn: skipToken }).subscribe(() => {});
+    const said = (state: string) => hearMachines(client, [{ id: MAC, self: false, state }] as never);
+    said('online');
+    keepSavedQuestions(client, T, [{ ...open, state: 'picked', revision: 3, answer: { ...skip, skipped: undefined, selected: ['Yes'] } } as InboxQuestion]);
+    void onItsWay(client);
+    await Promise.resolve();
+    said('offline');
+    said('online');
+    putThread(client, T, { serverSession: 's', cursor: 1, thread: before.thread });
+    leave();
+    return drawn(client).revision;
+  };
+  globalThis.fetch = (() => new Promise(() => {})) as unknown as typeof fetch;
+  const write = (state: 'queued' | 'delivered') => noteWrite({ key: 'k', state, thread: T, route: `messages/${T}/picks` });
+  expect(await afterBackup(() => {})).toBe(0);
+  expect(await afterBackup((client) => new MutationObserver(client, pickSaveOptions(client)).mutate({ messageId: T, key: 'q1', revision: 3, answer: skip }))).toBe(3);
+  expect(await afterBackup((client) => drawCardPress(client, { messageId: T, key: 'q1', answer: skip, card: 'skip' }))).toBe(3);
+  expect(await afterBackup(() => write('queued'))).toBe(3);
+  expect(await afterBackup(() => (write('queued'), write('delivered')))).toBe(0);
 });

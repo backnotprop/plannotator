@@ -10,7 +10,8 @@
  * the row menu, a phone's swipe, the keys and a settle's slide find them there. The rows drawn are told to the list
  * (`onDrawn`): Select all picks those, never a folded agent's or the rows behind "N more".
  */
-import { useCallback, useId, useLayoutEffect, useMemo, useRef, useState, type MouseEvent as ReactMouseEvent, type ReactNode } from 'react';
+import { useCallback, useContext, useId, useLayoutEffect, useMemo, useRef, useState, type MouseEvent as ReactMouseEvent, type ReactNode } from 'react';
+import { ListWindowContext } from '../listWindow/listWindow';
 import type { InboxListGroupId, InboxListRow, InboxListSection } from '@plannotator/core/inbox-types';
 import { formatCount } from '../format';
 import type { AgentMarkPicks } from '../agents/AgentMark';
@@ -25,6 +26,8 @@ import { agentsLayout, rowWaits, type AgentBlock, type AgentPlaces, type AgentRo
 import { ENDED_BAND, NONE_BAND, agentFoldKey, foldHash, useAgentFolds } from './folds';
 import { AgentHead, agentMarks } from './AgentHead';
 import { LineAgent } from './LineRow';
+
+const rowIdOf = ({ row }: AgentRow): string => row.thread_id;
 
 /** How many of an open agent's threads show before "N more". */
 export const AGENT_ROWS_SHOWN = 5;
@@ -98,6 +101,7 @@ export function AgentsList({ sections, sort, machines = NO_MACHINES, selectedThr
   const endedOpen = folds.open(ENDED_BAND, true);
   const noneOpen = folds.open(NONE_BAND, false);
 
+  const drawRows = useContext(ListWindowContext);
   // Show: the agents (and bands) its rows land under open, and "N more" opens where a row lands past it.
   const seen = useRef<{ layout: AgentsLayout | null; shows: number; before: Map<string, string> | null; epoch: number }>({ layout: null, shows, before: null, epoch: 0 });
   useLayoutEffect(() => {
@@ -213,7 +217,7 @@ export function AgentsList({ sections, sort, machines = NO_MACHINES, selectedThr
           phone={phone}
           onToggle={onToggle}
         />
-        {shown.length > 0 && <LineAgent.Provider value={agent.sessions}>{shown.map((r) => renderRow(r.row, r.drawn))}</LineAgent.Provider>}
+        {shown.length > 0 && <LineAgent.Provider value={agent.sessions}>{drawRows(`agent:${agent.key}`, shown, rowIdOf, (r) => renderRow(r.row, r.drawn))}</LineAgent.Provider>}
         {hidden > 0 && (
           <button type="button" className="ib-agmore" data-agent-more="" onClick={(event) => onMore(agent.key, event)}>
             {formatCount(hidden)} more
@@ -239,7 +243,7 @@ export function AgentsList({ sections, sort, machines = NO_MACHINES, selectedThr
           <GroupBand open={noneOpen} onToggle={() => folds.toggle(NONE_BAND, false)}>
             No agent <span className="ib-n">{formatCount(layout.none.length)}</span>
           </GroupBand>
-          {noneOpen && layout.none.map((r) => renderRow(r.row, r.drawn))}
+          {noneOpen && drawRows('agents-none', layout.none, rowIdOf, (r) => renderRow(r.row, r.drawn))}
         </div>
       )}
     </>

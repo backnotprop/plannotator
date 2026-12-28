@@ -125,15 +125,15 @@ test.skipIf(!hasDom)('the foot is Reply alone, on a computer and a phone; a phon
   expect($('.ib-rbox')).not.toBeNull();
 });
 
-test.skipIf(!hasDom)('by keyboard: Tab reaches the face after Reply; Enter puts focus on 👍; Enter reacts and focus is back on the face; again takes it back', async () => {
+test.skipIf(!hasDom)('by keyboard: Tab reaches the face, then Reply; Enter puts focus on 👍; Enter reacts and focus is back on the face; again takes it back', async () => {
   await render(false);
   const f = face();
   expect(f.getAttribute('aria-label')).toBe('React');
   expect(f.hasAttribute('aria-hidden')).toBe(false);
   expect(f.tabIndex).toBe(0);
-  // Tab order in the head: Reply, then the face, then ⋯.
+  // Tab order in the head: the face, Reply, ⋯.
   const head = [...f.closest('.ib-fl-tm')!.querySelectorAll('button')].filter((b) => b.tabIndex >= 0).map((b) => b.getAttribute('aria-label') ?? b.getAttribute('data-message-more'));
-  expect(head.slice(0, 2)).toEqual(['Reply', 'React']);
+  expect(head.slice(0, 2)).toEqual(['React', 'Reply']);
   expect(f.getAttribute('aria-expanded')).toBe('false');
 
   await act(async () => f.click());

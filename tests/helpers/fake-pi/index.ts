@@ -13,6 +13,7 @@
 import { spawnSync } from "node:child_process";
 import { chmodSync, existsSync, mkdirSync, readdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { join, resolve } from "node:path";
+import { writeWhole } from "../write-whole";
 
 const SCRIPT = resolve(__dirname, "fake-pi.cjs");
 
@@ -228,7 +229,7 @@ export function installFakePi(input: { bin: string; state: string; home: string;
     state,
     shell,
     configure(patch) {
-      writeFileSync(join(state, "config.json"), JSON.stringify({ ...readConfig(), ...patch }));
+      writeWhole(join(state, "config.json"), JSON.stringify({ ...readConfig(), ...patch }));
       if (patch.version !== undefined) {
         rmSync(pi, { force: true });
         install();

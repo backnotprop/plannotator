@@ -13,7 +13,8 @@
  */
 
 import { isInboxPermissionSession } from "@plannotator/core/inbox-permission";
-import type { InboxCoordinator, InboxCoordinatorThread } from "@plannotator/shared/inbox/coordinator-types";
+import { coordinatorHolds } from "@plannotator/shared/inbox/coordinator-holds";
+import type { InboxCoordinator } from "@plannotator/shared/inbox/coordinator-types";
 import { isInboxId, type InboxDecision } from "@plannotator/core/inbox-types";
 import { FAR_READ_MAX_BYTES, readCapped } from "./inbox-far-read-cap";
 import { MACHINE_WINDOW_HEADER } from "./inbox-outbox";
@@ -32,6 +33,8 @@ export interface DecisionsPeer {
   id: string;
   state: string;
   list: { marks: readonly string[] } | null;
+  /** The threads a held Archive or Mark read closes there: their decisions wait no more (inbox-held-marks.ts). */
+  heldClosed?(): ReadonlySet<string>;
   request(route: string, search: string, init: { method: "GET"; headers: Record<string, string>; timeoutMs?: number; signal?: AbortSignal }): Promise<Response>;
 }
 
@@ -88,18 +91,7 @@ export function mergeDecisions(own: readonly InboxDecision[], far: readonly (rea
  * prompts always need the person. One the coordinator asks in its own words (`as`) is that question's card. The store already omitted answered, replaced and closed cards.
  */
 export function personDecisions(decisions: readonly InboxDecision[], coordinators: readonly InboxCoordinator[]): InboxDecision[] {
-  const held = new Map<string, InboxCoordinatorThread>();
-  for (const c of coordinators) {
-    if (c.ended_at) continue;
-    for (const entry of c.managed) {
-      // A worker stays in the coordinator's panel until released. A newer adoption wins over an old Done.
-      if (!entry.released_at && (!entry.done_at || !held.has(entry.thread_id))) held.set(entry.thread_id, entry);
-    }
-  }
-  const passed = new Set<string>();
-  for (const entry of held.values()) {
-    if (Array.isArray(entry.passed_up)) for (const item of entry.passed_up) if (item?.kind === "question" && !item.as) passed.add(item.id);
-  }
+  const { held, passed } = coordinatorHolds(coordinators);
   return decisions.filter((d) => !held.has(d.thread.id) || passed.has(d.id) || isInboxPermissionSession(d.session.session));
 }
 
@@ -127,10 +119,10 @@ function farSnoozedOf(body: unknown): Set<string> {
 export function createFarDecisions(peers: () => Iterable<DecisionsPeer>, waitMs = FAR_DECISIONS_WAIT_MS, workersOf: (machine: string) => readonly string[] = () => []) {
   const kept = new Map<string, FarKept>();
   /** One read in flight per computer and workers asked, shared by every window's read meanwhile. */
-  const inFlight = new Map<string, Promise<void>>();
+  const inFlight = new Map<string, Promise<boolean>>();
   /** The workers last asked of each computer: an answer for an older set never replaces a newer one's. */
   const latest = new Map<string, string>();
-  const refresh = (peer: DecisionsPeer, workers: readonly string[], key: string): Promise<void> => {
+  const refresh = (peer: DecisionsPeer, workers: readonly string[], key: string): Promise<boolean> => {
     const flight = `${peer.id}\n${key}`;
     const running = inFlight.get(flight);
     if (running) return running;
@@ -141,15 +133,17 @@ export function createFarDecisions(peers: () => Iterable<DecisionsPeer>, waitMs 
         const response = await peer.request("decisions", search, { method: "GET", headers, timeoutMs: waitMs, signal: AbortSignal.timeout(waitMs) });
         if (response.status === 404) {
           kept.delete(peer.id);
-          return;
+          return true;
         }
-        if (!response.ok) return;
+        if (!response.ok) return false;
         const text = await readCapped(response, FAR_READ_MAX_BYTES);
-        if (text === null) return;
+        if (text === null) return false;
         const body = JSON.parse(text);
-        if (latest.get(peer.id) !== key) return;
+        if (latest.get(peer.id) !== key) return false;
         kept.set(peer.id, { key, decisions: farDecisionsOf(peer.id, body), snoozed: farSnoozedOf(body) });
+        return true;
       } catch {
+        return false;
       } finally {
         inFlight.delete(flight);
       }
@@ -157,7 +151,8 @@ export function createFarDecisions(peers: () => Iterable<DecisionsPeer>, waitMs 
     inFlight.set(flight, read);
     return read;
   };
-  const readAll = async (asked: ReadonlySet<string>, fresh = false): Promise<{ lists: MergedDecision[][]; snoozed: string[] }> => {
+  const readAll = async (asked: ReadonlySet<string>, fresh = false): Promise<{ lists: MergedDecision[][]; snoozed: string[]; behind: boolean }> => {
+    let behind = false;
     const list = [...peers()].filter((peer) => peer.list?.marks.includes(DECISIONS_MARK));
     const known = new Set(list.map((peer) => peer.id));
     for (const id of kept.keys()) if (!known.has(id)) kept.delete(id);
@@ -172,7 +167,7 @@ export function createFarDecisions(peers: () => Iterable<DecisionsPeer>, waitMs 
         // so theirs goes after that one. Other reads wait only for a new set of workers.
         const out = fresh ? inFlight.get(`${peer.id}\n${key}`) : undefined;
         const read = out ? out.then(() => refresh(peer, workers, key)) : refresh(peer, workers, key);
-        if (fresh || kept.get(peer.id)?.key !== key) await Promise.race([read, new Promise((done) => setTimeout(done, waitMs))]);
+        if ((fresh || kept.get(peer.id)?.key !== key) && !(await Promise.race([read, new Promise<false>((done) => setTimeout(() => done(false), waitMs))]))) behind = true;
       }),
     );
     const snoozed: string[] = [];
@@ -180,9 +175,11 @@ export function createFarDecisions(peers: () => Iterable<DecisionsPeer>, waitMs 
       const last = kept.get(peer.id);
       if (!last) return [];
       for (const id of last.snoozed) if (asked.has(id)) snoozed.push(id);
-      return last.snoozed.size ? last.decisions.filter((d) => !last.snoozed.has(d.thread.id) || asked.has(d.thread.id)) : last.decisions;
+      const closed = peer.heldClosed?.();
+      const open = closed?.size ? last.decisions.filter((d) => !closed.has(d.thread.id)) : last.decisions;
+      return last.snoozed.size ? open.filter((d) => !last.snoozed.has(d.thread.id) || asked.has(d.thread.id)) : open;
     });
-    return { lists, snoozed };
+    return { lists, snoozed, behind };
   };
   return {
     /**
@@ -196,8 +193,9 @@ export function createFarDecisions(peers: () => Iterable<DecisionsPeer>, waitMs 
     /**
      * The same, with the decisions of the far workers this read asks for (`worker=`, the window's expanded workers)
      * though snoozed there, and which of them those are (`snoozed_workers`): the person's snooze there stays.
+     * `behind`: a computer that is online did not answer in time, so what it last gave stands and the window asks again.
      */
-    readWorkers(asked: ReadonlySet<string>, fresh = false): Promise<{ lists: MergedDecision[][]; snoozed: string[] }> {
+    readWorkers(asked: ReadonlySet<string>, fresh = false): Promise<{ lists: MergedDecision[][]; snoozed: string[]; behind: boolean }> {
       return readAll(asked, fresh);
     },
   };

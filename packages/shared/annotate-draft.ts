@@ -559,6 +559,9 @@ export function createAnnotateDraftSession(options: AnnotateDraftSessionOptions)
       return { status: 200, body: { ok: true } };
     },
 
+    /** The keys this session's draft is saved under (draft.ts `draftKeyOf`). */
+    identity: { patchKey: keys.patchKey, targetKey: keys.targetKey },
+
     state(): ReviewDraftState {
       return reviewDraftState(keys);
     },

@@ -157,6 +157,7 @@ test('a caption brings its picture up in the same frame; the pick and the note s
     await page.keyboard.press('Escape');
     await expect(lightbox).toHaveCount(0);
     await large.click();
+    await lightbox.locator('[data-lightbox-more] > button').click();
     await lightbox.locator('[data-lightbox-open-viewer]').click();
     await expect(lightbox).toHaveCount(0);
     await expect(page.locator('[data-attachment-pane].ib-full')).toBeVisible();

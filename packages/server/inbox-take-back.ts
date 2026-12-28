@@ -49,8 +49,11 @@ const filesOf = (taken: string, uploads: readonly InboxUpload[], kept: InboxRepl
 
 export function createInboxTakeBack(options: {
   store: InboxStore;
-  /** What has to be given up elsewhere before this reply is (a coordinator's answers on a linked computer). */
-  first?: (message: InboxMessage) => Promise<void>;
+  /**
+   * What has to be given up elsewhere before this reply is (a coordinator's answers on a linked computer, the reply
+   * itself where its agent runs). Its answer undoes that, for a take-back refused here after all.
+   */
+  first?: (message: InboxMessage) => Promise<() => void>;
   serverSession: string;
   readBody: (req: Request) => Promise<Record<string, unknown>>;
   json: (body: unknown, status?: number) => Response;
@@ -125,12 +128,18 @@ export function createInboxTakeBack(options: {
       const body = await options.readBody(req);
       if (checkServerSession(body, options.serverSession) === "mismatch") return json(serverSessionMismatchBody(INBOX_SERVER_SESSION_MISMATCH_ERROR), 409);
       const asked = store.message(match[1]!);
-      if (asked) await options.first?.(asked);
+      const undo = asked ? await options.first?.(asked) : undefined;
       const before = store.message(match[1]!);
       const already = before?.taken_back_at;
       const actions = !!before && !already && sentActions(before);
       const answerFiles = before && !already ? answerFilesOf(before) : new Set<string>();
-      const message = store.takeBack(match[1]!);
+      let message: InboxMessage;
+      try {
+        message = store.takeBack(match[1]!);
+      } catch (error) {
+        undo?.();
+        throw error;
+      }
       if (already) return json({ message, draft: null, compose: null });
       const uploads = await uploadsOf(message, answerFiles);
       const lone = message.id === message.thread_id;

@@ -187,7 +187,7 @@ test.skipIf(!hasDom)('a computer: each agent row has Remove between its name and
   expect(removes()).toEqual([{ path: `/api/inbox/threads/${M1}/remove-agent`, body: { session: 'ses_pi' } }]);
   // The toast: "Removed Pi", "Removed" on a phone, with Undo.
   expect(toasts).toHaveLength(1);
-  expect(toasts[0]).toMatchObject({ lead: 'Removed Pi', phoneLead: 'Removed' });
+  expect(toasts[0]).toMatchObject({ lead: 'Removed', name: 'Pi' });
   expect(typeof toasts[0]!.onUndo).toBe('function');
   // A one-agent thread again: no chip, the line in the thread, and the reply goes to Claude Code though Pi wrote last.
   expect(chip(el)).toBeNull();
@@ -255,7 +255,7 @@ test.skipIf(!hasDom)('a phone: a row slides left over Remove; past a third it re
   await swipe(-140);
   await settle();
   expect(removes()).toEqual([{ path: `/api/inbox/threads/${M1}/remove-agent`, body: { session: 'ses_pi' } }]);
-  expect(toasts[0]).toMatchObject({ lead: 'Removed Pi', phoneLead: 'Removed' });
+  expect(toasts[0]).toMatchObject({ lead: 'Removed', name: 'Pi' });
 });
 
 test('the list: Remove only on the thread\'s own agents, never with one agent left, nor where the thread\'s machine does not take it', () => {

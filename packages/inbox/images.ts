@@ -20,7 +20,7 @@ import { isInboxCloudAuthor } from '@plannotator/core/inbox-cloud';
 import { inboxInlineMediaKind } from '@plannotator/core/inbox-inline-media';
 import { isInboxAssistantRelay, type InboxMessage } from '@plannotator/core/inbox-types';
 import { hasMachineMark, inboxUrl, machineOf } from './inboxUrl';
-import { commentPictureUrl } from './commentPictureFiles';
+import { answerPictureUrl } from './commentPictureFiles';
 import type { ImageSrcResolver } from '@plannotator/ui/configure';
 import type { ImageResolution } from '@plannotator/ui/components/ImageResolverContext';
 import { tourAssetUrl, tourMarkupUrl } from './tour/assets';
@@ -121,7 +121,7 @@ export const inboxImageSrcResolver: ImageSrcResolver = (path, base) => {
   // Inbox's data dir, shown back by its file name only.
   const markup = inboxMarkupUrl(path);
   if (markup) return markup;
-  const picture = commentPictureUrl(path);
+  const picture = answerPictureUrl(path);
   if (picture) return picture;
   // A drawing the person made in the tour (kept in memory only): never for a real message's body, and only while the tour holds it.
   if (path.startsWith(TOUR_MARKUP_BASE) && !base?.startsWith(MESSAGE_BASE_PREFIX)) {
@@ -308,14 +308,18 @@ function pictureKey(img: HTMLImageElement): string {
  * one that is cut: a real button after the picture (keyboard reachable, named "Show all of <alt>"), apart from
  * the picture itself, whose click still opens the viewer. `open` holds the pictures the person opened (by
  * `pictureKey`): they stay whole, with "Show less". Safe to call again at any time (a render, a load, a resize).
+ * A comment row's small picture (parts/SentFeedback) is never cut, so it has no "Show all".
  */
 export function syncMessageImages(body: HTMLElement, recordedOf: (img: HTMLImageElement) => { width?: number; height?: number } | null, open: ReadonlySet<string>): void {
   const kept = new Set<Element>();
   const view = body.ownerDocument.defaultView;
   for (const img of body.querySelectorAll<HTMLImageElement>('img')) {
     if (img.hasAttribute('data-question-picture') || img.hidden) continue;
-    const box = fitMessageImageElement(img, recordedOf(img));
-    if (!box || !isLongMessageImage(box)) continue;
+    const recorded = recordedOf(img);
+    // Its box waits for the load, so its message is never put away (thread/putAway.ts).
+    img.toggleAttribute('data-ib-unsized', !(recorded?.width && recorded.height));
+    const box = fitMessageImageElement(img, recorded);
+    if (!box || !isLongMessageImage(box) || img.closest('[data-sent-pictures]')) continue;
     const isOpen = open.has(pictureKey(img));
     // The cap the CSS drew with (`max-height`, in px once computed); the window's height where there is no layout.
     const drawnCap = isOpen || !view ? NaN : parseFloat(view.getComputedStyle(img).maxHeight);

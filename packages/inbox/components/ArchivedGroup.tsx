@@ -6,7 +6,8 @@
  * action, in its menu, and as a swipe to the left on a phone. It follows the project the list shows and the list's
  * filters.
  */
-import { createContext, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode, type RefObject } from 'react';
+import { createContext, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode, type RefObject } from 'react';
+import { ListWindowContext } from '../listWindow/listWindow';
 import type { InboxListGroupId, InboxListRow } from '@plannotator/core/inbox-types';
 import type { ArchivedGroupHost } from '../data/actions/archivedGroup';
 import { ARCHIVED_MOST, ARCHIVED_STEP, useArchivedPage } from '../data/queries/archived';
@@ -14,6 +15,8 @@ import { errorText, INBOX_UNREACHABLE } from '../toastError';
 import { GroupBand } from './GroupBand';
 import { SwipeToUnarchive } from './SwipeToUnarchive';
 import { rowElement, useSayListRows, type ListRowsGroup } from '../listRows';
+
+const rowIdOf = (row: InboxListRow): string => row.thread_id;
 
 const NONE: readonly InboxListRow[] = [];
 const AT = 'archived';
@@ -77,6 +80,7 @@ export function ArchivedGroup(props: GroupProps) {
 
 /** The open group's rows and lines; it is not drawn while the group is closed, so nothing is read or held then. */
 function ArchivedRows({ host, renderRow, onRows, phone, onSearch, groupRef, focusedRow }: GroupProps & { groupRef: RefObject<HTMLDivElement | null>; focusedRow: RefObject<string | null> }) {
+  const drawRows = useContext(ListWindowContext);
   const [count, setCount] = useState(ARCHIVED_STEP);
   // The list's filters dropped a row: the group reads up to its most at once, so the rows it shows are still 20.
   const [wide, setWide] = useState(false);
@@ -119,7 +123,7 @@ function ArchivedRows({ host, renderRow, onRows, phone, onSearch, groupRef, focu
   }, [shown, focusedRow, groupRef]);
   return (
     <>
-      {shown.map((row) =>
+      {drawRows('archived', shown, rowIdOf, (row) =>
         phone ? (
           <SwipeToUnarchive key={row.thread_id} row={row} onUnarchive={host.unarchive}>
             {renderRow(row, 'archived')}

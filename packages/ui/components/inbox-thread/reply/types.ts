@@ -867,6 +867,8 @@ export interface ReplyBoxWords {
   recipientHandOffThread: string;
   /** The one quiet line the ended rows fold behind ("12 ended"). */
   recipientEndedFold: (count: number) => string;
+  /** The list's line while the reply goes to an agent whose session has ended: it can be sent, and waits for it. */
+  recipientHeld: (name: string) => string;
   /** A row's ⋯ (with `rename`): its accessible name, and its menu's one item. */
   recipientOptions: (name: string) => string;
   recipientRename: string;

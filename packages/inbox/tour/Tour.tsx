@@ -42,7 +42,7 @@ import { tourFileSource } from './fileSource';
 import { TourSettings, type TourSettingsHandle } from './TourSettings';
 import { sentAnswersOf } from '../sentReply';
 import { threadChipName } from '../threadChip';
-import { markInboxPage } from '../pageMarks';
+import { markInboxPage } from '../pageMarks'; import { toastFloor } from '../toastFloor';
 import {
   TOUR_FILM_REPLY_ID,
   TOUR_FILM_THREAD,
@@ -1344,8 +1344,8 @@ function TourThreadPane({
               const found = m.questions?.find((x) => x.key === key);
               if (!found?.answer) return null;
               if (found.state === 'sent') return `Sent ${tourTime((warm ? thread.warmup_reply_time : thread.reply_time) ?? '12:17')}`;
-              if (found.answer.skipped) return 'Skipped · in your draft';
-              return tourPickOf(found.answer) ? 'Picked · in your draft' : 'Note · in your draft';
+              if (found.answer.skipped) return 'Skipped';
+              return tourPickOf(found.answer) ? 'Picked' : 'Note';
             };
             const sentAnswers = view.reply && isA ? sentAnswersOf(m, wires, (a) => messageName(views.find((v) => v.wire.id === a.id)?.fixture?.time ?? '12:03')) : undefined;
             const messageComments = state.comments.filter((r) => r.message_id === m.id && r.message).map((r) => annotationOf(r) as Annotation);
@@ -1493,7 +1493,7 @@ function TourThreadPane({
           })}
         </div>
       )}
-      <div className="ib-pfoot" hidden={state.artifactsOpen}>
+      <div ref={toastFloor} className="ib-pfoot" hidden={state.artifactsOpen}>
         {foot}
       </div>
     </section>

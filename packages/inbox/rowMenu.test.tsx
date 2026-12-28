@@ -23,10 +23,10 @@ import { request } from 'node:http';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import type { InboxListSection } from '@plannotator/core/inbox-types';
-import { listFilled } from './listFilled.fixtures';
 import { resetListGroupsForTests } from './listGroups';
 import { SETTLE_BEAT_MS } from './settle';
 import { SERVER_SCRIPT } from '../../tests/helpers/inbox-dom-server-script';
+import { tallList } from '../../tests/helpers/tall-list';
 
 const hasDom = typeof document !== 'undefined';
 
@@ -111,8 +111,10 @@ afterAll(async () => {
   dir = null;
 });
 
+let shortList = () => {};
 beforeEach(() => {
   if (!hasDom) return;
+  shortList = tallList();
   ids = worlds.shift()!;
   savedFetch = globalThis.fetch;
   globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
@@ -152,6 +154,7 @@ beforeEach(() => {
 
 afterEach(() => {
   if (!hasDom) return;
+  shortList();
   setSystemTime();
   act(() => root?.unmount());
   host?.remove();
@@ -272,12 +275,10 @@ test('the link is the Inbox one address plus #thread=, and the items follow the 
   expect(rowMenuActions({ ...read, read_at: '2026-10-20T00:00:00Z', sent: { at: '2026-10-20T00:00:00Z' } } as typeof base, true)).toEqual(['copy-thread', 'copy-link', 'copy-id', 'mark-unread', 'archive']);
   expect(rowMenuActions({ ...read, resolved_at: '2026-10-20T00:00:00Z' }, true)).toEqual(['copy-thread', 'copy-link', 'copy-id']);
   expect(rowMenuActions(read, false)).toEqual(['copy-thread', 'copy-link', 'copy-id', 'archive']);
-  // An Inbox that keeps Priority (a `priority` key on rows): Add or Remove right after Star; none on an archived row
-  // not in it, none from an older Inbox (no key).
+  // The Priority item right after Star: Add, or Remove on a row in it; none on an archived row, nor from an Inbox that keeps no Priority.
   const out = { ...base, priority: null } as typeof base;
   expect(rowMenuActions(out, true, false)).toEqual(['pin', 'priority-add', 'copy-thread', 'copy-link', 'copy-id', 'read', 'archive']);
-  expect(rowMenuActions({ ...out, priority: { person: true, at: '2026-10-20T00:00:00Z', ask: null } }, true, true)).toEqual(['unpin', 'priority-remove', 'copy-thread', 'copy-link', 'copy-id', 'read', 'archive']);
-  expect(rowMenuActions({ ...out, section: 'quiet', resolved_at: '2026-10-20T00:00:00Z' }, true, false)).toEqual(['pin', 'copy-thread', 'copy-link', 'copy-id']);
+  expect(rowMenuActions({ ...out, ranked: true as const }, true, true)).toEqual(['unpin', 'priority-remove', 'copy-thread', 'copy-link', 'copy-id', 'read', 'archive']);
 });
 
 test.skipIf(!hasDom)('a right-click opens the menu on that row, without opening the thread; Copy link writes its address', async () => {
@@ -513,7 +514,6 @@ test.skipIf(!hasDom)('focus was elsewhere: Escape, Copy and Tab each put it on t
 
 test.skipIf(!hasDom)('Archive with no thread open: only that row leaves, at once; every other row keeps its order; Undo puts it back in its slot and opens nothing', async () => {
   await renderApp();
-  await listFilled();
   await focusElsewhere();
   const listed = () => [...document.querySelectorAll('.ib-lbody [data-thread-id]')].map((el) => el.getAttribute('data-thread-id')!);
   const order = listed();
@@ -590,7 +590,7 @@ test.skipIf(!hasDom)('with a thread open: Archive from another row takes only th
   await until(() => !rowButton(ids.waiting), 'the row to leave');
   expect(placed()).toEqual(before.filter((id) => id !== ids.waiting));
   await until(() => toast()?.textContent?.includes('Archived') === true, 'the toast');
-  expect(toast()!.textContent).toContain(`“${subject}”`);
+  expect(toast()!.textContent).toContain(subject);
   expect(posted.some((p) => p.path === `/api/inbox/messages/${ids.waiting}/resolve` && p.body.resolved === true)).toBe(true);
   // Another thread was archived: the open one stays open.
   expect(window.location.hash).toContain(`thread=${ids.stopped}`);

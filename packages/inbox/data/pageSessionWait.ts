@@ -4,10 +4,16 @@
  * without it is an agent's. Null: no list read to wait for (a part drawn without App).
  */
 let firstRead: Promise<unknown> | null = null;
+let started: () => void = () => {};
+const reading = new Promise<void>((done) => (started = done));
 
 export function waitPageSessionOn(read: Promise<unknown>): void {
   firstRead = read.catch(() => {});
+  started();
 }
+
+/** Once the first list read ended, also when it has not started yet. */
+export const pageSessionKnown = (): Promise<unknown> => reading.then(() => firstRead);
 
 export const pageSessionRead = (): Promise<unknown> | null => firstRead;
 

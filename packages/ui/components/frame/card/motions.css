@@ -22,7 +22,7 @@
   --frame-card-arrive-fade-duration: 200ms;
   --frame-card-arrive-fade-delay: 60ms;
   --frame-card-arrive-tint-duration: 1600ms;
-  --frame-card-arrive-tint: color-mix(in oklch, var(--primary) 18%, transparent);
+  --frame-card-arrive-tint: color-mix(in oklab, var(--primary) 18%, transparent);
   --frame-card-settle-duration: 320ms;
   --frame-card-settle-offset: -4px;
   --frame-card-open-duration: 280ms;

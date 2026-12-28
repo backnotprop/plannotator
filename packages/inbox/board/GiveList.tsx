@@ -179,7 +179,7 @@ function OpenGiveList({ open, words, from, project, places, machines: all, sessi
 
 const listed = (parts: readonly string[]) => (parts.length < 2 ? parts.join('') : `${parts.slice(0, -1).join(', ')} and ${parts.at(-1)}`);
 
-/** What the agent gets, in a line that opens to the message as it will be sent. */
+/** What the agent gets, in a line that opens to the message; which agent had the card before is not in it, as no agent is picked yet. */
 function MessageFoot({ words }: { words: GivenWords }) {
   const [opened, setOpened] = useState(false);
   const refs = inboxCardRefsOf(words);

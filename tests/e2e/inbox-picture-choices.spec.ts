@@ -166,8 +166,10 @@ test('desktop: tiles pick, zoom is separate, the contract lines show, and the ag
   // Zoom opens the lightbox over the choices and does not pick; Open in viewer is one step away.
   await tiles.nth(0).locator('[data-question-zoom]').click();
   await expect(page.locator('[data-image-lightbox]')).toHaveAttribute('aria-label', /, image 1 of 2$/);
+  await page.locator('[data-lightbox-more] > button').click();
   await expect(page.locator('[data-lightbox-open-viewer]')).toBeVisible();
   await shot(page, 'desktop-zoom');
+  await page.keyboard.press('Escape');
   await page.keyboard.press('Escape');
   await expect(page.locator('[data-image-lightbox]')).toHaveCount(0);
   await page.goto(`${world.url}#thread=${threadId}`);

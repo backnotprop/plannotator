@@ -22,7 +22,7 @@ import {
   type InboxDeliverNowBy,
   inboxEngineTooOldForSendNow,
   inboxLoadedPredatesSendNow,
-  isInboxT3WaitReason,
+  inboxT3WaitOf,
   type InboxDeliveryReason,
   type InboxDeliveryState,
   type InboxReloadRuntime,
@@ -57,15 +57,17 @@ export interface RecipientConnection {
    * Absent from an older Inbox and when none.
    */
   uncertain?: string[];
+  /** Items Claude Code took for this session and never ran: not delivered, with Try again. Absent: none. */
+  no_turn?: string[];
   handed?: string[];
   polls?: boolean;
   /** An agy CLI conversation not handed over yet: the command its agent runs once. The line says so, with Copy. Absent: none. */
   link_command?: string;
 }
 
-/** Whether an item may not have reached the session it was handed to (`connection.uncertain`). */
-export function uncertainItem(connection: RecipientConnection | null | undefined, itemId: string): boolean {
-  return connection?.uncertain?.includes(itemId) === true;
+/** Whether an item may not have reached the session it was handed to (`connection.uncertain`), or was taken out of T3's queue. */
+export function uncertainItem(connection: RecipientConnection | null | undefined, itemId: string, item?: { t3_removed?: unknown }): boolean {
+  return connection?.uncertain?.includes(itemId) === true || item?.t3_removed === true;
 }
 
 export function handedItem(connection: RecipientConnection | null | undefined, itemId: string): boolean {
@@ -85,6 +87,7 @@ export function waitInputs(
     deliver_now_at?: string | null;
     into_turn?: boolean | null;
     t3_wait?: unknown;
+    t3_queued?: unknown;
     delivery?: unknown;
     taken_back_at?: string | null;
   },
@@ -97,7 +100,7 @@ export function waitInputs(
     nowBy: item.deliver_now_by ?? null,
     nowAt: item.deliver_now_at ?? null,
     intoTurn: item.into_turn ?? null,
-    waitsOnT3: !item.delivery && !item.taken_back_at && isInboxT3WaitReason(item.t3_wait),
+    waitsOnT3: !item.delivery && !item.taken_back_at && inboxT3WaitOf(item) !== null,
   };
 }
 
@@ -180,6 +183,8 @@ export interface DeliveryLine {
   ended?: boolean;
   /** Its session's connection took it and stopped while delivering it: that session never gets it, so it may move. */
   stuck?: boolean;
+  /** Claude Code took it and started no turn for it: Try again sends it again. */
+  noTurn?: boolean;
   /** Offer Send now: the session works and its connection can take the reply mid-turn. */
   sendNow?: boolean;
   inboxOff?: boolean;
@@ -326,6 +331,8 @@ export interface DeliveryLineInput {
   undelivered?: { host: string; /** A message the Inbox assistant could not place: no session was ever to take it. */ assistant?: boolean } | null;
   /** Its session's connection took it and stopped while delivering it (the sessions route's `asker.stuck`). */
   stuck?: boolean;
+  /** Claude Code took it and started no turn for it (the sessions route's `asker.no_turn`). */
+  noTurn?: boolean;
   handed?: boolean;
   /** The T3 wake says why it cannot put it in now (`t3_wait`): queued, whatever the connection's last poll says. */
   waitsOnT3?: boolean;
@@ -358,6 +365,7 @@ export function deliveryLine(input: DeliveryLineInput): DeliveryLine {
     delivered: !!input.deliveredAt,
     undelivered: !!input.undelivered,
     stuck: !!input.stuck,
+    noTurn: !!input.noTurn,
     handed: !!input.handed,
     waitsOnT3: !!input.waitsOnT3,
     askerEnded: !!input.askerEnded,
@@ -396,6 +404,7 @@ export function deliveryLine(input: DeliveryLineInput): DeliveryLine {
     ...(command ? { command } : {}),
     ...(decision.reason === 'ended' ? { ended: true } : {}),
     ...(decision.reason === 'stuck' ? { stuck: true } : {}),
+    ...(decision.reason === 'no_turn' ? { noTurn: true } : {}),
     ...(decision.reason === 'inbox_off' ? { inboxOff: true } : {}),
     ...(decision.reason === 'working' ? { sendNow: decision.sendNow } : {}),
     ...(decision.wait ? { wait: decision.wait } : {}),
@@ -440,6 +449,8 @@ export function deliveryText(
       return `Not delivered. That ${words.undeliveredHost} session stopped before it took this. If it is resumed, it still gets it.`;
     case 'stuck':
       return `Not delivered. ${name} stopped while it was taking this, so it may not have it.`;
+    case 'no_turn':
+      return INBOX_NO_TURN_TEXT;
     case 'ended':
       return `Saved for ${words.endedName}. That session has ended; it gets this only if it's resumed.`;
     case 'reads':
@@ -492,6 +503,9 @@ export function reaskRowLine(name: string, checkedAt: string | null, wakes: bool
  * exact words).
  */
 export const INBOX_STOPPED_REPLY_TEXT = 'Stopped: goes in when you type in that session';
+
+/** A reply Claude Code took and started no turn for (#5897): Try again sends it again. */
+export const INBOX_NO_TURN_TEXT = 'Not delivered: Claude Code took it and no turn started';
 
 export const INBOX_OFF_REPLY_TEXT = "Inbox off in that session: goes in when it's turned back on";
 

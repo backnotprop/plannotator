@@ -4,9 +4,9 @@
 dialog.ib-dlg.ib-lo.ib-wdi { width: min(520px, calc(100vw - 32px)); }
 dialog.ib-wdi:focus { outline: none; }
 .ib-wdi {
-  --wdi-edge: 0 0 0 1px color-mix(in oklch, var(--border) 70%, transparent);
-  --bi-bar: color-mix(in oklch, var(--foreground) 22%, transparent);
-  --bi-bar2: color-mix(in oklch, var(--muted-foreground) 24%, transparent);
+  --wdi-edge: 0 0 0 1px color-mix(in oklab, var(--border) 70%, transparent);
+  --bi-bar: color-mix(in oklab, var(--foreground) 22%, transparent);
+  --bi-bar2: color-mix(in oklab, var(--muted-foreground) 24%, transparent);
 }
 .ib-wdi .ib-lo-art.ib-wdi-art { padding: 20px 22px 18px; }
 .ib-wdi-acts { display: flex; align-items: center; gap: 8px; padding: 18px 18px 18px 22px; }

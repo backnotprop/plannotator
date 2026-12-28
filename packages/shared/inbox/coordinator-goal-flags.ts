@@ -16,9 +16,11 @@
  * - shipped: landed, and every merged PR of it went out in a stable release: its result should name the release.
  *
  * One flag per goal at a time: twice, shipped, landed, stopped, quiet. A flag the coordinator kept (`kept`, its `fact`) is not named again, and
- * a fact changes only when something new happens: another thread finishes, another quiet stretch passes. Pure.
+ * a fact changes only when something new happens: another thread finishes, another quiet stretch passes. A kept goal that
+ * waits on the person (a question open in its threads, or the one its keep names) is not quiet: only the person can move
+ * it. The quiet clock starts again when that ends. Pure.
  */
-import type { InboxCoordinatorAsk } from "./coordinator-types";
+import type { InboxCoordinatorAsk, InboxCoordinatorGoalKeep } from "./coordinator-types";
 import { ageWords } from "./coordinator-view";
 
 /** Open with nothing moving in its threads this long: quiet. A day, so the Inbox itself looks over every open goal daily (ops, 2026-12-16). */
@@ -47,7 +49,14 @@ export interface GoalThreadFact {
   shipped?: string | null;
   /** With `shipped` null: when its newest merge still in no release merged; null while that is being read. */
   since?: number | null;
+  /** A question or an action item in it waits for the person. Absent: none, or not known. */
+  asks?: true;
+  /** When the last of those that ended did. */
+  answered?: number;
 }
+
+/** A question or an action item: open for the person, or when it was answered, closed or withdrawn (null: not known when). */
+export type GoalQuestionFact = { open: true } | { open: false; ended: number | null };
 
 export type GoalFlagKind = "twice" | "shipped" | "landed" | "stopped" | "quiet";
 
@@ -96,6 +105,8 @@ export function coordinatorGoalFlags(input: {
   asks: readonly InboxCoordinatorAsk[];
   fact: (threadId: string) => GoalThreadFact | null;
   askedAt: (messageId: string) => number | null;
+  /** The question a keep waits on; null when nothing here can say: then the daily look stays. */
+  question?: (id: string) => GoalQuestionFact | null;
   at: number;
 }): GoalFlag[] {
   // Paused on purpose: settled as it is, never named (the person, 2026-12-16).
@@ -140,9 +151,15 @@ export function coordinatorGoalFlags(input: {
       else candidates.push({ kind: "stopped", fact: `stopped:${ids}`, detail: `its threads were let go with nothing merged: ${threads.join(", ")}. Start new work for it, or keep it with why and ask the person whether it still matters` });
     }
 
-    const lastKeep = Math.max(Number.NEGATIVE_INFINITY, ...(goal.kept ?? []).map((k) => Date.parse(k.at)).filter(Number.isFinite));
+    const newest = goal.kept?.at(-1);
+    const wait = newest?.waits_on ? (input.question?.(newest.waits_on) ?? null) : null;
+    const onPerson = !!newest && (wait?.open === true || facts.some((f) => f?.asks));
+    const ends = newest ? [wait?.open === false ? wait.ended : null, ...facts.map((f) => f?.answered ?? null)].filter((t): t is number => t !== null) : [];
+    const lastKeep = Math.max(Number.NEGATIVE_INFINITY, ...(goal.kept ?? []).map((k) => Date.parse(k.at)).filter(Number.isFinite), ...ends);
     const askedAt = asked.get(goal.key)!.at;
-    if (!threads.length) {
+    if (onPerson) {
+      // Its quiet clock starts once the person answers.
+    } else if (!threads.length) {
       const base = Math.max(askedAt, lastKeep);
       if (Number.isFinite(base) && input.at - base >= GOAL_UNSTARTED_MS) candidates.push({ kind: "quiet", fact: `quiet:${base}`, detail: `no thread works on it, and nothing changed for ${ageWords(input.at - base)}` });
     } else if (known) {
@@ -173,7 +190,7 @@ export function coordinatorGoalLine(flag: GoalFlag): string {
 }
 
 /** A goal's keeps with one more, newest last, bounded. */
-export function goalKeptWith(kept: readonly { fact: string; why: string; at: string }[] | undefined, add: { fact: string; why: string; at: string }) {
+export function goalKeptWith(kept: readonly InboxCoordinatorGoalKeep[] | undefined, add: InboxCoordinatorGoalKeep) {
   return [...(kept ?? []).filter((k) => k.fact !== add.fact), add].slice(-GOAL_KEPT_MAX);
 }
 

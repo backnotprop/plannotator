@@ -1,0 +1,14 @@
+{
+  "name": "@plannotator/fence-worker",
+  "version": "0.0.1",
+  "private": true,
+  "type": "module",
+  "exports": {
+    ".": "./index.ts"
+  },
+  "dependencies": {
+    "@pierre/diffs": "1.7.2",
+    "@plannotator/ui": "workspace:*",
+    "shiki": "4.5.0"
+  }
+}

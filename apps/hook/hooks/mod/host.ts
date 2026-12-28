@@ -104,6 +104,10 @@ export interface Host {
    * (tests) that model an engine without it.
    */
   appendUserRow?(text: string): Promise<void>
+  /** The person's own words into the running turn, as their message; resolves once they entered it (or, when it ended, a turn of their own). */
+  submitPersonsWords?(text: string): Promise<void>
+  /** Whether this engine takes them (`$.prompt.submit` with `wait: false` and `asUser`). */
+  personsWordsAvailable?(): Promise<boolean>
   /**
    * Whether this engine has `$.session.append` (a build that documents it;
    * `claude plugin validate` refuses reading `$.session.append` as a value,
@@ -152,8 +156,13 @@ export interface Host {
   log(text: string): void
   toast(text: string): void
   messages(): Promise<TranscriptMessage[]>
-  /** `body` absent for a GET. */
-  fetch(url: string, init: { method: string; headers: Record<string, string>; body?: string }): Promise<HttpResult>
+  /**
+   * The person's side of the conversation as the next request carries it, a text block each. Unlike `messages`, with
+   * the rows a plugin wrote that no request carried yet. Rejects where the engine cannot give it.
+   */
+  requestTexts?(): Promise<string[]>
+  /** `body` absent for a GET. Without `timeoutMs`, and before 2.1.333 with it, Claude Code ends the request after 30 s. */
+  fetch(url: string, init: { method: string; headers: Record<string, string>; body?: string; timeoutMs?: number }): Promise<HttpResult>
   abortTurn(turnId: string): Promise<void>
   randomHex(bytes: number): string
   /** A line in the mod's debug log (PLANNOTATOR_MOD_DEBUG=1); a no-op otherwise. */

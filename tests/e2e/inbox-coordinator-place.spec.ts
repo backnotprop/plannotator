@@ -16,7 +16,7 @@
  * binary first (see inbox.spec.ts).
  */
 
-import { expect, test, devices, type Browser, type BrowserContext, type Page } from './inbox-test';
+import { expect, test, devices, type APIResponse, type Browser, type BrowserContext, type Page, type Route } from './inbox-test';
 import { spawnSync } from 'node:child_process';
 import { chmodSync, existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
@@ -143,11 +143,19 @@ test.beforeAll(async () => {
 
 test.afterAll(async () => removeInboxScratch());
 
+/** The window's list read answered whole, each agent in its computer's group (`apart=2` names them there only): what a stand-in below changes is what the window draws. */
+function wholeList(route: Route): Promise<APIResponse> {
+  const url = new URL(route.request().url());
+  url.searchParams.delete('since');
+  url.searchParams.delete('apart');
+  return route.fetch({ url: url.href });
+}
+
 /** The window's list read, with one agent moved to boat and one a cloud agent; `apps`: also one in a Rex pane an Oh My Pi one in Herdr and one in Conductor. */
 async function inTheCloud(context: BrowserContext, far: boolean, apps = false): Promise<void> {
   await context.route(/\/api\/inbox\/threads(\?|$)/, async (route) => {
     if (route.request().method() !== 'GET') return route.fallback();
-    const response = await route.fetch();
+    const response = await wholeList(route);
     const list = (await response.json()) as { agents?: { machine?: string | null; agents: Record<string, unknown>[] }[] };
     if (!Array.isArray(list.agents)) return route.fulfill({ response, json: list });
     const group = list.agents.find((g) => (far ? g.machine === laptop.id : !g.machine || g.machine === laptop.id));
@@ -284,10 +292,7 @@ const extra = new Map<string, string>();
 async function runningAgents(context: BrowserContext, count: number, changes?: { worker: string; started: number; offline: boolean }) {
   await context.route(/\/api\/inbox\/threads(\?|$)/, async (route) => {
     if (route.request().method() !== 'GET') return route.fallback();
-    // The changes below are in this fixture alone. Request full rows even on a delta read.
-    const url = new URL(route.request().url());
-    if (changes) url.searchParams.delete('since');
-    const response = await route.fetch({ url: url.href });
+    const response = await wholeList(route);
     const list = await response.json();
     const group = list.agents?.find((g: { machine?: string }) => (g.machine ?? laptop.id) === laptop.id);
     if (!group) return route.fulfill({ response, json: list });

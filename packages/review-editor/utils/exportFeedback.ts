@@ -2,7 +2,7 @@ import type { CodeAnnotation, ConventionalLabel, ConventionalDecoration, Comment
 import type { PRMetadata } from '@plannotator/shared/pr-types';
 import { getMRLabel, getMRNumberLabel, getDisplayRepo } from '@plannotator/shared/pr-types';
 import { exportAnnotations, parseMarkdownToBlocks } from '@plannotator/ui/utils/parser';
-import { artifactAnchorLabel } from './artifactAnnotations';
+import { artifactAnchorWords } from './artifactAnnotations';
 import { codeFenceFor } from '@plannotator/core/markdown-structure';
 import { isContextAnnotation } from '@plannotator/core/external-annotation';
 import { attachedLines } from '@plannotator/ui/utils/attachedLines';
@@ -636,7 +636,7 @@ function artifactFeedbackEntry(
   note: string,
   source: { kind: 'description' } | { kind: 'comment'; author: string; body: string },
 ): string {
-  let output = `## ${safeHeading(meta.artifactName)} — ${artifactAnchorLabel(meta.anchor)}\n\n`;
+  let output = `## ${safeHeading(meta.artifactName)} — ${artifactAnchorWords(meta.anchor)}\n\n`;
   output += `[Open artifact](<${meta.artifactUrl}>) · [View source](<${meta.sourceUrl}>)\n\n`;
   if (source.kind === 'comment') {
     output += `In reply to the artifact source comment by @${source.author}:\n\n`;

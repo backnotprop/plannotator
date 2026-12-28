@@ -50,7 +50,7 @@ import {
 import { isLfsPointer, readImageDimensions, sniffImageContentType } from "../review-image";
 import { InboxError } from "./schema";
 import { INBOX_BLOB_COPY_RE, inboxBlobCopiesDir, inboxImageBlobStored, removeOrphanInboxBlobCopies } from "./blob-copies";
-import { readMp4VideoMetadata, sniffInboxVideo, type InboxVideoMetadata } from "./video";
+import { readMp4VideoMetadata, readWebmVideoMetadata, sniffInboxVideo, type InboxVideoMetadata } from "./video";
 import { audioDurationMsFromHead, inboxAudioServedType, OGG_TAIL_BYTES, oggDurationMs, sniffInboxAudio } from "./audio";
 
 export const BLOBS_DIR = "blobs";
@@ -157,8 +157,8 @@ export function decideInboxAttachmentKind(name: string, head: Uint8Array, isText
     return {
       kind: "video",
       media_type: film,
-      ...(film !== "video/webm" && video?.duration_ms ? { duration_ms: video.duration_ms } : {}),
-      ...(film !== "video/webm" && video?.width && video.height ? { width: video.width, height: video.height } : {}),
+      ...(video?.duration_ms ? { duration_ms: video.duration_ms } : {}),
+      ...(video?.width && video.height ? { width: video.width, height: video.height } : {}),
     };
   }
   // A recording; or an MP4/MOV whose tracks hold no video (audio named `.mp4`).
@@ -190,9 +190,10 @@ export async function readInboxVideoMetadata(handle: FileHandle, size: number, h
       return null;
     }
   }
-  if (film !== "video/mp4" && film !== "video/quicktime" && sound !== "audio/mp4") return null;
+  const webm = film === "video/webm" && !sound;
+  if (!webm && film !== "video/mp4" && film !== "video/quicktime" && sound !== "audio/mp4") return null;
   try {
-    return await readMp4VideoMetadata(async (position, length) => {
+    return await (webm ? readWebmVideoMetadata : readMp4VideoMetadata)(async (position, length) => {
       const buffer = Buffer.alloc(Math.max(0, Math.min(length, size - position)));
       if (buffer.length === 0) return buffer;
       const { bytesRead } = await handle.read(buffer, 0, buffer.length, position);
@@ -960,6 +961,18 @@ export function isInboxAttachmentText(attachment: Pick<InboxAttachment, "kind">)
 
 /** Each blob's size on disk, by hash. */
 export function inboxBlobSizes(inboxDirPath: string): Map<string, number> {
+  const read = readInboxBlobSizes(inboxDirPath);
+  for (;;) {
+    const step = read.next();
+    if (step.done) return step.value;
+  }
+}
+
+/** Files looked at in one step of a count, so thousands of them can be read between requests. */
+export const BLOB_STEP_FILES = 100;
+
+/** `inboxBlobSizes`, a few files a step. */
+export function* readInboxBlobSizes(inboxDirPath: string): Generator<void, Map<string, number>> {
   const sizes = new Map<string, number>();
   const dir = inboxBlobsDir(inboxDirPath);
   let names: string[];
@@ -975,6 +988,7 @@ export function inboxBlobSizes(inboxDirPath: string): Map<string, number> {
     } catch {
       // Gone between the listing and the stat.
     }
+    if (sizes.size % BLOB_STEP_FILES === 0) yield;
   }
   return sizes;
 }

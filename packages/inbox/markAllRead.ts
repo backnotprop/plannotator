@@ -39,9 +39,7 @@ export function reaskReaches(row: Pick<InboxListRow, 'thread_id'>): boolean {
  */
 export function offersRowReask(row: InboxListRow, drawn: InboxListGroupId | null): boolean {
   const asks = row.questions.open - (row.questions.approvals ?? 0);
-  // A pinned row is held apart from its section, though the list draws it like any other.
-  const section = drawn === 'priority' ? row.section : drawn;
-  return section !== null && REASK_GROUPS.has(section) && asks > 0 && row.reask_pending !== true && reaskReaches(row);
+  return drawn !== null && REASK_GROUPS.has(drawn) && asks > 0 && row.reask_pending !== true && reaskReaches(row);
 }
 
 /** The rows of these sections that `takes`, each once, in the order drawn. */

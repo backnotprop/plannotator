@@ -140,6 +140,26 @@ async function shot(name: string): Promise<void> {
   await page.emulateMedia({ colorScheme: 'light', reducedMotion: 'no-preference' });
 }
 
+/** The list a first Send opens, in a wide dark window with the sidebar closed. */
+async function wideShot(name: string, words: string): Promise<void> {
+  const page = await world.context.newPage();
+  await page.addInitScript(() => {
+    document.cookie = 'plannotator-inbox-sidebar-open=false; path=/';
+    localStorage.setItem('plannotator-inbox-sidebar-open', 'false');
+  });
+  await page.setViewportSize({ width: 1900, height: 1000 });
+  await page.emulateMedia({ colorScheme: 'dark', reducedMotion: 'reduce' });
+  await page.goto(`${world.url}#thread=${world.threadId}`);
+  const foot = page.locator('section.ib-pane .ib-pfoot');
+  // The box opens by itself with the saved words.
+  await expect(page.locator('section.ib-pane').getByRole('textbox', { name: 'Reply to Pi' })).toHaveValue(words);
+  await foot.getByRole('button', { name: 'Send', exact: true }).click();
+  await expect(page.locator('[data-recipient-list]')).toBeVisible();
+  await page.waitForTimeout(300);
+  await page.screenshot({ path: join(proofDir, `${name}-1900-dark.png`) });
+  await page.close();
+}
+
 async function waitFor<T>(what: string, check: () => T | null | undefined | false, timeoutMs = 15_000): Promise<T> {
   const deadline = Date.now() + timeoutMs;
   for (;;) {
@@ -247,7 +267,7 @@ test('the asking session stopped and another is live: the thread says so, Send a
   }
 
   await pane.getByText('Retry 3 times with backoff').click();
-  await expect(pane.getByText(/^Picked \d{1,2}:\d{2} [AP]M · in your draft$/)).toBeVisible();
+  await expect(pane.locator('[data-question-status-line]').filter({ hasText: /^Picked\s*\d{1,2}:\d{2} [AP]M/ })).toBeVisible();
   await pane.locator('.ib-pfoot').getByRole('button', { name: 'Edit draft' }).click();
   const box = pane.getByRole('textbox', { name: 'Reply to Pi' });
   const words = 'Go with backoff, but cap the total wait at 10 minutes so it finishes before the 2 AM export.';
@@ -267,9 +287,11 @@ test('the asking session stopped and another is live: the thread says so, Send a
   const list = page.locator('[data-recipient-list]');
   await expect(list).toBeVisible();
   await expect(list.locator('[data-recipient-row]:not([data-recipient-add])')).toHaveText([/^Pi 2/, /^Pi\s*ended$/]);
+  await expect(list.locator('[data-recipient-held]')).toHaveText("Send anyway: Pi gets this only if it's resumed.");
   await expect(pane.locator('[data-route-choice]')).toHaveCount(0);
   await expect(box).toHaveValue(words);
   await shot('2-choose');
+  await wideShot('2-choose', words);
   expect((await threadMessages()).filter((m) => m.author.kind === 'person')).toHaveLength(0);
 
   // Esc closes the list; the thread stays open with the words.
@@ -341,16 +363,20 @@ test('a saved reply moves to a session that started later, which then keeps the 
 
   await pane.locator('[data-readdress-open]').click();
   await pane.locator('[data-readdress-session="pi-session-late"]').click();
+  // Each button holds its own words.
+  await expect.poll(() => pane.locator('[data-readdress-choice] .ib-route-acts button').evaluateAll((buttons) => buttons.map((b) => {
+    const words = document.createRange();
+    words.selectNodeContents(b);
+    return words.getBoundingClientRect().width <= b.getBoundingClientRect().width;
+  }))).toEqual([true, true]);
   await shot('5-move');
   // On a phone a long session name wraps the buttons, and Cancel stays on the screen.
   await page.setViewportSize({ width: 320, height: 700 });
   const form = pane.locator('[data-readdress-choice]');
   await form.getByRole('button', { name: 'Cancel' }).scrollIntoViewIfNeeded();
-  // Against the form, which a sideways scroll moves with its buttons: a row too wide for it runs off the screen.
-  const inside = await form.evaluate((el) => {
-    const edge = el.getBoundingClientRect().right;
-    return [...el.querySelectorAll('.ib-route-acts .ib-btn')].map((button) => button.getBoundingClientRect().right <= edge + 0.5);
-  });
+  // Against the screen: nothing in the thread runs off its side.
+  expect(await pane.locator('.ib-pbody').evaluate((el) => el.scrollWidth - el.clientWidth)).toBeLessThanOrEqual(0);
+  const inside = await form.evaluate((el) => [...el.querySelectorAll('.ib-route-acts .ib-btn')].map((button) => button.getBoundingClientRect().right <= document.documentElement.clientWidth + 0.5));
   expect(inside).toEqual([true, true]);
   await page.screenshot({ path: join(proofDir, '5-move-phone.png') });
   await page.setViewportSize({ width: 1440, height: 900 });

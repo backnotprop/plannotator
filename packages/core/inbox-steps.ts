@@ -89,16 +89,27 @@ export function inboxStepsProgress(steps: readonly Pick<InboxStep, "step" | "sta
 }
 
 export const INBOX_STEPS_STALE_MS = 24 * 60 * 60_000;
+/** A step that waits on the person: only they can move it, but one they settled elsewhere must not stand for ever. */
+export const INBOX_STEPS_WAITING_STALE_MS = 3 * INBOX_STEPS_STALE_MS;
 
 export interface InboxStepsLeftOpen {
   days: number;
   open: { step: string; status: InboxStepStatus }[];
 }
 
-export function inboxStepsLeftOpen(record: Pick<InboxSteps, "steps" | "updated_at" | "checked_at">, now: number): InboxStepsLeftOpen | null {
+type InboxStepsDated = Pick<InboxSteps, "steps" | "updated_at" | "checked_at">;
+/** How long the list was neither changed nor sent again. */
+const quietFor = (record: InboxStepsDated, now: number) => now - Math.max(Date.parse(record.updated_at), Date.parse(record.checked_at ?? "") || 0);
+
+/** The same list sent again is worth noting (`checked_at`): it is a day old and has an open step, waiting ones too, whose 3 days start anew. */
+export const inboxStepsCheckedAgain = (record: InboxStepsDated, now: number): boolean =>
+  quietFor(record, now) >= INBOX_STEPS_STALE_MS && record.steps.some((step) => step.status !== "done" && step.status !== "dropped");
+
+export function inboxStepsLeftOpen(record: InboxStepsDated, now: number): InboxStepsLeftOpen | null {
   const changed = Date.parse(record.updated_at);
-  if (!(now - Math.max(changed, Date.parse(record.checked_at ?? "") || 0) >= INBOX_STEPS_STALE_MS)) return null;
-  const open = record.steps.filter((step) => step.status !== "done" && step.status !== "dropped").map(({ step, status }) => ({ step, status }));
+  const quiet = quietFor(record, now);
+  if (!(quiet >= INBOX_STEPS_STALE_MS)) return null;
+  const open = record.steps.filter((step) => step.status === "todo" || step.status === "doing" || (step.status === "waiting" && quiet >= INBOX_STEPS_WAITING_STALE_MS)).map(({ step, status }) => ({ step, status }));
   return open.length > 0 ? { days: Math.floor((now - changed) / INBOX_STEPS_STALE_MS), open } : null;
 }
 
@@ -186,4 +197,32 @@ function isStoredStep(value: unknown): value is InboxStep {
     (step.note === null || typeof step.note === "string") &&
     typeof step.at === "string"
   );
+}
+
+/**
+ * What the live sessions moving changed besides the list, on `event: deliveries`: the threads whose run line moved, and
+ * the presence of the steps lists somebody read, by thread and list.
+ */
+export interface InboxMoved {
+  runs: string[];
+  steps: Record<string, Record<string, InboxStepsPresence>>;
+}
+
+/** Another computer's frame read as one; null: an older Inbox's, which does not say. */
+export function inboxMovedOf(value: unknown): InboxMoved | null {
+  const said = value as Partial<InboxMoved> | null;
+  if (!said || !Array.isArray(said.runs) || !said.steps || typeof said.steps !== "object") return null;
+  const steps: InboxMoved["steps"] = {};
+  for (const [thread, lists] of Object.entries(said.steps)) {
+    if (!lists || typeof lists !== "object") return null;
+    steps[thread] = Object.fromEntries(Object.entries(lists).filter(([, presence]) => presence === "working" || presence === "idle" || presence === "ended"));
+  }
+  return { runs: said.runs.filter((id): id is string => typeof id === "string"), steps };
+}
+
+/** Two moves told as one: the later presence stands. */
+export function inboxMovedBoth(a: InboxMoved, b: InboxMoved): InboxMoved {
+  const steps = { ...a.steps };
+  for (const [thread, lists] of Object.entries(b.steps)) steps[thread] = { ...steps[thread], ...lists };
+  return { runs: [...new Set([...a.runs, ...b.runs])], steps };
 }

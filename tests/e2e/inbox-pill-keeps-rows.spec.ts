@@ -36,7 +36,10 @@ test('the pill counts every row not reached yet, over three Refreshes, and leads
     for (const n of [1, 2, 3]) {
       await agent.send({ project_path: project, subject: `Pilot ${n}`, body: `Ready.\n\n${QUESTION}` });
       await expect(bar).toHaveCount(1);
+      // The Refresh's read has answered before the next thread is sent, else it can bring that one in too.
+      const read = page.waitForRequest((request) => request.method() === 'GET' && new URL(request.url()).pathname === '/api/inbox/threads');
       await page.locator('.ib-side [data-inbox-nav]').click();
+      await (await (await read).response())?.finished();
       await expect(bar).toHaveCount(0);
       await expect(pill).toHaveText(`${n} new`);
     }

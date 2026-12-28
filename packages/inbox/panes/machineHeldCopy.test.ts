@@ -1,7 +1,7 @@
 /**
  * A linked machine's thread opens from the copy the window holds, as this Inbox's own do (panes/paneReads.ts), while
- * that copy is current: its records are never applied to a held copy, so each one marks the copy it names stale (every
- * copy of that machine when it names none), and so does that machine going away (data/apply/stream.ts
+ * that copy is current: its records are applied in place as this Inbox's own are; one that cannot be marks the copy it
+ * names stale (every copy of that machine when it names none), and so does that machine going away (data/apply/stream.ts
  * `staleMachineRecord`, `staleMachineThreads`). A stale copy is never drawn; the read that follows replaces it.
  *
  * What regresses: a current copy of a linked machine's thread dropped on open (a blank pane until its read lands
@@ -15,6 +15,7 @@ import type { InboxListRow, InboxMessageWire, InboxProject, InboxThread } from '
 import type { InboxEvent, ListModel, MachineView, ThreadModel } from '../api';
 import { hearMachines, resetMachineStates } from '../data/machineStates';
 import { heldThread, isThreadStale, putThread, readMark, resetThreadReadsForTests } from '../data/queries/thread';
+import { drawNow } from '../data/apply/drawGap';
 import { staleMachineRecord, staleMachineThreads } from '../data/apply/stream';
 import { rememberMachine, resetMachineRoutes } from '../inboxUrl';
 import { createKeyedSignal } from '../signal';
@@ -44,7 +45,8 @@ function threadOf(id: string, seqs: number[]): InboxThread {
 
 const row = (threadId: string) => ({ thread_id: threadId, priority: null, snoozed: false, resolved_at: null }) as unknown as InboxListRow;
 const listOf = (...threads: string[]) => ({ sections: [{ id: 'new', title: 'New', threads: threads.map(row) }] }) as unknown as ListModel;
-const message = (threadId: string, seq: number) => ({ kind: 'message', seq, message: { id: `${threadId}_${seq}`, thread_id: threadId } }) as unknown as InboxEvent;
+const message = (threadId: string, seq: number) => ({ kind: 'message', first: true, message: { ...threadOf(threadId, [2, seq]).messages[1]!, seq: undefined } }) as unknown as InboxEvent;
+const swarm = (threadId: string) => ({ kind: 'swarm', id: 's', thread_id: threadId }) as unknown as InboxEvent;
 const settle = async () => {
   for (let i = 0; i < 10; i += 1) await Promise.resolve();
 };
@@ -95,11 +97,23 @@ test("a linked machine's current copy draws at once on open, as this Inbox's own
   expect(isThreadStale(w.client, 'thr_m')).toBe(false);
 });
 
-test("a record of that machine naming the thread marks its copy stale: never drawn on open, read instead", async () => {
+test("a new message of that machine goes into its thread's held copy, which stays current and draws with it on open", async () => {
+  rememberMachine(['thr_m', 'thr_m2'], MAC);
+  hearMachines(new QueryClient(), [{ id: MAC, self: false, state: 'online' } as MachineView]);
+  const w = window(listOf('thr_m', 'thr_m2'), { thr_m: 4, thr_m2: 4 });
+  staleMachineRecord(w.client, MAC, 6, message('thr_m', 6));
+  staleMachineRecord(w.client, MAC, 7, { kind: 'card', id: 'c', card: {} } as unknown as InboxEvent);
+  await new Promise((done) => setTimeout(done, 50));
+  expect(['thr_m', 'thr_m2'].map((id) => isThreadStale(w.client, id))).toEqual([false, false]);
+  w.open('thr_m');
+  expect(heldThread(w.client, 'thr_m')?.thread.messages.map((m) => m.id)).toEqual(['thr_m', 'thr_m_4', 'thr_m_6']);
+});
+
+test("a record of that machine that cannot be applied marks its thread's copy stale: never drawn on open, read instead", async () => {
   rememberMachine(['thr_m', 'thr_m2'], MAC);
   rememberMachine(['thr_s'], STUDIO);
   const w = window(listOf('thr_m', 'thr_m2', 'thr_s', 'thr_own'), { thr_m: 4, thr_m2: 4, thr_s: 4, thr_own: 4 });
-  staleMachineRecord(w.client, MAC, 6, message('thr_m', 6));
+  staleMachineRecord(w.client, MAC, 6, swarm('thr_m'));
   expect(['thr_m', 'thr_m2', 'thr_s', 'thr_own'].map((id) => isThreadStale(w.client, id))).toEqual([true, false, false, false]);
   w.open('thr_m');
   expect(heldThread(w.client, 'thr_m')).toBeUndefined();
@@ -136,4 +150,73 @@ test('a read that was on its way before a record of that machine lands stale, so
   await settle();
   expect(heldThread(w.client, 'thr_m')?.thread.messages.map((m) => m.id)).toEqual(['thr_m', 'thr_m_8']);
   expect(isThreadStale(w.client, 'thr_m')).toBe(true);
+});
+
+test('a read on its way that answers with the record is current, and so is a copy that already has it', async () => {
+  rememberMachine(['thr_m'], MAC);
+  const w = window(listOf('thr_m'), {});
+  w.open('thr_m');
+  staleMachineRecord(w.client, MAC, 9, message('thr_m', 9));
+  w.pending.shift()!.answer(9, threadOf('thr_m', [2, 9]));
+  await settle();
+  expect(isThreadStale(w.client, 'thr_m')).toBe(false);
+  staleMachineRecord(w.client, MAC, 9, message('thr_m', 9));
+  expect(isThreadStale(w.client, 'thr_m')).toBe(false);
+  // That machine going away meanwhile still counts, whatever the answer's cursor.
+  const read = w.reads.refreshThread('thr_m');
+  staleMachineThreads(w.client, MAC);
+  w.pending.shift()!.answer(12, threadOf('thr_m', [2, 9]));
+  await read;
+  expect(isThreadStale(w.client, 'thr_m')).toBe(true);
+});
+
+test("that machine's data put back from a backup: its numbers start lower, and its records still reach the copy and a read is current", async () => {
+  rememberMachine(['thr_m'], MAC);
+  const w = window(listOf('thr_m'), { thr_m: 5000 });
+  const said = (state: MachineView['state']) => hearMachines(w.client, [{ id: MAC, self: false, state } as MachineView]);
+  said('online');
+  // Noted and never read before the restore.
+  staleMachineRecord(w.client, MAC, 5001, message('thr_m', 5001));
+  staleMachineRecord(w.client, MAC, 5002, swarm('thr_m'));
+  said('offline');
+  said('online');
+  const readAt = async (cursor: number) => {
+    const read = w.reads.refreshThread('thr_m');
+    w.pending.shift()!.answer(cursor, threadOf('thr_m', [2, cursor]));
+    await read;
+  };
+  w.open('thr_m');
+  w.pending.shift()!.answer(4200, threadOf('thr_m', [2, 4200]));
+  await settle();
+  expect(isThreadStale(w.client, 'thr_m')).toBe(false);
+  staleMachineRecord(w.client, MAC, 4201, message('thr_m', 4201));
+  await settle();
+  drawNow();
+  expect(heldThread(w.client, 'thr_m')?.thread.messages.map((m) => m.id)).toEqual(['thr_m', 'thr_m_4200', 'thr_m_4201']);
+  await readAt(4201);
+  expect(isThreadStale(w.client, 'thr_m')).toBe(false);
+  expect(heldThread(w.client, 'thr_m')?.thread.messages.map((m) => m.id)).toEqual(['thr_m', 'thr_m_4201']);
+});
+
+test("after a Send the delivery's own read is waited for; the thread is read again only when that lacks the reply", async () => {
+  rememberMachine(['thr_m'], MAC);
+  const w = window(listOf('thr_m'), { thr_m: 4 });
+  w.open('thr_m');
+  w.pending.shift()!.answer(4, threadOf('thr_m', [2, 4]));
+  await settle();
+  void w.reads.refreshThread('thr_m');
+  let shown = false;
+  void w.reads.readReply('thr_m', 'thr_m_5').then(() => (shown = true));
+  await settle();
+  expect([shown, w.pending.length]).toEqual([false, 1]);
+  w.pending.shift()!.answer(5, threadOf('thr_m', [2, 4, 5]));
+  await settle();
+  expect([shown, w.pending.length]).toEqual([true, 0]);
+  void w.reads.refreshThread('thr_m');
+  const next = w.reads.readReply('thr_m', 'thr_m_6');
+  w.pending.shift()!.answer(5, threadOf('thr_m', [2, 4, 5]));
+  await settle();
+  w.pending.shift()!.answer(6, threadOf('thr_m', [2, 4, 5, 6]));
+  await next;
+  expect(heldThread(w.client, 'thr_m')?.thread.messages.at(-1)?.id).toBe('thr_m_6');
 });

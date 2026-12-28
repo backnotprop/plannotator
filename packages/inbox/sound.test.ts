@@ -41,15 +41,19 @@ describe('decideRing', () => {
     expect(rings([0, RING_BURST_MS])).toEqual([true, true]);
   });
 
-  test('this tab or another Inbox tab in front: no ring, and the burst ends', () => {
-    let gate = decideRing(QUIET_GATE, { ...away, now: 0, ...QUESTION }).gate;
-    const front = decideRing(gate, { ...away, now: 1000, inFront: true, ...REPLY });
-    expect(front).toEqual({ ring: false, rangFor: { asks: false, plain: false, fresh: false }, gate: QUIET_GATE });
-    expect(decideRing(gate, { ...away, now: 1000, otherTabInFront: true, ...QUESTION }).gate).toEqual(QUIET_GATE);
-    // Away again a moment later: the next news starts a new burst and rings.
-    gate = front.gate;
-    expect(decideRing(gate, { ...away, now: 2000, ...QUESTION }).ring).toBe(true);
-    expect(decideRing(gate, { ...away, now: 2000, ...REPLY }).ring).toBe(true);
+  test('in front a question or a new thread rings, once per burst, and a plain reply neither rings nor moves the burst', () => {
+    const front = { ...away, inFront: true };
+    expect(decideRing(QUIET_GATE, { ...front, now: 0, ...NEW_THREAD }).ring).toBe(true);
+    const asked = decideRing(QUIET_GATE, { ...front, now: 0, ...QUESTION });
+    expect(asked).toMatchObject({ ring: true, rangFor: { asks: true } });
+    const reply = decideRing(asked.gate, { ...front, now: 1000, when: 'messages', ...REPLY });
+    expect(reply).toEqual({ ring: false, rangFor: { asks: false, plain: false, fresh: false }, gate: asked.gate });
+    expect(decideRing(reply.gate, { ...front, now: 2000, ...QUESTION })).toMatchObject({ ring: false, rangFor: { asks: true } });
+    expect(decideRing(reply.gate, { ...front, now: RING_BURST_MS, ...QUESTION }).ring).toBe(true);
+  });
+
+  test('another Inbox tab in front: this one stays quiet', () => {
+    expect(decideRing(QUIET_GATE, { ...away, now: 0, otherTabInFront: true, ...QUESTION }).ring).toBe(false);
   });
 
   test('sound off: never rings, and leaves the bursts as they were', () => {

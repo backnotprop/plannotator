@@ -1,15 +1,15 @@
 /**
  * Compose's thread chip (the owner's 2026-10-16 note on #1956: "why can't I
- * just type in the little chip?"): the thread's name, drawn as the grey chip
- * the list shows, and a real text field. It follows the message while the
+ * just type in the little chip?"): the thread's name, a real text field drawn
+ * as plain words under To's (a fill under the pointer, a ring with focus). It follows the message while the
  * person has not typed in it (`suggested`, compose's short suggestion), and
  * stops following once they do. Emptied, it follows the message again, but
  * only once focus leaves it, so it never refills under the person's caret; for the same reason a newer suggestion
  * waits while it has focus.
  *
- * While it follows the message its words are muted and a small "auto"
- * follows them; a screen reader hears the same through aria-describedby.
- * Nothing to suggest yet: an empty dashed chip saying "Name this thread".
+ * While it follows the message its words are muted, and the text colour once
+ * the person typed them; a screen reader hears which through aria-describedby.
+ * Nothing to suggest yet: "Name this thread".
  * `error` (the name is taken, or not a valid name) is said beside it, and
  * `action` (the name is another open thread's: send there instead) is a
  * button after those words, outside them so it is read once, with the
@@ -101,7 +101,7 @@ export function ThreadNameChip(props: {
   return (
     <span className="ib-cp-tnamew">
       <span
-        className="ib-key ib-cp-tname"
+        className="ib-cp-tname"
         data-compose-thread-name={mode}
         data-auto={auto ? '' : undefined}
         data-empty={value === '' ? '' : undefined}
@@ -155,11 +155,6 @@ export function ThreadNameChip(props: {
             }
           }}
         />
-        {auto && (
-          <span className="ib-cp-tname-auto" aria-hidden="true">
-            auto
-          </span>
-        )}
       </span>
       <span id={hintId} className="ib-sr">
         {state.edited ? 'Your name for the thread.' : (hint ?? 'Named from your message until you type here.')}

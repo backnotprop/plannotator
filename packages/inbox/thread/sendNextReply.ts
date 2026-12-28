@@ -42,6 +42,7 @@ interface NextReply {
   draw: ReturnType<typeof useSendsDrawn>['drawSend'];
   post: ReturnType<typeof useSendReply>['mutateAsync'];
   onSentRead?: (read: ThreadModel) => Promise<boolean>;
+  onSentThere?: (messageId: string) => Promise<void>;
   onChanged: () => Promise<void>;
 }
 
@@ -99,7 +100,7 @@ export function sendNextReply(next: NextReply) {
   return true;
 }
 
-type Delivery = Pick<NextReply, 'linked' | 'draw' | 'post' | 'onChanged' | 'onSentRead' | 'saves' | 'skillFilter'>;
+type Delivery = Pick<NextReply, 'linked' | 'draw' | 'post' | 'onChanged' | 'onSentRead' | 'onSentThere' | 'saves' | 'skillFilter'>;
 
 /** A page that went took the files still uploading with it: the reply it kept is shown, and sent, without them. */
 function withoutLostFiles(saved: KeptReply): KeptReply {
@@ -178,7 +179,7 @@ function deliver(next: Delivery, kept: KeptReply, shown: InboxThread, recovered:
           if (written) drawing.written(written.id);
           drawing.went();
           if (next.linked) {
-            void next.onChanged().then(drawing.read, drawing.read);
+            void (written && next.onSentThere ? next.onSentThere(written.id) : next.onChanged()).then(drawing.read, drawing.read);
             return;
           }
           if (!(result.thread_read && await next.onSentRead?.(result.thread_read))) await next.onChanged();

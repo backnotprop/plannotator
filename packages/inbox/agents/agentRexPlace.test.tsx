@@ -36,7 +36,7 @@ const faces = (hasDom ? await import('./agentFaces') : {}) as typeof import('./a
 const motion = (hasDom ? await import('./motion') : {}) as typeof import('./motion');
 const { setInboxAgents } = (hasDom ? await import('../agentsList') : {}) as typeof import('../agentsList');
 const { RunLine } = (hasDom ? await import('../components/RunLine') : {}) as typeof import('../components/RunLine');
-const { agentFacts } = await import('./model');
+const { agentCardFacts } = await import('./model');
 const { resetMachineRoutes } = await import('../inboxUrl');
 const { machinesModel } = await import('../machines');
 
@@ -225,14 +225,14 @@ test.skipIf(!hasDom)("a linked machine's agent: offered only when that machine's
   expect(after === null || !after.includes('Show in Rex')).toBe(true);
 });
 
-test.skipIf(!hasDom)("the place is a Where row on the hover card and in the row's spoken name (no dot); none without one", () => {
+test.skipIf(!hasDom)("the place is a line on the hover card and in the row's spoken name (no dot); none without one", () => {
   mount([group([agent('ses_show', { place: { kind: 'rex', line: LINE } }), agent('ses_plain')])]);
   const spoken = row('ses_show')!.querySelector('.ib-sr')!.textContent!;
   expect(spoken).toContain('in Rex, billing, Claude Code');
   expect(spoken).not.toContain('·');
   expect(row('ses_plain')!.querySelector('.ib-sr')!.textContent).not.toContain('Rex');
-  expect(agentFacts({ agent: agent('a', { place: { kind: 'rex', line: LINE } }), machine: null, name: 'a', thread: null }, null).rows).toContainEqual(['Where', LINE]);
-  expect(agentFacts({ agent: agent('b'), machine: null, name: 'b', thread: null }, null).rows.some(([key]) => key === 'Where')).toBe(false);
+  expect(agentCardFacts({ agent: agent('a', { place: { kind: 'rex', line: LINE } }), machine: null, name: 'a', thread: null }, null).runs).toBe(LINE);
+  expect(agentCardFacts({ agent: agent('b'), machine: null, name: 'b', thread: null }, null).runs).toBeNull();
 });
 
 test.skipIf(!hasDom)("a run started in Rex: where Rex put it while it connects, Stop only when the Inbox knows its tab, its pane's prompt with the kind, and why it started in the background when Rex wasn't open", () => {
@@ -307,7 +307,7 @@ test.skipIf(!hasDom)("a reply waiting on a Rex session that may still run: the l
 });
 
 test.skipIf(!hasDom)("the hover card says what the Rex pane said, where the Inbox had nothing of its own", () => {
-  const facts = (extra: Partial<InboxAgent>) => agentFacts({ agent: agent('a', { place: { kind: 'rex', line: LINE }, ...extra }), machine: null, name: 'a', thread: null }, null).state;
+  const facts = (extra: Partial<InboxAgent>) => agentCardFacts({ agent: agent('a', { place: { kind: 'rex', line: LINE }, ...extra }), machine: null, name: 'a', thread: null }, null).state;
   expect(facts({ state: 'waiting', waiting: 0, rex_status: { state: 'blocked', kind: 'question' } })).toBe('Waiting on you in Rex: a question');
   expect(facts({ state: 'waiting', waiting: 0, rex_status: { state: 'blocked', kind: 'auth' } })).toBe('Waiting on you in Rex: a sign-in');
   expect(facts({ state: 'waiting', waiting: 0, rex_status: { state: 'blocked' } })).toBe('Waiting on you in Rex');

@@ -391,9 +391,15 @@ describe.skipIf(!hasDom)('Filter by typing', () => {
     }
   });
 
+  /** The list's box with a size: a view of 400 px over 2,000. */
+  const tall = (el: HTMLElement) => {
+    const body = el.querySelector<HTMLElement>('.ib-lbody')!;
+    Object.defineProperties(body, { clientHeight: { configurable: true, value: 400 }, scrollHeight: { configurable: true, value: 2_000 } });
+    return body;
+  };
   test('typing starts the matches at the top; closing puts the list back where it was scrolled', async () => {
     const el = render();
-    const body = el.querySelector<HTMLElement>('.ib-lbody')!;
+    const body = tall(el);
     body.scrollTop = 120;
     await openField();
     await typeKeys(field()!, 'page');
@@ -429,7 +435,7 @@ describe.skipIf(!hasDom)('Filter by typing', () => {
     resetTitleFilterForStateOnly();
     el = render({ place: 'inbox' });
     await settle();
-    const body = el.querySelector<HTMLElement>('.ib-lbody')!;
+    const body = tall(el);
     body.scrollTop = 0;
     await click($('[data-title-filter-close]')!);
     expect(body.scrollTop).toBe(120);

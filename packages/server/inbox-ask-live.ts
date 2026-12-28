@@ -33,20 +33,23 @@
  * what ends it: every host reports `busy` while it has a question, so `ready`
  * with no word for 20 seconds, past the hosts' own 15 second delivery checks,
  * means it has none. The words so far are saved as `gone`.
+ *
+ * An Antigravity session has no client here: a copy of it answers (inbox-antigravity-side.ts), so nothing connects and
+ * the session's own work is never waited for. The slot, the saved answer and Stop are the same.
  */
 
 import { createAIEndpoints } from "@plannotator/ai/endpoints";
 import { ProviderRegistry } from "@plannotator/ai/provider";
 import {
   SessionBridgeProvider,
+  SessionBridgeSession,
   type SessionBridge,
   type SessionBridgeErrorCode,
   type SessionBridgeHost,
-  type SessionBridgeSession,
 } from "@plannotator/ai/session-bridge";
 import { createPullSessionBridge, SESSION_BRIDGE_EVENT_PATH, SESSION_BRIDGE_POLL_PATH, type PullSessionBridge } from "@plannotator/ai/session-bridge-pull";
 import { SessionManager } from "@plannotator/ai/session-manager";
-import type { AIContext, AISession, CreateSessionOptions } from "@plannotator/ai/types";
+import type { AIContext, AIMessage, AIQueryOptions, AISession, CreateSessionOptions } from "@plannotator/ai/types";
 import { INBOX_ASK_CUT_NOTE, INBOX_ASK_FILE_MAX, INBOX_ASK_TEXT_MAX, updateInboxAskTurn, type InboxAskTurn } from "@plannotator/shared/inbox/ask";
 import { INBOX_ASK_BRIDGE_PREFIX } from "@plannotator/shared/inbox/connection";
 import { InboxError } from "@plannotator/shared/inbox/schema";
@@ -89,7 +92,7 @@ interface Slot {
 interface LiveBridge {
   session: string;
   providerId: string;
-  pull: PullSessionBridge;
+  pull: Pick<PullSessionBridge, "bridge" | "connected" | "handle" | "dispose">;
   slot: Slot | null;
   idle: ReturnType<typeof setTimeout> | null;
 }
@@ -110,9 +113,33 @@ export type InboxAskContext = AIContext & { turn: string };
 /** What POST /ask hands the window as `provider_id`: this bridge's provider, for this one turn. */
 const turnProvider = (bridge: LiveBridge, slot: Slot): string => `${bridge.providerId}#${slot.turnId}`;
 
+type AskFailure = NonNullable<InboxAskTurn["unanswered"]>;
+
+/** A query that says why it failed, in the words the window gets, whether or not a window still reads. */
+class InboxAskQuery extends SessionBridgeSession {
+  private readonly failed: (query: SessionBridgeSession, failure: AskFailure) => void;
+
+  constructor(provider: SessionBridgeProvider, context: AIContext, failed: InboxAskQuery["failed"]) {
+    super(provider, context);
+    this.failed = failed;
+  }
+
+  override async *query(prompt: string, options?: AIQueryOptions): AsyncIterable<AIMessage> {
+    for await (const message of super.query(prompt, options)) {
+      if (message.type === "error") this.failed(this, { ...(message.code ? { code: message.code } : {}), error: message.error });
+      yield message;
+    }
+  }
+}
+
 /** Ask this session's provider, with the slot's say over which query may run. */
 class InboxAskProvider extends SessionBridgeProvider {
-  private readonly slotHooks: { made(query: SessionBridgeSession, turn: string | undefined): void; take(query: SessionBridgeSession): boolean; ended(query: SessionBridgeSession): void };
+  private readonly slotHooks: {
+    made(query: SessionBridgeSession, turn: string | undefined): void;
+    take(query: SessionBridgeSession): boolean;
+    failed(query: SessionBridgeSession, failure: AskFailure): void;
+    ended(query: SessionBridgeSession): void;
+  };
 
   constructor(bridge: SessionBridge, slotHooks: InboxAskProvider["slotHooks"]) {
     super(bridge);
@@ -120,8 +147,8 @@ class InboxAskProvider extends SessionBridgeProvider {
   }
 
   override async createSession(options: CreateSessionOptions): Promise<AISession> {
-    const query = await super.createSession(options);
-    this.slotHooks.made(query as SessionBridgeSession, (options.context as Partial<InboxAskContext>).turn);
+    const query = new InboxAskQuery(this, options.context, this.slotHooks.failed);
+    this.slotHooks.made(query, (options.context as Partial<InboxAskContext>).turn);
     return query;
   }
 
@@ -143,11 +170,17 @@ export function createInboxAskLive(options: {
   askerOf: (session: string, host: string | null) => { session: string; host: string } | null;
   /** A conversation changed, or a turn stopped running. */
   onChange: (threadId: string) => void;
+  /** Sessions a copy answers for (Antigravity's), and the bridge to one, told which turn it answers. */
+  side?: {
+    answers: (session: string, host: string | null) => boolean;
+    bridge: (session: string, turn: () => { threadId: string; turnId: string }) => SessionBridge;
+  };
   times?: InboxAskTimes;
 }) {
-  const { token, dir, onChange } = options;
+  const { token, dir, onChange, side } = options;
   /** Who answers for an owner now: its own session, or the same agent's continuing one. */
   const askerOf = (session: string, host: string | null) => {
+    if (host && side?.answers(session, host)) return { session, host };
     const asker = options.askerOf(session, host);
     return asker && BRIDGE_HOSTS.has(asker.host) ? asker : null;
   };
@@ -181,14 +214,14 @@ export function createInboxAskLive(options: {
     }
   };
 
-  /** How the question ended. A failure with no words writes nothing: the turn reads as no answer arrived. */
+  /** How the question ended. A failure with no words is the query's to write (`failed`). */
   const settle = (slot: Slot, code: SessionBridgeErrorCode | null, finalAnswer?: string): void => {
     if (slot.settled) return;
     slot.settled = true;
     if (slot.watch) clearInterval(slot.watch);
     const text = finalAnswer || slot.text || "";
     const answer = text.length > INBOX_ASK_TEXT_MAX ? `${text.slice(0, INBOX_ASK_TEXT_MAX)}${INBOX_ASK_CUT_NOTE}` : text;
-    const words: Partial<InboxAskTurn> = answer ? { answer, answered_at: new Date().toISOString() } : {};
+    const words: Partial<InboxAskTurn> = answer ? { answer, answered_at: new Date().toISOString(), unanswered: undefined } : {};
     if (code === "aborted") write(slot, { ...words, stopped: true });
     else if (answer) write(slot, { ...words, ...(code ? { failure: code === "gone" || code === "taken_over" ? code : "failed" } : {}) });
   };
@@ -215,14 +248,16 @@ export function createInboxAskLive(options: {
   };
 
   const makeBridge = (session: string, host: SessionBridgeHost): LiveBridge => {
-    const pull = createPullSessionBridge({
-      token,
-      host,
-      modes: { turn: true, transient: false },
-      // A `done` repeats the answer beside its last words, and JSON can double both: an answer at its limit has to arrive.
-      maxBodyChars: INBOX_ASK_FILE_MAX,
-      ...(options.times?.goneAfterMs !== undefined ? { goneAfterMs: options.times.goneAfterMs } : {}),
-    });
+    const pull: LiveBridge["pull"] = side?.answers(session, host)
+      ? { bridge: side.bridge(session, () => live.slot!), connected: true, handle: async () => new Response(null, { status: 404 }), dispose: () => {} }
+      : createPullSessionBridge({
+          token,
+          host,
+          modes: { turn: true, transient: false },
+          // A `done` repeats the answer beside its last words, and JSON can double both: an answer at its limit has to arrive.
+          maxBodyChars: INBOX_ASK_FILE_MAX,
+          ...(options.times?.goneAfterMs !== undefined ? { goneAfterMs: options.times.goneAfterMs } : {}),
+        });
     const live: LiveBridge = { session, providerId: `inbox-ask:${session}`, pull, slot: null, idle: null };
     /** The turn each AI session was made for: a late window's query can't answer a later turn. */
     const madeFor = new WeakMap<SessionBridgeSession, string>();
@@ -231,7 +266,7 @@ export function createInboxAskLive(options: {
       host: inner.host,
       modes: inner.modes,
       status: () => inner.status(),
-      interrupt: () => inner.interrupt!(),
+      ...(inner.interrupt ? { interrupt: () => inner.interrupt!() } : {}),
       get interruptible() {
         return inner.interruptible;
       },
@@ -293,6 +328,10 @@ export function createInboxAskLive(options: {
         if (slot.timer) clearTimeout(slot.timer);
         slot.timer = null;
         return true;
+      },
+      failed(query, { code, error }) {
+        const slot = live.slot;
+        if (slot?.query === query && !slot.text) write(slot, { unanswered: { ...(code ? { code } : {}), error: error.slice(0, INBOX_ASK_TEXT_MAX) } });
       },
       ended(query) {
         if (live.slot?.query === query) free(live, live.slot);

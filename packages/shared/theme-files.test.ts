@@ -186,6 +186,21 @@ describe('the page as served (themes written in, no request)', () => {
     expect(pageWithCustomThemes(PAGE, dir)).toContain('.theme-second {');
   });
 
+  test("config.json's theme is written in, only the parts a page can draw, and nothing else reaches the script", () => {
+    const dir = scratch();
+    saveCustomTheme(dir, theme('harbor'));
+    const saved = (choice: unknown) => {
+      const win: Record<string, unknown> = {};
+      const inline = /<head><script>([^<]*)<\/script>/.exec(pageWithCustomThemes(PAGE, dir, choice as never))![1]!;
+      const doc = { createElement: () => ({}), head: { appendChild: () => {} } };
+      new Function('window', 'document', inline)(win, doc);
+      return win.__PLANNOTATOR_SAVED_THEME__;
+    };
+    expect(saved({ mode: 'system', light: 'nord', dark: 'harbor' })).toEqual({ mode: 'system', light: 'nord', dark: 'harbor' });
+    expect(saved({ mode: 'sepia', light: '</script><script>alert(1)</script>', dark: 'gone' })).toBeUndefined();
+    expect(pageWithCustomThemes(PAGE, scratch(), { mode: 'light' })).toContain('"mode":"light"');
+  });
+
   test('a page without the tag is sent as it is', () => {
     expect(pageWithCustomThemes('<html><body>x</body></html>', scratch())).toBe('<html><body>x</body></html>');
   });

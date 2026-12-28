@@ -8,6 +8,8 @@
 
 import { inboxGroupWaitsOnPerson, type InboxLinkedMark, type InboxListRow, type InboxListSection, type InboxMessageWire } from '@plannotator/core/inbox-types';
 import { cutAtWord, plainLabel } from '@plannotator/core/inbox-folding';
+import { refusalWords } from './apiError';
+import { withLeftBehind } from './commentSaves';
 import { shortTime } from './format';
 import type { MachineView, OutboxView } from './api';
 import { projectMachineLabels, windowProjectNames } from './projectLabels';
@@ -71,6 +73,9 @@ export function machineTakes(row: Pick<InboxListRow, 'machine'>, model: Machines
   const id = rowMachine(row, model);
   return id === null || model.linked.some((machine) => machine.id === id && (machine.marks ?? []).includes(mark));
 }
+
+/** Whether the row's computer takes its Priority item (priority.ts) from this one: an older one would pin the thread, or do nothing. */
+export const takesPriority = (row: InboxListRow, machines: MachinesModel): boolean => machineTakes(row, machines, row.ranked === true ? 'priority' : 'priority-add');
 
 /**
  * The line for a machine that cannot show its threads now: "MacBook asleep since 10:42 AM", or what to do when it
@@ -242,6 +247,34 @@ export function threadOutbox(entries: ReadonlyMap<string, OutboxView>, thread: {
     .sort((a, b) => a.queued_at.localeCompare(b.queued_at));
 }
 
+/**
+ * The held writes after a whole read of them (`read`), asked for when the window had `before` and landing on `now`.
+ * What moved here meanwhile (held, settled, dismissed, gone) is newer than the answer and stands. A delivered one stays
+ * too, though no read has it: who waits for it (heldWrite.tsx) may look only later.
+ */
+export function outboxAfterRead(before: ReadonlyMap<string, OutboxView>, now: ReadonlyMap<string, OutboxView>, read: readonly OutboxView[]): Map<string, OutboxView> {
+  const next = new Map(read.map((entry) => [entry.key, entry]));
+  for (const key of new Set([...before.keys(), ...now.keys()])) {
+    const entry = now.get(key);
+    if (entry === before.get(key) && entry?.state !== 'delivered') continue;
+    if (entry) next.set(key, entry);
+    else next.delete(key);
+  }
+  return next;
+}
+
+const DELIVERED_KEPT = 300;
+/** Drops from `entries` the delivered writes past the newest: they carry their words, and no read ever lists them. */
+export function trimDelivered<M extends Map<string, OutboxView>>(entries: M): M {
+  if (entries.size <= DELIVERED_KEPT) return entries;
+  const delivered = [...entries.values()].filter((entry) => entry.state === 'delivered');
+  if (delivered.length <= DELIVERED_KEPT) return entries;
+  // By when they settled: one held for days and delivered just now is still waited for (heldWrite.tsx).
+  delivered.sort((a, b) => (b.settled_at ?? '').localeCompare(a.settled_at ?? ''));
+  for (const entry of delivered.slice(DELIVERED_KEPT)) entries.delete(entry.key);
+  return entries;
+}
+
 /** When each whole read of the outbox (the window's re-read: every waiting entry and every notice) was asked for. */
 const outboxReads = new WeakMap<ReadonlyMap<string, OutboxView>, number>();
 /** Marks `read` as the whole outbox, as asked for at `asked` (performance.now()); returns it. */
@@ -268,28 +301,15 @@ export function deliveredRefusal(refusal: unknown): boolean {
   return code === 'agent_has_it' || code === 'already_delivered';
 }
 
-/** An id in a refusal's words, which are written for agents: a question or action item's key, or a message's or thread's id. */
-const NAMES_AN_ID = /\b(?:[qa]-\w{6,}|[a-z]{2,6}_[0-9A-Z]{20,})/;
+/** A question's or action item's words as a line quotes them: plain, cut to one line. */
+export const quotedPrompt = (prompt: string): string => cutAtWord(plainLabel(prompt), 60);
 
-const CLOSED_WORDS: Record<string, string> = {
-  question_superseded: 'no longer applies',
-  question_already_sent: 'was already answered',
-  question_not_found: 'is no longer there',
-  action_closed: 'no longer applies',
-  action_already_sent: 'was already marked',
-};
-
-/** A refusal about a question or action item, said with its own words; null for any other refusal. */
-function closedWords(entry: OutboxView, messages: readonly InboxMessageWire[] = []): string | null {
-  const answer = entry.answer as { code?: unknown; key?: unknown; state?: unknown } | null;
-  const code = typeof answer?.code === 'string' ? answer.code : '';
-  if (!Object.hasOwn(CLOSED_WORDS, code)) return null;
+/** The words of the question or action item a refused write was about; undefined when `messages` lacks it. */
+function askedWords(entry: OutboxView, messages: readonly InboxMessageWire[] = []): string | undefined {
+  const key = (entry.answer as { key?: unknown } | null)?.key;
   const message = messages.find((m) => m.id === outboxTarget(entry)?.id);
-  const asked = [...(message?.questions ?? []), ...(message?.actions ?? [])].find((q) => q.key === answer!.key);
-  const action = code.startsWith('action_') || String(answer!.key).startsWith('a-');
-  const what = asked ? `“${cutAtWord(plainLabel(asked.prompt), 60)}”` : action ? 'That action item' : 'That question';
-  // Done by the agent meanwhile, not replaced.
-  return `${what} ${code === 'action_closed' && answer!.state === 'closed' ? 'is already done' : CLOSED_WORDS[code]}`;
+  const asked = [...(message?.questions ?? []), ...(message?.actions ?? [])].find((q) => q.key === key);
+  return asked && quotedPrompt(asked.prompt);
 }
 
 /**
@@ -298,12 +318,13 @@ function closedWords(entry: OutboxView, messages: readonly InboxMessageWire[] = 
  * refusal about a question or action item says its own words.
  */
 export function outboxLine(entry: OutboxView, machine: Pick<MachineView, 'name' | 'state'> | null, messages?: readonly InboxMessageWire[]): { tone: 'waiting' | 'failed'; text: string } | null {
+  const waits = (text: string) => ({ tone: 'waiting' as const, text: withLeftBehind(entry.key, text) });
   const name = machine?.name ?? 'the other machine';
   if (outboxPending(entry)) {
     // Online or still connecting: on its way. Asleep or out of date: it waits for the machine.
-    if (!machine || machine.state === 'online' || machine.state === 'connecting') return { tone: 'waiting', text: `Sending to ${name}…` };
-    if (machine.state === 'needs_update') return { tone: 'waiting', text: `Will send when ${name} is updated` };
-    return { tone: 'waiting', text: `Will send when ${name} is back` };
+    if (!machine || machine.state === 'online' || machine.state === 'connecting') return waits(`Sending to ${name}…`);
+    if (machine.state === 'needs_update') return waits(`Will send when ${name} is updated`);
+    return waits(`Will send when ${name} is back`);
   }
   if (entry.dismissed || !entry.notice) return null;
   switch (entry.notice.kind) {
@@ -315,8 +336,10 @@ export function outboxLine(entry: OutboxView, machine: Pick<MachineView, 'name' 
       // The thread, read again, says Delivered (the owner's report, 2026-12-10: "Not delivered: The agent already has this message.").
       // Any other write refused with those codes (a move to another session) keeps its words.
       if (deliveredRefusal(entry.answer) && /^messages\/[^/]+\/(take-back|send-now)$/.test(entry.route)) return null;
-      const why = entry.answer && typeof entry.answer === 'object' ? (entry.answer as { error?: unknown }).error : null;
-      return { tone: 'failed', text: `Not delivered: ${closedWords(entry, messages) ?? (typeof why === 'string' && why && !NAMES_AN_ID.test(why) ? why.replace(/\.$/, '') : `${name} refused it`)}.` };
+      const { error, code } = (entry.answer && typeof entry.answer === 'object' ? entry.answer : {}) as { error?: unknown; code?: unknown };
+      const refused = `${name} refused it`;
+      const why = typeof error === 'string' && error ? refusalWords(typeof code === 'string' ? code : '', error, refused, askedWords(entry, messages)) : refused;
+      return { tone: 'failed', text: `Not delivered: ${why.replace(/\.$/, '')}.` };
     }
     case 'not_delivered':
       return { tone: 'failed', text: `Not delivered: ${name} was unlinked before it went.` };

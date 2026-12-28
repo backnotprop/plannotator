@@ -28,7 +28,7 @@ The person, 2026-12-17: an orchestrator's subagent shows only in the thread it w
 
 ### Following the work
 
-- Above Reply or the coordinator’s field, `parts/WorkLine.tsx` shares one action between the session and its active subagents. The checklist goal stays in place. A subagent’s name precedes its action. A terminal session can have workers without a launch or steps of its own.
+- Above the coordinator’s field, `parts/WorkLine.tsx` shares one action between the session and its active subagents. The checklist goal stays in place. A subagent’s name precedes its action. A terminal session can have workers without a launch or steps of its own.
 - `parts/sharedActivity.ts` compares the latest action of each worker with the session’s latest step. Without a step timestamp it uses the first known start, then the time a changed step was observed on the server’s clock. Ties favor concrete steps and the least recently shown worker. After 2.3 seconds the next change goes straight to the newest action. An unchanged snapshot stays still.
 - The number opens a searchable list over the conversation, or brings the coordinator’s Threads panel forward. Questions come first, then failed and paused workers, then active and finished ones. The panel mixes them with regular threads. Open a row for its report, checklist, messages, question, files and original steps. Search appears above five workers. Long lists use `VisibleRows`.
 - In a coordinator's own chat only, a quiet line in the conversation groups starts from one session between two message times (an ordinary thread draws none). These are observed starts. Claude Code supplies neither an originating message nor a batch. When all finish, elapsed time runs from first start to last end. The line opens just that group.

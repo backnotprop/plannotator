@@ -79,10 +79,10 @@ export function LineRow(props: LineRowProps) {
     >
       {phone && picking && <PickMark on={picked} />}
       <RowTitle row={row} className="ib-lrow-t" pill={props.pill} tip={!phone} />
-      {others.length > 0 && <RowAgentTiles participants={others} agent={PERSON} tip={!phone} card={badge} />}
+      {others.length > 0 && <RowAgentTiles participants={others} agent={PERSON} tip={!phone} />}
       <span className="ib-lend">
-        {props.pinned && <PinMark threadId={row.thread_id} press={!!props.onUnstar} />}
         <LineCount row={row} tip={!phone} status={props.statusMark} card={phone ? undefined : cardOf(row)} open={kbd} />
+        {props.pinned && <PinMark threadId={row.thread_id} press={!!props.onUnstar} />}
       </span>
       {props.tagName}
       <span className="ib-t">

@@ -41,7 +41,7 @@ export interface ThreadSlotHost {
   rowsPending: boolean;
   /** The full-window coordinator owns the view, including while its first read is in flight. */
   chatPage?: boolean;
-  review?: Pick<import('../decisions/DecisionMode').DecisionModeProps, 'rows' | 'subscribeQuestions'> & { summary?: readonly { thread: { id: string } }[] };
+  review?: Pick<import('../decisions/DecisionMode').DecisionModeProps, 'rows' | 'subscribeQuestions'> & { summary?: readonly { thread: { id: string } }[]; back?: number };
   outbox: ReadonlyMap<string, OutboxView>;
   dismissOutbox: (key: string) => void;
   /** Each pane's reads, its load, what it opened with and its look (panes/paneReads.ts). */
@@ -76,7 +76,10 @@ export interface ThreadSlotHost {
   openThreadRow: InboxListRow | null;
   snoozeBack: { until: string } | null;
   refreshThread: (threadId: string, given?: ThreadModel, reason?: 'history') => Promise<InboxThread | null>;
+  readReply: (threadId: string, messageId: string) => Promise<unknown>;
   refreshList: (adopt: boolean) => Promise<unknown>;
+  /** The list once it has the person's send (the store's cursor in the send's answer): the stream's, else read. */
+  listOfSend: (threadId: string, seq: number) => Promise<unknown>;
   shown: InboxListSection[] | null;
   markRead: (threadId: string, read: boolean) => Promise<unknown>;
   markUnread: (threadId: string) => Promise<unknown>;

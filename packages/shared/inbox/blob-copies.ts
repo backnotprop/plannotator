@@ -6,7 +6,7 @@
  */
 import { existsSync, readdirSync, statSync, unlinkSync } from "node:fs";
 import { join } from "node:path";
-import { inboxBlobPath } from "./attachments";
+import { BLOB_STEP_FILES, inboxBlobPath } from "./attachments";
 
 export const BLOB_COPIES_DIR = "blob-copies";
 export const INBOX_BLOB_COPY_RE = /^([0-9a-f]{64})\.w(\d+)\.webp$/;
@@ -21,8 +21,8 @@ export function inboxBlobCopyPath(inboxDirPath: string, sha256: string, width: n
   return join(inboxBlobCopiesDir(inboxDirPath), `${sha256}.w${Math.trunc(width)}.webp`);
 }
 
-/** Each blob's size with its copies added (Settings → Storage): a copy is its blob's, counted and removed with it. */
-export function withInboxBlobCopySizes(inboxDirPath: string, blobSizes: Map<string, number>): Map<string, number> {
+/** Each blob's size with its copies added (Settings → Storage), a few files a step: a copy is its blob's, counted and removed with it. */
+export function* withInboxBlobCopySizes(inboxDirPath: string, blobSizes: Map<string, number>): Generator<void, Map<string, number>> {
   const dir = inboxBlobCopiesDir(inboxDirPath);
   let names: string[];
   try {
@@ -30,7 +30,9 @@ export function withInboxBlobCopySizes(inboxDirPath: string, blobSizes: Map<stri
   } catch {
     return blobSizes;
   }
+  let read = 0;
   for (const name of names) {
+    if (++read % BLOB_STEP_FILES === 0) yield;
     const sha256 = INBOX_BLOB_COPY_RE.exec(name)?.[1];
     const size = sha256 === undefined ? undefined : blobSizes.get(sha256);
     if (size === undefined) continue;

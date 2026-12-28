@@ -161,14 +161,13 @@ export function useInboxAsk({ on, codeReview, threadId, phone, openThread, reply
     const seq = ++readSeq.current;
     readAsk(reading).then(
       (model) => {
-        // The same answer keeps the held one: a `deliveries` frame (about once a second while agents work) reads
-        // every thread's Ask, and a new object each time drew the whole window again for nothing.
+        // The same answer keeps the held one: a new object each time drew the whole window again for nothing.
         if (seq !== readSeq.current) return;
         keepRead({ threadId: reading, model });
         keepAway(null);
       },
       (cause) => {
-        // Nothing to show for this thread; the next event reads again. A linked computer away says so on Side.
+        // The read was made again already (askReads.ts); then the thread's next `ask` or a reconnect reads. A linked computer away says so on Side.
         if (seq === readSeq.current && cause instanceof InboxApiError && cause.code === 'machine_offline') keepAway({ threadId: reading, words: cause.message });
       },
     );

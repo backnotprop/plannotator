@@ -74,17 +74,17 @@ describe('the hue', () => {
     };
     learnProjects([], [{ project: { id: 'prj_api_work', name: 'api' }, author: { kind: 'agent', session: 'ses_work' } }]);
     const before = tile('ses_work')!;
-    // A second folder named "api": the Inbox renames both "api · work" and "api · home" (shared/inbox/project-name.ts);
-    // a linked machine's reads "api · MacBook". The tile keys on the name before " · ".
+    // A second folder named "api": the Inbox renames both "work/api" and "home/api" (shared/inbox/project-name.ts);
+    // a linked machine's reads "api · MacBook", and an older one still says "api · old". The tile keys on the folder's own name.
     learnProjects([], [
-      { project: { id: 'prj_api_work', name: 'api · work' }, author: { kind: 'agent', session: 'ses_work' } },
-      { project: { id: 'prj_api_home', name: 'api · home' }, author: { kind: 'agent', session: 'ses_home' } },
+      { project: { id: 'prj_api_work', name: 'work/api' }, author: { kind: 'agent', session: 'ses_work' } },
+      { project: { id: 'prj_api_home', name: '~/src/api' }, author: { kind: 'agent', session: 'ses_home' } },
       { project: { id: 'ibx_mac:prj_api', name: 'api · MacBook' }, author: { kind: 'agent', session: 'ses_mac' } },
+      { project: { id: 'ibx_old:prj_api', name: 'api · ~/old' }, author: { kind: 'agent', session: 'ses_old' } },
       { project: { id: 'prj_apex', name: 'apex-ui' }, author: { kind: 'agent', session: 'ses_apex' } },
     ]);
     expect([tile('ses_work')!.hue, tile('ses_work')!.letters]).toEqual([before.hue, before.letters]);
-    expect(tile('ses_home')!.hue).toBe(before.hue);
-    expect(tile('ses_mac')!.hue).toBe(before.hue);
+    for (const session of ['ses_home', 'ses_mac', 'ses_old']) expect([tile(session)!.hue, tile(session)!.letters]).toEqual([before.hue, before.letters]);
     // A project with the same letters never moves another's colour: each keeps its own name's hue.
     expect(projectTileOf('apex-ui')!.letters.text).toBe('AU');
     expect(tile('ses_apex')!.hue).toBe(hueOf(projectSeed('apex-ui')));

@@ -3,12 +3,17 @@ import { afterAll, expect, jest, mock, test } from 'bun:test';
 import { resolve } from 'node:path';
 
 const notes: { ev: string; fields: unknown }[] = [];
-mock.module(resolve(import.meta.dir, './debugLog.ts'), () => ({ debugLogOn: () => true, debugNote: (ev: string, fields: unknown) => void notes.push({ ev, fields }) }));
+let counting = false;
+mock.module(resolve(import.meta.dir, './debugLog.ts'), () => ({ debugLogOn: () => counting, debugNote: (ev: string, fields: unknown) => void notes.push({ ev, fields }) }));
 const { because, eventCauses, listAsked, listReadSent, noteDeliveriesReads, READ_COUNT_MS } = await import('./readCauses');
 const { createListReader } = await import('./listRead');
 afterAll(() => jest.useRealTimers());
 
 test('requests are counted by everything that joined them, a minute at a time', async () => {
+  // A cause another file's test left named, with no read after it.
+  listAsked();
+  listReadSent(null);
+  counting = true;
   jest.useFakeTimers();
   let sent = 0;
   const reader = createListReader(() => listReadSent(Promise.resolve({ sections: [], n: ++sent } as never)));

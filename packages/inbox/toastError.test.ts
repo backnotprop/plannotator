@@ -6,6 +6,7 @@
  */
 import { afterEach, describe, expect, test } from 'bun:test';
 import { InboxApiError, InboxHeldError } from './api';
+import { readJson } from './apiError';
 import { ackErrorToast, errorText, errorToast, INBOX_UNREACHABLE, NOT_SAVED } from './toastError';
 import { rememberLocal, rememberMachine, setLinkedMachines } from './inboxUrl';
 
@@ -26,6 +27,16 @@ describe('errorText', () => {
   test("the Inbox's own sentence, as it said it", () => {
     expect(errorText(new InboxApiError(409, 'thread_resolved', 'This thread is archived. Reopen it to reply.'), FALLBACK)).toBe('This thread is archived. Reopen it to reply.');
     expect(errorText(new InboxApiError(500, 'internal_error', '  '), FALLBACK)).toBe(FALLBACK);
+  });
+
+  test('an id in a refusal never reaches the person: what it is about, in plain words', async () => {
+    const said = async (code: string, error: string) => errorText(await readJson(Response.json({ code, error }, { status: 409 })).catch((cause) => cause), FALLBACK);
+    expect(await said('action_closed', 'Action item a-7ae106ee is superseded: it can no longer be marked.')).toBe('That action item no longer applies.');
+    expect(await said('action_closed', 'Action item a-7ae106ee is closed: it can no longer be marked.')).toBe('That action item is already done.');
+    expect(await said('question_already_sent', 'The answer to q-ffa3359b was already sent.')).toBe('That question was already answered.');
+    expect(await said('message_not_found', 'No message msg_01MAG9KQEPCYRRJFV9PCFRAN5Q.')).toBe('That message is no longer there.');
+    expect(await said('later_code', 'Card crd_01MAG9KQEPCYRRJFV9PCFRAN5Q moved.')).toBe('The Inbox refused it.');
+    expect(await said('validation_error', 'No folder /Users/dana/a-project here.')).toBe('No folder /Users/dana/a-project here.');
   });
 
   test('a fetch that never reached the Inbox, in each browser\'s words: plain words and what to do', () => {
@@ -51,8 +62,8 @@ describe('errorText', () => {
     expect(errorText(new TypeError('Failed to fetch'), '')).not.toMatch(/\d/);
     expect(errorText(new InboxApiError(409, 'thread_resolved', 'This thread is archived.'), '')).toBe('This thread is archived.');
     expect(errorText(new InboxApiError(404, 'error', 'No artifact att_01K2ABC in msg_01K2XYZ.'), 'The pin did not change.', { plain: true })).toBe('The pin did not change.');
-    const aside = new InboxApiError(409, 'ask_damaged', "This thread's conversation was damaged, so it was set aside at ~/.plannotator/inbox/ask/msg_01K2XYZ.json.1.bad.");
-    expect(errorText(aside, 'That question did not go through.')).toBe(aside.message);
+    const aside = new InboxApiError(409, 'ask_damaged', "This thread's conversation was damaged, so it was set aside at ~/.plannotator/inbox/ask/msg_01MAG9KQEPCYRRJFV9PCFRAN5Q.json.1766500000000.bad. Your question was not saved. Ask again to start a new conversation.");
+    expect(errorText(aside, 'That question did not go through.')).toBe('This chat was damaged, so it was set aside. Your question was not saved. Ask again to start a new chat.');
   });
 
   test("a plain Error the window raised itself keeps its words", () => {

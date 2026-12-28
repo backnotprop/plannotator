@@ -132,3 +132,10 @@ export function composeSessionDraft(input: {
     globalAttachments: [...base.globalAttachments, ...extraAttachments],
   };
 }
+
+/** The ids in one of `lastSent`'s copies. */
+export function savedIds(sent: string | undefined): string[] {
+  if (!sent) return [];
+  const [annotations, attachments] = JSON.parse(sent) as [{ id: string }[], { path: string }[]];
+  return [...annotations.map((a) => a.id), ...attachments.map((g) => g.path)];
+}

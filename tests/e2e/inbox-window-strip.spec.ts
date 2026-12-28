@@ -67,7 +67,7 @@ const corner = (page: Page) =>
   page.evaluate(() => {
     const vis = (el: Element) => { const r = el.getBoundingClientRect(); return r.width > 2 && r.height > 2 && getComputedStyle(el).visibility !== 'hidden' && !el.closest('[inert]') && r.right > 0 && r.left < innerWidth; };
     const x = (s: string) => { const el = document.querySelector(s); return el ? Math.round(el.getBoundingClientRect().left * 10) / 10 : null; };
-    const inHead = (el: Element) => { const r = el.getBoundingClientRect(); return r.top + r.height / 2 < 46 && !el.closest('.ib-drail, .ib-peek, .ib-sb'); };
+    const inHead = (el: Element) => { const r = el.getBoundingClientRect(); return r.top + r.height / 2 < 54 && !el.closest('.ib-drail, .ib-peek, .ib-sb'); };
     const main = document.querySelector('.ib-main')!;
     const leads = [...main.querySelectorAll('button, a, h1, h2, [role="tab"]')].filter(vis).filter(inHead).map((el) => el.getBoundingClientRect().left);
     const fwd = document.querySelector('[data-window-strip] [data-history-forward]');
@@ -155,10 +155,10 @@ test('every page: the toggle only in the strip, the strip fixed, the heads on on
         expect(at.btn, where).toBe(10);
         if (want === 'collapsed') {
           expect([at.back, at.fwd], where).toEqual([42, 72]);
-          expect(at.lead, where).toBe(112);
+          expect(at.lead, where).toBe(116);
         } else {
           expect(at.fwdRight, where).toBe(at.side - 10);
-          expect(at.lead, where).toBe(at.side + 26);
+          expect(at.lead, where).toBe(at.side + 22);
         }
       }
     }

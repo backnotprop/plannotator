@@ -34,6 +34,9 @@ export const INBOX_STEPS_WORKING_MS = 10 * 60_000;
 /** How long a session with no evidence of an end counts as idle, not ended, after it was last heard: Tidy's idle bar. */
 export const INBOX_STEPS_IDLE_MS = INBOX_TIDY_OPEN_ITEM_MS;
 
+/** Threads told of their steps' presence as it moves. One past it follows its window's own minute (`STEPS_REFRESH_MS`). */
+const STEPS_READ_KEPT = 64;
+
 export function inboxStepsWakeOf(record: InboxSteps, now: number): InboxStepsWake | null {
   const { done, total, doing } = inboxStepsProgress(record.steps);
   if (total === 0) return null;
@@ -118,6 +121,30 @@ export function createInboxStepsRoute(options: {
     return store.threadSteps(threadId).map((record) => ({ ...record, presence: inboxStepsPresenceOf(record, options.live, t) }));
   };
 
+  /** What the windows were last told of the threads whose steps they read, the most recent `STEPS_READ_KEPT`. */
+  const told = new Map<string, string>();
+  const presenceOf = (lists: readonly InboxStepsWire[]) => Object.fromEntries(lists.map((list) => [list.id, list.presence]));
+  /** A read keeps what was told: another window's may be older than the presence this one gets. */
+  const noteRead = (threadId: string, lists: readonly InboxStepsWire[]) => {
+    const was = told.get(threadId) ?? JSON.stringify(presenceOf(lists));
+    told.delete(threadId);
+    told.set(threadId, was);
+    if (told.size > STEPS_READ_KEPT) told.delete(told.keys().next().value!);
+  };
+  /** Each read thread whose presence moved since: list id → presence. */
+  const presenceMoved = (): Record<string, Record<string, InboxStepsPresence>> => {
+    const moved: Record<string, Record<string, InboxStepsPresence>> = {};
+    if (!options.stepsOn()) return moved;
+    for (const [threadId, was] of told) {
+      const presence = presenceOf(threadSteps(threadId));
+      const now = JSON.stringify(presence);
+      if (now === was) continue;
+      told.set(threadId, now);
+      moved[threadId] = presence;
+    }
+    return moved;
+  };
+
   const route = (req: Request, path: string): Response | null => {
     const match = /^\/api\/inbox\/threads\/([A-Za-z0-9_]+)\/steps$/.exec(path);
     if (!match) return null;
@@ -126,8 +153,10 @@ export function createInboxStepsRoute(options: {
     if (!message) return json({ error: `No thread ${match[1]}.`, code: "thread_not_found" }, 404);
     // The switch read once: `on` and `steps` always agree.
     const on = options.stepsOn();
-    return json({ serverSession: options.serverSession, on, steps: on ? threadSteps(message.thread_id) : [] });
+    const steps = on ? threadSteps(message.thread_id) : [];
+    if (steps.length > 0) noteRead(message.thread_id, steps);
+    return json({ serverSession: options.serverSession, on, steps });
   };
 
-  return { route, threadSteps };
+  return { route, threadSteps, presenceMoved };
 }

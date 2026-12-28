@@ -216,7 +216,7 @@ test("a phone: a reply with a pin on an HTML page reads as the comment; the agen
     await field.fill('Make this amber band explicit.');
     await page.locator('[data-html-comment-save]').tap();
     await page.locator('[data-full-view-exit="back"]').tap();
-    await page.getByRole('button', { name: /^Reply/ }).last().tap();
+    await page.locator('.ib-pfoot').getByRole('button', { name: 'Edit draft' }).tap();
     await page.locator('textarea:visible').last().fill('One change on the p99 card.');
     await page.locator('[data-reply-send]:visible').last().tap();
     // The comment as a row of the sent reply's quiet list (parts/SentFeedback), from its record.

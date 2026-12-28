@@ -172,8 +172,13 @@ export interface InboxCompactResult {
   version?: string;
 }
 
+export interface InboxCompactOptions {
+  /** Runs between the reads of a check, and with `true` once a store is done with: where the runtime can free memory. */
+  between?: (now?: boolean) => void;
+}
+
 /** Plan each file, write the copies worth it, and check a replay of the project reads the same with them. */
-export function compactProject(job: InboxCompactJob): InboxCompactResult {
+export function compactProject(job: InboxCompactJob, { between = () => {} }: InboxCompactOptions = {}): InboxCompactResult {
   const started = performance.now();
   const worth = job.worth ?? COMPACT_WORTH;
   const bytesOf = new Map(job.snapshot.files.map((file) => [file.path, file.bytes]));
@@ -198,7 +203,8 @@ export function compactProject(job: InboxCompactJob): InboxCompactResult {
   if (compacted.length === 0) return { compacted, skipped, same: null, ms: performance.now() - started };
   let same = false;
   try {
-    const before = projectDigest(job.snapshot.files, job.now);
+    const before = projectDigest(job.snapshot.files, job.now, between);
+    between(true);
     const tempOf = new Map(compacted.map((file) => [file.path, file]));
     const after = projectDigest(
       job.snapshot.files.map((file) => {
@@ -206,6 +212,7 @@ export function compactProject(job: InboxCompactJob): InboxCompactResult {
         return copy ? { path: copy.temp, bytes: copy.keptBytes } : file;
       }),
       job.now,
+      between,
       before.sessions,
     );
     same = before.digest === after.digest;
@@ -215,14 +222,19 @@ export function compactProject(job: InboxCompactJob): InboxCompactResult {
   return { compacted: same ? compacted : [], skipped, same, ms: performance.now() - started };
 }
 
+/** Remove the copies a child that died left. */
+export function dropCopies(snapshot: InboxCompactionSnapshot, pid: number): void {
+  for (const path of snapshot.compact) rmSync(compactTempPath(path, pid), { force: true });
+}
+
 /** Every read of a store replayed from exactly these files, as one hash; the sessions it read as (the first replay's, for the second). */
-function projectDigest(files: readonly { path: string; bytes: number }[], now: string, sessions?: readonly string[]): { digest: string; sessions: string[] } {
+function projectDigest(files: readonly { path: string; bytes: number }[], now: string, between: () => void, sessions?: readonly string[]): { digest: string; sessions: string[] } {
   const dataDir = mkdtempSync(join(tmpdir(), "plannotator-compact-"));
   try {
     const clock = new Date(now);
     const store = InboxStore.open(dataDir, { now: () => clock, log: (dir) => jsonlInboxLog(dir, { files }) });
     const readAs = sessions ? [...sessions] : storeSessions(store);
-    return { digest: everyReadDigest(store, { sessions: readAs, threadSessions: (id) => threadSessions(store, id), bytes: false }), sessions: readAs };
+    return { digest: everyReadDigest(store, { sessions: readAs, threadSessions: (id) => threadSessions(store, id), bytes: false }, between), sessions: readAs };
   } finally {
     rmSync(dataDir, { recursive: true, force: true });
   }

@@ -106,7 +106,7 @@ function Harness({ route }: { route: Route }) {
     heldOpen: () => null,
     listSort: { epoch: 0, keep: null },
     heldRead: new Set(),
-    tags: { listTags: [], across: null, rowOf: () => undefined, showError: () => {}, showToast: () => {}, dismissToast: () => {}, refreshList: async () => {}, openTag: () => {}, tagGone: () => {} },
+    tags: { listTags: [], across: null, rowOf: () => undefined, showError: () => {}, showToast: () => {}, refreshList: async () => {}, openTag: () => {}, tagGone: () => {} },
   });
   board = useBoardProjectNames(PROJECTS, MACHINES.names);
   return null;

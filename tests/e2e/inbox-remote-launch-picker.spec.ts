@@ -301,7 +301,7 @@ test('1. the folder menu groups projects by machine; a Mac mini project starts C
   await dialog(page).locator('[data-compose-send]').click();
   expect((await answer).status()).toBe(200);
   await expect(dialog(page)).toHaveCount(0);
-  await expect(page.locator('.ib-toast')).toContainText('in infra · Mac mini');
+  await expect(page.locator('[data-inbox-toast]')).toContainText('in infra · Mac mini');
   await waitFor('--bg on Mac mini in its own infra folder', () => mini.fake.starts().some((s) => s.cwd === mini.projects.infra && s.argv.includes('--bg')));
   expect(macbook.fake.starts().length).toBe(here);
   await shot(page, 'sent-1440');
@@ -322,7 +322,7 @@ test("2. Another folder on MacBook…: this computer's own folder route, and the
   mkdirSync(join(homeOf(macbook), 'code', 'notes-local'), { recursive: true });
   const target = realpathSync(join(homeOf(macbook), 'code', 'notes-local'));
   const reads = watchFolderReads(page);
-  await page.locator('.ib-toast [data-toast-dismiss]').click({ timeout: 2000 }).catch(() => {});
+  await page.locator('[data-inbox-toast] [data-toast-dismiss]').click({ timeout: 2000 }).catch(() => {});
   await openFolderMenu(page, 'Sort the notes by date and drop the empty ones.', 'Mac mini');
   await browse(page, 'self', '~/code/no');
   await expect(page.locator('[data-home-folder-option] .ib-cp-op')).toHaveText(['notes-local']);
@@ -355,7 +355,7 @@ test('3. Another folder on Mac mini…: a folder that is no project yet, read an
   const phoneReads = watchFolderReads(phone);
 
   // The phone: typing, chosen, To, missing.
-  await page.locator('.ib-toast [data-toast-dismiss]').click({ timeout: 2000 }).catch(() => {});
+  await page.locator('[data-inbox-toast] [data-toast-dismiss]').click({ timeout: 2000 }).catch(() => {});
   await openFolderMenu(phone, words, 'Mac mini');
   await browse(phone, mini.id, '~/code/bil');
   await expect(phone.locator('[data-home-folder-option] .ib-cp-op')).toHaveText(['billing-api', 'billing-reports', 'billing-svc']);
@@ -412,7 +412,7 @@ test('3. Another folder on Mac mini…: a folder that is no project yet, read an
   expect(sent.status()).toBe(200);
   expect(sent.request().postDataJSON().to).toEqual({ launch: { agent: 'claude-code', folder: '~/code/billing-api' } });
   await expect(dialog(page)).toHaveCount(0);
-  await expect(page.locator('.ib-toast')).toContainText('in billing-api · Mac mini');
+  await expect(page.locator('[data-inbox-toast]')).toContainText('in billing-api · Mac mini');
   await waitFor('--bg on Mac mini in ~/code/billing-api', () => mini.fake.starts().some((s) => s.cwd === target && s.argv.includes('--bg')));
   expect(macbook.fake.starts().length).toBe(here);
   // The folder is Mac mini's project now.
@@ -424,7 +424,7 @@ test('4. an untrusted folder picked there: the start stops on trust, and the run
   const target = realpathSync(join(homeOf(mini), 'code', 'billing-reports'));
   mini.fake.configure({ trustCheck: true });
   try {
-    await page.locator('.ib-toast [data-toast-dismiss]').click({ timeout: 2000 }).catch(() => {});
+    await page.locator('[data-inbox-toast] [data-toast-dismiss]').click({ timeout: 2000 }).catch(() => {});
     await openFolderMenu(page, 'Add the monthly refunds report to the billing reports.', 'Mac mini');
     await browse(page, mini.id, '~/code/billing-reports/');
     await page.locator('[data-home-folder-start="~/code/billing-reports"]').click();
@@ -434,7 +434,7 @@ test('4. an untrusted folder picked there: the start stops on trust, and the run
     const answer = page.waitForResponse((r) => r.url().endsWith(`/api/inbox/m/${mini.id}/messages`) && r.request().method() === 'POST');
     await dialog(page).locator('[data-compose-send]').click();
     expect((await answer).status()).toBe(200);
-    await page.locator('.ib-toast [data-toast-action]').click();
+    await page.locator('[data-inbox-toast] [data-toast-action]').click();
     await waitFor('the refused start on Mac mini', () => mini.fake.starts().some((s) => s.cwd === target));
     const tries = mini.fake.starts().filter((s) => s.cwd === target).length;
     const line = page.locator('section.ib-pane [data-run="failed"]');
@@ -479,7 +479,7 @@ test("5. Mac mini asleep: Send waits for it, the toast says so, and Cancel takes
 
   const page = desktop!;
   // The earlier "Starting Claude Code" toast is not this picture's.
-  await page.locator('.ib-toast [data-toast-dismiss]').click({ timeout: 2000 }).catch(() => {});
+  await page.locator('[data-inbox-toast] [data-toast-dismiss]').click({ timeout: 2000 }).catch(() => {});
   await openFolderMenu(page, 'Rotate the staging database password and update the three cron jobs that read it.', 'asleep');
   // The person started an agent on Mac mini last (billing-reports, case 4): its group leads, its last project first.
   await expect(page.locator('[data-compose-folder-group]')).toHaveText(['Mac mini · asleep', 'MacBook · this computer']);
@@ -503,13 +503,13 @@ test("5. Mac mini asleep: Send waits for it, the toast says so, and Cancel takes
   await d.locator('[data-compose-send]').click();
   expect((await held).status()).toBe(202);
   await expect(d).toHaveCount(0);
-  const toast = page.locator('.ib-toast');
+  const toast = page.locator('[data-inbox-toast]');
   await expect(toast).toContainText("Claude Code starts on Mac mini when it's back");
   await shot(page, 'toast-1440');
   const cancel = page.waitForResponse((r) => /\/api\/inbox\/outbox\/[^/]+\/cancel$/.test(r.url()));
   await toast.locator('[data-toast-action]').click();
   expect((await cancel).status()).toBe(200);
-  await expect(page.locator('.ib-toast')).toContainText('Cancelled. Nothing was sent; your words are in Drafts.');
+  await expect(page.locator('[data-inbox-toast]')).toContainText('Cancelled. Nothing was sent; your words are in Drafts.');
   await shot(page, 'cancelled-1440');
   const outbox = await getJson(macbook, '/api/inbox/outbox');
   expect((outbox.waiting as unknown[]).length).toBe(0);

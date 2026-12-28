@@ -15,7 +15,6 @@ const hasDom = typeof document !== 'undefined';
 const viewerModule = hasDom ? await import('./Viewer') : null;
 const parserModule = hasDom ? await import('../utils/parser') : null;
 const policy = hasDom ? await import('../utils/richCopyPolicy') : null;
-if (hasDom) await (await import('../utils/selectionMarkdown')).loadSelectionMarkdown();
 
 const MARKDOWN = 'The backoff is **two, four and eight** seconds.\n';
 
@@ -131,10 +130,10 @@ test.skipIf(!hasDom)('the toolbar button copies the selection as text/html plus 
   const html = await item['text/html'].text();
   expect(html).toContain('<strong>four and eight</strong>');
   expect(html).not.toMatch(/<mark|data-|class=|style=/);
-  expect(await item['text/plain'].text()).toBe('**four and eight**');
+  expect(await item['text/plain'].text()).toBe('four and eight');
 });
 
-test.skipIf(!hasDom)('Ctrl+C / Cmd+C write Markdown and rich text through the copy event only, no clipboard API call', async () => {
+test.skipIf(!hasDom)('Ctrl+C / Cmd+C write the words and rich text through the copy event only, no clipboard API call', async () => {
   policy!.setRichCopyEnabled(true);
   await mountAndSelect('four and eight');
   const clipboard = fakeClipboard();
@@ -152,7 +151,7 @@ test.skipIf(!hasDom)('Ctrl+C / Cmd+C write Markdown and rich text through the co
     });
     await act(async () => { document.body.dispatchEvent(copy); });
     expect(copy.defaultPrevented).toBe(true);
-    expect(data.get('text/plain')).toBe('**four and eight**');
+    expect(data.get('text/plain')).toBe('four and eight');
     expect(data.get('text/html')).toContain('<strong>four and eight</strong>');
   }
   await settle();

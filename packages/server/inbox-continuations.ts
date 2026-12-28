@@ -88,6 +88,8 @@ export interface InboxContinuations {
   inheritedBy(heir: string): string[];
   /** The live session standing in for `session` now, or null: `session` is live itself and not taken over, or nobody continues it. */
   heirOf(session: string): string | null;
+  /** Every session `session`'s conversation goes on under or came from: the one that answers for it now first, then nearest first. */
+  familyOf(session: string): string[];
   /** Every session some claim names. */
   claimed(): string[];
   /** Who stands in for whom now, as one string: it changes when an heir arrives, goes, or the old id comes back. */
@@ -168,6 +170,10 @@ export function createInboxContinuations(deps: { isLive(session: string): boolea
     lineOf,
     inheritedBy: (heir) => (deps.isLive(heir) ? reachOf(heir).filter((session) => heirOf(session) === heir) : []),
     heirOf: (session) => heirOf(session),
+    familyOf: (session) => {
+      const now = heirOf(session) ?? session;
+      return [...new Set([now, ...lineOf(now), session, ...[...claims.keys()].filter((later) => lineOf(later).includes(session))])];
+    },
     claimed: () => [...new Set([...claims.values()].flat())],
     signature: () =>
       [...new Set([...claims.values()].flat())]

@@ -118,6 +118,15 @@ export function stepsWaitTarget(
   return null;
 }
 
+/** The list of the session the thread says is stopped draws as ended: the Inbox can still wake that session, so its presence never says so. */
+export function stepsAfterStop(lists: InboxStepsWire[], stopped: string | null): InboxStepsWire[] {
+  return stopped ? lists.map((list) => (list.agent.session === stopped ? { ...list, presence: 'ended' } : list)) : lists;
+}
+
+/** Work left on it, and a session to do it. */
+export const stepsUnderWay = (list: Pick<InboxStepsWire, 'steps' | 'presence'>): boolean =>
+  list.presence !== 'ended' && list.steps.some((step) => step.status !== 'done' && step.status !== 'dropped');
+
 /** The class the presence gives a list and the foot's button: the spinner turns only while `working`. */
 export function presenceClass(presence: InboxStepsPresence): string {
   return `ib-st-${presence}`;

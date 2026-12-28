@@ -4,32 +4,21 @@ import { SHORT_HIDES } from './FilmFrame';
 import { FilmIcon } from './icons';
 import { clock } from './scale';
 
-const RATES = [0.5, 1, 1.2, 1.5, 1.7, 2] as const;
+export const RATES = [0.5, 1, 1.2, 1.5, 1.7, 2] as const;
 
 type WebKitFilm = HTMLVideoElement & { webkitEnterFullscreen?: () => void };
 
 /** The film and its timeline over the whole screen; an iPhone gives that to the film alone. */
-function toggleFullScreen(player: HTMLElement | null, film: WebKitFilm | null): void {
+export function toggleFullScreen(player: HTMLElement | null, film: WebKitFilm | null): void {
   if (document.fullscreenElement) void document.exitFullscreen();
   else if (player?.requestFullscreen) void player.requestFullscreen().catch(() => {});
   else film?.webkitEnterFullscreen?.();
 }
 
-export function FilmControls({ videoRef, playerRef, span, touch, speed, zoom, onZoom, strip }: {
-  /** Whether there is a strip to zoom. */
-  strip: boolean;
-  videoRef: RefObject<HTMLVideoElement | null>;
-  playerRef: RefObject<HTMLElement | null>;
-  span: number | null;
-  touch: boolean;
-  /** The host's own speed control; `null`: it draws one elsewhere; absent: this row's. */
-  speed?: ReactNode;
-  zoom: { out: boolean; in: boolean };
-  onZoom: (factor: number) => void;
-}) {
-  const time = useRef<HTMLSpanElement>(null);
-  /** A film this short is told in tenths. */
-  const tenths = span !== null && span < 10;
+/** What a film's controls show of it; the time is written to its element, never rendered per frame. */
+export function useFilmFacts(videoRef: RefObject<HTMLVideoElement | null>, time: RefObject<HTMLElement | null>, tenths: boolean, screen: () => HTMLElement | null) {
+  const ownScreen = useRef(screen);
+  ownScreen.current = screen;
   const [playing, setPlaying] = useState(false);
   const [sound, setSound] = useState({ volume: 1, muted: false });
   const [rate, setRate] = useState(1);
@@ -53,12 +42,13 @@ export function FilmControls({ videoRef, playerRef, span, touch, speed, zoom, on
     };
     const loud = () => setSound({ volume: film.volume, muted: film.muted });
     const paced = () => setRate(film.playbackRate);
-    const screen = () => setFull(document.fullscreenElement !== null && document.fullscreenElement === playerRef.current);
+    const screened = () => setFull(document.fullscreenElement !== null && document.fullscreenElement === ownScreen.current());
     const events = ['play', 'pause', 'ended', 'seeking', 'seeked', 'timeupdate'] as const;
     for (const type of events) film.addEventListener(type, moved);
     film.addEventListener('volumechange', loud);
     film.addEventListener('ratechange', paced);
-    document.addEventListener('fullscreenchange', screen);
+    document.addEventListener('fullscreenchange', screened);
+    screened();
     moved();
     loud();
     paced();
@@ -67,9 +57,29 @@ export function FilmControls({ videoRef, playerRef, span, touch, speed, zoom, on
       for (const type of events) film.removeEventListener(type, moved);
       film.removeEventListener('volumechange', loud);
       film.removeEventListener('ratechange', paced);
-      document.removeEventListener('fullscreenchange', screen);
+      document.removeEventListener('fullscreenchange', screened);
     };
-  }, [videoRef, playerRef, tenths]);
+  }, [videoRef, time, tenths]);
+
+  return { playing, sound, rate, full };
+}
+
+export function FilmControls({ videoRef, playerRef, span, touch, speed, zoom, onZoom, strip }: {
+  /** Whether there is a strip to zoom. */
+  strip: boolean;
+  videoRef: RefObject<HTMLVideoElement | null>;
+  playerRef: RefObject<HTMLElement | null>;
+  span: number | null;
+  touch: boolean;
+  /** The host's own speed control; `null`: it draws one elsewhere; absent: this row's. */
+  speed?: ReactNode;
+  zoom: { out: boolean; in: boolean };
+  onZoom: (factor: number) => void;
+}) {
+  const time = useRef<HTMLSpanElement>(null);
+  /** A film this short is told in tenths. */
+  const tenths = span !== null && span < 10;
+  const { playing, sound, rate, full } = useFilmFacts(videoRef, time, tenths, () => playerRef.current);
 
   const film = () => videoRef.current;
   const quiet = `flex shrink-0 items-center justify-center rounded-md text-muted-foreground outline-none hover:bg-foreground/[0.07] hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring disabled:pointer-events-none disabled:opacity-35 ${touch ? 'size-11' : 'size-8'}`;

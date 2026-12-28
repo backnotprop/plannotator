@@ -303,7 +303,7 @@ test.skipIf(!hasDom)('a live session: a draft saved with nobody in To reopens wi
   expect(typeof send.body.draft_id).toBe('string');
   expect(document.querySelector('[data-inbox-toast]')?.textContent).toContain('Sent to Claude Code');
   // One short line: the project, no trailing sentence; the live region still says the whole of it.
-  const detail = document.querySelector('[data-inbox-toast] .ib-tdetail')?.textContent ?? '';
+  const detail = document.querySelector('[data-inbox-toast] [data-toast-name]')?.textContent ?? '';
   expect(detail).toMatch(/^in \S/);
   expect(detail).not.toContain('next turn');
   await until(() => /^Sent to Claude Code in .+\. It takes it as its next turn\.$/.test(document.querySelector('[data-inbox-live]')?.textContent ?? ''), 'the live region says the whole sentence');
@@ -586,11 +586,10 @@ test.skipIf(!hasDom)('the thread chip follows the message until typed in; typed,
   expect(dialog()!.querySelector('[data-compose-thread-row] .ib-cp-tol')!.textContent).toBe('Thread');
   expect(dialog()!.querySelector('[data-compose-subject]')).toBeNull();
 
-  // It follows the message, a short name, live, marked "auto" (seen, and heard through aria-describedby).
+  // It follows the message, a short name, live, marked as following (muted, and heard through aria-describedby).
   type('can you fix the paste bug in the reply box');
   await until(() => chipInput().value === 'Paste bug', 'the chip named from the message');
   expect(chip().hasAttribute('data-auto')).toBe(true);
-  expect(chip().querySelector('.ib-cp-tname-auto')?.textContent).toBe('auto');
   const described = () => chipInput().getAttribute('aria-describedby')!.split(' ').map((id) => document.getElementById(id)?.textContent).join(' ');
   expect(described()).toContain('Named from your message until you type here.');
   expect(chipInput().hasAttribute('title')).toBe(false);

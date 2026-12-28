@@ -164,4 +164,37 @@ describe('the list reader', () => {
     s.pending[1]!.answer({ cursor: 2, sections: [] } as unknown as Model);
     await two;
   });
+
+  test('five frames during one slow read: its change is still put with the list it was asked against, with no second read', async () => {
+    const s = scripted();
+    const reader = createListReader<Model>(s.fetchList);
+    const first = reader.read();
+    await tick();
+    s.pending[0]!.answer(whole('a.1.1', 1, row('a', 'A1')));
+    await first;
+    const slow = reader.read();
+    await tick();
+    for (let n = 2; n <= 6; n++) reader.take({ asked: '', ...change(`a.1.${n - 1}`, `a.1.${n}`, 1, [row('a', `A${n}`)], ['a']) } as never);
+    s.pending[1]!.answer(change('a.1.1', 'a.1.7', 1, [row('a', 'A7')], ['a']));
+    expect((await slow).sections[0]!.threads[0]!.subject).toBe('A7');
+    expect(s.asked).toEqual(['', 'a.1.1']);
+  });
+
+  test('a read of the list the window just left lands after the new one: the new one stays', async () => {
+    const s = scripted();
+    let shows = 'plain';
+    const reader = createListReader<Model>(s.fetchList, () => shows);
+    const left = reader.read();
+    await tick();
+    shows = 'grid';
+    const now = reader.read();
+    await tick();
+    s.pending[1]!.answer(whole('a.2.2', 1, row('a', 'Grid')));
+    await now;
+    s.pending[0]!.answer(whole('a.1.3', 1, row('a', 'Plain')));
+    expect((await left).sections[0]!.threads[0]!.subject).toBe('Grid');
+    void reader.read();
+    await tick();
+    expect(s.asked).toEqual(['', '', 'a.2.2']);
+  });
 });

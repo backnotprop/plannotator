@@ -26,7 +26,8 @@ import { shipActive, shipLook, type InboxShipView } from '@plannotator/core/inbo
 import { shipTarget, useShipAgents, type ShipOption, type ShipTarget } from './shipStart';
 import { ShipAgentSheet, ShipMenuItems } from './ShipMenu';
 import { useHeldReviews } from './heldReviews';
-import { HeldNoticeLine, HeldNoticeSaid, HoldViewOnBar } from '../components/HeldNoticeLine';
+import { HeldNoticeLine, HeldNoticeSaid } from '../components/HeldNoticeLine';
+import { HoldRowsOnBar } from './HoldRowsOnBar';
 import { heldCountLine } from '../newsWords';
 import { useShowListNotices } from './listNotices';
 import { MARK_NOT_REVIEWED, MARK_REVIEWED, markChoices, useReviewedMarks } from './reviewedMarks';
@@ -525,9 +526,9 @@ export function ReviewsList({
   const news = heldCountLine(view.added, view.gone);
   const newsBar = (
     <>
-      <HoldViewOnBar body={body ?? NO_BODY} lines={news ? 1 : 0}>
+      <HoldRowsOnBar body={body ?? NO_BODY} lines={news ? 1 : 0}>
         <HeldNoticeLine here={news} elsewhere={null} onShow={view.show} icon="refresh" />
-      </HoldViewOnBar>
+      </HoldRowsOnBar>
       <HeldNoticeSaid words={news?.full ?? ''} place="reviews" />
     </>
   );

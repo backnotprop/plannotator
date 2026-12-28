@@ -23,7 +23,7 @@ const STATUS_ONLY = /\banswered \d+|\bHTTP \d{3}\b/i;
 /** The line for a refusal with no words fit to show, when the caller gave none of its own. */
 export const NOT_SAVED = "That didn't save.";
 
-/** `gone`: the words for an artifact no longer there. `plain` (pin and Trash toasts): words carrying an id or a path give way to the fallback; off, a path the person needs (where a damaged chat was set aside) shows. */
+/** `gone`: the words for an artifact no longer there. `plain` (pin and Trash toasts): words carrying an id or a path give way to the fallback. */
 export type ErrorWords = { gone?: string; plain?: boolean };
 
 /** The words for `cause`, or `fallback` (else `NOT_SAVED`) when it has none fit to show. */
@@ -32,7 +32,7 @@ export function errorText(cause: unknown, fallback: string, { gone = fallback, p
   if (cause instanceof Error && NETWORK.test(cause.message)) return INBOX_UNREACHABLE;
   // A program's own error (a TypeError, a SyntaxError from a garbled answer): its words mean nothing to the person.
   const words = cause instanceof InboxApiError || (cause instanceof Error && cause.name === 'Error') ? cause.message.trim() : '';
-  return words && !(plain && RAW_WORDS.test(words)) && !STATUS_ONLY.test(words) ? words : fallback || NOT_SAVED;
+  return words && !(plain && RAW_WORDS.test((cause as Partial<InboxApiError>).raw ?? words)) && !STATUS_ONLY.test(words) ? words : fallback || NOT_SAVED;
 }
 
 /** The window's error toast for `cause` (a held write's clock toast too): what to do, its last sentence, always shows whole. */
@@ -42,7 +42,12 @@ export function errorToast(cause: unknown, fallback: string, words: ErrorWords =
   const lead = errorText(cause, fallback, words);
   // What the toast does not say stays findable: the console has the cause itself.
   if (!(cause instanceof InboxApiError)) console.warn('[inbox] a write failed:', cause);
-  return { icon: 'warn', lead, wrap: true };
+  return { icon: 'warn', lead, wrap: true, ...(isFinal(cause) ? { final: true as const } : {}) };
+}
+
+/** A refusal that stays one however often it is tried: what it was about is gone, or went to the agent. */
+function isFinal(cause: unknown): boolean {
+  return cause instanceof InboxApiError && (cause.status === 404 || cause.status === 410 || cause.code === 'ack_sent');
 }
 
 /** What only an Inbox older than reactions on every message answers to one: an earlier message, or one replied after. */
@@ -58,7 +63,7 @@ export function ackErrorToast(cause: unknown, messageId: string): Omit<InboxToas
   if (cause instanceof InboxApiError && cause.status === 409 && OLDER_ACK_REFUSALS.has(cause.code)) {
     const home = machineOf(messageId);
     const name = (home ? linkedMachineFacts(home)?.name : null) ?? 'That machine';
-    return { icon: 'warn', lead: `${name} needs an update to react to this message`, wrap: true };
+    return { icon: 'warn', lead: `${name} needs an update to react to this message`, wrap: true, final: true };
   }
   return errorToast(cause, 'The thread did not change.');
 }

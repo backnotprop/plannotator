@@ -5,7 +5,7 @@
  */
 import { describe, expect, test } from "bun:test";
 import { runInboxCommand } from "./run";
-import { rankedPriority, THREAD_COMMANDS, untilOf } from "./threads";
+import { THREAD_COMMANDS, untilOf } from "./threads";
 
 const FAR = "ibx_far1";
 const HERE = "ibx_here";
@@ -164,12 +164,10 @@ describe("threads by command", () => {
         { thread_id: "msg_pinned", subject: "Pinned", machine, pinned_at: "2026-12-15T09:00:00.000Z", tags: ["ini_rel"], priority: true, read_at: "2026-12-15T09:00:00.000Z" },
       ];
       const w = world(threads);
-      for (const argv of [["unarchive", "msg_open"], ["unpin", "msg_open"], ["unsnooze", "msg_open"], ["untag", "msg_open", "release"], ["priority", "msg_open", "off"], ["read", "msg_open", "--undo"], ["pin", "msg_pinned"], ["tag", "msg_pinned", "Release"], ["priority", "msg_pinned", "on"], ["read", "msg_pinned"]]) {
-        // With a name, `priority` writes an item of the ranking; the mark that can be there already is the person's.
-        const at = argv[0] === "priority" ? world(threads, { by: null }) : w;
-        const r = await at.run(argv, true);
+      for (const argv of [["unarchive", "msg_open"], ["unpin", "msg_open"], ["unsnooze", "msg_open"], ["untag", "msg_open", "release"], ["read", "msg_open", "--undo"], ["pin", "msg_pinned"], ["tag", "msg_pinned", "Release"], ["read", "msg_pinned"]]) {
+        const r = await w.run(argv, true);
         expect([argv.join(" "), r.code, JSON.parse(r.stdout).undo, JSON.parse(r.stdout).changed]).toEqual([argv.join(" "), 0, null, false]);
-        expect((await at.run(argv)).stdout).toMatch(/ is (already|not) /);
+        expect((await w.run(argv)).stdout).toMatch(/ is (already|not) /);
       }
       expect(w.sent.filter((s) => s.body !== null)).toEqual([]);
     }
@@ -222,7 +220,7 @@ describe("threads by command", () => {
 });
 
 test("with the Priority ranking on, an agent's priority is sent as its item, and never to a computer that would keep it as the person's", async () => {
-  const command = rankedPriority(THREAD_COMMANDS.find((c) => c.verb === "priority")!);
+  const command = THREAD_COMMANDS.find((c) => c.verb === "priority")!;
   const sent: unknown[] = [];
   const run = (word: string, marks: string[]) => {
     const ref = { row: { thread_id: "msg_far1", subject: "Release", project: { name: "api" }, questions: {}, section: "quiet" }, tags: [], computer: { id: FAR, name: "Mini", self: false, marks } };
@@ -232,12 +230,15 @@ test("with the Priority ranking on, an agent's priority is sent as its item, and
   await run("on", ["priority-items", "ranking"]);
   await run("off", ["priority-items", "ranking"]);
   expect(sent).toEqual([{ item: true, priority: { urgency: "high", blocks: ["docs", "deploy"] } }, { item: true, priority: false }]);
+  const bare = { row: { thread_id: "msg_1", subject: "Release", project: { name: "api" }, questions: {}, section: "waiting" }, tags: [], computer: { id: FAR, name: "Studio", self: true } };
+  await command.run({ refs: [bare], words: ["on"], flags: new Map() } as never, { self: "plannotator", again: "again", by: null, post: async (_ref: unknown, body: unknown) => (sent.push(body), {}) } as never);
+  expect(sent.pop()).toEqual({ item: true, priority: {} });
   await expect(run("off", ["priority", "command-by"])).rejects.toThrow();
   expect(sent).toHaveLength(2);
 });
 
 test("a re-rank by command on an older linked computer sends every field, and nothing when its item cannot be read", async () => {
-  const command = rankedPriority(THREAD_COMMANDS.find((c) => c.verb === "priority")!);
+  const command = THREAD_COMMANDS.find((c) => c.verb === "priority")!;
   const sent: any[] = [];
   const was = { thread_id: "msg_far1", why: "Codex waits", urgency: "high", blocks: ["docs"], blocked_by: ["the audit"], by: { session: "ses_b" } };
   const run = (word: string, marks: string[], list: () => Record<string, unknown>, flags: [string, string][] = [["--urgency", "urgent"]]) => {

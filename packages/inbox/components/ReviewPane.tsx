@@ -40,8 +40,8 @@
  *   app's export format. It wakes the agent like any reply, and the card in
  *   the thread then shows the outcome.
  *
- * - Selecting lines offers Comment · Ask. Ask opens the Inbox's Ask window
- *   with the lines named.
+ * - Selecting lines opens the comment box, with Ask in it. Ask opens the
+ *   Inbox's Ask window with the lines named and the words typed.
  *
  * No new keyboard shortcuts: "Thread" goes back to the thread.
  */
@@ -497,13 +497,13 @@ export function ReviewPane({ thread, message, onBack, onClose, onSent, onPosted,
     // The place is read once per review; the jumps read the latest render.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [at, snapshot]);
-  // The actions are made once per switch (a new object each render would re-render every diff): Comment and Ask.
+  // The actions are made once per switch (a new object each render would re-render every diff): Ask, in the comment box.
   const selectionActions = useMemo<GuideSelectionActions | undefined>(
     () =>
       canAsk && onAsk
         ? {
-            onAsk: (selection) =>
-              onAsk(`${baseName(selection.filePath)} ${selection.lineStart === selection.lineEnd ? 'line' : 'lines'} ${inboxReviewLines([selection.lineStart, selection.lineEnd])}: `),
+            onAsk: (selection, words) =>
+              onAsk(`${baseName(selection.filePath)} ${selection.lineStart === selection.lineEnd ? 'line' : 'lines'} ${inboxReviewLines([selection.lineStart, selection.lineEnd])}: ${words}`),
           }
         : undefined,
     [canAsk, onAsk],

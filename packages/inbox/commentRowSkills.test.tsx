@@ -95,7 +95,8 @@ afterEach(async () => {
   root = null;
   host?.remove();
   host = null;
-  sessionStorage.clear();
+  // A film's unsent words outlive its row, with their moment.
+  for (const kept of [sessionStorage, localStorage]) kept.clear();
   for (const restore of restores.splice(0).reverse()) restore();
   catalog.resetSkillCatalogTransport();
   catalog.resetSkillCatalogCache();

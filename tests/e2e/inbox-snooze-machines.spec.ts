@@ -295,7 +295,7 @@ test('5. The home machine away: a Snooze and an Unsnooze wait, say so, and apply
   await expect.poll(() => stateOf(studio, macbook), { timeout: 30_000 }).toBe('offline');
 
   await snoozeTomorrow(waits);
-  await expect(page.locator('.ib-tlead').filter({ hasText: 'Waiting for MacBook: this applies when MacBook is back.' })).toBeVisible();
+  await expect(page.locator('[data-inbox-toast]').filter({ hasText: 'Waiting for MacBook: this applies when MacBook is back.' })).toBeVisible();
   await page.screenshot({ path: join(shots, 'snooze-held-home-machine-asleep.png') });
   // The Snooze's toast goes first, so what follows can only be the Unsnooze's own.
   await page.locator('[data-inbox-toast] [data-toast-dismiss]').click();
@@ -303,7 +303,7 @@ test('5. The home machine away: a Snooze and an Unsnooze wait, say so, and apply
   await openBand();
   await inBand(undone).click({ button: 'right' });
   await page.locator(`[data-row-menu="${undone}"] [data-row-action="unsnooze"]`).click();
-  await expect(page.locator('.ib-tlead').filter({ hasText: 'Waiting for MacBook: this applies when MacBook is back.' })).toBeVisible();
+  await expect(page.locator('[data-inbox-toast]').filter({ hasText: 'Waiting for MacBook: this applies when MacBook is back.' })).toBeVisible();
 
   await start(macbook);
   await expect.poll(() => snoozesOn(macbook).some((s) => s.thread_id === waits), { timeout: 45_000 }).toBe(true);

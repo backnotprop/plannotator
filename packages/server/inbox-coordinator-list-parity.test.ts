@@ -393,7 +393,7 @@ test("readListModel and readCoordinatorList match expected output and each other
   // --- B. Verify concrete expected row fields (protects against shared regressions in buildOwnRows) ---
   const richRow = coordFullById.get(richId)!;
   expect(richRow.pinned_at).toBeTruthy();
-  expect(richRow.priority?.person).toBe(true);
+  expect(richRow.priority).toBeNull();
   expect(richRow.tags).toEqual([tagA.id, tagB.id]);
   expect(richRow.steps_waiting).toBe(true);
   expect(richRow.steps_progress).toMatchObject({ done: 1, total: 2 });

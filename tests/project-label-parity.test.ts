@@ -43,12 +43,12 @@ const CASES: { what: string; projects: Project[]; names?: Record<string, string>
   {
     what: 'each its own shortest parents, the home folder as ~',
     projects: [p('a', '/Users/sam/workspaces/projects/appnotes'), p('b', '/Users/sam/projects/appnotes'), p('c', '/Users/sam/appnotes')],
-    names: { a: 'appnotes · workspaces/projects', b: 'appnotes · ~/projects', c: 'appnotes · ~' },
+    names: { a: 'workspaces/projects/appnotes', b: '~/projects/appnotes', c: '~/appnotes' },
   },
   { what: 'three checkouts of three repositories', projects: [p('a', '/w/appnotes/worktrees/main'), p('b', '/w/workspaces/worktrees/main'), p('c', '/w/workspaces-cli/.worktrees/main')], names: { a: 'appnotes', b: 'workspaces', c: 'workspaces-cli' } },
-  { what: 'two repositories named alike', projects: [p('a', '/home/work/api/worktrees/main'), p('b', '/home/oss/api/worktrees/main')], names: { a: 'api · work', b: 'api · oss' } },
-  { what: 'a checkout and a plain folder', projects: [p('a', 'C:\\src\\api\\worktrees\\main'), p('b', '/srv/api')], names: { a: 'api · src', b: 'api · srv' } },
-  { what: "a dot-folder's worktrees", projects: [p('a', '/u/me/plannotator/.claude/worktrees/agent-1'), p('b', '/w/plannotator')], names: { a: 'plannotator · me', b: 'plannotator · w' } },
+  { what: 'two repositories named alike', projects: [p('a', '/home/work/api/worktrees/main'), p('b', '/home/oss/api/worktrees/main')], names: { a: 'work/api', b: 'oss/api' } },
+  { what: 'a checkout and a plain folder', projects: [p('a', 'C:\\src\\api\\worktrees\\main'), p('b', '/srv/api')], names: { a: 'src/api', b: 'srv/api' } },
+  { what: "a dot-folder's worktrees", projects: [p('a', '/u/me/plannotator/.claude/worktrees/agent-1'), p('b', '/w/plannotator')], names: { a: 'me/plannotator', b: 'w/plannotator' } },
 ];
 
 test('the window and the server name the same projects the same way', () => {

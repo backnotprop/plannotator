@@ -456,7 +456,7 @@ test.skipIf(!hasDom)('the coordinator points at a thread: a fresh point scrolls 
 
 test("the list's steps: while a coordinator screen shows, the list reads ask for Grid's fields (where steps come), and stop once no screen shows", async () => {
   const { gridAskedByCoordinator } = await import('../grid/gridOn');
-  const { listGridAsked } = await import('../listRead');
+  const { listGridAsked } = await import('../listAsked');
   expect(listGridAsked()).toBe(false);
   gridAskedByCoordinator(true);
   expect(listGridAsked()).toBe(true);

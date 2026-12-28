@@ -34,6 +34,7 @@ import { chmodSync, existsSync, mkdirSync, readFileSync, rmSync, writeFileSync }
 import { join, resolve } from 'node:path';
 import { INBOX_BRIDGE_POLL_PATH } from '../../packages/shared/inbox/connection';
 import { inboxScratch, rememberInboxOf, removeInboxScratch } from './inbox-scratch';
+import { listByReads } from './list-by-reads';
 import { NO_BROWSER } from '../helpers/no-browser';
 
 const repo = resolve(__dirname, '../..');
@@ -346,6 +347,7 @@ test('Mini asleep: the nudge is held and nudged in every window; refused when Mi
   page.on('request', (request: Request) => {
     if (request.method() === 'GET' && new URL(request.url()).pathname === '/api/inbox/threads') listUrl = request.url();
   });
+  await listByReads(page);
   await page.reload();
   await expect(line).toHaveAttribute('data-group', 'stale', { timeout: 30_000 });
 

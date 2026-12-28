@@ -202,3 +202,12 @@ test('message-only links keep their label and punctuation and leave code and oth
   expect(markThreadRefs('[bad](#msg=missing)', ORIGIN)).toBe('bad');
   expect(markThreadRefs('[bad](#msg=msg_invalid)', ORIGIN)).toBe('bad');
 });
+
+test('one long line of backticks costs its length, not its square (it once took 4 s at 100,000)', () => {
+  const ms = (text: string) => Math.min(...[0, 1, 2].map(() => { const at = performance.now(); markThreadRefs(text, 'http://127.0.0.1:1'); return performance.now() - at; }));
+  for (const unit of ['`', '```']) {
+    const small = ms(`msg_01ARZ3NDEKTSV4RRFFQ69G5FAV ${unit.repeat(10_000 / unit.length)}`);
+    const large = ms(`msg_01ARZ3NDEKTSV4RRFFQ69G5FAV ${unit.repeat(100_000 / unit.length)}`);
+    expect({ unit, slow: large > 50 && large > 30 * Math.max(small, 0.5) }).toEqual({ unit, slow: false });
+  }
+});
