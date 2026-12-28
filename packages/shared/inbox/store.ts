@@ -1196,6 +1196,13 @@ function toggle(set: Set<string>, id: string, on: boolean): void {
   else set.delete(id);
 }
 
+/** Whether a thread's title is this question, whole or cut with "…" (a message sent with no subject takes its first question's). */
+function titleAsks(title: string | null, prompt: string): boolean {
+  const bare = (text: string) => text.replace(/^#+\s*/, "").replace(/[*_`]/g, "").replace(/\s+/g, " ").trim().replace(/[\s?.!:…]+$/, "").toLowerCase();
+  const said = bare(title ?? "");
+  return title?.trim().endsWith("…") ? bare(prompt).startsWith(said) : bare(prompt) === said;
+}
+
 /** A question's message id: its record id is `<message id>/<key>`. */
 const questionMessageId = (id: string): string => id.slice(0, id.indexOf("/"));
 
@@ -5071,7 +5078,7 @@ export class InboxStore {
       // the window draws that session, not the script, once it took the thread over (packages/inbox/scriptAuthor.ts).
       ...(participants.length > 1 || (participants.length === 1 && inboxScriptAuthor(root.author)) ? { participants } : {}),
       // With one agent too when its name is not its host's ("Oh My Pi" on a `pi` session): the held line names it so.
-      ...(lastAgent?.author.kind === "agent" && (participants.length > 1 || inboxRuntimeNamed(lastAgent.author.host, lastAgent.author.name)) ? { last_agent: { host: lastAgent.author.host, ...(lastAgent.author.name ? { name: lastAgent.author.name } : {}) } } : {}),
+      ...(lastAgent?.author.kind === "agent" && (participants.length > 1 || inboxRuntimeNamed(lastAgent.author.host, lastAgent.author.name)) ? { last_agent: { host: lastAgent.author.host, ...(lastAgent.author.name ? { name: lastAgent.author.name } : {}), ...(lastAgent.author.session ? { session: lastAgent.author.session } : {}) } } : {}),
       // What the Stopped / Holds up badge holds (approval "inbox-row-badges"): the window's hover card.
       ...(waits.length > 0 ? { waits } : {}),
       ...(superMeta ? { super: null } : {}),
@@ -5188,7 +5195,8 @@ export class InboxStore {
   /**
    * The row's grey line (approval "inbox-row-latest-preview"): while an agent message is unread (after `unreadAfter`,
    * the look's seq), the newest of them; else the newest message, the Inbox's own notes read past (a 👍's, Mark
-   * read's, a Tidy's). None for an unnamed thread whose latest message is its first: its title is that message's.
+   * read's, a Tidy's). For an unnamed thread whose latest message is its first, whose title is that message's: only
+   * a question it asks that the title does not say.
    * Reads one message's words (kept per record) and, for an answer with no words, the thread's questions.
    */
   private latestPreview(root: InboxMessage, messages: readonly InboxMessage[], unreadAfter: number | null): ReturnType<typeof inboxRowPreviewParts> {
@@ -5197,7 +5205,8 @@ export class InboxStore {
       const message = messages[i]!;
       if (unreadAfter !== null ? message.author.kind === "agent" && (this.messageSeq.get(message.id) ?? 0) > unreadAfter : !isInboxNote(message)) latest = message;
     }
-    if (!latest || (latest === root && !root.thread_name?.trim())) return { latest_preview: null };
+    const titled = latest === root && !root.thread_name?.trim();
+    if (!latest || (titled && (!isAgentAuthor(latest.author) || isInboxPermissionSession(latest.author.session)))) return { latest_preview: null };
     if (isPersonAuthor(latest.author)) {
       const kept = this.previewLines.get(latest);
       if (kept) return kept.line;
@@ -5219,6 +5228,10 @@ export class InboxStore {
     // no wire copy of each (`questionsOf`) is made for every row of every rebuild.
     const closed = this.closedByArchive(latest);
     const questions = this.questionRecords(latest.id).map((record) => ({ kind: record.kind, prompt: record.prompt, state: inboxQuestionState(record, closed), answer: null }));
+    if (titled) {
+      const asking = questions.find((q) => q.kind !== "action" && (q.state === "open" || q.state === "picked"));
+      if (!asking || titleAsks(this.threadSubject(root.id), asking.prompt)) return { latest_preview: null };
+    }
     const asks = questions.map((q) => q.state).join(",");
     const kept = this.previewLines.get(latest);
     if (kept && kept.asks === asks) return kept.line;

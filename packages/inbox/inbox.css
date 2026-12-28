@@ -625,7 +625,8 @@ html[data-pn-inbox] [data-skill-human-only-notice] > p { padding-left: 0; }
    (they shrank from 32 to 20 px past about 17 projects). It fades at its foot while there is more to scroll. */
 .ib-side > :not(.ib-sidescroll) { flex-shrink: 0; }
 /* The fade ends where the list's foot does: above the 3 px of room the selected row's shadow has under it. */
-.ib-sidescroll[data-more] { mask-image: linear-gradient(to bottom, #000 calc(100% - 31px), transparent calc(100% - 3px)); }
+/* Drawn over the rows, never a mask on them: Firefox paints all that is inside a mask again on every frame an icon in it moves (#6571). */
+.ib-side:not(.ib-sb-sheet-in > .ib-side) .ib-sidescroll[data-more]::after { content: ""; position: sticky; bottom: -3px; z-index: 4; flex: none; height: 31px; margin: -31px -3px 0; background: linear-gradient(to bottom, transparent, var(--ib-ground) 28px); pointer-events: none; }
 .ib-proj { display: flex; align-items: center; gap: 8px; height: 30px; padding: 0 9px; border-radius: var(--ib-rl-sm-s, 7px); font-size: var(--ib-fs-13-5, 13.5px); width: 100%; text-align: left; }
 .ib-proj .ib-name { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 /* Sidebar agents and coordinator threads. Keep the name in reading order, even where its opening shrinks. */
@@ -3672,12 +3673,12 @@ button.ib-vtime:hover { background: color-mix(in oklab, var(--primary) 22%, tran
 .ib-fline .ib-mk.ib-big { width: var(--ib-mark-24); height: var(--ib-mark-24); border-radius: var(--ib-mark-24-r); }
 .ib-fline .ib-mk.ib-big > svg, .ib-fline .ib-mk.ib-big > img { width: var(--ib-mark-24-g); height: var(--ib-mark-24-g); }
 .ib-fl-nm { font-weight: 500; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-/* A named session's author (issue #2450): "Claude Code · Fix login redirect", the label quieter (the secondary colour,
-   the meta size, never bold, an unread head included). The agent's name never shrinks; the label gives way with "…"
-   (its own colour), and the whole of it is on hover. Flex, so the "…" is the label's; `pre` keeps the dot's spaces. */
+/* An author with its tool after it: "plannotator-ops · Claude Code", the tool quieter (the secondary colour, the meta
+   size, never bold, an unread head included). The tool gives way first, then the name, each with "…"; the whole of both
+   is on hover. Flex, so the "…" is each part's own; `pre` keeps the dot's spaces. */
 .pn-inbox .ib-fl-nm[data-session-label] { display: flex; align-items: baseline; min-width: 0; }
-.ib-fl-nm[data-session-label] > .ib-fl-agent { flex: none; }
-.ib-fl-nm[data-session-label] > .ib-fl-lbl { flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--muted-foreground); font-size: var(--ib-fs-12-5, 12.5px); font-weight: 400; }
+.ib-fl-nm[data-session-label] > .ib-fl-agent { flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.ib-fl-nm[data-session-label] > .ib-fl-lbl { flex: 0 9999 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--muted-foreground); font-size: var(--ib-fs-12-5, 12.5px); font-weight: 400; }
 .ib-fl-lbl > .ib-fl-lsep { white-space: pre; }
 /* Under an open head's fold button the name takes the pointer (its hover shows the whole label; a click folds, Thread.tsx). */
 .ib-fline > .ib-fl-hit ~ .ib-fl-nm:is([data-session-label], [data-session-name]):not([data-author-named]) { pointer-events: auto; cursor: pointer; }
@@ -5513,27 +5514,22 @@ dialog.ib-cp:not([data-phone]) .ib-state.ib-cp-trustask { left: auto; right: 12p
   .ib-pt .ib-pt-size { visibility: visible; }
   .pn-inbox .ib-pt-side { display: inline-flex; font-size: var(--ib-fs-15, 15px); }
 }
-/* The thread row (ThreadNameChip): under To, its name a text field drawn as plain words, starting where To's agent does.
+/* The thread row (ThreadNameChip): under To, the whole row is the name's field, plain as an email's subject line.
    To and Thread are one block with one line under it, except where something stands between them (a review's rows, a Board card). */
-.ib-cp-thread { display: flex; align-items: flex-start; gap: 10px; min-height: 42px; padding: 8px 14px 8px 16px; border-bottom: 1px solid var(--ib-line); flex: none; }
+.ib-cp-thread { display: flex; align-items: flex-start; gap: 10px; min-height: 42px; padding: 8px 14px 8px 16px; border-bottom: 1px solid var(--ib-line); flex: none; cursor: text; }
 dialog.ib-cp:not([data-phone], [data-review-box]):has(> .ib-cp-thread):not(:has(> .ib-cp-card)) > .ib-cp-to { border-bottom-color: transparent; }
 dialog.ib-cp:not([data-phone], [data-review-box]):not(:has(> .ib-cp-card)) > .ib-cp-thread { min-height: 0; padding-top: 0; padding-bottom: 10px; }
 .ib-cp-to .ib-cp-tol, .ib-cp-thread .ib-cp-tol { min-width: 46px; }
 .ib-cp-thread .ib-cp-tol { line-height: 26px; }
-.ib-cp-tnamew { display: inline-flex; align-items: flex-start; gap: 4px 10px; min-width: 0; flex: 1; margin-left: 8px; flex-wrap: wrap; }
-.ib-cp-tname { display: inline-flex; flex: none; align-items: center; height: 26px; margin-left: -8px; padding: 0 8px; max-width: calc(100% + 8px); border-radius: 7px; color: var(--muted-foreground); cursor: text; }
+.ib-cp-tnamew { display: flex; align-items: flex-start; gap: 4px 10px; min-width: 0; flex: 1; margin-left: 8px; flex-wrap: wrap; }
+.ib-cp-tname { display: flex; flex: 1 1 100%; min-width: 0; align-items: center; height: 26px; color: var(--muted-foreground); }
 .ib-cp-tname[data-compose-thread-name="edited"] { color: var(--foreground); }
-@media (hover: hover) { .ib-cp-tname:hover { background: color-mix(in oklab, var(--muted) 70%, transparent); } }
-.ib-cp-tname:focus-within, .ib-cp-tname[data-offer] { box-shadow: inset 0 0 0 1px var(--ring); }
-.ib-cp-tname[data-invalid] { box-shadow: inset 0 0 0 1px var(--destructive); }
-.pn-inbox .ib-cp-tname-in { min-width: 0; max-width: 100%; border: 0; outline: none; background: transparent; color: inherit; font: inherit; font-size: var(--ib-fs-14, 14px); padding: 0; text-overflow: ellipsis; }
-/* As wide as its words; the inline width (columns) is for a browser without it. */
-@supports (field-sizing: content) { .pn-inbox .ib-cp-tname-in { field-sizing: content; width: auto !important; } }
+.pn-inbox .ib-cp-tname-in { width: 100%; min-width: 0; border: 0; outline: none; background: transparent; color: inherit; font: inherit; font-size: var(--ib-fs-14, 14px); padding: 0; text-overflow: ellipsis; }
 .pn-inbox .ib-cp-tname-in::placeholder { color: var(--muted-foreground); opacity: 0.8; }
 .ib-cp-tname-note { font-size: var(--ib-fs-12-5, 12.5px); line-height: 18px; padding-top: 4px; color: var(--muted-foreground); min-width: 0; flex: 1 1 200px; }
 .ib-cp-tname-err { font-size: var(--ib-fs-12-5, 12.5px); line-height: 18px; padding-top: 4px; color: var(--destructive); min-width: 0; flex: 1 1 200px; }
 /* A taken name's way through: under the notice, the thread it would go to as a pill, then "Send to that thread".
-   With it the notice is an offer: muted words, and the chip marked in the focus ring's colour, not the error's. */
+   With it the notice is an offer: muted words, not the error's colour. */
 .ib-cp-tname-err[data-offer] { color: var(--muted-foreground); display: flex; flex-direction: column; gap: 7px; padding-bottom: 2px; flex-basis: 400px; }
 /* One line while both fit; else the action goes under the pill, so the pill's name is cut only when the pill alone is wider than the row. */
 .ib-cp-tname-to { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 12px; min-width: 0; max-width: 100%; }
@@ -13584,7 +13580,7 @@ button.ib-ctxn-chip:focus-visible { outline: 2px solid color-mix(in oklab, var(-
 .pn-inbox .ib-sheet-now-c { flex: none; min-width: 44px; min-height: 44px; padding: 0 12px; border-radius: 10px; font-size: var(--ib-fs-15, 15px); font-weight: 600; color: var(--primary); }
 .pn-inbox .ib-sheet-now-c:active { background: var(--ib-side-hover); }
 /* The one scroll: edge to edge, so a stuck heading's hairline and the scrollbar reach the sheet's sides. */
-.pn-inbox .ib-sb-sheet-in .ib-sidescroll { flex: 1 1 auto; min-height: 0; margin: 0 -10px; padding: 0 10px 12px; overscroll-behavior: contain; mask-image: none; }
+.pn-inbox .ib-sb-sheet-in .ib-sidescroll { flex: 1 1 auto; min-height: 0; margin: 0 -10px; padding: 0 10px 12px; overscroll-behavior: contain; }
 .ib-sheet-sec { display: flex; flex-direction: column; flex: none; }
 /* A heading: sticks to the top of the scroll while its own section passes under it (the rules by .ib-sidescroll above). Its fold area is everything left
    of its own buttons (Add agent, Add machine, the projects' order), which are in the row, never over it. */
