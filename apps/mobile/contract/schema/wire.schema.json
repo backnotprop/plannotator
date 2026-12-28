@@ -3838,20 +3838,7 @@
     "InboxDraft": {
       "type": "object",
       "properties": {
-        "v": {
-          "type": "number",
-          "const": 1
-        },
         "id": {
-          "type": "string"
-        },
-        "created_at": {
-          "type": "string"
-        },
-        "updated_at": {
-          "type": "string"
-        },
-        "body": {
           "type": "string"
         },
         "to": {
@@ -4025,17 +4012,39 @@
         },
         "start_place": {
           "$ref": "#/$defs/InboxDraftStartPlace"
+        },
+        "send": {
+          "$ref": "#/$defs/InboxDraftSend"
+        },
+        "v": {
+          "type": "number",
+          "const": 1
+        },
+        "body": {
+          "type": "string"
+        },
+        "created_at": {
+          "type": "string"
+        },
+        "updated_at": {
+          "type": "string"
+        },
+        "mentions": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/InboxReplyMention"
+          }
         }
       },
       "required": [
-        "v",
         "id",
-        "created_at",
-        "updated_at",
-        "body",
         "to",
         "project",
-        "files"
+        "files",
+        "v",
+        "body",
+        "created_at",
+        "updated_at"
       ],
       "additionalProperties": true,
       "x-source": "packages/core/inbox-types.ts"
@@ -4107,6 +4116,23 @@
       "required": [
         "at",
         "preview"
+      ],
+      "additionalProperties": true,
+      "x-source": "packages/core/inbox-types.ts"
+    },
+    "InboxDraftSend": {
+      "type": "object",
+      "properties": {
+        "key": {
+          "type": "string"
+        },
+        "to": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "key",
+        "to"
       ],
       "additionalProperties": true,
       "x-source": "packages/core/inbox-types.ts"
@@ -8589,20 +8615,7 @@
     "InboxReplyDraft": {
       "type": "object",
       "properties": {
-        "v": {
-          "type": "number",
-          "const": 1
-        },
         "thread_id": {
-          "type": "string"
-        },
-        "body": {
-          "type": "string"
-        },
-        "created_at": {
-          "type": "string"
-        },
-        "updated_at": {
           "type": "string"
         },
         "files": {
@@ -8620,22 +8633,35 @@
         "quote": {
           "$ref": "#/$defs/InboxReplyQuote"
         },
-        "mentions": {
-          "type": "array",
-          "items": {
-            "$ref": "#/$defs/InboxReplyMention"
-          }
-        },
         "tags": {
           "type": "array",
           "items": {
             "$ref": "#/$defs/InboxReplyDraftTag"
           }
+        },
+        "v": {
+          "type": "number",
+          "const": 1
+        },
+        "body": {
+          "type": "string"
+        },
+        "created_at": {
+          "type": "string"
+        },
+        "updated_at": {
+          "type": "string"
+        },
+        "mentions": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/InboxReplyMention"
+          }
         }
       },
       "required": [
-        "v",
         "thread_id",
+        "v",
         "body",
         "created_at",
         "updated_at"

@@ -5150,6 +5150,17 @@ export interface InboxDraft extends InboxUnsentWords {
   start_in?: InboxStartIn;
   /** With a runtime `start_in`: the place in it the person picked for this message (approval "starts-in-places"). */
   start_place?: InboxDraftStartPlace;
+  /**
+   * The Send of exactly these words: its `idempotency_key`, and who To named (`to`). Sent again after a lost answer and
+   * a reload, it is the same message. Listed without it once that Send ended unsent, and not listed once it went.
+   */
+  send?: InboxDraftSend;
+}
+
+/** The Send a draft's words go with (`InboxDraft.send`). */
+export interface InboxDraftSend {
+  key: string;
+  to: string;
 }
 
 /** A draft's folder pick (`InboxDraft.start`). */
