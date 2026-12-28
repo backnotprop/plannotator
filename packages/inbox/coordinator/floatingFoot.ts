@@ -6,6 +6,7 @@
  * Every other thread keeps its bar: with `on` false nothing is measured or set.
  */
 import { useLayoutEffect, useRef, type RefObject } from 'react';
+import { useToastFloor } from '../toastFloor';
 
 /** Within this of the bottom, the reader is at the end (seenOnSight.ts `AT_END_PX`, which imports this file). */
 const AT_END = 24;
@@ -22,6 +23,7 @@ export function shownFeed(body: HTMLElement): { top: number; bottom: number; lef
 /** The ref for the pane's foot (`.ib-pfoot`); its height is kept on the pane while `on`. `onRoom`: it was just set, and the reader's place kept. */
 export function useFloatingFoot(on: boolean, onRoom?: () => void): RefObject<HTMLDivElement | null> {
   const footRef = useRef<HTMLDivElement>(null);
+  useToastFloor(footRef);
   const onRoomRef = useRef(onRoom);
   onRoomRef.current = onRoom;
   useLayoutEffect(() => {

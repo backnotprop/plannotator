@@ -6,6 +6,7 @@
  */
 import type { InboxScheduledRow } from '@plannotator/core/inbox-scheduled-types';
 import { Icon } from '../icons';
+import { toastFloor } from '../toastFloor';
 import { footNextWords } from './words';
 
 /** On: the clock runs it. A one-off run of an off routine (Run once now) leaves it off. The editor's one rule. */
@@ -32,7 +33,7 @@ export function EditorFoot({ record, ready, onTurnOn, onRun, onStop }: { record:
     "Off, so it won't run on its own."
   );
   return (
-    <div className="ib-pfoot st-pfoot">
+    <div ref={toastFloor} className="ib-pfoot st-pfoot">
       <span className="st-footline" data-scheduled-foot-line="">
         {line}
       </span>

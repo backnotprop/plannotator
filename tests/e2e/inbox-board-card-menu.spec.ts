@@ -243,7 +243,7 @@ test('Done from the menu: the toast, then Undo (and Z) put the card back in its 
   await openMenu(page, ids.slack);
   await menu(page).locator('[data-card-menu-to="done"]').click();
   await expect(toast(page)).toContainText('Done');
-  await expect(toast(page)).toContainText('“Slack bridge”');
+  await expect(toast(page)).toContainText('Slack bridge');
   // It moves to the Done lane (its last seven days), and focus follows it there.
   await expect(laneCard(page, 'done', ids.slack)).toBeVisible();
   expect((await stored(page, ids.slack))?.column).toBe('done');
@@ -272,7 +272,7 @@ test('Done from the menu, another card: Undo moves it back to the lane it came f
   await openMenu(page, ids.menu);
   await menu(page).locator('[data-card-menu-to="done"]').click();
   await expect(toast(page)).toContainText('Done');
-  await expect(toast(page)).toContainText('“Board card menu”');
+  await expect(toast(page)).toContainText('Board card menu');
   await expect(laneCard(page, 'done', ids.menu)).toBeVisible();
   expect((await stored(page, ids.menu))?.column).toBe('done');
   await toast(page).locator('[data-toast-undo]').click();
@@ -296,7 +296,7 @@ test('a card moved on while its toast is up: Undo sends nothing and says it has 
   page.on('request', watch);
   await toast(page).locator('[data-toast-undo]').click();
   await expect(toast(page)).toContainText('It has moved since');
-  await expect(toast(page)).toContainText('“Board card menu”');
+  await expect(toast(page)).toContainText('Board card menu');
   await page.waitForTimeout(600);
   page.off('request', watch);
   expect(posts).toEqual([]);
@@ -340,7 +340,7 @@ test('Cancel… opens the card with the reason field focused; the cancel shows t
   await page.keyboard.type('Folded into the theme work');
   await page.keyboard.press('Enter');
   await expect(toast(page)).toContainText('Cancelled');
-  await expect(toast(page)).toContainText('“Dark mode for guides”');
+  await expect(toast(page)).toContainText('Dark mode for guides');
   expect(await stored(page, ids.dark)).toMatchObject({ column: 'dropped', aside_from: 'todo', dropped: { reason: 'Folded into the theme work' } });
   await toast(page).locator('[data-toast-undo]').click();
   await expect(toast(page)).toHaveCount(0);

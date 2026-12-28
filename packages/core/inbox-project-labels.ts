@@ -3,9 +3,9 @@
  * the window said "appnotes" while agents, search and `plannotator inbox projects` said "main"). The server
  * (`inboxProjectLabels` in packages/shared/inbox/project-name.ts) names every stored project with it, the
  * window (`shortProjectNames` in packages/inbox/projectLabels.ts) the projects on screen; only the set
- * differs. Owner's picks, 2026-10-29: just the folder's name, adding parent folders only when two projects
- * share that name, as many as it takes to tell them apart ("api · work", "api · personal"); a checkout in a
- * `worktrees` folder reads as its repository (`labelPath`). Pure.
+ * differs. Owner's picks: just the folder's name, with parent folders only when two projects share that name
+ * (2026-10-29), as many as it takes to tell them apart, as a path ("work/api", "~/api"; 2026-12-27); a checkout
+ * in a `worktrees` folder reads as its repository (`labelPath`). Pure.
  */
 
 import { inboxProjectDisplayName } from './inbox-types';
@@ -65,9 +65,10 @@ function homeAt(parts: readonly string[]): number {
  * and its checkouts share one, so their parents never tell them apart. Within
  * a place the checkout does ("appnotes · main", "appnotes · fix"); the folder
  * itself reads its bare name ("appnotes"). The parents are the shortest suffix
- * that differs for that project, normally one folder ("appnotes · projects"),
- * and a home folder in them reads "~" ("api · ~" beside "api · work"), unless
- * that would make two names the same. A project whose root has no last
+ * that differs for that project, normally one folder ("projects/appnotes"),
+ * and a home folder in them reads "~" ("~/api" beside "work/api"), unless
+ * that would make two names the same. A parent that only repeats the name is left out ("web" for `web/web`,
+ * beside "work/web"). A project whose root has no last
  * segment (a filesystem root) keeps `name`. A project the person renamed
  * (`display_name`) reads that name as it is, and takes no part in clashes.
  */
@@ -121,15 +122,49 @@ export function shortProjectNames(projects: readonly LabeledProject[]): Map<stri
         for (const id of members) parents.set(id, readable[index]!);
       });
     }
+    // A repository in a folder of its own name says it once ("web", not "web/web"), unless another place, a folder
+    // with nothing above it (`/web`), already reads the bare name.
+    const bare = [...parents.values()].includes('');
+    for (const [id, where] of bare ? [] : [...parents]) if (sameKey(where) === sameKey(base.get(id)!.name)) parents.delete(id);
     for (const members of places.values()) {
       for (const id of members) {
         const { name, checkout } = base.get(id)!;
         const where = parents.get(id);
         // Only another project in the same place needs the checkout named.
         const own = members.length > 1 && checkout !== null ? ` · ${checkout}` : '';
-        out.set(id, `${where ? `${name} · ${where}` : name}${own}`);
+        out.set(id, `${where ? `${where}/${name}` : name}${own}`);
       }
     }
   }
   return out;
+}
+
+/**
+ * A shown name in its parts: the parent folders before the last "/", the folder's own name, and what follows it
+ * (" · agent-1", " · Laptop"). An older Inbox writes the parent there too ("api · work"). A name the person gave is
+ * read the same way ("web/app" is "app"), so its parts depend on its text alone; a "/" beside a space splits nothing.
+ */
+export function projectNameParts(label: string): { parents: string | null; own: string; rest: string } {
+  const at = label.indexOf(' · ');
+  const path = at > 0 ? label.slice(0, at) : label;
+  const rest = label.slice(path.length);
+  const cut = /^(.*\S)\/(\S[^/]*)$/su.exec(path);
+  return cut ? { parents: cut[1]!, own: cut[2]!, rest } : { parents: null, own: path, rest };
+}
+
+const BY_NAME = new Intl.Collator(undefined, { sensitivity: 'base', numeric: true });
+
+/** Projects A to Z by the folder's own name, so "work/api" stands right after "api". */
+export function compareProjectNames(a: string, b: string): number {
+  const [x, y] = [projectNameParts(a), projectNameParts(b)];
+  return BY_NAME.compare(x.own, y.own) || BY_NAME.compare(x.parents ?? '', y.parents ?? '') || BY_NAME.compare(x.rest, y.rest);
+}
+
+/**
+ * Whether `said`, typed or saved, names the project shown as `name`: that name, or how it read until 2026-12-27, the
+ * parent last ("api · work" for "work/api", "web · web" for "web").
+ */
+export function namesProject(said: string, name: string): boolean {
+  const { parents, own, rest } = projectNameParts(name);
+  return [name, `${own} · ${parents ?? own}${rest}`].some((as) => sameKey(as) === sameKey(said));
 }

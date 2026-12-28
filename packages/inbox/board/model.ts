@@ -352,17 +352,17 @@ export function cardMenuItems(card: InboxCardWire, thread: string | null, layout
  * restore for a cancelled card (back where it was); the lane it came from
  * for a card in Done.
  */
-export function cardMenuToast(card: InboxCardWire, moved: InboxCardWire): { lead: string; detail: string; undo: BoardMove } | null {
+export function cardMenuToast(card: InboxCardWire, moved: InboxCardWire): { lead: string; name: string; undo: BoardMove } | null {
   if (moved.column === card.column) return null;
-  const detail = `“${card.title}”`;
-  if (moved.column === 'dropped') return { lead: 'Cancelled', detail, undo: { op: 'restore' } };
-  if (moved.column === 'done' && INBOX_CARD_LIVE_COLUMNS.includes(card.column)) return { lead: 'Done', detail, undo: { op: 'move', column: card.column } };
+  const name = card.title;
+  if (moved.column === 'dropped') return { lead: 'Cancelled', name, undo: { op: 'restore' } };
+  if (moved.column === 'done' && INBOX_CARD_LIVE_COLUMNS.includes(card.column)) return { lead: 'Done', name, undo: { op: 'move', column: card.column } };
   return null;
 }
 
 /** The toast after one click on an initiative's Delete: every one deleted while it is up, undone together. */
-export function initiativeDeletedToast(deleted: readonly Pick<InboxInitiative, 'name'>[]): { lead: string; detail: string } {
-  return { lead: 'Deleted', detail: deleted.length === 1 ? `“${deleted[0]!.name}”` : `${deleted.length} tags` };
+export function initiativeDeletedToast(deleted: readonly Pick<InboxInitiative, 'name'>[]): { lead: string; name?: string; detail?: string } {
+  return { lead: 'Deleted', ...(deleted.length === 1 ? { name: deleted[0]!.name } : { detail: `${deleted.length} tags` }) };
 }
 
 /**

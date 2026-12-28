@@ -15,6 +15,7 @@ interface ExpandedCommentDialogProps {
   canSubmit: boolean;
   aiAvailable?: boolean;
   onAskAI?: (question: string) => void;
+  onHostAsk?: () => void;
   onSubmit: () => void;
   onCollapse: () => void;
   onCancel: () => void;
@@ -33,6 +34,7 @@ export const ExpandedCommentDialog: React.FC<ExpandedCommentDialogProps> = ({
   canSubmit: hasContent,
   aiAvailable = false,
   onAskAI,
+  onHostAsk,
   onSubmit,
   onCollapse,
   onCancel,
@@ -155,7 +157,19 @@ export const ExpandedCommentDialog: React.FC<ExpandedCommentDialogProps> = ({
 
           <div className="shrink-0 flex flex-wrap items-center justify-between gap-3 px-4 py-3 border-t border-border/50">
             <div className="flex flex-wrap items-center gap-3">
-              {aiAvailable && (
+              {onHostAsk ? (
+                <button
+                  type="button"
+                  onClick={onHostAsk}
+                  disabled={voiceBusy}
+                  className="inline-flex items-center gap-1 text-xs text-muted-foreground hover:text-primary disabled:opacity-50 disabled:cursor-not-allowed transition-colors"
+                  title="Ask about these lines"
+                  data-host-ask=""
+                >
+                  <SparklesIcon className="w-3 h-3" />
+                  Ask
+                </button>
+              ) : aiAvailable && (
                 <button
                   type="button"
                   onClick={handleAskAI}

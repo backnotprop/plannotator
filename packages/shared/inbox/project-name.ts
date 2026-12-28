@@ -8,7 +8,7 @@
  * this reads its real name on the next start.
  *
  * When two projects have the same folder name, each also names its parent
- * folder ("api · work", "api · personal"), the fewest that tell it apart; a
+ * folder ("work/api", "personal/api"), the fewest that tell it apart; a
  * checkout in a `worktrees` folder is named for its repository. The rule is
  * the window's, one copy in core.
  *

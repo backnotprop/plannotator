@@ -241,7 +241,7 @@ test("an agent's reply into an archived thread brings it back to the list and ou
   // Answered without unarchiving: pick, then Send.
   await pane.getByRole('radio', { name: /^Yes/ }).click();
   await page.locator('.ib-pfoot').getByRole('button', { name: 'Send' }).click();
-  await expect(pane.getByText(/^Sent /).first()).toBeVisible();
+  await expect(pane.locator('[data-question-status-line]').filter({ hasText: /^Answered\s*\d{1,2}:\d{2} [AP]M$/ }).first()).toBeVisible();
   await shot('09-came-back-answered', ['light']);
   const thread = await page.evaluate(async (id) => (await (await fetch(`/api/inbox/threads/${id}`)).json()) as { thread: { resolved_at: string | null; messages: { author: { kind: string }; body: string }[] } }, threads.build);
   expect(thread.thread.resolved_at).not.toBeNull();
@@ -264,8 +264,8 @@ test("a thread whose questions moved: its foot names the brief, and its question
   const pane = page.locator('section.ib-pane');
   await expect(page.locator('[data-moved-to]')).toContainText('Its questions moved to');
   await expect(page.locator('[data-moved-to]')).toContainText('Morning brief');
-  await expect(pane.locator('[data-question-status]').first()).toContainText('Closed');
-  await expect(pane.locator('[data-question-status]').first()).toContainText('Closed when the thread was archived.');
+  await expect(pane.locator('[data-question-status-word]').first()).toHaveText('Closed');
+  await expect(pane.locator('[data-question-status]').first().locator('[data-question-said]')).toHaveText('Closed when the thread was archived.');
   const dir = join(proofRoot, 'moved-thread');
   mkdirSync(dir, { recursive: true });
   await page.emulateMedia({ colorScheme: 'light', reducedMotion: 'reduce' });

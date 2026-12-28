@@ -226,7 +226,7 @@ test('the names: real folder names, a parent folder for two "api", days and year
   const { context, page } = await open(browser, WIDTHS[0]!);
   try {
     const sidebar = await page.locator('.ib-side .ib-proj .ib-name').allTextContents();
-    for (const name of ['請求サービス', 'خدمة-الفواتير', 'dịch-vụ-thanh-toán', 'платёжный-сервис', 'api · work', 'api · personal', 'northwind-industries-holdings-platform-billing-service']) expect(sidebar).toContain(name);
+    for (const name of ['請求サービス', 'خدمة-الفواتير', 'dịch-vụ-thanh-toán', 'платёжный-сервис', 'work/api', 'personal/api', 'northwind-industries-holdings-platform-billing-service']) expect(sidebar).toContain(name);
     // With 46 projects the nav items keep their 32 px (row 28).
     for (const height of await page.locator('.ib-side > .ib-nav').evaluateAll((els) => els.map((el) => el.getBoundingClientRect().height))) expect(height).toBe(32);
     // Last year's thread says its year (row 12).
@@ -413,8 +413,19 @@ async function openFile(page: Page, thread: string, name: string): Promise<void>
   await page.waitForTimeout(500);
 }
 
-// 930: near the narrowest window with a file beside its thread (a 440 px thread, a 480 px file and the panes' 4 px left gutter: 924; the panes sit flush).
-for (const width of [930, 1024,1180, 1280]) {
+// The room of a 440 px thread, a 480 px file and the panel's 8 px margins: one pixel less, and the file covers the thread.
+test('935: a file covers its thread, never squeezed beside it', async ({ browser }) => {
+  const { context, page } = await open(browser, { name: '935', width: 935, height: 800 });
+  try {
+    await openFile(page, world.seed.threads.kinds, world.seed.kinds.yaml);
+    await page.waitForSelector('section.ib-view [data-code-view]');
+    expect((await page.locator('section.ib-view').boundingBox())!.width).toBeGreaterThanOrEqual(900);
+  } finally {
+    await context.close();
+  }
+});
+
+for (const width of [936, 1024, 1180, 1280]) {
   test(`${width}: a file beside the thread keeps a readable column; comments overlay the file only below 780 px of pane width (rows 45 to 47, 50)`, async ({ browser }) => {
     const { context, page } = await open(browser, { name: String(width), width, height: 800 });
     try {

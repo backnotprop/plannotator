@@ -707,7 +707,7 @@ function Rows({ win, name, label, items, idOf, draw }: { win: ListWindow; name: 
   kept.rows = new Map();
 
   const out: ReactNode[] = [];
-  const put = (i: number, row: ReactNode) => out.push(<div key={ids[i]} role="listitem" aria-posinset={i + 1} aria-setsize={ids.length} data-item={ids[i]}>{row}</div>);
+  const put = (i: number, row: ReactNode) => out.push(<div key={ids[i]} role="listitem" aria-posinset={i + 1} aria-setsize={ids.length} data-item={ids[i]} data-first={i === 0 ? '' : undefined}>{row}</div>);
   if (!ids.length) return null;
   const want = new Set<number>([0, ids.length - 1, ...firstOfKind]);
   const [from, to] = win.now.total <= DRAW_ALL ? [0, ids.length] : [range.start, range.end];

@@ -27,6 +27,8 @@ describe("parse", () => {
     expect(parseCoordinatorCommand(["asks", "--remove"])).toMatchObject({ ok: false });
     // A goal the Inbox named: kept with why, or folded into another; alone, never with other changes.
     expect(parseCoordinatorCommand(["ask", "mac", "--keep", "Waits for the release."])).toMatchObject({ ok: true, call: { verb: "ask", key: "mac", keep: "Waits for the release." } });
+    expect(parseCoordinatorCommand(["ask", "mac", "--keep", "Asked.", "--waits-on", "msg_a/q-1"])).toMatchObject({ ok: true, call: { key: "mac", keep: "Asked.", waits_on: "msg_a/q-1" } });
+    for (const argv of [["ask", "mac", "--waits-on", "msg_a/q-1"], ["ask", "mac", "--into", "x", "--waits-on", "msg_a/q-1"]]) expect(parseCoordinatorCommand(argv)).toMatchObject({ ok: false });
     expect(parseCoordinatorCommand(["ask", "mac2", "--into", "mac"])).toMatchObject({ ok: true, call: { verb: "ask", key: "mac2", into: "mac" } });
     for (const argv of [["ask", "mac", "--keep", " "], ["ask", "mac", "--keep", "why", "--state", "open"], ["ask", "mac", "--into", "a b"], ["ask", "mac", "--keep", "why", "--into", "x"], ["ask", "mac", "--into", "x", "--thread", "msg_a"]]) expect(parseCoordinatorCommand(argv)).toMatchObject({ ok: false });
     expect(parseCoordinatorCommand(["ask", "mac", "--unfold"])).toMatchObject({ ok: true, call: { verb: "ask", key: "mac", unfold: true } });

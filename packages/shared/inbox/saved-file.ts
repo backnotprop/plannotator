@@ -84,9 +84,9 @@ function cutBytes(text: string, max: number): string {
   return out;
 }
 
-/** The file's name as a plain name in the folder: never a path out of it, never a control character, never too long. */
+/** The file's name as a plain name in the folder: never a path out of it, nothing a quoted shell word would run or end at, no control or invisible character, never too long. */
 export function savedFileName(name: string): string {
-  const plain = name.replace(/[\\/\x00-\x1f\x7f]/g, "_").trim();
+  const plain = name.trim().replace(/[\\/"'`$\p{Cc}\p{Cf}]/gu, "_");
   if (plain === "" || /^\.+$/.test(plain)) return "file";
   if (Buffer.byteLength(plain) <= SAVED_NAME_MAX_BYTES) return plain;
   const ext = extname(plain);

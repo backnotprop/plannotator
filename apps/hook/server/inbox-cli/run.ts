@@ -8,7 +8,7 @@
 
 import type { InboxTidyCombine } from "@plannotator/core/inbox-types";
 import type { InboxRouteFetch } from "../inbox-route-fetch";
-import { ALIASES, type Answer, baseOf, type Command, type Computer, type Ctx, type Done, type Kind, namesAgent, type Parsed, type Refusal, Refused, refuse, shellWord, updateWords, waitsWords } from "./commands";
+import { ALIASES, type Answer, baseOf, type Command, type Computer, type Ctx, type Done, type Kind, namesAgent, type Parsed, type Refusal, Refused, refuse, shellWord, typedProject, updateWords, waitsWords } from "./commands";
 import { nounPage } from "./help";
 import { COMMANDS, KINDS } from "./table";
 
@@ -63,7 +63,7 @@ function wordsOf(command: Command<unknown> | undefined, argv: readonly string[])
       const value = argv[++i];
       if (value === undefined || value.startsWith("--")) usage(`${arg} takes a value.`);
       if (flags.has(arg)) usage(`${arg} given twice.`);
-      flags.set(arg, value!);
+      flags.set(arg, arg === "--project" ? typedProject(value!) : value!);
     } else if (switches.has(arg)) flags.set(arg, true);
     else if (arg.startsWith("--")) usage(`Unknown option for ${command.noun} ${command.verb}: ${arg}`);
     else positionals.push(arg);

@@ -29,7 +29,7 @@ const repo = resolve(__dirname, '../..');
 const binary = resolve(process.env.PLANNOTATOR_E2E_BINARY ?? join(repo, '.local/plannotator'));
 
 const COOKIE = 'plannotator-inbox-thread-panel';
-const LONG_PROJECT = 'northwind-industries-reconciliation-platform';
+const LONG_PROJECT = 'northwind-industries-reconciliation-platform-ledger';
 const CLOSED = 'http://127.0.0.1:9';
 
 interface World {
@@ -519,20 +519,23 @@ test('a phone: no panel and no item, whatever the browser remembers', async ({ b
   await context.close();
 });
 
-test('rows at the short width: the agents against the project, the project cut with "…", one line', async ({ browser }) => {
+test('rows at the short width: the picture against the project, the project cut with "…", one line', async ({ browser }) => {
   const page = await open(browser);
   const lead = await row(page, threads.ledger).evaluate((el) => {
-    const line = el.querySelector<HTMLElement>('.ib-l1')!;
-    const tiles = line.querySelector<HTMLElement>('.ib-atiles')!;
-    const project = [...line.querySelectorAll<HTMLElement>('*')].find((node) => node.textContent?.includes('northwind') && node.children.length === 0)!;
+    const line = el.querySelector<HTMLElement>('.ib-l2')!;
+    const picture = line.querySelector<HTMLElement>('.ib-rwho')!;
+    const project = line.querySelector<HTMLElement>('.ib-p')!;
+    const cut = project;
     return {
-      gap: project.getBoundingClientRect().left - tiles.getBoundingClientRect().right,
+      name: project.textContent,
+      gap: project.getBoundingClientRect().left - picture.getBoundingClientRect().right,
       projectWidth: project.getBoundingClientRect().width,
-      cut: project.scrollWidth > project.clientWidth,
+      cut: cut.scrollWidth > cut.clientWidth,
       lineHeight: line.getBoundingClientRect().height,
     };
   });
-  expect(lead.gap).toBe(6);
+  expect(lead.name).toContain('northwind');
+  expect(lead.gap).toBe(8);
   expect(lead.projectWidth).toBeGreaterThan(120);
   expect(lead.cut).toBe(true);
   expect(lead.lineHeight).toBeLessThan(24);

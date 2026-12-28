@@ -1,5 +1,5 @@
 import { placesSaid, type AgentPlaces, ListPlaces, useAgentPlaces } from '../agents/placeMark';
-import { memo, useContext, type ReactElement, type Ref } from 'react';
+import { memo, useContext, type ReactElement, type ReactNode, type Ref } from 'react';
 import type { InboxListRow, InboxParticipant } from '@plannotator/core/inbox-types';
 import { inboxMarkHost } from '@plannotator/core/agents';
 import { HostMark } from '../icons';
@@ -132,6 +132,8 @@ type RowAgentsProps = {
   participants: readonly InboxParticipant[] | undefined;
   agent: RowAgent;
   tip?: boolean;
+  /** In words alone: the row leads with its project's picture. */
+  said?: boolean;
   script?: RowScript;
   lastAgent?: InboxListRow['last_agent'];
 };
@@ -157,10 +159,15 @@ function OwnRowAgents(props: RowAgentsProps) {
   return drawRowAgents(props, useSessionLabels(), useAgentPlaces());
 }
 
+/** On a row that leads with its project's picture: resting on it opens what the tiles' tooltip says. */
+export function RowWho({ children, ...props }: Omit<RowAgentsProps, 'said'> & { children: ReactNode }) {
+  return agentsTip(<span className="ib-rwho">{children}</span>, SCRIPT_AUTHOR_NAME, props, 'bottom');
+}
+
 /** The tiles' one tooltip: the agent's, or each of several, those behind "+N" too (agents/AgentTip.tsx). */
-function agentsTip(drawn: ReactElement<{ ref?: Ref<HTMLElement> }>, words: string, props: RowAgentsProps) {
+function agentsTip(drawn: ReactElement<{ ref?: Ref<HTMLElement> }>, words: string, props: RowAgentsProps, side?: 'bottom') {
   const { tip = true, script } = props;
-  return tip ? <RowTip content={script ? scriptTip(words, script) : <RowAgentsTip agents={tipAgents(props)} />}>{drawn}</RowTip> : drawn;
+  return tip ? <RowTip side={side} content={script ? scriptTip(words, script) : <RowAgentsTip agents={tipAgents(props)} />}>{drawn}</RowTip> : drawn;
 }
 
 function drawRowAgents(props: RowAgentsProps, labels: SessionLabels, places: AgentPlaces | null) {
@@ -224,6 +231,7 @@ function drawRowAgentTiles(props: RowAgentsProps, labels: SessionLabels, places:
   const groups = rowAgentGroups(participants, agent, labels, !!script, lastAgent);
   const words = rowAgentWords(groups);
   const { shown, more } = rowAgentTiles(groups);
+  if (props.said) return <span className="ib-sr" role="img" aria-label={words + placesSaid(places, shown)} data-row-agents={groups.reduce((n, g) => n + g.sessions, 0)} />;
   const tiles = (
     <span className="ib-atiles" role="img" aria-label={words + placesSaid(places, shown)} data-row-agents={groups.reduce((n, g) => n + g.sessions, 0)}>
       {shown.map((g) => (

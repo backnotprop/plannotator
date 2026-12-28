@@ -102,7 +102,7 @@ function draw(switchOn: boolean, start: string | null = 'thr_a', sidebarOpen = t
         <div className="ib-main" ref={(el) => measured(el, () => window.innerWidth)}>
           <div className="ib-listcol" ref={(el) => measured(el, () => LIST_MIN_WIDTH)} />
         </div>
-        <BesideContext.Provider value={besideOf(panes, thread, hold.holdIfTight, { toast: (toast) => void out.toasts.push(toast), dismiss: (undo) => void (out.toasts.at(-1)?.onUndo === undo && (out.dismissed += 1)), rowOf: (id) => (ROWS.includes(id) ? rowOf(id) : null) })}>
+        <BesideContext.Provider value={besideOf(panes, thread, hold.holdIfTight, { toast: (toast) => out.toasts.push(toast), dismiss: (id) => void (id === out.toasts.length && (out.dismissed += 1)), rowOf: (id) => (ROWS.includes(id) ? rowOf(id) : null) })}>
           <ThreadRowMenu className="ib-lbody" rowOf={(id) => (ROWS.includes(id) ? rowOf(id) : null)} canMarkRead={true} held={thread !== null} onAction={() => {}} onTarget={() => {}}>
             {ROWS.map((id) => (
               <div key={id} className="ib-rw" data-row={id}>
@@ -247,7 +247,7 @@ describe.skipIf(!hasDom)('Open to the side', () => {
     const { root: tree, threads } = w.panes!.layout;
     expect(L.panesOf(tree).map((pane) => threads[pane.id])).toEqual(['thr_a', 'thr_b', 'thr_c', 'thr_d']);
     expect(stackedRows(tree, 1)).toBe(2);
-    expect(w.toasts.map((toast) => [toast.lead, toast.detail])).toEqual([['No room for another pane', '“Thread thr_a” stepped aside']]);
+    expect(w.toasts.map((toast) => [toast.lead, toast.name, toast.detail])).toEqual([['No room for another pane', 'Thread thr_a', 'stepped aside']]);
     expect(typeof w.toasts[0]!.onUndo).toBe('function');
   });
 
@@ -332,8 +332,8 @@ describe.skipIf(!hasDom)('Open to the side', () => {
     expect(besideItem()?.textContent).toBe('Open to the side');
     await act(async () => besideItem()!.click());
     expect(shape(w.panes!.panes)).toEqual({ threads: ['thr_a', 'thr_b'], active: 1 });
-    expect(w.toasts.map((toast) => [toast.lead, toast.detail])).toEqual([['No room for another pane', '“Thread thr_a” stepped aside']]);
-    act(() => w.toasts[0]!.onUndo!());
+    expect(w.toasts.map((toast) => [toast.lead, toast.name, toast.detail])).toEqual([['No room for another pane', 'Thread thr_a', 'stepped aside']]);
+    act(() => void w.toasts[0]!.onUndo!());
     expect(shape(w.panes!.panes)).toEqual({ threads: ['thr_a'], active: 0 });
     // Undo takes its toast away, as every Undo does: no second Undo is left on screen.
     expect(w.dismissed).toBe(1);
@@ -362,7 +362,7 @@ describe.skipIf(!hasDom)('Open to the side', () => {
     act(() => w.go('thr_c'));
     expect(shape(w.panes!.panes)).toEqual({ threads: ['thr_a', 'thr_c'], active: 1 });
     expect(w.dismissed).toBe(1);
-    act(() => w.toasts.at(-1)!.onUndo!());
+    act(() => void w.toasts.at(-1)!.onUndo!());
     expect(shape(w.panes!.panes)).toEqual({ threads: ['thr_a', 'thr_c'], active: 1 });
     expect(w.thread).toBe('thr_c');
     act(() => root!.unmount());
@@ -375,7 +375,7 @@ describe.skipIf(!hasDom)('Open to the side', () => {
     const added = x.panes!.layout.active!;
     act(() => x.panes!.closePane(added));
     expect(x.dismissed).toBe(1);
-    act(() => x.toasts.at(-1)!.onUndo!());
+    act(() => void x.toasts.at(-1)!.onUndo!());
     expect(shape(x.panes!.panes)).toEqual({ threads: ['thr_a'], active: 0 });
     act(() => root!.unmount());
     host!.remove();
@@ -386,7 +386,7 @@ describe.skipIf(!hasDom)('Open to the side', () => {
     await toSide(y, 'thr_b');
     act(() => y.panes!.openBeside('thr_d'));
     expect(y.dismissed).toBe(1);
-    act(() => y.toasts[0]!.onUndo!());
+    act(() => void y.toasts[0]!.onUndo!());
     expect(shape(y.panes!.panes)).toEqual({ threads: ['thr_a', 'thr_b', 'thr_d'], active: 2 });
   });
 });

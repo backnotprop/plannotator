@@ -4,6 +4,7 @@ import { type InboxCardMark, type InboxCardWire, type InboxListRow } from '@plan
 import { fullTime } from '../format';
 import { AuthorMark, Icon } from '../icons';
 import { RowTip } from '../components/RowTip';
+import { ProjectName } from '../components/ProjectName';
 import { ProjectTipText, isTextCut } from '../components/Tip';
 import { AGENT_ENDED, agentHasIt, cardHolder, endedWithWord, spokenState, stateWords, type CardState } from './cardState';
 import { RefMark, markLabel } from './RefMark';
@@ -190,7 +191,7 @@ export function BoardCard({
         <span className="ib-bc-head">
           <RowTip lazy content={cardProject.root ? <ProjectTipText name={cardProject.name} root={cardProject.root} /> : cardProject.name}>
             <bdi className="ib-bc-proj" data-card-project="">
-              {cardProject.name}
+              <ProjectName name={cardProject.name} />
             </bdi>
           </RowTip>
           {meta}

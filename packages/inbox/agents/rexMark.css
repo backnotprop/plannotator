@@ -36,7 +36,7 @@
 /* The halo is the surface under the mark. */
 .ib-sbagent .ib-rxm { --rx-halo: var(--ib-ground); }
 :is([role="listbox"], [role="menu"], [role="dialog"], .ib-menu, .ib-pop) .ib-rxm { --rx-halo: var(--popover); }
-.ib-sel .ib-rxm { --rx-halo: color-mix(in oklch, var(--primary) 15%, var(--card)); }
+.ib-sel .ib-rxm { --rx-halo: color-mix(in oklab, var(--primary) 15%, var(--card)); }
 
 /* A change while shown: each state arrives its own way (once); a waiting mark answered pops with a check and goes,
    and the next fades in at 700 ms. At first everything is at rest (no data-rx-arrive). */

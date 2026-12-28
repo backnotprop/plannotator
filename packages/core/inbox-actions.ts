@@ -116,7 +116,7 @@ export function parseInboxActionWhere(value: string): { where: string | null; wh
   }
   const found = /<?(https?:\/\/[^\s>]+)>?/i.exec(text);
   if (found) {
-    const url = httpUrl(found[1]!.replace(/[.,;:!?)]+$/, ""));
+    const url = httpUrl(found[1]!.replace(/(?<![.,;:!?)])[.,;:!?)]+$/, ""));
     if (url) {
       const name = (text.slice(0, found.index) + text.slice(found.index + found[0].length))
         .replace(/^[\s:–—-]+|[\s:–—(-]+$/g, "")

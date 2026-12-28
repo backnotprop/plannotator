@@ -188,7 +188,7 @@ test('Hide N: every pick leaves the board and its "need you" at once, in one wri
   expect($('[data-pr-select="select"]')).not.toBeNull();
   expect($('[data-pr-hide]')).toBeNull();
   // The picks it hid let go; Undo shows exactly those again.
-  act(() => toasts[0]!.toast.onUndo!());
+  act(() => void toasts[0]!.toast.onUndo!());
   expect(sent[1]!.body).toMatchObject({ hide: [], show: [key(7), WEB20] });
   sent[1]!.answer(200, { hidden: [] });
   await settle();
@@ -240,7 +240,7 @@ test("Hide repository, from a Grid section's header and from a Table group's hea
     // It names the repository only: a repository's hide takes no thread out of the Inbox list.
     expect(toasts[0]!.toast.lead).toContain('ledger');
     expect(toasts[0]!.toast.lead).not.toContain('thread');
-    act(() => toasts[0]!.toast.onUndo!());
+    act(() => void toasts[0]!.toast.onUndo!());
     expect(sent[1]!.body).toMatchObject({ show_repos: ['github.com/northwind/ledger'] });
     sent[1]!.answer(200, { hidden: [] });
     await settle();
@@ -384,7 +384,7 @@ test("the Inbox list's Hide: one write naming the threads, one toast, and Undo s
   expect(hidden.pullsShown(MODEL, hidden.hiddenChangesNow())!.pulls.map((p) => p.key)).toEqual([key(8), key(9)]);
   expect(toasts).toHaveLength(1);
   expect(toasts[0]!.toast.lead).toContain('2');
-  act(() => toasts[0]!.toast.onUndo!());
+  act(() => void toasts[0]!.toast.onUndo!());
   await settle();
   expect(sent[1]!.body).toMatchObject({ hide: [], threads: [], show: [key(7), WEB20] });
 });
@@ -413,7 +413,7 @@ test("the Inbox list's Hide on a thread that came back hides the thread again; i
   sent[0]!.answer(200, { hidden: [], hid: [], rehid: ['thr_a'], threads_left: ['thr_a'] });
   expect(await again).toBe(true);
   expect(toasts).toHaveLength(1);
-  act(() => toasts[0]!.toast.onUndo!());
+  act(() => void toasts[0]!.toast.onUndo!());
   await settle();
   expect(sent.slice(1).map((s) => s.body)).toEqual([{ hide: [], threads: [], show: [], show_threads: ['thr_a'] }]);
   sent[1]!.answer(200, { hidden: [] });

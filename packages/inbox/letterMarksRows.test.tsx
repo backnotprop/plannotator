@@ -23,6 +23,10 @@ const { RowMarksScope } = (hasDom ? await import('./letterMarks') : {}) as typeo
 const { adoptSavedRows, resetListLookForTests } = await import('./listLook');
 const { setStorageBackend, resetStorageBackend } = await import('@plannotator/ui/utils/storage');
 
+// The project-first look with a preview, which draws every part these tests read.
+beforeEach(() => adoptSavedRows(['smallNames'], 1));
+afterEach(resetListLookForTests);
+
 function row(id: string, extra: Partial<InboxListRow> = {}): InboxListRow {
   return {
     thread_id: id,
@@ -124,7 +128,7 @@ describe.if(hasDom)('letter marks on the rows', () => {
       const el = mount(shape);
       expect(marksIn(el).length).toBe(0);
       expect(rowOf(el, 'msg_hold').hasAttribute('data-lm-av')).toBe(false);
-      expect(rowOf(el, 'msg_hold').querySelector('.ib-atiles')).not.toBeNull();
+      expect(rowOf(el, 'msg_hold').querySelector('.ib-rwho, .ib-atiles')).not.toBeNull();
       act(() => root!.unmount());
       host!.remove();
     }
@@ -186,7 +190,10 @@ describe.if(hasDom)('letter marks on the rows', () => {
       const el = mount('narrow');
       expect(el.querySelector('.ib-listcol')!.classList.contains('ib-lk-noagents')).toBe(true);
       expect(marksIn(rowOf(el, 'msg_hold')).length).toBeGreaterThan(0);
-      act(() => rowOf(el, 'msg_hold').focus());
+      act(() => {
+        window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Tab' }));
+        rowOf(el, 'msg_hold').focus();
+      });
       await settle(50);
       const foot = document.querySelector('[data-wait-card] .ib-wc-foot')!;
       // The agent stays named in words; only its mark goes.
@@ -199,7 +206,10 @@ describe.if(hasDom)('letter marks on the rows', () => {
     // Agent icons on: the card keeps its mark.
     look('marksThreads');
     const el = mount('narrow');
-    act(() => rowOf(el, 'msg_hold').focus());
+    act(() => {
+      window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Tab' }));
+      rowOf(el, 'msg_hold').focus();
+    });
     await settle(50);
     expect(document.querySelector('[data-wait-card] .ib-wc-foot')!.firstElementChild!.classList.contains('ib-wc-agent')).toBe(false);
   });

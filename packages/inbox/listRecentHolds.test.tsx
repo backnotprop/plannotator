@@ -130,7 +130,11 @@ function draw(listed: InboxListSection[], sort: ListSort, open: string | null = 
 
 const rowIds = () => [...host!.querySelectorAll('.ib-lbody [data-thread-id]')].map((node) => node.getAttribute('data-thread-id'));
 /** The time each drawn row shows, top to bottom. */
-const rowTimes = () => [...host!.querySelectorAll('.ib-lbody [data-thread-id]')].map((node) => node.querySelector('.ib-t')?.textContent ?? null);
+const rowTimes = () => [...host!.querySelectorAll('.ib-lbody [data-thread-id]')].map((node) => {
+  const time = node.querySelector('.ib-t')?.cloneNode(true) as HTMLElement | undefined;
+  time?.querySelector('.ib-sr')?.remove();
+  return time?.textContent ?? null;
+});
 
 describe.skipIf(!hasDom)('Recent activity while the list holds', () => {
   test('the opened row stays put through its look and its read; a thread acted in elsewhere waits; both come to the top when the thread closes', () => {
