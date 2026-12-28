@@ -175,7 +175,7 @@ test.skipIf(!hasDom)('offered whatever is already chosen for the message, never 
   }
 });
 
-test.skipIf(!hasDom)("a draft on its way out is not offered, nor the draft this dialog's own words were just kept in", async () => {
+test.skipIf(!hasDom)("a draft on its way out is not offered, nor the one this message's own words were just kept in", async () => {
   const back = draftLeaves(NAMED.id);
   try {
     await show([NAMED, NIGHTLY]);
@@ -192,6 +192,7 @@ test.skipIf(!hasDom)("a draft on its way out is not offered, nor the draft this 
   let own = '';
   const answer = globalThis.fetch;
   globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
+    if (String(input).endsWith('/delete')) return new Promise<Response>(() => {});
     own = /\/drafts\/([^/?]+)$/.exec(String(input))?.[1] ?? own;
     return answer(input, init);
   }) as unknown as typeof fetch;
@@ -202,6 +203,12 @@ test.skipIf(!hasDom)("a draft on its way out is not offered, nor the draft this 
   await type(field(), '');
   expect(line()!.dataset.unsentDraft).toBe(NIGHTLY.id);
   expect(allLink()).toBeNull();
+  // Closed at once: its delete is still on its way, and the next New message does not offer what was just thrown out.
+  act(() => root!.unmount());
+  host!.remove();
+  host = null;
+  await show([draft(own, { body: 'Something else' }), NIGHTLY]);
+  expect(line()!.dataset.unsentDraft).toBe(NIGHTLY.id);
 });
 
 test.skipIf(!hasDom)('the caret stays in the message, and the line takes no room: a late list or a first key moves nothing', async () => {

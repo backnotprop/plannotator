@@ -923,3 +923,81 @@ test.skipIf(!hasDom)('/ship in New message: the Send carries ship_it and the wor
   await until(() => dialog() === null, 'the draft sent');
   expect(sentMessage()).toMatchObject({ ship_it: true, body: 'Draft kept for harbor' });
 });
+
+// The latest unsent draft, offered in an empty New message (compose/UnsentDraftLine.tsx). What regresses: the person is
+// not told their words were kept and writes them again; the draft does not take the empty message's place (or a second
+// dialog stands behind it); a draft just sent or being deleted is still offered; focus is lost on the way.
+const offered = () => dialog()?.querySelector('[data-unsent-draft-open]')?.textContent ?? null;
+
+test.skipIf(!hasDom)('an empty New message offers the latest unsent draft: opened in its place, sent it is offered no more, one being deleted never, and the second link leads to Drafts', async () => {
+  const { serverSession } = JSON.parse((await loopback('/api/inbox/drafts')).text) as { serverSession: string };
+  for (const { id } of await drafts()) await loopback(`/api/inbox/drafts/${id}/delete`, 'POST', JSON.stringify({ serverSession }));
+  await poll('ses_offer', 'claude-code', projects[0]!);
+  const el = await renderApp();
+  const keep = async (words: string) => {
+    await openCompose(el);
+    type(words);
+    key('Escape');
+    await until(() => dialog() === null, `"${words}" kept`);
+  };
+  await openCompose(el);
+  expect(offered()).toBeNull();
+  key('Escape');
+  await until(() => dialog() === null, 'compose closed');
+
+  await keep('Harbor ledger is late');
+  await keep('Nightly export runs twice');
+  const pencil = el.querySelector<HTMLButtonElement>('.ib-side [data-open-compose]')!;
+  act(() => pencil.focus());
+  await openCompose(el);
+  expect(offered()).toBe('Nightly export runs twice');
+  expect(dialog()!.querySelector('[data-unsent-draft-all]')?.textContent).toBe('Show both drafts');
+
+  // The draft takes the empty message's place: one dialog, its words in it, focus inside.
+  act(() => (dialog()!.querySelector('[data-unsent-draft-open]') as HTMLButtonElement).click());
+  await until(() => dialog()?.querySelector('textarea')?.value === 'Nightly export runs twice', 'the draft');
+  expect(document.querySelectorAll('dialog[data-compose]').length).toBe(1);
+  expect(offered()).toBeNull();
+  expect(dialog()!.contains(document.activeElement)).toBe(true);
+  // Closed as it was: focus goes back to what opened New message, and the draft is still there.
+  key('Escape');
+  await until(() => dialog() === null, 'the draft closed');
+  await until(() => document.activeElement === pencil, 'focus back on New message');
+  expect((await drafts()).length).toBe(2);
+
+  // Sent: the next empty message offers the other one.
+  await openCompose(el);
+  act(() => (dialog()!.querySelector('[data-unsent-draft-open]') as HTMLButtonElement).click());
+  await until(() => dialog()?.querySelector('textarea')?.value === 'Nightly export runs twice', 'the draft again');
+  await pickTo('ses_offer');
+  act(() => (dialog()!.querySelector('[data-compose-send]') as HTMLButtonElement).click());
+  await until(() => dialog() === null, 'the draft sent');
+  await openCompose(el);
+  expect(offered()).toBe('Harbor ledger is late');
+  expect(dialog()!.querySelector('[data-unsent-draft-all]')).toBeNull();
+  key('Escape');
+  await until(() => dialog() === null, 'compose closed');
+
+  // The second link: the dialog goes, and focus is on the Drafts page.
+  await keep('Rename the quiet section');
+  await openCompose(el);
+  act(() => (dialog()!.querySelector('[data-unsent-draft-all]') as HTMLButtonElement).click());
+  await until(() => dialog() === null && el.querySelectorAll('[data-draft-id]').length === 2, 'the Drafts page');
+  await until(() => document.activeElement === el.querySelector('[data-drafts-page] h1'), 'focus on the Drafts heading');
+
+  // Being deleted, the Inbox's answer still on its way: the list holds it, New message no longer offers it.
+  let answer = () => {};
+  const held = new Promise<void>((done) => (answer = done));
+  const through = globalThis.fetch;
+  globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
+    if (String(input).endsWith('/delete')) await held;
+    return through(input, init);
+  }) as typeof fetch;
+  act(() => (el.querySelector('[data-draft-id] [data-draft-delete]') as HTMLButtonElement).click());
+  await openCompose(el);
+  expect(el.querySelectorAll('[data-draft-id]').length).toBe(2);
+  expect(offered()).toBe('Harbor ledger is late');
+  answer();
+  await until(() => el.querySelectorAll('[data-draft-id]').length === 1, 'the row gone');
+  expect(offered()).toBe('Harbor ledger is late');
+});
