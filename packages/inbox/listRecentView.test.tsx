@@ -270,7 +270,7 @@ describe.skipIf(!hasDom)('Recent activity is a view, not a filter', () => {
     expect(row.querySelector('.ib-pc-tick svg')).toBeNull();
   });
 
-  test("a screen reader hears the bar's words as the view turns on, not again when the list is drawn anew; its button again leaves it, the bar staying", async () => {
+  test("a screen reader hears the bar's words as the view turns on, not again when the list is drawn anew; New leaves it, the bar staying", async () => {
     draw();
     expect($('[data-recent-view-said]')?.textContent).toBe('');
     await turnOn();
@@ -285,7 +285,7 @@ describe.skipIf(!hasDom)('Recent activity is a view, not a filter', () => {
     expect(bar()).not.toBeNull();
     await settle();
     expect($('[data-recent-view-said]')?.textContent).toBe('');
-    await act(async () => $('[data-view-switch-to][aria-pressed="true"]')!.click());
+    await act(async () => $('[data-view-switch-new]')!.click());
     expect(bar()).toBeNull();
     expect($('[data-view-bar]')).not.toBeNull();
     // The list as it was: every thread.
@@ -348,7 +348,7 @@ describe.skipIf(!hasDom)('Recent activity is a view, not a filter', () => {
     expect(badge()).toBe('2');
     expect(bar()).not.toBeNull();
     expect(JSON.parse(stored.get(LIST_FILTER_COOKIE)!)).toEqual({ projects: ['prj_fern-api', 'prj_harbor'], updated: null, agents: [], pulls: [], tags: [], routines: [] });
-    await act(async () => $('[data-view-switch-to][aria-pressed="true"]')!.click());
+    await act(async () => $('[data-view-switch-new]')!.click());
     expect(rowIds()).toEqual(['t-fern', 't-harbor']);
     expect(badge()).toBe('2');
   });

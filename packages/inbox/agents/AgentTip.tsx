@@ -155,6 +155,13 @@ function wroteLast<T extends { who: TipAgent; agent: InboxAgent | null }>(each: 
   return like.length === 1 ? like[0] : undefined;
 }
 
+/** Beside its project, an agent with no name of its own (the list calls it by its project) is titled by its tool. */
+function besideProject(facts: AgentFacts, agent: InboxAgent | null, project: string | undefined): AgentFacts {
+  if (!project || !facts.kind || (facts.title !== project && facts.title !== agent?.project?.name)) return facts;
+  const [tool, ...rest] = facts.kind.split(' · ');
+  return { ...facts, title: tool!, kind: rest.join(' · ') || null };
+}
+
 /** A list row's agents, the one that wrote last first, each one's name and what it is, then the thread's `project`. One agent and no project: its own tooltip. */
 export function RowAgentsTip({ agents, last, project }: { agents: readonly TipAgent[]; last?: LastWriter; project?: string }) {
   const factsOf = useTipFacts();
@@ -175,7 +182,7 @@ export function RowAgentsTip({ agents, last, project }: { agents: readonly TipAg
   return (
     <span className="ib-agtip" data-agent-tip-card="" data-many="" data-wrote={wrote ? '' : undefined}>
       {shown.map(({ who, facts, agent }, i) => (
-        <Head key={who.id ?? i} facts={facts} id={who.id} host={agent?.host ?? who.host} />
+        <Head key={who.id ?? i} facts={besideProject(facts, agent, project)} id={who.id} host={agent?.host ?? who.host} />
       ))}
       {each.length > shown.length && <span className="ib-agtip-s">+{each.length - shown.length} more</span>}
       {project && <Rows rows={[['Project', project]]} />}

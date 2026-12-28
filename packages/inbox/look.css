@@ -201,7 +201,7 @@
   html:root .pn-inbox .ib-listcol.ib-lk-pic .ib-row [data-wait-words] { flex: none; margin-inline-start: 6px; }
   /* The message takes what the title leaves. Under six letters of room its line falls out of the row, dash and all. */
   .pn-inbox .ib-w-pv { flex: 1 1 0; min-width: 0; display: flex; flex-wrap: wrap; row-gap: 100px; height: calc(19px * var(--look-t)); line-height: calc(19px * var(--look-t)); color: var(--look-quiet); }
-  .pn-inbox .ib-w-pv::before { content: ""; width: 0; height: 100%; }
+  .pn-inbox .ib-w-pv::before { content: '\200b'; width: 0; height: 100%; }
   .pn-inbox .ib-w-said { flex: 1 1 6em; min-width: 0; display: flex; gap: 8px; }
   .pn-inbox .ib-w-said::before { content: "–"; flex: none; opacity: 0.6; }
   html:root .pn-inbox .ib-listcol.ib-lk-pic .ib-w-said > .ib-pv { line-height: inherit; }
@@ -429,23 +429,18 @@ html:root .pn-inbox .ib-mrow .ib-lead-t:not(.ib-lk-noagents *) { margin-left: -3
 .pn-inbox :is(.ib-w-head, .ib-l2-lead, .ib-m1-lead) > .ib-lend > * { flex: none; max-width: 240px; font-size: var(--ib-fs-12-5, 12.5px); white-space: nowrap; }
 .pn-inbox .ib-w-head > .ib-lend > .ib-cwords[data-whole] { max-width: 280px; }
 .pn-inbox .ib-lend > :is(.ib-c, .ib-rended) { color: var(--look-quiet); }
-.pn-inbox .ib-steps-n { flex: none; color: var(--look-mute); font-size: var(--ib-fs-12-5, 12.5px); font-variant-numeric: tabular-nums; white-space: nowrap; }
 .pn-inbox .ib-row .ib-w-proj > .ib-from { flex: 0 1000000 auto; }
 /* "fern-api · Laptop   release-bot": the computer belongs to the project, whoever writes stands apart. The writers take only room nothing else on the line needs, and go whole when there is none for a few letters (`--who`: how many they have). */
 .pn-inbox .ib-lead-p + .ib-place-name { margin-left: -4px; }
 .pn-inbox .ib-lead-p + .ib-place-name::before { content: '· '; }
 .pn-inbox .ib-row-who { flex: 1000 1 0; min-width: 0; max-width: max-content; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; clip-path: inset(0 clamp(0px, (min(4em, var(--who) * .4em) - 100%) * 999, 100%) 0 0); font-size: var(--ib-fs-12-5, 12.5px); font-weight: 400; color: var(--look-quiet); }
 .pn-inbox .ib-place-name + .ib-row-who { margin-left: 6px; }
-.pn-inbox .ib-w-proj > .ib-from ~ :is(.ib-place-name, .ib-row-who) { position: relative; top: 1px; }
 
-/* Two lines: short of room the count goes first, then the project's name loses its middle. The computer's name stays: two computers often have the same project. */
+/* Two lines: short of room the project's name loses its middle, never the marks. The computer's name stays: two computers often have the same project. */
 .pn-inbox.pn-inbox :is(.ib-l2-lead, .ib-m1-lead) { display: flex; align-items: center; gap: 10px; min-width: 0; min-height: calc(18px * var(--look-t)); margin: 0; }
 .pn-inbox.pn-inbox :is(.ib-l2-lead, .ib-m1-lead) > .ib-from { flex: 0 1000000 auto; min-width: 0; max-width: none; margin: 0; }
 .pn-inbox.pn-inbox :is(.ib-l2-lead, .ib-m1-lead) > .ib-place-name { margin-left: -6px; }
-.pn-inbox :is(.ib-l2-lead, .ib-m1-lead) > :is(.ib-place-name, .ib-row-who) { line-height: calc(18px * var(--look-t)); }
 .pn-inbox .ib-l2-gap { flex: 1 0 0; margin-right: -10px; }
-.pn-inbox :is(.ib-l2-lead, .ib-m1-lead) > .ib-steps-n { flex: 0 1000000000 auto; min-width: 0; display: flex; flex-wrap: wrap; justify-content: flex-end; height: calc(18px * var(--look-t)); line-height: calc(18px * var(--look-t)); overflow: hidden; }
-.pn-inbox :is(.ib-l2-lead, .ib-m1-lead) > .ib-steps-n::before { content: ""; width: 0; height: calc(18px * var(--look-t)); }
 .pn-inbox :is(.ib-l2-lead, .ib-m1-lead) > .ib-marks { flex: 0 1000000 auto; min-width: min-content; margin-left: 0; }
 /* Short of room the tag and the project give way together, the words last, and the project keeps some letters. */
 .pn-inbox :is(.ib-l2-lead, .ib-m1-lead) > .ib-marks > .ib-rtag { display: grid; grid-template-columns: minmax(2em, max-content) auto; }
@@ -766,3 +761,30 @@ html:root .pn-inbox.pn-inbox .ib-cp-field .ib-rtext::placeholder { color: var(--
 .pn-inbox [data-image-again][aria-disabled] { opacity: .5; cursor: default; }
 @media (hover: hover) { .pn-inbox [data-image-again]:not([aria-disabled]):hover { text-decoration: underline; text-underline-offset: 3px; } }
 @media (pointer: coarse) { .pn-inbox [data-image-again]::after { inset: -12px -10px; } }
+
+/* A row's checklist mark and its card (RowSteps.tsx). A waiting step is told by its shape: amber stays the questions'. */
+.pn-inbox .ib-row-steps { --ib-st-amber: var(--look-quiet); --ib-st-ring: color-mix(in oklab, var(--foreground) 38%, transparent); --ib-st-track: color-mix(in oklab, var(--foreground) 16%, transparent); display: inline-flex; flex: none; align-items: center; gap: 4px; color: var(--look-quiet); font-size: var(--ib-fs-12-5, 12.5px); font-variant-numeric: tabular-nums; white-space: nowrap; }
+.ib-scard { --ib-st-ring: color-mix(in oklab, var(--foreground) 38%, transparent); --ib-st-track: color-mix(in oklab, var(--foreground) 16%, transparent); }
+.ib-scard .ib-wc-sub { display: flex; }
+.ib-scard .ib-wc-sub::before { display: none; }
+.ib-scard-n { margin-left: auto; font-weight: 400; font-variant-numeric: tabular-nums; }
+.ib-scard-l { padding: 2px 0 8px; }
+.ib-scard-s { display: grid; grid-template-columns: 14px minmax(0, 1fr); gap: 9px; padding: 3px 12px; }
+.ib-scard-s > svg { margin-top: 2px; }
+.ib-scard-t { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.ib-scard-s:is([data-status='doing'], [data-status='waiting']) .ib-scard-t { white-space: normal; font-weight: 500; }
+.ib-scard-s[data-status='done'] .ib-scard-t { color: var(--muted-foreground); }
+.ib-scard-note { display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; font-size: var(--ib-fs-12, 12px); color: var(--muted-foreground); }
+.ib-prpop > .ib-scard { width: auto; border: 0; border-radius: 0; box-shadow: none; }
+.ib-prpop-sheet > .ib-scard { overflow-y: auto; font-size: inherit; }
+
+/* ── A row's words stand on one baseline, whatever their size, and its icons in the middle of the line ──
+   The marks have a strut: icons alone have no words to stand by. */
+html:root .pn-inbox .ib-listcol.ib-lk-pic .ib-row.ib-row { align-items: baseline; align-content: center; }
+html:root .pn-inbox .ib-lk-pic.ib-lk-pic :is(.ib-row, .ib-nrow, .ib-mrow) :is(.ib-w-proj, .ib-w-head, .ib-l1, .ib-m1, .ib-l2-lead, .ib-lead, .ib-marks, .ib-row-steps, .ib-qn, .ib-b-act, .ib-b-actstep, .ib-tickt, .ib-w-pv, .ib-w-said) { align-items: baseline; }
+html:root .pn-inbox .ib-lk-pic.ib-lk-pic :is(.ib-l2-lead, .ib-m1-lead) :is(.ib-p, .ib-place-name, .ib-row-who, .ib-marks), html:root .pn-inbox .ib-lk-pic .ib-row > .ib-marks { line-height: calc(18px * var(--look-t)); }
+html:root .pn-inbox .ib-lk-pic.ib-lk-pic :is(.ib-lead, .ib-marks, .ib-row-steps, .ib-qn, .ib-b-act, .ib-b-actstep, .ib-tickt) > :is(svg, .ib-rpic, .st-tile, .ib-rwho, .ib-prmark, .ib-pinmark, .ib-tick, [data-open-count="1"], [data-action-count="1"]) { align-self: center; }
+html:root .pn-inbox .ib-lk-pic .ib-tickt { vertical-align: baseline; }
+html:root .pn-inbox .ib-lk-pic.ib-lk-pic :is(.ib-l2-lead, .ib-m1-lead) { height: calc(18px * var(--look-t)); }
+.pn-inbox .ib-lk-pic .ib-marks::before { content: '\200b'; width: 0; margin-inline-end: -7px; }
+.pn-inbox .ib-lk-pic .ib-mrow .ib-marks::before { margin-inline-end: -8px; }
