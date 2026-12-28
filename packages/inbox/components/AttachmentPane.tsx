@@ -1465,7 +1465,7 @@ export const AttachmentPane = forwardRef<AttachmentPaneHandle, AttachmentPanePro
     for (const id of listedIds.current) if (!ids.has(id)) viewerRef.current?.removeHighlight(id);
     listedIds.current = ids;
   }, [annotations]);
-  const sayNotSaved = useNotSavedLine(props.records, setError);
+  const sayNotSaved = useNotSavedLine(fileRecords, setError); // this file's: another file's refusal is not said here
   const save = useCallback(
     (annotation: Annotation, row?: RowSave): Promise<boolean | 'not-saved'> => {
       // The file is closing (or Escape set a comment aside): the composer's words become its draft, not a comment.

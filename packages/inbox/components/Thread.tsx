@@ -4020,7 +4020,7 @@ export function ThreadPane({ coordinatorChat = false, showSubagents, fileHost, f
   const footStatusShown = (waiting || draftKept) && !phone;
   // The list lives where it opened: another thread, another view, the box opening or closing, or anything taking the foot's place, takes it away.
   useEffect(() => setCommentsList(null), [thread.thread_id, shownFull, box.open, route.open, artifactsOn, listHome, boxAway.away]);
-  const stopAtComment = useStopAtComment({ threadId: thread.thread_id, busy: sending || boxAway.away, records, setLine: setError, open: openListAt }); // its effect runs after the one above
+  const stopAtComment = useStopAtComment({ threadId: thread.thread_id, busy: sending || boxAway.away, records, setLine: setError, open: (id, card) => openListAt(id, card && composerShown) }); // its effect runs after the one above
   /**
    * Closes the foot's list. `back`: to the count that shows at this width; where the foot has none (a phone, approval
    * "reply-bar-pairs") to the highlight it was opened at; else the foot's first button (no comment left).

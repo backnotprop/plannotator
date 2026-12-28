@@ -409,7 +409,7 @@ export function FullScreenComposer({
   });
   useLayoutEffect(() => {
     if (listShown) setCardHeight(cardRef.current?.offsetHeight ?? 0);
-  }, [listShown, reply.error]);
+  }, [listShown, reply.error, !!reply.held]);
 
   const nounText = noun === 'video' ? 'this video' : noun === 'recording' ? 'this recording' : noun === 'page' ? 'this page' : 'this image';
   const commentLabel = `Comment on ${nounText}`;

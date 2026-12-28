@@ -240,6 +240,7 @@ test.skipIf(!hasDom)('a comment the server did not take stops the Send: no reply
   expect(el.querySelector('.ib-error[role="alert"]')).not.toBeNull();
 });
 
+const listButton = (name: string) => [...document.querySelectorAll<HTMLButtonElement>('[data-comments-list] button')].find((b) => b.textContent === name)!;
 const sendKey = (on: Element) =>
   act(async () => void on.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', metaKey: /Mac/.test(navigator.platform), ctrlKey: !/Mac/.test(navigator.platform), bubbles: true, cancelable: true })));
 const errorLine = (el: HTMLElement) => el.querySelector('.ib-error[role="alert"]')?.textContent ?? null;
@@ -290,6 +291,16 @@ test.skipIf(!hasDom)('a refusal says why again when Try again is refused too, a 
   await until(() => listRow(refusal!.words)?.textContent?.includes(refusal!.why) === true, 'the second refusal');
   await settle(20);
   expect(errorLine(el)).toContain(refusal.why);
+
+  // Saved now: the button that had the focus is gone, and the list keeps the focus, so the key that sends still does.
+  refusal = null;
+  const again = listRow('See the crash report.')!.querySelector<HTMLElement>('[data-comment-try-again]')!;
+  again.focus();
+  await act(async () => again.click());
+  await until(() => held.length === 1, 'the comment saved');
+  await settle(20);
+  expect(errorLine(el)).toBeNull();
+  expect(document.querySelector('[data-comments-list]')!.contains(document.activeElement)).toBe(true);
 });
 
 test.skipIf(!hasDom)('a Send that stops while the person types somewhere else leaves the focus there', async () => {
@@ -298,12 +309,22 @@ test.skipIf(!hasDom)('a Send that stops while the person types somewhere else le
   refusal = { words: 'See the crash report.', why: 'That is more than this computer takes.', ms: 100 };
   await commentOn('gives up', refusal.words);
   await settle(150);
+  // An edit left open in the list, the list closed by a press outside.
+  await act(async () => el.querySelector<HTMLElement>('[data-comments-link]')!.click());
+  await act(async () => listButton('Edit').click());
+  await act(async () => void document.body.dispatchEvent(new MouseEvent('mousedown', { bubbles: true })));
+  await until(() => listRow(refusal!.words) === null, 'the list closed');
   await press(el);
   const elsewhere = document.createElement('textarea');
   messageBody().appendChild(elsewhere);
   elsewhere.focus();
   await until(() => listRow(refusal!.words) !== null, 'the list of comments');
   await settle(20);
+  expect(document.activeElement === elsewhere).toBe(true);
+  await act(async () => void elsewhere.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true }))); // the edit
+  await act(async () => void elsewhere.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true }))); // the list
+  await settle(20);
+  expect(document.querySelector('[data-comments-list]')).toBeNull();
   expect(document.activeElement === elsewhere).toBe(true);
 });
 
@@ -313,14 +334,13 @@ test.skipIf(!hasDom)('Mod+Enter with a comment being edited in the list saves th
   await commentOn('gives up', 'Old words.');
   await until(() => held.length === 1, 'the comment saved');
   await act(async () => el.querySelector<HTMLElement>('[data-comments-link]')!.click());
-  const button = (name: string) => [...document.querySelectorAll<HTMLButtonElement>('[data-comments-list] button')].find((b) => b.textContent === name)!;
-  await act(async () => button('Edit').click());
+  await act(async () => listButton('Edit').click());
   const field = document.querySelector<HTMLTextAreaElement>('[data-comments-list] textarea')!;
   await act(async () => {
     Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value')!.set!.call(field, 'New words.');
     field.dispatchEvent(new Event('input', { bubbles: true }));
   });
-  button('Cancel').focus();
+  listButton('Cancel').focus();
   await sendKey(document.activeElement!);
   await until(() => held[0]?.annotation.text === 'New words.' && document.querySelector('[data-comments-list] textarea') === null, 'the edit saved');
   expect(replies).toHaveLength(0);

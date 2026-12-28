@@ -336,7 +336,7 @@ export function takeFromBoxes(place: CommentPlace): void {
 export function useNotSavedLine(records: readonly ShownComment[], setLine: Dispatch<SetStateAction<string | null>>): (kept: ShownComment) => void {
   const said = useRef<{ id: string; words: string } | null>(null);
   const failed = records.find((record) => record.unsaved === 'failed' && record.id === said.current?.id);
-  const words = failed ? notSavedWithWhy(failed) : null;
+  const words = failed ? notSavedWords(failed) : null;
   useEffect(() => {
     if (said.current === null) return;
     const before = said.current.words;
@@ -344,7 +344,7 @@ export function useNotSavedLine(records: readonly ShownComment[], setLine: Dispa
     setLine((line) => (line === null || line === before ? words : line));
   }, [words, setLine]);
   return (kept) => {
-    said.current = { id: kept.id, words: notSavedWithWhy(kept) };
+    said.current = { id: kept.id, words: notSavedWords(kept) };
     setLine(said.current.words);
   };
 }
@@ -432,7 +432,7 @@ export function notSavedLine(record: ShownComment): string {
   return on ? `The comment on “${on}” was not saved.` : NOT_SAVED;
 }
 /** With why: for the save that just failed, and the Send or verdict it stops. */
-export const notSavedWithWhy = (record: ShownComment): string => [notSavedLine(record), record.why].filter(Boolean).join(' ');
+export const notSavedWords = (record: ShownComment): string => [notSavedLine(record), record.why].filter(Boolean).join(' ');
 
 /**
  * The writes a Send judges by itself. A save this file made (`kept`), or one it made again after, is judged by

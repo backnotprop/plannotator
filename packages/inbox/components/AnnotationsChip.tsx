@@ -90,11 +90,19 @@ export function AnnotationsList({
 
   // A dialog takes focus as it opens, without scrolling anything behind it (back at an edit, the edit has it already).
   // Not from a field outside the reply: a Send that stops opens the list while the person may be typing there.
+  const opening = useRef(true);
+  const leaveFocus = opening.current && at !== null && isEditableTarget(document.activeElement) && !document.activeElement!.closest('.ib-pfoot:not([data-next-reply]), [data-fcomp]');
+  // Where focus last was. Not `document.activeElement`: when what held it goes, in the list or out, it falls to the body.
+  const focusHere = useRef(true);
   useEffect(() => {
-    const field = document.activeElement;
-    if (at !== null && isEditableTarget(field) && !field!.closest('.ib-pfoot:not([data-next-reply]), [data-fcomp]')) return;
-    if (!popRef.current?.contains(document.activeElement)) focusNoScroll(popRef.current);
+    opening.current = false;
+    if (leaveFocus) focusHere.current = false;
+    else if (!popRef.current?.contains(document.activeElement)) focusNoScroll(popRef.current);
   }, []);
+  // A button that held it went (Try again, Remove, an edit's Cancel): the list keeps it, so Tab, Escape and Mod+Enter carry on from here.
+  useEffect(() => {
+    if (focusHere.current && (!document.activeElement || document.activeElement === document.body)) focusNoScroll(popRef.current);
+  });
 
   // Opened from a highlight, or back at an edit: that comment, in the list's own scroll (scrollIntoView would move
   // what is behind it too). Under the header, which stays.
@@ -111,8 +119,6 @@ export function AnnotationsList({
   // Save (before the effect re-binds) must close the list, not "close" an edit that already ended.
   const editingRef = useRef(editing);
   editingRef.current = editing;
-  // Where focus last was. Not `document.activeElement`: when what held it goes, in the list or out, it falls to the body.
-  const focusHere = useRef(true);
   useEffect(() => {
     const onDown = (event: MouseEvent) => {
       const target = event.target as Element;
@@ -131,7 +137,7 @@ export function AnnotationsList({
       if (editingRef.current) {
         editingRef.current = null;
         onEditing(null);
-      } else closeRef.current(true);
+      } else closeRef.current(focusHere.current);
     };
     window.addEventListener('mousedown', onDown);
     window.addEventListener('blur', onBlur);
@@ -197,8 +203,6 @@ export function AnnotationsList({
       await work();
     } finally {
       setBusy(false);
-      // Remove took the button that held focus: the list keeps it, so Tab and Escape carry on from here.
-      if (!document.activeElement || document.activeElement === document.body) focusNoScroll(popRef.current);
     }
   };
 
@@ -294,7 +298,7 @@ export function AnnotationsList({
                   className="ib-aed"
                   aria-label="Edit the comment"
                   value={editing.text}
-                  autoFocus
+                  autoFocus={!leaveFocus}
                   rows={2}
                   onChange={(event) => onEditing({ id: record.id, text: event.target.value })}
                   onKeyDown={(event) => {
