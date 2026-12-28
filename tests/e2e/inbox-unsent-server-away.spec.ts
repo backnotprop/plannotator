@@ -57,7 +57,11 @@ const reply = (page: Page) => page.locator('section.ib-pane [data-reply-row] tex
 async function comment(page: Page, on: ReturnType<typeof message>, words: string, x = 20): Promise<void> {
   await on.dblclick({ position: { x, y: 10 } });
   await page.locator('.annotation-toolbar button[aria-label="Comment"]').click();
-  await popover(page).fill(words);
+  // Set as one paste would be: Playwright's fill takes over 20 s for the longest text here.
+  await popover(page).evaluate((field, value) => {
+    Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value')!.set!.call(field, value);
+    field.dispatchEvent(new Event('input', { bubbles: true }));
+  }, words);
 }
 
 /** The person closes the tab. */
