@@ -376,7 +376,7 @@ export function FilmStage({ ref, film, name, touch, comments, marks, draft, mark
             onPointerDown={(event) => {
               letGo();
               held.current = false;
-              if (!onHold || writing || failed || event.pointerType !== 'touch' || !event.isPrimary) return;
+              if (!onHold || commenting || failed || event.pointerType !== 'touch' || !event.isPrimary) return;
               const { clientX: x, clientY: y, currentTarget: now } = event;
               const time = now.currentTime;
               const timer = setTimeout(() => {
