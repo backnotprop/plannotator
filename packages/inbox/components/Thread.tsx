@@ -255,7 +255,7 @@ import { inboxThreadShortcuts } from '../shortcuts/thread.shortcuts';
 import type { StepsButtonProps } from '../steps/StepsButton';
 import { useChatSendLine } from '../coordinator/useChatSendLine';
 import { useThreadWork } from '../parts/ThreadWork';
-import '../parts/workFoot.css'; import { useThreadBrowser } from '../browser/useThreadBrowser'; import { OpenBesideContext } from '../linkCards';
+import '../parts/workFoot.css'; import { ProjectName } from './ProjectName'; import { useThreadBrowser } from '../browser/useThreadBrowser'; import { OpenBesideContext } from '../linkCards';
 import { stepsButtonSig, stepsWaitTarget } from '../steps/model';
 import { useStepsAfterStop, useThreadSteps } from '../steps/useThreadSteps';
 import { sentCommentWordsOf, useSentReplies } from '../thread/useSentReplies';
@@ -4535,7 +4535,7 @@ export function ThreadPane({ coordinatorChat = false, showSubagents, fileHost, f
         ) : phone ? (
           <button type="button" className="ib-pback" onClick={onClose} aria-label={`Back to ${backLabel}`} data-phone-back="">
             <Icon name="chevL" size={18} />
-            <span className="ib-pback-l">{backLabel}</span>
+            <span className="ib-pback-l"><ProjectName name={backLabel} /></span>
           </button>
         ) : (
           <>
@@ -4545,7 +4545,7 @@ export function ThreadPane({ coordinatorChat = false, showSubagents, fileHost, f
                 <Tip content={`Back to ${backLabel}`}>
                   <button type="button" className="ib-pback" onClick={onClose} aria-label={`Back to ${backLabel}`} data-stack-back="">
                     <Icon name="chevL" size={16} />
-                    <span className="ib-pback-l">{backLabel}</span>
+                    <span className="ib-pback-l"><ProjectName name={backLabel} /></span>
                   </button>
                 </Tip>
                 <span className="ib-vsep" aria-hidden="true" />
@@ -4558,7 +4558,7 @@ export function ThreadPane({ coordinatorChat = false, showSubagents, fileHost, f
                 <Tip content={fullSidebar ? 'Show the sidebar and the list' : 'Show the list'}>
                   <button type="button" className="ib-pback" onClick={() => onFull?.(false)} aria-label={`Back to ${backLabel}`} data-full-back="">
                     <Icon name="chevL" size={16} />
-                    <span className="ib-pback-l">{backLabel}</span>
+                    <span className="ib-pback-l"><ProjectName name={backLabel} /></span>
                   </button>
                 </Tip>
                 <span className="ib-vsep" aria-hidden="true" />
@@ -4571,7 +4571,7 @@ export function ThreadPane({ coordinatorChat = false, showSubagents, fileHost, f
                 <Tip content={openAttachment ? `Close ${openAttachment.name} and show ${fileBackLabel ?? 'the list'}` : `Back to ${fileBackLabel ?? backLabel}`}>
                   <button type="button" className="ib-pback" onClick={backToList} aria-label={`Back to ${fileBackLabel ?? backLabel}`} data-file-back="">
                     <Icon name="chevL" size={16} />
-                    <span className="ib-pback-l">{fileBackLabel ?? backLabel}</span>
+                    <span className="ib-pback-l"><ProjectName name={fileBackLabel ?? backLabel} /></span>
                   </button>
                 </Tip>
                 <span className="ib-vsep" aria-hidden="true" />

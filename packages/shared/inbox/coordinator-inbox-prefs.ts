@@ -4,6 +4,7 @@
  *
  * None of it loses an event: what is silenced, unfollowed or snoozed is kept and counted, and never wakes it.
  */
+import { namesProject } from "@plannotator/core/inbox-project-labels";
 import { COORDINATOR_ITEM_KINDS, type CoordinatorItem, type CoordinatorItemKind } from "./coordinator-items";
 
 /** A thread hidden until something new happens in it, or until a time. */
@@ -70,4 +71,4 @@ export function heldSnoozes(prefs: CoordinatorInboxPrefs, items: Iterable<Pick<C
 /** Whether an event of this kind, project and thread is kept without waking it. A thread followed by name is heard of in a
  *  silenced project. `asleep`: the threads of `heldSnoozes`. */
 export const isSilenced = (prefs: CoordinatorInboxPrefs, asleep: ReadonlySet<string>, item: Pick<CoordinatorItem, "kind" | "project" | "thread">): boolean =>
-  prefs.kinds.includes(item.kind) || (item.project !== null && !prefs.kept.includes(item.thread) && !prefs.followed.some((f) => f.thread === item.thread) && prefs.projects.some((p) => p.toLowerCase() === item.project!.toLowerCase())) || prefs.unfollowed.includes(item.thread) || asleep.has(item.thread);
+  prefs.kinds.includes(item.kind) || (item.project !== null && !prefs.kept.includes(item.thread) && !prefs.followed.some((f) => f.thread === item.thread) && prefs.projects.some((p) => namesProject(p, item.project!))) || prefs.unfollowed.includes(item.thread) || asleep.has(item.thread);

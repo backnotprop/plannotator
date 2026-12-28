@@ -24,7 +24,9 @@ test("a quoted query's marks in a field the answer carries none for: the phrase 
   expect(shown(['"file"'])).toEqual(['file']);
   expect(shown(['"file view'])).toEqual(['file view']);
   // A renamed project shows its indexed name inside: the phrase is placed there.
-  expect(projectMarks('file viewer · work', 'file viewer', ['"file viewer"'])).toEqual([[0, 11]]);
+  expect(projectMarks('work/file viewer', 'file viewer', ['"file viewer"'])).toEqual([[5, 11]]);
+  // The folder's own name, never the same letters in its parent.
+  expect(projectMarks('apis/api', 'api', ['api'])).toEqual([[5, 3]]);
 });
 
 test('groups in the fixed order, empty ones left out, "Show all" while a group holds more', () => {

@@ -21,8 +21,8 @@ const AGENT = { kind: 'agent' as const, host: 'claude-code', session: 'ses_a', n
 const PROJECTS = [
   { id: 'prj_repo', root: '/Users/me/plannotator/plannotator', name: 'plannotator · plannotator' },
   // Stored, no row in the list: the clash the server's name carries.
-  { id: 'prj_old_wt', root: '/Users/me/old/plannotator', name: 'plannotator · old' },
-  { id: 'prj_api_w', root: '/work/api', name: 'api · work' },
+  { id: 'prj_old_wt', root: '/Users/me/old/plannotator', name: 'old/plannotator' },
+  { id: 'prj_api_w', root: '/work/api', name: 'work/api' },
   { id: 'prj_api_h', root: '/personal/api', name: 'api · personal' },
 ];
 
@@ -108,7 +108,7 @@ test.skipIf(!hasDom)('a row reads its folder name unless another listed project 
     // The only clash is with a project that has no row: the folder name alone.
     expect(projectOf(el, 'msg_repo')).toBe('plannotator');
     // "api" twice in the list (one row in the folded Quiet): each adds its parent.
-    expect(projectOf(el, 'msg_w')).toBe('api · work');
+    expect(projectOf(el, 'msg_w')).toBe('work/api');
     act(() => root?.unmount());
     host?.remove();
   }
@@ -118,13 +118,14 @@ test.skipIf(!hasDom)('a row reads its folder name unless another listed project 
 // list now gives its project, when another project's row lands and makes the name clash.
 test.skipIf(!hasDom)('a row already drawn adds its parent once a row from another project with its name lands', () => {
   for (const shape of ['wide', 'narrow', 'phone'] as const) {
-    const repo = row('msg_repo', PROJECTS[0]!);
-    const el = render(shape, [{ id: 'waiting', label: 'Waiting on you', threads: [repo] }]);
+    const old = row('msg_wt', PROJECTS[1]!);
+    const el = render(shape, [{ id: 'waiting', label: 'Waiting on you', threads: [old] }]);
+    expect(projectOf(el, 'msg_wt')).toBe('plannotator');
+    // The same row data (a fresh object, as each list read brings), and the repository's thread arriving.
+    draw(shape, [{ id: 'waiting', label: 'Waiting on you', threads: [{ ...old }, row('msg_repo', PROJECTS[0]!)] }]);
+    expect(projectOf(el, 'msg_wt')).toBe('old/plannotator');
+    // A folder named as its parent says it once.
     expect(projectOf(el, 'msg_repo')).toBe('plannotator');
-    // The same row data (a fresh object, as each list read brings), and the old worktree's thread arriving.
-    draw(shape, [{ id: 'waiting', label: 'Waiting on you', threads: [{ ...repo }, row('msg_wt', PROJECTS[1]!)] }]);
-    expect(projectOf(el, 'msg_repo')).toBe('plannotator · plannotator');
-    expect(projectOf(el, 'msg_wt')).toBe('plannotator · old');
     act(() => root?.unmount());
     host?.remove();
   }

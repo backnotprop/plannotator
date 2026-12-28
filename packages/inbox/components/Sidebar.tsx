@@ -40,6 +40,7 @@ import { PinnedRow, type PinnedAction } from './PinnedRow';
 import { useStarredAbove } from '../starredPills';
 import { useInboxTheme } from '../theme';
 import { IN_DESKTOP } from '../shell/WindowStrip';
+import { ProjectName } from './ProjectName';
 import { ProjectTip } from './ProjectRow';
 import { Tip } from './Tip';
 import { SectionSortToggle } from './SectionSortToggle';
@@ -958,7 +959,7 @@ export function Sidebar(props: SidebarProps) {
                       onClick={pick(() => props.onProject(project.id))}
                       aria-current={on ? 'page' : undefined}
                     >
-                      <span className="ib-name" dir="auto">{project.name}</span>
+                      <span className="ib-name" dir="auto"><ProjectName name={project.name} /></span>
                       {n > 0 && <span className="ib-n">{formatCount(n)}</span>}
                     </button>
                   </ProjectTip>

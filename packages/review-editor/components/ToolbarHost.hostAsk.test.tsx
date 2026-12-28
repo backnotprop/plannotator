@@ -3,6 +3,7 @@ import React, { act, createRef } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import type { DiffSelection, DiffSelectionActions } from '../utils/diffSelectionActions';
 import type { ToolbarHostHandle } from './ToolbarHost';
+import { expectFocusOn } from '../../../tests/helpers/focus';
 
 const hasDom = typeof document !== 'undefined';
 const { ToolbarHost } = (hasDom ? await import('./ToolbarHost') : {}) as typeof import('./ToolbarHost');
@@ -46,7 +47,7 @@ describe.skipIf(!hasDom)("a host's Ask in the comment box", () => {
   test('a selection opens the box ready to type, whether or not Ask is offered, and Ask coming or going keeps the words', () => {
     draw();
     select(16, 18);
-    expect(document.activeElement).toBe(field());
+    expectFocusOn(field());
     expect(ask()).toBeNull();
     type('Why three?');
     draw({ onAsk: () => {} });
