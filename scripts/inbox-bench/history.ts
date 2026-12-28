@@ -150,6 +150,8 @@ if (import.meta.main) {
   if (process.argv[2] === "--sandbox") {
     if (process.env.PLANNOTATOR_TEST_SANDBOX !== process.env.HOME) throw new Error("Missing scratch home");
     await run(process.argv[3]!);
+    // The Inbox it ran leaves timers behind: they would keep a finished run alive.
+    process.exit(0);
   } else {
     const node = Bun.which("node");
     if (!node) throw new Error("Node 24 required");

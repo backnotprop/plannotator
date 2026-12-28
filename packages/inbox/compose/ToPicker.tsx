@@ -1,6 +1,7 @@
 import { placeSuffix, useAgentPlaces } from '../agents/placeMark';
 import { Fragment, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type HTMLAttributes, type KeyboardEvent as ReactKeyboardEvent, type ReactNode } from 'react';
 import { HostMark, Icon } from '../icons';
+import { ProjectName } from '../components/ProjectName';
 import { isTextCut, ProjectTipText, Tip } from '../components/Tip';
 import { tildePath, whenTime } from '../format';
 import { splitPath } from '../agents';
@@ -410,7 +411,7 @@ export function ToPicker({
                     </Tip>
                   ) : (
                     <span className="ib-cp-op" dir="auto">
-                      {target.project.name}
+                      {phone ? target.project.name : <ProjectName name={target.project.name} />}
                     </span>
                   )}
                   <FolderPath path={folder} names={twins.has(lastFolderName(target.project.root)) ? 2 : 1} />
@@ -500,7 +501,7 @@ export function SessionDetail({ name, root, suffix, label, apart }: { name: stri
         <span className="ib-cp-tdsep">{'· '}</span>
         <span className="ib-cp-tdw">
           <bdi className="ib-cp-tdf" data-cut="">
-            {folder}
+            {label ? folder : <ProjectName name={folder} />}
           </bdi>
           {parents && (
             <span className="ib-cp-tdp" data-cut="">

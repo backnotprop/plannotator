@@ -11,13 +11,12 @@ import { because } from './readCauses';
 
 interface ProjectWritesHost {
   showToast: (toast: Omit<InboxToastModel, 'id'>) => void;
-  dismissToast: () => void;
   refreshList: (adopt: boolean) => Promise<unknown>;
   say: (text: string) => void;
   latestRef: { readonly current: ListModel | null };
 }
 
-export function projectWrites({ showToast, dismissToast, refreshList, say, latestRef }: ProjectWritesHost) {
+export function projectWrites({ showToast, refreshList, say, latestRef }: ProjectWritesHost) {
   const renameProject = async (projectId: string, name: string | null): Promise<boolean> => {
     try {
       await inboxApi.renameProject(projectId, name);
@@ -87,17 +86,14 @@ export function projectWrites({ showToast, dismissToast, refreshList, say, lates
     showToast({
       icon: 'check',
       lead,
-      onUndo: () => {
-        void (async () => {
-          const back = await write(undo);
-          because('own-act'); await refreshList(false);
-          if (back.failed !== null) {
-            showToast(errorToast(back.failed, 'The projects did not change.'));
-            return;
-          }
-          dismissToast();
-          say('Combine undone.');
-        })();
+      onUndo: async () => {
+        const back = await write(undo);
+        because('own-act'); await refreshList(false);
+        if (back.failed !== null) {
+          showToast(errorToast(back.failed, 'The projects did not change.'));
+          return false;
+        }
+        say('Combine undone.');
       },
     });
     say(`${lead}.`);

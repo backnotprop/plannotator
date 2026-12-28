@@ -49,11 +49,15 @@ test("a time with its year ends on the row's right edge, with counts or a star b
   const ledger = projects.find((project) => project.name === 'ledger')!.id;
 
   const year = new Date().getFullYear();
+  // The preview is what gives up the room.
+  const look = await fetch(new URL('/api/inbox/settings', url), { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ rows: ['smallNames'], serverSession: health.serverSession }) });
+  expect(look.ok).toBe(true);
   await page.clock.setFixedTime(new Date(year + 1, 0, 15, 12));
   for (const [hash, rows] of [['', 4], [`#project=${ledger}`, 3]] as const) {
     await page.goto('about:blank');
     await page.goto(`${url}${hash}`);
     await expect(page.locator('.ib-lbody .ib-row')).toHaveCount(rows);
+    await expect(page.locator('.ib-lbody .ib-row .ib-pv')).toHaveCount(rows);
     await page.evaluate(() => document.fonts.ready);
     const ends = await page.locator('.ib-lbody .ib-row').evaluateAll((all) =>
       all.map((row) => {
@@ -84,7 +88,7 @@ test("a time with its year ends on the row's right edge, with counts or a star b
   await expect(page.locator('.ib-lbody .ib-row [data-row-ended]')).toHaveCount(3);
   await page.evaluate(() => document.fonts.ready);
   const gaps = await page.locator('.ib-lbody .ib-row').evaluateAll((all) =>
-    all.map((row) => row.querySelector('[data-row-ended]')!.getBoundingClientRect().left - row.querySelector('.ib-subj')!.getBoundingClientRect().right),
+    all.map((row) => row.querySelector('[data-row-ended]')!.getBoundingClientRect().left - Math.max(...[...row.querySelectorAll('.ib-w-head > :is(.ib-title, .ib-pv)')].map((el) => el.getBoundingClientRect().right))),
   );
-  for (const gap of gaps) expect(gap, `the title cell ends before "Session ended": ${gaps}`).toBeGreaterThan(0);
+  for (const gap of gaps) expect(gap, `the title and the preview end before "Session ended": ${gaps}`).toBeGreaterThan(0);
 });

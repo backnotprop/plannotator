@@ -10,6 +10,7 @@ import type { InboxAuthor, InboxBoardColumnsWire, InboxCardWire, InboxListRow } 
 import type { BoardPageProps } from './board/BoardPage';
 import type { InboxToastModel } from './components/Toast';
 import { inboxUrl } from './inboxUrl';
+import { toastWindow } from './toastWindow.fixtures';
 
 export const hasDom = typeof document !== 'undefined';
 const { BoardPage } = (hasDom ? await import('./board/BoardPage') : {}) as typeof import('./board/BoardPage');
@@ -56,6 +57,7 @@ export const held = () =>
   json({ outbox: { key: 'k', machine: LAPTOP, route: 'cards/move', state: 'queued', queued_at: OLD, settled_at: null, status: null, answer: null, notice: null, dismissed: false }, machine: { id: LAPTOP, name: 'Laptop', state: 'offline' } }, 202);
 
 let root: Root | null = null;
+let shown: ReturnType<typeof toastWindow> | null = null;
 export const restorers: Array<() => void> = [];
 
 export function useBoardHarness() {
@@ -126,6 +128,8 @@ export function useBoardHarness() {
     resetStorageBackend();
     if (!hasDom) return;
     act(() => root?.unmount());
+    shown?.stop();
+    shown = null;
     root = null;
     document.body.innerHTML = '';
     while (restorers.length > 0) restorers.pop()!();
@@ -146,6 +150,7 @@ export function draw(over: Partial<BoardPageProps> = {}): Drawn {
   host.className = 'pn-inbox';
   document.body.appendChild(host);
   root = createRoot(host);
+  shown = toastWindow();
   const drawn: Drawn = { opened: [], toasts: [], changed: [], redraw: () => {} };
   const props: BoardPageProps = {
     view: 'lanes',
@@ -167,7 +172,10 @@ export function draw(over: Partial<BoardPageProps> = {}): Drawn {
     onChanged: (changed) => void (changed && drawn.changed.push(('id' in changed ? [changed] : [...changed]).map((c) => `${c.id}:${c.column}`))),
     onSeeDrops: () => {},
     onOpenThread: () => {},
-    onToast: (toast) => void drawn.toasts.push(toast),
+    onToast: (toast) => {
+      drawn.toasts.push(toast);
+      shown?.onToast(toast);
+    },
     ...over,
   };
   const render = (next: BoardPageProps) => act(() => root!.render(<SidebarProvider><BoardPage {...next} /></SidebarProvider>));

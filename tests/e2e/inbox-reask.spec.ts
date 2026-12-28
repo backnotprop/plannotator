@@ -248,7 +248,7 @@ test('Re-ask: the note waits Queued with Send now, the row is Sent, the agent ge
   await expect(pane.locator('[data-send-now]')).toBeVisible();
   await expect(pane.getByText(/^Asked again \d{1,2}:\d{2} [AP]M$/).first()).toBeVisible();
   expect(await sectionOf(world.threadId)).toBe('sent');
-  await expect(page.locator(`[data-thread-id="${world.threadId}"]`).first()).toContainText('Re-ask queued for Claude Code');
+  await expect(page.locator(`[data-thread-id="${world.threadId}"]`).first()).toContainText('Asked to re-ask 3 open questions in one message');
   await shot(page, '2-queued-1440');
   await note.locator('summary').click();
   await expect(note.locator('pre')).toContainText('`Replaces: <id>`');

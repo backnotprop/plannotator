@@ -82,7 +82,7 @@ let client: QueryClient;
 let asks: { project?: string | null; limit?: number; machines?: boolean }[] = [];
 const spies: { mockRestore: () => void }[] = [];
 const events: string[] = [];
-let toasts: { lead: string; detail: string; onUndo: () => void }[] = [];
+let toasts: { lead: string; name: string; onUndo: () => unknown }[] = [];
 
 let shortList = () => {};
 beforeEach(() => {
@@ -336,7 +336,7 @@ test.skipIf(!hasDom)('Unarchive from the row takes it out at once, and the toast
   await act(async () => answer!());
   await settle();
   expect(events).toContain('afterWrite:arc_0');
-  expect(toasts.map((t) => [t.lead, t.detail])).toEqual([['Back in your Inbox', '“Thread arc_0”']]);
+  expect(toasts.map((t) => [t.lead, t.name])).toEqual([['Back in your Inbox', 'Thread arc_0']]);
   toasts[0]!.onUndo();
   expect(events).toContain('archive:arc_0');
 });

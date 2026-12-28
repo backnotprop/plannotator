@@ -769,6 +769,8 @@ export function createConductorLaunchHost(ctx: LaunchHostContext, options: Condu
         }
       }
       t.kept.stopped = false;
+      // After a Stop an earlier Inbox kept, the engine counts it live from its next poll on.
+      t.polls++;
       save(t);
       kick();
       return { exitCode: 0, text: "Conductor: goes on", failure: null };

@@ -73,9 +73,8 @@ export function previewHandlers(
 export const offeredCells = (saved: readonly InboxReaction[], plain: boolean): (InboxReaction | null)[] => (plain ? [null, ...saved] : saved.filter(hasSkill));
 
 /**
- * The face's place in a message head, between Reply and ⋯, kept on every agent's message (empty when it offers none), so
- * nothing in the head moves. The face: hidden at rest, shown by CSS on hover; the pointer resting
- * on it opens it (no click needed). `skills` (a question waits): drawn only when a saved emoji carries a skill.
+ * The face's place in a message head, kept on every agent's message (empty when it offers none), so nothing in the head
+ * moves. The pointer resting on the face opens it (no click needed). `skills` (a question waits): drawn only when a saved emoji carries a skill.
  */
 export function ReactFace({ messageId, face }: { messageId: string; face: 'plain' | 'skills' | null }) {
   return (

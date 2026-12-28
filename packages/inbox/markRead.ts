@@ -13,9 +13,6 @@ import { guideHeldInNew, inboxRowOffersMarkRead, inboxRowWaitsOnPerson, type Inb
 import { plural, shortAgentName } from './format';
 import { rowAgentName } from './scriptAuthor';
 
-/** How long the Undo toast stays (the server's set-aside note waits a little longer). */
-export const MARK_READ_UNDO_MS = 7_000;
-
 /**
  * How long Mark read waits for a look this tab sent to land before it decides
  * (App.tsx `markRead`): past it, it decides on the state it has.
@@ -187,8 +184,8 @@ export function setAsideWarning(count: SetAsideCount, bulk: boolean): { title: s
 }
 
 /** The toast after Mark unread: the subject names the row, as the list's Mark read toast does. */
-export function markUnreadToast(before: Pick<InboxListRow, 'subject'>): { lead: string; detail: string } {
-  return { lead: 'Marked unread', detail: `“${before.subject ?? '(no subject)'}”` };
+export function markUnreadToast(before: Pick<InboxListRow, 'subject'>): { lead: string; name: string } {
+  return { lead: 'Marked unread', name: before.subject ?? '(no subject)' };
 }
 
 export interface MarkReadToast {
@@ -196,10 +193,9 @@ export interface MarkReadToast {
   lead: string;
   /** What a phone says instead ("Read": the pressed Read button says the same). */
   phoneLead?: string;
-  /** The muted rest of the line, cut with "…" where it does not fit (Toast.tsx; the live region says it whole). */
-  detail: string;
-  /** A phone's detail: what happened first, the agent's name last, so a cut only ever eats the name. */
-  phoneDetail?: string;
+  /** The thread it was, cut with "…" where it does not fit (Toast.tsx; the live region says it whole), or the news of it, whole. */
+  name?: string;
+  detail?: string;
   /** An agent was stopped or held up on the thread: the toast warns and offers Reply. */
   warn: boolean;
   /** What the live region says instead, when the detail cut the agent's name (shortAgentName). */
@@ -219,21 +215,20 @@ export function markReadToast(
   before: Pick<InboxListRow, 'subject' | 'author' | 'questions' | 'participants'> & { resolved_at?: string | null; unsent?: InboxListRow['unsent']; scheduled_running?: true },
   place: MarkReadPlace,
 ): MarkReadToast {
-  const subject = `“${before.subject ?? '(no subject)'}”`;
+  const name = before.subject ?? '(no subject)';
   const warn = before.questions.stopped || before.questions.holds_up.length > 0;
   // Another thread is open: name the row marked, or the toast reads as if the open thread was.
-  if (place === 'held') return { lead: 'Marked read', phoneLead: 'Read', detail: subject, warn };
+  if (place === 'held') return { lead: 'Marked read', phoneLead: 'Read', name, warn };
   if (before.questions.stopped) {
     // The row's agent as its tiles name it: a script's, or the session that took its thread over (scriptAuthor.ts).
-    const name = rowAgentName(before, before.author);
-    const short = shortAgentName(name);
+    const agent = rowAgentName(before, before.author);
+    const short = shortAgentName(agent);
     return {
       lead: 'Marked read',
       phoneLead: 'Read',
       detail: `${short} was stopped`,
-      phoneDetail: `Stopped · ${short}`,
       warn: true,
-      ...(short !== name ? { speech: `Marked read. ${name} was stopped.` } : {}),
+      ...(short !== agent ? { speech: `Marked read. ${agent} was stopped.` } : {}),
     };
   }
   if (before.questions.holds_up.length > 0) {
@@ -244,5 +239,5 @@ export function markReadToast(
   // Words typed in the reply box, or comments waiting, keep it out of Quiet (approval "inbox-reply-drafts"; Mark read closes the picks).
   const kept = !archived && before.unsent != null && (before.unsent.reply_at !== null || before.unsent.comments > 0);
   if (kept) return { lead: 'Marked read', phoneLead: 'Read', detail: 'Your draft is kept', warn: false };
-  return { lead: 'Marked read', phoneLead: 'Read', detail: archived ? 'Goes back to Archived' : subject, warn: false };
+  return { lead: 'Marked read', phoneLead: 'Read', ...(archived ? { detail: 'Goes back to Archived' } : { name }), warn: false };
 }

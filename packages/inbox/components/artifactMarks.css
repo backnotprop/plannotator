@@ -30,7 +30,7 @@
 .pn-inbox .ib-wall-back:hover { color: var(--foreground); background: var(--muted); }
 .ib-wall-trashbar { display: flex; align-items: center; gap: 14px; margin: 0 0 18px; font-size: var(--ib-fs-13, 13px); color: var(--muted-foreground); }
 .pn-inbox .ib-wall-empty { height: 30px; padding: 0 12px; border-radius: 7px; font-weight: 550; color: var(--destructive); background: var(--muted); }
-.pn-inbox .ib-wall-empty:hover { background: color-mix(in oklch, var(--destructive) 14%, var(--muted)); }
+.pn-inbox .ib-wall-empty:hover { background: color-mix(in oklab, var(--destructive) 14%, var(--muted)); }
 .pn-inbox .ib-wall-empty:disabled { opacity: 0.6; }
 .pn-inbox .ib-wall-restore { position: relative; flex: none; max-width: 0; padding: 0; overflow: hidden; border-radius: 6px; font-size: var(--ib-fs-12-5, 12.5px); font-weight: 550; opacity: 0; background: color-mix(in oklab, var(--card) 92%, transparent); box-shadow: 0 0 0 1px color-mix(in oklab, var(--border) 80%, transparent); }
 .ib-wall-cell:is(:hover, :focus-within) .ib-wall-restore { opacity: 1; max-width: none; margin-left: 6px; padding: 0 8px; overflow: visible; }

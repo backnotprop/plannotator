@@ -2961,6 +2961,11 @@ export interface InboxListRow extends InboxThreadSummary {
    * Inbox: the window then shows the subject under a named thread, as before.
    */
   latest_preview?: string | null;
+  /**
+   * The first line a shortened subject ("…") was made from, cut near `INBOX_ROW_SUBJECT_LINE_MAX`: what the row shows.
+   * Only on a thread the person started and nobody named; absent when the subject is whole, and from an older Inbox.
+   */
+  subject_line?: string;
   /** Length in UTF-16 code units of a command at the start of latest_preview. Absent for ordinary messages. */
   latest_command?: number;
   section: InboxSectionId;
@@ -3052,6 +3057,8 @@ export interface InboxListRow extends InboxThreadSummary {
    * reads. Absent otherwise, and from an older Inbox.
    */
   steps_waiting?: true;
+  /** The thread's latest checklist while steps are left (a dropped one not counted): a row's "3 of 7". Absent when done, with the switch off, and from an older Inbox. */
+  steps_count?: { done: number; total: number };
   /**
    * The thread's PRs (approval "inbox-pr-binding"): how many, and the one the
    * row's mark shows with its last known state. Only on this Inbox's own rows
@@ -3940,6 +3947,9 @@ export const INBOX_ROWS_OPTIONS = [
   // What the agent is doing, on its rows (Working, Starting, Cloning, "Waiting on …", a routine's Running), off by
   // default and for every look saved before it: one agent can work in several threads at once. No rival.
   "agentDoing",
+  // With the thread name first: the project's picture and name stand on the row, its agents in the picture's tooltip.
+  // Off for every look saved before it, which keeps its agents' icons and session names. Goes with `titleFirst`.
+  "projectPicture",
 ] as const;
 export type InboxRowsOption = (typeof INBOX_ROWS_OPTIONS)[number];
 
@@ -3959,6 +3969,7 @@ export function inboxRowsCanonical(rows: readonly InboxRowsOption[]): InboxRowsO
   if (on.has("unreadDot")) on.add("smallNames");
   if (on.has("markInline")) on.delete("markDot");
   if (on.has("hideAgents")) on.delete("agentProjectIcons");
+  if (!on.has("titleFirst")) on.delete("projectPicture");
   if (!on.has("marksThreads") && !on.has("marksProjects")) {
     on.delete("markInline");
     on.delete("markDot");
@@ -3985,29 +3996,27 @@ export function inboxRowsRead(value: unknown): InboxRowsOption[] | null {
   return inboxRowsCanonical(INBOX_ROWS_OPTIONS.filter((name) => value.includes(name)));
 }
 
-/**
- * The look for someone who chose none: smaller thread names on, every other option off (the owner, 2026-11-05: "I
- * feel like we should make it the default"). Before that, every option was off.
- */
-export const INBOX_ROWS_DEFAULT: readonly InboxRowsOption[] = ["smallNames"];
+/** The look for someone who chose none: the thread name first, smaller names (Settings → Rows' "Balanced"). */
+export const INBOX_ROWS_DEFAULT: readonly InboxRowsOption[] = ["smallNames", "titleFirst", "projectPicture"];
+
+/** The defaults before it, oldest first: a look saved while one was the default has its place here as `inboxRowsDefaults` (1 was never written). */
+const INBOX_ROWS_OLD_DEFAULTS: readonly (readonly InboxRowsOption[])[] = [[], ["smallNames"]];
+
+/** Which defaults a look is saved under (config.json `inboxRowsDefaults`). Every save writes it beside `inboxRows`. */
+export const INBOX_ROWS_DEFAULTS_VERSION = INBOX_ROWS_OLD_DEFAULTS.length + 1;
 
 /**
- * The defaults a look is saved under (config.json `inboxRowsDefaults`): 2 since smaller thread names are on by
- * default. Every save writes it beside `inboxRows`.
+ * A kept look that is exactly the default it was saved under, since replaced: never a choice (a window saves the look
+ * whenever it is touched). The same options saved under today's version are one, "Balanced" pressed now included.
  */
-export const INBOX_ROWS_DEFAULTS_VERSION = 2;
+export function inboxRowsOldDefault(rows: readonly InboxRowsOption[] | null, savedUnder: unknown): boolean {
+  const version = typeof savedUnder === "number" ? savedUnder : 1;
+  return rows !== null && INBOX_ROWS_OLD_DEFAULTS[version - 1]?.join() === rows.join();
+}
 
-/**
- * A kept look as the windows read it. One saved before the defaults changed (`savedUnder` unset) that is the old
- * defaults, every option off, was never a choice (a window saves the look whenever it is touched, Balanced
- * included): it is today's defaults, so the person gets the smaller names like someone who never saved one. Any
- * other old look is the person's own and stays as it is. A look saved since then (`savedUnder` 2) is read as is, so
- * "every option off" chosen today stays off.
- */
+/** A kept look as the windows read it: an old default is today's, any other look is the person's own, as it is. */
 export function inboxRowsSaved(rows: InboxRowsOption[] | null, savedUnder: unknown): InboxRowsOption[] | null {
-  const current = typeof savedUnder === "number" && savedUnder >= INBOX_ROWS_DEFAULTS_VERSION;
-  if (rows && rows.length === 0 && !current) return [...INBOX_ROWS_DEFAULT];
-  return rows;
+  return inboxRowsOldDefault(rows, savedUnder) ? [...INBOX_ROWS_DEFAULT] : rows;
 }
 
 /**
@@ -4841,18 +4850,27 @@ export function inboxHasUnsent(unsent: InboxRowUnsent | null | undefined): boole
   return !!unsent && (unsent.reply_at !== null || unsent.picks > 0 || unsent.comments > 0 || (unsent.done ?? 0) > 0 || (unsent.cant ?? 0) > 0 || (unsent.skipped ?? 0) > 0);
 }
 
+/** What every message the person has not sent yet holds: a reply (`InboxReplyDraft`) and a new message (`InboxDraft`). */
+export interface InboxUnsentWords {
+  v: 1;
+  body: string;
+  created_at: string;
+  updated_at: string;
+  /**
+   * The threads mentioned in the words (approval "inbox-drag-threads"), each where its label stands in `body`, kept
+   * with the words so any window or device that opens the draft has them. Absent: none, or an older Inbox's draft.
+   */
+  mentions?: InboxReplyMention[];
+}
+
 /**
  * The words the person typed in a thread's reply box and did not send
  * (approval "inbox-reply-drafts"): one per thread, kept outside the event log
  * (`inbox/reply-drafts/<thread id>.json`), so agents, the MCP, phones' event
  * stream and search never see it.
  */
-export interface InboxReplyDraft {
-  v: 1;
+export interface InboxReplyDraft extends InboxUnsentWords {
   thread_id: string;
-  body: string;
-  created_at: string;
-  updated_at: string;
   /**
    * Long pastes kept as files beside the words (approval "inbox-paste-attachment"), each an upload not sent
    * yet with where it goes back in `body`. Absent: none (and on a draft an older Inbox wrote).
@@ -4866,11 +4884,6 @@ export interface InboxReplyDraft {
   recipients?: string[];
   /** The message the reply quotes (approval "inbox-reply-quote"), kept with the words. Absent: none. */
   quote?: InboxReplyQuote;
-  /**
-   * The threads mentioned in the words (approval "inbox-drag-threads"), each where its label stands in `body`, kept
-   * with the words so any window or device that opens the draft has them. Absent: none, or an older Inbox's draft.
-   */
-  mentions?: InboxReplyMention[];
   /** The agents tagged with `@` in the words (approval "inbox-tag-agents"), each while its `@label` stands in `body`. Absent: none. */
   tags?: InboxReplyDraftTag[];
 }
@@ -5087,12 +5100,8 @@ export interface InboxReplyDraftRow extends InboxListRow {
   reply_preview: string | null;
 }
 
-export interface InboxDraft {
-  v: 1;
+export interface InboxDraft extends InboxUnsentWords {
   id: string;
-  created_at: string;
-  updated_at: string;
-  body: string;
   to: InboxDraftTo | null;
   /** The project it was written in (the chosen session's, or the one open in the list). */
   project: { id: string | null; root: string; name: string } | null;

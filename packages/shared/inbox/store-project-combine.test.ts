@@ -152,11 +152,11 @@ describe("the group", () => {
     const { store } = open();
     const one = store.ensureProject({ name: "billing", root: "/code/billing" });
     const two = store.ensureProject({ name: "billing", root: "/old/billing" });
-    expect(store.project(one.id)!.name).toBe("billing · code");
+    expect(store.project(one.id)!.name).toBe("code/billing");
     store.combineProject(two.id, one.id);
     expect(store.project(one.id)!.name).toBe("billing");
     store.combineProject(two.id, null);
-    expect(store.project(two.id)!.name).toBe("billing · old");
+    expect(store.project(two.id)!.name).toBe("old/billing");
   });
 
   test("a clone combined into its namesake keeps its parent: Settings never shows two of one name", () => {
@@ -164,10 +164,10 @@ describe("the group", () => {
     const one = store.ensureProject({ name: "billing", root: "/code/billing" });
     const two = store.ensureProject({ name: "billing", root: "/old/billing" });
     store.combineProject(two.id, one.id);
-    expect(store.combinedInto(one.id).map((member) => member.name)).toEqual(["billing · old"]);
+    expect(store.combinedInto(one.id).map((member) => member.name)).toEqual(["old/billing"]);
     const usage = store.diskUsage().projects;
-    expect(usage.find((row) => row.id === two.id)!.name).toBe("billing · old");
-    expect(usage.find((row) => row.id === one.id)).toMatchObject({ name: "billing", combined: ["billing · old"] });
+    expect(usage.find((row) => row.id === two.id)!.name).toBe("old/billing");
+    expect(usage.find((row) => row.id === one.id)).toMatchObject({ name: "billing", combined: ["old/billing"] });
   });
 
   test("a thread shows the group's id and name, and keeps its own folder for its files", () => {

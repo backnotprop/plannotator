@@ -17,7 +17,7 @@ import {
 } from '@plannotator/core/inbox-types';
 import { Icon } from '../icons';
 import { Tip } from '../components/Tip';
-import { InboxToast, type InboxToastModel } from '../components/Toast';
+import type { InboxToastModel } from '../components/Toast';
 import { Modal } from '../components/Updates';
 import { StatusMark } from './StatusMark';
 import { saveBoardColumns } from './boardColumns';
@@ -29,11 +29,9 @@ import { INBOX_BOARD_COLUMN_STATES, columnEdits } from './boardColumnsModel';
  * (the Tags dialog's way: no Save); a delete and a restore have the toast's Undo. The only column of a state can
  * neither go nor count as another: its controls say why instead of acting. Agents never see any of it.
  */
-const UNDO_MS = 7_000;
-
 export interface ColumnsUndo {
   lead: string;
-  detail: string;
+  name?: string;
   back: Pick<InboxBoardColumnsWire, 'columns' | 'placed'>;
 }
 
@@ -42,23 +40,27 @@ export function EditColumnsDialog({
   phone,
   onSaved,
   onClose,
-  onCloseWithUndo,
+  onToast,
+  undoClosed,
   fallbackFocus,
 }: {
   wire: InboxBoardColumnsWire | null;
   phone: boolean;
   onSaved: (wire: InboxBoardColumnsWire) => void;
   onClose: () => void;
-  /** Closed while Undo was up: the window's toast takes it over. */
-  onCloseWithUndo: (undo: ColumnsUndo) => void;
+  /** The window's toast, which shows over this dialog too. */
+  onToast?: (toast: Omit<InboxToastModel, 'id'> | null) => void;
+  /** Its Undo, pressed once this dialog is closed. */
+  undoClosed: (undo: ColumnsUndo) => Promise<void>;
   fallbackFocus: () => HTMLElement | null;
 }) {
   const saved = wire?.columns ?? defaultInboxBoardColumns();
   const [columns, setColumns] = useState<readonly InboxBoardColumn[]>(saved);
   const [error, setError] = useState<string | null>(null);
   const [note, setNote] = useState<string | null>(null);
-  const [undo, setUndo] = useState<(ColumnsUndo & { id: number }) | null>(null);
-  const timer = useRef<ReturnType<typeof setTimeout> | null>(null);
+  /** The toast with the last Undo is up. */
+  const offered = useRef(false);
+  const open = useRef(true);
   const inner = useRef<HTMLDivElement>(null);
   const [focusTo, setFocusTo] = useState<string | null>(null);
   useEffect(() => {
@@ -66,16 +68,14 @@ export function EditColumnsDialog({
     inner.current?.querySelector<HTMLElement>(focusTo)?.focus();
     setFocusTo(null);
   }, [focusTo, columns]);
-  useEffect(() => () => void (timer.current && clearTimeout(timer.current)), []);
-  const arm = (next: ColumnsUndo | null) => {
-    if (timer.current) clearTimeout(timer.current);
-    setUndo(next ? { ...next, id: Date.now() } : null);
-    if (next) timer.current = setTimeout(() => setUndo(null), UNDO_MS);
-  };
-  /** The pointer on the toast holds it; leaving starts its time again. */
-  const hold = (held: boolean) => {
-    if (timer.current) clearTimeout(timer.current);
-    timer.current = held ? null : setTimeout(() => setUndo(null), UNDO_MS);
+  useEffect(() => {
+    open.current = true;
+    return () => void (open.current = false);
+  }, []);
+  const offer = (undo: ColumnsUndo) => {
+    const { back: _, ...words } = undo;
+    onToast?.({ icon: 'check', ...words, onUndo: () => undoIt(undo), onGone: () => void (offered.current = false) });
+    offered.current = true;
   };
   // The columns' `rev` this editor last saw (opened, or its last save's answer): a save made before another window's
   // change is refused, and the editor shows the columns as they are now. Saves go one after another, each with it.
@@ -89,7 +89,7 @@ export function EditColumnsDialog({
   const gen = useRef(0);
   const dropQueued = () => {
     gen.current++;
-    arm(null);
+    if (offered.current) onToast?.(null);
   };
   const send = async (next: readonly InboxBoardColumn[], was: readonly InboxBoardColumn[], placed: InboxBoardColumnsWire['placed'] | undefined, g: number): Promise<boolean> => {
     if (g !== gen.current) return false;
@@ -128,32 +128,26 @@ export function EditColumnsDialog({
     // Focus goes to the next row's Delete (the one before when it was the last).
     const next = columns[at + 1] ?? columns[at - 1];
     setFocusTo(next ? `[data-column-row="${next.id}"] [data-column-delete]` : '[data-column-new]');
-    arm({ lead: 'Column deleted', detail: `“${column.name}”`, back: before });
+    offer({ lead: 'Column deleted', name: column.name, back: before });
   };
   const restore = async () => {
     const before = back();
     if (!(await save(defaultInboxBoardColumns(), {}))) return;
     setFocusTo('[data-columns-done]');
-    arm({ lead: 'Default columns restored', detail: '', back: before });
+    offer({ lead: 'Default columns restored', back: before });
   };
-  const undoIt = async () => {
-    if (!undo) return;
-    const { back: was } = undo;
-    arm(null);
-    if (await save(was.columns, was.placed)) setFocusTo('[data-column-new]');
-  };
-  const close = () => {
-    if (undo) onCloseWithUndo(undo);
-    onClose();
+  const undoIt = async (undo: ColumnsUndo) => {
+    if (!open.current) return undoClosed(undo);
+    offered.current = false;
+    if (await save(undo.back.columns, undo.back.placed)) setFocusTo('[data-column-new]');
   };
   const isDefault = inboxBoardColumnsAreDefault(columns);
-  const toast: InboxToastModel | null = undo ? { id: undo.id, icon: 'check', lead: undo.lead, detail: undo.detail, onUndo: () => void undoIt(), noKey: true } : null;
   return (
-    <Modal label="Edit columns" testId="board-columns" onClose={close} ownKeys fallbackFocus={fallbackFocus} className={`ib-bcols${phone ? ' ib-bcols-phone' : ''}`}>
+    <Modal label="Edit columns" testId="board-columns" onClose={onClose} ownKeys fallbackFocus={fallbackFocus} className={`ib-bcols${phone ? ' ib-bcols-phone' : ''}`}>
       <div ref={inner} className="ib-bcols-in">
         <div className="ib-dlg-head">
           <h2>Edit columns</h2>
-          <button type="button" className="ib-ncd-x" aria-label="Close" onClick={close}>
+          <button type="button" className="ib-ncd-x" aria-label="Close" onClick={onClose}>
             <Icon name="x" size={16} />
           </button>
         </div>
@@ -212,14 +206,10 @@ export function EditColumnsDialog({
             Restore default columns
           </button>
           <span className="ib-bsp" />
-          <button type="button" className="ib-btn ib-pri" onClick={close} data-columns-done="">
+          <button type="button" className="ib-btn ib-pri" onClick={onClose} data-columns-done="">
             Done
           </button>
         </div>
-        <div className="ib-sr" aria-live="polite">
-          {undo ? `${undo.lead} ${undo.detail}. Undo is available.` : ''}
-        </div>
-        {toast && <InboxToast toast={toast} phone={phone} onDismiss={() => arm(null)} onHold={hold} />}
       </div>
     </Modal>
   );

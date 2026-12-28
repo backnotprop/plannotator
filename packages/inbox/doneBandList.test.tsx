@@ -82,7 +82,7 @@ const pulls = (n: number) => ({ pulls: { count: 1, headline: { key: `github.com/
 const LIST = listGroups({
   sections: [
     { id: 'new', label: 'New since you looked', threads: [row('news', 'new', { unread: true, unseen: 1, last_at: ago(2), last_agent_at: ago(2) })] },
-    { id: 'sent', label: 'Sent', threads: [row('d-steps', 'sent', { done: { at: ago(1 / 60), how: { kind: 'steps', done: 3, total: 3 } } })] },
+    { id: 'sent', label: 'Sent', threads: [row('d-all', 'sent', { done: { at: ago(1 / 60), how: { kind: 'steps', done: 3, total: 3 } } })] },
     {
       id: 'quiet',
       label: 'Quiet',
@@ -115,7 +115,7 @@ describe.skipIf(!hasDom)('Simple list', () => {
   test('opened, its rows the latest to end first, the older ones below, pull requests as the icon alone', () => {
     const el = render();
     act(() => band(el, 'done').click());
-    expect(rowsIn(el, 'done')).toEqual(['d-214', 'd-steps', 'd-88', 'd-old']);
+    expect(rowsIn(el, 'done')).toEqual(['d-214', 'd-all', 'd-88', 'd-old']);
     // No "3 of 3 steps" (the owner, 2026-12-23), no PR number, no "Merged" (2026-12-16).
     expect(el.querySelector('[data-thread-id="d-214"] [data-pr-mark]')).not.toBeNull();
     const seen = el.querySelector('[data-section-id="done"]')!.cloneNode(true) as HTMLElement;
@@ -131,7 +131,7 @@ describe.skipIf(!hasDom)('Simple list', () => {
     expect(band(el, 'done').getAttribute('aria-expanded')).toBe('false');
     expect(band(el, 'done').textContent).toContain('Done 3 this week');
     act(() => band(el, 'done').click());
-    expect(rowsIn(el, 'done')).toEqual(['d-214', 'd-steps', 'd-88', 'd-old']);
+    expect(rowsIn(el, 'done')).toEqual(['d-214', 'd-all', 'd-88', 'd-old']);
   });
 
   test('a list whose every row ended says it is clear above the folded Done line', () => {

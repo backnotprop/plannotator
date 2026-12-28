@@ -104,7 +104,7 @@ test.if(hasDom)('a second column of a state is deleted at once, with Undo; Resto
   expect(lastNames()).toEqual(['Backlog', 'Todo', 'In progress', 'In review', 'Done']);
   // Focus goes to the row before's Delete (it was the last).
   expectFocusOn($('[data-column-row="done"] [data-column-delete]'));
-  click($('dialog[data-dialog="board-columns"] [data-toast-undo]')!);
+  click($('dialog[data-dialog="board-columns"] [data-inbox-toast] [data-toast-undo]')!);
   await wait(20);
   expect(lastNames()).toEqual(['Backlog', 'Todo', 'In progress', 'In review', 'Done', 'New column']);
   // Restore: the five, every placement cleared; its Undo sends the columns and placements as they were.
@@ -113,13 +113,13 @@ test.if(hasDom)('a second column of a state is deleted at once, with Undo; Resto
   await wait(20);
   expect(saved().at(-1)).toEqual({ columns: defaultInboxBoardColumns(), placed: {}, rev: expect.any(Number) });
   expect(rows()).toEqual(['Backlog', 'Todo', 'In progress', 'In review', 'Done']);
-  click($('dialog[data-dialog="board-columns"] [data-toast-undo]')!);
+  click($('dialog[data-dialog="board-columns"] [data-inbox-toast] [data-toast-undo]')!);
   await wait(20);
   expect(lastNames().at(-1)).toBe('Staging');
 });
 
-test.if(hasDom)('Done closes it and focus goes back to the ⋮; closed with Undo up, the window’s toast takes the Undo over', async () => {
-  const { more, drawn } = await openEditor();
+test.if(hasDom)('Done closes it and focus goes back to the ⋮; the toast stays with its Undo, which sends the old columns once', async () => {
+  const { more } = await openEditor();
   click($('[data-column-new]')!);
   await wait(20);
   const id = (saved().at(-1)!.columns as { id: string }[]).at(-1)!.id;
@@ -129,12 +129,14 @@ test.if(hasDom)('Done closes it and focus goes back to the ⋮; closed with Undo
   await wait(20);
   expect($('dialog[data-dialog="board-columns"]')).toBeNull();
   expectFocusOn(more);
-  const toast = drawn.toasts.at(-1)!;
-  expect([toast.lead, toast.detail]).toEqual(['Column deleted', '“New column”']);
-  await act(async () => toast.onUndo!());
+  const sent = saved().length;
+  const undo = $('[data-inbox-toast] [data-toast-undo]')!;
+  click(undo);
+  click(undo);
+  await wait(20);
   expect(lastNames().at(-1)).toBe('New column');
-  // The toast went with its Undo: a second click cannot send the old columns again.
-  expect(drawn.toasts.at(-1)).toBeNull();
+  expect(saved().length).toBe(sent + 1);
+  expect($('[data-inbox-toast]')).toBeNull();
 });
 
 async function pick(trigger: string, item: string) {
@@ -183,7 +185,7 @@ test.if(hasDom)('a change queued behind one refused as stale is not sent: the ot
   const id = (saved().at(-1)!.columns as { id: string }[]).at(-1)!.id;
   click($(`[data-column-row="${id}"] [data-column-delete]`)!);
   await wait(20);
-  expect($('dialog[data-dialog="board-columns"] [data-toast-undo]')).not.toBeNull();
+  expect($('dialog[data-dialog="board-columns"] [data-inbox-toast] [data-toast-undo]')).not.toBeNull();
   // Another window renamed Todo; this editor makes two quick changes, the second queued behind the first.
   const theirs = { rev: 9, columns: defaultInboxBoardColumns().map((c) => (c.id === 'todo' ? { ...c, name: 'Approved' } : c)), placed: {} };
   net.board = theirs;
@@ -194,7 +196,7 @@ test.if(hasDom)('a change queued behind one refused as stale is not sent: the ot
   expect(saved().length).toBe(sent + 1);
   expect(net.board).toEqual(theirs);
   expect(rows()).toEqual(['Backlog', 'Approved', 'In progress', 'In review', 'Done']);
-  expect($('dialog[data-dialog="board-columns"] [data-toast-undo]')).toBeNull();
+  expect($('dialog[data-dialog="board-columns"] [data-inbox-toast] [data-toast-undo]')).toBeNull();
 });
 
 test.if(hasDom)('columns a newer Plannotator wrote: the defaults, read-only, and one line saying to update', async () => {

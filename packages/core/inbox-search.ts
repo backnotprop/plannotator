@@ -842,7 +842,7 @@ export interface InboxSearchQuery {
 
 export interface InboxSearchProjectRef {
   id: string;
-  /** The project's name, with its parent folder when two projects share one ('api · work'). */
+  /** The project's name, with its parent folder when two projects share one ('work/api'). */
   name: string;
   machine?: string;
 }

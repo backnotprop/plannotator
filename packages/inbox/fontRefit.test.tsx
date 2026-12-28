@@ -1,10 +1,9 @@
 /**
  * A font pick (Settings → General → Appearance → Font; inboxFont.ts) measures the window's fitted layouts again, at
  * once and once more after the new font has applied, as a text size change does. They key their fit on
- * `useInboxTypeKey()`: the list's counts column beside the pins (InboxList.tsx), a phone thread's header
- * (Thread.tsx), and the other headers and rows that fit words the same way.
+ * `useInboxTypeKey()`: a phone thread's header (Thread.tsx), and the others that fit words the same way.
  *
- * The failure this catches: a fit keyed on the text size alone, so after a font pick the column and the header keep
+ * The failure this catches: a fit keyed on the text size alone, so after a font pick the header keeps
  * widths measured in the old font until a reload; and a re-measure only on the pick's own render, which can still
  * read the old font. Also that nothing is measured again while the font stays at Theme Default.
  *
@@ -15,44 +14,15 @@
 import { afterEach, expect, spyOn, test } from 'bun:test';
 import { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
-import type { InboxAuthor, InboxListRow, InboxListSection, InboxProject, InboxThread } from '@plannotator/core/inbox-types';
+import type { InboxAuthor, InboxListRow, InboxProject, InboxThread } from '@plannotator/core/inbox-types';
 import { PHONE_QUERY } from './phone';
 
 const hasDom = typeof document !== 'undefined';
-const { InboxList } = (hasDom ? await import('./components/InboxList') : {}) as typeof import('./components/InboxList');
 const { ThreadPane } = (hasDom ? await import('./components/Thread') : {}) as typeof import('./components/Thread');
-const { SidebarProvider } = (hasDom ? await import('./shell/sidebar') : {}) as typeof import('./shell/sidebar');
 const font = (hasDom ? await import('./inboxFont') : {}) as typeof import('./inboxFont');
 
 const PROJECT: InboxProject = { id: 'prj_1', key: 'harbor-abcdef', name: 'harbor', root: '/work/harbor', created_at: '2026-10-20T09:00:00.000Z' };
 const AGENT: InboxAuthor = { kind: 'agent', host: 'claude-code', session: 'ses_a', name: 'Claude Code' };
-
-function listRow(n: number, open: number, actions: number): InboxListRow {
-  return {
-    thread_id: `msg_${n}`,
-    project_id: PROJECT.id,
-    subject: `Thread ${n}`,
-    author: AGENT,
-    created_at: '2026-10-10T10:00:00.000Z',
-    last_at: '2026-10-10T10:00:00.000Z',
-    last_author: 'agent',
-    message_count: 1,
-    resolved_at: null,
-    questions: { open, picked: 0, stopped: false, holds_up: [], prompt: null, actions },
-    waiting_on_person: open > 0,
-    project: { id: PROJECT.id, name: PROJECT.name },
-    thread_name: null,
-    section: 'waiting',
-    unread: false,
-    answered_not_sent: false,
-    waiting_since: null,
-    unseen: 0,
-    sent: null,
-    guide: false,
-  } as InboxListRow;
-}
-
-const SECTIONS: InboxListSection[] = [{ id: 'waiting', label: 'Waiting on you', threads: [listRow(0, 24, 12), listRow(1, 2, 1)] }];
 
 const THREAD: InboxThread = {
   thread_id: 'msg_H1',
@@ -82,22 +52,17 @@ const OPENED = { section: 'quiet', unseen: 0, answered_not_sent: false, resolved
 let root: Root | null = null;
 let host: HTMLElement | null = null;
 const restore: (() => void)[] = [];
-/** Boxes read since the last clear, by what they belong to. */
-let cellReads = 0;
+/** Header boxes read since the last clear. */
 let headReads = 0;
 
 function rect(left: number, width: number): DOMRect {
   return { left, right: left + width, width, x: left, y: 0, top: 0, bottom: 20, height: 20, toJSON: () => ({}) } as DOMRect;
 }
 
-/** The boxes: a counts cell 84px at the right, its parts 40px each, a phone header 390px and its parts; nothing else
- * has one (so the list keeps its wide rows, as in fitCountsColumn.test.tsx). */
+/** The boxes: a phone header 390px and its parts; nothing else has one. */
 function stubBoxes(): void {
   const boxes = spyOn(Element.prototype, 'getBoundingClientRect').mockImplementation(function (this: Element) {
-    if (this.closest('.ib-cq')) cellReads++;
     if (this.parentElement?.classList.contains('ib-phead')) headReads++;
-    if (this.classList.contains('ib-cq')) return rect(916, 84);
-    if (this.parentElement?.classList.contains('ib-cq')) return rect(900, 40);
     if (this.classList.contains('ib-phead')) return rect(0, 390);
     if (this.parentElement?.classList.contains('ib-phead')) return rect(0, 30);
     return rect(0, 0);
@@ -160,48 +125,7 @@ afterEach(async () => {
   act(() => font.resetInboxFontForTests());
   await frames();
   for (const undo of restore.splice(0).reverse()) undo();
-  cellReads = 0;
   headReads = 0;
-});
-
-const drawList = () =>
-  act(() => {
-    root!.render(
-      <SidebarProvider>
-        <div className="pn-inbox">
-          <InboxList title="Inbox" path={null} sections={SECTIONS} filtered={false} narrow={false} selectedThreadId={null} notice={null} onShowNew={() => {}} onOpen={() => {}} pinned={new Set(['msg_0'])} />
-        </div>
-      </SidebarProvider>,
-    );
-  });
-
-test.skipIf(!hasDom)('a font pick fits the counts column beside the pins again, at once and once the font has applied', async () => {
-  stubFetch();
-  stubBoxes();
-  mount();
-  drawList();
-  await frames();
-  expect(cellReads).toBeGreaterThan(0);
-
-  // At Theme Default nothing measures it again: not a new render, not time passing.
-  cellReads = 0;
-  drawList();
-  await frames();
-  expect(cellReads).toBe(0);
-
-  // Settings → Font → Monospace: on the pick's render, with no new list read.
-  act(() => void font.chooseFont('monospace'));
-  expect(cellReads).toBeGreaterThan(0);
-  // And again once the font has applied, the first measure may have read the old one.
-  cellReads = 0;
-  await frames();
-  expect(cellReads).toBeGreaterThan(0);
-
-  // Then it rests.
-  cellReads = 0;
-  drawList();
-  await frames();
-  expect(cellReads).toBe(0);
 });
 
 test.skipIf(!hasDom)("a font pick fits a phone thread's header again, at once and once the font has applied", async () => {

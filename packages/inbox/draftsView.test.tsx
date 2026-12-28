@@ -127,7 +127,7 @@ function Harness({ route }: { route: Route }) {
     heldOpen: () => null,
     listSort: SORT,
     heldRead: new Set(),
-    tags: { listTags: [], across: null, rowOf: () => undefined, showError: () => {}, showToast: () => {}, dismissToast: () => {}, refreshList: async () => {}, openTag: () => {}, tagGone: () => {} },
+    tags: { listTags: [], across: null, rowOf: () => undefined, showError: () => {}, showToast: () => {}, refreshList: async () => {}, openTag: () => {}, tagGone: () => {} },
     draftsGiven: given,
   });
   return (

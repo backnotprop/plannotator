@@ -168,7 +168,8 @@ test('the ranked list, a linked computer\'s rows in it; what only waits, here or
   await page.screenshot({ path: join(shots, 'old-marks-row-menu.png') });
   await page.keyboard.press('Escape');
   await to('[data-view-switch-to="priority"]');
-  await expect(listRow(page, ids.linked).locator('[data-priority-reason]')).toContainText('Blocks 2 agents');
+  await expect(listRow(page, ids.linked).locator('[data-priority-reason]')).toHaveText('waiting on your yes / no to clear harbor CI');
+  await expect(listRow(page, ids.linked).locator('[data-priority-end]')).toHaveText('Holds up 5');
   await page.mouse.move(1500, 960);
   await page.screenshot({ path: join(shots, 'priority-list.png') });
 
@@ -312,7 +313,7 @@ test('picking shows its marks in the place\'s stead; archived threads leave; not
   await expect.poll(async () => (await drawn(page)).length, { timeout: 15_000 }).toBe(2);
   await listRow(page, ids.stopped).locator('[data-thread-id]').click({ button: 'right' });
   await page.locator('[data-row-menu] [data-row-action="select"]').click();
-  await expect(listRow(page, ids.stopped).locator('[data-priority-place]')).toBeHidden();
+  await expect(listRow(page, ids.stopped).locator('[data-priority-place]')).toHaveCount(0);
   await page.screenshot({ path: join(shots, 'picking.png') });
   await page.keyboard.press('Escape');
   await expect(listRow(page, ids.stopped).locator('[data-priority-place]')).toHaveText('1');

@@ -6,6 +6,7 @@
  * list model the window, the phone and a linked computer's window read carries it, never a coordinator's wake.
  */
 import { inboxLaterLine, inboxLaterWords, type InboxLater, type InboxLaterRow } from "@plannotator/core/inbox-later";
+import { withoutInboxThreadMentions } from "@plannotator/core/inbox-thread-mention";
 import type { InboxAuthor, InboxListRow, InboxUpload } from "@plannotator/core/inbox-types";
 
 const TITLE_MAX = 120;
@@ -37,7 +38,7 @@ export function inboxLaterListRows(records: readonly InboxLater[], deps: InboxLa
   return records
     .filter((record) => record.kind === "new" && record.state !== "sent")
     .map((record) => {
-      const words = inboxLaterWords(record.request).trim();
+      const words = withoutInboxThreadMentions(inboxLaterWords(record.request)).trim();
       const first = words.split("\n").find((line) => line.trim())?.trim() ?? "";
       const subject = first.length > TITLE_MAX ? `${first.slice(0, TITLE_MAX - 1)}…` : first;
       const named = typeof record.request.thread_name === "string" && record.request.thread_name.trim() ? record.request.thread_name.trim() : null;

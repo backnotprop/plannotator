@@ -6,7 +6,7 @@
 
 import { parseInboxGitUrl } from '@plannotator/core/inbox-git-url';
 import { derivePersonThreadSubject, suggestPersonThreadName } from '@plannotator/core/inbox-questions';
-import { checkInboxThreadName, INBOX_ASSISTANT_WAITING_HOST, INBOX_DRAFT_BODY_MAX, inboxHostName, type InboxComposeLaunch, type InboxComposeProject, type InboxComposeSession, type InboxLaunchAgent, type InboxLaunchHeld, type InboxDraft, type InboxDraftTo } from '@plannotator/core/inbox-types';
+import { checkInboxThreadName, INBOX_ASSISTANT_WAITING_HOST, INBOX_DRAFT_BODY_MAX, inboxHostName, type InboxComposeLaunch, type InboxComposeProject, type InboxComposeSession, type InboxLaunchAgent, type InboxLaunchHeld, type InboxDraft, type InboxDraftStart, type InboxDraftTo, type InboxReplyMention } from '@plannotator/core/inbox-types';
 import { INBOX_SCRATCH_PICK, inboxScratchSlug } from '@plannotator/core/inbox-scratch';
 import { inboxLaunchNotReadyWords, inboxMachineLaunchWords } from '@plannotator/core/inbox-launch-ready';
 import { whenTime } from '../format';
@@ -29,9 +29,9 @@ export interface ComposeGroup {
 export const hostLabel = (host: string, runtime?: unknown): string => inboxHostName(host, runtime);
 
 /**
- * A project's name in its two parts: the folder's own name, and the parent
- * folders the Inbox adds when two projects share it ("main · workspaces/worktrees",
- * `inboxProjectLabels`), or null. To keeps the first whole and cuts the parents.
+ * A project's name in its two parts: its path ("work/api"), and what follows it, a
+ * checkout ("appnotes · agent-1") or an older Inbox's parents ("api · work"), or null.
+ * To cuts the second first.
  */
 export function splitProjectName(name: string): { folder: string; parents: string | null } {
   const at = name.indexOf(' · ');
@@ -188,6 +188,24 @@ export function suggestThreadName(body: string, files: readonly string[] = []): 
   return suggestPersonThreadName(body, { files });
 }
 
+/**
+ * The words a name is suggested from: each mentioned thread cut out, a comma in its place (which ends a name) and in its
+ * `'s`, or the new thread would take the name of the thread it points to.
+ */
+export function topicWords(body: string, mentions: readonly InboxReplyMention[] = []): string {
+  let words = body;
+  for (const { at, label } of [...mentions].sort((a, b) => b.at - a.at)) if (words.startsWith(label, at)) words = `${words.slice(0, at)},${words.slice(at + label.length).replace(/^['’]s\b/, '')}`;
+  return words;
+}
+
+/** `change` made to the words around the mentions: no title in them is read or cut (one can hold `/swarm`). */
+export function aroundMentions(text: string, mentions: readonly InboxReplyMention[], change: (words: string) => string): string {
+  const held = [...mentions].sort((a, b) => b.at - a.at).filter(({ at, label }) => text.startsWith(label, at));
+  const place = (i: number) => String.fromCodePoint(0xf0000 + i);
+  const hidden = held.reduce((words, { at, label }, i) => `${words.slice(0, at)}${place(i)}${words.slice(at + label.length)}`, text);
+  return held.reduce((words, { label }, i) => words.replace(place(i), () => label), change(hidden));
+}
+
 /** What the chip shows: the typed name, else the suggestion. */
 export function shownThreadName(state: ThreadNameState, suggested: string): string {
   return state.edited ? state.typed : suggested;
@@ -244,9 +262,14 @@ export interface ComposeSnapshot {
   startIn?: string | null;
   /** New coordinator's chip is kept with the draft (`InboxDraft.coordinator`); absent counts as not. */
   coordinator?: boolean;
+  /** The threads the words mention (`mentionsKey`); absent counts as none. */
+  mentions?: string;
 }
 
-export function draftSnapshot(draft: Pick<InboxDraft, 'body' | 'to' | 'files' | 'thread_name' | 'board_request' | 'coordinator' | 'start_in' | 'start_place'> | null): ComposeSnapshot {
+/** Which threads the words mention and where, as one string: another set is something new to save and to send. */
+export const mentionsKey = (mentions: InboxDraft['mentions'] | readonly { thread_id: string; at: number }[]): string => (mentions ?? []).map((m) => `${m.thread_id}@${m.at}`).join(',');
+
+export function draftSnapshot(draft: Pick<InboxDraft, 'body' | 'to' | 'files' | 'thread_name' | 'board_request' | 'coordinator' | 'start_in' | 'start_place' | 'mentions'> | null): ComposeSnapshot {
   return {
     body: draft?.body ?? '',
     session: draft?.to?.session ?? null,
@@ -255,6 +278,7 @@ export function draftSnapshot(draft: Pick<InboxDraft, 'body' | 'to' | 'files' | 
     board: draft?.board_request === true,
     startIn: startInKeptKey(draft?.start_in ?? null, draft?.start_place ?? null),
     coordinator: draft?.coordinator === true,
+    mentions: mentionsKey(draft?.mentions),
   };
 }
 
@@ -296,6 +320,7 @@ export function isDirty(now: ComposeSnapshot, saved: ComposeSnapshot, savedExist
     (now.threadName ?? '').trim() !== (saved.threadName ?? '').trim() ||
     (now.board === true) !== (saved.board === true) ||
     (now.coordinator === true) !== (saved.coordinator === true) ||
+    (now.mentions ?? '') !== (saved.mentions ?? '') ||
     (now.startIn ?? null) !== (saved.startIn ?? null)
   );
 }
@@ -503,6 +528,19 @@ export function projectWithAgent(groups: readonly LaunchGroup[], picked: { root:
 export function filterLaunchProjects(projects: readonly LaunchProject[], query: string): LaunchProject[] {
   const all = queryWords(query);
   return projects.filter((p) => all.every((w) => `${p.name} ${p.root}`.toLowerCase().includes(w)));
+}
+
+/** A folder picked in To that is no project yet (Another folder…, Create a folder), as a draft keeps it (D8): the pick itself. */
+export function keptStart(start: (ComposeStart & { machine: string | null }) | null): InboxDraftStart | null {
+  if (!start?.folder) return null;
+  return {
+    agent: start.agent,
+    machine: start.machine,
+    folder: start.folder,
+    name: start.project.name,
+    ...(start.create ? { create: true as const } : {}),
+    ...(start.clone ? { clone: { url: start.clone.url, ...(start.clone.branch ? { branch: start.clone.branch } : {}) } } : {}),
+  };
 }
 
 /** The status line beside Send for a start: none, as for a message to a live session, unless the folder is gone (screen 13). */

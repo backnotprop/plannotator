@@ -111,7 +111,7 @@ test.skipIf(!hasDom)('every selector of the card footer and control rules finds 
               questionTotal={index.length}
               questionAnswer={question ? (question === index[0] ? noteOnly : emptyQuestionAnswer(question)) : undefined}
               onAnswerQuestion={() => {}}
-              renderQuestionFooter={(q) => (q.blockId === index[0]!.blockId ? <span className="ib-qfoot-st">Picked 8:48 AM · in your draft</span> : null)}
+              renderQuestionFooter={(q) => (q.blockId === index[0]!.blockId ? <span className="ib-qfoot-st">Picked 8:48 AM</span> : null)}
             />
           );
         })}

@@ -55,6 +55,9 @@ describe("a repo's logo", () => {
     expect(findRepoLogo(repo({ "public/favicon.ico": ICO }))?.type).toBe("image/x-icon");
     expect(findRepoLogo(repo({ "app/icon.png": PNG }))?.type).toBe("image/png");
     expect(findRepoLogo(repo({ "apps/site/public/favicon.png": PNG }))?.type).toBe("image/png");
+    for (const other of ["assets/logo.png", "src-tauri/icons/icon.png", "web/public/favicon.png"]) expect(findRepoLogo(repo({ [other]: PNG }))?.type).toBe("image/png");
+    // A place found before stays the one shown.
+    expect(findRepoLogo(repo({ "assets/logo.png": PNG, "apps/site/public/favicon.svg": SVG }))?.type).toBe("image/svg+xml");
     expect(findRepoLogo(repo({ "README.md": "# none" }))).toBeNull();
   });
 

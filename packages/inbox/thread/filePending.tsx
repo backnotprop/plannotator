@@ -17,7 +17,7 @@ import { fileDraftKey } from '../fileCommentDrafts';
 import { whenTime } from '../format';
 import { useNarrowerThan } from '../narrower';
 import { optionOf, optionSetOf, parseOptionSetId } from '../optionSets';
-import { markImageComposer } from '../pageMarks';
+import { toastFloor } from '../toastFloor';
 import { PaneScopeContext, usePaneScope, useShortcutScope } from '../panes/scope';
 import { PaneCommentsButton } from '../parts/PaneCommentsButton';
 import { inboxFileViewerShortcuts } from '../shortcuts/fileViewer.shortcuts';
@@ -206,7 +206,7 @@ export function FilePanePending(props: FilePanePendingProps) {
       const noun = kind === 'image' ? 'image' : kind === 'audio' ? 'recording' : 'video';
       return <FullScreenComposer value={value} noun={noun} comment={readOnly ? null : <div className="ib-fcomp-comment" data-image-composer="">{shell}</div>} />;
     }
-    return readOnly ? null : <div ref={markImageComposer} className={`ib-imgcompose${timed ? ' ib-vidcompose' : ''}`} data-image-composer="">{shell}</div>;
+    return readOnly ? null : <div ref={toastFloor} className={`ib-imgcompose${timed ? ' ib-vidcompose' : ''}`} data-image-composer="">{shell}</div>;
   })();
   return (
     <section

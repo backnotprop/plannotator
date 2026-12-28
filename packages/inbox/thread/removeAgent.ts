@@ -34,7 +34,8 @@ export function removeAgentAction(host: RemoveAgentHost) {
       await postUndoRemoveAgent(host.threadId, session);
     } catch (cause) {
       if (!(cause instanceof InboxHeldError)) host.onToast?.({ icon: 'warn', lead: cause instanceof Error ? cause.message : String(cause), wrap: true });
-      return void (await host.changed());
+      await host.changed();
+      return false;
     }
     await host.changed();
     if (pick) host.aim(pick);
@@ -68,10 +69,10 @@ export function removeAgentAction(host: RemoveAgentHost) {
     }
     host.onToast?.({
       icon: 'check',
-      lead: `Removed ${name}`,
-      phoneLead: 'Removed',
+      lead: 'Removed',
+      name,
       speech: `Removed ${name} from this thread. Undo brings it back for a few seconds.`,
-      onUndo: () => void undo(row.session, changedPick ? before : null),
+      onUndo: () => undo(row.session, changedPick ? before : null),
     });
     await host.changed();
     // Its Remove had focus and is gone (or the whole list, with one agent left): back to the words.
