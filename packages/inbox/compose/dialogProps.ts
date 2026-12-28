@@ -1,4 +1,3 @@
-import type { MentionRef } from '../threadMentions';
 import type { ReactNode } from 'react';
 import type { InboxDraft } from '@plannotator/core/inbox-types';
 import type { InboxCoordinator } from '../../shared/inbox/coordinator-types';
@@ -41,8 +40,6 @@ export interface ComposeRequest extends ComposeProjectRequest {
    * agent the person started last when it can start (`agent`), else the first. Nothing to start: To stays empty.
    */
   launch?: { agent: string | null } | null;
-  /** Threads the message starts with, mentioned (the row menu's Mention in new thread). */
-  mentions?: readonly MentionRef[];
   /** Files the message starts with, uploaded as picked ones are (compose/openComposer.ts). */
   files?: readonly File[];
   /** To opens on its own list at once: the person picks a running agent or a new session (compose/openComposer.ts). */

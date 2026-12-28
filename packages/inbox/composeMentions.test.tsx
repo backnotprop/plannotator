@@ -234,15 +234,6 @@ test.skipIf(!hasDom)("writing in New message never becomes the reply a phone's M
   expect(mentionTarget(true, () => true)).toBeNull();
 });
 
-test.skipIf(!hasDom)('opened from the row menu, the message starts with the threads mentioned, each named with its project when that is another one', async () => {
-  await open(null, { session: 'ses_1', mentions: [{ id: THREAD, title: 'Rate limit', project: 'ledger' }, { id: OTHER, title: 'Rate card', project: 'api' }] });
-  expect(field().value.trimEnd()).toBe('Rate limit, Rate card · api');
-  await type(`${field().value}say the same thing twice`);
-  await pressSend();
-  await until(() => sent.length === 1, 'the Send');
-  expect(sent[0]!.body.startsWith(`${INBOX_THREAD_MENTION_WORDS.inline(1, THREAD)}, ${INBOX_THREAD_MENTION_WORDS.inline(2, OTHER)} say the same thing twice`)).toBe(true);
-});
-
 test.skipIf(!hasDom)('a new thread is never named after a thread its words mention', async () => {
   await open(draftOf('Do for billing what Rate limit did', { mentions: [{ ...MENTION, at: 20 }] }));
   await pressSend();
@@ -251,18 +242,6 @@ test.skipIf(!hasDom)('a new thread is never named after a thread its words menti
   expect(suggestThreadName(topicWords('Continue Rate limit', [{ ...MENTION, at: 9 }]))).toBe('Continue');
   // A title's `'s` goes with it.
   expect(topicWords("Fix Rate limit’s retry loop", [{ ...MENTION, at: 4 }])).toBe('Fix , retry loop');
-});
-
-test.skipIf(!hasDom)('opened from the row menu and closed again, nothing is kept until something is written', async () => {
-  const mentions = [{ id: THREAD, title: 'Rate limit', project: 'ledger' }];
-  await open(null, { mentions });
-  expect(field().value).toBe('Rate limit ');
-  await act(async () => void window.dispatchEvent(new Event('pagehide')));
-  expect(saves).toEqual([]);
-  await type('Rate limit applies here too');
-  await act(async () => void window.dispatchEvent(new Event('pagehide')));
-  await until(() => saves.length > 0, 'the draft save');
-  expect(saves.at(-1)).toMatchObject({ body: 'Rate limit applies here too', mentions: [{ thread_id: THREAD, at: 0 }] });
 });
 
 test.skipIf(!hasDom)('/ship picked from the list leaves the mention standing', async () => {
