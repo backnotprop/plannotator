@@ -163,7 +163,9 @@ export async function laterAct(row: InboxLaterRow, op: LaterOp | 'edit'): Promis
   const body = { ...(op === 'edit' || op === 'cancel' ? { op: 'cancel', put_back: true } : { op }), idempotency_key: crypto.randomUUID() };
   if ((op === 'edit' || op === 'cancel') && row.kind === 'reply' && threadId) putBackHere.set(threadId, { words: row.words, at: Date.now() });
   const answer = await post<{ draft?: InboxDraft }>(urlFor(threadId, `/${encodeURIComponent(row.id)}`), body);
-  if (op === 'edit' && Date.parse(row.send_at) > Date.now()) armed.set(row.kind === 'new' ? 'compose' : (threadId ?? ''), { at: row.send_at });
+  // A New message's time goes to the draft it became: the box that opens with it (compose/composeLater.tsx).
+  const box = row.kind === 'new' ? answer.draft?.id : threadId;
+  if (op === 'edit' && box && Date.parse(row.send_at) > Date.now()) armed.set(box, { at: row.send_at });
   if (row.kind === 'new') void laterRecordRead(row.id);
   // An agent's own scheduled words are not the person's reply: its Cancel opens nothing.
   if ((op === 'edit' || (op === 'cancel' && !row.needs_ok)) && row.kind === 'reply' && threadId) editedReply?.(threadId);
