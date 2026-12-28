@@ -82,7 +82,7 @@ import { createCountStore, NewPill } from '../parts/NewPill';
 import { HoldingChips, SnippetText } from '../parts/FoldLine';
 import { useOpenNewLast, waitTogether, waitingWith } from '../waitingTogether';
 import { useFollowEnd } from '../followEnd';
-import { AT_END_PX, endHere, followBy, lookThrough, measureFirstLines, stillAtEnd, unseenArrivals, useSeenOnSight } from '../seenOnSight';
+import { endHere, followBy, lookThrough, measureFirstLines, stillAtEnd, unseenArrivals, useSeenOnSight } from '../seenOnSight';
 import { GuideCard } from './GuideCard';
 import { ReviewCard } from './ReviewCard';
 import { ReviewViewNote, reviewOpenPlan } from '../pulls/reviewsModel';
@@ -146,6 +146,7 @@ import { sameThreadFiles, useThreadAttachments } from '../data/queries/files';
 import { MessageView } from '../parts/MessageView';
 import { drawMessageHead, HeadMark } from '../parts/MessageHead';
 import { FoldedActs } from '../parts/FoldedActs';
+import { footFollower, markUnder } from '../thread/footRoom';
 import { filesNear } from '../parts/filesNear';
 import { drawActionItems, drawMessageBody, openSentRow, type MessageBodyData } from '../parts/MessageBodyView';
 import { QuestionsOnlySwitch, QuestionsOnlyView, useQuestionsOnly } from '../thread/QuestionsOnly';
@@ -1878,36 +1879,23 @@ export function ThreadPane({ coordinatorChat = false, showSubagents, fileHost, f
   useEffect(() => {
     const body = bodyRef.current;
     if (!body) return;
-    const trackEnd = () => {
-      endRef.current = endHere(body);
-      // The header's hairline (look.css) stands only while messages are scrolled under it.
-      headRef.current?.toggleAttribute('data-under', body.scrollTop > 0);
-    };
+    const trackEnd = () => (markUnder(headRef.current, body), void (endRef.current = endHere(body)));
     trackEnd();
     // A shorter view (the reply box opening, a smaller window) trims a fold step's borrowed room to what is
     // still in view, so the person can never scroll down into it.
     const resize = () => {
       shrinkRoom();
       updateChrome();
-      headRef.current?.toggleAttribute('data-under', body.scrollTop > 0);
+      markUnder(headRef.current, body);
     };
     body.addEventListener('scroll', trackEnd, { passive: true });
     body.addEventListener('scroll', updateChrome, { passive: true });
     window.addEventListener('resize', resize);
     document.addEventListener('visibilitychange', updateChrome);
-    // The thread's own box changes without a scroll or a window resize when
-    // the foot grows (the reply box, the stale guard, the New-message
-    // composer) or a file opens beside it.
-    let tall = body.clientHeight;
-    const resized = typeof ResizeObserver === 'function' ? new ResizeObserver(() => {
-      const less = tall - body.clientHeight;
-      // `endRef` waits for a scroll: a thread that fitted never had one, and a box growing fast outruns it.
-      const wroteAtEnd = body.scrollHeight - body.scrollTop - tall <= AT_END_PX && !!document.activeElement?.closest('.ib-pfoot');
-      tall = body.clientHeight;
-      // At the end, the last words stay above a foot that grew. Writing in the thread itself, the field stays put.
-      if (less > 0 && !coordinatorChat && (wroteAtEnd || stillAtEnd(body, endRef.current)) && !body.contains(document.activeElement)) body.scrollTop += less;
-      resize();
-    }) : null;
+    // The thread's own box changes without a scroll or a window resize when the foot grows (the reply box, the stale
+    // guard, the New-message composer) or a file opens beside it.
+    const follow = coordinatorChat ? null : footFollower(body, () => endRef.current);
+    const resized = typeof ResizeObserver === 'function' ? new ResizeObserver(() => (follow?.(), resize())) : null;
     resized?.observe(body);
     return () => {
       body.removeEventListener('scroll', trackEnd);
