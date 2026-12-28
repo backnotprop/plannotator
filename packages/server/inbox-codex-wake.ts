@@ -19,9 +19,9 @@
  * `codex queue --thread=<id> --message=<the wake text>` exactly once:
  *
  *  - an idle thread starts the turn within about a second, a busy one gets it
- *    as its next turn when the current one ends (never mid-turn), and a
- *    thread whose Codex is closed runs it when it is resumed (or headless,
- *    within a minute, while Codex's background server still holds it);
+ *    as its next turn when the current one ends (never mid-turn). For an
+ *    unloaded thread, ask Codex to resume it in the same call if supported.
+ *    Older CLIs and failed resumes leave the reply queued for the next resume;
  *  - every call adds an item to Codex's queue, so each item is claimed once,
  *    on disk (`inbox/codex-queue/<item id>.<thread id>/`, made with mkdir
  *    before the call), and never queued twice, across restarts too;
@@ -451,7 +451,7 @@ export function createInboxCodexWake(options: {
   const stopping = new AbortController();
 
   // ── The CLI ──
-  let cliAnswer: { cli: InboxCodexCli | null; at: number } | null = null;
+  let cliAnswer: { cli: InboxCodexCli | null; at: number; resume?: boolean } | null = null;
   let cliProbe: Promise<InboxCodexCli | null> | null = null;
   const probe = async (): Promise<InboxCodexCli | null> => {
     for (const path of codexCliCandidates(environment, options.extraClis)) {
@@ -650,7 +650,7 @@ export function createInboxCodexWake(options: {
    * `path`: a Codex CLI that queues, or null when none was found (then only a launched session's host can take it).
    * False: the item waits, and the later ones of its thread with it (`sendInOrder`).
    */
-  const queueOne = async (path: string | null, item: InboxMessage, session: string): Promise<boolean> => {
+  const queueOne = async (path: string | null, item: InboxMessage, session: string, resume: boolean): Promise<boolean> => {
     const id = store.deliveryIdOf(item, session);
     const key = `${id}.${session}`;
     const retry = retryAt.get(key);
@@ -723,7 +723,7 @@ export function createInboxCodexWake(options: {
     }
     // `--name=value`: a value that starts with "-" would be read as a flag.
     const message = environment.platform === "win32" ? codexQueueMessage(options.commandOf(item, session), INBOX_CODEX_WINDOWS_MESSAGE_MAX_BYTES) : text;
-    const run = await environment.run([path, "queue", `--thread=${session}`, `--message=${message}`], { timeoutMs: options.queueTimeoutMs ?? INBOX_CODEX_QUEUE_TIMEOUT_MS, signal: stopping.signal });
+    const run = await environment.run([path, "queue", ...(resume ? ["--resume"] : []), `--thread=${session}`, `--message=${message}`], { timeoutMs: options.queueTimeoutMs ?? INBOX_CODEX_QUEUE_TIMEOUT_MS, signal: stopping.signal });
     inFlight.delete(key);
     if (stopping.signal.aborted && run.exitCode !== 0) {
       // Stopped mid-call: it may have queued, so it stays claimed (no queued.json: uncertain after a restart).
@@ -743,6 +743,11 @@ export function createInboxCodexWake(options: {
       retryAt.delete(key);
       unproven.delete(session);
       if (!claimed.has(key)) return true;
+      // A failed resume still exits zero. Keep the receipt and wait for a
+      // turn or a read. Never retry the enqueue or log the CLI's output.
+      if (resume && !flight.taken && /message was queued, but could not resume thread/i.test(run.stderr)) {
+        log(`Codex queued ${item.id} but could not resume thread ${session}. The reply stays queued.`);
+      }
       options.queued?.(session, id, at);
       if (flight.taken) {
         delivered(id, session);
@@ -776,8 +781,8 @@ export function createInboxCodexWake(options: {
     return false;
   };
   /** One session's items, in order (`sendInOrder`). */
-  const queueAll = (path: string | null, items: readonly InboxMessage[], session: string): Promise<void> =>
-    sendInOrder(items, { retries: retryAt, waits, owed: stillOwed(store, session), keyOf: (item) => `${store.deliveryIdOf(item, session)}.${session}`, now, send: async (item) => !options.waits?.(item, session) && (await queueOne(path, item, session)), stopped: () => stopping.signal.aborted });
+  const queueAll = (path: string | null, items: readonly InboxMessage[], session: string, resume = false): Promise<void> =>
+    sendInOrder(items, { retries: retryAt, waits, owed: stillOwed(store, session), keyOf: (item) => `${store.deliveryIdOf(item, session)}.${session}`, now, send: async (item) => !options.waits?.(item, session) && (await queueOne(path, item, session, resume)), stopped: () => stopping.signal.aborted });
 
   /**
    * An item for a thread T3 Code runs goes into the T3 thread (`options.t3`, `tryThroughT3`), never `codex queue`.
@@ -1069,9 +1074,19 @@ export function createInboxCodexWake(options: {
               if (more) void sweep();
             });
         }
+        // Queue predates --resume. Check once per CLI discovery, before any
+        // claim. Look again after the probe: the thread may have read the
+        // reply meanwhile. Never retry a send to discover an option.
+        if (shared.size > 0 && found && cliAnswer?.cli === found && cliAnswer.resume === undefined) {
+          cliAnswer.resume = await environment.run([found.path, "help", "queue"], { timeoutMs: 5_000, outputCap: 64 * 1024, signal: stopping.signal })
+            .then((run) => run.exitCode === 0 && !run.timedOut && /^\s*--resume(?:\s|$)/m.test(run.stdout))
+            .catch(() => false);
+          again = true;
+          return;
+        }
         for (const [session, items] of shared) {
           if (stopping.signal.aborted) return;
-          await queueAll(found?.path ?? null, items, session);
+          await queueAll(found?.path ?? null, items, session, cliAnswer?.resume);
         }
       }
     }
