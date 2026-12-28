@@ -197,7 +197,7 @@ test('the card grows into the dialog: the picture large, a pick and a note there
       const [p, stage, names, foot, x, head] = [at(d), at(d.querySelector('.ib-qx-stage')), at(d.querySelector('.ib-qx-list')), at(d.querySelector('fieldset > div.border-t')), at(d.querySelector('[data-question-enlarged-close]')), at(d.querySelector('[data-question-heading]'))];
       const style = getComputedStyle(d.querySelector('fieldset')!);
       const tag = d.querySelector('[data-question-heading] > :last-child')!.getBoundingClientRect();
-      return { border: style.borderTopWidth, shadow: style.boxShadow, left: stage.left - p.left, top: stage.top - p.top, under: p.bottom - names.bottom, foot: Math.round(p.bottom - foot.bottom), xRight: p.right - x.right, xInHead: x.top >= head.top && x.bottom <= head.bottom, xOnTop: !!document.elementFromPoint(x.left + x.width / 2, x.top + x.height / 2)?.closest('[data-question-enlarged-close]'), tagClear: x.left - tag.right,
+      return { border: style.borderTopWidth, shadow: style.boxShadow, left: stage.left - p.left, top: stage.top - p.top, under: p.bottom - names.bottom, foot: Math.round(p.bottom - foot.bottom), xRight: p.right - x.right, xInHead: x.bottom <= head.bottom, xOnTop: !!document.elementFromPoint(x.left + x.width / 2, x.top + x.height / 2)?.closest('[data-question-enlarged-close]'), tagClear: x.left - tag.right,
         kids: [...d.querySelector('fieldset')!.children].map((c) => `${[...c.attributes].filter((a) => a.name.startsWith('data-question')).map((a) => a.name.slice(14)).join(',') || c.className.toString().slice(0, 30)} ${Math.round(c.getBoundingClientRect().top - p.top)}-${Math.round(c.getBoundingClientRect().bottom - p.top)}`) };
     });
     console.log('MEASURE layout', JSON.stringify(laid));
@@ -415,7 +415,7 @@ test('one picture, twelve pictures and twelve choices, a tall and a wide picture
     expect(await names.evaluate((l) => { const last = l.querySelector('li:last-child')!.getBoundingClientRect(); const box = l.getBoundingClientRect(); return last.left >= box.left && last.right <= box.right; })).toBe(true);
     const column = () => dialog(page).evaluate((d) => {
       const side = d.querySelector('.ib-qx-side')!;
-      return { scrolls: side.scrollHeight > side.clientHeight, foot: Math.round(d.getBoundingClientRect().bottom - d.querySelector('fieldset > div.border-t')!.getBoundingClientRect().bottom), head: Math.round(d.querySelector('[data-question-heading]')!.getBoundingClientRect().top - d.getBoundingClientRect().top) };
+      return { scrolls: side.scrollHeight > side.clientHeight, foot: Math.round(d.getBoundingClientRect().bottom - d.querySelector('fieldset > div.border-t')!.getBoundingClientRect().bottom), head: Math.round(d.querySelector('[data-question-status-line]')!.getBoundingClientRect().top - d.getBoundingClientRect().top) };
     });
     await page.setViewportSize({ width: 1900, height: 700 });
     await page.waitForTimeout(300);

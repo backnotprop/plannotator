@@ -170,7 +170,7 @@ const picture = (page: Page) => page.locator(`${DIALOG} [data-list-intro-picture
 const done = (page: Page) => page.locator('[data-list-intro-done]');
 
 /** The person's look as it opens (Balanced with none saved): checked, its card up once held, and Done ready. */
-async function balancedPicked(page: Page) {
+async function currentPicked(page: Page) {
   for (const id of LOOKS) await (id === 'balanced' ? expect(radio(page, id)).toBeChecked() : expect(radio(page, id)).not.toBeChecked());
   await expect(page.locator(`${DIALOG} [data-list-intro-card="balanced"]`)).toHaveCount(1);
   await expect(done(page)).toBeEnabled();
@@ -180,7 +180,7 @@ async function balancedPicked(page: Page) {
 async function heldDialog(page: Page) {
   await expect(page.locator(DIALOG)).toBeVisible({ timeout: 15_000 });
   await expect(picture(page)).toHaveAttribute('data-scene', 'held', { timeout: 5_000 });
-  await balancedPicked(page);
+  await currentPicked(page);
 }
 
 /** Picks a look: it is checked, the card rises with that look's layer on, and Done is ready. */
@@ -323,7 +323,7 @@ test('once, in one of two tabs: the demo holds with Balanced picked, and Done pu
   await expect.poll(async () => (await a.locator(DIALOG).count()) + (await b.locator(DIALOG).count()), { timeout: 15_000 }).toBe(1);
   const page = (await a.locator(DIALOG).count()) === 1 ? a : b;
   const other = page === a ? b : a;
-  // The demo plays, then holds on the stacked picture (the last step at 2.6 s): Balanced is picked from the start,
+  // The demo plays, then holds on the stacked picture (the last step at 1.9 s): Balanced is picked from the start,
   // its card rising only once the demo holds.
   await expect(picture(page)).not.toHaveAttribute('data-scene', 'held');
   await expect(radio(page, 'balanced')).toBeChecked();
@@ -341,15 +341,20 @@ test('once, in one of two tabs: the demo holds with Balanced picked, and Done pu
   await pick(page, 'minimal');
   await expect(page.locator(`${DIALOG} .ib-rl-cl[data-look="minimal"] .ib-listcol.ib-lk-tfirst`)).toHaveCount(1);
   await shot(page, 'desktop-light-minimal');
-  // The real list keeps its look until Done.
-  expect(await lookClasses(page)).toEqual(['ib-lk-small']);
+  await pick(page, 'balanced');
+  await expect(page.locator(`${DIALOG} .ib-rl-cl[data-look="balanced"] .ib-listcol .ib-pv`).first()).toBeVisible();
+  await pick(page, 'minimal');
+  // The real list keeps its look, the messages on its rows, until Done.
+  const messages = page.locator('.pn-inbox .ib-listcol:not(.ib-lo-list, .ib-rl-list) [data-thread-id] .ib-pv');
+  await expect(messages.first()).toBeAttached();
+  expect(await lookClasses(page)).toEqual(['ib-lk-pic', 'ib-lk-small', 'ib-lk-tfirst']);
   await done(page).click();
   await expect(page.locator(DIALOG)).toHaveCount(0);
-  expect(await lookClasses(page)).toEqual(['ib-lk-small', 'ib-lk-tfirst']);
-  await expect.poll(() => [...(savedRows(w) ?? [])].sort()).toEqual(['hidePreview', 'smallNames', 'titleFirst']);
+  await expect(messages).toHaveCount(0);
+  await expect.poll(() => [...(savedRows(w) ?? [])].sort()).toEqual(['hidePreview', 'projectPicture', 'smallNames', 'titleFirst']);
   await page.reload();
   await expect(page.locator('.ib-lbody [data-thread-id]').first()).toBeVisible();
-  expect(await lookClasses(page)).toEqual(['ib-lk-small', 'ib-lk-tfirst']);
+  await expect(messages).toHaveCount(0);
   await other.reload();
   await page.waitForTimeout(3000);
   await expect(page.locator(DIALOG)).toHaveCount(0);
@@ -366,7 +371,7 @@ for (const how of ['Escape', 'Keep as it is'] as const) {
     const rowsBefore = savedRows(w);
     // Reduced motion: held from the first frame.
     await expect(picture(page)).toHaveAttribute('data-scene', 'held');
-    await balancedPicked(page);
+    await currentPicked(page);
     // The looks take the first focus, Balanced picked; Tab reaches it, then an arrow picks the next by keyboard.
     await expect(page.locator(`${DIALOG} .ib-rl-looks`)).toBeFocused();
     await page.keyboard.press('Tab');
@@ -376,7 +381,7 @@ for (const how of ['Escape', 'Keep as it is'] as const) {
     if (how === 'Escape') await page.keyboard.press('Escape');
     else await page.locator('[data-list-intro-keep]').click();
     await expect(page.locator(DIALOG)).toHaveCount(0);
-    expect(await lookClasses(page)).toEqual(['ib-lk-small']);
+    expect(await lookClasses(page)).toEqual(['ib-lk-pic', 'ib-lk-small', 'ib-lk-tfirst']);
     expect(savedRows(w)).toEqual(rowsBefore);
     // The list is still there: Escape closed only the dialog.
     await expect(page.locator('.ib-lbody [data-thread-id]').first()).toBeVisible();
@@ -384,7 +389,7 @@ for (const how of ['Escape', 'Keep as it is'] as const) {
     await expect(page.locator('.ib-lbody [data-thread-id]').first()).toBeVisible();
     await page.waitForTimeout(3000);
     await expect(page.locator(DIALOG)).toHaveCount(0);
-    expect(await lookClasses(page)).toEqual(['ib-lk-small']);
+    expect(await lookClasses(page)).toEqual(['ib-lk-pic', 'ib-lk-small', 'ib-lk-tfirst']);
   });
 }
 
@@ -416,7 +421,7 @@ for (const how of ['a key', 'a click'] as const) {
     await expect(picture(page)).toHaveAttribute('data-scene', 'held', { timeout: 1_000 });
     expect(Date.now() - at).toBeLessThan(1500);
     await expect(page.locator(`${DIALOG} .ib-rl-art[data-moving]`)).toHaveCount(0);
-    await balancedPicked(page);
+    await currentPicked(page);
     await pick(page, 'detailed');
   });
 }

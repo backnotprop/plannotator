@@ -17,7 +17,7 @@ export interface RowSlotInput {
   peers: readonly ({ session: string } & SlotNames)[];
 }
 
-export type RowSlot = { kind: 'project'; text: string } | { kind: 'name'; text: string; tip: string };
+export type RowSlot = { kind: 'project'; text: string } | { kind: 'name'; text: string; tip: string; /** The project's name and a code: cut as a path. */ path?: true };
 
 function codeOf(session: string): string {
   let hash = 0x811c9dc5;
@@ -59,5 +59,5 @@ export function rowSlot(input: RowSlotInput): RowSlot {
   const alike = given !== null && others.some((peer) => { const theirs = givenName(peer); return theirs !== null && same(theirs, given); });
   const name = given === null ? `${input.project}-${code}` : alike ? `${given} (${code})` : given;
   const text = given === null ? name : alike ? `${endCut(given, SLOT_NAME_MAX - code.length - 3)} (${code})` : endCut(given, SLOT_NAME_MAX);
-  return { kind: 'name', text, tip: `${input.project} · ${name}` };
+  return { kind: 'name', text, tip: `${input.project} · ${name}`, ...(given === null ? { path: true as const } : {}) };
 }

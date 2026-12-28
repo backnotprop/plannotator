@@ -47,6 +47,20 @@ test('no theme grey is mixed or shifted through oklch', () => {
   expect(found, 'With transparent, black or white: `in oklab`. Two theme greys: `in var(--pn-mix, oklab)`. A shifted colour: `oklab(from … l a b)`. An accent with a grey may stay `in oklch`: add the accent\'s name to ACCENT in this file').toEqual([]);
 });
 
+test("the Inbox's own greys keep the space their theme mixes in", () => {
+  const { text } = SHEETS.find(({ at }) => at === 'packages/inbox/look.css')!;
+  const greys = [...text.matchAll(/(?<![\w-])--(?:foreground|muted-foreground|card)\s*:\s*var\((--look-[\w-]+)\)/g)].map((m) => m[1]!);
+  const valueOf = (name: string) => [...text.matchAll(new RegExp(`(?<![\\w-])${name}\\s*:\\s*([^;]+);`, 'g'))].map((m) => m[1]!).filter((value) => !/^var\(--look-[\w-]+-2\)$/.test(value));
+  expect(new Set(greys)).toEqual(new Set(['--look-ink', '--look-mute', '--look-card-mix', '--look-mute-2']));
+  for (const name of ['--look-ink', '--look-mute', '--look-card-mix']) {
+    const values = valueOf(name);
+    expect(values.length, name).toBe(2);
+    for (const value of values) expect(value).toStartWith(`var(${name}-lch, oklab(from `);
+    for (const value of valueOf(`${name}-lch`)) expect(value).toStartWith('var(--pn-lch) oklch(from ');
+  }
+  for (const value of valueOf('--look-mute-2')) expect(value).toStartWith('color-mix(in var(--pn-mix, oklab), ');
+});
+
 test('a grey that is mixed again keeps the space of the mix that takes it', () => {
   const defs = new Map<string, { at: string; value: string }[]>();
   const mixedAgain: string[] = [];

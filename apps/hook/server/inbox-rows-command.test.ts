@@ -9,6 +9,7 @@
  */
 import { afterAll, beforeAll, beforeEach, describe, expect, test } from "bun:test";
 import { INBOX_ROWS_USAGE, INBOX_ROWS_USAGE_LINE, INBOX_ROWS_WORDS } from "@plannotator/core/inbox-types";
+import { INBOX_ROWS_DEFAULT } from "@plannotator/core/inbox-types";
 import type { InboxRegistryEntry } from "@plannotator/shared/inbox/registry";
 import { INBOX_COMMAND_USAGE, isSubcommandHelpInvocation } from "./cli";
 import { parseRowsCommand, runInboxRowsCommand } from "./inbox-rows-command";
@@ -29,10 +30,10 @@ beforeAll(() => {
         posts.push(body);
         if (body.rows_undo === true) {
           const undone = prev !== null && prev.join() !== (rows ?? []).join();
-          if (undone) [rows, prev] = [prev, rows ?? ["smallNames"]];
+          if (undone) [rows, prev] = [prev, rows ?? [...INBOX_ROWS_DEFAULT]];
           return Response.json({ rows, rows_undone: undone });
         }
-        prev = rows ?? ["smallNames"];
+        prev = rows ?? [...INBOX_ROWS_DEFAULT];
         rows = body.rows as string[];
       }
       return Response.json({ rows });
@@ -63,11 +64,11 @@ describe("plannotator inbox rows", () => {
 
   test("set: one save of rows only, with who made it, and before -> after in the page's words", async () => {
     const { code, out } = await run(["set", "spacing=compact", "time=ago"]);
-    expect([code, posts]).toEqual([0, [{ rows: ["compact", "smallNames", "relativeTime"], rows_by: { host: "claude-code", session: "ses_1" } }]]);
+    expect([code, posts]).toEqual([0, [{ rows: ["compact", "smallNames", "relativeTime", "titleFirst", "projectPicture"], rows_by: { host: "claude-code", session: "ses_1" } }]]);
     expect(out).toBe(`${INBOX_ROWS_WORDS.changedHead}\n  Spacing: Comfortable -> Compact\n  Time: 9:12 PM -> 10m ago\n${INBOX_ROWS_WORDS.changedFoot}\n`);
     // A shell that names no session still works; the save carries no one.
     await run(["set", "spacing=roomy"], null);
-    expect(posts.at(-1)).toEqual({ rows: ["smallNames", "roomy", "relativeTime"] });
+    expect(posts.at(-1)).toEqual({ rows: ["smallNames", "roomy", "relativeTime", "titleFirst", "projectPicture"] });
   });
 
   test("a refused name or value saves nothing and exits 1; a set that changes nothing does not write", async () => {
@@ -83,7 +84,7 @@ describe("plannotator inbox rows", () => {
     expect((await run(["undo"])).out).toBe(`${INBOX_ROWS_WORDS.nothingToUndo}\n`);
     await run(["set", "pull-requests=off"]);
     const undone = await run(["undo"]);
-    expect([undone.code, undone.out, rows, posts.at(-1)]).toEqual([0, `${INBOX_ROWS_WORDS.undoneHead}\n  Pull requests: off -> on\n`, ["smallNames"], { rows_undo: true, rows_by: { host: "claude-code", session: "ses_1" } }]);
+    expect([undone.code, undone.out, rows, posts.at(-1)]).toEqual([0, `${INBOX_ROWS_WORDS.undoneHead}\n  Pull requests: off -> on\n`, ["smallNames", "titleFirst", "projectPicture"], { rows_undo: true, rows_by: { host: "claude-code", session: "ses_1" } }]);
   });
 
   test("usage: bad commands exit 2 with the usage, --help prints it, and the Inbox's usage names the command", async () => {

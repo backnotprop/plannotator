@@ -532,8 +532,8 @@ export interface PlannotatorConfig {
    */
   inboxCapabilityFlips?: Record<string, { at: number; by: string | null }>;
   /**
-   * The defaults `inboxRows` was saved under (core `INBOX_ROWS_DEFAULTS_VERSION`, 2: smaller thread names on).
-   * Unset: saved before that, so an empty `inboxRows` is read as today's defaults (core `inboxRowsSaved`).
+   * The defaults `inboxRows` was saved under (core `INBOX_ROWS_DEFAULTS_VERSION`; unset: the first). A look that is
+   * exactly those, since replaced, is read as today's (core `inboxRowsSaved`).
    */
   inboxRowsDefaults?: number;
   /**

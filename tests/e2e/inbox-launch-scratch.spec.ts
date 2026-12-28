@@ -149,6 +149,12 @@ async function deleteFromMenu(page: Page, threadId: string, shotName?: string): 
   await p.locator('[data-thread-more]').click();
   await page.locator('[data-launch-item="delete"]').click();
   await expect(p.locator('[data-launch-confirm]')).toBeVisible();
+  // Each button holds its own words.
+  await expect.poll(() => p.locator('[data-launch-confirm] button').evaluateAll((buttons) => buttons.map((b) => {
+    const words = document.createRange();
+    words.selectNodeContents(b);
+    return words.getBoundingClientRect().width <= b.getBoundingClientRect().width;
+  }))).toEqual([true, true]);
   if (shotName) await shot(page, shotName);
   const answer = page.waitForResponse((r) => /\/api\/inbox\/launch\/lch_[^/]+\/delete$/.test(r.url()));
   await p.locator('[data-launch-delete]').click();

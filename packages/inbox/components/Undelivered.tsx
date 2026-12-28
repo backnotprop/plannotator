@@ -11,7 +11,7 @@
 import { useEffect, useState } from 'react';
 import type { DeliveryLine, RestartNote } from '../deliveryLine';
 import { inboxNotTakenYet } from '@plannotator/core/inbox-types';
-import { sendingText, undeliveredLabel, undeliveredShort, undeliveredWords } from '../deliveryLine';
+import { sendingText, undeliveredShort, undeliveredWords } from '../deliveryLine';
 import { Icon } from '../icons';
 import { DeliveryLineText } from './DeliveryLineText';
 import { StuckReason } from './RestartNote';
@@ -38,15 +38,15 @@ type Wait = NonNullable<DeliveryLine['wait']>;
 const several = (wait: Wait) => (wait.count ?? 1) > 1;
 
 /**
- * The row's badge, in place of the count: blue while it can go in now, grey when it cannot. On a three-line or phone
- * row it says the short form, "Undelivered 3m", "2h", "1d" (approval "inbox-row-byline", option A), and the row
- * keeps "Undelivered 3 min" in the tooltip. Wide rows (`full`) show the full words. CountWords adds the wait
+ * The row's badge, in place of the count: blue while it can go in now, grey when it cannot. It
+ * says the short form, "Undelivered 3m", "2h", "1d" (approval "inbox-row-byline", option A), and the row keeps
+ * "Undelivered 3 min" in the tooltip. CountWords adds the wait
  * duration to the row's accessible name alongside the queued tick.
  */
-export function UndeliveredBadge({ wait, now, full = false }: { wait: Wait; now: number; full?: boolean }) {
+export function UndeliveredBadge({ wait, now }: { wait: Wait; now: number }) {
   return (
     <span className="ib-badge ib-b-wait" data-undelivered="" data-stuck={wait.steerable ? undefined : ''}>
-      <span className="ib-bwt">{full ? undeliveredLabel(wait.since, now) : undeliveredShort(wait.since, now)}</span>
+      <span className="ib-bwt">{undeliveredShort(wait.since, now)}</span>
     </span>
   );
 }

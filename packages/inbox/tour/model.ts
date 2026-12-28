@@ -17,6 +17,7 @@
  * Every step can be fast-forwarded to its end state (`tourForward`), and a
  * click the tour cannot use is answered (Tour.tsx's nudges), never ignored.
  */
+import { TOUR_PROJECT_ID } from './project';
 import { parseInboxQuestionBlocks } from '@plannotator/core/inbox-questions';
 import type {
   InboxAnnotationRecord,
@@ -54,7 +55,7 @@ export const TOUR_THREAD = 'tour-vscode';
 export const TOUR_FILM_THREAD = 'tour-film';
 /** Thread C: the one the person starts in step 9. */
 export const TOUR_NEW_THREAD = 'tour-new';
-export const TOUR_PROJECT_ID = 'tour-project';
+export { TOUR_PROJECT_ID };
 /** The one live session the tour's compose offers (step 9). */
 export const TOUR_SESSION = 'tour-session';
 

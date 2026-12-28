@@ -89,7 +89,7 @@ function drawRowSlot({ row, session, project, tip = true }: RowSlotProps, { labe
   const slot = rowSlot({ project, session: now, names, several: sessions.several.has(key), peers: agents.map((agent) => ({ session: agent.session, ...namesOf(agent.session) })) });
   const text = (
     <span className="ib-p" dir="auto" {...(slot.kind === 'name' ? { 'data-session-slot': '' } : {})}>
-      {slot.kind === 'name' ? slot.text : <ProjectName name={slot.text} />}
+      {slot.kind === 'name' && !slot.path ? slot.text : <ProjectName name={slot.text} />}
     </span>
   );
   if (!tip) return text;

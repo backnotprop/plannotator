@@ -199,6 +199,10 @@ test.afterAll(async () => {
 
 test('the list: no new section; the action item sits in Stopped on you and its row counts it in the box pill', async () => {
   const { page, threads } = world;
+  // The row's grey line is drawn with the preview on.
+  const { serverSession } = (await (await fetch(new URL('/api/inbox/health', world.url))).json()) as { serverSession: string };
+  const look = await fetch(new URL('/api/inbox/settings', world.url), { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ rows: ['smallNames'], serverSession }) });
+  expect(look.ok).toBe(true);
   await page.goto(world.url);
   const stopped = page.locator('section[aria-label="Stopped on you"], .ib-group').filter({ hasText: 'Stopped on you' }).first();
   // The row's grey line is the message's first words (approval "inbox-row-latest-preview"); the action item is in its pill.

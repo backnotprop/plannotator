@@ -204,7 +204,7 @@ test.skipIf(!hasDom)('images the Inbox refuses show as their alt text; the card 
   // markdown <img> in place, hidden and unnamed, so React never inserts before moved text).
   expect([...host.querySelectorAll('img')].filter((img) => !img.hidden).map((img) => img.getAttribute('src'))).toEqual([okUrl]);
   expect([...host.querySelectorAll('img')].filter((img) => img.hidden).every((img) => img.alt === '' && img.getAttribute('aria-hidden') === 'true')).toBe(true);
-  const chips = [...host.querySelectorAll('[data-image-unavailable]')].map((chip) => chip.textContent);
+  const chips = [...host.querySelectorAll('[data-image-unavailable]')].map((chip) => (chip.querySelector('[data-image-name]') ?? chip).textContent);
   expect(chips).toEqual(expect.arrayContaining(['Hidden shot', 'Gone shot', 'Raw hidden']));
   // A text comment never quotes a chip's alt text.
   expect([...host.querySelectorAll('[data-image-unavailable]')].every((chip) => chip.classList.contains('annotation-exclude'))).toBe(true);

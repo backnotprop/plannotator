@@ -16,7 +16,7 @@
 import { afterEach, beforeEach, expect, test } from 'bun:test';
 import { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
-import { inboxMachineTags, type InboxInitiative, type InboxListRow, type InboxListSection } from '@plannotator/core/inbox-types';
+import { inboxMachineTags, type InboxInitiative, type InboxListRow, type InboxListSection, type InboxRowsOption } from '@plannotator/core/inbox-types';
 import { InboxHeldError, inboxApi, type MachineView, type OutboxView } from './api';
 import { machineOf, rememberMachine, resetMachineRoutes, setSelfMachine } from './inboxUrl';
 import { canTagThread, filterTagRows, rowTagsHere, tagWaitingCounts, tagWrite, ThreadTagsContext, type ListTag, type ThreadTagsHost } from './threadTags';
@@ -29,6 +29,7 @@ const { Sidebar } = (hasDom ? await import('./components/Sidebar') : {}) as type
 const { MachinesSection } = (hasDom ? await import('./components/Machines') : {}) as typeof import('./components/Machines');
 const { ThreadWait } = (hasDom ? await import('./components/ThreadWait') : {}) as typeof import('./components/ThreadWait');
 const { SidebarProvider } = (hasDom ? await import('./shell/sidebar') : {}) as typeof import('./shell/sidebar');
+const { adoptSavedRows, resetListLookForTests } = await import('./listLook');
 const { machinesModel, machineProjectNames } = await import('./machines');
 const { setInboxAgents } = await import('./agentsList');
 const { setStorageBackend, resetStorageBackend } = await import('@plannotator/ui/utils/storage');
@@ -194,10 +195,35 @@ test.skipIf(!hasDom)('never linked: no machine label, no away line, no greyed ro
   expect(document.querySelector('[data-sidebar-section="projects"]')).not.toBeNull();
 });
 
+test.skipIf(!hasDom)("another machine's row says its machine once, on every shape and in every look; not in its own project's list", () => {
+  const clear = () => {
+    act(() => root?.unmount());
+    host?.remove();
+    root = host = null;
+  };
+  const looks: InboxRowsOption[][] = [[], ['smallNames'], ['compact'], ['titleFirst'], ['titleFirst', 'hidePreview'], ['titleFirst', 'projectPicture'], ['titleFirst', 'hidePreview', 'projectPicture'], ['titleFirst', 'compact'], ['timeBelow'], ['titleFirst', 'timeBelow']];
+  const said = (id: string) => (document.querySelector(`[data-thread-id="${id}"]`)!.textContent!.match(/MacBook/g) ?? []).length;
+  const wrong: string[] = [];
+  for (const rows of looks)
+    for (const [shape, props] of [['wide', {}], ['narrow', { narrow: true }], ['phone', { phone: true }]] as const) {
+      act(() => adoptSavedRows(rows, 1));
+      list([machine(SELF, 'Studio', 'online'), machine(MAC, 'MacBook', 'online')], [OWN, FAR], props);
+      if (said('msg_far') !== 1 || said('msg_own') !== 0) wrong.push(`${shape} ${rows.join('+')}: ${said('msg_far')}`);
+      clear();
+      list([machine(SELF, 'Studio', 'online'), machine(MAC, 'MacBook', 'online')], [FAR], { ...props, filtered: true });
+      if (said('msg_far') !== 0) wrong.push(`${shape} ${rows.join('+')}, its project's list: ${said('msg_far')}`);
+      clear();
+    }
+  act(() => resetListLookForTests());
+  expect(wrong).toEqual([]);
+});
+
 test.skipIf(!hasDom)("another machine's row reads its machine beside its project; this machine's row with the same folder does not", () => {
   list([machine(SELF, 'Studio', 'online'), machine(MAC, 'MacBook', 'online')], [OWN, FAR]);
   expect(label('msg_own')).toBe('billing-svc');
-  expect(label('msg_far')).toBe('billing-svc · MacBook');
+  expect(label('msg_far')).toBe('billing-svc');
+  const place = (id: string) => document.querySelector(`[data-thread-id="${id}"] .ib-place-name`)?.textContent;
+  expect([place('msg_own'), place('msg_far')]).toEqual([undefined, 'MacBook']);
   // Online: nothing greyed, no line.
   expect(document.querySelector('[data-away]')).toBeNull();
   expect(document.querySelector('[data-machine-away]')).toBeNull();

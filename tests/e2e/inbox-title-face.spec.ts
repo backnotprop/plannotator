@@ -89,7 +89,7 @@ const geometry = () =>
     const h2 = el.querySelector('.ib-phead h2.ib-phsubj')!;
     return {
       title: Math.round(h2.getBoundingClientRect().x + parseFloat(getComputedStyle(h2).paddingLeft)),
-      face: r(el.querySelector('.ib-phead [data-title-face] .ib-mk')),
+      project: r(el.querySelector('.ib-phead [data-header-project]')),
       names: [...el.querySelectorAll('[data-message-article] .ib-fl-nm')].map((n) => Math.round(n.getBoundingClientRect().x)),
       firstName: r(el.querySelector('[data-message-article] .ib-fl-nm')),
       firstWords: r(el.querySelector('[data-message-article] .ib-msg .ib-body, [data-message-article] .ib-fl-sn')),
@@ -122,7 +122,7 @@ test.afterAll(async () => {
   }
 });
 
-test('a thread on the linked computer: the face beside the title, each agent message its icon, the title and names as on its own', async () => {
+test('a thread on the linked computer: the project beside the title, each agent message its icon, the title and names as on its own', async () => {
   const far = await thread(laptop, await agentOn(laptop, 'Claude Code', 'claude-code'), 'harbor rollout on Laptop', 'Release batch');
   const near = await thread(studio, await agentOn(studio, 'Claude Code', 'claude-code'), 'harbor rollout on Studio', 'Release batch');
   await expect.poll(async () => (await (await fetch(`${base(studio)}/api/inbox/threads?machines=1`)).text()).includes(far.id), { timeout: 20_000 }).toBe(true);
@@ -130,13 +130,11 @@ test('a thread on the linked computer: the face beside the title, each agent mes
   const seen: Record<string, Awaited<ReturnType<typeof geometry>>> = {};
   for (const [where, t] of [['Laptop', far], ['Studio', near]] as const) {
     await page.locator(`.ib-lbody [data-thread-id="${t.id}"]`).first().click();
-    await expect(pane().locator('.ib-phead [data-title-face] .ib-mk')).toBeVisible();
+    await expect(pane().locator('.ib-phead [data-header-project]')).toHaveText('harbor');
+    await expect(pane().locator('.ib-phead [data-header-project]')).toBeVisible();
     await expect(pane().locator('[data-message-article]')).toHaveCount(3);
     expect(await marks(), where).toEqual(['mark', 'none', 'mark']);
     const g = (seen[where] = await geometry());
-    // Lean headers: the face is a 20 px mark.
-    expect(g.face).toMatchObject({ w: 20, h: 20 });
-    // Lean headers (approved pictures): the title starts 10 px after the 20 px face, no longer above the names.
     for (const x of g.names) expect(Math.abs(x - g.names[0]!), `${where}: a name ${x} out of the names' column`).toBeLessThanOrEqual(1);
   }
   expect(seen.Laptop.title).toBe(seen.Studio.title);
@@ -152,16 +150,16 @@ test('pictures held back, then a second agent joining: nothing the person reads 
     await route.continue();
   });
   await page.goto(`${studio.url}#thread=${t.id}`);
-  await expect(pane().locator('.ib-phead [data-title-face] .ib-mk')).toBeVisible();
+  await expect(pane().locator('.ib-phead [data-header-project]')).toBeVisible();
   await expect(pane().locator('[data-message-article] .ib-fl-nm').first()).toBeVisible();
   const before = await geometry();
   await page.waitForTimeout(2600);
   hold = false;
   await page.waitForTimeout(500);
-  // The face's box, the title and every name stay where they were drawn first (rows the thread reads later may
+  // The title, its project and every name stay where they were drawn first (rows the thread reads later may
   // still come in under them).
   const held = await geometry();
-  expect({ title: held.title, face: held.face, x: held.firstName?.x }).toEqual({ title: before.title, face: before.face, x: before.firstName?.x });
+  expect({ title: held.title, project: held.project, x: held.firstName?.x }).toEqual({ title: before.title, project: before.project, x: before.firstName?.x });
   for (const x of held.names) expect(Math.abs(x - held.names[0]!)).toBeLessThanOrEqual(1);
   const heads = (await marks()).length;
   expect(await marks()).toEqual(['mark', 'none', 'mark']);
@@ -172,9 +170,72 @@ test('pictures held back, then a second agent joining: nothing the person reads 
   await page.waitForTimeout(300);
   const after = await geometry();
   // The first message as the person reads it: its name and words where they were across, and the same lines
-  // (the thread's sessions line, which a second agent brings above the messages, is not the face's to hold).
+  // (the thread's sessions line, which a second agent brings above the messages, is not the pictures' to hold).
   const at = (g: typeof held) => ({ name: g.firstName && { x: g.firstName.x, w: g.firstName.w, h: g.firstName.h }, words: g.firstWords && { x: g.firstWords.x, w: g.firstWords.w, h: g.firstWords.h, below: g.firstWords.y - g.firstName!.y } });
   expect(at(after)).toEqual(at(held));
   expect(await marks()).toEqual(['mark', 'none', 'mark', 'mark']);
   await page.unroute(/\/(api\/inbox\/agent-faces|icon-sets\/|api\/inbox\/own-icons?\/)|\.(png|webp|svg)(\?|$)/);
+});
+
+test('the title starts where the marks do; the project gives way before the title, whole; the hairline stands only over scrolled messages', async () => {
+  const claude = await agentOn(studio, 'Claude Code', 'claude-code');
+  const project = scratchProject(join(studio.root, 'code'), 'harbor-planning-and-tide-window-scheduler');
+  mkdirSync(join(project, 'docs'), { recursive: true });
+  writeFileSync(join(project, 'docs', 'berths.md'), '# Berths\n\nSix berths, two cranes.\n');
+  const body = Array.from({ length: 60 }, (_, i) => `Berth ${i + 1} keeps its slot for the evening tide.`).join('\n\n');
+  const sent = await claude.send({ project_path: project, subject: 'Which berths keep their evening slot once the second crane is back in service next week?', body, attachments: ['docs/berths.md'] });
+  const shots = join(resolve(process.env.PLANNOTATOR_E2E_PROOF_DIR ?? join(repo, '.local/proof')), 'thread-head');
+  mkdirSync(shots, { recursive: true });
+  const head = pane().locator('.ib-phead');
+  const read = () =>
+    pane().evaluate((el) => {
+      const head = el.querySelector('.ib-phead')!, body = el.querySelector('.ib-pbody')!, project = head.querySelector<HTMLElement>('[data-header-project]')!, name = project.firstElementChild as HTMLElement, title = head.querySelector<HTMLElement>('.ib-phsubj-t')!;
+      const box = (one: Element) => one.getBoundingClientRect();
+      const h2 = head.querySelector('h2')!;
+      return {
+        drawn: box(name).top < box(project).bottom - 1 && box(project).width > 1, width: box(name).width, whole: name.scrollWidth <= name.clientWidth, cut: title.scrollWidth > title.clientWidth,
+        title: box(h2).left + parseFloat(getComputedStyle(h2).paddingLeft), mark: Math.min(...[...el.querySelectorAll('[data-message-article] .ib-fline .ib-mk')].map((mark) => box(mark).left)),
+        alone: el.hasAttribute('data-full') || !!document.querySelector('.pn-inbox[data-stack~="thread"]'), head: box(head).height, top: box(body).top, scrolled: body.scrollTop, line: getComputedStyle(head).borderBottomColor.replace(/ /g, ''),
+      };
+    });
+  const clear = (colour: string) => /^rgba\(0,0,0,0\)$|\/0\)$/.test(colour);
+  await page.goto(`${studio.url}#thread=${sent.thread_id}`);
+  await expect(head.locator('[data-header-project]')).toHaveText('harbor-planning-and-tide-window-scheduler');
+  const seen = new Set<string>();
+  let apart = 0;
+  for (let width = 1024; width <= 1900; width += 12) {
+    await page.setViewportSize({ width, height: 900 });
+    await page.evaluate(() => new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(done))));
+    const now = await read();
+    // Alone in the window, the messages are a centred column and the header keeps the window's edge.
+    if (!now.alone) expect(Math.abs(now.title - now.mark), `${width}: the title and the marks on one edge`).toBeLessThanOrEqual(1);
+    if (!now.alone) apart++;
+    if (now.cut) expect(now.drawn, `${width}: the project goes before the title is cut`).toBe(false);
+    if (now.drawn) expect(now.whole || now.width >= 60, `${width}: a stub of ${now.width} px`).toBe(true);
+    seen.add(now.cut ? 'cut' : now.drawn ? (now.whole ? 'whole' : 'short') : 'gone');
+  }
+  expect(apart).toBeGreaterThan(30);
+  expect([...seen].sort()).toEqual(expect.arrayContaining(['cut', 'short']));
+  for (const [width, height] of [[1900, 1000], [1456, 900]] as const) for (const scheme of ['light', 'dark'] as const) {
+    await page.setViewportSize({ width, height });
+    await page.emulateMedia({ colorScheme: scheme });
+    await pane().locator('.ib-pbody').evaluate((el) => el.scrollTo(0, 0));
+    await expect.poll(async () => clear((await read()).line)).toBe(true);
+    const still = await read();
+    await page.screenshot({ path: join(shots, `${width}-${scheme}-top.png`) });
+    await pane().locator('.ib-pbody').evaluate((el) => el.scrollTo(0, 240));
+    await expect.poll(async () => clear((await read()).line)).toBe(false);
+    const moved = await read();
+    expect({ head: moved.head, top: moved.top }).toEqual({ head: still.head, top: still.top });
+    await page.screenshot({ path: join(shots, `${width}-${scheme}-scrolled.png`) });
+  }
+  await pane().locator('.ib-pbody').evaluate((el) => el.scrollTo(0, 0));
+  await pane().locator('[data-message-article] .ib-att-t').first().click();
+  await expect(page.locator('.ib-pane.ib-withfile')).toBeVisible();
+  const beside = await read();
+  if (beside.cut) expect(beside.drawn, 'beside a file: the project goes first').toBe(false);
+  await page.setViewportSize({ width: 1900, height: 1000 });
+  await pane().locator('.ib-pbody').evaluate((el) => el.scrollTo(0, 240));
+  await expect.poll(async () => clear((await read()).line)).toBe(false);
+  await page.screenshot({ path: join(shots, 'beside-file-scrolled.png') });
 });

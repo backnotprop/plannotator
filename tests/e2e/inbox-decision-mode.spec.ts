@@ -352,7 +352,7 @@ async function walk(page: Page, run: Run, tag: 'desktop' | 'phone'): Promise<voi
   await option(page, 'Yes, tonight').click();
   await expect.poll(async () => (await questionOf(run.thread, PLAIN))?.answer?.selected).toEqual(['Yes, tonight']);
   await goToCard(page, PLAIN);
-  await expect(card(page).locator('[data-question-tag]', { hasText: 'Draft' })).toBeVisible();
+  await expect(card(page).locator('[data-question-status-word]')).toHaveText('Picked');
   await expect(send).toBeEnabled();
   await expect(send).toHaveText(/Send 2/);
   await page.waitForTimeout(6000);
@@ -385,7 +385,7 @@ async function walk(page: Page, run: Run, tag: 'desktop' | 'phone'): Promise<voi
   await expect(dialog).toHaveCount(0);
   const changeKey = (await questionOf(run.thread, CHANGE))!.key;
   const threadCard = page.locator(`section.ib-pane [data-message-id="${run.claudeMessage}"] fieldset[data-question-key="${changeKey}"]`);
-  await expect(threadCard.locator('[data-question-tag]', { hasText: 'Draft' })).toBeVisible();
+  await expect(threadCard.locator('[data-question-status-word]')).toHaveText('Picked');
   await threadCard.scrollIntoViewIfNeeded();
   await page.waitForTimeout(1500);
   expect(replies, 'leaving sends nothing').toHaveLength(2);
