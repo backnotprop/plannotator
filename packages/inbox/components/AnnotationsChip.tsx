@@ -43,6 +43,12 @@ export interface AnnotationsListProps {
 /** What opens the list, and marks a press on it as not a click outside: a press there toggles the list itself. */
 const OPENS_THE_LIST = '[data-comments-link], .ib-body [data-bind-id], .ib-body [data-highlight-id]';
 
+/** The person types in a field outside the reply: a Send that stops may open the list meanwhile, and their focus stays. */
+const typesElsewhere = () => {
+  const field = document.activeElement;
+  return isEditableTarget(field) && !field!.closest('[data-comments-list], .ib-pfoot:not([data-next-reply]), [data-fcomp]');
+};
+
 const focusNoScroll = (element: HTMLElement | null | undefined) => element?.focus({ preventScroll: true });
 
 /**
@@ -89,9 +95,8 @@ export function AnnotationsList({
   closeRef.current = onClose;
 
   // A dialog takes focus as it opens, without scrolling anything behind it (back at an edit, the edit has it already).
-  // Not from a field outside the reply: a Send that stops opens the list while the person may be typing there.
   const opening = useRef(true);
-  const leaveFocus = opening.current && at !== null && isEditableTarget(document.activeElement) && !document.activeElement!.closest('.ib-pfoot:not([data-next-reply]), [data-fcomp]');
+  const leaveFocus = opening.current && at !== null && typesElsewhere();
   // Where focus last was. Not `document.activeElement`: when what held it goes, in the list or out, it falls to the body.
   const focusHere = useRef(true);
   useEffect(() => {
@@ -137,7 +142,7 @@ export function AnnotationsList({
       if (editingRef.current) {
         editingRef.current = null;
         onEditing(null);
-      } else closeRef.current(focusHere.current);
+      } else closeRef.current(!typesElsewhere());
     };
     window.addEventListener('mousedown', onDown);
     window.addEventListener('blur', onBlur);
