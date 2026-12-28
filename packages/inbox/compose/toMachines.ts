@@ -5,7 +5,8 @@
  */
 import type { InboxComposeLaunch, InboxComposeSession } from '@plannotator/core/inbox-types';
 import { whenTime } from '../format';
-import { defaultStartProject, filterGroups, pickerRows, type ComposeGroup, type ComposeStart, type MachineLaunchProject, type PickerRow } from './model';
+import { CLAUDE_CLOUD_WORDS, claudeCloudRows, type ClaudeCloudOn } from './claudeCloud';
+import { defaultStartProject, filterGroups, pickerRows, SCRATCH_PICK, type ComposeGroup, type ComposeStart, type MachineLaunchProject, type PickerRow } from './model';
 
 /** This computer's key in the switch (a linked machine's is its id). */
 export const HERE = 'here';
@@ -30,13 +31,16 @@ export interface ToMachine {
   notice: string | null;
   /** The project to start in there (a Board card's), when it is not the one this window looks at. */
   current?: { id: string | null; root: string | null } | null;
+  /** New message only: what it can start on claude.ai (useClaudeCloud.tsx), a row after Claude Code's. Absent or null: none. */
+  cloud?: ClaudeCloudOn | null;
 }
 
 export type ToItem =
   | { type: 'cap'; key: string; words: string }
   | { type: 'head'; key: string; machine: ToMachine }
   | { type: 'session'; key: string; row: PickerRow; machine: ToMachine }
-  | { type: 'start'; key: string; start: ComposeStart; machine: ToMachine }
+  /** `off`: it can't start, in these words. */
+  | { type: 'start'; key: string; start: ComposeStart; machine: ToMachine; off?: string }
   | { type: 'missing'; key: string; agent: string; name: string; machine: ToMachine }
   | { type: 'notice'; key: string; words: string };
 
@@ -44,14 +48,14 @@ export type ToItem =
 export const agentsPickable = (machine: ToMachine): boolean => !machine.asleep;
 
 /** The items ↓ ↑ and Enter walk: a running agent that can take a message now, a start row. */
-export const pickable = (item: ToItem): boolean => (item.type === 'session' && agentsPickable(item.machine)) || item.type === 'start';
+export const pickable = (item: ToItem): boolean => (item.type === 'session' && agentsPickable(item.machine)) || (item.type === 'start' && item.off === undefined);
 
 /** Whether a row is the one To names: a session by its id; a start row by its key, or (browsing) by its machine and agent, whatever folder To moved it to. */
 export function toItemOn(item: ToItem, selected: string | null, typing: boolean): boolean {
   if (!selected) return false;
   if (item.type === 'session') return item.key === selected;
   if (item.type !== 'start') return false;
-  return item.key === selected || (!typing && selected.startsWith(`start:${item.machine.key}:${item.start.agent}:`));
+  return item.key === selected || (!typing && selected.startsWith(toStartKey(item.machine.machine, toStartAgent(item.start), '')));
 }
 
 const listed = (session: InboxComposeSession) => !session.coordinator_started;
@@ -64,6 +68,9 @@ export function liveCount(m: ToMachine): number {
 
 /** A start row's key: the machine, the agent and the project, so a search's rows for two projects stay apart. */
 export const toStartKey = (machine: string | null, agent: string, project: string): string => `start:${machine ?? HERE}:${agent}:${project}`;
+
+/** The agent's part of that key: a Claude cloud session is apart from Claude Code, and from another pairing's. */
+export const toStartAgent = (start: Pick<ComposeStart, 'agent' | 'cloud'>): string => (start.cloud ? `${start.agent}@${start.cloud.pairing ?? ''}` : start.agent);
 
 /** "Atlas asleep since 9:10 AM" and the "N more" list's "asleep since 9:10 AM". */
 export const asleepSince = (m: Pick<ToMachine, 'since'>): string => (m.since ? `asleep since ${whenTime(m.since)}` : 'asleep');
@@ -95,6 +102,16 @@ function startRow(m: ToMachine, agent: { agent: string; name: string }, project:
   return { type: 'start', key: toStartKey(m.machine, agent.agent, project.id), start: { agent: agent.agent as ComposeStart['agent'], name: agent.name, project }, machine: m };
 }
 
+/** Claude Code's rows on claude.ai, for one project (New message, on a computer that can start one). */
+function cloudRows(m: ToMachine, agent: string, project: MachineLaunchProject): ToItem[] {
+  if (agent !== 'claude-code' || !m.cloud) return [];
+  const off = m.cloud.note ?? (project.id === SCRATCH_PICK ? 'Needs a project folder' : undefined);
+  return claudeCloudRows(m.cloud).map(({ name, pairing }) => {
+    const start: ComposeStart = { agent, name, project, cloud: { pairing } };
+    return { type: 'start', key: toStartKey(m.machine, toStartAgent(start), project.id), start, machine: m, ...(off === undefined ? {} : { off }) };
+  });
+}
+
 /** One machine's start rows, browsing: each kind in the machine's default project, a kind it lacks as "Not on <machine>". */
 function startRows(m: ToMachine, kinds: readonly { agent: string; name: string }[], current: { id: string | null; root: string | null } | null): ToItem[] {
   const launch = m.launch;
@@ -102,8 +119,8 @@ function startRows(m: ToMachine, kinds: readonly { agent: string; name: string }
   // A linked machine's projects are its own: the project this window looks at is never one of them.
   const project = defaultStartProject(launch as InboxComposeLaunch, startsIn(m, current)) as MachineLaunchProject | null;
   if (!project) return [];
-  return kinds.map((k) =>
-    launch.agents.some((a) => a.agent === k.agent) ? startRow(m, k, project) : { type: 'missing' as const, key: `missing:${m.key}:${k.agent}`, agent: k.agent, name: k.name, machine: m },
+  return kinds.flatMap((k): ToItem[] =>
+    launch.agents.some((a) => a.agent === k.agent) ? [startRow(m, k, project), ...cloudRows(m, k.agent, project)] : [{ type: 'missing', key: `missing:${m.key}:${k.agent}`, agent: k.agent, name: k.name, machine: m }],
   );
 }
 
@@ -126,11 +143,12 @@ function startHits(m: ToMachine, kinds: readonly { agent: string; name: string }
       if (many && hit(k.name, machineWords)) out.push({ type: 'missing', key: `missing:${m.key}:${k.agent}`, agent: k.agent, name: k.name, machine: m });
       continue;
     }
-    if (fallback && hit(k.name, machineWords, 'start new')) {
-      out.push(startRow(m, k, fallback));
-      continue;
-    }
-    for (const p of launch.projects) if (hit(k.name, machineWords, p.name, p.root, 'start new')) out.push(startRow(m, k, p));
+    const rows = (name: string, row: (p: MachineLaunchProject) => ToItem[]) => {
+      if (fallback && hit(name, machineWords, 'start new')) out.push(...row(fallback));
+      else for (const p of launch.projects) if (hit(name, machineWords, p.name, p.root, 'start new')) out.push(...row(p));
+    };
+    rows(k.name, (p) => [startRow(m, k, p)]);
+    if (k.agent === 'claude-code' && m.cloud) rows([...claudeCloudRows(m.cloud).map((row) => row.name), CLAUDE_CLOUD_WORDS].join(' '), (p) => cloudRows(m, k.agent, p));
   }
   return out;
 }

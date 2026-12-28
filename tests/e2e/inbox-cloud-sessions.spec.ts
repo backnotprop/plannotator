@@ -95,19 +95,18 @@ const open = async (browser: Browser, options: BrowserContextOptions) => {
 };
 
 const dialog = (page: Page) => page.locator('dialog[data-compose]');
-const startsIn = (page: Page) => dialog(page).locator('button[data-compose-starts-in]');
-const cloudRow = (page: Page) => page.locator('[data-compose-starts-in-value="claude-cloud"]');
+const cloudRow = (page: Page) => page.locator('[data-compose-start="claude-cloud"]');
 
-async function newMessage(page: Page, text: string) {
+async function openTo(page: Page) {
   await page.goto(url);
   await page.locator('[data-open-compose]:visible').first().click();
   const to = dialog(page).locator('button[data-compose-to]');
   await expect(to).not.toHaveAttribute('data-loading', /.*/, { timeout: 20_000 });
   await to.click();
-  await page.locator('[data-compose-start="claude-code"]').first().click();
-  await expect(dialog(page)).toContainText('harbor');
-  await dialog(page).getByRole('textbox', { name: 'Message' }).fill(text);
+  await expect(cloudRow(page)).toContainText('Claude Code (Cloud)');
 }
+
+const write = (page: Page, text: string) => dialog(page).getByRole('textbox', { name: 'Message' }).fill(text);
 
 async function send(page: Page) {
   await dialog(page).locator('[data-compose-send]').click();
@@ -193,17 +192,22 @@ test('the first Claude cloud session: set up in one sheet, started by the Send, 
   const pane = page.locator('section.ib-pane');
   const wake = pane.locator('[data-cloud-wake]').last();
 
-  await newMessage(page, 'The login test fails one time in five. Find out why and fix it.');
-  await startsIn(page).click();
-  await expect(cloudRow(page)).toBeEnabled();
-  await shot(page, 'light-1-starts-in');
-  await cloudRow(page).click();
+  await openTo(page);
+  await shot(page, 'light-1-to');
+  // Found by typing, and picked with the keys alone.
+  await page.keyboard.type('claude.ai');
+  await expect(page.locator('[data-compose-start]')).toHaveCount(1);
+  await page.keyboard.press('Enter');
   const sheet = page.locator('[data-dialog="claude-cloud-setup"]');
   await expect(sheet.locator('[data-cloud-copy-block]')).toHaveCount(2);
   await shot(page, 'light-2-setup');
   await sheet.locator('[data-claude-cloud-done]').click();
   await expect(sheet).toHaveCount(0);
-  await expect(startsIn(page)).toHaveAttribute('data-compose-starts-in', 'claude-cloud');
+  await expect(dialog(page).locator('input[data-compose-start-name]')).toHaveAttribute('placeholder', 'New Claude Code (Cloud) session');
+  await expect(dialog(page).locator('[data-compose-folder]')).toContainText('harbor');
+  await expect(dialog(page).locator('button[data-compose-starts-in]')).toHaveCount(0);
+  // The caret is in the message.
+  await page.keyboard.type('The login test fails one time in five. Find out why and fix it.');
   await shot(page, 'light-3-ready');
   writeFileSync(join(root, 'slow'), '');
   await send(page);
@@ -244,10 +248,10 @@ test('the first Claude cloud session: set up in one sheet, started by the Send, 
   ] as const) call(id, cloudCheckout(repo, branch), 'send_message', { subject, body, idempotency_key: id });
 
   writeFileSync(join(root, 'signed-out'), '');
-  await newMessage(page, 'Move the berth prices to the new table.');
-  await startsIn(page).click();
+  await openTo(page);
   await cloudRow(page).click();
   await expect(sheet).toHaveCount(0);
+  await write(page, 'Move the berth prices to the new table.');
   await send(page);
   await expect(wake.locator('[data-cloud-try-again]')).toBeVisible({ timeout: 60_000 });
   await expect(wake.locator('[data-take-back]')).toBeVisible();
@@ -280,14 +284,11 @@ test('the first Claude cloud session: set up in one sheet, started by the Send, 
   ] as const) {
     const other = await open(browser, options);
     const wide = name === 'dark';
-    await newMessage(other, 'Add a test for the berth prices.');
-    await startsIn(other).click();
-    await expect(cloudRow(other)).toBeEnabled();
-    await shot(other, `${name}-1-starts-in`, wide);
-    if (wide) {
-      await cloudRow(other).click();
-      await expect(other.locator('[data-claude-cloud-again]')).toHaveCount(0);
-    }
+    await openTo(other);
+    await shot(other, `${name}-1-to`, wide);
+    await cloudRow(other).click();
+    await write(other, 'Add a test for the berth prices.');
+    await shot(other, `${name}-1b-ready`, wide);
     await other.goto(url);
     await expect(other.locator('[data-thread-id]').first()).toBeVisible();
     await shot(other, `${name}-2-list`, wide);

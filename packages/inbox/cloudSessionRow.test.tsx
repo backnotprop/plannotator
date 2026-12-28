@@ -12,6 +12,7 @@ import type { InboxAgent, InboxListRow } from '@plannotator/core/inbox-types';
 const hasDom = typeof document !== 'undefined';
 const { LeadLine } = (hasDom ? await import('./components/LeadLine') : {}) as typeof import('./components/LeadLine');
 const { setInboxAgents } = await import('./agentsList');
+const { lastStartedAgent } = await import('./cloud/cloudSessions');
 const { setAgentNames } = await import('./agents/agentNames');
 
 const PROJECT = { id: 'prj_env', name: 'Claude Code (Cloud)' };
@@ -67,4 +68,18 @@ for (const picture of [true, false]) test.skipIf(!hasDom)(`${picture ? 'beside i
   await draw(one.session);
   expect(host!.querySelector('[data-cloud-slot]')).toBeNull();
   if (picture) expect(host!.querySelector('.ib-p')!.textContent).toBe(PROJECT.name);
+});
+
+test('the agent started last: a cloud session counts from its start on; one begun on claude.ai that got a message does not', () => {
+  const environment = { id: 'cloud.eeeeeeeeeeee', name: PROJECT.name };
+  const begunThere = session('cloud.000000000001', 'acme/api', { environment, repo: 'acme/api' });
+  const startedHere = { ...session('cloud.000000000002', 'harbor', { environment }), project: { id: 'prj_h', name: 'harbor' } };
+  setInboxAgents([{ agents: [begunThere, startedHere], total: 2, ended_today: 0 }]);
+  const pi = { created_at: '2026-12-03T09:00:00.000Z', run: null, addressee: { host: 'pi', session: 'ses_1' } };
+  const to = (id: string) => ({ created_at: '2026-12-03T10:00:00.000Z', addressee: { host: 'cloud-claude-session', session: id } });
+  expect(lastStartedAgent([pi, to(startedHere.session)])).toBe('claude-cloud');
+  // Not listed until its first call.
+  expect(lastStartedAgent([pi, to('cloud.eeeeeeeeeeee')])).toBe('claude-cloud');
+  expect(lastStartedAgent([pi, to(begunThere.session)])).toBe('pi');
+  setInboxAgents(null);
 });

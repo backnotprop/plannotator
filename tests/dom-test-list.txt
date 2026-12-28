@@ -1205,7 +1205,7 @@ packages/inbox/createRoutineWindow.test.tsx
 packages/inbox/cloudEnvironmentSettings.test.tsx
 packages/inbox/cloudSessionRow.test.tsx
 packages/inbox/cloudWakeLine.test.tsx
-packages/inbox/startsInClaudeCloud.test.tsx
+packages/inbox/toClaudeCloud.test.tsx
 packages/ui/components/OpenInAppButton.line.test.tsx
 packages/ui/utils/openInLine.test.ts
 packages/editor/App.annotateView.test.tsx

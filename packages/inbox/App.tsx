@@ -293,7 +293,7 @@ import { tagById, tagHref, tagListSummary, tagThreadCounts, thisInboxTags, Threa
 import { TagIcon } from './components/InitiativePeek';
 import { useComposeSessions } from './compose/useComposeSessions';
 import { useComposerOpener } from './compose/openComposer';
-import { COMPOSE_CLONE_EVENT, hostLabel, lastLaunchAgent, launchHistory, projectCanStart, projectPlusOn, SCRATCH_PICK, type ComposeCloneRequest } from './compose/model';
+import { lastStartedAgent } from './cloud/cloudSessions'; import { COMPOSE_CLONE_EVENT, hostLabel, launchHistory, projectCanStart, projectPlusOn, SCRATCH_PICK, type ComposeCloneRequest } from './compose/model';
 import { machineLaunchesKept } from './compose/useMachineLaunches';
 import { usePaletteActions } from './compose/usePaletteActions';
 import { reviewBoxPulls } from './compose/reviewBox';
@@ -4541,7 +4541,7 @@ function Inbox() {
 
   // Remote launch: where the person last started an agent on each machine, from the merged list's launched rows.
   // The rows the window has: where the sidebar's Agents section finds each agent's thread, and the last agent started.
-  const composeLastAgent = useMemo(() => lastLaunchAgent(windowRows), [windowRows]);
+  const composeLastAgent = useMemo(() => lastStartedAgent(windowRows), [windowRows]);
   useComposerOpener(openCompose, composeLastAgent, showToast);
   // "+" on project rows (F1-F7): on while launch is on. This computer's launch block says
   // which rows can start anything (agents, the folder still there): read when "+" comes on, when the tab is shown, and

@@ -8,6 +8,7 @@ import { splitPath } from '../agents';
 import type { InboxComposeLaunch } from '@plannotator/core/inbox-types';
 import { INBOX_OFF_LABEL } from '@plannotator/core/inbox-delivery-line';
 import { busyWord, hostLabel, splitProjectName, type ComposeGroup, type ComposeStart, type ComposeTarget } from './model';
+import { CLAUDE_CLOUD } from './claudeCloud';
 import { MachineSwitch } from './MachineSwitch';
 import { asleepSince, HERE, inParts, pickable, toItemOn, toItems, type ToItem, type ToMachine } from './toMachines';
 import { holdsImeEscape, isImeCompositionKey } from '@plannotator/ui/utils/commentSubmitKey';
@@ -314,10 +315,10 @@ export function ToPicker({
             return (
               <div
                 key={item.key}
-                {...props}
-                aria-label={`New ${s.name} session in ${s.project.name}${m.machine ? `, on ${m.name}` : `, ${tildePath(s.project.root, m.home)}`}`}
+                {...(item.off === undefined ? props : { role: 'option' as const, 'aria-selected': false, 'aria-disabled': 'true' as const })}
+                aria-label={`New ${s.name} session in ${s.project.name}${m.machine ? `, on ${m.name}` : `, ${tildePath(s.project.root, m.home)}`}${item.off === undefined ? '' : `. ${item.off}`}`}
                 className={`ib-cp-opt ib-cp-st ib-cp-start${on ? ' ib-hl' : ''}`}
-                data-compose-start={s.agent}
+                data-compose-start={s.cloud ? CLAUDE_CLOUD : s.agent}
                 data-compose-start-machine={m.key}
                 data-compose-start-project={s.project.name}
               >
@@ -330,7 +331,7 @@ export function ToPicker({
                   in {s.project.name}
                 </span>
                 {give?.model(s, m.machine)}
-                {m.asleep && !toItemOn(item, selected, typing) && <span className="ib-cp-stend">starts when it's back</span>}
+                {item.off !== undefined ? <span className="ib-cp-stend">{item.off}</span> : m.asleep && !toItemOn(item, selected, typing) && <span className="ib-cp-stend">starts when it's back</span>}
                 <span className="ib-cp-check" aria-hidden="true">
                   {toItemOn(item, selected, typing) && <Icon name="check" size={15} />}
                 </span>

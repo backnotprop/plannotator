@@ -410,6 +410,8 @@ export interface ComposeStart {
   create?: true;
   /** With `folder`: Clone from a git URL (approval "launch-create-clone"): the Send clones the repo into it, then starts. */
   clone?: ComposeClone;
+  /** On claude.ai (claudeCloud.ts), through this pairing; null: not set up on that computer yet. `name` is then "Claude Code (Cloud)". */
+  cloud?: { pairing: string | null };
 }
 
 /** A clone pick: the URL as pasted (the server reads it again), and what the words name (`acme/billing-api` on github.com). */

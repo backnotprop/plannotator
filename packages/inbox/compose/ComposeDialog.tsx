@@ -37,12 +37,12 @@ import { AttachFilesButton, ComposeFileTiles, attachedAnnouncement, useComposeFi
 import { ToPicker } from './ToPicker';
 import { useSessionNames } from './sessionNames';
 import { ToSessionWords } from './ToSessionWords';
-import { HERE, toStartKey, type ToMachine } from './toMachines';
+import { HERE, toStartAgent, toStartKey, type ToMachine } from './toMachines';
 import { PhoneToSheet } from './PhoneToSheet';
 import { FolderMenu, type FolderGroup } from './FolderMenu';
 import { NO_LAUNCH_CHOICE, useLaunchChoice } from './useLaunchChoice';
 import { useStartsIn } from './useStartsIn';
-import { startInOnComputer } from './startIn'; import { claudeCloudDraftStart } from './claudeCloud';
+import { startInWithoutBoat } from './startIn'; import { claudeCloudAsked, claudeCloudDraftStart, claudeCloudStart, type ClaudeCloudPick } from './claudeCloud'; import { useClaudeCloud } from './useClaudeCloud';
 import { unpluggedDrive } from './homeFolders';
 import { THREAD_NAME_ATTACHED_NOTE, ThreadNameChip } from './ThreadNameChip';
 import { StartNameField, startNameField, startNameOf } from './StartName';
@@ -215,8 +215,8 @@ export function ComposeDialog(props: ComposeDialogProps) {
   // `machine`: the linked machine the project is on (remote launch); null for this computer. `folder`: a folder under
   // that machine's home picked in "Another folder…" (`~/…`, with its `name`), in place of a project; `create`: the Send
   // makes it (Create a folder); `clone`: the Send clones a repo into it first (Clone from a git URL). A draft's own folder pick comes back with it (D9), checked again below.
-  const [startPick, setStartPick] = useState<{ agent: string; projectId: string; machine: string | null; folder?: { path: string; name: string; create?: boolean; clone?: ComposeClone } } | null>(() => {
-    if (request.start) return { agent: request.start.agent ?? '', projectId: request.start.projectId, machine: request.start.machine };
+  const [startPick, setStartPick] = useState<{ agent: string; projectId: string; machine: string | null; cloud?: ClaudeCloudPick; folder?: { path: string; name: string; create?: boolean; clone?: ComposeClone } } | null>(() => {
+    if (request.start) return { ...claudeCloudAsked(request.start.agent), projectId: request.start.projectId, machine: request.start.machine };
     const again = request.clone ? cloneOfUrl(request.clone.url) : null;
     if (request.clone && again) {
       const path = request.clone.folder ?? `~/${again.slug.split('/').pop()}`;
@@ -317,8 +317,8 @@ export function ComposeDialog(props: ComposeDialogProps) {
   const loading = !model || (!anyLive && !canStart && !there.settled);
   // The launch block of the machine a pick is on: this computer's, or that machine's last good read.
   const blockOf = (machine: string | null) => (machine ? there.reads.get(machine)?.launch : model?.launch);
-  const start: (ComposeStart & { machine: string | null }) | null = useMemo(() => {
-    if (!startPick) return null;
+  const cloud = useClaudeCloud({ blockOf, phone, off: co.on || !!box }); // Its row in To, and its setup (claudeCloud.ts).
+  const start: (ComposeStart & { machine: string | null }) | null = useMemo(() => { if (!startPick) return null;
     const block = startPick.machine ? there.reads.get(startPick.machine)?.launch : model?.launch;
     const agent = block?.agents.find((a) => a.agent === startPick.agent);
     // "Another folder…": a folder under that machine's home; the Send names it, and the far side makes it a project.
@@ -336,10 +336,10 @@ export function ComposeDialog(props: ComposeDialogProps) {
     // "New scratch folder": its root stands in for the project; the folder is made when the person sends.
     if (agent && startPick.projectId === SCRATCH_PICK && block?.scratch && ((!pulls && !box) || linkScratch)) return { agent: agent.agent, name: agent.name, project: scratchProject(block.scratch.root), scratch: true, machine: startPick.machine };
     const project = block?.projects.find((p) => p.id === startPick.projectId && (!onlyProjects || onlyProjects.includes(p.id)));
-    return agent && project ? { agent: agent.agent, name: agent.name, project, machine: startPick.machine } : null;
+    return agent && project ? claudeCloudStart({ agent: agent.agent, name: agent.name, project, machine: startPick.machine }, startPick.cloud, cloud.on(startPick.machine)) : null;
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [startPick, model?.launch, there.reads, pulls, box, onlyProjects?.join(), linkScratch]);
-  const held = start ? heldStartOf(blockOf(start.machine), start.agent) : null;
+  }, [startPick, model?.launch, there.reads, pulls, box, onlyProjects?.join(), linkScratch, cloud.key]);
+  const held = start && !start.cloud ? heldStartOf(blockOf(start.machine), start.agent) : null;
   // Add agent: the default start, once the launch block is read, unless the person chose To already.
   const launchPicked = useRef(false);
   useEffect(() => {
@@ -347,8 +347,7 @@ export function ComposeDialog(props: ComposeDialogProps) {
     const project = defaultStartProject(co.starts(startLaunch), current); // New coordinator: this computer's.
     if (!project) return;
     launchPicked.current = true;
-    const agent = startLaunch.agents.find((a) => a.agent === request.launch!.agent) ?? startLaunch.agents[0]!;
-    setStartPick({ agent: agent.agent, projectId: project.id, machine: (project as MachineLaunchProject).machine ?? null });
+    setStartPick({ ...claudeCloudAsked(request.launch.agent, startLaunch.agents), projectId: project.id, machine: (project as MachineLaunchProject).machine ?? null });
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [request.launch, startLaunch, canStart, startPick, chosen, current, co.on]); // The chip turned off: To as New message's.
   // "+" on a project row and Add agent: an agent that machine doesn't have (or none started yet) becomes its first,
@@ -357,7 +356,7 @@ export function ComposeDialog(props: ComposeDialogProps) {
     if (!(request.start || request.launch) || !startPick || startPick.folder) return;
     const block = blockOf(startPick.machine);
     if (!block || block.agents.length === 0 || block.agents.some((a) => a.agent === startPick.agent)) return;
-    setStartPick({ ...startPick, agent: block.agents[0]!.agent });
+    setStartPick({ ...startPick, agent: block.agents[0]!.agent, cloud: undefined });
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [request.start, request.launch, startPick, model?.launch, there.reads]);
   // The linked machine To's project is on (null: this computer), its home for `~/…` paths, and whether it is asleep.
@@ -373,8 +372,8 @@ export function ComposeDialog(props: ComposeDialogProps) {
   const ownLaunchChoice = useLaunchChoice(start ? `${start.machine ?? ''}:${start.agent}` : null, startAgent?.choices, phone, { defaultFor: trustPick?.projectId ?? null, say });
   // Where the new session starts, beside Send (approval "new-message-starts-in"): that computer's setting, or this message's pick.
   const startBlock = start ? blockOf(start.machine)?.start_in : undefined;
-  const startInBlock = useMemo(() => (co.on ? startInOnComputer(startBlock) : startBlock), [co.on, startBlock]);
-  const startsIn = useStartsIn(start ? { agent: start.agent, block: startInBlock, machineName: startMachineName, project: start.project, home: startHome, machine: start.machine, listable: !start.scratch && !start.folder && start.project.exists } : null, request.draft, phone, chosen !== null); const launchChoice = startsIn.takesModel ? ownLaunchChoice : NO_LAUNCH_CHOICE;
+  const startInBlock = useMemo(() => (co.on ? startInWithoutBoat(startBlock) : startBlock), [co.on, startBlock]);
+  const startsIn = useStartsIn(start ? { agent: start.agent, block: startInBlock, machineName: startMachineName, project: start.project, home: startHome, machine: start.machine, listable: !start.scratch && !start.folder && start.project.exists } : null, request.draft, phone, chosen !== null, start ? (start.cloud ?? null) : (startPick?.cloud ?? null)); const launchChoice = start?.cloud ? NO_LAUNCH_CHOICE : ownLaunchChoice;
   // Trust and start: the folder To names, when the agent does not trust it and the owner can from here. No entry (a
   // trusted folder, home): plain Send. Its facts follow the pick by a read, so a press can come before them.
   const trust = (start?.project.exists && startsIn.trusts ? startAgent?.untrusted?.[start.project.id] : undefined) ?? null;
@@ -1047,13 +1046,13 @@ export function ComposeDialog(props: ComposeDialogProps) {
       home: g.home,
       projects: g.projects,
       last: g.last,
-      notice: g.notice,
+      notice: (start?.cloud && cloud.notice(g)) || g.notice,
       asleep: g.asleep,
       cloneInto: blockOf(g.machine)?.clone?.into ? tildePath(blockOf(g.machine)!.clone!.into, g.home) : null,
       drives: blockOf(g.machine)?.drives ?? null,
       finder: g.machine === null && props.localWindow === true && !phone && model?.launch?.finder === true,
       scratch:
-        g.scratch && folder && start
+        g.scratch && folder && start && !start.cloud
           ? { folder: tildePath(folder, g.home), root: tildePath(g.scratch.root, g.home), trusted: agentThere?.scratch_trusted !== false || !!agentThere.untrusted?.[SCRATCH_PICK], agentName: start.name }
           : null,
     };
@@ -1222,17 +1221,17 @@ export function ComposeDialog(props: ComposeDialogProps) {
   const { noSkills, openSkills } = usePhoneSkills(textRef, say);
 
   const toStart = startLaunch && canStart && startLaunch.projects.length > 0 ? { launch: startLaunch, current: start && !start.scratch ? { id: start.project.id, root: start.project.root } : current } : null;
-  const pickStart = (picked: ComposeStart) => {
+  const pickStart = (picked: ComposeStart, setUp = false) => {
     setToFilled(false);
     // To offers every machine's agents: one the caption's machine doesn't have starts on a machine that has it.
     const lacks = grouped && !blockOf((picked.project as MachineLaunchProject).machine ?? null)?.agents.some((a) => a.agent === picked.agent);
     const project = (lacks ? projectWithAgent(groupsFor(picked.agent).groups, picked.project) : null) ?? (picked.project as MachineLaunchProject);
-    setStartPick({ agent: picked.agent, projectId: project.id, machine: project.machine ?? null });
+    if (!setUp && cloud.setUp(picked, project.machine ?? null, project.machine_name ?? null)) return setPicker(false);
+    setStartPick({ agent: picked.agent, projectId: project.id, machine: project.machine ?? null, ...(picked.cloud ? { cloud: picked.cloud } : {}) });
     // Reads the login shell ahead, so the Send need not wait on it (answer unused; a phone is refused). Held: no Send to read for.
     if (!heldStartOf(blockOf(project.machine ?? null), picked.agent)) void inboxApi.launchSettingsRead(true).catch(() => {});
     setChosen(null);
-    setPicker(false);
-    setError(null);
+    setPicker(false); setError(null);
     textRef.current?.focus();
   };
   const pickSession = (picked: ComposeTarget) => {
@@ -1249,14 +1248,14 @@ export function ComposeDialog(props: ComposeDialogProps) {
     if (target) afterPicker();
     else (toRef.current ?? textRef.current)?.focus();
   };
-  const toSelected = target?.session ?? (start ? toStartKey(start.machine, start.agent, start.project.id) : null);
+  const toSelected = target?.session ?? (start ? toStartKey(start.machine, toStartAgent(start), start.project.id) : null);
   // The switch's machines: this computer, then each linked one with its live sessions and what can start there.
   const toMachines = useMemo<ToMachine[]>(() => {
     const here: ToMachine = { key: HERE, machine: null, name: selfView?.name ?? 'This computer', self: true, asleep: false, since: null, home, groups, launch: toStart ? toStart.launch : null, notice: null };
-    if (!otherMachines || !there.machines.some((m) => !m.self && m.state !== 'revoked')) return [here];
-    return linkedToMachines(here, there.machines, there.reads, linkedSessions, lastSent, model?.launch);
+    if (!otherMachines || !there.machines.some((m) => !m.self && m.state !== 'revoked')) return cloud.machines([here]);
+    return cloud.machines(linkedToMachines(here, there.machines, there.reads, linkedSessions, lastSent, model?.launch));
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [otherMachines, there.machines, there.reads, linkedSessions, selfView?.name, home, groups, toStart?.launch, model?.launch, lastSent]);
+  }, [otherMachines, there.machines, there.reads, linkedSessions, selfView?.name, home, groups, toStart?.launch, model?.launch, lastSent, cloud.key]);
   const toOpensOn = targetOn ?? start?.machine ?? HERE;
   const swarmOn = useSwarmSwitch();
   const swarm = useSwarmPicks({
@@ -1273,7 +1272,7 @@ export function ComposeDialog(props: ComposeDialogProps) {
     after: afterPicker,
     words: body,
     setWords: setBody,
-    to: { selected: toSelected, start: pickStart, pick: pickSession, launch: toStart, ref: toRef },
+    to: { selected: toSelected, start: (picked) => pickStart(picked), pick: pickSession, launch: toStart, ref: toRef },
   });
 
   const reviewRows = box && (
@@ -1578,12 +1577,12 @@ export function ComposeDialog(props: ComposeDialogProps) {
       )}
       {/* The one place To's list splits: a phone's is a bottom sheet (kept mounted, for its way out), a computer's the list under To. */}
       {phone ? (
-        <PhoneToSheet open={picker} host={dialogRef.current} groups={groups} selected={toSelected} start={toStart} onStart={pickStart} onPick={pickSession} onClose={closePicker} machines={toMachines} opensOn={toOpensOn} assistant={offersAssistant} />
+        <PhoneToSheet open={picker} host={dialogRef.current} groups={groups} selected={toSelected} start={toStart} onStart={(picked) => pickStart(picked)} onPick={pickSession} onClose={closePicker} machines={toMachines} opensOn={toOpensOn} assistant={offersAssistant} />
       ) : (
-        picker && <ToPicker groups={groups} selected={toSelected} home={home} phone={false} start={toStart} onStart={pickStart} onPick={pickSession} onClose={closePicker} machines={toMachines} opensOn={toOpensOn} assistant={offersAssistant} />
+        picker && <ToPicker groups={groups} selected={toSelected} home={home} phone={false} start={toStart} onStart={(picked) => pickStart(picked)} onPick={pickSession} onClose={closePicker} machines={toMachines} opensOn={toOpensOn} assistant={offersAssistant} />
       )}
       {launchChoice.menu()}
-      {startsIn.menu()}
+      {startsIn.menu()}{cloud.sheet((picked) => pickStart(picked, true))}
       {swarm.picker}
       {folderMenu && start && launch && (
         <FolderMenu
@@ -1594,7 +1593,7 @@ export function ComposeDialog(props: ComposeDialogProps) {
           drives={model?.launch?.drives ?? null}
           finder={props.localWindow === true && !phone && model?.launch?.finder === true}
           scratch={
-            launch.scratch && scratchFolder
+            launch.scratch && scratchFolder && !start.cloud
               ? {
                   folder: tildePath(scratchFolder, home),
                   root: tildePath(launch.scratch.root, home),
@@ -1606,7 +1605,7 @@ export function ComposeDialog(props: ComposeDialogProps) {
               : null
           }
           onFolder={
-            pulls || box
+            pulls || box || start.cloud
               ? undefined
               : (folder, name, machine, create) => {
                   // A folder that is one of that machine's projects already is that project (its trust facts and all).
@@ -1621,7 +1620,7 @@ export function ComposeDialog(props: ComposeDialogProps) {
                 }
           }
           onClone={
-            pulls || box
+            pulls || box || start.cloud
               ? undefined
               : (pick) => {
                   const clone: ComposeClone = { url: pick.url, host: pick.repo.host, slug: pick.repo.slug, ...(pick.repo.branch ? { branch: pick.repo.branch } : {}) };
@@ -1646,7 +1645,8 @@ export function ComposeDialog(props: ComposeDialogProps) {
           }}
           home={home} phone={phone} {...(coMenu ? { ticks: coMenu.ticks, groups: null, projects: coMenu.projects } : {})}
           onPick={(project, machine) => {
-            setStartPick({ agent: start.agent, projectId: project.id, machine });
+            if (start.cloud) pickStart({ ...start, project });
+            else setStartPick({ agent: start.agent, projectId: project.id, machine });
             setFolderMenu(false);
             setError(null);
             textRef.current?.focus();

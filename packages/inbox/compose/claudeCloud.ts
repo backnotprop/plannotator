@@ -1,41 +1,78 @@
 /**
- * "Claude cloud" in New message's "Starts in": a Claude Code session on claude.ai/code, for a project folder. The
- * computer's launch block says whether it can start one and through which pairing (`start_in.claude_cloud`); with no
- * pairing yet, choosing it opens the one setup sheet (ClaudeCloudSetup.tsx).
+ * "Claude Code (Cloud)" in New message's To: a new Claude Code session on claude.ai for a project's checkout, its own
+ * row in "Start new" after Claude Code's. The computer's launch block says whether it can start one and through which
+ * pairing (`start_in.claude_cloud`); with none set up yet, picking the row opens the one setup sheet
+ * (useClaudeCloud.tsx). Where it can't start, the row says why and can't be picked.
  */
+import { INBOX_CLOUD_PRESET_LABELS, inboxCloudWordsOn } from '@plannotator/core/inbox-cloud';
 import { INBOX_START_IN_CLAUDE_CLOUD, type InboxComposeClaudeCloud, type InboxComposeStartIn, type InboxDraft, type InboxStartIn } from '@plannotator/core/inbox-types';
-import type { InboxCloudSetup } from '@plannotator/core/inbox-cloud';
 import { machineOf } from '../inboxUrl';
+import type { ComposeStart } from './model';
 
 export const CLAUDE_CLOUD = INBOX_START_IN_CLAUDE_CLOUD;
+/** Its name in To, the sidebar and the thread. */
+export const CLAUDE_CLOUD_NAME = INBOX_CLOUD_PRESET_LABELS['claude-environment'];
+/** What typing in To finds it by, besides its name. */
+export const CLAUDE_CLOUD_WORDS = 'claude.ai/code';
 
-/** What New message can start in: the settings' places, and Claude cloud, which is only ever a pick. */
+/** What a new session starts in: the settings' places, and Claude cloud, which is only ever a pick in To. */
 export type ComposeStartIn = InboxStartIn | typeof CLAUDE_CLOUD;
 export type ClaudeCloudPairing = InboxComposeClaudeCloud['pairings'][number];
 
-/**
- * The block as this message can use it: Claude cloud works on a project's folder, and only a computer can set it up.
- * `made`: the pairing the setup sheet just made, until the computer's next read lists it.
- */
-export function startInBlockFor(block: InboxComposeStartIn | undefined, at: { listable: boolean; phone: boolean; made: ClaudeCloudPairing | null }): InboxComposeStartIn | undefined {
-  const cloud = block?.claude_cloud;
-  if (!block || !cloud) return block;
-  const pairings = at.made && !cloud.pairings.some((p) => p.session === at.made!.session) ? [...cloud.pairings, at.made] : cloud.pairings;
-  const blocked = !cloud.ready ? (cloud.blocked ?? 'It can’t start there now') : !at.listable ? 'Needs a project folder' : at.phone && pairings.length === 0 ? 'Set it up on a computer first' : null;
-  return { ...block, claude_cloud: { agents: cloud.agents, pairings, ready: blocked === null, ...(blocked ? { blocked: blocked.replace(/\.$/, '') } : {}) } };
+/** Claude cloud on one computer: the pairings a start can go through (none: not set up yet), and why it can't start. */
+export interface ClaudeCloudOn {
+  pairings: readonly ClaudeCloudPairing[];
+  note: string | null;
 }
 
-export const cloudFor = (block: InboxComposeStartIn | undefined, agent: string): InboxComposeClaudeCloud | null => ((block?.claude_cloud?.agents as readonly string[] | undefined)?.includes(agent) ? block!.claude_cloud! : null);
+/** To's pick: the pairing it starts through (null: the computer's own). `last`: only the agent started last, so it gives way to Claude Code where the cloud can't start. */
+export interface ClaudeCloudPick {
+  pairing: string | null;
+  last?: true;
+}
+
+/**
+ * Null: that computer never starts one. `made`: the pairing the setup sheet just made, until the computer's next read
+ * lists it. `unfinished`: pairings whose setup was left before Done, which count as not set up.
+ */
+export function claudeCloudOn(block: InboxComposeStartIn | undefined, at: { phone: boolean; made: ClaudeCloudPairing | null; machineName: string | null; unfinished?: readonly string[] }): ClaudeCloudOn | null {
+  const cloud = block?.claude_cloud;
+  if (!cloud) return null;
+  const listed = cloud.pairings.filter((p) => p.connected || !at.unfinished?.includes(p.session));
+  const pairings = at.made && !listed.some((p) => p.session === at.made!.session) ? [...listed, at.made] : listed;
+  const note = !cloud.ready ? inboxCloudWordsOn(cloud.blocked ?? 'It can’t start there now', at.machineName) : at.phone && pairings.length === 0 ? 'Set it up on a computer first' : null;
+  return { pairings, note: note?.replace(/\.$/, '') ?? null };
+}
 
 /** The pairing a start goes through: the pick while it is there, else one already proven, else the first. */
-export const cloudPairing = (cloud: InboxComposeClaudeCloud | null, picked: string | null): ClaudeCloudPairing | null =>
-  cloud?.pairings.find((p) => p.session === picked) ?? cloud?.pairings.find((p) => p.connected) ?? cloud?.pairings[0] ?? null;
+export const cloudPairing = (pairings: readonly ClaudeCloudPairing[], picked: string | null): ClaudeCloudPairing | null =>
+  pairings.find((p) => p.session === picked) ?? pairings.find((p) => p.connected) ?? pairings[0] ?? null;
+
+/** To's rows on one computer: one, or one per environment when several are paired, each by its name. */
+export function claudeCloudRows(on: ClaudeCloudOn): { name: string; pairing: string | null }[] {
+  if (on.note !== null || on.pairings.length < 2) return [{ name: CLAUDE_CLOUD_NAME, pairing: on.pairings[0]?.session ?? null }];
+  return on.pairings.map((p) => ({ name: p.name.startsWith('Claude Code') ? p.name : `${CLAUDE_CLOUD_NAME} · ${p.name}`, pairing: p.session }));
+}
+
+/** To's start with the pick on it, or as it is where that computer never starts one. */
+export function claudeCloudStart<S extends ComposeStart>(start: S, pick: ClaudeCloudPick | undefined, on: ClaudeCloudOn | null): S {
+  if (!pick || !on) return start;
+  const pairing = cloudPairing(on.pairings, pick.pairing)?.session ?? null;
+  if (pick.last && (!pairing || on.note !== null)) return start;
+  return { ...start, name: claudeCloudRows(on).find((row) => row.pairing === pairing)?.name ?? CLAUDE_CLOUD_NAME, cloud: { pairing } };
+}
+
+/** The agent a "+" or Add agent asks for, as To's pick (`claude-cloud`: cloudSessions.ts `lastStartedAgent`); not one of `agents`: the first of them. */
+export function claudeCloudAsked(asked: string | null, agents?: readonly { agent: string }[]): { agent: string; cloud?: ClaudeCloudPick } {
+  const agent = asked === CLAUDE_CLOUD ? 'claude-code' : (asked ?? '');
+  if (agents && !agents.some((a) => a.agent === agent)) return { agent: agents[0]!.agent };
+  return asked === CLAUDE_CLOUD ? { agent, cloud: { pairing: null, last: true } } : { agent };
+}
 
 export const CLAUDE_CLOUD_PAGE = 'https://claude.ai/code';
-export type ClaudeCloudSteps = Extract<InboxCloudSetup, { kind: 'steps' }>['steps'];
 
 /** What a draft of a Claude cloud start (Take back's, or a saved one) was starting: only Claude Code runs there. */
-export function claudeCloudDraftStart(draft: Pick<InboxDraft, 'start_in' | 'project'> | null | undefined): { agent: string; projectId: string; machine: string | null } | null {
+export function claudeCloudDraftStart(draft: Pick<InboxDraft, 'start_in' | 'project' | 'pairing'> | null | undefined): { agent: string; projectId: string; machine: string | null; cloud: ClaudeCloudPick } | null {
   const project = draft?.start_in === CLAUDE_CLOUD ? draft.project?.id : null;
-  return project ? { agent: 'claude-code', projectId: project, machine: machineOf(project) } : null;
+  return project ? { agent: 'claude-code', projectId: project, machine: machineOf(project), cloud: { pairing: draft!.pairing ?? null } } : null;
 }

@@ -19,7 +19,7 @@ import type { ComposeSessionsModel } from '../api';
 import { LaunchChoiceButton, LaunchChoiceMenu } from '../compose/LaunchChoiceMenu';
 import { FolderMenu } from '../compose/FolderMenu';
 import { StartInLogo } from '../compose/StartsIn';
-import { startInDefault, startInName, startInRowsHere } from '../compose/startIn';
+import { startInDefault, startInName, startInOffered, startInRows } from '../compose/startIn';
 import { SCRATCH_PICK, composeTargets, hostLabel } from '../compose/model';
 import { composeSessionName, isCloudTarget } from '../compose/sessionNames';
 import { tildePath } from '../format';
@@ -92,7 +92,7 @@ export function RunsAsValue({ pick, set, popup, labelledBy, state, watch = false
   };
   // Where a new agent starts (New message's "Starts in"): a group in this menu, offered only where this computer can
   // start it more than one way; a place besides the background shows as its logo after the agent's name.
-  const startsIn = pick?.kind === 'new' && launch?.start_in && startInRowsHere(launch.start_in, pick.agent).length > 1 ? launch.start_in : null;
+  const startsIn = pick?.kind === 'new' && startInOffered(launch?.start_in, pick.agent) ? launch!.start_in! : null;
   const startId = pick?.kind === 'new' ? (pick.start_in ?? startInDefault(launch?.start_in, pick.agent)) : 'inbox';
   const value =
     pick?.kind === 'session' ? (
@@ -186,7 +186,7 @@ export function RunsAsValue({ pick, set, popup, labelledBy, state, watch = false
                   <Menu.Separator className="ib-pm-sep" />
                   <Menu.Group>
                     <Menu.GroupLabel className="ib-pm-glabel">{W.startsIn}</Menu.GroupLabel>
-                    {startInRowsHere(startsIn, pick.agent).map((row) => (
+                    {startInRows(startsIn, pick.agent, null).map((row) => (
                       <Menu.Item key={row.id} className="ib-pmi sp-mi" disabled={row.off} label={row.name} onClick={() => set({ ...pick, start_in: row.id })} data-super-starts-in={row.id}>
                         <span className="sp-mi-mk" aria-hidden="true">
                           <StartInLogo id={row.id} />

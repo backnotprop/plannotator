@@ -54,7 +54,9 @@ test('a window starts, answers and retries a Claude cloud session in a linked co
   for (const [here, there, project] of [[macbook, studio, 'ferry'], [studio, macbook, 'harbor']] as const) {
     await test.step(`from ${here.name}, on ${there.name}`, async () => {
       const ranHere = runsOn(here).length;
-      const page = await (await browser.newContext({ viewport: { width: 1900, height: 1100 }, colorScheme: 'light' })).newPage();
+      const context = await browser.newContext({ viewport: { width: 1900, height: 1100 }, colorScheme: 'light' });
+      await context.addCookies([{ name: 'plannotator-inbox-sidebar-open', value: 'false', url: base(here) }]);
+      const page = await context.newPage();
       page.setDefaultTimeout(30_000);
       const pane = page.locator('section.ib-pane');
       const wake = pane.locator('[data-cloud-wake]').last();
@@ -76,14 +78,12 @@ test('a window starts, answers and retries a Claude cloud session in a linked co
         await expect(to).not.toHaveAttribute('data-loading', /.*/);
         await to.click();
         await dialog(page).locator(`[data-compose-switch="${there.id}"]`).click();
-        await dialog(page).locator('[data-compose-start="claude-code"]').first().click();
-        await expect(dialog(page)).toContainText(project);
-        await dialog(page).getByRole('textbox', { name: 'Message' }).fill(text);
-        await dialog(page).locator('button[data-compose-starts-in]').click();
-        await page.locator('[data-compose-starts-in-value="claude-cloud"]').click();
+        await dialog(page).locator('[data-compose-start="claude-cloud"]').click();
         const sheet = page.locator('[data-dialog="claude-cloud-setup"]');
         if (setUp) await sheet.locator('[data-claude-cloud-done]').click();
         await expect(sheet).toHaveCount(0);
+        await expect(dialog(page).locator('[data-compose-folder]')).toContainText(project);
+        await dialog(page).getByRole('textbox', { name: 'Message' }).fill(text);
         await dialog(page).locator('[data-compose-send]').click();
         await expect(dialog(page)).toHaveCount(0);
         let thread = '';

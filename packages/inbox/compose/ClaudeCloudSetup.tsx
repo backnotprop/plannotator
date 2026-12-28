@@ -6,26 +6,30 @@ import { Modal } from '../components/Updates';
 import { Icon } from '../icons';
 import { inboxUrl } from '../inboxUrl';
 import { errorText } from '../toastError';
-import { CLAUDE_CLOUD_PAGE, type ClaudeCloudPairing, type ClaudeCloudSteps } from './claudeCloud';
+import { CLAUDE_CLOUD_PAGE, type ClaudeCloudPairing } from './claudeCloud';
 import './claudeCloud.css';
 
+type ClaudeCloudSteps = Extract<InboxCloudSetup, { kind: 'steps' }>['steps'];
 type Read = { pairing: ClaudeCloudPairing; steps: ClaudeCloudSteps };
 
 /**
- * Claude cloud's one setup, the first time it is chosen: what to paste into the environment on claude.ai. The steps
+ * Claude cloud's one setup, the first time it is picked in To: what to paste into the environment on claude.ai. The steps
  * hold the pairing, which is shown once: it lives in this sheet's state alone and goes with it.
  */
-export function ClaudeCloudSetup({ machine, machineName, again, onDone, onClose }: { machine: string | null; machineName: string | null; /** A pairing no session used yet: this makes a new one, and the old stops working. */ again: boolean; onDone: (pairing: ClaudeCloudPairing) => void; onClose: () => void }) {
+export function ClaudeCloudSetup({ machine, machineName, focusAfter, onMade, onDone, onClose }: { machine: string | null; machineName: string | null; focusAfter: () => HTMLElement | null; onMade: (pairing: ClaudeCloudPairing) => void; onDone: (pairing: ClaudeCloudPairing) => void; onClose: () => void }) {
   const [read, setRead] = useState<Read | null>(null);
   const [error, setError] = useState<string | null>(null);
   const asked = useRef(false);
+  const made = useRef(onMade);
   const here = machineName ?? 'This computer';
   const ask = useCallback(async () => {
     setError(null);
     try {
       const { agent, setup } = await post<{ agent: InboxCloudAgentView; setup: InboxCloudSetup | null }>(inboxUrl('/cloud-agents', undefined, machine), { preset: 'claude-environment' });
       if (setup?.kind !== 'steps') return setError(`${here} could not reach the relay. Check that it is online, then try again.`);
-      setRead({ pairing: { session: agent.session, name: agent.name, connected: false }, steps: setup.steps });
+      const pairing = { session: agent.session, name: agent.name, connected: false };
+      made.current(pairing);
+      setRead({ pairing, steps: setup.steps });
     } catch (cause) {
       setError(cause instanceof InboxApiError && !(cause instanceof InboxHeldError) ? errorText(cause, 'That did not work. Try again.') : `${here} did not answer. Try again.`);
     }
@@ -38,9 +42,9 @@ export function ClaudeCloudSetup({ machine, machineName, again, onDone, onClose 
   return (
     // Its keys and pastes are its own: Cmd/Ctrl+Enter here never sends the message behind it.
     <div className="ib-ccs-own" onKeyDown={(event) => event.key !== 'Escape' && event.stopPropagation()} onPaste={(event) => event.stopPropagation()}>
-      <Modal label="Set up Claude cloud" onClose={onClose} testId="claude-cloud-setup" className="ib-ccs" ownKeys initialFocus="[data-claude-cloud-page]" fallbackFocus={() => document.querySelector<HTMLElement>('.ib-cp-sinbtn')}>
+      <Modal label="Set up Claude cloud" onClose={onClose} testId="claude-cloud-setup" className="ib-ccs" ownKeys initialFocus="[data-claude-cloud-page]" fallbackFocus={focusAfter}>
         <h2>Set up Claude cloud</h2>
-        <p className="ib-ccs-lead">{again ? 'A script you pasted before no longer works. Paste this one in its place.' : 'Once, on claude.ai. Then sessions there can write to you here.'}</p>
+        <p className="ib-ccs-lead">Once, on claude.ai. Then sessions there can write to you here.</p>
         <ol className="ib-ccs-steps">
           <li>
             <a className="ib-btn ib-ccs-page" href={CLAUDE_CLOUD_PAGE} target="_blank" rel="noreferrer noopener" data-claude-cloud-page="">

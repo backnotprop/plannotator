@@ -12,7 +12,7 @@ type DefaultPlace = { cap: string; name: string; sub: string };
  * list an option of the field's listbox (as the project picker's: `aria-selected` the highlight, focus kept in the
  * field), the tick `aria-checked`.
  */
-export function PlaceRow({ name, sub, on, row, hl, id, plain, option, onPick, data }: { name: string; sub?: string; on: boolean; row?: number; hl?: boolean; id?: string; plain?: boolean; option?: boolean; onPick: () => void; data: Record<string, string> }) {
+function PlaceRow({ name, sub, on, row, hl, id, plain, option, onPick, data }: { name: string; sub?: string; on: boolean; row?: number; hl?: boolean; id?: string; plain?: boolean; option?: boolean; onPick: () => void; data: Record<string, string> }) {
   const inner = (
     <>
       <span className="ib-cp-op ib-cp-lchname">

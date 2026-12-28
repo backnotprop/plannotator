@@ -1,6 +1,6 @@
 /**
- * New message with "Starts in: Claude cloud", through the real dialog. What regresses: choosing it the first time not
- * opening the setup; the setup made on this computer when To's project is on a linked one; the pairing's text left in
+ * New message to "Claude Code (Cloud)", through the real dialog. What regresses: picking it the first time not opening
+ * the setup, or Cancel there leaving it picked, or a setup left halfway passing for done; a second way to it in Starts in; the setup made on this computer when To's project is on a linked one; the pairing's text left in
  * the window once the sheet closes; the Send without `claude-cloud` and its pairing, or with this computer's model.
  *
  * DOM-gated: runs under DOM_TESTS=1 (happy-dom), from tests/dom-test-list.txt. Fetch is mocked: no server.
@@ -9,6 +9,7 @@ import { afterEach, beforeEach, expect, test } from 'bun:test';
 import { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import type { InboxComposeLaunch } from '@plannotator/core/inbox-types';
+import { removeItem } from '@plannotator/ui/utils/storage';
 import type { MachineView } from './api';
 import type { ClaudeCloudPairing } from './compose/claudeCloud';
 
@@ -26,10 +27,11 @@ const view = (id: string, name: string, over: Partial<MachineView> = {}): Machin
   ({ id, name, self: false, state: 'online', since: TODAY, reason: null, version: '0.30.0', address: null, both_ways: true, waiting: 0, list_cursor: 1, snoozes: true, launch: true, ...over }) as MachineView;
 
 let pairings: ClaudeCloudPairing[] = [];
+let places: object[] = [];
 const launch = (id: string, name: string, root: string): InboxComposeLaunch => ({
   agents: [{ agent: 'claude-code', name: 'Claude Code', choices: { models: ['opus', 'sonnet'], efforts: ['low', 'high'], effort_word: 'Effort' } as never }],
   projects: [{ id, name, root, exists: true }],
-  start_in: { default: 'inbox', places: [], claude_cloud: { agents: ['claude-code'], ready: true, pairings } } as never,
+  start_in: { default: 'inbox', places, claude_cloud: { agents: ['claude-code'], ready: true, pairings } } as never,
 });
 
 let root: Root | null = null;
@@ -44,6 +46,8 @@ beforeEach(() => {
   setSelfMachine(STUDIO);
   posts = [];
   pairings = [];
+  places = [];
+  removeItem('plannotator-inbox-claude-cloud-unfinished');
   savedFetch = globalThis.fetch;
   globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
     const path = String(input);
@@ -81,23 +85,23 @@ async function until(check: () => boolean, what: string) {
   }
   throw new Error(`timed out waiting for ${what}`);
 }
+const CLOUD = '[data-compose-start="claude-cloud"]';
 const BUTTON = 'button[data-compose-starts-in]';
+const toWords = () => (find('input[data-compose-start-name]') as HTMLInputElement | null)?.placeholder ?? null;
 
-async function openOn(machine: 'here' | typeof LAPTOP) {
+async function openTo(machine: 'here' | typeof LAPTOP, request: object = {}, current: { id: string; root: string } | null = null) {
   host = document.createElement('div');
   host.className = 'pn-inbox';
   document.body.appendChild(host);
   act(() => {
     root = createRoot(host!);
-    root.render(<ComposeDialog request={{}} phone={false} current={null} lastSent={null} home="/Users/me" launchTip={null} onSent={() => {}} onSaved={() => {}} onDeleted={() => {}} onClose={() => {}} />);
+    root.render(<ComposeDialog request={request} phone={false} current={current as never} lastSent={null} home="/Users/me" launchTip={null} onSent={() => {}} onSaved={() => {}} onDeleted={() => {}} onClose={() => {}} />);
   });
   await until(() => !!find('[data-compose-to]:not([data-loading])'), 'To');
   click('button[data-compose-to]');
   await until(() => !!find(`[data-compose-switch="${LAPTOP}"]`), 'the machine switch');
   click(`[data-compose-switch="${machine}"]`);
-  await until(() => !!find('[data-compose-start="claude-code"]'), 'the start row');
-  click('[data-compose-start="claude-code"]');
-  await until(() => !!find(BUTTON), 'the Starts in button');
+  await until(() => !!find(CLOUD), 'the cloud row');
 }
 
 async function sendIt() {
@@ -113,16 +117,16 @@ async function sendIt() {
 
 for (const machine of ['here', LAPTOP] as const) {
   test.skipIf(!hasDom)(`the first time, on ${machine === 'here' ? 'this computer' : 'a linked one'}: set up there, then sent through that pairing`, async () => {
-    await openOn(machine);
-    click(BUTTON);
-    click('[data-compose-starts-in-value="claude-cloud"]');
+    await openTo(machine);
+    click(CLOUD);
     await until(() => !!find('[data-cloud-copy-block="script"]'), 'the steps');
     const prefix = machine === 'here' ? '/api/inbox' : `/api/inbox/m/${LAPTOP}`;
     expect(posts.filter((p) => p.path.includes('cloud-agents')).map((p) => [p.path, p.body.preset])).toEqual([[`${prefix}/cloud-agents`, 'claude-environment']]);
     click('[data-claude-cloud-done]');
     expect(find('[data-dialog="claude-cloud-setup"]')).toBeNull();
     expect(document.body.innerHTML).not.toContain(SECRET);
-    expect(find(BUTTON)!.dataset.composeStartsIn).toBe('claude-cloud');
+    expect(toWords()).toBe('New Claude Code (Cloud) session');
+    expect(find(BUTTON)).toBeNull();
     const sent = await sendIt();
     expect(sent.path).toBe(`${prefix}/messages`);
     expect(sent.body.to.launch).toMatchObject({ agent: 'claude-code', start_in: 'claude-cloud', pairing: PAIRING });
@@ -130,21 +134,49 @@ for (const machine of ['here', LAPTOP] as const) {
   });
 }
 
-test.skipIf(!hasDom)('Cancel leaves the start as it was; once paired, choosing it opens no setup', async () => {
-  await openOn('here');
-  click(BUTTON);
-  click('[data-compose-starts-in-value="claude-cloud"]');
+test.skipIf(!hasDom)('Cancel leaves To as it was, and the row opens the setup again; once Done it does not', async () => {
+  await openTo('here');
+  click('[data-compose-start="claude-code"]');
+  const pick = () => (click('button[data-compose-to]'), click(CLOUD));
+  pick();
   await until(() => !!find('[data-cloud-copy-block="script"]'), 'the steps');
   click('[data-claude-cloud-cancel]');
-  expect(find(BUTTON)!.dataset.composeStartsIn).toBe('inbox');
+  expect(toWords()).toBe('New Claude Code session');
   act(() => root!.unmount());
   host!.remove();
-  pairings = [{ session: PAIRING, name: 'Claude cloud', connected: true }];
-  await openOn('here');
-  click(BUTTON);
-  click('[data-compose-starts-in-value="claude-cloud"]');
+  // The computer lists the pairing the first press made, though nobody pasted it anywhere.
+  pairings = [{ session: PAIRING, name: 'Claude Code (Cloud)', connected: false }];
+  await openTo('here');
+  click(CLOUD);
+  await until(() => !!find('[data-cloud-copy-block="script"]'), 'the steps again');
+  click('[data-claude-cloud-done]');
+  pick();
   expect(find('[data-dialog="claude-cloud-setup"]')).toBeNull();
   expect((await sendIt()).body.to.launch.pairing).toBe(PAIRING);
+});
+
+test.skipIf(!hasDom)('Starts in has no Claude cloud, and is gone while the cloud is in To', async () => {
+  pairings = [{ session: PAIRING, name: 'Claude Code (Cloud)', connected: true }];
+  places = [{ id: 'orca', agents: ['claude-code'], here: true }];
+  await openTo('here');
+  click('[data-compose-start="claude-code"]');
+  await until(() => !!find(BUTTON), 'Starts in');
+  click(BUTTON);
+  expect([...document.querySelectorAll<HTMLElement>('[data-compose-starts-in-value]')].map((el) => el.dataset.composeStartsInValue)).toEqual(['inbox', 'orca']);
+  click('[data-compose-starts-in-value="orca"]');
+  click('button[data-compose-to]');
+  click(CLOUD);
+  expect(find(BUTTON)).toBeNull();
+  click('button[data-compose-to]');
+  click('[data-compose-start="claude-code"]');
+  expect(find(BUTTON)!.dataset.composeStartsIn).toBe('orca');
+});
+
+test.skipIf(!hasDom)('Add agent opens on the cloud when that was started last', async () => {
+  pairings = [{ session: PAIRING, name: 'Claude Code (Cloud)', connected: true }];
+  await openTo('here', { launch: { agent: 'claude-cloud' } });
+  expect(toWords()).toBe('New Claude Code (Cloud) session');
+  expect((await sendIt()).body.to.launch).toMatchObject({ agent: 'claude-code', start_in: 'claude-cloud', pairing: PAIRING });
 });
 
 test.skipIf(!hasDom)('a start taken back opens as it was: Claude Code, its project, Claude cloud and its pairing', async () => {
@@ -157,6 +189,6 @@ test.skipIf(!hasDom)('a start taken back opens as it was: Claude Code, its proje
     root = createRoot(host!);
     root.render(<ComposeDialog request={{ draft: draft as never }} phone={false} current={null} lastSent={null} home="/Users/me" launchTip={null} onSent={() => {}} onSaved={() => {}} onDeleted={() => {}} onClose={() => {}} />);
   });
-  await until(() => find(BUTTON)?.dataset.composeStartsIn === 'claude-cloud', 'Claude cloud');
+  await until(() => !!toWords()?.startsWith('New Claude Code (Cloud)'), 'the cloud in To');
   expect((await sendIt()).body.to.launch).toMatchObject({ agent: 'claude-code', project_id: 'prj_hb', start_in: 'claude-cloud', pairing: PAIRING });
 });

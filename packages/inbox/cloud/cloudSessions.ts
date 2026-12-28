@@ -1,5 +1,7 @@
 import type { InboxAgent, InboxAgentCloudSession, InboxMessageWire } from '@plannotator/core/inbox-types';
 import { inboxAgentsNow } from '../agentsList';
+import { CLAUDE_CLOUD } from '../compose/claudeCloud';
+import { lastLaunchAgent } from '../compose/model';
 
 /** The host of an agent that is one cloud session under an environment pairing (inbox-cloud.ts `claude-environment`). */
 export const CLOUD_SESSION_HOST = 'cloud-claude-session';
@@ -39,4 +41,19 @@ export function cloudSessionSlot(agent: InboxAgent | undefined, given: string | 
   const thread = agent.first_thread?.name.trim() || null;
   const name = given ?? (thread !== subject || !repo ? thread : null) ?? (repo ? null : (agent.label?.trim() ?? null));
   return name || repo ? { name, repo } : null;
+}
+
+/**
+ * What the person started last from New message, for "+" on a project row and Add agent: an agent's host, or
+ * `claude-cloud` for a Claude cloud session. A message to a session begun on claude.ai started nothing.
+ */
+export function lastStartedAgent(rows: Parameters<typeof lastLaunchAgent>[0] & readonly { addressee?: { host: string; session?: string } | null }[]): string | null {
+  const agents = new Map((inboxAgentsNow() ?? []).flatMap((group) => group.agents).map((agent) => [agent.session, agent]));
+  return lastLaunchAgent(
+    rows.map((row) => {
+      if (row.addressee?.host !== CLOUD_SESSION_HOST) return row;
+      const agent = agents.get(row.addressee.session ?? '');
+      return agent?.cloud_session && agent.project?.name === agent.cloud_session.environment.name ? row : { created_at: row.created_at, run: null, addressee: { host: CLAUDE_CLOUD } };
+    }),
+  );
 }

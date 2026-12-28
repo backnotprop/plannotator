@@ -1,6 +1,6 @@
 import { useEffect, useLayoutEffect, useRef, useState, type KeyboardEvent as ReactKeyboardEvent } from 'react';
-import type { InboxDraftStartPlace, InboxStartPlace } from '@plannotator/core/inbox-types';
-import { ClaudeIcon, OrcaIcon, T3Icon } from '@plannotator/ui/components/icons/AgentIcons';
+import type { InboxDraftStartPlace, InboxStartIn, InboxStartPlace } from '@plannotator/core/inbox-types';
+import { OrcaIcon, T3Icon } from '@plannotator/ui/components/icons/AgentIcons';
 import { AppIcon } from '@plannotator/ui/components/icons/AppIcon';
 import { BoatPlaceMark } from '@plannotator/ui/components/inbox-thread/placeMarks';
 import { isImeCompositionKey } from '@plannotator/ui/utils/commentSubmitKey';
@@ -8,9 +8,8 @@ import { Icon } from '../icons';
 import { inboxOwnStartName, isInboxStartInOwn } from '@plannotator/core/inbox-types';
 import { LetterMark } from '../letterMarks';
 import { startInButtonName, startInName, startInNothing, startInRuntime, type StartInRow } from './startIn';
-import { CLAUDE_CLOUD, type ClaudeCloudPairing, type ComposeStartIn } from './claudeCloud';
 import type { StartPlacesRead } from './startPlaces';
-import { PlaceFirstLevel, PlaceList, PlaceRow } from './StartsInPlaces';
+import { PlaceFirstLevel, PlaceList } from './StartsInPlaces';
 
 /** What the menu's right column needs of the runtime's own places (useStartsIn.tsx). */
 export interface StartsInPlaces {
@@ -27,19 +26,18 @@ export interface StartsInPlaces {
  * A runtime's own logo (Orca's, Rex's, T3 Code's, boat's); a start command from config.json has a letter tile of its name; the
  * background has none: its name alone, its slot empty.
  */
-export function StartInLogo({ id }: { id: ComposeStartIn }) {
+export function StartInLogo({ id }: { id: InboxStartIn }) {
   if (isInboxStartInOwn(id)) return <LetterMark name={inboxOwnStartName(id)} seed={inboxOwnStartName(id)} size={16} solid className="ib-cp-sinlogo" />;
   if (id === 't3') return <T3Icon className="ib-cp-sinlogo" />;
   if (id === 'orca') return <OrcaIcon className="ib-cp-sinlogo" />;
   if (id === 'rex') return <AppIcon id="rex" className="ib-cp-sinlogo" />;
-  if (id === CLAUDE_CLOUD) return <ClaudeIcon className="ib-cp-sinlogo" />;
   // boat's own mark, as on an agent that runs there.
   if (id === 'boat') return <span className="ib-cp-sinlogo ib-cp-sinboat"><BoatPlaceMark /></span>;
   return null;
 }
 
 /** Beside Send: "Starts in <runtime>" ("Starts in the background", quiet), and the place picked in it, opening the menu. */
-export function StartsInButton({ id, place, open, className, onToggle }: { id: ComposeStartIn; place?: string | null; open: boolean; className: string; onToggle: () => void }) {
+export function StartsInButton({ id, place, open, className, onToggle }: { id: InboxStartIn; place?: string | null; open: boolean; className: string; onToggle: () => void }) {
   return (
     <button type="button" className={`${className} ib-cp-sinbtn`} aria-haspopup="menu" aria-expanded={open} aria-label={startInButtonName(id, place)} data-compose-starts-in={id} onClick={onToggle}>
       {id === 'inbox' ? (
@@ -78,22 +76,17 @@ export function StartsInMenu({
   chosen,
   place,
   places,
-  cloud,
-  machineName,
   phone,
   onPick,
   onClose,
 }: {
   rows: StartInRow[];
-  chosen: ComposeStartIn;
+  chosen: InboxStartIn;
   place: { cap: string; name: string; sub: string } | null;
   /** The runtime's own places (StartsInPlaces.tsx): the pick, whether its list is offered, and the list once opened (`read`). */
   places: StartsInPlaces;
-  /** Claude cloud is chosen: its pairings, and the one this message starts through. */
-  cloud: { pairings: readonly ClaudeCloudPairing[]; pairing: ClaudeCloudPairing; onPick: (session: string) => void; onSetUpAgain: () => void } | null;
-  machineName: string | null;
   phone: boolean;
-  onPick: (id: ComposeStartIn) => void;
+  onPick: (id: InboxStartIn) => void;
   onClose: () => void;
 }) {
   const ref = useRef<HTMLDivElement>(null);
@@ -202,20 +195,10 @@ export function StartsInMenu({
               <PlaceFirstLevel id={runtime} place={place} picked={places.picked} canChoose={places.canChoose} onDefault={() => (places.pick(null), back())} onKeep={back} onChoose={places.choose} />
             )
           ) : (
-            <>
-              {cloud && cloud.pairings.length > 1 && cloud.pairings.map((p) => <PlaceRow key={p.session} name={p.name} on={p === cloud.pairing} onPick={() => (cloud.onPick(p.session), back())} data={{ 'data-claude-cloud-pairing': p.session }} />)}
-              <div className="ib-cp-opt ib-cp-fnotice" role="menuitem" aria-disabled="true">
-                <Icon name="info" size={15} />
-                <span className="ib-cp-op">{startInNothing(chosen, machineName)}</span>
-              </div>
-              {cloud && !cloud.pairing.connected && !phone && (
-                <button type="button" role="menuitem" className="ib-cp-opt ib-cp-lchopt ib-cp-sinopt" onClick={cloud.onSetUpAgain} data-claude-cloud-again="">
-                  <span className="ib-cp-op">
-                    <span className="ib-cp-lchprov">No session has reached you yet.</span> Set it up again
-                  </span>
-                </button>
-              )}
-            </>
+            <div className="ib-cp-opt ib-cp-fnotice" role="menuitem" aria-disabled="true">
+              <Icon name="info" size={15} />
+              <span className="ib-cp-op">{startInNothing(chosen)}</span>
+            </div>
           )}
         </div>
       </div>

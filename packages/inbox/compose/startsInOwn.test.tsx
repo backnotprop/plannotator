@@ -47,7 +47,7 @@ test.skipIf(!hasDom)('an entry is offered only when config.json has one, by its 
   expect(startInOffered(boxd, 'codex')).toBe(true);
   expect(startInUsable(none, 'claude-code', 'own:boxd')).toBe(false);
   const picked: string[] = [];
-  mount(<StartsInMenu rows={startInRows(boxd, 'claude-code', null)} chosen="own:boxd" place={null} places={places} cloud={null} machineName={null} phone={false} onPick={(id) => picked.push(id)} onClose={() => {}} />);
+  mount(<StartsInMenu rows={startInRows(boxd, 'claude-code', null)} chosen="own:boxd" place={null} places={places} phone={false} onPick={(id) => picked.push(id)} onClose={() => {}} />);
   const rows = [...document.querySelectorAll<HTMLButtonElement>('[data-compose-starts-in-value]')];
   expect(rows.map((row) => row.querySelector('.ib-cp-lchname > span')?.textContent)).toEqual(['In the background', 'boxd']);
   const own = rows[1]!;

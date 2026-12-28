@@ -1,4 +1,4 @@
-/* Claude cloud's setup sheet (ClaudeCloudSetup.tsx) and its rows in "Starts in" (StartsIn.tsx). */
+/* Claude cloud's setup sheet (ClaudeCloudSetup.tsx). */
 .ib-ccs-own { display: contents; }
 .pn-inbox dialog.ib-dlg.ib-ccs, dialog.ib-dlg.ib-ccs { width: min(560px, calc(100vw - 32px)); overflow-y: auto; }
 .ib-ccs p { margin: 0; }
