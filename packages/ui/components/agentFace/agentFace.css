@@ -25,6 +25,7 @@
 :root.light .am-art-l { display: block; }
 :root.light .am-art-d { display: none; }
 /* An uploaded moving picture in layers (movingSvg.ts), each layer's picture half a tile more on every side. */
+.am-ownart { position: relative; }
 .am-lays { position: absolute; inset: 0; overflow: hidden; }
 .am-lay { position: absolute; inset: 0; display: block; }
 .am-lay > img { position: absolute; left: -50%; top: -50%; width: 200%; height: 200%; max-width: none; }

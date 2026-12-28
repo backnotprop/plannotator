@@ -862,7 +862,7 @@ function syncOwnArt(icon: Icon): void {
 const laid = new WeakMap<HTMLImageElement, () => void>();
 /** A moving SVG goes on in layers the compositor moves (movingSvg.ts), from where it is; any other plays as it is. */
 async function layOwnArt(icon: Icon, face: AgentFace, img: HTMLImageElement): Promise<void> {
-  if (agentMotionStill() || laid.has(img) || img.dataset.whole !== undefined) return;
+  if (agentMotionStill() || icon.off || laid.has(img) || img.dataset.whole !== undefined) return;
   const since = performance.now();
   img.dataset.whole = '';
   const moves: Animation[] = [];
@@ -871,11 +871,11 @@ async function layOwnArt(icon: Icon, face: AgentFace, img: HTMLImageElement): Pr
   img.after(layers.el);
   layers.start();
   for (const move of moves) move.currentTime = performance.now() - since;
-  img.hidden = true;
+  img.style.display = 'none';
   laid.set(img, () => {
     for (const move of moves) move.cancel();
     layers.el.remove();
-    img.hidden = false;
+    img.style.display = '';
     delete img.dataset.whole;
     laid.delete(img);
   });
