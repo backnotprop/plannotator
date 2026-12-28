@@ -9932,9 +9932,8 @@ dialog.ib-dlg.ib-lo.ib-rl { width: min(720px, calc(100vw - 32px)); }
 .ib-rl-sb > .ib-rl-bar > :nth-child(2) { margin-left: auto; }
 .ib-rl-sb > .ib-rl-bar > :nth-child(n + 2) { opacity: 0.55; }
 .ib-rl-sb > .ib-rl-brand { height: 36px; margin-bottom: 4px; gap: 5px; font-size: var(--ib-fs-15, 15px); font-weight: 650; letter-spacing: -0.01em; }
-.ib-rl-brand > span { color: var(--muted-foreground); font-weight: 500; }
+.ib-rl-brand > span { margin-right: auto; color: var(--muted-foreground); font-weight: 500; }
 .ib-rl-brand > svg { flex: none; margin-left: 9px; }
-.ib-rl-brand > span + svg { margin-left: auto; }
 .ib-rl-sb > .ib-rl-nav { border-radius: 7px; background: var(--rl-sel); }
 .ib-rl-sb > .ib-rl-phead { margin-top: 14px; color: var(--muted-foreground); font-weight: 500; }
 .ib-rl-pn { overflow: hidden; text-overflow: ellipsis; }
