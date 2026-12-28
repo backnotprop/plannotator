@@ -684,7 +684,7 @@ describe('commands', () => {
       return { host, joined, end }
     }
 
-    test('feedback joins the turn once; an approval before it waits for the end and does not hold it up', async () => {
+    test('feedback joins the turn, and comes again whole when it ends; an approval before it waits for the end and does not hold it up', async () => {
       const { host, joined, end } = await working()
       const [first, second] = launches(host)
       decide(host, first!, { surface: 'annotate', decision: 'approved', message: 'Approved. One note.', noop: false })
@@ -692,18 +692,22 @@ describe('commands', () => {
       decide(host, second!, FEEDBACK)
       await host.tick()
       expect(joined).toHaveLength(1)
-      expect(joined[0]).toMatch(/^Plannotator: b\.md \(pn-\w+\) — Feedback · 1 comment\./)
+      expect(joined[0]).toMatch(/^Plannotator: the user has just reviewed b\.md .+\n\nPlannotator: b\.md \(pn-\w+\) — Feedback · 1 comment\.[^]+fix it$/)
       expect(host.submits).toEqual([])
+      // Quitting now must still say where the comments are saved.
+      const dir = launchDirOf(second!)
+      expect(host.files.has(`${dir}/settled/delivered`)).toBe(false)
 
       await end()
+      expect(host.files.has(`${dir}/settled/delivered`)).toBe(true)
       expect(joined).toHaveLength(1)
-      // The approval, then the check that Claude left none of the feedback undone.
+      // The approval, then the comments again, whole: Claude may have left what came mid-turn.
       expect(host.submits).toHaveLength(2)
       expect(host.submits[0]).toStartWith('Plannotator: a.md')
-      expect(host.submits[1]).toContain('feedback on b.md (pn-')
+      expect(host.submits[1]).toMatch(/while you were working[^]+Feedback · 1 comment\.[^]+fix it$/)
     })
 
-    test('feedback whose turn ended before Claude read it ran as its own turn, so nothing is checked after', async () => {
+    test('feedback whose turn ended before Claude read it ran as its own turn, so it does not come again', async () => {
       const { host, end } = await working()
       host.submitIntoTurn = () => end()
       decide(host, launches(host)[0]!, FEEDBACK)

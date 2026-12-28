@@ -107,9 +107,18 @@ export function takesFeedbackMidTurn(model: string | null): boolean {
   return /\bopus\b/i.test(model ?? '')
 }
 
-/** After the turn feedback joined: nothing else would bring back what Claude left of it. */
-export function feedbackCheckText(reviews: readonly string[]): string {
-  return `Plannotator: the user sent you feedback on ${reviews.join(' and ')} while you were working. If any of it is still open, do it now. If it is all done, say so in one short line and change nothing.`
+/** Feedback as it joins a running turn: says whose it is, as Claude Code's own frame there names only the plugin. */
+export function feedbackMidTurnText(review: string, text: string): string {
+  return `Plannotator: the user has just reviewed ${review} in their browser and sent you the feedback below. Work it in as you go on.\n\n${text}`
+}
+
+/**
+ * The same feedback, whole, once the turn it joined ends: Claude may have left it, and a message that only pointed back
+ * at it was waved off (Haiku 5.5).
+ */
+export function feedbackAgainText(joined: readonly { review: string; text: string }[]): string {
+  const reviews = joined.map((one) => one.review).join(' and ')
+  return `Plannotator: the user sent you the feedback below on ${reviews} while you were working. Do now whatever of it is not done yet. If all of it is done, say so in one short line and change nothing.\n\n${joined.map((one) => one.text).join('\n\n')}`
 }
 
 export type Delivery =

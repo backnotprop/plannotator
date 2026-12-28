@@ -9,7 +9,7 @@
 
 import { AutoReload } from './auto-reload'
 import { BRIDGE_HOST, BRIDGE_MODES, bridgeBaseUrl, createBridge, type BridgeEnd, type BridgeHandle } from './bridge'
-import { deliveryFor, feedbackCheckText, goesInAtOnce, legacyResult, parseHostResult, takesFeedbackMidTurn, type HostResultRecord, type SessionKind } from './delivery'
+import { deliveryFor, feedbackAgainText, feedbackMidTurnText, goesInAtOnce, legacyResult, parseHostResult, takesFeedbackMidTurn, type HostResultRecord, type SessionKind } from './delivery'
 import { isEarlyRunRefusal } from './early-run'
 import { PromptDropped, type Host, type HttpResult } from './host'
 import { inboxAgentProjectEnvValue, InboxLink, inboxSessionProjectEnvValue, sessionProjectFolder, type InboxAgentIdentity, type InboxLaunchReminder, type InboxOwnerAnswer } from './inbox'
@@ -395,8 +395,8 @@ export class PlannotatorMod {
   private timer: { cancel: () => void } | null = null
   private delivering: Promise<void> = Promise.resolve()
   private deliveringAtOnce: Promise<void> = Promise.resolve()
-  /** Feedback that joined a turn still running: checked once that turn ends. */
-  private joined: { turn: string; review: string }[] = []
+  /** Feedback that joined a turn still running: it comes again when that turn ends. */
+  private joined: { turn: string; review: string; text: string; cameAgain: (taken: boolean) => void }[] = []
   /** Decisions Claude Code dropped (`PromptDropped`), waiting for the next prompt, turn start or dispose to try again. */
   private inputWaiters: (() => void)[] = []
   private sequence = 0
@@ -1937,7 +1937,11 @@ export class PlannotatorMod {
     })
     // One by one, in the order they arrived; feedback never queues behind an approval that waits for idle.
     let delivered = true
+    let again: Promise<boolean> | null = null
+    const review = `${launch.subject} (${sessionIdOf(launch)})`
     const atOnce = goesInAtOnce(record)
+      ? { review, joined: (turn: string) => void (again = new Promise((cameAgain) => this.joined.push({ turn, review, text: delivery.text, cameAgain }))) }
+      : undefined
     const deliver = async (): Promise<void> => {
       if (delivery.action === 'log') {
         this.host.log(delivery.text)
@@ -1946,13 +1950,15 @@ export class PlannotatorMod {
       }
       if (delivery.overflow) await this.host.writeFile(delivery.overflow.path, delivery.overflow.text)
       this.host.toast(`${launch.subject} — feedback received`)
-      delivered = await this.submitDecision(launch.subject, delivery.text, atOnce ? { atOnce: `${launch.subject} (${sessionIdOf(launch)})` } : {})
+      delivered = await this.submitDecision(launch.subject, delivery.text, { atOnce })
     }
     const queue = atOnce ? 'deliveringAtOnce' : 'delivering'
     this[queue] = this[queue].then(deliver).catch(() => undefined)
     // `$.prompt.submit` resolves once Claude took it. An approval waits for
     // idle: a long turn means a long wait, which this process may not survive (quit, crash).
     await this[queue]
+    // Feedback that joined a turn is delivered once it came again: a quit before that still says where it is saved.
+    if (again) delivered = await again
     // Ended while a dropped decision waited for input: the claim stays undelivered, and a restore reports it.
     if (!delivered) return
     await this.markDelivered(launch.dir)
@@ -1970,18 +1976,18 @@ export class PlannotatorMod {
    * next prompt or turn start, so it goes in at the idle after the person's
    * input. False: the instance was disposed while it waited, nothing went in.
    * `quiet`: a failure is not logged (the classic-plan retry never logged one).
-   * `atOnce` (the review's name): into the running turn, unless it is this session's own Ask question or another
+   * `atOnce`: into the running turn, unless it is this session's own Ask question or another
    * plugin's, or the model is not one that acts on it there.
    */
-  private async submitDecision(subject: string, text: string, options: { quiet?: boolean; atOnce?: string } = {}): Promise<boolean> {
+  private async submitDecision(subject: string, text: string, options: { quiet?: boolean; atOnce?: { review: string; joined: (turn: string) => void } } = {}): Promise<boolean> {
     for (;;) {
       try {
         const joins = options.atOnce !== undefined && (await this.joinsTurn())
         const turn = this.steerableTurn()
         if (joins && (!this.turns.busy || turn !== null)) {
-          await this.host.submitIntoTurn!(text)
+          await this.host.submitIntoTurn!(turn !== null ? feedbackMidTurnText(options.atOnce!.review, text) : text)
           // Another turn runs, or none: it ended first, and the feedback is a turn of its own.
-          if (turn !== null && this.turns.runningTurn === turn) this.joined.push({ turn, review: options.atOnce! })
+          if (turn !== null && this.turns.runningTurn === turn) options.atOnce!.joined(turn)
         } else await this.host.submit(text)
         return true
       } catch (error) {
@@ -2002,12 +2008,12 @@ export class PlannotatorMod {
     return takesFeedbackMidTurn((await this.session.model?.().catch(() => null)) ?? null)
   }
 
-  /** The turn feedback joined ended: one short turn has Claude do what it left of it. */
-  private checkJoined(turnId: string): void {
-    const reviews = this.joined.filter((one) => one.turn === turnId).map((one) => one.review)
+  /** The turn feedback joined ended: it comes again, whole, for whatever Claude left of it. */
+  private sendJoinedAgain(turnId: string): void {
+    const joined = this.joined.filter((one) => one.turn === turnId)
     this.joined = this.joined.filter((one) => one.turn !== turnId)
-    if (reviews.length === 0 || this.disposed) return
-    this.delivering = this.delivering.then(() => this.submitDecision('feedback check', feedbackCheckText(reviews), { quiet: true })).then(() => undefined, () => undefined)
+    if (joined.length === 0 || this.disposed) return
+    this.delivering = this.delivering.then(() => this.submitDecision('feedback', feedbackAgainText(joined))).then((taken) => joined.forEach((one) => one.cameAgain(taken)), () => undefined)
   }
 
   /** Input moved (a prompt entered, a turn started) or the instance ended: dropped decisions try again. */
@@ -2162,7 +2168,7 @@ export class PlannotatorMod {
     const byPerson = aborted && !this.turns.abortedByMod(turnId)
     this.turns.onTurnComplete(turnId, answer, aborted)
     this.prompts.ended()
-    this.checkJoined(turnId)
+    this.sendJoinedAgain(turnId)
     this.inbox?.onMainTurnComplete(turnId)
     if (!aborted) this.inbox?.turnWords(answer)
     this.pushBridgeStatus()
