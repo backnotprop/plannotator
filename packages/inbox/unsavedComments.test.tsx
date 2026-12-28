@@ -314,7 +314,7 @@ test.skipIf(!hasDom)("a message's comment held for a linked computer still waits
   const saving = saveMessageComment(THREAD, { id: THREAD, created_at: FILE.sent_at }, { id: 'ann_held', text: 'Why?', type: 'COMMENT' } as never);
   await settle();
   await saves[0]!.answer('held');
-  expect((await saving)?.kept).toBe(true);
+  expect((await saving)?.kept?.id).toBe('ann_held');
   expect(unsavedOf(THREAD).map((one) => one.unsaved)).toEqual(['held']);
 });
 
