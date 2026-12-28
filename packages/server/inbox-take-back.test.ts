@@ -7,6 +7,7 @@ import { composeInboxSkillsBlock } from "@plannotator/core/inbox-skills-compose"
 import { inboxStillOpenRevise } from "@plannotator/core/inbox-questions";
 import { PULL_DETAILS_START, PULL_THREAD_STEP, type InboxDraft, type InboxMessage, type InboxPull, type InboxReplyDraft } from "@plannotator/core/inbox-types";
 import { INBOX_MESSAGE_SKILL_AUDIENCE, INBOX_REPLY_SKILL_AUDIENCE, splitInboxSkillsBlock } from "@plannotator/core/skill-reference-block";
+import { inboxThreadMentionWords } from "@plannotator/core/inbox-thread-mention";
 import { InboxAgentConnection, InboxWake } from "@plannotator/shared/inbox/agent-link";
 import { INBOX_WAKES_META_KEY } from "@plannotator/shared/inbox/connection";
 import { startInboxServer, type InboxServer } from "./inbox";
@@ -144,6 +145,17 @@ describe("take back", () => {
     const taken = await w.takeBack(started.id);
     expect(taken.status).toBe(200);
     expect(taken.compose).toMatchObject({ body: "Rename the ledger.", to: { host: "pi", session: "ses-a" } });
+  }, 30_000);
+
+  test("a New message taken back mentions its thread again, at the place its words have", async () => {
+    const w = await world();
+    const asked = await w.ask("ses-a", "Ready.");
+    const project = w.server.store.listProjects()[0]!;
+    const mention = { thread_id: asked.thread_id, title: "Ready.", label: "Ready.", at: 5 };
+    const body = inboxThreadMentionWords("Read Ready. first", [mention]);
+    const started = w.server.store.startPersonThread({ project_id: project.id, body, to: { host: "pi", session: "ses-a" }, idempotency_key: "k1" }).message;
+    const taken = await w.takeBack(started.id);
+    expect(taken.compose).toMatchObject({ body: "Read Ready. first", mentions: [mention] });
   }, 30_000);
 
   test("a reply that answers no open question comes back as the person's words alone; sent again, the agent reads the still-open line once", async () => {
