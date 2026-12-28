@@ -141,7 +141,7 @@ test.beforeAll(async ({ browser }: { browser: Browser }) => {
   // Its own thread (pi's next relay message replies in the one above): no badge, no thread name, no question.
   const news = await opencode.send({ project_path: relay, subject: 'Release notes are up', body: DEMO_MESSAGES.news });
   // Its own thread too, unnamed, its one message a question: the row's title is that message, so it has no preview.
-  const lone = await opencode.send({ project_path: docs, subject: 'Pick the cache store', body: [':::question', 'Which store backs the page cache?', '', '- [ ] Redis', '- [ ] In memory', ':::'].join('\n') });
+  const lone = await opencode.send({ project_path: docs, subject: 'Which store backs the page cache?', body: [':::question', 'Which store backs the page cache?', '', '- [ ] Redis', '- [ ] In memory', ':::'].join('\n') });
   const long = await opencode.send({
     project_path: northwind,
     subject: "Approve the ledger reconciliation plan before Friday's cutover and the audit",

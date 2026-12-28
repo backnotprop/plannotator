@@ -6,6 +6,7 @@
  */
 import { useState } from 'react';
 import { inboxLaterLine, type InboxLaterRow } from '@plannotator/core/inbox-later';
+import { withoutInboxThreadMentions } from '@plannotator/core/inbox-thread-mention';
 import { laterAct, useLaterRows, type LaterOp } from '../data/later';
 import { Icon } from '../icons';
 import { openComposer } from './openComposer';
@@ -51,7 +52,7 @@ export function LaterLine({ row, words = true }: { row: InboxLaterRow; words?: b
       }}
     >
       <Icon name={row.state === 'failed' ? 'warn' : 'clock'} size={13} />
-      {words && <span className="ib-later-words" dir="auto">{row.words.trim() || (row.files.length > 0 ? `${row.files.length} file${row.files.length === 1 ? '' : 's'}` : '')}</span>}
+      {words && <span className="ib-later-words" dir="auto">{withoutInboxThreadMentions(row.words).trim() || (row.files.length > 0 ? `${row.files.length} file${row.files.length === 1 ? '' : 's'}` : '')}</span>}
       <span className="ib-later-when">{error ?? inboxLaterLine(row)}</span>
       {row.state !== 'sent' && row.state !== 'sending' && (
         <span className="ib-later-acts" data-lasting={lasting ? '' : undefined}>

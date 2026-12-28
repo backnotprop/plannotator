@@ -283,8 +283,47 @@ describe("install.sh", () => {
     expect(hookSetupIndex).toBeGreaterThan(0);
     expect(enableConfigIndex).toBeGreaterThan(hookSetupIndex);
     expect(script).toContain('codex_hook_configured=1');
-    expect(script).toContain('if [ "$codex_hook_configured" -eq 1 ]; then');
+    expect(script).toContain('if [ "$codex_hook_configured" -eq 1 ] ||');
     expect(script).toContain("Leaving Codex hook support unchanged");
+  });
+
+  test("a Codex config stays loadable and keeps the person's own lines", () => {
+    // Codex refuses to start on a repeated key or table, and on `hooks = true` in a [[hooks.*]] table.
+    const start = script.indexOf("enable_codex_hooks_config() {");
+    const fn = script.slice(start, script.indexOf("\n    }\n", start) + 7);
+    const dir = mkdtempSync(join(tmpdir(), "plannotator-codex-config-"));
+    const ownHooks = '[features]\nhooks = true\n\n[[hooks.Stop]]\nhooks = [{ type = "command", command = "say hi" }]\n';
+    const instructions = 'developer_instructions = """\n[features]\ncodex_hooks = false\n"""\n\n[features]\nhooks = true\n';
+    const cases: [before: string, after: string][] = [
+      ["[features]\nhooks = true\ncodex_hooks = true\njs_repl = false\n\n[tui]\nx = 1\n", "[features]\nhooks = true\njs_repl = false\n\n[tui]\nx = 1\n"],
+      ["[features]\ncodex_hooks = true\nhooks = true\njs_repl = false\n\n[tui]\nx = 1\n", "[features]\nhooks = true\njs_repl = false\n\n[tui]\nx = 1\n"],
+      ["[features]\n\"hooks\" = false\n", "[features]\nhooks = true\n"],
+      ["[features] # mine\nhooks = true # on\n", "[features] # mine\nhooks = true # on\n"],
+      ["features.codex_hooks = false\nmodel = \"x\"\n", "features.hooks = true\nmodel = \"x\"\n"],
+      ["model = \"x\"\n", "model = \"x\"\n\n[features]\nhooks = true\n"],
+      [ownHooks, ownHooks],
+      [instructions, instructions],
+      // Written by earlier installers.
+      ["[features]\nhooks = true\nhooks = true\n", "[features]\nhooks = true\n"],
+      ["[features] # mine\nhooks = true\n\n[features]\nhooks = true\n", "[features] # mine\nhooks = true\n"],
+      ["features.js_repl = true\n\n[features]\nhooks = true\n\n[tui]\nx = 1\n", "features.js_repl = true\n\n[tui]\nx = 1\n"],
+      ["[features]\nhooks = true\n\n[[hooks.Stop]]\nhooks = true\n", "[features]\nhooks = true\n\n[[hooks.Stop]]\n"],
+    ];
+    try {
+      const config = join(dir, "config.toml");
+      for (const [before, after] of cases) {
+        writeFileSync(config, before);
+        for (let run = 0; run < 2; run++) {
+          const r = Bun.spawnSync(["bash", "-c", `${fn}\nenable_codex_hooks_config`], {
+            env: { PATH: "/usr/bin:/bin", TMPDIR: dir, CODEX_CONFIG: config },
+          });
+          expect(r.exitCode).toBe(0);
+          expect(readFileSync(config, "utf-8")).toBe(after);
+        }
+      }
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
   });
 
   test("does not treat a skills-only Codex home as configured", () => {

@@ -132,6 +132,8 @@ async function world(options: WorldOptions = {}) {
     feedbackUrl: "http://127.0.0.1:9/feedback",
     ...(options.board === undefined ? {} : { board: options.board }),
     agentEnvironment: createAgentEnvironmentFor({ platform: "linux", homeDir: fake.home, env: fake.env }),
+    // No agent runs in this world: a real one on this computer would hold a stopped session's restart back.
+    processListing: async () => "",
     updates: {
       fetchRelease: async () => ({ ok: true, release: { tag: "v0.28.12" } }),
       fetchReleasePage: async () => ({ ok: true, release: { tag: "v0.28.12" } }),

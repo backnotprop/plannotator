@@ -95,3 +95,17 @@ export function EndedNote({ ended, draft, onPick }: { ended: InboxDraftTo; draft
     </div>
   );
 }
+
+/** The draft changed in another window: keep what is written here, or take the other. */
+export function DraftConflict({ onMine, onOther }: { onMine: () => void; onOther: () => void }) {
+  return (
+    <span className="ib-cp-conflict">
+      <button type="button" className="ib-lnk" onClick={onMine}>
+        Keep mine
+      </button>
+      <button type="button" className="ib-lnk" onClick={onOther}>
+        Use the other
+      </button>
+    </span>
+  );
+}

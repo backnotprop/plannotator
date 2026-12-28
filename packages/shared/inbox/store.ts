@@ -205,7 +205,6 @@ import {
   INBOX_LIVE_URL_MAX,
   INBOX_MESSAGE_COMMENT_QUOTE_MAX,
   isInboxId,
-  INBOX_MESSAGE_COMMENT_TEXT_MAX,
   isInboxAnnotationId,
   isInboxAnnotationVersion,
   isInboxAnnotatableKind,
@@ -1195,6 +1194,13 @@ const QUIET_JSON = JSON.stringify(QUIET_QUESTIONS);
 function toggle(set: Set<string>, id: string, on: boolean): void {
   if (on) set.add(id);
   else set.delete(id);
+}
+
+/** Whether a thread's title is this question, whole or cut with "…" (a message sent with no subject takes its first question's). */
+function titleAsks(title: string | null, prompt: string): boolean {
+  const bare = (text: string) => text.replace(/^#+\s*/, "").replace(/[*_`]/g, "").replace(/\s+/g, " ").trim().replace(/[\s?.!:…]+$/, "").toLowerCase();
+  const said = bare(title ?? "");
+  return title?.trim().endsWith("…") ? bare(prompt).startsWith(said) : bare(prompt) === said;
 }
 
 /** A question's message id: its record id is `<message id>/<key>`. */
@@ -5072,7 +5078,7 @@ export class InboxStore {
       // the window draws that session, not the script, once it took the thread over (packages/inbox/scriptAuthor.ts).
       ...(participants.length > 1 || (participants.length === 1 && inboxScriptAuthor(root.author)) ? { participants } : {}),
       // With one agent too when its name is not its host's ("Oh My Pi" on a `pi` session): the held line names it so.
-      ...(lastAgent?.author.kind === "agent" && (participants.length > 1 || inboxRuntimeNamed(lastAgent.author.host, lastAgent.author.name)) ? { last_agent: { host: lastAgent.author.host, ...(lastAgent.author.name ? { name: lastAgent.author.name } : {}) } } : {}),
+      ...(lastAgent?.author.kind === "agent" && (participants.length > 1 || inboxRuntimeNamed(lastAgent.author.host, lastAgent.author.name)) ? { last_agent: { host: lastAgent.author.host, ...(lastAgent.author.name ? { name: lastAgent.author.name } : {}), ...(lastAgent.author.session ? { session: lastAgent.author.session } : {}) } } : {}),
       // What the Stopped / Holds up badge holds (approval "inbox-row-badges"): the window's hover card.
       ...(waits.length > 0 ? { waits } : {}),
       ...(superMeta ? { super: null } : {}),
@@ -5189,7 +5195,8 @@ export class InboxStore {
   /**
    * The row's grey line (approval "inbox-row-latest-preview"): while an agent message is unread (after `unreadAfter`,
    * the look's seq), the newest of them; else the newest message, the Inbox's own notes read past (a 👍's, Mark
-   * read's, a Tidy's). None for an unnamed thread whose latest message is its first: its title is that message's.
+   * read's, a Tidy's). For an unnamed thread whose latest message is its first, whose title is that message's: only
+   * a question it asks that the title does not say.
    * Reads one message's words (kept per record) and, for an answer with no words, the thread's questions.
    */
   private latestPreview(root: InboxMessage, messages: readonly InboxMessage[], unreadAfter: number | null): ReturnType<typeof inboxRowPreviewParts> {
@@ -5198,7 +5205,8 @@ export class InboxStore {
       const message = messages[i]!;
       if (unreadAfter !== null ? message.author.kind === "agent" && (this.messageSeq.get(message.id) ?? 0) > unreadAfter : !isInboxNote(message)) latest = message;
     }
-    if (!latest || (latest === root && !root.thread_name?.trim())) return { latest_preview: null };
+    const titled = latest === root && !root.thread_name?.trim();
+    if (!latest || (titled && (!isAgentAuthor(latest.author) || isInboxPermissionSession(latest.author.session)))) return { latest_preview: null };
     if (isPersonAuthor(latest.author)) {
       const kept = this.previewLines.get(latest);
       if (kept) return kept.line;
@@ -5220,6 +5228,10 @@ export class InboxStore {
     // no wire copy of each (`questionsOf`) is made for every row of every rebuild.
     const closed = this.closedByArchive(latest);
     const questions = this.questionRecords(latest.id).map((record) => ({ kind: record.kind, prompt: record.prompt, state: inboxQuestionState(record, closed), answer: null }));
+    if (titled) {
+      const asking = questions.find((q) => q.kind !== "action" && (q.state === "open" || q.state === "picked"));
+      if (!asking || titleAsks(this.threadSubject(root.id), asking.prompt)) return { latest_preview: null };
+    }
     const asks = questions.map((q) => q.state).join(",");
     const kept = this.previewLines.get(latest);
     if (kept && kept.asks === asks) return kept.line;
@@ -10557,8 +10569,8 @@ export class InboxStore {
     }
     const text = fields.text;
     const images = this.commentPictures(fields.images);
-    if (!(images && (text === undefined || text === "")) && (typeof text !== "string" || text.trim() === "" || text.length > INBOX_MESSAGE_COMMENT_TEXT_MAX)) {
-      throw new InboxError("validation_error", `annotation.text: the comment (1 to ${INBOX_MESSAGE_COMMENT_TEXT_MAX} characters).`, { field: "annotation.text" });
+    if (!(images && (text === undefined || text === "")) && (typeof text !== "string" || text.trim() === "")) {
+      throw new InboxError("validation_error", "annotation.text: the words of the comment.", { field: "annotation.text" });
     }
     const kept = guideCommentFields({ ...fields, images: undefined }, "general");
     if (this.closedByArchive(message)) throw new InboxError("thread_resolved", "This thread is resolved; reopen it to annotate.");
@@ -10623,16 +10635,14 @@ export class InboxStore {
     const deletion = fields.type === "DELETION";
     if (fields.type !== "COMMENT" && !deletion) throw new InboxError("validation_error", 'annotation.type: "COMMENT" (a comment on the words selected) or "DELETION" (remove them).', { field: "annotation.type" });
     const quote = fields.originalText;
-    if (typeof quote !== "string" || quote.trim() === "" || quote.length > INBOX_MESSAGE_COMMENT_QUOTE_MAX) {
-      throw new InboxError("validation_error", `annotation.originalText: the words selected (1 to ${INBOX_MESSAGE_COMMENT_QUOTE_MAX} characters).`, { field: "annotation.originalText" });
-    }
+    if (typeof quote !== "string" || quote.trim() === "") throw new InboxError("validation_error", "annotation.originalText: the words selected.", { field: "annotation.originalText" });
     // The comment itself: a quick label (👍) carries its label as its text, so every comment has words to send.
     // A deletion's words are the ones selected; it may carry none of its own.
     const text = fields.text;
     const noText = text === undefined || text === null || text === "";
     const pictured = Array.isArray(fields.images) && fields.images.length > 0;
-    if (!((deletion || pictured) && noText) && (typeof text !== "string" || text.trim() === "" || text.length > INBOX_MESSAGE_COMMENT_TEXT_MAX)) {
-      throw new InboxError("validation_error", `annotation.text: the comment (1 to ${INBOX_MESSAGE_COMMENT_TEXT_MAX} characters).`, { field: "annotation.text" });
+    if (!((deletion || pictured) && noText) && (typeof text !== "string" || text.trim() === "")) {
+      throw new InboxError("validation_error", "annotation.text: the words of the comment.", { field: "annotation.text" });
     }
     // A comment on an element of a live html block in the message (the owner's pick "A · In place", 2026-11-20): the
     // anchor names the block (its place, its source, its lines), and the element is the page's own anchor.
@@ -10647,6 +10657,7 @@ export class InboxStore {
     }
     // What the block's page supplied about the element is capped, as a running site's is.
     if (htmlBlockAnchor) {
+      if (quote.length > INBOX_MESSAGE_COMMENT_QUOTE_MAX) throw new InboxError("validation_error", `annotation.originalText: at most ${INBOX_MESSAGE_COMMENT_QUOTE_MAX} characters.`, { field: "annotation.originalText" });
       for (const key of ["elementContext", "htmlAnchor", "htmlAdditionalTargets"] as const) {
         if (fields[key] !== undefined && JSON.stringify(fields[key]).length > INBOX_LIVE_ELEMENT_MAX) {
           throw new InboxError("validation_error", `annotation.${key}: at most ${INBOX_LIVE_ELEMENT_MAX} characters as JSON.`, { field: `annotation.${key}` });
@@ -10731,8 +10742,8 @@ export class InboxStore {
     const text = fields.text;
     // A picture of the page alone (the browser panel's picture button) is a comment too.
     const pictureOnly = Array.isArray(fields.images) && fields.images.length > 0 && (text === undefined || text === "");
-    if (!pictureOnly && (typeof text !== "string" || text.trim() === "" || text.length > INBOX_MESSAGE_COMMENT_TEXT_MAX)) {
-      throw new InboxError("validation_error", `annotation.text: the comment (1 to ${INBOX_MESSAGE_COMMENT_TEXT_MAX} characters).`, { field: "annotation.text" });
+    if (!pictureOnly && (typeof text !== "string" || text.trim() === "")) {
+      throw new InboxError("validation_error", "annotation.text: the words of the comment.", { field: "annotation.text" });
     }
     // What the page itself supplies (the words or element text, the element's context and anchor) is
     // capped, since it rides into the agent's feedback: a page cannot fill a reply or the store.
@@ -10745,8 +10756,8 @@ export class InboxStore {
         throw new InboxError("validation_error", `annotation.${key}: at most ${INBOX_LIVE_ELEMENT_MAX} characters as JSON.`, { field: `annotation.${key}` });
       }
     }
-    if (JSON.stringify(fields).length > INBOX_LIVE_ANNOTATION_MAX) {
-      throw new InboxError("validation_error", `annotation: at most ${INBOX_LIVE_ANNOTATION_MAX} characters as JSON.`, { field: "annotation" });
+    if (JSON.stringify({ ...fields, text: undefined }).length > INBOX_LIVE_ANNOTATION_MAX) {
+      throw new InboxError("validation_error", `annotation: at most ${INBOX_LIVE_ANNOTATION_MAX} characters as JSON, its text aside.`, { field: "annotation" });
     }
     // The page: a path the site serves (`/settings?tab=billing`), never another origin's address.
     const page = fields.pageUrl;
