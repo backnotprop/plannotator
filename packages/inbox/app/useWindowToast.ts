@@ -195,10 +195,10 @@ export function createWindowToast(announce: (toast: ToastWords) => void) {
     if (quiet && which(quiet.toast)) keepQuiet(null);
     if (list.some(({ toast }) => which(toast))) set(list.filter(({ toast }) => !which(toast)));
   };
-  /** Whose Undo `Z` runs: the newest one not on its way, or with none drawn the one never drawn. */
+  /** Whose Undo `Z` runs: the newest one not on its way, or with none drawn the one never drawn. One by its button only (`noKey`) is not passed over. */
   const undoable = () => {
     const entry = list.findLast(({ place, busy }) => place === 'undo' && !busy) ?? quiet;
-    return entry?.toast.onUndo && live(entry) ? entry : undefined;
+    return entry?.toast.onUndo && !entry.toast.noKey && live(entry) ? entry : undefined;
   };
   /** The toast a button of `id` was pressed on, when it takes the press. */
   const pressable = (id: number) => {

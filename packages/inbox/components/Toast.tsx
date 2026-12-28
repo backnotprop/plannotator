@@ -59,12 +59,12 @@ const ICONS: Record<Exclude<InboxToastIcon, 'thumb'>, IconName> = { check: 'chec
  * What the window's live region says for a toast, as sentences, and how to undo it when it can be undone: "Archived.
  * “Release notes”. Press Z to undo." (`noKeys`: a phone, or a dialog that has the keys: "Undo is available.").
  */
-export function toastSpeech(toast: Pick<InboxToastModel, 'lead' | 'name' | 'detail' | 'onUndo' | 'speech'>, noKeys = false, singleKeys = shortcutPrefs().singleKeys): string {
+export function toastSpeech(toast: Pick<InboxToastModel, 'lead' | 'name' | 'detail' | 'onUndo' | 'noKey' | 'speech'>, noKeys = false, singleKeys = shortcutPrefs().singleKeys): string {
   const sentence = (text: string) => (/[.!?…”"]$/.test(text) ? text : `${text}.`);
   const said = toast.speech ? sentence(toast.speech) : [toast.lead, toast.name && `“${toast.name}”`, toast.detail].flatMap((part) => (part ? sentence(part) : [])).join(' ');
   if (!toast.onUndo) return said;
-  // With single keys off Z does nothing, so it is not offered; nor while a review on screen has Z (re-expand).
-  return `${said} ${noKeys || !singleKeys || liveReviewKeys() ? 'Undo is available.' : `Press ${hintText({ scope: inboxThreadShortcuts, action: 'undo' })} to undo.`}`;
+  // With single keys off Z does nothing, so it is not offered; nor for an Undo by its button only, nor while a review on screen has Z (re-expand).
+  return `${said} ${noKeys || toast.noKey || !singleKeys || liveReviewKeys() ? 'Undo is available.' : `Press ${hintText({ scope: inboxThreadShortcuts, action: 'undo' })} to undo.`}`;
 }
 
 /** An error's message at its first sentence: what happened, then the rest. A quoted name is never cut in two. */

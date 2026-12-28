@@ -144,6 +144,19 @@ test('what gives its own button to take it back lies with the Undos, and is on i
   expect(tops(toasts)).toEqual(['Link copied']);
 });
 
+test('`Z` leaves an Undo that is by its button only alone, and does not reach past it', () => {
+  const toasts = start();
+  const undone: string[] = [];
+  toasts.show({ icon: 'archive', lead: 'Archived', onUndo: () => void undone.push('archive') });
+  const id = toasts.show({ icon: 'check', lead: 'Closed 2', noKey: true, onUndo: () => void undone.push('close') }) as number;
+  expect(toasts.canUndo()).toBe(false);
+  toasts.undo();
+  expect(undone).toEqual([]);
+  toasts.undo(id);
+  toasts.undo();
+  expect(undone).toEqual(['close', 'archive']);
+});
+
 test('an Undo leaves when something newer is about the same thing', () => {
   const toasts = start();
   toasts.show({ icon: 'check', lead: 'Moved', name: 'a card', about: 'card a', onUndo: () => {} });

@@ -63,6 +63,7 @@ test('toastSpeech: the live region reads the lead and the detail as sentences, a
   const undo = () => {};
   expect(toastSpeech({ lead: 'Marked read', detail: 'Goes back to Archived', onUndo: undo })).toBe('Marked read. Goes back to Archived. Press Z to undo.');
   expect(toastSpeech({ lead: 'Archived', onUndo: undo }, true)).toBe('Archived. Undo is available.');
+  expect(toastSpeech({ lead: 'Closed 2', onUndo: undo, noKey: true })).toBe('Closed 2. Undo is available.');
   // A toast kept short for one line can say more to a screen reader.
   expect(toastSpeech({ lead: 'Sent to Pi', name: 'in ledger', speech: 'Sent to Pi in ledger. It takes it as its next turn.' })).toBe('Sent to Pi in ledger. It takes it as its next turn.');
 });
