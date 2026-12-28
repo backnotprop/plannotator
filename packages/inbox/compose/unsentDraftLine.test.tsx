@@ -26,6 +26,8 @@ const AT = '2026-12-28T09:45:00.000Z';
 const draft = (id: string, over: Partial<DraftView>): DraftView => ({ v: 1, id, created_at: AT, updated_at: AT, body: '', to: null, project: null, files: [], status: 'none', ...over });
 const NIGHTLY = draft('drf_01M4XZ7Q2V8D9C1X5RZ3N0AC01', { body: 'Check why the nightly export runs twice\n\nSince Friday.' });
 const NAMED = draft('drf_01M4XZ7Q2V8D9C1X5RZ3N0AC02', { body: 'Which ones run out in January?', thread_name: 'Harbor certificates' });
+/** No words, name or files: New message keeps none now, an older Plannotator could. */
+const BLANK = draft('drf_01M4XZ7Q2V8D9C1X5RZ3N0AC04', { to: { host: 'claude-code', session: 'ses_1', project_root: ROOT, project_name: 'harbor', started_at: AT }, status: 'live' });
 const OLDER = draft('drf_01M4XZ7Q2V8D9C1X5RZ3N0AC03', { body: 'Re-run the ledger export' });
 
 const SESSIONS = {
@@ -131,6 +133,13 @@ test.skipIf(!hasDom)('an empty New message names the latest unsent draft and ope
   expect(all).toBe(1);
   // Both in the tab order.
   expect([openLink().tabIndex, allLink()!.tabIndex]).toEqual([0, 0]);
+
+  // The latest one that says what it is about, though a newer one says nothing; the second link counts what its page lists.
+  await show([BLANK, NIGHTLY]);
+  expect(openLink().textContent).toBe('Check why the nightly export runs twice');
+  expect(allLink()!.textContent).toBe('Show both drafts');
+  await show([BLANK]);
+  expect(line()).toBeNull();
 
   // No draft, or none read yet: nothing.
   await show([]);

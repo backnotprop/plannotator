@@ -222,11 +222,12 @@ export function draftThreadName(state: ThreadNameState): string {
 }
 
 /**
- * What an unsent message is called, everywhere it is listed or offered: the thread name the person typed, else its
- * first words (the subject a Send would give it), else "New thread" (`untitled`: it has neither).
+ * What an unsent message is called, everywhere it is listed or offered: the thread name the person typed, else the
+ * subject a Send would give it (its first words, else its files), else "New thread" (`untitled`: nothing says what it
+ * is about).
  */
-export function draftTitle(draft: Pick<InboxDraft, 'body' | 'thread_name'>): { title: string; untitled: boolean } {
-  const title = draft.thread_name?.trim() || subjectPreview(draft.body);
+export function draftTitle(draft: Pick<InboxDraft, 'body' | 'thread_name'> & { files?: readonly { name: string }[] }): { title: string; untitled: boolean } {
+  const title = draft.thread_name?.trim() || derivePersonThreadSubject(draft.body, { files: draft.files?.map((file) => file.name) });
   return title ? { title, untitled: false } : { title: 'New thread', untitled: true };
 }
 

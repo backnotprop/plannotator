@@ -29,7 +29,8 @@ export interface UnsentDrafts {
 
 export function UnsentDraftLine({ drafts, except, onOpen, onShowAll }: UnsentDrafts & { /** The empty message's own draft id: never offered to itself. */ except?: string }) {
   const unsent = (drafts ?? []).filter((draft) => draft.id !== except && !draftIsLeaving(draft.id));
-  const latest = unsent[0];
+  // One that says nothing of what it is about is no message to remember.
+  const latest = unsent.find((draft) => !draftTitle(draft).untitled);
   if (!latest) return null;
   const { title } = draftTitle(latest);
   return (

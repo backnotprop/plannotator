@@ -2,7 +2,9 @@
    with "…", the words before it and the link after it never are. */
 .ib-udl { display: flex; align-items: center; gap: 6px; min-width: 0; margin: 0; color: var(--muted-foreground); font-size: var(--ib-fs-13, 13px); line-height: 20px; white-space: nowrap; }
 .ib-udl > * { flex: none; }
-.ib-udl > button { display: inline-flex; align-items: center; margin: 0; padding: 0; border: 0; border-radius: 3px; background: none; color: var(--primary); font: inherit; cursor: pointer; }
+/* Weighted as the links of the line under a reply ("Add instead", .ib-tg-mode-link): in a theme whose primary is the text
+   colour, the weight alone says they can be pressed. */
+.ib-udl > button { display: inline-flex; align-items: center; margin: 0; padding: 0; border: 0; border-radius: 3px; background: none; color: var(--primary); font: inherit; font-weight: 550; cursor: pointer; }
 .ib-udl > .ib-udl-open { flex: 0 1 auto; min-width: 0; }
 .ib-udl-open > span { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
 .ib-udl > button:hover { text-decoration: underline; text-underline-offset: 2px; }
