@@ -188,6 +188,11 @@ describe("the tag, recorded on the thread's computer", () => {
     // Tagged plainly, it goes out all the same, as one that is not woken.
     expect(far.targets([{ session: "ses_gone", machine: LAPTOP, host: "pi", label: "Pi" }], local, true)).toEqual([{ host: "pi", session: "ses_gone", label: "Pi", wakes: false, ended: true, machine: LAPTOP }]);
     expect(() => far.targets([{ session: "ses_old", machine: LAPTOP }], local)).toThrow(expect.objectContaining({ code: "tag_needs_update" }));
+    // One that computer wakes only because it started it: the person's tag reaches it, a swarm does not take it.
+    const boat = studio([peer(LAPTOP, agentsAnswer([{ ...laptopAgent, started: true }])).link]);
+    await boat.far.rows(boat.asked.thread_id, null, new Set());
+    expect(boat.far.targets([{ session: FAR, machine: LAPTOP }], local)).toMatchObject([{ session: FAR, wakes: true }]);
+    expect(() => boat.far.targets([{ session: FAR, machine: LAPTOP }], local, false, true)).toThrow(expect.objectContaining({ code: "session_not_live" }));
     // A tag naming this computer itself is this computer's.
     const seen: unknown[] = [];
     far.targets([{ session: "ses_here", machine: STUDIO }], (value) => (seen.push(value), []));
@@ -334,6 +339,18 @@ describe("the tagged agent's conversation was lost on its computer", () => {
       expect(store.message(reply.id)!.tags!.map((t) => [t.session, t.delivery?.state])).toEqual([[FAR, "delivered"]]);
     }
     expect([waits(NEW), waits(NEW, open()), waits(FAR, open())]).toEqual([[], [], []]);
+  });
+
+  test("a coordinator's words and Ship's note go to the one in its place, Ship's stop to nobody", async () => {
+    const { deps, store, asked, carry, lose, waits } = await setup();
+    const worded = deps.commandFor;
+    deps.commandFor = (reply, session, now) => ({ ...worded(reply, session, now), moved: true, notice: "A notice." });
+    const to = { host: "claude-code", session: FAR, machine: LAPTOP };
+    const told = store.tellAsCoordinator(asked.thread_id, { body: "Take the docs.", to, coordinator_note: { coordinator: "coo_1", name: "Harbor desk", host: "codex", kind: "tell" } })!;
+    const ships = (["watch", "stop"] as const).map((kind) => store.tellShip(asked.thread_id, { body: kind, to, ship_note: { ship: "shp_1", kind } })!);
+    for (const note of [told, ...ships]) carry(note);
+    lose();
+    expect([waits(FAR), waits(NEW)]).toEqual([[ships[1]!.id], [told.id, ships[0]!.id]]);
   });
 
   test("one that may have gone to the lost agent is never handed again, and one still on its way holds those after it", async () => {

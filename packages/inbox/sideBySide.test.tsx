@@ -192,7 +192,7 @@ async function close() {
 /** The remembered view (a removed cookie can linger empty here: that is none). */
 const choice = () => document.cookie.split('; ').find((c) => c.startsWith(`${VIEW_COOKIE}=`))?.slice(VIEW_COOKIE.length + 1) || null;
 const addressView = () => new URLSearchParams(window.location.hash.slice(1)).get('view');
-const toast = () => host!.querySelector<HTMLElement>('.ib-toast');
+const toast = () => host!.querySelector<HTMLElement>('[data-inbox-toast]');
 const liveSaid = () => [...host!.querySelectorAll<HTMLElement>('[data-inbox-live]')].map((n) => n.textContent ?? '').join(' ');
 async function keepSide() {
   await act(async () => host!.querySelector<HTMLButtonElement>('.ib-vhead [data-full-view-more]')!.click());
@@ -228,8 +228,8 @@ test.skipIf(!hasDom)('choosing side by side in More saves it, the frame unchange
   expect(choice()).toBe('side');
   expect(inFullScreen()).toBe(false);
   expect(addressView()).toBe('side');
-  expect(toast()!.querySelector('.ib-tlead')!.textContent).toBe('Files open side by side now');
-  expect(toast()!.querySelector('.ib-tdetail')!.textContent).toBe('until you choose Full screen');
+  expect(toast()!.querySelector('[data-toast-lead]')!.textContent).toBe('Files open side by side now');
+  expect(toast()!.querySelector('[data-toast-detail]')!.textContent).toBe('until you choose Full screen');
   await act(async () => toast()!.querySelector<HTMLButtonElement>('[data-toast-dismiss]')!.click());
   await until(() => toast() === null, 'the toast gone');
 
@@ -247,8 +247,8 @@ test.skipIf(!hasDom)('choosing side by side in More saves it, the frame unchange
   expect(choice()).toBe('full');
   expect(addressView()).toBe('full');
   await until(() => toast() !== null, 'the full-screen toast');
-  expect(toast()!.querySelector('.ib-tlead')!.textContent).toBe('Files open full screen now');
-  expect(toast()!.querySelector('.ib-tdetail')!.textContent).toBe('until you choose Side by side');
+  expect(toast()!.querySelector('[data-toast-lead]')!.textContent).toBe('Files open full screen now');
+  expect(toast()!.querySelector('[data-toast-detail]')!.textContent).toBe('until you choose Side by side');
   await until(() => liveSaid().includes('Files open full screen now, until you choose Side by side.'), 'the toast said in the live region');
 
   // Undo: side by side remembered again, and this file back beside the thread.

@@ -846,11 +846,12 @@ async function boardTagsDialog(tags: ListTag[], machines: MachineView[]) {
     const id = url.split('/').at(-1)!;
     return Response.json({ initiative: id === 'initiatives' ? tagRecord('ini_s_new', String(body.name)) : { ...tagRecord(id, 'x'), deleted_at: body.op === 'delete' ? SINCE : null } });
   }) as typeof fetch;
-  mount(<InitiativesDialog initiatives={tags} across={tagsAcross(tags, machinesModel(machines))} start="edit" phone={false} onClose={noop} onChanged={noop} />);
+  const toast = (await import('./toastWindow.fixtures')).toastWindow();
+  mount(<InitiativesDialog initiatives={tags} across={tagsAcross(tags, machinesModel(machines))} start="edit" phone={false} onClose={noop} onChanged={noop} onToast={toast.onToast} />);
   await settle();
   return {
     writes,
-    restore: () => void (globalThis.fetch = before),
+    restore: () => (toast.stop(), void (globalThis.fetch = before)),
     dialog: () => document.querySelector<HTMLElement>('[data-dialog="initiatives"]')!,
   };
 }
@@ -869,7 +870,7 @@ test.skipIf(!hasDom)("the Board's Tags dialog: a tag only the other machine hold
     await settle();
     expect(drawn.writes).toEqual(['/api/inbox/initiatives/ini_s_rel delete', `/api/inbox/m/${MAC}/initiatives/ini_m_rel delete`]);
     drawn.writes.length = 0;
-    await act(async () => dialog.querySelector<HTMLElement>('.ib-toast [data-toast-undo]')!.click());
+    await act(async () => dialog.querySelector<HTMLElement>('[data-inbox-toast] [data-toast-undo]')!.click());
     await settle();
     expect(drawn.writes).toEqual(['/api/inbox/initiatives/ini_s_rel restore', `/api/inbox/m/${MAC}/initiatives/ini_m_rel restore`]);
 

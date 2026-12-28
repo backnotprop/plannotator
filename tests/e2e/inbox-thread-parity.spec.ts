@@ -404,7 +404,7 @@ test('every seeded thread', async ({ page }, info) => {
   await step('ack-pending', async () => {
     await page.clock.setFixedTime(new Date(run.seed.frozenAt));
     await open(page, `thread=${id('files')}`);
-    await page.addStyleTag({ content: '.ib-toast { visibility: hidden !important; }' });
+    await page.addStyleTag({ content: '[data-inbox-toast] { visibility: hidden !important; }' });
     await page.locator('section.ib-pane [data-message-more]').last().click();
     await page.locator('[data-menu-reaction="👍"]').first().click();
     await page.mouse.move(0, 0);

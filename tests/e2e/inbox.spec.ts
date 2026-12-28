@@ -183,9 +183,9 @@ test('first run, nothing found: the first step offers Claude Code, Pi or OpenCod
   await expect(empty.getByText('Send me a test message in my Plannotator Inbox.', { exact: true })).toBeVisible();
   await expect(page.locator('[data-sidebar-section="projects"]')).toHaveCount(0);
 
-  // The name leads the sidebar on a computer; the moving mark stays with the phone's.
-  await expect(page.locator('[data-sprite="tater-sidebar"]')).toBeHidden();
-  // There it is Workspaces' sprite: 24 frames over 3.5 s, its first frame under reduced motion.
+  // The character stands beside the name, on a computer and on a phone.
+  await expect(page.locator('[data-sprite="tater-sidebar"]')).toBeVisible();
+  // It is Workspaces' sprite: 24 frames over 3.5 s, its first frame under reduced motion.
   const phone = await page.context().newPage();
   await phone.setViewportSize({ width: 390, height: 844 });
   await phone.goto(url);

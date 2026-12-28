@@ -21,7 +21,7 @@ import { FullScreenCommentBin, FullScreenComposer, FullScreenComposerContext } f
 import { fileDraftKey, useRowDraft } from '../fileCommentDrafts';
 import { heldRowStart, useHeldRow, type RowSave } from '../heldRowComment';
 import { filesSent } from '../heldComments';
-import { markImageComposer } from '../pageMarks';
+import { toastFloor } from '../toastFloor';
 import { useCommentFiles } from '../commentFiles';
 import { useAskAgain } from '../askAgain';
 import { InboxComposerField } from './ComposerField';
@@ -690,7 +690,7 @@ export function ImageAttachmentView({
         <FullScreenComposer value={composer} noun="image" comment={readOnly ? null : <div className="ib-fcomp-comment" data-image-composer="">{commentCard}</div>} />
       ) : (
         !readOnly && (
-          <div ref={markImageComposer} className="ib-imgcompose" data-image-composer="">
+          <div ref={toastFloor} className="ib-imgcompose" data-image-composer="">
             {commentCard}
           </div>
         )

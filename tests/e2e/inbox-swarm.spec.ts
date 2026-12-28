@@ -374,7 +374,7 @@ test('a swarm nobody has talked in yet: the empty ghost pane', async ({ page }) 
   // The Ghost button's, the pane's header's and the empty state's.
   await expectGhostsUnstretched(page, 3);
   // The shot once New message's "Sent to" toast has gone by itself (it sits over the pane's Send while it is up).
-  await expect(page.locator('.ib-toast')).toHaveCount(0, { timeout: 20_000 });
+  await expect(page.locator('[data-inbox-toast]')).toHaveCount(0, { timeout: 20_000 });
   await shot(page, '05-ghost-pane-empty');
 });
 
@@ -463,7 +463,7 @@ test("the plan: Claude Code's proposal is its first reply in the thread, drawn a
   const [light, dark] = [await bandIn('light'), await bandIn('dark')];
   expect(dark).not.toBe(light);
   await page.emulateMedia({ colorScheme: 'light', reducedMotion: 'reduce' });
-  await expect(page.locator('.ib-toast')).toHaveCount(0, { timeout: 20_000 });
+  await expect(page.locator('[data-inbox-toast]')).toHaveCount(0, { timeout: 20_000 });
   await cardShot(page, '08-plan-card-first-reply');
 });
 

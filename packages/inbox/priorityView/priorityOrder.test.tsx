@@ -50,7 +50,7 @@ function Harness({ latest, shown, sort, marks, opened = [] }: World) {
   const s = useListShown({
     latest, projects: [], route: { page: 'inbox', project: null, thread: null } as Route, thread: null, threadRow: null, rowPatches: new Map(), pinPatches: new Map(),
     looking: new Set(), shown: listGroups(shown), machines, hideAway: false, openedHere: { current: new Set(opened) }, heldOpen: () => null, listSort: sort, heldRead: new Set(),
-    tags: { listTags: [], across: null, rowOf: () => undefined, showError: () => {}, showToast: () => {}, dismissToast: () => {}, refreshList: async () => {}, openTag: () => {}, tagGone: () => {} },
+    tags: { listTags: [], across: null, rowOf: () => undefined, showError: () => {}, showToast: () => {}, refreshList: async () => {}, openTag: () => {}, tagGone: () => {} },
   });
   return (
     <>

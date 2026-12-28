@@ -305,7 +305,7 @@ test('an agent connects: the draft (saved with nobody in To) reopens with To emp
   await dialog.locator('[data-compose-send]').click();
   await expect(dialog).toHaveCount(0);
   const toast = page.locator('[data-inbox-toast]');
-  await expect(toast.locator('.ib-tdetail')).toHaveText('in ledger');
+  await expect(toast.locator('[data-toast-name]')).toHaveText('in ledger');
   await expect(page.locator('[data-inbox-live]')).toHaveText('Sent to Claude Code in ledger. It takes it as its next turn.');
   // The draft is gone; with none left, so is the sidebar row.
   await expect(page.locator('[data-drafts-nav]')).toHaveCount(0);

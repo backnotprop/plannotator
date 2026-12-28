@@ -251,7 +251,7 @@ test.skipIf(!hasDom)('right-click on the rail: Hide message rail hides it, saves
   expect(rail()).toBeNull();
   expect(settingsPosts()).toEqual([{ thread_ticks: { on: false } }]);
   expect(toasts.map((t) => [t.lead, t.detail])).toEqual([['Message rail hidden', 'Show it again from the thread’s ⋯ menu.']]);
-  act(() => toasts[0]!.onUndo!());
+  act(() => void toasts[0]!.onUndo!());
   await wait();
   expect(rail()).not.toBeNull();
   expect(settingsPosts()).toEqual([{ thread_ticks: { on: false } }, { thread_ticks: { on: true } }]);

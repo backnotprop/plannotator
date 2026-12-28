@@ -169,7 +169,7 @@ async function renderApp(hash: string) {
 }
 
 const card = (el: HTMLElement) => el.querySelector<HTMLElement>('section.ib-pane [data-action-card]');
-const toasts = (el: HTMLElement) => [...el.querySelectorAll('.ib-toast')].map((t) => t.textContent ?? '');
+const toasts = (el: HTMLElement) => [...el.querySelectorAll('[data-inbox-toast]')].map((t) => t.textContent ?? '');
 
 /** Done from the open row's button: the item goes into the draft, its note field under it. */
 async function markDone(el: HTMLElement) {
