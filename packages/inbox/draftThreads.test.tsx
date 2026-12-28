@@ -40,6 +40,7 @@ let root: Root | null = null;
 let host: HTMLElement | null = null;
 let savedFetch: typeof fetch;
 let savedEventSource: unknown;
+let savedXhr: unknown;
 /** The window has read its settings: before that it cannot know the switch. */
 let settingsRead = 0;
 let posted: { path: string; body: Record<string, unknown> }[] = [];
@@ -133,6 +134,9 @@ beforeEach(() => {
     addEventListener() {}
     close() {}
   };
+  savedXhr = (globalThis as Record<string, unknown>).XMLHttpRequest;
+  (globalThis as Record<string, unknown>).XMLHttpRequest = LoopbackXhr;
+  uploadHeld = null;
   posted = [];
   sendAnswer = null;
   sendHeld = null;
@@ -148,6 +152,7 @@ afterEach(() => {
   host = null;
   globalThis.fetch = savedFetch;
   (globalThis as Record<string, unknown>).EventSource = savedEventSource;
+  (globalThis as Record<string, unknown>).XMLHttpRequest = savedXhr;
 });
 
 async function until(check: () => boolean | Promise<boolean>, what: string) {
@@ -178,6 +183,38 @@ async function renderApp(hash = '') {
 
 const dialog = () => document.querySelector('dialog[data-compose]') as HTMLDialogElement | null;
 
+
+/** The window's upload (api.ts uploadFile) carried over loopback; `uploadHeld` keeps its answer back. */
+let uploadHeld: Promise<void> | null = null;
+class LoopbackXhr {
+  status = 0;
+  responseText = '';
+  upload = { onprogress: null };
+  onload: (() => void) | null = null;
+  onerror: (() => void) | null = null;
+  onabort: (() => void) | null = null;
+  private path = '';
+  private aborted = false;
+  open(_method: string, path: string) {
+    this.path = path;
+  }
+  setRequestHeader() {}
+  abort() {
+    this.aborted = true;
+    this.onabort?.();
+  }
+  send(file: Blob) {
+    void (async () => {
+      const words = await file.text();
+      await uploadHeld;
+      if (this.aborted) return;
+      const answer = await loopback(this.path, 'POST', words, { 'Content-Type': 'application/octet-stream' });
+      this.status = answer.status;
+      this.responseText = answer.text;
+      this.onload?.();
+    })();
+  }
+}
 
 const pane = () => document.querySelector<HTMLElement>('[data-draft-thread-pane]');
 const box = () => pane()?.querySelector<HTMLElement>('[data-compose]') ?? null;
@@ -427,6 +464,50 @@ test.skipIf(!hasDom)('left with words the Inbox refuses: said, with Reopen, and 
   expect(field().value).toBe('Kept in the window.');
   await click(row(seeded!.waiting));
   await until(async () => (await drafts()).some((draft) => draft.body === 'Kept in the window.'), 'saved once the Inbox takes it');
+}, 60_000);
+
+test.skipIf(!hasDom)('left with a file still uploading: the draft gets the file once it is in, and nothing before', async () => {
+  await clearDrafts();
+  await setSwitch(true);
+  await renderApp();
+  await until(() => row(seeded!.waiting) !== null, 'the list');
+  const id = await newThread();
+  let arrive = () => {};
+  uploadHeld = new Promise((done) => (arrive = done));
+  const input = box()!.querySelector<HTMLInputElement>('input[type="file"]')!;
+  Object.defineProperty(input, 'files', { configurable: true, value: [new File(['The footer padding, measured.\n'], 'notes.txt', { type: 'text/plain' })] });
+  await act(async () => void input.dispatchEvent(new Event('change', { bubbles: true })));
+  await wait(100);
+  await click(row(seeded!.waiting));
+  await until(() => pane() === null, 'the other thread');
+  await wait(300);
+  expect(await drafts()).toEqual([]);
+  arrive();
+  await until(async () => (await drafts()).length === 1, 'the draft with its file');
+  const kept = (await drafts())[0] as unknown as { id: string; files: { name: string }[] };
+  expect([kept.id, kept.files.map((file) => file.name)]).toEqual([id, ['notes.txt']]);
+}, 60_000);
+
+test.skipIf(!hasDom)('a time picked for one new thread stays with it: the next one sends now', async () => {
+  await clearDrafts();
+  await setSwitch(true);
+  await poll('ses_later', 'claude-code', projects[0]!);
+  await renderApp();
+  await until(() => row(seeded!.waiting) !== null, 'the list');
+  const first = await newThread();
+  await pickTo('ses_later');
+  type('This one tomorrow.');
+  const send = () => box()!.querySelector<HTMLElement>('[data-compose-send]')!;
+  await act(async () => void send().dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true })));
+  const tomorrow = () => [...document.querySelectorAll<HTMLElement>('[role="menuitem"]')].find((item) => item.textContent?.includes('Tomorrow')) ?? null;
+  await until(() => tomorrow() !== null, 'the times');
+  await click(tomorrow());
+  const time = () => box()!.querySelector('[data-later-at]');
+  await until(() => time() !== null, 'the time on Send');
+  await click(row(seeded!.waiting));
+  await until(async () => (await drafts()).length === 1 && pane() === null, 'kept');
+  expect(await newThread()).not.toBe(first);
+  expect(time()).toBeNull();
 }, 60_000);
 
 test.skipIf(!hasDom)('split view: a new thread sent from the pane beside the one the person is in closes its own pane only', async () => {

@@ -785,7 +785,7 @@ export function ComposeDialog(props: ComposeDialogProps) {
         ...(transport ? {} : swarm.send),
       };
       // Another machine's project (remote launch) or running agent: through the forward, so that machine's Inbox takes it.
-      if (!transport && (await composeSendLater(input, machine))) return void (draft && void inboxApi.deleteDraft(draft.id).catch(() => {}), props.onClose()); // Send later: it starts at its time.
+      if (!transport && (await composeSendLater(draftId.current, input, machine))) return void (draft && void inboxApi.deleteDraft(draft.id).catch(() => {}), props.onClose()); // Send later: it starts at its time.
       const result = transport ? await transport.startThread(input) : await inboxApi.startThread(input, machine);
       // Drafts stay on this computer (the forward drops `draft_id`): the one this was sent from is done here.
       if (machine && draft) void inboxApi.deleteDraft(draft.id).catch(() => {});
@@ -1414,7 +1414,7 @@ export function ComposeDialog(props: ComposeDialogProps) {
         {takesFiles ? (
           // On a phone what the picker hands over is named as a paste is (`image.jpg` -> `pasted-image-<stamp>.jpg`).
           // The + (Attach a file, Send later) where a start can wait; a review or the assistant keeps the paperclip.
-          box || viaAssistant ? <AttachFilesButton className="ib-cp-clip" iconSize={17} phone={phone} inputData="data-compose-attach" onFiles={(list) => (phone ? files.attach : files.add)(list)} /> : <ComposePlus phone={phone} onFiles={(list) => (phone ? files.attach : files.add)(list)} />
+          box || viaAssistant ? <AttachFilesButton className="ib-cp-clip" iconSize={17} phone={phone} inputData="data-compose-attach" onFiles={(list) => (phone ? files.attach : files.add)(list)} /> : <ComposePlus box={draftId.current} phone={phone} onFiles={(list) => (phone ? files.attach : files.add)(list)} />
         ) : (
           <Tip content="Files: not in the tour">
             <span className="ib-cp-clip" role="img" aria-label="Files: not in the tour" aria-disabled="true" data-compose-attach-off="">
@@ -1477,7 +1477,7 @@ export function ComposeDialog(props: ComposeDialogProps) {
             <Icon name="question" size={18} />
           </button>
         )}
-        <ComposeLaterSend phone={phone} send={<button
+        <ComposeLaterSend box={draftId.current} phone={phone} send={<button
           type="button"
           className={`ib-btn ib-pri${phone ? ' ib-cp-send' : ''}${sendable ? '' : ' ib-dis'}`}
           // A phone: the round arrow while it says only "Send"; a Send that says more (Trust and start) keeps its words.
