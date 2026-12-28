@@ -21,6 +21,7 @@
 import { appendFileSync, mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import type { InboxCloudWake } from "@plannotator/core/inbox-cloud";
+import { SHIP_IT_REMINDER } from "@plannotator/core/inbox-pull-handoff";
 import { INBOX_SESSION_ID_PATTERN, isInboxId, type InboxT3Held } from "@plannotator/core/inbox-types";
 import type { InboxReplyCommand, InboxWakeContext, InboxWakeReplyingTo } from "@plannotator/shared/inbox/connection";
 import { InboxError } from "@plannotator/shared/inbox/schema";
@@ -41,6 +42,8 @@ export interface FarWake {
   received_at: string;
   /** When its words were written, by the thread's computer. Absent: from an older one. */
   written_at?: string;
+  /** The Inbox's own note there (its questions moved, Ship it is off): it starts no stopped agent, as on that computer. */
+  starts_nothing?: true;
   delivered_at: string | null;
   /** Taken back on the thread's computer before the session took it. */
   withdrawn?: true;
@@ -126,6 +129,9 @@ export function farWakeCommand(raw: unknown, ids: { reply_id: string; thread_id:
   if (context) out.context = context;
   return out;
 }
+
+/** A note with no first line of its own (core `inboxNoticeOf`), Ship it's reminder aside: that one starts its agent. */
+const startsNothing = (raw: unknown, command: InboxReplyCommand): boolean => flag((raw as { moved?: unknown }).moved) && !command.notice && !command.body.startsWith(SHIP_IT_REMINDER);
 
 const count = (value: unknown): number | null => (typeof value === "number" && Number.isSafeInteger(value) && value >= 0 ? value : null);
 const isoTime = (value: unknown): string | null => (typeof value === "string" && value.length <= 40 && Number.isFinite(Date.parse(value)) ? value : null);
@@ -276,7 +282,7 @@ export function createInboxFarWakes(options: {
       }
       // The same wake again (a retried push) is kept once; a newer one before the session took it (Send now) replaces it.
       if (had && (had.delivered_at || body.replaces !== true)) return null;
-      return { v: 1, machine, reply_id: reply, thread_id, session, host, command, received_at: had?.received_at ?? now().toISOString(), ...(typeof item.written_at === "string" && Number.isFinite(Date.parse(item.written_at)) ? { written_at: item.written_at } : {}), delivered_at: null };
+      return { v: 1, machine, reply_id: reply, thread_id, session, host, command, received_at: had?.received_at ?? now().toISOString(), ...(typeof item.written_at === "string" && Number.isFinite(Date.parse(item.written_at)) ? { written_at: item.written_at } : {}), ...(startsNothing(item.command, command) ? { starts_nothing: true as const } : {}), delivered_at: null };
     };
     if (body.earlier !== undefined && !Array.isArray(body.earlier)) throw new InboxError("validation_error", "earlier: a list of replies.", { field: "earlier" });
     // The older ones that wait too, in one write with this one: the session is never handed them without it. Not after it.
