@@ -329,13 +329,13 @@ test.skipIf(!hasDom)('one line for the pane: the first frame on another thread s
   expect(line(el)).toBe(null);
 });
 
-test.skipIf(!hasDom)('a computer: "Not saved" over the row while a save did not land, never beside a conflict', async () => {
+test.skipIf(!hasDom)('a computer: "Not saved" by the bin while a save did not land, never beside a conflict', async () => {
   const el = await open();
   typeOn(el, 'Older words.');
   await until(() => drafts.get(ONE)?.body === 'Older words.', 'the first save');
   savesFail = true;
   typeOn(el, ' Newer words.');
-  await until(() => el.querySelector('[data-reply-note] [data-draft-failed]') !== null, '"Not saved" over the row');
+  await until(() => el.querySelector('[data-reply-note] [data-draft-failed]') !== null, '"Not saved" by the bin');
   // Another device saves while this one cannot: back on the thread, the conflict shows, and only it.
   act(() => draw(TWO));
   await settle();
@@ -352,7 +352,7 @@ test.skipIf(!hasDom)('a computer: a save that did not land, then every word dele
   const el = await open();
   savesFail = true;
   typeOn(el, 'Words that never land.');
-  await until(() => el.querySelector('[data-reply-note] [data-draft-failed]') !== null, '"Not saved" over the row');
+  await until(() => el.querySelector('[data-reply-note] [data-draft-failed]') !== null, '"Not saved" by the bin');
   const text = field(el)!;
   const setter = Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value')!.set!;
   act(() => {

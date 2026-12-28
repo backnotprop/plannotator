@@ -120,7 +120,7 @@ export function DraftOffer({ onRestore }: { onRestore: () => void }) {
  * Above the open reply box, at the right, on a phone (the owner, 2026-11-03): "Draft  Saved 4:51 PM  Discard",
  * nothing until the first save. "Not saved …" in place of the time when the words are longer than a draft holds
  * or the last save did not land. A computer saves without a word (approval "inbox-reply-box", T6): only "Not
- * saved …" shows, on its own line over the box's row, and the bin at the row's far right is Discard.
+ * saved …" shows, beside the bin at the far right of the box's row, and the bin is Discard.
  */
 export function DraftStamp({
   savedAt,
