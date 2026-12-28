@@ -66,7 +66,7 @@ afterEach(() => {
 
 function Harness({ keepsTags }: { keepsTags: boolean }) {
   const own = () => [] as readonly string[];
-  const tags = useProjectTags({ projects: PROJECTS, machines: MACHINES, tagsOfRow: own, showError: () => {}, showToast: () => {}, dismissToast: () => {}, refreshList: async () => {} });
+  const tags = useProjectTags({ projects: PROJECTS, machines: MACHINES, tagsOfRow: own, showError: () => {}, showToast: () => {}, refreshList: async () => {} });
   const value: ThreadTagsHost = { tags: [WORK, PERSONAL], tagsOf: () => [], counts: new Map(), can: () => true, set: () => {}, createAndSet: () => {}, listed: null, projects: tags.projectTagsHost };
   return (
     <ThreadTagsContext.Provider value={keepsTags ? value : null}>

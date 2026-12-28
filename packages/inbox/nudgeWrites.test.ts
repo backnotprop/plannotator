@@ -83,7 +83,6 @@ function host() {
   const bulk = bulkWrites({
     afterWrite: async (ids?: readonly string[]) => void written.push([...(ids ?? [])]),
     showToast: (toast: { lead: string; detail?: string; onUndo?: () => void }) => void toasts.push(toast),
-    dismissToast: () => {},
     say: (text: string) => void said.push(text),
   } as unknown as BulkHost);
   return { bulk, toasts, said, written };

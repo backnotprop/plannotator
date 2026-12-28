@@ -542,6 +542,14 @@ export function createInboxLiveSessions(options: {
   /** A session on another linked computer, as its computer last said (inbox-far-tags.ts): Send now reaches it there. */
   farConnection?: (session: string) => { busy: boolean | null; send_now: boolean; inbox_off?: true } | null;
   pollsItself?: (session: string) => boolean;
+  /** A session this Inbox started and wakes itself though it never polls: a tag wakes it. */
+  started?: (session: string) => boolean;
+  /** Such a session, here or on a linked computer, tagged in a thread not its own, that can't be started now: the tag waits until it is back. */
+  tagWaitsForStart?: (threadId: string, session: string) => boolean;
+  /** Such a session the person deleted, not heard since `lastAt`: a tag does not reach it. */
+  deleted?: (session: string, lastAt: string) => boolean;
+  /** A window waits for these linked computers' agents: how they are is read again. */
+  refreshFar?: (sessions: Iterable<string>) => void;
   /** How a person gets back to the thread's sessions named (inbox-session-reopen.ts). */
   reopen?: (threadId: string, sessions: readonly string[]) => Promise<Record<string, InboxSessionReopen>>;
   sessionOff?: (session: string) => boolean;
@@ -1503,7 +1511,8 @@ export function createInboxLiveSessions(options: {
       // One that was connected and is not now has ended, though it wrote through MCP too.
       const ended = keepEnded && !!agent && !!entry && !isLive(entry) && !isWakeFallback(session, entry);
       if (agent && !ended) {
-        out.push({ host: agent.host, session, ...(agent.name ? { name: agent.name } : {}), ...labeled, wakes: false });
+        const deleted = keepEnded && isPlainTag(item) && options.deleted?.(session, agent.last_at) === true;
+        out.push({ host: agent.host, session, ...(agent.name ? { name: agent.name } : {}), ...labeled, wakes: options.started?.(session) === true, ...(deleted ? { ended: true } : {}) });
         continue;
       }
       // Known, but as another agent than the tag names: say that, not "not live".
@@ -1872,6 +1881,7 @@ export function createInboxLiveSessions(options: {
           .map((session) => session.trim())
           .filter((session) => session !== ""),
       );
+      options.refreshFar?.(recipients);
       const reopen = (searchParams.get("reopen") ?? "").split(",").filter(isInboxRecipientSessionId).slice(0, 50);
       return answer({
         serverSession,
@@ -1883,7 +1893,7 @@ export function createInboxLiveSessions(options: {
         // its items in this thread Claude Code took and never ran.
         ...(asker ? { asker: { session: asker, live: askerLive(asker), connection: askerConnection, ...stuckField(sessionsMatch[1]!, asker), ...noTurnField(sessionsMatch[1]!, asker) } } : {}),
         // `recipients` (additive, "inbox-tag-agents"): how each session a reply tags is connected now, for its own line.
-        ...(recipients.size > 0 ? { recipients: Object.fromEntries([...recipients].map((session) => [session, withNoTurn(sessionsMatch[1]!, session, session === asker ? askerConnection : connectionOf(session))])) } : {}),
+        ...(recipients.size > 0 ? { recipients: Object.fromEntries([...recipients].map((session) => [session, withNoTurn(sessionsMatch[1]!, session, session === asker ? askerConnection : options.tagWaitsForStart?.(sessionsMatch[1]!, session) ? null : connectionOf(session))])) } : {}),
         // `reopen` (additive): how a person gets back to each session named, for the thread's Details.
         ...(reopen.length > 0 && options.reopen ? { reopen: await options.reopen(sessionsMatch[1]!, reopen) } : {}),
       });

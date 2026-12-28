@@ -36,6 +36,7 @@ import { PullBar } from './PullLaunchpad';
 import { PullContextLine } from './PullContextLine';
 import { PullThreadNoAgent, sendPullThread } from './startThread';
 import { keepUnsentPullWords, unsentPullWords, untiedPullStart } from './threadStarts';
+import { toastFloor } from '../toastFloor';
 import { pullThreadDefault, pullThreadOptions } from './threadTo';
 
 /** The empty thread's one line. */
@@ -51,10 +52,10 @@ export const PULL_THREAD_SESSION_GONE = 'That agent isn’t running any more, so
 /** The PR already has another thread (another window's, a hand-off): that one opened, and a toast says so. */
 export const PULL_THREAD_TAKEN = 'Already has a thread';
 /** Nothing was sent: the words are in that thread's reply box. */
-export const PULL_THREAD_TAKEN_DETAIL = 'This pull request already has a thread, so nothing new started. That thread is open, with your words in its reply box, not sent.';
+export const PULL_THREAD_TAKEN_DETAIL = 'It is open now, with your words in its reply box, not sent.';
 /** This page's thread had started but wasn't tied: it stays in the Inbox; anything typed after is in the other's box. */
-export const PULL_THREAD_TAKEN_MINE = 'This pull request was given to another thread before yours was tied to it. That thread is open; yours stays in the Inbox.';
-export const PULL_THREAD_TAKEN_MINE_WORDS = 'This pull request was given to another thread before yours was tied to it. That thread is open, with your new words in its reply box, not sent; yours stays in the Inbox.';
+export const PULL_THREAD_TAKEN_MINE = 'It is open now. Your own thread stays in the Inbox.';
+export const PULL_THREAD_TAKEN_MINE_WORDS = 'It is open now, with your words in its reply box, not sent. Your own thread stays in the Inbox.';
 /** Over the words a thread that isn't tied yet went with. */
 export const PULL_THREAD_SENT = 'Sent';
 /** The box's placeholder while a Send only ties the thread. */
@@ -208,7 +209,7 @@ export function PullThreadStart({
           </div>
         )}
       </div>
-      <div className="ib-pfoot">
+      <div ref={toastFloor} className="ib-pfoot">
         <div className="ib-rbox" onMouseDown={(event) => event.target === event.currentTarget && textRef.current?.focus()}>
           <div className="ib-rscroll" data-reply-scroll="">
             <InboxComposerField

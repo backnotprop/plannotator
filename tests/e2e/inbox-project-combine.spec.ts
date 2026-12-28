@@ -71,7 +71,7 @@ const sidebarNames = (page: Page) => page.locator('.ib-projs .ib-name').allTextC
 const field = (page: Page) => page.locator('[data-project-name-field]');
 const menu = (page: Page) => page.locator('[data-project-menu]');
 const clash = (page: Page) => page.locator('[data-project-clash]');
-const toast = (page: Page) => page.locator('.ib-toast');
+const toast = (page: Page) => page.locator('[data-inbox-toast]');
 const live = (page: Page) => page.locator('[data-inbox-live]');
 
 async function colored(browser: Browser, url: string, scheme: 'light' | 'dark'): Promise<BrowserContext> {

@@ -199,7 +199,7 @@ async function withResolve<T>(answer: (id: string, on: boolean) => Promise<unkno
 
 function single(route: { thread?: string | null }) {
   const s = screen(list(), route);
-  const toasts: { lead: string; detail?: string; onUndo?: () => void }[] = [];
+  const toasts: { lead: string; name?: string; detail?: string; onUndo?: () => void }[] = [];
   const errors: unknown[] = [];
   const written: string[][] = [];
   /** The list on screen as each list read after a write starts (`afterWrite`). */
@@ -272,8 +272,8 @@ describe('Archive, one thread (the thread’s ⋯ and foot, a row’s menu and s
         expect(await going).toBe(true);
         expect(w.s.closes()).toBe(1);
         expect(w.toasts.map((t) => t.lead)).toEqual(['Archived']);
-        // The open thread's archive names no subject (it was on screen); the row's own menu does.
-        expect(w.toasts[0]!.detail).toBeUndefined();
+        // It closed, so the toast says which it was.
+        expect(w.toasts[0]!.name).toBe('Subject w2');
         w.toasts[0]!.onUndo!();
         await flush();
         expect(calls).toEqual(['archive w2', 'unarchive w2']);
@@ -294,7 +294,7 @@ describe('Archive, one thread (the thread’s ⋯ and foot, a row’s menu and s
       await w.archive('w3', 'w3', true);
       expect(order(w.s.ref.current)).toEqual(['waiting:w1,w2', 'quiet:q1']);
       expect(w.s.closes()).toBe(0);
-      expect(w.toasts[0]!.detail).toBe('“Subject w3”');
+      expect(w.toasts[0]!.name).toBe('Subject w3');
     });
   });
 

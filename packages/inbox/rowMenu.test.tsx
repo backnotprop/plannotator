@@ -590,7 +590,7 @@ test.skipIf(!hasDom)('with a thread open: Archive from another row takes only th
   await until(() => !rowButton(ids.waiting), 'the row to leave');
   expect(placed()).toEqual(before.filter((id) => id !== ids.waiting));
   await until(() => toast()?.textContent?.includes('Archived') === true, 'the toast');
-  expect(toast()!.textContent).toContain(`“${subject}”`);
+  expect(toast()!.textContent).toContain(subject);
   expect(posted.some((p) => p.path === `/api/inbox/messages/${ids.waiting}/resolve` && p.body.resolved === true)).toBe(true);
   // Another thread was archived: the open one stays open.
   expect(window.location.hash).toContain(`thread=${ids.stopped}`);

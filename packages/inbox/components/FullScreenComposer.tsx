@@ -61,6 +61,7 @@ import { openItemsLabel } from '../openQuestions';
 import { CommentDropContext, useCommentDropSlot } from '../commentFiles';
 import { cardFootFitCandidates, drawOpenQuestionsForm, fitFootRow, footFitCandidates, openQuestionsFormText, type CardFootFit, type FootFit, type OpenQuestionsLabelForm } from '../footFit';
 import { useReplyTextOr, type ReplyText } from '../replyText';
+import { toastFloor, useToastFloor } from '../toastFloor';
 
 /** The thread's reply, as the composer's Reply tab shows and sends it (Thread.tsx builds it). */
 export interface FullScreenReply {
@@ -313,7 +314,7 @@ export function FullScreenComposer({
   const cardRef = useRef<HTMLDivElement | null>(null);
   // The card moves out of the way by its tray, for this file only (composerDrag.ts). A phone's card is docked: no move.
   const { attach: attachDrag, handle: dragHandle, resizable, narrow, corner } = useComposerDrag(!phone, value.fileKey);
-  // (A phone's toast measures the card to stay above it: Toast.tsx `PHONE_FLOOR`; no page mark.)
+  useToastFloor(cardRef, phone);
   const cardRefMarked = useCallback((el: HTMLDivElement | null) => {
     cardRef.current = el;
     attachDrag(el);
@@ -435,7 +436,7 @@ export function FullScreenComposer({
     return (
       <>
       {keptComment(false)}
-      <div className={`ib-fcomp-pillwrap${phone ? ' ib-phone' : ''}`} data-fcomp-pill-above={pillAbove ? '' : undefined} data-fcomp-pillwrap="" inert={value.tucked || undefined} {...(phone ? {} : { 'data-file-foot': '' })}>
+      <div ref={phone ? toastFloor : undefined} className={`ib-fcomp-pillwrap${phone ? ' ib-phone' : ''}`} data-fcomp-pill-above={pillAbove ? '' : undefined} data-fcomp-pillwrap="" inert={value.tucked || undefined} {...(phone ? {} : { 'data-file-foot': '' })}>
         <button
           type="button"
           ref={pillRef}

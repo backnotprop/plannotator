@@ -3956,81 +3956,9 @@ button.ib-vtime:hover { background: color-mix(in oklab, var(--primary) 22%, tran
 }
 /* Quiet rows say why they are there: Read, Archived. */
 .ib-c.ib-qlabel { color: var(--muted-foreground); }
-/* The toast (design record "inbox-toast"): a 40 px line in the look of Plannotator's other (Sonner) toasts.
-   On a desktop it sits centered on the window, 16 px from its bottom edge, whatever is open (owner,
-   2026-10-18: a toast is brief, so it may cover Reply or a file's strip for a moment), above a full-screen
-   file (.ib-view.ib-full is z-index 40). Its words always show whole: a long detail wraps to a second line. */
-.ib-toast { position: fixed; left: 50%; bottom: 16px; transform: translateX(-50%); z-index: 41; box-sizing: border-box; display: flex; align-items: center; gap: 10px; width: max-content; max-width: min(520px, calc(100vw - 32px)); min-height: 40px; padding: 6px 6px 6px 12px; border-radius: 8px; background: var(--card); color: var(--card-foreground); border: 1px solid var(--border); box-shadow: 0 4px 12px rgba(0, 0, 0, 0.1), 0 1px 2px rgba(0, 0, 0, 0.04); font-size: var(--ib-fs-13, 13px); line-height: 20px; animation: ib-toast-in 180ms cubic-bezier(0.23, 1, 0.32, 1); }
-:root:not(.light) .ib-toast { box-shadow: 0 8px 24px -8px rgba(0, 0, 0, 0.6); }
-@keyframes ib-toast-in { from { opacity: 0; transform: translate(-50%, 8px); } to { opacity: 1; transform: translate(-50%, 0); } }
-.ib-toast > .ib-ic { color: var(--muted-foreground); flex: none; }
-.ib-toast.ib-toast-warn > .ib-ic { color: var(--warning, oklch(0.75 0.15 85)); }
-.ib-toast.ib-toast-solo { padding-right: 14px; }
-/* The words run as one line of text that wraps (never cut with "…"): the lead, then the detail after a "·". */
-.ib-toast .ib-tsay { display: block; min-width: 0; overflow-wrap: break-word; }
-.ib-toast .ib-tlead { font-weight: 500; }
-.ib-toast .ib-tdetail { color: var(--muted-foreground); }
-.ib-toast .ib-tdetail::before { content: "·"; margin: 0 6px; }
-.ib-toast .ib-tacts { display: flex; align-items: center; gap: 2px; margin-left: auto; padding-left: 4px; flex: none; white-space: nowrap; }
-.pn-inbox .ib-toast .ib-tghost, .pn-inbox .ib-toast .ib-tundo { height: 26px; border-radius: 5px; font-size: var(--ib-fs-12-5, 12.5px); font-weight: 500; display: inline-flex; align-items: center; gap: 6px; }
-.pn-inbox .ib-toast .ib-tghost { padding: 0 8px; color: var(--foreground); }
-.pn-inbox .ib-toast .ib-tghost:hover { background: var(--muted); }
-.pn-inbox .ib-toast .ib-tundo { padding: 0 6px 0 9px; background: var(--foreground); color: var(--card); }
-.pn-inbox .ib-toast .ib-tundo:hover { background: color-mix(in var(--pn-mix, oklab), var(--foreground) 88%, var(--card)); }
-.ib-toast .ib-tundo kbd { font-family: var(--font-mono); font-size: var(--ib-fs-10-5, 10.5px); line-height: 14px; padding: 0 4px; border: 1px solid color-mix(in oklab, var(--card) 40%, transparent); border-radius: 4px; opacity: 0.6; }
-/* The × at the end (owner, 2026-10-20): closes the toast early, and its Undo with it. 24 px, muted until hovered. */
-/* Its room comes from the edges (4 px less padding at the end, none before the actions), so a toast that fit one
-   520 px line before the × still does. */
-.ib-toast.ib-toast-closable { padding-right: 4px; }
-.ib-toast.ib-toast-closable .ib-tacts { padding-left: 0; }
-/* Where the line would wrap with the ×, Undo drops its Z hint instead and the gaps close by 2 px (Toast.tsx,
-   useRoomForClose): more room than the × takes, so a line that fit without the × still fits. Z still undoes. */
-.ib-toast[data-tight] { gap: 8px; }
-.ib-toast[data-tight] .ib-tundo kbd { display: none; }
-.pn-inbox .ib-toast[data-tight] .ib-tundo { padding: 0 8px; }
-.pn-inbox .ib-toast .ib-tclose { width: 24px; height: 24px; border-radius: 5px; display: inline-flex; align-items: center; justify-content: center; flex: none; color: var(--muted-foreground); }
-.pn-inbox .ib-toast .ib-tclose:hover { background: var(--muted); color: var(--foreground); }
-/* Swipe it away: a horizontal drag is the toast's, a vertical one stays the page's. */
-.ib-toast { touch-action: pan-y; }
-.ib-toast.ib-toast-dragging { cursor: grabbing; user-select: none; -webkit-user-select: none; animation: none; }
-/* An error keeps its message whole: it may wrap. */
-.ib-toast.ib-toast-wrap { padding-top: 9px; padding-bottom: 9px; }
-.ib-toast-wrap .ib-tsay { overflow-wrap: anywhere; }
-.ib-toast-wrap .ib-tlead { font-weight: 400; }
-/* How a toast's words fit (design record "inbox-toasts-break-fixes", 2026-10-31; Toast.tsx useFit). A desktop toast's
-   words take at most two lines, cut with "…" (the live region said them whole; they carry them as their title). Once
-   the words wrap (`data-wrapped`, Toast.tsx useFit) the icon stays beside the first line; the actions stay centered.
-   The heights are as before: one line 40 px (an error with its × 44), two lines 54. */
-.ib-toast:not(.ib-toast-phone)[data-wrapped] > :is(.ib-ic, .ib-temoji) { align-self: flex-start; margin-top: 2px; }
-.ib-toast:not(.ib-toast-phone):not(.ib-toast-wrap) .ib-tsay { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; }
-/* An error past its most lines (desktop 3, phone 4): what happened is cut to two lines, what to do stays whole below it. */
-.ib-toast[data-stack] .ib-thead { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; }
-.ib-toast[data-stack] .ib-taction { display: block; }
-.ib-toast.ib-toast-wrap[data-stack] .ib-tlead:not(:has(.ib-thead)) { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 3; overflow: hidden; }
-.ib-toast.ib-toast-wrap[data-stack] .ib-tdetail { display: block; }
-.ib-toast.ib-toast-wrap[data-stack] .ib-tdetail::before { content: none; }
-/* An action's label (Open, Drafts) never squeezes the words to nothing: a long one is cut, its whole name kept. */
-.pn-inbox .ib-toast .ib-tghost { max-width: 12em; }
-.ib-toast .ib-tlabel { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
-/* A touch tablet (an iPad in portrait gets the desktop toast): no key hint, and 44 px targets for Undo, an action and the ×. */
-@media (pointer: coarse) and (hover: none) {
-  .ib-toast:not(.ib-toast-phone) .ib-tundo kbd { display: none; }
-  .ib-toast:not(.ib-toast-phone) .ib-tacts { gap: 8px; }
-  /* The words' first line stays level with the taller buttons, and the icon beside it. */
-  .ib-toast:not(.ib-toast-phone) { align-items: flex-start; }
-  .ib-toast:not(.ib-toast-phone) .ib-tacts { align-self: center; }
-  .pn-inbox .ib-toast:not(.ib-toast-phone) .ib-tsay { padding-top: 6px; padding-bottom: 6px; }
-  .ib-toast:not(.ib-toast-phone) > :is(.ib-ic, .ib-temoji), .ib-toast:not(.ib-toast-phone)[data-wrapped] > :is(.ib-ic, .ib-temoji) { align-self: auto; margin-top: 8px; }
-  .pn-inbox .ib-toast:not(.ib-toast-phone) :is(.ib-tundo, .ib-tghost) { position: relative; height: 32px; padding: 0 12px; }
-  .pn-inbox .ib-toast:not(.ib-toast-phone) .ib-tclose { position: relative; width: 32px; height: 32px; }
-  .pn-inbox .ib-toast:not(.ib-toast-phone) :is(.ib-tundo, .ib-tghost, .ib-tclose)::after { content: ""; position: absolute; inset: -6px -4px; }
-  .pn-inbox .ib-toast:not(.ib-toast-phone) .ib-tclose::after { inset: -6px; }
-}
-@media (prefers-reduced-motion: reduce) { .ib-toast { animation: none; } }
-/* A phone: the toast spans the window above the home indicator, and the key hints go. */
+/* A phone: the key hints go. */
 @media (max-width: 767px), (max-height: 500px) and (max-width: 1023px) and (pointer: coarse) {
   .ib-kbd.ib-wide { display: none; }
-  .ib-toast { position: absolute; z-index: 30; left: 12px; right: 12px; bottom: calc(20px + env(safe-area-inset-bottom)); transform: none; width: auto; max-width: none; animation: none; }
 }
 
 /* ───────────── A window too narrow for two panes ─────────────
@@ -4417,9 +4345,8 @@ button.ib-vtime:hover { background: color-mix(in oklab, var(--primary) 22%, tran
   /* the drawing's ×: an 18 px mark, a 44 px target */
   .pn-inbox .ib-kept .ib-kept-x::after { inset: -13px; }
   .ib-imgcompose .ib-vframe { width: 56px; height: 44px; }
-  /* the drawing's chip under the size bar, not beside it; the toast above the box and the full-screen toolbar, not over them */
+  /* the drawing's chip under the size bar, not beside it */
   .ib-imgshowing { top: 64px; left: 12px; }
-  .pn-inbox:has(.ib-imgcompose) .ib-toast { bottom: calc(148px + env(safe-area-inset-bottom)); }
   /* the drawing screen's tools wrap to two lines rather than hide colours past the edge */
   .pn-inbox [data-pn-image-toolbar-scroll] > div { flex-wrap: wrap; width: auto; justify-content: center; row-gap: 6px; }
   .ib-att-t.ib-dlcard { flex-wrap: wrap; }
@@ -4619,36 +4546,6 @@ button.ib-vtime:hover { background: color-mix(in oklab, var(--primary) 22%, tran
 
 /* ── Phone polish (follow-ups to the phone layout) ── */
 @media (max-width: 767px), (max-height: 500px) and (max-width: 1023px) and (pointer: coarse) {
-  /* The toast: one 44 px line and Undo (a 44 px target), above the thread's foot whatever the foot's height
-     (Toast.tsx measures it). An error wraps. */
-  .ib-toast.ib-toast-phone { min-height: 44px; padding: 3px 4px 3px 14px; font-size: var(--ib-fs-14, 14px); }
-  .ib-toast.ib-toast-phone.ib-toast-solo { padding-right: 14px; }
-  .ib-toast.ib-toast-phone.ib-toast-wrap { min-height: 44px; padding-top: 9px; padding-bottom: 9px; }
-  .pn-inbox .ib-toast-phone .ib-tundo { position: relative; height: 36px; padding: 0 12px; font-size: var(--ib-fs-14, 14px); }
-  .pn-inbox .ib-toast-phone .ib-tundo::after { content: ""; position: absolute; inset: -4px; }
-  /* The ×: 24 px drawn, a 44 px target (its ::after, reaching into the toast's end padding and to the middle of the gap before Undo). Its room
-     comes from the gaps and the start, so a toast that fit one line without it still does, down to an iPhone SE. */
-  .ib-toast.ib-toast-phone.ib-toast-closable { gap: 8px; padding-left: 12px; }
-  .pn-inbox .ib-toast-phone.ib-toast-closable .ib-tundo { padding: 0 9px; }
-  /* 8 px apart (the actions' 2 px gap and 6 px here), so Undo's ::after (4 px out) and the ×'s (4 px out) meet at
-     the middle and never overlap: a tap just past the Undo pill is still Undo. Its right side reaches 16 px past
-     the × (the toast's 4 px end padding and its 12 px from the window's edge). */
-  .pn-inbox .ib-toast-phone .ib-tclose { position: relative; margin-left: 6px; }
-  .pn-inbox .ib-toast-phone .ib-tclose::after { content: ""; position: absolute; inset: -10px -16px -10px -4px; }
-  /* Words that do not fit one line (Toast.tsx useFit, design record "inbox-toasts-break-fixes"): the lead on one
-     line, the detail on a second, each cut with "…" (the live region said them whole; the thread or row they name is
-     on screen). A lead alone may take two lines. An error keeps to four, its last sentence (what to do) whole. */
-  .ib-toast.ib-toast-phone[data-stack]:not(.ib-toast-wrap) { padding-top: 4px; padding-bottom: 4px; }
-  .ib-toast-phone[data-stack]:not(.ib-toast-wrap) .ib-tsay { display: flex; flex-direction: column; }
-  .ib-toast-phone[data-stack]:not(.ib-toast-wrap) :is(.ib-tlead, .ib-tdetail) { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-  .ib-toast-phone[data-stack]:not(.ib-toast-wrap) .ib-tlead:only-child { white-space: normal; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; }
-  .ib-toast-phone[data-stack]:not(.ib-toast-wrap) .ib-tdetail { font-size: var(--ib-fs-13, 13px); line-height: 18px; }
-  .ib-toast-phone[data-stack]:not(.ib-toast-wrap) .ib-tdetail::before { content: none; }
-  .ib-toast.ib-toast-phone.ib-toast-wrap[data-stack] .ib-tlead:not(:has(.ib-thead)) { -webkit-line-clamp: 4; }
-  /* An error's icon stays beside its first line. */
-  .ib-toast.ib-toast-phone.ib-toast-wrap { align-items: flex-start; }
-  .ib-toast.ib-toast-phone.ib-toast-wrap > .ib-ic { margin-top: 2px; }
-  .ib-toast.ib-toast-phone.ib-toast-wrap .ib-tacts { align-self: center; }
   /* 44 px hit areas for small controls that keep their look: the reply's
      Keep open / Skip them, and the file's toolstrip, Global comment and Copy
      file (ui). */
@@ -5987,7 +5884,6 @@ svg.ib-ic.ib-openin-check { width: 14px; height: 14px; stroke: currentColor; fil
 .ib-ackpill { display: flex; align-items: center; flex-wrap: wrap; gap: 6px 10px; margin: 12px 0 0; font-size: var(--ib-fs-12-5, 12.5px); color: var(--muted-foreground); }
 .ib-ackchip { display: inline-flex; align-items: center; gap: 6px; height: 26px; padding: 0 10px; border-radius: 999px; border: 1px solid color-mix(in srgb, var(--success) 50%, transparent); background: color-mix(in srgb, var(--success) 12%, var(--card)); color: var(--foreground); font-weight: 500; white-space: nowrap; }
 .ib-ackwhen { min-width: 0; }
-.ib-toast > .ib-temoji { flex: none; font-size: var(--ib-fs-15, 15px); line-height: 1; }
 
 /* The line under the person's last message: queued, sending, delivered; Send now while the agent works. */
 .ib-delivered { flex-wrap: wrap; row-gap: 6px; }
@@ -6480,18 +6376,6 @@ svg.ib-ic.ib-openin-check { width: 14px; height: 14px; stroke: currentColor; fil
 .ib-route, .ib-sessnote + .ib-route { border-color: var(--ib-sf-line-s, var(--border)); border-radius: var(--ib-sf-r14-s, 10px); background: var(--ib-sf-bg-s, var(--card)); }
 .ib-annpop { border-color: var(--ib-float-line-s, var(--border)); border-radius: var(--ib-rl-lg-s, 12px); box-shadow: var(--ib-float-s, 0 24px 60px rgba(0, 0, 0, 0.28)); }
 .ib-nmpop { border-color: var(--ib-float-line-s, var(--border)); border-radius: var(--ib-rl-lg-s, 10px); box-shadow: var(--ib-float-s, 0 18px 50px rgba(0, 0, 0, 0.22)); }
-
-/* The toast: today's one 40 px line, as a pill floating above the window on the popover colour (--ib-soft-float). */
-.ib-toast { border-color: var(--ib-float-line-s, var(--border)); border-radius: var(--ib-pill-s, 8px); background: var(--ib-fl-popover-s, var(--card)); color: var(--ib-fl-popover-fg-s, var(--card-foreground)); box-shadow: var(--ib-float-s, 0 4px 12px rgba(0, 0, 0, 0.1), 0 1px 2px rgba(0, 0, 0, 0.04)); }
-:root:not(.light) .ib-toast { box-shadow: var(--ib-float-s, 0 8px 24px -8px rgba(0, 0, 0, 0.6)); }
-.ib-toast .ib-tlead { font-weight: var(--ib-fl-600-s, 500); }
-.ib-toast-wrap .ib-tlead { font-weight: var(--ib-fl-600-s, 400); }
-.pn-inbox .ib-toast .ib-tghost, .pn-inbox .ib-toast .ib-tundo { border-radius: var(--ib-pill-s, 5px); font-weight: var(--ib-fl-550-s, 500); }
-.pn-inbox .ib-toast .ib-tghost:hover { background: var(--ib-hover-s, var(--muted)); }
-.pn-inbox .ib-toast .ib-tclose { border-radius: var(--ib-pill-s, 5px); transition: var(--ib-fade-s, var(--ib-ui-fade)); }
-.pn-inbox .ib-toast .ib-tclose:hover { background: var(--ib-hover-s, var(--muted)); }
-.ib-toast .ib-tundo kbd { border-color: var(--ib-float-line-s, color-mix(in oklab, var(--card) 40%, transparent)); font-family: var(--ib-fl-kbd-font-s, var(--font-mono)); opacity: var(--ib-fl-kbd-o-s, 0.6); }
-.ib-toast.ib-toast-wrap { border-radius: var(--ib-r16-s, 8px); }
 
 /* The new-messages pill and the fold between read messages: soft pills on the card. */
 .pn-inbox .ib-npill { border-color: var(--ib-float-line-s, color-mix(in oklab, var(--primary) 50%, var(--border))); box-shadow: var(--ib-float-s, 0 8px 24px rgba(0, 0, 0, 0.22)); }
@@ -8607,8 +8491,6 @@ dialog.ib-dm::backdrop { background: oklch(0 0 0 / 0.45); }
 .pn-inbox .ib-inid-add .ib-inid-in { border-color: var(--ib-line); }
 .ib-inid-del { flex: none; border: 0; background: none; cursor: pointer; }
 .pn-inbox .ib-inid-del:hover { color: var(--destructive); background: var(--ib-hover); }
-/* The toast inside the dialog (its Undo must be above the modal): at the window's foot, as ever. A phone's toast is `absolute`, which here would be the dialog's foot, over Done. */
-.ib-inid .ib-toast { position: fixed; }
 .ib-inid-err { margin: 8px 0 0; }
 @media (max-width: 767px), (max-height: 500px) and (max-width: 1023px) and (pointer: coarse) {
   .pn-inbox .ib-bflt-btn { width: 44px; height: 44px; }
@@ -10350,7 +10232,7 @@ mark.ib-vmark.ib-vfade { background: transparent; }
 /* The one-time Snooze announcement (approval "inbox-snooze-announce", B "The real menu"; components/SnoozeIntro.tsx):
    the list intro's shell, 520 px. Its picture is static and in the person's own mode (no light scope): two real rows
    in a card, the real "Snooze until" menu (`.ib-pm`) over the target row's right edge with a pointer on Tomorrow, and
-   the real toast (`.ib-toast`) at rest under them. Nothing in it moves: the menu's and the toast's entrances are off.
+   the real toast (`.ib-tell`) at rest under them. Nothing in it moves: the menu's and the toast's entrances are off.
    A phone: the ⋯ sheet's times (`.ib-pm-pos[data-phone]`'s own sizes), in the sheet's place at the top. */
 dialog.ib-dlg.ib-lo.ib-zx { width: min(520px, calc(100vw - 32px)); }
 .ib-lo.ib-zx .ib-lo-art { padding: 22px 22px 17px; }
@@ -10361,7 +10243,7 @@ dialog.ib-zx .ib-listcol.ib-zx-list { position: relative; inset: auto; visibilit
 .ib-pm.ib-zx-menu { position: absolute; left: 248px; top: 19px; width: 210px; animation: none; text-align: left; }
 .ib-zx-menu .ib-pmi { position: relative; }
 .ib-zx-pointer { position: absolute; left: 76px; top: 7px; filter: drop-shadow(0 1px 1px rgb(0 0 0 / 0.3)); }
-.ib-toast.ib-zx-toast { position: absolute; left: 0; top: 224px; bottom: auto; transform: none; z-index: auto; animation: none; max-width: 300px; text-align: left; }
+.ib-zx-toast { position: absolute; left: 0; top: 224px; max-width: 300px; }
 /* "New" above the title: quiet accent text, no fill or border. */
 .ib-zx-new { margin: 0 0 2px; font-size: var(--ib-fs-12, 12px); font-weight: 600; color: var(--primary); }
 .ib-lo-text .ib-zx-hint { display: flex; align-items: center; gap: 8px; margin-top: 10px; color: var(--foreground); }
@@ -12195,7 +12077,7 @@ a.ib-prd-rlink:hover .ib-prd-rname { text-decoration: underline; }
   :is(dialog, [popover], [role="dialog"], [role="alertdialog"], [role="menu"], [role="listbox"], [role="tooltip"], [data-chat-window]),
   /* The shared parts' floats render into body, outside .pn-inbox (no-drag inherits to their buttons). */
   :is(.annotation-toolbar, [data-table-toolbar], .code-snippet-preview-window, [data-floating-picker], [data-comment-popover], [data-popover-layer]),
-  :is(.ib-peek, .ib-sb-sheet, .ib-sb-scrim, .ib-pm-scrim, .ib-oq-scrim, .ib-contents-scrim, .ib-contents-sheet, .ib-tour-coach, .ib-toast) { -webkit-app-region: no-drag; }
+  :is(.ib-peek, .ib-sb-sheet, .ib-sb-scrim, .ib-pm-scrim, .ib-oq-scrim, .ib-contents-scrim, .ib-contents-sheet, .ib-tour-coach, .ib-tell-layer) { -webkit-app-region: no-drag; }
   /* A layer's header reaches up behind the buttons, so the band reads as the header and not as a strip above it. */
   .ib-wlayer > .ib-vhead { position: relative; }
   .ib-wlayer > .ib-vhead::before { content: ''; position: absolute; left: 0; right: 0; bottom: 100%; height: var(--pn-window-controls-height); background: inherit; }
@@ -12333,7 +12215,9 @@ a.ib-prd-rlink:hover .ib-prd-rname { text-decoration: underline; }
 .ib-rquote-ic { margin-top: 3px; color: var(--muted-foreground); flex: none; }
 .ib-rquote-t { min-width: 0; }
 .ib-rquote-clip { display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; overflow-wrap: anywhere; }
-.ib-rquote-src { display: inline-flex; align-items: center; gap: 6px; vertical-align: -3px; }
+.ib-rquote-src { display: inline-flex; align-items: center; gap: 6px; }
+/* The name and time carry the row's baseline, with a mark before them or without. */
+.ib-rquote-src > :is(.ib-rquote-nm, .ib-rquote-tm) { align-self: baseline; }
 :is(.ib-rquote-nm, .ib-squote-nm) { color: var(--foreground); font-weight: 500; }
 .ib-rquote-tm { color: var(--muted-foreground); white-space: nowrap; }
 .ib-rquote-one { display: flex; align-items: center; gap: 7px; min-width: 0; }
@@ -13838,9 +13722,7 @@ button.ib-ctxn-chip:focus-visible { outline: 2px solid color-mix(in oklab, var(-
    carried threads is greyed, its second line saying why. Archive goes red only under the pointer. */
 .ib-tedge { position: fixed; z-index: 42; display: flex; gap: 4px; padding: 4px; border-radius: 12px; background: var(--popover); color: var(--popover-foreground); box-shadow: var(--ib-float-shadow); }
 /* The places draw above a toast (an Undo up for seconds after a write; z-index 41): they are fixed in the window's
-   root, outside the shell's stacking context. While a thread is carried the toast lets the pointer through
-   (threadDrag.ts hit tests under it too): a drop never lands on a toast. The toast stays put. */
-:root[data-thread-drag] .ib-toast { pointer-events: none; }
+   root, outside the shell's stacking context. */
 .ib-tedge-bottom { bottom: 8px; }
 .ib-tslot { flex: 1 1 0; min-width: 0; min-height: 44px; border-radius: 9px; display: flex; align-items: center; gap: 10px; padding: 0 10px; font-size: var(--ib-fs-13, 13px); font-weight: 600; transition: background-color 120ms ease-out; }
 .ib-tslot-ic { width: 28px; height: 28px; border-radius: 8px; display: grid; place-items: center; flex: none; background: color-mix(in oklab, var(--foreground) 7%, transparent); color: var(--muted-foreground); transition: background-color 120ms ease-out, color 120ms ease-out; }

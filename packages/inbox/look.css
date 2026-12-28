@@ -168,6 +168,7 @@
   /* From one edge of the list to the other, the words 22px in. */
   html:root .pn-inbox .ib-listcol.ib-lk-pic[data-three-lines] > .ib-lbody { padding-inline: 0; }
   html:root .pn-inbox .ib-listcol.ib-lk-pic[data-three-lines] > .ib-lbody > :not(.ib-group), html:root .pn-inbox .ib-listcol.ib-lk-pic[data-three-lines] > .ib-lbody > .ib-group > .ib-band { margin-inline: 10px; max-width: calc(100% - 20px); }
+  html:root .pn-inbox .ib-listcol.ib-lk-pic[data-three-lines] > .ib-lbody > .ib-notice-stick { margin-inline: 0; max-width: none; padding-inline: 10px; }
   html:root .pn-inbox .ib-listcol.ib-lk-pic [data-priority-list] .ib-rw:has(> .ib-rk) { background-image: linear-gradient(var(--look-row-line), var(--look-row-line)); background-size: 100% 1px; background-position: bottom; background-repeat: no-repeat; }
   html:root .pn-inbox .ib-listcol.ib-lk-pic .ib-nrow.ib-rk::before { inset: 0 0 1px; border-radius: 0; }
   html:root .pn-inbox .ib-listcol.ib-lk-pic [data-priority-list] .ib-rw:has(> .ib-rk-more) { border-radius: 0; }
@@ -558,11 +559,16 @@ html:root .pn-inbox.pn-inbox :is(.ib-main > .ib-view, .ib-main .ib-panedock > .i
 .pn-inbox.pn-inbox .ib-drafts .ib-drafts-h { color: var(--look-quiet); font-weight: 500; }
 @media (hover: hover) { .pn-inbox.pn-inbox .ib-drafts .ib-draft:hover::before { background: var(--look-step); } }
 
-/* ── News above the list: a quiet line, its action in the accent ── */
+/* ── News above the list: a tint of the theme's accent (the owner, 2026-12-28: "gray's easy to miss"); Reviews' slim line stays gray ── */
 .pn-inbox.pn-inbox .ib-notice-stick > .ib-notice { border-color: transparent; background: var(--look-raised); color: var(--foreground); }
 .pn-inbox.pn-inbox .ib-notice-stick > .ib-notice > svg { color: var(--look-quiet-2); }
 .pn-inbox.pn-inbox .ib-notice-stick > .ib-notice > b { color: var(--look-new-2); }
-@media (hover: hover) { .pn-inbox.pn-inbox .ib-notice-stick > .ib-notice:hover { background: color-mix(in oklab, var(--foreground) 4%, var(--look-raised)); } }
+.pn-inbox.pn-inbox .ib-listcol:not(.ib-prlist) > .ib-lbody > .ib-notice-stick > .ib-notice { background: color-mix(in oklab, var(--primary) 20%, var(--look-face)); }
+.pn-inbox.pn-inbox .ib-listcol:not(.ib-prlist) > .ib-lbody > .ib-notice-stick > .ib-notice > :is(svg, b) { color: color-mix(in oklab, var(--look-new-2) 65%, var(--foreground)); }
+@media (hover: hover) {
+  .pn-inbox.pn-inbox .ib-notice-stick > .ib-notice:hover { background: color-mix(in oklab, var(--foreground) 4%, var(--look-raised)); }
+  .pn-inbox.pn-inbox .ib-listcol:not(.ib-prlist) > .ib-lbody > .ib-notice-stick > .ib-notice:hover { background: color-mix(in oklab, var(--primary) 26%, var(--look-face)); }
+}
 
 /* ── Approvals: a permission, a file that waits for a yes ── */
 .pn-inbox.pn-inbox .pc-card { --muted-foreground: var(--look-mute-2); }

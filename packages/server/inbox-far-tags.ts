@@ -31,6 +31,7 @@ import { INBOX_SESSION_ID_PATTERN, INBOX_T3_HOST, inboxHostName, inboxT3WaitOf, 
 import type { OutboxEntry } from "./inbox-outbox";
 import type { PeerLink } from "./inbox-peer-link";
 import type { InboxTaggableSession } from "./inbox-tags";
+import type { FarWhose } from "./inbox-far-wakes";
 
 /** The mark a computer's list carries when its door answers the routes below. */
 export const TAG_ACROSS_MARK = "tag-across";
@@ -48,6 +49,13 @@ export const FAR_WAKES_WAIT_MS = 300;
 export const farWakeOfKey = (key: string): { reply: string; session: string } | null => {
   const [, reply, session] = /^far-wake:([^:]+):(.+)$/s.exec(key) ?? [];
   return reply && session ? { reply, session } : null;
+};
+
+/** Whose notice `reply` is, for its wake (inbox-far-wakes.ts `FarWhose`). An older computer drops it, and hands the wake as before. */
+export const whoseNoteOf = (store: Pick<InboxStore, "ghostParentOf">, reply: InboxMessage): { whose?: FarWhose } => {
+  if (store.ghostParentOf(reply.thread_id)) return isPersonAuthor(reply.author) ? { whose: { by: "person" } } : {};
+  if (reply.coordinator_note) return { whose: { by: "coordinator", kind: reply.coordinator_note.kind, ...(reply.to ? { to: reply.to.session } : {}) } };
+  return reply.ship_note ? { whose: { by: "ship", kind: reply.ship_note.kind } } : {};
 };
 
 /** A computer's agents read within this long are not read again for the `@` list. */
@@ -127,7 +135,7 @@ export function farAgentRows(raw: unknown): InboxTaggableSession[] {
       session: s.session,
       host,
       kind: "live",
-      name: null,
+      name: s.started === true ? shortText(s.name, 120) : null,
       ...(label ? { label } : {}),
       project: project ? { id: null, name: project, root: null } : null,
       started_at: time(s.started_at),
@@ -135,6 +143,7 @@ export function farAgentRows(raw: unknown): InboxTaggableSession[] {
       busy: typeof s.busy === "boolean" ? s.busy : null,
       idle_since: time(s.idle_since),
       taggable: s.taggable === true,
+      ...(s.started === true ? { started: true as const } : {}),
       ...(s.send_now === true ? { send_now: true } : {}),
       ...(s.inbox_off === true ? { inbox_off: true } : {}),
       owner: false,
@@ -148,7 +157,7 @@ export function createInboxFarTags(deps: FarTagsDeps) {
   const { store } = deps;
   const now = () => deps.now?.() ?? Date.now();
   /** Each computer's agents as last read (in memory: an asleep computer's stay offered until this Inbox restarts). */
-  const agents = new Map<string, { at: number; rows: InboxTaggableSession[] }>();
+  const agents = new Map<string, { at: number; rows: InboxTaggableSession[]; away: ReadonlySet<string> }>();
   const reading = new Map<string, Promise<void>>();
 
   // Replies in a linked session's running turn, not read yet: the hand-over is in memory and that session's claim on its
@@ -195,7 +204,9 @@ export function createInboxFarTags(deps: FarTagsDeps) {
           if (response.status === 404) agents.delete(peer.id);
           return;
         }
-        agents.set(peer.id, { at: now(), rows: farAgentRows(await response.json()) });
+        const answer = (await response.json()) as { away?: unknown } | null;
+        const away = Array.isArray(answer?.away) ? answer.away.filter((session): session is string => typeof session === "string" && INBOX_SESSION_ID_PATTERN.test(session)) : [];
+        agents.set(peer.id, { at: now(), rows: farAgentRows(answer), away: new Set(away) });
       } catch {
         // Away: what was read before stays.
       } finally {
@@ -281,8 +292,9 @@ export function createInboxFarTags(deps: FarTagsDeps) {
   /**
    * The reply route's tags: the ones for another computer (`farMachineOf`) resolved here against that computer's
    * agents, the rest by `local` (inbox-sessions.ts `tagTargets`, its refusals unchanged), in the order typed. `keepEnded` as there.
+   * `swarm`: for a swarm, which takes no agent a linked computer wakes only because it started it (`started`).
    */
-  const targets = (value: unknown, local: (value: unknown) => InboxTag[], keepEnded = false): InboxTag[] => {
+  const targets = (value: unknown, local: (value: unknown) => InboxTag[], keepEnded = false, swarm = false): InboxTag[] => {
     if (!Array.isArray(value)) return local(value);
     const placed = value.map((item) => ({ item, machine: farMachineOf(item) }));
     const near = local(placed.filter((p) => !p.machine).map((p) => p.item));
@@ -295,7 +307,7 @@ export function createInboxFarTags(deps: FarTagsDeps) {
       const item = raw as Record<string, unknown>;
       const session = item.session;
       const peer = deps.peers().find((p) => p.id === machine);
-      const row = peer && takes(peer) ? agents.get(machine)?.rows.find((r) => r.session === session && (item.host === undefined || item.host === null || item.host === r.host)) : undefined;
+      const row = peer && takes(peer) ? agents.get(machine)?.rows.find((r) => r.session === session && !(swarm && r.started) && (item.host === undefined || item.host === null || item.host === r.host)) : undefined;
       const label = typeof item.label === "string" ? { label: item.label } : {};
       if (!row) {
         const host = typeof item.host === "string" ? item.host : null;
@@ -352,7 +364,7 @@ export function createInboxFarTags(deps: FarTagsDeps) {
         const key = change ? `${farWakeKey(record.id, session)}:${change}` : null;
         if (key && !deps.heldWrite(key)) {
           try {
-            const body = record.taken_back_at ? { withdrawn: true } : { replaces: true, ...(record.sent_again_to === session ? {} : { written_at: record.created_at }), command: deps.commandFor(record, session, true) };
+            const body = record.taken_back_at ? { withdrawn: true } : { replaces: true, ...(record.sent_again_to === session ? {} : { written_at: record.created_at }), ...whoseNoteOf(store, record), command: deps.commandFor(record, session, true) };
             void deps.holdWrite(member.machine, FAR_WAKE_ROUTE, { idempotency_key: key, reply_id: record.id, thread_id: record.thread_id, session, host: member.host, ...body }, record.thread_id, 0);
           } catch {
             // The computer was unlinked: nothing waits there for it.
@@ -371,7 +383,7 @@ export function createInboxFarTags(deps: FarTagsDeps) {
         if (deps.heldWrite(key) || store.mayHaveGone(reply.id, session) || deps.waits?.(member.machine, reply.thread_id)) continue;
         try {
           const command = deps.commandFor(reply, session, false);
-          void deps.holdWrite(member.machine, FAR_WAKE_ROUTE, { idempotency_key: key, reply_id: reply.id, thread_id: reply.thread_id, session, host: member.host, ...(reply.sent_again_to === session ? {} : { written_at: reply.created_at }), command }, reply.thread_id, 0);
+          void deps.holdWrite(member.machine, FAR_WAKE_ROUTE, { idempotency_key: key, reply_id: reply.id, thread_id: reply.thread_id, session, host: member.host, ...(reply.sent_again_to === session ? {} : { written_at: reply.created_at }), ...whoseNoteOf(store, reply), command }, reply.thread_id, 0);
         } catch {
           // Too big to hold, or the computer was unlinked: the wake waits for the next message here.
         }
@@ -520,6 +532,15 @@ export function createInboxFarTags(deps: FarTagsDeps) {
     [...agents.values()].some((entry) => entry.rows.some((row) => row.session === session)) ||
     (!!deps.gone?.computer(session) && (store.pendingRepliesFor(new Set([session]), { tags: true }).get(session) ?? []).some((reply) => deps.gone!.went(reply.id, session)));
 
+  /** Its computer last said that this agent, which it started, waits for a tag but is deleted or does not start. */
+  const away = (session: string): boolean => linkedAgents().some(([, entry]) => entry.away.has(session));
+
+  /** A window shows a tag that waits for these: their computers' lists are read again once old, for its next look. */
+  const refresh = (sessions: Iterable<string>): void => {
+    const machines = new Set([...sessions].map((session) => store.sessionMachine(session)));
+    for (const peer of deps.peers()) if (machines.has(peer.id) && takes(peer) && peer.state === "online" && !readLately(peer.id)) void readAgents(peer);
+  };
+
   /** A far session's connection as its computer last said (busy, and whether it takes Send now), for Send now here. */
   const connectionOf = (session: string): { busy: boolean | null; send_now: boolean; inbox_off?: true } | null => {
     for (const [, entry] of linkedAgents()) {
@@ -549,7 +570,7 @@ export function createInboxFarTags(deps: FarTagsDeps) {
       .sort()
       .join(";");
 
-  return { rows, prepare, targets, onPersonMessage, withdrawn, wakesThere, agentReply, delivered, stuck, movedOff, self, lists, connectionOf, hostOf, liveSignature };
+  return { rows, prepare, targets, onPersonMessage, withdrawn, wakesThere, agentReply, delivered, stuck, movedOff, self, lists, away, refresh, connectionOf, hostOf, liveSignature };
 }
 
 export type InboxFarTags = ReturnType<typeof createInboxFarTags>;
