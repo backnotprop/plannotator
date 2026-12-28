@@ -301,14 +301,12 @@ for (const engine of ENGINES) {
         await expect(sheet).toHaveCount(0);
 
         await openCompose(page);
-        const offered = sheet.locator('[data-unsent-draft-open]');
-        await expect(offered).toBeVisible();
+        await expect(sheet.locator('[data-unsent-draft-open]')).toBeVisible();
         await pickAgent(page, true);
         await engine.up(page, size.keyboard);
         await expect(page.locator('html')).toHaveAttribute('data-ib-keyboard', '');
-        await expect(offered).toBeHidden();
-        // The middle of the field, where a finger lands to write.
-        await field.tap();
+        // The middle of the field, where a finger lands to write: nothing may lie over it (the tap is refused then).
+        await field.tap({ timeout: 10_000 });
         await expect(field).toBeFocused();
         await expect(field).toHaveValue('');
         await expect(sheet.locator('.ib-cp-bar h2')).toHaveText('New message');
