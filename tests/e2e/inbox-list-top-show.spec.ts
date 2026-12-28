@@ -21,11 +21,10 @@ let sent = 0;
 /** A new thread, or news in `thread`. */
 const news = async (subject: string, { from = here, thread, body = 'Finished. Nothing to answer.', project = 'harbor' }: { from?: SimAgent; thread?: string; body?: string; project?: string } = {}) => {
   const root = from === here ? studio.root : macbook.root;
-  const made = await from.send({ project_path: scratchProject(join(root, 'code'), project), body, ...(thread ? { thread } : { subject: `${subject} ${++sent}`, agent_session: `ses_top_${sent}` }) } as Parameters<SimAgent['send']>[0]);
+  const made = await from.send({ project_path: scratchProject(join(root, 'code'), project), body, ...(thread ? { reply_to: thread } : { subject: `${subject} ${++sent}`, agent_session: `ses_top_${sent}` }) } as Parameters<SimAgent['send']>[0]);
   return String(made.thread_id);
 };
 
-test.describe.configure({ mode: 'serial' });
 test.beforeAll(async () => {
   test.setTimeout(240_000);
   const make = (name: string, rows: number) =>
