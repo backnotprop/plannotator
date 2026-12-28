@@ -338,20 +338,20 @@ test('a Send pressed while its comment waits for a linked computer that stopped 
 });
 
 for (const where of ['its own computer', 'a linked computer'] as const) {
-  test(`${where}: a refused comment stops a Send by key at that comment in the list; removed, the same key sends the rest`, async ({ browser }) => {
+  test(`${where}: a comment too long to save stops a Send by key at that comment in the list, with why; removed, the same key sends the rest`, async ({ browser }) => {
     const { page, sent, open } = await thread(browser, where === 'its own computer' ? laptop : studio);
     await open();
     await comment(page, message(page, sent), 'Say why in the docs.');
     await popover(page).press('ControlOrMeta+Enter');
     await expect.poll(() => saved(sent), { timeout: 30_000 }).toEqual(['Say why in the docs.']);
-    await page.route((url) => url.pathname.endsWith(`/messages/${sent.message_id}/annotations`), (route) => route.fulfill({ status: 422, json: { code: 'validation_error', error: 'No room for this comment.' } }));
-    await comment(page, message(page, sent), 'See the crash report.', 200);
+    await comment(page, message(page, sent), `See the crash report.${'\n0  libskia.dylib  SkFont::textToGlyphs + 12'.repeat(300)}`, 200);
     await popover(page).press('ControlOrMeta+Enter');
-    await expect(page.locator('section.ib-pane .ib-pfoot').getByText('No room for this comment.')).toBeVisible();
+    await expect(page.locator('section.ib-pane .ib-pfoot .ib-error')).toContainText('10,000');
     await page.keyboard.press('ControlOrMeta+Enter');
     const stoppedAt = page.locator('[data-comments-list] [data-annotation-row][aria-current]');
     await expect(stoppedAt).toContainText('See the crash report.');
-    await expect(stoppedAt).toContainText('No room for this comment.');
+    await expect(stoppedAt.locator('.ib-awhy')).toContainText('10,000');
+    await expect(stoppedAt.locator('.ib-awhy')).toBeInViewport();
     expect(await mine(sent)).toEqual([]);
     await stoppedAt.getByRole('button', { name: 'Remove' }).click();
     await expect(page.locator('section.ib-pane .ib-error')).toHaveCount(0);

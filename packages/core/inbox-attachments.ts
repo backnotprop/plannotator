@@ -261,7 +261,7 @@ export const INBOX_LIVE_URL_MAX = 2048;
 export const INBOX_LIVE_QUOTE_MAX = 10_000;
 /** A live comment's `elementContext` and `htmlAnchor`, each, as JSON (the bridge's own are a few KB at most). */
 export const INBOX_LIVE_ELEMENT_MAX = 32 * 1024;
-/** A live comment's annotation object, as JSON, without the person's words (`text`). */
+/** A live comment's whole annotation object, as JSON. */
 export const INBOX_LIVE_ANNOTATION_MAX = 128 * 1024;
 
 /**
@@ -310,6 +310,12 @@ export const INBOX_ANNOTATION_CURRENT = "current";
 
 /** The most of an agent's message one comment can quote (the words selected), in characters. */
 export const INBOX_MESSAGE_COMMENT_QUOTE_MAX = 20_000;
+
+/** The longest comment on a message's text, in characters. */
+export const INBOX_MESSAGE_COMMENT_TEXT_MAX = 10_000;
+/** A comment past it, refused in words for the person: the window shows them beside the comment. */
+export const inboxCommentTooLong = (length: number): string =>
+  `A comment can hold at most ${INBOX_MESSAGE_COMMENT_TEXT_MAX.toLocaleString("en-US")} characters, and this one has ${length.toLocaleString("en-US")}. Paste the long text into the reply box instead.`;
 
 const COMMENT_PICTURE_PATH_RE = /^(upl_[0-9A-HJKMNP-TV-Z]{26})\/([^/\\]{1,255})$/;
 

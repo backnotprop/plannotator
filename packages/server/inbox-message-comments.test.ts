@@ -157,12 +157,21 @@ test("the person's own message takes a comment; refused: an unknown message, a g
   await refused(route, comment({ type: "DELETION", text: undefined, originalText: "  " }), 422, "validation_error");
   await refused(route, comment({ type: "GLOBAL_COMMENT" }), 422, "validation_error");
   await refused(route, comment({ originalText: "   " }), 422, "validation_error");
-  await refused(route, comment({ originalText: "x".repeat(20_001) }), 422, "validation_error");
   await refused(route, comment({ id: "has a space" }), 422, "validation_error");
   await refused(route, comment({ text: 4 }), 422, "validation_error");
-  // A comment has words (so the agent never reads `> undefined`).
+  // A comment has words, at most 10,000 characters (so the agent never reads `> undefined`).
   await refused(route, comment({ text: undefined }), 422, "validation_error");
   await refused(route, comment({ text: "  " }), 422, "validation_error");
+  // Past a limit, the person reads the refusal: how much fits, how long their comment is, and no field names.
+  for (const [over, says] of [[{ text: "x".repeat(53_040) }, ["10,000", "53,040"]], [{ originalText: "x".repeat(20_001) }, ["20,000"]]] as const) {
+    const refusal = await post(server, route, { annotation: comment(over) });
+    expect(refusal.status).toBe(422);
+    const { error } = (await refusal.json()) as { error: string };
+    for (const size of says) expect(error).toContain(size);
+    expect(error).not.toContain("annotation.");
+  }
+  expect((await post(server, route, { annotation: comment({ id: "ann-long", text: "x".repeat(10_000) }) })).status).toBe(200);
+  expect((await post(server, "/api/inbox/annotations/ann-long/remove", {})).status).toBe(200);
   // Words only: no images, element, page or reply thread.
   await refused(route, comment({ images: [{ path: "/tmp/a.png", name: "a" }] }), 422, "validation_error");
   await refused(route, comment({ elementContext: { tag: "div" } }), 422, "validation_error");
@@ -194,30 +203,6 @@ test("the person's own message takes a comment; refused: an unknown message, a g
   // Nor one on another message of the thread.
   const later = await sendMessage(client, project, { reply_to: sent.message_id, body: "Also: the jitter." });
   await refused(`/api/inbox/messages/${later.message_id}/annotations`, comment(), 422, "validation_error");
-});
-
-test("a crash report pasted into a comment is kept whole and reaches the agent whole with the Send", async () => {
-  const { project, dataDir } = world();
-  const server = await start(dataDir);
-  const client = await agent(server);
-  const sent = await sendMessage(client, project);
-  const report = Array.from({ length: 1_000 }, (_, i) => `${i}  libskia.dylib  0x${(0x104a2b000 + i * 4096).toString(16)}  SkFont::textToGlyphs + ${i}`).join("\n");
-  expect(report.length).toBeGreaterThan(50_000);
-
-  expect((await post(server, `/api/inbox/messages/${sent.message_id}/annotations`, { annotation: comment({ text: report }) })).status).toBe(200);
-  const records = await pending(server, sent.thread_id);
-  expect(records.map((record) => record.annotation.text)).toEqual([report]);
-
-  const reply = await post(server, `/api/inbox/messages/${sent.message_id}/reply`, {
-    idempotency_key: "send-crash-report",
-    words: "",
-    feedback: attachmentFeedback(records, [], new Map(), project),
-    annotation_ids: records.map((record) => record.id),
-  });
-  expect(reply.status).toBe(200);
-  const body = ((await reply.json()) as { reply: { body: string } }).reply.body;
-  expect(body).toContain(report.split("\n").map((line) => `> ${line}`).join("\n"));
-  expect(await pending(server, sent.thread_id)).toHaveLength(0);
 });
 
 test("an archived thread's messages take no new comment and no edit (409) until it is unarchived", async () => {
