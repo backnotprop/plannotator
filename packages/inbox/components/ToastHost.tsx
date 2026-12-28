@@ -24,7 +24,7 @@ function dialogOver(): HTMLDialogElement | null {
  */
 export const ToastHost = memo(function ToastHost({ toasts, root, phone, covered }: { toasts: WindowToast; root: RefObject<HTMLElement | null>; phone: boolean; covered: boolean }) {
   const view = useSyncExternalStore(toasts.subscribe, toasts.get, () => null);
-  const now = view && !view.toast.hidden && !covered ? view : null;
+  const now = covered ? null : view;
   const [shown, setShown] = useState<{ now: ToastView | null; old: ToastView | null }>({ now: null, old: null });
   // In the same render, so the one that leaves is never out of the page for a frame.
   if (shown.now !== now) {
@@ -111,7 +111,7 @@ export const ToastHost = memo(function ToastHost({ toasts, root, phone, covered 
 
   if (!layer) return null;
   const one = (v: ToastView, going?: 'out' | 'replaced') => (
-    <InboxToast key={v.toast.id} toast={v.toast} phone={phone} busy={going ? false : busy} noKeys={dialog !== null} leaving={going} onDismiss={toasts.dismiss} onUndo={toasts.undo} onHold={toasts.hold} />
+    <InboxToast key={v.toast.id} toast={v.toast} phone={phone} busy={going ? false : busy} noKeys={dialog !== null} leaving={going} onDismiss={() => toasts.dismiss(v.toast.id)} onUndo={() => toasts.undo(v.toast.id)} onHold={toasts.hold} />
   );
   return createPortal(
     <>

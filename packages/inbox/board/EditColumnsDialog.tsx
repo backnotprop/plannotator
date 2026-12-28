@@ -17,7 +17,7 @@ import {
 } from '@plannotator/core/inbox-types';
 import { Icon } from '../icons';
 import { Tip } from '../components/Tip';
-import type { InboxToastModel } from '../components/Toast';
+import type { InboxToastModel, ToastShown } from '../components/Toast';
 import { Modal } from '../components/Updates';
 import { StatusMark } from './StatusMark';
 import { saveBoardColumns } from './boardColumns';
@@ -48,18 +48,24 @@ export function EditColumnsDialog({
   phone: boolean;
   onSaved: (wire: InboxBoardColumnsWire) => void;
   onClose: () => void;
-  /** The window's toast, which shows over this dialog too. */
-  onToast?: (toast: Omit<InboxToastModel, 'id'> | null) => void;
+  /** The window's toast, which shows over this dialog too; null takes away the one with that id. */
+  onToast?: (toast: Omit<InboxToastModel, 'id'> | null, id?: number) => ToastShown;
   /** Its Undo, pressed once this dialog is closed. */
   undoClosed: (undo: ColumnsUndo) => Promise<void>;
   fallbackFocus: () => HTMLElement | null;
 }) {
   const saved = wire?.columns ?? defaultInboxBoardColumns();
   const [columns, setColumns] = useState<readonly InboxBoardColumn[]>(saved);
+  /** The columns as they are now, for an Undo pressed renders after its toast was made. */
+  const now = useRef(columns);
+  const draw = (next: readonly InboxBoardColumn[]) => {
+    now.current = next;
+    setColumns(next);
+  };
   const [error, setError] = useState<string | null>(null);
   const [note, setNote] = useState<string | null>(null);
-  /** The toast with the last Undo is up. */
-  const offered = useRef(false);
+  /** The toast with the last Undo, while it can be pressed. */
+  const offered = useRef<ToastShown>(undefined);
   const open = useRef(true);
   const inner = useRef<HTMLDivElement>(null);
   const [focusTo, setFocusTo] = useState<string | null>(null);
@@ -74,8 +80,7 @@ export function EditColumnsDialog({
   }, []);
   const offer = (undo: ColumnsUndo) => {
     const { back: _, ...words } = undo;
-    onToast?.({ icon: 'check', ...words, onUndo: () => undoIt(undo), onGone: () => void (offered.current = false) });
-    offered.current = true;
+    offered.current = onToast?.({ icon: 'check', ...words, onUndo: () => undoIt(undo), onGone: () => void (offered.current = undefined) });
   };
   // The columns' `rev` this editor last saw (opened, or its last save's answer): a save made before another window's
   // change is refused, and the editor shows the columns as they are now. Saves go one after another, each with it.
@@ -89,7 +94,7 @@ export function EditColumnsDialog({
   const gen = useRef(0);
   const dropQueued = () => {
     gen.current++;
-    if (offered.current) onToast?.(null);
+    if (offered.current) onToast?.(null, offered.current);
   };
   const send = async (next: readonly InboxBoardColumn[], was: readonly InboxBoardColumn[], placed: InboxBoardColumnsWire['placed'] | undefined, g: number): Promise<boolean> => {
     if (g !== gen.current) return false;
@@ -99,19 +104,19 @@ export function EditColumnsDialog({
       onSaved(answer.board_columns);
       if (!answer.stale) return true;
       dropQueued();
-      setColumns(answer.board_columns.columns);
+      draw(answer.board_columns.columns);
       setNote('The columns changed in another window, so your last change wasn’t saved. Here they are now.');
       return false;
     } catch {
       dropQueued();
-      setColumns(was);
+      draw(was);
       setError('The columns did not change. Try again.');
       return false;
     }
   };
   const save = (next: readonly InboxBoardColumn[], placed?: InboxBoardColumnsWire['placed']): Promise<boolean> => {
-    const was = columns;
-    setColumns(next);
+    const was = now.current;
+    draw(next);
     setError(null);
     setNote(null);
     const g = gen.current;
@@ -138,7 +143,7 @@ export function EditColumnsDialog({
   };
   const undoIt = async (undo: ColumnsUndo) => {
     if (!open.current) return undoClosed(undo);
-    offered.current = false;
+    offered.current = undefined;
     if (await save(undo.back.columns, undo.back.placed)) setFocusTo('[data-column-new]');
   };
   const isDefault = inboxBoardColumnsAreDefault(columns);

@@ -2,7 +2,7 @@ import { createContext, useContext } from 'react';
 import type { InboxListRow } from '@plannotator/core/inbox-types';
 import type { LayoutNode } from '@plannotator/vendor-pierre-layouts';
 import type { SettingsModel } from '../api';
-import type { InboxToastModel } from '../components/Toast';
+import type { InboxToastModel, ToastShown } from '../components/Toast';
 import * as L from './layoutModel';
 import { placeToSide, steppedAside, type SidePlace } from './layoutRoom';
 import { measureRoom, paneRects } from './paneDrop';
@@ -52,9 +52,9 @@ export function sidePlace(layout: L.FreeLayout, threadId: string): SidePlace | n
 
 /** What the window tells the person when a pane steps aside for one opened to the side. */
 export interface BesideNotice {
-  toast: (toast: Omit<InboxToastModel, 'id'>) => void;
-  /** Takes the toast away if it is still the one on screen, the one with this Undo. */
-  dismiss: (undo: () => void) => void;
+  toast: (toast: Omit<InboxToastModel, 'id'>) => ToastShown;
+  /** Takes that toast away, on screen or waiting under another. */
+  dismiss: (id: number) => void;
   rowOf: (threadId: string) => InboxListRow | null;
 }
 
@@ -83,8 +83,8 @@ export function placementKey(layout: L.FreeLayout): string {
   return JSON.stringify([shape(layout.root), Object.entries(layout.threads).sort(), layout.active]);
 }
 
-/** The placement the stepped-aside toast on screen announced, and its Undo: null once the layout is another. */
-let announced: { key: string; undo: () => void; dismiss: BesideNotice['dismiss'] } | null = null;
+/** The placement the stepped-aside toast announced, its Undo and how it goes: null once the layout is another. */
+let announced: { key: string; undo: () => void; dismiss: () => void } | null = null;
 
 /**
  * Every layout the window holds comes here (useRoutePanes.ts). Once it is not the placement the toast announced (the
@@ -95,7 +95,7 @@ export function besideLayoutSeen(layout: L.FreeLayout): void {
   if (!announced || placementKey(layout) === announced.key) return;
   const gone = announced;
   announced = null;
-  gone.dismiss(gone.undo);
+  gone.dismiss();
 }
 
 /**
@@ -119,12 +119,12 @@ export function besideOf(panes: WindowPanes, open: string | null, makeRoom?: (co
       if (!place.stepsAside.length || !notice) return;
       const undo = () => {
         if (announced?.undo !== undo) return;
+        announced.dismiss();
         announced = null;
-        notice.dismiss(undo);
         panes.closePane(added);
       };
-      notice.toast(steppedAsideToast(place.stepsAside.map((id) => panes.layout.threads[id]!), notice.rowOf, undo));
-      announced = { key: placementKey(place.next), undo, dismiss: notice.dismiss };
+      const id = notice.toast(steppedAsideToast(place.stepsAside.map((id) => panes.layout.threads[id]!), notice.rowOf, undo));
+      announced = { key: placementKey(place.next), undo, dismiss: () => void (typeof id === 'number' && notice.dismiss(id)) };
     },
   };
 }

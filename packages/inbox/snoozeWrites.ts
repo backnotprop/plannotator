@@ -3,13 +3,13 @@ import type { InboxListRow, InboxListSection } from '@plannotator/core/inbox-typ
 import { inboxSnoozeRunning, inboxSnoozeWhen, type InboxRowSnooze } from '@plannotator/core/inbox-snooze';
 import { InboxApiError, inboxApi, type ListModel } from './api';
 import { drawnSection, listGroups, putRowBack, replaceHeldRow, settleThread } from './held';
-import type { InboxToastModel } from './components/Toast';
+import type { InboxToastModel, ToastShown } from './components/Toast';
 
 interface SnoozeHost {
   rowOf: (threadId: string) => InboxListRow | undefined;
   threadRow: () => InboxListRow | null;
-  showError: (cause: unknown) => void;
-  showToast: (toast: Omit<InboxToastModel, 'id'>) => void;
+  showError: (cause: unknown) => ToastShown;
+  showToast: (toast: Omit<InboxToastModel, 'id'>) => ToastShown;
   afterWrite: (written?: readonly string[]) => Promise<unknown>;
   say: (text: string) => void;
   armSlide: () => void;
@@ -74,8 +74,7 @@ export function snoozeWrites({ rowOf, threadRow, showError, showToast, afterWrit
     try {
       await inboxApi.snooze(threadId, earlier && inboxSnoozeRunning(earlier.until) ? earlier.until : null, { at: earlier?.at });
     } catch (cause) {
-      showError(cause);
-      return false;
+      return showError(cause);
     }
     await afterWrite();
     putSnoozedRowBack(threadId, drawnBefore);

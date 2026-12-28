@@ -5,7 +5,7 @@ import { deleteAgentSession, type AgentDeleted } from './agents/agentDelete';
 import type { ArchiveLeave } from './archiveLeave';
 import { plural } from './format';
 import { errorText, errorToast } from './toastError';
-import type { InboxToastModel } from './components/Toast';
+import type { InboxToastModel, ToastShown } from './components/Toast';
 
 export interface AgentDeleteAsk {
   agent: InboxAgent;
@@ -14,7 +14,7 @@ export interface AgentDeleteAsk {
 }
 
 interface AgentWritesHost {
-  showToast: (toast: Omit<InboxToastModel, 'id'>) => void;
+  showToast: (toast: Omit<InboxToastModel, 'id'>) => ToastShown;
   leave: ArchiveLeave;
   afterWrite: (written?: readonly string[]) => Promise<unknown>;
   restoreSnooze: (threadId: string, snooze: InboxRowSnooze | null | undefined) => Promise<unknown>;
@@ -54,8 +54,7 @@ export function agentWrites({ showToast, leave, afterWrite, restoreSnooze, say, 
               try {
                 for (const id of archived) await inboxApi.resolve(id, false);
               } catch (cause) {
-                showToast(errorToast(cause, 'That did not work; try again.'));
-                return false;
+                return showToast(errorToast(cause, 'That did not work; try again.'));
               }
               // Back where they were before the list read (which then brings their state up to date in place): one move.
               leave.back(drawnBefore, archived);

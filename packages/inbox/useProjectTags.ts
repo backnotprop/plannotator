@@ -13,7 +13,7 @@ import type { MachinesModel } from './machines';
 import { projectTagMap, withProjectTags, type ProjectTagMap } from './projectTags';
 import { tagWrite, type ListTag, type ProjectTagsHost, type RowTags } from './threadTags';
 import { tagWrites } from './tagWrites';
-import type { InboxToastModel } from './components/Toast';
+import type { InboxToastModel, ToastShown } from './components/Toast';
 import { because } from './readCauses';
 
 interface Inputs {
@@ -21,8 +21,8 @@ interface Inputs {
   machines: Pick<MachinesModel, 'self' | 'linked'>;
   /** A row's own tags (rowTagsHere). */
   tagsOfRow: RowTags;
-  showError: (cause: unknown) => void;
-  showToast: (toast: Omit<InboxToastModel, 'id'>) => void;
+  showError: (cause: unknown) => ToastShown;
+  showToast: (toast: Omit<InboxToastModel, 'id'>) => ToastShown;
   refreshList: (adopt: boolean) => Promise<unknown>;
 }
 
@@ -60,8 +60,7 @@ export function useProjectTags({ projects, machines, tagsOfRow, showError, showT
       await post<{ tags: string[] }>(inboxUrl(`/projects/${encodeURIComponent(projectId)}/tags`, undefined, far), { ...body, on });
     } catch (cause) {
       unpatch();
-      showError(cause);
-      return false;
+      return showError(cause);
     }
     because('own-act'); await refreshList(false).finally(unpatch);
     if (!undo) return;

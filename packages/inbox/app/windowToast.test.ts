@@ -1,5 +1,7 @@
 /** When the window's toast comes, waits and goes (useWindowToast.ts), and that the live region says every one of two at once. */
 import { afterEach, beforeEach, expect, jest, test } from 'bun:test';
+import { InboxApiError } from '../api';
+import { errorToast } from '../toastError';
 import { createLiveWords } from './liveWords';
 import { createWindowToast } from './useWindowToast';
 
@@ -76,8 +78,7 @@ test('an Undo that did not go offers Try again on what it said, which runs the U
     lead: 'Archived',
     onUndo: async () => {
       if (++tries > 2) return;
-      toasts.show({ icon: 'warn', lead: 'The Inbox did not answer.' });
-      return false;
+      return toasts.show({ icon: 'warn', lead: 'The Inbox did not answer.' });
     },
   });
   toasts.undo();
@@ -88,6 +89,43 @@ test('an Undo that did not go offers Try again on what it said, which runs the U
     await settle();
   }
   expect([tries, up(toasts)]).toEqual([3, null]);
+});
+
+test('a reaction made while a problem is up is undone by Z, and one Z cannot reach is not said to be', () => {
+  const said: [string, boolean][] = [];
+  const toasts = createWindowToast((toast) => void said.push([toast.lead, !!toast.onUndo]));
+  let undone = '';
+  toasts.show({ icon: 'warn', lead: 'The Inbox did not answer.' });
+  toasts.show({ hidden: true, icon: 'thumb', lead: 'Looks good', onUndo: () => void (undone += 'g') });
+  expect([up(toasts), toasts.canUndo()]).toEqual(['The Inbox did not answer.', true]);
+  toasts.undo();
+  expect([undone, up(toasts), toasts.canUndo()]).toEqual(['g', 'The Inbox did not answer.', false]);
+  toasts.show({ icon: 'archive', lead: 'Archived', onUndo: () => void (undone += 'a') });
+  toasts.show({ hidden: true, icon: 'thumb', lead: 'Heart', onUndo: () => void (undone += 'h') });
+  toasts.undo();
+  expect(undone).toBe('ga');
+  expect(said.slice(1)).toEqual([['Looks good', true], ['Archived', true], ['Heart', false]]);
+});
+
+test('an Undo with the server’s end goes by it, held or under a problem, and a refusal that stands offers no Try again', async () => {
+  const toasts = start();
+  let undone = 0;
+  const sent = () => toasts.show({ icon: 'thumb', lead: 'Looks good', until: Date.now() + 9_500, onUndo: () => void undone++ });
+  sent();
+  toasts.hold('pointer', true);
+  jest.advanceTimersByTime(9_600);
+  expect(up(toasts)).toBeNull();
+  toasts.hold('pointer', false);
+  sent();
+  toasts.show({ icon: 'warn', lead: 'The Inbox did not answer.' });
+  jest.advanceTimersByTime(9_600);
+  toasts.dismiss();
+  expect([up(toasts), undone]).toEqual([null, 0]);
+  toasts.show({ icon: 'thumb', lead: 'Looks good', onUndo: async () => toasts.show(errorToast(new InboxApiError(409, 'ack_sent', 'This reaction was sent already; it can’t be taken back.'), '')) });
+  toasts.undo();
+  await settle();
+  expect(toasts.get()?.toast.icon).toBe('warn');
+  expect(toasts.get()?.toast.action).toBeUndefined();
 });
 
 test('two things said at once are both said', () => {

@@ -9,7 +9,7 @@ import { act } from 'react';
 import { expectFocusOn } from '../../tests/helpers/focus';
 import { defaultInboxBoardColumns } from '@plannotator/core/inbox-types';
 import type { TidyController } from './components/Tidy';
-import { $, $$, click, draw, hasDom, net, useBoardHarness, wait } from './boardSelect.fixtures';
+import { $, $$, click, draw, hasDom, net, useBoardHarness, wait, windowToasts } from './boardSelect.fixtures';
 
 useBoardHarness();
 
@@ -197,6 +197,22 @@ test.if(hasDom)('a change queued behind one refused as stale is not sent: the ot
   expect(net.board).toEqual(theirs);
   expect(rows()).toEqual(['Backlog', 'Approved', 'In progress', 'In review', 'Done']);
   expect($('dialog[data-dialog="board-columns"] [data-inbox-toast] [data-toast-undo]')).toBeNull();
+});
+
+test.if(hasDom)('a problem over the Undo stays when a stale save takes the Undo back, and the Undo never returns from under it', async () => {
+  await openEditor();
+  click($('[data-column-new]')!);
+  await wait(20);
+  const id = (saved().at(-1)!.columns as { id: string }[]).at(-1)!.id;
+  click($(`[data-column-row="${id}"] [data-column-delete]`)!);
+  await wait(20);
+  act(() => void windowToasts().show({ icon: 'warn', lead: 'The thread did not change.' }));
+  net.board = { rev: 9, columns: defaultInboxBoardColumns(), placed: {} };
+  click($('[data-column-row="backlog"] [data-column-move="down"]')!);
+  await wait(40);
+  expect(windowToasts().get()?.toast.lead).toBe('The thread did not change.');
+  act(() => windowToasts().dismiss());
+  expect(windowToasts().get()).toBeNull();
 });
 
 test.if(hasDom)('columns a newer Plannotator wrote: the defaults, read-only, and one line saying to update', async () => {

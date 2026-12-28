@@ -11,7 +11,7 @@ import { showTagColoursAcross, type TagsAcross } from './tagsAcross';
 import { rowTint } from './tagColours';
 import { keepTints } from './tagTintSheet';
 import type { ListTagColours } from './parts/RowTint';
-import type { InboxToastModel } from './components/Toast';
+import type { InboxToastModel, ToastShown } from './components/Toast';
 import { eachRow, tagsToast } from './bulkWrites';
 import { useProjectTags } from './useProjectTags';
 import { tagWrites } from './tagWrites';
@@ -38,8 +38,8 @@ interface TagsInputs {
   openRow?: InboxListRow | null;
   latestSections: readonly InboxListSection[];
   rowOf: (threadId: string) => InboxListRow | undefined;
-  showError: (cause: unknown) => void;
-  showToast: (toast: Omit<InboxToastModel, 'id'>) => void;
+  showError: (cause: unknown) => ToastShown;
+  showToast: (toast: Omit<InboxToastModel, 'id'>) => ToastShown;
   refreshList: (adopt: boolean) => Promise<unknown>;
   openTag: (tagId: string) => void;
   tagGone: (tag: ListTag) => void;
@@ -111,8 +111,7 @@ const [tagPatches, setTagPatches] = useState<ReadonlyMap<string, readonly string
       await inboxApi.setThreadTag(threadId, tagWrite(tag, machineOf(threadId), machines.self), on);
     } catch (cause) {
       unpatch();
-      showError(cause);
-      return false;
+      return showError(cause);
     }
     if (on) setSidebarSectionOpen('tags', true);
     // A thread the list leaves out (archived) is not read again with it: its write stays drawn.
@@ -137,7 +136,7 @@ const [tagPatches, setTagPatches] = useState<ReadonlyMap<string, readonly string
     because('own-act'); await refreshList(false);
     if (!undo) {
       const refused = outcomes.find((o) => !o.ok);
-      if (refused && !refused.ok) return (showError(refused.cause), false);
+      if (refused && !refused.ok) return showError(refused.cause);
       return;
     }
     const copy = tagsToast(outcomes, tag.name, on);
@@ -235,10 +234,11 @@ const [tagPatches, setTagPatches] = useState<ReadonlyMap<string, readonly string
   const undoDeleteTag = async (tag: ListTag) => {
     if (!across) return;
     const { left, line, refused } = await across.restore([tag]);
-    if (line) showToast({ icon: 'warn', wrap: true, lead: line, ...(left.length > 0 ? { onUndo: () => undoDeleteTag(tag) } : {}) });
-    else if (refused) showError(refused);
+    let told: ToastShown = undefined;
+    if (line) told = showToast({ icon: 'warn', wrap: true, lead: line, ...(left.length > 0 ? { onUndo: () => undoDeleteTag(tag) } : {}) });
+    else if (refused) told = showError(refused);
     because('own-act'); await refreshList(false);
-    return !refused;
+    return refused ? told : undefined;
   };
   // Tag colours (tagColours.ts): what this window just picked shows at once, until the list read after the write has
   // it; a colour being tried (the hue strip, a typed code) shows over it until it is kept or the menu closes.

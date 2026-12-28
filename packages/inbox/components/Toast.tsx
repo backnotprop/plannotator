@@ -29,10 +29,14 @@ export interface InboxToastModel {
   detail?: string;
   /** Words to be read whole, whatever they are (an error's): the card. */
   wrap?: boolean;
-  /** Undoes it. A promise keeps the toast up until it ends; one that ends with `false` did not go, and has said why (app/useWindowToast.ts). */
+  /** Undoes it. A promise keeps the toast up until it ends; one that did not go ends with the id of the problem it raised (app/useWindowToast.ts). */
   onUndo?: () => unknown;
   /** Undo by its button only, no `Z`. */
   noKey?: boolean;
+  /** When its Undo stops working, by the server (epoch ms): the toast is gone by then, held or not. */
+  until?: number;
+  /** A problem that trying again cannot change: no Try again. */
+  final?: true;
   /** It went without its Undo (its time, its ×, another toast): what the Undo held can be let go. */
   onGone?: () => void;
   /** Not on a touch phone (its thread foot has Reply). */
@@ -42,6 +46,9 @@ export interface InboxToastModel {
   /** What the live region says in place of the words on screen, where a listener needs the whole sentence. */
   speech?: string;
 }
+
+/** What showing a toast answers: its id, or nothing when it was not kept. */
+export type ToastShown = number | void;
 
 const ICONS: Record<Exclude<InboxToastIcon, 'thumb'>, IconName> = { check: 'checkCircle', warn: 'warn', archive: 'archive', mute: 'mute', unpin: 'star', clock: 'clock', unread: 'envelope' };
 
