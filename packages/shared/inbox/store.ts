@@ -5078,7 +5078,7 @@ export class InboxStore {
       // the window draws that session, not the script, once it took the thread over (packages/inbox/scriptAuthor.ts).
       ...(participants.length > 1 || (participants.length === 1 && inboxScriptAuthor(root.author)) ? { participants } : {}),
       // With one agent too when its name is not its host's ("Oh My Pi" on a `pi` session): the held line names it so.
-      ...(lastAgent?.author.kind === "agent" && (participants.length > 1 || inboxRuntimeNamed(lastAgent.author.host, lastAgent.author.name)) ? { last_agent: { host: lastAgent.author.host, ...(lastAgent.author.name ? { name: lastAgent.author.name } : {}) } } : {}),
+      ...(lastAgent?.author.kind === "agent" && (participants.length > 1 || inboxRuntimeNamed(lastAgent.author.host, lastAgent.author.name)) ? { last_agent: { host: lastAgent.author.host, ...(lastAgent.author.name ? { name: lastAgent.author.name } : {}), ...(lastAgent.author.session ? { session: lastAgent.author.session } : {}) } } : {}),
       // What the Stopped / Holds up badge holds (approval "inbox-row-badges"): the window's hover card.
       ...(waits.length > 0 ? { waits } : {}),
       ...(superMeta ? { super: null } : {}),

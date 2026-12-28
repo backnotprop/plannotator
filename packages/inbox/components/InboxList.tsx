@@ -29,6 +29,7 @@ import { attachPullToRefresh } from '../pullRefresh';
 import { RowSwipeLayer, useRowSwipe } from './RowSwipeLayer';
 import { leadEmpty } from './rowLead';
 import { LeadLine } from './LeadLine';
+import { RowPlace } from './rowWriters';
 import { OpenReasons, PriorityRow } from '../priorityView/PriorityRow';
 import { TidyMenu, type TidyController } from './Tidy';
 import { useDesktopHeadFold } from '../shell/WindowStrip';
@@ -357,7 +358,7 @@ function WideCells({ row, project, place, full, filtered, pinned, pill, noPrevie
       <span className="ib-w-proj">
         <RowAvatar row={row} size={24} />
         <LeadLine row={row} project={project} filtered={filtered} picture={pictured} wide />
-        {place && !filtered && <PlaceName place={place} />}
+        {!filtered && <RowPlace row={row} project={project} place={place} pictured={pictured} tip />}
       </span>
       <span className="ib-w-head" data-alone={bare ? '' : undefined}>
         <RowTitle row={row} sentWords={!noPreview && !pictured} className="ib-title" pill={pill} tip />
@@ -373,12 +374,6 @@ function WideCells({ row, project, place, full, filtered, pinned, pill, noPrevie
     </>
   );
 }
-
-const PlaceName = ({ place }: { place: string }) => (
-  <span className="ib-place-name" dir="auto">
-    {place}
-  </span>
-);
 
 /** How a row stands, in words. */
 function RowState({ row, tip = false, whole = false, children }: { row: InboxListRow; tip?: boolean; whole?: boolean; children?: ReactNode }) {
@@ -416,7 +411,7 @@ function StateLine({ row, project, place, filtered, pictured, phone = false, mar
   return (
     <>
       <LeadLine row={row} project={project} filtered={filtered} tip={!phone} picture={pictured} />
-      {place && !filtered && <PlaceName place={place} />}
+      {!filtered && <RowPlace row={row} project={project} place={place} pictured={pictured} tip={!phone} />}
       <span className="ib-l2-gap" />
       <RowState row={row} tip={!phone} />
       <StepsCount row={row} />

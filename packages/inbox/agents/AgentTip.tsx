@@ -93,6 +93,19 @@ function Head({ facts, id, host }: { facts: AgentFacts; id: string | null | unde
   );
 }
 
+function Rows({ rows }: { rows: [string, string][] }) {
+  return (
+    <span className="ib-agtip-dl">
+      {rows.map(([key, value]) => (
+        <span key={key} className="ib-agtip-r">
+          <span className="ib-agtip-k">{key}</span>
+          <bdi className="ib-agtip-v">{value}</bdi>
+        </span>
+      ))}
+    </span>
+  );
+}
+
 interface CardProps {
   facts: AgentFacts;
   agent: InboxAgent | null;
@@ -118,16 +131,7 @@ function Card({ facts, agent, machine, id, host, rows = [] }: CardProps) {
           {working ? <span className="ib-agtip-now">{turn ? `Working · ${turn}` : 'Working'}</span> : facts.state && <span>{facts.state}</span>}
         </span>
       )}
-      {rows.length > 0 && (
-        <span className="ib-agtip-dl">
-          {rows.map(([key, value]) => (
-            <span key={key} className="ib-agtip-r">
-              <span className="ib-agtip-k">{key}</span>
-              <bdi className="ib-agtip-v">{value}</bdi>
-            </span>
-          ))}
-        </span>
-      )}
+      {rows.length > 0 && <Rows rows={rows} />}
     </span>
   );
 }
@@ -140,8 +144,19 @@ export function AgentTip(who: TipAgent) {
 /** The most agents a row's tooltip names; the rest are "+N more". */
 const TIP_AGENTS = 6;
 
-/** A list row's agents: one, its own tooltip; several, each one's name and what it is. */
-export function RowAgentsTip({ agents }: { agents: readonly TipAgent[] }) {
+type LastWriter = { host: string | null; name?: string | null; session?: string };
+
+/** Who of the thread's agents wrote last: by its session, else (an older Inbox) the only one of its host and name. */
+function wroteLast<T extends { who: TipAgent; agent: InboxAgent | null }>(each: readonly T[], last: LastWriter | undefined): T | undefined {
+  if (each.length === 1) return each[0];
+  if (!last) return undefined;
+  if (last.session) return each.find(({ who, agent }) => who.id === last.session || agent?.session === last.session);
+  const like = each.filter(({ who }) => who.host === last.host && (!last.name || !who.name || who.name === last.name));
+  return like.length === 1 ? like[0] : undefined;
+}
+
+/** A list row's agents, the one that wrote last first, each one's name and what it is, then the thread's `project`. One agent and no project: its own tooltip. */
+export function RowAgentsTip({ agents, last, project }: { agents: readonly TipAgent[]; last?: LastWriter; project?: string }) {
   const factsOf = useTipFacts();
   // A conversation that went on under a new session id is one agent.
   const seen = new Set<string>();
@@ -152,15 +167,18 @@ export function RowAgentsTip({ agents }: { agents: readonly TipAgent[] }) {
     seen.add(key);
     return true;
   });
-  const only = each.length === 1 ? each[0]! : null;
+  const only = each.length === 1 && !project ? each[0]! : null;
   if (only) return <Card facts={only.facts} agent={only.agent} machine={only.machine} id={only.who.id} host={only.agent?.host ?? only.who.host} rows={only.agent ? contextRow(only.agent) : []} />;
-  const shown = each.length > TIP_AGENTS ? each.slice(0, TIP_AGENTS - 1) : each;
+  const wrote = wroteLast(each, last);
+  const ordered = wrote ? [wrote, ...each.filter((one) => one !== wrote)] : each;
+  const shown = ordered.length > TIP_AGENTS ? ordered.slice(0, TIP_AGENTS - 1) : ordered;
   return (
-    <span className="ib-agtip" data-agent-tip-card="" data-many="">
+    <span className="ib-agtip" data-agent-tip-card="" data-many="" data-wrote={wrote ? '' : undefined}>
       {shown.map(({ who, facts, agent }, i) => (
         <Head key={who.id ?? i} facts={facts} id={who.id} host={agent?.host ?? who.host} />
       ))}
       {each.length > shown.length && <span className="ib-agtip-s">+{each.length - shown.length} more</span>}
+      {project && <Rows rows={[['Project', project]]} />}
     </span>
   );
 }
