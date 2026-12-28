@@ -291,7 +291,7 @@ test('5. The agent on Studio combines: every running agent offered; Mini’s thr
 
   // Undo with Mini stopped: it waits for Mini, says so, and does not say it is undone yet.
   await toast().getByRole('button', { name: 'Undo' }).click();
-  await expect(page.locator('.ib-tlead').filter({ hasText: 'Waiting for Mini: this applies when Mini is back.' })).toBeVisible({ timeout: 20_000 });
+  await expect(page.locator('[data-inbox-toast]').filter({ hasText: 'Waiting for Mini: this applies when Mini is back.' })).toBeVisible({ timeout: 20_000 });
   await expect(page.locator('[data-inbox-live]')).not.toContainText('Combine undone.');
   await expect.poll(() => archivedOn(studio, a.thread), { timeout: 20_000 }).toBe(false);
   await settled();

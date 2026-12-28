@@ -169,6 +169,7 @@ packages/inbox/replyDraftNeverLost.test.tsx
 packages/inbox/replyBoxSharedLines.test.tsx
 packages/inbox/farReplyDrafts.test.tsx
 packages/inbox/composeAutosave.test.tsx
+packages/inbox/composeMentions.test.tsx
 packages/inbox/issueRefs.test.tsx
 packages/inbox/attachmentKinds.test.tsx
 packages/inbox/attachmentApproval.test.tsx

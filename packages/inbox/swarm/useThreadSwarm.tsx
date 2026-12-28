@@ -139,7 +139,7 @@ export function useSwarmParticipants<P extends RecipientPerson>(thread: { swarm?
       team: others.length > 0,
       of: (taggable) =>
         others.flatMap((m) => {
-          const found = taggable?.sessions.find((s) => s.session === m.session && s.kind === 'live' && s.taggable);
+          const found = taggable?.sessions.find((s) => s.session === m.session && s.kind === 'live' && s.taggable && !s.started);
           return found ? [{ host: found.host ?? m.host, session: m.session, name: found.name }] : [];
         }),
     };

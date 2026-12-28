@@ -21,6 +21,7 @@ import { readdir, readFile } from "node:fs/promises";
 import { join } from "node:path";
 import { parseInboxGitUrl } from "@plannotator/core/inbox-git-url";
 import { startPlaceOf, startPlaceRuntime } from "@plannotator/core/inbox-start-place";
+import { remapReplyMentions, standingReplyMentions } from "@plannotator/core/inbox-thread-mention";
 import {
   type InboxDraftStartPlace,
   type InboxStartIn,
@@ -324,7 +325,7 @@ export function checkInboxDraftIds(input: unknown, list: string): string[] {
 export function saveInboxDraft(
   inboxDirPath: string,
   id: unknown,
-  input: { body?: unknown; to?: unknown; project?: unknown; files?: unknown; base?: unknown; thread_name?: unknown; card?: unknown; pulls?: unknown; board_request?: unknown; ship_it?: unknown; coordinator?: unknown; coordinator_welcome?: unknown; start?: unknown; start_in?: unknown; start_place?: unknown },
+  input: { body?: unknown; to?: unknown; project?: unknown; files?: unknown; base?: unknown; thread_name?: unknown; card?: unknown; pulls?: unknown; board_request?: unknown; ship_it?: unknown; coordinator?: unknown; coordinator_welcome?: unknown; start?: unknown; start_in?: unknown; start_place?: unknown; mentions?: unknown },
   at: string,
 ): InboxDraft {
   if (!isInboxId("drf", id)) throw new InboxError("validation_error", "id: a draft id (drf_…).", { field: "id" });
@@ -357,6 +358,9 @@ export function saveInboxDraft(
       { draft: existing },
     );
   }
+  // The threads the words mention: only those that stand in them are kept, and none ever refuses the save. A window that
+  // says nothing of them (one from before them) keeps the draft's, moved with its words, as a reply's save does.
+  const mentions = input.mentions === undefined ? remapReplyMentions(existing?.mentions ?? [], existing?.body ?? "", body) : standingReplyMentions(body, input.mentions);
   // Strictly later than the last save, so a compare-and-set within one millisecond still tells the two apart.
   let updatedAt = at;
   if (existing && updatedAt <= existing.updated_at) updatedAt = new Date(Date.parse(existing.updated_at) + 1).toISOString();
@@ -390,6 +394,7 @@ export function saveInboxDraft(
     ...(start ? { start } : {}),
     ...(startIn ? { start_in: startIn } : {}),
     ...(startPlace ? { start_place: startPlace } : {}),
+    ...(mentions.length > 0 ? { mentions } : {}),
   };
   const dir = draftsDir(inboxDirPath);
   mkdirSync(dir, { recursive: true, mode: 0o700 });

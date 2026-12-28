@@ -528,7 +528,7 @@ async function decideOnly(run: (thread: string, stateNow: () => Promise<InboxQue
     await apiPost(`/api/inbox/messages/${thread}/resolve`, { resolved: true });
   }
 }
-const toastButton = (label: string) => [...document.querySelectorAll<HTMLButtonElement>('.ib-toast button')].find((b) => b.textContent?.trim() === label) ?? null;
+const toastButton = (label: string) => [...document.querySelectorAll<HTMLButtonElement>('[data-inbox-toast] button')].find((b) => b.textContent?.trim() === label) ?? null;
 
 test.skipIf(!hasDom)("a thread's only decision sends its pick by itself, says Sent and closes; Take back opens it again, the pick a draft", async () => {
   await decideOnly(async (thread, stateNow) => {

@@ -108,7 +108,6 @@ describe('the window\'s sheets, rewritten', () => {
     // A new place drawing one of these without its holder: the look keyed on it would not come in the window.
     const holders: Record<string, string[]> = {
       'ib-dm-pill': ['packages/inbox/decisions/entry.tsx'],
-      'ib-imgcompose': ['packages/inbox/components/ImageAttachmentView.tsx', 'packages/inbox/components/VideoAttachmentView.tsx', 'packages/inbox/thread/filePending.tsx'],
       'ib-fcomp': ['packages/inbox/components/FullScreenComposer.tsx'],
       'ib-notice-stick': ['packages/inbox/components/HeldNoticeLine.tsx'],
       'ib-relink': ['packages/inbox/components/ReconnectingLine.tsx'],

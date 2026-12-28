@@ -42,7 +42,7 @@ import { tourFileSource } from './fileSource';
 import { TourSettings, type TourSettingsHandle } from './TourSettings';
 import { sentAnswersOf } from '../sentReply';
 import { threadChipName } from '../threadChip';
-import { markInboxPage } from '../pageMarks';
+import { markInboxPage } from '../pageMarks'; import { toastFloor } from '../toastFloor';
 import {
   TOUR_FILM_REPLY_ID,
   TOUR_FILM_THREAD,
@@ -1493,7 +1493,7 @@ function TourThreadPane({
           })}
         </div>
       )}
-      <div className="ib-pfoot" hidden={state.artifactsOpen}>
+      <div ref={toastFloor} className="ib-pfoot" hidden={state.artifactsOpen}>
         {foot}
       </div>
     </section>

@@ -770,7 +770,7 @@ test("the sidebar agent's ⋯: New message…, Rename…, Stop and Delete … se
   await row.locator('[data-agent-more]').click();
   await page.locator(`[data-agent-menu="${launchId}"] [data-agent-action="delete"]`).click();
   await dialog.locator('[data-agent-delete-go]').click();
-  await expect(page.locator('.ib-toast')).toContainText('Session deleted');
+  await expect(page.locator('[data-inbox-toast]')).toContainText('Session deleted');
   await waitFor('launch folder removed', () => !existsSync(join(world.dataDir, 'inbox', 'launch', launchId)));
   await expect(row).toHaveCount(0, { timeout: 15_000 });
   // The box was not ticked: its thread stays in the list.

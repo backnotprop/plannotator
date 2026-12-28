@@ -259,7 +259,7 @@ test('a Mark read the Inbox refuses puts the row back and shows its own error', 
   const more = page.locator(`${pane(T[5]!)} [data-thread-more]`);
   await more.click();
   await page.locator('[data-thread-menu] [data-thread-read-item]').click();
-  await expect(page.locator('.ib-tlead', { hasText: 'The disk is full.' })).toBeVisible();
+  await expect(page.locator('[data-inbox-toast]', { hasText: 'The disk is full.' })).toBeVisible();
   await more.click();
   await expect(page.locator('[data-thread-menu] [data-thread-read-item]')).toBeVisible();
   await context.close();

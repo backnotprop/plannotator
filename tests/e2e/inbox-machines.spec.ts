@@ -589,7 +589,7 @@ test('4b. a pick for MacBook while it sleeps says it is waiting, stays picked, a
   await stopScratchInbox(macbook.dataDir);
   await expect.poll(() => stateOf(studio, macbook), { timeout: 30_000 }).toBe('offline');
   await pane.getByRole('radio', { name: /^Pin/ }).click();
-  await expect(page.locator('.ib-toast')).toContainText('Waiting for MacBook: this applies when MacBook is back.');
+  await expect(page.locator('[data-inbox-toast]')).toContainText('Waiting for MacBook: this applies when MacBook is back.');
   await expect(pane.getByRole('radio', { name: /^Pin/ })).toBeChecked();
   start(macbook);
   await expect.poll(() => stateOf(studio, macbook), { timeout: 45_000 }).toBe('online');
