@@ -91,3 +91,54 @@ test('Reply and the routine’s line stay put as work starts, a checklist comes 
     for (const [part, at] of Object.entries(seen)) expect.soft(at, `${i ? 'phone' : 'computer'}: ${part}`).toHaveLength(1);
   }
 });
+
+test('the reply box leaves the last words in view at the end of a thread, and moves nobody who reads further up', async ({ browser }) => {
+  const c = await computer('Pier', { project: 'harbor', subject: 'Winter timetable', body: Array(40).fill('Both evening sailings move by ten minutes.').join('\n\n') });
+  const page = await (await browser.newContext({ viewport: { width: 1440, height: 900 } })).newPage();
+  const body = page.locator('section.ib-pane .ib-pbody');
+  const open = async (top: number) => {
+    await page.goto('about:blank');
+    await page.goto(c.url);
+    await page.locator('.ib-row').first().click();
+    await expect(page.locator('[data-message-article]').last()).toBeVisible();
+    await page.waitForTimeout(800);
+    await body.evaluate((el, y) => { el.scrollTop = y; }, top);
+    await page.waitForTimeout(200);
+    const was = await body.evaluate((el) => el.scrollTop);
+    expect(was).toBeGreaterThan(0);
+    await page.locator(PARTS.reply).first().click();
+    await expect(page.locator('.ib-rbox textarea')).toBeFocused();
+    await page.waitForTimeout(400);
+    return was;
+  };
+  const was = await open(200);
+  expect(await body.evaluate((el) => el.scrollTop)).toBe(was);
+  await open(99_999);
+  const under = () => page.evaluate(() => [...document.querySelectorAll('[data-message-article]')].at(-1)!.getBoundingClientRect().bottom - document.querySelector('section.ib-pane .ib-pfoot')!.getBoundingClientRect().top);
+  expect(await under()).toBeLessThanOrEqual(0);
+  await page.locator('.ib-rbox textarea').fill(Array(8).fill('a line').join('\n'));
+  await expect.poll(under).toBeLessThanOrEqual(0);
+  // Lines faster than the thread's own scrolls are told.
+  const field = page.locator('.ib-rbox textarea');
+  const burst = async () => {
+    await field.focus();
+    await Promise.all(Array.from({ length: 10 }, () => page.keyboard.press('Shift+Enter')));
+    await page.waitForTimeout(500);
+  };
+  await field.fill('');
+  await page.waitForTimeout(500);
+  await burst();
+  expect(await under(), 'after a burst of new lines').toBeLessThanOrEqual(0);
+  // A thread that fits has never scrolled.
+  await field.fill('');
+  await page.setViewportSize({ width: 1440, height: 2600 });
+  await page.reload();
+  await page.locator(PARTS.reply).first().click();
+  await expect(field).toBeFocused();
+  await page.waitForTimeout(800);
+  await page.setViewportSize({ width: 1440, height: 2600 + Math.ceil(await under()) + 40 });
+  await page.waitForTimeout(400);
+  expect(await body.evaluate((el) => el.scrollTop)).toBe(0);
+  await burst();
+  expect(await under(), 'a thread that fitted').toBeLessThanOrEqual(0);
+});

@@ -1,5 +1,5 @@
 import { memo, useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type ComponentProps, type ReactNode } from 'react';
-import { GivenRowMarks, RowAvatar, RowProjectMark, useAvatarRow, useListAvatarRow } from './rowMarks';
+import { GivenRowMarks, RowAvatar, useAvatarRow, useListAvatarRow } from './rowMarks';
 import { inboxListShortcuts } from '../shortcuts/list.shortcuts';
 import { shortcutAria, useShortcutAria, withShortcut } from '../shortcuts/hint';
 import { inboxThreadShortcuts } from '../shortcuts/thread.shortcuts';
@@ -8,9 +8,8 @@ import { inboxRowArchived, type InboxListGroupId, type InboxListRow, type InboxL
 import { QueueStart } from '../decisions/entry';
 import { foldedBand } from '../held';
 import { RowTagName, rowTintOf, tintProps, type ListTagColours, type RowTintProps } from '../parts/RowTint';
-import { RowAgents, rowScriptOf } from './RowAgents';
 import { BandCount } from './DoneEnd';
-import { isTextCut, ProjectTipText, Tip } from './Tip';
+import { isTextCut, ProjectTipText, Tip } from './Tip'; import { ProjectName } from './ProjectName';
 import { RowTip } from './RowTip';
 import { Icon } from '../icons';
 import { PinMark, PinnedWords } from '../parts/RowPin';
@@ -18,13 +17,13 @@ import { notePressPointer, pressRow } from '../starPress';
 import { ListColumnEdge } from '../shell/ListColumnEdge';
 import { PhoneSidebarTrigger, useSidebar } from '../shell/sidebar';
 import { useNarrowerThan } from '../narrower';
-import { restingLook, rowLabel, scheduledLook, scheduledOf, ScheduledTile, SuperCount, superLook, superOf, SuperTile, useScheduled, useSuperOn } from '../scheduled/rowLook';
+import { restingLook, rowLabel, scheduledLook, scheduledOf, superLook, superOf, useScheduled, useSuperOn } from '../scheduled/rowLook';
 import { HeldNoticeLine, HeldNoticeSaid, noticeLines, type ListNotice } from './HeldNoticeLine';
 import { listBarShows } from '../listNewState';
 import { useStraightInShow } from '../data/actions/straightIn';
 import { ThreadRowMenu, bandMenuId, useRowDragA11y } from './RowMenu';
 import type { RowMenuAction } from '../rowMenu';
-import { WIDE_ROW_WAIT_WORDS, WaitWords, rowHasBadge } from './RowBadge';
+import { WaitWords, rowHasBadge } from './RowBadge';
 import { rowStatus } from './RowStatus';
 import { attachPullToRefresh } from '../pullRefresh';
 import { RowSwipeLayer, useRowSwipe } from './RowSwipeLayer';
@@ -44,13 +43,9 @@ import type { PinnedAction } from './PinnedRow';
 import { useListGroups } from '../listGroups';
 import type { ListEdge, UnseenRow } from '../showLight';
 import { ListNewPill } from './ListNewPill';
-import { useInboxTypeKey } from '../inboxFont';
-import { useTheme } from '@plannotator/ui/components/ThemeProvider';
-import { RowSlot } from './RowSlot';
 import { useShortcutScope } from '@plannotator/ui/shortcuts';
 import { bareKeyAllowed, isComposingKey, keyboardFocused, keyTarget, modalOpen } from '../shortcuts/guards';
 import { listKeyTarget, LIST_STOPS, type ListMove } from '../listKeys';
-import { fitCountsColumn, openCountsOf, useDevicePixelRatio } from './listFit';
 import { useKeyboardFocus } from './useKeyboardFocus';
 import { sameListRow, type ListRowProps } from './listRowProps';
 import { useListPicks } from './useListPicks';
@@ -61,7 +56,7 @@ import { QuietBand } from '../super/QuietBand';
 import { bandMenuOf, listMarkAllRows } from '../markAllRead';
 import { AgentsList } from '../agentsView/AgentsList';
 import { LineRow } from '../agentsView/LineRow';
-import { useListPreview, rowAgent, slotSession, cardOf, SnoozedUntil, RowTime, ListRows, BadgeWords, subjectOf, sentWordsOf, titleOf, RowTitle, countWords, CountWords, ArchivedSaid, EndedMark, LineCount, OpenCounts, PreviewLine, RowWithAction } from './rowParts';
+import { useListPreview, cardOf, rowHasCard, SnoozedUntil, RowTime, ListRows, BadgeWords, subjectOf, sentWordsOf, titleOf, RowTitle, countWords, CountWords, ArchivedSaid, EndedMark, LineCount, OpenCounts, shownMarks, StepsCount, PreviewLine, RowWithAction } from './rowParts';
 import { ArchivedGroup } from './ArchivedGroup';
 import { BareRow } from './BareRow';
 import { RegionBoundary } from '@plannotator/ui/components/RegionBoundary';
@@ -235,39 +230,22 @@ export interface InboxListProps {
  * person's own), under a named and an unnamed thread alike. A named Sent row keeps its own words (who has the reply,
  * a re-ask that waits), as before. Nothing when it only repeats the title. An older Inbox sends no `latest_preview`:
  * a named thread's subject then, as before, and nothing under an unnamed one, whose subject is its title.
+ * `message`: the message on a Sent row too, whose tick says who has it.
  */
-export function previewOf(row: InboxListRow): string | null {
+export function previewOf(row: InboxListRow, message = false): string | null {
   const named = !!row.thread_name?.trim();
-  const sentWords = named ? sentWordsOf(row) : null;
+  const sentWords = named && !message ? sentWordsOf(row) : null;
   const text = sentWords ?? (row.latest_preview !== undefined ? row.latest_preview : named ? subjectOf(row) : null);
   if (!text?.trim()) return null;
-  return text.trim() === titleOf(row).trim() ? null : text;
-}
-
-/**
- * A wide row's first cell (approval "list-rows-mail-icons"; the owner, 2026-10-31: the marks first, the project
- * hugging them): the agents' marks, a 6 px gap, then the project, as on a three-line row. The project is left out in
- * one project's list, which leaves the marks alone, and the title follows them 6 px later. The cell is one line: the
- * project gives way with "…" (its tooltip shows it whole), the marks never do.
- *
- * The project comes first in the DOM, so a screen reader reads where, then who, as on a three-line row
- * (`LeadLine`); CSS (`order`) draws the marks first.
- */
-function FromLine({ row, project, filtered }: { row: InboxListRow; project: string; filtered: boolean }) {
-  return (
-    <span className="ib-from">
-      <RowAvatar row={row} size={24} />
-      {!filtered && <RowProjectMark row={row} />}
-      {(!filtered || !!scheduledOf(row) || !!superOf(row)) && <RowSlot row={row} session={slotSession(row)} project={project} />}
-      {scheduledOf(row) ? <ScheduledTile /> : superOf(row) ? <><SuperTile row={row} /><SuperCount row={row} /></> : <RowAgents participants={row.participants} agent={rowAgent(row)} lastAgent={row.last_agent} script={rowScriptOf(row, rowAgent(row), project)} />}
-    </span>
-  );
+  return text.trim() === ((!named && !message && sentWordsOf(row)) || titleOf(row)).trim() ? null : text;
 }
 
 /** A three-line row's grey preview (`previewOf`), cut with "…" (its tooltip shows it whole), or nothing. */
-function Preview({ row, off = false }: { row: InboxListRow; off?: boolean }) {
-  const preview = useListPreview(row) ?? (off ? null : previewOf(row));
-  return preview ? <PreviewLine row={row} text={preview} /> : null;
+function Preview({ row, off = false, message = false, after = false }: { row: InboxListRow; off?: boolean; message?: boolean; after?: boolean }) {
+  const preview = useListPreview(row) ?? (off ? null : previewOf(row, message));
+  if (!preview) return null;
+  const line = <PreviewLine row={row} text={preview} />;
+  return after ? <span className="ib-w-pv"><span className="ib-w-said">{line}</span></span> : line;
 }
 
 const guideWord = (row: InboxListRow) => (row.guide_walkthrough ? 'Walkthrough' : 'Guided review');
@@ -286,21 +264,6 @@ function GuideMark({ row }: { row: InboxListRow }) {
 }
 
 /**
- * The wide row's title cell (approval "list-rows-mail-icons"): the title, the grey preview and the guided review
- * mark. Short of room the preview gives way first, all the way, then the title; each cut ends in "…" with its
- * tooltip. The mark drops its label to its icon.
- */
-function TitleCell({ row, pill = false, noPreview = false }: { row: InboxListRow; pill?: boolean; noPreview?: boolean }) {
-  return (
-    <>
-      <RowTitle row={row} className="ib-title" pill={pill} tip />
-      <Preview row={row} off={noPreview} />
-      <GuideMark row={row} />
-    </>
-  );
-}
-
-/**
  * Below this list width the wide row of every project leaves its title cell
  * too little room when all its marks are present, so the list draws
  * the three-line rows instead.
@@ -315,23 +278,9 @@ export const WIDE_ROWS_MIN_LIST_WIDTH = 900;
  */
 export const ONE_PROJECT_WIDE_ROWS_MIN_LIST_WIDTH = 496;
 
-/**
- * From this list width a wide row draws the full words and a blocked row's words (the owner, 2026-10-29: full words
- * in full-width mode; a 1440px window with the sidebar gives a 1192px list; `WIDE_ROW_WAIT_WORDS`). Narrower wide rows
- * keep approval "inbox-row-byline", option A (the short forms, the marks alone), so the subject keeps its room.
- */
-export const FULL_WORDS_MIN_LIST_WIDTH = 1150;
+/** From this list width the list takes its panel's whole width (`.ib-fullw`) and a blocked row says so in words. */
+export const FULL_LIST_MIN_WIDTH = 1150;
 
-/**
- * One row of the wide list, on one line (approval "inbox-row-byline", the
- * one-line row; its cells as approval "list-rows-mail-icons", 2026-10-30, lays
- * them out). Six columns: the agents' marks and the project after them, the
- * title cell (the thread's name in bold when unread, then the grey preview),
- * then right-aligned the words, the badge, the open counts (the action pill,
- * `?N`) and the time. Across projects empty columns give their space back to the
- * title. In one project's list (`filtered`) the first column holds the marks alone.
- * A list with a pinned row adds the pin's column just left of the open counts.
- */
 /** Settings → Rows' choices a row reads beyond the list column's classes (listLook.ts). */
 /** The list is picking rows (rowPicks.ts): the row is a toggle, filled while picked. */
 type PickState = { picking: boolean; picked: boolean };
@@ -340,6 +289,8 @@ interface RowLook {
   noPreview: boolean;
   relative: boolean;
   titleFirst: boolean;
+  /** The project's picture stands for its agents. */
+  pictured: boolean;
   /** Time position "Under the preview" (listLook.ts `timeBelow`): three-line and phone rows. */
   timeBelow: boolean;
   /** Show → Status mark (listLook.ts `statusMark`): one mark in place of the open counts, on every shape. */
@@ -351,7 +302,7 @@ interface RowLook {
 }
 
 type DesktopRowProps = PickState & RowLook & RowTintProps & Pick<ListRowProps,
-  'row' | 'project' | 'keys' | 'full' | 'pinColumn' | 'away' | 'selected' | 'filtered' | 'lit' | 'pinned' | 'pill' | 'compact'
+  'row' | 'project' | 'place' | 'full' | 'keys' | 'away' | 'selected' | 'filtered' | 'lit' | 'pinned' | 'pill' | 'compact'
 > & {
   buttonRef?: React.RefObject<HTMLButtonElement | null>;
   narrow: boolean;
@@ -362,8 +313,8 @@ type DesktopRowProps = PickState & RowLook & RowTintProps & Pick<ListRowProps,
 /** Keep the actual button and its focus while a resize or a scroll replaces its cells. */
 function DesktopRow(props: DesktopRowProps) {
   const { buttonRef, narrow, row, away, selected, lit, pinned, keys, picking, picked, onOpen, onUnstar, tint } = props;
-  const [kbd, focus] = useKeyboardFocus(rowHasBadge(row));
-  const wordsId = useId(), dragA11y = useRowDragA11y(rowHasBadge(row) ? wordsId : undefined);
+  const [kbd, focus] = useKeyboardFocus(rowHasCard(row));
+  const wordsId = useId(), dragA11y = useRowDragA11y(kbd || rowHasBadge(row) ? wordsId : undefined);
   const avatarRow = useListAvatarRow() && narrow;
   return (
     <>
@@ -390,64 +341,112 @@ function DesktopRow(props: DesktopRowProps) {
       {pinned && <PinnedWords />}
       <ArchivedSaid row={row} />
     </button>
-    <BadgeWords row={row} id={wordsId} />
+    <BadgeWords row={row} id={wordsId} open={kbd} />
     </>
   );
 }
 
-function WideCells({ row, project, filtered, pinned, pinColumn, full, pill, noPreview, relative, statusMark, noPulls, onUnstar, tagName, kbd }: DesktopRowProps & { kbd: boolean }) {
-  const card = cardOf(row);
-  // A wide row in full-width mode says a blocked row's state in words too (`WIDE_ROW_WAIT_WORDS`), in the badge's
-  // column; they open the card on keyboard focus, so the marks do not.
-  const words = full && WIDE_ROW_WAIT_WORDS && rowHasBadge(row) ? <WaitWords row={row} card={card} open={kbd} /> : null;
+function WideCells({ row, project, place, full, filtered, pinned, pill, noPreview, relative, pictured, statusMark, noAgents, noPulls, onUnstar, tagName, kbd }: DesktopRowProps & { kbd: boolean }) {
+  const bare = !useListAvatarRow() && leadEmpty(filtered, noAgents) && !scheduledOf(row) && !superOf(row);
+  // Only a full-width list says a blocked row's state in words too (the owner, 2026-10-29); they open the card on
+  // keyboard focus, so the marks do not.
+  const words = full && rowHasBadge(row);
+  const waits = words && <WaitWords row={row} card={cardOf(row)} open={kbd} />;
   return (
     <>
-      <FromLine row={row} project={project} filtered={filtered} />
-      <span className="ib-subj">
-        <TitleCell row={row} pill={pill} noPreview={noPreview} />
+      <span className="ib-w-proj">
+        <RowAvatar row={row} size={24} />
+        <LeadLine row={row} project={project} filtered={filtered} picture={pictured} wide />
+        {place && !filtered && <PlaceName place={place} />}
       </span>
-      {/* The words (a draft, Undelivered, Working …) follow the title cell, a tag's name first. */}
-      <span className="ib-cw">
-        {tagName}
-        <EndedMark row={row} />
-        {row.snoozed ? <SnoozedUntil row={row} /> : <CountWords row={row} wide={full} tip={!full} />}
-        {/* The thread's PRs (approval "inbox-pr-binding"): the state of the one in play, the count over its corner. */}
-        <RowPullsMark threadId={row.thread_id} summary={noPulls ? undefined : row.pulls} />
+      <span className="ib-w-head" data-alone={bare ? '' : undefined}>
+        <RowTitle row={row} sentWords={!noPreview && !pictured} className="ib-title" pill={pill} tip />
+        {pictured ? waits : <Preview row={row} off={noPreview} />}
+        <RowState row={row} tip whole={full}>{!pictured && waits}</RowState>
+        <StepsCount row={row} />
+        {pictured && <Preview row={row} off={noPreview} message after />}
       </span>
-      <span className="ib-bcol">{words}</span>
-      {/* The pin's column, in a list with a pinned row only (`pinColumn`), so a list without pins keeps its columns. */}
-      {pinColumn && <span className="ib-cpin">{pinned && <PinMark threadId={row.thread_id} press={!!onUnstar} />}</span>}
-      <span className="ib-cq">
-        <OpenCounts row={row} tip status={statusMark} card={card} open={kbd && !words} />
-      </span>
+      <RowMarkIcons row={row} tagName={tagName} pinned={pinned} onUnstar={onUnstar} noPulls={noPulls} status={statusMark} kbd={kbd && !words} starRoom />
       <span className="ib-t">
-        <RowTime row={row} relative={relative} />
+        <RowTime row={row} sentWords={!noPreview && !pictured} relative={relative} />
       </span>
     </>
   );
 }
 
-function NarrowCells({ row, project, filtered, pinned, pill, compact, noPreview, relative, titleFirst, timeBelow, statusMark, noAgents, noPulls, onUnstar, tagName, kbd }: DesktopRowProps & { kbd: boolean }) {
-  const lead = <LeadLine row={row} project={project} filtered={filtered} />;
-  const time = (
-    <span className="ib-t">
-      <RowTime row={row} relative={relative} />
+const PlaceName = ({ place }: { place: string }) => (
+  <span className="ib-place-name" dir="auto">
+    {place}
+  </span>
+);
+
+/** How a row stands, in words. */
+function RowState({ row, tip = false, whole = false, children }: { row: InboxListRow; tip?: boolean; whole?: boolean; children?: ReactNode }) {
+  // A delivery's words change with the clock (`CountWords` keeps it): never decided here.
+  if (!row.snoozed && !row.session_ended && !scheduledOf(row) && !children && !row.delivery && countWords(row, 0) === null) return null;
+  return (
+    <span className="ib-lend">
+      <SnoozedUntil row={row} />
+      <EndedMark row={row} />
+      <CountWords row={row} tip={tip} whole={whole} />
+      {children}
     </span>
   );
-  // The row's end: the pin, a snooze's return, then the count (or the status mark). At the right of line 3,
-  // or with the time under the preview (`timeBelow`) at the right of the time's own line, so the preview has its width.
+}
+
+/** A row's marks, always in this order. */
+function RowMarkIcons({ row, tagName, pinned, onUnstar, noPulls, status, kbd = false, phone = false, starRoom = false }: { row: InboxListRow; tagName?: ReactNode; pinned: boolean; onUnstar?: () => void; noPulls: boolean; status: boolean; kbd?: boolean; phone?: boolean; starRoom?: boolean }) {
+  if (!tagName && !row.guide && !row.pulls && !pinned && !status && !shownMarks(row)) return null;
+  return (
+    <span className="ib-marks">
+      {tagName}
+      <GuideMark row={row} />
+      <RowPullsMark threadId={row.thread_id} summary={noPulls ? undefined : row.pulls} />
+      <OpenCounts row={row} tip={!phone} status={status} card={phone ? undefined : cardOf(row)} open={kbd} />
+      {pinned ? <PinMark threadId={row.thread_id} press={!!onUnstar} /> : starRoom && <span className="ib-star-room" />}
+    </span>
+  );
+}
+
+/** The project's name keeps a little room on a full second line; a short one needs none, and room it did not fill would push the computer's name away. */
+const roomOf = (project: string, place: string | undefined, filtered: boolean) => (filtered || (place && project.length < 10) ? undefined : '');
+
+/** A name-first row's second line: whose it is, how it stands, how far, its marks. */
+function StateLine({ row, project, place, filtered, pictured, phone = false, marks }: { row: InboxListRow; project: string; place?: string; filtered: boolean; pictured: boolean; phone?: boolean; marks: ReactNode }) {
+  return (
+    <>
+      <LeadLine row={row} project={project} filtered={filtered} tip={!phone} picture={pictured} />
+      {place && !filtered && <PlaceName place={place} />}
+      <span className="ib-l2-gap" />
+      <RowState row={row} tip={!phone} />
+      <StepsCount row={row} />
+      {marks}
+    </>
+  );
+}
+
+function NarrowCells({ row, project, place, filtered, pinned, pill, compact, noPreview, relative, titleFirst, pictured, timeBelow, statusMark, noAgents, noPulls, onUnstar, tagName, kbd }: DesktopRowProps & { kbd: boolean }) {
+  const lead = <LeadLine row={row} project={wholeName(project, place)} filtered={filtered} picture={pictured} />;
+  const time = (
+    <span className="ib-t">
+      <RowTime row={row} sentWords={!noPreview && !pictured} relative={relative} />
+    </span>
+  );
+  // The row's end: pull requests, a snooze's return, the count (or the status mark), then the pin. At the right of
+  // line 3, or with the time under the preview (`timeBelow`) at the right of the time's own line, so the preview has its width.
   const end = (
     <>
-      {pinned && <PinMark threadId={row.thread_id} press={!!onUnstar} />}
       <RowPullsMark threadId={row.thread_id} summary={noPulls ? undefined : row.pulls} />
       <SnoozedUntil row={row} />
       <LineCount row={row} tip status={statusMark} card={cardOf(row)} open={kbd} />
+      {pinned && <PinMark threadId={row.thread_id} press={!!onUnstar} />}
     </>
   );
   // No preview to show (Preview off, or none for this row): two lines (approval "inbox-customize-rows"), the guided
   // review mark and the row's end at line 2's right end. With the time under the preview the end has its own line.
-  const twoLines = !(useListPreview(row) ?? (noPreview ? null : previewOf(row))) && !compact && !timeBelow;
-  const lineEnd = <span className="ib-lend"><GuideMark row={row} />{end}</span>;
+  // With the project's picture the message has a line of its own above that one.
+  const said = !!(useListPreview(row) ?? (noPreview ? null : previewOf(row, pictured)));
+  const twoLines = (pictured || !said) && !compact && !timeBelow;
   return (
     <>
       <RowAvatar row={row} size={30} />
@@ -458,20 +457,20 @@ function NarrowCells({ row, project, filtered, pinned, pill, compact, noPreview,
         // Settings → Rows' First line "Thread name": the name (one line, cut with "…") and the time on line 1, the
         // agents and the project on line 2; compact rows keep one line, the name before the project.
         <>
-          <div className="ib-l1">
-            <RowTitle row={row} className="ib-title" pill={pill} tip />
+          <div className="ib-l1" data-tagged={!twoLines && !timeBelow && tagName ? '' : undefined}>
+            <RowTitle row={row} sentWords={!noPreview && !pictured} className="ib-title" pill={pill} tip />
             {compact && lead}
-            {tagName}
+            {!twoLines && tagName}
             {!timeBelow && time}
           </div>
           {/* Nothing shows on it with Agent icons and Project both off (`leadEmpty`): it stays for a screen reader (the
               agents' names), but takes no room, so the preview sits under the name (the owner, 2026-11-07, q-dbe4dc80).
               Preview off too (`twoLines`): line 3's marks and counts at line 2's right end, and no line 3, so the
               line draws them and never folds. */}
+          {twoLines && said && <div className="ib-l3"><Preview row={row} off={noPreview} message={pictured} /></div>}
           {twoLines ? (
-            <div className="ib-l2 ib-l2-lead ib-l2-end">
-              {lead}
-              {lineEnd}
+            <div className="ib-l2 ib-l2-lead ib-l2-end" data-room={roomOf(project, place, filtered)}>
+              <StateLine row={row} project={project} place={place} filtered={filtered} pictured={pictured} marks={<RowMarkIcons row={row} tagName={tagName} pinned={pinned} onUnstar={onUnstar} noPulls={noPulls} status={statusMark} kbd={kbd} />} />
             </div>
           ) : (
             !compact && (
@@ -483,9 +482,9 @@ function NarrowCells({ row, project, filtered, pinned, pill, compact, noPreview,
         </>
       ) : (
         <>
-          <div className="ib-l1">
+          <div className="ib-l1" data-tagged={!timeBelow && tagName ? '' : undefined}>
             {lead}
-            {compact && <RowTitle row={row} className="ib-title" pill={pill} tip />}
+            {compact && <RowTitle row={row} sentWords={!noPreview && !pictured} className="ib-title" pill={pill} tip />}
             {tagName}
             {!timeBelow && time}
           </div>
@@ -493,14 +492,14 @@ function NarrowCells({ row, project, filtered, pinned, pill, compact, noPreview,
               With no preview (`twoLines`) the marks share the title line (rowTwoLines.css, `.ib-l2-end`). */}
           {!compact && (
             <div className={twoLines ? 'ib-l2 ib-l2-end' : 'ib-l2'}>
-              <RowTitle row={row} className="ib-title" pill={pill} tip />
-              {twoLines && lineEnd}
+              <RowTitle row={row} sentWords={!noPreview && !pictured} className="ib-title" pill={pill} tip />
+              {twoLines && <span className="ib-lend"><GuideMark row={row} />{end}</span>}
             </div>
           )}
         </>
       )}
-      {/* Line 3: the grey preview, cut first, then the guided review mark, and at the right end the pin, the badge
-          and the count (inbox-row-byline's line 2 without the marks). Nothing to show: no line. */}
+      {/* Line 3: the grey preview, cut first, then the guided review mark, and at the right end the badge, the
+          count and the pin (inbox-row-byline's line 2 without the marks). Nothing to show: no line. */}
       {!twoLines && (
         <div className="ib-l3">
           <Preview row={row} off={noPreview} />
@@ -524,33 +523,33 @@ function NarrowCells({ row, project, filtered, pinned, pill, compact, noPreview,
  * A row on a phone, read like a mail app's, in the three-line row's order
  * (approval "inbox-list-row-v2", 2026-10-30): the agents' tiles and the
  * project and the time on line 1; the title on line 2; the grey
- * preview with the guided review book, then the pin, the badge and the count
+ * preview with the guided review book, then the badge, the count and the pin
  * at the right end of line 3. A pin with nothing else for line 3 stays at the
  * right end of line 1, before the time.
  */
-function PhoneRow({ row, project, away, filtered, lit, menu, pinned, keys, pill, compact, noPreview, relative, titleFirst, timeBelow, statusMark, noAgents, noPulls, picking, picked, onOpen, onUnstar, tint, tagName }: PickState & RowTintProps & { onUnstar?: () => void; row: InboxListRow; project: string; away: boolean; filtered: boolean; lit: boolean; menu: boolean; pinned: boolean; keys?: string; pill: boolean; compact: boolean; onOpen: () => void } & RowLook) {
+function PhoneRow({ row, project, place, away, filtered, lit, menu, pinned, keys, pill, compact, noPreview, relative, titleFirst, pictured, timeBelow, statusMark, noAgents, noPulls, picking, picked, onOpen, onUnstar, tint, tagName }: PickState & RowTintProps & { onUnstar?: () => void; row: InboxListRow; project: string; place?: string; away: boolean; filtered: boolean; lit: boolean; menu: boolean; pinned: boolean; keys?: string; pill: boolean; compact: boolean; onOpen: () => void } & RowLook) {
   const wordsId = useId();
   // A phone: the marks only, no card (the thread shows the details).
   const guide = row.guide && row.section !== 'sent';
-  const preview = useListPreview(row) ?? (noPreview ? null : previewOf(row));
+  const preview = useListPreview(row) ?? (noPreview ? null : previewOf(row, pictured));
   // A pin with nothing else for line 3 (no preview, book, badge or count) stays on line 1, before the time, so the
   // row never grows a line for the pin alone.
   const avatarRow = useAvatarRow();
   // With the time under the preview the pin goes with the row's end, on the time's line.
   // First line "Thread name" with Preview off: two lines, line 3's book, pin, badge and count at line 2's end.
-  const twoLines = titleFirst && noPreview && !compact && !timeBelow;
+  const twoLines = titleFirst && (pictured || noPreview) && !compact && !timeBelow;
   const pinOnLine1 = !timeBelow && !twoLines && pinned && !preview && !guide && !rowHasBadge(row) && !row.snoozed && countWords(row, 0) === null && row.questions.open < 1 && !(statusMark && rowStatus(row));
   const time = (
     <span className="ib-t">
-      <RowTime row={row} relative={relative} />
+      <RowTime row={row} sentWords={!noPreview && !pictured} relative={relative} />
     </span>
   );
   const end = (
     <>
-      {pinned && !pinOnLine1 && <PinMark threadId={row.thread_id} press={!!onUnstar} />}
       <RowPullsMark threadId={row.thread_id} summary={noPulls ? undefined : row.pulls} />
       <SnoozedUntil row={row} />
       <LineCount row={row} status={statusMark} />
+      {pinned && !pinOnLine1 && <PinMark threadId={row.thread_id} press={!!onUnstar} />}
     </>
   );
   return (
@@ -578,24 +577,19 @@ function PhoneRow({ row, project, away, filtered, lit, menu, pinned, keys, pill,
         // Settings → Rows' First line "Thread name", as on a three-line row.
         <>
           <span className="ib-m1">
-            <RowTitle row={row} className="ib-m2" pill={pill} />
-            {compact && <LeadLine row={row} project={project} filtered={filtered} tip={false} />}
+            <RowTitle row={row} sentWords={!noPreview && !pictured} className="ib-m2" pill={pill} />
+            {compact && <LeadLine row={row} project={wholeName(project, place)} filtered={filtered} tip={false} picture={pictured} />}
             {pinOnLine1 && <PinMark threadId={row.thread_id} press={!!onUnstar} />}
-            {tagName}
+            {!twoLines && tagName}
             {!timeBelow && time}
           </span>
+          {twoLines && preview && <span className="ib-m3"><PreviewLine row={row} text={preview} phone /></span>}
           {!compact && (
-            <span className="ib-m1 ib-m1-lead" data-lead-empty={!twoLines && leadEmpty(filtered, noAgents) ? '' : undefined}>
-              <LeadLine row={row} project={project} filtered={filtered} tip={false} />
-              {twoLines && (
-                <span className="ib-lend">
-                  {guide && (
-                    <span className="ib-att" data-guide-mark="" role="img" aria-label={guideWord(row)}>
-                      <Icon name="book" size={13} />
-                    </span>
-                  )}
-                  {end}
-                </span>
+            <span className="ib-m1 ib-m1-lead" data-room={twoLines ? roomOf(project, place, filtered) : undefined} data-lead-empty={!twoLines && leadEmpty(filtered, noAgents) ? '' : undefined}>
+              {twoLines ? (
+                <StateLine row={row} project={project} place={place} filtered={filtered} pictured={pictured} phone marks={<RowMarkIcons row={row} tagName={tagName} pinned={pinned} onUnstar={onUnstar} noPulls={noPulls} status={statusMark} phone />} />
+              ) : (
+                <LeadLine row={row} project={wholeName(project, place)} filtered={filtered} tip={false} picture={pictured} />
               )}
             </span>
           )}
@@ -603,17 +597,17 @@ function PhoneRow({ row, project, away, filtered, lit, menu, pinned, keys, pill,
       ) : (
         <>
           <span className="ib-m1">
-            <LeadLine row={row} project={project} filtered={filtered} tip={false} />
-            {compact && <RowTitle row={row} className="ib-m2" pill={pill} />}
+            <LeadLine row={row} project={wholeName(project, place)} filtered={filtered} tip={false} picture={pictured} />
+            {compact && <RowTitle row={row} sentWords={!noPreview && !pictured} className="ib-m2" pill={pill} />}
             {pinOnLine1 && <PinMark threadId={row.thread_id} press={!!onUnstar} />}
             {tagName}
             {!timeBelow && time}
           </span>
           {/* A single line for the title, on line 1 in compact rows. */}
-          {!compact && <RowTitle row={row} className="ib-m2" pill={pill} />}
+          {!compact && <RowTitle row={row} sentWords={!noPreview && !pictured} className="ib-m2" pill={pill} />}
         </>
       )}
-      {/* Line 3: the preview (cut first), then the book, the pin, the badge and the count. None on a two-line row. */}
+      {/* Line 3: the preview (cut first), then the book, the badge, the count and the pin. None on a two-line row. */}
       {!twoLines && (
         <span className="ib-m3">
           {preview && <PreviewLine row={row} text={preview} phone />}
@@ -639,6 +633,11 @@ function PhoneRow({ row, project, away, filtered, lit, menu, pinned, keys, pill,
     </>
   );
 }
+
+/** A linked computer's name leaves the project's and stands at the row's end. */
+export const placed = (name: string, machine: string | undefined) => (machine && name.endsWith(` · ${machine}`) ? { project: name.slice(0, -machine.length - 3), place: machine } : { project: name });
+/** Where the name has no place of its own on the row. */
+const wholeName = (project: string, place: string | undefined) => (place ? `${project} · ${place}` : project);
 
 const NO_UNSEEN: readonly UnseenRow[] = [];
 
@@ -706,7 +705,7 @@ export function InboxList(props: InboxListProps) {
     });
   }, [pullOn]);
   const [listRef, narrowList] = useNarrowerThan(WIDE_ROWS_MIN_LIST_WIDTH, props.narrow, true);
-  const [fullRef, shortWords] = useNarrowerThan(FULL_WORDS_MIN_LIST_WIDTH, props.narrow, true);
+  const [fullRef, shortWords] = useNarrowerThan(FULL_LIST_MIN_WIDTH, props.narrow, true);
   const [thinRef, thinList] = useNarrowerThan(ONE_PROJECT_WIDE_ROWS_MIN_LIST_WIDTH, props.narrow, true);
   const listEl = useCallback(
     (el: HTMLElement | null) => {
@@ -728,9 +727,8 @@ export function InboxList(props: InboxListProps) {
   // swap every row twice, at the moment the close hands a row its focus.
   const [besideThread, setBesideThread] = useState(props.narrow);
   useLayoutEffect(() => setBesideThread(props.narrow), [props.narrow]);
+  const fullList = !props.narrow && !shortWords;
   const twoLine = (narrowList && (props.narrow || !noProject)) || (thinList && (props.narrow || !besideThread));
-  // Below FULL_WORDS_MIN_LIST_WIDTH a wide row keeps the short forms and marks alone.
-  const fullWords = !twoLine && !shortWords;
   // The column beside a pane gets the sidebar's resize edge, except on a phone.
   const { isMobile, open: sidebarDocked } = useSidebar();
   // New message in the header: a phone always has it (its CSS draws it); a wider window only while the
@@ -783,54 +781,16 @@ export function InboxList(props: InboxListProps) {
     if (!bandShown) resetGroup('snoozed');
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [bandShown]);
-  // The wide rows' pin column (the owner, 2026-10-31: the pin beside the counts): only in a list with a pinned row,
-  // Quiet's folded rows included, so a list without pins keeps its columns and opening Quiet moves none.
-  const pinColumn = !asAgents && !props.phone && !twoLine && !!props.pinned && visible.some((s) => s.threads.some((row) => props.pinned!.has(row.thread_id)));
-  // With the pin's column, the counts' column holds the widest counts (`fitCountsColumn`), so no count runs under a
-  // pin: fitted again when what it depends on changes (the pin's column, the counts drawn, the columns the list's
-  // width and look draw, the text size, the palette on screen and its mode, whose `--font-sans` differ, and the
-  // zoom), and once the fonts are in. Not on the commit that opens or closes a thread: it still draws the other
-  // column's rows, and the layout effects draw the new ones before the browser paints.
-  // The rule this rests on: one `openCountsKey` always draws the same parts in `.ib-cq`, with the same classes, text
-  // and width, whatever the row's state (hovered, its tooltip open or not yet mounted). A change inside `.ib-cq` that
-  // breaks it must add what it depends on to `fitKey`, or the column keeps a stale width.
-  const settled = besideThread === props.narrow;
   const queueBar = !pick.on && props.decisionQueue?.count ? props.decisionQueue : null;
-  const closedKey = sections.map((section) => (groups.state(section.id).open ? '' : section.id)).join(',');
-  // List draws every row but the Snoozed and Done bands' (no groups to close); the bands fold in both views.
-  const counts = useMemo(() => openCountsOf(pinColumn && settled ? sections.filter((section) => !(asList ? foldedBand(section.id) && !groups.state(section.id).open : !groups.state(section.id).open)) : [], look.agentDoing),
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-    [pinColumn, settled, sections, closedKey, asList, look.agentDoing]);
   const [openReasons] = useState(() => new Set<string>());
   const [menuRow, setMenuRow] = useState<string | null>(null);
   // Every row the open groups can draw: a screen of them or fewer (`DRAW_ALL`) are all drawn. Agents folds its own groups, so there it is the most they can hold.
   const rowsHeld = (flat ? flat.rows.length + listBands.filter((s) => groups.state(s.id).open).reduce((n, s) => n + s.threads.length, 0) : visible.reduce((n, s) => n + s.threads.length, 0)) + archivedRows.length;
-  mount.first([...(props.sort?.priority ? [] : counts.first.values()), ...(menuRow ? [menuRow] : [])]);
-  const typeKey = useInboxTypeKey();
-  // ThemeProvider puts the palette's classes on <html> while it renders, before this list's layout effects run.
-  const { colorTheme, resolvedMode } = useTheme();
-  const zoom = useDevicePixelRatio();
-  const fitKey = `${pinColumn}|${fullWords}|${noProject}|${listLookClasses(look)}|${typeKey}|${colorTheme}|${resolvedMode}|${zoom}|${counts.key}`;
-  const fitted = useRef<string | null>(null);
-  const pinColumnRef = useRef(pinColumn);
-  pinColumnRef.current = pinColumn;
-  useLayoutEffect(() => {
-    if (!settled || fitted.current === fitKey || !listRef.current) return;
-    fitted.current = fitCountsColumn(listRef.current, pinColumn) ? fitKey : null;
-  });
-  useEffect(() => {
-    const fonts = typeof document !== 'undefined' ? document.fonts : undefined;
-    if (!fonts?.addEventListener) return;
-    const refit = () => {
-      if (listRef.current) fitCountsColumn(listRef.current, pinColumnRef.current);
-    };
-    fonts.addEventListener('loadingdone', refit);
-    return () => fonts.removeEventListener('loadingdone', refit);
-  }, [listRef]);
+  mount.first(menuRow ? [menuRow] : []);
   const lit = (row: InboxListRow) => props.lit?.has(row.thread_id) === true;
   const heldBar = listBarShows(props.notice?.count ?? 0);
   const bar = noticeLines(props.notice, heldBar, props.onShowAll !== undefined);
-  mount.look(`${twoLine}|${fullWords}|${pinColumn}|${bar.lines}`, rowsHeld);
+  mount.look(`${twoLine}|${bar.lines}`, rowsHeld);
   useStraightInShow(() => (mount.keepRows(), asAgents && setShows((n) => n + 1)));
   const showNew = () => {
     mount.keepRows();
@@ -897,12 +857,12 @@ export function InboxList(props: InboxListProps) {
       key={row.thread_id}
       info={infos?.get(row.thread_id)}
       row={superLook(scheduledLook(row, scheduledRows), superOn)}
-      project={props.projectNames?.get(row.project.id) ?? row.project.name}
+      {...placed(props.projectNames?.get(row.project.id) ?? row.project.name, row.machine ? props.machines?.names.get(row.machine) : undefined)}
       away={!!row.machine && (props.machines?.away.has(row.machine) ?? false)}
       drawn={drawn}
       // A phone's row has no hover action (a hover on a touch screen is a first tap): Mark read is in the thread's header there.
       shape={asAgents && drawn !== 'archived' ? (props.phone ? 'phone-line' : 'line') : props.phone ? 'phone' : twoLine ? 'narrow' : 'wide'}
-      full={fullWords}
+      full={!shortWords}
       filtered={noProject}
       selected={row.thread_id === props.selectedThreadId}
       lit={lit(row)}
@@ -915,13 +875,13 @@ export function InboxList(props: InboxListProps) {
       day={day}
       menu={menuRow === row.thread_id}
       pinned={props.pinned?.has(row.thread_id) === true}
-      pinColumn={pinColumn}
       keys={rowKeys}
       pill={look.highlight}
       compact={look.compact}
       noPreview={look.hidePreview}
       relative={look.relativeTime}
       titleFirst={look.titleFirst}
+      pictured={look.projectPicture}
       timeBelow={look.timeBelow}
       statusMark={look.statusMark}
       noAgents={look.hideAgents}
@@ -935,7 +895,7 @@ export function InboxList(props: InboxListProps) {
     <section
       ref={listEl}
       id={columnId}
-      className={`ib-listcol${props.narrow ? ' ib-narrow' : ''}${resizable ? ' ib-resizable' : ''}${noProject ? ' ib-noproj' : ''}${fullWords ? ' ib-fullw' : ''}${pinColumn ? ' ib-pincol' : ''}${listLookClasses(look)}`}
+      className={`ib-listcol${props.narrow ? ' ib-narrow' : ''}${resizable ? ' ib-resizable' : ''}${noProject ? ' ib-noproj' : ''}${fullList ? ' ib-fullw' : ''}${listLookClasses(look)}`}
       aria-label={props.title}
       data-three-lines={asAgents || props.phone ? undefined : twoLine ? 'yes' : 'no'}
       data-picking={pick.on ? '' : undefined}
@@ -963,7 +923,7 @@ export function InboxList(props: InboxListProps) {
               {props.titleMark && <span className="ib-lhead-mark">{props.titleMark}</span>}
               {props.path ? (
                 <Tip content={<ProjectTipText name={props.title} root={props.path} />}>
-                  <span className="ib-lhead-tt">{props.title}</span>
+                  <span className="ib-lhead-tt"><ProjectName name={props.title} /></span>
                 </Tip>
               ) : (
                 <Tip content={titleCut ? props.title : refreshTip} when={titleTipWhen} side={titleCut ? 'top' : 'bottom'}>
@@ -981,7 +941,7 @@ export function InboxList(props: InboxListProps) {
           <Tip content={props.path ? <ProjectTipText name={props.title} root={props.path} /> : props.title} cut={!props.path}>
             <h1 dir="auto">
               {props.titleMark && <span className="ib-lhead-mark">{props.titleMark}</span>}
-              {props.title}
+              {props.path ? <ProjectName name={props.title} /> : props.title}
             </h1>
           </Tip>
         )}
@@ -1124,15 +1084,15 @@ export function InboxList(props: InboxListProps) {
 }
 
 export const ListRow = memo(
-  function ListRow({ buttonRef, info, row: read, project, away, drawn, shape, full, filtered, selected, lit, onOpen, onMarkRead, onMarkUnread, onSendNow, onUnstar, onUnarchive, menu, pinned, pinColumn, keys, pill, compact, noPreview = false, relative = false, titleFirst = false, timeBelow = false, statusMark = false, noAgents = false, noPulls = false, agentDoing = false, picking = false, picked = false, onPick, tint, tintName, tintAlso }: ListRowProps & { buttonRef?: React.RefObject<HTMLButtonElement | null> }) {
+  function ListRow({ buttonRef, info, row: read, project, place, away, drawn, shape, full, filtered, selected, lit, onOpen, onMarkRead, onMarkUnread, onSendNow, onUnstar, onUnarchive, menu, pinned, keys, pill, compact, noPreview = false, relative = false, titleFirst = false, pictured = false, timeBelow = false, statusMark = false, noAgents = false, noPulls = false, agentDoing = false, picking = false, picked = false, onPick, tint, tintName, tintAlso }: ListRowProps & { buttonRef?: React.RefObject<HTMLButtonElement | null> }) {
     const row = agentDoing ? read : restingLook(read), open = () => onOpen(row), pickState = { picking, picked };
-    if (info) return <PriorityRow {...{ info, row, project, away, drawn, filtered, selected, lit, relative, menu, keys, picking, picked, tint, onPick, onOpen, onMarkRead, onMarkUnread, onSendNow }} phone={shape === 'phone'} />;
+    if (info) return <PriorityRow {...{ info, row, project, place, away, drawn, filtered, selected, lit, relative, menu, keys, picking, picked, tint, onPick, onOpen, onMarkRead, onMarkUnread, onSendNow }} phone={shape === 'phone'} />;
     const unstarRow = onUnstar && pinned ? () => onUnstar(row) : undefined;
-    const rowLook: RowLook = { noPreview: !useListPreview(row) && noPreview, relative, titleFirst, timeBelow, statusMark, noAgents, noPulls }; // Last sent's line (`useListPreview`) is never folded away: the row takes a preview line for it, as with Preview on.
-    const tagName = <RowTagName tint={tint} tintName={tintName} tintAlso={tintAlso} />;
+    const rowLook: RowLook = { noPreview: !useListPreview(row) && noPreview, relative, titleFirst, pictured, timeBelow, statusMark, noAgents, noPulls }; // Last sent's line (`useListPreview`) is never folded away: the row takes a preview line for it, as with Preview on.
+    const tagName = tint && tintName ? <RowTagName tint={tint} tintName={tintName} tintAlso={tintAlso} /> : null;
     if (shape === 'line' || shape === 'phone-line') return <LineRow row={row} drawn={drawn} phone={shape === 'phone-line'} away={away} selected={selected} lit={lit} menu={menu} pinned={pinned} keys={keys} pill={pill} relative={relative} statusMark={statusMark} picking={picking} picked={picked} tint={tint} tagName={tagName} onOpen={open} onUnstar={unstarRow} onPick={onPick} onMarkRead={onMarkRead} onMarkUnread={onMarkUnread} onSendNow={onSendNow} />;
-    if (shape === 'phone') return <PhoneRow row={row} project={project} away={away} filtered={filtered} lit={lit} menu={menu} pinned={pinned} keys={keys} pill={pill} compact={compact} {...rowLook} {...pickState} onOpen={open} onUnstar={unstarRow} tint={tint} tagName={tagName} />;
-    const desktop = <DesktopRow buttonRef={buttonRef} narrow={shape === 'narrow'} pinColumn={pinColumn} full={full} row={row} project={project} away={away} filtered={filtered} lit={lit} pinned={pinned} keys={keys} selected={selected} pill={pill} compact={compact} {...rowLook} {...pickState} onOpen={open} onUnstar={unstarRow} tint={tint} tagName={tagName} />;
+    if (shape === 'phone') return <PhoneRow row={row} project={project} place={place} away={away} filtered={filtered} lit={lit} menu={menu} pinned={pinned} keys={keys} pill={pill} compact={compact} {...rowLook} {...pickState} onOpen={open} onUnstar={unstarRow} tint={tint} tagName={tagName} />;
+    const desktop = <DesktopRow buttonRef={buttonRef} narrow={shape === 'narrow'} full={full} row={row} project={project} place={place} away={away} filtered={filtered} lit={lit} pinned={pinned} keys={keys} selected={selected} pill={pill} compact={compact} {...rowLook} {...pickState} onOpen={open} onUnstar={unstarRow} tint={tint} tagName={tagName} />;
     return (
       <RowWithAction row={row} drawn={drawn} menu={menu} picking={picking} tint={tint} onMarkRead={picking ? undefined : onMarkRead} onMarkUnread={picking ? undefined : onMarkUnread} onSendNow={picking ? undefined : onSendNow} onUnarchive={picking ? undefined : onUnarchive}>
         {picking && onPick && <PickBox row state={picked ? 'all' : 'none'} label={`Select ${rowLabel(row, titleOf(row))}`} onPick={(event) => onPick(row, event)} />}

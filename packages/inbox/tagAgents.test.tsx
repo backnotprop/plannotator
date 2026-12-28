@@ -335,6 +335,10 @@ test.skipIf(!hasDom)('the thread head shows the agents in the thread overlapping
   expect(rows.find((r) => r.thread_id === tags.ids.t3)!.participants?.map((p) => p.host)).toEqual(['claude-code', 'pi']);
   const row = el.querySelector(`.ib-lbody [data-thread-id="${tags.ids.t2}"]`)!;
   expect(row.querySelector('[data-row-agents]')!.getAttribute('data-row-agents')).toBe('3');
+  // The list's own look keeps the words off the row: its ✓ or clock says them, once.
+  expect(row.querySelector('.ib-t .ib-tick')!.getAttribute('aria-label')).toBe('1 of 3 delivered · Claude Code queued,');
+  expect(row.textContent).not.toContain('1 of 3 delivered');
+  await act(async () => (await import('./listLook')).adoptSavedRows(['smallNames'], 99));
   // Pi's connection took its copy in the test before (it delivers everything it is handed): the owner still waits.
   expect(row.textContent).toContain('1 of 3 delivered · Claude Code queued');
 }, 30_000);

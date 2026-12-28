@@ -20,10 +20,25 @@ import type { InboxListRow, InboxMessage, InboxQuestion } from './inbox-types';
 import { inboxPermissionCommandPreview, isInboxPermissionSession, INBOX_PERMISSION_ALLOW_ONCE, INBOX_PERMISSION_DENY, INBOX_PERMISSION_TERMINAL } from './inbox-permission';
 import { skillReactionText } from './inbox-skill-reaction';
 import { artifactActionsPreview } from './artifact-action';
+import { personThreadSubjectWords } from './inbox-thread-subject';
 import { inboxPlanDidWords, parseInboxPlanBlock } from './inbox-plan-block';
 
 /** The longest the row's line is (characters, before its "…"): two lines of a three-line row, one wide row. */
 export const INBOX_ROW_PREVIEW_MAX = 160;
+
+/** The longest `subject_line` is (characters, before its "…"). */
+export const INBOX_ROW_SUBJECT_LINE_MAX = 120;
+
+/** The line a person's thread took its shortened subject from (`derivePersonThreadSubject`); nothing for a whole subject, or one that is not that line's start. */
+export function inboxRowSubjectLine(body: string, subject: string | null): Pick<InboxListRow, 'subject_line'> {
+  if (!subject?.endsWith('…')) return {};
+  // The start of a long body is plenty: a line further down than this keeps the short subject.
+  const words = personThreadSubjectWords(body.slice(0, 8192));
+  if (!words?.startsWith(subject.slice(0, -1))) return {};
+  // No full stop at its end, as a subject has none.
+  const line = cutAtWord(words.replace(/(?<!\.)\.$/, ''), INBOX_ROW_SUBJECT_LINE_MAX);
+  return line === subject ? {} : { subject_line: line };
+}
 
 /** A message's words for its row (`firstWords`, of the person's own words on a reply). The store keeps these per record. */
 export function inboxRowPreviewWords(message: Pick<InboxMessage, 'author' | 'body' | 'skill_reaction'> & Partial<Pick<InboxMessage, 'page_actions'>>): string {
@@ -121,7 +136,7 @@ function rowText(input: InboxRowPreviewInput, asking?: InboxRowPreviewQuestion):
   const words = wordsOf();
   if (words) return words;
   const todo = input.questions?.find((q) => live(q) && q.kind === 'action' && q.state === 'open');
-  if (todo) return cut(`Action item: ${plain(todo.prompt).replace(/[?.!:]+$/, '')}`);
+  if (todo) return cut(`Action item: ${plain(todo.prompt).replace(/(?<![?.!:])[?.!:]+$/, '')}`);
   if (files.length > 0) return cut(filesLine(files));
   if (message.guide?.title) return cut(plain(message.guide.title));
   return null;

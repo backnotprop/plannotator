@@ -172,6 +172,7 @@ test.skipIf(!hasDom)('a far message: its tile ⋯ is drawn plain with no menu be
   const listeners = new Set<() => void>();
   const arms: MessageArms = {
     armed: () => isArmed,
+    reached: () => null,
     subscribe: (_id, listener) => {
       listeners.add(listener);
       return () => void listeners.delete(listener);

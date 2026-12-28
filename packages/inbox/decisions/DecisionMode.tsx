@@ -1129,7 +1129,7 @@ export function DecisionMode(props: DecisionModeProps) {
     }
     const footerFor = (key: string): string | null => {
       const q = message.questions?.find((x) => x.key === key);
-      if (q?.state === 'picked' && q.picked_at) return `Picked ${whenTime(q.picked_at)} · in your draft`;
+      if (q?.state === 'picked' && q.picked_at) return `Picked ${whenTime(q.picked_at)}`;
       return null;
     };
     return { message, projectRoot: held.thread.project.root, repo: held.thread.project.repo ?? null, answers, footerFor, threadMessages: held.thread.messages, thread: held.thread };

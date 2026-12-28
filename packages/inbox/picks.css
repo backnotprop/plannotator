@@ -49,14 +49,14 @@ button.ib-pick-box:focus-visible { outline: 2px solid var(--ring); outline-offse
 .ib-pick-btn.ib-pick-ico { width: 30px; padding: 0; }
 .ib-pick-end { margin-left: auto; }
 .ib-pick-btn .ib-pick-i { display: none; }
-/* Beside an open thread the column is 380 px: the bar keeps one line. Past 99 picks the count is wider, so Archive
-   and Snooze are their icons (each keeps its name for a screen reader, `aria-label`). */
-.ib-listcol.ib-narrow .ib-pickbar { gap: 6px; padding: 0 12px 0 max(16px, var(--ib-controls-left, 0px)); }
-.ib-listcol.ib-narrow .ib-pick-n { margin: 0 8px 0 2px; font-size: var(--ib-fs-14, 14px); }
-.ib-listcol.ib-narrow .ib-pick-btn:not(.ib-pick-ico) { padding: 0 10px; }
-.ib-listcol.ib-narrow .ib-pickbar[data-long] .ib-pick-btn:not(.ib-pick-end) { width: 30px; padding: 0; }
-.ib-listcol.ib-narrow .ib-pickbar[data-long] .ib-pick-l { display: none; }
-.ib-listcol.ib-narrow .ib-pickbar[data-long] .ib-pick-i { display: inline; }
+/* Beside an open thread the column is 380 px: the bar keeps one line, so Archive and Snooze are their icons (each keeps
+   its name for a screen reader, `aria-label`). */
+.ib-listcol.ib-narrow .ib-pickbar { gap: 3px; padding: 0 12px 0 max(16px, var(--ib-controls-left, 0px)); }
+.ib-listcol.ib-narrow .ib-pick-n { overflow: hidden; margin: 0 4px 0 2px; font-size: var(--ib-fs-14, 14px); text-overflow: ellipsis; }
+.ib-listcol.ib-narrow .ib-pick-btn:not(.ib-pick-ico) { padding: 0 8px; }
+.ib-listcol.ib-narrow .ib-pickbar .ib-pick-btn:not(.ib-pick-end) { width: 28px; padding: 0; }
+.ib-listcol.ib-narrow .ib-pickbar .ib-pick-l { display: none; }
+.ib-listcol.ib-narrow .ib-pickbar .ib-pick-i { display: inline; }
 
 /* A phone (6b): the header is the count and Done; the actions are a sheet at the bottom edge, 52 px tall each. */
 @media (max-width: 767px) {

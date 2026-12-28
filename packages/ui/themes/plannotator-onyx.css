@@ -1,0 +1,61 @@
+.theme-plannotator-onyx {
+  --background: #080808;
+  --foreground: #fafafa;
+  --card: #161616;
+  --card-foreground: #fafafa;
+  --popover: #242424;
+  --popover-foreground: #fafafa;
+  --primary: #ededed;
+  --primary-foreground: #161616;
+  --secondary: #aeaeae;
+  --secondary-foreground: #161616;
+  --muted: #242424;
+  --muted-foreground: #a3a3a3;
+  --accent: #f2cf76;
+  --accent-foreground: #161616;
+  --destructive: #f17471;
+  --destructive-foreground: #161616;
+  --success: #7fc48f;
+  --success-foreground: #161616;
+  --warning: #f2cf76;
+  --warning-foreground: #161616;
+  --border: #333333;
+  --input: #242424;
+  --ring: #7c93ff;
+
+  --font-sans: 'Inter Variable', 'Inter', system-ui, sans-serif;
+  --font-mono: 'Geist Mono Variable', 'Geist Mono', 'JetBrains Mono', 'Fira Code', ui-monospace, monospace;
+  --radius: 0.625rem;
+
+  --code-bg: #1f1f1f;
+  --focus-highlight: #7c93ff;
+}
+
+.theme-plannotator-onyx.light {
+  --background: #f5f5f5;
+  --foreground: #161616;
+  --card: #ffffff;
+  --card-foreground: #161616;
+  --popover: #ffffff;
+  --popover-foreground: #161616;
+  --primary: #242424;
+  --primary-foreground: #fafafa;
+  --secondary: #5c5c5c;
+  --secondary-foreground: #ffffff;
+  --muted: #f0f0f0;
+  --muted-foreground: #636363;
+  --accent: #8f6a10;
+  --accent-foreground: #ffffff;
+  --destructive: #b82d35;
+  --destructive-foreground: #ffffff;
+  --success: #2c7a43;
+  --success-foreground: #ffffff;
+  --warning: #b98a1f;
+  --warning-foreground: #161616;
+  --border: #dedede;
+  --input: #f0f0f0;
+  --ring: #3b5cf6;
+
+  --code-bg: #f4f4f4;
+  --focus-highlight: #3b5cf6;
+}

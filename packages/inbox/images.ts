@@ -308,6 +308,7 @@ function pictureKey(img: HTMLImageElement): string {
  * one that is cut: a real button after the picture (keyboard reachable, named "Show all of <alt>"), apart from
  * the picture itself, whose click still opens the viewer. `open` holds the pictures the person opened (by
  * `pictureKey`): they stay whole, with "Show less". Safe to call again at any time (a render, a load, a resize).
+ * A comment row's small picture (parts/SentFeedback) is never cut, so it has no "Show all".
  */
 export function syncMessageImages(body: HTMLElement, recordedOf: (img: HTMLImageElement) => { width?: number; height?: number } | null, open: ReadonlySet<string>): void {
   const kept = new Set<Element>();
@@ -318,7 +319,7 @@ export function syncMessageImages(body: HTMLElement, recordedOf: (img: HTMLImage
     // Its box waits for the load, so its message is never put away (thread/putAway.ts).
     img.toggleAttribute('data-ib-unsized', !(recorded?.width && recorded.height));
     const box = fitMessageImageElement(img, recorded);
-    if (!box || !isLongMessageImage(box)) continue;
+    if (!box || !isLongMessageImage(box) || img.closest('[data-sent-pictures]')) continue;
     const isOpen = open.has(pictureKey(img));
     // The cap the CSS drew with (`max-height`, in px once computed); the window's height where there is no layout.
     const drawnCap = isOpen || !view ? NaN : parseFloat(view.getComputedStyle(img).maxHeight);

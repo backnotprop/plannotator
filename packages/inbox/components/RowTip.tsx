@@ -104,8 +104,8 @@ function LazyTip({ armed: armedByRow, yields = false, children, ...tip }: TipPro
   const kept = useRef<Waiting | null>(null);
   const own = (kept.current ??= { entry: null, pressed: false, node: null });
   // Shown by its caller (`open`, while its row has keyboard focus): armed for good, so its trigger is drawn again once.
-  if (tip.open !== undefined && !armedHere) setArmedHere(true);
-  if (armedByRow || armedHere || tip.open !== undefined) {
+  if (tip.open && !armedHere) setArmedHere(true);
+  if (armedByRow || armedHere || tip.open) {
     return (
       <ArmedTip tip={tip} own={own}>
         {children}

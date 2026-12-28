@@ -70,7 +70,7 @@ export function findBarePaths(text: string): { start: number; end: number }[] {
     const before = match.index === 0 ? '' : text[match.index - 1]!;
     if (/[\w/~[]/.test(before)) continue;
     // A sentence's full stop is not part of the name.
-    const words = match[0].replace(/[.]+$/, '');
+    const words = match[0].replace(/(?<!\.)\.+$/, '');
     // Another repository's issue or PR (`vercel/next.js#123`, `owner/repo@sha`): a reference, never a file here.
     if (CROSS_REPO_TAIL.test(text.slice(match.index + words.length))) continue;
     // A web address written without its scheme (`example.com/docs/page.html`).

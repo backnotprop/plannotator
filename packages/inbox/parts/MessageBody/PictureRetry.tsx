@@ -13,11 +13,12 @@
  * Only this message's own pictures (`retries`: never a remote, `data:` or `blob:` one), only while one of them is
  * failed: a body whose pictures load, or whose only failed picture is one it never tries, keeps no timer and no
  * subscription. Each try is one request per failed picture, at most four at a time in the window (ui's
- * `imageRetryProbe.ts`). The placeholder stays until a picture loads.
+ * `imageRetryProbe.ts`). The placeholder stays until a picture loads; its "Try again" is the person's own try, at any age.
  */
 import { hashKey } from '@tanstack/react-query';
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode, type RefObject } from 'react';
 import { ImageRetryContext, type ImageRetry } from '@plannotator/ui/components/ImageResolverContext';
+import { Icon } from '@plannotator/ui/components/inbox-thread/icons';
 import type { InboxMessageWire } from '@plannotator/core/inbox-types';
 import { useInboxQueryClient } from '../../data/client';
 import type { HeldThread } from '../../data/apply/record';
@@ -43,6 +44,7 @@ export function setPictureRetryDelaysForTests(next: readonly number[] | null): v
   delays = next ?? DELAYS_MS;
 }
 
+const LINE_ICON = <Icon name="photo" size={16} />;
 const FAILED = 'img[data-image-failed]';
 
 /** The thread's message count: an id that changes in place (a reply's held copy, then the saved one) is no gain. */
@@ -137,7 +139,7 @@ export function PictureRetry({ bodyRef, message, retries, children }: { bodyRef:
     return stop;
   }, [failing, bodyRef, client, threadId, messageId, sentAt]);
 
-  const value = useMemo<ImageRetry>(() => ({ key: `${tick}\n${back}\n${captured}`, retries: (src) => retryRef.current(src) }), [tick, back, captured]);
+  const value = useMemo<ImageRetry>(() => ({ key: `${tick}\n${back}\n${captured}`, retries: (src) => retryRef.current(src), line: LINE_ICON }), [tick, back, captured]);
   return <ImageRetryContext.Provider value={value}>{children}</ImageRetryContext.Provider>;
 }
 

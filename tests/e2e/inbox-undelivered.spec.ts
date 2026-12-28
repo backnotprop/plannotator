@@ -23,6 +23,7 @@
  */
 
 import { expect, test, type Browser, type BrowserContext, type Page } from './inbox-test';
+import { readable } from './readable';
 import { spawnSync } from 'node:child_process';
 import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
@@ -258,7 +259,7 @@ test.afterAll(async () => {
 let hero: { thread: string; reply: string; connection: Connection };
 let stuck: { thread: string; reply: string };
 
-test('waiting on a busy agent: "Undelivered N min" on the row (blue / grey), Send now on hover, the band with the countdown, and the grey band that says why', async () => {
+test('waiting on a busy agent: "Undelivered Nm" on the row (blue / grey), Send now on hover, the band with the countdown, and the grey band that says why', async () => {
   const { page } = world;
   // The one that cannot go in sooner: a Claude Code on an older plugin (no Send now).
   const billingAgent = await agent();
@@ -301,14 +302,13 @@ test('waiting on a busy agent: "Undelivered N min" on the row (blue / grey), Sen
   await page.goto(`${world.url}`);
   const heroRow = page.locator(`.ib-lbody [data-thread-id="${hero.thread}"]`).first();
   const stuckRow = page.locator(`.ib-lbody [data-thread-id="${stuck.thread}"]`).first();
-  // A wide row (1440) draws the full words (the owner, 2026-10-29), read as they are.
-  await expect(heroRow.locator('[data-undelivered]')).toHaveText('Undelivered 3 min');
+  await expect(heroRow.locator('[data-undelivered]')).toHaveText('Undelivered 3m');
   await expect(heroRow).toHaveAccessibleName(/Waiting 3 minutes/);
   await expect(heroRow).not.toHaveAccessibleName(/Undelivered/);
   await expect(heroRow.locator('[data-undelivered]')).not.toHaveAttribute('data-stuck', /.*/);
-  await expect(stuckRow.locator('[data-undelivered]')).toHaveText('Undelivered 3 min');
+  await expect(stuckRow.locator('[data-undelivered]')).toHaveText('Undelivered 3m');
   await expect(stuckRow.locator('[data-undelivered]')).toHaveAttribute('data-stuck', '');
-  await expect(heroRow).toContainText('Undelivered 3 min');
+  await expect(heroRow).toContainText('Undelivered 3m');
   expect((await message(hero.thread, hero.reply)).deliver_now_by ?? null).toBeNull();
   await page.mouse.move(1, 1);
   const sentGroup = () => boxOf(page, [`.ib-group:has([data-thread-id="${hero.thread}"])`], 0);
@@ -319,8 +319,7 @@ test('waiting on a busy agent: "Undelivered N min" on the row (blue / grey), Sen
   await heroRow.hover();
   const action = page.locator(`[data-row="${hero.thread}"] > .ib-racts [data-row-send-now]`);
   await expect(action).toBeVisible();
-  // "Undelivered 3 min" sits left of the marks (approval "inbox-row-byline", the one-line row), clear of the
-  // action, so it stays on screen beside Send now.
+  // "Undelivered 3m" ends the name's line, clear of the action, so it stays on screen beside Send now.
   await expect(heroRow.locator('.ib-c')).toBeVisible();
   expect((await heroRow.locator('.ib-c').boundingBox())!.x + (await heroRow.locator('.ib-c').boundingBox())!.width).toBeLessThanOrEqual((await action.boundingBox())!.x);
   await shot(page, 'list-hover', sentGroup);
@@ -339,6 +338,11 @@ test('waiting on a busy agent: "Undelivered N min" on the row (blue / grey), Sen
   const band = pane.locator('.ib-delivered[data-undelivered]');
   await expect(band).toContainText('Undelivered 3 min · Claude Code is working · goes in by itself in 2 min');
   await expect(band.locator('[data-send-now]')).toHaveText('Send now');
+  await page.mouse.move(1, 1);
+  // The one filled button here: its words stay readable on its fill, at rest and under the pointer.
+  expect(await readable(band.locator('[data-send-now]'))).toBeGreaterThanOrEqual(4.5);
+  await band.locator('[data-send-now]').hover();
+  await expect.poll(() => readable(band.locator('[data-send-now]'))).toBeGreaterThanOrEqual(4.5);
   await page.mouse.move(1, 1);
   const lineBox = () => boxOf(page, ['article.ib-message[data-author="person"] >> nth=-1', '.ib-delivered[data-undelivered]'], 14);
   await shot(page, 'thread-line', lineBox);
@@ -499,6 +503,10 @@ test('Take back on a thread\'s first message closes the thread it deleted: the w
   const session = await sessionOf(seen.thread_id);
   world.connections.push(new Connection(session, world.billing, { busy: true, sendNow: true }));
   await page.clock.setFixedTime(new Date());
+  // The row is found by the words sent, which its preview line shows.
+  const { serverSession } = (await (await fetch(new URL('/api/inbox/health', world.url))).json()) as { serverSession: string };
+  const look = await fetch(new URL('/api/inbox/settings', world.url), { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ rows: ['smallNames'], serverSession }) });
+  expect(look.ok).toBe(true);
   await page.goto(world.url);
   await page.reload();
   await page.getByRole('button', { name: /^New message/ }).first().click();

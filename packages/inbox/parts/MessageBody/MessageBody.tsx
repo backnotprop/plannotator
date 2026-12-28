@@ -38,6 +38,7 @@ import { useBodyImages } from './useBodyImages';
 import { PictureRetry } from './PictureRetry';
 import { useBodyLinks } from './useBodyLinks';
 import { useFileRefs } from './useFileRefs';
+import { QuestionFootProvider } from '@plannotator/ui/components/QuestionFoot';
 import { useQuestionCards } from './useQuestionCards';
 import { diagramFileReader } from '../../components/DiagramFileReader';
 import { useDiagramQuestionRoutes } from '../../ask/DiagramThreadScope';
@@ -116,7 +117,7 @@ export function MessageBody({
   useLinkedReadsRev();
   const codeHovers = openInFiles && readsServedFor(message.id);
   const { tagLabels, tagAgents, tagLayerRef, tagMarks, resolveLocalLink } = useBodyLinks({ message, bodyRef, skills, replyFiles, replyFileList, projectRoot, threadAttachments, openInFiles, onOpenAttachment, setFallback, refsOn, openFileRefRef });
-  const { renderFooter, acceptBehavior, notePick, questionCard, belowPrompt, directiveBlock, afterChoices, answerLocked, statusLabel } = useQuestionCards({ message, projectRoot, readOnly, movedThread, footerFor, skipStays, answers, renderReplacedCard, renderReplacesLine, renderActions, renderRunBlock, renderPlan, onTryPrototype, blocks, noteAtLine, notesRef, refRepo });
+  const { footTools, renderFooter, acceptBehavior, notePick, questionCard, belowPrompt, directiveBlock, afterChoices, answerLocked, statusLabel } = useQuestionCards({ hideQuestionStatus, message, projectRoot, readOnly, movedThread, footerFor, skipStays, answers, renderReplacedCard, renderReplacesLine, renderActions, renderRunBlock, renderPlan, onTryPrototype, blocks, noteAtLine, notesRef, refRepo });
   const pictures = useCommentPictures();
   const { viewerRef, commentList, selectedBadge, selectBadge, commentsRef, addComment, restoreReport, sideButton, side, answerQuestion, embedAnnotate, repaintRevealed } = useBodyComments({ comments, message, blocks, onPick: (key, answer) => { notePick(key, answer); onPick(key, answer); }, pictures });
   // The message's live html blocks take comments on their elements where its text takes them (the pen under a block).
@@ -158,6 +159,7 @@ export function MessageBody({
       <QuestionLooksLead.Provider value>
       <QuestionLooksHost.Provider value={threadLooks}>
       <RevealedTextContext.Provider value={repaintRevealed}>
+      <QuestionFootProvider value={footTools}>
       <Viewer
         ref={viewerRef}
         blocks={blocks}
@@ -231,6 +233,7 @@ export function MessageBody({
         // A plan's steps take comments like the message's other words (the card marks its own chrome excluded).
         directiveBlockTextComments={renderPlan ? isPlanBlock : undefined}
       />
+      </QuestionFootProvider>
       </RevealedTextContext.Provider>
       </QuestionLooksHost.Provider>
       </QuestionLooksLead.Provider>

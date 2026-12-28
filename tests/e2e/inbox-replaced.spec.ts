@@ -148,7 +148,7 @@ test('the person picks on question 1 and starts a reply', async () => {
   const pane = page.locator('section.ib-pane');
   await expect(pane.getByRole('heading', { name: 'Which way should the worker go on a Stripe 409?' })).toBeVisible();
   await pane.getByText(PICK, { exact: true }).click();
-  await expect(pane.getByText(/^Picked \d{1,2}:\d{2} [AP]M · in your draft$/)).toBeVisible();
+  await expect(pane.locator('[data-question-status-line]').filter({ hasText: /^Picked\s*\d{1,2}:\d{2} [AP]M/ })).toBeVisible();
   await page.locator('.ib-pfoot').getByRole('button', { name: 'Edit draft' }).click();
   await page.getByRole('textbox', { name: 'Reply to Claude Code' }).fill(WORDS);
   await expect(page.locator('[data-picks-chip]')).toHaveText('1 pick');
@@ -169,7 +169,7 @@ test('the agent replaces question 1 while the person types: the notice, the stru
   await expect(page.getByRole('textbox', { name: 'Reply to Claude Code' })).toHaveValue(WORDS);
   const old = card(page, first.message_id, q1!.key);
   await expect(old).toHaveAttribute('data-question-state', 'superseded');
-  await expect(old.locator('[data-replaced-tag]')).toHaveText('Replaced');
+  await expect(old.locator('[data-question-status-word]')).toHaveText('Replaced');
   await expect(old.locator('[data-unsent-pick]')).toHaveText(`Your pick: ${PICK}Not sent`);
   await expect(old.locator('input:not([disabled])')).toHaveCount(0);
   await expect(old.getByRole('button', { name: 'Skip' })).toHaveCount(0);
@@ -192,7 +192,7 @@ test('the links between the old and new cards land on the card, focused and ring
   await expect(focused).toHaveClass(/ib-q-target/);
   await focused.locator('.ib-q-link').click();
   await expect(page.locator(':focus')).toHaveAttribute('data-question-key', q1!.key);
-  await old.getByRole('button', { name: 'Show the old options' }).click();
+  // It closed while it was on screen, so it stands open.
   await expect(old.locator('[data-old-options]')).toBeVisible();
   await expect(old.getByText('Not sent').first()).toBeVisible();
   await shot('3-quiet-card-old-options');
@@ -263,9 +263,10 @@ test('a whole message withdrawn: the held list says "1 new"; shown, the row leav
   const asking = pane.locator(`[data-message-article="${second.message_id}"]`);
   await expect(asking).toHaveAttribute('data-folded', '');
   await asking.locator('[data-fold-head]').click();
-  const tags = pane.locator('[data-replaced-tag]');
+  const tags = pane.locator('[data-replaced-tag] [data-question-status-word]');
   await expect(tags).toHaveText(['No longer applies', 'No longer applies']);
-  await expect(pane.locator('[data-replaced-row]').first()).toContainText(/Claude Code said at \d{1,2}:\d{2} [AP]M that this no longer applies\. Read why/);
+  await expect(pane.locator('[data-replaced-tag] [data-question-status-time]').first()).toHaveText(/^\d{1,2}:\d{2} [AP]M$/);
+  await expect(pane.locator('[data-replaced-row]').first().getByText('Read why')).toBeVisible();
   // The subject never followed a withdrawal (the bar shows the thread's name, the subject after it; its label carries both).
   await expect(pane.locator('h2.ib-subject')).toHaveAccessibleName('refund-webhooks: Which way should the worker go on a Stripe 409?');
   await expect(pane.locator('h2.ib-subject [data-header-after]')).toHaveText('Which way should the worker go on a Stripe 409?');

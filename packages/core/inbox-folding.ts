@@ -216,7 +216,7 @@ export const SNIPPET_PROMPT_MAX = 40;
 
 /** A prompt without its inline markdown and its closing punctuation. */
 function plainPrompt(prompt: string): string {
-  return cleanInline(prompt).replace(/\s+/g, ' ').trim().replace(/[?.!:]+$/, '');
+  return cleanInline(prompt).replace(/\s+/g, ' ').trim().replace(/(?<![?.!:])[?.!:]+$/, '');
 }
 
 /** Cut at a word boundary near `max` characters, with "…". */
@@ -589,6 +589,6 @@ export function isDelivered(message: InboxMessageWire, root: InboxMessageWire): 
 
 // A list row's grey line (inbox-row-preview.ts), through this subpath: core 0.25.22 is published, and a new subpath
 // would need a core release (packages/ui smoke:package), as inbox-rows-words goes through inbox-types.
-export { INBOX_ROW_PREVIEW_MAX, inboxRowPreview, inboxRowPreviewParts, inboxRowPreviewWords, type InboxRowPreviewInput, type InboxRowPreviewQuestion } from './inbox-row-preview';
+export { INBOX_ROW_PREVIEW_MAX, inboxRowPreview, inboxRowPreviewParts, inboxRowPreviewWords, inboxRowSubjectLine, type InboxRowPreviewInput, type InboxRowPreviewQuestion } from './inbox-row-preview';
 // A skill emoji's reply as the person reads it (inbox-skill-reaction.ts), through this subpath for the same reason.
 export { skillReactionShownBody, skillReactionText } from './inbox-skill-reaction';

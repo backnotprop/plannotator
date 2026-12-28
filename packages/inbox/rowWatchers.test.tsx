@@ -73,6 +73,7 @@ afterEach(() => {
 });
 
 const ROWS = 60;
+let faceRev = 0;
 
 function listRow(n: number, extra: Partial<InboxListRow> = {}): InboxListRow {
   return {
@@ -102,6 +103,16 @@ function listRow(n: number, extra: Partial<InboxListRow> = {}): InboxListRow {
 
 const none = () => {};
 
+/** Both shapes a computer draws a row in. */
+let narrow = false;
+const each = (name: string, run: () => void | Promise<void>) => {
+  for (const beside of [false, true])
+    test.skipIf(!hasDom)(`${beside ? 'beside a thread' : 'wide'}: ${name}`, () => {
+      narrow = beside;
+      return run();
+    });
+};
+
 function mount(rows: InboxListRow[] = Array.from({ length: ROWS }, (_, i) => listRow(i))): HTMLElement {
   host = document.createElement('div');
   host.className = 'pn-inbox';
@@ -117,7 +128,7 @@ function draw(rows: InboxListRow[]): void {
   act(() =>
     root!.render(
       <SidebarProvider>
-        <InboxList title="Inbox" path={null} sections={sections} filtered={false} narrow={false} selectedThreadId={null} notice={null} onShowNew={none} onOpen={none} phone={false} onRowAction={none} />
+        <InboxList title="Inbox" path={null} sections={sections} filtered={false} narrow={narrow} selectedThreadId={null} notice={null} onShowNew={none} onOpen={none} phone={false} onRowAction={none} />
       </SidebarProvider>,
     ),
   );
@@ -125,7 +136,7 @@ function draw(rows: InboxListRow[]): void {
 
 const rowEls = (el: HTMLElement) => [...el.querySelectorAll<HTMLElement>('[data-thread-id]')];
 
-test.skipIf(!hasDom)('the rows read the Rows look once for the list; letter marks turned on after it drew show on every row', () => {
+each('the rows read the Rows look once for the list; letter marks turned on after it drew show on every row', () => {
   const before = listLookWatchersForTests();
   const el = mount();
   expect(rowEls(el).length).toBe(ROWS);
@@ -148,7 +159,7 @@ function agentsWith(marks: Partial<Record<string, InboxRexMark>>): InboxAgentsGr
   return [{ agents, total: agents.length, ended_today: 0 }];
 }
 
-test.skipIf(!hasDom)("the rows' agent icons show no status mark and watch none: an agent that starts, stops or asks draws no row again", () => {
+each("the rows' agent icons show no status mark and watch none: an agent that starts, stops or asks draws no row again", () => {
   act(() => setInboxAgents(agentsWith({ ses_0: { state: 'done' } })));
   const before = agentStatusWatchersForTests();
   const el = mount();
@@ -190,7 +201,7 @@ function rowHooks(row: HTMLElement): number {
   return hooks;
 }
 
-test.skipIf(!hasDom)('a row with no pull request sets up no PR card; a PR that comes after the list drew shows its mark, and goes again', () => {
+each('a row with no pull request sets up no PR card; a PR that comes after the list drew shows its mark, and goes again', () => {
   const pr = { count: 1, headline: { key: 'github.com/acme/app#7', state: 'open' as const } };
   const el = mount([listRow(0, { pulls: pr }), listRow(1)]);
   const [withPr, plain] = rowEls(el);
@@ -205,11 +216,12 @@ test.skipIf(!hasDom)('a row with no pull request sets up no PR card; a PR that c
   expect(first!.querySelector('[data-pr-mark]')).toBeNull();
 });
 
-test.skipIf(!hasDom)("a row's tooltips wait with two hooks each and one handler; one hovered after the list drew opens with the words it has now", async () => {
+each("a row's tooltips wait with two hooks each and one handler; one hovered after the list drew opens with the words it has now", async () => {
+  act(() => adoptSavedRows(['smallNames'], 1));
   const el = mount([listRow(0), listRow(1)]);
   const plain = rowEls(el)[1]!;
   const waiting = [...plain.querySelectorAll<HTMLElement>('[data-base-ui-tooltip-trigger]')];
-  expect(waiting.length).toBeGreaterThanOrEqual(3);
+  expect(waiting.length).toBeGreaterThanOrEqual(2);
   // Each waiting tooltip's own component holds two hooks (it held six, with nine closures and an effect).
   expect(waiting.map(ownerHooks)).toEqual(waiting.map(() => 2));
   // And one handler for the seven events it waits on.
@@ -232,14 +244,14 @@ test.skipIf(!hasDom)("a row's tooltips wait with two hooks each and one handler;
  */
 const PLAIN_ROW_HOOKS = 9;
 
-test.skipIf(!hasDom)('a plain row holds only its few hooks', () => {
+each('a plain row holds only its few hooks', () => {
   const [row] = rowEls(mount([listRow(0)]));
   expect(rowHooks(row!)).toBe(PLAIN_ROW_HOOKS);
 });
 
 const waitingReply = (minutes: number): InboxListRow['delivery'] => ({ kind: 'reply', state: 'queued', reason: 'working', send_now: false, message_id: 'msg_r', at: null, host: 'claude-code', name: null, waiting_since: new Date(Date.now() - minutes * 60_000).toISOString() }) as InboxListRow['delivery'];
 
-test.skipIf(!hasDom)('only a row whose reply waits keeps a minute clock; a wait that starts after the list drew counts its minutes', () => {
+each('only a row whose reply waits keeps a minute clock; a wait that starts after the list drew counts its minutes', () => {
   const el = mount([listRow(0), listRow(1, { section: 'sent', delivery: waitingReply(7.5) })]);
   const [plain, waiting] = rowEls(el);
   expect(waiting!.querySelector('[data-count-words]')?.getAttribute('data-count-words')).toBe(undeliveredLabel(new Date(Date.now() - 7.5 * 60_000).toISOString(), Date.now()));
@@ -253,7 +265,7 @@ test.skipIf(!hasDom)('only a row whose reply waits keeps a minute clock; a wait 
   expect(second!.querySelector('[data-undelivered]')).toBeNull();
 });
 
-test.skipIf(!hasDom)('with relative time off a row keeps no clock; turned on after the list drew, every row says it in words and back off', () => {
+each('with relative time off a row keeps no clock; turned on after the list drew, every row says it in words and back off', () => {
   const recent = new Date(Date.now() - 5.5 * 60_000).toISOString();
   const el = mount(Array.from({ length: ROWS }, (_, i) => listRow(i, { created_at: recent, last_at: recent })));
   expect(rowHooks(rowEls(el)[0]!)).toBeLessThanOrEqual(PLAIN_ROW_HOOKS);
@@ -267,7 +279,8 @@ test.skipIf(!hasDom)('with relative time off a row keeps no clock; turned on aft
   expect(el.querySelectorAll('[data-relative-time]').length).toBe(0);
 });
 
-test.skipIf(!hasDom)("the rows' agent icons hear the agents' faces once for the list; a face picked after it drew shows on all of that agent's rows", () => {
+each("the rows' agent icons hear the agents' faces once for the list; a face picked after it drew shows on all of that agent's rows", () => {
+  act(() => adoptSavedRows(['smallNames'], 1));
   const before = agentFaceWatchersForTests();
   const el = mount();
   // No watcher per icon (each had two: its agent's face and its tile choice, 120 here).
@@ -275,16 +288,16 @@ test.skipIf(!hasDom)("the rows' agent icons hear the agents' faces once for the 
   const faceOf = (row: HTMLElement) => row.querySelector('[data-agent-face]')?.getAttribute('data-agent-face') ?? null;
   expect(rowEls(el).filter((row) => faceOf(row) !== null).length).toBe(0);
   // Another window picked a face for the second session (its stream's `agent-faces` event).
-  act(() => void hearAgentFacesEvent({ faces: { ses_1: { face: 'glass', sessions: [] } }, rev: 1 }));
+  act(() => void hearAgentFacesEvent({ faces: { ses_1: { face: 'glass', sessions: [] } }, rev: ++faceRev }));
   const rows = rowEls(el);
   expect(rows.filter((row, i) => i % 3 === 1 && faceOf(row) === 'glass').length).toBe(ROWS / 3);
   expect(rows.filter((row, i) => i % 3 !== 1 && faceOf(row) !== null).length).toBe(0);
   // Picked back to its own mark: every one of its rows follows.
-  act(() => void hearAgentFacesEvent({ faces: {}, rev: 2 }));
+  act(() => void hearAgentFacesEvent({ faces: {}, rev: ++faceRev }));
   expect(rowEls(el).filter((row) => faceOf(row) !== null).length).toBe(0);
 });
 
-test.skipIf(!hasDom)('a row with no badge makes no keyboard-focus handlers; one that starts holding up work after the list drew opens its card on keyboard focus', async () => {
+each('a row with no badge makes no keyboard-focus handlers; one that starts holding up work after the list drew opens its card on keyboard focus', async () => {
   const el = mount([listRow(0), listRow(1)]);
   const handlers = (row: HTMLElement) => ['onFocus', 'onBlur', 'onKeyDown'].filter((name) => typeof reactProps(row)[name] === 'function');
   expect(handlers(rowEls(el)[1]!)).toEqual([]);
@@ -293,7 +306,10 @@ test.skipIf(!hasDom)('a row with no badge makes no keyboard-focus handlers; one 
   const holding = rowEls(el).find((row) => row.dataset.threadId === 'thr_1')!;
   expect(handlers(holding)).toEqual(['onFocus', 'onBlur', 'onKeyDown']);
   // happy-dom matches :focus-visible for every focus, so this is a keyboard focus.
-  act(() => holding.focus());
+  act(() => {
+    window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Tab' }));
+    holding.focus();
+  });
   await settle(50);
   const card = () => [...document.querySelectorAll<HTMLElement>('[data-wait-card]')].find((c) => !c.closest('[data-pn-tooltip]')?.hasAttribute('data-closed'));
   expect(card()?.dataset.waitCard).toBe('hold');
@@ -330,15 +346,17 @@ function drawsDuring(el: HTMLElement, type: unknown, change: () => void): number
   return draws;
 }
 
-test.skipIf(!hasDom)("a face picked for one agent draws again only that agent's icons, not every icon in the list", () => {
+each("a face picked for one agent draws again only that agent's icons, not every icon in the list", () => {
+  act(() => adoptSavedRows(['smallNames'], 1));
   act(() => setInboxAgents(agentsWith({})));
+  act(() => void hearAgentFacesEvent({ faces: {}, rev: ++faceRev }));
   const el = mount();
-  // (A revision past the faces test's: a stream's older revision is ignored.)
-  expect(drawsDuring(el, FaceOfMark, () => act(() => void hearAgentFacesEvent({ faces: { ses_1: { face: 'glass', sessions: [] } }, rev: 10 })))).toBe(ROWS / 3);
+  // (A revision past the last run's: a stream's older revision is ignored.)
+  expect(drawsDuring(el, FaceOfMark, () => act(() => void hearAgentFacesEvent({ faces: { ses_1: { face: 'glass', sessions: [] } }, rev: ++faceRev })))).toBe(ROWS / 3);
   expect(el.querySelectorAll('[data-agent-face="glass"]').length).toBe(ROWS / 3);
 });
 
-test.skipIf(!hasDom)('a waiting tooltip on a control that takes keyboard focus shows on that focus, keeps it, and Escape hides it', async () => {
+each('a waiting tooltip on a control that takes keyboard focus shows on that focus, keeps it, and Escape hides it', async () => {
   host = document.createElement('div');
   document.body.append(host);
   root = createRoot(host);
@@ -355,7 +373,10 @@ test.skipIf(!hasDom)('a waiting tooltip on a control that takes keyboard focus s
   );
   expect(host.querySelector('[data-probe]')!.hasAttribute('data-base-ui-tooltip-trigger')).toBe(true);
   // happy-dom matches :focus-visible for every focus, so this is a keyboard focus (a Tab onto it).
-  act(() => host!.querySelector<HTMLElement>('[data-probe]')!.focus());
+  act(() => {
+    window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Tab' }));
+    host!.querySelector<HTMLElement>('[data-probe]')!.focus();
+  });
   await settle();
   const probe = host.querySelector<HTMLElement>('[data-probe]')!;
   // The trigger drawn again as the tip mounted has the focus back.
@@ -366,7 +387,7 @@ test.skipIf(!hasDom)('a waiting tooltip on a control that takes keyboard focus s
   expect(openTooltips()).toEqual([]);
 });
 
-test.skipIf(!hasDom)('a list taken away while a tooltip waits for its task (the pointer just came in) throws nothing and opens nothing', async () => {
+each('a list taken away while a tooltip waits for its task (the pointer just came in) throws nothing and opens nothing', async () => {
   const errors: unknown[] = [];
   const realError = console.error;
   const onError = (event: ErrorEvent) => void errors.push(event.error ?? event.message);
@@ -387,7 +408,7 @@ test.skipIf(!hasDom)('a list taken away while a tooltip waits for its task (the 
   }
 });
 
-test.skipIf(!hasDom)("with relative time on, a row's words move on with the clock after the list drew", () => {
+each("with relative time on, a row's words move on with the clock after the list drew", () => {
   const recent = new Date(Date.now() - 5.5 * 60_000).toISOString();
   const el = mount([listRow(0, { created_at: recent, last_at: recent }), listRow(1, { created_at: recent, last_at: recent })]);
   act(() => adoptSavedRows(['smallNames', 'relativeTime'], 1));

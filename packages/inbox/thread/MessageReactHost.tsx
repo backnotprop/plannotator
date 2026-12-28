@@ -7,7 +7,7 @@
  * - the message menu a right-click anywhere on a message opens (and a hold on a phone): the same items as its ⋯, the
  *   emoji first. A right-click on selected text, a link, a picture or a field keeps the browser's own menu;
  * - the skill emoji's card.
- * Its listeners are on the thread's body (right-click, and a phone's hold when `PHONE_HOLD.opensSheet`), not one per
+ * Its listeners are on the thread's body (right-click, a press on an open message's icon, which folds it, and a phone's hold when `PHONE_HOLD.opensSheet`), not one per
  * message, and, only while the face is open, the presses, scrolls and Escape that close it.
  */
 import { useEffect, useMemo, useRef, useState, type RefObject } from 'react';
@@ -142,8 +142,14 @@ export function MessageReactHost({ body, api, copy, phone, takeBackOf }: { body:
       e.preventDefault();
       open(article, e.clientX, e.clientY, false);
     };
+    const onIconClick = (e: MouseEvent) => (e.target as Element).closest('.ib-mk-hit')?.closest('.ib-fline')?.querySelector<HTMLElement>(':scope > .ib-fl-hit')?.click();
     el.addEventListener('contextmenu', onContextMenu);
-    if (!phone || !holdOpensSheet) return () => el.removeEventListener('contextmenu', onContextMenu);
+    el.addEventListener('click', onIconClick);
+    const off = () => {
+      el.removeEventListener('contextmenu', onContextMenu);
+      el.removeEventListener('click', onIconClick);
+    };
+    if (!phone || !holdOpensSheet) return off;
     // A phone, `PHONE_HOLD.opensSheet`: a still hold on a message opens its sheet (Reply's hold time); a finger that
     // moves is a scroll.
     let hold: { x: number; y: number; timer: ReturnType<typeof setTimeout> } | null = null;
@@ -181,7 +187,7 @@ export function MessageReactHost({ body, api, copy, phone, takeBackOf }: { body:
     el.addEventListener('selectstart', swallow);
     return () => {
       stop();
-      el.removeEventListener('contextmenu', onContextMenu);
+      off();
       el.removeEventListener('pointerdown', onDown);
       el.removeEventListener('pointermove', onMove);
       el.removeEventListener('pointerup', stop);

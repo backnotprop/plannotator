@@ -24,7 +24,8 @@ import { inboxStopNoticeReply } from "@plannotator/shared/inbox/connection";
 import { FETCHED_FILE_NAME_HEADER, FETCHED_FILE_SHA_HEADER, FETCHED_FILE_SIZE_HEADER, fetchedNameHeader } from "@plannotator/shared/inbox/saved-file";
 import { InboxError } from "@plannotator/shared/inbox/schema";
 import type { InboxStore } from "@plannotator/shared/inbox/store";
-import { isInboxAttachmentId, isInboxId } from "@plannotator/core/inbox-types";
+import { inboxAttachedLines } from "@plannotator/shared/inbox/uploads";
+import { type InboxMessageWire, isInboxAttachmentId, isInboxId } from "@plannotator/core/inbox-types";
 import { inboxAgentFetchCommand, inboxAgentFilesOf, openInboxAgentFile, type AgentFile } from "./inbox-agent-files";
 import { inboxFullReadLines, windowedThread, windowedThreadText, type ThreadWindowResult } from "./inbox-mcp-read";
 import { FAR_READ_SHOWN_AS, inboxMessageForReader, inboxSentFromReader } from "./inbox-sent-from-reader";
@@ -269,6 +270,20 @@ export const FAR_READ_WORDS = {
 
 /** A machine's name on one line, for the words. */
 export const machineNameWords = (name: string): string => name.replace(/[\p{Cc}\p{Zl}\p{Zp}\p{Cf}]+/gu, " ").replace(/\s+/g, " ").trim().slice(0, 80) || "another computer";
+
+/**
+ * The words of `message` as a linked computer's agent gets them (inbox.ts `farCommandOf`): the paths under it are this
+ * computer's, so each attached file, and each drawing its words name, stands with the command that saves a copy there.
+ */
+export function farWakeBody(inboxDirPath: string, message: InboxMessageWire, body: string, computer: string): string {
+  const files = inboxAgentFilesOf(inboxDirPath, message, { cloud: true }).filter((f, i, all) => body.includes(f.path) && all.findIndex((other) => other.path === f.path) === i);
+  if (files.length === 0) return body;
+  const name = machineNameWords(computer);
+  const lines = [`${FAR_READ_WORDS.on(name)}${FAR_READ_WORDS.files(name)}`, ...files.map((f) => `Attached: ${f.name} (${f.fetch})`)].join("\n");
+  const here = inboxAttachedLines(message);
+  const at = here ? body.lastIndexOf(here) : -1;
+  return at < 0 ? `${body}\n\n${lines}` : `${body.slice(0, at)}${lines}${body.slice(at + here.length)}`;
+}
 
 /** Terminal escapes (CSI, OSC and the short ones, 7- and 8-bit): a far string never carries one into what this computer prints. */
 const ESCAPES = /\x1b\[[0-?]*[ -/]*[@-~]|\x9b[0-?]*[ -/]*[@-~]|\x1b\][^\x07\x1b]*(?:\x07|\x1b\\)?|\x1b[@-_]?/g;

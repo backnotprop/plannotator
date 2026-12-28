@@ -29,7 +29,7 @@ const { listGroups } = await import('./held');
 const { resetListFilterForTests } = await import('./listFilter');
 const { resetRecentViewForTests } = await import('./listRecentView');
 const { resetSentViewForTests, showSentView, leaveSentView } = await import('./listSentView');
-const { ROWS_COOKIE, resetListLookForTests } = await import('./listLook');
+const { ROWS_COOKIE, adoptSavedRows, resetListLookForTests } = await import('./listLook');
 const { resetActedHereForTests } = await import('./listFilterRecent');
 const { resetRecentActsForTests } = await import('./recentActs');
 const { resetScheduledForTests } = await import('./scheduled/store');
@@ -99,6 +99,7 @@ beforeEach(() => {
   resetActedHereForTests();
   resetRecentActsForTests();
   resetListLookForTests();
+  adoptSavedRows(['smallNames'], 1);
   latest = SENT;
 });
 

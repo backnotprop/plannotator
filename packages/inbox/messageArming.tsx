@@ -41,6 +41,8 @@ export interface MessageArms {
   settled(id: string): void;
   /** The words of a message whose content is put away (thread/putAway.ts), else null. */
   words(id: string): string | null;
+  /** The pointer or focus came to this message since it was last near the view: a folded row draws its buttons from then on (parts/FoldedActs.tsx). */
+  reached(id: string): 'pointer' | 'focus' | null;
   /** Draw a put-away message again, for a jump to it; false when it was not put away. */
   back(id: string): boolean;
   /** Messages put away were drawn again, in this commit. */
@@ -94,6 +96,7 @@ export function createMessageArms(awayFrom = awayFromHere()): MessageArms {
     const box = element.getBoundingClientRect();
     if (box.width === 0 && box.height === 0) return;
     armedIds.delete(id);
+    reachedIds.delete(id);
     notify(id);
   };
   const rest = createPutAway({ elements, idOf: (target) => articleOf(target)?.[0] ?? null, notify, awayFrom });
@@ -102,14 +105,25 @@ export function createMessageArms(awayFrom = awayFromHere()): MessageArms {
     const id = article ? ids.get(article) : undefined;
     return article && id ? [id, article] : null;
   };
+  const reachedIds = new Map<string, 'pointer' | 'focus'>();
+  const reach = (id: string, by: 'pointer' | 'focus') => {
+    const before = reachedIds.get(id);
+    if (before === by || before === 'focus') return;
+    reachedIds.set(id, by);
+    notify(id);
+  };
   // Reached before an observer said so (the first frame, a jump): the pointer arms the message it is over.
   const onPointer = (event: Event) => {
     const hit = articleOf(event.target);
-    if (hit && !armedIds.has(hit[0])) arm(hit[0]);
+    if (!hit) return;
+    arm(hit[0]);
+    reach(hit[0], 'pointer');
   };
   const onFocus = (event: Event) => {
     const hit = articleOf(event.target);
-    if (!hit || armedIds.has(hit[0])) return;
+    if (!hit) return;
+    reach(hit[0], 'focus');
+    if (armedIds.has(hit[0])) return;
     const [id, article] = hit;
     const place = [...article.querySelectorAll(FOCUSABLE)].indexOf(event.target as Element);
     if (place >= 0) refocus.set(id, place);
@@ -171,6 +185,7 @@ export function createMessageArms(awayFrom = awayFromHere()): MessageArms {
         if (!element) {
           refs.delete(id);
           armedIds.delete(id);
+          reachedIds.delete(id);
           refocus.delete(id);
           return;
         }
@@ -188,6 +203,7 @@ export function createMessageArms(awayFrom = awayFromHere()): MessageArms {
     },
     arm,
     element: (id) => elements.get(id) ?? null,
+    reached: (id) => reachedIds.get(id) ?? null,
     words: rest.words,
     back: rest.back,
     drawn: rest.drawn,
@@ -210,6 +226,7 @@ export function createMessageArms(awayFrom = awayFromHere()): MessageArms {
       listeners.clear();
       elements.clear();
       armedIds.clear();
+      reachedIds.clear();
     },
   };
 }
@@ -221,7 +238,7 @@ export interface MessageArm {
 }
 
 const ALWAYS: MessageArm = { armed: true, arm: () => {} };
-const MessageArmContext = createContext<MessageArm>(ALWAYS);
+export const MessageArmContext = createContext<MessageArm>(ALWAYS);
 
 /** Inside a message: whether its menus are the real ones (outside any message: always). */
 /** One thread's arms. `drawAway` draws a put-away message now, for code that then looks inside it. */

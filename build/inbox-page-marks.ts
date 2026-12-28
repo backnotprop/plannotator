@@ -39,9 +39,8 @@ export const PAGE_MARKS: readonly PageMark[] = [
   { has: '.ib-lbody:has(> .ib-notice-stick)', mark: '.ib-lbody[data-ib-held-bar]' },
   { has: '.ib-lbody:has(.ib-notice-stick)', mark: '.ib-lbody[data-ib-held-bar]' },
   { has: '.ib-listcol:has(> .ib-relink)', mark: '.ib-listcol[data-ib-relink]' },
-  // ui's theme.css and review-editor's comments.css. Holders: ui's `pageMarks` option (utils/pageMarks.ts).
+  // ui's theme.css. Holder: ui's `pageMarks` option (utils/pageMarks.ts).
   { has: 'body:has([data-popout=true])', mark: 'body[data-pn-popout]' },
-  { has: 'html:has([data-selection-chooser])', mark: 'html[data-pn-selection-chooser]' },
   // inbox.css on ui's diagram popout. Holder: ui's PopoutDialog (`pageMarks` option).
   { has: 'body:has([data-diagram-popout])', mark: 'body[data-pn-diagram-popout]' },
 ];
