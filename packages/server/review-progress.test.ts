@@ -60,12 +60,14 @@ async function snapshot() {
 
 for (const [name, start] of [["Bun", startBun], ["Pi", startPi]] as const) {
   describe(`${name} durable review progress`, () => {
-    async function open() {
+    async function open(runtime = gitRuntime, hideWhitespace = false) {
+      mkdirSync(process.env.PLANNOTATOR_DATA_DIR!, { recursive: true });
+      writeFileSync(join(process.env.PLANNOTATOR_DATA_DIR!, "config.json"), JSON.stringify({ diffOptions: { hideWhitespace } }));
       const gitContext = await getGitContext(gitRuntime, cwd);
-      const diff = await runGitDiff(gitRuntime, "since-base", "main", cwd, { captureFileIdentities: true });
+      const diff = await runGitDiff(runtime, "since-base", "main", cwd, { captureFileIdentities: true, hideWhitespace });
       const server = await start({
         rawPatch: diff.patch, gitRef: diff.label, diffType: "since-base", initialBase: "main",
-        initialFileIdentities: diff.fileIdentities,
+        initialFileIdentities: diff.fileIdentities, initialFingerprint: diff.fingerprint,
         gitContext, htmlContent: "<!doctype html><title>Review</title>",
       });
       servers.push(server);
@@ -85,6 +87,22 @@ for (const [name, start] of [["Bun", startBun], ["Pi", startPi]] as const) {
       writeFileSync(join(cwd, "a.txt"), "after\n");
       expect((await read()).status).toBe(200);
     });
+
+    for (const hideWhitespace of [false, true]) {
+      test(`a file saved while the diff loads makes it out of date${hideWhitespace ? ", with whitespace hidden" : ""}`, async () => {
+        const saving = { ...gitRuntime, runGit: async (...args: Parameters<typeof gitRuntime.runGit>) => {
+          const result = await gitRuntime.runGit(...args);
+          if (args[0].includes("--patch")) writeFileSync(join(cwd, "a.txt"), "saved while loading\n");
+          return result;
+        } };
+        const server = await open(saving, hideWhitespace);
+        const { rawPatch, snapshotId } = await (await fetch(`${server.url}/api/diff`)).json();
+        expect(rawPatch).not.toContain("saved while loading");
+        const snapshot = encodeURIComponent(snapshotId);
+        expect((await fetch(`${server.url}/api/file-content?path=a.txt&base=main&snapshot=${snapshot}`)).status).toBe(409);
+        expect(await (await fetch(`${server.url}/api/diff/fresh?snapshot=${snapshot}`)).json()).toMatchObject({ fresh: false });
+      });
+    }
 
     async function progress(url: string) {
       const diff = await (await fetch(`${url}/api/diff`)).json();
@@ -274,8 +292,10 @@ test("oversized untracked files stay bounded and cannot restore viewed marks", a
 for (const first of ["render", "hash"] as const) {
   test(`an edit between the diff's ${first} and the other read cannot mark an unseen version`, async () => {
     const firstDone = Promise.withResolvers<void>();
+    let diffing = false; // the freshness baseline before it hashes files too
     const runtime = { ...gitRuntime, runGit: async (...args: Parameters<typeof gitRuntime.runGit>) => {
-      const read = args[0].includes("--stdin-paths") ? "hash" : args[0].includes("--patch") ? "render" : null;
+      if (args[0][0] === "diff") diffing = true;
+      const read = !diffing ? null : args[0].includes("--stdin-paths") ? "hash" : args[0].includes("--patch") ? "render" : null;
       if (!read) return gitRuntime.runGit(...args);
       if (read === first) {
         const result = await gitRuntime.runGit(...args);
@@ -321,9 +341,9 @@ test("worktree identities are hashed in one batch and match the displayed index 
   expect(JSON.parse(ids["line.crlf"])[5]).toBe(crlfId);
   expect(JSON.parse(ids["new\nline.txt"])[5]).toBe(git("hash-object", "--", "new\nline.txt"));
   expect(result.patch).toContain("new\\nline.txt");
-  expect(calls.filter(args => args.includes("--stdin-paths"))).toHaveLength(2); // tracked + untracked
+  expect(calls.filter(args => args.includes("--stdin-paths"))).toHaveLength(3); // freshness baseline + tracked + untracked
   expect(calls.filter(args => args.includes("--stdin"))).toHaveLength(1); // the symlink
-  expect(calls.filter(args => args[0] === "rev-parse" && args.includes("--show-toplevel")).length).toBeLessThanOrEqual(3);
+  expect(calls.filter(args => args[0] === "rev-parse" && args.includes("--show-toplevel")).length).toBeLessThanOrEqual(5);
 });
 
 test("workspace and non-Git reviews retain legacy draft persistence", async () => {

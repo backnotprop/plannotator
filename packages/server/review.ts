@@ -90,7 +90,7 @@ import {
   REVIEW_MARKDOWN_IMAGE_ENDPOINT,
   handleReviewMarkdownImageRequest,
 } from "@plannotator/shared/review-markdown-image";
-import type { DiffSide, FileBytesRead } from "@plannotator/shared/review-core";
+import type { DiffFingerprint, DiffSide, FileBytesRead } from "@plannotator/shared/review-core";
 import { listGitSideFiles, readDiffSideBytes, resolveDiffSideSources, compareRepoPaths, type RepoFileListing } from "@plannotator/shared/review-core";
 import {
   REPO_FILE_ENDPOINT,
@@ -333,7 +333,7 @@ export interface ReviewServerOptions {
    */
   guide?: string;
   /** Freshness token captured atomically with the initial provider patch. */
-  initialFingerprint?: string;
+  initialFingerprint?: DiffFingerprint;
   initialFileIdentities?: Record<string, string>;
   /** Whether URL sharing is enabled (default: true) */
   sharingEnabled?: boolean;
@@ -757,7 +757,7 @@ export async function startReviewServer(
   // "diff out of date — refresh" notice when files change mid-review (e.g. an
   // agent editing/committing while the user reviews). Best-effort everywhere:
   // null means "cannot fingerprint" and is reported as fresh, never stale.
-  let currentFingerprint = options.initialFingerprint ?? getGitButlerPatchFingerprint(
+  let currentFingerprint = typeof options.initialFingerprint === "string" ? options.initialFingerprint : getGitButlerPatchFingerprint(
       currentDiffType as DiffType,
       currentPatch,
       clientGitContext,
@@ -837,7 +837,7 @@ export async function startReviewServer(
     vcsType: sessionVcsType,
     workspaceRoot: workspace?.root,
   }, gitRuntime.runGit);
-  const captureDiffFingerprint = (knownFingerprint?: string, knownDraftTarget?: string | null): void => {
+  const captureDiffFingerprint = (knownFingerprint?: DiffFingerprint, knownDraftTarget?: string | null): void => {
     snapshotCapturedAt = Date.now();
     repoListing.invalidate();
     progressSnapshot = captureProgress();
@@ -847,7 +847,7 @@ export async function startReviewServer(
     callFlowService.cancelAll();
     fileContentFingerprintProbes.clear();
     const generation = ++fingerprintGeneration;
-    if (knownFingerprint !== undefined) {
+    if (typeof knownFingerprint === "string") {
       currentFingerprint = knownFingerprint;
       pendingFingerprintCapture = null;
       return;
@@ -856,7 +856,7 @@ export async function startReviewServer(
     // snapshot's baseline while this capture is in flight. File expansion can
     // await this exact promise when it needs a trustworthy baseline.
     currentFingerprint = null;
-    const capture = computeDiffFingerprint();
+    const capture = knownFingerprint ? knownFingerprint().catch(() => null) : computeDiffFingerprint();
     pendingFingerprintCapture = capture;
     void capture.then((fingerprint) => {
       if (generation === fingerprintGeneration) {
@@ -868,7 +868,7 @@ export async function startReviewServer(
   // Host control is synchronous too: resolve identity before serving, then
   // publish each new target atomically with its patch at a snapshot change.
   localDraftTarget = await captureDraftTarget();
-  if (currentFingerprint === null) captureDiffFingerprint();
+  if (currentFingerprint === null) captureDiffFingerprint(options.initialFingerprint);
   else progressSnapshot = captureProgress();
 
   const resolveReviewBase = (
@@ -1059,7 +1059,7 @@ export async function startReviewServer(
                 // new id and stay fresh. That per-client signal is what lets
                 // the fingerprint re-baseline unconditionally here.
                 draftKey = contentHash(currentPatch);
-                captureDiffFingerprint(undefined, rebuiltDraftTarget);
+                captureDiffFingerprint(rebuilt.fingerprint, rebuiltDraftTarget);
               }
             } catch {
               /* keep the initial base+patch — they still match each other */
@@ -3964,14 +3964,14 @@ export async function startReviewServer(
                 return Response.json({ error: "Diff snapshot is stale; refresh before expanding context" }, { status: 409 });
               }
               if (baseline != null) {
-                // Read beside the probe; a stale verdict below discards what was read.
-                const probing = fileContentFingerprintProbes.run(
+                // The probe starts once the text is read, so it vouches for that
+                // text; a save landing between a probe and a later read would not show.
+                reading = readContents();
+                await reading.catch(() => {}); // a failed read is reported below, after the verdict
+                const probe = await fileContentFingerprintProbes.runAfterNow(
                   `${requestedSnapshot}:${baselineGeneration}`,
                   computeDiffFingerprint,
                 );
-                reading = readContents();
-                reading.catch(() => {}); // a failed read is reported below, after the verdict
-                const probe = await probing;
                 if (
                   requestedSnapshot !== currentSnapshotId() ||
                   currentFingerprint !== baseline ||

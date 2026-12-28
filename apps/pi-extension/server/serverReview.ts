@@ -73,6 +73,7 @@ import {
 	PRArtifactDocumentError,
 } from "../generated/pr-artifact-document.ts";
 import {
+	type DiffFingerprint,
 	type DiffType,
 	type GitContext,
 	type RemoteDefaultInfo,
@@ -418,7 +419,7 @@ export async function startReviewServer(options: {
 	 */
 	guide?: string;
 	/** Freshness token captured atomically with the initial provider patch. */
-	initialFingerprint?: string;
+	initialFingerprint?: DiffFingerprint;
 	initialFileIdentities?: Record<string, string>;
 	error?: string;
 	sharingEnabled?: boolean;
@@ -680,7 +681,7 @@ export async function startReviewServer(options: {
 	// compares so the client can show a "diff out of date — refresh" notice when
 	// files change mid-review. Best-effort: null = "cannot fingerprint" and is
 	// reported fresh, never stale.
-	let currentFingerprint = options.initialFingerprint ?? getGitButlerPatchFingerprint(
+	let currentFingerprint = typeof options.initialFingerprint === "string" ? options.initialFingerprint : getGitButlerPatchFingerprint(
 			currentDiffType as DiffType,
 			currentPatch,
 			clientGitContext,
@@ -765,7 +766,7 @@ export async function startReviewServer(options: {
 		vcsType: sessionVcsType,
 		workspaceRoot: workspace?.root,
 	}, reviewRuntime.runGit);
-	const captureDiffFingerprint = (knownFingerprint?: string, knownDraftTarget?: string | null): void => {
+	const captureDiffFingerprint = (knownFingerprint?: DiffFingerprint, knownDraftTarget?: string | null): void => {
 		snapshotCapturedAt = Date.now();
 		repoListing.invalidate();
 		progressSnapshot = captureProgress();
@@ -775,7 +776,7 @@ export async function startReviewServer(options: {
 		callFlowService.cancelAll();
 		fileContentFingerprintProbes.clear();
 		const generation = ++fingerprintGeneration;
-		if (knownFingerprint !== undefined) {
+		if (typeof knownFingerprint === "string") {
 			currentFingerprint = knownFingerprint;
 			pendingFingerprintCapture = null;
 			return;
@@ -783,7 +784,7 @@ export async function startReviewServer(options: {
 		// Never leave the previous snapshot's baseline attached while the new
 		// capture is pending. Expansion waits for this promise when necessary.
 		currentFingerprint = null;
-		const capture = computeDiffFingerprint();
+		const capture = knownFingerprint ? knownFingerprint().catch(() => null) : computeDiffFingerprint();
 		pendingFingerprintCapture = capture;
 		void capture.then((fingerprint) => {
 			if (generation === fingerprintGeneration) {
@@ -795,7 +796,7 @@ export async function startReviewServer(options: {
 	// Host control is synchronous too: resolve identity before serving, then
 	// publish each new target atomically with its patch at a snapshot change.
 	localDraftTarget = await captureDraftTarget();
-	if (currentFingerprint === null) captureDiffFingerprint();
+	if (currentFingerprint === null) captureDiffFingerprint(options.initialFingerprint);
 	else progressSnapshot = captureProgress();
 
 	// --- Base staleness vs the remote (mirrors Bun review.ts) -----------------
@@ -1015,7 +1016,7 @@ export async function startReviewServer(options: {
 								// new id and stay fresh. That per-client signal is what lets
 								// the fingerprint re-baseline unconditionally here.
 								draftKey = contentHash(currentPatch);
-								captureDiffFingerprint(undefined, rebuiltDraftTarget);
+								captureDiffFingerprint(rebuilt.fingerprint, rebuiltDraftTarget);
 							}
 						} catch {
 							/* keep the initial base+patch — they still match each other */
@@ -3851,14 +3852,14 @@ export async function startReviewServer(options: {
 					return;
 				}
 				if (baseline != null) {
-					// Read beside the probe; a stale verdict below discards what was read.
-					const probing = fileContentFingerprintProbes.run(
+					// The probe starts once the text is read, so it vouches for that
+					// text; a save landing between a probe and a later read would not show.
+					reading = readContents();
+					await reading.catch(() => {}); // a failed read is reported below, after the verdict
+					const probe = await fileContentFingerprintProbes.runAfterNow(
 						`${requestedSnapshot}:${baselineGeneration}`,
 						computeDiffFingerprint,
 					);
-					reading = readContents();
-					reading.catch(() => {}); // a failed read is reported below, after the verdict
-					const probe = await probing;
 					if (
 						requestedSnapshot !== currentSnapshotId() ||
 						currentFingerprint !== baseline ||

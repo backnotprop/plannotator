@@ -190,6 +190,9 @@ export interface GitContext {
   recentCommits?: RecentCommit[];
 }
 
+/** A diff's freshness baseline, or a function when reading it would hold up the diff. */
+export type DiffFingerprint = string | (() => Promise<string | null>);
+
 export interface DiffResult {
   patch: string;
   label: string;
@@ -203,7 +206,7 @@ export interface DiffResult {
    */
   gitContext?: GitContext;
   /** Freshness baseline captured from the same source revision as `patch`. */
-  fingerprint?: string;
+  fingerprint?: DiffFingerprint;
 }
 
 export interface GitCommandResult {
@@ -490,6 +493,7 @@ export function prepareGitCommand(
 }
 
 export interface GitDiffOptions {
+  /** For a review session: also record each file's identity and the diff's freshness baseline. */
   captureFileIdentities?: boolean;
   hideWhitespace?: boolean;
 }
@@ -1909,6 +1913,10 @@ export async function runGitDiff(
   }
 
   const wFlag = options?.hideWhitespace ? ["-w"] : [];
+  // Read before the diff: a file saved while it renders then shows as out of
+  // date. Read after it, that save would pass for part of the diff.
+  const readState = () => getGitDiffFingerprint(runtime, diffType, defaultBranch, externalCwd);
+  const before = options?.captureFileIdentities ? await readState() : null;
 
   try {
     // `commit:<sha>` — one historical commit vs its first parent (git-show
@@ -2116,7 +2124,14 @@ export async function runGitDiff(
         : `${cwd.split("/").pop()}: ${label}`;
   }
 
-  return { patch, label, ...(fileIdentities ? {
+  // With whitespace hidden the baseline is a whole render, too slow to wait
+  // for. It counts only if nothing changed since before the diff.
+  const fingerprint: DiffFingerprint | null = before === null || !options?.hideWhitespace ? before : async () => {
+    const baseline = await getGitDiffFingerprint(runtime, diffType, defaultBranch, externalCwd, options);
+    return await readState() === before ? baseline : `changed-while-loading:${before}`;
+  };
+
+  return { patch, label, ...(fingerprint !== null && { fingerprint }), ...(fileIdentities ? {
     fileIdentities: Object.fromEntries(Object.entries(fileIdentities).sort(([a], [b]) => a.localeCompare(b))),
   } : {}) };
 }
@@ -2695,15 +2710,13 @@ export async function getFileContentsForDiff(
   oldPath?: string,
   cwd?: string,
 ): Promise<{ oldContent: string | null; newContent: string | null }> {
-  return withRepoLook(runtime, async (look) => {
-    const sources = await resolveDiffSideSources(look, diffType, defaultBranch, filePath, oldPath, cwd);
-    if (!sources) return { oldContent: null, newContent: null };
-    const [oldContent, newContent] = await Promise.all([
-      readDiffSideText(look, sources.old, sources.cwd),
-      readDiffSideText(look, sources.new, sources.cwd),
-    ]);
-    return { oldContent, newContent };
-  });
+  const sources = await resolveDiffSideSources(runtime, diffType, defaultBranch, filePath, oldPath, cwd);
+  if (!sources) return { oldContent: null, newContent: null };
+  const [oldContent, newContent] = await Promise.all([
+    readDiffSideText(runtime, sources.old, sources.cwd),
+    readDiffSideText(runtime, sources.new, sources.cwd),
+  ]);
+  return { oldContent, newContent };
 }
 
 function isPathInside(root: string, child: string): boolean {
@@ -2792,7 +2805,7 @@ const repoLooks = new WeakMap<ReviewGitRuntime, RepoLook>();
 const isRepoQuestion = (args: string[]): boolean => args[0] === "merge-base" || args[0] === "rev-parse";
 
 /**
- * Side reads that overlap (the pictures or files of one diff) share one look at the
+ * Side reads that overlap (the pictures of one diff) share one look at the
  * repository: its root and merge base are asked once, not once per side.
  * Nothing outlives the last of them, so a later read sees a new commit.
  */
