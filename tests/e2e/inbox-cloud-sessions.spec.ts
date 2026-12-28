@@ -230,6 +230,9 @@ test('the first Claude cloud session: set up in one sheet, started by the Send, 
   await expect.poll(runs, { timeout: 60_000 }).toHaveLength(2);
   expect(runs()[1]).toMatch(/^send (cse|session)_01Started000001$/);
 
+  await expect(wake.locator('[data-cloud-run]')).toBeVisible({ timeout: 40_000 });
+  await shot(page, 'light-5b-thread-woken');
+
   // Two sessions begun on claude.ai, in two repositories, one of them with no project here.
   for (const [id, repo, branch, subject, body] of [
     ['cse_01Alpha000001', 'acme/tide-tables', 'main', 'Tide data for March is wrong', 'March uses last year’s offsets. I have a fix ready.'],
@@ -251,6 +254,8 @@ test('the first Claude cloud session: set up in one sheet, started by the Send, 
   await page.goto(url);
   await expect(page.locator('[data-thread-id]').first()).toBeVisible();
   await expect(page.locator('[data-cloud-slot]')).toHaveCount(3);
+  // The failed start never had a session to end.
+  await expect(page.locator('[data-thread-id]').first()).not.toContainText('Session ended');
   await shot(page, 'light-7-list');
   const side = await open(browser, { viewport: { width: 1900, height: 1100 }, colorScheme: 'light' });
   await side.context().addCookies([{ name: 'plannotator-inbox-sidebar-open', value: 'true', url: origin() }]);
@@ -258,6 +263,7 @@ test('the first Claude cloud session: set up in one sheet, started by the Send, 
   const environment = side.locator('.ib-side [data-cloud-env]');
   await expect(environment.locator('.ib-cloudrepo-cap').filter({ hasText: 'acme/tide-tables' })).toHaveCount(1);
   await expect(environment.locator('.ib-cloudrepo-cap').filter({ hasText: 'acme/crew-roster' })).toHaveCount(1);
+  await expect(side.locator('.ib-side')).not.toContainText('New session');
   await environment.scrollIntoViewIfNeeded();
   await shot(side, 'light-8-sidebar');
   await environment.locator('[data-agents-fold]').click();
@@ -283,7 +289,7 @@ test('the first Claude cloud session: set up in one sheet, started by the Send, 
     await expect(other.locator('[data-thread-id]').first()).toBeVisible();
     await shot(other, `${name}-2-list`, wide);
     await other.goto(`${origin()}${new URL(failed).pathname}${new URL(failed).search}${new URL(failed).hash}`.replace(/msg_[0-9A-Z]{26}/, thread));
-    await expect(other.locator('.question-block').first()).toBeVisible();
+    await expect(other.locator('[data-cloud-run]')).toBeVisible();
     await shot(other, `${name}-3-thread`, wide);
     await other.goto(failed);
     await expect(other.locator('[data-cloud-try-again]')).toBeVisible();
