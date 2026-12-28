@@ -219,6 +219,42 @@ test("handed a thread: later replies go to it, stopped or not, and the agent bef
   expect(turnsOf(giver, "").length).toBe(before);
 }, 300_000);
 
+test("Ship's note, a coordinator's words and the assistant's note reach it while it runs and start it once stopped, but the assistant's does not after the person's Stop", async () => {
+  for (const place of PLACES) {
+    // One agent each: a restart soon after another waits, and would hide a wrong one.
+    const agent = await agentOnB(`Notes ${place}`);
+    const stop = async (key: string) => expect((await post(b, `/api/inbox/launch/${agent.launch}/stop`, { idempotency_key: key })).status).toBe(200);
+    const thread = await askIn(place, `Notes ${place}`);
+    await offered(place, thread, agent);
+    await tagIn(place, thread, agent, `Yours, ${place}.`, "handoff");
+    await waitFor(`${place}: the hand-off's turn`, () => turnsOf(agent, `Yours, ${place}.`).length > 0, 20_000);
+    const to = { host: agent.host, session: agent.session, ...(place === "linked" ? { machine: B } : {}) };
+    const ship = (body: string) => at(place).store.tellShip(thread, { body, to, ship_note: { ship: "shp_1", kind: "watch" } });
+    const note = (kind: "tell" | "assistant", body: string) => at(place).store.tellAsCoordinator(thread, { body, to, coordinator_note: { coordinator: "coo_1", name: "Harbor desk", host: "codex", kind } });
+    const arrives = (what: string, ms: number) => waitFor(`${place}: ${what}`, () => turnsOf(agent, `${what}, ${place}.`).length > 0, ms);
+
+    ship(`Checks failed, ${place}.`);
+    note("tell", `Take the docs, ${place}.`);
+    note("assistant", `They want it short, ${place}.`);
+    for (const what of ["Checks failed", "Take the docs", "They want it short"]) await arrives(what, 20_000);
+
+    await stop(`notes-1-${place}`);
+    note("assistant", `They are waiting, ${place}.`);
+    await Bun.sleep(5_000);
+    expect([place, turnsOf(agent, `They are waiting, ${place}.`).length]).toEqual([place, 0]);
+    ship(`Checks failed again, ${place}.`);
+    await arrives("Checks failed again", 90_000);
+    await arrives("They are waiting", 20_000);
+
+    await stop(`notes-2-${place}`);
+    note("tell", `Go on with the docs, ${place}.`);
+    await arrives("Go on with the docs", 90_000);
+    await Bun.sleep(1_500);
+    const said = ["Checks failed", "Take the docs", "They want it short", "They are waiting", "Checks failed again", "Go on with the docs"];
+    expect([place, ...said.map((what) => turnsOf(agent, `${what}, ${place}.`).length)]).toEqual([place, 1, 1, 1, 1, 1, 1]);
+  }
+}, 480_000);
+
 test("its restart is refused: the line says it waits for the session, and Try again brings the tags in, each once", async () => {
   const { agent, threads, words } = await refusedWithTags("Refused");
   expect(PLACES.map((place) => runsOf(words(place)))).toEqual([0, 0]);

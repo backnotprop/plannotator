@@ -55,11 +55,19 @@ export const farWokenHere = (session: string, host: string | null): boolean => (
 const STARTED_WOKEN: ReadonlySet<string> = new Set([INBOX_ANTIGRAVITY_HOST, INBOX_VIBE_HOST, INBOX_MUSE_HOST, INBOX_GROK_HOST, INBOX_CONDUCTOR_HOST, ...INBOX_ACP_TABLE_HOSTS]);
 export const startedAndWoken = ({ launch, to }: InboxMessage): boolean => !!launch && to?.host === launch.agent && (STARTED_WOKEN.has(launch.agent) || (launch.agent === "claude-code" && launch.boat === true));
 
-/** Not the person's own words: another swarm member's, a coordinator's, the Inbox's. */
-const isNotice = (wake: FarWake): boolean => wake.command.moved === true && !!wake.command.notice;
+/** A notice that does not say whose it is: another swarm member's words, or an older computer's. */
+const isNotice = (wake: FarWake): boolean => wake.command.moved === true && !!wake.command.notice && !wake.whose;
+
+/** The item with the note fields that decide what starts a stopped agent (inbox-launch.ts `personPending`). */
+const withNote = (wake: FarWake): InboxMessage => {
+  const item = farWakeItem(wake);
+  if (wake.whose?.by === "ship") return { ...item, ship_note: { ship: "", kind: wake.whose.kind } };
+  if (wake.whose?.by !== "coordinator") return item;
+  return { ...item, to: { host: wake.host ?? "agent", session: wake.session }, coordinator_note: { coordinator: "", name: "", host: null, kind: wake.whose.kind } };
+};
 
 export interface FarWakeStore {
-  /** The person's words that wait for these sessions from linked computers, whichever way they reach them: they start a stopped one again. */
+  /** What waits for these sessions from linked computers and may start a stopped one again, whichever way it reaches them. */
   waiting: (sessions: ReadonlySet<string>) => Map<string, InboxMessage[]>;
   /** The store the self-waking hosts' wakes are given. */
   store: InboxStore;
@@ -199,7 +207,7 @@ export function farWakeStore(store: InboxStore, farWakes: InboxFarWakes, deliver
     waiting: (sessions) => {
       const starts = (wake: FarWake) => !isNotice(wake) && !wake.starts_nothing;
       const waits = new Set(farWakes.waiting().filter(starts).map((wake) => wake.session));
-      return new Map([...waits].filter((session) => sessions.has(session)).map((session) => [session, farWakes.pendingFor(session).filter(starts).map(farWakeItem)]));
+      return new Map([...waits].filter((session) => sessions.has(session)).map((session) => [session, farWakes.pendingFor(session).filter(starts).map(withNote)]));
     },
     store: wrapped,
     commandOf: (item, session) => {
