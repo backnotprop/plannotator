@@ -688,6 +688,27 @@ test("a new message while its login's limit is waited for goes in at once, on a 
   }
 }, 60_000);
 
+for (const [when, sendMs, again] of [["with the words on their way to it", 0, "a new message"], ["before the words go", 900, "a new message"], ["with the words on their way to it", 0, "Try again"]] as const) {
+  test(`a refused first message was not kept, and Claude Code says so late, ${when} (${again}): the conversation begins at once, each message in it once`, async () => {
+    const work: LaunchBoatWork = { send: async () => (await Bun.sleep(sendMs), null), bring: async () => {} };
+    const w = await claudeWorld({ onBoat: true, cleanup: push, work });
+    w.set({ limit: { text: LIMIT, resetsAt: Math.ceil(Date.now() / 1000) + 3_600, keeps: false } });
+    const first = w.begin("Fix the build.");
+    await refusedByLimit(w, first.id);
+    w.set({ noConversationMs: 700 });
+    if (again === "Try again") await pressTryAgain(w, first.launch!.id);
+    else reply(w, first.id, "And the lint.");
+    await until("taken", () => (w.look(), w.stream.turns().length === 2));
+    await idle(w, first.id);
+    expect(w.stream.turns()).toHaveLength(2);
+    expect(inConversation(w, first.id, "Fix the build.")).toBe(1);
+    expect(inConversation(w, first.id, "And the lint.")).toBe(again === "Try again" ? 0 : 1);
+    const session = sessionOf(w, first.id);
+    expect(startsOn(w, "--session-id")).toEqual([session, session]);
+    expect(startsOn(w, "--resume")).toEqual([session]);
+  }, 60_000);
+}
+
 test("its process ends while its login's limit is waited for: it waits on, and Try again starts it", async () => {
   const w = await claudeWorld({ onBoat: true, cleanup: push });
   w.set({ limit: { text: LIMIT, keeps: true } });
