@@ -78,9 +78,12 @@ export function splitFirst(message: string): { first: string; end: string; rest:
 /** News with this much to say is read in the card, not along the line. */
 const LINE_CHARS = 72;
 
-/** One line for what was done (`named`: its name gives way first); the card for what has to be read: a problem, a wait, more than a line of news. */
+/** Words to be read whole: a problem, or a wait. */
+const mustRead = (toast: Omit<InboxToastModel, 'id'>) => toast.wrap || ((toast.icon === 'warn' || toast.icon === 'clock') && !toast.onUndo && !toast.onReply);
+
+/** One line wherever the words fit (`named`: its name gives way first); the card for more than a line of them, and for a phone's problems. */
 export function toastShape(toast: Omit<InboxToastModel, 'id'>, phone: boolean): 'line' | 'named' | 'card' {
-  if (toast.wrap || ((toast.icon === 'warn' || toast.icon === 'clock') && !toast.onUndo && !toast.onReply)) return 'card';
+  if (mustRead(toast)) return phone || [toast.lead, toast.name, toast.detail].join(' ').length > LINE_CHARS ? 'card' : 'line';
   const kind = toast.name ? 'named' : 'line';
   if (!toast.detail) return kind;
   return phone || toast.lead.length + toast.detail.length > (toast.name ? LINE_CHARS - 24 : LINE_CHARS) ? 'card' : kind;
@@ -130,7 +133,7 @@ export function InboxToast({ toast, phone = false, busy = false, noKeys = false,
   const keys = !toast.noKey && !noKeys && !reviewKeys && !touchPhone;
   const shape = toastShape(toast, phone);
   const lead = phone ? (toast.phoneLead ?? toast.lead) : toast.lead;
-  const words = shape === 'card' && !toast.detail && !toast.name ? splitFirst(lead) : { first: lead, end: '', rest: toast.detail ?? '' };
+  const words = (shape === 'card' || mustRead(toast)) && !toast.detail && !toast.name ? splitFirst(lead) : { first: lead, end: '', rest: toast.detail ?? '' };
   return (
     <div
       ref={ref}
