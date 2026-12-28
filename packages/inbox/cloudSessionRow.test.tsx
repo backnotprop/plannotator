@@ -10,7 +10,7 @@ import { createRoot, type Root } from 'react-dom/client';
 import type { InboxAgent, InboxListRow } from '@plannotator/core/inbox-types';
 
 const hasDom = typeof document !== 'undefined';
-const { RowSlot } = (hasDom ? await import('./components/RowSlot') : {}) as typeof import('./components/RowSlot');
+const { LeadLine } = (hasDom ? await import('./components/LeadLine') : {}) as typeof import('./components/LeadLine');
 const { setInboxAgents } = await import('./agentsList');
 const { setAgentNames } = await import('./agents/agentNames');
 
@@ -46,25 +46,25 @@ afterEach(() => {
   setAgentNames(new Map());
 });
 
-test.skipIf(!hasDom)('its repository; its thread too while another session works there; a given name first; a project start reads as any agent', async () => {
+for (const picture of [true, false]) test.skipIf(!hasDom)(`${picture ? 'beside its picture' : 'with no picture'}: its thread, unless the row's own, then its repository; a given name first; a project start reads as any agent`, async () => {
   const environment = { id: 'cloud.eeeeeeeeeeee', name: PROJECT.name };
   const cloud = { environment, repo: 'acme/api', branch: 'main' };
-  const one = { ...session('cloud.000000000001', 'acme/api · main', cloud), first_thread: { id: 't1', name: 'Slow tests' } };
+  const one = { ...session('cloud.000000000001', 'acme/api · main', cloud), first_thread: { id: 't1', name: 'Login fix' } };
   const two = { ...session('cloud.000000000002', 'acme/api · main · 0002', cloud), first_thread: { id: 't2', name: 'Rate limits' } };
   const set = (...agents: InboxAgent[]) => setInboxAgents([{ agents, total: agents.length, ended_today: 0 }]);
   const draw = async (id: string) => {
-    await act(async () => root!.render(<RowSlot row={row(id)} session={id} project={PROJECT.name} tip={false} />));
+    await act(async () => root!.render(<LeadLine row={row(id)} project={PROJECT.name} filtered={false} tip={false} picture={picture} />));
     await act(async () => {});
     return [...(host!.querySelector('[data-cloud-slot]')?.children ?? [])].map((el) => el.textContent);
   };
   set(one);
   expect(await draw(one.session)).toEqual(['acme/api']);
   await act(async () => set(one, two));
-  expect(await draw(one.session)).toEqual(['Slow tests', 'acme/api']);
   expect(await draw(two.session)).toEqual(['Rate limits', 'acme/api']);
   await act(async () => setAgentNames(new Map([[one.id, 'Speedy']])));
   expect(await draw(one.session)).toEqual(['Speedy', 'acme/api']);
   await act(async () => set({ ...one, project: { id: PROJECT.id, name: 'harbor' } }));
   await draw(one.session);
   expect(host!.querySelector('[data-cloud-slot]')).toBeNull();
+  expect(host!.querySelector('.ib-p')!.textContent).toContain('Claude Code (Cloud)');
 });

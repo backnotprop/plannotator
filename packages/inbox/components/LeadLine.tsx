@@ -8,6 +8,7 @@ import { RowProjectMark } from './rowMarks';
 import { RowPicture } from './RowPicture';
 import { rowAgent, slotSession } from './rowParts';
 import { RowSlot } from './RowSlot';
+import { CLOUD_SESSION_HOST } from '../cloud/cloudSessions';
 
 /**
  * Line 1's start in a three-line or phone row (approval "inbox-list-row-v2", 2026-10-30): the agents' tiles, then
@@ -26,6 +27,8 @@ export function LeadLine({ row, project, filtered, tip = true, picture = false, 
   const { project: withProject } = leadParts(filtered, false);
   const own = !!scheduledOf(row) || !!superOf(row);
   const pictured = picture && withProject && !own;
+  const agent = rowAgent(row);
+  const cloud = agent.kind === 'agent' && agent.host === CLOUD_SESSION_HOST;
   const name = <span className="ib-p" dir="auto"><ProjectName name={project} /></span>;
   const agents = { participants: row.participants, agent: rowAgent(row), lastAgent: row.last_agent, script: rowScriptOf(row, rowAgent(row), project) };
   return (
@@ -36,7 +39,7 @@ export function LeadLine({ row, project, filtered, tip = true, picture = false, 
         </RowWho>
       )}
       {withProject && !pictured && <RowProjectMark row={row} />}
-      {pictured ? (tip ? <RowTip content={project} cut>{name}</RowTip> : name) : (withProject || own) && <RowSlot row={row} session={slotSession(row)} project={project} tip={tip} />}
+      {pictured && !cloud ? (tip ? <RowTip content={project} cut>{name}</RowTip> : name) : (withProject || own) && <RowSlot row={row} session={slotSession(row)} project={project} tip={tip} pictured={pictured} />}
       {scheduledOf(row) ? <ScheduledTile /> : superOf(row) ? <><SuperTile row={row} /><SuperCount row={row} /></> : wide && !pictured ? <RowAgents {...agents} tip={tip} /> : <RowAgentTiles {...agents} tip={tip} said={pictured} />}
     </span>
   );

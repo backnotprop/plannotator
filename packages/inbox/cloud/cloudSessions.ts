@@ -28,16 +28,15 @@ export function threadCloudUrl(thread: { messages: readonly InboxMessageWire[] }
 export const CLOUD_OPEN_LABEL = 'Open or stop on claude.ai';
 
 /**
- * A list row's slot for a session begun on claude.ai, which has no project here: its repository, and before it a name
- * the person gave it, or its first thread's while another session works in the same repository. Null: the row reads as
- * any agent's (a session started here is in its project).
+ * A list row's slot for a session begun on claude.ai, which has no project here: a name the person gave it, or its
+ * first thread's where the row does not say that already, then its repository. Null: the row reads as any agent's (a
+ * session started here is in its project).
  */
-export function cloudSessionSlot(agent: InboxAgent | undefined, peers: readonly InboxAgent[], given: string | null, subject: string | null): { name: string | null; repo: string | null } | null {
+export function cloudSessionSlot(agent: InboxAgent | undefined, given: string | null, subject: string | null): { name: string | null; repo: string | null } | null {
   const cloud = agent?.cloud_session;
   if (!agent || !cloud || agent.project?.name !== cloud.environment.name) return null;
   const repo = cloud.repo ?? null;
   const thread = agent.first_thread?.name.trim() || null;
-  const shared = peers.some((peer) => peer.session !== agent.session && peer.live && peer.cloud_session?.repo === cloud.repo);
-  const name = given ?? (!repo ? (thread ?? agent.label?.trim() ?? null) : shared && thread !== subject ? thread : null);
+  const name = given ?? (thread !== subject || !repo ? thread : null) ?? (repo ? null : (agent.label?.trim() ?? null));
   return name || repo ? { name, repo } : null;
 }
