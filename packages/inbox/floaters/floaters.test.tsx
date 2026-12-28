@@ -729,7 +729,7 @@ test('Undo after Discard brings back the words and the files; a refused Undo say
   await until(() => toasts.some((t) => t.lead === 'Reply discarded'), 'the discard toast');
   const undo = toasts.find((t) => t.lead === 'Reply discarded')!.onUndo!;
   const before = fake.posts.length;
-  act(() => undo());
+  act(() => void undo());
   await until(() => fake.posts.slice(before).some((p) => p.path.endsWith('/threads/thr_b/draft')), 'the restore');
   const restore = fake.posts.slice(before).find((p) => p.path.endsWith('/threads/thr_b/draft'))!;
   expect(restore.body.body).toBe('See the trace for the second charge');
@@ -738,7 +738,7 @@ test('Undo after Discard brings back the words and the files; a refused Undo say
 
   // Refused (another window wrote a draft meanwhile): a toast says it, nothing is thrown away quietly.
   fake.refuseSaves = true;
-  act(() => undo());
+  act(() => void undo());
   await until(() => toasts.some((t) => t.icon === 'warn' && t.lead === 'The reply could not be restored.'), 'the refused toast');
 });
 
@@ -800,7 +800,7 @@ test('Undo after Discard brings the thread mentions back with the words', async 
   act(() => document.querySelector<HTMLElement>('[data-rf-box="thr_b"] [data-rf-discard]')!.click());
   await until(() => toasts.some((t) => t.lead === 'Reply discarded'), 'the discard toast');
   const before = fake.posts.length;
-  act(() => toasts.find((t) => t.lead === 'Reply discarded')!.onUndo!());
+  act(() => void toasts.find((t) => t.lead === 'Reply discarded')!.onUndo!());
   await until(() => fake.posts.slice(before).some((p) => p.path.endsWith('/threads/thr_b/draft')), 'the restore');
   const restore = fake.posts.slice(before).find((p) => p.path.endsWith('/threads/thr_b/draft'))!;
   expect(restore.body.body).toBe(words);

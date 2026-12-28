@@ -5,7 +5,7 @@
 
 /* ── The frame ── */
 .ib-swarm-plan { container-type: inline-size; margin: 4px 0 2px; border-radius: 12px; overflow: hidden; background: var(--card);
-  box-shadow: 0 0 0 1px color-mix(in oklch, oklch(0.62 0.13 285) 30%, var(--border)); }
+  box-shadow: 0 0 0 1px color-mix(in oklab, oklch(0.62 0.13 285) 30%, var(--border)); }
 /* Dark is the window's default; light is `:root.light` (ThemeProvider), or a light island's `.ib-lightscope.light`. */
 .ib-sp-band { display: flex; flex-wrap: wrap; align-items: baseline; column-gap: 10px; row-gap: 2px; padding: 11px 16px;
   background: linear-gradient(115deg, oklch(0.34 0.075 305), oklch(0.33 0.065 255) 38%, oklch(0.33 0.055 190) 68%, oklch(0.34 0.05 105));
@@ -31,7 +31,7 @@
   background: var(--card); box-shadow: 0 0 0 1px var(--border); color: var(--foreground); font: inherit; text-align: left; cursor: pointer; }
 .ib-pc-file:disabled { cursor: default; }
 @media (hover: hover) { .ib-pc-file:not(:disabled):hover { background: color-mix(in var(--pn-mix, oklab), var(--muted) 55%, var(--card)); } }
-.ib-pc-file[aria-current="true"] { background: color-mix(in oklch, var(--primary) 9%, var(--card)); }
+.ib-pc-file[aria-current="true"] { background: color-mix(in oklab, var(--primary) 9%, var(--card)); }
 .pn-inbox .ib-pc-file:focus-visible { outline: 2px solid var(--ring); outline-offset: 2px; }
 .ib-pc-fi { display: inline-flex; flex: none; align-items: center; justify-content: center; width: 30px; height: 30px; border-radius: 7px; overflow: hidden;
   background: var(--muted); color: var(--muted-foreground); }
@@ -73,7 +73,7 @@
 
 /* ── A version the agent replaced: one line in the band's look, opened on a press ── */
 .ib-pc-fold.ib-sp-band { display: flex; align-items: center; width: 100%; margin: 4px 0 2px; border: 0; border-radius: 12px; font: inherit; text-align: left; cursor: pointer;
-  box-shadow: 0 0 0 1px color-mix(in oklch, oklch(0.62 0.13 285) 30%, var(--border)); }
+  box-shadow: 0 0 0 1px color-mix(in oklab, oklch(0.62 0.13 285) 30%, var(--border)); }
 .ib-pc-fold > svg:last-child { margin-left: auto; opacity: 0.7; }
 .pn-inbox .ib-pc-fold:focus-visible { outline: 2px solid var(--ring); outline-offset: 2px; }
 

@@ -17,7 +17,7 @@ import { formatCount, plural } from '@plannotator/core/inbox-format';
 import { pullInProject } from './model';
 import { post } from '../api';
 import { inboxUrl } from '../inboxUrl';
-import type { InboxToastModel } from '../components/Toast';
+import type { InboxToastModel, ToastShown } from '../components/Toast';
 import { forgeName } from './labels';
 import { rowInSlot } from '../settle';
 
@@ -361,7 +361,7 @@ const writeHidden = (change: { hide?: readonly { key: string; title: string; url
     ...(change.show_repos ? { show_repos: [...change.show_repos] } : {}),
   });
 
-export type Toast = (toast: Omit<InboxToastModel, 'id'>, ms: number) => void;
+export type Toast = (toast: Omit<InboxToastModel, 'id'>, ms: number) => ToastShown;
 
 /** How long the toast, and so its Undo, stays: the board's Close's. */
 export const HIDE_UNDO_MS = 8_000;
@@ -385,7 +385,7 @@ export async function hideWithUndo(pulls: readonly InboxPull[], toast: Toast | u
       icon: 'check',
       lead: hidLead(hidToast(pulls), threads, pulls.length),
       detail: `Still open on ${stillOpenOn(keys)}`,
-      onUndo: () => void showWithToast(keys, labels, toast),
+      onUndo: () => showWithToast(keys, labels, toast),
       noKey: true,
     },
     HIDE_UNDO_MS,
@@ -432,7 +432,7 @@ export async function hideThreadsWithUndo(threadIds: readonly string[], toast: T
       lead,
       detail: hid.length > 0 ? `Still open on ${stillOpenOn(hid)}` : 'Its pull requests were hidden already',
       onUndo: () =>
-        void undoThreadHide(hid, rehid).then(
+        undoThreadHide(hid, rehid).then(
           () => toast?.({ icon: 'check', lead: hid.length > 0 ? shownToast(labels) : rehid.length === 1 ? 'The thread is back' : `${formatCount(rehid.length)} threads are back` }, HIDE_UNDO_MS),
           (cause: unknown) => toast?.({ icon: 'warn', lead: 'Couldn’t show it again', detail: cause instanceof Error ? cause.message : undefined, wrap: true }, HIDE_UNDO_MS),
         ),
@@ -444,14 +444,14 @@ export async function hideThreadsWithUndo(threadIds: readonly string[], toast: T
 }
 
 /** Show again (Hidden's button, or Undo), with its toast. */
-export async function showWithToast(keys: readonly string[], labels: readonly string[], toast: Toast | undefined): Promise<void> {
+export async function showWithToast(keys: readonly string[], labels: readonly string[], toast: Toast | undefined): Promise<number | boolean> {
   try {
     await showPulls(keys);
   } catch (cause) {
-    toast?.({ icon: 'warn', lead: 'Couldn’t show it again', detail: cause instanceof Error ? cause.message : undefined, wrap: true }, HIDE_UNDO_MS);
-    return;
+    return toast?.({ icon: 'warn', lead: 'Couldn’t show it again', detail: cause instanceof Error ? cause.message : undefined, wrap: true }, HIDE_UNDO_MS) ?? false;
   }
   toast?.({ icon: 'check', lead: shownToast(labels) }, HIDE_UNDO_MS);
+  return true;
 }
 
 /** How many frames focus waits for a hidden item to leave the screen before it gives up (a refused write keeps it). */
@@ -499,10 +499,9 @@ export async function hideRepoWithUndo(repo: Pick<InboxRepoHidden, 'key' | 'labe
     {
       icon: 'check',
       lead: `Hid ${repo.label}`,
-      detail: `New pull requests there stay hidden too · Still open on ${forgeName(repo)}`,
-      onUndo: () => void showRepoWithToast({ key: repo.key, label: repo.label }, toast),
+      detail: 'New pull requests stay hidden too',
+      onUndo: () => showRepoWithToast({ key: repo.key, label: repo.label }, toast),
       noKey: true,
-      wrap: true,
     },
     HIDE_UNDO_MS,
   );
@@ -510,12 +509,12 @@ export async function hideRepoWithUndo(repo: Pick<InboxRepoHidden, 'key' | 'labe
 }
 
 /** Show a repository again (Hidden's button, or Undo), with its toast. */
-export async function showRepoWithToast(repo: Pick<InboxRepoHidden, 'key' | 'label'>, toast: Toast | undefined): Promise<void> {
+export async function showRepoWithToast(repo: Pick<InboxRepoHidden, 'key' | 'label'>, toast: Toast | undefined): Promise<number | boolean> {
   try {
     await showRepo(repo.key);
   } catch (cause) {
-    toast?.({ icon: 'warn', lead: 'Couldn’t show it again', detail: cause instanceof Error ? cause.message : undefined, wrap: true }, HIDE_UNDO_MS);
-    return;
+    return toast?.({ icon: 'warn', lead: 'Couldn’t show it again', detail: cause instanceof Error ? cause.message : undefined, wrap: true }, HIDE_UNDO_MS) ?? false;
   }
   toast?.({ icon: 'check', lead: shownToast([repo.label]) }, HIDE_UNDO_MS);
+  return true;
 }

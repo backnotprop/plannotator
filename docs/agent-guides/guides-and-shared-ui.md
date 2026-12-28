@@ -545,7 +545,7 @@ Chrome up to 159 drops the hue of a colour it converts to oklch when the chroma 
 - With `transparent`, black or white: `color-mix(in oklab, …)`. It gives the same colour as oklch, without the fault.
 - Two theme greys (card, muted, background, foreground, border): `color-mix(in var(--pn-mix, oklab), …)`. A theme whose greys Chrome reads correctly, and whose look depends on oklch's hue arc, sets `--pn-mix: oklch` (Plannotator does); any other theme, and a person's own, mixes in oklab.
 - A theme colour made lighter, darker or translucent: `oklab(from var(--x) l a b / 0.5)`, not `oklch(from var(--x) l c h / 0.5)`.
-- An accent with a grey or another accent stays `in oklch`: the accent brings the hue.
+- An accent with a grey (a tint, a hover, coloured text): `color-mix(in oklab, …)`. In oklch the accent's hue travels toward the grey's, which Chrome may read as 0: pale green came out pink and amber text green. Two accents may mix `in oklch`.
 - A grey that is mixed twice (a custom property that is itself a mix, used in another mix) takes `var(--pn-mix, oklab)` both times. An `oklab` grey put into Plannotator's oklch mix loses its hue there.
 - `--pn-lch: ;` goes with `--pn-mix: oklch`: it keeps the shifted card colours in oklch too. In `inbox.css`, One Dark Pro sets `--pn-mix-ink` (text greys that an accent is mixed over) and Material `--pn-mix-fill` (the selected star's ground), because their own greys are just above Chrome's limit. `inbox.css` also resets all four on every theme class, so a theme sample never takes the page's.
 

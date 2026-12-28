@@ -164,7 +164,7 @@ test.skipIf(!hasDom)("Delete: the window's toast, whose Undo brings it back; a d
   expect(host.querySelector('[data-scheduled-row="sch_digest"]')).toBeNull();
   // The menu's click did not also open the row it was on.
   expect(opened).toEqual([]);
-  expect(toasts.at(-1)).toMatchObject({ lead: 'Routine deleted', detail: 'Morning PR digest' });
+  expect(toasts.at(-1)).toMatchObject({ lead: 'Routine deleted', name: 'Morning PR digest' });
   await act(async () => toasts.at(-1)!.onUndo!());
   await settle();
   expect(posts(server.calls, '/api/inbox/scheduled/sch_digest/restore').length).toBe(1);

@@ -254,7 +254,7 @@ test('4. MacBook asleep: the pin shows what it last knew; a press waits, says so
   await expect(tile).toBeVisible({ timeout: 15_000 });
   await tile.hover();
   await tile.locator('[data-artifact-pin]').click();
-  await expect(page.locator('.ib-tlead').filter({ hasText: 'Waiting for MacBook: this applies when MacBook is back.' })).toBeVisible();
+  await expect(page.locator('[data-inbox-toast]').filter({ hasText: 'Waiting for MacBook: this applies when MacBook is back.' })).toBeVisible();
   await page.screenshot({ path: join(shots, 'pin-held-macbook-asleep.png') });
 
   await start(macbook);

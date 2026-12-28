@@ -310,7 +310,7 @@ test.skipIf(!hasDom)('a live session: a draft saved with nobody in To reopens wi
   expect(typeof send.body.draft_id).toBe('string');
   expect(document.querySelector('[data-inbox-toast]')?.textContent).toContain('Sent to Claude Code');
   // One short line: the project, no trailing sentence; the live region still says the whole of it.
-  const detail = document.querySelector('[data-inbox-toast] .ib-tdetail')?.textContent ?? '';
+  const detail = document.querySelector('[data-inbox-toast] [data-toast-name]')?.textContent ?? '';
   expect(detail).toMatch(/^in \S/);
   expect(detail).not.toContain('next turn');
   await until(() => /^Sent to Claude Code in .+\. It takes it as its next turn\.$/.test(document.querySelector('[data-inbox-live]')?.textContent ?? ''), 'the live region says the whole sentence');

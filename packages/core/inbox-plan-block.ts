@@ -268,11 +268,13 @@ export function inboxPlanDidWords(message: { plan_result?: (Pick<InboxPlanResult
 /**
  * The person's own reply to a plan as their thread draws it: the lead line the store wrote first for the agent ("The
  * person approved your plan (message msg_…") replaced by what they did ("Started the plan"); the rest as written.
- * The body itself, for any other message.
+ * A body without that lead keeps all of its words, below what they did. The body itself, for any other message.
  */
 export function inboxPlanShownBody(message: { body: string; plan_result?: Pick<InboxPlanResult, "outcome" | "comments"> | null }): string {
   const did = inboxPlanDidWords(message);
   if (!did) return message.body;
+  // "started" opened a Start's lead until 2026-12-10.
+  if (!/^The person (approved|started|sent) /.test(message.body)) return [did, message.body].filter(Boolean).join("\n\n");
   const end = message.body.indexOf("\n\n");
   return end < 0 ? did : `${did}\n\n${message.body.slice(end + 2)}`;
 }

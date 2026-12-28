@@ -482,7 +482,7 @@ for (const [name, fromLaptop, phone] of [['computer', false, false], ['linked', 
       await on.waitForTimeout(500);
       await on.screenshot({ path: join(shots, `one-2-sent-${name}.png`) });
       await expect(mode).toHaveCount(0);
-      const takeBack = on.locator('.ib-toast').getByRole('button', { name: 'Take back' });
+      const takeBack = on.locator('[data-inbox-toast]').getByRole('button', { name: 'Take back' });
       await expect(takeBack).toBeVisible();
       await on.waitForTimeout(400);
       await on.screenshot({ path: join(shots, `one-3-back-${name}.png`) });

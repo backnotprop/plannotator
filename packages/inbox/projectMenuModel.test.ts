@@ -93,11 +93,8 @@ describe('projectBatchToast', () => {
     expect(stopped.icon).toBe('warn');
     expect(stopped.detail).toBe('Claude Code was stopped');
     expect(stopped.speech).toBe('Marked 2 threads read in pando. Claude Code was stopped.');
-    // A phone: what happened first, so the line's "…" only ever cuts the name; other warnings name no agent.
-    expect(stopped.phoneDetail).toBe('Stopped · Claude Code');
     const two = projectBatchToast('archive', 'pando', 2, [row({ section: 'stopped', questions: asks({ stopped: true }) }), row({ section: 'stopped', questions: asks({ stopped: true }) })]);
     expect(two.detail).toContain('2 agents were stopped');
-    expect(two.phoneDetail).toBeUndefined();
     const held = projectBatchToast('read', 'pando', 1, [row({ section: 'holding', questions: asks({ holds_up: ['deploy', 'billing'] }) })]);
     expect(held.icon).toBe('warn');
     expect(held.detail).toContain('2 things');
@@ -113,13 +110,13 @@ describe('projectBatchToast', () => {
   test('Archive all with nothing closed names the project; one thread is singular; the screen reader hears it comes back', () => {
     const copy = projectBatchToast('archive', 'ux-meeting', 1, [row({ section: 'quiet', unseen: 0 })]);
     expect(copy.lead).toBe('Archived 1 thread');
-    expect(copy.detail).toBe('ux-meeting');
+    expect(copy.name).toBe('ux-meeting');
     expect(copy.speech).toBe('Archived 1 thread in ux-meeting. Back when an agent writes there.');
     expect(copy.icon).toBe('archive');
     const read = projectBatchToast('read', 'ux-meeting', 2, [row({ section: 'new' }), row({ section: 'new' })]);
-    expect(read.detail).toBe('ux-meeting');
+    expect(read.name).toBe('ux-meeting');
     expect(read.speech).toBe('Marked 2 threads read in ux-meeting. Back when an agent writes.');
-    // A warning is the whole detail, so a long project name never pushes it to a second line.
+    // A warning is the whole detail, so a long project name never crowds it.
     const warned = projectBatchToast('archive', 'a-very-long-project-name', 1, [row({ section: 'stopped', questions: asks({ stopped: true }) })]);
     expect(warned.detail).toBe('Claude Code was stopped');
   });
