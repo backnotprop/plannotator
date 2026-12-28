@@ -463,6 +463,30 @@ test.skipIf(!hasDom)('the window losing the front rests the icons but not a mark
   }
 });
 
+// A moving picture ignores a pause: it played on, and drew the page every frame, all day beside other work (#6571).
+test.skipIf(!hasDom)('an uploaded picture stops with its icon, and plays again when the window is back in front', () => {
+  const hasFocus = document.hasFocus;
+  const front = (type: 'blur' | 'focus', focused: boolean) => {
+    document.hasFocus = () => focused;
+    window.dispatchEvent(new Event(type));
+  };
+  const [first, second] = [`own:${'a'.repeat(64)}`, `own:${'b'.repeat(64)}`] as const;
+  try {
+    const [icon] = handSidebar(['pi']) as [HTMLElement];
+    const still = (face: string) => icon.querySelector(`img[data-own="${face}"]`)?.getAttribute('src')?.endsWith('?still=1');
+    motion.showAgentFace(icon, first, false);
+    expect(still(first)).toBe(false);
+    front('blur', false);
+    expect(still(first)).toBe(true);
+    motion.showAgentFace(icon, second, false);
+    expect(still(second)).toBe(true);
+    front('focus', true);
+    expect(still(second)).toBe(false);
+  } finally {
+    document.hasFocus = hasFocus;
+  }
+});
+
 test.skipIf(!hasDom)('unmount leaves nothing behind: no animation, no frame, no pointer listener, even in the middle of a lean and a gesture', async () => {
   motion.agentMotionOptions.clock = 6;
   const marks = handSidebar(['claude', 'codex', 'pi', 'opencode', null]);
