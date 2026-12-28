@@ -7,6 +7,7 @@
  * it, so the two never differ. Never throws.
  */
 
+import { withoutInboxThreadMentions } from "./inbox-thread-mention";
 import { findQuestionBlocks, parseQuestionBlock } from "./question-block";
 
 /**
@@ -41,11 +42,13 @@ const BIDI_CONTROLS = /[؜‎‏‪-‮⁦-⁩]/gu;
  *     `:::question` block), else the first line with anything on it (an
  *     unclosed directive).
  *
+ * A mentioned thread reads as its title (inbox-thread-mention.ts), never as the agent's reference.
+ *
  * Bidi controls never reach the subject. Null only for a body with nothing on
  * any line.
  */
 export function derivePersonThreadSubject(input: string, options: { files?: readonly string[] } = {}): string | null {
-  const body = typeof input === "string" ? input.replace(BIDI_CONTROLS, "") : "";
+  const body = typeof input === "string" ? withoutInboxThreadMentions(input).replace(BIDI_CONTROLS, "") : "";
   const { images, code, words } = scanPersonBody(body);
   if (words) {
     const named = shortenSubject(compactLinks(dropFiller(words)));

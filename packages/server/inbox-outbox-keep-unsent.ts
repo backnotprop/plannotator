@@ -5,6 +5,7 @@
  * notice still says why it was not sent.
  */
 
+import { inboxThreadMentionsTakenBack } from "@plannotator/core/inbox-thread-mention";
 import { inboxId, type InboxDraft } from "@plannotator/core/inbox-types";
 import { withoutInboxSkillsBlock } from "@plannotator/core/skill-reference-block";
 import { saveInboxDraft } from "@plannotator/shared/inbox/drafts";
@@ -30,7 +31,7 @@ export function keepUnsentInDrafts(storeDir: string, entry: OutboxEntry, at: str
   // A name the person typed goes back on the chip; compose's own suggestion is made again from the words.
   const named = entry.route === "messages" && typeof entry.body.thread_name === "string" && entry.body.thread_name_auto !== true ? entry.body.thread_name : null;
   try {
-    return saveInboxDraft(storeDir, inboxId("drf"), { body: words, to: null, project: null, files, base: null, ...(named ? { thread_name: named } : {}) }, at);
+    return saveInboxDraft(storeDir, inboxId("drf"), { ...inboxThreadMentionsTakenBack(words), to: null, project: null, files, base: null, ...(named ? { thread_name: named } : {}) }, at);
   } catch (error) {
     console.error(`Plannotator Inbox: a message whose file could not be sent was not put back in Drafts (${error instanceof Error ? error.message : String(error)}).`);
     return null;

@@ -2283,7 +2283,7 @@ function Inbox() {
             to: draft.to,
             project: draft.project,
             files: draft.files.map((f) => f.upload_id),
-            base: null,
+            base: null, mentions: draft.mentions,
             ...(draft.thread_name ? { thread_name: draft.thread_name } : {}),
             ...(draft.card ? { card: draft.card } : {}),
           })

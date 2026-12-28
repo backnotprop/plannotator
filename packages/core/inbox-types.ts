@@ -4850,18 +4850,27 @@ export function inboxHasUnsent(unsent: InboxRowUnsent | null | undefined): boole
   return !!unsent && (unsent.reply_at !== null || unsent.picks > 0 || unsent.comments > 0 || (unsent.done ?? 0) > 0 || (unsent.cant ?? 0) > 0 || (unsent.skipped ?? 0) > 0);
 }
 
+/** What every message the person has not sent yet holds: a reply (`InboxReplyDraft`) and a new message (`InboxDraft`). */
+export interface InboxUnsentWords {
+  v: 1;
+  body: string;
+  created_at: string;
+  updated_at: string;
+  /**
+   * The threads mentioned in the words (approval "inbox-drag-threads"), each where its label stands in `body`, kept
+   * with the words so any window or device that opens the draft has them. Absent: none, or an older Inbox's draft.
+   */
+  mentions?: InboxReplyMention[];
+}
+
 /**
  * The words the person typed in a thread's reply box and did not send
  * (approval "inbox-reply-drafts"): one per thread, kept outside the event log
  * (`inbox/reply-drafts/<thread id>.json`), so agents, the MCP, phones' event
  * stream and search never see it.
  */
-export interface InboxReplyDraft {
-  v: 1;
+export interface InboxReplyDraft extends InboxUnsentWords {
   thread_id: string;
-  body: string;
-  created_at: string;
-  updated_at: string;
   /**
    * Long pastes kept as files beside the words (approval "inbox-paste-attachment"), each an upload not sent
    * yet with where it goes back in `body`. Absent: none (and on a draft an older Inbox wrote).
@@ -4875,11 +4884,6 @@ export interface InboxReplyDraft {
   recipients?: string[];
   /** The message the reply quotes (approval "inbox-reply-quote"), kept with the words. Absent: none. */
   quote?: InboxReplyQuote;
-  /**
-   * The threads mentioned in the words (approval "inbox-drag-threads"), each where its label stands in `body`, kept
-   * with the words so any window or device that opens the draft has them. Absent: none, or an older Inbox's draft.
-   */
-  mentions?: InboxReplyMention[];
   /** The agents tagged with `@` in the words (approval "inbox-tag-agents"), each while its `@label` stands in `body`. Absent: none. */
   tags?: InboxReplyDraftTag[];
 }
@@ -5096,12 +5100,8 @@ export interface InboxReplyDraftRow extends InboxListRow {
   reply_preview: string | null;
 }
 
-export interface InboxDraft {
-  v: 1;
+export interface InboxDraft extends InboxUnsentWords {
   id: string;
-  created_at: string;
-  updated_at: string;
-  body: string;
   to: InboxDraftTo | null;
   /** The project it was written in (the chosen session's, or the one open in the list). */
   project: { id: string | null; root: string; name: string } | null;

@@ -8,6 +8,7 @@
  */
 import { useEffect, useRef } from 'react';
 import type { InboxLaterRow } from '@plannotator/core/inbox-later';
+import { withoutInboxThreadMentions } from '@plannotator/core/inbox-thread-mention';
 import type { InboxAttachmentState } from '@plannotator/core/inbox-attachments';
 import type { InboxMessageWire } from '@plannotator/core/inbox-types';
 import { CLAUDE_FALLBACK_MODELS, CODEX_FALLBACK_MODELS, modelLabel } from '@plannotator/core/model-catalog';
@@ -102,7 +103,7 @@ export function LaterThread({ id, phone, backLabel, onClose, onSent }: { id: str
     // Once: the page leaves as its record does.
   }, [sentTo, gone]); // eslint-disable-line react-hooks/exhaustive-deps
   const row = record && record !== 'gone' ? record : null;
-  const words = row?.words.trim() ?? '';
+  const words = withoutInboxThreadMentions(row?.words ?? '').trim();
   const title = row?.thread_name?.trim() || words.split('\n').find((line) => line.trim())?.trim() || 'New message';
   return (
     <section className="ib-pane" aria-label={title} data-later-thread={id}>
