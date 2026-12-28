@@ -157,11 +157,11 @@ export function useCombines(bulk: BulkWrites | undefined, machines: MachinesMode
         }
         if (await landUndo(t, combine)) return void host.afterWrite(ids);
       } catch (cause) {
-        host.showToast(errorToast(cause, 'The threads did not come back.'));
+        const told = host.showToast(errorToast(cause, 'The threads did not come back.'));
         if (!(cause instanceof InboxHeldError)) {
           t.undoing = undefined;
           void host.afterWrite(ids);
-          return false;
+          return told;
         }
       }
       // Still on its way: followed until it lands, after a reload too.
@@ -273,8 +273,7 @@ export function useCombines(bulk: BulkWrites | undefined, machines: MachinesMode
       sync();
       host.say('Combine stopped.');
     } catch (cause) {
-      host.showToast(errorToast(cause, 'The Combine did not stop.'));
-      return false;
+      return host.showToast(errorToast(cause, 'The Combine did not stop.'));
     }
   };
   return { waiting, begin, stop };

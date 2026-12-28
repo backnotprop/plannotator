@@ -8,24 +8,19 @@
  *
  * Only a message's own files: what is under `blobs/` and `uploads/`, never anything else the Inbox keeps.
  */
-import { createHash } from "node:crypto";
 import { lstatSync, readFileSync, realpathSync, type Stats } from "node:fs";
 import { join, posix, sep } from "node:path";
 import { BLOBS_DIR } from "@plannotator/shared/inbox/attachments";
 import { INBOX_UPLOADS_DIR } from "@plannotator/shared/inbox/uploads";
-import { FETCHED_FILE_NAME_HEADER, FETCHED_FILE_SHA_HEADER, FETCHED_FILE_WORDS, fetchedNameOf, savedFileName } from "@plannotator/shared/inbox/saved-file";
+import { savedFileName } from "@plannotator/shared/inbox/saved-file";
 import { boatMachine, type BoatFetch } from "./inbox-boat-machine";
-import { FAR_READ_WORDS } from "./inbox-far-read";
+import { COMMAND_WORDS, FAR_COMMAND, fetchLinkedFile } from "./inbox-linked-files";
 
 /** Up to this size a file rides in a command's input; a larger one goes through boat's file URL. */
 const INLINE = 1024 * 1024;
 /** What can follow a path in the words (or their JSON): the longest file that ends at one of these is the one meant. */
 const AFTER = /[)\]}"'`<>,;\\\s]|$/g;
 
-/** `inboxAgentFetchCommand` in the words, or in their JSON. */
-const FAR_COMMAND = /plannotator inbox call fetch_file '\{\\*"message_id\\*":\\*"(msg_[0-9A-Z]+)\\*",\\*"file\\*":\\*"([0-9A-Za-z_.]+)\\*"\}'/g;
-/** The words that tell of a command after each file: they go, as each line then says where its copy is. */
-const COMMAND_WORDS = new RegExp(FAR_READ_WORDS.files("\0").replace(/[.;]/g, "\\$&").replaceAll("\0", "[^\\n]{1,200}?"), "g");
 /** What can stand in the words or their JSON as it is. */
 const plain = (s: string) => s.replace(/["'\\\p{Cc}]+/gu, "_");
 
@@ -93,20 +88,15 @@ export function boatFiles(options: { key: string; fetch: BoatFetch; /** The Inbo
       const key = `${message_id}/${file}`;
       let to = has.get(key);
       if (!to) {
-        let bytes: Uint8Array;
-        let name: string;
+        let got: Awaited<ReturnType<typeof fetchLinkedFile>>;
         try {
-          const got = await options.far({ message_id, file });
-          name = fetchedNameOf(got.headers.get(FETCHED_FILE_NAME_HEADER));
-          bytes = new Uint8Array(await got.arrayBuffer());
-          const sha = createHash("sha256").update(bytes).digest("hex");
-          if (sha !== got.headers.get(FETCHED_FILE_SHA_HEADER)) throw new Error(FETCHED_FILE_WORDS.mismatch(name, bytes.byteLength, sha));
+          got = await fetchLinkedFile({ fetch: options.far }, { message_id, file });
         } catch (error) {
           places.set(command, plain(`it did not come: ${error instanceof Error ? error.message : String(error)}`));
           continue;
         }
-        to = `${options.home(machine)}/.plannotator/files/linked/${key}/${plain(savedFileName(name))}`;
-        await put(machine, to, bytes);
+        to = `${options.home(machine)}/.plannotator/files/linked/${key}/${plain(savedFileName(got.name))}`;
+        await put(machine, to, got.bytes);
         has.set(key, to);
       }
       places.set(command, to);

@@ -28,10 +28,10 @@ import { samePick, settingsInputOf } from './settingsInput';
 import { readerPickOf, readerStateOf } from './curateApi';
 import { SuperLately } from './SuperLately';
 import { SUPER_WORDS as W } from './words';
-import type { InboxToastModel } from '../components/Toast';
+import type { InboxToastModel, ToastShown } from '../components/Toast';
 
 /** The window's one toast (App's): a delete's Undo. */
-type Toast = (toast: Omit<InboxToastModel, 'id'> | null) => void;
+type Toast = (toast: Omit<InboxToastModel, 'id'> | null) => ToastShown;
 
 /** The dialog asked for (SuperDialogHost.tsx mounts it, from this chunk, once one is). */
 export function SuperDialogFor({ ask, onToast }: { ask: SuperDialogAsk; onToast?: Toast }) {
@@ -269,6 +269,6 @@ function SuperRecent({ id }: { id: string }) {
 function deleted(record: SuperRecord, onToast?: Toast): void {
   closeSuperDialog();
   const undo = () =>
-    restoreSuperThread(record.id).catch((cause: unknown) => (onToast?.({ icon: 'warn', wrap: true, lead: W.notRestored(record.name, superErrorWords(cause)) }), false));
+    restoreSuperThread(record.id).catch((cause: unknown) => onToast?.({ icon: 'warn', wrap: true, lead: W.notRestored(record.name, superErrorWords(cause)) }));
   onToast?.({ icon: 'check', lead: W.deleted, phoneLead: W.deletedPhone, name: record.name, onUndo: undo });
 }

@@ -11,7 +11,7 @@ import { useState } from 'react';
 import type { RecipientHandOff } from '@plannotator/ui/components/inbox-thread/reply';
 import { inboxHandoffOwner, type InboxThread } from '@plannotator/core/inbox-types';
 import type { TagMode } from '../api';
-import { activeHandoff, type TagOption } from '../tags';
+import { activeHandoff, canJoinThread, type TagOption } from '../tags';
 
 export function useHandOffPick(typedTags: readonly string[], typedMode: TagMode) {
   const [picked, set] = useState<string | null>(null);
@@ -30,7 +30,7 @@ export function handedTo(thread: InboxThread): string | null {
 }
 
 /** Whether a session can take the thread: live, woken, not its owner (here, or on a linked computer that reaches it). */
-export const canTakeThread = (options: readonly TagOption[], session: string) => options.some((o) => o.id === session && !o.owner && o.wakes && o.taggable);
+export const canTakeThread = (options: readonly TagOption[], session: string) => options.some((o) => o.id === session && !o.owner && canJoinThread(o));
 
 /** The list's `handOff`: offered on live rows that can take the thread; `to` only while the Send really hands it over. */
 export function handOffOf(pick: { to: string | null; set: (to: string) => void }, options: readonly TagOption[], handingTo: { id: string } | null, announce: (words: string) => void): RecipientHandOff {

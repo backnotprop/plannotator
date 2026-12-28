@@ -13,7 +13,7 @@ import { PhoneSidebarTrigger } from '../shell/sidebar';
 import { pageInFront } from '../sound';
 import { useComposeSessions } from '../compose/useComposeSessions';
 import { CardMenu } from './CardMenu';
-import type { InboxToastModel } from '../components/Toast';
+import type { InboxToastModel, ToastShown } from '../components/Toast';
 import { shortcutAria } from '../shortcuts/hint';
 import { useShortcutScope } from '@plannotator/ui/shortcuts';
 import { isGridKey, laneStep, type GridKey } from '../gridMove';
@@ -131,7 +131,7 @@ export interface BoardPageProps {
    * The window's one toast, with its Undo (`Z`), or null to take it down. Shown only when a card leaves
    * the lanes from its right-click menu (`cardMenuToast`). Absent: no toast, the live region alone.
    */
-  onToast?: (toast: Omit<InboxToastModel, 'id'> | null) => void;
+  onToast?: (toast: Omit<InboxToastModel, 'id'> | null, id?: number) => ToastShown;
   /**
    * The tags as the sidebar has them, one per name across the linked machines, with its rename, delete and Undo on each
    * (tagsAcross.ts). Absent: this Inbox's initiatives alone.

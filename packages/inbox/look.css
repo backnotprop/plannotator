@@ -30,6 +30,7 @@
   --look-mute-2: color-mix(in var(--pn-mix, oklab), var(--look-mute) 62%, var(--look-ink));
   --look-raised: oklab(from color-mix(in oklab, var(--foreground) 5.5%, var(--look-face)) max(l, 0.2) a b);
   --look-raised-1: oklab(from color-mix(in oklab, var(--foreground) 4%, var(--look-face)) max(l, 0.17) a b);
+  --look-box: var(--look-raised);
   --ib-side-mfg: var(--look-mute); --ib-side-fg: var(--look-ink); color: var(--look-ink);
   --look-panel: 0 0 0 1px color-mix(in oklab, var(--foreground) 7%, transparent), 0 1px 2px rgb(0 0 0 / 0.06);
   --look-t: max(1, var(--ib-type, 14) / 14);
@@ -40,6 +41,7 @@
   --ib-cur-bg: var(--ib-sel-today); --ib-cur-fg: var(--foreground); --ib-cur-shadow: none;
 }
 :root.light .pn-inbox {
+  --look-box: var(--look-face);
   --look-ground: var(--inbox-ground, oklab(from var(--background) min(l, 0.945) a b));
   --look-ink-lch: var(--pn-lch) oklch(from var(--foreground) min(l, 0.42) c h); --look-ink: var(--look-ink-lch, oklab(from var(--foreground) min(l, 0.42) a b));
   --look-quiet-lch: var(--pn-lch) oklch(from var(--muted-foreground) min(l, 0.48) c h); --look-quiet: var(--look-quiet-lch, oklab(from var(--muted-foreground) min(l, 0.48) a b));
@@ -362,8 +364,9 @@
 @media (min-width: 1024px), (min-width: 768px) and (min-height: 501px), (min-width: 768px) and (pointer: fine) {
   html:root .pn-inbox .ib-pfoot .ib-footbtns > .ib-btn { height: calc(32px * var(--look-t)); padding: 0 12px; border-color: transparent; border-radius: 6px; background: var(--look-step); box-shadow: none; font-weight: 500; }
   html:root .pn-inbox .ib-pfoot .ib-footbtns > .ib-pri ~ [data-reply-button] { margin-inline-start: 0; }
-  html:root .pn-inbox .ib-pfoot .ib-footbtns > .ib-btn:hover { background: var(--look-step-2); }
+  html:root .pn-inbox .ib-pfoot .ib-footbtns > .ib-btn:not(.ib-pri):hover { background: var(--look-step-2); }
   html:root .pn-inbox .ib-pfoot .ib-footbtns > .ib-pri { background: var(--primary); color: var(--primary-foreground); }
+  html:root .pn-inbox .ib-pfoot .ib-footbtns > .ib-pri:hover:not(:disabled) { background: var(--ib-ft-pri-hover-s, var(--primary)); }
   html:root .pn-inbox .ib-pfoot .ib-footbtns > .ib-oq-btn { background: none; color: var(--look-mute); font-weight: 450; }
   html:root .pn-inbox .ib-pfoot .ib-rbox:not([data-drop-over]) { border-radius: 10px; background: var(--inbox-raise, var(--card)); border-color: var(--look-line); box-shadow: none; }
 }
@@ -491,7 +494,7 @@ html:root .pn-inbox .ib-mrow .ib-lead-t:not(.ib-lk-noagents *) { margin-left: -3
 /* ── Writing: one lifted box in a thread and in the chat, its files as quiet fills in it ── */
 html:root .pn-inbox.pn-inbox .ib-pfoot .ib-rbox.ib-rbox:not([data-drop-over]),
 html:root .pn-inbox.pn-inbox [data-co-chat] > .ib-pfoot .ib-rbox.ib-rbox[data-variant="chat"]:not([data-drop-over]) {
-  --chat-face: var(--look-raised); border-color: transparent; border-radius: 12px; background: var(--look-raised); box-shadow: 0 0 0 1px var(--look-line);
+  --chat-face: var(--look-box); border-color: transparent; border-radius: 12px; background: var(--look-box); box-shadow: 0 0 0 1px var(--look-line);
 }
 html:root .pn-inbox.pn-inbox .ib-pfoot .ib-rbox.ib-rbox:not([data-drop-over]):focus-within,
 html:root .pn-inbox.pn-inbox [data-co-chat] > .ib-pfoot .ib-rbox.ib-rbox[data-variant="chat"]:not([data-drop-over]):focus-within { box-shadow: 0 0 0 1px color-mix(in oklab, var(--foreground) 18%, transparent); }
@@ -504,7 +507,7 @@ html:root .pn-inbox.pn-inbox [data-co-chat] > .ib-pfoot .ib-rbox.ib-rbox[data-va
 .pn-inbox.pn-inbox :is(.ib-pfoot, .ib-imgcompose .ib-ccard) .ib-rfiles .ib-cp-file:not(.ib-refused, [data-co-chat] [data-compose-file-picture]) { border-color: transparent; border-radius: 8px; background: var(--look-step); }
 .pn-inbox.pn-inbox :is(.ib-pfoot, .ib-imgcompose .ib-ccard) .ib-rfiles .ib-cp-file .ib-fi:not(.ib-thumb) { background: none; }
 .pn-inbox.pn-inbox .ib-pfoot .ib-rbox .ib-rtail .ib-pri, .pn-inbox.pn-inbox .ib-pfoot .ib-rbox .ib-rsend { border-radius: 8px; }
-.pn-inbox.pn-inbox .ib-pfoot .ib-rbox .ib-rclose { background: var(--look-raised); }
+.pn-inbox.pn-inbox .ib-pfoot .ib-rbox .ib-rclose { background: var(--look-box); }
 @media (hover: hover) { .pn-inbox.pn-inbox .ib-pfoot .ib-rbox .ib-rclose:hover { background: var(--look-step-2); } }
 .pn-inbox.pn-inbox [data-co-chat] > .ib-pfoot .ib-chatbar .ib-rtext.ib-rtext::placeholder { color: var(--look-mute-2); opacity: 1; }
 .pn-inbox.pn-inbox .ib-pfoot .ib-skipchip { background: none; }
@@ -563,11 +566,11 @@ html:root .pn-inbox.pn-inbox :is(.ib-main > .ib-view, .ib-main .ib-panedock > .i
 .pn-inbox.pn-inbox .ib-notice-stick > .ib-notice { border-color: transparent; background: var(--look-raised); color: var(--foreground); }
 .pn-inbox.pn-inbox .ib-notice-stick > .ib-notice > svg { color: var(--look-quiet-2); }
 .pn-inbox.pn-inbox .ib-notice-stick > .ib-notice > b { color: var(--look-new-2); }
-.pn-inbox.pn-inbox .ib-lbody:not(.ib-prlist) > .ib-notice-stick > .ib-notice { background: color-mix(in oklab, var(--primary) 20%, var(--look-face)); }
-.pn-inbox.pn-inbox .ib-lbody:not(.ib-prlist) > .ib-notice-stick > .ib-notice > :is(svg, b) { color: color-mix(in oklab, var(--look-new-2) 65%, var(--foreground)); }
+.pn-inbox.pn-inbox .ib-listcol:not(.ib-prlist) > .ib-lbody > .ib-notice-stick > .ib-notice { background: color-mix(in oklab, var(--primary) 20%, var(--look-face)); }
+.pn-inbox.pn-inbox .ib-listcol:not(.ib-prlist) > .ib-lbody > .ib-notice-stick > .ib-notice > :is(svg, b) { color: color-mix(in oklab, var(--look-new-2) 65%, var(--foreground)); }
 @media (hover: hover) {
   .pn-inbox.pn-inbox .ib-notice-stick > .ib-notice:hover { background: color-mix(in oklab, var(--foreground) 4%, var(--look-raised)); }
-  .pn-inbox.pn-inbox .ib-lbody:not(.ib-prlist) > .ib-notice-stick > .ib-notice:hover { background: color-mix(in oklab, var(--primary) 26%, var(--look-face)); }
+  .pn-inbox.pn-inbox .ib-listcol:not(.ib-prlist) > .ib-lbody > .ib-notice-stick > .ib-notice:hover { background: color-mix(in oklab, var(--primary) 26%, var(--look-face)); }
 }
 
 /* ── Approvals: a permission, a file that waits for a yes ── */

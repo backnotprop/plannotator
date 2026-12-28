@@ -729,8 +729,10 @@ export interface ReplyBoxProps<Scope extends ReplyMentionsScope = ReplyMentionsS
   /** "Draft  Saved 4:51 PM  Discard" (a phone, above the box) or "Not saved …" (a computer, over the row). */
   draftStamp: ReactNode;
   draftAboveRef: RefObject<HTMLDivElement | null>;
-  /** The draft's last save did not land, or its words are longer than a draft holds. */
+  /** The words are longer than a draft holds: `draftStamp` says so. */
   draftNotSaved: boolean;
+  /** The last save did not land and is tried again: marked on the box (`data-draft-failed`), not said. */
+  draftFailed?: boolean;
   // The box.
   dropOver: boolean;
   dropHandlers: ReplyFileDrop['handlers'];

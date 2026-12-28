@@ -29,10 +29,14 @@ export interface InboxToastModel {
   detail?: string;
   /** Words to be read whole, whatever they are (an error's): the card. */
   wrap?: boolean;
-  /** Undoes it. A promise keeps the toast up until it ends; one that ends with `false` did not go, and has said why (app/useWindowToast.ts). */
+  /** Undoes it. A promise keeps the toast up until it ends; one that did not go ends with the id of the problem it raised (app/useWindowToast.ts). */
   onUndo?: () => unknown;
   /** Undo by its button only, no `Z`. */
   noKey?: boolean;
+  /** When its Undo stops working, by the server (epoch ms): the toast is gone by then, held or not. */
+  until?: number;
+  /** A problem that trying again cannot change: no Try again. */
+  final?: true;
   /** It went without its Undo (its time, its ×, another toast): what the Undo held can be let go. */
   onGone?: () => void;
   /** Not on a touch phone (its thread foot has Reply). */
@@ -42,6 +46,9 @@ export interface InboxToastModel {
   /** What the live region says in place of the words on screen, where a listener needs the whole sentence. */
   speech?: string;
 }
+
+/** What showing a toast answers: its id, or nothing when it was not kept. */
+export type ToastShown = number | void;
 
 const ICONS: Record<Exclude<InboxToastIcon, 'thumb'>, IconName> = { check: 'checkCircle', warn: 'warn', archive: 'archive', mute: 'mute', unpin: 'star', clock: 'clock', unread: 'envelope' };
 
@@ -70,13 +77,19 @@ export function splitFirst(message: string): { first: string; end: string; rest:
 
 /** News with this much to say is read in the card, not along the line. */
 const LINE_CHARS = 72;
+/** The same on a phone, beside Undo; a narrower one wraps it. */
+const PHONE_LINE_CHARS = 34;
 
-/** One line for what was done (`named`: its name gives way first); the card for what has to be read: a problem, a wait, more than a line of news. */
+/** Words to be read whole: a problem, or a wait. */
+const mustRead = (toast: Omit<InboxToastModel, 'id'>) => toast.wrap || ((toast.icon === 'warn' || toast.icon === 'clock') && !toast.onUndo && !toast.onReply);
+
+/** One line wherever the words fit (`named`: its name gives way first); the card for more than a line of them, and for a phone's problems. */
 export function toastShape(toast: Omit<InboxToastModel, 'id'>, phone: boolean): 'line' | 'named' | 'card' {
-  if (toast.wrap || ((toast.icon === 'warn' || toast.icon === 'clock') && !toast.onUndo && !toast.onReply)) return 'card';
+  if (mustRead(toast)) return phone || [toast.lead, toast.name, toast.detail].join(' ').length > LINE_CHARS ? 'card' : 'line';
   const kind = toast.name ? 'named' : 'line';
   if (!toast.detail) return kind;
-  return phone || toast.lead.length + toast.detail.length > (toast.name ? LINE_CHARS - 24 : LINE_CHARS) ? 'card' : kind;
+  if (phone && toast.name) return 'card';
+  return toast.lead.length + toast.detail.length > (phone ? PHONE_LINE_CHARS : toast.name ? LINE_CHARS - 24 : LINE_CHARS) ? 'card' : kind;
 }
 
 const cut = (el: Element | null) => !!el && el.scrollWidth > el.clientWidth + 1;
@@ -123,7 +136,7 @@ export function InboxToast({ toast, phone = false, busy = false, noKeys = false,
   const keys = !toast.noKey && !noKeys && !reviewKeys && !touchPhone;
   const shape = toastShape(toast, phone);
   const lead = phone ? (toast.phoneLead ?? toast.lead) : toast.lead;
-  const words = shape === 'card' && !toast.detail && !toast.name ? splitFirst(lead) : { first: lead, end: '', rest: toast.detail ?? '' };
+  const words = (shape === 'card' || mustRead(toast)) && !toast.detail && !toast.name ? splitFirst(lead) : { first: lead, end: '', rest: toast.detail ?? '' };
   return (
     <div
       ref={ref}

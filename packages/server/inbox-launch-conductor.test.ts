@@ -4,6 +4,7 @@
  * (the author's host) differs.
  */
 import { afterEach, expect, test } from "bun:test";
+import { createHash } from "node:crypto";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -11,6 +12,10 @@ import { INBOX_CONDUCTOR_HOST } from "@plannotator/core/inbox-types";
 import { InboxStore } from "@plannotator/shared/inbox/store";
 import { installFakeCodexLaunch } from "../../tests/helpers/fake-codex-launch";
 import { fakeConductor, FAKE_CONDUCTOR_KEY } from "../../tests/helpers/fake-conductor";
+import { FETCHED_FILE_NAME_HEADER, FETCHED_FILE_SHA_HEADER, fetchedNameHeader } from "@plannotator/shared/inbox/saved-file";
+import { inboxAgentFetchCommand } from "./inbox-agent-files";
+import { FAR_READ_WORDS } from "./inbox-far-read";
+import type { LinkedFiles } from "./inbox-linked-files";
 import { createAgentEnvironmentFor } from "./inbox-agents";
 import { createInboxCodexWake } from "./inbox-codex-wake";
 import { createConductorApi } from "./inbox-conductor-api";
@@ -19,6 +24,7 @@ import { createInboxLaunch } from "./inbox-launch";
 import { changesNotOnOrigin } from "./inbox-launch-boat-work";
 import { fakeProgramPath, removeOnceFree } from "../../tests/helpers/fake-program";
 import { windowPress } from "../../tests/helpers/window-press";
+import { inboxHandedAwayLine } from "@plannotator/shared/inbox/connection";
 import { inboxUploadAttachments, receiveInboxUpload } from "@plannotator/shared/inbox/uploads";
 import { realProcessTimeout } from "../../tests/helpers/real-process-timeout";
 realProcessTimeout();
@@ -52,7 +58,7 @@ function place(root: string) {
 type Fake = ReturnType<typeof fakeConductor>;
 
 /** One Inbox with Conductor linked to `fake` (a fresh one when absent), its data in `root` (kept when given: a restart). */
-async function inbox(options: { fake?: Fake; root?: string; local?: boolean; logs?: string[] } = {}) {
+async function inbox(options: { fake?: Fake; root?: string; local?: boolean; logs?: string[]; linkedFiles?: LinkedFiles } = {}) {
   const fresh = !options.root;
   const root = options.root ?? realpathSync(mkdtempSync(join(tmpdir(), "launch-conductor-")));
   if (fresh) cleanup.push(() => removeOnceFree(root));
@@ -83,7 +89,7 @@ async function inbox(options: { fake?: Fake; root?: string; local?: boolean; log
     onChange: () => {},
     log: (line) => void options.logs?.push(line),
     selfCommand: ["plannotator"],
-    conductor: { api, linked: () => true, changes: (here) => changesNotOnOrigin(here, join(dataDir, "folders")), quickMs: 15, slowMs: 150, aloneMs: 60 },
+    conductor: { api, linked: () => true, ...(options.linkedFiles ? { linkedFiles: options.linkedFiles } : {}), changes: (here) => changesNotOnOrigin(here, join(dataDir, "folders")), quickMs: 15, slowMs: 150, aloneMs: 60 },
   });
   cleanup.push(() => launch.stop());
   const launchedConductor = () => new Set(store.launchedRoots().filter((m) => m.launch?.agent === INBOX_CONDUCTOR_HOST && !m.launch.deleted_at && m.to?.host === INBOX_CONDUCTOR_HOST).map((m) => m.to!.session));
@@ -475,6 +481,25 @@ test("a question it asks is a card in the thread, the person's pick reaches it, 
   expect([...b.fake.files.values()].map((f) => [f.name, f.sent, Buffer.from(f.bytes!).toString()])).toEqual([["screen.png", true, "made-up picture"]]);
 });
 
+test("its thread handed to another agent: it is told to stop, once, with neither the words nor the file for that one", async () => {
+  const b = await inbox();
+  const { first, session } = await started(b);
+  const up = await receiveInboxUpload(b.store.dir, "colours.md", new Blob(["made-up"]).stream(), { at: new Date().toISOString() });
+  b.store.sendReply(first.id, {
+    idempotency_key: "handed",
+    words: "Take this over.",
+    attachments: await inboxUploadAttachments(b.store.dir, [up.upload_id], new Date().toISOString()),
+    handoff: { to: { host: "codex", session: "ses-taker" }, label: "Codex", from: { host: INBOX_CONDUCTOR_HOST, session, wakes: true, label: "Conductor (project)" } },
+  });
+  b.store.settleHandoffs(0);
+  await until("the notice", () => (b.look(), b.fake.userTexts(session).length > 1));
+  await Bun.sleep(500);
+  b.look();
+  await Bun.sleep(200);
+  expect(b.fake.userTexts(session)).toEqual(["Please look at the README.", inboxHandedAwayLine("Codex")]);
+  expect([...b.fake.files.values()].map((f) => f.name)).toEqual([]);
+});
+
 test("its thread deleted: the workspace the Inbox made for it is archived, also at the next start, and no other one", async () => {
   const b = await inbox();
   const [gone, kept] = [await start(b, "This one goes."), await start(b, "This one stays.")];
@@ -640,6 +665,60 @@ test("a file Conductor refuses holds back nothing: the words go, and the thread 
   expect(b.fake.userTexts(session)[1]).toContain("clip.xyz, which could not be passed on");
   expect(threadOf(b, first.id).map((m) => m.body)).toContainEqual(expect.stringContaining("clip.xyz could not be passed on"));
 }, 40_000);
+
+const [WAKE, QUOTED] = ["msg_01KM8000000000000000000001", "msg_01KM8000000000000000000002"];
+const FILE = "att_01KM8000000000000000000003";
+/** A Conductor agent beside a linked computer ("studio") that handed on WAKE with notes.md under its words. */
+async function besideLinked(handedBy = ["studio"]) {
+  const state = { away: false, asked: [] as string[] };
+  const linkedFiles: LinkedFiles = {
+    fetch: async ({ message_id }) => {
+      state.asked.push(message_id);
+      if (state.away) throw new Error("away");
+      return new Response("# Colours\n", { headers: { [FETCHED_FILE_NAME_HEADER]: fetchedNameHeader("notes.md"), [FETCHED_FILE_SHA_HEADER]: createHash("sha256").update("# Colours\n").digest("hex") } });
+    },
+    isLinked: (computer) => computer === "studio",
+    handedBy: (id) => (id === WAKE ? handedBy : []),
+  };
+  const b = await inbox({ linkedFiles });
+  const first = await start(b, "Start.");
+  await until("its reply", () => (b.look(), threadOf(b, first.id).some((m) => m.body === "Done: Start.")));
+  const session = b.store.message(first.id)!.launch!.session_ref!;
+  const words = `Use these.\n\n${FAR_READ_WORDS.on("Studio")}${FAR_READ_WORDS.files("Studio")}\nAttached: notes.md (${inboxAgentFetchCommand(WAKE, FILE)})`;
+  const deliver = (text = words) => b.launch.deliver(INBOX_CONDUCTOR_HOST, session, text, WAKE);
+  const got = () => until("its words", () => b.fake.userTexts(session)[1]);
+  return { b, first, session, state, words, deliver, got };
+}
+
+test("a linked computer's wake brings its file as an attachment, with no command; one of another message that its words quote is not fetched", async () => {
+  const t = await besideLinked();
+  const quoted = `Compare ${inboxAgentFetchCommand(QUOTED, FILE)}`;
+  expect(await t.deliver(`${quoted}\n\n${t.words}`)).toBe("delivered");
+  expect(await t.got()).toBe(`${quoted}\n\nUse these.`);
+  expect([...t.b.fake.files.values()].map((f) => [f.name, f.sent, new TextDecoder().decode(f.bytes!)])).toEqual([["notes.md", true, "# Colours\n"]]);
+  expect(t.state.asked).toEqual([WAKE]);
+}, 30_000);
+
+test("a linked computer that is away: the words go and say that the file did not come; sent again after a lost answer they are the same, though it is back", async () => {
+  const t = await besideLinked();
+  t.state.away = true;
+  t.b.fake.lose("POST", /\/messages$/, 5);
+  expect(await t.deliver()).toHaveProperty("failed");
+  t.state.away = false;
+  expect(await t.deliver()).toBe("delivered");
+  expect(await t.got()).toBe("Use these.\n\n(They also sent notes.md, which could not be passed on to you. Say so if you need it.)");
+  await Bun.sleep(200);
+  expect(t.b.fake.userTexts(t.session)).toHaveLength(2);
+  expect(threadOf(t.b, t.first.id).map((m) => m.body)).toContainEqual(expect.stringContaining("notes.md could not be passed on"));
+}, 30_000);
+
+test.each([["an unknown thread", [], WAKE], ["a computer that is not linked", ["elsewhere"], WAKE], ["a linked wake that list another message's file", ["studio"], QUOTED]])("words of %s fetch nothing from a linked computer", async (_of, handedBy, message) => {
+  const t = await besideLinked(handedBy);
+  const words = t.words.replace(WAKE, message);
+  expect(await t.deliver(words)).toBe("delivered");
+  expect(await t.got()).toBe(words);
+  expect(t.state.asked).toEqual([]);
+}, 30_000);
 
 test("a file the upload itself refuses holds back nothing either", async () => {
   const real = fakeConductor();

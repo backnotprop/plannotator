@@ -27,7 +27,7 @@ import { inboxApi } from '../api';
 import { AskSparkle } from '../ask/AskChatMenu';
 import type { AskCorner } from '../ask/useInboxAsk';
 import { SIDE_CORNER, SIDE_CORNER_HIT, SIDE_CORNER_R } from '../ask/scoop';
-import type { InboxToastModel } from '../components/Toast';
+import type { InboxToastModel, ToastShown } from '../components/Toast';
 import { Icon } from '../icons';
 import { keepsReplyDraft } from '../machineDrafts';
 import { FloaterBox } from './FloaterBox';
@@ -50,7 +50,7 @@ export interface ReplyFloatersOptions {
   openThread: (threadId: string) => void;
   openDrafts: () => void;
   refreshDrafts: () => void | Promise<void>;
-  toast: (toast: Omit<InboxToastModel, 'id'>) => void;
+  toast: (toast: Omit<InboxToastModel, 'id'>) => ToastShown;
   dismissToast: () => void;
 }
 
@@ -325,7 +325,7 @@ export function useReplyFloaters(options: ReplyFloatersOptions): { layer: ReactN
               floatThread(row.thread_id);
               return refresh.current();
             })
-            .catch(() => (toast({ icon: 'warn', lead: 'The reply could not be restored.', wrap: true }), false));
+            .catch(() => toast({ icon: 'warn', lead: 'The reply could not be restored.', wrap: true }));
         },
       });
       focusLauncher();

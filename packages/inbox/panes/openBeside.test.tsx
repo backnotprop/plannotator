@@ -102,7 +102,7 @@ function draw(switchOn: boolean, start: string | null = 'thr_a', sidebarOpen = t
         <div className="ib-main" ref={(el) => measured(el, () => window.innerWidth)}>
           <div className="ib-listcol" ref={(el) => measured(el, () => LIST_MIN_WIDTH)} />
         </div>
-        <BesideContext.Provider value={besideOf(panes, thread, hold.holdIfTight, { toast: (toast) => void out.toasts.push(toast), dismiss: (undo) => void (out.toasts.at(-1)?.onUndo === undo && (out.dismissed += 1)), rowOf: (id) => (ROWS.includes(id) ? rowOf(id) : null) })}>
+        <BesideContext.Provider value={besideOf(panes, thread, hold.holdIfTight, { toast: (toast) => out.toasts.push(toast), dismiss: (id) => void (id === out.toasts.length && (out.dismissed += 1)), rowOf: (id) => (ROWS.includes(id) ? rowOf(id) : null) })}>
           <ThreadRowMenu className="ib-lbody" rowOf={(id) => (ROWS.includes(id) ? rowOf(id) : null)} canMarkRead={true} held={thread !== null} onAction={() => {}} onTarget={() => {}}>
             {ROWS.map((id) => (
               <div key={id} className="ib-rw" data-row={id}>

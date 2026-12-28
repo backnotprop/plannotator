@@ -113,7 +113,7 @@ import {
   projectWithAgent,
   type MachineLaunchProject,
 } from './model';
-import { takeHeldKeys } from '../keyHold'; import { newUuid } from '../uuid';
+import { takeHeldKeys } from '../keyHold'; import { useToastFloor } from '../toastFloor'; import { newUuid } from '../uuid';
 import { handoffKeys, pullHandoffAskLine, pullHandoffMessage, pullHandoffThreadName, pullLaunchAsk } from '../pulls/model';
 import { forgetUnsentReview, keepUnsentReview, localReviewAsk, localReviewMessage,localReviewName, reviewBoxPullAsk, walkthroughMessage, reviewDefaultTo, reviewLinkListed, reviewLinkStack, reviewPickInReview, reviewToWithChanges, reviewWorkHere, unsentReview, type ReviewBoxPull, type ReviewKind, type ReviewSummary } from './reviewBox';
 import { ReviewRows } from './ReviewRows';
@@ -146,7 +146,7 @@ export function ComposeDialog(props: ComposeDialogProps) {
   const textRef = useRef<HTMLTextAreaElement>(null);
   const toRef = useRef<HTMLButtonElement>(null);
   const toRowRef = useRef<HTMLDivElement>(null);
-  const footRef = useRef<HTMLDivElement>(null);
+  const footRef = useRef<HTMLDivElement>(null); useToastFloor(footRef);
   const opening = useRef(composeOpening(request)).current;
   const uid = useId().replace(/[^A-Za-z0-9_-]/g, '');
   const titleId = `ib-cp-title-${uid}`;

@@ -23,7 +23,7 @@ import { newUuid } from '@plannotator/ui/utils/uuid';
 import { batchToastWhy, didNotChange } from './projectMenu';
 import type { RowWrites } from './data/actions/rows';
 import { errorToast } from './toastError';
-import type { InboxToastModel } from './components/Toast';
+import type { InboxToastModel, ToastShown } from './components/Toast';
 import type { BulkAction } from './rowPicks';
 import type { CombinesTracker } from './components/useCombines';
 import { hideThreadsWithUndo } from './pulls/hiddenPulls';
@@ -42,7 +42,7 @@ export interface BulkHost {
   listCovered: () => boolean;
   armSlide: () => void;
   afterWrite: (written?: readonly string[]) => Promise<unknown>;
-  showToast: (toast: Omit<InboxToastModel, 'id'>) => void;
+  showToast: (toast: Omit<InboxToastModel, 'id'>) => ToastShown;
   say: (text: string) => void;
   warnSetAside: (count: SetAsideCount, bulk: boolean) => Promise<boolean>;
   restoreSnooze: (threadId: string, snooze: InboxListRow['snoozed']) => Promise<void>;
@@ -170,8 +170,7 @@ export function bulkWrites(host: BulkHost) {
       after?.(ids(undone));
       const refused = undone.find((o) => !o.ok);
       if (refused && !refused.ok) {
-        showToast(errorToast(refused.cause, 'Some threads did not move back.'));
-        return false;
+        return showToast(errorToast(refused.cause, 'Some threads did not move back.'));
       }
       say('Moved back.');
   };
