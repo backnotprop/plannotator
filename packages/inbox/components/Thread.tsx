@@ -4714,8 +4714,8 @@ export function ThreadPane({ coordinatorChat = false, showSubagents, fileHost, f
         ref={bodyRef}
         hidden={artifactsOn || questionsOnly.on}
         data-acts={groupedActs ? '' : undefined}
-        // A named session wrote here (issue #2450), or a model shows after a name: every head's name column is wider, so the rows still line up.
-        data-session-labels={thread.messages.some((m) => m.author.kind === 'agent' && (m.author.subagent || labelOf(sessionLabels, m.author.session) || authors.modelOf(m))) ? '' : undefined}
+        // Something stands after a name here (its tool, a model): every head's name column is wider, so the rows still line up.
+        data-session-labels={thread.messages.some((m) => m.author.kind === 'agent' && speakerWords(speakerOf(m)).quiet !== null) ? '' : undefined}
       >
         {/* The tick rail, pinned inside the scroller so the wheel over it scrolls the thread (computers, no file open, not in Artifacts); a new one per thread. */}
         {!fileOpen && !phone && !artifactsOn && <ThreadTickRail key={thread.thread_id} threadId={thread.thread_id} messages={thread.messages} bodyRef={bodyRef} onJump={jumpTo} launchOn={promptsOn} hidden={hiddenEarlier} />}
@@ -4829,13 +4829,11 @@ export function ThreadPane({ coordinatorChat = false, showSubagents, fileHost, f
           if (hiddenNow.has(message.id) || waits === 'undrawn') return before;
           for (const move of threadMoves.byMessage.get(message.id) ?? []) before.push(moveLine(move, message));
           const isAgent = message.author.kind === 'agent';
-          // A named session's message keeps its agent's name and adds the session's after it, quieter (issue #2450,
-          // owner's decision 2026-11-04): "Claude Code · Fix login redirect", the whole label on hover and to a
-          // screen reader. The session's poll names it; an unnamed one reads as it always did. Display only: no
+          // A named session's message leads with that name, its tool after it, quieter (speaker.ts): "plannotator-ops ·
+          // Claude Code", the whole of it on hover and to a screen reader. The session's poll names it. Display only: no
           // tool takes a label, but Claude Code's comes from the transcript, which the session's own model can
-          // append to, so it never proves who wrote (the agent's name and mark stay, and the server refuses "You").
-          // In a thread with two or more sessions each is named as the "to" list names it ("Claude Code 2", or its own
-          // name with its agent in the mark, the tooltip and a screen reader's words), its model after it (speaker.ts).
+          // append to, so it never proves who wrote (its tool and mark stay, and the server refuses "You").
+          // In a thread with two or more sessions each is named as the "to" list names it ("Claude Code 2").
           const speaker = speakerOf(message); // one rule with the questions view: thread/speaker.ts
           const [{ kind, named, name }, { quiet: authorLabel, tip: nameTip, said: nameSaid }] = [speaker, speakerWords(speaker)];
           // The day too when it is not today, and the whole moment on hover.

@@ -2,11 +2,11 @@
 import { authorWithLabel } from '../sessionLabels';
 
 /**
- * A named session's message author (issue #2450): the agent's name as ever, then " · " and the session's label in
- * the secondary colour, a little smaller and never bold, whole: the column cuts it with its one "…" (a middle cut as
- * well drew "wh……"); the agent's name is never cut first. A span, so it can be a Tip's trigger. `open`: the open head's
+ * A message's author with something after it (thread/speaker.ts): the name, then " · " and its tool (`label`) in the
+ * secondary colour, a little smaller and never bold. Both whole: the column cuts them with its one "…" (a middle cut as
+ * well drew "wh……"), the tool before the name. A span, so it can be a Tip's trigger. `open`: the open head's
  * name (`ib-who`). `hidden`: the fold button's label says it; otherwise (a one-message thread) a screen reader hears
- * the whole label, never the cut one. `onFold`: an open head with a fold button under it. The name takes the pointer
+ * the whole name, never the cut one. `onFold`: an open head with a fold button under it. The name takes the pointer
  * there (inbox.css), as the time does, so its hover can show the whole label, and a click on it still folds.
  */
 export function labelledAuthorName({ agent, label, open = false, hidden, onFold }: { agent: string; label: string; open?: boolean; hidden?: true; onFold?: () => void }) {
