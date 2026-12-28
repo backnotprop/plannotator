@@ -689,13 +689,12 @@ for (const phone of [
       const toast = page.locator('[data-inbox-toast]');
       await expect(toast).toBeVisible();
       await expect(toast.getByRole('button', { name: 'Undo' })).toBeVisible();
-      // A phone's short form: "Read", no Reply (the foot has it), no Z hint; Undo and the ×.
+      // A phone's short form: "Read", no Reply (the foot has it), no Z hint; Undo, and no × (one line is swiped away).
       await expect(toast.locator('[data-toast-lead]')).toHaveText('Read');
-      await expect(toast.getByRole('button')).toHaveCount(2);
-      await expect(toast.getByRole('button', { name: 'Dismiss' })).toBeVisible();
+      await expect(toast.getByRole('button')).toHaveCount(1);
       await expect(toast.locator('kbd')).toHaveCount(0);
       await shot(page, '14-toast');
-      const [toastBox, footBox, undoTarget, closeTarget] = await Promise.all([
+      const [toastBox, footBox, undoTarget] = await Promise.all([
         toast.boundingBox(),
         pane.locator('.ib-pfoot').boundingBox(),
         // Undo's hit area: the button grown by its ::after box.
@@ -704,14 +703,8 @@ for (const phone of [
           const after = getComputedStyle(el, '::after');
           return Math.min(box.height - parseFloat(after.top) - parseFloat(after.bottom), box.width - parseFloat(after.left) - parseFloat(after.right));
         }),
-        toast.locator('[data-toast-dismiss]').evaluate((el) => {
-          const box = el.getBoundingClientRect();
-          const after = getComputedStyle(el, '::after');
-          return Math.min(box.height - parseFloat(after.top) - parseFloat(after.bottom), box.width - parseFloat(after.left) - parseFloat(after.right));
-        }),
       ]);
       expect(undoTarget).toBeGreaterThanOrEqual(44);
-      expect(closeTarget).toBeGreaterThanOrEqual(44);
       expect(toastBox!.y + toastBox!.height).toBeLessThanOrEqual(footBox!.y);
       // Read, with no bar in the thread; Undo puts it back.
       await expect.poll(isRead).toBe(true);
