@@ -924,6 +924,28 @@ describe("coordinator asks", () => {
     expect(await call({ verb: "ask", key: "mac", answer: "msg_told" })).toMatchObject({ status: 422, json: { field: "answer" } });
   });
 
+  test("completing a goal with threads asks once for the message that told the person, unless the call names it or says there is none", async () => {
+    const { call } = setup({ chat: thread("msg_chat", "Chat", [THREADS.msg_chat!.messages[0]!, msg("msg_chat", "msg_told", 2, "It installs.", 1)]) });
+    const fix = (key: string) => `coordinator ask ${key} --answer <message>`;
+    const finish = async (key: string, more: Record<string, unknown> = {}, threads: string[] = ["msg_led"]) => {
+      await call({ ...create, key, threads });
+      return (await call({ verb: "ask", key, state: "complete", result: "It installs.", ...more }))!.json.text as string;
+    };
+    expect(await finish("untold")).toContain(fix("untold"));
+    // Said once: completing it again says nothing, and reopened it is asked for again.
+    expect(await finish("untold")).toContain(fix("untold"));
+    expect((await call({ verb: "ask", key: "untold", state: "complete", result: "It installs on a new Mac." }))!.json.text).not.toContain("--answer");
+    // Logged complete in one call, it became complete there too.
+    expect((await call({ ...create, key: "at-once", state: "complete", result: "It installs.", threads: ["msg_led"] }))!.json.text).toContain(fix("at-once"));
+    expect(await finish("told", { answer: "msg_told" })).not.toContain("--answer");
+    expect(await finish("nothing", { answer: "" })).not.toContain("--answer");
+    expect(await finish("alone", {}, [])).not.toContain("--answer");
+    // With no result either, both are asked for, the result first.
+    const both = await finish("both", { result: undefined });
+    expect(both.indexOf("ask both --state complete --result")).toBeGreaterThan(0);
+    expect(both.indexOf(fix("both"))).toBeGreaterThan(both.indexOf("ask both --state complete --result"));
+  });
+
   test("--show names a goal's pictures in order, at any state, and a bad one changes nothing", async () => {
     const files = [1, 2, 3].map(i => ({ id: "att_" + String(i).padStart(26, "0"), kind: i === 3 ? "video" : "image", name: `shot-${i}.png` }));
     const { call, dir, id } = setup({ chat: thread("msg_chat", "Chat", [
