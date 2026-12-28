@@ -109,7 +109,8 @@ export const ToastHost = memo(function ToastHost({ toasts, root, phone, covered 
     };
   }, [layer, id, label, root, phone, dialog]);
 
-  if (!layer) return null;
+  // React listens for every event on what a portal draws into (143 listeners): none until a toast shows.
+  if (!layer || (!shown.now && !shown.old)) return null;
   const one = (v: ToastView, going?: 'out' | 'replaced') => (
     <InboxToast key={v.toast.id} toast={v.toast} phone={phone} busy={going ? false : busy} noKeys={dialog !== null} leaving={going} onDismiss={() => toasts.dismiss(v.toast.id)} onUndo={() => toasts.undo(v.toast.id)} onHold={toasts.hold} />
   );
