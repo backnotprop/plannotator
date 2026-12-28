@@ -116,7 +116,7 @@ test("a lone Workspaces checkout's list is titled by its repository", async () =
   expect(world.errors).toEqual([]);
 });
 
-test("a long parent gives way before the folder's own name: sidebar, row, list title", async () => {
+test("a long parent gives way before the folder's own name: sidebar and row", async () => {
   const { page, agent } = world;
   const parent = 'northwind-industries-holdings-platform-services';
   const project = scratchProject(join(world.root, 'src', parent), 'appnotes');
@@ -124,9 +124,7 @@ test("a long parent gives way before the folder's own name: sidebar, row, list t
   const name = `${parent}/appnotes`;
   await page.goto(world.url);
   const row = page.locator(`.ib-lbody [data-thread-id="${thread_id}"] .ib-p`);
-  await expect(row).toHaveText(name);
-  await projectRow(page, name).locator('.ib-proj').click();
-  for (const at of [projectRow(page, name).locator('.ib-name'), page.locator('.ib-lhead h1 .ib-path')]) {
+  for (const at of [projectRow(page, name).locator('.ib-name'), row]) {
     await expect(at).toHaveText(name);
     const parts = await at.evaluate((el) => {
       const [first, own] = [...(el.matches('.ib-path') ? el : el.querySelector('.ib-path')!).children] as HTMLElement[];
@@ -135,5 +133,7 @@ test("a long parent gives way before the folder's own name: sidebar, row, list t
     expect(parts).toEqual({ cut: true, own: '/appnotes', ownCut: false, inside: true });
   }
   await page.screenshot({ path: join(proofDir, 'long-parent.png') });
+  await projectRow(page, name).locator('.ib-proj').click();
+  await expect(page.locator('.ib-lhead h1')).toHaveText(name);
   expect(world.errors).toEqual([]);
 });

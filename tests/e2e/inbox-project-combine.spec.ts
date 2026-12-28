@@ -520,12 +520,12 @@ test('Tidy offers the clones: only what is ticked is combined, one Undo for all 
   await billing.locator('input').uncheck();
   await page.locator('[data-tidy-go]').click();
   await expect(toast(page)).toContainText('Combined into ledger-api');
-  await expect.poll(async () => (await sidebarNames(page)).filter((name) => name.startsWith('ledger-api'))).toHaveLength(1);
+  await expect.poll(async () => (await sidebarNames(page)).filter((name) => name.endsWith('ledger-api'))).toHaveLength(1);
   expect((await sidebarNames(page)).filter((name) => name.endsWith('billing-svc'))).toHaveLength(2);
   expect(await offered()).toBe(2);
   // Undo says no to that pair: it stands apart again and is not offered.
   await toast(page).getByRole('button', { name: 'Undo' }).click();
-  await expect.poll(async () => (await sidebarNames(page)).filter((name) => name.startsWith('ledger-api'))).toHaveLength(2);
+  await expect.poll(async () => (await sidebarNames(page)).filter((name) => name.endsWith('ledger-api'))).toHaveLength(2);
   await expect.poll(offered).toBe(2);
 
   // Both ticked: one toast, one Undo for both.
