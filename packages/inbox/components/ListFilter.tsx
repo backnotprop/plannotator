@@ -33,6 +33,7 @@ import { memo, useCallback, useEffect, useMemo, useRef, useState, type RefObject
 import { flushSync } from 'react-dom';
 import { Menu } from '@base-ui/react/menu';
 import { Popover } from '@base-ui/react/popover';
+import { compareProjectNames } from '@plannotator/core/inbox-project-labels';
 import { INBOX_RECENT_ACTIVITY_HOURS, type InboxListRow } from '@plannotator/core/inbox-types';
 import { HostMark, Icon } from '../icons';
 import { Tip } from './Tip';
@@ -225,7 +226,7 @@ export const ListFilterButton = memo(function ListFilterButton({ source, phone }
     const seen = new Map<string, string>();
     for (const row of rows) if (!seen.has(row.project.id)) seen.set(row.project.id, names.get(row.project.id) ?? row.project.name);
     for (const id of source.filter.projects) if (!seen.has(id)) seen.set(id, names.get(id) ?? 'Project');
-    return [...seen].map(([id, name]) => ({ id, name })).sort((a, b) => a.name.localeCompare(b.name, undefined, { sensitivity: 'base', numeric: true }));
+    return [...seen].map(([id, name]) => ({ id, name })).sort((a, b) => compareProjectNames(a.name, b.name));
   }, [rows, names, source.filter.projects]);
   const agents = useMemo(() => {
     const seen = new Map<string, string | null>();

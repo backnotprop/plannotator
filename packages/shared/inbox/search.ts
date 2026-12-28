@@ -600,7 +600,7 @@ export class InboxSearchIndex {
   private noteLine(line: InboxLine): void {
     switch (line.kind) {
       case "project":
-        // A new project can change the others' names too ("api" becomes "api · work"): every label is read again.
+        // A new project can change the others' names too ("api" becomes "work/api"): every label is read again.
         for (const project of this.store.allProjects()) this.dirtyProjects.add(project.id);
         break;
       case "message":

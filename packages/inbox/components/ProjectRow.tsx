@@ -8,6 +8,7 @@ import { Icon } from '../icons';
 import { projectNameMatches } from '../projectCombine';
 import type { LabeledProject } from '../projectLabels';
 import type { ProjectAction } from '../projectMenu';
+import { ProjectName } from './ProjectName';
 import { ProjectTipText, Tip } from './Tip';
 import { ProjectMark, showsProjects, useRowMarks } from '../letterMarks';
 import { hasSetPicture, projectPictureUrl, useKnownProjects, type ProjectIconPick } from '../projectPictures';
@@ -208,7 +209,7 @@ export function ProjectRow(props: ProjectRowProps) {
           data-refreshing={props.refreshSpin != null ? '' : undefined}
         >
           {projectMarks && <ProjectMark projectId={project.id} name={project.name} size={marks.style === 'avatar' ? 20 : 16} solid={marks.style === 'avatar'} className="ib-lm-side" moving />}
-          <span className="ib-name" dir="auto">{project.name}</span>
+          <span className="ib-name" dir="auto"><ProjectName name={project.name} /></span>
           {/* On the list it shows, the row refreshes it (click Inbox to refresh): ↻ on hover, one turn on a click. */}
           {(props.refreshes || props.refreshSpin != null) && (
             <Icon key={props.refreshSpin ?? 'rest'} name="refresh" size={14} className="ib-ic-refresh" />

@@ -21,8 +21,8 @@ const AGENT = { kind: 'agent' as const, host: 'claude-code', session: 'ses_a', n
 const PROJECTS = [
   { id: 'prj_repo', root: '/Users/me/plannotator/plannotator', name: 'plannotator · plannotator' },
   // Stored, no row in the list: the clash the server's name carries.
-  { id: 'prj_old_wt', root: '/Users/me/old/plannotator', name: 'plannotator · old' },
-  { id: 'prj_api_w', root: '/work/api', name: 'api · work' },
+  { id: 'prj_old_wt', root: '/Users/me/old/plannotator', name: 'old/plannotator' },
+  { id: 'prj_api_w', root: '/work/api', name: 'work/api' },
   { id: 'prj_api_h', root: '/personal/api', name: 'api · personal' },
 ];
 
@@ -108,7 +108,7 @@ test.skipIf(!hasDom)('a row reads its folder name unless another listed project 
     // The only clash is with a project that has no row: the folder name alone.
     expect(projectOf(el, 'msg_repo')).toBe('plannotator');
     // "api" twice in the list (one row in the folded Quiet): each adds its parent.
-    expect(projectOf(el, 'msg_w')).toBe('api · work');
+    expect(projectOf(el, 'msg_w')).toBe('work/api');
     act(() => root?.unmount());
     host?.remove();
   }
@@ -124,7 +124,7 @@ test.skipIf(!hasDom)('a row already drawn adds its parent once a row from anothe
     // The same row data (a fresh object, as each list read brings), and the old worktree's thread arriving.
     draw(shape, [{ id: 'waiting', label: 'Waiting on you', threads: [{ ...repo }, row('msg_wt', PROJECTS[1]!)] }]);
     expect(projectOf(el, 'msg_repo')).toBe('plannotator');
-    expect(projectOf(el, 'msg_wt')).toBe('plannotator · old');
+    expect(projectOf(el, 'msg_wt')).toBe('old/plannotator');
     act(() => root?.unmount());
     host?.remove();
   }

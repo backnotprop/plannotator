@@ -11,6 +11,7 @@ import { formatCount, shortTime } from '../format';
 import { placeOf } from '../agents/places';
 import { AgentMark, type AgentMarkPicks } from '../agents/AgentMark';
 import { ActionBadge, QuestionMark, rowMarks, type RowMarks, type WaitStep } from '../components/RowBadge';
+import { ProjectName } from '../components/ProjectName';
 import type { AgentRow, ViewAgent } from './model';
 
 /** "Waiting on you", "Working", "Idle", "Ended 4:10 PM"; nothing for a state the list cannot know or say. */
@@ -81,7 +82,7 @@ function AgentHeadView({ agentKey, agent, project, machine, picks, open, last, m
           <span className="ib-agh-m">
             {project && (
               <span className="ib-agh-p" dir="auto">
-                {project}
+                <ProjectName name={project} />
               </span>
             )}
             {machine && (

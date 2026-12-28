@@ -213,6 +213,7 @@ import { firstThreadWindow } from "./inbox-thread-window";
 import { inboxTimerStats, nameTimedRoute, perfPhase, retainPerfPhases, syncSection, watchLoopStalls, withServerTiming } from "./inbox-perf";
 import { InboxError, inboxDir } from "@plannotator/shared/inbox/schema";
 import { compareRanked } from "@plannotator/core/inbox-priority";
+import { compareProjectNames } from "@plannotator/core/inbox-project-labels";
 import { saveUpdateSwitches, updateSwitchesState } from "./inbox-update-switches";
 import { inboxPromptsModel, parseInboxPromptsChange, saveInboxPromptsChange } from "./inbox-prompts";
 import { createInboxDontAsk } from "./inbox-dont-ask";
@@ -3745,7 +3746,7 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
       serverSession,
       cursor: store.cursor(),
       project: projectFilter,
-      projects: [...counts.values()].sort((a, b) => a.name.localeCompare(b.name) || a.id.localeCompare(b.id)),
+      projects: [...counts.values()].sort((a, b) => compareProjectNames(a.name, b.name) || a.id.localeCompare(b.id)),
       total: scoped.length,
       offset,
       limit,

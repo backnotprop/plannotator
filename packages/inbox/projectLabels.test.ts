@@ -5,12 +5,13 @@
  * (an old worktree) must not lengthen the name here.
  */
 import { expect, test } from 'bun:test';
+import { compareProjectNames, namesProject } from '@plannotator/core/inbox-project-labels';
 import { shortProjectNames, windowProjectNames } from './projectLabels';
 
 const REPO = { id: 'prj_repo', root: '/Users/me/plannotator/plannotator', name: 'plannotator · plannotator' };
-const WORKTREE = { id: 'prj_wt', root: '/Users/me/old/plannotator', name: 'plannotator · old' };
-const API_WORK = { id: 'prj_w', root: '/work/api', name: 'api · work' };
-const API_HOME = { id: 'prj_h', root: '/personal/api', name: 'api · personal' };
+const WORKTREE = { id: 'prj_wt', root: '/Users/me/old/plannotator', name: 'old/plannotator' };
+const API_WORK = { id: 'prj_w', root: '/work/api', name: 'work/api' };
+const API_HOME = { id: 'prj_h', root: '/personal/api', name: 'personal/api' };
 
 test('a project whose folder name no other listed project shares reads just the folder name', () => {
   const names = shortProjectNames([REPO, API_WORK]);
@@ -21,16 +22,16 @@ test('a project whose folder name no other listed project shares reads just the 
 test('two listed projects with the same folder name each add their parent, as many parents as tell them apart', () => {
   const names = shortProjectNames([REPO, WORKTREE, API_WORK, API_HOME]);
   expect(names.get(REPO.id)).toBe('plannotator');
-  expect(names.get(WORKTREE.id)).toBe('plannotator · old');
-  expect(names.get(API_WORK.id)).toBe('api · work');
-  expect(names.get(API_HOME.id)).toBe('api · personal');
+  expect(names.get(WORKTREE.id)).toBe('old/plannotator');
+  expect(names.get(API_WORK.id)).toBe('work/api');
+  expect(names.get(API_HOME.id)).toBe('personal/api');
   // Same parent too: one more level, compared as a person reads names (case, Unicode form).
   const deep = shortProjectNames([
     { id: 'a', root: '/a/src/web', name: 'web' },
     { id: 'b', root: '/b/SRC/Web', name: 'web' },
   ]);
-  expect(deep.get('a')).toBe('web · a/src');
-  expect(deep.get('b')).toBe('Web · b/SRC');
+  expect(deep.get('a')).toBe('a/src/web');
+  expect(deep.get('b')).toBe('b/SRC/Web');
 });
 
 test('a clash only with a stored project neither the sidebar nor the list draws leaves the folder name alone', () => {
@@ -53,7 +54,7 @@ test('the sidebar and the held list name together: a project in only one of them
 test("a pin's project the window does not otherwise draw is named against the drawn ones, without renaming them", () => {
   const names = windowProjectNames({ projects: [REPO, WORKTREE], sidebar: [REPO], sections: [], pins: [{ project: { id: WORKTREE.id } }] });
   expect(names.get(REPO.id)).toBe('plannotator');
-  expect(names.get(WORKTREE.id)).toBe('plannotator · old');
+  expect(names.get(WORKTREE.id)).toBe('old/plannotator');
 });
 
 test('a project at a POSIX filesystem root (`/`, no folder name) keeps the name it came with', () => {
@@ -76,12 +77,12 @@ test('three checkouts of three repositories read as their three repositories, no
 
 test('checkouts of two repositories with the same name clash and add the parent above the repository', () => {
   const names = shortProjectNames([checkout('a', 'appnotes', '/home/me/work'), checkout('b', 'appnotes', '/home/me/oss')]);
-  expect(names.get('a')).toBe('appnotes · work');
-  expect(names.get('b')).toBe('appnotes · oss');
+  expect(names.get('a')).toBe('work/appnotes');
+  expect(names.get('b')).toBe('oss/appnotes');
   // A checkout and a plain folder of the same name: the same rule, never "worktrees" in the parents.
   const mixed = shortProjectNames([checkout('a', 'api', '/work'), { id: 'p', root: '/personal/api', name: 'api' }]);
-  expect(mixed.get('a')).toBe('api · work');
-  expect(mixed.get('p')).toBe('api · personal');
+  expect(mixed.get('a')).toBe('work/api');
+  expect(mixed.get('p')).toBe('personal/api');
 });
 
 test('two checkouts of one repository are told apart by the checkout', () => {
@@ -96,10 +97,10 @@ test('a folder that is not in a worktrees folder is unchanged, a folder named wo
     { id: 'w', root: '/Users/me/worktrees', name: 'worktrees' },
     { id: 's', root: '/worktrees/main', name: 'main2' },
   ]);
-  expect(names.get('n')).toBe('main · src');
+  expect(names.get('n')).toBe('src/main');
   expect(names.get('w')).toBe('worktrees');
   // Nothing above `worktrees` to name it by: the folder's own name, as before.
-  expect(names.get('s')).toBe('main · worktrees');
+  expect(names.get('s')).toBe('worktrees/main');
 });
 
 test("a checkout in a dot-folder's worktrees (Claude Code's agent worktrees) reads as the repository above the dot-folder", () => {
@@ -125,12 +126,12 @@ test('a worktrees folder right in a home folder (or with only dot-folders up to 
 // Rename… in the project menu: the person's name for a project is drawn as it is.
 test('a renamed project reads its display_name as it is, and the others no longer clash with it', () => {
   const acme = { id: 'prj_acme', root: '/Users/me/code/acme/main', name: 'acme', display_name: 'acme' };
-  const initech = { id: 'prj_initech', root: '/Users/me/code/initech/main', name: 'main · initech' };
+  const initech = { id: 'prj_initech', root: '/Users/me/code/initech/main', name: 'initech/main' };
   const names = shortProjectNames([acme, initech]);
   expect(names.get(acme.id)).toBe('acme');
   // Before the rename the two `main` folders named their parents; now the other one is alone.
   expect(names.get(initech.id)).toBe('main');
-  expect(shortProjectNames([{ ...acme, display_name: undefined }, initech]).get(acme.id)).toBe('main · acme');
+  expect(shortProjectNames([{ ...acme, display_name: undefined }, initech]).get(acme.id)).toBe('acme/main');
   // A name that is also another project's folder name gets no parent added.
   const notes = { id: 'prj_notes', root: '/Users/me/code/notes', name: 'notes' };
   const named = shortProjectNames([{ ...initech, display_name: 'notes' }, notes]);
@@ -172,11 +173,11 @@ test("a plain folder and the checkout in its worktrees folder read as one place:
 
 test('that place beside another of the name: one parent for the place, the checkout only where the place holds two', () => {
   const names = shortProjectNames([FOLDER, MAIN, { id: 'prj_ws', root: '/Users/sam/workspaces/appnotes', name: 'appnotes' }]);
-  expect(names.get(FOLDER.id)).toBe('appnotes · projects');
-  expect(names.get(MAIN.id)).toBe('appnotes · projects · main');
-  expect(names.get('prj_ws')).toBe('appnotes · workspaces');
+  expect(names.get(FOLDER.id)).toBe('projects/appnotes');
+  expect(names.get(MAIN.id)).toBe('projects/appnotes · main');
+  expect(names.get('prj_ws')).toBe('workspaces/appnotes');
   // The checkout alone at that place: no checkout name.
-  expect(shortProjectNames([MAIN, { id: 'prj_ws', root: '/Users/sam/workspaces/appnotes', name: 'appnotes' }]).get(MAIN.id)).toBe('appnotes · projects');
+  expect(shortProjectNames([MAIN, { id: 'prj_ws', root: '/Users/sam/workspaces/appnotes', name: 'appnotes' }]).get(MAIN.id)).toBe('projects/appnotes');
 });
 
 test('each project takes its own shortest parents, and never spells out a home folder', () => {
@@ -193,8 +194,8 @@ test('each project takes its own shortest parents, and never spells out a home f
     for (const name of shortProjectNames(projects).values()) expect(name).not.toMatch(/Users|home\//i);
   }
   const three = shortProjectNames(layouts[2]!);
-  expect([three.get(FOLDER.id), three.get('x'), three.get('y')]).toEqual(['appnotes · workspaces/projects', 'appnotes · ~/projects', 'appnotes · ~']);
-  expect(shortProjectNames(layouts[6]!).get('v')).toBe('api · ~');
+  expect([three.get(FOLDER.id), three.get('x'), three.get('y')]).toEqual(['workspaces/projects/appnotes', '~/projects/appnotes', '~/appnotes']);
+  expect(shortProjectNames(layouts[6]!).get('v')).toBe('~/api');
 });
 
 test('the same folder twice (as a person reads it) is one name, not a path to the root', () => {
@@ -210,5 +211,31 @@ test("a renamed project keeps its name; the folder's checkout then reads alone",
 
 test("macOS's /Users/Shared is no one's home: its parents are spelled out", () => {
   const names = shortProjectNames([{ id: 's', root: '/Users/Shared/api', name: 'api' }, { id: 'w', root: '/work/api', name: 'api' }]);
-  expect(names.get('s')).toBe('api · Shared');
+  expect(names.get('s')).toBe('Shared/api');
+});
+
+test('two projects never read the same, one in a folder of its own name included', () => {
+  const p = (id: string, root: string) => ({ id, root, name: 'x' });
+  const layouts = [
+    // "web" alone would be both: `/web` has no parent to name.
+    [p('a', '/web'), p('b', '/web/web')],
+    [p('a', '/web'), p('b', '/web/worktrees/work'), p('c', '/web/web/worktrees/work'), p('d', '/web/web/worktrees/fix')],
+    // A checkout named as another's parent.
+    [p('a', '/x/web/web'), p('b', '/x/web/web/worktrees/work'), p('c', '/x/work/web'), p('d', '/x/work/web/worktrees/web')],
+    [p('a', '/web/web'), p('b', '/x/web/web'), p('c', '/y/x/web/web')],
+    [p('a', '/Users/sam/web'), p('b', '/Users/ann/web'), p('c', '/home/sam/web')],
+  ];
+  for (const projects of layouts) {
+    const names = [...shortProjectNames(projects).values()].map((name) => name.toLowerCase());
+    expect(new Set(names).size, names.join(', ')).toBe(projects.length);
+  }
+});
+
+test('A to Z goes by the folder, so "work/api" stands beside "api"', () => {
+  expect(['work/api', 'web', '~/api', 'api-2', 'api', 'beta'].sort(compareProjectNames)).toEqual(['api', '~/api', 'work/api', 'api-2', 'beta', 'web']);
+});
+
+test('a name saved before paths (a silenced project) still names its project, and no other', () => {
+  const said = (old: string) => ['work/api', '~/api', 'web', 'plannotator · agent-1'].filter((name) => namesProject(old, name));
+  expect(['api · work', 'API · ~', 'web · web', 'plannotator · agent-1', 'api'].map(said)).toEqual([['work/api'], ['~/api'], ['web'], ['plannotator · agent-1'], []]);
 });
