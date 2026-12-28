@@ -82,7 +82,7 @@ const RULES: Partial<Record<keyof InboxListRow, Rule>> = {
   ack: [maybe(has('label', 'at')), nothing],
   priority: part(has('at')),
   last_sent: part(has('at', 'text')),
-  last_agent: part((value) => words(object(value)!.host) && words(object(value)!.name)),
+  last_agent: part((value) => words(object(value)!.host) && words(object(value)!.name) && words(object(value)!.session)),
   pulls: part((value) => number(object(value)!.count) && has('key', 'state')(object(value)!.headline) && maybe((all) => listOf(all, (one) => object(one) !== null))(object(value)!.items)),
   ship_it: part(),
   done: part((value) => has('at')(value) && has('kind')(object(value)!.how)),
