@@ -22,7 +22,8 @@ export function LaunchChoiceButton({ choice, choices, open, onToggle, className 
       {parts ? (
         // The name gives way first: "Default (qwen2.5-coder:32b-instruc…) · build", "gpt-6.3-as… · openai · high".
         <span className="ib-cp-lchw">
-          <span>{parts.lead}</span>
+          {/* An empty span would set the row's baseline: the button then sits above its line. */}
+          {parts.lead && <span>{parts.lead}</span>}
           <span className="ib-cp-lchdn" style={{ '--n': parts.name.length } as CSSProperties}>{parts.name}</span>
           <span>{parts.tail}</span>
         </span>
