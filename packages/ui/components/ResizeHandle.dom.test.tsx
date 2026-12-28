@@ -99,6 +99,23 @@ describe.if(hasDom)('ResizeHandle collapse button', () => {
     expect(collapsed).toBe(0);
   });
 
+  test('Enter on the button right after a drag that began on it still collapses', async () => {
+    let collapsed = 0;
+    const { button } = mountHandle(() => {}, () => { collapsed += 1; });
+
+    // Released off the button, so the browser sends it no click.
+    act(() => {
+      dispatchPointer(button, 'pointerdown', { pointerId: 8, clientX: 100, clientY: 200 });
+      dispatchPointer(window, 'pointermove', { pointerId: 8, clientX: 60, clientY: 200 });
+      dispatchPointer(window, 'pointerup', { pointerId: 8, clientX: 60, clientY: 200 });
+    });
+    expect(collapsed).toBe(0);
+    await new Promise((resolve) => setTimeout(resolve, 5));
+    act(() => button.click());
+
+    expect(collapsed).toBe(1);
+  });
+
   test('keyboard click without pointerdown calls onCollapse once', () => {
     let collapsed = 0;
     const { button } = mountHandle(() => {}, () => { collapsed += 1; });
