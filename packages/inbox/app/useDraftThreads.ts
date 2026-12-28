@@ -11,9 +11,9 @@ import { goesBeside, useSeats, type ComposeBeside } from '../compose/draftThread
 import type { Route } from './route';
 import { writeRoute } from './writeRoute';
 import { DRAFTS_REFRESH_MS } from './constants';
-import { AWAY_TOAST_MS, heldToast } from '../compose/draftThreadToasts';
+import { heldToast } from '../compose/draftThreadToasts';
 import { setHeldForm } from '../compose/heldForms';
-import type { InboxToastModel } from '../components/Toast';
+import type { InboxToastModel, ToastShown } from '../components/Toast';
 
 export interface DraftThreadsInput {
   /** The switch, once the settings are read. */
@@ -28,7 +28,8 @@ export interface DraftThreadsInput {
   current: ComposeDialogProps['current'];
   setDrafts: (change: (drafts: DraftView[]) => DraftView[]) => void;
   refreshDrafts: () => Promise<unknown>;
-  showToast: (toast: Omit<InboxToastModel, 'id'>, ms: number) => void;
+  showToast: (toast: Omit<InboxToastModel, 'id'>) => ToastShown;
+  dismissToast: (id: number) => void;
   /** Close the panes that show these beside others (panes/useRoutePanes.ts); null while the window shows one pane. */
   closePanes: ((threads: readonly string[]) => void) | null;
 }
@@ -51,6 +52,8 @@ interface Asked {
   away: boolean;
   /** The drafts list held it: gone from there, another window sent or deleted it. */
   listed: boolean;
+  /** The toast that says why it is held: it goes as the form is open again, or gone. */
+  told: ToastShown;
 }
 
 const placeOf = (): HTMLElement => {
@@ -69,7 +72,7 @@ export function useDraftThreads(input: DraftThreadsInput) {
     asked: new Map<string, Asked>(),
   }));
   const ask = (id: string, request: ComposeRequest, current: ComposeDialogProps['current']): Asked => {
-    const asked = { request, current, done: false, place: placeOf(), away: false, listed: false };
+    const asked = { request, current, done: false, place: placeOf(), away: false, listed: false, told: undefined };
     held.asked.set(id, asked);
     return asked;
   };
@@ -94,12 +97,17 @@ export function useDraftThreads(input: DraftThreadsInput) {
     return true;
   };
 
+  const untell = (asked: Asked) => {
+    if (asked.told) latest.current.dismissToast(asked.told);
+    asked.told = undefined;
+  };
   /** The form has nothing left to do: it goes. */
   const drop = (id: string, asked: Asked) => {
     if (held.asked.get(id) !== asked) return;
     held.asked.delete(id);
     asked.place.remove();
     setHeldForm(id, null);
+    untell(asked);
     redraw((n) => n + 1);
   };
 
@@ -117,7 +125,8 @@ export function useDraftThreads(input: DraftThreadsInput) {
     },
     onHeld: (row, why, say) => {
       setHeldForm(id, row, why);
-      if (why && say) latest.current.showToast(heldToast(why, () => show(id)), AWAY_TOAST_MS);
+      if (!why) untell(asked);
+      else if (say) asked.told = latest.current.showToast(heldToast(why, () => show(id)));
       if (why) void latest.current.refreshDrafts();
     },
     done: () => asked.done,

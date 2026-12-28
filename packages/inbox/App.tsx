@@ -2105,10 +2105,10 @@ function Inbox() {
   // reached the tip (To opened first) leaves it for the next one.
   const { spent: launchTipSpent, tip: launchTip } = useLaunchTipClaim();
   const openCompose = (request: ComposeRequest, opener?: HTMLElement | null) => {
+    // "Draft saved" has nothing left to offer, and its Reopen would take the place of what is open now.
+    toasts.dismissWhere((toast) => toast.icon === 'check' && toast.action?.label === 'Reopen');
     if (draftThreads.open(request)) return; // Beside the list, in the thread's pane ("New threads as drafts").
     composeOpener.current = opener ?? (document.activeElement instanceof HTMLElement ? document.activeElement : null);
-    // "Draft saved" has nothing left to offer, and its Reopen would take the place of what is open now.
-    toasts.dismissWhere((toast) => toast.action?.label === 'Reopen');
     setCompose(request);
   };
   // A New message pressed while its part is on its way is done again after a reload onto a new build (newBuild.ts).
@@ -4572,7 +4572,7 @@ function Inbox() {
     const id = route.page === 'inbox' ? (route.project ?? thread?.project.id ?? null) : null;
     const folder = id ? projects.find((p) => p.id === id) : null;
     return folder ? { id: folder.id, root: folder.root, name: folder.name } : thread && route.thread ? { id: thread.project.id, root: thread.project.root, name: thread.project.name } : null;
-  })(); const draftThreads = useDraftThreads({ on: settings?.draft_threads?.on === true, phone, drafts: savedDrafts, routeRef, go, close, current: composeCurrent, setDrafts, refreshDrafts, showToast, closePanes: windowPanes.allowed ? windowPanes.closeThreads : null });
+  })(); const draftThreads = useDraftThreads({ on: settings?.draft_threads?.on === true, phone, drafts: savedDrafts, routeRef, go, close, current: composeCurrent, setDrafts, refreshDrafts, showToast, dismissToast, closePanes: windowPanes.allowed ? windowPanes.closeThreads : null });
 
   // The last step’s notifications line (choice 6): asked on the click, in the screen's "Try it".
   const tourAskKind = tourRealStep && !tourAskHidden && notifications.permission !== 'unsupported'

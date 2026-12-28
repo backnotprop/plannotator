@@ -925,3 +925,24 @@ test.skipIf(!hasDom)('too long for a draft is said in words a person can use', a
   await until(() => toast().includes('Draft not saved'), 'said', 200);
   expect(toast()).toContain('Too long to save as a draft');
 }, 60_000);
+
+test.skipIf(!hasDom)('what a toast says of a draft goes with it: "Draft saved" as a new thread opens, "Draft not saved" as its own form is back', async () => {
+  await start();
+  await newThread();
+  type('Kept for later.');
+  await escape(field());
+  await until(() => toast().includes('Draft saved'), 'said');
+  await newThread();
+  await until(() => !toast().includes('Draft saved'), 'nothing left to reopen');
+
+  draftAnswer = { status: 400, body: { error: 'Refused for a reason.', code: 'validation_error' } };
+  const id = await newThread();
+  type('Not taken.');
+  await leave();
+  await until(() => toast().includes('Draft not saved'), 'said');
+  await showDrafts();
+  draftAnswer = null;
+  await click(row(id));
+  await until(() => !!box(), 'the form again');
+  await until(() => !toast().includes('Draft not saved'), 'the form says it now');
+}, 60_000);

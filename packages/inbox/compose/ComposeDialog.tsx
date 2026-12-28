@@ -146,7 +146,7 @@ export function ComposeDialog(props: ComposeDialogProps) {
   const textRef = useRef<HTMLTextAreaElement>(null);
   const toRef = useRef<HTMLButtonElement>(null);
   const toRowRef = useRef<HTMLDivElement>(null);
-  const footRef = useRef<HTMLDivElement>(null); useToastFloor(footRef);
+  const footRef = useRef<HTMLDivElement>(null); useToastFloor(props.beside ? dialogRef : footRef); // Beside the list the whole box, as an open reply's.
   const opening = useRef(composeOpening(request)).current;
   const uid = useId().replace(/[^A-Za-z0-9_-]/g, '');
   const titleId = `ib-cp-title-${uid}`;
