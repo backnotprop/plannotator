@@ -22,7 +22,7 @@ import { inboxUrl } from '../inboxUrl';
 import { onInboxReconnected } from '../sessionAdopt';
 import { reportUnsentCompose } from '../unsent';
 import type { ComposeBeside } from './draftThreads';
-import { refusalOf, whyHeld } from './heldForms';
+import { mayHaveGone, refusalOf, whyHeld } from './heldForms';
 
 /** How long typing pauses before a New message is saved. */
 export const COMPOSE_AUTOSAVE_MS = 800;
@@ -241,14 +241,16 @@ export function useComposeAutosave(options: ComposeAutosaveOptions) {
 
   const leaves = options.leaves ?? null;
   const away = leaves?.away === true;
-  /** The last Send that did not go, or whose answer was lost: a Send with the same key is still that one. */
-  const failed = useRef<{ key: string; reason: string } | null>(null);
-  const unsent = () => (failed.current && failed.current.key === latest.current.leaves?.sendKey() ? failed.current.reason : null);
+  /** The last Send that did not go, or (`unheard`) whose answer was lost: a Send with the same key is still that one. */
+  const failed = useRef<{ key: string; reason: string; unheard: boolean } | null>(null);
+  const lastFailed = () => (failed.current && failed.current.key === latest.current.leaves?.sendKey() ? failed.current : null);
+  const unsent = () => lastFailed()?.reason ?? null;
+  const sendCause = useRef<unknown>(null);
   const sending = useRef<string | null>(null);
   useEffect(() => {
     if (leaves?.sending) sending.current = leaves.sendKey();
     else if (sending.current) {
-      failed.current = leaves?.done() ? null : { key: sending.current, reason: leaves?.error ?? 'Send again to retry.' };
+      failed.current = leaves?.done() ? null : { key: sending.current, reason: leaves?.error ?? 'Send again to retry.', unheard: mayHaveGone(sendCause.current) };
       sending.current = null;
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -298,8 +300,8 @@ export function useComposeAutosave(options: ComposeAutosaveOptions) {
     let still = true;
     // Asked once more: the list this window holds may have been read before the last save landed.
     void inboxApi.drafts().then((list) => {
-      // A Send with no answer may have taken the draft along: the form can still make that same Send.
-      if (still && unsent() === null && !list.drafts.some((draft) => draft.id === latest.current.id)) latest.current.leaves?.close();
+      // A Send with no answer may have taken the draft along: the form can still make that same Send. One that was refused did not.
+      if (still && !lastFailed()?.unheard && !list.drafts.some((draft) => draft.id === latest.current.id)) latest.current.leaves?.close();
     }, () => {});
     return () => void (still = false);
   }, [over]);
@@ -358,6 +360,8 @@ export function useComposeAutosave(options: ComposeAutosaveOptions) {
     mayHold: () => base.current !== null || (unanswered.current !== null && unanswered.current !== 'deleted'),
     /** The dialog's own save landed, or it took the other window's draft: its saves go on that one. */
     landed,
+    /** What a Send that did not go ended with. */
+    sendFailed: (cause: unknown) => void (sendCause.current = cause),
     /** Before a Send or the dialog's own save: no quiet save starts, and every one on its way is answered. */
     settle: async () => {
       stopTimer();

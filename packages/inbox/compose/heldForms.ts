@@ -53,6 +53,9 @@ export function refusalOf(cause: unknown): { again: boolean; reason: string } {
   return { again: false, reason: cause.code === 'validation_error' && cause.message.startsWith('body:') ? DRAFT_TOO_LONG : cause.message };
 }
 
+/** A Send that ended like this may have reached the Inbox all the same; otherwise the Inbox answered that it did not take it. */
+export const mayHaveGone = (cause: unknown): boolean => !(cause instanceof InboxApiError) || cause.status === 0 || cause.status >= 500 || cause.code === SERVER_SESSION_MISMATCH_CODE;
+
 /** What is still coming in: a file that uploads, or dictated words being written down. */
 export const comingIn = (uploading: boolean, dictating: boolean): string | null => (uploading ? 'A file is still uploading.' : dictating ? 'What you dictated is still being written down.' : null);
 

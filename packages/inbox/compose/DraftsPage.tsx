@@ -11,7 +11,6 @@ import { heldWhy, heldWords } from './heldForms';
 import { NO_DRAFTS_WORDS, draftChip, draftSnippet, hostLabel, subjectPreview } from './model';
 import { countUsage } from '../usageApi';
 
-export { DraftThreadRows } from '../components/DraftThreadRows';
 
 /**
  * A compose draft the person deleted (a row's delete here, or compose's Delete draft; both land in the window's

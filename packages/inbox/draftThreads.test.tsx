@@ -31,6 +31,9 @@ const { PHONE_QUERY } = (hasDom ? await import('./phone') : {}) as typeof import
 const { adoptVoiceSettings } = (hasDom ? await import('./voice') : {}) as typeof import('./voice');
 const { setThreadDragHitTestForTests } = (hasDom ? await import('./threadDrag') : {}) as typeof import('./threadDrag');
 const { goesBeside } = await import('./compose/draftThreads');
+const { openComposer } = await import('./compose/openComposer');
+const { resetThreadTabForTests } = await import('./threadTab');
+const { fetchSkillCatalog } = await import('@plannotator/ui/utils/skillCatalog');
 const { ASSISTANT_DRAFT_TO } = await import('./assistant/assistantStore');
 
 let child: ReturnType<typeof Bun.spawn> | null = null;
@@ -925,6 +928,141 @@ test.skipIf(!hasDom)('too long for a draft is said in words a person can use', a
   await leave();
   await until(() => toast().includes('Draft not saved'), 'said', 200);
   expect(toast()).toContain('Too long to save as a draft');
+}, 60_000);
+
+/** The draft that another window (a phone, say) sends: the Inbox starts the thread and the draft is gone. */
+async function sentElsewhere(id: string, session: string, body: string) {
+  const sent = await loopback('/api/inbox/messages', 'POST', JSON.stringify({ to: { host: 'claude-code', session }, body, uploads: [], draft_id: id, idempotency_key: crypto.randomUUID() }));
+  expect([sent.status, (await drafts()).length]).toEqual([200, 0]);
+}
+
+test.skipIf(!hasDom).each(['left', 'open'])('refused by the Inbox, then sent from another window: a form %s here goes, so no second Send of it is offered', async (where) => {
+  await poll('ses_refused', 'claude-code', projects[0]!);
+  await start();
+  const id = await newThread();
+  await pickTo('ses_refused');
+  type('Goes from the other window.');
+  await until(async () => (await drafts()).length === 1, 'the pause saves it');
+  sendAnswer = { status: 422, body: { error: 'That agent takes no messages.', code: 'validation_error' } };
+  await click(sendButton());
+  await until(() => (box()!.textContent ?? '').includes('That agent takes no messages.'), 'the refusal in the box');
+  sendAnswer = null;
+  if (where === 'left') {
+    await leave();
+    await showDrafts();
+    await until(() => row(id)?.textContent?.includes('That agent takes no messages.') === true, 'its row');
+  }
+  await sentElsewhere(id, 'ses_refused', 'Goes from the other window.');
+  await until(() => row(id) === null && pane() === null, 'nothing of it left here', 400);
+}, 60_000);
+
+test.skipIf(!hasDom)('a Send whose answer is lost took its draft along: its row stays, and sent again it is that same message', async () => {
+  await poll('ses_unheard', 'claude-code', projects[0]!);
+  await start();
+  const id = await newThread();
+  await pickTo('ses_unheard');
+  type('Taken along with its draft');
+  await until(async () => (await drafts()).length === 1, 'the pause saves it');
+  let lost = 0;
+  hook = async (path, method, body) => {
+    if (method !== 'POST' || path !== '/api/inbox/messages' || lost > 0) return null;
+    lost += 1;
+    await loopback(path, method, body);
+    throw new TypeError('Failed to fetch');
+  };
+  posted = [];
+  await click(sendButton());
+  await until(() => (box()!.textContent ?? '').includes('Send again to retry.'), 'no answer');
+  await leave();
+  await showDrafts();
+  // Longer than the drafts list takes to be read again.
+  await wait(11_000);
+  expect(row(id)?.textContent).toContain('The message was not sent.');
+  await click(row(id));
+  await until(() => !!box(), 'the form again');
+  await click(sendButton());
+  await until(() => (openRoute() ?? '').startsWith('msg_') && openRoute() !== seeded!.waiting, 'the thread');
+  expect(new Set(sends().map((sent) => sent.body.idempotency_key)).size).toBe(1);
+  expect(await threadsNamed('Taken along with its draft')).toBe(1);
+}, 60_000);
+
+test.skipIf(!hasDom)('Back to where a new thread was written shows the thread it became, also when its Send landed after the person left', async () => {
+  await poll('ses_back', 'claude-code', projects[0]!);
+  await start();
+  const id = await newThread();
+  await pickTo('ses_back');
+  type('Look back at this one.');
+  let land = () => {};
+  sendHeld = new Promise((done) => (land = done));
+  await click(sendButton());
+  await leave();
+  land();
+  await until(() => (document.body.textContent ?? '').includes('Sent to'), 'said as sent');
+  act(() => void (window.location.hash = `#thread=${id}`));
+  await until(() => (openRoute() ?? '').startsWith('msg_') && openRoute() !== seeded!.waiting, 'the started thread in its place');
+  await until(() => (host!.querySelector('section.ib-pane')?.textContent ?? '').includes('Look back at this one.'), 'its message');
+  expect(pane()).toBeNull();
+}, 60_000);
+
+test.skipIf(!hasDom)("in a thread's own tab New message is the dialog with its words, and no other tab opens", async () => {
+  await clearDrafts();
+  await setSwitch(true);
+  const go = (url: string) => (window as unknown as { happyDOM: { setURL: (url: string) => void } }).happyDOM.setURL(url);
+  const at = window.location.href;
+  const open = window.open;
+  const opened: string[] = [];
+  window.open = ((url: string) => (opened.push(url), { focus() {}, location: { href: '' } })) as unknown as typeof window.open;
+  go(`http://localhost:4321/?thread-tab=${seeded!.waiting}#thread=${seeded!.waiting}`);
+  resetThreadTabForTests();
+  try {
+    await renderApp(`#thread=${seeded!.waiting}`);
+    act(() => openComposer({ body: 'Animate the harbor icon' }));
+    await until(() => dialog()?.querySelector('[data-compose-text] textarea') != null, 'the dialog in this tab');
+    expect(dialog()!.querySelector<HTMLTextAreaElement>('[data-compose-text] textarea')!.value).toBe('Animate the harbor icon');
+    expect(opened).toEqual([]);
+    expect(openRoute()).toBe(seeded!.waiting);
+  } finally {
+    window.open = open;
+    go(at);
+    resetThreadTabForTests();
+  }
+}, 60_000);
+
+test.skipIf(!hasDom)("a thread keeps its project's skills while a new thread's form is held, and that form's Send never takes them", async () => {
+  await poll('ses_skills', 'claude-code', projects[0]!);
+  await start();
+  let save: Promise<void> | null = null;
+  hook = async (path, method, body) => {
+    if (path.includes('/skills?thread=')) return answers(200, { skills: [], project_skills: [{ name: 'harbor-deploy', root: 'universal', dir: '/work/harbor/.agents/skills/harbor-deploy' }] });
+    if (path.split('?')[0] === '/api/inbox/skills') return answers(200, { skills: [] });
+    if (!save || method !== 'POST' || !/\/drafts\/drf_[^/]+$/.test(path)) return null;
+    await save;
+    return loopback(path, method, body).then((answer) => answers(answer.status, JSON.parse(answer.text)));
+  };
+  const skills = async () => (await fetchSkillCatalog()).map((skill) => skill.name);
+  // Sent while a save of it is still on its way, and left at once: the thread opened over it lends it no skill.
+  await newThread();
+  await pickTo('ses_skills');
+  let saved = () => {};
+  save = new Promise((done) => (saved = done));
+  type('Run $harbor-deploy there');
+  await wait(1000);
+  posted = [];
+  await click(sendButton());
+  await leave();
+  await until(async () => (await skills()).includes('harbor-deploy'), "the thread's own project skills");
+  saved();
+  save = null;
+  await until(() => sends().length === 1, 'sent');
+  expect(sends()[0]!.body.body).toBe('Run $harbor-deploy there');
+
+  draftAnswer = { status: 400, body: { error: 'Refused for a reason.', code: 'validation_error' } };
+  await newThread();
+  type('Held here.');
+  await until(async () => !(await skills()).includes('harbor-deploy'), 'no thread open, no project skills');
+  await leave();
+  await until(() => toast().includes('Draft not saved'), 'held');
+  await until(async () => (await skills()).includes('harbor-deploy'), 'its project skills beside the held form');
 }, 60_000);
 
 // ── threads dragged from the list into the words ──

@@ -733,9 +733,6 @@ export function ComposeDialog(props: ComposeDialogProps) {
     if (given && 'error' in given) return void (setError(given.error), startNameField(dialogRef.current)?.focus());
     setBusy('send');
     try {
-      // A save on its way lands first: the Send takes the draft the Inbox holds (none once deleted), and none lands after.
-      await autosave.settle();
-      const draft = autosave.mayHold() ? { id: draftId.current } : null;
       // The skills the words reference go with the message as one block at its end, as New message's do (skills.ts).
       const shipped = shipIt.split(viaAssistant ? body : mentions.words(body), !viaAssistant), words = !box
         ? shipped.words
@@ -748,6 +745,9 @@ export function ComposeDialog(props: ComposeDialogProps) {
       if (boxPull && sendProject) await inboxApi.pullOwnerCheck(pulls!.keys, sendProject);
       // The person's own words, never the mentioned threads' titles: a skill is what the person named.
       const skills = transport ? null : await inboxSkillsBlock([box ? words : shipIt.split(said, !viaAssistant).words], INBOX_MESSAGE_SKILL_AUDIENCE);
+      // A save on its way lands first (after the skills are read, as another thread may open meanwhile): the Send takes the draft the Inbox holds (none once deleted), and none lands after.
+      await autosave.settle();
+      const draft = autosave.mayHold() ? { id: draftId.current } : null;
       // To the Inbox assistant: these words, files and key go to it, which places them; the server drops the draft once it holds them.
       if (viaAssistant) return void (await assistantSend({ body: skills ? withSkillsBlock(words, skills) : words, uploads: uploadIds, idempotency_key: sendKey.current, ...(draft ? { draft_id: draft.id } : {}), ...(current?.id ? { project_id: current.id } : {}) }), props.onClose());
       const machine = start ? start.machine : targetOn;
@@ -808,6 +808,7 @@ export function ComposeDialog(props: ComposeDialogProps) {
       const sent: ComposeSent = { threadId: result.thread_id, session: sentTo.session, host: sentTo.host, ...(!start && target?.runtime ? { runtime: target.runtime } : {}), projectName: machine ? sentTo.projectName : (result.project?.name ?? sentTo.projectName), draftId: draft?.id ?? null, cardId: card?.id ?? null, pullKeys: pulls?.keys ?? null, pullAsk: boxPull ? reviewBoxPullAsk(box?.ask, body).kind : pulls ? pullLaunchAsk(body, pulls.ask_line) : null, ...(start ? { launched: true } : {}), ...(machine ? { machine } : {}), ...co.sent, madeCoordinator: result.coordinator ?? result.coordinator_error };
       for (const tell of [props.onSent, request.onSent, co.onSent, reviewWork.comments?.onSent]) tell?.(sent); // The review page's comments, only when they went (their own work).
     } catch (cause) {
+      autosave.sendFailed(cause);
       if (cause instanceof InboxHeldError && (start?.machine || targetOn) && props.onHeld) {
         // That machine's Inbox could not take it now (asleep, or slow): it waits in this Inbox's outbox and starts there
         // when it is back. Compose closes; the window's toast offers Cancel while it has not left.
@@ -873,7 +874,7 @@ export function ComposeDialog(props: ComposeDialogProps) {
     try {
       props.onJoined?.(await replyToHolder(holder, { sendKey: sendKey.current, words: said, sent: mentions.words(body.trim(), { machine: machineOf(holder.threadId) }), uploads: uploadIds, draftId: draft?.id ?? null }));
     } catch (cause) {
-      setError(cause instanceof InboxApiError ? cause.message : 'The message was not sent. Send again to retry.');
+      autosave.sendFailed(cause); setError(cause instanceof InboxApiError ? cause.message : 'The message was not sent. Send again to retry.');
     } finally {
       setBusy(null);
     }
@@ -1199,7 +1200,7 @@ export function ComposeDialog(props: ComposeDialogProps) {
       {startsIn.button('ib-cp-startlineb')}
     </div>
   );
-  useNoProjectSkills(); // No open thread's project skills while compose is open (data/skillScope.ts).
+  useNoProjectSkills(!props.beside); // No open thread's project skills while the dialog is open (data/skillScope.ts).
   const { noSkills, openSkills } = usePhoneSkills(textRef, say);
 
   const toStart = startLaunch && canStart && startLaunch.projects.length > 0 ? { launch: startLaunch, current: start && !start.scratch ? { id: start.project.id, root: start.project.root } : current } : null;

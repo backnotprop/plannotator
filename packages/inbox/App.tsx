@@ -259,7 +259,7 @@ import { heldLaunchToast } from './compose/heldLaunch';
 import { ArtifactsWall } from './components/artifactsWallPart'; import { wallRowRoute } from './components/wallRows';
 import { readArtifactPins, sayArtifactMarks, sayArtifactPin } from './artifactPins';
 import { hearAgentFacesEvent, onAgentFaceRefused, readAgentFaces } from './agents/agentFaces';
-import { DraftsPage, DraftThreadRows, draftThrownAway } from './compose/DraftsPage';
+import { DraftsPage, draftThrownAway } from './compose/DraftsPage'; import { DraftThreadRows } from './components/DraftThreadRows';
 import { useBoardWrites } from './board/boardWrites';
 import { pullsPageAddress } from './pulls/localRoute';
 import { preloadPages, AccountsPage, BoardPage, PullReview, PullsPage, ScheduledRoute, ReviewsOff, SettingsPage, SheetPage, StackPage } from './windowPages';
