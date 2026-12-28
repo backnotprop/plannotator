@@ -14,6 +14,7 @@ import {
   startAnnotateServer,
   handleAnnotateServerReady,
 } from "@plannotator/server/annotate";
+import { prerenderCodeFile } from "@plannotator/server/code-file-prerender";
 import { type DiffType, prepareLocalReviewDiff, detectManagedVcs, gitRuntime } from "@plannotator/server/vcs";
 import { resolveReviewOpenState } from "@plannotator/shared/review-open-state";
 import { detectProjectName } from "@plannotator/server/project";
@@ -553,6 +554,7 @@ export async function handleAnnotateCommand(
   // shared "_unknown" bucket).
   const annotateProject = (await detectProjectName()) ?? undefined;
   const server = await startServer({
+    prerenderCodeFile,
     markdown,
     filePath: absolutePath,
     origin: "opencode",
@@ -685,6 +687,7 @@ export async function handleAnnotateLastCommand(
 
   const lastProject = (await detectProjectName()) ?? undefined;
   const server = await startServer({
+    prerenderCodeFile,
     markdown: lastText,
     filePath: "last-message",
     origin: "opencode",

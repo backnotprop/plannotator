@@ -23,6 +23,7 @@ import { createRefCardsWithLinear, refCardRouteResponse, refCardsTailnetAllowed,
 import type { Origin } from "@plannotator/shared/agents";
 import { handleAnnotateMedia, handleImage, handleStarAsk, handleUsageCount, handleLaunchSwitch, handleUpload, handleServerReady, handleApiNotFound, handleFavicon, handleCustomThemesScript, customThemesPage, handleReferenceSkills, handleReferenceSkillContent, handleSaveNotes, readDraftGenerationFromBody, readDraftGenerationFromUrl, missingDraftResponse, draftKeyRefused, withDraftKey } from "./shared-handlers";
 import { launchSwitchService } from "@plannotator/shared/launch-switch";
+import type { CodeFilePrerender } from "./code-file-prerender";
 import { handleDoc, handleDocExists, handleFileBrowserFiles, handleObsidianVaults, handleObsidianFiles, handleObsidianDoc, resolveAllowedDocPath, type FolderAnnotateHistory } from "./reference-handlers";
 import { closeAllFileBrowserWatchers, handleFileBrowserFilesStream } from "./reference-watch";
 import { getExtraMarkdownExtensions, isAnnotatableTextPath, MAX_ANNOTATABLE_FILE_BYTES, resolveUserPath, warmFileListCache } from "@plannotator/shared/resolve-file";
@@ -128,6 +129,8 @@ export interface AnnotateServerOptions {
   filePath: string;
   /** HTML content to serve for the UI */
   htmlContent: string;
+  /** Highlights a code file for `/api/doc` (see code-file-prerender.ts). Absent: the page highlights it itself. */
+  prerenderCodeFile?: CodeFilePrerender;
   /** Origin identifier for UI customization */
   origin?: Origin;
   /** UI mode: "annotate" for files, "annotate-last" for last agent message,
@@ -1338,6 +1341,7 @@ export async function startAnnotateServer(
             }
             const docReq = changed ? new Request(docUrl.toString()) : req;
             return handleDoc(docReq, {
+              prerenderCodeFile: options.prerenderCodeFile,
               rewriteHtml: htmlAssets.rewriteHtml,
               sourceSaveFilePath: singleFileSourceSaveEligible
                 ? initialSingleFileSourcePath ?? filePath

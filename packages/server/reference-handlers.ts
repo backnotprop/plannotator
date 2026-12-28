@@ -54,8 +54,7 @@ import {
 	resolveExistingSourceSaveFile,
 } from "@plannotator/shared/source-save-node";
 import type { AnnotateHistoryResult } from "@plannotator/shared/annotate-history";
-import { preloadFile } from "@pierre/diffs/ssr";
-import { PIERRE_LONG_LINE_OPTIONS } from "@plannotator/core/pierre-long-lines";
+import type { CodeFilePrerender } from "./code-file-prerender";
 
 /**
  * Subset of AnnotateHistoryResult the folder /api/doc path actually needs.
@@ -87,6 +86,8 @@ export interface HandleDocOptions {
 	rootPaths?: string[];
 	/** A reader on this machine (`isThisMachineReader`, this-machine-reader.ts): documents are served from anywhere, code files keep the roots (`isDocServeAllowed`). */
 	anyPath?: boolean;
+	/** Highlights a code file for the popout. Absent, or when it fails, the page highlights the file itself. */
+	prerenderCodeFile?: CodeFilePrerender;
 	/** Plan review: the plan file on disk, whose directory serves the documents the plan links. */
 	planFile?: PlanFile | null;
 	/**
@@ -255,7 +256,7 @@ async function readDocument(path: string, convert: boolean, options: HandleDocOp
 	}
 }
 
-async function readCodeFile(path: string, input: string, parsed: ParsedCodePath): Promise<Response> {
+async function readCodeFile(path: string, input: string, parsed: ParsedCodePath, prerender: CodeFilePrerender | undefined): Promise<Response> {
 	try {
 		const file = Bun.file(path);
 		if (file.size > MAX_ANNOTATABLE_FILE_BYTES) {
@@ -265,12 +266,7 @@ async function readCodeFile(path: string, input: string, parsed: ParsedCodePath)
 		const displayName = path.split("/").pop() || path;
 		let prerenderedHTML: string | undefined;
 		try {
-			const result = await preloadFile({
-				file: { name: displayName, contents },
-				// Long lines drawn whole, never cut, the same as the page's File (pierre-long-lines.ts).
-				options: { disableFileHeader: true, ...PIERRE_LONG_LINE_OPTIONS },
-			});
-			prerenderedHTML = result.prerenderedHTML;
+			prerenderedHTML = await prerender?.({ name: displayName, contents });
 		} catch {
 			// Fall back to client-side rendering
 		}
@@ -333,7 +329,7 @@ export async function handleDoc(req: Request, options: HandleDocOptions = {}): P
 		return errorResponse(docResolutionError(resolution, allowedRoots));
 	}
 	return resolution.render === "code"
-		? readCodeFile(resolution.path, requestedPath, resolution.code)
+		? readCodeFile(resolution.path, requestedPath, resolution.code, options.prerenderCodeFile)
 		: readDocument(resolution.path, convert, options);
 }
 

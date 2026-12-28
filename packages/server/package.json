@@ -10,6 +10,7 @@
     "./review": "./review.ts",
     "./inbox-approvals-check": "./inbox-approvals-check.ts",
     "./annotate": "./annotate.ts",
+    "./code-file-prerender": "./code-file-prerender.ts",
     "./remote": "./remote.ts",
     "./browser": "./browser.ts",
     "./goal-setup": "./goal-setup.ts",
