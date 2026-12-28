@@ -1,7 +1,7 @@
 /**
  * The list's three views as one choice (approval "inbox-list-view-switch", 2026-12-04): Recent activity
  * (listRecentView.ts), Not seen (the filter's `notSeen`, listFilter.ts) and Last sent (listSentView.ts). Turning one on
- * turns the others off; picking the one that is on goes back to the whole list. Every one, Priority too, ends at a reload
+ * turns the others off; picking the one that is on in a menu goes back to the whole list (its name above the list refreshes instead). Every one, Priority too, ends at a reload
  * and on leaving the list it was turned on in, so a list always opens on New.
  *
  * Switched from three places, all through `switchListView`: the funnel's hover list (components/ViewPeekMenu.tsx), the
@@ -53,6 +53,12 @@ const subscribe = (listener: () => void) => {
   return () => void listeners.delete(listener);
 };
 const readTurns = () => notSeenTurns;
+const switched = new Set<() => void>();
+/** Runs in the press that switches the view, any view, so the list it opens on is drawn once. */
+export function onListViewSwitched(run: () => void): () => void {
+  switched.add(run);
+  return () => void switched.delete(run);
+}
 
 export function useNotSeenTurn(): number {
   return useSyncExternalStore(subscribe, readTurns, readTurns);
@@ -76,6 +82,7 @@ export function switchListView(key: ListViewKey | null, source: ListFilterSource
   }
   if (next === 'recent') showRecentView(place);
   if (next === 'sent') showSentView(place);
+  for (const run of [...switched]) run();
   return next;
 }
 
