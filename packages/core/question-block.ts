@@ -712,7 +712,7 @@ export const normalizeQuestionText = (value: string): string =>
     .replace(/[*_`]+/g, '')
     .replace(/\s+/g, ' ')
     .trim()
-    .replace(/[.!?:;,]+$/, '')
+    .replace(/(?<![.!?:;,])[.!?:;,]+$/, '')
     .trim()
     .toLowerCase();
 

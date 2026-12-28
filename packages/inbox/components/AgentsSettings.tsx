@@ -11,7 +11,7 @@ import {
   type InboxToolHostId,
 } from '@plannotator/core/inbox-types';
 import { inboxApi, type InboxLaunchSettings } from '../api';
-import { CURSOR_RULES_PLACE, noteCopiedByHand, noteWithoutMarkers } from '../agents';
+import { CURSOR_RULES_PLACE, noteCopiedByHand, noteWithoutMarkers, sentence, tidyReason } from '../agents';
 import { HARNESSES, type ConnectContext } from '../harnesses';
 import { FoldChev } from '@plannotator/ui/components/inbox-thread/FoldChev';
 import { HostMark, Icon } from '../icons';
@@ -510,6 +510,8 @@ function AgentGroup({
   const cost = row.id === 'pi' || row.id === 'opencode' ? `Adds the tool to every ${row.label} request: ${inboxToolCostText(row.id)}.` : null;
   // Claude Code's mod off: its plugin gives no tool, so there is nothing to switch (the reason shows instead).
   const modOff = row.tool?.mod_off === true;
+  // Why the last try at connecting it by itself failed.
+  const failedWhy = reach.kind === 'mcp' && reach.state === 'not_connected' && reach.reason ? `Couldn't connect: ${sentence(tidyReason(reach.reason))}` : null;
   // Claude Code's MCP entry is one the person added by hand (`claude mcp add`): Plannotator never writes or removes it.
   const handMcp = row.id === 'claude-code' && reach.kind === 'mcp';
   const replies = repliesOf(row);
@@ -561,7 +563,7 @@ function AgentGroup({
         // Connected under another QWEN_HOME still reaches the Inbox from there: its value says where, so no off line.
         off={reachSwitchable && !reach.on && reach.state !== 'elsewhere' ? offLine('reach', offWords.reach(row.label)) : null}
         // Oh My Pi without Plannotator's extension: turning it on runs `omp plugin install` (the reason names it).
-        sub={withShared((modOff || reach.state === 'not_connected' || (row.id === 'oh-my-pi' && reach.reason !== null)) && reach.kind === 'tool' ? reach.reason : reach.kind === 'tool' ? cost : null, reach.kind === 'tool' ? shared : undefined)}
+        sub={failedWhy ?? withShared((modOff || reach.state === 'not_connected' || (row.id === 'oh-my-pi' && reach.reason !== null)) && reach.kind === 'tool' ? reach.reason : reach.kind === 'tool' ? cost : null, reach.kind === 'tool' ? shared : undefined)}
         warn={modOff && reach.kind === 'tool'}
         r={
           reachSwitchable ? (

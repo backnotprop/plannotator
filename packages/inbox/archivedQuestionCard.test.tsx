@@ -158,9 +158,8 @@ test.skipIf(!hasDom)('a moved thread: its question reads Closed, with the archiv
   expect(closed.text).toContain('Closed');
   expect(closed.text).not.toContain('Open');
   expect(closed.text).toContain('Closed when the thread was archived.');
-  // The reason sits under the prompt (the card's own ended line), once: not again in the foot.
   expect(el.querySelector('[data-question-ended] [data-question-ended-reason]')!.textContent).toBe('Closed when the thread was archived.');
-  expect(closed.text.split('Closed when the thread was archived.').length).toBe(2);
+  expect(el.querySelector('[data-question-said]')!.textContent).toBe('Closed when the thread was archived.');
   expect(closed.inputs).toBeGreaterThan(0);
   expect(closed.enabled).toBe(0);
 

@@ -158,6 +158,7 @@ describe.if(hasDom)('Settings → Rows', () => {
   });
 
   test('a three-way choice never leaves its rival on, and each pick is one save', async () => {
+    saved(['smallNames']);
     const el = render();
     await pick(el, 'spacing', 'Roomy');
     await pick(el, 'spacing', 'Compact');
@@ -170,6 +171,7 @@ describe.if(hasDom)('Settings → Rows', () => {
   });
 
   test('a switch that shows a part is on while the part shows; each is one save of its own name', async () => {
+    saved(['smallNames']);
     const el = render();
     for (const control of ['project', 'pulls', 'boldAll', 'pill', 'dividers']) await flip(el, control);
     expect(saves.map((rows) => rows.filter((name) => name !== 'smallNames'))).toEqual([['hideProject'], ['hideProject', 'hidePulls'], ['hideProject', 'boldNames', 'hidePulls'], ['highlight', 'hideProject', 'boldNames', 'hidePulls'], ['highlight', 'hideProject', 'dividers', 'boldNames', 'hidePulls']]);
@@ -179,6 +181,7 @@ describe.if(hasDom)('Settings → Rows', () => {
   });
 
   test('Computer names on projects: under More choices, on by default; off is one save of its own name, and the saved look read again (a reload) shows it off', async () => {
+    saved(['smallNames']);
     let el = render();
     const more = el.querySelector<HTMLElement>('#ib-rows-more')!;
     expect(more.contains(scope(el, 'computerNames'))).toBe(true);
@@ -199,6 +202,7 @@ describe.if(hasDom)('Settings → Rows', () => {
   });
 
   test('Agent icons is one three-way choice: each agent\'s own, from the project name, hidden; one save each, never two on', async () => {
+    saved(['smallNames']);
     const el = render();
     await pick(el, 'agents', 'From the project name');
     // Its words say what else it changes, and only while it is picked.
@@ -235,6 +239,7 @@ describe.if(hasDom)('Settings → Rows', () => {
   });
 
   test('every change is said in a polite live region with Undo beside it; Undo steps back one change at a time', async () => {
+    saved(['smallNames']);
     const el = render();
     const status = el.querySelector('[data-rows-last] [role="status"]')!;
     expect(status.getAttribute('aria-live')).toBe('polite');
@@ -260,17 +265,18 @@ describe.if(hasDom)('Settings → Rows', () => {
     const reset = el.querySelector<HTMLButtonElement>('[data-rows-reset]')!;
     expect(reset.disabled).toBe(false);
     await press(el, '[data-rows-reset]');
-    expect([saves, readListLook(), reset.disabled, pressed(el)]).toEqual([[['smallNames']], LIST_LOOK_DEFAULT, true, ['balanced']]);
+    expect([saves, readListLook(), reset.disabled, pressed(el)]).toEqual([[['smallNames', 'titleFirst', 'projectPicture']], LIST_LOOK_DEFAULT, true, ['balanced']]);
     await press(el, '[data-rows-undo]');
     expect(on()).toEqual(['highlight', 'compact', 'hidePulls']);
   });
 
-  test('a picture switch on then off is no change (Balanced again); project badges the person saved stay', async () => {
+  test('a picture switch on then off is no change; project badges the person saved stay', async () => {
+    saved(['smallNames']);
     const el = render();
     await flip(el, 'github');
     expect([on(), chosen(el, 'badges')]).toEqual([['smallNames', 'marksProjects', 'githubPictures'], ['Projects']]);
     await flip(el, 'github');
-    expect([on(), pressed(el)]).toEqual([['smallNames'], ['balanced']]);
+    expect([on(), pressed(el)]).toEqual([['smallNames'], []]);
     // Both pictures on: badges go only with the last one off.
     await flip(el, 'logo');
     await flip(el, 'github');
@@ -296,6 +302,7 @@ describe.if(hasDom)('Settings → Rows', () => {
   });
 
   test('Badge shape: none picked while badges are off, and picking one turns thread badges on in one save', async () => {
+    saved(['smallNames']);
     const el = render();
     expect([chosen(el, 'badges'), chosen(el, 'shape')]).toEqual([['Off'], []]);
     await pick(el, 'shape', 'A dot');
@@ -316,6 +323,7 @@ describe.if(hasDom)('Settings → Rows', () => {
   });
 
   test('Pull requests off takes the PR mark off the rows at once, and tints nothing that is gone; on puts it back, tinted', async () => {
+    saved(['smallNames']);
     const el = render(false, OWN);
     const list = el.querySelector('[data-rows-preview]')!;
     expect(list.querySelectorAll('.ib-prmark').length).toBe(1);
@@ -370,7 +378,7 @@ describe.if(hasDom)('Settings → Rows', () => {
     const word = () => el.querySelector('[data-rows-preview] [data-count-words]')?.getAttribute('data-count-words') ?? null;
     expect([sw(el, 'doing').getAttribute('aria-checked'), word()]).toEqual(['false', null]);
     await flip(el, 'doing');
-    expect([saves, word(), said(el)]).toEqual([[['smallNames', 'agentDoing']], 'Working', 'Changed: What the agent is doing → on']);
+    expect([saves, word(), said(el)]).toEqual([[['smallNames', 'titleFirst', 'agentDoing', 'projectPicture']], 'Working', 'Changed: What the agent is doing → on']);
   });
 
   test('a phone brings a row that shows the change into its two pinned rows', async () => {

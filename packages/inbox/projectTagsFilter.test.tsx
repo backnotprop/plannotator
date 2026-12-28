@@ -100,7 +100,7 @@ function ListHarness({ route }: { route: Route }) {
     heldOpen: () => null,
     listSort: { epoch: 0, keep: null },
     heldRead: new Set(),
-    tags: { listTags: [WORK], across: null, rowOf: () => undefined, showError: () => {}, showToast: () => {}, dismissToast: () => {}, refreshList: async () => {}, openTag: () => {}, tagGone: () => {} },
+    tags: { listTags: [WORK], across: null, rowOf: () => undefined, showError: () => {}, showToast: () => {}, refreshList: async () => {}, openTag: () => {}, tagGone: () => {} },
   });
   return null;
 }

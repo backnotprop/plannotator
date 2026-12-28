@@ -64,6 +64,10 @@ test.beforeAll(async () => {
     await agent.send({ project_path: long, subject: 'Invoices for the March close are missing their tax lines', body: 'Seen in the March close.', thread: 'invoice-tax-lines-for-the-march-close' });
     const first = await agent.send({ project_path: scratchProject(src, 'docs-site'), subject: 'Install page', body: DEMO_MESSAGES.named, thread: 'install-page' });
     threadId = first.thread_id;
+    // The rows with the agents' tiles and the preview.
+    const { serverSession } = (await (await fetch(`${url}/api/inbox/health`)).json()) as { serverSession: string };
+    const look = await fetch(`${url}/api/inbox/settings`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ rows: ['smallNames'], serverSession }) });
+    expect(look.ok).toBe(true);
   } finally {
     await agent.close().catch(() => {});
   }

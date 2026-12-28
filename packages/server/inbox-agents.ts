@@ -2723,7 +2723,8 @@ export async function inboxAgentReach(id: InboxAgentId, options: ConnectOptions)
   const e = options.environment;
   const spec = agentSpec(id);
   const way: ConnectWay = id === "claude-code" ? claudeCodeWay(e) : await spec.way(e);
-  const record = readInboxAgents(options.dataDir).agents[id];
+  const file = readInboxAgents(options.dataDir);
+  const record = file.agents[id];
   // Where its recorded entry is (`QWEN_HOME` may name another file now): that is what Settings shows and switches.
   const path = displayPath(recordedFile(spec, e, record), e);
   // Claude Code too old to load the plugin's mod (asked only where the plugin would otherwise give it the tool).
@@ -2770,7 +2771,7 @@ export async function inboxAgentReach(id: InboxAgentId, options: ConnectOptions)
   }
   if (record?.state === "off") return { kind: "mcp", on: false, state: "off", path, locked: false, reason: null };
   if (record && (record.state === "added" || record.state === "found")) return { kind: "mcp", on: false, state: "removed", path, locked: false, reason: null };
-  return { kind: "mcp", on: false, state: "not_connected", path, locked: false, reason: null };
+  return { kind: "mcp", on: false, state: "not_connected", path, locked: false, reason: file.failures?.[id] ?? null };
 }
 
 /** Take a host's `inboxTool` key out of config.json, so its default decides again. Returns an error reason, or null. */

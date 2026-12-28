@@ -174,6 +174,10 @@
 /* The window strip: the sidebar button with Back and Forward at the window's top-left (shell/WindowStrip.tsx). */
 @import "../../packages/inbox/shell/windowStrip.css";
 @import "../../packages/inbox/shell/sidebarTop.css";
+/* The window's one toast (packages/inbox/components/Toast.tsx). */
+@import "../../packages/inbox/toast.css";
+/* The look, over every sheet above. */
+@import "../../packages/inbox/look.css";
 
 /* Window controls (inbox-window.md): read-only, for a desktop host, the line the panes' heads centre on while it has
    set its variables; its buttons go there. A length once computed, so a host reads a number. Here and not in inbox.css:
@@ -189,9 +193,9 @@
    to the value its Soft switch turns off, the way inbox.css does. */
 @theme inline {
   --color-tertiary: color-mix(in oklab, var(--muted-foreground) 85%, var(--card));
-  --color-surface-hover: var(--ib-hover-s, color-mix(in oklch, var(--muted) 80%, transparent));
-  --color-ring-soft: color-mix(in oklch, var(--ring) 50%, transparent);
-  --color-border-subtle: color-mix(in oklch, var(--border) 60%, transparent);
+  --color-surface-hover: var(--ib-hover-s, color-mix(in oklab, var(--muted) 80%, transparent));
+  --color-ring-soft: color-mix(in oklab, var(--ring) 50%, transparent);
+  --color-border-subtle: color-mix(in oklab, var(--border) 60%, transparent);
   --color-soft-quiet-fill: var(--ib-bt-bg-s, var(--muted));
   --color-soft-quiet-fill-hover: var(--ib-bt-hover-s, var(--muted));
   --radius-dialog: var(--ib-r10-s, 10px);

@@ -125,7 +125,6 @@ function bulk(): BulkWrites {
     armSlide: () => {},
     afterWrite: async () => {},
     showToast: (toast) => void toasts.push(toast),
-    dismissToast: () => {},
     say: () => {},
     warnSetAside: async () => warnGoesOn,
     restoreSnooze: async () => {},
@@ -319,7 +318,7 @@ describe.skipIf(!hasDom)('the list edges take a carried thread', () => {
     expect(actions).toEqual([]);
     expect(toasts.map((t) => t.lead)).toEqual(['Archived 2 threads']);
     writes = [];
-    act(() => toasts[0]!.onUndo!());
+    act(() => void toasts[0]!.onUndo!());
     await wait(20);
     expect(unarchived().sort()).toEqual([RATE.thread_id, SEARCH.thread_id].sort());
     // The drop ended picking (drag-system.html: picks clear after any drop).

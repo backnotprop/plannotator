@@ -9,6 +9,9 @@ import { raceWhat } from './components/ReplyRoute';
 import { aimable, canAddRecipient, canTakeAlone, knownRecipients, recipientRows, recipientState, toggleRecipient, type RecipientState } from './replyRecipients';
 import type { TaggableModel } from './api';
 import { recipientNames } from './thread/recipientNames';
+import { threadFolderOf } from './thread/recipientList';
+import { threadRowNames } from './thread/threadNames';
+import type { InboxThread } from '@plannotator/core/inbox-types';
 
 const rowsOf = (people: { host: string; session: string }[], folders: Record<string, string | null>, states: Record<string, RecipientState> = {}) =>
   recipientRows(people, (s) => folders[s] ?? null, (s) => states[s] ?? 'live').map((r) => [r.session, r.label, r.short, r.state]);
@@ -154,4 +157,20 @@ test('a circle adds, and takes away all but the last recipient', () => {
   expect(toggleRecipient(['a'], 'b')).toEqual(['a', 'b']);
   expect(toggleRecipient(['a', 'b'], 'a')).toEqual(['b']);
   expect(toggleRecipient(['a'], 'a')).toEqual(['a']);
+});
+
+test("an agent on another computer keeps its name once that computer is unlinked and its agents are not listed any more", () => {
+  const far = { machine: 'ibx_laptop', machine_project: 'web' };
+  const agent = (session: string, more = {}) => ({ author: { kind: 'agent', host: 'claude-code', session, name: null, ...more } });
+  const asked = { author: { kind: 'person' }, tags: [{ host: 'claude-code', session: 'far', wakes: true, ...far }] };
+  const listed = { sessions: [{ session: 'far', host: 'claude-code', kind: 'live', project: { id: null, name: 'web', root: null } }] } as unknown as TaggableModel;
+  const namesOf = (messages: object[], model: TaggableModel | null) => {
+    const thread = { project: { id: 'p', name: 'harbor', root: '/harbor' }, messages } as unknown as InboxThread;
+    return [...threadRowNames({ thread, added: [], folderOf: (session) => threadFolderOf(session, thread, model, null), addedFolderOf: () => null })].map(([session, name]) => [session, name.label]);
+  };
+  const names = [['near', 'Claude Code (harbor)'], ['far', 'Claude Code (web)']];
+  for (const messages of [[agent('near'), asked], [agent('near'), asked, agent('far', far)]]) {
+    expect(namesOf(messages, listed)).toEqual(names);
+    expect(namesOf(messages, { sessions: [] } as unknown as TaggableModel)).toEqual(names);
+  }
 });

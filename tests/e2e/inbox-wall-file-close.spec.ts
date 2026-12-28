@@ -286,7 +286,7 @@ test('from a file opened on the Wall, going into the thread stays in the thread 
   await page.goto(`${world.url}#thread=${thread_id}`);
   const thread = page.locator('section.ib-pane');
   await thread.getByText(PICK, { exact: true }).click();
-  await expect(thread.getByText(/^Picked .* in your draft$/)).toBeVisible();
+  await expect(thread.locator('[data-question-status-line]').filter({ hasText: /^Picked\s*\d{1,2}:\d{2} [AP]M/ })).toBeVisible();
 
   const openFromWall = async () => {
     await openWall(page, '#artifacts', 60);

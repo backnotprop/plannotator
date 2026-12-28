@@ -4,12 +4,12 @@
  * the members, the status view and the ghost thread's "everyone" (packages/shared/inbox/swarm.ts); its ghost words stay.
  */
 import { InboxHeldError } from '../api';
-import type { InboxToastModel } from '../components/Toast';
+import type { InboxToastModel, ToastShown } from '../components/Toast';
 import { postRemoveAgent, postUndoRemoveAgent } from '../data/actions/removeAgent';
 
 export interface SwarmRemoveHost {
   threadId: string;
-  onToast?: (toast: Omit<InboxToastModel, 'id'>) => void;
+  onToast?: (toast: Omit<InboxToastModel, 'id'>) => ToastShown;
   /** Read the thread again: the agent gone, or back. */
   changed?: () => Promise<void> | void;
 }
@@ -26,15 +26,16 @@ export async function removeSwarmAgent(host: SwarmRemoveHost, session: string, n
   }
   host.onToast?.({
     icon: 'check',
-    lead: `Removed ${name}`,
-    phoneLead: 'Removed',
+    lead: 'Removed',
+    name,
     speech: `Removed ${name} from this thread. Undo brings it back for a few seconds.`,
     onUndo: () =>
-      void postUndoRemoveAgent(host.threadId, session).then(
+      postUndoRemoveAgent(host.threadId, session).then(
         () => host.changed?.(),
-        (cause: unknown) => {
-          if (!(cause instanceof InboxHeldError)) warn(host, cause);
-          return host.changed?.();
+        async (cause: unknown) => {
+          const told = cause instanceof InboxHeldError ? undefined : warn(host, cause);
+          await host.changed?.();
+          return told;
         },
       ),
   });

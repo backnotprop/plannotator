@@ -51,6 +51,7 @@ const RULES: Partial<Record<keyof InboxListRow, Rule>> = {
   unseen: [maybe(number), () => 0],
   message_count: [maybe(number), () => 0],
   latest_command: [maybe(number), none],
+  subject_line: [words, none],
   author: [
     (value) => text(object(value)?.kind) && oneAgent(value),
     (value) => ({ kind: 'agent', host: null, session: null, name: null, ...object(value), ...wordsOf(object(value), AUTHOR), ...(text(object(value)?.kind) ? {} : { kind: 'agent' }) }),
@@ -88,6 +89,7 @@ const RULES: Partial<Record<keyof InboxListRow, Rule>> = {
   delivery: part(has('state')),
   plan_limit: part(has('state', 'plan')),
   waiting_on: part(has('what')),
+  steps_count: part((value) => number(object(value)!.done) && number(object(value)!.total)),
   steps_progress: part((value) => number(object(value)!.done) && number(object(value)!.total) && words(object(value)!.doing)),
   grid_seen: part(),
   grid_nudge: part(has('to')),

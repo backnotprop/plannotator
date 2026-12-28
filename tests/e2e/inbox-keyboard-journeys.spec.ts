@@ -970,7 +970,7 @@ test('J6: Decide mode stays its own', async () => {
   // The answer waits as a draft on the thread's own card.
   const threadCard = page.locator(`section.ib-pane fieldset[data-question-key="${key}"]`);
   await expect(threadCard.locator('input[data-question-control]').first()).toBeChecked();
-  await expect(threadCard.locator('[data-question-tag]', { hasText: 'Draft' })).toBeVisible();
+  await expect(threadCard.locator('[data-question-status-word]')).toHaveText('Picked');
   expect(await page.evaluate(() => history.length), 'Decide adds no history: Back never reopens it').toBe(entries);
 });
 

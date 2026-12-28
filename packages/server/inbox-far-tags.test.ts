@@ -134,6 +134,17 @@ describe("the @ list on the thread's computer", () => {
     expect(await far.rows(asked.thread_id, null, new Set())).toEqual([]);
   });
 
+  test("a computer unlinked: its agents have no connection any more, and the windows are told (a swarm member there is not idle or working)", async () => {
+    const peers = [peer(LAPTOP, agentsAnswer([laptopAgent])).link];
+    const { far, asked } = studio(peers);
+    await far.rows(asked.thread_id, null, new Set());
+    const linked = far.liveSignature();
+    expect(far.connectionOf(FAR)).not.toBeNull();
+    peers.length = 0;
+    expect(far.connectionOf(FAR)).toBeNull();
+    expect(far.liveSignature()).not.toBe(linked);
+  });
+
   test("the live signature (what the delivery watch tells the windows by) moves when a far agent goes or starts working, not on the same list read again", async () => {
     let sessions: Record<string, unknown>[] = [laptopAgent, { ...laptopAgent, session: "ses_far_pi", host: "pi" }];
     const laptop = peer(LAPTOP, () => Response.json({ sessions }));
@@ -162,9 +173,9 @@ describe("the tag, recorded on the thread's computer", () => {
     const local = (value: unknown) => (value as { session: string }[]).map((t) => ({ host: "pi", session: t.session, wakes: true }));
     const tags = far.targets([{ session: FAR, host: "claude-code", label: "Claude Code (Laptop)", machine: LAPTOP }, { session: "ses_pi" }], local);
     expect(tags.map((t) => t.session)).toEqual([FAR, "ses_pi"]);
-    expect(tags[0]).toEqual({ host: "claude-code", session: FAR, label: "Claude Code (Laptop)", wakes: true, machine: LAPTOP });
+    expect(tags[0]).toEqual({ host: "claude-code", session: FAR, label: "Claude Code (Laptop)", wakes: true, machine: LAPTOP, machine_project: "web" });
     const reply = store.sendReply(asked.id, { idempotency_key: "k1", words: "@Claude Code (Laptop) check the order", tags: [tags[0]!] }).reply;
-    expect(store.message(reply.id)!.tags).toEqual([expect.objectContaining({ session: FAR, machine: LAPTOP, wakes: true })]);
+    expect(store.message(reply.id)!.tags).toEqual([expect.objectContaining({ session: FAR, machine: LAPTOP, machine_project: "web", wakes: true })]);
     expect(store.farSessions(asked.thread_id).get(FAR)).toEqual({ machine: LAPTOP, host: "claude-code" });
   });
 
@@ -177,6 +188,11 @@ describe("the tag, recorded on the thread's computer", () => {
     // Tagged plainly, it goes out all the same, as one that is not woken.
     expect(far.targets([{ session: "ses_gone", machine: LAPTOP, host: "pi", label: "Pi" }], local, true)).toEqual([{ host: "pi", session: "ses_gone", label: "Pi", wakes: false, ended: true, machine: LAPTOP }]);
     expect(() => far.targets([{ session: "ses_old", machine: LAPTOP }], local)).toThrow(expect.objectContaining({ code: "tag_needs_update" }));
+    // One that computer wakes only because it started it: the person's tag reaches it, a swarm does not take it.
+    const boat = studio([peer(LAPTOP, agentsAnswer([{ ...laptopAgent, started: true }])).link]);
+    await boat.far.rows(boat.asked.thread_id, null, new Set());
+    expect(boat.far.targets([{ session: FAR, machine: LAPTOP }], local)).toMatchObject([{ session: FAR, wakes: true }]);
+    expect(() => boat.far.targets([{ session: FAR, machine: LAPTOP }], local, false, true)).toThrow(expect.objectContaining({ code: "session_not_live" }));
     // A tag naming this computer itself is this computer's.
     const seen: unknown[] = [];
     far.targets([{ session: "ses_here", machine: STUDIO }], (value) => (seen.push(value), []));
@@ -325,6 +341,18 @@ describe("the tagged agent's conversation was lost on its computer", () => {
     expect([waits(NEW), waits(NEW, open()), waits(FAR, open())]).toEqual([[], [], []]);
   });
 
+  test("a coordinator's words and Ship's note go to the one in its place, Ship's stop to nobody", async () => {
+    const { deps, store, asked, carry, lose, waits } = await setup();
+    const worded = deps.commandFor;
+    deps.commandFor = (reply, session, now) => ({ ...worded(reply, session, now), moved: true, notice: "A notice." });
+    const to = { host: "claude-code", session: FAR, machine: LAPTOP };
+    const told = store.tellAsCoordinator(asked.thread_id, { body: "Take the docs.", to, coordinator_note: { coordinator: "coo_1", name: "Harbor desk", host: "codex", kind: "tell" } })!;
+    const ships = (["watch", "stop"] as const).map((kind) => store.tellShip(asked.thread_id, { body: kind, to, ship_note: { ship: "shp_1", kind } })!);
+    for (const note of [told, ...ships]) carry(note);
+    lose();
+    expect([waits(FAR), waits(NEW)]).toEqual([[ships[1]!.id], [told.id, ships[0]!.id]]);
+  });
+
   test("one that may have gone to the lost agent is never handed again, and one still on its way holds those after it", async () => {
     const { doubt, say, lose, waits } = await setup();
     const [first, second] = [say("First."), say("Second.")];
@@ -380,6 +408,28 @@ describe("the tagged agent's answer, written on the thread's computer", () => {
     expect(sentAs.at(-1)!.assistant).toBeUndefined();
     await send("cloud.0123456789ab", "cloud", "d3");
     expect(sentAs.at(-1)!.assistant).toBeUndefined();
+  });
+
+  test("an agent's message keeps the project it works in there, also before that computer's agents were read here", async () => {
+    const laptop = peer(LAPTOP, agentsAnswer([laptopAgent]));
+    const { far, asked, sentAs } = studio([laptop.link]);
+    await far.agentReply(LAPTOP, { session: FAR, args: { body: "Seen it.", idempotency_key: "p1", reply_to: asked.id } });
+    expect(sentAs.at(-1)).toMatchObject({ session: FAR, machine_project: "web" });
+  });
+
+  test("the messages of an agent its computer does not list ask that computer for its agents once per 5 s, not each time", async () => {
+    let reads = 0;
+    const laptop = peer(LAPTOP, () => {
+      reads++;
+      return Response.json({ sessions: [laptopAgent] });
+    });
+    const { far, asked } = studio([laptop.link]);
+    const write = (key: string) => far.agentReply(LAPTOP, { session: "ses_unlisted", host: "pi", args: { body: key, idempotency_key: key, reply_to: asked.id } });
+    for (const key of ["u1", "u2", "u3"]) await write(key);
+    expect(reads).toBe(1);
+    clock.at += 6_000;
+    await write("u4");
+    expect(reads).toBe(2);
   });
 
   test("any session of the sending computer writes, tagged or not; never as this computer's own or another computer's; a reply to it is sent there", async () => {

@@ -60,7 +60,7 @@ import { composeInboxAnsweredReopenedBody, composeInboxNotMarkedBody, normalizeI
 import { inboxFileQuestionTwin } from "@plannotator/core/inbox-file-question-twin";
 import { inboxTwinChoicesRefusal } from "@plannotator/core/inbox-choice-twins";
 import type { InboxReviewAnchor, InboxReviewBatch, InboxReviewLive } from "@plannotator/core/review-threads";
-import { inboxRowPreviewParts, inboxRowPreviewWords } from "@plannotator/core/inbox-folding";
+import { inboxRowPreviewParts, inboxRowPreviewWords, inboxRowSubjectLine } from "@plannotator/core/inbox-folding";
 import { inboxLastSent, isInboxPersonSend, type InboxRowLastSent } from "@plannotator/core/inbox-last-sent";
 import { isCoordinatorPersonWords, type CoordinatorAnsweredBy } from "./coordinator-asks";
 import {
@@ -226,7 +226,7 @@ import { checkReplyDraftConflict, projectReplyDraft, replyDraftFilesAfter, settl
 import type { InboxReplyDraftTag, InboxReplyMention } from "@plannotator/core/inbox-types";
 import { isInboxGhostRoot, type InboxSwarmRecord } from "@plannotator/core/inbox-swarm-types";
 import { isLineRangeInPatch, parseDiffToFiles, type DiffFile } from "@plannotator/core/diff-files";
-import { inboxBlobPath, inboxBlobSizes, releaseInboxSentBlobs, removeInboxBlobs, removeUnusedInboxBlobs } from "./attachments";
+import { inboxBlobPath, readInboxBlobSizes, releaseInboxSentBlobs, removeInboxBlobs, removeUnusedInboxBlobs } from "./attachments";
 import { withInboxBlobCopySizes } from "./blob-copies";
 import { inboxMarkupNamesOf, removeInboxMarkups } from "./markups";
 import { inboxFileTrashState } from "./artifact-marks";
@@ -291,7 +291,7 @@ import {
   type InboxCardWire,
 } from "@plannotator/core/inbox-types";
 import { correctedSteps, correctionWords, keepCorrections, type StepCorrection } from "./step-corrections";
-import { inboxStepsAddress, inboxStepsLeftOpen, isInboxStepsRecord, normalizeInboxSteps, sameInboxSteps, type InboxSteps } from "@plannotator/core/inbox-types";
+import { inboxStepsAddress, inboxStepsCheckedAgain, isInboxStepsRecord, normalizeInboxSteps, sameInboxSteps, type InboxSteps } from "@plannotator/core/inbox-types";
 import {
   INBOX_THREAD_PULLS_MAX,
   isInboxThreadPullRecord,
@@ -738,6 +738,7 @@ const PERSON_MARKED_WORDS = "the person already marked it; their answer reaches 
 
 /** How far ahead of this machine's clock a tag colour or switch time may be: ordinary skew between NTP-synced devices. */
 const COLOUR_AT_SLACK_MS = 5 * 60_000;
+const DISK_USAGE_TURN_MS = 8;
 
 /** A card skip closed at once (savePicks' `skipNow`) that no reply has carried to its agent yet. */
 function untoldSkip(record: InboxQuestionRecord): boolean {
@@ -913,7 +914,7 @@ export function normalizeInboxTags(value: unknown, owner: string | null): InboxT
   const out: InboxTag[] = [];
   for (const entry of value) {
     if (!entry || typeof entry !== "object" || Array.isArray(entry)) throw new InboxError("validation_error", "tags: each one { host, session, wakes }.", { field: "tags" });
-    const { host, session, name, wakes, ended, label, joined, machine } = entry as Record<string, unknown>;
+    const { host, session, name, wakes, ended, label, joined, machine, machine_project } = entry as Record<string, unknown>;
     if (!isInboxTagSessionId(host, session)) {
       throw new InboxError("validation_error", "tags: each session an id.", { field: "tags" });
     }
@@ -939,7 +940,7 @@ export function normalizeInboxTags(value: unknown, owner: string | null): InboxT
       ...(ended === true && !wakes ? { ended: true } : {}),
       // "Add instead": the session joins the thread (a member: a later reply reaches it when the box names it).
       ...(joined === true ? { joined: true } : {}),
-      ...(typeof machine === "string" ? { machine } : {}),
+      ...(typeof machine === "string" ? { machine, ...(typeof machine_project === "string" && machine_project ? { machine_project } : {}) } : {}),
     });
   }
   return out;
@@ -5044,6 +5045,7 @@ export class InboxStore {
       author: this.pooled(summary.author),
       questions: quietQuestions(summary.questions),
       ...this.latestPreview(root, messages, unseen > 0 ? seenSeq : null),
+      ...(root.started_by_person && !root.thread_name?.trim() ? inboxRowSubjectLine(root.body, summary.subject) : {}),
       unsent: null,
       delivery: null,
       agent_after_archive: agentAfterArchive,
@@ -7812,19 +7814,22 @@ export class InboxStore {
     }
   }
 
-  /** The same, a project a turn, so other requests are answered between them (a delete's answer carries it). */
+  /** The same in short turns, so other requests are answered between them: one project's file alone can take seconds. */
   async diskUsageInTurns(): Promise<InboxDiskUsage> {
     const read = this.readDiskUsage();
     for (;;) {
       await new Promise((resolve) => setImmediate(resolve));
-      const step = read.next();
-      if (step.done) return step.value;
+      const until = performance.now() + DISK_USAGE_TURN_MS;
+      do {
+        const step = read.next();
+        if (step.done) return step.value;
+      } while (performance.now() < until);
     }
   }
 
   private *readDiskUsage(): Generator<void, InboxDiskUsage> {
     const projects: InboxProjectUsage[] = [];
-    const blobSizes = withInboxBlobCopySizes(this.dir, inboxBlobSizes(this.dir));
+    const blobSizes = yield* withInboxBlobCopySizes(this.dir, yield* readInboxBlobSizes(this.dir));
     // Every blob once in the total; a project and a thread count each blob they use once.
     // Drafts count in the total (compose); their files, uploaded or not yet sent, are blobs already counted. So does the saved index.
     let total = [...blobSizes.values()].reduce((sum, size) => sum + size, 0) + inboxDraftsBytes(this.dir) + this.replyDraftsBytes() + this.decisionLinesBytes() + inboxIndexBytes(this.dir);
@@ -7844,7 +7849,7 @@ export class InboxStore {
         perThread.set(threadId, threadBytes);
       }
       for (const sha256 of projectBlobs) bytes += blobSizes.get(sha256) ?? 0;
-      const onDisk = this.log.usage(project, ({ kind, id, bytes: lineBytes }) => {
+      const onDisk = yield* this.log.usage(project, ({ kind, id, bytes: lineBytes }) => {
         const messageId =
           kind === "message"
             ? id
@@ -14020,7 +14025,7 @@ export class InboxStore {
     const kept = previous && !input.correction ? keepCorrections(previous, checked.steps, history) : [];
     const receipt = (list: InboxSteps | null) => list && kept.length ? { ...list, kept } : list;
     if (previous ? sameInboxSteps(previous.steps, checked.steps) : checked.steps.length === 0) {
-      if (previous && !input.correction && inboxStepsLeftOpen(previous, Date.parse(at))) this.writeSteps({ ...previous, checked_at: at }, history);
+      if (previous && !input.correction && inboxStepsCheckedAgain(previous, Date.parse(at))) this.writeSteps({ ...previous, checked_at: at }, history);
       return { record: receipt(previous), changed: false };
     }
     const record: InboxSteps = {

@@ -524,7 +524,7 @@ test('Close in the ⋯ closes every pick with no confirm; its toast’s Undo reo
   });
   const ranBefore = ran;
 
-  act(() => toast.onUndo!());
+  act(() => void toast.onUndo!());
   await settle();
   expect(sent.slice(2).map((s) => [s.path, s.body.key])).toEqual([['/api/inbox/pulls/reopen', key(8)]]);
   await act(async () => sent[2]!.answer(200, { ok: true, key: key(8), url: '' }));

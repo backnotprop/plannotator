@@ -18,8 +18,8 @@ const { ProjectRow } = (hasDom ? await import('./components/ProjectRow') : {}) a
 
 const SITE = { id: 'prj_site', name: 'docs-site', root: '/code/docs-site', slug: 'docs-site', key: 'k', created_at: '2026-10-31T00:00:00Z' } as unknown as ProjectFolder;
 const DOCS = { id: 'prj_docs', name: 'docs', root: '/code/docs' };
-const CODE = { id: 'prj_code', name: 'acme · code', root: '/code/acme' };
-const SPACES = { id: 'prj_spaces', name: 'acme · workspaces', root: '/workspaces/acme' };
+const CODE = { id: 'prj_code', name: 'code/acme', root: '/code/acme' };
+const SPACES = { id: 'prj_spaces', name: 'workspaces/acme', root: '/workspaces/acme' };
 
 let root: Root | null = null;
 let host: HTMLElement | null = null;
@@ -205,7 +205,7 @@ test.skipIf(!hasDom)('a name several projects answer to offers each, and Enter l
   await openField([DOCS, CODE, SPACES]);
   await type('acme');
   expect(clash()!.querySelector('span')!.textContent).toBe('acme matches 2 projects. Combine with one?');
-  expect([...clash()!.querySelectorAll('button')].map((b) => b.textContent)).toEqual(['Cancel', 'acme · code', 'acme · workspaces']);
+  expect([...clash()!.querySelectorAll('button')].map((b) => b.textContent)).toEqual(['Cancel', 'code/acme', 'workspaces/acme']);
   await key(field()!, 'Enter');
   expect([saved, combined]).toEqual([[], []]);
   expect(field()).not.toBeNull();

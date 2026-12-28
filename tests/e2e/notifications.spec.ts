@@ -24,6 +24,7 @@
 import { NO_BROWSER } from '../helpers/no-browser';
 import { markTourDecided } from '../helpers/tour-decided';
 import { expect, test, type Browser, type BrowserContext, type Page } from '@playwright/test';
+import { readable } from './readable';
 import { spawnSync } from 'node:child_process';
 import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { createServer, type Server } from 'node:net';
@@ -295,6 +296,27 @@ test('the first-run screen asks before the first question; once the first thread
   // Nothing was raised: the browser has not been asked.
   expect(await calls()).toEqual([]);
   await shot('6.1-ask');
+  // Its filled button can be read, light and dark.
+  for (const scheme of ['light', 'dark'] as const) {
+    await page.emulateMedia({ colorScheme: scheme });
+    await expect.poll(() => readable(ask.getByRole('button', { name: 'Turn on' })), scheme).toBeGreaterThanOrEqual(4.5);
+    // The default palette's own colours, as its theme writes them.
+    expect(await ask.evaluate((el) => {
+      const pen = document.createElement('canvas').getContext('2d', { willReadFrequently: true })!;
+      const probe = el.appendChild(document.createElement('i'));
+      const drawn = (value: string) => {
+        probe.style.color = value;
+        pen.fillStyle = getComputedStyle(probe).color;
+        pen.fillRect(0, 0, 1, 1);
+        return [...pen.getImageData(0, 0, 1, 1).data];
+      };
+      const pairs = { '--look-ground': '--background', '--look-wait': '--warning', '--look-done': '--success', '--look-stop': '--destructive', '--look-new-dot': '--primary', '--ib-sel': '--ib-sel-today' };
+      const moved = Object.entries(pairs).filter(([look, own]) => drawn(`var(${look})`).some((c, i) => Math.abs(c - drawn(`var(${own})`)[i]!) > 1)).map(([look]) => look);
+      probe.remove();
+      return moved;
+    }), scheme).toEqual([]);
+  }
+  await page.emulateMedia({ colorScheme: 'light' });
 
   // A reload keeps it: a missing permission fails silently, so the line stays until it is answered.
   await page.reload();
@@ -317,6 +339,14 @@ test('the first-run screen asks before the first question; once the first thread
   expect(textBox!.width).toBeGreaterThan(lineBox!.width * 0.7);
   expect(actsBox!.y).toBeGreaterThanOrEqual(textBox!.y + textBox!.height);
   await shot('6.1-ask-beside-thread');
+
+  // Opened from a link, the thread's title draws no frame when the page gives it the focus.
+  await page.goto('about:blank');
+  await page.goto(new URL(`#thread=${sent.thread_id}`, world.url).href);
+  const title = page.locator('section.ib-pane h2.ib-subject');
+  await title.evaluate((el: HTMLElement) => el.focus());
+  await expect(title).toBeFocused();
+  await expect(title).toHaveCSS('outline-style', 'none');
   await page.goto(world.url);
 });
 

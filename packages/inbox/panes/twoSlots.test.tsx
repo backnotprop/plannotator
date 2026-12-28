@@ -826,8 +826,8 @@ describe.skipIf(!hasDom)('two thread slots: only the active pane takes keys and 
   test('a pane that steps aside because the window narrowed is said by its subject once the resize settles; drawn narrow from the start, widened, or narrowed and widened at once, nothing is', async () => {
     putThread(queries, A, heldOf(A, false));
     putThread(queries, B, heldOf(B, false));
-    const toasts: { lead: string; detail?: string; onUndo?: unknown }[] = [];
-    const host = { ...hostFor(B, noop), showToast: (toast: { lead: string; detail?: string; onUndo?: unknown }) => void toasts.push(toast) };
+    const toasts: { lead: string; name?: string; onUndo?: unknown }[] = [];
+    const host = { ...hostFor(B, noop), showToast: (toast: { lead: string; name?: string; onUndo?: unknown }) => void toasts.push(toast) };
     const panesHostWithRows = (h: ThreadSlotHost) => ({ ...h, rowOf: (id: string) => ({ subject: `Subject ${id}` }) as unknown as InboxListRow });
     const drawWithRows = (layout = pair('p1')) =>
       act(() =>
@@ -875,7 +875,7 @@ describe.skipIf(!hasDom)('two thread slots: only the active pane takes keys and 
     expect(paneOf(A)).toBeNull();
     expect(toasts).toEqual([]);
     await wait(500);
-    expect(toasts.map((toast) => [toast.lead, toast.detail, toast.onUndo])).toEqual([['No room for more panes', `“Subject ${A}” stepped aside`, undefined]]);
+    expect(toasts.map((toast) => [toast.lead, toast.name, toast.onUndo])).toEqual([['No room for more panes', `Subject ${A}`, undefined]]);
     // The engine's own count of what shows, said right (FreeLayout.tsx): one pane, not "1 panes".
     expect(el!.querySelector('.ib-layout > .pierre-layout-sr')?.textContent).toBe('1 pane');
     // The same narrow room measured again (another resize event) says nothing more.

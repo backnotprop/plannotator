@@ -43,7 +43,7 @@ export interface InboxFarReadMcpContext {
   /** What `session` sent to a thread on a linked machine that is not there: it waits, or was given up (inbox-mcp-far-reply.ts). Absent: no machines here. */
   heldFarReplies?: (ids: readonly string[], session: string) => HeldFarReply[];
   /** A send run here for a session on another linked computer (inbox-far-send.ts): its message names that computer. */
-  farAuthor?: { id: string; name: string | null };
+  farAuthor?: { id: string; name: string | null; project?: string | null };
 }
 
 /** Where a thread an id names lives: "<id> is a thread on <machine>." (send_message's and resolve_message's refusals). */

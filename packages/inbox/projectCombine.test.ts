@@ -6,8 +6,8 @@ import { expect, test } from 'bun:test';
 import { projectNameMatches, sameProjectName } from './projectCombine';
 
 const DOCS = { id: 'prj_docs', root: '/code/docs', name: 'docs' };
-const CODE = { id: 'prj_code', root: '/code/acme', name: 'acme · code' };
-const SPACES = { id: 'prj_spaces', root: '/workspaces/acme/worktrees/main', name: 'acme · workspaces' };
+const CODE = { id: 'prj_code', root: '/code/acme', name: 'code/acme' };
+const SPACES = { id: 'prj_spaces', root: '/workspaces/acme/worktrees/main', name: 'workspaces/acme' };
 
 const ids = (typed: string, others: readonly { id: string; root: string; name: string; display_name?: unknown }[]) => projectNameMatches(typed, others).map((p) => p.id);
 
@@ -26,7 +26,7 @@ test('a typed name matches the project that reads it, and only a whole name matc
 
 test('two clashing clones are found by their folder, a checkout by its repository', () => {
   expect(ids('acme', [DOCS, CODE, SPACES])).toEqual([CODE.id, SPACES.id]);
-  expect(ids('acme · code', [DOCS, CODE, SPACES])).toEqual([CODE.id]);
+  expect(ids('code/acme', [DOCS, CODE, SPACES])).toEqual([CODE.id]);
 });
 
 test('a full name wins over a folder: the person meant the project that reads it', () => {

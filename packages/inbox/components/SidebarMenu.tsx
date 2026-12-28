@@ -15,7 +15,7 @@ import { Menu } from '@base-ui/react/menu';
 import { INBOX_SIDEBAR_DEFAULT, inboxSidebarSame, type InboxSidebarItem, type InboxSidebarLayout } from '@plannotator/core/inbox-sidebar';
 import { Icon } from '../icons';
 import { openSidebarCustomizer, writeSidebarLayout } from '../sidebarLayout';
-import { useSidebarItemLabel } from '../coordinator/foldersLabel';
+import { useSidebarItemLabel } from '../coordinator/sidebarItemLabel';
 import { setSidebarItemShown, sidebarItemLocked, sidebarItemOn, sidebarListedItems } from '../sidebarShow';
 
 /** A touch (or a long press a phone turns into `contextmenu`) never opens the menu. */

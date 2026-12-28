@@ -3158,6 +3158,9 @@
             "machine_name": {
               "type": "string"
             },
+            "machine_project": {
+              "type": "string"
+            },
             "subagent": {
               "type": "object",
               "properties": {
@@ -5456,6 +5459,9 @@
             }
           ]
         },
+        "subject_line": {
+          "type": "string"
+        },
         "latest_command": {
           "type": "number"
         },
@@ -5563,6 +5569,22 @@
         "steps_waiting": {
           "type": "boolean",
           "const": true
+        },
+        "steps_count": {
+          "type": "object",
+          "properties": {
+            "done": {
+              "type": "number"
+            },
+            "total": {
+              "type": "integer"
+            }
+          },
+          "required": [
+            "done",
+            "total"
+          ],
+          "additionalProperties": true
         },
         "pulls": {
           "$ref": "#/$defs/InboxThreadPullsSummary"
@@ -10752,6 +10774,9 @@
           "type": "boolean"
         },
         "machine": {
+          "type": "string"
+        },
+        "machine_project": {
           "type": "string"
         },
         "cloud_wake": {
