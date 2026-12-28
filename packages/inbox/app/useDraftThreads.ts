@@ -66,13 +66,10 @@ export function useDraftThreads(input: DraftThreadsInput) {
   const [held] = useState(() => ({
     /** Each form there is, by draft: in a pane, or away (a Send, an upload or a save not done yet, words not taken). */
     asked: new Map<string, Asked>(),
-    /** The last save of each draft written here (null: deleted again). */
-    saved: new Map<string, DraftView | null>(),
   }));
   const ask = (id: string, request: ComposeRequest, current: ComposeDialogProps['current']): Asked => {
     const asked = { request, current, done: false, place: placeOf(), away: false, listed: false };
     held.asked.set(id, asked);
-    held.saved.delete(id);
     return asked;
   };
 
@@ -107,13 +104,10 @@ export function useDraftThreads(input: DraftThreadsInput) {
     current: asked.current,
     away: asked.away,
     removed: asked.listed && input.drafts !== null && !input.drafts.some((draft) => draft.id === id),
-    onDraft: (draft) => void held.saved.set(id, draft),
+    // The drafts list says so at once, before the next read of it.
+    onDraft: (draft) => latest.current.setDrafts((all) => [...(draft ? [draft] : []), ...all.filter((d) => d.id !== id)]),
     onLeft: () => {
       if (asked.away) drop(id, asked);
-      // The words are the Inbox's now: the drafts list says so at once, before the read that follows.
-      const draft = held.saved.get(id);
-      held.saved.delete(id);
-      if (draft !== undefined) latest.current.setDrafts((all) => [...(draft ? [draft] : []), ...all.filter((d) => d.id !== id)]);
       void latest.current.refreshDrafts();
     },
     onUnsaved: (reason) => latest.current.showToast(notSavedToast(reason, () => show(id)), AWAY_TOAST_MS),

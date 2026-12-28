@@ -155,8 +155,8 @@ afterEach(() => {
   (globalThis as Record<string, unknown>).XMLHttpRequest = savedXhr;
 });
 
-async function until(check: () => boolean | Promise<boolean>, what: string) {
-  for (let i = 0; i < 100; i++) {
+async function until(check: () => boolean | Promise<boolean>, what: string, tries = 100) {
+  for (let i = 0; i < tries; i++) {
     if (await check()) return;
     await act(async () => {
       await new Promise((r) => setTimeout(r, 50));
@@ -508,6 +508,21 @@ test.skipIf(!hasDom)('a time picked for one new thread stays with it: the next o
   await until(async () => (await drafts()).length === 1 && pane() === null, 'kept');
   expect(await newThread()).not.toBe(first);
   expect(time()).toBeNull();
+}, 60_000);
+
+test.skipIf(!hasDom)('a draft sent or deleted in another window closes here', async () => {
+  await clearDrafts();
+  await setSwitch(true);
+  await renderApp();
+  await until(() => row(seeded!.waiting) !== null, 'the list');
+  const gone = async (id: string) => expect((await loopback(`/api/inbox/drafts/${id}/delete`, 'POST', '{}')).status).toBe(200);
+  const first = await newThread();
+  type('Sent over there.');
+  await until(async () => (await drafts()).length === 1, 'the pause saves it');
+  await gone(first);
+  await until(() => pane() === null, 'its pane closed', 400);
+  expect(openRoute()).toBeNull();
+  expect(await drafts()).toEqual([]);
 }, 60_000);
 
 test.skipIf(!hasDom)('split view: a new thread sent from the pane beside the one the person is in closes its own pane only', async () => {

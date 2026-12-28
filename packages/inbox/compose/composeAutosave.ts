@@ -226,7 +226,13 @@ export function useComposeAutosave(options: ComposeAutosaveOptions) {
   // Sent or deleted in another window, with nothing new written here: this form has nothing left to send.
   const over = leaves?.removed === true && !options.unsaved && !options.empty && !leaves.busy;
   useEffect(() => {
-    if (over) latest.current.leaves?.close();
+    if (!over) return;
+    let still = true;
+    // Asked once more: the list this window holds may have been read before the last save landed.
+    void inboxApi.drafts().then((list) => {
+      if (still && !list.drafts.some((draft) => draft.id === latest.current.id)) latest.current.leaves?.close();
+    }, () => {});
+    return () => void (still = false);
   }, [over]);
 
   // A pause in typing saves what is written.
