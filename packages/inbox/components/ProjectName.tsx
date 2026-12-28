@@ -11,7 +11,7 @@ export function ProjectName({ name }: { name: string }) {
   if (parents === null) return name;
   return (
     <span className="ib-path" aria-label={name}>
-      <span data-cuts-first="">{parents}</span>
+      <span data-cuts-first={parents.length > 5 ? 'long' : ''}>{parents}</span>
       <span>{name.slice(parents.length)}</span>
     </span>
   );
