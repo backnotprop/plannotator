@@ -50,7 +50,7 @@ const mount = async () => {
 const click = (selector: string) => act(async () => void host!.querySelector<HTMLElement>(selector)!.click());
 
 test.skipIf(!hasDom)('one card for the pairing, with New pairing and Remove alone; a line only when replies cannot wake it', async () => {
-  const parent = agent({ session: 'env', name: 'Claude Code (Cloud)', sessions: 2, wakes_through: 'claude -p --cloud', launch: { folder: '', ready: true } });
+  const parent = agent({ session: 'env', name: 'Claude Code (Cloud)', sessions: 2, wakes_through: 'claude -p --cloud', launch: { ready: true } });
   const child = agent({ session: 'cse_child', name: 'repo · main', parent: 'env' });
   inboxApi.cloudAgents = async () => ({ agents: [parent, child] });
   await mount();

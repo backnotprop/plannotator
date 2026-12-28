@@ -3631,6 +3631,19 @@ ${result.text}`);
       return { agent: host.agent, project_id, resume: session };
     },
 
+    /** A project's folder for a start this engine does not run itself (Claude cloud): there, and the trust pressed on it as it is now. */
+    async projectFolder(agent: InboxLaunchAgent, value: Record<string, unknown>): Promise<{ project: InboxProject; trust: LaunchTrustOffer | null }> {
+      const host = offeredHost(agent);
+      if (!host) throw new InboxError("agent_unavailable", `${inboxHostName(agent)} can't be started here. Nothing was sent.`);
+      const project = store.project(String(value.project_id));
+      if (!project) throw new InboxError("project_not_found", `No project ${String(value.project_id)}.`);
+      const there = outsideHome(options.homeDir, project.root) ? await reader.resolve(project.root) : null;
+      const waits = there && !there.ok ? there.slow : await askFolders([project.root]);
+      if (waits) throw new InboxError("folder_unavailable", `${waits} isn't responding. Nothing was sent.`, { field: "to.launch" });
+      if (!isFolder(project.root)) throw new InboxError("folder_missing", `${options.displayFolder(project.root)} isn't there any more. Pick another project. Nothing was sent.`, { field: "to.launch" });
+      return { project, trust: pressedTrust(host, project.root, trustOfTarget(value).trust) };
+    },
+
     /**
      * Check before anything is written: the folder is there, the agent can start, and a press of Trust and start was
      * made on the folder as it is now (`trust`: the Send has a trust to save, with `acceptTrust`, once every check

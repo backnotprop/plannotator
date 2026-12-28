@@ -134,6 +134,8 @@ export function farWakeCommand(raw: unknown, ids: { reply_id: string; thread_id:
   if (named(c.redirected_from)) out.redirected_from = named(c.redirected_from)!;
   if (flag(c.continues_thread)) out.continues_thread = true;
   if (flag(c.new_thread)) out.new_thread = true;
+  // Which repository a cloud session started here for that thread works in.
+  if (typeof c.repository === "string" && /^[a-z0-9.-]+(?::\d+)?(?:\/[A-Za-z0-9._~-]+)+$/.test(c.repository) && c.repository.length <= 300) out.repository = c.repository;
   // Send now on the thread's computer: this Inbox hands it into the running turn, as its own Send now.
   if (flag(c.now)) out.now = true;
   // Which of its words are the person's own, as the thread's computer told it: a reply that carries none goes in whole.

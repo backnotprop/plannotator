@@ -9,7 +9,7 @@ function claudePage(url: unknown): string | null {
   return typeof url === 'string' && url.startsWith('https://claude.ai/') ? url : null;
 }
 
-export const cloudSessionUrl = (cloud: InboxAgentCloudSession | undefined): string | null => claudePage((cloud as { url?: unknown } | undefined)?.url);
+export const cloudSessionUrl = (cloud: InboxAgentCloudSession | undefined): string | null => claudePage(cloud?.url);
 
 /** A thread's claude.ai session: the newest its messages started or woke, else the one that wrote in it. */
 export function threadCloudUrl(thread: { messages: readonly InboxMessageWire[] }): string | null {

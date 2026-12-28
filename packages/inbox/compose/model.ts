@@ -243,14 +243,14 @@ export interface ComposeSnapshot {
   coordinator?: boolean;
 }
 
-export function draftSnapshot(draft: Pick<InboxDraft, 'body' | 'to' | 'files' | 'thread_name' | 'board_request' | 'coordinator' | 'start_in' | 'start_place'> | null): ComposeSnapshot {
+export function draftSnapshot(draft: Pick<InboxDraft, 'body' | 'to' | 'files' | 'thread_name' | 'board_request' | 'coordinator' | 'start_in' | 'start_place' | 'pairing'> | null): ComposeSnapshot {
   return {
     body: draft?.body ?? '',
     session: draft?.to?.session ?? null,
     files: (draft?.files ?? []).map((file) => file.upload_id),
     threadName: draft?.thread_name ?? '',
     board: draft?.board_request === true,
-    startIn: startInKeptKey(draft?.start_in ?? null, draft?.start_place ?? null, (draft as { pairing?: string } | null)?.pairing ?? null),
+    startIn: startInKeptKey(draft?.start_in ?? null, draft?.start_place ?? null, draft?.pairing ?? null),
     coordinator: draft?.coordinator === true,
   };
 }

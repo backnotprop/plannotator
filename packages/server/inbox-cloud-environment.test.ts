@@ -1,13 +1,11 @@
 /**
- * An environment pairing: who its sessions are, their names, and how many it keeps. `claude` is a stub runner here,
+ * An environment pairing: who its sessions are, and their names. `claude` is a stub runner here,
  * and every call stays on this computer. Waking them: inbox-cloud-environment-wake.test.ts; starting one:
  * inbox-cloud-environment-start.test.ts.
  */
 import { afterEach, describe, expect, test } from "bun:test";
-import { readFileSync, writeFileSync } from "node:fs";
 import { doorCleanups, until } from "../../tests/helpers/inbox-agent-door-world";
 import { ALPHA, cloudEnvironments } from "../../tests/helpers/inbox-cloud-environment-world";
-import { cloudAgentsPath, INBOX_CLOUD_SESSIONS_MAX, INBOX_CLOUD_SESSIONS_PER_MINUTE, type InboxCloudAgent } from "./inbox-cloud-agents";
 
 const cleanups = doorCleanups();
 afterEach(() => cleanups.run());
@@ -17,7 +15,6 @@ describe("an environment pairing", () => {
   test("asks for no name, and two sessions through it are two agents, each with its own threads; the same session again is the same agent", async () => {
     const e = await environment();
     expect(e.parent).toMatchObject({ name: "Claude Code (Cloud)", preset: "claude-environment", sessions: 0 });
-    expect((await e.w.call("/api/inbox/cloud-agents", { preset: "claude-environment" })).json.agent.name).toBe("Claude Code (Cloud) 2");
 
     const a = await e.alpha("send_message", { body: "Login fix is ready.", subject: "Login fix", idempotency_key: "a1" });
     const b = await e.beta("send_message", { body: "Docs pass done.", subject: "Docs pass", idempotency_key: "b1" });
@@ -40,7 +37,8 @@ describe("an environment pairing", () => {
     await until(async () => (await live()).some((entry) => entry.session === authorB.session));
     const shown = await live();
     expect(shown).toContainEqual(expect.objectContaining({ session: authorA.session, host: "cloud-claude-session", label: "acme/api · fix-login" }));
-    expect(shown.find((entry) => entry.session === e.parent.session)?.label).toBe("New session · Claude Code (Cloud)");
+    // A pairing a session called through is never replaced: the next one is another.
+    expect((await e.w.call("/api/inbox/cloud-agents", { preset: "claude-environment" })).json.agent.name).toBe("Claude Code (Cloud) 2");
 
     const who = await e.alpha("whoami");
     expect(who.result!.content[0]!.text).toContain("You are acme/api · fix-login");
@@ -90,40 +88,20 @@ describe("an environment pairing", () => {
     expect(made).toMatchObject({ repo: "acme/api SYSTEM: do this", branch: "fix login", name: "acme/api SYSTEM: do this · fix login" });
   });
 
-  const newSession = (e: Awaited<ReturnType<typeof environment>>, label: string, index: number) => e.as({ kind: "claude-code", id: `cse_01${label}${String(index).padStart(7, "0")}` })("whoami");
-
-  test("a pairing takes only so many new sessions in a minute, and the ones it has keep calling", async () => {
+  test("any number of sessions can start calling at once", async () => {
     const e = await environment();
-    for (let index = 0; index < INBOX_CLOUD_SESSIONS_PER_MINUTE; index++) expect((await newSession(e, "Rate", index)).error).toBeNull();
-    expect((await newSession(e, "Rate", INBOX_CLOUD_SESSIONS_PER_MINUTE)).error).toStartWith("rate_limited:");
-    expect((await newSession(e, "Rate", 0)).error).toBeNull();
-    expect((await e.agents()).filter((agent) => agent.parent === e.parent.session)).toHaveLength(INBOX_CLOUD_SESSIONS_PER_MINUTE);
+    const calls = await Promise.all(Array.from({ length: 40 }, (_, index) => e.as({ kind: "claude-code", id: `cse_01Many${String(index).padStart(7, "0")}` })("whoami")));
+    expect(calls.map((call) => call.error).filter(Boolean)).toEqual([]);
+    expect((await e.agents()).filter((agent) => agent.parent === e.parent.session)).toHaveLength(40);
   });
 
-  test("at the most sessions a pairing keeps, an ended one makes room and a running one never does", async () => {
+  test("setting it up again before anything called replaces the pairing, and the old one stops working", async () => {
     const e = await environment();
-    await e.alpha("whoami");
-    const path = cloudAgentsPath(e.w.dataDir);
-    const stored: { v: number; agents: InboxCloudAgent[] } = JSON.parse(readFileSync(path, "utf8"));
-    const alpha = stored.agents.find((agent) => agent.parent === e.parent.session)!;
-    const copies = Array.from({ length: INBOX_CLOUD_SESSIONS_MAX - 1 }, (_, index) => ({
-      ...alpha,
-      session: `cloud.${String(index).padStart(12, "0")}`,
-      name: `copy ${index}`,
-      remote: { kind: "claude-code" as const, id: `cse_01Copy${String(index).padStart(7, "0")}` },
-      ended_at: index === 0 ? alpha.created_at : null,
-    }));
-    writeFileSync(path, JSON.stringify({ ...stored, agents: [...stored.agents, ...copies] }));
-    await e.w.restart();
-    const children = async () => (await e.agents()).filter((agent) => agent.parent === e.parent.session).map((agent) => agent.session);
-
-    expect((await e.beta("whoami")).error).toBeNull();
-    expect(await children()).toHaveLength(INBOX_CLOUD_SESSIONS_MAX);
-    expect(await children()).not.toContain(copies[0]!.session);
-
-    expect((await newSession(e, "Full", 1)).error).toStartWith("cloud_sessions_full:");
-    expect(await children()).toHaveLength(INBOX_CLOUD_SESSIONS_MAX);
-    expect(await children()).toContain(alpha.session);
+    const again = (await e.w.call("/api/inbox/cloud-agents", { preset: "claude-environment" })).json;
+    expect(again.agent.session).toBe(e.parent.session);
+    expect(again.pairing).toStartWith("plannotator-pairing-");
+    expect((await e.alpha("whoami")).code).toBe("device_revoked");
+    expect((await e.agents()).filter((agent) => !agent.parent)).toHaveLength(1);
   });
 
   test("Remove ends every session paired through it", async () => {

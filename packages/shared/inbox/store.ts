@@ -11971,7 +11971,7 @@ export class InboxStore {
     const ghost = this.ghostParents.has(message.thread_id);
     if (ghost && (!session || !tagOf(message, session))) throw new InboxError("message_not_found", `No message ${messageId} for ${session ?? "that session"}.`);
     const before = ghost ? this.cloudWakeOf(message, session!) : message.cloud_wake;
-    if (before && before.state === wake.state && before.at === wake.at && before.next_at === wake.next_at && before.run_url === wake.run_url) return message;
+    if (before && before.state === wake.state && before.at === wake.at && before.next_at === wake.next_at && before.run_url === wake.run_url && before.heard_at === wake.heard_at && before.silent === wake.silent && before.stopped === wake.stopped) return message;
     const at = this.stamp();
     const next: InboxMessage = ghost ? { ...message, tags: message.tags!.map((t) => (t.session === session ? { ...t, cloud_wake: wake } : t)) } : { ...message, cloud_wake: wake };
     this.appendMessage(next, at);

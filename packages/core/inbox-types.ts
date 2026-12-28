@@ -5148,7 +5148,9 @@ export interface InboxDraft {
    */
   start?: InboxDraftStart;
   /** New message's "Starts in", when the person changed it for this message (it never writes Settings). */
-  start_in?: InboxStartIn;
+  start_in?: InboxStartIn | typeof INBOX_START_IN_CLAUDE_CLOUD;
+  /** With `start_in: "claude-cloud"`: the pairing picked (its `cloud.…` session). */
+  pairing?: string;
   /** With a runtime `start_in`: the place in it the person picked for this message (approval "starts-in-places"). */
   start_place?: InboxDraftStartPlace;
 }
@@ -5434,6 +5436,8 @@ export interface InboxAgentCloudSession {
   environment: { id: string; name: string };
   repo?: string;
   branch?: string;
+  /** Its page on claude.ai (`inboxCloudSessionUrl`). Additive. */
+  url?: string;
 }
 
 /** A cloud session's facts as another Inbox sent them: only well-formed strings, cut to the lengths a label takes. */
@@ -5447,7 +5451,8 @@ export function inboxAgentCloudSessionChecked(value: unknown): InboxAgentCloudSe
   if (!id || !name) return null;
   const repo = text(raw.repo, 120);
   const branch = text(raw.branch, 200);
-  return { environment: { id, name }, ...(repo ? { repo } : {}), ...(branch ? { branch } : {}) };
+  const url = typeof raw.url === "string" && /^https:\/\/claude\.ai\/code\/session_[A-Za-z0-9]{1,128}$/.test(raw.url) ? raw.url : null;
+  return { environment: { id, name }, ...(repo ? { repo } : {}), ...(branch ? { branch } : {}), ...(url ? { url } : {}) };
 }
 
 /**
@@ -5697,6 +5702,22 @@ export interface InboxComposeStartIn {
    * an older Inbox).
    */
   boat?: { agents: InboxLaunchAgent[]; only?: InboxLaunchAgent[] };
+  /** Claude cloud (`INBOX_START_IN_CLAUDE_CLOUD`). Absent: that computer never starts one (Windows, an older Inbox). */
+  claude_cloud?: InboxComposeClaudeCloud;
+}
+
+/**
+ * New message's "Claude cloud": a session on claude.ai for a project's checkout, through a pairing
+ * (`to.launch.start_in: "claude-cloud"` with `pairing`). Only ever a pick for one message, so not an `InboxStartIn`.
+ */
+export const INBOX_START_IN_CLAUDE_CLOUD = "claude-cloud";
+export interface InboxComposeClaudeCloud {
+  agents: InboxLaunchAgent[];
+  ready: boolean;
+  /** With `ready` false: why. */
+  blocked?: string;
+  /** `connected`: a session has called in through it, so its setup is proven. */
+  pairings: { session: string; name: string; connected: boolean }[];
 }
 
 /**

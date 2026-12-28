@@ -4,18 +4,19 @@
  * folder, not ready, a phone with nothing set up) or without saying why; a coordinator started there.
  */
 import { expect, test } from 'bun:test';
-import { cloudFor, cloudPairing, startInBlockFor, type ClaudeCloudStart, type StartInBlock } from './claudeCloud';
+import { cloudFor, cloudPairing, startInBlockFor } from './claudeCloud';
+import type { InboxComposeClaudeCloud, InboxComposeStartIn } from '@plannotator/core/inbox-types';
 import { startInDefault, startInOnComputer, startInRows, startInUsable } from './startIn';
 
 const A = { session: 'cloud.aaaaaaaaaaaa', name: 'Claude cloud', connected: false };
 const B = { session: 'cloud.bbbbbbbbbbbb', name: 'Work', connected: true };
-const block = (cloud?: Partial<ClaudeCloudStart>): StartInBlock => ({
+const block = (cloud?: Partial<InboxComposeClaudeCloud>): InboxComposeStartIn => ({
   default: 'inbox',
   places: [],
   ...(cloud ? { claude_cloud: { agents: ['claude-code'], ready: true, pairings: [], ...cloud } } : {}),
 });
 const at = (over: object = {}) => ({ listable: true, phone: false, made: null, ...over });
-const row = (b: StartInBlock | undefined, agent = 'claude-code') => startInRows(b!, agent, null).find((r) => r.id === 'claude-cloud');
+const row = (b: InboxComposeStartIn | undefined, agent = 'claude-code') => startInRows(b!, agent, null).find((r) => r.id === 'claude-cloud');
 
 test('listed only where the computer offers it, for the agents it takes, and never the default', () => {
   expect(row(block())).toBeUndefined();
@@ -33,7 +34,7 @@ test('nothing paired: the row can be pressed (it opens the setup), but is no pla
 });
 
 test("where it can't start, the row says why", () => {
-  const why = (cloud: Partial<ClaudeCloudStart>, over = {}) => row(startInBlockFor(block(cloud), at(over)));
+  const why = (cloud: Partial<InboxComposeClaudeCloud>, over = {}) => row(startInBlockFor(block(cloud), at(over)));
   expect(why({ ready: false, blocked: 'Sign in to Claude Code on Studio.' })).toMatchObject({ off: true, note: 'Sign in to Claude Code on Studio' });
   expect(why({ pairings: [B] }, { listable: false })).toMatchObject({ off: true, note: 'Needs a project folder' });
   expect(why({}, { phone: true })).toMatchObject({ off: true, note: 'Set it up on a computer first' });

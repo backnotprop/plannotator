@@ -392,7 +392,10 @@ import { INBOX_ANTIGRAVITY_LINKS_FOLDER, INBOX_ANTIGRAVITY_STEPS_FOLDER, isAntig
 import { createAntigravitySide } from "./inbox-antigravity-side";
 import { readInboxAsk } from "@plannotator/shared/inbox/ask";
 import { createAntigravityNames } from "./inbox-antigravity-title";
-import { CloudAgentError, createInboxCloudAgents, hasCloudWake } from "./inbox-cloud-agents";
+import { CloudAgentError, createInboxCloudAgents } from "./inbox-cloud-agents";
+import { createClaudeCodeSessionWaker } from "./inbox-claude-cloud-session";
+import { claudeBeyondPath } from "./inbox-claude-cli";
+import { createInboxCloudStart } from "./inbox-cloud-start";
 import type { InboxCloudSessionWakers } from "./inbox-cloud-session-wakers";
 import { createInboxOwnStarts, readInboxStarts } from "./inbox-own-start";
 import { PERSONAL_AGENTS_BANNER_BASE } from "@plannotator/core/inbox-personal-agents";
@@ -635,7 +638,7 @@ import { inboxFarBranchReviewRow } from "@plannotator/core/inbox-branch-reports"
 import { runtime as gitRuntime } from "./git";
 import { isInboxBoardSeq, readInboxBoardSeen, writeInboxBoardSeen } from "@plannotator/shared/inbox/board-seen";
 import { createInboxTagsRoute } from "./inbox-tags";
-import { createInboxFarTags, FAR_DELIVERED_ROUTE, FAR_WAKES_WAIT_MS, farWakeKey, farWakeOfKey } from "./inbox-far-tags";
+import { createInboxFarTags, FAR_DELIVERED_ROUTE, FAR_WAKE_ROUTE, FAR_WAKES_WAIT_MS, farWakeKey, farWakeOfKey } from "./inbox-far-tags";
 import { farSendMessage } from "./inbox-far-send";
 import { createInboxFarWakes, type FarWake } from "./inbox-far-wakes";
 import { isInboxCloudSession } from "@plannotator/core/inbox-cloud";
@@ -653,7 +656,7 @@ import { createInboxMachines, type InboxMachines, type MachineFrame, type Machin
 import { agentFileDoorAnswer, agentReadDoorAnswer, farWakeBody } from "./inbox-far-read";
 import { AGENT_READ_MARK } from "./inbox-machine-agent-read";
 import { agentSearchDoorAnswer, agentThreadsDoorAnswer } from "./inbox-far-find";
-import { farRemoteOf, within } from "./inbox-machine-agent-find";
+import { farRemoteKey, farRemoteOf, within } from "./inbox-machine-agent-find";
 import { archivedAskOf, farRowTags, mergeArchived } from "./inbox-archived-merged";
 import { createShowArchived, type InboxShowArchived } from "./inbox-show-archived";
 import { createRulesShared, rulesOfConfig, savedByKept, savedByOf, type RulesStampFile, type SharedRules } from "./inbox-rules-shared";
@@ -6479,7 +6482,10 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
   };
   /** The command for a session on a linked computer. One known to be too old for `fetch_file` gets the paths, as before. */
   const farCommandOf = (reply: InboxMessage, session: string, now: boolean): InboxReplyCommand => {
-    const command = replyCommandWorded(reply, now, session);
+    // A cloud session started there for this thread works in this thread's repository.
+    const project = isInboxCloudSession(session) ? store.project(store.message(reply.thread_id)?.project_id ?? "") : null;
+    const repository = project ? farRemoteKey(repos.get(project.root)) : null;
+    const command = { ...replyCommandWorded(reply, now, session), ...(repository ? { repository } : {}) };
     const machine = store.farSessions(reply.thread_id).get(session)?.machine ?? store.sessionMachine(session);
     const marks = machines?.peerLinks().find((peer) => peer.id === machine)?.list?.marks;
     if (command.handed_away || (marks && !marks.includes(AGENT_READ_MARK))) return command;
@@ -7136,7 +7142,9 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
   const farHosts = farWakeStore(store, farWakes, tellFarDelivered, (far, session, wait) => {
     // Never as a delivery, which an older computer would take it for: it names no `reply_id`, and is refused there.
     void machines?.holdWrite(far.machine, FAR_DELIVERED_ROUTE, { idempotency_key: `far-waits:${far.reply_id}:${session}:${wait}:${Date.now()}`, message_id: far.reply_id, session, t3_wait: wait }, far.thread_id, 0);
-  }, computerGone, (id, session) => wentThere(id, session) !== null, wokenAsStarted);
+  }, computerGone, (id, session) => wentThere(id, session) !== null, wokenAsStarted, (far, session, wake) => {
+    void machines?.holdWrite(far.machine, FAR_DELIVERED_ROUTE, { idempotency_key: `far-cloud:${far.reply_id}:${session}:${wake.state}:${Date.now()}`, message_id: far.reply_id, session, cloud_wake: wake }, far.thread_id, 0);
+  });
   const wakeCommandOf = (item: InboxMessage, session: string) => {
     const far = farHosts.commandOf(item, session);
     return far ? asHandedNow(item, far, session) : replyCommand(item, false, session);
@@ -7419,6 +7427,24 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
     });
   }
 
+  const forSpec = accountsTestOptions(process.env);
+  // Claude's usage is read at every window's first list, so a test that named no `claude` of its own gets an empty
+  // PATH: it never reaches the real one, or the person's login.
+  const testedWithoutClaude = (!!process.env.PLANNOTATOR_TEST_SANDBOX || process.env.NODE_ENV === "test") && !options.agentEnvironment;
+  const claudeDir = forSpec.claudeDir ?? (testedWithoutClaude ? "" : undefined);
+  const accountsEnvironment =
+    options.accounts?.environment ??
+    (claudeDir !== undefined ? createAgentEnvironmentFor({ platform: process.platform, homeDir: agentEnvironment.homeDir, env: { HOME: agentEnvironment.homeDir, PATH: claudeDir } }) : agentEnvironment);
+  // The person's own: `claude` is also found where a launch finds it, past a short PATH (inbox-claude-cli.ts).
+  // A test's own agent home only: never a login shell's folders, which are the person's.
+  const claudeAlsoIn =
+    !options.accounts?.environment && claudeDir === undefined
+      ? { alsoIn: () => [...(process.env.PLANNOTATOR_TEST_SANDBOX || process.env.NODE_ENV === "test" ? [] : launchReady ? launch.loginPath() : []), ...claudeInstallFolders(accountsEnvironment.homeDir)] }
+      : {};
+  // Claude cloud's `claude`: the same one, with the same login.
+  const cloudSessionWakers: InboxCloudSessionWakers = options.cloudWake?.sessionWakers ?? {
+    "claude-code": createClaudeCodeSessionWaker({ environment: () => ("alsoIn" in claudeAlsoIn ? claudeBeyondPath(accountsEnvironment, claudeAlsoIn.alsoIn!) : accountsEnvironment) }),
+  };
   const cloudAgents = createInboxCloudAgents({
     store,
     dataDir,
@@ -7430,7 +7456,7 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
     ...(options.cloudWake?.timeoutMs ? { timeoutMs: options.cloudWake.timeoutMs } : {}),
     devices: () => phones?.agentDevices ?? null,
     relayUp: () => relay?.reachable() ?? null,
-    ...(options.cloudWake?.sessionWakers ? { sessionWakers: options.cloudWake.sessionWakers } : {}),
+    sessionWakers: cloudSessionWakers,
   });
   // New message's own start commands (issue #4209, inbox-own-start.ts): config.json's `inboxStarts`, read live. A bad
   // entry is logged once per wording; a run line that moves tells the windows as a launch's does.
@@ -7486,7 +7512,16 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
     pin: (session, root, name, host, unlisted) => live.pinCloud(session, root, name, host, unlisted),
     threadUrl: (threadId) => threadPageUrl(threadId),
     rules: (session) => rulesTold.wake(session),
+    repositoryOf: (item, session) => {
+      const far = farHosts.commandOf(item, session);
+      return far ? (far.repository ?? null) : undefined;
+    },
+    checkoutOf: async (repository) => {
+      const found = await Promise.all(store.listProjects().map(async ({ root }) => ((await farRemoteOf(repos, root, 5_000)) === repository && existsSync(join(root, ".git")) ? root : null)));
+      return found.find((root) => root !== null) ?? null;
+    },
     ...options.cloudWake,
+    sessionWakers: cloudSessionWakers,
   });
   // A start the last run left open ends its pairing now (its line says the Inbox restarted), as does one never begun.
   ownStarts.sweep();
@@ -9672,6 +9707,7 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
     json,
     boardOn,
     ownStarts,
+    claudeCloud: createInboxCloudStart({ agents: cloudAgents, wakers: cloudSessionWakers, launch }),
     onReviewStart: (threadId, review, where) => {
       const start = codeReviewOn() ? inboxReviewStartOf(review, where) : null;
       if (!start) return;
@@ -10142,21 +10178,6 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
    * The Accounts page: this computer's Claude accounts, Main and one folder per added account, each read by Claude
    * Code itself (inbox-claude-usage.ts). A spec in a sandbox may name a fake `claude`'s folder (`accountsTestOptions`).
    */
-  const forSpec = accountsTestOptions(process.env);
-  // Claude's usage is read at every window's first list, so a test that named no `claude` of its own gets an empty
-  // PATH: it never reaches the real one, or the person's login.
-  const testedWithoutClaude = (!!process.env.PLANNOTATOR_TEST_SANDBOX || process.env.NODE_ENV === "test") && !options.agentEnvironment;
-  const claudeDir = forSpec.claudeDir ?? (testedWithoutClaude ? "" : undefined);
-  const accountsEnvironment =
-    options.accounts?.environment ??
-    (claudeDir !== undefined ? createAgentEnvironmentFor({ platform: process.platform, homeDir: agentEnvironment.homeDir, env: { HOME: agentEnvironment.homeDir, PATH: claudeDir } }) : agentEnvironment);
-  /** Reading Claude's usage, and Add and Remove (inbox-claude-accounts.ts). */
-  // The person's own: `claude` is also found where a launch finds it, past a short PATH (inbox-claude-cli.ts).
-  // A test's own agent home only: never a login shell's folders, which are the person's.
-  const claudeAlsoIn =
-    !options.accounts?.environment && claudeDir === undefined
-      ? { alsoIn: () => [...(process.env.PLANNOTATOR_TEST_SANDBOX || process.env.NODE_ENV === "test" ? [] : launch.loginPath()), ...claudeInstallFolders(accountsEnvironment.homeDir)] }
-      : {};
   const claudeUsage = createClaudeUsage({ dataDir, cacheMs: forSpec.cacheMs, ...claudeAlsoIn, ...options.accounts, environment: accountsEnvironment });
   const claudeAccounts = createClaudeAccounts({ environment: accountsEnvironment, dataDir, ...claudeAlsoIn });
   /** Codex's accounts, the read too, as Claude's (inbox-codex-accounts.ts). */
@@ -11780,16 +11801,19 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
         if (checkServerSession(body, serverSession) === "mismatch") return json(serverSessionMismatchBody(INBOX_SERVER_SESSION_MISMATCH_ERROR), 409);
         try {
           if (path === "/api/inbox/cloud-agents") {
-            const paired = await cloudAgents.pair(body);
-            return json({ agent: cloudAgents.view(paired.agent), pairing: paired.pairing, setup: paired.setup, ...cloudView() });
+            // Through the device door: Claude cloud's setup alone, for a press in a linked computer's window.
+            const door = fromDeviceDoor.get(req);
+            if (door && !(door.platform === MACHINE_PLATFORM && door.window)) return json(INBOX_MACHINE_WINDOW_ONLY_BODY, 403);
+            if (door && body.preset !== "claude-environment") return json({ error: "Only Claude cloud can be paired from another computer.", code: "validation_error", field: "preset" }, 422);
+            const paired = await cloudAgents.pair(door ? { preset: body.preset } : body);
+            return json({ agent: cloudAgents.view(paired.agent), pairing: paired.pairing, setup: paired.setup, ...(door ? {} : cloudView()) });
           }
-          const match = /^\/api\/inbox\/cloud-agents\/(cloud\.[0-9a-f]{12})\/(test|key|wake|launch|pairing|remove)$/.exec(path);
+          const match = /^\/api\/inbox\/cloud-agents\/(cloud\.[0-9a-f]{12})\/(test|key|wake|pairing|remove)$/.exec(path);
           if (!match) return json({ error: "Not found", code: "not_found" }, 404);
-          const [, session, action] = match as unknown as [string, string, "test" | "key" | "wake" | "launch" | "pairing" | "remove"];
+          const [, session, action] = match as unknown as [string, string, "test" | "key" | "wake" | "pairing" | "remove"];
           if (action === "test") return json({ test: await cloudAgents.test(session), ...cloudView() });
           if (action === "key") return json({ agent: cloudAgents.view(cloudAgents.rekey(session, body)), ...cloudView() });
           if (action === "wake") return json({ agent: cloudAgents.view(cloudAgents.setWake(session, body)), ...cloudView() });
-          if (action === "launch") return json({ agent: cloudAgents.view(cloudAgents.setLaunch(session, body)), ...cloudView() });
           if (action === "pairing") {
             const paired = await cloudAgents.repair(session);
             return json({ agent: cloudAgents.view(paired.agent), pairing: paired.pairing, setup: paired.setup, ...cloudView() });
@@ -12508,6 +12532,20 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
       if (commentDrafted) return commentDrafted;
       const actedAnswer = await actedRoute.route(req, url);
       if (actedAnswer) return actedAnswer;
+      const cloudRetry = /^\/api\/inbox\/messages\/([A-Za-z0-9_]+)\/cloud-retry$/.exec(path);
+      if (cloudRetry) {
+        if (req.method !== "POST") return json({ error: "Use POST." }, 405);
+        const body = await readBody(req);
+        if (checkServerSession(body, serverSession) === "mismatch") return json(serverSessionMismatchBody(INBOX_SERVER_SESSION_MISMATCH_ERROR), 409);
+        const id = cloudRetry[1]!;
+        const message = store.message(id);
+        if (!message) return json({ error: `No message ${id}.`, code: "message_not_found" }, 404);
+        // A cloud session's wake on a linked computer: its Try again is that computer's.
+        const there = [...store.farSessions(message.thread_id)].filter(([session]) => isInboxCloudSession(session) && store.isFor(message, session) && store.cloudWakeOf(message, session)?.state === "retrying");
+        for (const [session, { machine, host }] of there) void machines.holdWrite(machine, FAR_WAKE_ROUTE, { idempotency_key: `far-cloud-retry:${id}:${session}:${Date.now()}`, reply_id: id, thread_id: message.thread_id, session, host, cloud_retry: true }, message.thread_id, 0);
+        if (!cloudWake.retry(id) && there.length === 0) return json({ error: "Nothing waits to be tried again.", code: "nothing_to_retry" }, 409);
+        return json({ message: store.message(id) });
+      }
       const takenBack = await takeBack.route(req, url);
       if (takenBack) return takenBack;
       // Send later: only the person's own press (a window here, a phone, a window on a linked computer) is the person's.
@@ -13954,6 +13992,7 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
       farTags: {
         agents: () => json({ sessions: tagsRoute.liveHere(), away: [...new Set(farWakes.waiting().map((wake) => wake.session))].filter((session) => startFailed(session) || startedDeletedAt(session) !== null) }),
         wake: async (machine, body) => {
+          if (body.cloud_retry === true) return { kept: farWakes.find(String(body.reply_id)).some((wake) => wake.machine === machine) && cloudWake.retry(String(body.reply_id)) };
           const kept = farWakes.receive(machine, body, (threadId) => threadPageUrl(threadId));
           const session = body.session as string;
           if (body.withdrawn === true || (body.host || store.hostOfSession(session)) !== INBOX_CODEX_HOST) return kept;

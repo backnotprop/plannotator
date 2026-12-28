@@ -41,8 +41,10 @@ export function CloudWakeLine({ id, wake, fallbackName, time, takeBack, move, on
   const tone = toneOf(shown);
   const session = shown.preset === 'claude-environment';
   const failed = session && (shown.state === 'retrying' || shown.state === 'failed' || shown.stopped === true);
-  const ended = session && shown.state === 'unpaired';
-  const linked = !!shown.run_url && (shown.state === 'started' || ended);
+  const gone = session && shown.state === 'unpaired';
+  // Archived before it took this message. One that started has it already: sending it on would send it twice.
+  const ended = gone && !shown.starts;
+  const linked = !!shown.run_url && (shown.state === 'started' || gone);
   const waiting = busy || held.waiting;
   const retry = async () => {
     setBusy(true);

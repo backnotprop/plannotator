@@ -1,9 +1,9 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import type { InboxDraft, InboxDraftStartPlace, InboxStartInPlace, InboxStartPlaces } from '@plannotator/core/inbox-types';
+import type { InboxComposeStartIn, InboxDraft, InboxDraftStartPlace, InboxStartInPlace, InboxStartPlaces } from '@plannotator/core/inbox-types';
 import { isInboxStartInOwn } from '@plannotator/core/inbox-types';
 import { get } from '../api';
 import { inboxUrl } from '../inboxUrl';
-import { CLAUDE_CLOUD, cloudFor, cloudPairing, startInBlockFor, type ClaudeCloudPairing, type ComposeStartIn, type StartInBlock } from './claudeCloud';
+import { CLAUDE_CLOUD, cloudFor, cloudPairing, startInBlockFor, type ClaudeCloudPairing, type ComposeStartIn } from './claudeCloud';
 import { ClaudeCloudSetup } from './ClaudeCloudSetup';
 import { startInDefault, startInOffered, startInPlace, startInRows, startInRuntime, startInUsable } from './startIn';
 import { startInKeptKey, startPlaceFor, startPlaceName, type StartPlacesRead } from './startPlaces';
@@ -29,8 +29,8 @@ async function readStartPlaces(id: InboxStartInPlace, projectId: string, machine
  * setup sheet; it is picked once that is done.
  */
 export function useStartsIn(
-  start: { agent: string; block: StartInBlock | undefined; machineName: string | null; project: { id: string; name: string; root: string }; home: string | null; machine?: string | null; listable?: boolean } | null,
-  draft: (Pick<InboxDraft, 'start_place'> & Partial<Pick<InboxDraft, 'project'>> & { start_in?: ComposeStartIn; pairing?: string }) | null | undefined,
+  start: { agent: string; block: InboxComposeStartIn | undefined; machineName: string | null; project: { id: string; name: string; root: string }; home: string | null; machine?: string | null; listable?: boolean } | null,
+  draft: (Pick<InboxDraft, 'start_in' | 'start_place' | 'pairing'> & Partial<Pick<InboxDraft, 'project'>>) | null | undefined,
   phone: boolean,
   running = false,
 ) {
@@ -126,7 +126,7 @@ export function useStartsIn(
     /** The draft's "Starts in", as one key (a changed one makes the draft dirty). */
     kept: startInKeptKey(picked, placed, picked === CLAUDE_CLOUD ? pairingPick : null),
     /** What the draft keeps: the runtime picked, and the place picked in it (with its runtime). */
-    draft: { ...(picked || placed ? { start_in: placed ? chosen : picked! } : {}), ...(placed ? { start_place: placed } : {}), ...(picked === CLAUDE_CLOUD && pairingPick ? { pairing: pairingPick } : {}) } as Pick<InboxDraft, 'start_in' | 'start_place'>,
+    draft: { ...(picked || placed ? { start_in: placed ? chosen : picked! } : {}), ...(placed ? { start_place: placed } : {}), ...(picked === CLAUDE_CLOUD && pairingPick ? { pairing: pairingPick } : {}) },
     /** `to.launch.start_in` and `to.launch.place`: only a pick; none, and the computer's setting decides as before. */
     send: offered && (usable || placed) ? { start_in: chosen, ...(placed ? { place: placed.place } : {}), ...(pairing ? { pairing: pairing.session } : {}) } : {},
     button: (className: string) => (offered ? <StartsInButton id={chosen} place={placed?.name ?? null} open={open} className={className} onToggle={() => (open ? close() : setOpen(true))} /> : null),
