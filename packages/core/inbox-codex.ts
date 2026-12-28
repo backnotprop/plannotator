@@ -6,13 +6,16 @@
  * A person's reply to a Codex thread goes in as a new turn through
  * `codex queue --thread <id> --message <text>` (Codex CLI 0.149+): an idle
  * thread starts the turn at once, a busy one when its turn ends, a closed one
- * when it is resumed. Codex's MCP client names the thread on every tool call
+ * when it is resumed (`--resume` does that, 0.167+). Codex's MCP client names the thread on every tool call
  * (`params._meta.threadId`), and Codex sets CODEX_THREAD_ID in the commands
  * its shell runs, so the session is learned without the agent saying it.
  */
 
 /** The first Codex CLI with `codex queue` (rust-v0.149.0): the Codex wake needs it. */
 export const INBOX_CODEX_QUEUE_MIN_VERSION = "0.149.0";
+
+/** `codex queue --resume` came in 0.166.0; an older one refuses the whole call for it, and so may an early 0.166 alpha (the ChatGPT app's CLI). */
+export const INBOX_CODEX_QUEUE_RESUME_MIN_VERSION = "0.167.0";
 
 /** The host id a Codex session is recorded under. */
 export const INBOX_CODEX_HOST = "codex";
@@ -40,15 +43,20 @@ export function parseCodexCliVersion(text: unknown): [number, number, number] | 
   return match ? [Number(match[1]), Number(match[2]), Number(match[3])] : null;
 }
 
-/** Whether that Codex CLI has `codex queue` (INBOX_CODEX_QUEUE_MIN_VERSION or later). */
-export function codexCliQueues(version: readonly [number, number, number] | null): boolean {
+function atLeast(version: readonly [number, number, number] | null, least: string): boolean {
   if (!version) return false;
-  const min = INBOX_CODEX_QUEUE_MIN_VERSION.split(".").map(Number);
+  const min = least.split(".").map(Number);
   for (let i = 0; i < 3; i++) {
     if (version[i]! !== min[i]!) return version[i]! > min[i]!;
   }
   return true;
 }
+
+/** Whether that Codex CLI has `codex queue` (INBOX_CODEX_QUEUE_MIN_VERSION or later). */
+export const codexCliQueues = (version: readonly [number, number, number] | null): boolean => atLeast(version, INBOX_CODEX_QUEUE_MIN_VERSION);
+
+/** Whether its `codex queue` also starts a closed thread again (`--resume`). */
+export const codexCliResumes = (version: readonly [number, number, number] | null): boolean => atLeast(version, INBOX_CODEX_QUEUE_RESUME_MIN_VERSION);
 
 /**
  * The Codex thread an MCP tool call came from: `params._meta.threadId`, when

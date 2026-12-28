@@ -484,6 +484,16 @@ describe("a reply to a Codex thread", () => {
     expect(await stateOf()).toMatchObject({ state: "tidied", updated: 1 });
   });
 
+  test("a Codex that can start a closed thread again is asked to, once; an older one, which refuses the flag, is not", async () => {
+    for (const [version, flags] of [["0.166.0-alpha.2", []], ["0.167.0", ["--resume"]], ["0.177.4", ["--resume"]]] as const) {
+      const w = await world({ env: { FAKE_CODEX_VERSION: `codex-cli ${version}` } });
+      const sent = await codexSends(w.client, w.project, "Ship it?");
+      await reply(w.server, sent.message_id, { idempotency_key: "k1", words: "Yes." });
+      await w.server.codexWake.sweep();
+      expect(queues(w.fake).map((call) => call.args.slice(3))).toEqual([[...flags]]);
+    }
+  });
+
   test("without a Codex CLI that queues, nothing wakes: the message is MCP-only and nothing is run", async () => {
     for (const w of [await world({ codex: false }), await world({ env: { FAKE_CODEX_VERSION: "codex-cli 0.148.0" } })]) {
       const sent = await codexSends(w.client, w.project, "Ship it?");

@@ -20,8 +20,9 @@
  *
  *  - an idle thread starts the turn within about a second, a busy one gets it
  *    as its next turn when the current one ends (never mid-turn), and a
- *    thread whose Codex is closed runs it when it is resumed (or headless,
- *    within a minute, while Codex's background server still holds it);
+ *    thread whose Codex is closed runs it headless on Codex's background
+ *    server: `--resume` (Codex 0.167+) loads it there again. An older Codex, or
+ *    no background server: it runs when the person resumes the thread;
  *  - every call adds an item to Codex's queue, so each item is claimed once,
  *    on disk (`inbox/codex-queue/<item id>.<thread id>/`, made with mkdir
  *    before the call), and never queued twice, across restarts too;
@@ -80,7 +81,7 @@ import { INBOX_ROWS_ASK_CLOSE, INBOX_ROWS_ASK_OPEN } from "@plannotator/core/inb
 import { existsSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { lstat, open, readdir, type FileHandle } from "node:fs/promises";
 import { isAbsolute, join } from "node:path";
-import { INBOX_CODEX_HOST, INBOX_T3_HOST, codexCallWakes, codexCliQueues, codexThreadOfCall, isCodexThreadId, parseCodexCliVersion, type InboxMessage } from "@plannotator/core/inbox-types";
+import { INBOX_CODEX_HOST, INBOX_T3_HOST, codexCallWakes, codexCliQueues, codexCliResumes, codexThreadOfCall, isCodexThreadId, parseCodexCliVersion, type InboxMessage } from "@plannotator/core/inbox-types";
 import { INBOX_TOOL_NAME, inboxWakeCommand, inboxWakeText, inboxWakeTogetherText, type InboxReplyCommand } from "@plannotator/shared/inbox/connection";
 import { INBOX_BOARD_REQUEST_CLOSE, INBOX_BOARD_REQUEST_OPEN, INBOX_DECISION_ASK_CLOSE, INBOX_DECISION_ASK_OPEN } from "@plannotator/core/inbox-types";
 import type { InboxStore } from "@plannotator/shared/inbox/store";
@@ -150,6 +151,8 @@ const UNKNOWN_THREAD = /no rollout found|no active session|thread not found|unkn
 export interface InboxCodexCli {
   path: string;
   version: string;
+  /** Its `codex queue` starts a closed thread again (`--resume`). */
+  resumes?: true;
 }
 
 export interface InboxCodexWake {
@@ -457,7 +460,7 @@ export function createInboxCodexWake(options: {
     for (const path of codexCliCandidates(environment, options.extraClis)) {
       const run = await environment.run([path, "--version"], { timeoutMs: 10_000, signal: stopping.signal });
       const version = parseCodexCliVersion(run.stdout);
-      if (run.exitCode === 0 && codexCliQueues(version)) return { path, version: version!.join(".") };
+      if (run.exitCode === 0 && codexCliQueues(version)) return { path, version: version!.join("."), ...(codexCliResumes(version) ? { resumes: true as const } : {}) };
     }
     return null;
   };
@@ -647,10 +650,10 @@ export function createInboxCodexWake(options: {
   };
 
   /**
-   * `path`: a Codex CLI that queues, or null when none was found (then only a launched session's host can take it).
+   * `found`: a Codex CLI that queues, or null when none was found (then only a launched session's host can take it).
    * False: the item waits, and the later ones of its thread with it (`sendInOrder`).
    */
-  const queueOne = async (path: string | null, item: InboxMessage, session: string): Promise<boolean> => {
+  const queueOne = async (found: InboxCodexCli | null, item: InboxMessage, session: string): Promise<boolean> => {
     const id = store.deliveryIdOf(item, session);
     const key = `${id}.${session}`;
     const retry = retryAt.get(key);
@@ -715,7 +718,7 @@ export function createInboxCodexWake(options: {
       log(`the Codex launch could not deliver ${item.id} to ${session}: ${own.failed}. Trying again later.`);
       return false;
     }
-    if (path === null) {
+    if (found === null) {
       // No Codex CLI that queues: the item waits for the next look.
       inFlight.delete(key);
       dropClaim(id, session);
@@ -723,7 +726,7 @@ export function createInboxCodexWake(options: {
     }
     // `--name=value`: a value that starts with "-" would be read as a flag.
     const message = environment.platform === "win32" ? codexQueueMessage(options.commandOf(item, session), INBOX_CODEX_WINDOWS_MESSAGE_MAX_BYTES) : text;
-    const run = await environment.run([path, "queue", `--thread=${session}`, `--message=${message}`], { timeoutMs: options.queueTimeoutMs ?? INBOX_CODEX_QUEUE_TIMEOUT_MS, signal: stopping.signal });
+    const run = await environment.run([found.path, "queue", `--thread=${session}`, `--message=${message}`, ...(found.resumes ? ["--resume"] : [])], { timeoutMs: options.queueTimeoutMs ?? INBOX_CODEX_QUEUE_TIMEOUT_MS, signal: stopping.signal });
     inFlight.delete(key);
     if (stopping.signal.aborted && run.exitCode !== 0) {
       // Stopped mid-call: it may have queued, so it stays claimed (no queued.json: uncertain after a restart).
@@ -776,8 +779,8 @@ export function createInboxCodexWake(options: {
     return false;
   };
   /** One session's items, in order (`sendInOrder`). */
-  const queueAll = (path: string | null, items: readonly InboxMessage[], session: string): Promise<void> =>
-    sendInOrder(items, { retries: retryAt, waits, owed: stillOwed(store, session), keyOf: (item) => `${store.deliveryIdOf(item, session)}.${session}`, now, send: async (item) => !options.waits?.(item, session) && (await queueOne(path, item, session)), stopped: () => stopping.signal.aborted });
+  const queueAll = (found: InboxCodexCli | null, items: readonly InboxMessage[], session: string): Promise<void> =>
+    sendInOrder(items, { retries: retryAt, waits, owed: stillOwed(store, session), keyOf: (item) => `${store.deliveryIdOf(item, session)}.${session}`, now, send: async (item) => !options.waits?.(item, session) && (await queueOne(found, item, session)), stopped: () => stopping.signal.aborted });
 
   /**
    * An item for a thread T3 Code runs goes into the T3 thread (`options.t3`, `tryThroughT3`), never `codex queue`.
@@ -1059,7 +1062,7 @@ export function createInboxCodexWake(options: {
             continue;
           }
           chains.set(session, false);
-          void queueAll(found?.path ?? null, items, session)
+          void queueAll(found, items, session)
             .catch((error: unknown) => log(`the Codex wake could not hand ${session} its turn: ${error instanceof Error ? error.message : String(error)}`))
             .finally(() => {
               // Something came for it meanwhile: looked at now that its turn to be handed it has come.
@@ -1071,7 +1074,7 @@ export function createInboxCodexWake(options: {
         }
         for (const [session, items] of shared) {
           if (stopping.signal.aborted) return;
-          await queueAll(found?.path ?? null, items, session);
+          await queueAll(found, items, session);
         }
       }
     }

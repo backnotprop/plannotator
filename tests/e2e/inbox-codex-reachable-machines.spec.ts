@@ -64,7 +64,7 @@ async function start(name: string, seed?: (store: InboxStore, project: string, c
   const dataDir = join(root, 'data');
   for (const dir of [join(root, 'home'), bin, dataDir]) mkdirSync(dir, { recursive: true });
   const home = realpathSync(join(root, 'home'));
-  writeFileSync(join(bin, 'codex'), ['#!/bin/sh', '[ "$1" = "--version" ] && { echo "codex-cli 0.160.0"; exit 0; }', `printf '%s\\n' "$*" >> ${JSON.stringify(join(bin, 'codex-calls.log'))}`, 'exit 0', ''].join('\n'));
+  writeFileSync(join(bin, 'codex'), ['#!/bin/sh', '[ "$1" = "--version" ] && { echo "codex-cli 0.177.4"; exit 0; }', `printf '%s\\n' "$*" >> ${JSON.stringify(join(bin, 'codex-calls.log'))}`, 'exit 0', ''].join('\n'));
   chmodSync(join(bin, 'codex'), 0o755);
   markTourDecided(dataDir);
   writeFileSync(join(dataDir, 'config.json'), JSON.stringify({ inboxReveals: { ...E2E_GROUP_TIP_SEEN } }));
