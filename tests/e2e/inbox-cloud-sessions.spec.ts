@@ -43,6 +43,14 @@ const checkout = (name: string, branch: string) => {
   return dir;
 };
 
+/** A repository only the cloud session has. */
+const cloudCheckout = (repo: string, branch: string) => {
+  const dir = join(root, 'cloud', repo);
+  mkdirSync(dir, { recursive: true });
+  for (const args of [['init', '-q', '-b', branch], ['remote', 'add', 'origin', `https://github.com/${repo}.git`]]) spawnSync('git', args, { cwd: dir, env: { PATH: process.env.PATH!, HOME: root } });
+  return dir;
+};
+
 /** A call from inside cloud session `id`, as the installed CLI there makes it. */
 const call = (id: string, cwd: string, action: string, args: Record<string, unknown>) => {
   const ran = spawnSync(binary, ['inbox', 'call', action, JSON.stringify(args)], {
@@ -212,6 +220,13 @@ test('the first Claude cloud session: set up in one sheet, started by the Send, 
   await expect.poll(runs, { timeout: 60_000 }).toHaveLength(2);
   expect(runs()[1]).toMatch(/^send (cse|session)_01Started000001$/);
 
+  // Two sessions begun on claude.ai, in two repositories, one of them with no project here.
+  for (const [id, repo, branch, subject, body] of [
+    ['cse_01Alpha000001', 'acme/tide-tables', 'main', 'Tide data for March is wrong', 'March uses last year’s offsets. I have a fix ready.'],
+    ['cse_01Beta0000002', 'acme/tide-tables', 'main', 'Charts in dark mode', 'The charts now follow the theme.'],
+    ['cse_01Gamma000003', 'acme/crew-roster', 'shifts', 'Night shifts overlap', 'Two night shifts overlapped by an hour. I moved the second one.'],
+  ] as const) call(id, cloudCheckout(repo, branch), 'send_message', { subject, body, idempotency_key: id });
+
   writeFileSync(join(root, 'signed-out'), '');
   await newMessage(page, 'Move the berth prices to the new table.');
   await startsIn(page).click();
@@ -225,7 +240,20 @@ test('the first Claude cloud session: set up in one sheet, started by the Send, 
 
   await page.goto(url);
   await expect(page.locator('.ib-row').first()).toBeVisible();
+  await expect(page.locator('[data-cloud-slot]')).toHaveCount(3);
   await shot(page, 'light-7-list');
+  const side = await open(browser, { viewport: { width: 1900, height: 1100 }, colorScheme: 'light' });
+  await side.context().addCookies([{ name: 'plannotator-inbox-sidebar-open', value: 'true', url: origin() }]);
+  await side.goto(url);
+  const environment = side.locator('.ib-side [data-cloud-env]');
+  await expect(environment.locator('.ib-cloudrepo-cap').filter({ hasText: 'acme/tide-tables' })).toHaveCount(1);
+  await expect(environment.locator('.ib-cloudrepo-cap').filter({ hasText: 'acme/crew-roster' })).toHaveCount(1);
+  await environment.scrollIntoViewIfNeeded();
+  await shot(side, 'light-8-sidebar');
+  await environment.locator('[data-agents-fold]').click();
+  await expect(environment.locator('[data-sidebar-agent]')).toHaveCount(0);
+  await shot(side, 'light-9-sidebar-folded');
+  await side.context().close();
 
   for (const [name, options] of [
     ['dark', { viewport: { width: 1900, height: 1100 }, colorScheme: 'dark' }],
