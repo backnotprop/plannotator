@@ -26,6 +26,9 @@ const GROWN = 100;
 /** Below this the strip has no room under the film: it stands over its foot. */
 const ROOMY = 460;
 const IDLE_MS = 2000;
+/** A finger resting on the film this long, this still, comments on that spot. */
+const HOLD_MS = 450;
+const HOLD_SLOP = 10;
 const FRAMES_OPEN = 'plannotator-viewer-frames-open';
 const nothing = () => {};
 
@@ -40,7 +43,7 @@ function framesKept(): boolean {
 /** The film's whole screen is the page's, so the comment box and the viewer's own controls stay over it. */
 const screen = () => document.documentElement;
 
-export function FilmStage({ ref, film, name, touch, comments, marks, draft, mark, number, commenting, docked, actions, onMark, onComment, onStretch, onScrub, onReady, onFailed, onBack, onOutside, draftRef }: {
+export function FilmStage({ ref, film, name, touch, comments, marks, draft, mark, number, commenting, docked, actions, onMark, onHold, onComment, onStretch, onScrub, onReady, onFailed, onBack, onOutside, draftRef }: {
   ref?: Ref<FilmStageHandle>;
   film: LightboxFilm;
   name: string;
@@ -57,6 +60,8 @@ export function FilmStage({ ref, film, name, touch, comments, marks, draft, mark
   docked: boolean;
   actions: readonly LightboxAction[];
   onMark: (mark: InboxVideoMark) => void;
+  /** Absent: a held finger does nothing. */
+  onHold?: (time: number, mark: InboxVideoMark) => void;
   onComment: (id: string) => void;
   /** Absent: the film takes no comments. */
   onStretch?: (start: number, end: number | null) => void;
@@ -151,6 +156,15 @@ export function FilmStage({ ref, film, name, touch, comments, marks, draft, mark
       for (const type of moves) viewer.removeEventListener(type, wake);
     };
   }, [playing]);
+
+  const press = useRef<{ x: number; y: number; timer: ReturnType<typeof setTimeout> } | null>(null);
+  /** The click that ends a hold neither plays nor pauses. */
+  const held = useRef(false);
+  const letGo = () => {
+    clearTimeout(press.current?.timer);
+    press.current = null;
+  };
+  useEffect(() => letGo, []);
 
   const wide = useCallback(() => toggleFullScreen(screen(), video.current), []);
   const wasFull = useRef(typeof document !== 'undefined' && document.fullscreenElement !== null);
@@ -334,7 +348,7 @@ export function FilmStage({ ref, film, name, touch, comments, marks, draft, mark
             preload="metadata"
             tabIndex={-1}
             aria-label={name}
-            className={`absolute inset-0 size-full object-contain outline-none in-[[data-idle]]:cursor-none ${full || touch ? '' : 'rounded-2xl ring-1 ring-white/10'}`}
+            className={`absolute inset-0 size-full select-none object-contain outline-none [-webkit-touch-callout:none] in-[[data-idle]]:cursor-none ${full || touch ? '' : 'rounded-2xl ring-1 ring-white/10'}`}
             onLoadedMetadata={(event) => {
               const now = event.currentTarget;
               onBack?.();
@@ -359,7 +373,31 @@ export function FilmStage({ ref, film, name, touch, comments, marks, draft, mark
             onPlaying={arrived}
             // A phone may stop at the film's facts until it is played: that is not a wait.
             onSuspend={arrived}
+            onPointerDown={(event) => {
+              letGo();
+              held.current = false;
+              if (!onHold || writing || failed || event.pointerType !== 'touch' || !event.isPrimary) return;
+              const { clientX: x, clientY: y, currentTarget: now } = event;
+              const time = now.currentTime;
+              const timer = setTimeout(() => {
+                press.current = null;
+                held.current = true;
+                const box = now.getBoundingClientRect();
+                onHold(time, { shape: 'pin', x: (x - box.left) / box.width, y: (y - box.top) / box.height });
+              }, HOLD_MS);
+              press.current = { x, y, timer };
+            }}
+            onPointerMove={(event) => {
+              const from = press.current;
+              if (from && Math.hypot(event.clientX - from.x, event.clientY - from.y) > HOLD_SLOP) letGo();
+            }}
+            onPointerUp={letGo}
+            onPointerCancel={letGo}
+            onContextMenu={(event) => {
+              if (press.current || held.current) event.preventDefault();
+            }}
             onClick={(event) => {
+              if (held.current) return void (held.current = false);
               if (woken.current) woken.current = false;
               else if (!writing) togglePlay(event.currentTarget);
             }}

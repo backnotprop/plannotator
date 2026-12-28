@@ -1084,6 +1084,10 @@ export const ImageLightbox: React.FC<{
                 docked={docked}
                 actions={current.actions ?? NO_ACTIONS}
                 onMark={(mark) => placeMoment({ mark })}
+                onHold={canDraw ? (time, mark) => {
+                  filmRef.current?.goTo(time);
+                  placeMoment({ time, mark });
+                } : undefined}
                 onComment={(id) => {
                   setDrawerOpen(true);
                   pickComment(id);
