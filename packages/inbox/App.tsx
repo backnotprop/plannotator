@@ -206,7 +206,11 @@ import { unsentReply } from './unsent';
 import { STALE_HEALTH_MS, useStalePage } from './stalePage';
 import { StalePageNotice } from './components/StalePageNotice';
 import { ReconnectingLine, useReconnectLineShown } from './components/ReconnectingLine';
-import { InboxToast, type InboxToastModel, toastSpeech } from './components/Toast';
+import { toastSpeech } from './components/Toast';
+import { LiveRegion, ToastHost } from './components/ToastHost';
+import { createLiveWords } from './app/liveWords';
+import { createWindowToast, useToastUp } from './app/useWindowToast';
+import { ackUndoEnds } from './app/ackWindow';
 import { saveTour as saveTourChange, TOUR_DECIDED_COOKIE } from './tour/saveTour';
 import { focusFirst, focusWhenDrawn, landFocusAfterTour, type FocusTarget } from './focusLanding';
 import { projectWrites } from './projectWrites';
@@ -222,7 +226,7 @@ import { restartInbox } from './restartInbox';
 import { ackErrorToast, errorText, errorToast, INBOX_UNREACHABLE } from './toastError';
 import { useBulkWrites } from './components/useCombines';
 import { markUnreadWrite, takeLookBack, undoMarkUnread } from './undoMarkUnread';
-import { canToggleRead, confirmSetAside, MARK_READ_LOOK_WAIT_MS, MARK_READ_UNDO_MS, MARK_UNREAD_RETRY_WAIT_MS, markReadToast, markUnreadToast, offersRowMarkRead, seenHeldInNew, setAsideCount, setAsideOf, type SetAsideAnswer, type SetAsideCount, warnsBeforeRead } from './markRead';
+import { canToggleRead, confirmSetAside, MARK_READ_LOOK_WAIT_MS, MARK_UNREAD_RETRY_WAIT_MS, markReadToast, markUnreadToast, offersRowMarkRead, seenHeldInNew, setAsideCount, setAsideOf, type SetAsideAnswer, type SetAsideCount, warnsBeforeRead } from './markRead';
 import { MarkReadWarning } from './components/MarkReadWarning';
 import { useShellCover } from './parts/shellCover';
 import { AgentDeleteDialog } from './agents/AgentDeleteDialog';
@@ -612,16 +616,12 @@ function Inbox() {
   const [filesSignals] = useState(createKeyedSignal);
   const [draftsError, setDraftsError] = useState<string | null>(null);
   const [lastSent, setLastSent] = useState<string | null>(() => storage.getItem(COMPOSE_LAST_COOKIE));
-  /** The one toast (Mark read, Archive) with its Undo, and what the live region last said. */
-  const [toast, setToast] = useState<InboxToastModel | null>(null);
-  // The toast showing now, for a pane taking down only its own (`onToastGone`).
-  const toastNow = useRef(toast);
-  toastNow.current = toast;
-  const toastTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
-  /** When the toast's timer ends, and what was left of it while a swipe holds it. */
-  const toastDeadline = useRef(0);
-  const toastLeft = useRef<number | null>(null);
-  const [said, setSaid] = useState('');
+  /** What the live region says, and the window's one toast (app/useWindowToast.ts): neither draws the window again. */
+  const [liveWords] = useState(createLiveWords);
+  const { say } = liveWords;
+  // A narrow desktop window (the phone layout, a mouse and keys) keeps Z, so it hears "Press Z to undo".
+  const [toasts] = useState(() => createWindowToast((toast) => say(toastSpeech(toast, isTouchPhone() || modalOpen()))));
+  const { show: showToast, dismiss: dismissToast } = toasts;
   /**
    * The live stream is dead (liveStream.ts: silent past its window, and a reconnect brought nothing): the list's
    * quiet "Reconnecting…" line, until the stream is heard again.
@@ -1746,7 +1746,7 @@ function Inbox() {
           if (outboxDelivered(queryClient, entry)) void shownReads.onMachines(new Set([entry.machine]));
           // Its link went (here, or there): what waited was not sent. One toast for all one Unlink dropped; Settings → Machines keeps the words.
           const lead = `Not sent to ${entry.machine_name}: it is no longer linked.`;
-          if (entry.state === 'dropped' && entry.machine_name && entry.notice && !entry.dismissed && toastNow.current?.lead !== lead) {
+          if (entry.state === 'dropped' && entry.machine_name && entry.notice && !entry.dismissed && toasts.get()?.toast.lead !== lead) {
             showToast(
               {
                 icon: 'warn',
@@ -2106,6 +2106,8 @@ function Inbox() {
   const { spent: launchTipSpent, tip: launchTip } = useLaunchTipClaim();
   const openCompose = (request: ComposeRequest, opener?: HTMLElement | null) => {
     composeOpener.current = opener ?? (document.activeElement instanceof HTMLElement ? document.activeElement : null);
+    // "Draft saved" has nothing left to offer, and its Reopen would take the place of what is open now.
+    toasts.dismissWhere((toast) => toast.action?.label === 'Reopen');
     setCompose(request);
   };
   // A New message pressed while its part is on its way is done again after a reload onto a new build (newBuild.ts).
@@ -2199,7 +2201,7 @@ function Inbox() {
         // A launch (New <agent> session) starts the agent; its thread's run line says the rest.
         lead: sent.launched ? `Starting ${hostLabel(sent.host, sent.runtime)}` : `Sent to ${hostLabel(sent.host, sent.runtime)}`,
         // The thread's own line says Queued / Sending / Delivered. A long project name is cut on screen (Toast.tsx), never in speech.
-        detail: `in ${sent.projectName}`,
+        name: `in ${sent.projectName}`,
         speech: sent.launched
           ? `Starting ${hostLabel(sent.host, sent.runtime)} in ${sent.projectName}. Your message is its first turn.`
           : `Sent to ${hostLabel(sent.host, sent.runtime)} in ${sent.projectName}. It takes it as its next turn.`,
@@ -2218,7 +2220,7 @@ function Inbox() {
     because('own-act'); void refreshList(false);
     if (joined.draftId) void refreshDrafts();
     go({ page: 'inbox', project: routeRef.current.page === 'inbox' ? routeRef.current.project : null, thread: joined.threadId });
-    showToast({ icon: 'check', lead: `Sent to ${joined.agent}`, detail: `in ${joined.threadName}`, speech: `Sent to ${joined.agent} in the thread ${joined.threadName}.` }, 5000);
+    showToast({ icon: 'check', lead: `Sent to ${joined.agent}`, name: `in ${joined.threadName}`, speech: `Sent to ${joined.agent} in the thread ${joined.threadName}.` }, 5000);
   };
   /**
    * Remote launch: a new session for a linked machine waits in this Inbox's outbox (the machine is asleep, or slow to
@@ -2251,10 +2253,7 @@ function Inbox() {
       // was. One line on a phone too (design record "inbox-toasts-break-fixes").
       detail: 'It never sends itself',
       speech: 'Draft saved. It waits under Drafts and never sends itself.',
-      action: { label: 'Reopen', onPress: () => {
-        dismissToast();
-        openCompose({ draft }, opener?.isConnected ? opener : null);
-      } },
+      action: { label: 'Reopen', onPress: () => openCompose({ draft }, opener?.isConnected ? opener : null) },
     });
   };
   /** Delete a draft, with Undo: the window re-creates it from what it still holds (no soft delete on the server). */
@@ -2276,9 +2275,8 @@ function Inbox() {
     showToast({
       icon: 'check',
       lead: 'Draft deleted',
-      onUndo: () => {
-        dismissToast();
-        void inboxApi
+      onUndo: () =>
+        inboxApi
           // Everything the draft kept: its typed thread name and the Board card it was started for (Create thread).
           .saveDraft(draft.id, {
             body: draft.body,
@@ -2291,8 +2289,7 @@ function Inbox() {
           })
           .then(() => refreshDrafts())
           .then(() => say('Draft restored.'))
-          .catch(() => showToast({ icon: 'warn', lead: 'The draft could not be restored.', wrap: true }));
-      },
+          .catch(() => showToast({ icon: 'warn', lead: 'The draft could not be restored.', wrap: true })),
     });
   };
   // "New review…" is offered with Code review on (as `pullsShown` below). A dependency, not a ref: the palette's
@@ -2404,16 +2401,12 @@ function Inbox() {
   const rowOf = (threadId: string): InboxListRow | undefined =>
     (latestRef.current ? listGroups(latestRef.current) : []).flatMap((section) => section.threads).find((row) => row.thread_id === threadId);
 
-  const say = useCallback((text: string) => {
-    setSaid('');
-    setTimeout(() => setSaid(text), 30);
-  }, []);
   // The live region says "Reconnecting…" once when the stream dies, never its return, and not again within
   // RECONNECT_SAY_GAP_MS (a network that comes and goes would say it over and over).
   useEffect(() => {
     if (!streamDead) {
       // Live again: the region drops the words, saying nothing new (a screen reader that reads it later finds no stale state).
-      setSaid((current) => (current === 'Reconnecting…' ? '' : current));
+      liveWords.unsay('Reconnecting…');
       return;
     }
     const at = reconnectSaidAt.current;
@@ -2475,53 +2468,7 @@ function Inbox() {
     },
     read: refreshRead,
   });
-  const dismissToast = useCallback(() => {
-    if (toastTimer.current) clearTimeout(toastTimer.current);
-    toastTimer.current = null;
-    toastLeft.current = null;
-    setToast(null);
-  }, []);
-  /** The window's one toast: a new one replaces the last, so two never stack. */
-  const armToastTimer = (ms: number) => {
-    if (toastTimer.current) clearTimeout(toastTimer.current);
-    toastDeadline.current = Date.now() + ms;
-    toastTimer.current = setTimeout(() => {
-      toastTimer.current = null;
-      setToast(null);
-    }, ms);
-  };
-  const showToast = (next: Omit<InboxToastModel, 'id'>, ms = MARK_READ_UNDO_MS) => {
-    // An unseen toast (a reaction's Undo for `Z`) never takes the place of one on screen (an error, another Undo): the
-    // live region still says it.
-    if (next.hidden && toastNow.current && !toastNow.current.hidden) {
-      say(toastSpeech(next, isTouchPhone()));
-      return;
-    }
-    toastLeft.current = null;
-    const model = { ...next, id: Date.now() };
-    toastNow.current = model;
-    setToast(model);
-    // A narrow desktop window (the phone layout, a mouse and keys) keeps Z, so it hears "Press Z to undo".
-    say(toastSpeech(next, isTouchPhone()));
-    armToastTimer(ms);
-  };
   const hiddenInList = useHiddenInList(afterWrite, showToast);
-  /** A swipe in progress pauses the toast's timer; a spring-back resumes it (at least 1.5 s more, so it never vanishes on release). */
-  const holdToast = useCallback((held: boolean) => {
-    if (held) {
-      if (!toastTimer.current) return;
-      clearTimeout(toastTimer.current);
-      toastTimer.current = null;
-      toastLeft.current = Math.max(0, toastDeadline.current - Date.now());
-      return;
-    }
-    if (toastLeft.current === null) return;
-    const left = toastLeft.current;
-    toastLeft.current = null;
-    armToastTimer(Math.max(left, 1500));
-    // armToastTimer reads only refs and setToast, so the first render's copy serves.
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, []);
   /**
    * A write that failed: the Inbox's own words, or plain ones (toastError.ts); what to do always shows whole. A write
    * held for another machine (linked machines) did not fail: it waits in this Inbox's outbox and applies when that
@@ -2540,9 +2487,7 @@ function Inbox() {
     onAgentFaceRefused((cause, fallback) => showToast(errorToast(cause, fallback ?? 'The picture did not change.')));
     return () => onAgentFaceRefused(null);
   });
-  useEffect(() => () => {
-    if (toastTimer.current) clearTimeout(toastTimer.current);
-  }, []);
+  useEffect(() => toasts.clear, [toasts]);
 
   /**
    * Send now from a list row (approval "inbox-busy-agent-reply"): the reply
@@ -2662,8 +2607,7 @@ function Inbox() {
       held = await madeOrHeld(inboxApi.markRead(threadId, read));
     } catch (cause) {
       if (read) undraw();
-      showError(cause);
-      return;
+      return showError(cause) ?? false;
     }
     if (read) void afterWrite([threadId]).finally(unpatch);
     else await afterWrite([threadId]);
@@ -2688,15 +2632,15 @@ function Inbox() {
       onUndo: () => {
         // Mark read ended the snooze: its Undo puts that back too.
         const restoring = restoreSnooze(threadId, before.snoozed);
-        if (!stood) return void restoring.then(() => markRead(threadId, false, listAtPress));
-        dismissToast();
-        void restoring.then(() => takeLookBack(threadId)).then(() => afterWrite([threadId]).then(() => say(toastSpeech(markUnreadToast(before), isTouchPhone()))), showError);
+        if (!stood) return restoring.then(() => markRead(threadId, false, listAtPress));
+        return restoring.then(() => takeLookBack(threadId)).then(() => afterWrite([threadId]).then(() => say(toastSpeech(markUnreadToast(before)))), showError);
       },
       ...(warn
         ? {
             onReply: () => {
               void (async () => {
-                await markRead(threadId, false, listAtPress);
+                if ((await markRead(threadId, false, listAtPress)) !== undefined) return;
+                dismissToast();
                 if (routeRef.current.thread !== threadId) go({ page: 'inbox', project: routeRef.current.project, machine: routeRef.current.machine, agent: routeRef.current.agent, tag: routeRef.current.tag, thread: threadId });
                 setReplyFor(threadId);
               })();
@@ -2712,8 +2656,8 @@ function Inbox() {
    * nothing to undo. The toast names it, as any row's Mark read does.
    */
   const seenStaysPut = (row: InboxListRow) => {
-    const { lead, detail } = markReadToast(row, 'held');
-    showToast({ lead, detail, icon: 'check' });
+    const { lead, name } = markReadToast(row, 'held');
+    showToast({ lead, name, icon: 'check' });
   };
 
   /**
@@ -2777,72 +2721,64 @@ function Inbox() {
     showToast({
       ...markUnreadToast(before ?? { subject: null }),
       icon: 'unread',
-      onUndo: () => {
-        dismissToast();
-        void (async () => {
-          try {
-            await undoMarkUnread(threadId, written.through_seq, wasRead);
-          } catch (cause) {
-            showError(cause);
-            return;
-          }
-          await afterWrite([threadId]);
-          say('Read again.');
-        })();
+      onUndo: async () => {
+        try {
+          await undoMarkUnread(threadId, written.through_seq, wasRead);
+        } catch (cause) {
+          return showError(cause);
+        }
+        await afterWrite([threadId]);
+        say('Read again.');
       },
     });
   };
 
   const acknowledge = async (threadId: string, messageId: string, on: boolean, agent: string, reaction?: InboxReaction | null, was?: InboxReaction | null) => {
+    const until = on ? ackUndoEnds(messageId, was !== undefined) : undefined;
     try {
       await (on ? inboxApi.ack(messageId, on, reaction) : bringsBack(threadId, inboxApi.ack(messageId, on, reaction)));
     } catch (cause) {
-      showToast(ackErrorToast(cause, messageId));
-      return void (await afterWrite());
+      const told = showToast(ackErrorToast(cause, messageId));
+      return (await afterWrite(), told);
     }
     await afterWrite([threadId]);
     if (!on) {
       // Only a 👍's own toast goes with it; an error or another Undo on screen stays.
-      if (toastNow.current && (toastNow.current.hidden || toastNow.current.icon === 'thumb')) dismissToast();
+      toasts.dismissWhere((toast) => toast.icon === 'thumb');
       say(`${reaction ? reactionSpeech(reaction) : 'Looks good'} taken back.`);
       return;
     }
     if (reaction !== undefined) {
       const words = reaction ? reactionSpeech(reaction) : 'Looks good';
       showToast({
-        hidden: true,
+        hidden: true, until,
         icon: 'thumb',
         lead: words,
         speech: was !== undefined ? `Changed to ${words}.` : `${words}. Goes to ${agent} in 10 seconds.`,
         onUndo:
           was !== undefined
-            ? () =>
-                void (async () => {
-                  try {
-                    await inboxApi.ack(messageId, true, was);
-                  } catch (cause) {
-                    showError(cause);
-                    await afterWrite();
-                    return;
-                  }
-                  await afterWrite([threadId]);
-                  say(`Back to ${was ? reactionSpeech(was) : 'Looks good'}.`);
-                })()
-            : () => void acknowledge(threadId, messageId, false, agent, reaction),
+            ? async () => {
+                try {
+                  await inboxApi.ack(messageId, true, was);
+                } catch (cause) {
+                  const told = showError(cause);
+                  return (await afterWrite(), told);
+                }
+                await afterWrite([threadId]);
+                say(`Back to ${was ? reactionSpeech(was) : 'Looks good'}.`);
+              }
+            : () => acknowledge(threadId, messageId, false, agent, reaction),
       });
       return;
     }
     // Only the open thread's foot offers 👍, so the toast always speaks of that thread.
     showToast({
-      icon: 'thumb',
+      icon: 'thumb', until,
       lead: 'Looks good',
       // One line at 520 px with Undo and its Z for a name up to 40 characters (longer ones are cut, shortAgentName).
       detail: `Goes to ${shortAgentName(agent)} in 10 s`,
-      // A phone: the news first and the name last, so a cut with "…" only ever eats the name. "Read" is the phone's word
-      // for Marked read, short enough that the news fits whole at 320 px beside Undo and the ×.
-      phoneDetail: `Read · Sends in 10 s · ${shortAgentName(agent)}`,
       speech: `Looks good. Goes to ${agent} in 10 seconds.`,
-      onUndo: () => void acknowledge(threadId, messageId, false, agent),
+      onUndo: () => acknowledge(threadId, messageId, false, agent),
     });
   };
 
@@ -2860,7 +2796,8 @@ function Inbox() {
     } catch (cause) {
       void typedBack(cause, { threadId, messageId }, [mark?.note]);
       // A note typed while the item was sent elsewhere or replaced: the thread redraws it as it is now.
-      if (!isMootNoteRefusal(mark, cause)) showError(cause);
+      // Refused by a linked machine: the thread keeps its "Not delivered" line, so no toast says it a second time.
+      if (!isMootNoteRefusal(mark, cause) && !(cause instanceof InboxApiError && cause.code === 'not_delivered')) showError(cause);
       await afterWrite();
       return null;
     }
@@ -2870,15 +2807,15 @@ function Inbox() {
     return actions;
   };
 
-  const { snooze, unsnooze, restoreSnooze } = snoozeWrites({ rowOf, threadRow: () => threadRow, showError, showToast, dismissToast, afterWrite, say, armSlide, setShown, shownRef, routeRef, latestRef, listCovered, snoozeMoved, snoozedThisLoad });
+  const { snooze, unsnooze, restoreSnooze } = snoozeWrites({ rowOf, threadRow: () => threadRow, showError, showToast, afterWrite, say, armSlide, setShown, shownRef, routeRef, latestRef, listCovered, snoozeMoved, snoozedThisLoad });
 
   const sortPriority = () => void (priorityShown.current && sortedWhole());
-  const { setPriority } = priorityWrites({ showError, showToast, dismissToast, afterWrite, say, sortPriority });
+  const { setPriority } = priorityWrites({ showError, showToast, afterWrite, say, sortPriority });
   const closeOpenThread = () => (fromCard ? backToCard() : close({ ...routeRef.current, thread: null, file: null }));
   // Every archive made here: its rows leave the list at once, and the open thread closes (archiveLeave.ts).
   const archiveLeaves = archiveLeave({ shownRef, setShown, armSlide, leaving, routeRef, closeThread: closeOpenThread, panesBeside: () => routeRef.current.page === 'inbox' && paneCount(windowPanes.layout) > 1 });
   const { archive } = archiveWrites({ rowOf, shownRef, routeRef, rowWrites, leave: archiveLeaves, afterWrite, showError, showToast, dismissToast, say, restoreSnooze });
-  const bulk = useBulkWrites({ rowOf, rowWrites, setShown, shownRef, latestRef, routeRef, listCovered, armSlide, afterWrite, showToast, dismissToast, say, warnSetAside, restoreSnooze, sortPriority, leave: archiveLeaves, closeThread: closeOpenThread, openThread: (thread) => go({ page: 'inbox', project: null, thread }), outbox }, machines);
+  const bulk = useBulkWrites({ rowOf, rowWrites, setShown, shownRef, latestRef, routeRef, listCovered, armSlide, afterWrite, showToast, say, warnSetAside, restoreSnooze, sortPriority, leave: archiveLeaves, closeThread: closeOpenThread, openThread: (thread) => go({ page: 'inbox', project: null, thread }), outbox }, machines);
 
   /**
    * Pin a thread to the sidebar, or unpin it (approval "inbox-pinned-threads"),
@@ -2921,7 +2858,7 @@ function Inbox() {
       lead: 'Unstarred',
       detail: unpinnedWhere(listed),
       speech: `Unstarred “${subject}”. ${unpinnedWhere(listed)}.`,
-      onUndo: canUndo ? () => void restorePin({ thread_id: row.thread_id, index, pinned_at: pinnedAt! }, subject) : undefined,
+      onUndo: canUndo ? () => restorePin({ thread_id: row.thread_id, index, pinned_at: pinnedAt! }, subject) : undefined,
     });
   };
   /**
@@ -2933,12 +2870,10 @@ function Inbox() {
     try {
       await saveStar(restore.thread_id, true, () => inboxApi.pinRestore(restore));
     } catch (cause) {
-      showError(cause);
-      return;
+      return showError(cause);
     }
     setSidebarSectionOpen('pinned', true);
     because('own-act'); await refreshList(false);
-    dismissToast();
     say(`Starred “${subject}” again.`);
   };
   /**
@@ -2996,18 +2931,19 @@ function Inbox() {
       showToast(ok ? { icon: 'check', lead: 'Thread copied', detail: plural(count, 'message') } : { icon: 'warn', lead: "Couldn't copy" }, 4200),
     );
   };
+  const made = (answer: number | boolean | void) => (typeof answer === 'number' ? false : answer);
   /**
    * A thread row's right-click menu and its swipe. Copy link and Copy thread ID say so in the window's one toast; Mark
    * read, Mark unread and Archive are the row's hover action and the header's, with their toasts. Mark read, Mark unread
-   * and Archive hand back their write (a row's swipe brings an archived row back once it lands).
+   * and Archive hand back their write (a row's swipe brings an archived row back once it lands), false when it was refused.
    */
   const rowAction = (row: InboxListRow, action: RowMenuAction): Promise<boolean | void> | void => {
     if (action === 'pin' || action === 'unpin') return void setPin(row, action === 'pin');
     if (action === 'priority-add' || action === 'priority-remove') return void setPriority(row, action === 'priority-add');
-    if (action === 'read') return markRead(row.thread_id, true);
+    if (action === 'read') return markRead(row.thread_id, true).then(made);
     if (action === 'mark-unread') return markUnread(row.thread_id);
     if (action === 'unsnooze') return void unsnooze(row);
-    if (action === 'archive') return archive(row.thread_id, row.thread_id, true);
+    if (action === 'archive') return archive(row.thread_id, row.thread_id, true).then(made);
     if (action === 'unarchive') return archivedHost.unarchive(row);
     if (action === 'hide-pulls') return hiddenInList.hideRow(row.thread_id);
     if (action === 'copy-thread') return void copyThreadOf(row);
@@ -3066,26 +3002,22 @@ function Inbox() {
       ...copy,
       // Stopped partway: the warning, and why, whole (it may wrap); Undo still covers what did apply.
       // The project is on screen (its menu was just used) and in what the live region says.
-      ...(incomplete ? { icon: 'warn' as const, detail: incomplete, phoneDetail: undefined, speech: `${copy.lead} in ${name}. ${incomplete}`, wrap: true } : {}),
-      onUndo: () => {
-        void (async () => {
-          archiveLeaves.done(taken);
-          try {
-            await undo();
-          } catch (cause) {
-            showToast(errorToast(cause, 'The project did not change.'));
-            return;
-          }
-          archiveLeaves.back(drawnBefore, taken);
-          await afterWrite(taken);
-          dismissToast();
-          say('Moved back.');
-        })();
+      ...(incomplete ? { icon: 'warn' as const, name: undefined, detail: incomplete, speech: `${copy.lead} in ${name}. ${incomplete}`, wrap: true } : {}),
+      onUndo: async () => {
+        archiveLeaves.done(taken);
+        try {
+          await undo();
+        } catch (cause) {
+          return showToast(errorToast(cause, 'The project did not change.'));
+        }
+        archiveLeaves.back(drawnBefore, taken);
+        await afterWrite(taken);
+        say('Moved back.');
       },
     });
   };
 
-  const { renameProject, renameAgent, setProjectPicture, combineProjects } = projectWrites({ showToast, dismissToast, refreshList, say, latestRef });
+  const { renameProject, renameAgent, setProjectPicture, combineProjects } = projectWrites({ showToast, refreshList, say, latestRef });
 
   /** The sidebar agent's Delete … session…, asked in place (AgentDeleteDialog): its threads as the list holds them then. */
   const [agentDelete, setAgentDelete] = useState<AgentDeleteAsk | null>(null);
@@ -3093,7 +3025,7 @@ function Inbox() {
     if (!agent.launch) return;
     setAgentDelete({ agent, machine, threads: agentDeleteThreads(agent, inboxAgentsNow(), machines, windowRows) });
   };
-  const { deleteAgent: deleteAgentNow, stopAgent } = agentWrites({ showToast, dismissToast, leave: archiveLeaves, afterWrite, restoreSnooze, say, refreshThread, openThreadId: () => thread?.thread_id ?? null });
+  const { deleteAgent: deleteAgentNow, stopAgent } = agentWrites({ showToast, leave: archiveLeaves, afterWrite, restoreSnooze, say, refreshThread, openThreadId: () => thread?.thread_id ?? null });
   const deleteAgent = (archive: boolean) => {
     setAgentDelete(null);
     return deleteAgentNow(agentDelete, archive);
@@ -3105,8 +3037,8 @@ function Inbox() {
   // An open file (its viewer, the stepping bar, the guard row) and a guided
   // review own the keyboard: E and Z stand down there, and while the sound
   // dialog is up.
-  const keysRef = useRef({ markRead, toast, thread, soundDialog, agentNoteOpen: false, feedbackOpen: false });
-  keysRef.current = { markRead, toast, thread, soundDialog, agentNoteOpen: typeof agentNote === 'object', feedbackOpen: feedbackOpen !== false };
+  const keysRef = useRef({ markRead, thread, soundDialog, agentNoteOpen: false, feedbackOpen: false });
+  keysRef.current = { markRead, thread, soundDialog, agentNoteOpen: typeof agentNote === 'object', feedbackOpen: feedbackOpen !== false };
   /**
    * What E or Z does now, or null when it stands down (the rules: guards.ts
    * for typing, composition and repeat; the rest is the thread's own).
@@ -3126,9 +3058,9 @@ function Inbox() {
     if (selectionToolbarShowing()) return null;
     // With a file open beside the thread, only a key aimed at the thread or the list counts.
     if (routeRef.current.file && !target?.closest('section.ib-pane, .ib-listcol')) return null;
-    const { markRead: toggle, toast: current, thread: open } = keysRef.current;
+    const { markRead: toggle, thread: open } = keysRef.current;
     // Never over the tour: its screens are a replay, and an undo would write to the Inbox underneath.
-    if (key === 'z') return routeRef.current.page === 'tour' ? null : (current?.onUndo ?? null);
+    if (key === 'z') return routeRef.current.page !== 'tour' && toasts.canUndo() ? () => toasts.undo() : null;
     if (routeRef.current.page !== 'inbox') return null;
     // A row the keyboard is on wins over the thread open beside the list; a
     // row that merely holds focus (clicked, or put there after a mouse close) does not.
@@ -3466,7 +3398,6 @@ function Inbox() {
       rowOf,
       showError,
       showToast,
-      dismissToast,
       refreshList,
       openTag: (tagId) => leave({ page: 'inbox', project: null, machine: null, agent: null, tag: tagId, thread: null }),
       tagGone: (tag) => {
@@ -3477,7 +3408,7 @@ function Inbox() {
   priorityShown.current = !!listSortShown?.priority;
   useInboxBadges(mainSections, route.thread ?? null, latest);
   const { openQueue, decisionModeOn, decideInThread, decideQuestion, sittingDecisions, sittingRead, closeDecide, decisionsTouched } = useDecideSitting({ settings, decisions, setDecisions, decide, setDecide, decideOpener, decisionWatch, refreshDecisions, refreshList, route, rows: latestRows, back: machinesBack });
-  const waitingAgents = usePlanRecovery(latestRows, machines.self, readAccounts, (lead) => showToast({ lead, icon: 'check', wrap: true, hidden: !!toastNow.current?.onUndo }, 6000));
+  const waitingAgents = usePlanRecovery(latestRows, machines.self, readAccounts, (lead) => showToast({ lead, icon: 'check', wrap: true }, 6000));
   const { decisionQueue, cards: queueCards, refresh: refreshQueue, failed: queueFailed } = useDecisionQueue(decisionModeOn, !!decide?.globalQueue, latestRows, openQueue, machinesBack);
   // Decide starts only inside a thread. The notification index has no place in the first list frame.
   useFirstRows(settings !== null || settingsReadFailed);
@@ -3658,10 +3589,12 @@ function Inbox() {
     board: lineStagesBusy || lineTipBusy,
   });
   const revealBlocked = blockedButGap || oneTimeDialogShownThisLoad();
+  // Only what waits for a calm moment asks: with nothing waiting a toast draws nothing here.
+  const toastUp = useToastUp(toasts, lineLatch !== null && (lineLatch.next !== null || lineLatch.snoozeDue || lineLatch.aside.length > 0 || (settings !== null && sidebarTipDue(settings))));
   const revealAt = {
     blocked: revealBlocked,
     rows: snoozeIntroRows,
-    toast: toast !== null,
+    toast: toastUp,
     thread: route.page === 'inbox' ? (route.thread ?? null) : null,
     clear: listIntroClear,
     place: `${route.thread}|${route.project}|${route.machine}`,
@@ -4007,7 +3940,7 @@ function Inbox() {
       // Reached by a link or a reload, not from a screen: no start point to go back to (never an earlier tour's).
       if (!tourStartedHere.current) tourReturn.current = '';
       // A toast from the Inbox underneath (its Undo writes there) never stays over the tour.
-      dismissToast();
+      toasts.clear();
       return;
     }
     if (!tourWasOn.current) return;
@@ -4033,7 +3966,7 @@ function Inbox() {
   }, [tourOn]);
   const startTour = () => {
     // A toast's Undo (and Z) belongs to the Inbox under the tour: it never acts while the tour is up.
-    dismissToast();
+    toasts.clear();
     tourReturn.current = routeRef.current.page === 'tour' ? '' : hashOf(routeRef.current);
     tourStartedHere.current = true;
     dispatchTourRaw({ type: 'goto', step: 1, realAnswer: tourReal });
@@ -4172,6 +4105,7 @@ function Inbox() {
     // Each change is said once. The replay's own lines say Sending and Delivered; the second arrival leads the next card.
     const forwarded = tourForwarded.current ? 'Fast-forwarded. ' : '';
     tourForwarded.current = false;
+    if (forwarded) liveWords.hush();
     if (!tourCoachCard.wait) say(`${forwarded}${tourCoachSpeech(tourCoachCard, tourState.step)}`);
     else if (forwarded) say(forwarded.trim());
     // Focus never drops to the page: a card that changed under a control that went away takes it.
@@ -4192,7 +4126,7 @@ function Inbox() {
   useEffect(() => {
     if (tourRealStep && !wasRealStep.current) {
       // The tour's own toast (Sent to Claude Code) belongs to the replay: the person's own screen starts clean.
-      dismissToast();
+      toasts.clear();
       say(`Step ${TOUR_STEPS} of ${TOUR_STEPS}: connect your agents. This is your own Inbox; what you connect here stays connected.`);
       requestAnimationFrame(() => requestAnimationFrame(() => focusFirst(['.ib-main .ib-empty h2'])));
     }
@@ -4243,7 +4177,7 @@ function Inbox() {
     rows: snoozeIntroRows,
     place: `${route.thread}|${route.project}|${route.machine}`,
     heldBack: revealHeldBack,
-    toast: toast !== null,
+    toast: toastUp,
   };
   const codeReviewOffer = useCodeReviewOffer({ ...offerMoment, due: lineLatch?.next === 'code_review', clear: listIntroClear && updateDialog === null && !restarting, on: settings?.code_review?.on === true });
   const reviewWelcome = useReviewWelcome({ ...offerMoment, due: lineLatch?.next === 'review_welcome', clear: reviewWelcomeClear(route, { search: searchOpen, compose: compose !== null }) && updateDialog === null && !restarting, on: reviewOnly });
@@ -4402,7 +4336,7 @@ function Inbox() {
     clear: listIntroClear,
     place: `${route.thread}|${route.project}|${route.machine}`,
     heldBack: revealHeldBack,
-    toast: toast !== null,
+    toast: toastUp,
     idle: pageIdle,
   });
   if (sidebarTip.stage !== 'none') sidebarTipSpent.current = true;
@@ -4997,7 +4931,7 @@ function Inbox() {
         }}
         onMove={moveCard}
         // A card that leaves the lanes from its right-click menu: the one toast, with Undo (`Z`).
-        onToast={(next) => (next ? showToast(next) : dismissToast())}
+        onToast={(next, id) => (next ? showToast(next) : dismissToast(id))}
         // One card, or select mode's several: all in one update, then one read (board/boardChanged.ts).
         onChanged={(changed) => takeBoardChanged(changed, { boardCard, handleCard, setCards, refreshBoard, refreshList })}
         onSeeDrops={seeDrops}
@@ -5301,7 +5235,7 @@ function Inbox() {
     <LiveInitiativesContext.Provider value={liveTags}>
     <ThreadTagsContext.Provider value={threadTagsHost}>
     <SideButtonContext.Provider value={ask.sideButton}>
-    <BesideContext.Provider value={!windowPanes.allowed ? null : besideOf(windowPanes,route.page === 'inbox' && !phone && !fileOpen && !fromCard && !stack.thread && !route.reviews && !route.full ? route.thread : null, holdSidebarIfTight, { toast: showToast, dismiss: (undo) => void (toastNow.current?.onUndo === undo && dismissToast()), rowOf: (id) => latestRows.get(id) ?? null })}>
+    <BesideContext.Provider value={!windowPanes.allowed ? null : besideOf(windowPanes,route.page === 'inbox' && !phone && !fileOpen && !fromCard && !stack.thread && !route.reviews && !route.full ? route.thread : null, holdSidebarIfTight, { toast: showToast, dismiss: dismissToast, rowOf: (id) => latestRows.get(id) ?? null })}>
     <div
       ref={rootRef}
       className="pn-inbox"
@@ -5644,7 +5578,7 @@ function Inbox() {
       )}
       {/* The launch dialog, ahead of every other one-time dialog but after the welcome to the code review Inbox (on its load, only once the line's gap after it has passed), and the "Update Claude Code" alert (startDialogs.tsx). */}
       <InboxStartDialogs ready={latest !== null && !firstRun && !tourOn && soonClear} launchDue={settings?.reveal?.launch === true} launchMay={reviewWelcome.launchMay} heldBack={oneTimeHeldBack} agents={agents} rereadAgents={refreshAgents} plannotatorVersion={latest?.version ?? settings?.version} />
-      {sidebarTip.stage === 'open' && <SidebarTipCard gone={!sidebarDocked || !listIntroClear || sidebarCustomizing} onSay={say} onLeave={sidebarTip.close} />}{/* The Refresh tip (app/refreshTip.ts): once, at the Inbox control, after the Sidebar tip. */}<RefreshTip due={!tourOn && refreshTipDue(settings) && lineLatch !== null && !lineLatch.aside.includes('star')} blocked={revealBlocked || otherRevealActive || starReveal.stage === 'open' || starReveal.stage === 'claimed' || sidebarTipBusy || sidebarCustomizing} inboxList={route.page === 'inbox' && !route.project && !route.machine && !route.agent && !route.tag && !fileOpen && !full} sidebar={sidebarDocked} phone={phone} listLoaded={lineLatch !== null} firstRun={firstRun} thread={route.page === 'inbox' ? (route.thread ?? null) : null} rows={snoozeIntroRows} clear={listIntroClear} place={`${route.thread}|${route.project}|${route.machine}`} heldBack={revealHeldBack} toast={toast !== null} idle={pageIdle} onSay={say} />
+      {sidebarTip.stage === 'open' && <SidebarTipCard gone={!sidebarDocked || !listIntroClear || sidebarCustomizing} onSay={say} onLeave={sidebarTip.close} />}{/* The Refresh tip (app/refreshTip.ts): once, at the Inbox control, after the Sidebar tip. */}<RefreshTip due={!tourOn && refreshTipDue(settings) && lineLatch !== null && !lineLatch.aside.includes('star')} blocked={revealBlocked || otherRevealActive || starReveal.stage === 'open' || starReveal.stage === 'claimed' || sidebarTipBusy || sidebarCustomizing} inboxList={route.page === 'inbox' && !route.project && !route.machine && !route.agent && !route.tag && !fileOpen && !full} sidebar={sidebarDocked} phone={phone} listLoaded={lineLatch !== null} firstRun={firstRun} thread={route.page === 'inbox' ? (route.thread ?? null) : null} rows={snoozeIntroRows} clear={listIntroClear} place={`${route.thread}|${route.project}|${route.machine}`} heldBack={revealHeldBack} toast={toastUp} idle={pageIdle} onSay={say} />
       {themeChooser.stage === 'open' && (
         <ThemeChooser
           inUse={{ light: themeNow.lightTheme, dark: themeNow.darkTheme, mode: themeNow.mode }}
@@ -5761,7 +5695,7 @@ function Inbox() {
               {
                 icon: 'check',
                 lead: `Sent to ${hostLabel(sent.host, sent.runtime)}`,
-                detail: `in ${sent.projectName}`,
+                name: `in ${sent.projectName}`,
                 speech: `Sent to ${hostLabel(sent.host, sent.runtime)} in ${sent.projectName}. It takes it as its next turn.`,
                 action: {
                   label: 'Open',
@@ -5837,7 +5771,7 @@ function Inbox() {
       )}
       {floaters.layer}
       {ask.layer}
-      {toast && !toast.hidden && soundDialog !== 'open' && !agentNoteOpen && <InboxToast toast={toast} phone={phone} onDismiss={dismissToast} onHold={holdToast} />}
+      <ToastHost toasts={toasts} root={rootRef} phone={phone} covered={soundDialog === 'open' || agentNoteOpen} />
       <SearchHost
         mounted={searchMounted} open={searchOpen}
         phone={phone} onSettingsStale={refreshSettings}
@@ -5926,9 +5860,7 @@ function Inbox() {
         />
       )}
       {decisionModeOn && decide?.tucked && !decide.viewer && !(phone && (fileOpen || route.guide)) && <DecisionPill phone={phone} left={decideLeft} thread={route.page === 'inbox' && route.thread === decide.thread ? null : decide.title} onResume={() => setDecide((current) => (current ? { ...current, tucked: false } : current))} />}
-      <div className="ib-sr" aria-live="polite" data-inbox-live="">
-        {said}
-      </div>
+      <LiveRegion words={liveWords} />
       {guideMessage && thread && (
         // Every guide or review an agent sends opens the full-window review (approval "inbox-one-review-screen").
         <ReviewPane

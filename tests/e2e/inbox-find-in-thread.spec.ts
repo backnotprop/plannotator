@@ -85,6 +85,12 @@ const STORY = Array.from({ length: 46 }, (_, i) => {
 });
 
 const field = (p: Page) => p.getByRole('textbox', { name: 'Search this thread' });
+/** The bar has no button for it: the ⋯ menu's row, or Cmd+F. */
+async function ask(p: Page): Promise<void> {
+  await p.locator('[data-thread-more]').click();
+  await p.getByRole('menuitem', { name: 'Search this thread' }).click();
+  await expect(field(p)).toBeFocused();
+}
 const count = (p: Page) => p.locator('[data-thread-find] [role="status"]');
 const article = (p: Page, id: string) => p.locator(`[data-message-article="${id}"]`);
 const scrollTop = (p: Page, pane = '') => p.locator(`${pane} .ib-pbody`).evaluate((body) => body.scrollTop);
@@ -151,7 +157,7 @@ test('counts the whole thread, opens the folded message, marks the word, and goe
   const target = checkout.messages[6]!;
   await expect(article(page, target)).toHaveCount(0);
 
-  await page.getByRole('button', { name: 'Search this thread' }).click();
+  await ask(page);
   await expect(field(page)).toBeFocused();
   expect(await box()).toEqual(head);
   expect(await page.locator('.ib-pbody').boundingBox()).toEqual(first);
@@ -182,14 +188,14 @@ test('counts the whole thread, opens the folded message, marks the word, and goe
   expect(await page.locator('[data-message-article][data-folded]').count()).toBe(folded);
   await expect(article(page, target)).toHaveCount(0);
   expect(await marked(page, 'ib-find-now')).toEqual([]);
-  await expect(page.getByRole('button', { name: 'Search this thread' })).toBeFocused();
+  await expect(page.locator('[data-thread-more]')).toBeFocused();
   await expect(page.locator('section.ib-pane')).toBeVisible();
 });
 
 test('a click in the message found keeps the person there; the agent’s name is no match; nothing found says so', async () => {
   test.skip(!!process.env.PLANNOTATOR_E2E_TODAY);
   await open(page, checkout.thread);
-  await page.getByRole('button', { name: 'Search this thread' }).click();
+  await ask(page);
   await field(page).fill('checkout_v2');
   await expect(count(page)).toHaveText('2 of 2');
   await field(page).press('Shift+Enter');
@@ -217,7 +223,7 @@ test('a thread on a linked computer reads the same, and an older one is searched
   const asked: string[] = [];
   page.on('request', (request) => { if (request.url().includes('/search?')) asked.push(new URL(request.url()).pathname); });
   const search = async () => {
-    await page.getByRole('button', { name: 'Search this thread' }).click();
+    await ask(page);
     await field(page).fill('rollout');
     await expect(count(page)).toHaveText('4 of 4');
     await field(page).press('Enter');
@@ -243,7 +249,7 @@ test('a message that comes in while searching is counted, and moves nothing', as
   const live = await seed(here, 'storefront', 'Live news', STORY.slice(20, 30));
   const say = (body: string) => agents.at(-1)!.send({ project_path: join(here.root, 'code', 'storefront'), thread: 'Live news', body });
   await open(page, live.thread);
-  await page.getByRole('button', { name: 'Search this thread' }).click();
+  await ask(page);
   await field(page).fill('harvest');
   await expect(count(page)).toHaveText('No matches');
   const before = await scrollTop(page);
@@ -475,7 +481,7 @@ test('1,000 messages: typing never waits for the search', async ({ browserName }
       }));
       await page.waitForTimeout(150);
     }
-    await page.getByRole('button', { name: 'Search this thread' }).click();
+    await ask(page);
     await page.waitForTimeout(400);
     const opened = await page.evaluate(() => performance.now());
     await page.keyboard.type('harbour', { delay: 90 });
@@ -538,7 +544,7 @@ test('a recording', async ({ browser, browserName }) => {
   const p = await film.newPage();
   await open(p, checkout.thread);
   await p.waitForTimeout(600);
-  await p.getByRole('button', { name: 'Search this thread' }).click();
+  await ask(p);
   await p.waitForTimeout(500);
   await p.keyboard.type('rollout', { delay: 110 });
   await p.waitForTimeout(1400);

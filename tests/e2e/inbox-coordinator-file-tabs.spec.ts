@@ -371,7 +371,7 @@ test('an HTML page from the chat opens in its tab, and Full screen and back leav
     await expect(expand).toHaveAttribute('aria-pressed', 'true');
     await expand.click();
     await expect(expand).toHaveAttribute('aria-pressed', 'false');
-    await expect(page.locator('.ib-toast')).toHaveCount(0);
+    await expect(page.locator('[data-inbox-toast]')).toHaveCount(0);
     await shots2(page, '6-chat-html-tab');
 
     // Returning to this tab must keep the live document, including any work in the page.

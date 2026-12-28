@@ -1,5 +1,6 @@
 import { useEffect } from 'react';
 import { HostMark } from '../icons';
+import type { TaggableModel } from '../api';
 import { whenTime } from '../format';
 import { tagOptions, type TagOption } from '../tags';
 import { useMenuSpot, useTaggable } from '../components/TagPicker';
@@ -12,6 +13,12 @@ const addListRoom = (menu: HTMLElement) => {
   return body ? overlapBox(skillListRoom(menu), visibleBox(body, null)) : skillListRoom(menu);
 };
 
+/** A swarm does not wake an agent that only its Inbox's start makes wakeable: one here reads the Inbox, one on a linked computer is left out. */
+export const swarmModel = (model: TaggableModel): TaggableModel => ({
+  ...model,
+  sessions: model.sessions.flatMap((s) => (!s.started ? [s] : 'machine' in s ? [] : [{ ...s, kind: 'mcp' as const }])),
+});
+
 /**
  * The status view's Add an agent list: every agent the thread can reach (the reply's `@` list, `threads/:id/taggable`:
  * this computer's and each linked computer's), less the swarm's members. Drawn as the reply's "to" list is (the `@`
@@ -21,7 +28,7 @@ const addListRoom = (menu: HTMLElement) => {
 export function SwarmAddList({ threadId, members, onPick, onClose }: { threadId: string; members: ReadonlySet<string>; onPick: (option: TagOption) => void; onClose: () => void }) {
   const { ref: box, style } = useMenuSpot(null, addListRoom);
   const model = useTaggable(threadId, true);
-  const options = tagOptions(model, null, null, whenTime).filter((o) => !members.has(o.id) && o.taggable);
+  const options = tagOptions(model && swarmModel(model), null, null, whenTime).filter((o) => !members.has(o.id) && o.taggable);
 
   useEffect(() => {
     const press = (event: PointerEvent) => {
