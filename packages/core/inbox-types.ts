@@ -3150,8 +3150,9 @@ export interface InboxListRow extends InboxThreadSummary {
    * Who wrote the latest agent message, when more than one agent is in the thread (`participants`): the window's
    * held line names the agent that wrote ("Codex replied in …"). Absent with one agent (that is the row's own agent),
    * unless its name is not its host's (`inboxRuntimeNamed`: "Oh My Pi" on a `pi` session), and from an older Inbox.
+   * `session`: which of them, for the row's agents panel (window RowAgents.tsx); absent from an Inbox before 0.29.61.
    */
-  last_agent?: { host: string | null; name?: string | null };
+  last_agent?: { host: string | null; name?: string | null; session?: string };
   /** A message in the thread carries a guided review: the row's "Guided review" mark. */
   guide: boolean;
   /** The thread's latest guide is a walkthrough: the same mark says Walkthrough. */

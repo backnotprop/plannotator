@@ -17,7 +17,7 @@ const { createRoot } = (hasDom ? await import('react-dom/client') : {}) as typeo
 const { HostMark } = (hasDom ? await import('../icons') : {}) as typeof import('../icons');
 const { Tip } = (hasDom ? await import('../components/Tip') : {}) as typeof import('../components/Tip');
 const { ListRows } = (hasDom ? await import('../components/rowParts') : {}) as typeof import('../components/rowParts');
-const { AgentTipScope } = (hasDom ? await import('./AgentTip') : {}) as typeof import('./AgentTip');
+const { AgentTipScope, RowAgentsTip } = (hasDom ? await import('./AgentTip') : {}) as typeof import('./AgentTip');
 const { inboxAgentsWatched, setInboxAgentsRead } = await import('../agentsList');
 const { machinesModel } = await import('../machines');
 const { runSteps } = await import('../data/runSteps');
@@ -133,4 +133,20 @@ test.skipIf(!hasDom)('what a working agent does is said from the steps the windo
   listed({ ...mine, state: 'idle' }, outside);
   await settle(50);
   expect(openTooltips()[0]).toEndWith('Idle');
+});
+
+test.skipIf(!hasDom)("a row's panel leads with the agent that wrote last, whatever order they joined in, then the others and the project; which of two is not guessed", async () => {
+  listed(agent('ses_a'), agent('ses_b', { label: 'Docs pass' }), agent('ses_c', { host: 'codex', label: null }));
+  const three = ['ses_a', 'ses_b', 'ses_c'].map((id) => ({ id, host: id === 'ses_c' ? 'codex' : 'claude-code' }));
+  const said = (last: { host: string; session?: string }) => {
+    const el = draw(<RowAgentsTip agents={three} last={last} project="harbor" />);
+    const card = el.querySelector('[data-agent-tip-card]')!;
+    const words = [card.hasAttribute('data-wrote'), ...[...card.querySelectorAll('.ib-agtip-t, .ib-agtip-v')].map((n) => n.textContent)];
+    act(() => root!.unmount());
+    return words;
+  };
+  expect(said({ host: 'claude-code', session: 'ses_b' })).toEqual([true, 'Docs pass', 'Fix login redirect', 'Codex', 'harbor']);
+  // An older Inbox says only the host: the one Codex is known, one of two Claude Codes is not.
+  expect(said({ host: 'codex' })).toEqual([true, 'Codex', 'Fix login redirect', 'Docs pass', 'harbor']);
+  expect(said({ host: 'claude-code' })).toEqual([false, 'Fix login redirect', 'Docs pass', 'Codex', 'harbor']);
 });
