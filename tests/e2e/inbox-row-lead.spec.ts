@@ -35,6 +35,8 @@ const LONG_PROJECT = 'acme-global-payments-ledger-reconciliation-and-settlement-
 const EVERY_AGENT = 'Claude Code, Codex, OpenCode, Pi and Cursor';
 /** The tooltip, a line for each; a session with a name of its own says it too. */
 const AGENTS_IN_TIP = /Claude Code.*Codex.*OpenCode.*Pi.*Cursor/;
+/** What the project opens: the agent that wrote last first, the project whole at the end. */
+const WHO_IN_TIP = new RegExp(`^(Settlement cutover)?Cursor.*Claude Code.*Codex.*OpenCode.*Pi.*${LONG_PROJECT}$`);
 
 let url = '';
 let agents: SimAgent[] = [];
@@ -176,7 +178,7 @@ test('a 390 px phone: the tiles before the project, one line for a long project 
   }
 });
 
-test("the list's own look: one line for a long project, whole in its tooltip; every agent in the picture's tooltip and the row's words", async ({ browser }: { browser: Browser }) => {
+test("the list's own look: one line for a long project, whole in the project's panel with every agent, the last to write first, by pointer and by key", async ({ browser }: { browser: Browser }) => {
   await saveRows(['smallNames', 'titleFirst', 'projectPicture']);
   for (const [at, rowClass, line, size] of [
     ['beside a thread', 'ib-nrow', '.ib-l2', { width: 1440, height: 900 }],
@@ -216,12 +218,21 @@ test("the list's own look: one line for a long project, whole in its tooltip; ev
       expect([long.text, long.cut], at).toEqual([LONG_PROJECT, true]);
       expect([long.agents, one.agents], at).toEqual([EVERY_AGENT, 'Claude Code']);
       if (phone) continue;
-      await row.locator('.ib-rwho').hover();
-      await expect(tooltip(page)).toHaveText(AGENTS_IN_TIP);
-      await page.mouse.move(5, 5);
+      for (const part of ['.ib-rwho', '.ib-p']) {
+        await row.locator(part).hover();
+        await expect(tooltip(page)).toHaveText(WHO_IN_TIP);
+        await page.mouse.move(5, 5);
+        await expect(tooltip(page)).toHaveCount(0);
+      }
+      if (at !== 'wide') continue;
+      // Keyboard focus resting on a row with no card of its own opens the same; the next key closes it.
+      const plain = page.locator(`.${rowClass}[data-thread-id="${opened}"]`);
+      await short.focus();
+      for (let i = 0; i < 3 && !(await plain.evaluate((el) => el === document.activeElement)); i++) await page.keyboard.press('ArrowDown');
+      await expect(plain).toBeFocused();
+      await expect(tooltip(page)).toHaveText(/^Claude Code.*api$/);
+      await page.keyboard.press('Shift');
       await expect(tooltip(page)).toHaveCount(0);
-      await row.locator('.ib-p').hover();
-      await expect(tooltip(page)).toHaveText(LONG_PROJECT);
     } finally {
       await context.close();
     }

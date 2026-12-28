@@ -1,4 +1,5 @@
 /** Rows above the Inbox bands. None participate in bulk row actions or the thread list's own counts. */
+import { HeldRowWho } from '../components/HeldRowWho';
 import type { InboxListProps } from '../components/InboxList';
 import { Icon } from '../icons';
 import { awayLine, type MachinesModel } from '../machines';
@@ -17,11 +18,12 @@ export function AwayLines({ machines, scope }: { machines?: Pick<MachinesModel, 
   });
 }
 
-export function ListContext(props: Pick<InboxListProps, 'listFilter' | 'machines' | 'machineScope'>) {
+export function ListContext(props: Pick<InboxListProps, 'listFilter' | 'machines' | 'machineScope' | 'phone' | 'sections' | 'archived' | 'projectNames'>) {
   return (
     <>
       {props.listFilter && <CuratedLine />}
       <AwayLines machines={props.machines} scope={props.machineScope} />
+      {!props.phone && <HeldRowWho sections={props.sections} archived={props.archived} projectNames={props.projectNames} />}
     </>
   );
 }
