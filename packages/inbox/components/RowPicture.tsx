@@ -8,7 +8,7 @@ import type { InboxListRow } from '@plannotator/core/inbox-types';
 import { ProjectMark, projectIconOf, useGivenRowMarks } from '../letterMarks';
 import { projectPictureUrl, useKnownProjects } from '../projectPictures';
 import { TOUR_PROJECT_ID } from '../tour/project';
-import { ProjectQuarters } from './projectQuarters';
+import { ProjectInitials } from './projectInitials';
 import { KnownProjectsRead } from './rowParts';
 
 const LOGO = { what: 'projects', style: 'inline', logo: true } as const;
@@ -32,7 +32,7 @@ function OwnPicture({ url, name }: { url: string; name: string }) {
   return (
     <>
       {has !== false && <img src={url} alt="" decoding="async" data-own={has ? '' : undefined} onLoad={() => settle(true)} onError={() => settle(false)} />}
-      {!has && <ProjectQuarters name={name} />}
+      {!has && <ProjectInitials name={name} />}
     </>
   );
 }
@@ -50,7 +50,7 @@ function Picture({ row }: { row: InboxListRow }) {
   const github = !!useGivenRowMarks()?.marks.github;
   if (projectIconOf(row.project_id)) return <ProjectMark projectId={row.project_id} name={row.project.name} size={16} className="ib-rpic-set" />;
   const url = projectPictureUrl(row.project_id, { ...LOGO, github });
-  if (!url || row.project_id === TOUR_PROJECT_ID || hasNone(url)) return <ProjectQuarters name={row.project.name} />;
+  if (!url || row.project_id === TOUR_PROJECT_ID || hasNone(url)) return <ProjectInitials name={row.project.name} />;
   return (
     <span className="ib-rpic" aria-hidden="true">
       <OwnPicture key={url} url={url} name={row.project.name} />
