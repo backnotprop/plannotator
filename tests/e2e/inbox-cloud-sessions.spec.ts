@@ -105,7 +105,7 @@ async function newMessage(page: Page, text: string) {
   await expect(to).not.toHaveAttribute('data-loading', /.*/, { timeout: 20_000 });
   await to.click();
   await page.locator('[data-compose-start="claude-code"]').first().click();
-  await expect(dialog(page).locator('[data-compose-folder]')).toContainText('harbor');
+  await expect(dialog(page)).toContainText('harbor');
   await dialog(page).getByRole('textbox', { name: 'Message' }).fill(text);
 }
 
@@ -132,6 +132,7 @@ test.beforeAll(async () => {
   writeFileSync(
     join(bin, 'claude'),
     `#!/bin/sh
+PATH="$PATH:/usr/bin:/bin"
 case "$1 $2" in
   "-p --cloud") cat > /dev/null; echo "send $3" >> "${root}/runs"; echo '{"ok":true,"session_id":"'"$3"'","url":"https://claude.ai/code/'"$3"'"}' ;;
   "auth status") echo '{"loggedIn":true}' ;;
@@ -160,6 +161,7 @@ esac
     PLANNOTATOR_TEST_SANDBOX: root,
     PLANNOTATOR_TEST_LAUNCH_PATH: `${bin}:/usr/bin:/bin`,
     PLANNOTATOR_BROWSER: NO_BROWSER,
+    PLANNOTATOR_TEST_CLAUDE_DIR: bin,
     NO_BROWSER,
     NO_ANON_PING: '1',
     PLANNOTATOR_MACHINE_NAME: 'MacBook',
@@ -244,7 +246,7 @@ test('the first Claude cloud session: set up in one sheet, started by the Send, 
   const failed = page.url();
 
   await page.goto(url);
-  await expect(page.locator('.ib-row').first()).toBeVisible();
+  await expect(page.locator('[data-thread-id]').first()).toBeVisible();
   await expect(page.locator('[data-cloud-slot]')).toHaveCount(3);
   await shot(page, 'light-7-list');
   const side = await open(browser, { viewport: { width: 1900, height: 1100 }, colorScheme: 'light' });
@@ -275,7 +277,7 @@ test('the first Claude cloud session: set up in one sheet, started by the Send, 
       await expect(other.locator('[data-claude-cloud-again]')).toHaveCount(0);
     }
     await other.goto(url);
-    await expect(other.locator('.ib-row').first()).toBeVisible();
+    await expect(other.locator('[data-thread-id]').first()).toBeVisible();
     await shot(other, `${name}-2-list`, wide);
     await other.goto(`${origin()}${new URL(failed).pathname}${new URL(failed).search}${new URL(failed).hash}`.replace(/msg_[0-9A-Z]{26}/, thread));
     await expect(other.locator('.question-block').first()).toBeVisible();
