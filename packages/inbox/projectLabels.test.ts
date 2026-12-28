@@ -20,7 +20,7 @@ test('a project whose folder name no other listed project shares reads just the 
 
 test('two listed projects with the same folder name each add their parent, as many parents as tell them apart', () => {
   const names = shortProjectNames([REPO, WORKTREE, API_WORK, API_HOME]);
-  expect(names.get(REPO.id)).toBe('plannotator · plannotator');
+  expect(names.get(REPO.id)).toBe('plannotator');
   expect(names.get(WORKTREE.id)).toBe('plannotator · old');
   expect(names.get(API_WORK.id)).toBe('api · work');
   expect(names.get(API_HOME.id)).toBe('api · personal');
@@ -44,10 +44,10 @@ test('a clash only with a stored project neither the sidebar nor the list draws 
 test('the sidebar and the held list name together: a project in only one of them still makes the clash', () => {
   // The held list still shows WORKTREE's row (archived while a thread is open); the sidebar has dropped it.
   const held = windowProjectNames({ projects: [REPO, WORKTREE], sidebar: [REPO], sections: [{ threads: [{ project: { id: REPO.id } }, { project: { id: WORKTREE.id } }] }] });
-  expect(held.get(REPO.id)).toBe('plannotator · plannotator');
+  expect(held.get(REPO.id)).toBe('plannotator');
   // A project new in the sidebar whose row the held list does not show yet.
   const fresh = windowProjectNames({ projects: [REPO, WORKTREE], sidebar: [REPO, WORKTREE], sections: [{ threads: [{ project: { id: REPO.id } }] }] });
-  expect(fresh.get(REPO.id)).toBe('plannotator · plannotator');
+  expect(fresh.get(REPO.id)).toBe('plannotator');
 });
 
 test("a pin's project the window does not otherwise draw is named against the drawn ones, without renaming them", () => {

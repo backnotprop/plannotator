@@ -36,6 +36,13 @@ describe("inboxProjectLabels", () => {
     expect(sanitizeTag(long)).toBe("northwind-industries-holdings");
   });
 
+  test("a repository in a folder of its own name says it once, and no two projects read the same", () => {
+    const web = p("r", "/Users/me/web/web");
+    expect([...inboxProjectLabels([web, p("h", "/Users/me/web"), p("w", "/Users/me/work/web")]).values()]).toEqual(["web", "web · ~", "web · work"]);
+    const clash = inboxProjectLabels([web, p("c", "/Users/me/web/web/.claude/worktrees/work"), p("w", "/Users/me/work/web")]);
+    expect(new Set(clash.values()).size).toBe(3);
+  });
+
   test("two folders with one name each name their parent folder", () => {
     const labels = inboxProjectLabels([p("w", "/Users/me/work/api"), p("h", "/Users/me/personal/api"), p("x", "/Users/me/src/docs")]);
     expect(labels.get("w")).toBe("api · work");

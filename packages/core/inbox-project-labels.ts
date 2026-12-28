@@ -67,7 +67,8 @@ function homeAt(parts: readonly string[]): number {
  * itself reads its bare name ("appnotes"). The parents are the shortest suffix
  * that differs for that project, normally one folder ("appnotes · projects"),
  * and a home folder in them reads "~" ("api · ~" beside "api · work"), unless
- * that would make two names the same. A project whose root has no last
+ * that would make two names the same. A parent that only repeats the name is left out ("web" for `web/web`,
+ * beside "web · work"). A project whose root has no last
  * segment (a filesystem root) keeps `name`. A project the person renamed
  * (`display_name`) reads that name as it is, and takes no part in clashes.
  */
@@ -120,6 +121,14 @@ export function shortProjectNames(projects: readonly LabeledProject[]): Map<stri
       [...places.values()].forEach((members, index) => {
         for (const id of members) parents.set(id, readable[index]!);
       });
+    }
+    // A repository in a folder of its own name says it once ("web", not "web · web").
+    const wheres = new Set([...parents.values()].map(sameKey));
+    for (const members of places.values()) {
+      const { name } = base.get(members[0]!)!;
+      if (sameKey(parents.get(members[0]!) ?? '') !== sameKey(name)) continue;
+      // Kept when a checkout there is named as another place's parent: both would read "web · work".
+      if (!members.some((id) => wheres.has(sameKey(base.get(id)!.checkout ?? '')))) for (const id of members) parents.delete(id);
     }
     for (const members of places.values()) {
       for (const id of members) {
