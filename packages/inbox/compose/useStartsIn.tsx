@@ -38,7 +38,7 @@ export function useStartsIn(
   const [pairingPick, setPairingPick] = useState<string | null>(draft?.pairing ?? null);
   /** Setup just done, on the computer it was done for, and the sheet while it is open. */
   const [made, setMade] = useState<{ machine: string | null; pairing: ClaudeCloudPairing } | null>(null);
-  const [setup, setSetup] = useState<{ machine: string | null; machineName: string | null } | null>(null);
+  const [setup, setSetup] = useState<{ machine: string | null; machineName: string | null; again: boolean } | null>(null);
   const [place, setPlace] = useState<InboxDraftStartPlace | null>(draft?.start_place ?? null);
   const [open, setOpen] = useState(false);
   /** The runtime's list, once "Choose …" opened it: null at the first level. */
@@ -98,9 +98,9 @@ export function useStartsIn(
     setOpen(false);
   }, []);
   useEffect(() => () => asking.current?.abort(), []);
-  const openSetup = (machineName: string | null) => {
+  const openSetup = (machineName: string | null, again = false) => {
     close();
-    setSetup({ machine, machineName });
+    setSetup({ machine, machineName, again });
   };
   /** "Choose …": the runtime's places, asked of that computer now (never before). */
   const choose = () => {
@@ -155,7 +155,7 @@ export function useStartsIn(
             back: stopReading,
             pick: (pick) => setPlace(pick && runtime ? { place: pick.place, name: startPlaceName(pick.place, pick.name) } : null),
           }}
-          cloud={cloud && pairing ? { pairings: cloud.pairings, pairing, onPick: setPairingPick, onSetUpAgain: () => openSetup(start.machineName) } : null}
+          cloud={cloud && pairing ? { pairings: cloud.pairings, pairing, onPick: setPairingPick, onSetUpAgain: () => openSetup(start.machineName, true) } : null}
           machineName={start.machineName}
           phone={phone}
           onPick={(id) => {

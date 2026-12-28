@@ -15,7 +15,7 @@ type Read = { pairing: ClaudeCloudPairing; steps: ClaudeCloudSteps };
  * Claude cloud's one setup, the first time it is chosen: what to paste into the environment on claude.ai. The steps
  * hold the pairing, which is shown once: it lives in this sheet's state alone and goes with it.
  */
-export function ClaudeCloudSetup({ machine, machineName, onDone, onClose }: { machine: string | null; machineName: string | null; onDone: (pairing: ClaudeCloudPairing) => void; onClose: () => void }) {
+export function ClaudeCloudSetup({ machine, machineName, again, onDone, onClose }: { machine: string | null; machineName: string | null; /** A pairing no session used yet: this makes a new one, and the old stops working. */ again: boolean; onDone: (pairing: ClaudeCloudPairing) => void; onClose: () => void }) {
   const [read, setRead] = useState<Read | null>(null);
   const [error, setError] = useState<string | null>(null);
   const asked = useRef(false);
@@ -40,7 +40,7 @@ export function ClaudeCloudSetup({ machine, machineName, onDone, onClose }: { ma
     <div className="ib-ccs-own" onKeyDown={(event) => event.key !== 'Escape' && event.stopPropagation()} onPaste={(event) => event.stopPropagation()}>
       <Modal label="Set up Claude cloud" onClose={onClose} testId="claude-cloud-setup" className="ib-ccs" ownKeys initialFocus="[data-claude-cloud-page]" fallbackFocus={() => document.querySelector<HTMLElement>('.ib-cp-sinbtn')}>
         <h2>Set up Claude cloud</h2>
-        <p className="ib-ccs-lead">Once, on claude.ai. Then sessions there can write to you here.</p>
+        <p className="ib-ccs-lead">{again ? 'A script you pasted before no longer works. Paste this one in its place.' : 'Once, on claude.ai. Then sessions there can write to you here.'}</p>
         <ol className="ib-ccs-steps">
           <li>
             <a className="ib-btn ib-ccs-page" href={CLAUDE_CLOUD_PAGE} target="_blank" rel="noreferrer noopener" data-claude-cloud-page="">
