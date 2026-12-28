@@ -916,6 +916,7 @@ test('random steps: never a blank, never more than a few screens, and the row be
       let from = await reading();
       const at = `${step} ${does}, seed ${seed}, after ${trail.slice(-12).join(', ')}`;
       let holds = false;
+      let toTop = false;
       if (does === 'scroll') await body().evaluate((el, share) => void (el.scrollTop = el.clientHeight + share * (el.scrollHeight - 3 * el.clientHeight)), share);
       else if (does === 'news') {
         await agent.send({ project_path: project, subject: `Fresh update ${step}`, body: 'Finished. Nothing to answer.' });
@@ -925,9 +926,14 @@ test('random steps: never a blank, never more than a few screens, and the row be
         if ((await bar.count()) === 0) continue;
         // The mouse itself: Playwright's click first scrolls its target into view, which moves WebKit's list under a stuck bar.
         const box = (await bar.boundingBox())!;
+        // With the first row still in view Show goes to the very top.
+        toTop = await body().evaluate((el) => {
+          const first = el.querySelector('.ib-group [data-item]')!.getBoundingClientRect();
+          return el.getBoundingClientRect().top <= first.top + first.height / 2;
+        });
         await page.mouse.click(box.x + box.width / 2, box.y + box.height / 2);
         await expect(bar, at).toHaveCount(0);
-        holds = true;
+        holds = !toTop;
       } else if (does === 'open') {
         if (!from || (await pane.count()) > 0) continue;
         // At the very top the list stays there, as long as the row stays in view.
@@ -1015,9 +1021,8 @@ test('random steps: never a blank, never more than a few screens, and the row be
       expect(seen.filter((f) => f.blank), at).toEqual([]);
       expect(Math.max(...seen.map((f) => f.rows)), at).toBeLessThan(done.keys || done.rush ? MOST_AHEAD_DRAWN : MOST_DRAWN);
       const tops = seen.map((f) => Math.round(f.top)).filter((top, i, all) => top !== all[i - 1]);
-      let off = holds && from ? (await topOf(from.id)) - from.top : 0;
-      // At the very top the 50 px bar goes and a 36 px new row comes in: the list cannot scroll past its top for the rest.
-      if (does === 'show' && tops.at(-1) === 0 && off < 0 && off > -15) off = 0;
+      if (toTop) expect(tops.at(-1), at).toBe(0);
+      const off = holds && from ? (await topOf(from.id)) - from.top : 0;
       held(off, `${at}; scrollTop went ${tops.join(', ')}, list ${seen[0]!.height} to ${seen.at(-1)!.height} px`);
     }
     for (const does of ALL) expect(done[does] ?? 0, `${does} never ran, seed ${seed}`).toBeGreaterThan(0);

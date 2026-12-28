@@ -310,7 +310,9 @@ test('a 390 px phone: the bar sticks; after Show the pill is at the top edge wit
     await expect(line(page)).toContainText(/^New from Claude Code: “Fresh update \d+”/);
     await barStuck(page);
     await expect(pill(page)).toHaveAttribute('data-off', '');
-    await line(page).tap();
+    // The finger itself: Playwright's tap first scrolls its target into view, which moves WebKit's list under a stuck bar.
+    const box = (await line(page).boundingBox())!;
+    await page.touchscreen.tap(box.x + box.width / 2, box.y + box.height / 2);
     await expect(line(page)).toHaveCount(0);
     await expect(pill(page)).not.toHaveAttribute('data-off', '');
     await expect(pill(page)).toHaveText('1 new');
