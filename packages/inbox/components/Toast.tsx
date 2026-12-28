@@ -31,6 +31,8 @@ export interface InboxToastModel {
   wrap?: boolean;
   /** Undoes it. A promise keeps the toast up until it ends; one that did not go ends with the id of the problem it raised (app/useWindowToast.ts). */
   onUndo?: () => unknown;
+  /** What it is about, where its Undo can stop working while it is up (`card <id>`): a newer toast about the same takes its place. */
+  about?: string;
   /** Undo by its button only, no `Z`. */
   noKey?: boolean;
   /** When its Undo stops working, by the server (epoch ms): the toast is gone by then, held or not. */
@@ -42,7 +44,8 @@ export interface InboxToastModel {
   /** Not on a touch phone (its thread foot has Reply). */
   onReply?: () => void;
   /** One more action (compose: Open the thread just sent, or Drafts). */
-  action?: { label: string; onPress: () => void };
+  /** `back`: it takes back what the toast says (Take back, Cancel), so the toast lies with the Undos, and a promise keeps it up until it ends. */
+  action?: { label: string; onPress: () => unknown; back?: true };
   /** What the live region says in place of the words on screen, where a listener needs the whole sentence. */
   speech?: string;
 }
@@ -104,13 +107,14 @@ export interface ToastProps {
   leaving?: 'out' | 'replaced';
   onDismiss?: () => void;
   onUndo?: () => void;
+  onAction?: () => unknown;
   onHold?: (why: 'pointer' | 'focus' | 'swipe', held: boolean) => void;
 }
 
 const nothing = () => {};
 
-/** The window's one toast (toast.css has its look). It never takes focus; the live region says it, whole. */
-export function InboxToast({ toast, phone = false, busy = false, noKeys = false, leaving, onDismiss = nothing, onUndo = toast.onUndo, onHold = nothing }: ToastProps) {
+/** A toast of the window (toast.css has its look). It never takes focus; the live region says it, whole. */
+export function InboxToast({ toast, phone = false, busy = false, noKeys = false, leaving, onDismiss = nothing, onUndo = toast.onUndo, onAction = toast.action?.onPress, onHold = nothing }: ToastProps) {
   const ref = useRef<HTMLDivElement>(null);
   const cameFrom = useRef<HTMLElement | null>(null);
   const swipe = useSwipeAway(ref, onDismiss, (held) => onHold('swipe', held));
@@ -181,7 +185,7 @@ export function InboxToast({ toast, phone = false, busy = false, noKeys = false,
       </Tip>
       <span className="ib-tell-acts">
         {toast.action && (
-          <button type="button" className="ib-tell-btn" onClick={busy ? undefined : toast.action.onPress} aria-disabled={busy || undefined} data-toast-action="">
+          <button type="button" className="ib-tell-btn" onClick={busy ? undefined : () => void onAction?.()} aria-disabled={busy || undefined} data-toast-action="">
             <span>{toast.action.label}</span>
           </button>
         )}

@@ -15,7 +15,8 @@ interface ArchiveHost {
   afterWrite: (written?: readonly string[]) => Promise<unknown>;
   showError: (cause: unknown) => ToastShown;
   showToast: (toast: Omit<InboxToastModel, 'id'>) => ToastShown;
-  dismissToast: () => void;
+  /** Closes the toast that is `about` this (Toast.tsx). */
+  dismissAbout: (about: string) => void;
   say: (text: string) => void;
   restoreSnooze: (threadId: string, snooze: InboxListRow['snoozed']) => Promise<unknown>;
 }
@@ -27,7 +28,7 @@ interface ArchiveHost {
  * true once the write is made, else the id of the toast that says why not.
  */
 export function archiveWrites(host: ArchiveHost) {
-  const { rowOf, shownRef, rowWrites, leave, afterWrite, showError, showToast, dismissToast, say } = host;
+  const { rowOf, shownRef, rowWrites, leave, afterWrite, showError, showToast, dismissAbout, say } = host;
   /** `placeBack`: an Unarchive that is an Undo puts the row back where it was once the write lands, before the list read (one move). */
   const archive = async (threadId: string, rootId: string, next: boolean, placeBack?: () => void): Promise<number | boolean> => {
     const before = rowOf(threadId);
@@ -49,7 +50,7 @@ export function archiveWrites(host: ArchiveHost) {
       // Placed first, the list read finds the row on screen and only brings its state up to date in place.
       placeBack?.();
       await afterWrite([threadId]);
-      dismissToast();
+      dismissAbout(`archive ${threadId}`);
       say('Unarchived.');
       return true;
     }
@@ -60,7 +61,7 @@ export function archiveWrites(host: ArchiveHost) {
     });
     const name = before ? (before.subject ?? '(no subject)') : undefined;
     const snoozed = before?.snoozed;
-    const words: Omit<InboxToastModel, 'id'> = { icon: 'archive', lead: 'Archived', name };
+    const words: Omit<InboxToastModel, 'id'> = { icon: 'archive', lead: 'Archived', name, about: `archive ${threadId}` };
     showToast({
       ...heldCopy(words, held),
       // Archive ended the snooze: Undo unarchives first, since an archived thread takes

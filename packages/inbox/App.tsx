@@ -1751,7 +1751,7 @@ function Inbox() {
           if (outboxDelivered(queryClient, entry)) void shownReads.onMachines(new Set([entry.machine]));
           // Its link went (here, or there): what waited was not sent. One toast for all one Unlink dropped; Settings → Machines keeps the words.
           const lead = `Not sent to ${entry.machine_name}: it is no longer linked.`;
-          if (entry.state === 'dropped' && entry.machine_name && entry.notice && !entry.dismissed && toasts.get()?.toast.lead !== lead) {
+          if (entry.state === 'dropped' && entry.machine_name && entry.notice && !entry.dismissed && !toasts.has((toast) => toast.lead === lead)) {
             showToast(
               {
                 icon: 'warn',
@@ -2617,7 +2617,7 @@ function Inbox() {
         armSlide();
         setShown((current) => (current ? (putReadRowBack(current, drawnBefore, now) ?? current) : current));
       }
-      dismissToast();
+      toasts.dismissWhere((toast) => toast.about === `read ${threadId}`);
       // The row has not left its place, so it has nowhere to come back from.
       say('Moved back.');
       return;
@@ -2629,6 +2629,7 @@ function Inbox() {
     showToast({
       ...copy,
       icon: warn ? 'warn' : 'check',
+      about: `read ${threadId}`,
       onUndo: () => {
         // Mark read ended the snooze: its Undo puts that back too.
         const restoring = restoreSnooze(threadId, before.snoozed);
@@ -2640,7 +2641,6 @@ function Inbox() {
             onReply: () => {
               void (async () => {
                 if ((await markRead(threadId, false, listAtPress)) !== undefined) return;
-                dismissToast();
                 if (routeRef.current.thread !== threadId) go({ page: 'inbox', project: routeRef.current.project, machine: routeRef.current.machine, agent: routeRef.current.agent, tag: routeRef.current.tag, thread: threadId });
                 setReplyFor(threadId);
               })();
@@ -2814,7 +2814,7 @@ function Inbox() {
   const closeOpenThread = () => (fromCard ? backToCard() : close({ ...routeRef.current, thread: null, file: null }));
   // Every archive made here: its rows leave the list at once, and the open thread closes (archiveLeave.ts).
   const archiveLeaves = archiveLeave({ shownRef, setShown, armSlide, leaving, routeRef, closeThread: closeOpenThread, panesBeside: () => routeRef.current.page === 'inbox' && paneCount(windowPanes.layout) > 1 });
-  const { archive } = archiveWrites({ rowOf, shownRef, routeRef, rowWrites, leave: archiveLeaves, afterWrite, showError, showToast, dismissToast, say, restoreSnooze });
+  const { archive } = archiveWrites({ rowOf, shownRef, routeRef, rowWrites, leave: archiveLeaves, afterWrite, showError, showToast, dismissAbout: (about) => toasts.dismissWhere((toast) => toast.about === about), say, restoreSnooze });
   const bulk = useBulkWrites({ rowOf, rowWrites, setShown, shownRef, latestRef, routeRef, listCovered, armSlide, afterWrite, showToast, say, warnSetAside, restoreSnooze, sortPriority, leave: archiveLeaves, closeThread: closeOpenThread, openThread: (thread) => go({ page: 'inbox', project: null, thread }), outbox }, machines);
 
   /**

@@ -1,11 +1,15 @@
-/* The window's one toast (components/Toast.tsx): one line, or a card for more words than a line holds.
-   The layer holds it (components/ToastHost.tsx) in the window, or in the dialog over it, 16 px from the bottom or just
-   above what it would cover (`--tell-up`). Colours and sizes are look.css's. */
+/* The window's toasts (components/Toast.tsx): one line, or a card for more words than a line holds.
+   The layer holds them (components/ToastHost.tsx) in the window, or in the dialog over it, 16 px from the bottom or just
+   above what they would cover (`--tell-up`), a place for each kind above the other. Colours and sizes are look.css's. */
 .ib-tell-layer {
   position: fixed; inset: auto 0 max(var(--tell-up, var(--tell-rest)), calc(var(--ib-prs-sheet-h, 0px) + 8px)); --tell-rest: 16px; z-index: 41;
   box-sizing: border-box; width: auto; height: auto; margin: 0; padding: 0 16px; border: 0; overflow: visible; background: none; color: inherit;
-  display: grid; justify-items: center; align-items: end; contain: layout style; pointer-events: none;
+  display: flex; flex-direction: column; justify-content: flex-end; contain: layout style; pointer-events: none;
 }
+/* As high as its toast and the gap over it: with none, or only one on its way out, it takes no room. */
+.ib-tell-place { position: relative; display: grid; justify-items: center; align-items: end; }
+.ib-tell-place > .ib-tell { margin-top: 8px; }
+.ib-tell-place > .ib-tell[data-leaving] { position: absolute; inset: auto 0 0; margin-inline: auto; }
 .ib-tell {
   --tell-row: 32px;
   grid-area: 1 / 1; box-sizing: border-box; width: max-content; max-width: min(600px, 100%); padding: 6px;

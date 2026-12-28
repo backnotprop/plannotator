@@ -327,7 +327,7 @@ export function BoardPage(props: BoardPageProps) {
     const toast = fromMenu && props.onToast ? cardMenuToast(card, moved) : null;
     if (toast) {
       // The toast's live region says it, with how to undo it: the Board's own stays quiet.
-      props.onToast!({ icon: 'check', lead: toast.lead, name: toast.name, onUndo: () => undoMove(moved, toast.undo, from) });
+      props.onToast!({ icon: 'check', lead: toast.lead, name: toast.name, about: `card ${moved.id}`, onUndo: () => undoMove(moved, toast.undo, from) });
     } else {
       // The person's column name: the one asked for, else the first of the new state (where a move lands it).
       setSaid(moveSaid(card, moved, name ?? columns.layout.columns.find((c) => c.counts_as === moved.column)?.name));

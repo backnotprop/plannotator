@@ -584,7 +584,7 @@ export function SheetPage(props: SheetPageProps) {
             const stopped = ends.filter((end) => end.status === 'fulfilled').length;
             if (stopped > 0) props.onToast?.({ icon: 'check', lead: stoppedToast(stopped) }, CLOSE_UNDO_MS);
           });
-        props.onToast?.({ icon: 'check', lead: startedToast(launched.length), action: { label: 'Stop', onPress: stop }, noKey: true }, CLOSE_UNDO_MS);
+        props.onToast?.({ icon: 'check', lead: startedToast(launched.length), action: { label: 'Stop', back: true, onPress: stop }, noKey: true }, CLOSE_UNDO_MS);
       }
     });
   // The confirming press must be its own (bulkActions.ts): a double-click or a held key arms and nothing more.
