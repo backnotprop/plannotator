@@ -5857,7 +5857,7 @@ function Inbox() {
       {draftThreads.hosts(compose).map(({ key, request: compose, beside }) => (
         <ComposeDialog key={key} beside={beside}
           request={compose}
-          phone={phone}
+          phone={phone && !beside}
           current={beside ? beside.current : composeCurrent}
           lastSent={lastSent}
           home={settings?.home ?? null}
