@@ -3958,16 +3958,23 @@ export class InboxStore {
 
   /**
    * The person's messages for `session` written after the one delivered as `deliveryId`, by their delivery ids, and
-   * whether it has each. `after`: when that one came (ms), for one of another computer's thread.
+   * whether it has each. `after`: when that one came (ms), for one of another computer's thread. Only the threads
+   * written in since are read.
    */
   laterFor(deliveryId: string, session: string, after?: number): { id: string; had: boolean }[] {
     const seq = this.messageSeq.get(inboxStopNoticeReply(deliveryId) ?? deliveryId);
-    const isLater = (one: InboxMessage) => (seq !== undefined ? (this.messageSeq.get(one.id) ?? 0) > seq : after !== undefined && Date.parse(one.created_at) > after);
-    return [...this.messages.values()].flatMap((one) =>
-      isPersonAuthor(one.author) && !isInboxNote(one) && isLater(one) && this.isFor(one, session)
-        ? [{ id: this.deliveryIdOf(one, session), had: one.delivery?.session === session || one.read_by_agent?.session === session || !!tagOf(one, session)?.delivery }]
-        : [],
-    );
+    const seqOf = (id: string | undefined) => (id === undefined ? 0 : (this.messageSeq.get(id) ?? 0));
+    const out: { id: string; had: boolean }[] = [];
+    if (seq === undefined && after === undefined) return out;
+    for (const threadId of seq !== undefined ? this.records.threadsWithMessages() : this.personActs.keys()) {
+      if (seq !== undefined ? seqOf(this.threadMessageIds(threadId).at(-1)) <= seq : !(Date.parse(this.personActs.get(threadId)!) > after!)) continue;
+      for (const one of this.threadMessages(threadId)) {
+        if (!isPersonAuthor(one.author) || isInboxNote(one) || !this.isFor(one, session)) continue;
+        if (seq !== undefined ? seqOf(one.id) <= seq : Date.parse(one.created_at) <= after!) continue;
+        out.push({ id: this.deliveryIdOf(one, session), had: one.delivery?.session === session || one.read_by_agent?.session === session || !!tagOf(one, session)?.delivery });
+      }
+    }
+    return out;
   }
 
   /** The seq of a message's first line. */

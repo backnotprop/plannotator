@@ -1349,7 +1349,7 @@ export function createInboxCodexWake(options: {
   });
   // The first look: items left from before a restart. The CLI is probed only when something waits. After the caller has
   // its wake: the look's first part runs at once and reaches its callbacks, which may name the wake (the Inbox's do).
-  const firstLook = setTimeout(() => void sweep().then(() => (cut.size > 0 ? settleCut() : undefined)), 0);
+  const firstLook = setTimeout(() => void sweep().then(() => (cut.size > 0 ? settleCut() : undefined)).catch((error: unknown) => log(`the Codex wake could not settle a call cut short: ${error instanceof Error ? error.message : String(error)}`)), 0);
 
   const noteToolCall = (session: string, turnStartedAt: number | null) => {
     if (!isCodexThreadId(session)) return;

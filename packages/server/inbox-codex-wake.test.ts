@@ -1348,7 +1348,7 @@ describe("an Inbox that ended while codex queue ran", () => {
   }
 
   for (const [what, lines] of [
-    ["its words are on record", (wake: string) => [begun, { type: "event_msg", payload: { type: "user_message", message: wake } }, ...Array.from({ length: 50 }, () => ({ type: "event_msg", payload: { type: "agent_message", message: "x".repeat(100_000) } })), ended]],
+    ["its words are on record", (wake: string) => [begun, { type: "event_msg", payload: { type: "user_message", message: wake } }, ...Array.from({ length: 500 }, () => ({ type: "event_msg", payload: { type: "agent_message", message: "x".repeat(10_000) } })), ended]],
     ["its turn is open", () => [begun]],
   ] as const) {
     test(`the clock was set back an hour after the claim, and ${what}: not sent again`, async () => {
