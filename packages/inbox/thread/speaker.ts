@@ -29,7 +29,7 @@ export interface ThreadSpeaker {
 }
 
 /** Two names read the same: case and spacing aside, or `name` is the start of a title, cut with "…" (inbox-sessions.ts). */
-function reads(name: string, as: string | null | undefined): boolean {
+export function reads(name: string, as: string | null | undefined): boolean {
   const flat = (text: string) => text.trim().replace(/\s+/g, ' ').toLowerCase();
   const [a, b] = [flat(name), flat(as ?? '')];
   return a === b || (a.length > 1 && a.endsWith('…') && b.startsWith(a.slice(0, -1)));
