@@ -765,7 +765,7 @@ html:root .pn-inbox.pn-inbox .ib-cp-field .ib-rtext::placeholder { color: var(--
 @media (pointer: coarse) { .pn-inbox [data-image-again]::after { inset: -12px -10px; } }
 
 /* A row's checklist mark and its card (RowSteps.tsx). A waiting step is told by its shape: amber stays the questions'. */
-.pn-inbox .ib-row-steps { --ib-st-amber: var(--look-quiet); --ib-st-ring: color-mix(in oklab, var(--foreground) 38%, transparent); --ib-st-track: color-mix(in oklab, var(--foreground) 16%, transparent); display: inline-flex; flex: none; align-items: center; gap: 4px; color: var(--look-quiet); font-size: var(--ib-fs-12-5, 12.5px); font-variant-numeric: tabular-nums; white-space: nowrap; }
+.pn-inbox .ib-row-steps { --ib-st-amber: var(--look-quiet); --ib-st-ring: color-mix(in oklab, var(--foreground) 38%, transparent); --ib-st-track: color-mix(in oklab, var(--foreground) 16%, transparent); display: inline-flex; flex: none; align-items: center; gap: 4px; color: var(--look-quiet); font-size: var(--ib-fs-12-5, 12.5px); font-variant-numeric: tabular-nums; line-height: calc(14px * var(--look-t)); white-space: nowrap; }
 .ib-scard { --ib-st-ring: color-mix(in oklab, var(--foreground) 38%, transparent); --ib-st-track: color-mix(in oklab, var(--foreground) 16%, transparent); }
 .ib-scard .ib-wc-sub { display: flex; }
 .ib-scard .ib-wc-sub::before { display: none; }
