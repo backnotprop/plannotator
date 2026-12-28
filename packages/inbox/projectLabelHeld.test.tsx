@@ -4,7 +4,7 @@
  * is held. The list holds still while a thread is open and the sidebar does
  * not. The real-data check of #2349 found that archiving a project's only
  * thread named the other "superfans" project two ways (the sidebar
- * "superfans", its row "superfans · a"). Since the owner's 2026-11-29 ruling
+ * "superfans", its row "a/superfans"). Since the owner's 2026-11-29 ruling
  * the archived row leaves the list at once too, and the two must then agree
  * on the other project's name. The whole window (InboxApp)
  * over a REAL Inbox in a temp data dir (tests/helpers/inbox-dom-server.ts).
@@ -168,8 +168,8 @@ test.skipIf(!hasDom)('archiving the only thread of a clashing project while the 
   });
   await until(() => !!document.querySelector('section.ib-pane') && !!projectRow(a.project) && rowName(a.sent) !== null, 'the thread, the sidebar and the rows');
   // Two "superfans" on screen: each names its parent, the same in both places.
-  expect(sidebarName(a.project)).toBe('superfans · a');
-  expect(rowName(a.sent)).toBe('superfans · a');
+  expect(sidebarName(a.project)).toBe('a/superfans');
+  expect(rowName(a.sent)).toBe('a/superfans');
 
   // Archive b's only thread from its project menu, another thread still open: b leaves the sidebar and its row
   // leaves the held list, both at once (the owner, 2026-11-29); the open thread stays open.
@@ -199,8 +199,8 @@ test.skipIf(!hasDom)('the only thread of a clashing project open and archived el
     root.render(<InboxApp />);
   });
   await until(() => !!document.querySelector('section.ib-pane') && !!projectRow(c.project) && rowName(c.sent) !== null && rowName(d.sent) !== null, 'the thread, the sidebar and the rows');
-  expect(sidebarName(c.project)).toBe('tinker · c');
-  expect(rowName(c.sent)).toBe('tinker · c');
+  expect(sidebarName(c.project)).toBe('c/tinker');
+  expect(rowName(c.sent)).toBe('c/tinker');
 
   // Another tab archives d's only thread, and this window reads the list again (its title): d leaves the sidebar,
   // its open thread's row stays on screen.
@@ -212,5 +212,5 @@ test.skipIf(!hasDom)('the only thread of a clashing project open and archived el
 
   // One name for c in both places while d's row is still on screen.
   expect(sidebarName(c.project)).toBe(rowName(c.sent));
-  expect(rowName(c.sent)).toBe('tinker · c');
+  expect(rowName(c.sent)).toBe('c/tinker');
 });

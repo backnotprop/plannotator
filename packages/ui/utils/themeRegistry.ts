@@ -56,6 +56,16 @@ export const BUILT_IN_THEMES: ThemeInfo[] = [
     },
   },
   {
+    id: 'plannotator-onyx',
+    name: 'Onyx',
+    builtIn: true,
+    modeSupport: 'both',
+    colors: {
+      dark: { primary: '#ededed', secondary: '#aeaeae', accent: '#f2cf76', background: '#080808', foreground: '#fafafa' },
+      light: { primary: '#242424', secondary: '#5c5c5c', accent: '#8f6a10', background: '#f5f5f5', foreground: '#161616' },
+    },
+  },
+  {
     id: 'simple',
     name: 'Simple',
     builtIn: true,

@@ -50,3 +50,30 @@ test("the window's search row reads a skill emoji's reply as “🦃 /bro”; th
   expect(rows.find((row) => row.thread_id === first.thread_id)?.latest_preview).toBe("You: 🦃 /bro");
   expect(rows.find((row) => row.thread_id === second.thread_id)?.latest_preview).toBe("You: /bro");
 });
+
+test("the window's search row says what the person did on a plan, never the agent's line; the agents' index keeps the body", async () => {
+  const dir = mkdtempSync(join(tmpdir(), "plannotator-inbox-search-shown-"));
+  roots.push(dir);
+  const store = InboxStore.open(dir);
+  const project = store.ensureProject({ name: "harbor", root: "/w/harbor" });
+  const block = ":::plan\nMove the stock count.\nDecision: When to count\n  - [x] Before opening\n  - [ ] After the last customer\n1. Check the opening hours\n2. Move the count\n:::";
+  const plan = (thread: string) => store.sendMessage({ project_id: project.id, author: CLAUDE, subject: thread, thread, body: block }).message;
+  const started = store.sendReply(plan("a").id, { idempotency_key: "k1", words: "", plan: { outcome: "start", decisions: [{ key: 1, to: "After the last customer" }] } }).reply!;
+  const back = store.sendReply(plan("b").id, { idempotency_key: "k2", words: "Count the cellar too.", plan: { outcome: "send_back" } }).reply!;
+  const routes = createInboxSearchRoutes({ store, serverSession: "s" });
+  disposers.push(() => routes.dispose());
+  await routes.index.ensureBuilt();
+
+  const windowSnippet = async (q: string, id: string) => {
+    const url = new URL(`http://127.0.0.1:1${INBOX_SEARCH_PATH}?q=${q}&group=messages`);
+    const answer = (await (await routes.handle(new Request(url), url))!.json()) as { groups: { messages: { id: string; snippet: { text: string; marks: [number, number][] } }[] } };
+    return answer.groups.messages.find((row) => row.id === id)?.snippet;
+  };
+  expect(await windowSnippet("checklist", started.id)).toEqual({ text: "Started the plan with 1 change", marks: [] });
+  const cellar = (await windowSnippet("cellar", back.id))!;
+  expect(cellar.text).toBe("Sent the plan back Count the cellar too.");
+  expect(cellar.marks.map(([at, length]) => cellar.text.slice(at, at + length))).toEqual(["cellar"]);
+  const agents = routes.index.search({ q: "checklist", group: "messages", offset: 0, limit: 10 });
+  const kept = agents.groups?.messages?.find((row) => row.type === "message" && row.id === started.id) as { snippet: { text: string } } | undefined;
+  expect(kept?.snippet.text).toContain("checklist");
+});

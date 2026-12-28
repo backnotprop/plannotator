@@ -70,7 +70,7 @@ dialog.ib-dlg.sp-new[open] { display: flex; flex-direction: column; }
    faint tint. The one not built: quieter, never pickable. */
 .sp-modes { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; margin: 0 0 14px; }
 .sp-mode { display: flex; align-items: flex-start; gap: 10px; padding: 9px 12px 10px; border-radius: 10px; border: 1px solid var(--border); background: transparent; text-align: left; line-height: 1.4; color: var(--foreground); cursor: default; }
-.sp-mode[aria-checked="true"] { border-color: color-mix(in oklch, var(--primary) 50%, var(--border)); background: color-mix(in oklab, var(--primary) 4%, transparent); }
+.sp-mode[aria-checked="true"] { border-color: color-mix(in oklab, var(--primary) 50%, var(--border)); background: color-mix(in oklab, var(--primary) 4%, transparent); }
 .sp-mode b { display: block; font-weight: 600; font-size: var(--ib-fs-13-5, 13.5px); }
 .sp-mode-t > span { display: block; margin-top: 1px; color: var(--muted-foreground); font-size: var(--ib-fs-12-5, 12.5px); line-height: 17px; }
 .sp-radio { flex: none; width: 16px; height: 16px; margin-top: 1px; border-radius: 50%; box-shadow: inset 0 0 0 1.5px color-mix(in oklab, var(--muted-foreground) 65%, transparent); }

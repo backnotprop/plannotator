@@ -652,7 +652,7 @@ describe("text in every script", () => {
     store.ensureProject({ name: "api", root: "/home/me/work/api" });
     store.ensureProject({ name: "api", root: "/home/me/personal/api" });
     const index = await built(store);
-    expect(search(index, "api").groups!.projects!.map((p) => p.type === "project" && p.name).sort()).toEqual(["api · personal", "api · work"]);
+    expect(search(index, "api").groups!.projects!.map((p) => p.type === "project" && p.name).sort()).toEqual(["personal/api", "work/api"]);
   });
 });
 
@@ -690,7 +690,7 @@ describe("the index follows the store", () => {
     expect(threadIds(search(index, "orders work"))).toEqual([]);
     store.ensureProject({ name: "api", root: "/home/me/personal/api" });
     expect(threadIds(search(index, "orders work"))).toEqual([thread.id]);
-    expect(search(index, "orders").groups!.threads!.map((t) => t.project.name)).toEqual(["api · work"]);
+    expect(search(index, "orders").groups!.threads!.map((t) => t.project.name)).toEqual(["work/api"]);
   });
 
   test("a subject derived from a question follows its replacement", async () => {

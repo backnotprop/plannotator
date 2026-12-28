@@ -209,11 +209,14 @@ test('desktop beside the list: the subject leads, ⋯ More (Mark read and Snooze
   await page.mouse.move(0, 0);
   await subject.evaluate((el) => (el.style.maxWidth = ''));
   await expect(words).not.toHaveAttribute('aria-expanded');
-  const [headBox, subjectBox, artifactsBox, faceBox] = await Promise.all([pane.locator('.ib-phead').boundingBox(), subject.boundingBox(), pane.locator('[data-artifacts-button]').boundingBox(), pane.locator('.ib-phead > [data-title-face]').boundingBox()]);
-  // The agent's face leads, the subject right after it (thread/TitleFace.tsx).
-  expect(faceBox!.x - headBox!.x).toBeLessThan(24);
-  expect(subjectBox!.x - (faceBox!.x + faceBox!.width)).toBeLessThanOrEqual(8);
-  expect(subjectBox!.x + subjectBox!.width).toBeLessThanOrEqual(artifactsBox!.x + 0.5);
+  const project = pane.locator('.ib-phead > [data-header-project]');
+  await expect(project).toHaveText('billing');
+  const [headBox, subjectBox, artifactsBox, projectBox] = await Promise.all([pane.locator('.ib-phead').boundingBox(), subject.boundingBox(), pane.locator('[data-artifacts-button]').boundingBox(), project.boundingBox()]);
+  // The subject leads where the messages' marks start (30 px), its project right after it.
+  expect(Math.round(subjectBox!.x - headBox!.x)).toBe(30);
+  expect(projectBox!.x).toBeGreaterThanOrEqual(subjectBox!.x + subjectBox!.width);
+  expect(projectBox!.x - (subjectBox!.x + subjectBox!.width)).toBeLessThanOrEqual(8);
+  expect(projectBox!.x + projectBox!.width).toBeLessThanOrEqual(artifactsBox!.x + 0.5);
   // No full-screen button: the list column's edge hides the list (click it, drag to resize).
   await expect(pane.locator('[data-full-in]')).toHaveCount(0);
   // ⋯ More (design record "inbox-copy-message", option B) holds Archive (the owner, 2026-11-01), then only the hairline

@@ -3,7 +3,7 @@
  * Label), proved in a real browser against the compiled binary: words typed
  * in a thread's reply box are kept as a server draft while typing, and come
  * back when the person leaves the thread and opens it again, reloads the
- * page, or restarts the Inbox. The list row says "Draft · Your reply" ("Draft" beside a thread or on a phone) and
+ * page, or restarts the Inbox. The list row says "Draft" ("Draft · Your reply" in its tooltip and to a screen reader) and
  * the thread stays out of Quiet after it is looked at; a thread holding only
  * a pick not sent stays out of Quiet too ("Draft · 1 pick"). The sidebar's
  * Drafts row counts them and its page lists them above the messages.
@@ -104,7 +104,7 @@ async function shot(page: Page, name: string): Promise<void> {
   await page.screenshot({ path: join(proofDir, `${name}.png`) });
 }
 
-test('type, leave: the words are kept, the row says "Draft · Your reply", and the looked-at thread stays out of Quiet', async () => {
+test('type, leave: the words are kept, the row says "Draft", and the looked-at thread stays out of Quiet', async () => {
   const { page, threads } = world;
   await page.goto(world.url);
   await row(page, threads.news).click();
@@ -120,8 +120,7 @@ test('type, leave: the words are kept, the row says "Draft · Your reply", and t
   // Leave the thread: the row it settles in says what waits.
   await pane(page).getByRole('button', { name: 'Close the thread' }).click();
   await expect(pane(page)).toHaveCount(0);
-  // A wide row in a list of 1150px or more draws the full words (the owner, 2026-10-29); a narrower one (1280's list
-  // is about 1030px), a two-line or a phone row "Draft" (option A).
+  // The row says "Draft" at every width; what the draft holds is in the tooltip and for a screen reader.
   await expect(row(page, threads.news).locator('[data-draft-label]')).toHaveText('Draft');
   await expect(row(page, threads.news).locator('.ib-c')).toHaveAttribute('data-count-words', 'Draft · Your reply');
   expect(await sectionOf(page, threads.news)).toBe('new');
@@ -129,6 +128,7 @@ test('type, leave: the words are kept, the row says "Draft · Your reply", and t
   await expect(row(page, threads.news)).not.toHaveClass(/\bib-u\b/);
   await page.setViewportSize({ width: 1440, height: 900 });
   await expect(row(page, threads.news).locator('[data-draft-label]')).toHaveText('Draft · Your reply');
+  await expect(row(page, threads.news).locator('.ib-c')).toHaveAttribute('data-count-words', 'Draft · Your reply');
   await shot(page, 'list-1440');
 });
 
@@ -161,7 +161,7 @@ test('a pick not sent: "Draft" on the card and the foot; the thread stays out of
   await expect(pane(page).getByRole('heading', { name: 'Which search index should the docs use?' })).toBeVisible();
   await expect(pane(page).getByRole('radio', { name: 'Pagefind' })).toBeVisible();
   await pane(page).getByText('Pagefind', { exact: true }).click();
-  await expect(pane(page).getByText(/^Picked \d{1,2}:\d{2} [AP]M · in your draft$/)).toBeVisible();
+  await expect(pane(page).locator('[data-question-status-line]')).toHaveText(/^Picked\s?\d{1,2}:\d{2} [AP]M$/);
   await expect(pane(page).locator('[data-draft-foot]')).toHaveText('Draft, 1 pick');
   await expect(pane(page).locator('.ib-pfoot')).not.toContainText('Not sent');
   await expect(row(page, threads.picks).locator('.ib-c')).toHaveAttribute('data-count-words', 'Draft · 1 pick');

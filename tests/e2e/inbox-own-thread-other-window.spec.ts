@@ -19,6 +19,10 @@ test.beforeAll(async () => {
   laptop = await computer('Laptop', { project: 'fern-api', subject: 'Retry queue', body: 'Fixed.' });
   await link(studio, laptop);
   for (const c of [studio, laptop]) {
+    // A row is found by the words sent, which its preview line shows.
+    const { serverSession } = (await (await fetch(new URL('/api/inbox/health', c.url))).json()) as { serverSession: string };
+    const look = await fetch(new URL('/api/inbox/settings', c.url), { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ rows: ['smallNames'], serverSession }) });
+    expect(look.ok).toBe(true);
     await starting(c, true);
     poll(c, { session: sessionOf(c), host: 'claude-code', project: c === studio ? 'harbor' : 'fern-api', label: 'Running here' }, 20);
     await expect.poll(async () => JSON.stringify(await read(c, '/api/inbox/sessions')), { timeout: 30_000 }).toContain(sessionOf(c));

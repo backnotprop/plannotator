@@ -83,7 +83,6 @@ function Row({ row, project, menu }: { row: InboxListRow; project: string; menu:
       away={false}
       drawn={row.section}
       shape="narrow"
-      full={false}
       filtered={false}
       selected={false}
       lit={false}
@@ -91,7 +90,6 @@ function Row({ row, project, menu }: { row: InboxListRow; project: string; menu:
       day=""
       menu={menu}
       pinned={false}
-      pinColumn={false}
       pill={false}
       compact={false}
     />

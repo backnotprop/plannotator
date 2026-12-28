@@ -91,7 +91,7 @@
   border-radius: 2px 0 0 0; box-shadow: -1px -1px 0 0 color-mix(in oklab, var(--border) 70%, transparent); }
 .ib-sw-tip-h { margin: 0 0 4px; font-size: 12px; color: var(--muted-foreground); }
 .ib-sw-tip-r { display: flex; align-items: center; gap: 9px; height: 28px; font-weight: 500; }
-.ib-sw-tip-r svg { color: color-mix(in oklch, var(--primary) 85%, var(--foreground)); }
+.ib-sw-tip-r svg { color: color-mix(in oklab, var(--primary) 85%, var(--foreground)); }
 @media (prefers-reduced-motion: no-preference) {
   .ib-sw-tip { animation: ib-sw-tip-in 200ms cubic-bezier(0.23, 1, 0.32, 1) both; }
 }

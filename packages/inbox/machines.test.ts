@@ -135,7 +135,7 @@ describe('linked', () => {
       { id: 'prj_srv', root: '/srv/api', name: 'api', machine: MAC },
     ];
     const names = machineProjectNames({ projects, sidebar: projects, sections: [] }, model, true, true);
-    expect([names.get('prj_work'), names.get('prj_srv')]).toEqual(['api · work', 'api · srv']);
+    expect([names.get('prj_work'), names.get('prj_srv')]).toEqual(['work/api', 'srv/api']);
   });
 
   test('off, two on this machine and one on another: the other keeps its machine beside the folders that tell ours apart', () => {
@@ -145,7 +145,7 @@ describe('linked', () => {
       { id: 'prj_mac', root: '/home/api', name: 'api', machine: MAC },
     ];
     const names = machineProjectNames({ projects, sidebar: projects, sections: [] }, model, true, true);
-    expect([names.get('prj_work'), names.get('prj_srv'), names.get('prj_mac')]).toEqual(['api · work', 'api · srv', 'api · MacBook']);
+    expect([names.get('prj_work'), names.get('prj_srv'), names.get('prj_mac')]).toEqual(['work/api', 'srv/api', 'api · MacBook']);
   });
 
   test('off, one linked machine: its projects read bare until a second project of that name shows, then it comes back', () => {

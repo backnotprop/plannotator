@@ -113,7 +113,7 @@ When main moves ahead of the contract (an Inbox pull request changed a wire type
 
 - Build routes from `door.json`. Never hand-write a route. Match `health.door.routes` against each entry's `name`; `InboxDoorHealth` is in the schema.
 - Decode list rows one by one, so one bad row does not blank the list.
-- The flows are checked against the window and cite it. In the list: left swipe is Archive only, the undo banner stays 7 s, the badge counts threads with unseen agent messages, and a picked card reads "Picked <time> · in your draft".
+- The flows are checked against the window and cite it. In the list: left swipe is Archive only, the undo banner stays 7 s, the badge counts threads with unseen agent messages, and a picked card reads "Picked <time>".
 - Some features use door routes that a phone token cannot reach today (`grant: machine`: the Board, pulls, launch, open-in and more). A first slice should use only `grant: phone` routes.
 - Time words: the vectors print U+0020 before AM and PM, and iOS's en_US format prints U+202F. Normalise both sides as `vectors/time.json` `normalise.rule` says, and test in each of the fixture's zones: UTC, Asia/Kolkata (+05:30) and America/Los_Angeles (−08:00 in November, −07:00 in summer). Format in the zone the test gives, never in UTC.
 - Push: `vectors/push.json` names the push vectors file and its pushes; a client imports that file from core (`@plannotator/core/fixtures/inbox-relay-push-v2-vectors.json`).

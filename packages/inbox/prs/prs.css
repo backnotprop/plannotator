@@ -91,7 +91,7 @@
 .ib-prt .ib-prck[data-checks='success'],
 .ib-prt .ib-prck[data-checks='pending'] { color: var(--ib-prt-quiet); }
 .ib-prt[data-you] { background: var(--primary); color: var(--primary-foreground); }
-.ib-prt[data-you]:hover { background: color-mix(in oklch, var(--primary) 88%, var(--foreground)); }
+.ib-prt[data-you]:hover { background: color-mix(in oklab, var(--primary) 88%, var(--foreground)); }
 .ib-prt[data-you] .ib-prck[data-checks='success'],
 .ib-prt[data-you] .ib-prck[data-checks='pending'] { color: color-mix(in oklab, var(--primary-foreground) 75%, transparent); }
 /* A draft: hollow, a 1 px rim (no dash: dash means leaving). */
@@ -179,7 +179,7 @@
 .ib-prpop-btn:hover { background: var(--ib-prt-hover); }
 .ib-prpop-btn:focus-visible { outline: 2px solid var(--ring); outline-offset: 1px; }
 .ib-prpop-btn[data-primary] { background: var(--primary); color: var(--primary-foreground); }
-.ib-prpop-btn[data-primary]:hover { background: color-mix(in oklch, var(--primary) 88%, var(--foreground)); }
+.ib-prpop-btn[data-primary]:hover { background: color-mix(in oklab, var(--primary) 88%, var(--foreground)); }
 /* The second click: green, the colour of landed. */
 .ib-prpop-btn[data-merge='confirm'] { background: var(--success, oklch(0.62 0.15 150)); color: var(--success-foreground, #fff); }
 .ib-prpop-btn:disabled { opacity: 0.6; cursor: default; }
@@ -435,7 +435,7 @@ button.ib-prs-box:focus-visible { outline: 2px solid var(--ring); outline-offset
 /* Bulk Merge (approval "inbox-pr-board-bulk"): Merge N, its second click green as the popover's, the hint beside it,
    and under the bar the confirm's list (what merges, what stays and why) or the report. */
 .ib-prs-btn[data-merge='confirm'] { background: var(--success, oklch(0.62 0.15 150)); color: var(--success-foreground, #fff); }
-.ib-prs-btn[data-merge='confirm']:hover { background: color-mix(in oklch, var(--success, oklch(0.62 0.15 150)) 88%, var(--foreground)); }
+.ib-prs-btn[data-merge='confirm']:hover { background: color-mix(in oklab, var(--success, oklch(0.62 0.15 150)) 88%, var(--foreground)); }
 .ib-prs-mnote { min-width: 0; font-size: var(--ib-fs-12-5, 12.5px); color: var(--muted-foreground); }
 .ib-prs-merging { font-size: var(--ib-fs-13, 13px); color: var(--muted-foreground); font-variant-numeric: tabular-nums; white-space: nowrap; }
 .ib-prs-mlist { flex: 1 0 100%; display: grid; gap: 4px; margin: 0; padding: 0; list-style: none; font-size: var(--ib-fs-13, 13px); }
@@ -499,7 +499,7 @@ button.ib-prs-box:focus-visible { outline: 2px solid var(--ring); outline-offset
 .ib-prst-range-name { font-weight: 600; font-variant-numeric: tabular-nums; }
 .ib-prst-range-end { display: inline-flex; gap: 8px; margin-left: auto; }
 .ib-prs-btn[data-primary] { background: var(--primary); color: var(--primary-foreground); }
-.ib-prs-btn[data-primary]:hover { background: color-mix(in oklch, var(--primary) 88%, var(--foreground)); }
+.ib-prs-btn[data-primary]:hover { background: color-mix(in oklab, var(--primary) 88%, var(--foreground)); }
 /* Picked layers take the list's selected-row fill (picks.css), never the sidebar's current-page card: under Soft that
    card is the page's own surface, so a picked layer read as unpicked in dark. */
 .ib-prst-row[data-picked] { background: var(--ib-sel); }

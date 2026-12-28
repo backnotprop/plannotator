@@ -116,11 +116,13 @@ function measure(head: HTMLElement): PhoneHeadMeasure {
     if (r.width > 0) right = Math.max(right, r.right);
   }
   const label = head.querySelector<HTMLElement>('.ib-pback-l');
+  // A project's parent folders are cut inside the label (components/ProjectName.tsx).
+  const part = label?.querySelector('[data-cuts-first]');
   const drawn = label !== null && label.getBoundingClientRect().width > 1;
   const subject = subjectOf(head);
   return {
     overflow: right - end,
-    label: drawn ? { shown: label.clientWidth, whole: label.scrollWidth } : null,
+    label: drawn ? { shown: label.clientWidth, whole: label.scrollWidth + (part ? part.scrollWidth - part.clientWidth : 0) } : null,
     subject: subject ? subject.getBoundingClientRect().width : null,
     subjectFloor: floorOf(subject),
   };

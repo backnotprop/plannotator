@@ -217,7 +217,7 @@ test('a words-only reply keeps the questions open by default; after Skip them, i
   await shot('02-reply-skips');
   await page.locator('.ib-pfoot').getByRole('button', { name: 'Send' }).click();
   await expect(page.locator('.ib-rtext')).toHaveCount(0);
-  await expect(pane.getByText(/^Skipped · \d{1,2}:\d{2} [AP]M$/).first()).toBeVisible();
+  await expect(pane.locator('[data-question-status-line]').filter({ hasText: /^Skipped\s*\d{1,2}:\d{2} [AP]M$/ }).first()).toBeVisible();
   // Not on top any more, but the visible list does not move while the person is in the thread.
   await expect(page.locator(`.ib-lbody [data-thread-id="${threads.invoices}"]`)).toHaveAttribute('data-section', 'sent');
   await page.waitForTimeout(800);
@@ -250,7 +250,7 @@ test('one session asked, then posted an update: a words-only Send writes exactly
   await page.locator('.ib-rtext').fill('Ship it as it is.');
   await page.locator('.ib-pfoot').getByRole('button', { name: 'Send' }).click();
   await expect(page.locator('.ib-rtext')).toHaveCount(0);
-  await expect(pane.getByText(/^Skipped · \d{1,2}:\d{2} [AP]M$/).first()).toBeVisible();
+  await expect(pane.locator('[data-question-status-line]').filter({ hasText: /^Skipped\s*\d{1,2}:\d{2} [AP]M$/ }).first()).toBeVisible();
   // Give a second reply every chance to land before counting.
   await page.waitForTimeout(500);
   const mine = await persons();
@@ -276,7 +276,7 @@ test('a words-only reply left as it is: the questions stay open, and the agent g
   await page.locator('.ib-pfoot').getByRole('button', { name: 'Send' }).click();
   await expect(page.locator('.ib-rtext')).toHaveCount(0);
   // The cards still take answers: nothing was skipped.
-  await expect(pane.getByText(/^Skipped · \d{1,2}:\d{2} [AP]M$/)).toHaveCount(0);
+  await expect(pane.locator('[data-question-status-word]')).toHaveText(['Open', 'Open', 'Open']);
   await shot('04c-words-only-keeps-open');
   expect((await agents.codex.nextReply(threadId, 5)).body).toBe(
     "Received, I'll answer these after lunch.\n\nNo questions answered yet; all 3 are still open. Don't re-ask them; the person will answer in the Inbox. If your work changed one (new pictures, choices or words), ask the new version and put the old one's id in supersedes, so its card closes.",

@@ -29,9 +29,9 @@ export interface ComposeGroup {
 export const hostLabel = (host: string, runtime?: unknown): string => inboxHostName(host, runtime);
 
 /**
- * A project's name in its two parts: the folder's own name, and the parent
- * folders the Inbox adds when two projects share it ("main · workspaces/worktrees",
- * `inboxProjectLabels`), or null. To keeps the first whole and cuts the parents.
+ * A project's name in its two parts: its path ("work/api"), and what follows it, a
+ * checkout ("appnotes · agent-1") or an older Inbox's parents ("api · work"), or null.
+ * To cuts the second first.
  */
 export function splitProjectName(name: string): { folder: string; parents: string | null } {
   const at = name.indexOf(' · ');

@@ -74,7 +74,7 @@
 @media (hover: hover) and (pointer: fine) {
   .pn-inbox .ib-wc-tick:hover { background: var(--muted); }
   .pn-inbox .ib-wc-link:hover { text-decoration: underline; text-underline-offset: 2px; }
-  .pn-inbox .ib-wc-begin:hover { background: color-mix(in oklch, var(--primary) 91%, var(--foreground)); }
+  .pn-inbox .ib-wc-begin:hover { background: color-mix(in oklab, var(--primary) 91%, var(--foreground)); }
 }
 @media (prefers-reduced-motion: no-preference) {
   .pn-inbox .ib-wc-begin { transition: transform 120ms ease-out; }

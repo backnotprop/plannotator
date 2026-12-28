@@ -80,7 +80,7 @@ test('the strip holds the toggle, Back and Forward beside the lights, and the he
   const strip = await rect(page, '.ib-drail');
   const toggle = await rect(page, '.ib-drail .ib-sb-trigger');
   expect(toggle.left).toBeGreaterThanOrEqual(84);
-  expect(Math.abs(toggle.top + toggle.height / 2 - 23)).toBeLessThanOrEqual(1);
+  expect(Math.abs(toggle.top + toggle.height / 2 - 31)).toBeLessThanOrEqual(1);
   expect(Math.round(strip.width)).toBe(232);
   for (const button of ['.ib-drail .ib-sb-trigger', '.ib-drail [aria-label="Back"]', '.ib-drail [aria-label="Forward"]']) expect(await reachable(page, button)).toBe(true);
   expect(await page.locator('.ib-sb-trigger:not(.ib-drail > *)').evaluateAll((all) => all.filter((b) => (b as HTMLElement).offsetParent !== null).length)).toBe(0);
@@ -91,7 +91,7 @@ test('the strip holds the toggle, Back and Forward beside the lights, and the he
   const closedStrip = await rect(page, '.ib-drail');
   const title = await rect(page, '.ib-listcol .ib-lhead h1');
   expect(title.left).toBeGreaterThanOrEqual(closedStrip.right - 8);
-  expect(Math.abs(title.top + title.height / 2 - 23)).toBeLessThanOrEqual(2);
+  expect(Math.abs(title.top + title.height / 2 - 31)).toBeLessThanOrEqual(2);
   await page.close();
 });
 
