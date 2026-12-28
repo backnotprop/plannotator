@@ -290,6 +290,7 @@ describe("a far tag for a session this Inbox wakes itself", () => {
     w.farWakes.delivered(THREAD, MSG(3));
     expect(w.far.store.laterFor(MSG(2), THREAD)).toEqual([{ id: MSG(3), had: true }]);
     expect(w.far.store.laterFor(MSG(3), THREAD)).toEqual([]);
+    await new Promise((resolve) => setTimeout(resolve, 5));
     w.tag(4, THREAD, "codex", { thread_id: MSG(9), command: { type: "reply", id: MSG(4), thread_id: MSG(9), reply_to: MSG(9), subject: "Other", body: "Another thread.", url: "http://studio/" } });
     expect(w.farWakes.wakesOf(THREAD)).toHaveLength(3);
     expect(w.far.store.laterFor(MSG(3), THREAD)).toEqual([]);

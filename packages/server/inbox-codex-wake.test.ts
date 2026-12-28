@@ -1381,6 +1381,7 @@ describe("an Inbox that ended while codex queue ran", () => {
       expect(looks).toBeGreaterThan(1);
       expect(words(w)).toEqual(times === 1 ? ["FIRST", "FIRST", "SECOND"] : ["FIRST", "SECOND"]);
       if (times === 1) return;
+      await Bun.sleep(300);
       expect(server.codexWake.lost(THREAD, first)).toBe(true);
       server.codexWake.noteToolCall(THREAD, Date.now() + 1_000);
       expect(await deliveries(server, sent.thread_id)).toEqual([false, true]);
