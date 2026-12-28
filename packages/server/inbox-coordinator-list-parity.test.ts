@@ -578,9 +578,9 @@ test("linked computer parity: both linked Inboxes produce identical rows for lis
       const far = viewed.get(id)!;
       expect(scoped).toEqual(full);
       expect(far).toBeDefined();
-      // Linked viewer attaches `machine`, maps `tags` to its unified tag id, and strips `steps_waiting` on non-coordinator window reads.
+      // Linked viewer attaches `machine`, and maps `tags` to its unified tag id.
       const normalizeFar = (r: InboxListRow) => {
-        const { machine: _m, tags: _t, steps_waiting: _sw, ...rest } = r;
+        const { machine: _m, tags: _t, ...rest } = r;
         return rest;
       };
       expect(normalizeFar(far)).toEqual(normalizeFar(full));
