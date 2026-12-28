@@ -805,11 +805,28 @@ export async function getGitContext(
   runtime: ReviewGitRuntime,
   cwd?: string,
 ): Promise<GitContext> {
-  const [currentBranch, defaultBranch, availableBranches, recentCommits] = await Promise.all([
+  const [
+    currentBranch,
+    { defaultBranch, baseResolves },
+    availableBranches,
+    recentCommits,
+    upstreamBranch,
+    worktrees,
+    currentTreePathResult,
+  ] = await Promise.all([
     getCurrentBranch(runtime, cwd),
-    getDefaultBranch(runtime, cwd),
+    getDefaultBranch(runtime, cwd).then(async (branch) => ({
+      defaultBranch: branch,
+      baseResolves: !!branch && (await runtime.runGit(
+        ["rev-parse", "--verify", "--quiet", "--end-of-options", `${branch}^{commit}`],
+        { cwd },
+      )).exitCode === 0,
+    })),
     listBranches(runtime, cwd),
     listRecentCommits(runtime, cwd),
+    getCurrentUpstreamBranch(runtime, cwd),
+    getWorktrees(runtime, cwd),
+    runtime.runGit(["rev-parse", "--show-toplevel"], { cwd }),
   ]);
 
   const diffOptions: DiffOption[] = [];
@@ -824,19 +841,10 @@ export async function getGitContext(
   // since-base there it would become the auto-default, then merge-base fails and
   // the diff degrades to HEAD — silently hiding all committed branch work. When
   // it's absent, resolveInitialDiffType falls through to `uncommitted`.
-  if (defaultBranch) {
-    const baseResolves = (
-      await runtime.runGit(
-        ["rev-parse", "--verify", "--quiet", "--end-of-options", `${defaultBranch}^{commit}`],
-        { cwd },
-      )
-    ).exitCode === 0;
-    if (baseResolves) {
-      diffOptions.push({ id: "since-base", label: `All changes since ${displayRef(defaultBranch)}` });
-    }
+  if (baseResolves) {
+    diffOptions.push({ id: "since-base", label: `All changes since ${displayRef(defaultBranch)}` });
   }
 
-  const upstreamBranch = await getCurrentUpstreamBranch(runtime, cwd);
   if (upstreamBranch) {
     diffOptions.push({ id: "local-vs-remote", label: "Local vs remote branch" });
   }
@@ -862,11 +870,6 @@ export async function getGitContext(
   }
 
   diffOptions.push({ id: "all", label: "Every file (HEAD)" });
-
-  const [worktrees, currentTreePathResult] = await Promise.all([
-    getWorktrees(runtime, cwd),
-    runtime.runGit(["rev-parse", "--show-toplevel"], { cwd }),
-  ]);
 
   const currentTreePath =
     currentTreePathResult.exitCode === 0
@@ -1210,39 +1213,53 @@ async function buildBoundedTrackedDiff(
   // diff retains Git's normal textconv behavior for sub-threshold paths, while
   // every oversized path is excluded before that rendered invocation begins.
   const rawFlags = args.includes("--no-textconv") ? [] : ["--no-textconv"];
-  const rawArgs = [
-    ...args.slice(0, diffIndex + 1),
-    ...rawFlags,
-    "--raw",
-    "-z",
-    "--no-abbrev",
-    ...args.slice(diffIndex + 1),
-  ];
-  const rawResult = assertGitSuccess(await runtime.runGit(rawArgs, { cwd }), rawArgs);
-  const entries = parseRawDiffEntries(rawResult.stdout);
+  const listEntries = async (diffArgs: string[]): Promise<RawDiffEntry[]> => {
+    const rawArgs = [
+      ...diffArgs.slice(0, diffIndex + 1),
+      ...rawFlags,
+      "--raw",
+      "-z",
+      "--no-abbrev",
+      ...diffArgs.slice(diffIndex + 1),
+    ];
+    return parseRawDiffEntries(assertGitSuccess(await runtime.runGit(rawArgs, { cwd }), rawArgs).stdout);
+  };
+  // `--raw -w` makes Git compare the text of every changed file, as slow as
+  // the render itself. The size check only needs the changed paths, so it asks
+  // without -w and re-asks with it only when a file turns out oversized.
+  const optionsEnd = args.indexOf("--end-of-options");
+  const sizeCheckArgs = args.filter((arg, index) => arg !== "-w" || (optionsEnd !== -1 && index > optionsEnd));
+  const [entries, root] = await Promise.all([listEntries(sizeCheckArgs), resolveRepoToplevel(runtime, cwd)]);
   // Set once any side's size is unknown and nothing else bounds it, so the
   // rendered diff relies on core.bigFileThreshold alone. Git consults that
   // threshold only when it decides binaryness itself, and a textconv driver
   // skips that decision and formats the whole converted blob (#1206). Such a
   // render therefore turns textconv off.
   let gitBoundOnly = false;
-  const render = async (patchArgs: string[]) => {
+  const render = async (patchArgs: string[], displayed: RawDiffEntry[]) => {
     const flags = [
       ...(gitBoundOnly && !args.includes("--no-textconv") ? ["--no-textconv"] : []),
       ...(fileIdentities ? ["--raw", "-z", "--patch", "--no-abbrev"] : []),
     ];
     const command = [...patchArgs.slice(0, diffIndex + 1), ...flags, ...patchArgs.slice(diffIndex + 1)];
-    const result = assertGitSuccess(await runtime.runGit(command, { cwd, config: BOUNDED_DIFF_GIT_CONFIG }), command);
-    return fileIdentities ? extractReviewPatch(runtime, result.stdout, fileIdentities, cwd) : result.stdout;
+    const rendering = runtime.runGit(command, { cwd, config: BOUNDED_DIFF_GIT_CONFIG });
+    if (!fileIdentities) return assertGitSuccess(await rendering, command).stdout;
+    // Hashed while Git renders: each hash is checked against the patch below.
+    const [result, hashes] = await Promise.all([
+      rendering,
+      hashWorktreeFiles(runtime, root, displayed.filter(isUnhashedWorktreeEntry).map((entry) => entry.newPath!)),
+    ]);
+    const parsed = splitReviewPatchOutput(assertGitSuccess(result, command).stdout);
+    await resolveReviewFileIdentities([parsed], async () => hashes, fileIdentities);
+    return parsed.patch;
   };
   if (entries.length === 0) {
     return {
-      patch: await render(args),
+      patch: await render(args, entries),
       fingerprintMetadata: [],
     };
   }
 
-  const root = await resolveRepoToplevel(runtime, cwd);
   const oversized: OversizedTrackedDiffEntry[] = [];
   const fingerprintMetadata: string[] = [];
   const nonGitlinks = entries.filter((entry) => !isGitlink(entry));
@@ -1271,9 +1288,7 @@ async function buildBoundedTrackedDiff(
     isNullObjectId(objectId) || objectSizes === null
       ? null
       : objectSizes.get(objectId) ?? null;
-  for (const entry of entries) {
-    if (isGitlink(entry)) continue;
-    const oldSize = probedSize(entry.oldObjectId);
+  const sized = await Promise.all(nonGitlinks.map(async (entry) => {
     const newObjectSize = probedSize(entry.newObjectId);
     // The working-tree file is what git formats whenever the new side has no
     // readable object behind it: an unhashed worktree side (all-zero id), or
@@ -1286,16 +1301,26 @@ async function buildBoundedTrackedDiff(
     const workingTreeInfo = newSideUnreadable
       ? await getWorkingTreeFileInfo(runtime, root, entry.newPath)
       : null;
-    const newSize = newObjectSize ?? workingTreeInfo?.size ?? null;
+    return {
+      entry,
+      oldSize: probedSize(entry.oldObjectId),
+      newSize: newObjectSize ?? workingTreeInfo?.size ?? null,
+      workingTreeInfo,
+    };
+  }));
+  const isOversized = ({ oldSize, newSize }: (typeof sized)[number]) =>
+    (oldSize ?? 0) > MAX_REVIEW_FILE_CONTENT_BYTES || (newSize ?? 0) > MAX_REVIEW_FILE_CONTENT_BYTES;
+  const shown = sizeCheckArgs.length < args.length && sized.some(isOversized)
+    ? new Set((await listEntries(args)).map((entry) => entry.newPath ?? entry.oldPath))
+    : null;
+  for (const file of sized) {
+    const { entry, oldSize, newSize, workingTreeInfo } = file;
     if ((!isNullObjectId(entry.oldObjectId) && oldSize === null)
       || (!isNullObjectId(entry.newObjectId) && newSize === null)) {
       gitBoundOnly = true;
     }
-    if (oldSize === null && newSize === null) continue;
-    if ((oldSize ?? 0) <= MAX_REVIEW_FILE_CONTENT_BYTES
-      && (newSize ?? 0) <= MAX_REVIEW_FILE_CONTENT_BYTES) {
-      continue;
-    }
+    if (!isOversized(file)) continue;
+    if (shown && !shown.has(entry.newPath ?? entry.oldPath)) continue;
     // Fingerprint polling follows the large-untracked policy: path, byte
     // size, and mtime avoid re-reading a large file every few seconds. As with
     // untracked files, same-size edits within a filesystem timestamp tick can
@@ -1324,7 +1349,7 @@ async function buildBoundedTrackedDiff(
 
   if (oversized.length === 0) {
     return {
-      patch: await render(args),
+      patch: await render(args, entries),
       fingerprintMetadata,
     };
   }
@@ -1336,7 +1361,8 @@ async function buildBoundedTrackedDiff(
       : []),
   ]);
   const patchArgs = [...args, "--", ...exclusions];
-  const boundedPatch = await render(patchArgs);
+  const excluded = new Set(oversized.map((entry) => entry.newPath));
+  const boundedPatch = await render(patchArgs, entries.filter((entry) => !excluded.has(entry.newPath)));
   return {
     patch: boundedPatch + oversized.map(buildOversizedTrackedStub).join(""),
     fingerprintMetadata,
@@ -1370,44 +1396,84 @@ function splitReviewPatchOutput(output: string): ReviewPatchOutput {
   };
 }
 
-async function extractReviewPatch(
-  runtime: ReviewGitRuntime,
-  output: string,
-  identities: Record<string, string>,
-  cwd?: string,
-): Promise<string> {
-  const parsed = splitReviewPatchOutput(output);
-  if (parsed.entries.length > 0) {
-    await resolveReviewFileIdentities(runtime, await resolveRepoToplevel(runtime, cwd), [parsed], identities);
-  }
-  return parsed.patch;
-}
-
 const OBJECT_ID_RE = /^(?:[a-f0-9]{40}|[a-f0-9]{64})$/;
 
 /**
  * `--stdin-paths` reads one path per line and C-unquotes a line that starts
  * with a double quote, so a path with a line break, a carriage return (which
  * Git's line reader strips), or a leading quote cannot be passed through it
- * verbatim. Those files are simply left without an identity: they stay
- * reviewable, they just do not restore as viewed in a later session.
+ * verbatim. Those few are named as arguments instead.
  */
 function isStdinPathSafe(path: string): boolean {
   return !/[\n\r]/.test(path) && !path.startsWith('"');
 }
 
+/** A changed file whose new side is on disk: Git leaves its raw id zero. */
+function isUnhashedWorktreeEntry(entry: RawDiffEntry): boolean {
+  return !!entry.newPath && isNullObjectId(entry.newObjectId) && !isGitlink(entry);
+}
+
 /**
- * Record every file's identity for one snapshot. Git leaves worktree raw IDs
- * zero, so those are hashed here — in ONE `git hash-object --stdin-paths`
- * call for the whole snapshot (symlinks, which hash their link text rather
- * than their target, each take a `--stdin` call). Each hash is verified
- * against the displayed patch's index line, so an edit between the diff and
- * the hash cannot mark a newer version reviewed.
+ * The blob ids Git would give these worktree files, in ONE `git hash-object
+ * --stdin-paths` call (symlinks, which hash their link text rather than their
+ * target, each take a `--stdin` call). Paths are root-relative with cwd at the
+ * root, so clean filters and attributes resolve exactly as they do for the
+ * diff. A file that is oversized or gone has no entry.
  */
-async function resolveReviewFileIdentities(
+async function hashWorktreeFiles(
   runtime: ReviewGitRuntime,
   root: string | undefined,
+  paths: string[],
+): Promise<Map<string, string>> {
+  const hashes = new Map<string, string>();
+  const infos = await Promise.all(paths.map((path) => getWorkingTreeFileInfo(runtime, root, path)));
+  const onStdin: string[] = [];
+  const asArguments: string[] = [];
+  const symlinks: { path: string; info: ReviewFileInfo }[] = [];
+  paths.forEach((path, index) => {
+    const info = infos[index];
+    if (!info || info.size > MAX_REVIEW_FILE_CONTENT_BYTES) return;
+    if (info.isSymbolicLink) symlinks.push({ path, info });
+    else (isStdinPathSafe(path) ? onStdin : asArguments).push(path);
+  });
+
+  const hashAll = async (batch: string[], args: string[], stdin?: string): Promise<void> => {
+    if (batch.length === 0) return;
+    const result = await runtime.runGit(["hash-object", ...args], { cwd: root, stdin });
+    // One line per input path, in order. A path that vanished mid-snapshot
+    // makes Git stop there: the lines it printed are still a correct prefix,
+    // and every later file simply goes without a hash.
+    const lines = result.stdout.split("\n");
+    batch.forEach((path, index) => {
+      const line = lines[index]?.trim();
+      if (line && OBJECT_ID_RE.test(line) && (result.exitCode === 0 || index < lines.length - 1)) {
+        hashes.set(path, line);
+      }
+    });
+  };
+  await Promise.all([
+    hashAll(onStdin, ["--stdin-paths"], `${onStdin.join("\n")}\n`),
+    hashAll(asArguments, ["--", ...asArguments]),
+  ]);
+  for (const { path, info } of symlinks) {
+    const link = await runtime.readLink(info.path);
+    if (link === null) continue;
+    const result = await runtime.runGit(["hash-object", "--stdin"], { cwd: root, stdin: link });
+    const id = result.stdout.trim();
+    if (result.exitCode === 0 && OBJECT_ID_RE.test(id)) hashes.set(path, id);
+  }
+  return hashes;
+}
+
+/**
+ * Record every file's identity for one snapshot. Worktree files are hashed by
+ * `hashWorktree`; each hash is verified against the displayed patch's index
+ * line, so an edit between the diff and the hash cannot mark a version the
+ * reviewer never saw as reviewed.
+ */
+async function resolveReviewFileIdentities(
   outputs: ReviewPatchOutput[],
+  hashWorktree: (paths: string[]) => Promise<ReadonlyMap<string, string>>,
   identities: Record<string, string>,
 ): Promise<void> {
   const record = (entry: RawDiffEntry, path: string, newId: string) => {
@@ -1423,7 +1489,7 @@ async function resolveReviewFileIdentities(
       const path = entry.newPath ?? entry.oldPath!;
       const file = files.get(path);
       if (!file || isGitlink(entry)) continue;
-      if (entry.newPath && isNullObjectId(entry.newObjectId)) {
+      if (isUnhashedWorktreeEntry(entry)) {
         pending.push({ entry, path, patch: file.patch });
       } else {
         record(entry, path, entry.newObjectId);
@@ -1432,45 +1498,9 @@ async function resolveReviewFileIdentities(
   }
   if (pending.length === 0) return;
 
-  const infos = await Promise.all(pending.map(item => getWorkingTreeFileInfo(runtime, root, item.path)));
-  const hashes = new Map<(typeof pending)[number], string>();
-  const regular: (typeof pending)[number][] = [];
-  const symlinks: { item: (typeof pending)[number]; info: ReviewFileInfo }[] = [];
-  pending.forEach((item, index) => {
-    const info = infos[index];
-    if (!info || info.size > MAX_REVIEW_FILE_CONTENT_BYTES) return;
-    if (info.isSymbolicLink) symlinks.push({ item, info });
-    else if (isStdinPathSafe(item.path)) regular.push(item);
-  });
-
-  if (regular.length > 0) {
-    // Paths are root-relative with cwd at the root, so clean filters and
-    // attributes resolve exactly as they do for the diff itself.
-    const result = await runtime.runGit(["hash-object", "--stdin-paths"], {
-      cwd: root,
-      stdin: `${regular.map(item => item.path).join("\n")}\n`,
-    });
-    // One line per input path, in order. A path that vanished mid-snapshot
-    // makes Git stop there: the lines it printed are still a correct prefix,
-    // and every later file simply goes without an identity.
-    const lines = result.stdout.split("\n");
-    regular.forEach((item, index) => {
-      const line = lines[index]?.trim();
-      if (line && OBJECT_ID_RE.test(line) && (result.exitCode === 0 || index < lines.length - 1)) {
-        hashes.set(item, line);
-      }
-    });
-  }
-  for (const { item, info } of symlinks) {
-    const link = await runtime.readLink(info.path);
-    if (link === null) continue;
-    const result = await runtime.runGit(["hash-object", "--stdin"], { cwd: root, stdin: link });
-    const id = result.stdout.trim();
-    if (result.exitCode === 0 && OBJECT_ID_RE.test(id)) hashes.set(item, id);
-  }
-
+  const hashes = await hashWorktree(pending.map(item => item.path));
   for (const item of pending) {
-    const newId = hashes.get(item);
+    const newId = hashes.get(item.path);
     if (!newId) continue;
     const index = item.patch.match(/^index [a-f0-9]+\.\.([a-f0-9]+)/m);
     if (index ? !newId.startsWith(index[1]) : newId !== item.entry.oldObjectId) continue;
@@ -1607,8 +1637,30 @@ async function getUntrackedFileDiffs(
   // Identities are resolved once for every untracked file together: one
   // hash-object process for the snapshot, not one (plus a rev-parse) per file.
   const outputs = diffs.map(splitReviewPatchOutput);
-  await resolveReviewFileIdentities(runtime, rootCwd, outputs, fileIdentities);
+  await resolveReviewFileIdentities(outputs, (paths) => hashWorktreeFiles(runtime, rootCwd, paths), fileIdentities);
   return { diff: outputs.map(output => output.patch).join(""), paths: files };
+}
+
+/**
+ * A tracked diff against the working tree plus the untracked files, read side
+ * by side. Each half records its own identities: a path in both (`git rm
+ * --cached`) keeps the untracked one, like the patch does.
+ */
+async function getWorkingTreeDiff(
+  runtime: ReviewGitRuntime,
+  trackedArgs: string[],
+  cwd?: string,
+  options?: GitDiffOptions,
+  untrackedFailurePolicy: UntrackedFailurePolicy = "best-effort",
+  fileIdentities?: Record<string, string>,
+): Promise<string> {
+  const untrackedIdentities: Record<string, string> | undefined = fileIdentities && Object.create(null);
+  const [tracked, untracked] = await Promise.all([
+    runBoundedTrackedDiff(runtime, trackedArgs, cwd, fileIdentities),
+    getUntrackedFileDiffs(runtime, "a/", "b/", cwd, options, untrackedFailurePolicy, false, untrackedIdentities),
+  ]);
+  if (fileIdentities) Object.assign(fileIdentities, untrackedIdentities);
+  return removeTrackedDeletions(tracked, new Set(untracked.paths)) + untracked.diff;
 }
 
 /** How a working-tree diff handles failures while reading untracked files. */
@@ -1638,18 +1690,7 @@ export async function getWorkingTreeDiffFromBase(
     "--end-of-options",
     base,
   ];
-  const trackedPatch = await runBoundedTrackedDiff(runtime, args, cwd, fileIdentities);
-  const untracked = await getUntrackedFileDiffs(
-    runtime,
-    "a/",
-    "b/",
-    cwd,
-    options,
-    untrackedFailurePolicy,
-    false,
-    fileIdentities,
-  );
-  return removeTrackedDeletions(trackedPatch, new Set(untracked.paths)) + untracked.diff;
+  return getWorkingTreeDiff(runtime, args, cwd, options, untrackedFailurePolicy, fileIdentities);
 }
 
 /** Resolve the remote-tracking branch configured for the current local branch. */
@@ -1929,16 +1970,13 @@ export async function runGitDiff(
         // The composite "GitHub view": merge-base(base, HEAD) vs the working
         // tree (note: no right-hand ref on the diff), plus untracked files.
         // Exactly what a PR would show if the user committed and pushed now.
-        const hasHead =
-          (await runtime.runGit(["rev-parse", "--verify", "HEAD"], { cwd }))
-            .exitCode === 0;
+        const [head, mergeBaseResult] = await Promise.all([
+          runtime.runGit(["rev-parse", "--verify", "HEAD"], { cwd }),
+          runtime.runGit(["merge-base", "--end-of-options", defaultBranch, "HEAD"], { cwd }),
+        ]);
         let base: string;
-        if (hasHead) {
+        if (head.exitCode === 0) {
           // Fall back to HEAD when the requested branch cannot be resolved.
-          const mergeBaseResult = await runtime.runGit(
-            ["merge-base", "--end-of-options", defaultBranch, "HEAD"],
-            { cwd },
-          );
           base = mergeBaseResult.exitCode === 0 ? mergeBaseResult.stdout.trim() : "HEAD";
         } else {
           base = await getEmptyTreeSha(runtime, cwd);
@@ -1980,11 +2018,7 @@ export async function runGitDiff(
           "--src-prefix=a/",
           "--dst-prefix=b/",
         ];
-        const untracked = await getUntrackedFileDiffs(runtime, "a/", "b/", cwd, options, "best-effort", false, fileIdentities);
-        patch = removeTrackedDeletions(
-          await runBoundedTrackedDiff(runtime, trackedDiffArgs, cwd, fileIdentities),
-          new Set(untracked.paths),
-        ) + untracked.diff;
+        patch = await getWorkingTreeDiff(runtime, trackedDiffArgs, cwd, options, "best-effort", fileIdentities);
         label = "Unstaged changes";
         break;
       }
@@ -2110,9 +2144,11 @@ export async function runGitDiffWithContext(
 //    when refs move → pure `rev-parse` fingerprints, ~10ms.
 //  - Working-tree modes (uncommitted, staged, unstaged) must reflect CONTENT,
 //    not just `git status` paths — a file that is already modified and gets
-//    modified again produces identical porcelain output. So these hash the
-//    same diff the patch itself is built from (still fast; it is exactly what
-//    a refresh would re-run), plus untracked file contents (capped).
+//    modified again produces identical porcelain output. So these name both
+//    blobs of every changed file (Git's raw entries, with worktree files
+//    hashed), which is all the patch is a function of, without rendering it.
+//    Where Git's own reading decides (-w, submodules, conflicts), they hash
+//    the rendered diff. Plus untracked file contents (capped).
 
 /** djb2-xor hash — cheap change-detection fingerprint, not cryptographic. */
 export function hashFingerprintPart(value: string): string {
@@ -2144,14 +2180,63 @@ type ReadOnlyGitRunner = (
   options?: GitCommandOptions,
 ) => Promise<GitCommandResult>;
 
-async function appendDiffFingerprint(
+/**
+ * The tracked change as blob ids. Null when ids alone cannot say what the diff
+ * shows: a submodule's dirty state, a conflicted path, or a file that could
+ * not be hashed.
+ */
+async function trackedBlobsFingerprint(
   runReadOnlyGit: ReadOnlyGitRunner,
   runtime: ReviewGitRuntime,
-  parts: string[],
+  args: string[],
+  cwd?: string,
+): Promise<string[] | null> {
+  const [raw, root] = await Promise.all([
+    runReadOnlyGit(["diff", "--no-textconv", "--raw", "-z", "--no-abbrev", "--no-ext-diff", ...args]),
+    resolveRepoToplevel(runtime, cwd),
+  ]);
+  if (raw.exitCode !== 0) return null;
+  const entries = parseRawDiffEntries(raw.stdout);
+  if (entries.some((entry) => isGitlink(entry) || entry.status.startsWith("U"))) return null;
+
+  const onDisk = entries.filter(isUnhashedWorktreeEntry).map((entry) => entry.newPath!);
+  const infos = new Map(await Promise.all(
+    onDisk.map(async (path) => [path, await getWorkingTreeFileInfo(runtime, root, path)] as const),
+  ));
+  const hashes = await hashWorktreeFiles(runtime, root, onDisk);
+  const blobs: string[] = [];
+  for (const entry of entries) {
+    let newId: string | undefined = entry.newObjectId;
+    if (isUnhashedWorktreeEntry(entry)) {
+      const info = infos.get(entry.newPath!);
+      // Path, byte size and mtime avoid re-reading a large file every few
+      // seconds. Same-size edits within a filesystem timestamp tick can collide.
+      newId = info && info.size > MAX_REVIEW_FILE_CONTENT_BYTES
+        ? `large:${info.size}:${info.mtimeMs}`
+        : hashes.get(entry.newPath!);
+      if (!newId) return null;
+    }
+    // Touched but unchanged: Git lists it raw and renders nothing for it.
+    if (entry.status === "M" && newId === entry.oldObjectId && entry.oldMode === entry.newMode) continue;
+    blobs.push(JSON.stringify([
+      entry.status, entry.oldMode, entry.newMode, entry.oldObjectId, newId, entry.oldPath, entry.newPath,
+    ]));
+  }
+  return [hashFingerprintPart(blobs.join("\n"))];
+}
+
+async function trackedDiffFingerprint(
+  runReadOnlyGit: ReadOnlyGitRunner,
+  runtime: ReviewGitRuntime,
   whitespaceArgs: string[],
   args: string[],
-): Promise<boolean> {
+  cwd?: string,
+): Promise<string[] | null> {
   try {
+    const blobs = whitespaceArgs.length === 0
+      ? await trackedBlobsFingerprint(runReadOnlyGit, runtime, args, cwd)
+      : null;
+    if (blobs) return blobs;
     const diff = await buildBoundedTrackedDiff(
       {
         runGit: (diffArgs, options) => runReadOnlyGit(diffArgs, options),
@@ -2163,19 +2248,17 @@ async function appendDiffFingerprint(
       undefined,
       true,
     );
-    parts.push(hashFingerprintPart(diff.patch), ...diff.fingerprintMetadata);
-    return true;
+    return [hashFingerprintPart(diff.patch), ...diff.fingerprintMetadata];
   } catch {
-    return false;
+    return null;
   }
 }
 
-async function appendUntrackedFingerprint(
+async function untrackedFingerprint(
   runtime: ReviewGitRuntime,
   runReadOnlyGit: ReadOnlyGitRunner,
-  parts: string[],
   cwd?: string,
-): Promise<boolean> {
+): Promise<string[] | null> {
   // -uall: without it, an untracked directory collapses to a single `?? dir/`
   // line, so edits to files inside it never change the fingerprint and the
   // "Diff out of date" banner never fires — even though the patch enumerates
@@ -2188,11 +2271,11 @@ async function appendUntrackedFingerprint(
     "--porcelain",
     collapsed ? "-unormal" : "-uall",
   ]);
-  if (status.exitCode !== 0) return false;
+  if (status.exitCode !== 0) return null;
   if (!collapsed && status.stdout.length > UNTRACKED_STATUS_OUTPUT_CAP) {
     collapsedUntrackedCwds.add(cwdKey);
   }
-  parts.push(hashFingerprintPart(status.stdout));
+  const parts = [hashFingerprintPart(status.stdout)];
   const untracked = status.stdout
     .split("\n")
     .filter((line) => line.startsWith("?? "))
@@ -2232,7 +2315,7 @@ async function appendUntrackedFingerprint(
       }
     }
   }
-  return true;
+  return parts;
 }
 
 export async function getGitDiffFingerprint(
@@ -2285,77 +2368,77 @@ export async function getGitDiffFingerprint(
       return `git:commits:${range.oldest}..${range.newest}:${oldest && newest ? "present" : "gone"}`;
     }
 
-    const head = await runReadOnlyGit(["rev-parse", "HEAD"]);
-    const headSha = head.exitCode === 0 ? head.stdout.trim() : "no-head";
-    const parts = ["git", effectiveDiffType, headSha];
+    const headTip = runReadOnlyGit(["rev-parse", "HEAD"])
+      .then((head) => (head.exitCode === 0 ? head.stdout.trim() : "no-head"));
 
-    const hashDiffOutput = (args: string[]): Promise<boolean> =>
-      appendDiffFingerprint(runReadOnlyGit, runtime, parts, wFlag, args);
+    const trackedParts = (args: string[]): Promise<string[] | null> =>
+      trackedDiffFingerprint(runReadOnlyGit, runtime, wFlag, args, cwd);
 
     // Untracked files: porcelain `??` lines capture existence; hash their
     // contents too so editing a freshly-created (untracked) file is detected.
     // Capped — a pathological number of untracked files degrades to
     // existence-only detection rather than unbounded reads.
-    const hashUntracked = (): Promise<boolean> =>
-      appendUntrackedFingerprint(runtime, runReadOnlyGit, parts, cwd);
+    const untrackedParts = (): Promise<string[] | null> =>
+      untrackedFingerprint(runtime, runReadOnlyGit, cwd);
+
+    // The reads of one probe are independent, so they run side by side; any
+    // part that cannot be read makes the whole fingerprint unknown.
+    const joinParts = async (...reads: Promise<string[] | null>[]): Promise<string | null> => {
+      const [headSha, ...parts] = await Promise.all([headTip, ...reads]);
+      return parts.includes(null) ? null : ["git", effectiveDiffType, headSha, ...parts.flat()].join(":");
+    };
 
     switch (effectiveDiffType) {
       case "local-vs-remote": {
         const upstreamBranch = await getCurrentUpstreamBranch(runtime, cwd);
         if (!upstreamBranch) return null;
-        const upstreamTip = await runReadOnlyGit(["rev-parse", "--end-of-options", upstreamBranch]);
-        parts.push(upstreamBranch, upstreamTip.exitCode === 0 ? upstreamTip.stdout.trim() : "no-upstream");
-        if (!(await hashDiffOutput(["--end-of-options", upstreamBranch]))) return null;
-        if (!(await hashUntracked())) return null;
-        break;
+        const upstreamTip = runReadOnlyGit(["rev-parse", "--end-of-options", upstreamBranch])
+          .then((tip) => [upstreamBranch, tip.exitCode === 0 ? tip.stdout.trim() : "no-upstream"]);
+        return joinParts(upstreamTip, trackedParts(["--end-of-options", upstreamBranch]), untrackedParts());
       }
       case "since-base": {
         // Content hash of the mb→worktree diff catches edits; headSha (always
-        // in `parts`) catches commits that only re-partition the sections;
-        // the status hash inside hashUntracked catches stage/unstage flips.
-        if (headSha !== "no-head") {
+        // in the fingerprint) catches commits that only re-partition the
+        // sections; the status hash in the untracked parts catches
+        // stage/unstage flips.
+        const sinceBase = async (): Promise<string[] | null> => {
+          const [headSha, mb] = await Promise.all([
+            headTip,
+            runReadOnlyGit(["merge-base", "--end-of-options", defaultBranch, "HEAD"]),
+          ]);
+          if (headSha === "no-head") return trackedParts([await getEmptyTreeSha(runtime, cwd)]);
           // Degrade to HEAD when merge-base fails (base ref unresolvable, or the
           // base and HEAD have unrelated histories). runGitDiff/getSinceBaseSections/
           // getFileContentsForDiff all fall back to HEAD; the fingerprint must too,
           // or `null` here would report "always fresh" and the staleness banner
           // would never fire for the whole session on such repos.
-          const mb = await runReadOnlyGit(["merge-base", "--end-of-options", defaultBranch, "HEAD"]);
           const mergeBase = mb.exitCode === 0 ? mb.stdout.trim() : "HEAD";
-          parts.push(mergeBase);
-          if (!(await hashDiffOutput(["--end-of-options", mergeBase]))) return null;
-        } else if (!(await hashDiffOutput([await getEmptyTreeSha(runtime, cwd)]))) return null;
-        if (!(await hashUntracked())) return null;
-        break;
+          const tracked = await trackedParts(["--end-of-options", mergeBase]);
+          return tracked && [mergeBase, ...tracked];
+        };
+        return joinParts(sinceBase(), untrackedParts());
       }
       case "uncommitted": {
-        const base = headSha === "no-head" ? await getEmptyTreeSha(runtime, cwd) : "HEAD";
-        if (!(await hashDiffOutput([base]))) return null;
-        if (!(await hashUntracked())) return null;
-        break;
+        const sinceHead = async () =>
+          trackedParts([await headTip === "no-head" ? await getEmptyTreeSha(runtime, cwd) : "HEAD"]);
+        return joinParts(sinceHead(), untrackedParts());
       }
-      case "staged": {
-        if (!(await hashDiffOutput(["--staged"]))) return null;
-        break;
-      }
-      case "unstaged": {
-        if (!(await hashDiffOutput([]))) return null;
-        if (!(await hashUntracked())) return null;
-        break;
-      }
+      case "staged":
+        return joinParts(trackedParts(["--staged"]));
+      case "unstaged":
+        return joinParts(trackedParts([]), untrackedParts());
       case "branch":
       case "merge-base": {
-        const baseTip = await runReadOnlyGit(["rev-parse", "--end-of-options", defaultBranch]);
-        parts.push(baseTip.exitCode === 0 ? baseTip.stdout.trim() : "no-base");
-        break;
+        return joinParts(runReadOnlyGit(["rev-parse", "--end-of-options", defaultBranch])
+          .then((tip) => [tip.exitCode === 0 ? tip.stdout.trim() : "no-base"]));
       }
       case "last-commit":
       case "all":
         // HEAD alone identifies these.
-        break;
+        return joinParts();
       default:
         return null;
     }
-    return parts.join(":");
   } catch {
     return null;
   }
@@ -2612,12 +2695,15 @@ export async function getFileContentsForDiff(
   oldPath?: string,
   cwd?: string,
 ): Promise<{ oldContent: string | null; newContent: string | null }> {
-  const sources = await resolveDiffSideSources(runtime, diffType, defaultBranch, filePath, oldPath, cwd);
-  if (!sources) return { oldContent: null, newContent: null };
-  return {
-    oldContent: await readDiffSideText(runtime, sources.old, sources.cwd),
-    newContent: await readDiffSideText(runtime, sources.new, sources.cwd),
-  };
+  return withRepoLook(runtime, async (look) => {
+    const sources = await resolveDiffSideSources(look, diffType, defaultBranch, filePath, oldPath, cwd);
+    if (!sources) return { oldContent: null, newContent: null };
+    const [oldContent, newContent] = await Promise.all([
+      readDiffSideText(look, sources.old, sources.cwd),
+      readDiffSideText(look, sources.new, sources.cwd),
+    ]);
+    return { oldContent, newContent };
+  });
 }
 
 function isPathInside(root: string, child: string): boolean {
@@ -2706,7 +2792,7 @@ const repoLooks = new WeakMap<ReviewGitRuntime, RepoLook>();
 const isRepoQuestion = (args: string[]): boolean => args[0] === "merge-base" || args[0] === "rev-parse";
 
 /**
- * Side reads that overlap (the pictures of one diff) share one look at the
+ * Side reads that overlap (the pictures or files of one diff) share one look at the
  * repository: its root and merge base are asked once, not once per side.
  * Nothing outlives the last of them, so a later read sees a new commit.
  */
@@ -2807,6 +2893,29 @@ export function splitPorcelainRename(rest: string): string[] {
   return sep !== -1 ? [rest.slice(0, sep), rest.slice(sep + 4)] : [rest];
 }
 
+/** Paths committed since the merge base (no HEAD yet: none), or null when Git cannot say. */
+async function listCommittedSinceBase(
+  runtime: ReviewGitRuntime,
+  defaultBranch: string,
+  cwd?: string,
+): Promise<{ mergeBase: string; paths: string[] } | null> {
+  const [head, mergeBaseResult] = await Promise.all([
+    runtime.runGit(["--no-optional-locks", "rev-parse", "--verify", "HEAD"], { cwd }),
+    runtime.runGit(["--no-optional-locks", "merge-base", "--end-of-options", defaultBranch, "HEAD"], { cwd }),
+  ]);
+  if (head.exitCode !== 0) return { mergeBase: "", paths: [] };
+  // Degrade to HEAD when the base can't be resolved (matches runGitDiff):
+  // the "committed since base" set becomes empty rather than nulling the
+  // whole sidecar, so the panel still renders Changes/Untracked.
+  const mergeBase = mergeBaseResult.exitCode === 0 ? mergeBaseResult.stdout.trim() : "HEAD";
+  const committed = await runtime.runGit(
+    ["--no-optional-locks", "diff", "--no-ext-diff", "--name-only", "--end-of-options", `${mergeBase}..HEAD`],
+    { cwd },
+  );
+  if (committed.exitCode !== 0) return null;
+  return { mergeBase, paths: committed.stdout.split("\n").map(unquoteGitPath).filter(Boolean) };
+}
+
 /**
  * Partition the since-base file set by `git status` state:
  *  - `??`                → untracked
@@ -2826,11 +2935,11 @@ export async function getSinceBaseSections(
     // (the agent may be running git concurrently). -uall lists untracked
     // files individually so entries match the patch's per-file paths instead
     // of collapsing whole untracked directories.
-    const status = await runtime.runGit(
-      ["--no-optional-locks", "status", "--porcelain", "-uall"],
-      { cwd },
-    );
-    if (status.exitCode !== 0) return null;
+    const [status, committed] = await Promise.all([
+      runtime.runGit(["--no-optional-locks", "status", "--porcelain", "-uall"], { cwd }),
+      listCommittedSinceBase(runtime, defaultBranch, cwd),
+    ]);
+    if (status.exitCode !== 0 || !committed) return null;
 
     const files: Record<string, SinceBaseSectionEntry> = {};
     for (const line of status.stdout.split("\n")) {
@@ -2861,42 +2970,13 @@ export async function getSinceBaseSections(
       }
     }
 
-    let mergeBase = "";
-    const hasHead =
-      (await runtime.runGit(["--no-optional-locks", "rev-parse", "--verify", "HEAD"], { cwd }))
-        .exitCode === 0;
-    if (hasHead) {
-      const mbResult = await runtime.runGit(
-        ["--no-optional-locks", "merge-base", "--end-of-options", defaultBranch, "HEAD"],
-        { cwd },
-      );
-      // Degrade to HEAD when the base can't be resolved (matches runGitDiff):
-      // the "committed since base" set becomes empty rather than nulling the
-      // whole sidecar, so the panel still renders Changes/Untracked.
-      mergeBase = mbResult.exitCode === 0 ? mbResult.stdout.trim() : "HEAD";
-
-      const committed = await runtime.runGit(
-        [
-          "--no-optional-locks",
-          "diff",
-          "--no-ext-diff",
-          "--name-only",
-          "--end-of-options",
-          `${mergeBase}..HEAD`,
-        ],
-        { cwd },
-      );
-      if (committed.exitCode !== 0) return null;
-      for (const line of committed.stdout.split("\n")) {
-        const path = unquoteGitPath(line);
-        if (!path) continue;
-        // Dirty state wins: a file with both committed and working-tree
-        // changes lives in "changes" (its diff still shows the full story).
-        if (!files[path]) files[path] = { group: "committed", staged: false };
-      }
+    for (const path of committed.paths) {
+      // Dirty state wins: a file with both committed and working-tree
+      // changes lives in "changes" (its diff still shows the full story).
+      if (!files[path]) files[path] = { group: "committed", staged: false };
     }
 
-    return { base: defaultBranch, mergeBase, files };
+    return { base: defaultBranch, mergeBase: committed.mergeBase, files };
   } catch {
     return null;
   }

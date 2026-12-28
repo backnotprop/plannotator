@@ -2646,9 +2646,11 @@ export async function startReviewServer(options: {
 			const servedSnapshotId = currentSnapshotId();
 			const servedGitContext = clientGitContext;
 			const servedDraftTarget = localDraftTarget;
-			const sections = await buildSectionsSidecar(servedBase, servedDiffType as string);
-			const commitInfo = await buildCommitInfoSidecar(servedDiffType as string);
-			const generatedFiles = await buildGeneratedFilesSidecar(servedPatch, servedDiffType as string);
+			const [sections, commitInfo, generatedFiles] = await Promise.all([
+				buildSectionsSidecar(servedBase, servedDiffType as string),
+				buildCommitInfoSidecar(servedDiffType as string),
+				buildGeneratedFilesSidecar(servedPatch, servedDiffType as string),
+			]);
 			json(res, {
 				rawPatch: servedPatch,
 				aiReviewContext: buildCurrentAiReviewContext(servedPatch, servedBase, servedDiffType as DiffType),
@@ -3075,19 +3077,15 @@ export async function startReviewServer(options: {
 				// Skipped for same-cwd commit:<sha> switches (the commit-rail hot
 				// path — mirrors Bun review.ts): the recompute dominated click
 				// latency and a historical commit's diff can't change any of it.
-				let updatedContext = resultContext;
-				let updatedContextRevision = resultContext
-					? getGitButlerContextRevision(resultContext) ?? ""
-					: undefined;
-				if (!updatedContext && options.gitContext && !isSameCwdCommitSwitch(previousDiffType as string, newType as string)) {
+				const readContext = async (): Promise<GitContext | undefined> => {
+					if (resultContext || !options.gitContext || isSameCwdCommitSwitch(previousDiffType as string, newType as string)) return resultContext;
 					try {
-						const effectiveCwd = resolveVcsCwd(newType as DiffType, options.gitContext.cwd);
-						updatedContext = await getVcsContext(effectiveCwd, sessionVcsType);
-						updatedContextRevision = getGitButlerContextRevision(updatedContext) ?? "";
+						return await getVcsContext(resolveVcsCwd(newType as DiffType, options.gitContext.cwd), sessionVcsType);
 					} catch {
-						/* best-effort */
+						return undefined; // best-effort
 					}
-				}
+				};
+				const contextRead = readContext();
 
 				// Base may have changed — re-evaluate behind-ness from the cached
 				// remote tip (cheap, local-only).
@@ -3095,18 +3093,22 @@ export async function startReviewServer(options: {
 				// freshly-recomputed baseBehindRemote — otherwise the banner lags a
 				// poll cycle switching INTO a base-relative mode, or lingers stale
 				// switching AWAY from one. Local rev-parse only; cheap.
-				const nextBase = updatedContext && sessionVcsType === "gitbutler"
-					? updatedContext.defaultBranch
-					: resultBase;
-				const nextBaseBehindRemote = await computeBaseBehindRemote(
-					nextBase,
-					newType as string,
-					nextBaseExplicitlyChosen,
-				).catch(() => false);
-				const sections = await buildSectionsSidecar(nextBase, newType as string);
-				const commitInfo = await buildCommitInfoSidecar(newType as string);
-				const generatedFiles = await buildGeneratedFilesSidecar(result.patch, newType as string);
-				const [switchCallFlow, nextDraftTarget] = await Promise.all([
+				// Only a GitButler context names the base, so only it is waited for here.
+				const nextBase = (sessionVcsType === "gitbutler" && (await contextRead)?.defaultBranch) || resultBase;
+				const [
+					updatedContext,
+					nextBaseBehindRemote,
+					sections,
+					commitInfo,
+					generatedFiles,
+					switchCallFlow,
+					nextDraftTarget,
+				] = await Promise.all([
+					contextRead,
+					computeBaseBehindRemote(nextBase, newType as string, nextBaseExplicitlyChosen).catch(() => false),
+					buildSectionsSidecar(nextBase, newType as string),
+					buildCommitInfoSidecar(newType as string),
+					buildGeneratedFilesSidecar(result.patch, newType as string),
 					getCallFlowAdvert(newType as DiffType),
 					isPRMode ? null : localGitDraftTargetKey({
 						diffType: newType, base: nextBase, cwd: options.gitContext?.cwd ?? process.cwd(),
@@ -3114,6 +3116,7 @@ export async function startReviewServer(options: {
 						vcsType: sessionVcsType,
 					}, reviewRuntime.runGit),
 				]);
+				const updatedContextRevision = updatedContext && (getGitButlerContextRevision(updatedContext) ?? "");
 				// Final guard: a newer switch during trailing awaits wins.
 				if (switchEpoch !== diffSwitchEpoch) {
 					json(res, { superseded: true });
@@ -3826,6 +3829,8 @@ export async function startReviewServer(options: {
 			// Bind expansion to the patch snapshot held by this tab. GitButler
 			// topology and other VCS state can move without a route change; serving
 			// newly-resolved contents beside an old patch would corrupt context.
+			const readContents = () => readDiffFileContents(filePath, oldPath, url.searchParams.get("base") ?? undefined);
+			let reading: ReturnType<typeof readContents> | undefined;
 			const requestedSnapshot = url.searchParams.get("snapshot");
 			if (requestedSnapshot) {
 				if (requestedSnapshot !== currentSnapshotId()) {
@@ -3846,10 +3851,14 @@ export async function startReviewServer(options: {
 					return;
 				}
 				if (baseline != null) {
-					const probe = await fileContentFingerprintProbes.run(
+					// Read beside the probe; a stale verdict below discards what was read.
+					const probing = fileContentFingerprintProbes.run(
 						`${requestedSnapshot}:${baselineGeneration}`,
 						computeDiffFingerprint,
 					);
+					reading = readContents();
+					reading.catch(() => {}); // a failed read is reported below, after the verdict
+					const probe = await probing;
 					if (
 						requestedSnapshot !== currentSnapshotId() ||
 						currentFingerprint !== baseline ||
@@ -3861,7 +3870,7 @@ export async function startReviewServer(options: {
 				}
 			}
 
-			const result = await readDiffFileContents(filePath, oldPath, url.searchParams.get("base") ?? undefined);
+			const result = await (reading ?? readContents());
 			if ("error" in result) {
 				json(res, { error: result.error }, result.status);
 				return;

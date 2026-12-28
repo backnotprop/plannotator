@@ -1,5 +1,5 @@
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
-import { lstatSync, mkdtempSync, readlinkSync, rmSync, writeFileSync } from "node:fs";
+import { lstatSync, mkdtempSync, readlinkSync, rmSync, utimesSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve as resolvePath } from "node:path";
 import {
@@ -98,6 +98,28 @@ describe("getGitDiffFingerprint", () => {
     writeFileSync(join(repo, "a.txt"), "one\nTWO!\nthree\n");
     const afterSecondEdit = await getGitDiffFingerprint(runtime, "uncommitted", "main", repo);
     expect(afterSecondEdit).not.toBe(afterFirstEdit!);
+  });
+
+  test("uncommitted: a changed file saved again with the same content is not a change", async () => {
+    writeFileSync(join(repo, "a.txt"), "one\nTWO\nthree\n");
+    const before = await getGitDiffFingerprint(runtime, "uncommitted", "main", repo);
+    utimesSync(join(repo, "a.txt"), new Date(0), new Date(0));
+    expect(await getGitDiffFingerprint(runtime, "uncommitted", "main", repo)).toBe(before!);
+  });
+
+  test.skipIf(process.platform === "win32")("uncommitted: a file with a line break in its name, saved unchanged, is not a change", async () => {
+    const path = join(repo, "line\nbreak.txt");
+    writeFileSync(path, "x\n");
+    await git("add", "--", path);
+    await git("commit", "-m", "line break");
+    await git("config", "diff.autoRefreshIndex", "false"); // Git then lists the touched file as changed
+    const before = await getGitDiffFingerprint(runtime, "uncommitted", "main", repo);
+    utimesSync(path, new Date(0), new Date(0));
+    expect(await getGitDiffFingerprint(runtime, "uncommitted", "main", repo)).toBe(before!);
+    await git("config", "--unset", "diff.autoRefreshIndex");
+    await git("reset", "--soft", "HEAD~1");
+    await git("rm", "--cached", "--", path);
+    rmSync(path);
   });
 
   test("uncommitted: changes when an untracked file appears and when its CONTENT changes", async () => {
