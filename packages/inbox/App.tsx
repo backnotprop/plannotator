@@ -298,7 +298,7 @@ import { reactionSpeech } from './components/ReactionTray';
 import { useInboxBadges } from './tabCount';
 import { useThreadTabFull } from './app/useThreadTabFull';
 import { pageOffersUpdates, pageOffersWhatsNew, sidebarUpdateNotice, updateForPage } from './updateNotice';
-import { actedSince, inputMark, lastInput } from './lastInput';
+import { actedSince, focusFollows, inputMark, lastInput } from './lastInput';
 import { placeFocusAfterTraverse } from './app/traverseFocus';
 import { askArrivalFocus, listStep, threadStep } from './threadStep';
 import { focusRow, inList, listGroupName, listRowOrder } from './listRows';
@@ -3188,6 +3188,7 @@ function Inbox() {
       if (fromList) {
         requestAnimationFrame(() => requestAnimationFrame(() => {
           const list = listBody(rootRef.current);
+          focusFollows();
           if (list) focusRow(list, step.to);
         }));
       }
@@ -3828,8 +3829,8 @@ function Inbox() {
   const rowsPagePreview = useMemo(() => {
     if (!rowsPageOpen || !shown) return undefined;
     const rows = shown.flatMap((section) => (foldedBand(section.id) ? [] : section.threads.map((row) => ({ row, drawn: section.id }))));
-    return { rows: rows.sort((a, b) => b.row.last_at.localeCompare(a.row.last_at)).slice(0, 6), projectNames, awayMachines: machines.away };
-  }, [rowsPageOpen, shown, projectNames, machines.away]);
+    return { rows: rows.sort((a, b) => b.row.last_at.localeCompare(a.row.last_at)).slice(0, 6), projectNames, awayMachines: machines.away, machineNames: machines.names };
+  }, [rowsPageOpen, shown, projectNames, machines.away, machines.names]);
   const listIntroRows = useMemo(
     () => (listIntro === 'open' && shown ? flatRows(filterList(shown).filter((section) => section.id !== 'quiet'), null, { epoch: 0, keep: null }).rows.slice(0, 12) : []),
     [listIntro, shown, filterList],
@@ -3926,6 +3927,11 @@ function Inbox() {
   // A replay of a real thread from building Plannotator, drawn with the window's own list, thread and question card over the tour's fixture (tour/model.ts).
   // Steps 1 to 9 never touch the person's store; step 10, "Make it yours", sets their theme and text size; step 11 is their own first-run screen. The person's Inbox stays loaded underneath and comes back as it was.
   const tourOn = route.page === 'tour';
+  // The tour's bar is the window's top row: look.css keeps the window buttons' line on it.
+  useLayoutEffect(() => {
+    document.documentElement.toggleAttribute('data-ib-tour', tourOn);
+    return () => document.documentElement.removeAttribute('data-ib-tour');
+  }, [tourOn]);
   const listNotice = useNoticeWithHeldTip(notice, useHeldTipHost(heldTipDue(settings) && !tourOn && !firstRun && lineLatch !== null, () => revealBlocked || lineBusy || !listIntroClear || revealHeldBack() || modalOpen() || (route.thread !== null && (phone || stack.thread || full)) || document.visibilityState === 'hidden')); // The line's one-time tip (app/heldTip.tsx), held back as every one-time thing is.
   // Ask AI, on in every Inbox but the tour's (off, this reads nothing and draws nothing), and
   // only once the settings say which this page is. A linked computer's thread's chat is there (askMachine.ts). Beside it, the canvas's reply.
@@ -5574,6 +5580,7 @@ function Inbox() {
           rows={listIntroRows}
           initial={readListLook()}
           awayMachines={machines.away}
+          machineNames={machines.names}
           projectNames={projectNames}
           phone={phone}
           onDone={(look) => {

@@ -1118,7 +1118,7 @@ describe("the window's routes: settings, restart, favicon", () => {
       expect(saved.status).toBe(200);
       expect(await saved.json()).toMatchObject({ rows: ["compact", "previewTwo"], rows_rev: 1 });
       // With it: the look from before (never saved reads as the defaults) and who saved (no one: the window), for Undo.
-      expect(onDisk()).toEqual({ inboxTextSize: 13, inboxRows: ["compact", "previewTwo"], inboxRowsRev: 1, inboxRowsDefaults: 2, inboxRowsPrev: ["smallNames"], inboxRowsBy: null });
+      expect(onDisk()).toEqual({ inboxTextSize: 13, inboxRows: ["compact", "previewTwo"], inboxRowsRev: 1, inboxRowsDefaults: 3, inboxRowsPrev: ["smallNames", "titleFirst", "projectPicture"], inboxRowsBy: null });
       expect(await settings()).toMatchObject({ rows: ["compact", "previewTwo"], rows_rev: 1 });
 
       const deadline = Date.now() + 1500;
@@ -1128,7 +1128,7 @@ describe("the window's routes: settings, restart, favicon", () => {
       }
       controller.abort();
       // With the look from before and who saved (the window: no one), for "<agent> changed" and Undo.
-      expect(text).toContain(`event: rows\ndata: ${JSON.stringify({ rows: ["compact", "previewTwo"], rev: 1, prev: ["smallNames"], by: null })}`);
+      expect(text).toContain(`event: rows\ndata: ${JSON.stringify({ rows: ["compact", "previewTwo"], rev: 1, prev: ["smallNames", "titleFirst", "projectPicture"], by: null })}`);
 
       // All off is a saved look (not "never saved"): an empty list, so no window adopts old cookies again.
       const none = await post(server, "/api/inbox/settings", { serverSession: server.serverSession, rows: [] });
@@ -1143,19 +1143,41 @@ describe("the window's routes: settings, restart, favicon", () => {
       expect(await settings()).toMatchObject({ rows: ["smallNames", "unreadDot"], rows_rev: 7 });
       writeFileSync(join(dataDir, "config.json"), JSON.stringify({ inboxRows: ["sparkles"], inboxRowsDefaults: 2 }));
       expect(await settings()).toMatchObject({ rows: [], rows_rev: 0 });
-      // Smaller thread names became a default (2026-11-05). A look saved before that (no `inboxRowsDefaults`) that is
-      // the old defaults, every option off, was never a choice: it reads as today's defaults. Any other old look is the
-      // person's, kept as it is (smaller names off). One saved since then is read as saved, every option off included.
-      writeFileSync(join(dataDir, "config.json"), JSON.stringify({ inboxRows: [], inboxRowsRev: 3 }));
-      expect(await settings()).toMatchObject({ rows: ["smallNames"], rows_rev: 3 });
-      writeFileSync(join(dataDir, "config.json"), JSON.stringify({ inboxRows: ["compact"], inboxRowsRev: 3 }));
-      expect(await settings()).toMatchObject({ rows: ["compact"], rows_rev: 3 });
-      writeFileSync(join(dataDir, "config.json"), JSON.stringify({ inboxRows: [], inboxRowsRev: 3, inboxRowsDefaults: 2 }));
-      expect(await settings()).toMatchObject({ rows: [], rows_rev: 3 });
       // The next save counts on from the file's.
       writeFileSync(join(dataDir, "config.json"), JSON.stringify({ inboxRows: [], inboxRowsRev: 7 }));
       const after = await post(server, "/api/inbox/settings", { serverSession: server.serverSession, rows: ["highlight"] });
       expect(await after.json()).toMatchObject({ rows: ["highlight"], rows_rev: 8 });
+    } finally {
+      if (previous === undefined) delete process.env.PLANNOTATOR_DATA_DIR;
+      else process.env.PLANNOTATOR_DATA_DIR = previous;
+    }
+  });
+
+  test("a look that is exactly the default of its time moves to today's list once; a changed look, or Balanced pressed since, never does", async () => {
+    const dataDir = join(tempRoot(), "data");
+    const previous = process.env.PLANNOTATOR_DATA_DIR;
+    process.env.PLANNOTATOR_DATA_DIR = dataDir;
+    try {
+      mkdirSync(dataDir, { recursive: true });
+      const server = await start(dataDir);
+      const config = join(dataDir, "config.json");
+      const rows = async () => ((await (await fetch(`http://127.0.0.1:${server.port}/api/inbox/settings`)).json()) as { rows: string[] | null }).rows;
+      const kept = async (inboxRows: string[], inboxRowsDefaults?: number) => {
+        writeFileSync(config, JSON.stringify({ inboxRows, inboxRowsRev: 3, inboxRowsDefaults }));
+        return rows();
+      };
+      const today = ["smallNames", "titleFirst", "projectPicture"];
+      expect(await kept([])).toEqual(today);
+      expect(await kept(["smallNames"], 2)).toEqual(today);
+      // Not the default of its time: the person's.
+      expect(await kept([], 2)).toEqual([]);
+      expect(await kept(["smallNames"])).toEqual(["smallNames"]);
+      expect(await kept(["compact", "smallNames"], 2)).toEqual(["compact", "smallNames"]);
+      // Moved, then Balanced (an older window sends the same body): kept, whoever reads it next.
+      await kept(["smallNames"], 2);
+      await post(server, "/api/inbox/settings", { serverSession: server.serverSession, rows: ["smallNames"] });
+      expect(await rows()).toEqual(["smallNames"]);
+      expect(JSON.parse(readFileSync(config, "utf8"))).toMatchObject({ inboxRows: ["smallNames"], inboxRowsRev: 4, inboxRowsDefaults: 3, inboxRowsPrev: today });
     } finally {
       if (previous === undefined) delete process.env.PLANNOTATOR_DATA_DIR;
       else process.env.PLANNOTATOR_DATA_DIR = previous;
@@ -1197,7 +1219,7 @@ describe("the window's routes: settings, restart, favicon", () => {
       // An agent's command: who made it rides with the save, to the file, the answer and every window.
       const by = { host: "claude-code", session: "ses_rows" };
       expect((await save({ rows: ["compact", "smallNames"], rows_by: by })).body).toMatchObject({ rows: ["compact", "smallNames"], rows_rev: 5, rows_prev: ["smallNames", "roomy"], rows_by: by });
-      expect(onDisk()).toEqual({ inboxTextSize: 13, inboxRows: ["compact", "smallNames"], inboxRowsRev: 5, inboxRowsDefaults: 2, inboxRowsPrev: ["smallNames", "roomy"], inboxRowsBy: by });
+      expect(onDisk()).toEqual({ inboxTextSize: 13, inboxRows: ["compact", "smallNames"], inboxRowsRev: 5, inboxRowsDefaults: 3, inboxRowsPrev: ["smallNames", "roomy"], inboxRowsBy: by });
       expect(await heard(5)).toEqual({ rows: ["compact", "smallNames"], rev: 5, prev: ["smallNames", "roomy"], by });
 
       // Undo is one save of the look from before, by whoever asked (here the window: no one); undo again is a redo.

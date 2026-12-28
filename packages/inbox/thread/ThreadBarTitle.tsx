@@ -1,5 +1,6 @@
 import { useLayoutEffect, useRef, useState } from 'react';
 import { isTextCut } from '@plannotator/ui/utils/textCut';
+import { ProjectName } from '../components/ProjectName';
 import { Tip } from '../components/Tip';
 import { useCoordinatorChatName } from '../coordinator/coordinatorStore';
 import { HeadMark } from '../parts/HeadMark';
@@ -20,10 +21,12 @@ type TitleThread = Parameters<typeof HeadMark>[0]['thread'] & { messages?: Param
  * `heading`: what the body's heading said before it moved here (the review's title, a PR thread's name, the subject).
  * The caller keys it by thread: another thread's title opens closed.
  *
+ * `project`: the thread's project, before its title.
+ *
  * Rename… (the thread's ⋯ menu, its row's menu) turns the title into a field holding the thread's name, or its heading
  * when it has none, or the coordinator's name in its chat (thread/ThreadNameField.tsx); closed with Enter or Escape, ⋯ takes focus back.
  */
-export function ThreadBarTitle({ thread, name, heading, face: faceRoom = true}: { thread: TitleThread; name: string | null; heading: string; face?: boolean }) {
+export function ThreadBarTitle({ thread, name, heading, face: faceRoom = true, project = null }: { thread: TitleThread; name: string | null; heading: string; face?: boolean; project?: string | null }) {
   const renaming = useThreadRenaming(thread.thread_id);
   const coordinator = useCoordinatorChatName(thread);
   const subject = thread.subject ?? '(no subject)';
@@ -96,6 +99,7 @@ export function ThreadBarTitle({ thread, name, heading, face: faceRoom = true}: 
   return (
     <>
     {face}
+    {project && <span className="ib-phproj" dir="auto" data-header-project=""><span><ProjectName name={project} /></span></span>}
     <h2 ref={box} className="ib-phsubj ib-subject" dir="auto" tabIndex={-1} data-header-subject="" data-header-name={name !== null ? '' : undefined} data-open={open ? '' : undefined} aria-label={toggles ? undefined : label} data-tface={tface}>
       {/* Keyed: the tooltip's hover listens on the element it first mounted on, so the button gets a tooltip of its own. */}
       <Tip key={toggles ? 'button' : 'words'} content={tip} cut={name === null || after !== null}>

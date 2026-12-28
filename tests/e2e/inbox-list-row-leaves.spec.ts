@@ -83,7 +83,7 @@ const scrollTo = async (to: number) => {
   expect(blank, 'blank after the scroll was heard').toBe(0);
   await page.waitForTimeout(300);
 };
-const middle = () => scrollTo(6_000);
+const middle = () => scrollTo(4_300);
 const archived = (ids: string[]) => page.evaluate(async (ids) => {
   const { threads } = await (await fetch('/api/inbox/threads/archived?limit=100')).json();
   return (threads as { thread_id: string }[]).map((t) => t.thread_id).filter((id) => ids.includes(id));

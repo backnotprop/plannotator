@@ -419,7 +419,7 @@ test.skipIf(!hasDom)('the list says "Draft" ("Draft · Your reply", "Draft · 1 
   // (approval "inbox-row-byline", option A).
   const label = (id: string) => el.querySelector(`[data-thread-id="${id}"] [data-draft-label]`)?.textContent?.replace(/\s+/g, ' ').trim();
   const full = (id: string) => el.querySelector(`[data-thread-id="${id}"] .ib-c`)?.getAttribute('data-count-words');
-  const drawn = (id: string) => (el.querySelector(`.ib-row[data-thread-id="${id}"] .ib-cfull`) ? full(id) ?? undefined : 'Draft');
+  const drawn = (id: string) => (el.querySelector(`.ib-row[data-thread-id="${id}"] .ib-cwords[data-whole]`) ? full(id) ?? undefined : 'Draft');
   await until(() => full(world.waiting) === 'Draft · Your reply', 'the waiting row');
   expect(label(world.waiting)).toBe(drawn(world.waiting));
   expect(full(world.picked)).toBe('Draft · 1 pick');
@@ -438,11 +438,11 @@ test.skipIf(!hasDom)('the list says "Draft" ("Draft · Your reply", "Draft · 1 
   await until(() => window.location.hash.includes(`thread=${world.waiting}`), 'the thread opened');
 });
 
-test.skipIf(!hasDom)('a pick not sent: the card says "Draft", its footer "in your draft", the foot "Draft · 1 pick"', async () => {
+test.skipIf(!hasDom)('a pick not sent: the card says when it was picked, the foot "Draft · 1 pick"', async () => {
   const el = await renderApp(`#thread=${world.picked}`);
   await until(() => el.querySelector('[data-draft-foot]') !== null, 'the foot');
   expect(el.querySelector('[data-draft-foot]')?.textContent?.replace(/\s+/g, ' ').trim()).toBe('Draft, 1 pick');
-  expect(el.textContent).toMatch(/Picked \d{1,2}:\d{2} [AP]M · in your draft/);
+  expect(el.textContent).toMatch(/Picked\s?\d{1,2}:\d{2} [AP]M/);
   expect(el.textContent).not.toContain('Not sent');
 });
 
@@ -1125,7 +1125,7 @@ test.skipIf(!hasDom)('an unconfirmed Send found by the next Send: a pick made si
   // A pick, made after the lost Send.
   const choice = [...el.querySelectorAll('fieldset[data-question-key] label')].find((l) => l.textContent?.includes('Pagefind')) as HTMLElement;
   act(() => choice.click());
-  await until(() => el.textContent!.includes('in your draft'), 'the pick saved');
+  await until(() => /Picked\s?\d/.test(el.textContent!), 'the pick saved');
   const before = posted.filter((p) => p.path.endsWith('/reply')).length;
   act(() => button(el, 'Send').click());
   await until(() => !!el.textContent?.includes('Not sent yet: 1 pick.'), 'the pick named');
@@ -1165,7 +1165,7 @@ test.skipIf(!hasDom)('a thread read finds the lost Send landed: what was added s
   globalThis.fetch = real;
   const choice = [...el.querySelectorAll('fieldset[data-question-key] label')].find((l) => l.textContent?.includes('Pagefind')) as HTMLElement;
   act(() => choice.click());
-  await until(() => el.textContent!.includes('in your draft'), 'the pick saved');
+  await until(() => /Picked\s?\d/.test(el.textContent!), 'the pick saved');
   await act(async () => emit('record', { seq: 1_000_000 + ++emitted }));
   await until(() => box(el) === null, 'the box closed');
   await until(() => liveText(el).includes('Your reply went. Not sent yet: 1 pick.'), 'the pick said');

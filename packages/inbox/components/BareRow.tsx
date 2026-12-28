@@ -55,8 +55,8 @@ export function BareRow({ row, shape, selected, away, lit, menu, keys, picking =
       {phone && picking && <PickMark on={picked} />}
       {wide ? (
         <>
-          <span className="ib-from" />
-          <span className="ib-subj"><span className="ib-title">{title}</span></span>
+          <span className="ib-w-proj" />
+          <span className="ib-w-head"><span className="ib-title">{title}</span></span>
         </>
       ) : shape === 'narrow' ? (
         <div className="ib-l2"><span className="ib-title">{title}</span></div>

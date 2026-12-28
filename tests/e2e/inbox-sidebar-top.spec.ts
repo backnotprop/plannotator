@@ -64,11 +64,9 @@ const row = (page: Page, scope: string) =>
       return { shown, whole: !shown || (r.left >= name.left - 0.5 && r.right <= name.right + 0.5), right: r.right };
     };
     const side = el.closest<HTMLElement>('.ib-side')!;
-    const mark = el.querySelector<HTMLElement>('.ib-tater')!.getBoundingClientRect();
     return {
       plannotator: word('b'),
       inbox: word('span'),
-      mark: mark.width,
       icons: [...el.querySelectorAll<HTMLElement>('.ib-head-act')].map((b) => b.getBoundingClientRect()).map((r) => ({ left: r.left, right: r.right, width: r.width, height: r.height })),
       edge: side.getBoundingClientRect().right - parseFloat(getComputedStyle(side).borderRightWidth),
       sidebar: document.querySelector('.ib-sb-inner')?.getBoundingClientRect().width ?? 0,
@@ -76,7 +74,6 @@ const row = (page: Page, scope: string) =>
   });
 
 function expectFits(got: Awaited<ReturnType<typeof row>>, where: string) {
-  expect(got.mark, `${where}: the mark`).toBeGreaterThan(0);
   expect(got.icons.length, `${where}: Search and New message`).toBe(2);
   for (const icon of got.icons) {
     expect([icon.width, icon.height], `${where}: an icon under 28 px`).toEqual([28, 28]);
@@ -159,6 +156,7 @@ for (const textSize of [12, 14, 15]) {
         return { whole: b.top < name.bottom - 1 && b.right <= name.right + 0.5, clear: el.getBoundingClientRect().right <= close.left + 0.5, mark: el.querySelector('.ib-tater')!.getBoundingClientRect().width };
       });
       expect(fit, `text ${textSize}, phone ${width}`).toEqual({ whole: true, clear: true, mark: expect.any(Number) });
+      expect(fit.mark, `text ${textSize}, phone ${width}: the mark`).toBeGreaterThan(0);
       // Approval "inbox-phone-sidebar-sheet": the sheet holds neither; the list header's are the way in.
       await expect(sheet.locator('[data-open-search], [data-open-compose]')).toHaveCount(0);
       await sheet.locator('[data-sheet-close]').tap();

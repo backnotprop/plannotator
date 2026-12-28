@@ -70,6 +70,13 @@ export function derivePersonThreadSubject(input: string, options: { files?: read
   return firstLineSubject(body);
 }
 
+/** The words `derivePersonThreadSubject` shortens, whole: the first line's, else the first question's prompt. */
+export function personThreadSubjectWords(body: string): string | null {
+  const clean = body.replace(BIDI_CONTROLS, "");
+  const words = scanPersonBody(clean).words;
+  return words ? compactLinks(dropFiller(words)) || null : firstQuestionPrompt(clean);
+}
+
 /**
  * The first line with words (as plain text), the images on lines before it
  * and on it, and the first line of fenced code: fenced code and `:::` blocks

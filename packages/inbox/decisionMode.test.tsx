@@ -230,7 +230,7 @@ function choose(label: string) {
 const checkedChoice = () => options().find((o) => radioOf(o)?.checked);
 
 /** The card on screen is tagged "Draft" (answered, not sent), as the thread tags it. */
-const draftTagged = (card: ParentNode | null = cardEl()) => [...(card?.querySelectorAll('[data-question-tag]') ?? [])].some((t) => t.textContent?.trim() === 'Draft');
+const draftTagged = (card: ParentNode | null = cardEl()) => card?.querySelector('[data-question-status-word]')?.textContent === 'Picked';
 
 async function questionsOf(messageId: string, threadId = world.decide.a): Promise<InboxQuestion[]> {
   const model = await api<{ thread: InboxThread }>(`/api/inbox/threads/${threadId}`);
@@ -428,7 +428,7 @@ test.skipIf(!hasDom)("the dialog from a thread holds only that thread's decision
 
 // ─────────────────────────────── Drafts and Send ───────────────────────────────
 
-test.skipIf(!hasDom)('nothing sends without a press: each click saves a draft the card tags "Draft"; every card answered and longer than the old Hold, no reply goes', async () => {
+test.skipIf(!hasDom)('nothing sends without a press: each click saves a draft the card reads "Picked"; every card answered and longer than the old Hold, no reply goes', async () => {
   const el = await renderApp();
   await openDecide(el);
   // Nothing answered: Send is there, and takes no press.

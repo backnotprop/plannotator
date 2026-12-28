@@ -82,7 +82,7 @@ import { createCountStore, NewPill } from '../parts/NewPill';
 import { HoldingChips, SnippetText } from '../parts/FoldLine';
 import { useOpenNewLast, waitTogether, waitingWith } from '../waitingTogether';
 import { useFollowEnd } from '../followEnd';
-import { endHere, followBy, lookThrough, measureFirstLines, stillAtEnd, unseenArrivals, useSeenOnSight } from '../seenOnSight';
+import { AT_END_PX, endHere, followBy, lookThrough, measureFirstLines, stillAtEnd, unseenArrivals, useSeenOnSight } from '../seenOnSight';
 import { GuideCard } from './GuideCard';
 import { ReviewCard } from './ReviewCard';
 import { ReviewViewNote, reviewOpenPlan } from '../pulls/reviewsModel';
@@ -145,6 +145,7 @@ import { pickAs, usePickSave } from '../data/actions/picks'; import { pickAwayWo
 import { sameThreadFiles, useThreadAttachments } from '../data/queries/files';
 import { MessageView } from '../parts/MessageView';
 import { drawMessageHead, HeadMark } from '../parts/MessageHead';
+import { FoldedActs } from '../parts/FoldedActs';
 import { filesNear } from '../parts/filesNear';
 import { drawActionItems, drawMessageBody, openSentRow, type MessageBodyData } from '../parts/MessageBodyView';
 import { QuestionsOnlySwitch, QuestionsOnlyView, useQuestionsOnly } from '../thread/QuestionsOnly';
@@ -1877,13 +1878,18 @@ export function ThreadPane({ coordinatorChat = false, showSubagents, fileHost, f
   useEffect(() => {
     const body = bodyRef.current;
     if (!body) return;
-    const trackEnd = () => void (endRef.current = endHere(body));
+    const trackEnd = () => {
+      endRef.current = endHere(body);
+      // The header's hairline (look.css) stands only while messages are scrolled under it.
+      headRef.current?.toggleAttribute('data-under', body.scrollTop > 0);
+    };
     trackEnd();
     // A shorter view (the reply box opening, a smaller window) trims a fold step's borrowed room to what is
     // still in view, so the person can never scroll down into it.
     const resize = () => {
       shrinkRoom();
       updateChrome();
+      headRef.current?.toggleAttribute('data-under', body.scrollTop > 0);
     };
     body.addEventListener('scroll', trackEnd, { passive: true });
     body.addEventListener('scroll', updateChrome, { passive: true });
@@ -1892,7 +1898,16 @@ export function ThreadPane({ coordinatorChat = false, showSubagents, fileHost, f
     // The thread's own box changes without a scroll or a window resize when
     // the foot grows (the reply box, the stale guard, the New-message
     // composer) or a file opens beside it.
-    const resized = typeof ResizeObserver === 'function' ? new ResizeObserver(() => resize()) : null;
+    let tall = body.clientHeight;
+    const resized = typeof ResizeObserver === 'function' ? new ResizeObserver(() => {
+      const less = tall - body.clientHeight;
+      // `endRef` waits for a scroll: a thread that fitted never had one, and a box growing fast outruns it.
+      const wroteAtEnd = body.scrollHeight - body.scrollTop - tall <= AT_END_PX && !!document.activeElement?.closest('.ib-pfoot');
+      tall = body.clientHeight;
+      // At the end, the last words stay above a foot that grew. Writing in the thread itself, the field stays put.
+      if (less > 0 && !coordinatorChat && (wroteAtEnd || stillAtEnd(body, endRef.current)) && !body.contains(document.activeElement)) body.scrollTop += less;
+      resize();
+    }) : null;
     resized?.observe(body);
     return () => {
       body.removeEventListener('scroll', trackEnd);
@@ -1901,7 +1916,7 @@ export function ThreadPane({ coordinatorChat = false, showSubagents, fileHost, f
       document.removeEventListener('visibilitychange', updateChrome);
       resized?.disconnect();
     };
-  }, [updateChrome, shrinkRoom]);
+  }, [updateChrome, shrinkRoom, coordinatorChat]);
 
   // The room a step borrowed shrinks on every scroll; a new thread starts without it.
   useEffect(() => {
@@ -4364,6 +4379,7 @@ export function ThreadPane({ coordinatorChat = false, showSubagents, fileHost, f
     linkOf: linkOf ?? ((messageId) => threadLink(thread.thread_id, null, window.location.origin, messageId)),
   };
   const newestCopyHost = useRef(copyHost);
+  const groupedActs = !phone && !coordinatorChat;
   newestCopyHost.current = copyHost;
 
   // The one thing every reuse button in this pane calls. Stable between changes of what it shows, so the buttons and the
@@ -4585,7 +4601,7 @@ export function ThreadPane({ coordinatorChat = false, showSubagents, fileHost, f
             {/* The thread's title, always in the bar and nowhere in the body (the owner, 2026-11-15): its name (the list's
                 rule, `threadChipName`; in Reviews, `barName`) with its heading after it, muted, else its heading; cut, a
                 tap opens it whole (thread/ThreadBarTitle.tsx). The pane's h2, the focus target when focus has nowhere else to go. */}
-            {!worker && <ThreadBarTitle key={thread.thread_id} thread={thread} name={barName} heading={heading} face={titleFace} />}{!artifactsOn && swarmUi.button}
+            {!worker && <ThreadBarTitle key={thread.thread_id} thread={thread} name={barName} heading={heading} face={titleFace} project={phone || coordinatorChat ? null : thread.project.name} />}{!artifactsOn && swarmUi.button}
             {!artifactsOn && browser.button}{!artifactsOn && sidePane.button}{sketchHeader}
             {/* The thread's PRs (approval "inbox-pr-binding"): Artifacts' sibling (the owner, 2026-12-09), at its icon's size;
                 none, no button (the ⋯ menu's Add a pull request shows it with its card open on the Add field). */}
@@ -4709,6 +4725,7 @@ export function ThreadPane({ coordinatorChat = false, showSubagents, fileHost, f
         className={`ib-pbody${one ? '' : ' ib-folding'}`}
         ref={bodyRef}
         hidden={artifactsOn || questionsOnly.on}
+        data-acts={groupedActs ? '' : undefined}
         // A named session wrote here (issue #2450), or a model shows after a name: every head's name column is wider, so the rows still line up.
         data-session-labels={thread.messages.some((m) => m.author.kind === 'agent' && (m.author.subagent || labelOf(sessionLabels, m.author.session) || authors.modelOf(m))) ? '' : undefined}
       >
@@ -4897,17 +4914,12 @@ export function ThreadPane({ coordinatorChat = false, showSubagents, fileHost, f
                   </Tip>
                   {/* An answers snippet is shortened (each prompt cut at a word): its whole text always; words only while cut. */}
                   <Tip content={snippetText(snippet)} cut={snippet.kind !== 'answers'}>
-                    <span className="ib-fl-sn" dir="auto" data-snippet={snippet.kind}>
-                      <SnippetText snippet={snippet} />
-                    </span>
+                    <span className="ib-fl-sn" dir="auto" data-snippet={snippet.kind}><SnippetText snippet={snippet} /></span>
                   </Tip>
                   <HoldingChips holdings={holdings} />
-                  <Tip content={fullWhen}>
-                    <span className="ib-fl-tm">
-                      {time}
-                    </span>
-                  </Tip>
+                  <Tip content={fullWhen}><span className="ib-fl-tm">{time}</span></Tip>
                 </button>
+                {groupedActs && <FoldedActs arms={arms} message={message} time={time} live={liveMessage(message)} face={reactApi.offered(message) ? (reactApi.plain() ? 'plain' : 'skills') : null} acts={acts} copy={newestCopyHost} />}
                 </ArmScope>
               </article>,
             );
@@ -4951,7 +4963,7 @@ export function ThreadPane({ coordinatorChat = false, showSubagents, fileHost, f
               <MessageView
                 data={{
                   message, coordinatorReply: ownReply,
-                  phone, bare, menuReply: phone && !coordinatorChat,
+                  phone, bare, groupedActs, menuReply: phone && !coordinatorChat,
                   one,
                   isNew,
                   revealed,

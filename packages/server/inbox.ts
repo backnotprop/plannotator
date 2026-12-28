@@ -722,6 +722,7 @@ import {
   type InboxConnectReport,
   type InboxNoteAgentId,
   type InboxSteps,
+  inboxStepsProgress,
   type InboxStepsWire,
 } from "@plannotator/core/inbox-types";
 import { createInboxSessionLabels, inboxListSessionNames } from "./inbox-session-labels";
@@ -3157,6 +3158,12 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
     for (const lists of stepsOf.values()) {
       if (lists.length > 1) lists.sort((a, b) => b.updated_at.localeCompare(a.updated_at) || a.id.localeCompare(b.id));
     }
+    const withStepsCount = (row: InboxListRow): InboxListRow => {
+      const latest = stepsOf.get(row.thread_id)?.find((list) => list.steps.length > 0);
+      if (!latest) return row;
+      const { done, total } = inboxStepsProgress(latest.steps);
+      return done < total ? { ...row, steps_count: { done, total } } : row;
+    };
     /**
      * Everything a finished row is made from. `base` stands for all the store reads of the thread itself (its messages,
      * questions, Ship it, last send, nudge, return log): the store makes it again when any of them changes. The rest is
@@ -3200,7 +3207,7 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
       const tags = tagsOf(base.thread_id);
       const row = kept.row(base.thread_id, madeFrom(base, words, tags), () => {
         const pinned = pinnedAt.has(base.thread_id) ? { ...base, pinned_at: pinnedAt.get(base.thread_id)! } : base;
-        const waiting = withStepsWaiting(shipIt.row(launchedRow(pinned, words)));
+        const waiting = withStepsCount(withStepsWaiting(shipIt.row(launchedRow(pinned, words))));
         const tagged = withTags(withPriority(withPulls(withSnooze(waiting, byThread, now))), tags);
         return withDone(withGrid(withActed(withHidePulls(tagged))));
       });
@@ -4333,8 +4340,8 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
    * this build does not know is dropped, so a downgrade or a typo never reads as "never saved"), strict on write (a
    * `422`). `inboxRowsRev` counts the saves: every answer and `event: rows` carries it, so a window takes a look only
    * when it is newer than the last it took, whatever order the answers and events arrive in. `inboxRowsDefaults`
-   * says which defaults it was saved under: an old look that is the old defaults (every option off) is read as
-   * today's (core `inboxRowsSaved`).
+   * says which defaults it was saved under: a look that is exactly those, since replaced, is read as today's
+   * (core `inboxRowsSaved`).
    */
   const rowsState = (): { rows: InboxRowsOption[] | null; rev: number } => {
     const config = loadConfig();

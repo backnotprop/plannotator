@@ -177,6 +177,7 @@ test("1. Type in MacBook's thread and leave: the draft is on MacBook, the row sa
   await expect(row(page, thread).locator('[data-draft-label]')).toHaveText('Draft');
   await page.setViewportSize({ width: 1440, height: 900 });
   await expect(row(page, thread).locator('[data-draft-label]')).toHaveText('Draft · Your reply');
+  await expect(row(page, thread).locator('.ib-c')).toHaveAttribute('data-count-words', 'Draft · Your reply');
   await shot(page, 'linked-list-draft-1440');
   await page.reload();
   await row(page, thread).click();
@@ -191,6 +192,7 @@ test("2. MacBook's own window shows the same words", async ({ browser }: { brows
     p.on('pageerror', (error) => errors.push(error.message));
     await p.goto(macbook.url);
     await expect(row(p, thread).locator('[data-draft-label]')).toHaveText('Draft · Your reply');
+    await expect(row(p, thread).locator('.ib-c')).toHaveAttribute('data-count-words', 'Draft · Your reply');
     await row(p, thread).click();
     await expect(box(p)).toHaveValue(WORDS);
     await shot(p, 'linked-own-window-draft-1440');

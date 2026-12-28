@@ -19,13 +19,13 @@
  * The four per-option cookies of "inbox-list-options" are read, never written: the first window to find no
  * `inboxRows` saves them once (`adoptSavedRows`), and from then on the server's look wins.
  *
- * Until 2026-11-05 every option was off by default. A look kept from then that is exactly those old defaults (every
- * option off: the server's `inboxRows` saved before `inboxRowsDefaults`, this cookie's "none", or no old per-option
- * cookie on) was never a choice, so it is read as today's defaults; any other old look is the person's and stays as
- * it is, smaller names off included. Every option off chosen today is saved as such, and this cookie says "off".
+ * The defaults changed twice (2026-11-05: smaller names on; 2026-12-26: the thread name first). A kept
+ * look that is exactly the default of its time was never a choice, so it is read as today's (core `inboxRowsSaved`;
+ * this cookie: "none", or smaller names alone with no `v3`); any other is the person's and stays as it is. Every
+ * option off chosen today is saved as such, and this cookie says "off".
  */
 import { useSyncExternalStore } from 'react';
-import { INBOX_ROWS_DEFAULT, INBOX_ROWS_OPTIONS, inboxRowsRead, type InboxRowsOption } from '@plannotator/core/inbox-types';
+import { INBOX_ROWS_DEFAULT, INBOX_ROWS_DEFAULTS_VERSION, INBOX_ROWS_OPTIONS, inboxRowsRead, inboxRowsSaved, type InboxRowsOption } from '@plannotator/core/inbox-types';
 import { inboxRowsBy, type InboxRowsBy } from '@plannotator/core/inbox-types';
 import { storage } from '@plannotator/ui/utils/storage';
 import { inboxApi } from './api';
@@ -97,6 +97,8 @@ export interface ListLook {
    * by default: the row draws as one whose agent rests (`restingLook`, scheduled/rowLook.tsx).
    */
   agentDoing: boolean;
+  /** With `titleFirst`: the project's picture stands for its agents. Off in a look saved before it. No control of its own. */
+  projectPicture: boolean;
 }
 
 export type ListLookKey = keyof ListLook;
@@ -130,9 +132,10 @@ export const LIST_LOOK_OFF: ListLook = {
   agentProjectIcons: false,
   hideMachineNames: false,
   agentDoing: false,
+  projectPicture: false,
 };
 
-/** The look for someone who chose none (core `INBOX_ROWS_DEFAULT`): smaller thread names on, every other option off. */
+/** The look for someone who chose none (core `INBOX_ROWS_DEFAULT`): the thread name first, smaller names. */
 export const LIST_LOOK_DEFAULT: ListLook = { ...LIST_LOOK_OFF, ...Object.fromEntries(INBOX_ROWS_DEFAULT.map((key) => [key, true])) };
 
 /** Every option: the ⋮ menu's four, then Settings → Rows' others. */
@@ -156,6 +159,8 @@ export const LIST_LOOK_COOKIES: Readonly<Record<MenuLookKey, string>> = {
 export const ROWS_COOKIE = 'plannotator-inbox-rows';
 const ROWS_COOKIE_NONE = 'off';
 const ROWS_COOKIE_OLD_DEFAULTS = 'none';
+/** Which defaults the cookie's look was shown under (`inboxRowsDefaults`). A build before it drops the name. */
+const ROWS_COOKIE_NOW = `v${INBOX_ROWS_DEFAULTS_VERSION}`;
 
 /** The ⋮ menu's checkboxes, in order (no icons, the owner 2026-11-02: "those could all just be check boxes"). */
 export const LIST_LOOK_OPTIONS: ReadonlyArray<{ key: MenuLookKey; label: string }> = [
@@ -245,7 +250,10 @@ function readBrowserLook(): ListLook {
   try {
     const shown = storage.getItem(ROWS_COOKIE);
     if (shown === ROWS_COOKIE_OLD_DEFAULTS) return LIST_LOOK_DEFAULT;
-    if (shown !== null) return lookFromRows(shown.split(','));
+    if (shown !== null) {
+      const names = shown.split(',');
+      return lookFromRows(names.includes(ROWS_COOKIE_NOW) ? names : inboxRowsSaved(inboxRowsRead(names), names[0] === ROWS_COOKIE_NONE ? INBOX_ROWS_DEFAULTS_VERSION : 2)!);
+    }
     const look = { ...LIST_LOOK_OFF };
     for (const key of Object.keys(LIST_LOOK_COOKIES) as MenuLookKey[]) look[key] = storage.getItem(LIST_LOOK_COOKIES[key]) === '1';
     return LIST_LOOK_KEYS.some((key) => look[key]) ? look : LIST_LOOK_DEFAULT;
@@ -254,7 +262,7 @@ function readBrowserLook(): ListLook {
   }
 }
 
-/** Every option at its default (smaller names on, the others off): Settings → Rows' "Balanced". */
+/** Every option at its default: Settings → Rows' "Balanced". */
 export function isDefaultListLook(look: ListLook): boolean {
   return LIST_LOOK_KEYS.every((key) => look[key] === LIST_LOOK_DEFAULT[key]);
 }
@@ -281,7 +289,7 @@ const shown = (): ListLook => (current ??= readBrowserLook());
 
 function show(look: ListLook): void {
   try {
-    storage.setItem(ROWS_COOKIE, rowsFromLook(look).join(',') || ROWS_COOKIE_NONE);
+    storage.setItem(ROWS_COOKIE, `${rowsFromLook(look).join(',') || ROWS_COOKIE_NONE},${ROWS_COOKIE_NOW}`);
   } catch {
     // A page with no cookies still shows the look; a reload only paints the defaults until the settings read.
   }
@@ -420,7 +428,7 @@ function adopt(rows: unknown, rev: unknown): void {
 
 /** The list column's classes for the look: none when every option is off. */
 export function listLookClasses(look: ListLook): string {
-  return `${look.highlight ? ' ib-lk-pill' : ''}${look.compact ? ' ib-lk-compact' : ''}${look.hideAgents ? ' ib-lk-noagents' : ''}${look.smallNames ? ' ib-lk-small' : ''}${look.roomy ? ' ib-lk-roomy' : ''}${look.unreadDot ? ' ib-lk-dot' : ''}${look.previewTwo ? ' ib-lk-pv2' : ''}${look.titleFirst ? ' ib-lk-tfirst' : ''}${look.timeBelow ? ' ib-lk-tbelow' : ''}${look.dividers ? ' ib-lk-div' : ''}${look.statusMark ? ' ib-lk-stm' : ''}${look.boldNames ? ' ib-lk-bold' : ''}${look.hidePulls ? ' ib-lk-nopulls' : ''}`;
+  return `${look.highlight ? ' ib-lk-pill' : ''}${look.compact ? ' ib-lk-compact' : ''}${look.hideAgents ? ' ib-lk-noagents' : ''}${look.smallNames ? ' ib-lk-small' : ''}${look.roomy ? ' ib-lk-roomy' : ''}${look.unreadDot ? ' ib-lk-dot' : ''}${look.previewTwo ? ' ib-lk-pv2' : ''}${look.titleFirst ? ' ib-lk-tfirst' : ''}${look.projectPicture ? ' ib-lk-pic' : ''}${look.timeBelow ? ' ib-lk-tbelow' : ''}${look.dividers ? ' ib-lk-div' : ''}${look.statusMark ? ' ib-lk-stm' : ''}${look.boldNames ? ' ib-lk-bold' : ''}${look.hidePulls ? ' ib-lk-nopulls' : ''}`;
 }
 
 function subscribe(listener: () => void): () => void {

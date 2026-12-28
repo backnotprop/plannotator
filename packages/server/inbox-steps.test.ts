@@ -161,7 +161,7 @@ describe("the list's rows", () => {
   test("`steps_waiting` while a step waits on the person and the switch is on; absent while the agent works, with the switch off, and on an agent's read", async () => {
     const w = await world();
     const row = async () => {
-      const model = (await (await fetch(`${w.base}/api/inbox/threads`)).json()) as { sections: { threads: { thread_id: string; steps_waiting?: true }[] }[] };
+      const model = (await (await fetch(`${w.base}/api/inbox/threads`)).json()) as { sections: { threads: { thread_id: string; steps_waiting?: true; steps_count?: { done: number; total: number } }[] }[] };
       return model.sections.flatMap((section) => section.threads).find((r) => r.thread_id === w.thread)!;
     };
     const waiting = [PLAN[0]!, { step: "Pick the backfill window", status: "waiting" }, PLAN[2]!];
@@ -169,7 +169,9 @@ describe("the list's rows", () => {
     // Hidden: nothing on the row, whatever the store keeps.
     await w.setSteps(false);
     expect("steps_waiting" in (await row())).toBe(false);
+    expect("steps_count" in (await row())).toBe(false);
     await w.setSteps(true);
+    expect((await row()).steps_count).toEqual({ done: waiting.filter((step) => step.status === "done").length, total: 3 });
     expect((await row()).steps_waiting).toBe(true);
     // Agents read rows through the store: never the person's checklist mark.
     expect("steps_waiting" in (w.server.store.listRow(w.thread) ?? {})).toBe(false);
@@ -178,6 +180,9 @@ describe("the list's rows", () => {
     expect("steps_waiting" in (await row())).toBe(false);
     w.server.store.setThreadSteps({ thread_id: w.thread, agent: AGENT, steps: waiting });
     expect((await row()).steps_waiting).toBe(true);
+    w.server.store.setThreadSteps({ thread_id: w.thread, agent: AGENT, steps: waiting.map((step) => ({ ...step, status: "done" })) });
+    expect("steps_count" in (await row())).toBe(false);
+    w.server.store.setThreadSteps({ thread_id: w.thread, agent: AGENT, steps: waiting });
     await w.setSteps(false);
     expect("steps_waiting" in (await row())).toBe(false);
   });
