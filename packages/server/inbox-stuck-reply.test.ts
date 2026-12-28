@@ -635,7 +635,7 @@ describe("a reply its session's wake took and never delivered", () => {
         }
         expect(await w.marked()).toEqual(CLEAR);
         expect(w.store.windowThread(w.sent.thread_id)!.messages.some((one) => "read_by_tagged" in one)).toBe(false);
-        expect(InboxStore.open(w.store.dir).hadBy(w.sent.id, "ses-cc")).toBe(true);
+        expect(InboxStore.open(join(w.store.dir, "..")).hadBy(w.sent.id, "ses-cc")).toBe(true);
       });
     }
 
