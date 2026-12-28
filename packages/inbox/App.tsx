@@ -2106,6 +2106,8 @@ function Inbox() {
   const { spent: launchTipSpent, tip: launchTip } = useLaunchTipClaim();
   const openCompose = (request: ComposeRequest, opener?: HTMLElement | null) => {
     composeOpener.current = opener ?? (document.activeElement instanceof HTMLElement ? document.activeElement : null);
+    // "Draft saved" has nothing left to offer, and its Reopen would take the place of what is open now.
+    toasts.dismissWhere((toast) => toast.action?.label === 'Reopen');
     setCompose(request);
   };
   // A New message pressed while its part is on its way is done again after a reload onto a new build (newBuild.ts).
@@ -2251,10 +2253,7 @@ function Inbox() {
       // was. One line on a phone too (design record "inbox-toasts-break-fixes").
       detail: 'It never sends itself',
       speech: 'Draft saved. It waits under Drafts and never sends itself.',
-      action: { label: 'Reopen', onPress: () => {
-        dismissToast();
-        openCompose({ draft }, opener?.isConnected ? opener : null);
-      } },
+      action: { label: 'Reopen', onPress: () => openCompose({ draft }, opener?.isConnected ? opener : null) },
     });
   };
   /** Delete a draft, with Undo: the window re-creates it from what it still holds (no soft delete on the server). */

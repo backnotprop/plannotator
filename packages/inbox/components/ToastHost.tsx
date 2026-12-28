@@ -71,7 +71,7 @@ export const ToastHost = memo(function ToastHost({ toasts, root, phone, covered 
       // In the window the phone's page itself ends where the keyboard begins; in a dialog the layer is the screen's.
       const ground = over ? Math.min(window.innerHeight, seen ? seen.offsetTop + seen.height : Infinity) : (root.current?.getBoundingClientRect().bottom ?? window.innerHeight);
       const rest = phone ? PHONE_REST_PX : REST_PX;
-      const up = floorOver(box, ground, rest, over?.querySelectorAll<HTMLElement>('.ib-acts-row')) + (over ? window.innerHeight - ground : 0);
+      const up = floorOver(box, ground, rest, [...(over ?? document).querySelectorAll<HTMLElement>(over ? '.ib-acts-row, [data-recipient-list]' : '[data-recipient-list]')]) + (over ? window.innerHeight - ground : 0);
       if (up > rest) layer.style.setProperty('--tell-up', `${up}px`);
       else layer.style.removeProperty('--tell-up');
     };
@@ -109,7 +109,8 @@ export const ToastHost = memo(function ToastHost({ toasts, root, phone, covered 
     };
   }, [layer, id, label, root, phone, dialog]);
 
-  if (!layer) return null;
+  // React listens for every event on what a portal draws into (143 listeners): none until a toast shows.
+  if (!layer || (!shown.now && !shown.old)) return null;
   const one = (v: ToastView, going?: 'out' | 'replaced') => (
     <InboxToast key={v.toast.id} toast={v.toast} phone={phone} busy={going ? false : busy} noKeys={dialog !== null} leaving={going} onDismiss={() => toasts.dismiss(v.toast.id)} onUndo={() => toasts.undo(v.toast.id)} onHold={toasts.hold} />
   );
