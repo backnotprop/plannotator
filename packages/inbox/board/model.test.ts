@@ -193,8 +193,8 @@ test('a card’s right-click menu: Open thread when linked, the Move menu’s wo
 test('the toast after a menu move: only when the card leaves the lanes, and its Undo puts it back where it was', () => {
   const building = card('x', { title: 'Slack bridge', column: 'in_progress' });
   // Done: Undo moves it back to the lane it came from (a restore is only for a cancelled card).
-  expect(cardMenuToast(building, { ...building, column: 'done' })).toEqual({ lead: 'Done', detail: '“Slack bridge”', undo: { op: 'move', column: 'in_progress' } });
-  expect(cardMenuToast(building, { ...building, column: 'dropped', aside_from: 'in_progress' })).toEqual({ lead: 'Cancelled', detail: '“Slack bridge”', undo: { op: 'restore' } });
+  expect(cardMenuToast(building, { ...building, column: 'done' })).toEqual({ lead: 'Done', name: 'Slack bridge', undo: { op: 'move', column: 'in_progress' } });
+  expect(cardMenuToast(building, { ...building, column: 'dropped', aside_from: 'in_progress' })).toEqual({ lead: 'Cancelled', name: 'Slack bridge', undo: { op: 'restore' } });
   // A done card cancelled: Undo restores it to Done (the store kept it as where it was).
   const shipped = card('z', { column: 'done' });
   expect(cardMenuToast(shipped, { ...shipped, column: 'dropped', aside_from: 'done' })?.undo).toEqual({ op: 'restore' });

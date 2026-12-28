@@ -238,7 +238,7 @@ test('desktop: one PR picked, then an own one; Close, its toast, the Undo line t
     await board.locator(`[data-pr-tile="${key('web-app', 2050)}"]`).click();
     await board.locator(`[data-pr-tile="${key('web-app', 2039)}"]`).click();
     await board.locator('[data-pr-close]').click();
-    const toast = page.locator('.ib-toast');
+    const toast = page.locator('[data-inbox-toast]');
     await expect(toast).toContainText('Closed #2039');
     await expect(toast).toContainText('Retry sync when the token expires');
     const lines = board.locator('[data-pr-closed-line]');

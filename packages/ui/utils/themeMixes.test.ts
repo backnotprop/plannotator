@@ -10,6 +10,7 @@ import { join } from 'node:path';
 
 const REPO = join(import.meta.dir, '../../..');
 const ACCENT = /--[\w-]*(primary|success|warning|destructive|accent|ring)(?![\w-])|oklch\([\d. ]+\)/;
+const GREY = /--[\w-]*(background|foreground|card|popover|muted|border|input)(?![\w-])/;
 const THEME_TOKEN = /^--(background|foreground|card|popover|muted|border|primary|secondary|accent|destructive|success|warning|ring|input)(-foreground)?$/;
 
 /** `text` from `start` to the parenthesis that closes the first one after it. */
@@ -32,19 +33,19 @@ for (const root of ['packages/inbox', 'packages/ui', 'packages/review-editor', '
 }
 const lineOf = (text: string, index: number) => text.slice(0, index).split('\n').length;
 
-test('no theme grey is mixed or shifted through oklch', () => {
+test('no theme grey is mixed or shifted through oklch, with an accent or without', () => {
   const found: string[] = [];
   let mixes = 0;
   for (const { at, text } of SHEETS) {
     for (const m of text.matchAll(/color-mix\(in[ _]|(?<!var\(--pn-lch\) )oklch\(from (?!red )/g)) {
       const colour = call(text, m.index);
       mixes++;
-      const lost = m[0].startsWith('oklch') ? /[ )]c h( \/ [^)]+)?\)$/.test(colour) : /^color-mix\(in[ _]oklch/.test(colour) && (/\btransparent\b/.test(colour) || !ACCENT.test(colour));
+      const lost = m[0].startsWith('oklch') ? /[ )]c h( \/ [^)]+)?\)$/.test(colour) : /^color-mix\(in[ _]oklch/.test(colour) && (/\btransparent\b/.test(colour) || GREY.test(colour) || !ACCENT.test(colour));
       if (lost) found.push(`${at}:${lineOf(text, m.index)} ${colour}`);
     }
   }
   expect(mixes).toBeGreaterThan(1000);
-  expect(found, 'With transparent, black or white: `in oklab`. Two theme greys: `in var(--pn-mix, oklab)`. A shifted colour: `oklab(from … l a b)`. An accent with a grey may stay `in oklch`: add the accent\'s name to ACCENT in this file').toEqual([]);
+  expect(found, 'With transparent, black or white: `in oklab`. Two theme greys: `in var(--pn-mix, oklab)`. A shifted colour: `oklab(from … l a b)`. An accent with a grey: `in oklab`, or its hue travels on the way (green tints turned pink, amber text green)').toEqual([]);
 });
 
 test("the Inbox's own greys keep the space their theme mixes in", () => {

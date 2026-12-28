@@ -12,7 +12,7 @@ import { SidebarHeading } from '../parts/SidebarHeading';
 import { formatCount } from '../format';
 import { CoordinatorNav } from '../coordinator/CoordinatorNav';
 import { coordinatorOfChat, useCoordinators } from '../coordinator/coordinatorStore';
-import { useSidebarItemLabel } from '../coordinator/foldersLabel';
+import { useSidebarItemLabel } from '../coordinator/sidebarItemLabel';
 import { Icon, type IconName } from '../icons';
 import { pinEnds, pinnedState } from '../pins';
 import { useStarPop } from '../starPop';
@@ -390,7 +390,7 @@ export function Sidebar(props: SidebarProps) {
   // A coordinator's chat open: its own entry is the current one, as another destination would be.
   const coordinators = useCoordinators();
   const coordinatorChatOpen = coordinatorOfChat(coordinators, props.openThreadId) !== null;
-  const foldersLabel = useSidebarItemLabel()('projects');
+  const projectsLabel = useSidebarItemLabel()('projects');
   const coordinatorsClosed = sections.closed('coordinators');
   const coordinatorsLabelId = useId();
   const coordinatorsBodyId = useId();
@@ -927,14 +927,14 @@ export function Sidebar(props: SidebarProps) {
             section="projects"
             id={projectsLabelId}
             controls={projectsBodyId}
-            label={foldersLabel}
+            label={projectsLabel}
             icon={projectsClosed ? 'folder' : 'folderOpen'}
             open={!projectsClosed}
             count={0}
             total={phone && shown.length > 0 ? shown.length : undefined}
             onToggle={() => fold('projects')}
           />
-          {!projectsClosed && shown.length > 1 && <ProjectSortToggle sort={projectSort} section={foldersLabel} announce={props.announce} />}
+          {!projectsClosed && shown.length > 1 && <ProjectSortToggle sort={projectSort} section={projectsLabel} announce={props.announce} />}
         </div>
         <div className="ib-projs" id={projectsBodyId} role="group" aria-labelledby={projectsLabelId} data-closed={projectsClosed ? '' : undefined} data-recent={projectSort === 'recent' ? '' : undefined}>
           {/* Closed: only the project the list shows, if any; never the empty notes. */}

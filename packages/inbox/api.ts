@@ -530,6 +530,8 @@ export interface TaggableSession {
   idle_since: string | null;
   /** False: a live session on an older Plannotator; update it to tag it. */
   taggable: boolean;
+  /** Woken only because its Inbox started it: a swarm does not take it as one it wakes. */
+  started?: true;
   owner: boolean;
   wrote_thread: boolean;
 }
