@@ -924,6 +924,13 @@ export function createClaudeBoatLaunchHost(ctx: LaunchHostContext) {
       let note: string | null = null;
       /** Its words are to go again: the launch goes on working, with no turn on a process meanwhile. */
       let between = false;
+      /** Its process found no conversation, and said so only once its start had counted as good: it took nothing, and the next one begins it. */
+      let foundNone = false;
+      const findsNone = async (p: ClaudeProcess): Promise<boolean> => {
+        // What it said is heard by then (`follow`).
+        await Bun.sleep(0);
+        return !p.ending && !closing && NO_CONVERSATION.test(p.stderr) && neverBegan(launch, p);
+      };
       try {
         for (let wakes = 0; ; ) {
           const wait = waits.get(session);
@@ -936,9 +943,10 @@ export function createClaudeBoatLaunchHost(ctx: LaunchHostContext) {
           await spawning.get(session);
           let p = running(session);
           if (p && !p.asleep && !p.turn && (await Promise.race([p.child.up?.(), aborted])) === "over") await Bun.sleep(0);
-          if (p && (p.asleep || spent(p)) && !signal.aborted) {
-            if (wakes++ === WAKES) return gaveUp(p);
-            const why = p.asleep ? "Its machine woke" : "Its login had reached its limit";
+          if ((foundNone || (p && (p.asleep || spent(p)))) && !signal.aborted) {
+            if (wakes++ === WAKES) return p ? gaveUp(p) : { failed: "Claude Code is not running" };
+            const why = foundNone ? "It had no conversation yet" : p?.asleep ? "Its machine woke" : "Its login had reached its limit";
+            foundNone = false;
             const woke = await resumeOn(launch);
             ctx.startLog(launch.id, `${why}: ${woke.failure?.text ?? woke.text}`);
             if (woke.failure) return { failed: woke.failure.text };
@@ -948,12 +956,16 @@ export function createClaudeBoatLaunchHost(ctx: LaunchHostContext) {
           if (!p || p.asleep) return "hold";
           while (p.turn && !p.exited) await p.idle;
           if (waits.has(session)) continue;
-          if (p.exited) return { failed: "Claude Code is not running" };
+          if (p.exited) {
+            if ((foundNone = await findsNone(p))) continue;
+            return { failed: "Claude Code is not running" };
+          }
           if (signal.aborted) return { failed: "stopped" };
           turn ??= typeof given === "string" ? { text: given, item: itemId } : given();
           if (!turn) return "hold";
           note = [note, ctx.boat && (await ctx.boat.beforeTurn(launch))].filter(Boolean).join("\n\n") || null;
           if (p.asleep) continue;
+          if (p.exited && (foundNone = await findsNone(p))) continue;
           if (p.exited || p.turn) return { failed: "Claude Code is not running" };
           // After a turn its sign-in or its login's limit refused, the agent has its messages already, unless `missing`: only the others are told.
           const items = turn.items ?? (turn.item ? [turn.item] : []);
@@ -1000,6 +1012,7 @@ export function createClaudeBoatLaunchHost(ctx: LaunchHostContext) {
           p.queued = 0;
           p.taken -= 1;
           turnEnds(p);
+          if ((foundNone = await findsNone(p))) continue;
           return { failed: typeof no === "string" ? no : "Claude Code is not running" };
         }
       } finally {

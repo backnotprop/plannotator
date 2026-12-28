@@ -7,6 +7,7 @@
  * The threads: every open thread the list holds (all projects, every linked machine's), and the newest archived ones
  * (every machine's), read once when the list first opens, kept a minute, and read again by a fresh `[[` after that. The list is read only while a `[[` is typed, so an idle field does no work for it.
  */
+import type { FieldMentionReader } from '@plannotator/ui/components/inbox-thread/reply';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import type React from 'react';
 import { useQuery } from '@tanstack/react-query';
@@ -63,8 +64,10 @@ export function useThreadPicker(options: {
   mentions: readonly InboxReplyMention[];
   /** Once a letter is typed the first row is active (a box whose Enter sends), so Enter picks it. */
   firstActive?: boolean;
+  /** New message: `replyThread` is its draft's id, and "this project" is that of the agent it goes to. */
+  reader?: FieldMentionReader;
 }) {
-  const { text, fieldRef, replyThread, replace, mentions, firstActive = false } = options;
+  const { text, fieldRef, replyThread, replace, mentions, firstActive = false, reader } = options;
   const client = useInboxQueryClient();
   const [caret, setCaret] = useState<number | null>(null);
   // The row arrowed onto, by thread: a list that changes under it (a read landing) never moves the pick to another.
@@ -107,11 +110,13 @@ export function useThreadPicker(options: {
 
   // The reply's own project, by id (two projects can share a name): its row in the list, else the open thread's own
   // read. A new list read can bring it, hence `rows`.
+  const toProjectId = reader ? (reader.project?.id ?? null) : undefined;
   const replyProjectId = useMemo(() => {
     if (!triggered || replyThread === undefined) return null;
+    if (toProjectId !== undefined) return toProjectId;
     const held = heldThread(client, replyThread);
     return rows.byId.get(replyThread)?.project?.id ?? held?.row?.project?.id ?? held?.thread.project?.id ?? null;
-  }, [client, rows, replyThread, triggered]);
+  }, [client, rows, replyThread, triggered, toProjectId]);
   const picks = useMemo(() => {
     if (!trigger || replyThread === undefined) return [];
     const mentioned = new Set(mentions.map((m) => m.thread_id));

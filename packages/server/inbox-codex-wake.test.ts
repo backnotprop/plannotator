@@ -8,6 +8,7 @@
 import { afterEach, describe, expect, test } from "bun:test";
 import { appendFileSync, existsSync, mkdirSync, readdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
+import type { TailscaleRunner } from "@plannotator/shared/tailscale";
 import { Client, StreamableHTTPClientTransport } from "@modelcontextprotocol/client";
 import { INBOX_CODEX_MESSAGE_MAX_BYTES, codexQueueMessage, codexWakeText } from "./inbox-codex-wake";
 import { INBOX_TIDY_INSTRUCTION, codexCallWakes, codexCliQueues, codexThreadOfCall, codexTurnStartedAt, codexTurnTrigger, isCodexThreadId, parseCodexCliVersion, type InboxThread, type InboxTidyPlan } from "@plannotator/core/inbox-types";
@@ -20,7 +21,7 @@ import {
   inboxWakeText,
 } from "@plannotator/shared/inbox/connection";
 import { createFakeAgents, type FakeAgents } from "../../tests/helpers/fake-agents";
-import { createAgentEnvironmentFor } from "./inbox-agents";
+import { createAgentEnvironmentFor, type AgentRunResult } from "./inbox-agents";
 import { startInboxServer, type InboxServer } from "./inbox";
 import { windowPress } from "../../tests/helpers/window-press";
 import { INBOX_ASKER_RESTART_GRACE_MS } from "./inbox-sessions";
@@ -51,7 +52,20 @@ interface World {
   start: () => Promise<InboxServer>;
 }
 
-async function world(options: { rollout?: boolean; codex?: boolean; env?: Record<string, string> | ((root: string) => Record<string, string>); storeNow?: () => Date; queueTimeoutMs?: number; now?: () => number; sessionsNow?: () => number } = {}): Promise<World> {
+const scratchTailscale: TailscaleRunner = (args) => ({ status: 0, stdout: args[1] === "status" ? "{}" : "", stderr: "" });
+
+async function world(options: {
+  rollout?: boolean;
+  codex?: boolean;
+  env?: Record<string, string> | ((root: string) => Record<string, string>);
+  storeNow?: () => Date;
+  queueTimeoutMs?: number;
+  now?: () => number;
+  sessionsNow?: () => number;
+  machines?: boolean;
+  queueHelp?: () => Promise<Partial<AgentRunResult>>;
+  resumeWarning?: boolean;
+} = {}): Promise<World> {
   const fake = createFakeAgents("plannotator-codex-wake-");
   fakes.push(fake);
   if (options.codex !== false) fake.install("codex");
@@ -62,10 +76,22 @@ async function world(options: { rollout?: boolean; codex?: boolean; env?: Record
   if (options.rollout !== false) codexRollout(fake.env.CODEX_HOME!);
   const extraEnv = typeof options.env === "function" ? options.env(fake.root) : options.env;
   const environment = createAgentEnvironmentFor({ platform: "linux", homeDir: fake.home, env: { ...fake.env, ...extraEnv } });
+  const run = environment.run;
+  environment.run = async (argv, opts) => {
+    if (argv[1] === "help" && argv[2] === "queue" && options.queueHelp) {
+      return { stdout: "", stderr: "", exitCode: 0, timedOut: false, ...await options.queueHelp() };
+    }
+    const result = await run(argv, opts);
+    if (argv[1] === "queue" && argv.includes("--resume") && options.resumeWarning) {
+      return { ...result, stderr: "Warning: message was queued, but could not resume thread: already has an active writer" };
+    }
+    return result;
+  };
   const start = async () => {
     const server = await startInboxServer({
       dataDir,
       agentEnvironment: environment,
+      ...(options.machines ? { binaryPath: null, phones: false, tailscale: scratchTailscale, readProjectRepo: async () => null } : {}),
       codexWake: { extraClis: [], wholeReadLookMs: 100, ...(options.queueTimeoutMs ? { queueTimeoutMs: options.queueTimeoutMs } : {}), ...(options.now ? { now: options.now } : {}) },
       ...(options.storeNow ? { storeNow: options.storeNow } : {}),
       ...(options.sessionsNow ? { sessionsNow: options.sessionsNow, setAsideDelayMs: 50 } : {}),
@@ -199,6 +225,132 @@ describe("the pure parts", () => {
 });
 
 describe("a reply to a Codex thread", () => {
+  test("a failed resume leaves the reply queued once, even after restart, until the thread takes it", async () => {
+    let probes = 0;
+    const w = await world({
+      queueHelp: async () => {
+        probes++;
+        return { stdout: "Options:\n      --resume\n" };
+      },
+      resumeWarning: true,
+    });
+    const sent = await codexSends(w.client, w.project, "Continue when I answer.");
+    for (const words of ["First", "Second"]) {
+      await reply(w.server, sent.message_id, { idempotency_key: words, words });
+      await w.server.codexWake.sweep();
+    }
+    expect(probes).toBe(1);
+    expect(queues(w.fake)).toHaveLength(2);
+    for (const call of queues(w.fake)) expect(call.args).toContain("--resume");
+    w.server.stop();
+    const restarted = await w.start();
+    await restarted.codexWake.sweep();
+    expect(queues(w.fake)).toHaveLength(2);
+    const replies = async () => (await thread(restarted, sent.thread_id)).messages.filter((m) => m.author.kind === "person");
+    expect((await replies()).map((m) => m.delivery ?? null)).toEqual([null, null]);
+    restarted.codexWake.noteToolCall(THREAD, Date.now() + 1);
+    for (const m of await replies()) expect(m.delivery).toMatchObject({ host: "codex", session: THREAD });
+  });
+
+  test("a reply the thread already read while Codex help was running never starts another turn", async () => {
+    const probing = Promise.withResolvers<void>();
+    const gate = Promise.withResolvers<string>();
+    const w = await world({
+      queueHelp: async () => {
+        probing.resolve();
+        return { stdout: await gate.promise };
+      },
+    });
+    const sent = await codexSends(w.client, w.project, "Which region?");
+    await reply(w.server, sent.message_id, { idempotency_key: "race", words: "East." });
+    const sweep = w.server.codexWake.sweep();
+    try {
+      await probing.promise;
+      const read = await w.client.callTool({ name: "read_thread", arguments: { thread_id: sent.thread_id, agent_session: THREAD }, _meta: codexMeta(THREAD) });
+      expect(JSON.stringify(read.content)).toContain("East.");
+    } finally {
+      gate.resolve("  --resume");
+    }
+    await sweep;
+    expect(queues(w.fake)).toHaveLength(0);
+  });
+
+  for (const [reason, result] of [
+    ["unsupported", { stdout: "  --resume-mode <MODE>" }],
+    ["failed", { stdout: "  --resume", exitCode: 1 }],
+    ["timed out", { stdout: "  --resume", timedOut: true }],
+  ] as const) {
+    test(`queue help ${reason}: the reply is queued once without --resume`, async () => {
+      const w = await world({ queueHelp: async () => result });
+      const sent = await codexSends(w.client, w.project, "Which region?");
+      await reply(w.server, sent.message_id, { idempotency_key: "fallback", words: "East." });
+      await w.server.codexWake.sweep();
+      expect(queues(w.fake)).toHaveLength(1);
+      expect(queues(w.fake)[0]!.args).not.toContain("--resume");
+      expect(argOf(queues(w.fake)[0]!.args, "message")).toContain("East.");
+    });
+  }
+
+  test("linked Inboxes both ways: a forwarded reply queues --resume once on its Codex owner, never on the other machine or on a repeated Send", async () => {
+    const queueHelp = async () => ({ stdout: "  --resume" });
+    const a = await world({ machines: true, queueHelp });
+    const b = await world({ machines: true, queueHelp });
+    const offered = await fetch(`${base(a.server)}/api/inbox/machines/offer`, { method: "POST", headers: { "Content-Type": "application/json" }, body: "{}" });
+    expect(offered.status).toBe(201);
+    const { link } = (await offered.json()) as { link: string };
+    const linked = await fetch(`${base(b.server)}/api/inbox/machines/link`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ link, address: base(a.server), back: base(b.server) }),
+    });
+    expect(linked.status).toBe(201);
+
+    for (const [owner, viewer, session] of [[a, b, THREAD], [b, a, OTHER_THREAD]] as const) {
+      const ownerQueues = queues(owner.fake).length;
+      const viewerQueues = queues(viewer.fake).length;
+      const sent = await codexSends(owner.client, owner.project, "Continue when the other machine sends my answer.", session);
+      const ownerHealth = await (await fetch(`${base(owner.server)}/api/inbox/health`)).json() as { inbox_id: string };
+      const forward = `${base(viewer.server)}/api/inbox/m/${ownerHealth.inbox_id}`;
+      const openedResponse = await fetch(`${forward}/threads/${sent.thread_id}`);
+      expect(openedResponse.status).toBe(200);
+      const opened = (await openedResponse.json()) as { cursor: number; thread: InboxThread };
+      expect(opened.thread.messages[0]!.id).toBe(sent.message_id);
+      const send = () => fetch(`${forward}/messages/${sent.message_id}/reply`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json", Origin: base(viewer.server) },
+        body: JSON.stringify({ serverSession: viewer.server.serverSession, seen_through_seq: opened.cursor, idempotency_key: `linked-${session}`, words: "Continue the selected task." }),
+      });
+      const response = await send();
+      expect(response.status).toBe(200);
+      const replyId = ((await response.json()) as { reply: { id: string } }).reply.id;
+      await owner.server.codexWake.sweep();
+      await viewer.server.codexWake.sweep();
+      expect(queues(owner.fake)).toHaveLength(ownerQueues + 1);
+      expect(queues(viewer.fake)).toHaveLength(viewerQueues);
+      const call = queues(owner.fake).at(-1)!;
+      expect(call.args).toContain("--resume");
+      expect(argOf(call.args, "thread")).toBe(session);
+      expect(argOf(call.args, "message")).toContain(replyId);
+      expect(viewer.server.store.message(replyId)).toBeNull();
+      expect((await thread(owner.server, sent.thread_id)).messages.find((m) => m.id === replyId)!.delivery ?? null).toBeNull();
+
+      // A response lost between the machines must not enqueue the same reply again.
+      const replay = await send();
+      expect(replay.status).toBe(200);
+      expect(((await replay.json()) as { reply: { id: string } }).reply.id).toBe(replyId);
+      await owner.server.codexWake.sweep();
+      await viewer.server.codexWake.sweep();
+      expect(queues(owner.fake)).toHaveLength(ownerQueues + 1);
+      expect(queues(viewer.fake)).toHaveLength(viewerQueues);
+
+      await owner.client.callTool({ name: "read_thread", arguments: { agent_session: session, thread_id: sent.thread_id }, _meta: codexMeta(session, Date.now() + 1) });
+      await owner.server.codexWake.sweep();
+      expect((await thread(owner.server, sent.thread_id)).messages.find((m) => m.id === replyId)!.delivery).toMatchObject({ host: "codex", session });
+      const farRead = await (await fetch(`${forward}/threads/${sent.thread_id}`)).json() as { thread: InboxThread };
+      expect(farRead.thread.messages.find((m) => m.id === replyId)!.delivery).toMatchObject({ host: "codex", session });
+    }
+  }, 20_000);
+
   test("goes in once through codex queue, never twice across sweeps and restarts, and is delivered once the thread's next turn calls a tool", async () => {
     const w = await world();
     const sent = await codexSends(w.client, w.project, "Ship the worker today?");

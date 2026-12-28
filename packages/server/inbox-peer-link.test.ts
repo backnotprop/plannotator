@@ -406,6 +406,16 @@ describe("the list (rule 5)", () => {
     expect(peer.list!.agents!.total).toBe(302);
   });
 
+  test("a machine with more named sessions than are kept loses its oldest names, never its newest; a refused name takes no place", () => {
+    const { peer } = link("http://127.0.0.1:9");
+    const names = Object.fromEntries(Array.from({ length: 900 }, (_, i) => [`ses_${i}`, `Name ${i}`]));
+    const sent = { ...names, ses_refused: " ", ses_live: "Release notes" };
+    peer.acceptList({ cursor: 1, sections: [], session_labels: sent, session_titles: sent });
+    const newest = [...Object.keys(names).slice(-499), "ses_live"];
+    expect(Object.keys(peer.list!.session_labels)).toEqual(newest);
+    expect(Object.keys(peer.list!.session_titles)).toEqual(newest);
+  });
+
   test("an older Inbox's list (no `rules`) says no rules, so nothing here is merged with it or taken out; a newer one's carries them and their stamp", () => {
     const { peer } = link("http://127.0.0.1:9");
     peer.acceptList({ cursor: 1, sections: [] });
