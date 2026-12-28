@@ -29,7 +29,7 @@ export function LostReply({ id, session, name, time, changed }: { id: string; se
   const line = deliveryLine({ name, time, deliveredAt: null, wakes: true, sendingNow: false, connection: undefined, noTurn: true });
   return (
     <>
-      <ReplyDelivery name={name} delivered={line} takingBack={false} sendingNow={busy === true || wait.waiting} sendNow={() => void (session ? sendTagNow(session) : sendNow())} restart={null} restartName={name} />
+      <ReplyDelivery name={name} delivered={line} takingBack={false} sendingNow={busy === true || wait.waiting} sendNow={() => void (session ? sendTagNow(session) : sendNow())} restart={null} restartName={name} messageId={id} />
       {wait.view(error, (text) => <p className="ib-error" role="alert" data-send-now-error="">{text}</p>)}
     </>
   );
