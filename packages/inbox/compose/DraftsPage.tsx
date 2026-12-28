@@ -7,8 +7,10 @@ import { AuthorMark, HostMark, Icon } from '../icons';
 import { DraftLabel, rowUnsent, unsentWords } from '../components/DraftLabel';
 import { Tip } from '../components/Tip';
 import { PhoneSidebarTrigger } from '../shell/sidebar';
-import { draftChip, draftSnippet, hostLabel, subjectPreview } from './model';
+import { NO_DRAFTS_WORDS, draftChip, draftSnippet, hostLabel, subjectPreview } from './model';
 import { countUsage } from '../usageApi';
+
+export { DraftThreadRows } from '../components/DraftThreadRows';
 
 /**
  * A compose draft the person deleted (a row's delete here, or compose's Delete draft; both land in the window's
@@ -104,7 +106,7 @@ export function DraftsPage({
           {list.length > 0 && <h2 className="ib-drafts-h">Messages</h2>}
         </>
       )}
-      {drafts && list.length === 0 && replies.length === 0 && <p className="ib-drafts-empty">No drafts. Unsent messages and replies are saved here automatically.</p>}
+      {drafts && list.length === 0 && replies.length === 0 && <p className="ib-drafts-empty">{NO_DRAFTS_WORDS}</p>}
       <div className="ib-drafts-list" role="list">
         {list.map((draft) => {
           const written = subjectPreview(draft.body);

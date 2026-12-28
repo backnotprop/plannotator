@@ -254,7 +254,7 @@ import { heldLaunchToast } from './compose/heldLaunch';
 import { ArtifactsWall } from './components/artifactsWallPart'; import { wallRowRoute } from './components/wallRows';
 import { readArtifactPins, sayArtifactMarks, sayArtifactPin } from './artifactPins';
 import { hearAgentFacesEvent, onAgentFaceRefused, readAgentFaces } from './agents/agentFaces';
-import { DraftsPage, draftThrownAway } from './compose/DraftsPage';
+import { DraftsPage, DraftThreadRows, draftThrownAway } from './compose/DraftsPage';
 import { useBoardWrites } from './board/boardWrites';
 import { pullsPageAddress } from './pulls/localRoute';
 import { preloadPages, AccountsPage, BoardPage, PullReview, PullsPage, ScheduledRoute, ReviewsOff, SettingsPage, SheetPage, StackPage } from './windowPages';
@@ -3458,8 +3458,8 @@ function Inbox() {
    */
   const ownProjects = useMemo(() => projects.filter((p) => !p.machine || p.machine === selfMachineId()), [projects]);
   useCombinedHead(route, projects);
-  const { recentEmpty, priorityEmpty, inPriority, listSortShown, latestSections, mainSections, latestGroups, latestRows, pinsOn, pinRows, pinnedIds, listedOpenRow, openThreadRow, listShown, snoozeOn, projectsReadable, projectCounts, latestProjectActivity, filterProject, filterMachine, windowRows, threadAgentContext, filterAgent, projectNames, sidebarMachineCounts, filterList, listFilterPicks, setListFilter, listFilterScoped, filterShown, listFilterRows, listSections, listFilterEmpty, listHeld, listTitle, notice, filterTag, threadTagsHost, sidebarTags, listColours } = useListShown({
-    latest, projects, route, thread, threadRow, rowPatches, pinPatches, looking, shown, leaving, machines, hideAway, openedHere, heldOpen, heldRead, listSort, combining: bulk.combines.waiting,
+  const { inDrafts, draftsLead, recentEmpty, priorityEmpty, inPriority, listSortShown, latestSections, mainSections, latestGroups, latestRows, pinsOn, pinRows, pinnedIds, listedOpenRow, openThreadRow, listShown, snoozeOn, projectsReadable, projectCounts, latestProjectActivity, filterProject, filterMachine, windowRows, threadAgentContext, filterAgent, projectNames, sidebarMachineCounts, filterList, listFilterPicks, setListFilter, listFilterScoped, filterShown, listFilterRows, listSections, listFilterEmpty, listHeld, listTitle, notice, filterTag, threadTagsHost, sidebarTags, listColours } = useListShown({
+    latest, projects, route, thread, threadRow, rowPatches, pinPatches, looking, shown, leaving, machines, hideAway, openedHere, heldOpen, heldRead, listSort, combining: bulk.combines.waiting, draftsGiven: { on: settings?.draft_threads?.on === true, drafts, replies: replyDrafts },
     tags: {
       listTags,
       across,
@@ -3743,7 +3743,7 @@ function Inbox() {
     holds: () => true,
   });
   const [listView, setListView] = useListView();
-  const listFilterSource = { rows: listFilterRows, scoped: listFilterScoped, names: projectNames, filter: listFilterPicks, onChange: setListFilter, inPriority, place: [route.project, route.machine, route.agent, route.tag].join('\n') };
+  const listFilterSource = { rows: listFilterRows, scoped: listFilterScoped, names: projectNames, filter: listFilterPicks, onChange: setListFilter, inPriority, inDrafts, place: [route.project, route.machine, route.agent, route.tag].join('\n') };
   // The 15 s dialogs' moment (reveal.ts `soonMayClaim`): no leave and no stillness, only Code review's guards (the page
   // clear, nothing typed or open, no toast, settled).
   const soonClear = listIntroClear && updateDialog === null && !restarting;
@@ -5158,7 +5158,7 @@ function Inbox() {
           titleNote={filterTag && listSections ? tagListSummary(listSections.flatMap((section) => section.threads)) : null}
           path={filterProject ? tildePath(filterProject.root, settings?.home) : null}
           sections={listSections ?? filterShown(listShown ?? shown)}
-          listFilter={listFilterSource}
+          listFilter={listFilterSource} lead={<DraftThreadRows lead={draftsLead} phone={phone} onOpen={(draft, opener) => openCompose({ draft }, opener)} />}
           sort={listSortShown}
           filtered={filterProject !== null}
           projectNames={projectNames}

@@ -675,7 +675,7 @@ function CapabilitiesSection({
                   <span className="ib-l" id="ib-draft-threads-label">
                     New threads as drafts
                   </span>
-                  <span className="ib-desc">New message opens beside the list as a draft, and the list gets a Drafts view. On a phone it stays as it is.</span>
+                  <span className="ib-desc">New message opens beside the list as a draft, and the list gets a Drafts view. On a phone, New message stays as it is.</span>
                 </span>
                 <span className="ib-ctl">
                   <Switch on={draftThreads.on} labelledBy="ib-draft-threads-label" onClick={() => onToggleDraftThreads(!draftThreads.on)} />

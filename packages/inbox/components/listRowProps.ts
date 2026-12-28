@@ -3,10 +3,15 @@
  * objects, so a row is compared by its content, and every other prop by identity (the callbacks keep one for the
  * list's life). A prop the comparison leaves out never redraws the row: each one a row draws from is listed here.
  */
-import type { MouseEvent as ReactMouseEvent } from 'react';
+import type { MouseEvent as ReactMouseEvent, ReactNode } from 'react';
 import type { InboxListGroupId, InboxListRow } from '@plannotator/core/inbox-types';
 import { samePriorityInfo, type PriorityInfo } from '../priorityView/model';
 import { sameTint, type RowTintFields } from '../parts/RowTint';
+
+/** What InboxList draws at the head of its rows, as part of the list's order: the Drafts view's (DraftThreadRows.tsx). */
+export interface ListLeadProps {
+  lead?: ReactNode;
+}
 
 export interface ListRowProps extends RowTintFields {
   /** The Priority view's (priorityView/): the row draws as one of its rows. */

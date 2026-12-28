@@ -14,7 +14,7 @@ import type { InboxListRow, InboxListSection, InboxThread } from '@plannotator/c
 import { patchedRow, withCombining, withPinPatches } from '../rowActions';
 import { filterMachineRows, machineCounts, machineProjectNames } from '../machines';
 import { appliedFilter, filterListSections, localDay, pickCount, useListFilterAt } from '../listFilter';
-import { filterSections, foldedBand, heldNotice, listGroups, lookedRow, markHeldRowLooked, waitingCount, type OpenThread } from '../held';
+import { filterSections, heldNotice, listGroups, lookedRow, markHeldRowLooked, noRows, waitingCount, type OpenThread } from '../held';
 import { useAgentListFilter } from '../agentsList';
 import { filterAgentRows } from '../agents/model';
 import { filterTagRows } from '../threadTags';
@@ -26,6 +26,7 @@ import { broughtSections, curatedShown } from '../super/quietList';
 import { useRecentActivity } from '../listFilterRecent';
 import { leaveRecentView, recentViewSections, recentViewShown, useRecentView, useRecentViewLeaves } from '../listRecentView';
 import { leaveSentView, sentViewShown, useLastSent, useSentView, useSentViewLeaves } from '../listSentView';
+import { draftsViewShown, leaveDraftsView, useDraftsView, type DraftsViewInput } from './useDraftsView';
 import { useInPriority, usePriorityView } from '../priorityView/usePriorityView';
 import { inOverlay, isComposingKey, isEditableTarget, keyTarget, modalOpen } from '../shortcuts/guards';
 import { STRANGERS_MARKUP } from '../selectionToolbar';
@@ -43,7 +44,7 @@ import type { RowWrites } from '../data/actions/rows';
 import type { ListModel, ProjectFolder } from '../api';
 import type { MachinesModel } from '../machines';
 
-export interface ListViewInputs {
+export interface ListViewInputs extends DraftsViewInput {
   latest: ListModel | null;
   projects: ProjectFolder[];
   route: Route;
@@ -67,7 +68,7 @@ export interface ListViewInputs {
   tags: Omit<Parameters<typeof useThreadTagsHost>[0], 'routeTag' | 'machines' | 'windowRows' | 'openRow' | 'latestSections' | 'tagColours' | 'projects'>;
 }
 
-export function useListShown({ latest, projects, route, thread, threadRow, rowPatches, pinPatches, looking, shown, leaving, machines, hideAway, openedHere, heldOpen, heldRead, listSort, tags, combining }: ListViewInputs) {
+export function useListShown({ latest, projects, route, thread, threadRow, rowPatches, pinPatches, looking, shown, leaving, machines, hideAway, openedHere, heldOpen, heldRead, listSort, tags, combining, draftsGiven }: ListViewInputs) {
   // What this window tells the server for Recent activity: the person's opens and films (recentActs.ts).
   useRecentActs();
   // The anonymous usage totals (windowUsage.ts): a person used the window today, and which view the list is in.
@@ -227,11 +228,8 @@ export function useListShown({ latest, projects, route, thread, threadRow, rowPa
           elsewhere: lines?.elsewhere ?? null,
         }
       : null;
-  return { recentEmpty, priorityEmpty, inPriority, listSortShown, latestSections, mainSections, latestGroups, latestRows, pinsOn, pinRows, pinnedIds, listedOpenRow, openThreadRow, listShown, snoozeOn, projectsReadable, projectCounts, latestProjectActivity, filterProject, filterMachine, windowRows, threadAgentContext, filterAgent, projectNames, sidebarMachineCounts, filterList, listFilterPicks, setListFilter, listFilterScoped, filterShown, listFilterRows, listSections, listFilterEmpty, listHeld, listTitle, notice, tagsOfRow, filterTag, threadTagsHost, sidebarTags, listColours };
+  return useDraftsView({ recentEmpty, priorityEmpty, inPriority, listSortShown, latestSections, mainSections, latestGroups, latestRows, pinsOn, pinRows, pinnedIds, listedOpenRow, openThreadRow, listShown, snoozeOn, projectsReadable, projectCounts, latestProjectActivity, filterProject, filterMachine, windowRows, threadAgentContext, filterAgent, projectNames, sidebarMachineCounts, filterList, listFilterPicks, setListFilter, listFilterScoped, filterShown, listFilterRows, listSections, listFilterEmpty, listHeld, listTitle, notice, tagsOfRow, filterTag, threadTagsHost, sidebarTags, listColours }, draftsGiven, { place: viewPlace, project: listProject, elsewhere: !!filterMachine || !!filterAgent || !!shownTagId, cut: filterList, picked: filterShown });
 }
-
-/** No row outside the folded Snoozed and Done bands. */
-const noRows = (sections: readonly InboxListSection[]) => sections.every((section) => foldedBand(section.id) || section.threads.length === 0);
 
 /**
  * The list on screen, for its views (listViewSwitch.ts): the sidebar's project, machine, agent and tag, as
@@ -282,7 +280,7 @@ export function escapeOwnedElsewhere(from: Element | null): boolean {
  * drop goes to the same thread's row where they draw it, else to the filter button.
  */
 export function leaveRecentViewOnEscape(event: KeyboardEvent, route: Route): void {
-  if (event.key !== 'Escape' || !(recentViewShown() || sentViewShown()) || listPlaceOf(route) === null || route.thread || route.file) return;
+  if (event.key !== 'Escape' || !(recentViewShown() || sentViewShown() || draftsViewShown()) || listPlaceOf(route) === null || route.thread || route.file) return;
   if (event.defaultPrevented || event.repeat || isComposingKey(event)) return;
   const from = keyTarget(event);
   if (escapeOwnedElsewhere(from)) return;
@@ -290,7 +288,7 @@ export function leaveRecentViewOnEscape(event: KeyboardEvent, route: Route): voi
   const column = from?.closest('.ib-listcol') ?? null;
   const row = from?.closest('[data-thread-id]')?.getAttribute('data-thread-id') ?? null;
   // Drawn now, so focus can follow before the frame paints.
-  flushSync(() => (leaveRecentView(), leaveSentView()));
+  flushSync(() => (leaveRecentView(), leaveSentView(), leaveDraftsView()));
   if (!column || (from?.isConnected && document.activeElement === from)) return;
   if (row) bringRow(column.querySelector('.ib-lbody')!, row);
   // The list draws some rows twice (the wide and the three-line row), one hidden: the one on screen.

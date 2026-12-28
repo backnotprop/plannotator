@@ -40,6 +40,9 @@ export function foldedBand(id: string): id is typeof INBOX_SNOOZED_BAND.id | typ
   return id === INBOX_SNOOZED_BAND.id || id === INBOX_SHIPPING_BAND.id || id === INBOX_DONE_BAND.id;
 }
 
+/** No row outside the folded Snoozed and Done bands. */
+export const noRows = (sections: readonly InboxListSection[]): boolean => sections.every((section) => foldedBand(section.id) || section.threads.length === 0);
+
 /** A group's own order: the Snoozed band by return time, the Done band by when each ended, every other newest first. */
 function orderOf(id: string): (left: InboxListRow, right: InboxListRow) => number {
   return id === INBOX_SNOOZED_BAND.id ? soonestBack : id === INBOX_DONE_BAND.id ? inboxDoneOrder : newestFirst;
