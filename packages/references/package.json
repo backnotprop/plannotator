@@ -22,6 +22,6 @@
     "@plannotator/core": "workspace:*"
   },
   "devDependencies": {
-    "typescript": "~5.8.2"
+    "typescript": "~7.1.2"
   }
 }

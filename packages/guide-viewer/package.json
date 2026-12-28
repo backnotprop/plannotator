@@ -24,17 +24,17 @@
   "files": ["**/*.ts", "**/*.tsx", "!**/*.test.ts", "!**/*.test.tsx"],
   "dependencies": {
     "@plannotator/core": "workspace:*",
-    "lucide-react": "^1.59.0"
+    "lucide-react": "^1.94.0"
   },
   "peerDependencies": {
     "react": "^19.2.8",
     "react-dom": "^19.2.8"
   },
   "devDependencies": {
-    "@types/react": "^19.3.0",
+    "@types/react": "^19.3.4",
     "@types/react-dom": "^19.3.0",
     "react": "^19.3.1",
     "react-dom": "^19.3.1",
-    "typescript": "~5.8.2"
+    "typescript": "~7.1.2"
   }
 }
