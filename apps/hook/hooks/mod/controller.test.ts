@@ -745,6 +745,46 @@ describe('commands', () => {
       expect(host.submits[0]).toMatch(/while you were working[^]+fix it$/)
     })
 
+    test('feedback comes again, once, at the next turn end when the end of the turn it joined was never reported', async () => {
+      const { host, mod } = await working()
+      decide(host, launches(host)[0]!, FEEDBACK)
+      await host.tick()
+      host.submit = async (text) => void host.submits.push(text)
+      for (const turn of ['turn-2', 'turn-3']) {
+        await mod.onTurnStart(turn, 'And this.')
+        mod.onTurnComplete(turn, 'Done.', false)
+        await host.tick()
+      }
+      expect(host.submits).toHaveLength(1)
+      expect(host.submits[0]).toMatch(/fix it$/)
+    })
+
+    test('the status of a review posted to GitHub waits for the end and goes in once', async () => {
+      const { host, mod, joined, end } = await working()
+      await mod.runTool({ action: 'review', target: 'https://github.com/o/r/pull/7', gate: true })
+      decide(host, launches(host).at(-1)!, { surface: 'review', decision: 'annotated', noop: true, platform: true, message: 'Pull request approved on GitHub: https://github.com/o/r/pull/7' })
+      await host.tick()
+      expect(joined).toEqual([])
+      await end()
+      expect(host.submits).toHaveLength(1)
+    })
+
+    test("requested plan changes do not come again once a newer version of that plan is open; another plan's opening does not hold them back", async () => {
+      for (const [next, times] of [['# The plan\n\n1. Better.\n', 0], ['# Another plan\n\n1. Else.\n', 1]] as const) {
+        const { host, mod, joined, end } = await working()
+        await mod.onPlanCall({ tool_use_id: 't1', plan: '# The plan\n\n1. Do it.\n' })
+        const first = launches(host).at(-1)!
+        decide(host, first, { surface: 'plan', decision: 'denied', message: 'YOUR PLAN WAS NOT APPROVED.', noop: false })
+        await host.tick()
+        expect(joined).toHaveLength(1)
+        await mod.onPlanCall({ tool_use_id: 't2', plan: next })
+        await host.tick()
+        await end()
+        expect(host.submits).toHaveLength(times)
+        expect(host.files.has(`${launchDirOf(first)}/settled/delivered`)).toBe(true)
+      }
+    })
+
     test("it stays out of a turn another plugin started, and waits on an engine that can't take it and for a model not seen to act on it", async () => {
       const other = await working('plugin')
       const old = await working()

@@ -395,10 +395,12 @@ export class PlannotatorMod {
   private timer: { cancel: () => void } | null = null
   private delivering: Promise<void> = Promise.resolve()
   private deliveringAtOnce: Promise<void> = Promise.resolve()
-  /** Feedback that joined a turn still running: it comes again when that turn ends. */
   /** The words the running main turn started with. */
   private turnWords = ''
-  private joined: { turn: string; review: string; text: string; cameAgain: (taken: boolean) => void }[] = []
+  /** Feedback that joined a turn, until it came again at a turn's end (`plan`: the plan's title it was about). */
+  private joined: { turn: string; review: string; text: string; plan?: string; cameAgain: () => void }[] = []
+  /** Titles of the plan versions this instance opened: a newer version of the same plan took its feedback in. */
+  private planTitles = new Map<number, string>()
   /** Decisions Claude Code dropped (`PromptDropped`), waiting for the next prompt, turn start or dispose to try again. */
   private inputWaiters: (() => void)[] = []
   private sequence = 0
@@ -1564,8 +1566,19 @@ export class PlannotatorMod {
       this.host.log(await this.startupFailure(started))
       return { pass: true }
     }
+    this.planOpened(version, plan)
     this.host.toast(planWaitingStatus(version))
     return { deny: waitingDenyText(version, started.url) }
+  }
+
+  /** A plan's new version is up: feedback on an earlier one was taken in, so it does not come again. */
+  private planOpened(version: number, plan: string): void {
+    const title = /^# +(.+)$/m.exec(plan)?.[1]?.trim()
+    if (!title) return
+    this.planTitles.set(version, title)
+    const takenIn = this.joined.filter((one) => one.plan === title)
+    this.joined = this.joined.filter((one) => one.plan !== title)
+    for (const one of takenIn) one.cameAgain()
   }
 
   /**
@@ -1599,6 +1612,7 @@ export class PlannotatorMod {
             if (ack.unchanged) return { deny: unchangedDenyText(open.version) }
             const version = this.planVersion + 1
             this.planVersion = version
+            this.planOpened(version, plan)
             open.version = version
             open.subject = subjectFor('plan', '', version)
             open.baseSubject = open.subject
@@ -1939,10 +1953,11 @@ export class PlannotatorMod {
     })
     // One by one, in the order they arrived; feedback never queues behind an approval that waits for idle.
     let delivered = true
-    let again: Promise<boolean> | null = null
+    let again: Promise<void> | null = null
     const review = `${launch.subject} (${sessionIdOf(launch)})`
+    const plan = launch.kind === 'plan' && launch.version !== undefined ? this.planTitles.get(launch.version) : undefined
     const atOnce = goesInAtOnce(record)
-      ? { review, joined: (turn: string) => void (again = new Promise((cameAgain) => this.joined.push({ turn, review, text: delivery.text, cameAgain }))) }
+      ? { review, joined: (turn: string) => void (again = new Promise((cameAgain) => this.joined.push({ turn, review, text: delivery.text, plan, cameAgain }))) }
       : undefined
     const deliver = async (): Promise<void> => {
       if (delivery.action === 'log') {
@@ -1960,7 +1975,7 @@ export class PlannotatorMod {
     // idle: a long turn means a long wait, which this process may not survive (quit, crash).
     await this[queue]
     // Feedback that joined a turn is delivered once it came again: a quit before that still says where it is saved.
-    if (again) delivered = await again
+    if (again) await again
     // Ended while a dropped decision waited for input: the claim stays undelivered, and a restore reports it.
     if (!delivered) return
     await this.markDelivered(launch.dir)
@@ -2015,12 +2030,24 @@ export class PlannotatorMod {
     return takesFeedbackMidTurn((await this.session.model?.().catch(() => null)) ?? null)
   }
 
-  /** The turn feedback joined ended: it comes again, whole, for whatever Claude left of it. */
-  private sendJoinedAgain(turnId: string): void {
-    const joined = this.joined.filter((one) => one.turn === turnId)
-    this.joined = this.joined.filter((one) => one.turn !== turnId)
-    if (joined.length === 0 || this.disposed) return
-    this.delivering = this.delivering.then(() => this.submitDecision('feedback', feedbackAgainText(joined))).then((taken) => joined.forEach((one) => one.cameAgain(taken)), () => undefined)
+  /**
+   * A turn ended: what joined it, or an earlier turn whose end never came, comes again, whole and once, for whatever
+   * Claude left of it. Dropped (the person pressed Esc), it waits for the next turn's end.
+   */
+  private sendJoinedAgain(): void {
+    if (this.joined.length === 0) return
+    this.delivering = this.delivering.then(async () => {
+      const due = this.joined.filter((one) => one.turn !== this.turns.runningTurn)
+      if (due.length === 0 || this.disposed) return
+      this.joined = this.joined.filter((one) => !due.includes(one))
+      try {
+        await this.host.submit(feedbackAgainText(due))
+      } catch (error) {
+        if (error instanceof PromptDropped) return void this.joined.push(...due)
+        this.host.log(`Could not send the feedback to Claude again (${error instanceof Error ? error.message : String(error)}).`)
+      }
+      for (const one of due) one.cameAgain()
+    })
   }
 
   /** Input moved (a prompt entered, a turn started) or the instance ended: dropped decisions try again. */
@@ -2176,7 +2203,7 @@ export class PlannotatorMod {
     const byPerson = aborted && !this.turns.abortedByMod(turnId)
     this.turns.onTurnComplete(turnId, answer, aborted)
     this.prompts.ended()
-    this.sendJoinedAgain(turnId)
+    this.sendJoinedAgain()
     this.inbox?.onMainTurnComplete(turnId)
     if (!aborted) this.inbox?.turnWords(answer)
     this.pushBridgeStatus()

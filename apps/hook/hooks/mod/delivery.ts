@@ -94,8 +94,12 @@ export function outcomeOf(record: HostResultRecord): string {
   }
 }
 
-/** Feedback joins Claude's running turn; an approval corrects nothing, so it waits for the turn's end. */
+/**
+ * Feedback joins Claude's running turn; an approval corrects nothing, so it waits for the turn's end, and so does the
+ * status line of a review posted to GitHub or GitLab: it only says where the review went.
+ */
 export function goesInAtOnce(record: HostResultRecord): boolean {
+  if (record.platform === true && isPlatformStatusLine(record.message)) return false
   return record.decision === 'annotated' || record.decision === 'denied' || record.decision === 'answered'
 }
 
@@ -109,9 +113,13 @@ export function takesFeedbackMidTurn(model: string | null): boolean {
   return TAKES_FEEDBACK_MID_TURN.test(model ?? '')
 }
 
-/** Feedback as it joins a running turn: says whose it is, as Claude Code's own frame there names only the plugin. */
+/**
+ * Feedback as it joins a running turn. It says whose it is, as Claude Code's own frame there names only the plugin.
+ * What to do is the feedback's to say, here and in `feedbackAgainText`: a code review asks Claude to discuss its
+ * findings before it changes any code (`DEFAULT_REVIEW_DENIED_SUFFIX`, packages/shared/prompts.ts).
+ */
 export function feedbackMidTurnText(review: string, text: string): string {
-  return `Plannotator: the user has just reviewed ${review} in their browser and sent you the feedback below. Work it in as you go on.\n\n${text}`
+  return `Plannotator: the user has just reviewed ${review} in their browser and sent you the feedback below while you were working. Handle it as it asks.\n\n${text}`
 }
 
 /**
@@ -120,7 +128,7 @@ export function feedbackMidTurnText(review: string, text: string): string {
  */
 export function feedbackAgainText(joined: readonly { review: string; text: string }[]): string {
   const reviews = joined.map((one) => one.review).join(' and ')
-  return `Plannotator: the user sent you the feedback below on ${reviews} while you were working. Do now whatever of it is not done yet. If all of it is done, say so in one short line and change nothing.\n\n${joined.map((one) => one.text).join('\n\n')}`
+  return `Plannotator: the user sent you the feedback below on ${reviews} while you were working. If you already handled it as it asks, say so in one short line. If not, handle it now, as it asks.\n\n${joined.map((one) => one.text).join('\n\n')}`
 }
 
 export type Delivery =
