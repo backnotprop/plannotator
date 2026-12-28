@@ -4,6 +4,7 @@
  */
 import { describe, expect, test } from "bun:test";
 import type { InboxLater } from "@plannotator/core/inbox-later";
+import { inboxThreadMentionWords } from "@plannotator/core/inbox-thread-mention";
 import { inboxLaterFacts, inboxLaterListRows } from "./inbox-later-rows";
 
 const at = "2026-12-17T21:00:00.000Z";
@@ -32,6 +33,12 @@ describe("Send later's New message rows", () => {
     // A running agent's: that session's project.
     const [toSession] = inboxLaterListRows([record({ request: { to: { host: "codex", session: "ses-1" }, body: "Rename the flag." } })], deps, new Date(at));
     expect(toSession).toMatchObject({ project: { name: "fern-api" }, author: { host: "codex", session: "ses-1" } });
+  });
+
+  test("one that only mentions a thread is titled by that thread's title, not by the agent's reference", () => {
+    const body = inboxThreadMentionWords("Retry worker ", [{ thread_id: "msg_01ARZ3NDEKTSV4RRFFQ69G5FAV", title: "Retry worker", label: "Retry worker", at: 0 }]);
+    const [row] = inboxLaterListRows([record({ request: { to: { host: "codex", session: "ses-1" }, body } })], deps, new Date(at));
+    expect(row!.subject).toBe("Retry worker");
   });
 
   test("a sent one and a reply make no row; a failed one stays, with its reason", () => {

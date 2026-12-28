@@ -20,6 +20,7 @@ import type { InboxListRow, InboxMessage, InboxQuestion } from './inbox-types';
 import { inboxPermissionCommandPreview, isInboxPermissionSession, INBOX_PERMISSION_ALLOW_ONCE, INBOX_PERMISSION_DENY, INBOX_PERMISSION_TERMINAL } from './inbox-permission';
 import { skillReactionText } from './inbox-skill-reaction';
 import { artifactActionsPreview } from './artifact-action';
+import { withoutInboxThreadMentions } from './inbox-thread-mention';
 import { personThreadSubjectWords } from './inbox-thread-subject';
 import { inboxPlanDidWords, parseInboxPlanBlock } from './inbox-plan-block';
 
@@ -32,8 +33,9 @@ export const INBOX_ROW_SUBJECT_LINE_MAX = 120;
 /** The line a person's thread took its shortened subject from (`derivePersonThreadSubject`); nothing for a whole subject, or one that is not that line's start. */
 export function inboxRowSubjectLine(body: string, subject: string | null): Pick<InboxListRow, 'subject_line'> {
   if (!subject?.endsWith('…')) return {};
-  // The start of a long body is plenty: a line further down than this keeps the short subject.
-  const words = personThreadSubjectWords(body.slice(0, 8192));
+  // The start of a long body is plenty: a line further down than this keeps the short subject. The threads it mentions
+  // read as their titles, as in the subject; their list stands at the body's end, so before the cut.
+  const words = personThreadSubjectWords(withoutInboxThreadMentions(body).slice(0, 8192));
   if (!words?.startsWith(subject.slice(0, -1))) return {};
   // No full stop at its end, as a subject has none.
   const line = cutAtWord(words.replace(/(?<!\.)\.$/, ''), INBOX_ROW_SUBJECT_LINE_MAX);
