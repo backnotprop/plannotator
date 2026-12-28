@@ -59,11 +59,11 @@ export interface BesideNotice {
 }
 
 /** The toast for panes that stepped aside: their subjects, and Undo, which closes the new pane so they come back. */
-export function steppedAsideToast(threads: readonly string[], rowOf: BesideNotice['rowOf'], undo: () => void): Omit<InboxToastModel, 'id'> {
+export function steppedAsideToast(threads: readonly string[], rowOf: BesideNotice['rowOf'], undo: () => unknown): Omit<InboxToastModel, 'id'> {
   const names = threads.map((thread) => rowOf(thread)?.subject || 'A thread');
   const lead = names.length === 1 ? 'No room for another pane' : 'No room for more panes';
-  const detail = names.length === 1 ? `“${names[0]}” stepped aside` : `${names.length} panes stepped aside`;
-  return { icon: 'check', lead, detail, speech: `${lead}: ${detail}.`, onUndo: undo };
+  const words = names.length === 1 ? { name: names[0], detail: 'stepped aside' } : { detail: `${names.length} panes stepped aside` };
+  return { icon: 'check', lead, ...words, speech: `${lead}: ${words.name ? `“${words.name}” ` : ''}${words.detail}.`, onUndo: undo };
 }
 
 /**
@@ -73,8 +73,8 @@ export function steppedAsideToast(threads: readonly string[], rowOf: BesideNotic
 export function roomShrankToast(threads: readonly string[], rowOf: BesideNotice['rowOf']): Omit<InboxToastModel, 'id'> {
   const names = threads.map((thread) => rowOf(thread)?.subject || 'A thread');
   const lead = 'No room for more panes';
-  const detail = names.length === 1 ? `“${names[0]}” stepped aside` : `${names.length} panes stepped aside`;
-  return { icon: 'check', lead, detail, speech: `${lead}: ${detail}.` };
+  const words = names.length === 1 ? { name: names[0], detail: 'stepped aside' } : { detail: `${names.length} panes stepped aside` };
+  return { icon: 'check', lead, ...words, speech: `${lead}: ${words.name ? `“${words.name}” ` : ''}${words.detail}.` };
 }
 
 /** What a layout places, its sizes left out: its rows and columns, each pane's thread, the active pane. */

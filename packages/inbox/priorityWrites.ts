@@ -5,14 +5,13 @@ import type { InboxToastModel } from './components/Toast';
 interface PriorityHost {
   showError: (cause: unknown) => void;
   showToast: (toast: Omit<InboxToastModel, 'id'>) => void;
-  dismissToast: () => void;
   afterWrite: (written?: readonly string[]) => Promise<unknown>;
   say: (text: string) => void;
   /** Priority's order, sorted whole, while that view shows; any other list keeps its rows' places. */
   sortPriority: () => void;
 }
 
-export function priorityWrites({ showError, showToast, dismissToast, afterWrite, say, sortPriority }: PriorityHost) {
+export function priorityWrites({ showError, showToast, afterWrite, say, sortPriority }: PriorityHost) {
   const write = async (threadId: string, change: boolean | { restore: InboxPriorityBefore }): Promise<InboxPriorityBefore | null> => {
     try {
       const { before } = await inboxApi.priority(threadId, change);
@@ -34,12 +33,9 @@ export function priorityWrites({ showError, showToast, dismissToast, afterWrite,
     showToast({
       icon: 'check',
       lead,
-      detail: `“${subject}”`,
+      name: subject,
       speech: `${lead}: “${subject}”.`,
-      onUndo: () => {
-        dismissToast();
-        void write(threadId, { restore: before }).then((undone) => undone && say(on ? 'Removed from Priority.' : 'Back in Priority.'));
-      },
+      onUndo: () => write(threadId, { restore: before }).then((undone) => (undone ? say(on ? 'Removed from Priority.' : 'Back in Priority.') : false)),
     });
   };
   return { setPriority };

@@ -127,7 +127,7 @@ export function trashable(threadId: string): boolean {
   return linkedMachineFacts(machine)?.marks.includes('artifact-marks') ?? false;
 }
 
-type Say = (toast: { icon: 'check'; lead: string; detail?: string; onUndo?: () => void }) => void;
+type Say = (toast: { icon: 'check'; lead: string; name?: string; onUndo?: () => unknown }) => void;
 let sayToast: Say | null = null;
 type Refused = (cause: unknown, words?: { fallback: string; gone: string }) => void;
 let sayError: Refused | null = null;
@@ -189,7 +189,7 @@ export async function setTrashed(threadId: string, key: string, name: string, tr
       changed();
     }
   }
-  if (ok && trashed) sayToast?.({ icon: 'check', lead: 'Moved to trash', detail: name, onUndo: () => void setTrashed(threadId, key, name, false) });
+  if (ok && trashed) sayToast?.({ icon: 'check', lead: 'Moved to trash', name, onUndo: () => setTrashed(threadId, key, name, false) });
   return ok;
 }
 

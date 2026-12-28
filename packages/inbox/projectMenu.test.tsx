@@ -250,7 +250,7 @@ test.skipIf(!hasDom)('Mark all as read: one batch, the warning toast, and one Un
   // An agent was stopped on one of them: the warning, and no Reply (several threads).
   expect(toast()!.textContent).toContain('Marked 6 threads read');
   // The warning is the whole detail (one line); the project rides only the live region.
-  expect(toast()!.querySelector('.ib-tdetail')?.textContent).toBe('Claude Code was stopped');
+  expect(toast()!.querySelector('[data-toast-detail]')?.textContent).toBe('Claude Code was stopped');
   await until(() => (document.querySelector('[data-inbox-live]')?.textContent ?? '').startsWith(`Marked 6 threads read in ${name}. Claude Code was stopped.`), 'the live region names the project');
   expect(toast()!.querySelector('[data-toast-reply]')).toBeNull();
   const after = await serverSections();

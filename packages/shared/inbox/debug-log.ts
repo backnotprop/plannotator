@@ -181,7 +181,7 @@ export const DEBUG_PLACES: readonly string[] = (
   "ib-side-sec ib-sidescroll ib-side data-question-key ib-att ib-atts ib-art ib-gallery ib-htmlframe ib-run ib-steps ib-earlier ib-react ib-badge " +
   "ib-delivered ib-mh ib-body ib-message ib-newdiv ib-readline ib-mfold ib-fold ib-notice ib-linkband ib-draft-pill ib-rbox ib-field-box ib-pfoot " +
   "ib-phead ib-subj data-co-chat ib-pbody ib-codebody ib-docscroll ib-imgview ib-prreview ib-pr-body ib-prd ib-bcard ib-lane ib-wall ib-activity " +
-  "ib-setrow ib-spage ib-apanel ib-cpanel ib-menu ib-sheet ib-dlg ib-toast ib-skel ib-empty ib-error ib-pane ib-main ib-shell"
+  "ib-setrow ib-spage ib-apanel ib-cpanel ib-menu ib-sheet ib-dlg ib-tell ib-skel ib-empty ib-error ib-pane ib-main ib-shell"
 ).split(" ");
 const PLACES = new Set(DEBUG_PLACES);
 /** What ran a long frame's script, as Chrome's long-animation-frame timing says (`invokerType`). */

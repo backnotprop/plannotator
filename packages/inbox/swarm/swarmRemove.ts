@@ -26,15 +26,16 @@ export async function removeSwarmAgent(host: SwarmRemoveHost, session: string, n
   }
   host.onToast?.({
     icon: 'check',
-    lead: `Removed ${name}`,
-    phoneLead: 'Removed',
+    lead: 'Removed',
+    name,
     speech: `Removed ${name} from this thread. Undo brings it back for a few seconds.`,
     onUndo: () =>
-      void postUndoRemoveAgent(host.threadId, session).then(
+      postUndoRemoveAgent(host.threadId, session).then(
         () => host.changed?.(),
-        (cause: unknown) => {
+        async (cause: unknown) => {
           if (!(cause instanceof InboxHeldError)) warn(host, cause);
-          return host.changed?.();
+          await host.changed?.();
+          return false;
         },
       ),
   });

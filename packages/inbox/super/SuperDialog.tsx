@@ -269,6 +269,6 @@ function SuperRecent({ id }: { id: string }) {
 function deleted(record: SuperRecord, onToast?: Toast): void {
   closeSuperDialog();
   const undo = () =>
-    restoreSuperThread(record.id).catch((cause: unknown) => onToast?.({ icon: 'warn', wrap: true, lead: W.notRestored(record.name, superErrorWords(cause)) }));
-  onToast?.({ icon: 'check', lead: W.deleted, phoneLead: W.deletedPhone, detail: record.name, onUndo: () => (onToast(null), void undo()) });
+    restoreSuperThread(record.id).catch((cause: unknown) => (onToast?.({ icon: 'warn', wrap: true, lead: W.notRestored(record.name, superErrorWords(cause)) }), false));
+  onToast?.({ icon: 'check', lead: W.deleted, phoneLead: W.deletedPhone, name: record.name, onUndo: undo });
 }

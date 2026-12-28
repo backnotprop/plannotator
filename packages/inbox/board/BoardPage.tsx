@@ -1,6 +1,6 @@
 import { useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { useBoardProjectNames } from './useBoardProjectNames';
-import { INBOX_CARD_LIVE_COLUMNS, inboxCardMarkRef, inboxId, type InboxBoardColumn, type InboxCardMark, type InboxCardWire, type InboxListRow, type InboxInitiative } from '@plannotator/core/inbox-types';
+import { INBOX_CARD_LIVE_COLUMNS, inboxCardMarkRef, inboxId, type InboxBoardColumn, type InboxCardMark, type InboxCardWire, type InboxListRow } from '@plannotator/core/inbox-types';
 import { InboxHeldError, inboxApi, type CardsModel, type ComposeSessionsModel, type ProjectFolder } from '../api';
 import { errorToast } from '../toastError';
 import type { MachinesModel } from '../machines';
@@ -31,7 +31,6 @@ import { BoardIntro, useCopyBoardPrompt } from './BoardIntro';
 import { TidyMenu, type TidyController } from '../components/Tidy';
 import { BoardFilter, BoardFilterTokens, initiativeLabel } from './BoardFilter';
 import { InitiativesDialog } from './InitiativesDialog';
-import { restoreInitiatives } from './initiativeUndo';
 import type { TagsAcross } from '../tagsAcross';
 import { OpenedCard } from './OpenedCard';
 import type { MachineView } from '../api';
@@ -52,7 +51,6 @@ import {
   cardsInInitiative,
   cardsInProject,
   initiativeCounts,
-  initiativeDeletedToast,
   liveInitiatives,
   newCardInitiative,
   inDoneLane,
@@ -329,7 +327,7 @@ export function BoardPage(props: BoardPageProps) {
     const toast = fromMenu && props.onToast ? cardMenuToast(card, moved) : null;
     if (toast) {
       // The toast's live region says it, with how to undo it: the Board's own stays quiet.
-      props.onToast!({ icon: 'check', lead: toast.lead, detail: toast.detail, onUndo: () => void undoMove(moved, toast.undo, from) });
+      props.onToast!({ icon: 'check', lead: toast.lead, name: toast.name, onUndo: () => undoMove(moved, toast.undo, from) });
     } else {
       // The person's column name: the one asked for, else the first of the new state (where a move lands it).
       setSaid(moveSaid(card, moved, name ?? columns.layout.columns.find((c) => c.counts_as === moved.column)?.name));
@@ -337,28 +335,14 @@ export function BoardPage(props: BoardPageProps) {
     return moved;
   };
   /**
-   * The Initiatives dialog closed with its Undo still up: the window's toast takes it over, so Done never loses it.
-   * Every restore is tried (`restoreInitiatives`); a failed save offers Undo again, a name taken since only says so.
-   */
-  const undoableInitiatives = (deleted: readonly InboxInitiative[]) => {
-    props.onToast?.({ icon: 'check', ...initiativeDeletedToast(deleted), onUndo: () => void undoInitiatives(deleted) });
-  };
-  const undoInitiatives = async (deleted: readonly InboxInitiative[]) => {
-    props.onToast?.(null);
-    const { left, line } = await (across ? across.restore(deleted) : restoreInitiatives(deleted));
-    if (line) props.onToast?.({ icon: 'warn', wrap: true, lead: line, ...(left.length > 0 ? { onUndo: () => void undoInitiatives(left) } : {}) });
-    props.onChanged();
-  };
-  /**
    * The toast's Undo (or `Z`): the move back through the same route, then focus on the card where it is now.
    * A card moved on since (by an agent, or by the person elsewhere) is left where it is: nothing is sent.
    */
   const undoMove = async (moved: InboxCardWire, change: BoardMove, from?: string) => {
     if (!cardUndoStillApplies(moved, cardsRef.current.find((c) => c.id === moved.id) ?? null)) {
-      props.onToast?.({ icon: 'warn', lead: 'It has moved since', detail: `“${moved.title}”` });
+      props.onToast?.({ icon: 'warn', lead: 'It has moved since', name: moved.title });
       return;
     }
-    props.onToast?.(null);
     // Back in the column it was in (a second column of its state): the move lands it in the first, the place says where it is.
     const lane = from && !isFirstOfState(columns.layout.columns, from) ? columns.layout.columns.find((c) => c.id === from) : undefined;
     const back = await move(moved, change, false, lane?.name);
@@ -369,10 +353,9 @@ export function BoardPage(props: BoardPageProps) {
       requestAnimationFrame(() => pageRef.current?.querySelector<HTMLElement>(`.ib-bcard[data-card-id="${CSS.escape(back.id)}"] [data-card-open]`)?.focus()),
     );
   };
-  /** Edit columns' Undo, closed (the window's toast): the toast goes first, so a second click cannot send the old columns again. */
+  /** Edit columns' Undo once the dialog is closed. */
   const undoColumns = async (undo: ColumnsUndo) => {
-    props.onToast?.(null);
-    if (!(await columns.save(undo.back))) props.onToast?.({ icon: 'warn', lead: 'The columns did not change', detail: '', onUndo: () => void undoColumns(undo) });
+    if (!(await columns.save(undo.back))) props.onToast?.({ icon: 'warn', lead: 'The columns did not change', onUndo: () => undoColumns(undo) });
   };
   /** The card whose right-click menu is open (its muted fill). */
   const [menuId, setMenuId] = useState<string | null>(null);
@@ -844,7 +827,7 @@ export function BoardPage(props: BoardPageProps) {
           phone={phone}
           onClose={() => setManaging(null)}
           onChanged={() => props.onChanged()}
-          onCloseWithUndo={undoableInitiatives}
+          onToast={props.onToast}
           fallbackFocus={() => pageRef.current?.querySelector<HTMLElement>('[data-board-filter-button]') ?? null}
         />
       )}
@@ -854,7 +837,8 @@ export function BoardPage(props: BoardPageProps) {
           phone={phone}
           onSaved={columns.took}
           onClose={() => setEditingColumns(false)}
-          onCloseWithUndo={(undo) => props.onToast?.({ icon: 'check', lead: undo.lead, detail: undo.detail, onUndo: () => void undoColumns(undo) })}
+          onToast={props.onToast}
+          undoClosed={undoColumns}
           fallbackFocus={() => pageRef.current?.querySelector<HTMLElement>('[data-tidy-menu]') ?? null}
         />
       )}

@@ -126,9 +126,9 @@ export function ScheduledPage(props: ScheduledPageProps) {
     const undo = () =>
       scheduledApi.restore(row.id).then(
         (answer) => putScheduled(answer.scheduled),
-        (cause: unknown) => props.onToast?.({ icon: 'warn', wrap: true, lead: `${row.name} could not be brought back. ${errorText(cause, 'Try again.')}` }),
+        (cause: unknown) => (props.onToast?.({ icon: 'warn', wrap: true, lead: `${row.name} could not be brought back. ${errorText(cause, 'Try again.')}` }), false),
       );
-    props.onToast?.({ icon: 'check', lead: 'Routine deleted', phoneLead: 'Deleted', detail: row.name, onUndo: () => void undo() });
+    props.onToast?.({ icon: 'check', lead: 'Routine deleted', phoneLead: 'Deleted', name: row.name, onUndo: undo });
   };
   const acts: RowActs = {
     computer: (row) => routineComputer(snap, row),
