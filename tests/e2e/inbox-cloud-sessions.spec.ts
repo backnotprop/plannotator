@@ -219,6 +219,9 @@ test('the first Claude cloud session: set up in one sheet, started by the Send, 
   const harbor = join(root, 'data', 'agents-home', 'src', 'harbor');
   call('cse_01Started000001', harbor, 'send_message', { reply_to: thread, body: 'The test waits 200 ms for the token, and CI needs up to 900.\n\n:::question\nHow should the test wait?\n\n- [ ] Poll until the token is there\n- [ ] Raise the wait to 2 seconds\n\nRecommended: Poll until the token is there\n:::', idempotency_key: 'a1' });
   await expect(pane.locator('.question-block')).toBeVisible({ timeout: 40_000 });
+  // One session, as for any agent started here, never the pairing beside it.
+  await expect(pane.locator('[data-thread-sessions]')).toHaveCount(0);
+  await expect(pane).not.toContainText('New session ·');
   await shot(page, 'light-5-thread');
   const box = pane.locator('.ib-pfoot').getByRole('textbox').first();
   if (!(await box.isVisible())) await pane.locator('[data-reply-button]').first().click();

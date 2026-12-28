@@ -8,7 +8,8 @@
 .ib-ccs-steps > li::before { content: counter(ccs); position: absolute; left: 0; top: 1px; width: 18px; color: var(--muted-foreground); font-size: var(--ib-fs-13, 13px); font-variant-numeric: tabular-nums; }
 .ib-ccs-steps > li:first-child::before { top: 6px; }
 .ib-ccs-steps > li[data-claude-cloud-wait] { color: var(--muted-foreground); }
-.ib-ccs-steps .ib-cl-box { margin-top: 8px; }
+.ib-ccs-steps > li:has(> p) > .ib-cl-box { margin-top: 8px; }
+.ib-ccs-steps > li:has(> .ib-cl-box:first-child)::before { top: 12px; }
 .ib-ccs-page { display: inline-flex; align-items: center; gap: 7px; text-decoration: none; }
 .ib-ccs-page + p { margin-top: 8px; }
 .ib-ccs-steps .ib-cl-block { max-height: 92px; }
