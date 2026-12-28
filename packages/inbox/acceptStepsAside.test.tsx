@@ -68,7 +68,7 @@ function Card() {
           return next;
         });
       }}
-      footerFor={() => (answers.has(KEY) ? (sent ? 'Sent 9:42 AM' : 'Picked 9:41 AM · in your draft') : null)}
+      footerFor={() => (answers.has(KEY) ? (sent ? 'Sent 9:42 AM' : 'Picked 9:41 AM') : null)}
     />
   );
 }
@@ -84,6 +84,8 @@ async function mount() {
   });
 }
 const button = (label: string) => [...host!.querySelectorAll('button')].find((b) => b.textContent === label);
+const standing = () => host!.querySelector('[data-question-status-line]')?.textContent;
+const unfold = async () => click(host!.querySelector('[data-question-fold]')!);
 const accept = () => button('Accept recommended');
 const undo = () => host!.querySelector<HTMLButtonElement>('.ib-qfoot-st button');
 const tick = (label: string) => [...host!.querySelectorAll('label')].find((l) => l.textContent?.includes(label))!.querySelector('span')!;
@@ -103,7 +105,7 @@ test.skipIf(!hasDom)('a tap puts Undo at the end of the status line; Undo puts t
   await mount();
   await click(tick('Load test'));
   // A plain pick: the status line, no Undo.
-  expect(host!.querySelector('.ib-qfoot-st')?.textContent).toBe('Picked 9:41 AM · in your draft');
+  expect(standing()).toBe('Picked9:41 AM');
   expect(undo()).toBeNull();
   await click(accept()!);
   expect(latest!.selected).toEqual(['Canary deploy', 'Rollback drill']);
@@ -128,7 +130,7 @@ test.skipIf(!hasDom)('the Undo goes once the answer changes again, and once the 
   await click(accept()!);
   expect(undo()).not.toBeNull();
   await act(async () => send!());
-  expect(host!.querySelector('.ib-qfoot-st')?.textContent).toBe('Sent 9:42 AM');
+  expect(standing()).toBe('Answered9:42 AM');
   expect(undo()).toBeNull();
 });
 
@@ -171,27 +173,30 @@ async function mountSkip(props: SkipProps = {}) {
   });
 }
 
-test.skipIf(!hasDom)('Skip on a card leaves it usable: focus stays on the button, now Unskip, and Add note is there', async () => {
+test.skipIf(!hasDom)('Skip on a card closes it to its question: focus lands on its arrow, which opens it to Unskip and Add note', async () => {
   await mountSkip();
   await act(async () => button('Skip')!.focus());
   await click(button('Skip')!);
-  expectFocusOn(button('Unskip')!, 'the button pressed');
+  expectFocusOn(host!.querySelector('[data-question-fold]'), 'the arrow');
+  expect(host!.querySelector('[data-question-folded]')).not.toBeNull();
+  await unfold();
+  expect(host!.querySelector('[data-question-folded]')).toBeNull();
   expect(button('Add note')).toBeDefined();
   await click(button('Unskip')!);
   expect(picked.at(-1)).toBeNull();
   expect(button('Skip')).toBeDefined();
 });
 
-test.skipIf(!hasDom)('Skip on a Stopped card goes to its agent at once: the card locks and focus lands on it, not the page', async () => {
+test.skipIf(!hasDom)('Skip on a Stopped card goes to its agent at once: the card locks and focus lands on its arrow, not the page', async () => {
   await mountSkip({ stopped: 'Stopped: waiting on the deploy' });
   await click(button('Skip')!);
   expect(button('Unskip')).toBeUndefined();
-  expectFocusOn(host!.querySelector('[data-question-key]'), 'the skipped card');
+  expectFocusOn(host!.querySelector('[data-question-key] [data-question-fold]'), 'the skipped card');
 });
 
 test.skipIf(!hasDom)('a skip a reply already told the agent of is locked', async () => {
   await mountSkip({ skippedAtFirst: true, toldBy: 'msg_01M7REPLYREPLYREPLYREPLYRE' });
-  expect(host!.querySelector('.ib-qfoot-st')?.textContent).toBe('Skipped · 9:42 AM');
+  expect(standing()).toBe('Skipped9:42 AM');
   expect(button('Unskip')).toBeUndefined();
   expect(button('Add note')).toBeUndefined();
 });

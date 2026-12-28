@@ -651,7 +651,8 @@ import { createInboxDevices, DOOR_PREFIX, MACHINE_PLATFORM, type InboxDoorCaller
 import { inboxRequestSentFrom } from "./inbox-sent-from";
 import { doorHealth } from "./inbox-door-version";
 import { createInboxMachines, type InboxMachines, type MachineFrame, type MachineLinkTimings } from "./inbox-machines";
-import { agentFileDoorAnswer, agentReadDoorAnswer } from "./inbox-far-read";
+import { agentFileDoorAnswer, agentReadDoorAnswer, farWakeBody } from "./inbox-far-read";
+import { AGENT_READ_MARK } from "./inbox-machine-agent-read";
 import { agentSearchDoorAnswer, agentThreadsDoorAnswer } from "./inbox-far-find";
 import { farRemoteOf, within } from "./inbox-machine-agent-find";
 import { archivedAskOf, farRowTags, mergeArchived } from "./inbox-archived-merged";
@@ -725,6 +726,7 @@ import {
   type InboxConnectReport,
   type InboxNoteAgentId,
   type InboxSteps,
+  inboxStepsProgress,
   type InboxStepsWire,
 } from "@plannotator/core/inbox-types";
 import { createInboxSessionLabels, inboxListSessionNames } from "./inbox-session-labels";
@@ -3161,6 +3163,12 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
     for (const lists of stepsOf.values()) {
       if (lists.length > 1) lists.sort((a, b) => b.updated_at.localeCompare(a.updated_at) || a.id.localeCompare(b.id));
     }
+    const withStepsCount = (row: InboxListRow): InboxListRow => {
+      const latest = stepsOf.get(row.thread_id)?.find((list) => list.steps.length > 0);
+      if (!latest) return row;
+      const { done, total } = inboxStepsProgress(latest.steps);
+      return done < total ? { ...row, steps_count: { done, total } } : row;
+    };
     /**
      * Everything a finished row is made from. `base` stands for all the store reads of the thread itself (its messages,
      * questions, Ship it, last send, nudge, return log): the store makes it again when any of them changes. The rest is
@@ -3204,7 +3212,7 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
       const tags = tagsOf(base.thread_id);
       const row = kept.row(base.thread_id, madeFrom(base, words, tags), () => {
         const pinned = pinnedAt.has(base.thread_id) ? { ...base, pinned_at: pinnedAt.get(base.thread_id)! } : base;
-        const waiting = withStepsWaiting(shipIt.row(launchedRow(pinned, words)));
+        const waiting = withStepsCount(withStepsWaiting(shipIt.row(launchedRow(pinned, words))));
         const tagged = withTags(withPriority(withPulls(withSnooze(waiting, byThread, now))), tags);
         return withDone(withGrid(withActed(withHidePulls(tagged))));
       });
@@ -4337,8 +4345,8 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
    * this build does not know is dropped, so a downgrade or a typo never reads as "never saved"), strict on write (a
    * `422`). `inboxRowsRev` counts the saves: every answer and `event: rows` carries it, so a window takes a look only
    * when it is newer than the last it took, whatever order the answers and events arrive in. `inboxRowsDefaults`
-   * says which defaults it was saved under: an old look that is the old defaults (every option off) is read as
-   * today's (core `inboxRowsSaved`).
+   * says which defaults it was saved under: a look that is exactly those, since replaced, is read as today's
+   * (core `inboxRowsSaved`).
    */
   const rowsState = (): { rows: InboxRowsOption[] | null; rev: number } => {
     const config = loadConfig();
@@ -6463,6 +6471,14 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
     const steps = inboxStepsWakeOf(list, Date.now());
     return { ...command, ...context, ...withPulls, ...(steps ? { steps } : {}) };
   };
+  /** The command for a session on a linked computer. One known to be too old for `fetch_file` gets the paths, as before. */
+  const farCommandOf = (reply: InboxMessage, session: string, now: boolean): InboxReplyCommand => {
+    const command = replyCommandWorded(reply, now, session);
+    const machine = store.farSessions(reply.thread_id).get(session)?.machine ?? store.sessionMachine(session);
+    const marks = machines?.peerLinks().find((peer) => peer.id === machine)?.list?.marks;
+    if (command.handed_away || (marks && !marks.includes(AGENT_READ_MARK))) return command;
+    return { ...command, body: farWakeBody(store.dir, reply, command.body, phones?.machineDoor.computerName() ?? thisComputerName()) };
+  };
   /**
    * What the person changed in a thread's PRs since `session` last saw the thread (a read, a delivery to it, its own
    * message, its own PR change), for a wake to the thread's owner only; null when nothing, or another session. An edit
@@ -7750,7 +7766,7 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
     nameOf: (machine) => machines?.nameOf(machine) ?? null,
     holdWrite: (machine, route, body, thread, waitMs) => machines?.holdWrite(machine, route, body, thread, waitMs) ?? null,
     heldWrite: (key) => machines?.heldWrite(key) ?? null, gone: { computer: computerGone, went: (reply, session) => wentThere(reply, session) !== null },
-    commandFor: (reply, session, now) => replyCommandWorded(reply, now, session),
+    commandFor: farCommandOf,
     sendAs: (input) => farSendMessage(mcpContext, input),
     arrived: (message) => coordinatorUnread.arrived(message),
     leaving: (reply) => farTakeBack.leaving(reply),
@@ -7948,7 +7964,7 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
     facts: cloudFacts,
     say: sayOnBoat,
     on: cloudAgentsOn,
-    files: (calls, home) => boatFiles({ key: calls.key, fetch: calls.fetch, dir: store.dir, home }),
+    files: (calls, home) => boatFiles({ key: calls.key, fetch: calls.fetch, dir: store.dir, home, far: (file) => machines.fetchFile(file) }),
     tools: (calls, home, files) => createLaunchBoatTools({ calls, mcp: mcpContext, home, files, admit: admitMcpCall, log: (line) => process.stderr.write(`${line}\n`) }),
     log: (line) => process.stderr.write(`${line}\n`),
   });
@@ -9755,7 +9771,7 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
     held: (key) => machines.heldWrite(key),
     allHeld: () => machines.linkedIds().flatMap((machine) => machines.heldWrites(machine)),
     cancel: (key) => machines.cancelHeld(key),
-    commandFor: (reply, session, now) => replyCommandWorded(reply, now, session),
+    commandFor: farCommandOf,
     movedOff: (reply, session) => farTags.movedOff(reply, session),
   });
   const takeBack = createInboxTakeBack({ store, first: async (message) => (await standIns.beforeTakeBack(message), farTakeBack.before(message)), serverSession, readBody: (req) => readBody(req), json });

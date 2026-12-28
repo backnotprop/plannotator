@@ -9,10 +9,15 @@
  *
  * DOM-gated: runs under DOM_TESTS=1 (happy-dom), from tests/dom-test-list.txt.
  */
-import { afterEach, describe, expect, test } from 'bun:test';
+import { afterEach, beforeEach, describe, expect, test } from 'bun:test';
+import { adoptSavedRows, resetListLookForTests } from './listLook';
 import { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import type { InboxListRow, InboxListSection } from '@plannotator/core/inbox-types';
+
+// The project-first look with a preview, which draws every part these tests read.
+beforeEach(() => adoptSavedRows(['smallNames'], 1));
+afterEach(resetListLookForTests);
 
 const hasDom = typeof document !== 'undefined';
 const { InboxList } = (hasDom ? await import('./components/InboxList') : {}) as typeof import('./components/InboxList');
@@ -103,7 +108,7 @@ function lines(el: HTMLElement, id: string): { l1: string[]; title: string; l3: 
   const from = m1!.querySelector(':scope > .ib-from')!;
   const l1 = [
     ...[...from.children].map((c) => (c.getAttribute('role') === 'img' ? `agents:${c.getAttribute('aria-label')}` : c.textContent ?? '')),
-    ...[...m1!.children].filter((c) => c !== from).map((c) => (c.classList.contains('ib-t') ? 'time' : c.className)),
+    ...[...m1!.children].filter((c) => c !== from).map((c) => (c.classList.contains('ib-t') ? 'time' : c.textContent ?? '')),
   ];
   const named = (c: Element) => (c.classList.contains('ib-qn') ? `?${c.getAttribute('data-open-count')}${c.getAttribute('data-wait-step') === 'open' ? '' : `:${c.getAttribute('data-wait-step')}`}` : c.textContent ?? '');
   return { l1, title: m2!.textContent ?? '', l3: m3!.children.length ? [...m3!.children].map(named) : null };

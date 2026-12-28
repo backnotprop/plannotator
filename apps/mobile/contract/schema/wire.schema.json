@@ -5465,6 +5465,9 @@
             }
           ]
         },
+        "subject_line": {
+          "type": "string"
+        },
         "latest_command": {
           "type": "number"
         },
@@ -5572,6 +5575,22 @@
         "steps_waiting": {
           "type": "boolean",
           "const": true
+        },
+        "steps_count": {
+          "type": "object",
+          "properties": {
+            "done": {
+              "type": "number"
+            },
+            "total": {
+              "type": "integer"
+            }
+          },
+          "required": [
+            "done",
+            "total"
+          ],
+          "additionalProperties": true
         },
         "pulls": {
           "$ref": "#/$defs/InboxThreadPullsSummary"

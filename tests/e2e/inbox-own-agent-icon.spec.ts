@@ -222,6 +222,11 @@ test.afterAll(async () => {
 test('"Your own…" takes a file, a drop and a paste; each shows on its agent everywhere, and no row changes size', async () => {
   const { page } = world;
   await page.emulateMedia({ colorScheme: 'light' });
+  // The agents' tiles are on the rows with the preview, in a list too narrow for one line a row.
+  await page.setViewportSize({ width: 1100, height: 900 });
+  const { serverSession } = (await (await fetch(new URL('/api/inbox/health', world.url))).json()) as { serverSession: string };
+  const look = await fetch(new URL('/api/inbox/settings', world.url), { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ rows: ['smallNames'], serverSession }) });
+  expect(look.ok).toBe(true);
   await page.goto(world.url);
   await expect(page.locator(`[data-thread-id="${world.threads.wide}"]`).first()).toBeVisible();
   // The Agents section open (an agent waiting on you is listed), every agent listed.
@@ -229,6 +234,7 @@ test('"Your own…" takes a file, a drop and a paste; each shows on its agent ev
   await expect.poll(() => page.locator('[data-agent-icon]').count()).toBeGreaterThanOrEqual(AGENTS.length);
   const ids = await agentIds(page);
   const before = await rowBoxes(page);
+  expect(Object.values(before).every((row) => row.tiles.length > 0), 'every row has its tiles').toBe(true);
 
   // The picker with "Your own…", then the panel.
   await sidebarMark(page, ids[0]!).focus();
@@ -519,4 +525,25 @@ test('every size a picture is drawn at, for each test picture (shots only)', asy
   await page.evaluate(() => (location.hash = '#board'));
   for (const a of AGENTS) await shot(page, `size-${a.key}-board16`, page.locator('.ib-bc-who').filter({ has: page.locator('.ib-own') }).nth(AGENTS.length - 1 - AGENTS.indexOf(a)));
   await page.emulateMedia({ reducedMotion: 'no-preference' });
+});
+
+test('a saved look, wide: an uploaded picture is on its agent in the row, a still, in a tile of the same size', async () => {
+  const { page } = world;
+  const { serverSession } = (await (await fetch(new URL('/api/inbox/health', world.url))).json()) as { serverSession: string };
+  const look = await fetch(new URL('/api/inbox/settings', world.url), { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ rows: ['smallNames'], serverSession }) });
+  expect(look.ok).toBe(true);
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await page.goto('about:blank');
+  await page.goto(world.url);
+  await expect(page.locator(`.ib-row[data-thread-id="${world.threads.wide}"]`)).toBeVisible();
+  await expect.poll(() => page.locator('[data-agent-icon]').count()).toBeGreaterThanOrEqual(AGENTS.length);
+  const ids = await agentIds(page);
+  for (const [i, { key }] of AGENTS.entries()) {
+    const mark = sidebarMark(page, ids[i]!).locator('[data-agent-mark]');
+    await expect(mark).toHaveAttribute('data-face', /^own:/);
+    const hash = (await mark.getAttribute('data-face'))!.slice(4);
+    await expect.soft(page.locator(`.ib-row[data-thread-id="${world.threads[key]}"] .ib-atile .ib-own img[src="/api/inbox/agent-icons/${hash}?still=1"]`).first(), key).toBeVisible();
+  }
+  const tiles = await page.locator('.ib-lbody .ib-row .ib-atile').evaluateAll((all) => all.map((t) => `${t.getBoundingClientRect().width.toFixed(2)}x${t.getBoundingClientRect().height.toFixed(2)}`));
+  expect(new Set(tiles).size, `one tile size, a picked icon or not: ${tiles.join(', ')}`).toBe(1);
 });

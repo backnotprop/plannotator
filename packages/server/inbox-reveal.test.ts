@@ -920,7 +920,7 @@ describe("the queue with Snooze", () => {
   test("list options is skipped for someone who already picked a look (the owner, 2026-11-09): never due, never claimed, and the dialogs behind it go", async () => {
     const due = { inboxListIntro: { dueAt: new Date(Date.now() - DAY).toISOString() } };
     // Picked before the dialog became due (a save from Settings → Rows or the ⋮ menu: the list and its save count).
-    const picked = await world({ config: { ...due, inboxRows: ["smallNames"], inboxRowsRev: 3, inboxRowsDefaults: 2 } });
+    const picked = await world({ config: { ...due, inboxRows: ["smallNames"], inboxRowsRev: 3, inboxRowsDefaults: 3 } });
     expect((await picked.settings()).list_intro).toEqual({ due: false });
     expect(await picked.next()).toBe("board");
     expect(((await (await picked.post("/api/inbox/list-intro")).json()) as Json).show).toBe(false);

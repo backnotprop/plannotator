@@ -60,7 +60,7 @@ import { composeInboxAnsweredReopenedBody, composeInboxNotMarkedBody, normalizeI
 import { inboxFileQuestionTwin } from "@plannotator/core/inbox-file-question-twin";
 import { inboxTwinChoicesRefusal } from "@plannotator/core/inbox-choice-twins";
 import type { InboxReviewAnchor, InboxReviewBatch, InboxReviewLive } from "@plannotator/core/review-threads";
-import { inboxRowPreviewParts, inboxRowPreviewWords, inboxSideNotePreview, inboxSideNotesAfter, inboxSideNoteSeq, type InboxSideNote } from "@plannotator/core/inbox-folding";
+import { inboxRowPreviewParts, inboxRowPreviewWords, inboxRowSubjectLine, inboxSideNotePreview, inboxSideNotesAfter, inboxSideNoteSeq, type InboxSideNote } from "@plannotator/core/inbox-folding";
 import { inboxLastSent, isInboxPersonSend, type InboxRowLastSent } from "@plannotator/core/inbox-last-sent";
 import { isCoordinatorPersonWords, type CoordinatorAnsweredBy } from "./coordinator-asks";
 import {
@@ -5051,6 +5051,7 @@ export class InboxStore {
       author: this.pooled(summary.author),
       questions: quietQuestions(summary.questions),
       ...this.latestPreview(root, messages, unseen > 0 ? seenSeq : null),
+      ...(root.started_by_person && !root.thread_name?.trim() ? inboxRowSubjectLine(root.body, summary.subject) : {}),
       unsent: null,
       delivery: null,
       agent_after_archive: agentAfterArchive,

@@ -105,7 +105,8 @@
 .st-offh.st-offh-short { grid-column: 1 / -1; margin: 18px 12px 6px; }
 
 /* The editor. */
-.st-body .st-title { display: block; width: 100%; padding: 0; border: 0; background: none; font: inherit; font-size: var(--ib-fs-20, 20px); font-weight: 650; letter-spacing: -0.01em; color: var(--foreground); outline: none; margin-bottom: 8px; }
+.st-pane > .ib-phead > .ib-phsubj { flex: 0 1 auto; min-width: 0; }
+.st-body .st-title { display: block; text-overflow: ellipsis; width: 100%; padding: 0; border: 0; background: none; font: inherit; font-size: var(--ib-fs-20, 20px); font-weight: 650; letter-spacing: -0.01em; color: var(--foreground); outline: none; margin-bottom: 8px; }
 .st-body .st-title::placeholder { color: var(--muted-foreground); }
 .st-meta { align-items: center; margin: 0 0 4px; }
 .st-meta .ib-sw { margin-right: 2px; }

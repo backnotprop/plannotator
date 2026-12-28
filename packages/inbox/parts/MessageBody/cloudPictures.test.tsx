@@ -88,7 +88,7 @@ test.skipIf(!hasDom)('a cloud agent\'s picture named by a path: no img, no reque
   expect(el.textContent).toContain('The chart');
   expect(el.textContent).toContain('The table');
   // Plain text: no placeholder chip (the test page loads no picture, so only the sent one's shows), and nothing names the path.
-  expect([...el.querySelectorAll('[data-image-unavailable]')].map((chip) => chip.textContent).filter((words) => words !== 'Sent along')).toEqual([]);
+  expect([...el.querySelectorAll('[data-image-unavailable]')].map((chip) => chip.textContent).filter((words) => !words?.startsWith('Sent along'))).toEqual([]);
   expect(el.textContent).not.toContain('/tmp/fern-api');
   expect(el.textContent).not.toContain('blank.png');
 });

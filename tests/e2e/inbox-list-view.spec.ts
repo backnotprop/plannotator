@@ -25,7 +25,6 @@ import { DEMO_MESSAGES, SimAgent, scratchProject } from '../../scripts/inbox-sim
 import { NO_BROWSER } from '../helpers/no-browser';
 import { markTourDecided } from '../helpers/tour-decided';
 import { inboxScratch, rememberInboxOf, removeInboxScratch } from './inbox-scratch';
-import { expectWordsColumnsPlain } from './row-words-plain';
 
 const repo = resolve(__dirname, '../..');
 const binary = resolve(process.env.PLANNOTATOR_E2E_BINARY ?? join(repo, '.local/plannotator'));
@@ -240,7 +239,15 @@ test('the ⋮ menu: View, Simple list or Agents, each heard with its state; Simp
   const { snoozed, ...live } = threads;
   expect(new Set(listed)).toEqual(new Set(Object.values(live)));
   expect(listed).not.toContain(snoozed);
-  await expectWordsColumnsPlain(page, 'in Simple list');
+  // A row's words draw nothing of their own and stay in the title's cell (#5570's panel once made each a card).
+  const words = await page.locator('.ib-lbody .ib-row .ib-w-head > :is([data-wait-words], .ib-lend > *)').evaluateAll((els) =>
+    els.map((el) => {
+      const c = getComputedStyle(el);
+      return [c.backgroundColor, c.borderTopWidth, c.boxShadow, c.paddingLeft, el.getBoundingClientRect().right <= el.closest('.ib-w-head')!.getBoundingClientRect().right + 0.5];
+    }),
+  );
+  expect(words.length).toBeGreaterThan(1);
+  for (const cell of words) expect(cell).toEqual(['rgba(0, 0, 0, 0)', '0px', 'none', '0px', true]);
   // No bands but the folded Snoozed one; the snoozed thread stays in it.
   await expect(page.locator('.ib-listcol .ib-lbody .ib-band')).toHaveCount(1);
   await expect(page.locator('.ib-listcol .ib-lbody [data-section-id="snoozed"] .ib-band')).toHaveAttribute('aria-expanded', 'false');

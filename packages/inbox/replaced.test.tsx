@@ -215,7 +215,7 @@ test.skipIf(!hasDom)('the replaced card: tag, the row naming the new question, t
   const [q1, q2] = thread.messages[0]!.questions!;
   const old = card(el, M1, q1!.key);
   expect(old.getAttribute('data-question-state')).toBe('superseded');
-  expect(old.querySelector('[data-replaced-tag]')?.textContent).toBe('Replaced');
+  expect(old.querySelector('[data-question-status-word]')?.textContent).toBe('Replaced');
   const row = old.querySelector('[data-replaced-row]')!;
   expect(row.textContent).toContain('How many times should the jobs queue retry a Stripe 409?');
   expect(old.querySelector('[data-unsent-pick]')?.textContent).toBe(`Your pick: ${PICK}Not sent`);
@@ -224,11 +224,9 @@ test.skipIf(!hasDom)('the replaced card: tag, the row naming the new question, t
   expect(old.textContent).not.toContain('Skip');
   expect(old.textContent).not.toContain('Add note');
   expect((old.querySelector('[data-old-options]') as HTMLElement).hidden).toBe(true);
-  // Its chevron comes after the words, never left of them.
-  const fold = button(old, 'Show the old options');
-  expect(fold.querySelectorAll('svg').length).toBe(1);
-  expect(fold.lastElementChild?.matches('.ib-fold-chev')).toBe(true);
-  act(() => button(old, 'Show the old options').click());
+  const fold = old.querySelector<HTMLButtonElement>('[data-question-fold]')!;
+  expect(fold.getAttribute('aria-label')).toBe('Show the old options');
+  act(() => fold.click());
   expect((old.querySelector('[data-old-options]') as HTMLElement).hidden).toBe(false);
   // The other question of the message is still an answer card.
   expect(card(el, M1, q2!.key).getAttribute('data-question-state')).toBeNull();
@@ -255,8 +253,8 @@ test.skipIf(!hasDom)('no replacement: "No longer applies", and the row links to 
   const thread = after('withdraw');
   const el = await render(thread);
   const old = card(el, M1, thread.messages[0]!.questions![0]!.key);
-  expect(old.querySelector('[data-replaced-tag]')?.textContent).toBe('No longer applies');
-  expect(old.querySelector('[data-replaced-row]')?.textContent).toContain('Claude Code said at');
+  expect(old.querySelector('[data-question-status-word]')?.textContent).toBe('No longer applies');
+  expect(old.querySelector('[data-replaced-row]')?.textContent).toContain('Read why');
   act(() => button(old, 'Read why↓').click());
   expect(document.activeElement?.getAttribute('data-message-article')).toBe(M2);
 });

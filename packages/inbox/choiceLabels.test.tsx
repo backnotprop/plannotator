@@ -271,5 +271,6 @@ test.skipIf(!hasDom)("a replaced card's unsent pick: the label's words", async (
     messages: [message(M1, AGENT, OLD, 1, [old!]), message(M2, AGENT, 'The promo is off; neither question applies.', 2, [])],
   };
   const el = await render(thread);
+  await act(async () => el.querySelector<HTMLButtonElement>('.ib-q-sup [data-question-fold]')!.click());
   expect(text(el.querySelector('[data-unsent-pick] b'))).toBe('15% off');
 });

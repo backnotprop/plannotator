@@ -4,9 +4,8 @@
  *
  * 1. The question card's footer: Hide note, Skip and Accept recommended were
  *    squeezed until their words broke mid-word ("Acce pt reco mme nded")
- *    while "Picked 8:48 AM · in your draft" kept its room. Now no button
- *    shrinks or breaks a word, and the status takes its own line above the
- *    buttons when the row cannot hold both. And the radios: WebKit's native
+ *    while "Picked 8:48 AM" kept its room. Now no button shrinks or breaks a
+ *    word, and the status stands on top of the card, above the question. And the radios: WebKit's native
  *    dark-scheme radio was a solid black disc, picked or not; picked now
  *    reads clearly different from unpicked, light and dark.
  * 2. Images on a phone: iOS offers no Paste for an image-only clipboard in a
@@ -148,8 +147,12 @@ async function footerProblems(page: Page, minTarget = 44): Promise<string[]> {
   return page.evaluate((minTarget) => {
     const out: string[] = [];
     for (const card of document.querySelectorAll<HTMLElement>('section.ib-pane fieldset[data-question-key]')) {
-      const foot = card.querySelector<HTMLElement>(':scope > div.border-t');
-      if (!foot) continue;
+      const foot = card.querySelector<HTMLElement>(':scope > [data-question-foot]');
+      const status = card.querySelector<HTMLElement>(':scope > [data-question-status-line]');
+      if (!foot || !status) {
+        out.push('a card without its footer or its status');
+        continue;
+      }
       const cardBox = card.getBoundingClientRect();
       for (const button of foot.querySelectorAll<HTMLButtonElement>('button')) {
         const range = document.createRange();
@@ -162,37 +165,27 @@ async function footerProblems(page: Page, minTarget = 44): Promise<string[]> {
         if (box.right > cardBox.right + 1 || box.left < cardBox.left - 1) out.push(`"${name}" sits outside the card`);
         if (box.height < minTarget - 0.5) out.push(`"${name}" is ${box.height}px tall, under ${minTarget}`);
       }
-      const status = foot.querySelector<HTMLElement>('.ib-qfoot-st');
-      if (status) {
-        const s = status.getBoundingClientRect();
-        if (s.right > cardBox.right + 1) out.push(`the status runs past the card (${Math.round(s.right)} > ${Math.round(cardBox.right)})`);
-        // Never between the buttons: on the buttons' line (after them), or wholly above them.
-        const buttons = [...foot.querySelectorAll('button')].map((b) => b.getBoundingClientRect());
-        const top = Math.min(...buttons.map((b) => b.top));
-        const sameLine = buttons.some((b) => s.top < b.bottom && s.bottom > b.top);
-        if (sameLine) {
-          if (buttons.some((b) => b.left > s.left)) out.push('the status sits between the buttons');
-        } else if (s.bottom > top + 1) out.push('the status sits below the buttons');
-      }
+      const s = status.getBoundingClientRect();
+      if (s.right > cardBox.right + 1) out.push(`the status runs past the card (${Math.round(s.right)} > ${Math.round(cardBox.right)})`);
+      if (s.bottom > card.querySelector('[data-question-part="prompt"]')!.getBoundingClientRect().top + 1) out.push('the status sits on the question');
     }
     return out;
   }, minTarget);
 }
 
-/** The radio dot's painted look: what tells picked from unpicked. */
-async function radioLooks(page: Page): Promise<{ checked: string; unchecked: string; checkedDot: string; uncheckedDot: string; uncheckedFill: string }> {
-  return page.evaluate(() => {
-    const card = document.querySelector('section.ib-pane fieldset[data-question-key]')!;
-    const radios = [...card.querySelectorAll<HTMLInputElement>('input[type="radio"]')];
+/** A radio's or checkbox's painted look: what tells picked from unpicked. */
+async function controlLooks(page: Page, type: 'radio' | 'checkbox' = 'radio'): Promise<{ checked: string; unchecked: string; checkedMark: string; uncheckedMark: string; uncheckedFill: string }> {
+  return page.evaluate((type) => {
+    const radios = [...document.querySelectorAll<HTMLInputElement>(`section.ib-pane fieldset[data-question-key] input[type="${type}"]`)];
     const on = radios.find((r) => r.checked)!;
     const off = radios.find((r) => !r.checked)!;
     const look = (el: HTMLInputElement) => {
       const s = getComputedStyle(el);
       return `${s.appearance}|${s.borderTopColor}|${s.backgroundColor}|${s.boxShadow}`;
     };
-    const dot = (el: HTMLInputElement) => getComputedStyle(el, '::before').transform;
-    return { checked: look(on), unchecked: look(off), checkedDot: dot(on), uncheckedDot: dot(off), uncheckedFill: getComputedStyle(off).backgroundColor };
-  });
+    const mark = (el: HTMLInputElement) => getComputedStyle(el, '::after').content;
+    return { checked: look(on), unchecked: look(off), checkedMark: mark(on), uncheckedMark: mark(off), uncheckedFill: getComputedStyle(off).backgroundColor };
+  }, type);
 }
 
 const PHONES = [
@@ -227,7 +220,7 @@ for (const phone of PHONES) {
       await browser?.close();
     });
 
-    test('the question card footer: whole words in every button, the status above them, 44 px targets', async () => {
+    test('the question card footer: whole words in every button, the status on top, 44 px targets', async () => {
       await page.goto(`${world.url}#thread=${threadId}`);
       const pane = page.locator('section.ib-pane');
       const cards = pane.locator('fieldset[data-question-key]');
@@ -236,7 +229,9 @@ for (const phone of PHONES) {
       const first = cards.nth(0);
       await first.getByRole('button', { name: 'Add note' }).click();
       await first.locator('textarea').last().fill('For backlog items I’d like a way to tell the agent to start.');
-      await expect(first.locator('.ib-qfoot-st')).toContainText('in your draft');
+      // A note alone is saved in the draft and leaves the question open, with no time of its own.
+      await expect(pane.locator('.ib-pfoot').getByRole('button', { name: /Edit draft$/ }).first()).toBeVisible();
+      await expect(first.locator('[data-question-status-line]')).toHaveText('Open');
       // The second card (pick any): one recommended box ticked plus a note; Accept stays offered.
       const second = cards.nth(1);
       await second.locator('label[data-question-option]').first().click();
@@ -244,7 +239,7 @@ for (const phone of PHONES) {
       // Add note focuses the note a frame later; on a slow frame that focus landed after the blur below.
       await expect(second.locator('textarea').last()).toBeFocused();
       await second.locator('textarea').last().fill('Shipped too, after a week.');
-      await expect(second.locator('.ib-qfoot-st')).toContainText('in your draft');
+      await expect(second.locator('[data-question-status-time]')).toHaveText(/^\d{1,2}:\d{2} [AP]M/);
       // Accept recommended steps aside while a note has focus, and is back once the note is left.
       await expect(second.getByRole('button', { name: 'Accept recommended' })).toBeHidden();
       await second.locator('textarea').last().blur();
@@ -276,14 +271,14 @@ for (const phone of PHONES) {
       await shot(page, `${phone.tag}-radios`);
       for (const scheme of ['light', 'dark'] as const) {
         await page.emulateMedia({ colorScheme: scheme });
-        const looks = await radioLooks(page);
+        const looks = await controlLooks(page);
         // On a touch screen, drawn by the page, not the platform: the same in WebKit and Chromium.
         check(await page.evaluate(() => matchMedia('(pointer: coarse)').matches)).toBe(true);
         check(looks.unchecked.startsWith('none|')).toBe(true);
         check(looks.checked).not.toBe(looks.unchecked);
-        // The picked radio carries the dot (its ::before at full size); the unpicked one is a hollow ring.
-        check(looks.uncheckedDot).toMatch(/^matrix\(0, 0, 0, 0,/);
-        check(looks.checkedDot).not.toBe(looks.uncheckedDot);
+        // The picked radio carries the tick (its ::after); the unpicked one is a hollow ring.
+        check(looks.uncheckedMark).toBe('none');
+        check(looks.checkedMark).toBe('""');
         check(looks.uncheckedFill).toMatch(/rgba\(0, 0, 0, 0\)|transparent/);
       }
       await page.emulateMedia({ colorScheme: 'dark' });
@@ -414,7 +409,7 @@ test.describe('a desktop, the thread beside a file (Chromium)', () => {
     await browser?.close();
   });
 
-  test('the card footer in a ~440 px thread: whole words in every button, the status above them; the system radios stay', async () => {
+  test('the card footer in a ~440 px thread: whole words in every button, the status on top; a picked checkbox reads as picked', async () => {
     await page.goto(`${world.url}#thread=${threadId}`);
     const pane = page.locator('section.ib-pane');
     const cards = pane.locator('fieldset[data-question-key]');
@@ -422,56 +417,52 @@ test.describe('a desktop, the thread beside a file (Chromium)', () => {
     const first = cards.nth(0);
     await first.getByRole('button', { name: 'Add note' }).click();
     await first.locator('textarea').last().fill('For backlog items I’d like a way to tell the agent to start.');
-    await expect(first.locator('.ib-qfoot-st')).toContainText('in your draft');
+    // A note alone is saved in the draft and leaves the question open, with no time of its own.
+    await expect(pane.locator('.ib-pfoot').getByRole('button', { name: /Edit draft$/ }).first()).toBeVisible();
+    await expect(first.locator('[data-question-status-line]')).toHaveText('Open');
     const second = cards.nth(1);
     await second.locator('label[data-question-option]').first().click();
     await second.getByRole('button', { name: 'Add note' }).click();
     await second.locator('textarea').last().fill('Shipped too, after a week.');
-    await expect(second.locator('.ib-qfoot-st')).toContainText('in your draft');
+    await expect(second.locator('[data-question-status-time]')).toHaveText(/^\d{1,2}:\d{2} [AP]M/);
     // Open the attached file beside the thread: the thread narrows to its column.
     await pane.getByRole('button', { name: 'Open board-notes.md' }).first().click();
     await expect(page.locator('.ib-pane.ib-withfile')).toBeVisible();
     const width = (await pane.locator('fieldset[data-question-key]').first().boundingBox())!.width;
     expect(width).toBeLessThan(470);
     check(await footerProblems(page, 0), `the card at ${Math.round(width)} px`).toEqual([]);
-    // The status no longer fits beside the buttons, so it sits above them.
-    const status = (await first.locator('.ib-qfoot-st').boundingBox())!;
-    const accept = (await first.getByRole('button', { name: 'Accept recommended' }).boundingBox())!;
-    check(status.y + status.height).toBeLessThanOrEqual(accept.y + 1);
-    // A mouse and a trackpad keep the system's radios and checkboxes, as before.
+    // With a mouse too, the picked checkbox reads clearly different from the unpicked.
     expect(await page.evaluate(() => matchMedia('(pointer: coarse)').matches)).toBe(false);
-    const appearance = await first.locator('input[type="radio"]').first().evaluate((el) => getComputedStyle(el).appearance);
-    expect(appearance).not.toBe('none');
+    const looks = await controlLooks(page, 'checkbox');
+    expect(looks.checked).not.toBe(looks.unchecked);
+    expect([looks.checkedMark, looks.uncheckedMark]).toEqual(['""', 'none']);
+    expect(looks.uncheckedFill).toMatch(/rgba\(0, 0, 0, 0\)|transparent/);
     await first.scrollIntoViewIfNeeded();
     await shot(page, 'desktop-beside-file-card-footer');
   });
 
-  test('a 700 px desktop window: the footer keeps one row when it fits, as before; the system radios stay', async () => {
+  test('a 700 px desktop window: the footer keeps one row when it fits', async () => {
     await page.setViewportSize({ width: 700, height: 900 });
     await page.goto(`${world.url}#thread=${threadId}`);
-    const first = page.locator('section.ib-pane fieldset[data-question-key]').first();
+    const pane = page.locator('section.ib-pane');
+    const first = pane.locator('fieldset[data-question-key]').first();
     await expect(first).toBeVisible();
     // Run alone, the note the test above wrote is not there yet: write it.
-    if ((await first.locator('.ib-qfoot-st').count()) === 0) {
+    if ((await first.locator('textarea').count()) === 0) {
       await first.getByRole('button', { name: 'Add note' }).click();
       await first.locator('textarea').last().fill('For backlog items I’d like a way to tell the agent to start.');
     }
-    await expect(first.locator('.ib-qfoot-st')).toContainText('in your draft');
+    // A note alone is saved in the draft and leaves the question open, with no time of its own.
+    await expect(pane.locator('.ib-pfoot').getByRole('button', { name: /Edit draft$/ }).first()).toBeVisible();
+    await expect(first.locator('[data-question-status-line]')).toHaveText('Open');
     await first.scrollIntoViewIfNeeded();
     expect(await footerProblems(page, 0)).toEqual([]);
-    // One row: the status on the buttons' line, after the last of them (no phone reordering on a mouse).
+    // One row: every button on the same line (no phone reordering on a mouse).
     const row = await first.evaluate((card) => {
-      const foot = card.querySelector(':scope > div.border-t')!;
-      const status = foot.querySelector('.ib-qfoot-st')!.getBoundingClientRect();
-      const buttons = [...foot.querySelectorAll('button')].map((b) => b.getBoundingClientRect());
-      return {
-        sameLine: buttons.every((b) => status.top < b.bottom && status.bottom > b.top),
-        after: buttons.every((b) => status.left >= b.right - 0.5),
-      };
+      const buttons = [...card.querySelectorAll(':scope > [data-question-foot] button')].map((b) => b.getBoundingClientRect());
+      return { buttons: buttons.length, sameLine: buttons.every((b) => b.top < buttons[0]!.bottom && b.bottom > buttons[0]!.top) };
     });
-    expect(row).toEqual({ sameLine: true, after: true });
-    const appearance = await first.locator('input[type="radio"]').first().evaluate((el) => getComputedStyle(el).appearance);
-    expect(appearance).not.toBe('none');
+    expect(row).toEqual({ buttons: 3, sameLine: true });
     await shot(page, 'desktop-700-card-footer');
   });
 });
