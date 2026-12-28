@@ -14,6 +14,7 @@ import { createRoot, type Root } from 'react-dom/client';
 import type { InboxAgent, InboxMessageWire, InboxProject, InboxThread } from '@plannotator/core/inbox-types';
 import { setInboxAgents } from './agentsList';
 import { machinesModel } from './machines';
+import { setSessionLabels } from './sessionLabels';
 import { expectFocusOn } from '../../tests/helpers/focus';
 
 const hasDom = typeof document !== 'undefined';
@@ -257,8 +258,13 @@ test.skipIf(!hasDom)("several sessions: each message leads with its session's na
 });
 
 test.skipIf(!hasDom)('one session: its messages read its name and its tool', async () => {
-  const el = await render(threadOf(author('ses_a'), author('ses_a')));
-  expect(authors(el).every((a) => a?.startsWith('Billing refactor · Claude Code'))).toBe(true);
+  setSessionLabels({ ses_a: 'Billing refactor' });
+  try {
+    const el = await render(threadOf(author('ses_a'), author('ses_a')));
+    expect(authors(el).every((a) => a?.startsWith('Billing refactor · Claude Code'))).toBe(true);
+  } finally {
+    setSessionLabels(undefined);
+  }
 });
 
 test.skipIf(!hasDom)('a session added to a thread of several: one quiet line, "You added <its name> · <time>", no icon, no mark', async () => {

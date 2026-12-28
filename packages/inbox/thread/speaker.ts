@@ -38,7 +38,7 @@ export function reads(name: string, as: string | null | undefined): boolean {
 /**
  * `sessionName`: what the thread calls the message's session (its own name); `sessionLabel`: its label. `counted`:
  * its agent's name as the "to" list numbers it, used when the session has no name of its own; `model`: authorModel.ts;
- * `said`: what the screen says already (the thread's title, its project); `alone`: no tool after the name.
+ * `said`: what the screen says already (the thread's title, its project); `alone`: no tool after `sessionName`.
  */
 export function threadSpeaker(message: InboxMessageWire, sessionName: string | null, sessionLabel: string | null, more: { counted?: string | null; model?: string | null; said?: readonly string[]; alone?: boolean } = {}): ThreadSpeaker {
   const agent = message.author.kind === 'agent';
@@ -51,7 +51,7 @@ export function threadSpeaker(message: InboxMessageWire, sessionName: string | n
   // The person's assistant passing their words on (`coordinator_note.kind` `assistant`): its name, then "for you".
   const label = worker ? (own ?? more.counted ?? kind) : message.coordinator_note?.kind === 'assistant' ? 'for you' : null;
   const name = named ?? (agent ? more.counted : null) ?? kind ?? message.coordinator_note?.name ?? inboxAuthorShownName(message.author);
-  const after = label ?? (named && !more.alone ? kind : null);
+  const after = label ?? (named && !(more.alone && named === sessionName) ? kind : null);
   return { kind, named, label: after, name, shown: after ? authorWithLabel(name, after).shown : name, model: agent ? (more.model ?? null) : null };
 }
 

@@ -583,7 +583,7 @@ export function ComposeDialog(props: ComposeDialogProps) {
     return () => window.removeEventListener('resize', measure);
   }, [tipUp, phone]);
 
-  // The idempotency key of one Send: new whenever what would be sent changes.
+  // The idempotency key of one Send: new whenever what would be sent changes. A suggested thread name is the words' own, and settles after them: no change.
   const sendKey = useRef(newUuid());
   const uploadIds = files.uploaded.map((u) => u.upload_id);
   // The chip's suggestion, worked out a moment after typing stops; the same name again changes nothing on screen.
@@ -606,7 +606,7 @@ export function ComposeDialog(props: ComposeDialogProps) {
   const said = topicWords(body, mentions.standing); // The person's own words: a mentioned title names no skill.
   useEffect(() => {
     sendKey.current = newUuid();
-  }, [body, mentions.key, chosen, start?.agent, start?.project.id, start?.machine, threadName, nameState.edited ? '' : suggested, uploadIds.join(','), boardChip && boardRequest, reviewKind, reviewChanges, boxPull?.id]);
+  }, [body, mentions.key, chosen, start?.agent, start?.project.id, start?.machine, threadName, uploadIds.join(','), boardChip && boardRequest, reviewKind, reviewChanges, boxPull?.id]);
   const imeHold = useImeCancelHold();
 
   // Nothing written: no words, no files, no typed thread name. An empty compose is never kept as a draft.

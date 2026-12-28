@@ -785,9 +785,9 @@ export function InboxList(props: InboxListProps) {
   const heldBar = listBarShows(props.notice?.count ?? 0);
   const bar = noticeLines(props.notice, heldBar, props.onShowAll !== undefined);
   mount.look(`${twoLine}|${bar.lines}`, rowsHeld);
-  useStraightInShow(() => (mount.keepRows(), asAgents && setShows((n) => n + 1)));
+  useStraightInShow(() => void (asAgents && setShows((n) => n + 1)));
   const showNew = () => {
-    mount.keepRows();
+    mount.showNew();
     if (asAgents) setShows((n) => n + 1);
     props.onShowNew();
   };
