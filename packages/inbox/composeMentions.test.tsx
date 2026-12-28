@@ -15,7 +15,7 @@ import { QueryClientProvider, type QueryClient } from '@tanstack/react-query';
 import type { InboxListRow } from '@plannotator/core/inbox-types';
 import type { DraftView, StartThreadInput } from './api';
 import type { ComposeRequest } from './compose/ComposeDialog';
-import { suggestThreadName, topicWords } from './compose/model';
+import { aroundMentions, suggestThreadName, topicWords } from './compose/model';
 
 const hasDom = typeof document !== 'undefined';
 const { ComposeDialog } = (hasDom ? await import('./compose/ComposeDialog') : {}) as typeof import('./compose/ComposeDialog');
@@ -274,4 +274,10 @@ test.skipIf(!hasDom)('/ship picked from the list leaves the mention standing', a
   await pressSend();
   await until(() => sent.length === 1, 'the Send');
   expect(sent[0]!.body).toContain(INBOX_THREAD_MENTION_WORDS.inline(1, THREAD));
+});
+
+test('the Swarm badge pressed off takes /swarm out of the words, never out of a mentioned title', () => {
+  const title = 'Polish the /swarm badge';
+  const cut = (words: string) => words.replaceAll(' /swarm', '');
+  expect(aroundMentions(`Read ${title} first /swarm`, [{ thread_id: THREAD, title, label: title, at: 5 }], cut)).toBe(`Read ${title} first`);
 });

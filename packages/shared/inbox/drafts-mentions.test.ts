@@ -35,3 +35,10 @@ test("a pick that isn't one never refuses the save: the words are kept", () => {
   expect(readInboxDraft(dir, id)?.body).toBe("Read Retry worker");
   expect(readInboxDraft(dir, id)).not.toHaveProperty("mentions");
 });
+
+test("a save that says nothing of mentions (a window from before them) keeps the draft's, moved with its words", () => {
+  const id = "drf_01ARZ3NDEKTSV4RRFFQ69G5FT5";
+  const first = saveInboxDraft(dir, id, { body: "Read Retry worker first", mentions: [mention] }, AT);
+  saveInboxDraft(dir, id, { body: "Please read Retry worker first", base: first.updated_at }, AT);
+  expect(readInboxDraft(dir, id)).toMatchObject({ mentions: [{ ...mention, at: 12 }] });
+});

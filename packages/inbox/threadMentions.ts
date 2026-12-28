@@ -77,9 +77,10 @@ export interface MentionReader {
  * called old: its marks are not known, so the agent is told to read it, and the read says if it cannot be reached. A
  * third machine, or one not heard of yet: false.
  */
-export function mentionReach(threadId: string, mention: { machine?: string | null }, by: MentionReader = { machine: replyReaderMachine(threadId) }): InboxThreadMentionReach {
+export function mentionReach(threadId: string, mention: { thread_id?: string; machine?: string | null }, by: MentionReader = { machine: replyReaderMachine(threadId) }): InboxThreadMentionReach {
   const self = selfMachineId();
-  const at = mention.machine ?? self;
+  // One that came back with a message not sent (Take back, Cancel) names no machine: the one its thread is known to be on.
+  const at = mention.machine ?? (mention.thread_id ? machineOf(mention.thread_id) : null) ?? self;
   const reader = by.machine ?? self;
   if (at === reader) return true;
   if (at !== self && reader !== self) return false;
@@ -93,7 +94,7 @@ export function mentionReach(threadId: string, mention: { machine?: string | nul
 }
 
 /** Whether the agent the reply to `threadId` goes to can open the mentioned thread (`mentionReach`). */
-export function mentionReadable(threadId: string, mention: { machine?: string | null }, by?: MentionReader): boolean {
+export function mentionReadable(threadId: string, mention: { thread_id?: string; machine?: string | null }, by?: MentionReader): boolean {
   return mentionReach(threadId, mention, by) === true;
 }
 

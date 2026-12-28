@@ -34,3 +34,11 @@ test("a held Send that could not go keeps the words and the mention in Drafts", 
   keepUnsentInDrafts(dir, entry, "2026-12-28T04:00:00.000Z");
   expect(listInboxDrafts(dir).find((draft) => draft.updated_at === "2026-12-28T04:00:00.000Z")).toMatchObject({ body: WORDS, mentions: [MENTION] });
 });
+
+test("Send later's Cancel of a reply gives back the words and the mention, before the words typed since", () => {
+  const saved: Record<string, unknown>[] = [];
+  const kept = { updated_at: "2026-12-28T04:00:00.000Z", body: "And Retry worker", mentions: [{ ...MENTION, at: 4 }] };
+  const store = { replyDraft: () => kept, saveReplyDraft: (_: string, input: Record<string, unknown>) => void saved.push(input) } as unknown as InboxStore;
+  laterPutBack(store, { kind: "reply", thread_id: "msg_1", request: { body: SENT, uploads: [] } } as unknown as InboxLater);
+  expect(saved).toMatchObject([{ body: `${WORDS}\n\nAnd Retry worker`, mentions: [MENTION, { ...MENTION, at: WORDS.length + 6 }] }]);
+});

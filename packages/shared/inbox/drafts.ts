@@ -21,7 +21,7 @@ import { readdir, readFile } from "node:fs/promises";
 import { join } from "node:path";
 import { parseInboxGitUrl } from "@plannotator/core/inbox-git-url";
 import { startPlaceOf, startPlaceRuntime } from "@plannotator/core/inbox-start-place";
-import { standingReplyMentions } from "@plannotator/core/inbox-thread-mention";
+import { remapReplyMentions, standingReplyMentions } from "@plannotator/core/inbox-thread-mention";
 import {
   type InboxDraftStartPlace,
   type InboxStartIn,
@@ -348,8 +348,6 @@ export function saveInboxDraft(
   const startIn = input.start_in === undefined || input.start_in === null ? null : input.start_in;
   if (startIn !== null && !isInboxStartIn(startIn)) throw new InboxError("validation_error", `start_in: ${["inbox", ...INBOX_START_IN_PLACES].map((p) => `"${p}"`).join(", ")}, or null.`, { field: "start_in" });
   const startPlace = checkStartPlace(input.start_place, startIn);
-  // The threads the words mention: only those that stand in them are kept, and none ever refuses the save.
-  const mentions = standingReplyMentions(body, input.mentions);
   const base = input.base === undefined ? null : input.base;
   if (base !== null && typeof base !== "string") throw new InboxError("validation_error", "base: the updated_at you read, or null to create.", { field: "base" });
   const existing = readInboxDraft(inboxDirPath, id);
@@ -360,6 +358,9 @@ export function saveInboxDraft(
       { draft: existing },
     );
   }
+  // The threads the words mention: only those that stand in them are kept, and none ever refuses the save. A window that
+  // says nothing of them (one from before them) keeps the draft's, moved with its words, as a reply's save does.
+  const mentions = input.mentions === undefined ? remapReplyMentions(existing?.mentions ?? [], existing?.body ?? "", body) : standingReplyMentions(body, input.mentions);
   // Strictly later than the last save, so a compare-and-set within one millisecond still tells the two apart.
   let updatedAt = at;
   if (existing && updatedAt <= existing.updated_at) updatedAt = new Date(Date.parse(existing.updated_at) + 1).toISOString();
