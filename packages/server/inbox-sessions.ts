@@ -1133,7 +1133,7 @@ export function createInboxLiveSessions(options: {
       effort: null,
       context: null,
       tags: true,
-      label: name,
+      label: name || null,
       wakeOnly: session,
       pinned: true,
       ...(unlisted ? { unlisted: true as const } : {}),

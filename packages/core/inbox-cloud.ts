@@ -283,6 +283,8 @@ export interface InboxCloudWake {
   note?: string;
   /** With `starts`: when the session called in. Until then a start is not known to have worked. Additive. */
   heard_at?: string;
+  /** The started session, once it called in: the thread's messages to the environment are addressed to it from then on. Additive. */
+  session?: string;
   /** With `starts`: nothing was heard for INBOX_CLOUD_SILENT_MS after it started. Additive. */
   silent?: true;
   /** `retrying` that waits for the person (a sign-in, a folder's trust): no `next_at`, sent again by Try again or their next message. Additive. */
@@ -308,6 +310,7 @@ export function inboxCloudWakeChecked(value: unknown): InboxCloudWake | null {
     ...(typeof raw.run_url === "string" && /^https:\/\/claude\.ai\/[A-Za-z0-9/_\-.?=&]{1,300}$/.test(raw.run_url) ? { run_url: raw.run_url } : {}),
     ...time("next_at"),
     ...time("heard_at"),
+    ...(isInboxCloudSession(raw.session) ? { session: raw.session as string } : {}),
     ...(typeof raw.status === "number" && Number.isSafeInteger(raw.status) ? { status: raw.status } : {}),
     ...text("words", 700),
     ...text("note", 700),

@@ -430,8 +430,8 @@ describe("a far tag for an environment that starts sessions", () => {
       markEnded: () => {},
       startedOf: (session: string, thread: string) => list.find((a) => a.parent === session && a.launched_for === thread),
       startCarries: () => {},
-      reserve: (_parent: InboxCloudAgent, thread: string, folder: string, label: string) => {
-        const made = { ...parent, session: "cloud.bbbbbbbbbbbb", name: label, parent: CLOUD, remote: { kind: "claude-code", id: "" }, launched_for: thread, launch_root: folder } as InboxCloudAgent;
+      reserve: (_parent: InboxCloudAgent, thread: string, folder: string) => {
+        const made = { ...parent, session: "cloud.bbbbbbbbbbbb", name: "Claude Code", parent: CLOUD, remote: { kind: "claude-code", id: "" }, launched_for: thread, launch_root: folder } as InboxCloudAgent;
         list.push(made);
         return made;
       },

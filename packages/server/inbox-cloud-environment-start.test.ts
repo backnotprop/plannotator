@@ -26,6 +26,9 @@ describe("an environment that starts sessions", () => {
     return e;
   }
 
+  type Row = { id: string; subject: string; project: { id: string }; addressee: { session: string }; delivery: unknown };
+  const rowsOf = async (e: Awaited<ReturnType<typeof checkout>>) => ((await e.w.call("/api/inbox/threads")).json.sections as { threads: Row[] }[]).flatMap((section) => section.threads);
+
   async function starting(claude = stubClaude(), options: { retryMs?: number } = {}) {
     const e = await checkout(claude, options);
     const projectId = (await e.w.thread(e.w.local.thread_id)).project.id;
@@ -144,6 +147,10 @@ describe("an environment that starts sessions", () => {
     expect(inboxCloudWakeLine((await e.w.thread(threadId)).messages[0]!.cloud_wake!, String)).toBe(`Started. Waiting to hear from it. ${INBOX_CLOUD_UPLOADS_WORDS}`);
     expect((await e.agents()).find((agent) => agent.parent === e.parent.session)?.session).toBe(sent.json.cloud_session);
 
+    const row = async () => (await rowsOf(e)).find((one) => one.id === threadId)!;
+    // Nothing was heard from it, so its row has no ticks.
+    expect((await row()).delivery).toMatchObject({ state: "queued", at: null });
+
     const root = (await e.w.thread(threadId)).messages[0]!;
     await e.w.call(`/api/inbox/messages/${root.id}/reply`, { words: "Also check the retry path.", idempotency_key: "r1" });
     await until(() => e.claude.runs.length === 2);
@@ -156,11 +163,30 @@ describe("an environment that starts sessions", () => {
     const started = e.as({ kind: "claude-code", id: "cse_01Started0001", repo: "acme/api", branch: "main" });
     await started("send_message", { body: "On it.", reply_to: threadId, idempotency_key: "s1" });
     const children = (await e.agents()).filter((agent) => agent.parent === e.parent.session);
-    expect(children.map((agent) => agent.name)).toEqual(["acme/api · main"]);
+    expect(children.map((agent) => [agent.name, agent.repo, agent.branch])).toEqual([["Claude Code", "acme/api", "main"]]);
     expect((await e.w.thread(threadId)).messages.at(-1)!.author).toMatchObject({ session: children[0]!.session, host: "cloud-claude-session" });
     // Only now is the start known to have worked.
     await until(async () => !!(await e.wake(threadId))?.heard_at);
     expect(inboxCloudWakeLine((await e.wake(threadId))!, String)).toStartWith("Started a session in Claude Code (Cloud)");
+    // The thread has one agent, the session, and what it writes next is in the thread's project.
+    const session = children[0]!.session;
+    const heard = await e.w.thread(threadId);
+    expect(heard.messages.filter((m) => m.to).map((m) => [m.to!.session, m.delivery?.session])).toEqual([[session, session], [session, session]]);
+    const listed = await row();
+    expect(listed.addressee.session).toBe(session);
+    expect(JSON.stringify(listed)).not.toContain(e.parent.session);
+    await started("send_message", { thread: "Retry path", body: "Found the cause.", idempotency_key: "s2" });
+    const written = (await rowsOf(e)).find((one) => one.id !== threadId && JSON.stringify(one).includes("Found the cause."))!;
+    expect(written.project.id).toBe(heard.project.id);
+  });
+
+  test("the place of a session begun on claude.ai is no folder to start in", async () => {
+    const e = await starting();
+    await e.alpha("send_message", { thread: "Login", body: "The login is fixed.", idempotency_key: "p1" });
+    const place = (await rowsOf(e)).find((one) => JSON.stringify(one).includes("The login is fixed."))!.project.id;
+    const offered = (await e.w.call("/api/inbox/sessions")).json.launch.projects as { id: string }[];
+    expect(offered.map((project) => project.id)).toContain((await e.w.thread(e.w.local.thread_id)).project.id);
+    expect(offered.map((project) => project.id)).not.toContain(place);
   });
 
   test("a checkout whose origin is on GitHub starts with no word about an upload", async () => {

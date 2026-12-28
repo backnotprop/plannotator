@@ -94,7 +94,7 @@ import { LaunchChoiceError, launchChoicesReadable, parseLaunchChoice, type Inbox
 import { readLastLaunchChoice, withinLaunchWait, writeLastLaunchChoice } from "./inbox-launch-choice";
 import { claudeSettingsFilePath, readClaudeSettingsFile } from "./inbox-launch-claude-settings-file";
 import { accessSync, appendFileSync, constants as fsConstants, existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, realpathSync, rmdirSync, rmSync, statSync, writeFileSync } from "node:fs";
-import { basename, dirname, isAbsolute, join, resolve } from "node:path";
+import { basename, dirname, isAbsolute, join, resolve, sep } from "node:path";
 import type { InboxPlace } from "@plannotator/shared/inbox/connection";
 import type { InboxRex, InboxRexStatus } from "./inbox-rex";
 import { INBOX_REX_RESUME_AFTER_BOOT_MS, inboxListingSessionAgents, inboxProcessListing, inboxRexResumeHeld, type InboxRexHeld } from "./inbox-rex-resume";
@@ -109,7 +109,8 @@ import { loadConfig, resolveInboxLaunch, saveConfig } from "@plannotator/shared/
 import { terminalWindowArgv } from "./inbox-launch-terminal-window";
 import { getPlannotatorDataDir } from "@plannotator/shared/data-dir";
 import { askFolders, folderHeld } from "@plannotator/shared/inbox/folder-asks";
-import { InboxError } from "@plannotator/shared/inbox/schema";
+import { inboxDir, InboxError } from "@plannotator/shared/inbox/schema";
+import { INBOX_CLOUD_PLACES_DIR } from "@plannotator/core/inbox-cloud";
 import type { InboxStore } from "@plannotator/shared/inbox/store";
 import { inboxSectionWhileRoutineRuns } from "@plannotator/shared/inbox/list";
 import { createAgentEnvironmentFor, type AgentEnvironment, type AgentRunResult } from "./inbox-agents";
@@ -4011,8 +4012,11 @@ ${result.text}`);
       const removed = new Set(roots().filter((root) => root.launch!.scratch && root.launch!.deleted_at).map((root) => root.launch!.folder));
       // The drives mounted now: the folder menu's drive rows, and how a project on a network drive is looked at.
       const mounted = options.platform === "win32" ? [] : await drives.list();
+      // A cloud agent's own place holds its threads and is no folder to start in.
+      const cloudPlaces = join(realPathOf(inboxDir(options.dataDir)), INBOX_CLOUD_PLACES_DIR);
       const projects = store
         .listProjects()
+        .filter((p) => !p.root.startsWith(`${cloudPlaces}${sep}`))
         .map((p) => ({ id: p.id, name: p.name, root: p.root, ...projectThere(p.root, mounted) }))
         .filter((p) => p.exists || !removed.has(p.root))
         .sort((a, b) => (recency.get(b.id) ?? "").localeCompare(recency.get(a.id) ?? "") || a.name.localeCompare(b.name));

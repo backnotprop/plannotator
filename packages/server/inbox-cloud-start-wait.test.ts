@@ -20,9 +20,9 @@ test.each<{ name: string; waitedMs: number; same: boolean }>([
   dirs.push(dataDir);
   let clock = Date.parse("2026-12-10T00:00:00.000Z");
   const agents = createInboxCloudAgents({ store: {} as InboxStore, dataDir, now: () => new Date(clock) });
-  const first = agents.reserve(parent, "msg_thread", "/repo", "Thread");
+  const first = agents.reserve(parent, "msg_thread", "/repo");
   agents.startTimedOut(first.session);
   clock += waitedMs;
-  const next = agents.reserve(parent, "msg_thread", "/repo", "Thread");
+  const next = agents.reserve(parent, "msg_thread", "/repo");
   expect(next.session === first.session).toBe(same);
 });
