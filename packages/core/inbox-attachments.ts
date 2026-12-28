@@ -315,7 +315,7 @@ export const INBOX_MESSAGE_COMMENT_QUOTE_MAX = 20_000;
 export const INBOX_MESSAGE_COMMENT_TEXT_MAX = 10_000;
 /** A comment past it, refused in words for the person: the window shows them beside the comment. */
 export const inboxCommentTooLong = (length: number): string =>
-  `A comment can hold at most ${INBOX_MESSAGE_COMMENT_TEXT_MAX.toLocaleString("en-US")} characters, and this one has ${length.toLocaleString("en-US")}. Paste the long text into the reply box instead.`;
+  `A comment can hold at most ${INBOX_MESSAGE_COMMENT_TEXT_MAX.toLocaleString("en-US")} characters, and this one has ${length.toLocaleString("en-US")}. Shorten it, or send the long text in a reply instead.`;
 
 const COMMENT_PICTURE_PATH_RE = /^(upl_[0-9A-HJKMNP-TV-Z]{26})\/([^/\\]{1,255})$/;
 
