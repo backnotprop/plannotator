@@ -71,7 +71,7 @@ export const ToastHost = memo(function ToastHost({ toasts, root, phone, covered 
       // In the window the phone's page itself ends where the keyboard begins; in a dialog the layer is the screen's.
       const ground = over ? Math.min(window.innerHeight, seen ? seen.offsetTop + seen.height : Infinity) : (root.current?.getBoundingClientRect().bottom ?? window.innerHeight);
       const rest = phone ? PHONE_REST_PX : REST_PX;
-      const up = floorOver(box, ground, rest, [...(over ?? document).querySelectorAll<HTMLElement>(over ? '.ib-acts-row, [data-recipient-list]' : '[data-recipient-list]')]) + (over ? window.innerHeight - ground : 0);
+      const up = floorOver(box, ground, rest, [...(over ?? document).querySelectorAll<HTMLElement>(over ? '.ib-acts-row, .ib-lo-acts, [data-recipient-list]' : '[data-recipient-list]')]) + (over ? window.innerHeight - ground : 0);
       if (up > rest) layer.style.setProperty('--tell-up', `${up}px`);
       else layer.style.removeProperty('--tell-up');
     };

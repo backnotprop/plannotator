@@ -77,6 +77,8 @@ export function splitFirst(message: string): { first: string; end: string; rest:
 
 /** News with this much to say is read in the card, not along the line. */
 const LINE_CHARS = 72;
+/** The same on a phone, beside Undo; a narrower one wraps it. */
+const PHONE_LINE_CHARS = 34;
 
 /** Words to be read whole: a problem, or a wait. */
 const mustRead = (toast: Omit<InboxToastModel, 'id'>) => toast.wrap || ((toast.icon === 'warn' || toast.icon === 'clock') && !toast.onUndo && !toast.onReply);
@@ -86,7 +88,8 @@ export function toastShape(toast: Omit<InboxToastModel, 'id'>, phone: boolean): 
   if (mustRead(toast)) return phone || [toast.lead, toast.name, toast.detail].join(' ').length > LINE_CHARS ? 'card' : 'line';
   const kind = toast.name ? 'named' : 'line';
   if (!toast.detail) return kind;
-  return phone || toast.lead.length + toast.detail.length > (toast.name ? LINE_CHARS - 24 : LINE_CHARS) ? 'card' : kind;
+  if (phone && toast.name) return 'card';
+  return toast.lead.length + toast.detail.length > (phone ? PHONE_LINE_CHARS : toast.name ? LINE_CHARS - 24 : LINE_CHARS) ? 'card' : kind;
 }
 
 const cut = (el: Element | null) => !!el && el.scrollWidth > el.clientWidth + 1;

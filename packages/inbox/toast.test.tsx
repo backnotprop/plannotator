@@ -225,16 +225,16 @@ describe.skipIf(!hasDom)('swipe a toast away (owner, 2026-10-20)', () => {
   });
 });
 
-test.skipIf(!hasDom)('a phone: "Read" for "Marked read", its news whole under it, no Reply and no Z hint, Undo undoes', () => {
+test.skipIf(!hasDom)('a phone: "Read" for "Marked read", its news whole beside it, no Reply, no × and no Z hint, Undo undoes', () => {
   phoneWindow(true);
   let undone = 0;
   const { warn, ...copy } = markReadToast(row({ questions: questions({ stopped: true }) }), 'open');
   const toast = show({ ...copy, icon: warn ? 'warn' : 'check', onUndo: () => undone++, onReply: () => {} }, true, undefined, () => {});
   expect(toast.querySelector('[data-toast-lead]')?.textContent).toBe('Read');
   expect(toast.querySelector('[data-toast-detail]')?.textContent).toBe('Claude Code was stopped');
-  expect(toast.dataset.shape).toBe('card');
-  expect(buttons(toast)).toEqual(['Undo', '']);
-  expect(toast.querySelector('[data-toast-dismiss]')?.getAttribute('aria-label')).toBe('Dismiss');
+  expect(toast.dataset.shape).toBe('line');
+  expect(buttons(toast)).toEqual(['Undo']);
+  expect(toast.querySelector('[data-toast-dismiss]')).toBeNull();
   expect(toast.querySelector('kbd')).toBeNull();
   act(() => (toast.querySelector('[data-toast-undo]') as HTMLButtonElement).click());
   expect(undone).toBe(1);
