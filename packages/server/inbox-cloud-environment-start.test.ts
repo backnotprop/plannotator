@@ -26,7 +26,7 @@ describe("an environment that starts sessions", () => {
     return e;
   }
 
-  type Row = { id: string; subject: string; project: { id: string }; addressee: { session: string }; delivery: unknown };
+  type Row = { thread_id: string; session_ended?: boolean; project: { id: string }; addressee: { session: string }; delivery: unknown };
   const rowsOf = async (e: Awaited<ReturnType<typeof checkout>>) => ((await e.w.call("/api/inbox/threads")).json.sections as { threads: Row[] }[]).flatMap((section) => section.threads);
 
   async function starting(claude = stubClaude(), options: { retryMs?: number } = {}) {
@@ -69,6 +69,11 @@ describe("an environment that starts sessions", () => {
     expect(wake.next_at).toBeUndefined();
     expect(wake.words).toContain("signed out");
     expect(JSON.stringify(wake)).not.toContain("SECRET123");
+    // Nothing started: no session ended, and the pairing the message still names is no agent.
+    const row = (await rowsOf(e)).find((one) => one.thread_id === threadId)!;
+    expect([(row.delivery as { state: string }).state, row.session_ended]).toEqual(["undelivered", undefined]);
+    const model = (await e.w.call("/api/inbox/threads")).json as { agents: { agents: { session: string }[] }[] };
+    expect(model.agents.flatMap((group) => group.agents).map((agent) => agent.session)).not.toContain(e.parent.session);
     expect((await e.w.call(`/api/inbox/messages/${threadId}/cloud-retry`, {})).status).toBe(200);
     await until(async () => (await e.wake(threadId))?.state === "started");
     expect(e.claude.runs).toHaveLength(2);
@@ -147,7 +152,7 @@ describe("an environment that starts sessions", () => {
     expect(inboxCloudWakeLine((await e.w.thread(threadId)).messages[0]!.cloud_wake!, String)).toBe(`Started. Waiting to hear from it. ${INBOX_CLOUD_UPLOADS_WORDS}`);
     expect((await e.agents()).find((agent) => agent.parent === e.parent.session)?.session).toBe(sent.json.cloud_session);
 
-    const row = async () => (await rowsOf(e)).find((one) => one.id === threadId)!;
+    const row = async () => (await rowsOf(e)).find((one) => one.thread_id === threadId)!;
     // Nothing was heard from it, so its row has no ticks.
     expect((await row()).delivery).toMatchObject({ state: "queued", at: null });
 
@@ -176,7 +181,7 @@ describe("an environment that starts sessions", () => {
     expect(listed.addressee.session).toBe(session);
     expect(JSON.stringify(listed)).not.toContain(e.parent.session);
     await started("send_message", { thread: "Retry path", body: "Found the cause.", idempotency_key: "s2" });
-    const written = (await rowsOf(e)).find((one) => one.id !== threadId && JSON.stringify(one).includes("Found the cause."))!;
+    const written = (await rowsOf(e)).find((one) => one.thread_id !== threadId && JSON.stringify(one).includes("Found the cause."))!;
     expect(written.project.id).toBe(heard.project.id);
   });
 

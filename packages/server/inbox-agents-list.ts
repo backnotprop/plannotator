@@ -156,6 +156,8 @@ export interface InboxAgentsEvidence {
   labels: boolean;
   /** A cloud session's environment, repository and branch. Null for any other session. */
   cloudSessionOf?: (session: string) => InboxAgentCloudSession | null;
+  /** A pairing that starts cloud sessions: no agent itself, whatever is addressed to it. */
+  startsSessions?: (session: string) => boolean;
 }
 
 const iso = (ms: number) => new Date(ms).toISOString();
@@ -334,6 +336,8 @@ export function inboxAgentsGroup(evidence: InboxAgentsEvidence, cap = INBOX_AGEN
       if (agent.context === undefined && said.context !== null) agent.context = said.context;
     }
   }
+
+  if (evidence.startsSessions) for (const session of [...bySession.keys()]) if (evidence.startsSessions(session)) bySession.delete(session);
 
   const firstSeen = new Map<InboxAgent, number>();
   for (const [key, agent] of bySession) {
