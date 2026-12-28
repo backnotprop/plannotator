@@ -4699,7 +4699,7 @@ export class InboxStore {
       carried.set(record.sent_reply_id, (carried.get(record.sent_reply_id) ?? 0) + 1);
     }
     const approvals = new Set(this.approvalWaitIds(threadId));
-    const lost = new Map<string, Pick<InboxMessage, "no_turn" | "stuck">>();
+    const lost = new Map<string, { no_turn?: string[]; stuck?: string[] }>();
     for (const { message, session, reason } of this.lostReplies(threadId, lastNonNote(thread.messages)?.id ?? null)) lost.set(message.id, { ...lost.get(message.id), [reason]: [...(lost.get(message.id)?.[reason] ?? []), session] });
     return {
       ...thread,

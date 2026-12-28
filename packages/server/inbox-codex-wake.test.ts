@@ -1370,15 +1370,15 @@ describe("an Inbox that ended while codex queue ran", () => {
     test(`looking for a later reply fails ${times === 1 ? "once: sent by the next look" : "every time: not delivered once its time is over"}, and the session's next reply goes`, async () => {
       const { w, sent, first } = await cutShort({ cutWaitMs: 800 });
       const server = await w.start();
-      let left = times;
+      let looks = 0;
       const laterFor = server.store.laterFor.bind(server.store);
       server.store.laterFor = (...args) => {
-        if (left-- > 0) throw new Error("no such thread");
+        if (++looks <= times) throw new Error("no such thread");
         return laterFor(...args);
       };
       await reply(server, sent.message_id, { idempotency_key: "b", words: "SECOND" });
       await settle(() => queues(w.fake).some((call) => call.args.join(" ").includes("SECOND")));
-      expect(left).toBeLessThan(times === 1 ? 1 : Infinity);
+      expect(looks).toBeGreaterThan(1);
       expect(words(w)).toEqual(times === 1 ? ["FIRST", "FIRST", "SECOND"] : ["FIRST", "SECOND"]);
       if (times === 1) return;
       expect(server.codexWake.lost(THREAD, first)).toBe(true);
