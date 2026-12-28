@@ -786,9 +786,9 @@ describe("the window's routes: settings, restart, favicon", () => {
         await client.callTool({ name: "send_message", arguments: { body: QUESTION_MESSAGE, project_path: gitProject(root) } }),
       );
       // The window's settings read (`?store=0`) never walks the store: the sizes are Settings → Storage's own read.
-      const walk = server.store.diskUsage.bind(server.store);
+      const walk = server.store.diskUsageInTurns.bind(server.store);
       let walks = 0;
-      server.store.diskUsage = () => {
+      server.store.diskUsageInTurns = () => {
         walks += 1;
         return walk();
       };
@@ -807,7 +807,7 @@ describe("the window's routes: settings, restart, favicon", () => {
       const store = await storage.json();
       expect(walks).toBe(1);
       // The same numbers the settings read carried before: the store's own count, unchanged.
-      expect(store).toEqual(JSON.parse(JSON.stringify(walk())));
+      expect(store).toEqual(JSON.parse(JSON.stringify(await walk())));
       expect(store.dir).toBe(settings.store_dir);
       // A page older than the storage read asks without the marker and reads `settings.store`: it still gets it whole,
       // never an empty stand-in (without it that page's Settings throws and the whole window goes blank).
