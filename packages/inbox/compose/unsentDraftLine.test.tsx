@@ -1,15 +1,14 @@
 /**
  * New message's line for the latest unsent draft (UnsentDraftLine.tsx): the real ComposeDialog over its `transport` seam
  * (no Inbox server). What can regress: an empty New message says nothing of a draft kept earlier, so the person writes
- * the same message twice; the line stays once something is written, names a draft that is going or the dialog's own, or
- * shows where no message starts empty (a reopened draft, New review, words filled in); it moves the field, or takes the
- * caret. Opening the draft and the Drafts page, over the whole window: packages/inbox/compose.test.tsx.
+ * the same message twice; the line stays once something is written, names a draft that is going, one just sent or the
+ * dialog's own, or shows where no message starts empty (a reopened draft, New review, words filled in); it takes the
+ * caret. Opening the draft and the Drafts page, over the whole window: packages/inbox/compose.test.tsx. A phone with the
+ * keyboard up: tests/e2e/inbox-compose-thread-phone.spec.ts.
  *
  * DOM-gated: runs under DOM_TESTS=1 (happy-dom), from tests/dom-test-list.txt.
  */
 import { afterEach, beforeEach, expect, test } from 'bun:test';
-import { readFileSync } from 'node:fs';
-import { join } from 'node:path';
 import { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import type { DraftView } from '../api';
@@ -37,7 +36,6 @@ const SESSIONS = {
 
 let root: Root | null = null;
 let host: HTMLElement | null = null;
-let sheet: HTMLStyleElement | null = null;
 let savedFetch: typeof fetch;
 let opened: string[];
 let all: number;
@@ -63,10 +61,8 @@ afterEach(() => {
   if (!hasDom) return;
   act(() => root?.unmount());
   host?.remove();
-  sheet?.remove();
   root = null;
   host = null;
-  sheet = null;
   globalThis.fetch = savedFetch;
   catalog.resetSkillCatalogTransport();
   catalog.resetSkillCatalogCache();
@@ -286,26 +282,18 @@ test.skipIf(!hasDom)("a draft on its way out is not offered, nor the one this me
   expect(line()!.dataset.unsentDraft).toBe(NIGHTLY.id);
 });
 
-test.skipIf(!hasDom)('the caret stays in the message, and the line takes no room: a late list or a first key moves nothing', async () => {
-  sheet = document.createElement('style');
-  sheet.textContent = readFileSync(join(import.meta.dir, 'unsentDraftLine.css'), 'utf8');
-  document.head.append(sheet);
+test.skipIf(!hasDom)('the caret stays in the message when the line comes late and when it is pressed', async () => {
   for (const phone of [false, true]) {
     await show(null, {}, phone);
     act(() => field().focus());
     // The list lands after the dialog opened.
     await show([NAMED, NIGHTLY], {}, phone);
+    expect(line()).not.toBeNull();
     expect(document.activeElement).toBe(field());
     // A press on it leaves the caret (and a phone's keyboard) where it is.
     const press = new MouseEvent('mousedown', { bubbles: true, cancelable: true });
     openLink().dispatchEvent(press);
     expect(press.defaultPrevented).toBe(true);
-    expect(getComputedStyle(line()!.parentElement!).height).toBe('0px');
-    expect(getComputedStyle(line()!).position).toBe('absolute');
-    // A long title gives way; the link after it never does.
-    expect(getComputedStyle(openLink().firstElementChild!).textOverflow).toBe('ellipsis');
-    expect(getComputedStyle(allLink()!).flexShrink).toBe('0');
-    if (phone) expect([getComputedStyle(openLink()).minHeight, getComputedStyle(allLink()!).minHeight]).toEqual(['44px', '44px']);
     act(() => root!.unmount());
     host!.remove();
     host = null;
