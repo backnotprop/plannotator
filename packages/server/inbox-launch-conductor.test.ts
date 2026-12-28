@@ -390,6 +390,19 @@ test("Stop cancels in Conductor, its words after the Stop are no reply, and Try 
   expect(new Set(sent).size).toBe(2);
 }, 30_000);
 
+test("stopped before the Inbox restarted: the person's next reply starts it again and reaches it once", async () => {
+  const b = await inbox();
+  const t = await started(b);
+  await route(b, t.first.launch!.id, "stop");
+  await until("stopped", async () => (await t.run())?.state === "stopped");
+  b.wake.stop();
+  await b.launch.stop();
+  const again = await inbox({ fake: b.fake, root: b.root });
+  again.store.sendReply(t.first.id, { idempotency_key: "after-stop", words: "Go on." });
+  await until("the reply", () => (again.look(), threadOf(again, t.first.id).some((m) => m.body === "Done: Go on.")), 15_000);
+  expect(b.fake.userTexts(t.session)).toEqual(["Please look at the README.", "Go on."]);
+}, 40_000);
+
 test("Conductor's transcript may give the Inbox's messages ids of its own: still never the person's second message", async () => {
   const b = await inbox({ fake: fakeConductor({ ownIds: false }) });
   const t = await started(b);
