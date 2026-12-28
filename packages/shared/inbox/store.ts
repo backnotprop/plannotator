@@ -10622,9 +10622,7 @@ export class InboxStore {
     const deletion = fields.type === "DELETION";
     if (fields.type !== "COMMENT" && !deletion) throw new InboxError("validation_error", 'annotation.type: "COMMENT" (a comment on the words selected) or "DELETION" (remove them).', { field: "annotation.type" });
     const quote = fields.originalText;
-    if (typeof quote !== "string" || quote.trim() === "" || quote.length > INBOX_MESSAGE_COMMENT_QUOTE_MAX) {
-      throw new InboxError("validation_error", `annotation.originalText: the words selected (1 to ${INBOX_MESSAGE_COMMENT_QUOTE_MAX} characters).`, { field: "annotation.originalText" });
-    }
+    if (typeof quote !== "string" || quote.trim() === "") throw new InboxError("validation_error", "annotation.originalText: the words selected.", { field: "annotation.originalText" });
     // The comment itself: a quick label (👍) carries its label as its text, so every comment has words to send.
     // A deletion's words are the ones selected; it may carry none of its own.
     const text = fields.text;
@@ -10646,6 +10644,7 @@ export class InboxStore {
     }
     // What the block's page supplied about the element is capped, as a running site's is.
     if (htmlBlockAnchor) {
+      if (quote.length > INBOX_MESSAGE_COMMENT_QUOTE_MAX) throw new InboxError("validation_error", `annotation.originalText: at most ${INBOX_MESSAGE_COMMENT_QUOTE_MAX} characters.`, { field: "annotation.originalText" });
       for (const key of ["elementContext", "htmlAnchor", "htmlAdditionalTargets"] as const) {
         if (fields[key] !== undefined && JSON.stringify(fields[key]).length > INBOX_LIVE_ELEMENT_MAX) {
           throw new InboxError("validation_error", `annotation.${key}: at most ${INBOX_LIVE_ELEMENT_MAX} characters as JSON.`, { field: `annotation.${key}` });

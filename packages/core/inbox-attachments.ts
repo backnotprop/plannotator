@@ -308,7 +308,7 @@ export interface InboxAnnotationRecord {
 
 export const INBOX_ANNOTATION_CURRENT = "current";
 
-/** The most of an agent's message one comment can quote (the words selected), in characters. */
+/** The most words a reply can quote, and the longest name a live html block's page can give an element, in characters. */
 export const INBOX_MESSAGE_COMMENT_QUOTE_MAX = 20_000;
 
 const COMMENT_PICTURE_PATH_RE = /^(upl_[0-9A-HJKMNP-TV-Z]{26})\/([^/\\]{1,255})$/;

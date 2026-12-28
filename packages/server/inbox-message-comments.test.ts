@@ -157,7 +157,6 @@ test("the person's own message takes a comment; refused: an unknown message, a g
   await refused(route, comment({ type: "DELETION", text: undefined, originalText: "  " }), 422, "validation_error");
   await refused(route, comment({ type: "GLOBAL_COMMENT" }), 422, "validation_error");
   await refused(route, comment({ originalText: "   " }), 422, "validation_error");
-  await refused(route, comment({ originalText: "x".repeat(20_001) }), 422, "validation_error");
   await refused(route, comment({ id: "has a space" }), 422, "validation_error");
   await refused(route, comment({ text: 4 }), 422, "validation_error");
   // A comment has words (so the agent never reads `> undefined`).
@@ -196,15 +195,16 @@ test("the person's own message takes a comment; refused: an unknown message, a g
   await refused(`/api/inbox/messages/${later.message_id}/annotations`, comment(), 422, "validation_error");
 });
 
-test("a crash report pasted into a comment is kept whole and reaches the agent whole with the Send", async () => {
+test("a crash report pasted into a comment on a long selection is kept whole and reaches the agent whole with the Send", async () => {
   const { project, dataDir } = world();
   const server = await start(dataDir);
   const client = await agent(server);
   const sent = await sendMessage(client, project);
   const report = Array.from({ length: 1_000 }, (_, i) => `${i}  libskia.dylib  0x${(0x104a2b000 + i * 4096).toString(16)}  SkFont::textToGlyphs + ${i}`).join("\n");
   expect(report.length).toBeGreaterThan(50_000);
+  const selected = "Both windows open. ".repeat(1_500).trim();
 
-  expect((await post(server, `/api/inbox/messages/${sent.message_id}/annotations`, { annotation: comment({ text: report }) })).status).toBe(200);
+  expect((await post(server, `/api/inbox/messages/${sent.message_id}/annotations`, { annotation: comment({ text: report, originalText: selected }) })).status).toBe(200);
   const records = await pending(server, sent.thread_id);
   expect(records.map((record) => record.annotation.text)).toEqual([report]);
 
@@ -216,6 +216,7 @@ test("a crash report pasted into a comment is kept whole and reaches the agent w
   });
   expect(reply.status).toBe(200);
   const body = ((await reply.json()) as { reply: { body: string } }).reply.body;
+  expect(body).toContain(selected);
   expect(body).toContain(report.split("\n").map((line) => `> ${line}`).join("\n"));
   expect(await pending(server, sent.thread_id)).toHaveLength(0);
 });
