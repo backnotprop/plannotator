@@ -11,7 +11,8 @@ import { goesBeside, useSeats, type ComposeBeside } from '../compose/draftThread
 import type { Route } from './route';
 import { writeRoute } from './writeRoute';
 import { DRAFTS_REFRESH_MS } from './constants';
-import { AWAY_TOAST_MS, notSavedToast, notSentToast } from '../compose/draftThreadToasts';
+import { AWAY_TOAST_MS, heldToast } from '../compose/draftThreadToasts';
+import { setHeldForm } from '../compose/heldForms';
 import type { InboxToastModel } from '../components/Toast';
 
 export interface DraftThreadsInput {
@@ -82,10 +83,13 @@ export function useDraftThreads(input: DraftThreadsInput) {
   };
   const open = (request: ComposeRequest): boolean => {
     const { on, phone, current } = latest.current;
-    if (!on || phone || !goesBeside(request)) return false;
     const id = request.draft?.id ?? inboxId('drf');
-    // Already written in, in a pane or away: that form comes back as it is, a Send on its way included.
-    if (!held.asked.has(id)) ask(id, request, current);
+    // Already written in, in a pane or away: that form comes back as it is, a Send on its way included, whatever the
+    // switch or the window's width say by now. A copy of it could send the same words again.
+    if (!held.asked.has(id)) {
+      if (!on || phone || !goesBeside(request)) return false;
+      ask(id, request, current);
+    }
     show(id);
     return true;
   };
@@ -95,6 +99,7 @@ export function useDraftThreads(input: DraftThreadsInput) {
     if (held.asked.get(id) !== asked) return;
     held.asked.delete(id);
     asked.place.remove();
+    setHeldForm(id, null);
     redraw((n) => n + 1);
   };
 
@@ -110,8 +115,11 @@ export function useDraftThreads(input: DraftThreadsInput) {
       if (asked.away) drop(id, asked);
       void latest.current.refreshDrafts();
     },
-    onUnsaved: (reason) => latest.current.showToast(notSavedToast(reason, () => show(id)), AWAY_TOAST_MS),
-    onRefused: (reason) => latest.current.showToast(notSentToast(reason, () => show(id)), AWAY_TOAST_MS),
+    onHeld: (row, why, say) => {
+      setHeldForm(id, row, why);
+      if (why && say) latest.current.showToast(heldToast(why, () => show(id)), AWAY_TOAST_MS);
+      if (why) void latest.current.refreshDrafts();
+    },
     done: () => asked.done,
     close: () => {
       asked.done = true;
@@ -173,12 +181,21 @@ export function useDraftThreads(input: DraftThreadsInput) {
     return () => clearInterval(timer);
   }, [watching]);
 
+  // The forms go with the window, and their rows with them.
+  useEffect(() => () => [...held.asked.keys()].forEach((id) => setHeldForm(id, null)), [held]);
+
   const hosts = (dialog: ComposeRequest | null): ComposeHost[] => [
     ...(dialog ? [{ key: 'dialog', request: dialog, beside: null }] : []),
     ...[...held.asked].flatMap(([id, asked]) => (asked.away || seats.has(id) ? [{ key: id, request: asked.request, beside: besideOf(id, asked) }] : [])),
   ];
 
-  return { open, hosts };
+  /** The person deleted the draft (the Drafts page, a row): its form goes with it, a file still coming in included. */
+  const discard = (id: string) => {
+    const asked = held.asked.get(id);
+    if (asked) besideOf(id, asked).close();
+  };
+
+  return { open, hosts, discard };
 }
 
 const draftRequest = (draft: DraftView | undefined): ComposeRequest => (draft ? { draft } : {});

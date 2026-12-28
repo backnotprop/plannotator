@@ -27,6 +27,8 @@ const hasDom = typeof document !== 'undefined';
 const { InboxApp } = (hasDom ? await import('./App') : {}) as typeof import('./App');
 const { EMPTY_LAYOUT, follow, openAt } = await import('./panes/layoutModel');
 const { LAYOUT_KEY, encodeLayout } = await import('./panes/savedLayout');
+const { PHONE_QUERY } = (hasDom ? await import('./phone') : {}) as typeof import('./phone');
+const { adoptVoiceSettings } = (hasDom ? await import('./voice') : {}) as typeof import('./voice');
 const { goesBeside } = await import('./compose/draftThreads');
 const { ASSISTANT_DRAFT_TO } = await import('./assistant/assistantStore');
 
@@ -47,6 +49,16 @@ let posted: { path: string; body: Record<string, unknown> }[] = [];
 /** When set, the server's answer to a compose Send (POST /api/inbox/messages) is this instead, once `sendHeld` lets it. */
 let sendAnswer: { status: number; body: Record<string, unknown> } | null = null;
 let sendHeld: Promise<void> | null = null;
+let savedMatchMedia: typeof window.matchMedia;
+let phone = false;
+const phoneHeard = new Set<() => void>();
+const setPhone = (on: boolean) => {
+  phone = on;
+  for (const heard of [...phoneHeard]) heard();
+};
+/** Answers a request in the server's place, or null: it goes on. */
+let hook: ((path: string, method: string, body?: string) => Promise<Response | null>) | null = null;
+const answers = (status: number, body: unknown) => new Response(JSON.stringify(body), { status, headers: { 'Content-Type': 'application/json' } });
 /** When set, the server's answer to a draft's save is this instead. */
 let draftAnswer: { status: number; body: Record<string, unknown> } | null = null;
 
@@ -116,8 +128,10 @@ beforeEach(() => {
   globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
     const path = String(input);
     const method = init?.method ?? 'GET';
-    const body = init?.body ? String(init.body) : undefined;
+    const body = typeof init?.body === 'string' ? init.body : undefined;
     if (method === 'POST') posted.push({ path, body: body ? JSON.parse(body) : {} });
+    const hooked = await hook?.(path, method, body);
+    if (hooked) return hooked;
     if (draftAnswer && method === 'POST' && /^\/api\/inbox\/drafts\/drf_[^/]+$/.test(path)) {
       return new Response(JSON.stringify(draftAnswer.body), { status: draftAnswer.status, headers: { 'Content-Type': 'application/json' } });
     }
@@ -136,11 +150,19 @@ beforeEach(() => {
   };
   savedXhr = (globalThis as Record<string, unknown>).XMLHttpRequest;
   (globalThis as Record<string, unknown>).XMLHttpRequest = LoopbackXhr;
+  // happy-dom cannot weigh the phone query's two halves: the test says whether the window is a phone.
+  savedMatchMedia = window.matchMedia;
+  window.matchMedia = ((query: string) => {
+    if (query !== PHONE_QUERY) return savedMatchMedia.call(window, query);
+    return { media: query, matches: phone, addEventListener: (_: string, heard: () => void) => void phoneHeard.add(heard), removeEventListener: (_: string, heard: () => void) => void phoneHeard.delete(heard) } as unknown as MediaQueryList;
+  }) as typeof window.matchMedia;
   uploadHeld = null;
   posted = [];
   sendAnswer = null;
   sendHeld = null;
   draftAnswer = null;
+  hook = null;
+  uploadFails = false;
   window.location.hash = '';
 });
 
@@ -150,6 +172,8 @@ afterEach(() => {
   host?.remove();
   root = null;
   host = null;
+  setPhone(false);
+  window.matchMedia = savedMatchMedia;
   globalThis.fetch = savedFetch;
   (globalThis as Record<string, unknown>).EventSource = savedEventSource;
   (globalThis as Record<string, unknown>).XMLHttpRequest = savedXhr;
@@ -186,6 +210,7 @@ const dialog = () => document.querySelector('dialog[data-compose]') as HTMLDialo
 
 /** The window's upload (api.ts uploadFile) carried over loopback; `uploadHeld` keeps its answer back. */
 let uploadHeld: Promise<void> | null = null;
+let uploadFails = false;
 class LoopbackXhr {
   status = 0;
   responseText = '';
@@ -208,6 +233,7 @@ class LoopbackXhr {
       const words = await file.text();
       await uploadHeld;
       if (this.aborted) return;
+      if (uploadFails) return void this.onerror?.();
       const answer = await loopback(this.path, 'POST', words, { 'Content-Type': 'application/octet-stream' });
       this.status = answer.status;
       this.responseText = answer.text;
@@ -582,3 +608,320 @@ test('only an ordinary New message goes beside the list', () => {
   const kept = [{ review: {} }, { coordinator: true }, { pulls: {} }, { onSent: () => {} }, { draft: { coordinator: true } }, { draft: { card: { id: 'crd_1', title: 'A card' } } }, to(ASSISTANT_DRAFT_TO.session!)];
   expect(kept.map((request) => goesBeside(request as never))).toEqual(kept.map(() => false));
 });
+
+// ── a form that was left goes only when nothing of it can be lost ──
+
+const toast = () => document.querySelector('[data-inbox-toast]')?.textContent ?? '';
+const reopen = () => click([...document.querySelectorAll('button')].find((button) => button.textContent === 'Reopen') ?? null);
+const sendButton = () => box()!.querySelector<HTMLElement>('[data-compose-send]')!;
+const sends = () => posted.filter((p) => p.path === '/api/inbox/messages');
+const threadsNamed = async (subject: string) => {
+  const model = JSON.parse((await loopback('/api/inbox/threads')).text) as { sections: { threads: { subject: string | null }[] }[] };
+  return model.sections.flatMap((section) => section.threads).filter((thread) => thread.subject === subject).length;
+};
+/** The window, with "New threads as drafts" on and no drafts. */
+async function start() {
+  await clearDrafts();
+  await setSwitch(true);
+  await renderApp();
+  await until(() => row(seeded!.waiting) !== null, 'the list');
+}
+/** The person opens another thread over the draft. */
+async function leave() {
+  await click(row(seeded!.waiting));
+  await until(() => pane() === null && openRoute() === seeded!.waiting, 'the other thread');
+}
+async function attach(name: string) {
+  const input = box()!.querySelector<HTMLInputElement>('input[type="file"]')!;
+  Object.defineProperty(input, 'files', { configurable: true, value: [new File(['The footer padding, measured.\n'], name, { type: 'text/plain' })] });
+  await act(async () => void input.dispatchEvent(new Event('change', { bubbles: true })));
+  await wait(100);
+}
+const showDrafts = async () => {
+  await until(() => host!.querySelector('[data-view-switch-to="drafts"]') !== null, 'the Drafts view offered');
+  await click(host!.querySelector<HTMLElement>('[data-view-switch-to="drafts"]'));
+};
+const leavingAsks = () => {
+  const event = new Event('beforeunload', { cancelable: true });
+  window.dispatchEvent(event);
+  return event.defaultPrevented;
+};
+
+test.skipIf(!hasDom)('a Send whose answer is lost after leaving: the same Send goes again from Reopen, one thread', async () => {
+  await poll('ses_lost', 'claude-code', projects[0]!);
+  await start();
+  await newThread();
+  await pickTo('ses_lost');
+  let land = () => {};
+  const held = new Promise<void>((done) => (land = done));
+  let lost = 0;
+  hook = async (path, method, body) => {
+    if (method !== 'POST' || path !== '/api/inbox/messages' || lost > 0) return null;
+    lost += 1;
+    await loopback(path, method, body);
+    await held;
+    throw new TypeError('Failed to fetch');
+  };
+  posted = [];
+  // Sent at once: the thread name suggested for the words settles while the Send is on its way.
+  type('Sent and never heard of');
+  await click(sendButton());
+  await wait(300);
+  await leave();
+  land();
+  await until(() => /not sent/i.test(toast()), 'said');
+  await wait(400);
+  await reopen();
+  await until(() => !!box(), 'the form again');
+  expect(field().value).toBe('Sent and never heard of');
+  expect(box()!.querySelector('[data-compose-to="ses_lost"]')).not.toBeNull();
+  // Left and opened again once more, it is still that Send.
+  await leave();
+  await wait(400);
+  await showDrafts();
+  await click(host!.querySelector<HTMLElement>('.ib-lbody [data-draft-thread]'));
+  await until(() => !!box(), 'the form a second time');
+  await click(sendButton());
+  await until(() => (openRoute() ?? '').startsWith('msg_'), 'the thread');
+  expect(new Set(sends().map((sent) => sent.body.idempotency_key)).size).toBe(1);
+  expect(await threadsNamed('Sent and never heard of')).toBe(1);
+  // Sent, it is no draft any more.
+  await until(async () => (await drafts()).length === 0, 'its draft gone');
+}, 60_000);
+
+test.skipIf(!hasDom)('a Send refused after leaving: Reopen shows the agent it was to start and why it did not', async () => {
+  await start();
+  let land = () => {};
+  const held = new Promise<void>((done) => (land = done));
+  hook = async (path, method, body) => {
+    if (method === 'GET' && path.startsWith('/api/inbox/sessions')) {
+      const model = JSON.parse((await loopback(path, method, body)).text) as Record<string, unknown>;
+      return answers(200, { ...model, launch: { agents: [{ agent: 'claude-code', name: 'Claude Code', scratch_trusted: true, untrusted: {} }], projects: [], scratch: { root: join(dir!, 'scratch') } } });
+    }
+    if (method !== 'POST' || path !== '/api/inbox/messages') return null;
+    await held;
+    return answers(422, { error: 'Claude Code is not signed in on this computer.', code: 'agent_unavailable' });
+  };
+  await newThread();
+  type('Start this one.');
+  await until(() => box()!.querySelector('button[data-compose-to]:not([data-loading])') !== null, 'To loaded');
+  await click(box()!.querySelector<HTMLElement>('button[data-compose-to]'));
+  await until(() => box()!.querySelector('[role="option"][data-compose-start]') !== null, 'New Claude Code');
+  await click(box()!.querySelector<HTMLElement>('[role="option"][data-compose-start]'));
+  await wait(100);
+  const chosen = box()!.querySelector('[data-compose-to]')!.getAttribute('data-compose-to');
+  await click(sendButton());
+  await leave();
+  land();
+  await until(() => toast().includes('Not sent. Claude Code is not signed in on this computer.'), 'said');
+  await wait(400);
+  await reopen();
+  await until(() => !!box(), 'the form again');
+  await wait(300);
+  expect(box()!.querySelector('[data-compose-to]')!.getAttribute('data-compose-to')).toBe(chosen);
+  expect(box()!.textContent).toContain('Claude Code is not signed in on this computer.');
+}, 60_000);
+
+test.skipIf(!hasDom)('left as the Inbox restarts: the words are saved once it takes this window again', async () => {
+  await start();
+  await newThread();
+  let from = 0;
+  let tries = 0;
+  hook = async (path, method) => {
+    if (method !== 'POST' || !/\/drafts\/drf_[^/]+$/.test(path)) return null;
+    tries += 1;
+    from ||= Date.now();
+    if (tries === 1) throw new TypeError('Failed to fetch');
+    return Date.now() - from < 2500 ? answers(409, { error: 'This page is from an earlier run of the Inbox. Reload it.', code: 'session_mismatch' }) : null;
+  };
+  type('Written over a restart.');
+  await leave();
+  await until(async () => (await drafts()).some((draft) => draft.body === 'Written over a restart.'), 'saved', 240);
+  await until(() => !leavingAsks(), 'nothing left to lose');
+}, 60_000);
+
+test.skipIf(!hasDom)('words the Inbox does not take have a row under "New threads" that says so and opens them, the toast long gone', async () => {
+  await start();
+  draftAnswer = { status: 400, body: { error: 'Refused for a reason.', code: 'validation_error' } };
+  const first = await newThread();
+  type('First words.');
+  await leave();
+  await until(() => toast().includes('Draft not saved'), 'said');
+  const second = await newThread();
+  type('Second words.');
+  await leave();
+  await wait(300);
+  await showDrafts();
+  await until(() => row(first) !== null && row(second) !== null, 'both in the Drafts view');
+  expect(row(first)!.textContent).toContain('First words');
+  for (const id of [first, second]) expect(row(id)!.textContent).toContain('Not saved. Refused for a reason.');
+  // The Drafts page shows the same.
+  act(() => void (window.location.hash = '#drafts'));
+  await until(() => document.querySelector(`[data-draft-id="${first}"]`) !== null, 'its row on the Drafts page');
+  expect(document.querySelector(`[data-draft-id="${first}"]`)!.textContent).toContain('Not saved');
+  draftAnswer = null;
+  await click(document.querySelector<HTMLElement>(`[data-draft-id="${first}"] .ib-draft-open`));
+  await until(() => openRoute() === first && !!box(), 'the form again');
+  expect(field().value).toBe('First words.');
+  // Open, it is a form like any other; left once more, it is saved and goes.
+  await leave();
+  await until(async () => (await drafts()).some((draft) => draft.id === first && draft.body === 'First words.'), 'saved');
+}, 60_000);
+
+test.skipIf(!hasDom)('a file that fails to upload after leaving is said, and the form still names it', async () => {
+  await start();
+  const id = await newThread();
+  type('See the attached log.');
+  let arrive = () => {};
+  uploadHeld = new Promise((done) => (arrive = done));
+  uploadFails = true;
+  await attach('server.log');
+  await leave();
+  arrive();
+  await until(() => toast().includes('server.log'), 'said');
+  await until(async () => (await drafts()).some((draft) => draft.body === 'See the attached log.'), 'its words saved all the same');
+  await showDrafts();
+  expect(row(id)!.textContent).toContain('server.log');
+  await click(row(id));
+  await until(() => !!box(), 'the form again');
+  expect(box()!.textContent).toContain('server.log');
+}, 60_000);
+
+test.skipIf(!hasDom).each(['the setting turned off', 'the window narrowed to a phone'])('%s while a Send is on its way: its row opens that Send, never a second one in the dialog', async (how) => {
+  await poll('ses_off', 'claude-code', projects[0]!);
+  await start();
+  const id = await newThread();
+  await pickTo('ses_off');
+  type('Switched off meanwhile');
+  await until(async () => (await drafts()).length === 1, 'the pause saves it');
+  let land = () => {};
+  sendHeld = new Promise((done) => (land = done));
+  posted = [];
+  await click(sendButton());
+  await leave();
+  if (how.includes('phone')) act(() => setPhone(true));
+  else await setSwitch(false);
+  act(() => void (window.location.hash = '#settings'));
+  await wait(600);
+  act(() => void (window.location.hash = '#drafts'));
+  await until(() => document.querySelector(`[data-draft-id="${id}"]`) !== null, 'its row');
+  await click(document.querySelector<HTMLElement>(`[data-draft-id="${id}"] .ib-draft-open`));
+  await wait(400);
+  expect(dialog()).toBeNull();
+  expect(openRoute()).toBe(id);
+  land();
+  await until(() => (openRoute() ?? '').startsWith('msg_'), 'the thread in its place');
+  expect(sends()).toHaveLength(1);
+}, 60_000);
+
+test.skipIf(!hasDom)('changed in another window, and the answer to the second draft lost: both are there, nothing is said unsaved', async () => {
+  await start();
+  const id = await newThread();
+  type('Here.');
+  await until(async () => (await drafts()).length === 1, 'the pause saves it');
+  const held = JSON.parse((await loopback('/api/inbox/drafts')).text) as { drafts: { updated_at: string }[] };
+  await loopback(`/api/inbox/drafts/${id}`, 'POST', JSON.stringify({ body: 'There.', to: null, project: null, files: [], base: held.drafts[0]!.updated_at }));
+  let lost = 0;
+  hook = async (path, method, body) => {
+    if (method !== 'POST' || !/\/drafts\/drf_[^/]+$/.test(path) || path.includes(id) || lost > 0) return null;
+    lost += 1;
+    await loopback(path, method, body);
+    throw new TypeError('Failed to fetch');
+  };
+  type('Here, and more.');
+  await leave();
+  await until(() => lost === 1, 'the second draft on its way');
+  await wait(6000);
+  expect(toast()).not.toContain('Draft not saved');
+  expect(leavingAsks()).toBe(false);
+  expect((await drafts()).map((draft) => draft.body).sort()).toEqual(['Here, and more.', 'There.']);
+}, 60_000);
+
+test.skipIf(!hasDom)('a draft deleted on the Drafts page while its file still uploads does not come back', async () => {
+  await start();
+  const id = await newThread();
+  type('Delete me.');
+  await until(async () => (await drafts()).length === 1, 'the pause saves it');
+  let arrive = () => {};
+  uploadHeld = new Promise((done) => (arrive = done));
+  await attach('big.txt');
+  act(() => void (window.location.hash = '#drafts'));
+  await until(() => document.querySelector(`[data-draft-id="${id}"]`) !== null, 'its row');
+  await click(document.querySelector<HTMLElement>(`[data-draft-id="${id}"] [data-draft-delete]`));
+  await until(async () => (await drafts()).length === 0, 'deleted');
+  arrive();
+  await wait(4000);
+  expect(await drafts()).toEqual([]);
+  expect(document.querySelector(`[data-draft-id="${id}"]`)).toBeNull();
+}, 60_000);
+
+test.skipIf(!hasDom)('left while dictating: the microphone stops, and the words said reach the draft', async () => {
+  let ticks = 0;
+  let stopped = 0;
+  class Context {
+    sampleRate = 24_000;
+    destination = {};
+    audioWorklet = { addModule: async () => {} };
+    resume = async () => {};
+    close = async () => {};
+    createMediaStreamSource = () => ({ connect: () => {} });
+    createAnalyser = () => ({ fftSize: 1024, connect: () => {}, getFloatTimeDomainData: (level: Float32Array) => ((ticks += 1), level.fill(ticks % 6 < 3 ? 0.2 : 0.0002)) });
+  }
+  class Worklet {
+    port: { onmessage: ((event: { data: unknown }) => void) | null; postMessage: () => void } = {
+      onmessage: null,
+      postMessage: () => (this.port.onmessage?.({ data: new Float32Array(240) }), this.port.onmessage?.({ data: 'flushed' })),
+    };
+    connect() {}
+  }
+  const before = ([[globalThis, 'AudioContext'], [globalThis, 'AudioWorkletNode'], [window, 'isSecureContext'], [navigator, 'mediaDevices'], [navigator, 'permissions']] as const).map(([on, name]) => [on, name, Object.getOwnPropertyDescriptor(on, name)] as const);
+  Object.defineProperty(globalThis, 'AudioContext', { configurable: true, value: Context });
+  Object.defineProperty(globalThis, 'AudioWorkletNode', { configurable: true, value: Worklet });
+  Object.defineProperty(window, 'isSecureContext', { configurable: true, value: true });
+  const track = { stop: () => (stopped += 1), addEventListener: () => {} };
+  Object.defineProperty(navigator, 'mediaDevices', { configurable: true, value: { getUserMedia: async () => ({ getTracks: () => [track], getAudioTracks: () => [track] }) } });
+  Object.defineProperty(navigator, 'permissions', { configurable: true, value: { query: async () => ({ state: 'granted' }) } });
+  let written = () => {};
+  const held = new Promise<void>((done) => (written = done));
+  let asked = 0;
+  hook = async (path) => {
+    if (path.includes('/voice/status')) return answers(200, { state: 'ready', plan: null });
+    if (!path.includes('/voice/transcribe')) return null;
+    asked += 1;
+    await held;
+    return answers(200, { text: 'and call the bank' });
+  };
+  await start();
+  act(() => adoptVoiceSettings({ on: true, phones_only: false, engine: 'codex', key: { source: null, last4: null }, computer: null, intro_due: false } as never));
+  try {
+    await newThread();
+    type('Buy milk');
+    await until(() => box()!.querySelector('[data-voice-mic]') !== null, 'the mic');
+    for (const kind of ['pointerdown', 'pointerup']) act(() => void box()!.querySelector('[data-voice-mic]')!.dispatchEvent(new window.PointerEvent(kind, { bubbles: true, button: 0 } as PointerEventInit)));
+    await until(() => box()!.querySelector('[data-voice-line="tap"]') !== null, 'listening');
+    const from = ticks;
+    await until(() => ticks - from >= 14, 'heard');
+    await leave();
+    await until(() => stopped > 0 && asked > 0, 'the microphone off, the words on their way');
+    // Escape is the other thread's now.
+    await escape(document.body);
+    await until(() => openRoute() === null, 'the other thread closed');
+    written();
+    await until(async () => (await drafts()).some((draft) => draft.body === 'Buy milk and call the bank'), 'the dictated words in the draft');
+  } finally {
+    for (const [on, name, was] of before) {
+      if (was) Object.defineProperty(on, name, was);
+      else delete (on as unknown as Record<string, unknown>)[name];
+    }
+    act(() => adoptVoiceSettings({ on: false, phones_only: false, engine: 'codex', key: { source: null, last4: null }, computer: null, intro_due: false } as never));
+  }
+}, 60_000);
+
+test.skipIf(!hasDom)('too long for a draft is said in words a person can use', async () => {
+  await start();
+  await newThread();
+  type('x'.repeat(1_000_001));
+  await leave();
+  await until(() => toast().includes('Draft not saved'), 'said', 200);
+  expect(toast()).toContain('Too long to save as a draft');
+}, 60_000);

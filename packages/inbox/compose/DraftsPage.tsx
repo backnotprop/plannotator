@@ -7,6 +7,7 @@ import { AuthorMark, HostMark, Icon } from '../icons';
 import { DraftLabel, rowUnsent, unsentWords } from '../components/DraftLabel';
 import { Tip } from '../components/Tip';
 import { PhoneSidebarTrigger } from '../shell/sidebar';
+import { heldWhy, heldWords } from './heldForms';
 import { NO_DRAFTS_WORDS, draftChip, draftSnippet, hostLabel, subjectPreview } from './model';
 import { countUsage } from '../usageApi';
 
@@ -112,15 +113,16 @@ export function DraftsPage({
           const written = subjectPreview(draft.body);
           const subject = written ?? '(no words yet)';
           const files = draft.files.length;
+          const why = heldWhy(draft);
           return (
             <div className="ib-draft" role="listitem" key={draft.id} data-draft-id={draft.id} data-draft-status={draft.status}>
-              <button type="button" className="ib-draft-open" onClick={(event) => onOpen(draft, event.currentTarget)} aria-label={`Open draft: ${subject}.${draft.to && draft.status === 'ended' ? ` ${draftChip(draft)}.` : ''} Saved ${whenTime(draft.updated_at)}`}>
+              <button type="button" className="ib-draft-open" onClick={(event) => onOpen(draft, event.currentTarget)} aria-label={`Open draft: ${subject}.${draft.to && draft.status === 'ended' ? ` ${draftChip(draft)}.` : ''} ${why ? heldWords(why) : `Saved ${whenTime(draft.updated_at)}`}`}>
                 <DraftLines
                   mark={draft.to ? <HostMark host={draft.to.host} agent={draft.to.session} /> : <Icon name="doc" size={13} />}
                   to={<DraftTo draft={draft} />}
                   when={
                     <>
-                      Saved {shortTime(draft.updated_at)}
+                      {why ? <span className="ib-dtheld" data-draft-held={why.lead}>{why.lead}</span> : <>Saved {shortTime(draft.updated_at)}</>}
                       {files > 0 && (
                         <span className="ib-draft-files" data-draft-files={files}>
                           {' · '}
@@ -131,7 +133,7 @@ export function DraftsPage({
                   }
                   subject={subject}
                   empty={written === null}
-                  snippet={draftSnippet(draft.body) || null}
+                  snippet={why ? heldWords(why) : draftSnippet(draft.body) || null}
                   state={<SessionState draft={draft} />}
                 />
               </button>

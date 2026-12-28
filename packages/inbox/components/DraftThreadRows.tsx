@@ -4,6 +4,7 @@
  * of its words. It carries its draft's id as a thread's row does its thread's, so the arrow keys and J / K stop on it.
  */
 import type { DraftView } from '../api';
+import { heldWhy, heldWords } from '../compose/heldForms';
 import { draftSnippet, hostLabel, subjectPreview } from '../compose/model';
 import { shortTime, whenTime } from '../format';
 import { HostMark, Icon } from '../icons';
@@ -30,6 +31,7 @@ function DraftRow({ draft, phone, selected, onOpen }: { draft: DraftView; phone:
   const project = draft.project?.name ?? draft.to?.project_name ?? null;
   // The title is the draft's own name: every word of the message is news then, its first line too.
   const words = draft.thread_name?.trim() ? draft.body.replace(/\s+/g, ' ').trim() : draftSnippet(draft.body);
+  const why = heldWhy(draft);
   return (
     <button
       type="button"
@@ -37,7 +39,7 @@ function DraftRow({ draft, phone, selected, onOpen }: { draft: DraftView; phone:
       aria-current={selected ? 'true' : undefined}
       data-thread-id={draft.id}
       data-draft-thread=""
-      aria-label={`Draft: ${title}. ${agent}${project ? ` in ${project}` : ''}. Saved ${whenTime(draft.updated_at)}`}
+      aria-label={`Draft: ${title}. ${agent}${project ? ` in ${project}` : ''}. ${why ? heldWords(why) : `Saved ${whenTime(draft.updated_at)}`}`}
       onClick={(event) => onOpen(draft, event.currentTarget)}
     >
       <span className={phone ? 'ib-m1' : 'ib-l1'}>
@@ -58,10 +60,10 @@ function DraftRow({ draft, phone, selected, onOpen }: { draft: DraftView; phone:
       <span className={phone ? 'ib-m2' : 'ib-title'} dir="auto">
         {title}
       </span>
-      {words && (
+      {(why || words) && (
         <span className={phone ? 'ib-m3' : 'ib-l3'}>
-          <span className="ib-pv" dir="auto">
-            {words}
+          <span className={why ? 'ib-pv ib-dtheld' : 'ib-pv'} dir="auto" title={why ? heldWords(why) : undefined} data-draft-held={why?.lead}>
+            {why ? heldWords(why) : words}
           </span>
         </span>
       )}

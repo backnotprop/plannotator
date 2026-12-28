@@ -12,6 +12,7 @@ import { isInboxLaterId } from '@plannotator/core/inbox-later';
 import type { DraftView } from '../api';
 import { ASSISTANT_DRAFT_TO } from '../assistant/assistantStore';
 import type { ComposeDialogProps, ComposeRequest } from './dialogProps';
+import type { HeldWhy } from './heldForms';
 
 /** An unsent new thread's id (`drf_…`): its pane stands under it until the Send. */
 export const isDraftThreadId = (id: string | null | undefined): id is string => !!id && /^drf_[0-9A-Z]{26}$/.test(id);
@@ -32,12 +33,10 @@ export interface ComposeBeside {
   away: boolean;
   /** The Inbox does not hold this draft any more: it was sent or deleted in another window. */
   removed: boolean;
-  /** Away, and nothing of the form can be lost any more. */
+  /** Away, and nothing of the form can be lost any more (heldForms.ts): it goes. */
   onLeft: () => void;
-  /** Away, and the Inbox did not take the words: the form keeps them. */
-  onUnsaved: (reason: string) => void;
-  /** Away, and the Send did not go. */
-  onRefused: (reason: string) => void;
+  /** Away, and the form stays: its row and why, `say`: told in a toast too. No row: it is open again. */
+  onHeld: (row: DraftView | null, why: HeldWhy | null, say: boolean) => void;
   /** The form ended itself: it was sent, or its words were kept or deleted on purpose. */
   done: () => boolean;
   /** The form ends and its pane closes; nothing to close when it shows something else by now. */

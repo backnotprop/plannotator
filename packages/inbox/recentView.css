@@ -49,4 +49,6 @@
 
 /* The Drafts view (components/DraftThreadRows.tsx): two plain headings over the list's own rows. */
 .ib-group + .ib-dth { margin-top: 12px; }
+/* A left new thread the window still holds: why, in place of its words. */
+.pn-inbox .ib-dtheld, .pn-inbox .ib-dtrow .ib-pv.ib-dtheld { color: var(--foreground); }
 .pn-inbox .ib-dtrow .ib-atile > svg.ib-ic { width: 13px; height: 13px; color: var(--muted-foreground); }

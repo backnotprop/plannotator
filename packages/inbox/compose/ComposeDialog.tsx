@@ -31,7 +31,7 @@ import { INBOX_DRAFT_BODY_MAX, INBOX_PULL_OWNER_KEYS_MAX, inboxId, type InboxDra
 import { InboxApiError, InboxHeldError, inboxApi, type DraftView, type StartThreadInput } from '../api';
 import { tildePath, whenTime } from '../format';
 import { Icon } from '../icons';
-import { ComposeShell } from './ComposeShell'; import type { ComposeDialogProps } from './dialogProps';
+import { ComposeShell } from './ComposeShell'; import { comingIn, heldRow, lostOnTheWay } from './heldForms'; import type { ComposeDialogProps } from './dialogProps';
 export type { ComposeDialogProps, ComposeRequest, ComposeTransport } from './dialogProps';
 import { AttachFilesButton, ComposeFileTiles, attachedAnnouncement, useComposeFiles, useFileDrop } from './ComposeFiles'; import { ComposeLaterSend, ComposePlus, composeSendLater } from './composeLater';
 import { ToPicker } from './ToPicker';
@@ -246,7 +246,7 @@ export function ComposeDialog(props: ComposeDialogProps) {
   const keptPaths = useRef(new Map<string, string>());
   // A typed folder has no project id, so no sessions read can look at its files (Trust and start is not offered for it).
   const trustPick = startPick && !startPick.folder ? startPick : null;
-  const { model: sessionsRead, load: loadHere } = useComposeSessions(true, transport?.sessions, trustPick && !trustPick.machine ? { agent: trustPick.agent, project: trustPick.projectId } : null);
+  const { model: sessionsRead, load: loadHere } = useComposeSessions(!props.beside?.away, transport?.sessions, trustPick && !trustPick.machine ? { agent: trustPick.agent, project: trustPick.projectId } : null);
   // An agent too old for Plannotator's plugin is offered in To with Start held (heldStart.ts), here and on each linked machine.
   const model = useHeldStarts(sessionsRead);
   const onlyProjects = pulls?.projects ?? (linkOnly && linkOnly.projects.length > 0 ? linkOnly.projects : null);
@@ -254,12 +254,12 @@ export function ComposeDialog(props: ComposeDialogProps) {
   // read. Not for New review or a pull request's message: those go to an agent on this computer, in their projects.
   const otherMachines = !transport && !box && !onlyProjects;
   // Linked machines, read through the forward: their running agents whether or not starting is on here, and what can start there.
-  const there = useHeldReads(useMachineLaunches(otherMachines || (!transport && !!model?.launch), trustPick?.machine ? { agent: trustPick.agent, project: trustPick.projectId, machine: trustPick.machine } : null));
+  const there = useHeldReads(useMachineLaunches(!props.beside?.away && (otherMachines || (!transport && !!model?.launch)), trustPick?.machine ? { agent: trustPick.agent, project: trustPick.projectId, machine: trustPick.machine } : null));
   const load = async () => {
     const machine = startPick?.machine ?? targetOn;
     await Promise.all([loadHere(), machine ? there.readOne(machine) : null]);
   };
-  const voice = useVoiceSession(true, undefined, undefined, 'compose');
+  const voice = useVoiceSession(!props.beside?.away, undefined, undefined, 'compose');
   // A link's PR in no project: nowhere is wrong, and a new scratch folder is the default where launching can.
   const linkScratch = !!linkOnly && linkOnly.projects.length === 0;
   const projects = useMemo(() => (model?.projects ?? []).filter((g) => !onlyProjects || (g.project.id !== null && onlyProjects.includes(g.project.id))), [model, onlyProjects?.join()]);
@@ -497,8 +497,8 @@ export function ComposeDialog(props: ComposeDialogProps) {
 
   // A phone's To sheet takes the row, status and Cancel with it: no microphone stays open behind it. Choosing an agent
   // is part of writing, so To ends a take and keeps what was said; a take already on its way isn't a recording, and its
-  // words still land.
-  const footCovered = picker && phone;
+  // words still land. The same as another thread takes a new thread's pane (`beside.away`).
+  const footCovered = (picker && phone) || props.beside?.away === true;
   useEffect(() => {
     if (!footCovered) return;
     voice.session.stop();
@@ -580,7 +580,7 @@ export function ComposeDialog(props: ComposeDialogProps) {
   }, [tipUp, phone]);
 
   // The idempotency key of one Send: new whenever what would be sent changes.
-  const sendKey = useRef(newUuid());
+  const sendKey = useRef(newUuid()); // Beside the list a suggested name that settles as the words go makes no other Send of them (the Inbox compares a typed name only).
   const uploadIds = files.uploaded.map((u) => u.upload_id);
   // The chip's suggestion, worked out a moment after typing stops; the same name again changes nothing on screen.
   const fileNames = files.files.map((file) => file.name).join('\n');
@@ -602,7 +602,7 @@ export function ComposeDialog(props: ComposeDialogProps) {
   }, [!!box, body, nameState, reviewKind, reviewPick, reviewLink, linkChosen]);
   useEffect(() => {
     sendKey.current = newUuid();
-  }, [body, chosen, start?.agent, start?.project.id, start?.machine, threadName, nameState.edited ? '' : suggested, uploadIds.join(','), boardChip && boardRequest, reviewKind, reviewChanges, boxPull?.id]);
+  }, [body, chosen, start?.agent, start?.project.id, start?.machine, threadName, nameState.edited || props.beside ? '' : suggested, uploadIds.join(','), boardChip && boardRequest, reviewKind, reviewChanges, boxPull?.id]);
   const draftId = useRef(request.draft?.id ?? props.beside?.draftId ?? inboxId('drf'));
   const imeHold = useImeCancelHold();
 
@@ -612,7 +612,7 @@ export function ComposeDialog(props: ComposeDialogProps) {
   const offersAssistant = !box && !card && !pulls && !transport && !co.on, viaAssistant = useAssistantTo(request.draft?.to) && offersAssistant; // A plain New message only: others' Sends carry more.
   const dirty = isDirty({ body, session: viaAssistant ? ASSISTANT_DRAFT_TO.session : chosen, files: uploadIds, threadName, board: boardRequest, startIn: startsIn.kept, coordinator: co.kept }, saved, draft !== null) || files.uploading;
   // A draft from the first key: saved after a pause in typing, and as the page hides or goes (composeAutosave.ts).
-  const autosave = useComposeAutosave({ id: draftId.current, opened: request.draft?.updated_at ?? null, fresh: !request.draft, keeps: keepsDrafts, unsaved: dirty, empty, ready: !files.uploading && busy === null && !conflict && body.length <= INBOX_DRAFT_BODY_MAX, written: [body, threadName, uploadIds.join(','), viaAssistant ? ASSISTANT_DRAFT_TO.host : (chosen ?? ''), boardRequest, startsIn.kept ?? '', co.kept].join('\u0000'), input: (base) => draftInput(base), leaves: props.beside ? { ...props.beside, busy: busy !== null, sending: busy === 'send', uploading: files.uploading, error: error ?? nameError } : null, onDraft: (held) => (props.beside?.onDraft(held), setDraft(held), setError((said) => (said === saveError.current ? null : said))) });
+  const autosave = useComposeAutosave({ id: draftId.current, opened: request.draft?.updated_at ?? null, fresh: !request.draft, keeps: keepsDrafts, unsaved: dirty, empty, ready: !files.uploading && busy === null && !conflict && body.length <= INBOX_DRAFT_BODY_MAX, written: [body, threadName, uploadIds.join(','), viaAssistant ? ASSISTANT_DRAFT_TO.host : (chosen ?? ''), boardRequest, startsIn.kept ?? '', co.kept].join('\u0000'), input: (base) => draftInput(base), leaves: props.beside ? { ...props.beside, busy: busy !== null, sending: busy === 'send', sendKey: () => sendKey.current, coming: comingIn(files.uploading, voice.busy), lost: lostOnTheWay(files.files, voice.view), error: error ?? nameError, row: () => heldRow(draftId.current, draftInput(null), files.files, draft) } : null, onDraft: (held) => (props.beside?.onDraft(held), setDraft(held), setError((said) => (said === saveError.current ? null : said))) });
   const projectName = current?.name ?? null;
 
   // ── the dialog ──
@@ -787,8 +787,8 @@ export function ComposeDialog(props: ComposeDialogProps) {
       // Another machine's project (remote launch) or running agent: through the forward, so that machine's Inbox takes it.
       if (!transport && (await composeSendLater(draftId.current, input, machine))) return void (draft && void inboxApi.deleteDraft(draft.id).catch(() => {}), props.onClose()); // Send later: it starts at its time.
       const result = transport ? await transport.startThread(input) : await inboxApi.startThread(input, machine);
-      // Drafts stay on this computer (the forward drops `draft_id`): the one this was sent from is done here.
-      if (machine && draft) void inboxApi.deleteDraft(draft.id).catch(() => {});
+      // Drafts stay on this computer (the forward drops `draft_id`), and a Send repeated beside the list leaves its own: the one this was sent from is done here.
+      if ((machine || props.beside) && draft) void inboxApi.deleteDraft(draft.id).catch(() => {});
       // A launch's answer names its launch (the window's own startThread; a transport never starts one); a name typed over To's words is its given name.
       const launchId = (result as { launch?: { id: string } }).launch?.id ?? null;
       if (launchId && given && 'name' in given) keepStartedAgentName(launchId, given.name, machine);

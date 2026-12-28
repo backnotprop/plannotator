@@ -24,7 +24,7 @@ import { threadDrawReady } from './threadDrawReady';
 import { QueryClientProvider, useQueryClient } from '@tanstack/react-query';
 import { useInboxQueryClient } from './data/threadMemory';
 import { useHeldWrites } from './data/heldWrites';
-import { useMachineViews } from './data/machineViews'; import { onOwnLaterNew } from './data/later'; import { opensNoThread } from './compose/draftThreads'; import { useDraftThreads, type ComposeHost } from './app/useDraftThreads';
+import { useMachineViews } from './data/machineViews'; import { onOwnLaterNew } from './data/later'; import { opensNoThread } from './compose/draftThreads'; import { useDraftThreads, type ComposeHost } from './app/useDraftThreads'; import { useDraftsWithHeld } from './compose/heldForms';
 import { archivedKey, useArchivedTotal } from './data/archivedTotal';
 import { pruneThreads, readThread, staleThreads } from './data/queries/thread';
 import { NO_STREAM, createStreamedList } from './data/streamedList';
@@ -601,7 +601,7 @@ function Inbox() {
   /** Where focus goes once compose closes or a draft row goes: the opener, else `focusFallback(next)`. */
   const pendingFocus = useRef<{ opener: HTMLElement | null; next: string | null } | null>(null);
   /** New message's drafts, and open threads holding unsent work (approval "inbox-reply-drafts"): data/queries/drafts.ts. */
-  const { drafts, replies: replyDrafts } = useDrafts();
+  const { drafts: savedDrafts, replies: replyDrafts } = useDrafts(); const drafts = useDraftsWithHeld(savedDrafts); // A left new thread's form still held is one of them.
   const setDrafts = useCallback((change: (drafts: DraftView[]) => DraftView[]) => changeDrafts(queryClient, change), [queryClient]);
   /**
    * The open thread's reply draft and its files read again (signal.ts): a draft saved or discarded (`event: drafts`),
@@ -2269,7 +2269,7 @@ function Inbox() {
         return;
       }
     }
-    setDrafts(draftThrownAway(draft.id));
+    setDrafts(draftThrownAway(draft.id)); draftThreads.discard(draft.id);
     // The row held focus (its delete button): the next row takes it.
     if (hadFocus) pendingFocus.current = { opener: null, next };
     void refreshDrafts();
@@ -4638,7 +4638,7 @@ function Inbox() {
     const id = route.page === 'inbox' ? (route.project ?? thread?.project.id ?? null) : null;
     const folder = id ? projects.find((p) => p.id === id) : null;
     return folder ? { id: folder.id, root: folder.root, name: folder.name } : thread && route.thread ? { id: thread.project.id, root: thread.project.root, name: thread.project.name } : null;
-  })(); const draftThreads = useDraftThreads({ on: settings?.draft_threads?.on === true, phone, drafts, routeRef, go, close, current: composeCurrent, setDrafts, refreshDrafts, showToast, closePanes: windowPanes.allowed ? windowPanes.closeThreads : null });
+  })(); const draftThreads = useDraftThreads({ on: settings?.draft_threads?.on === true, phone, drafts: savedDrafts, routeRef, go, close, current: composeCurrent, setDrafts, refreshDrafts, showToast, closePanes: windowPanes.allowed ? windowPanes.closeThreads : null });
 
   // The last step’s notifications line (choice 6): asked on the click, in the screen's "Try it".
   const tourAskKind = tourRealStep && !tourAskHidden && notifications.permission !== 'unsupported'
