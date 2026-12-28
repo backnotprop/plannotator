@@ -62,7 +62,7 @@ export function takeApart(text: string): MovingLayer[] | null {
 }
 
 function read(text: string): MovingLayer[] | null {
-  if (!/@keyframes/i.test(text) || /<(?:animate|animateTransform|animateMotion|animateColor|set|script|foreignObject)\b/i.test(text)) return null;
+  if (!/@keyframes/i.test(text) || /<(?:animate|animateTransform|animateMotion|animateColor|set|script|foreignObject)\b|background|mix-blend/i.test(text)) return null;
   const doc = new DOMParser().parseFromString(text, 'image/svg+xml');
   const root = doc.documentElement;
   if (root.localName !== 'svg' || doc.querySelector('parsererror')) return null;
@@ -89,6 +89,13 @@ function read(text: string): MovingLayer[] | null {
   rules.sort((a, b) => a.weight - b.weight);
 
   const known = new Map<Element, Map<string, string>>();
+  // A share of the picture's size would grow with the room the layers get.
+  const shared = /(?:^|[;\s])(?:x|y|cx|cy|r|rx|ry|width|height)\s*:[^;]*%/;
+  if (rules.some((rule) => shared.test(rule.style.cssText))) return null;
+  for (const el of root.querySelectorAll('rect,circle,ellipse,line,image,use,text,tspan,svg')) {
+    if (shared.test(el.getAttribute('style') ?? '') || [...el.attributes].some((a) => /^(?:x|y|x1|x2|y1|y2|cx|cy|dx|dy|r|rx|ry|width|height)$/.test(a.name) && a.value.includes('%'))) return null;
+  }
+
   const styleOf = (el: Element) => {
     let found = known.get(el);
     if (found) return found;
@@ -108,7 +115,7 @@ function read(text: string): MovingLayer[] | null {
   const moves = (el: Element) => has(el, 'animation-name');
 
   const moving = [...root.querySelectorAll('*')].filter(moves);
-  if (!moving.length || moves(root) || has(root, 'transform') || root.hasAttribute('transform')) return null;
+  if (!moving.length || moves(root) || has(root, 'transform') || has(root, 'opacity') || WHOLE.some((name) => has(root, name)) || root.hasAttribute('transform')) return null;
   const holds = new Set<Element>();
   for (const el of moving) {
     for (let up = el.parentElement; up && up !== root; up = up.parentElement) {
