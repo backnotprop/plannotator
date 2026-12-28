@@ -579,7 +579,7 @@ export function ComposeDialog(props: ComposeDialogProps) {
     return () => window.removeEventListener('resize', measure);
   }, [tipUp, phone]);
 
-  // The idempotency key of one Send: new whenever what would be sent changes.
+  // The idempotency key of one Send: new whenever what would be sent changes. A suggested thread name is the words' own, and settles after them: no change.
   const sendKey = useRef(newUuid());
   const uploadIds = files.uploaded.map((u) => u.upload_id);
   // The chip's suggestion, worked out a moment after typing stops; the same name again changes nothing on screen.
@@ -602,7 +602,7 @@ export function ComposeDialog(props: ComposeDialogProps) {
   }, [!!box, body, nameState, reviewKind, reviewPick, reviewLink, linkChosen]);
   useEffect(() => {
     sendKey.current = newUuid();
-  }, [body, chosen, start?.agent, start?.project.id, start?.machine, threadName, nameState.edited ? '' : suggested, uploadIds.join(','), boardChip && boardRequest, reviewKind, reviewChanges, boxPull?.id]);
+  }, [body, chosen, start?.agent, start?.project.id, start?.machine, threadName, uploadIds.join(','), boardChip && boardRequest, reviewKind, reviewChanges, boxPull?.id]);
   const draftId = useRef(request.draft?.id ?? inboxId('drf'));
   const imeHold = useImeCancelHold();
 

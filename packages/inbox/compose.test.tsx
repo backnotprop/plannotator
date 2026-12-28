@@ -42,6 +42,8 @@ let savedEventSource: unknown;
 let posted: { path: string; body: Record<string, unknown> }[] = [];
 /** When set, the server's answer to a compose Send (POST /api/inbox/messages) is this instead. */
 let sendAnswer: { status: number; body: Record<string, unknown> } | null = null;
+/** The next Send reaches the Inbox, and its answer never comes back. */
+let answerLost = false;
 
 function loopback(path: string, method = 'GET', body?: string, headers: Record<string, string> = {}): Promise<{ status: number; text: string }> {
   return new Promise((done, fail) => {
@@ -115,6 +117,11 @@ beforeEach(() => {
       return new Response(JSON.stringify(sendAnswer.body), { status: sendAnswer.status, headers: { 'Content-Type': 'application/json' } });
     }
     const answer = await loopback(path, method, body);
+    if (answerLost && method === 'POST' && path === '/api/inbox/messages') {
+      answerLost = false;
+      await new Promise((r) => setTimeout(r, 400));
+      throw new TypeError('Load failed');
+    }
     return new Response(answer.text, { status: answer.status, headers: { 'Content-Type': 'application/json' } });
   }) as typeof fetch;
   savedEventSource = (globalThis as Record<string, unknown>).EventSource;
@@ -504,6 +511,26 @@ test.skipIf(!hasDom)('Send lights the new thread\'s row once, and only it', asyn
   await until(() => lit().length > 0, 'the new row lit');
   expect(lit()).toEqual([id]);
   await until(() => lit().length === 0, 'the light off');
+}, 20_000);
+
+test.skipIf(!hasDom)('sent right after the last key, its answer lost: Send again is the same Send, one thread and no draft left', async () => {
+  await poll('ses_lost_answer', 'claude-code', projects[0]!);
+  const el = await renderApp();
+  await openCompose(el);
+  await pickTo('ses_lost_answer');
+  const send = () => act(() => (dialog()!.querySelector('[data-compose-send]') as HTMLButtonElement).click());
+  answerLost = true;
+  type('Ask for the numbers behind the rate card.');
+  send();
+  await until(() => dialog()!.querySelector('[data-compose-error]') !== null, 'the error');
+  // The words are kept as a draft while the dialog is open.
+  await until(async () => (await drafts()).some((d) => d.body.startsWith('Ask for the numbers')), 'the draft');
+  send();
+  await until(() => dialog() === null, 'sent');
+  const keys = posted.filter((p) => p.path === '/api/inbox/messages').map((p) => p.body.idempotency_key);
+  expect(keys).toHaveLength(2);
+  expect(new Set(keys).size).toBe(1);
+  await until(async () => !(await drafts()).some((d) => d.body.startsWith('Ask for the numbers')), 'the draft gone');
 }, 20_000);
 
 test.skipIf(!hasDom)('git too slow to tell the project (project_unresolved): the dialog stays with the words and says to press Send again', async () => {
