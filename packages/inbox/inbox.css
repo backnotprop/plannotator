@@ -625,7 +625,8 @@ html[data-pn-inbox] [data-skill-human-only-notice] > p { padding-left: 0; }
    (they shrank from 32 to 20 px past about 17 projects). It fades at its foot while there is more to scroll. */
 .ib-side > :not(.ib-sidescroll) { flex-shrink: 0; }
 /* The fade ends where the list's foot does: above the 3 px of room the selected row's shadow has under it. */
-.ib-sidescroll[data-more] { mask-image: linear-gradient(to bottom, #000 calc(100% - 31px), transparent calc(100% - 3px)); }
+/* Drawn over the rows, never a mask on them: Firefox paints all that is inside a mask again on every frame an icon in it moves (#6571). */
+.ib-side:not(.ib-sb-sheet-in > .ib-side) .ib-sidescroll[data-more]::after { content: ""; position: sticky; bottom: -3px; z-index: 4; flex: none; height: 31px; margin: -31px -3px 0; background: linear-gradient(to bottom, transparent, var(--ib-ground) 28px); pointer-events: none; }
 .ib-proj { display: flex; align-items: center; gap: 8px; height: 30px; padding: 0 9px; border-radius: var(--ib-rl-sm-s, 7px); font-size: var(--ib-fs-13-5, 13.5px); width: 100%; text-align: left; }
 .ib-proj .ib-name { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 /* Sidebar agents and coordinator threads. Keep the name in reading order, even where its opening shrinks. */
@@ -13584,7 +13585,7 @@ button.ib-ctxn-chip:focus-visible { outline: 2px solid color-mix(in oklab, var(-
 .pn-inbox .ib-sheet-now-c { flex: none; min-width: 44px; min-height: 44px; padding: 0 12px; border-radius: 10px; font-size: var(--ib-fs-15, 15px); font-weight: 600; color: var(--primary); }
 .pn-inbox .ib-sheet-now-c:active { background: var(--ib-side-hover); }
 /* The one scroll: edge to edge, so a stuck heading's hairline and the scrollbar reach the sheet's sides. */
-.pn-inbox .ib-sb-sheet-in .ib-sidescroll { flex: 1 1 auto; min-height: 0; margin: 0 -10px; padding: 0 10px 12px; overscroll-behavior: contain; mask-image: none; }
+.pn-inbox .ib-sb-sheet-in .ib-sidescroll { flex: 1 1 auto; min-height: 0; margin: 0 -10px; padding: 0 10px 12px; overscroll-behavior: contain; }
 .ib-sheet-sec { display: flex; flex-direction: column; flex: none; }
 /* A heading: sticks to the top of the scroll while its own section passes under it (the rules by .ib-sidescroll above). Its fold area is everything left
    of its own buttons (Add agent, Add machine, the projects' order), which are in the row, never over it. */
