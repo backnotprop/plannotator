@@ -168,6 +168,7 @@
   /* From one edge of the list to the other, the words 22px in. */
   html:root .pn-inbox .ib-listcol.ib-lk-pic[data-three-lines] > .ib-lbody { padding-inline: 0; }
   html:root .pn-inbox .ib-listcol.ib-lk-pic[data-three-lines] > .ib-lbody > :not(.ib-group), html:root .pn-inbox .ib-listcol.ib-lk-pic[data-three-lines] > .ib-lbody > .ib-group > .ib-band { margin-inline: 10px; max-width: calc(100% - 20px); }
+  html:root .pn-inbox .ib-listcol.ib-lk-pic[data-three-lines] > .ib-lbody > .ib-notice-stick { margin-inline: 0; max-width: none; padding-inline: 10px; }
   html:root .pn-inbox .ib-listcol.ib-lk-pic [data-priority-list] .ib-rw:has(> .ib-rk) { background-image: linear-gradient(var(--look-row-line), var(--look-row-line)); background-size: 100% 1px; background-position: bottom; background-repeat: no-repeat; }
   html:root .pn-inbox .ib-listcol.ib-lk-pic .ib-nrow.ib-rk::before { inset: 0 0 1px; border-radius: 0; }
   html:root .pn-inbox .ib-listcol.ib-lk-pic [data-priority-list] .ib-rw:has(> .ib-rk-more) { border-radius: 0; }
