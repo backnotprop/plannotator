@@ -51,6 +51,7 @@
 .ib-tell[data-shape="card"] .ib-tell-say { display: contents; }
 .ib-tell[data-shape="card"] .ib-tell-lead { grid-area: 1 / 2; padding: 6px 16px 6px 10px; overflow-wrap: anywhere; text-wrap: pretty; }
 .ib-tell[data-shape="card"] :is(.ib-tell-name, .ib-tell-rest) { grid-column: 2 / 5; padding: 0 20px 0 10px; overflow-wrap: anywhere; text-wrap: pretty; }
+.ib-tell[data-shape="card"] .ib-tell-name { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; }
 .ib-tell[data-shape="card"] .ib-tell-rest::first-letter { text-transform: uppercase; }
 .pn-inbox .ib-tell[data-shape="card"] .ib-tell-btn { height: 26px; margin-top: 3px; padding: 0 9px; }
 
@@ -83,5 +84,6 @@
   .ib-tell-say { padding-block: 10px; }
   .ib-tell[data-shape="card"] .ib-tell-lead { padding-block: 10px; }
   .ib-tell[data-shape="card"] :is(.ib-tell-name, .ib-tell-rest) { margin-top: -4px; }
+  .ib-tell[data-shape="card"] .ib-tell-name + .ib-tell-rest { margin-top: 0; }
   .pn-inbox .ib-tell[data-shape="card"] .ib-tell-btn { height: 34px; }
 }
