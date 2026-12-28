@@ -1,0 +1,21 @@
+/* "Not sent yet: <title> · Show both drafts" (packages/inbox/compose/UnsentDraftLine.tsx). One line: a long title is cut
+   with "…", the words before it and the link after it never are. */
+.ib-udl { display: flex; align-items: center; gap: 6px; min-width: 0; margin: 0; color: var(--muted-foreground); font-size: var(--ib-fs-13, 13px); line-height: 20px; white-space: nowrap; }
+.ib-udl > * { flex: none; }
+.ib-udl > button { display: inline-flex; align-items: center; margin: 0; padding: 0; border: 0; border-radius: 3px; background: none; color: var(--primary); font: inherit; cursor: pointer; }
+.ib-udl > .ib-udl-open { flex: 0 1 auto; min-width: 0; }
+.ib-udl-open > span { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+.ib-udl > button:hover { text-decoration: underline; text-underline-offset: 2px; }
+.ib-udl > button:focus-visible { outline: 2px solid var(--ring); outline-offset: 2px; }
+/* In New message it stands over the foot of the empty field and takes no room of its own, so neither the field nor the
+   row with Send moves when it comes or goes. Beside its links, a press reaches the field under it. */
+.ib-cp-udl { position: relative; flex: none; height: 0; }
+.ib-cp-udl > .ib-udl { position: absolute; inset: auto 16px 8px; pointer-events: none; }
+.ib-cp-udl > .ib-udl > button { pointer-events: auto; }
+/* A failed dictation's note stands there. */
+.ib-cp-body:has(.ib-vnote) + .ib-cp-udl { display: none; }
+/* A phone: each link is pressed across 44 px. */
+dialog.ib-cp[data-phone] .ib-udl { inset: auto 18px 0; }
+dialog.ib-cp[data-phone] .ib-udl > button { min-width: 44px; min-height: 44px; }
+/* A draft opened from the line takes the empty message's place: no second entrance, and the ground behind stays dim. */
+dialog.ib-cp[data-in-place][open], dialog.ib-cp[data-in-place][open]::backdrop { animation: none; }

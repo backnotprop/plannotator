@@ -133,6 +133,15 @@ export function composeOpening(request: { draft?: Pick<InboxDraft, 'to'> | null;
   return { chosen, focus: chosen || request.start || request.launch ? 'message' : 'to' };
 }
 
+/**
+ * A New message that opens with nothing written: no draft, words, files or thread name, whatever is already chosen for
+ * it (an agent, a project's start, a pull request). Never New review or New coordinator. It may offer the latest unsent
+ * draft (UnsentDraftLine.tsx).
+ */
+export function composeOpensEmpty(request: { draft?: unknown; body?: string; threadName?: string; files?: readonly unknown[]; reuse?: readonly unknown[]; review?: unknown; coordinator?: boolean }): boolean {
+  return !request.draft && !request.review && !request.coordinator && !request.body?.trim() && !request.threadName?.trim() && !request.files?.length && !request.reuse?.length;
+}
+
 /** "started 2:41 PM": when the session started, without its host. */
 export function startedLine(target: Pick<ComposeTarget, 'started_at'>): string {
   return `started ${whenTime(target.started_at)}`;

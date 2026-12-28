@@ -7,11 +7,14 @@ import type { ComposeHeld, ComposeJoined, ComposeSent } from './composeResults';
 import type { ComposeCloneRequest, ComposeProjectRequest, LaunchHistory } from './model';
 import type { ReviewBoxPull, ReviewBoxRequest, ReviewPullsRead } from './reviewBox';
 import type { StartThreadInput } from './startThreadInput';
+import type { UnsentDrafts } from './UnsentDraftLine';
 import type { ComposeSessionsLoader } from './useComposeSessions';
 
 export interface ComposeRequest extends ComposeProjectRequest {
   /** A draft to reopen (the Drafts page). */
   draft?: DraftView | null;
+  /** The draft opens in place of the empty message on screen (UnsentDraftLine.tsx): the dialog makes no second entrance. */
+  inPlace?: boolean;
   /** Words the message starts with (the tour's suggested request). */
   body?: string;
   /** A session to put in To (the palette's "Message <host> in <project>"). */
@@ -72,6 +75,8 @@ export interface ComposeDialogProps {
    */
   onJoined?: (joined: ComposeJoined) => void;
   onSaved: (draft: DraftView) => void;
+  /** The window's unsent message drafts, for the line an empty New message offers the latest in. Absent (the tour): no line. */
+  unsentDrafts?: UnsentDrafts;
   onDeleted: (draft: DraftView) => void;
   onClose: () => void;
   transport?: ComposeTransport;

@@ -13,6 +13,7 @@
  */
 import { useEffect, useRef } from 'react';
 import { apiPost, InboxApiError, inboxApi, type DraftView } from '../api';
+import { draftLeaves } from '../data/queries/drafts';
 import { inboxUrl } from '../inboxUrl';
 import { reportUnsentCompose } from '../unsent';
 
@@ -162,9 +163,13 @@ export function useComposeAutosave(options: ComposeAutosaveOptions) {
       stopTimer();
       // Closed emptied before the pause ran out: the draft it made (or a save still on its way makes) goes all the same.
       const now = latest.current;
-      if (now.keeps && now.empty && now.fresh && !refused.current) queue(async () => {
-        if (made.current) await inboxApi.deleteDraft(now.id).catch(() => {});
-      });
+      if (now.keeps && now.empty && now.fresh && !refused.current) {
+        // The next New message, opened before the list hears of it, does not offer what was just thrown out.
+        const stays = steps.current > 0 || base.current !== null ? draftLeaves(now.id) : () => {};
+        queue(async () => {
+          if (made.current) await inboxApi.deleteDraft(now.id).catch(stays);
+        });
+      }
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);

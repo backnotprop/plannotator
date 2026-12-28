@@ -29,7 +29,7 @@ import { archivedKey, useArchivedTotal } from './data/archivedTotal';
 import { pruneThreads, readThread, staleThreads } from './data/queries/thread';
 import { NO_STREAM, createStreamedList } from './data/streamedList';
 import { listCursorOf, listHasRecord, putList, readListTaking, useListModel, type ListCursor } from './data/queries/list';
-import { changeDrafts, heldReplyDrafts, readDrafts, useDrafts } from './data/queries/drafts';
+import { changeDrafts, draftLeaves, heldReplyDrafts, readDrafts, useDrafts } from './data/queries/drafts';
 import { applyDraftList, takeDraftRow } from './data/apply/draft';
 import { applyListRecord } from './data/apply/list';
 import { createRecordPause } from './data/apply/recordPause';
@@ -2263,7 +2263,7 @@ function Inbox() {
     const hadFocus = document.activeElement instanceof HTMLElement && !!document.activeElement.closest(`[data-draft-id="${CSS.escape(draft.id)}"]`);
     if (!alreadyDeleted) {
       try {
-        await inboxApi.deleteDraft(draft.id);
+        await inboxApi.deleteDraft(draft.id).finally(draftLeaves(draft.id));
       } catch (cause) {
         showToast(errorToast(cause, 'The draft was not deleted.'));
         return;
@@ -5856,7 +5856,7 @@ function Inbox() {
       />
       {compose && (
         <ComposeDialog
-          request={compose}
+          key={compose.draft?.id ?? 'new'} request={compose}
           phone={phone}
           current={composeCurrent}
           lastSent={lastSent}
@@ -5899,7 +5899,7 @@ function Inbox() {
                 .catch(() => showToast({ icon: 'warn', lead: 'Sent, but not tied to the pull request', phoneLead: 'Not tied to the pull request', detail: 'Open the thread from the Inbox.' }, 7000));
             }
           }}
-          onSaved={composeSaved}
+          onSaved={composeSaved} unsentDrafts={{ drafts, onOpen: (draft) => openCompose({ draft, inPlace: true }, composeOpener.current), onShowAll: () => ((composeOpener.current = null), closeCompose(), leave({ page: 'drafts', project: null, thread: null })) }}
           onDeleted={(draft) => {
             closeCompose(draftNeighbour(draft.id));
             void deleteDraft(draft, true);

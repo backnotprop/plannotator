@@ -56,7 +56,7 @@ import { useComposeSessions } from './useComposeSessions';
 import { useMachineLaunches } from './useMachineLaunches';
 import { heldStartOf, useHeldReads, useHeldStarts } from './heldStart';
 import { EndedNote, EndedTo, HeldStartNote, NoAgentNote, StartNotes } from './ComposeNotes';
-import { DraftFoot } from './DraftFoot';
+import { DraftFoot } from './DraftFoot'; import { UnsentDraftLine } from './UnsentDraftLine';
 import { linkedToMachines } from './linkedToMachines';
 import { useLinkedTarget } from './useLinkedTarget';
 import type { ComposeHeld, ComposeJoined, ComposeSent } from './composeResults';
@@ -89,7 +89,7 @@ import {
   draftTo,
   hostLabel,
   isDirty,
-  composeOpening,
+  composeOpening, composeOpensEmpty,
   composeBoardChoice,
   rememberComposeBoardChoice,
   statusLine,
@@ -1379,7 +1379,7 @@ export function ComposeDialog(props: ComposeDialogProps) {
           onPutBack={(key) => files.putBack(key, textRef.current)}
         />
       </div>
-      {start && <StartNotes start={start} asleep={startAsleep && startMachineName ? { name: startMachineName, since: startMachine!.since } : null} />}
+      {props.unsentDrafts && empty && !viaAssistant && !voice.busy && composeOpensEmpty(request) && <div className="ib-cp-udl"><UnsentDraftLine {...props.unsentDrafts} except={draftId.current} /></div>}{start && <StartNotes start={start} asleep={startAsleep && startMachineName ? { name: startMachineName, since: startMachine!.since } : null} />}
       {error && (
         // Kept, unseen, while the details say it: the button under a press that closes them must not move.
         <div className="ib-cp-error" role={errorInDetails ? undefined : 'alert'} data-compose-error={errorInDetails ? undefined : ''} data-in-details={errorInDetails ? '' : undefined}>
@@ -1508,7 +1508,7 @@ export function ComposeDialog(props: ComposeDialogProps) {
       role="dialog"
       aria-modal="true"
       aria-labelledby={titleId}
-      data-compose=""
+      data-compose="" data-in-place={request.inPlace ? '' : undefined}
       data-review-box={box ? '' : undefined}
       data-phone={phone ? '' : undefined}
       onKeyDown={onKeyDown}

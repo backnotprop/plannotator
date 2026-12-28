@@ -95,6 +95,8 @@
 @import "../../packages/inbox/compose/reviewFirst.css";
 /* New message's "Starts in" beside Send and its menu (packages/inbox/compose/StartsIn.tsx). */
 @import "../../packages/inbox/compose/startsIn.css";
+/* The latest unsent draft, offered in an empty New message (packages/inbox/compose/UnsentDraftLine.tsx). */
+@import "../../packages/inbox/compose/unsentDraftLine.css";
 /* Ship: a Reviews row's ship mode, its menu and its log (packages/inbox/pulls/ShipRow.tsx, ShipMenu.tsx, ShipLog.tsx). */
 @import "../../packages/inbox/pulls/ship.css";
 @import "../../packages/inbox/grid/grid.css";
