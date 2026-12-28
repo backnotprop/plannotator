@@ -564,7 +564,7 @@ html:root .pn-inbox.pn-inbox :is(.ib-main > .ib-view, .ib-main .ib-panedock > .i
 .pn-inbox.pn-inbox .ib-notice-stick > .ib-notice > svg { color: var(--look-quiet-2); }
 .pn-inbox.pn-inbox .ib-notice-stick > .ib-notice > b { color: var(--look-new-2); }
 .pn-inbox.pn-inbox .ib-lbody:not(.ib-prlist) > .ib-notice-stick > .ib-notice { background: color-mix(in oklab, var(--primary) 20%, var(--look-face)); }
-.pn-inbox.pn-inbox .ib-lbody:not(.ib-prlist) > .ib-notice-stick > .ib-notice > :is(svg, b) { color: color-mix(in oklab, var(--primary) 55%, var(--foreground)); }
+.pn-inbox.pn-inbox .ib-lbody:not(.ib-prlist) > .ib-notice-stick > .ib-notice > :is(svg, b) { color: color-mix(in oklab, var(--look-new-2) 65%, var(--foreground)); }
 @media (hover: hover) {
   .pn-inbox.pn-inbox .ib-notice-stick > .ib-notice:hover { background: color-mix(in oklab, var(--foreground) 4%, var(--look-raised)); }
   .pn-inbox.pn-inbox .ib-lbody:not(.ib-prlist) > .ib-notice-stick > .ib-notice:hover { background: color-mix(in oklab, var(--primary) 26%, var(--look-face)); }
