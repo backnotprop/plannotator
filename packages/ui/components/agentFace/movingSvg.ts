@@ -46,6 +46,13 @@ function shares(value: string, side: number): string {
   return out;
 }
 
+/** Firefox writes a third, flat value, which cannot be a share. */
+function originOf(value: string, side: number): string {
+  const [x = '0px', y = '50%', z] = value.trim().split(/\s+/);
+  if (z && parseFloat(z) !== 0) no();
+  return shares(`${x} ${y}`, side);
+}
+
 export function takeApart(text: string): MovingLayer[] | null {
   try {
     return read(text);
@@ -116,14 +123,16 @@ function read(text: string): MovingLayer[] | null {
     if (target && (holds.has(target) || [target, ...target.querySelectorAll('*')].some(moves))) no();
   }
 
-  const movesOf = (el: Element): MovingLayer['moves'] => {
+  const movesOf = (el: Element, rest: { transform: string; opacity: string }): MovingLayer['moves'] => {
     const style = styleOf(el);
     const column = (name: string, plain: string) => {
       const values = list(style.get(name) || plain);
       return (i: number) => values[i % values.length]!;
     };
     const [duration, delay, times, direction, fill, easing, state] = [column('animation-duration', '0s'), column('animation-delay', '0s'), column('animation-iteration-count', '1'), column('animation-direction', 'normal'), column('animation-fill-mode', 'none'), column('animation-timing-function', 'ease'), column('animation-play-state', 'running')];
-    return list(style.get('animation-name')!).flatMap((name, i) => {
+    const driven = new Set<string>();
+    let open = false;
+    const found = list(style.get('animation-name')!).flatMap((name, i) => {
       const rule = keyframes.get(name.replace(/^["']|["']$/g, ''));
       if (!rule) return [];
       if (state(i) !== 'running') no();
@@ -142,9 +151,24 @@ function read(text: string): MovingLayer[] | null {
           at.set(offset, frame);
         }
       }
+      // An end the file leaves out is the rest pose, eased like the others (Web Animations would make it linear).
+      for (const property of ['transform', 'opacity'] as const) {
+        if (![...at.values()].some((frame) => property in frame)) continue;
+        if (driven.has(property)) open = true;
+        driven.add(property);
+        for (const offset of [0, 1]) {
+          const frame = at.get(offset) ?? { offset, easing: easing(i) };
+          if (property in frame) continue;
+          frame[property] = rest[property];
+          at.set(offset, frame);
+        }
+      }
       const count = times(i);
       return [{ frames: [...at.values()].sort((a, b) => a.offset! - b.offset!), timing: { duration: ms(duration(i)), delay: ms(delay(i)), iterations: count === 'infinite' ? Infinity : Number(count), direction: direction(i) as PlaybackDirection, fill: fill(i) as FillMode } }];
     });
+    // Two moves of one property build on each other in ways not followed here.
+    if (open) no();
+    return found;
   };
 
   let made = 0;
@@ -185,7 +209,7 @@ function read(text: string): MovingLayer[] | null {
       const m = (el as SVGGraphicsElement).transform.baseVal.consolidate()?.matrix;
       if (m) transform = `translate(${(m.e / side) * 100}%,${(m.f / side) * 100}%) matrix(${m.a},${m.b},${m.c},${m.d},0,0)`;
     }
-    return { inside, transform, opacity: style.get('opacity') ?? '1', origin: shares(style.get('transform-origin') ?? '0px 0px', side), moves: moves(el) ? movesOf(el) : [] };
+    return { inside, transform, opacity: style.get('opacity') ?? '1', origin: originOf(style.get('transform-origin') ?? '0px 0px', side), moves: moves(el) ? movesOf(el, { transform, opacity: style.get('opacity') ?? '1' }) : [] };
   };
   const layersIn = (inside: Element): MovingLayer[] => {
     const out: MovingLayer[] = [];
