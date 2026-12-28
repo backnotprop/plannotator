@@ -28,8 +28,16 @@ export interface ComposeBeside {
   current: ComposeDialogProps['current'];
   /** Each save of the draft that landed (null: it was deleted again, emptied). */
   onDraft: (draft: DraftView | null) => void;
-  /** The form left the page with something still to save: settles once the Inbox has it. */
-  onLeft: (saving: Promise<void>) => void;
+  /** Another thread took the pane: the form is off the page, still mounted, until `onLeft`. */
+  away: boolean;
+  /** The Inbox does not hold this draft any more: it was sent or deleted in another window. */
+  removed: boolean;
+  /** Away, and nothing of the form can be lost any more. */
+  onLeft: () => void;
+  /** Away, and the Inbox did not take the words: the form keeps them. */
+  onUnsaved: (reason: string) => void;
+  /** Away, and the Send did not go. */
+  onRefused: (reason: string) => void;
   /** The form ended itself: it was sent, or its words were kept or deleted on purpose. */
   done: () => boolean;
   /** The form ends and its pane closes; nothing to close when it shows something else by now. */
@@ -73,4 +81,3 @@ export function takeSeat(draftId: string, seat: HTMLElement): () => void {
 
 /** The panes that show a draft now, by draft. */
 export const useSeats = (): ReadonlyMap<string, HTMLElement> => useSyncExternalStore(subscribe, read, read);
-export const seated = (draftId: string): boolean => seats.has(draftId);

@@ -46,6 +46,8 @@ let posted: { path: string; body: Record<string, unknown> }[] = [];
 /** When set, the server's answer to a compose Send (POST /api/inbox/messages) is this instead, once `sendHeld` lets it. */
 let sendAnswer: { status: number; body: Record<string, unknown> } | null = null;
 let sendHeld: Promise<void> | null = null;
+/** When set, the server's answer to a draft's save is this instead. */
+let draftAnswer: { status: number; body: Record<string, unknown> } | null = null;
 
 function loopback(path: string, method = 'GET', body?: string, headers: Record<string, string> = {}): Promise<{ status: number; text: string }> {
   return new Promise((done, fail) => {
@@ -115,6 +117,9 @@ beforeEach(() => {
     const method = init?.method ?? 'GET';
     const body = init?.body ? String(init.body) : undefined;
     if (method === 'POST') posted.push({ path, body: body ? JSON.parse(body) : {} });
+    if (draftAnswer && method === 'POST' && /^\/api\/inbox\/drafts\/drf_[^/]+$/.test(path)) {
+      return new Response(JSON.stringify(draftAnswer.body), { status: draftAnswer.status, headers: { 'Content-Type': 'application/json' } });
+    }
     if (sendHeld && method === 'POST' && path === '/api/inbox/messages') await sendHeld;
     if (sendAnswer && method === 'POST' && path === '/api/inbox/messages') {
       return new Response(JSON.stringify(sendAnswer.body), { status: sendAnswer.status, headers: { 'Content-Type': 'application/json' } });
@@ -131,6 +136,7 @@ beforeEach(() => {
   posted = [];
   sendAnswer = null;
   sendHeld = null;
+  draftAnswer = null;
   window.location.hash = '';
 });
 
@@ -351,6 +357,7 @@ test.skipIf(!hasDom)('a Send that fails after the person went to another thread 
   await until(() => pane() === null, 'the other thread');
   expect(await drafts()).toEqual([]);
   answer();
+  await until(() => (document.querySelector('[data-inbox-toast]')?.textContent ?? '').includes('Not sent. The Inbox could not write it.'), 'said where the person is');
   await until(async () => (await drafts()).some((draft) => draft.id === id && draft.body === 'Sent as I walk away.'), 'the words kept');
 }, 60_000);
 
@@ -373,6 +380,53 @@ test.skipIf(!hasDom)('a Send that lands after the person went to another thread 
   await wait(200);
   expect(openRoute()).toBe(seeded!.waiting);
   expect(await drafts()).toEqual([]);
+}, 60_000);
+
+test.skipIf(!hasDom)('a draft opened again while its Send is on its way is that same Send: pressed again, one message goes', async () => {
+  await clearDrafts();
+  await setSwitch(true);
+  await poll('ses_twice', 'claude-code', projects[0]!);
+  await renderApp();
+  await until(() => row(seeded!.waiting) !== null, 'the list');
+  const id = await newThread();
+  await pickTo('ses_twice');
+  type('Only once, please.');
+  await until(async () => (await drafts()).length === 1, 'the pause saves it');
+  let land = () => {};
+  sendHeld = new Promise((done) => (land = done));
+  posted = [];
+  await click(box()!.querySelector<HTMLElement>('[data-compose-send]'));
+  await click(row(seeded!.waiting));
+  await until(() => pane() === null, 'the other thread');
+  act(() => void (window.location.hash = `#thread=${id}`));
+  await until(() => pane() !== null, 'the draft again');
+  await wait(300);
+  const again = box()?.querySelector<HTMLElement>('[data-compose-send]') ?? null;
+  if (again) await click(again);
+  land();
+  await until(() => (openRoute() ?? '').startsWith('msg_'), 'the started thread in its place');
+  expect(posted.filter((p) => p.path === '/api/inbox/messages')).toHaveLength(1);
+}, 60_000);
+
+test.skipIf(!hasDom)('left with words the Inbox refuses: said, with Reopen, and the words are still there', async () => {
+  await clearDrafts();
+  await setSwitch(true);
+  await renderApp();
+  await until(() => row(seeded!.waiting) !== null, 'the list');
+  const id = await newThread();
+  draftAnswer = { status: 400, body: { error: 'That file is not in the Inbox any more.', code: 'upload_not_found' } };
+  type('Kept in the window.');
+  await click(row(seeded!.waiting));
+  await until(() => (document.querySelector('[data-inbox-toast]')?.textContent ?? '').includes('Draft not saved'), 'said');
+  const leaving = new Event('beforeunload', { cancelable: true });
+  window.dispatchEvent(leaving);
+  expect(leaving.defaultPrevented).toBe(true);
+  draftAnswer = null;
+  await click([...document.querySelectorAll('button')].find((button) => button.textContent === 'Reopen')!);
+  await until(() => openRoute() === id && !!box(), 'the draft again');
+  expect(field().value).toBe('Kept in the window.');
+  await click(row(seeded!.waiting));
+  await until(async () => (await drafts()).some((draft) => draft.body === 'Kept in the window.'), 'saved once the Inbox takes it');
 }, 60_000);
 
 test.skipIf(!hasDom)('split view: a new thread sent from the pane beside the one the person is in closes its own pane only', async () => {

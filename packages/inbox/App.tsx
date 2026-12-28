@@ -4638,7 +4638,7 @@ function Inbox() {
     const id = route.page === 'inbox' ? (route.project ?? thread?.project.id ?? null) : null;
     const folder = id ? projects.find((p) => p.id === id) : null;
     return folder ? { id: folder.id, root: folder.root, name: folder.name } : thread && route.thread ? { id: thread.project.id, root: thread.project.root, name: thread.project.name } : null;
-  })(); const draftThreads = useDraftThreads({ on: settings?.draft_threads?.on === true, phone, drafts, routeRef, go, close, current: composeCurrent, setDrafts, refreshDrafts, closePanes: windowPanes.allowed ? windowPanes.closeThreads : null });
+  })(); const draftThreads = useDraftThreads({ on: settings?.draft_threads?.on === true, phone, drafts, routeRef, go, close, current: composeCurrent, setDrafts, refreshDrafts, showToast, closePanes: windowPanes.allowed ? windowPanes.closeThreads : null });
 
   // The last step’s notifications line (choice 6): asked on the click, in the screen's "Try it".
   const tourAskKind = tourRealStep && !tourAskHidden && notifications.permission !== 'unsupported'

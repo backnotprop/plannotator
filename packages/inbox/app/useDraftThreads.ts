@@ -7,9 +7,12 @@ import { useEffect, useRef, useState, type RefObject } from 'react';
 import { inboxId } from '@plannotator/core/inbox-types';
 import type { DraftView } from '../api';
 import type { ComposeDialogProps, ComposeRequest } from '../compose/dialogProps';
-import { goesBeside, seated, useSeats, type ComposeBeside } from '../compose/draftThreads';
+import { goesBeside, useSeats, type ComposeBeside } from '../compose/draftThreads';
 import type { Route } from './route';
 import { writeRoute } from './writeRoute';
+import { DRAFTS_REFRESH_MS } from './constants';
+import { AWAY_TOAST_MS, notSavedToast, notSentToast } from '../compose/draftThreadToasts';
+import type { InboxToastModel } from '../components/Toast';
 
 export interface DraftThreadsInput {
   /** The switch, once the settings are read. */
@@ -24,6 +27,7 @@ export interface DraftThreadsInput {
   current: ComposeDialogProps['current'];
   setDrafts: (change: (drafts: DraftView[]) => DraftView[]) => void;
   refreshDrafts: () => Promise<unknown>;
+  showToast: (toast: Omit<InboxToastModel, 'id'>, ms: number) => void;
   /** Close the panes that show these beside others (panes/useRoutePanes.ts); null while the window shows one pane. */
   closePanes: ((threads: readonly string[]) => void) | null;
 }
@@ -40,7 +44,19 @@ interface Asked {
   done: boolean;
   request: ComposeRequest;
   current: ComposeDialogProps['current'];
+  /** The form's own element: it moves into the pane that shows the draft, and off the page as another thread opens. */
+  place: HTMLElement;
+  /** Another thread took the pane: the form is off the page until nothing of it can be lost. */
+  away: boolean;
+  /** The drafts list held it: gone from there, another window sent or deleted it. */
+  listed: boolean;
 }
+
+const placeOf = (): HTMLElement => {
+  const place = document.createElement('div');
+  place.className = 'ib-dtplace';
+  return place;
+};
 
 export function useDraftThreads(input: DraftThreadsInput) {
   const seats = useSeats();
@@ -48,56 +64,72 @@ export function useDraftThreads(input: DraftThreadsInput) {
   latest.current = input;
   const [, redraw] = useState(0);
   const [held] = useState(() => ({
-    /** What each open draft was opened with: its form keeps it while the pane shows it. */
+    /** Each form there is, by draft: in a pane, or away (a Send, an upload or a save not done yet, words not taken). */
     asked: new Map<string, Asked>(),
-    /** Drafts whose last words are on their way to the Inbox: opened again, they wait for them. */
-    leaving: new Set<string>(),
     /** The last save of each draft written here (null: deleted again). */
     saved: new Map<string, DraftView | null>(),
   }));
+  const ask = (id: string, request: ComposeRequest, current: ComposeDialogProps['current']): Asked => {
+    const asked = { request, current, done: false, place: placeOf(), away: false, listed: false };
+    held.asked.set(id, asked);
+    held.saved.delete(id);
+    return asked;
+  };
 
-  const open = (request: ComposeRequest): boolean => {
-    const { on, phone, routeRef, go, current } = latest.current;
-    if (!on || phone || !goesBeside(request)) return false;
-    const id = request.draft?.id ?? inboxId('drf');
-    // Already open in a pane: what is written there stands.
-    if (!seated(id) && !held.leaving.has(id)) held.asked.set(id, { request, current, done: false });
+  const show = (id: string) => {
+    const { routeRef, go } = latest.current;
     const now = routeRef.current;
     // The list keeps the project, machine, agent or tag it shows, as opening a thread's row does.
     const list = now.page === 'inbox' ? { project: now.project, machine: now.machine, agent: now.agent, tag: now.tag } : { project: null };
     go({ ...list, page: 'inbox', thread: id });
+  };
+  const open = (request: ComposeRequest): boolean => {
+    const { on, phone, current } = latest.current;
+    if (!on || phone || !goesBeside(request)) return false;
+    const id = request.draft?.id ?? inboxId('drf');
+    // Already written in, in a pane or away: that form comes back as it is, a Send on its way included.
+    if (!held.asked.has(id)) ask(id, request, current);
+    show(id);
     return true;
   };
 
-  /** The words are the Inbox's now: the drafts list says so at once, before the read that follows. */
-  const settled = (id: string) => {
-    held.leaving.delete(id);
-    const draft = held.saved.get(id);
-    held.saved.delete(id);
-    if (draft !== undefined) latest.current.setDrafts((all) => [...(draft ? [draft] : []), ...all.filter((d) => d.id !== id)]);
-    void latest.current.refreshDrafts();
+  /** The form has nothing left to do: it goes. */
+  const drop = (id: string, asked: Asked) => {
+    if (held.asked.get(id) !== asked) return;
+    held.asked.delete(id);
+    asked.place.remove();
     redraw((n) => n + 1);
   };
 
-  const besideOf = (id: string, seat: HTMLElement, asked: Asked): ComposeBeside => ({
+  const besideOf = (id: string, asked: Asked): ComposeBeside => ({
     draftId: id,
-    seat,
+    seat: asked.place,
     current: asked.current,
+    away: asked.away,
+    removed: asked.listed && input.drafts !== null && !input.drafts.some((draft) => draft.id === id),
     onDraft: (draft) => void held.saved.set(id, draft),
-    onLeft: (saving) => {
-      held.leaving.add(id);
-      void saving.then(() => settled(id));
+    onLeft: () => {
+      if (asked.away) drop(id, asked);
+      // The words are the Inbox's now: the drafts list says so at once, before the read that follows.
+      const draft = held.saved.get(id);
+      held.saved.delete(id);
+      if (draft !== undefined) latest.current.setDrafts((all) => [...(draft ? [draft] : []), ...all.filter((d) => d.id !== id)]);
+      void latest.current.refreshDrafts();
     },
+    onUnsaved: (reason) => latest.current.showToast(notSavedToast(reason, () => show(id)), AWAY_TOAST_MS),
+    onRefused: (reason) => latest.current.showToast(notSentToast(reason, () => show(id)), AWAY_TOAST_MS),
     done: () => asked.done,
     close: () => {
       asked.done = true;
       const now = latest.current.routeRef.current;
       if (now.thread === id) latest.current.close({ ...now, thread: null, file: null });
       else redraw((n) => n + 1);
+      if (asked.away) drop(id, asked);
     },
     became: (threadId) => {
       asked.done = true;
       const now = latest.current.routeRef.current;
+      if (asked.away) drop(id, asked);
       if (now.thread !== id) {
         redraw((n) => n + 1);
         return false;
@@ -107,24 +139,31 @@ export function useDraftThreads(input: DraftThreadsInput) {
     },
   });
 
-  /** What this pane's form opens with. Null while it is not known: the drafts not read yet (a reload), or a save on its way. */
-  const askedOf = (id: string): Asked | null => {
-    const before = held.asked.get(id);
-    if (before) return before;
-    if (input.drafts === null || held.leaving.has(id)) return null;
-    const draft = input.drafts.find((d) => d.id === id);
-    const asked = { request: draft ? { draft } : {}, current: input.current, done: false };
-    held.asked.set(id, asked);
-    held.saved.delete(id);
-    return asked;
-  };
-
-  // A draft no pane shows any more opens from what the Inbox holds of it next time, never from how it began here.
+  // Each pane that shows a draft has its form: one there is already, else a new one from what the Inbox holds. Null
+  // while the drafts are not read yet (a reload). In place as it is drawn, so the form's own focus finds it on the page.
+  const back: Asked[] = [];
+  for (const [id, seat] of seats) {
+    const asked = held.asked.get(id) ?? (input.drafts === null ? null : ask(id, draftRequest(input.drafts.find((d) => d.id === id)), input.current));
+    if (!asked) continue;
+    if (asked.place.parentNode !== seat) seat.appendChild(asked.place);
+    if (asked.away) back.push(asked);
+    asked.away = false;
+  }
   const shown = useRef(seats);
   if (shown.current !== seats) {
-    for (const id of shown.current.keys()) if (!seats.has(id)) held.asked.delete(id);
+    for (const id of shown.current.keys()) {
+      const asked = held.asked.get(id);
+      if (!asked || seats.has(id)) continue;
+      asked.place.remove();
+      if (asked.done) held.asked.delete(id);
+      else asked.away = true;
+    }
     shown.current = seats;
   }
+  if (input.drafts) for (const draft of input.drafts) if (held.asked.has(draft.id)) held.asked.get(draft.id)!.listed = true;
+  useEffect(() => {
+    for (const asked of back) asked.place.querySelector<HTMLElement>('[data-compose-text] textarea')?.focus();
+  });
 
   // A form that ended in a pane beside the one the person is in (or whose thread another pane shows) takes its pane along.
   useEffect(() => {
@@ -132,13 +171,20 @@ export function useDraftThreads(input: DraftThreadsInput) {
     if (over.length > 0) input.closePanes?.(over);
   });
 
+  // Another window may send or delete an open draft: nothing tells this one, so the list is read again while one is open.
+  const watching = seats.size > 0;
+  useEffect(() => {
+    if (!watching) return;
+    const timer = setInterval(() => void latest.current.refreshDrafts(), DRAFTS_REFRESH_MS);
+    return () => clearInterval(timer);
+  }, [watching]);
+
   const hosts = (dialog: ComposeRequest | null): ComposeHost[] => [
     ...(dialog ? [{ key: 'dialog', request: dialog, beside: null }] : []),
-    ...[...seats].flatMap(([id, seat]) => {
-      const asked = askedOf(id);
-      return asked ? [{ key: id, request: asked.request, beside: besideOf(id, seat, asked) }] : [];
-    }),
+    ...[...held.asked].flatMap(([id, asked]) => (asked.away || seats.has(id) ? [{ key: id, request: asked.request, beside: besideOf(id, asked) }] : [])),
   ];
 
   return { open, hosts };
 }
+
+const draftRequest = (draft: DraftView | undefined): ComposeRequest => (draft ? { draft } : {});
