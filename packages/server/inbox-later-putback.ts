@@ -5,6 +5,7 @@
  */
 import type { InboxLater } from "@plannotator/core/inbox-later";
 import { inboxLaterWords } from "@plannotator/core/inbox-later";
+import { inboxThreadMentionsTakenBack } from "@plannotator/core/inbox-thread-mention";
 import { inboxId, type InboxDraft, type InboxProject } from "@plannotator/core/inbox-types";
 import { saveInboxDraft } from "@plannotator/shared/inbox/drafts";
 import type { InboxStore } from "@plannotator/shared/inbox/store";
@@ -38,7 +39,8 @@ export function laterPutBack(store: InboxStore, record: InboxLater, now: () => D
     store.dir,
     inboxId("drf"),
     {
-      body: words,
+      // The words as the person wrote them: each thread mention its title again, kept as a mention (the list goes).
+      ...inboxThreadMentionsTakenBack(words),
       to: !launch && request.to?.host && request.to.session ? { host: request.to.host, session: request.to.session, project_root: null, project_name: null, started_at: null } : null,
       project: root ? { id: project?.id ?? null, root, name } : null,
       ...(launch?.agent && root ? { start: { agent: launch.agent, machine: null, folder: root, name } } : {}),

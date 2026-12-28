@@ -5150,6 +5150,8 @@ export interface InboxDraft {
   start_in?: InboxStartIn;
   /** With a runtime `start_in`: the place in it the person picked for this message (approval "starts-in-places"). */
   start_place?: InboxDraftStartPlace;
+  /** The threads mentioned in the words, as a reply draft keeps them (`InboxReplyDraft.mentions`). Absent: none. */
+  mentions?: InboxReplyMention[];
 }
 
 /** A draft's folder pick (`InboxDraft.start`). */
