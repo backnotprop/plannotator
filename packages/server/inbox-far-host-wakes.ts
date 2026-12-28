@@ -197,8 +197,9 @@ export function farWakeStore(store: InboxStore, farWakes: InboxFarWakes, deliver
 
   return {
     waiting: (sessions) => {
-      const waits = new Set(farWakes.waiting().filter((wake) => !isNotice(wake)).map((wake) => wake.session));
-      return new Map([...waits].filter((session) => sessions.has(session)).map((session) => [session, farWakes.pendingFor(session).filter((wake) => !isNotice(wake)).map(farWakeItem)]));
+      const starts = (wake: FarWake) => !isNotice(wake) && !wake.starts_nothing;
+      const waits = new Set(farWakes.waiting().filter(starts).map((wake) => wake.session));
+      return new Map([...waits].filter((session) => sessions.has(session)).map((session) => [session, farWakes.pendingFor(session).filter(starts).map(farWakeItem)]));
     },
     store: wrapped,
     commandOf: (item, session) => {

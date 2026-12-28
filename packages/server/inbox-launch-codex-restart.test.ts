@@ -181,6 +181,39 @@ test("words from a linked computer start a stopped agent, once; not those writte
   expect(t.resumesOf(job.ref)).toHaveLength(1);
 }, 40_000);
 
+test("a Stop holds the newest reply that waits, written here, also once older words from a linked computer are taken back; a later one starts it again", async () => {
+  const items: InboxMessage[] = [];
+  const far = { waiting: (sessions: ReadonlySet<string>) => new Map([...sessions].map((session) => [session, items])), item: (id: string) => items.find((item) => item.id === id) ?? null };
+  const t = setup({ far });
+  const job = await t.send("Long SLOW job.");
+  items.push({ ...job.root, id: `msg_01JZ${"0".repeat(21)}1`, thread_id: `msg_01JZ${"0".repeat(21)}9`, launch: undefined, body: "Far, before the Stop", created_at: new Date(Date.now() - 60_000).toISOString() });
+  t.store.sendReply(job.root.id, { words: "Before the Stop.", idempotency_key: "before" });
+  expect(await t.first.press(job.launchId, "stop")).toBe(200);
+  items.length = 0;
+  t.clock.ahead += 120_000;
+  for (let i = 0; i < 20; i++) {
+    t.first.launch.sweep(true);
+    await Bun.sleep(50);
+  }
+  expect(t.resumesOf(job.ref)).toHaveLength(0);
+  t.store.sendReply(job.root.id, { words: "Go on now.", idempotency_key: "after" });
+  await t.sweepUntil(t.first, "it started again", () => t.resumesOf(job.ref).length === 1);
+}, 40_000);
+
+test("a linked computer's words from before a Stop that get here after it do not keep the person's reply here from starting the agent", async () => {
+  const items: InboxMessage[] = [];
+  const far = { waiting: (sessions: ReadonlySet<string>) => new Map([...sessions].map((session) => [session, items])), item: (id: string) => items.find((item) => item.id === id) ?? null };
+  const t = setup({ far });
+  const job = await t.send("Short job.");
+  await until("its turn ended", async () => (await t.first.launch.runOf(job.root.id))?.state !== "working");
+  const before = new Date(Date.now() - 60_000).toISOString();
+  expect(await t.first.press(job.launchId, "stop")).toBe(200);
+  items.push({ ...job.root, id: `msg_01JZ${"0".repeat(21)}1`, thread_id: `msg_01JZ${"0".repeat(21)}9`, launch: undefined, body: "Far, before the Stop", created_at: before });
+  t.clock.ahead += 120_000;
+  t.store.sendReply(job.root.id, { words: "Go on now.", idempotency_key: "after" });
+  await t.sweepUntil(t.first, "it started again", () => t.resumesOf(job.ref).length === 1);
+}, 40_000);
+
 describe("an Inbox restart during a Codex turn", () => {
   test("the cut turn goes on in the next Inbox, once, before a reply that waited; an ended turn and a stopped thread start nothing", async () => {
     const t = setup();

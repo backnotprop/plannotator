@@ -14,7 +14,7 @@ const addListRoom = (menu: HTMLElement) => {
 };
 
 /** A swarm does not wake an agent that only its Inbox's start makes wakeable: one here reads the Inbox, one on a linked computer is left out. */
-export const swarmModel =(model: TaggableModel): TaggableModel => ({
+export const swarmModel = (model: TaggableModel): TaggableModel => ({
   ...model,
   sessions: model.sessions.flatMap((s) => (!s.started ? [s] : 'machine' in s ? [] : [{ ...s, kind: 'mcp' as const }])),
 });

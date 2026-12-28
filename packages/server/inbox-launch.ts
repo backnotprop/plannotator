@@ -1291,14 +1291,16 @@ export function createInboxLaunch(options: {
 
   type Pending = (session: string) => InboxMessage[];
   const itemOf = (id: string): InboxMessage | null => store.message(id) ?? options.far?.item(id) ?? null;
-  const pendingEach: Pending = (session) => [...store.pendingReplies(session, { tags: true }), ...(options.far?.waiting(new Set([session])).get(session) ?? [])];
+  /** By when each was written: words from a linked computer can get here after newer ones written here. */
+  const withFar = (own: InboxMessage[], far: InboxMessage[] = []): InboxMessage[] => (far.length === 0 ? own : [...own, ...far].sort((a, b) => Date.parse(a.created_at) - Date.parse(b.created_at)));
+  const pendingEach: Pending = (session) => withFar(store.pendingReplies(session, { tags: true }), options.far?.waiting(new Set([session])).get(session));
   const pendingOnePass = (): Pending => {
     let found: { sessions: ReadonlySet<string>; bySession: Map<string, InboxMessage[]> } | null = null;
     return (session) => {
       if (!found) {
         const sessions = rootSessions();
         found = { sessions, bySession: store.pendingRepliesFor(sessions, { tags: true }) };
-        for (const [one, items] of options.far?.waiting(sessions) ?? []) found.bySession.set(one, [...(found.bySession.get(one) ?? []), ...items]);
+        for (const [one, items] of options.far?.waiting(sessions) ?? []) found.bySession.set(one, withFar(found.bySession.get(one) ?? [], items));
       }
       return found.sessions.has(session) ? (found.bySession.get(session) ?? []) : pendingEach(session);
     };

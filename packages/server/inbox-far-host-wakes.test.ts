@@ -18,7 +18,8 @@ import type { InboxCloudAgent, InboxCloudAgents } from "./inbox-cloud-agents";
 import { createInboxCloudWake } from "./inbox-cloud-wake";
 import { createInboxCodexWake } from "./inbox-codex-wake";
 import { createInboxConductorWake } from "./inbox-conductor-wake";
-import { SHIP_NOTE_WAKE_INSTRUCTION } from "@plannotator/core/inbox-pull-handoff";
+import { inboxNoticeOf, SHIP_IT_REMINDER, SHIP_IT_STOP_LINE, SHIP_NOTE_WAKE_INSTRUCTION } from "@plannotator/core/inbox-pull-handoff";
+import { shipItNoteOf } from "@plannotator/core/inbox-ship-it";
 import { farWakeItem, farWakeStore } from "./inbox-far-host-wakes";
 import { farAgentRows } from "./inbox-far-tags";
 import { createInboxFarWakes, farWakeCommand, type FarWake } from "./inbox-far-wakes";
@@ -153,6 +154,21 @@ test("a swarm member's words from a linked computer neither wake nor start an ag
   expect([starts(), waits()]).toEqual([[], []]);
   w.tag(3, session, "claude-code");
   expect([starts(), waits()]).toEqual([[MSG(3)], [MSG(3)]]);
+});
+
+test("the note that its questions moved, or that Ship it is off, from a linked computer waits for its next start and starts nothing; Ship it's reminder starts it", () => {
+  const w = laptop();
+  const session = "ses_boat";
+  const far = farWakeStore(w.store, w.farWakes, () => {}, undefined, undefined, undefined, (id) => id === session);
+  const starts = () => (far.waiting(new Set([session])).get(session) ?? []).map((item) => item.id);
+  const waits = () => (far.store.pendingRepliesFor(new Set([session]), { tags: true }).get(session) ?? []).map((item) => item.id);
+  const note = (n: number, body: string, message: Parameters<typeof inboxNoticeOf>[0]) =>
+    w.tag(n, session, "claude-code", { command: { type: "reply", id: MSG(n), thread_id: MSG(1), reply_to: MSG(1), subject: "Retry queue", body, url: "http://studio/", ...inboxNoticeOf(message) } });
+  note(2, "Your questions moved to another thread.", { moved_note: { thread_id: MSG(9) } });
+  note(3, SHIP_IT_STOP_LINE, { ship_note: { ship: shipItNoteOf(MSG(1)), kind: "stop" } });
+  expect([starts(), waits()]).toEqual([[], [MSG(2), MSG(3)]]);
+  note(4, SHIP_IT_REMINDER, { ship_note: { ship: shipItNoteOf(MSG(1)), kind: "remind" } });
+  expect([starts(), waits()]).toEqual([[MSG(4)], [MSG(2), MSG(3), MSG(4)]]);
 });
 
 test("a Conductor agent is handed a linked computer's words once, and told of there; words taken back before their turn begins never go in", async () => {
