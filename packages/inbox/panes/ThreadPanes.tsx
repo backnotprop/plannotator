@@ -8,6 +8,7 @@ import { drawnSection } from '../held';
 import { PaneCanMarkRead } from './paneReadMenu';
 import { announce } from './paneDrag';
 import { placementKey, roomShrankToast } from './beside';
+import { isDraftThreadId } from '../compose/draftThreads';
 import { ThreadSlot } from '../thread/ThreadSlot';
 import type { ThreadSlotHost } from '../thread/slotHost';
 import FreeLayout from './FreeLayout';
@@ -46,7 +47,7 @@ const PanesViewContext = createContext<PanesView | null>(null);
 
 /** The subject a pane's thread has, for its name and a drag's pill. */
 function titleOf(host: ThreadPanesHost, thread: string | undefined): string {
-  return (thread && host.rowOf(thread)?.subject) || 'Thread';
+  return (thread && host.rowOf(thread)?.subject) || (isDraftThreadId(thread) ? 'New thread' : 'Thread');
 }
 
 /**

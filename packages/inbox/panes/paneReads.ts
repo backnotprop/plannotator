@@ -2,7 +2,7 @@ import type { ThreadReadOptions } from '../threadUpdates';
 import type { Route } from '../app/route';
 import { firstWindow, plainChat } from './firstWindow';
 import type { QueryClient } from '@tanstack/react-query';
-import { isInboxLaterId } from '@plannotator/core/inbox-later';
+import { opensNoThread } from '../compose/draftThreads';
 import type { InboxThread } from '@plannotator/core/inbox-types';
 import { InboxApiError, inboxApi, type ListModel, type ThreadModel } from '../api';
 import { FIRST_LIST_WAIT_MS, THREAD_READ_QUIET_MS, THREAD_READ_RETRY_MS, THREAD_READ_TIMEOUT_MS, UNLISTED_WAIT_MS, type ThreadLoad } from '../app/constants';
@@ -148,8 +148,8 @@ export function createPaneReads(deps: PaneReadsDeps) {
 
   /** `given`: a read that came with another answer (a Send's `thread_read`): drawn as a read of the thread, none sent. */
   const readInto = async (threadId: string, given?: ThreadModel, opening = false): Promise<InboxThread | null> => {
-    // A scheduled New message's row (Send later): no thread to read until its time (compose/LaterThread.tsx draws it).
-    if (isInboxLaterId(threadId)) return null;
+    // A scheduled New message's row (Send later) or an unsent new thread: no thread to read until it is sent.
+    if (opensNoThread(threadId)) return null;
     const mine = ++seq;
     const askedIn = shownIn(threadId);
     if ((askedIn === null ? null : record(askedIn).loaded)?.thread_id !== threadId) perfThreadOpenStart(threadId);

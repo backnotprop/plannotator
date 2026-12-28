@@ -10,8 +10,12 @@
  * body is built as it runs, on the `updated_at` the save before it landed as (null once this dialog deleted its draft),
  * so the dialog never refuses its own save. A refusal is another window's doing, except when an earlier save of this
  * dialog's got no answer and landed all the same: that is read back, taken as the dialog's own, and saved on.
+ *
+ * Beside the list (`leaves`, draftThreads.ts) the form also goes without a word, as another thread opens over it: what
+ * is not saved then is saved on the way out, and a draft left with nothing in it is deleted, a reopened one too.
  */
 import { useEffect, useRef } from 'react';
+import { inboxId } from '@plannotator/core/inbox-types';
 import { apiPost, InboxApiError, inboxApi, type DraftView } from '../api';
 import { inboxUrl } from '../inboxUrl';
 import { reportUnsentCompose } from '../unsent';
@@ -38,9 +42,18 @@ export interface ComposeAutosaveOptions {
   written: string;
   /** The save's body (`inboxApi.saveDraft`'s input), from what is written now, on `base`. */
   input: (base: string | null) => Record<string, unknown>;
+  /**
+   * The form can go with no close of its own (beside the list): it keeps what is written as it goes, unless `busy` (a
+   * Send, a save or a delete is on its way and says what becomes of it) or `done` (it was sent, kept or deleted: never
+   * a second draft of a sent message). `onLeft` hears of a save still going then.
+   */
+  leaves?: { busy: boolean; done: () => boolean; onLeft: (saving: Promise<void>) => void } | null;
   /** The dialog holds this draft from now on (null: the draft it made was deleted again). */
   onDraft: (draft: DraftView | null) => void;
 }
+
+/** Leaving with no answer from the Inbox (it restarts, the link dropped): tried again after these waits. */
+const LEAVE_RETRY_MS = [1000, 3000, 10_000, 30_000];
 
 /** What an unanswered step of this dialog's may have done on the Inbox: saved these words, or deleted the draft. */
 type Unanswered = { words: unknown } | 'deleted' | null;
@@ -138,6 +151,31 @@ export function useComposeAutosave(options: ComposeAutosaveOptions) {
     queue(() => saveOnce(keepalive));
   };
 
+  /** The form is off the page. */
+  const gone = useRef(false);
+  /** Gone with nobody asked: what is written goes to the draft, and an emptied draft goes. */
+  const keepOnLeaving = () => {
+    const now = latest.current;
+    if (!now.keeps || !now.leaves || (now.empty ? base.current === null && steps.current === 0 : !now.unsaved || now.leaves.done())) return;
+    queue(async () => {
+      if (now.empty) {
+        // Only the draft as this form knew it: one another window wrote in meanwhile stays.
+        const held = await inboxApi.drafts().then((list) => list.drafts.find((draft) => draft.id === now.id), () => undefined);
+        if (held && held.updated_at === base.current) await inboxApi.deleteDraft(now.id).then(() => now.onDraft(null), () => {});
+        return;
+      }
+      await saveOnce(false);
+      for (const wait of LEAVE_RETRY_MS) {
+        if (!unanswered.current) break;
+        await new Promise((again) => setTimeout(again, wait));
+        await saveOnce(false);
+      }
+      // Another window changed the draft: nobody is here to choose, so both are kept, these words as a draft of their own.
+      if (refused.current) await apiPost(inboxUrl(`/drafts/${encodeURIComponent(inboxId('drf'))}`), now.input(null)).catch(() => {});
+    });
+    now.leaves.onLeft(flight.current);
+  };
+
   // A pause in typing saves what is written.
   useEffect(() => {
     if (!options.keeps || !options.ready || (!options.unsaved && !(options.empty && options.fresh && made.current))) return;
@@ -150,6 +188,7 @@ export function useComposeAutosave(options: ComposeAutosaveOptions) {
   // The page hides (a phone's app switch, a tab in the background) or goes (a reload, a closed tab): sent at once, or
   // right after a save still on its way (on the draft that one lands as).
   useEffect(() => {
+    gone.current = false;
     const onHide = () => saveNow(true);
     const onVisibility = () => {
       if (document.visibilityState === 'hidden') onHide();
@@ -160,6 +199,11 @@ export function useComposeAutosave(options: ComposeAutosaveOptions) {
       window.removeEventListener('pagehide', onHide);
       document.removeEventListener('visibilitychange', onVisibility);
       stopTimer();
+      gone.current = true;
+      if (latest.current.leaves) {
+        if (!latest.current.leaves.busy) keepOnLeaving();
+        return;
+      }
       // Closed emptied before the pause ran out: the draft it made (or a save still on its way makes) goes all the same.
       const now = latest.current;
       if (now.keeps && now.empty && now.fresh && !refused.current) queue(async () => {
@@ -186,6 +230,10 @@ export function useComposeAutosave(options: ComposeAutosaveOptions) {
     mayHold: () => base.current !== null || (unanswered.current !== null && unanswered.current !== 'deleted'),
     /** The dialog's own save landed, or it took the other window's draft: its saves go on that one. */
     landed,
+    /** A Send or a save failed: gone from the page meanwhile, its words are kept now (`held`: they wait for another machine, sent). */
+    failed: (held: boolean) => {
+      if (gone.current && !held) keepOnLeaving();
+    },
     /** Before a Send or the dialog's own save: no quiet save starts, and every one on its way is answered. */
     settle: async () => {
       stopTimer();

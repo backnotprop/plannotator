@@ -4,6 +4,7 @@ import type { InboxCoordinator } from '../../shared/inbox/coordinator-types';
 import type { DraftView } from '../api';
 import type { ReuseSource } from '../reuse';
 import type { ComposeHeld, ComposeJoined, ComposeSent } from './composeResults';
+import type { ComposeBeside } from './draftThreads';
 import type { ComposeCloneRequest, ComposeProjectRequest, LaunchHistory } from './model';
 import type { ReviewBoxPull, ReviewBoxRequest, ReviewPullsRead } from './reviewBox';
 import type { StartThreadInput } from './startThreadInput';
@@ -59,6 +60,8 @@ export interface ComposeTransport {
 
 export interface ComposeDialogProps {
   request: ComposeRequest;
+  /** Written beside the list, in a thread pane (draftThreads.ts), not in the dialog. Absent: the dialog. */
+  beside?: ComposeBeside | null;
   phone: boolean;
   /** The project the person is looking at: the list's filter, or the open thread's. */
   current: { id: string | null; root: string | null; name: string | null } | null;

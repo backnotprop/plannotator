@@ -3,7 +3,6 @@
  * the list's own rows after them. A new thread's row is the list's three-line row: whom it is for, its name, the start
  * of its words. It carries its draft's id as a thread's row does its thread's, so the arrow keys and J / K stop on it.
  */
-import { createContext, useContext } from 'react';
 import type { DraftView } from '../api';
 import { draftSnippet, hostLabel, subjectPreview } from '../compose/model';
 import { shortTime, whenTime } from '../format';
@@ -25,11 +24,7 @@ export const NEW_THREAD = 'New thread';
 export const draftTitle = (draft: Pick<DraftView, 'body' | 'thread_name' | 'files'>): string =>
   draft.thread_name?.trim() || subjectPreview(draft.body, draft.files.map((file) => file.name)) || NEW_THREAD;
 
-/** The open draft (its row is lit), as `selectedThreadId` is for a thread's row. */
-export const OpenDraftContext = createContext<string | null>(null);
-
-function DraftRow({ draft, phone, onOpen }: { draft: DraftView; phone: boolean; onOpen: (draft: DraftView, opener: HTMLElement) => void }) {
-  const selected = useContext(OpenDraftContext) === draft.id;
+function DraftRow({ draft, phone, selected, onOpen }: { draft: DraftView; phone: boolean; selected: boolean; onOpen: (draft: DraftView, opener: HTMLElement) => void }) {
   const title = draftTitle(draft);
   const agent = draft.to ? hostLabel(draft.to.host) : 'No agent';
   const project = draft.project?.name ?? draft.to?.project_name ?? null;
@@ -74,7 +69,7 @@ function DraftRow({ draft, phone, onOpen }: { draft: DraftView; phone: boolean; 
   );
 }
 
-export function DraftThreadRows({ lead, phone, onOpen }: { lead: DraftThreadsLead | null; phone: boolean; onOpen: (draft: DraftView, opener: HTMLElement) => void }) {
+export function DraftThreadRows({ lead, phone, openId, onOpen }: { lead: DraftThreadsLead | null; phone: boolean; /** The draft open beside the list: its row is lit. */ openId: string | null; onOpen: (draft: DraftView, opener: HTMLElement) => void }) {
   // Filter by typing narrows them as it does the rows under them.
   const words = titleWords(useTitleFilterTextWhen(lead !== null));
   if (!lead) return null;
@@ -88,7 +83,7 @@ export function DraftThreadRows({ lead, phone, onOpen }: { lead: DraftThreadsLea
             New threads <span className="ib-n">{drafts.length}</span>
           </div>
           {drafts.map((draft) => (
-            <DraftRow key={draft.id} draft={draft} phone={phone} onOpen={onOpen} />
+            <DraftRow key={draft.id} draft={draft} phone={phone} selected={openId === draft.id} onOpen={onOpen} />
           ))}
         </div>
       )}

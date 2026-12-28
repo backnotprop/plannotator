@@ -31,7 +31,7 @@ import { INBOX_DRAFT_BODY_MAX, INBOX_PULL_OWNER_KEYS_MAX, inboxId, type InboxDra
 import { InboxApiError, InboxHeldError, inboxApi, type DraftView, type StartThreadInput } from '../api';
 import { tildePath, whenTime } from '../format';
 import { Icon } from '../icons';
-import type { ComposeDialogProps } from './dialogProps';
+import { ComposeShell } from './ComposeShell'; import type { ComposeDialogProps } from './dialogProps';
 export type { ComposeDialogProps, ComposeRequest, ComposeTransport } from './dialogProps';
 import { AttachFilesButton, ComposeFileTiles, attachedAnnouncement, useComposeFiles, useFileDrop } from './ComposeFiles'; import { ComposeLaterSend, ComposePlus, composeSendLater } from './composeLater';
 import { ToPicker } from './ToPicker';
@@ -603,7 +603,7 @@ export function ComposeDialog(props: ComposeDialogProps) {
   useEffect(() => {
     sendKey.current = newUuid();
   }, [body, chosen, start?.agent, start?.project.id, start?.machine, threadName, nameState.edited ? '' : suggested, uploadIds.join(','), boardChip && boardRequest, reviewKind, reviewChanges, boxPull?.id]);
-  const draftId = useRef(request.draft?.id ?? inboxId('drf'));
+  const draftId = useRef(request.draft?.id ?? props.beside?.draftId ?? inboxId('drf'));
   const imeHold = useImeCancelHold();
 
   // Nothing written: no words, no files, no typed thread name. An empty compose is never kept as a draft.
@@ -612,7 +612,7 @@ export function ComposeDialog(props: ComposeDialogProps) {
   const offersAssistant = !box && !card && !pulls && !transport && !co.on, viaAssistant = useAssistantTo(request.draft?.to) && offersAssistant; // A plain New message only: others' Sends carry more.
   const dirty = isDirty({ body, session: viaAssistant ? ASSISTANT_DRAFT_TO.session : chosen, files: uploadIds, threadName, board: boardRequest, startIn: startsIn.kept, coordinator: co.kept }, saved, draft !== null) || files.uploading;
   // A draft from the first key: saved after a pause in typing, and as the page hides or goes (composeAutosave.ts).
-  const autosave = useComposeAutosave({ id: draftId.current, opened: request.draft?.updated_at ?? null, fresh: !request.draft, keeps: keepsDrafts, unsaved: dirty, empty, ready: !files.uploading && busy === null && !conflict && body.length <= INBOX_DRAFT_BODY_MAX, written: [body, threadName, uploadIds.join(','), viaAssistant ? ASSISTANT_DRAFT_TO.host : (chosen ?? ''), boardRequest, startsIn.kept ?? '', co.kept].join('\u0000'), input: (base) => draftInput(base), onDraft: (held) => (setDraft(held), setError((said) => (said === saveError.current ? null : said))) });
+  const autosave = useComposeAutosave({ id: draftId.current, opened: request.draft?.updated_at ?? null, fresh: !request.draft, keeps: keepsDrafts, unsaved: dirty, empty, ready: !files.uploading && busy === null && !conflict && body.length <= INBOX_DRAFT_BODY_MAX, written: [body, threadName, uploadIds.join(','), viaAssistant ? ASSISTANT_DRAFT_TO.host : (chosen ?? ''), boardRequest, startsIn.kept ?? '', co.kept].join('\u0000'), input: (base) => draftInput(base), leaves: props.beside ? { ...props.beside, busy: busy !== null } : null, onDraft: (held) => (props.beside?.onDraft(held), setDraft(held), setError((said) => (said === saveError.current ? null : said))) });
   const projectName = current?.name ?? null;
 
   // ── the dialog ──
@@ -626,8 +626,8 @@ export function ComposeDialog(props: ComposeDialogProps) {
         dialog.setAttribute('open', '');
       }
     } else dialog.setAttribute('open', '');
-    // A plain New message starts on To (empty: the person picks first); a draft or "Message <host>" starts in the message.
-    if (!box && (opening.focus === 'to' || (phone && co.on)) && toRef.current) {
+    // A plain New message starts on To (empty: the person picks first); a draft, "Message <host>" or a new thread beside the list starts in the message.
+    if (!box && !props.beside && (opening.focus === 'to' || (phone && co.on)) && toRef.current) {
       toRef.current.focus();
       return;
     }
@@ -804,7 +804,7 @@ export function ComposeDialog(props: ComposeDialogProps) {
       if (box) forgetUnsentReview();
       const sent: ComposeSent = { threadId: result.thread_id, session: sentTo.session, host: sentTo.host, ...(!start && target?.runtime ? { runtime: target.runtime } : {}), projectName: machine ? sentTo.projectName : (result.project?.name ?? sentTo.projectName), draftId: draft?.id ?? null, cardId: card?.id ?? null, pullKeys: pulls?.keys ?? null, pullAsk: boxPull ? reviewBoxPullAsk(box?.ask, body).kind : pulls ? pullLaunchAsk(body, pulls.ask_line) : null, ...(start ? { launched: true } : {}), ...(machine ? { machine } : {}), ...co.sent, madeCoordinator: result.coordinator ?? result.coordinator_error };
       for (const tell of [props.onSent, request.onSent, co.onSent, reviewWork.comments?.onSent]) tell?.(sent); // The review page's comments, only when they went (their own work).
-    } catch (cause) {
+    } catch (cause) { autosave.failed(cause instanceof InboxHeldError);
       if (cause instanceof InboxHeldError && (start?.machine || targetOn) && props.onHeld) {
         // That machine's Inbox could not take it now (asleep, or slow): it waits in this Inbox's outbox and starts there
         // when it is back. Compose closes; the window's toast offers Cancel while it has not left.
@@ -881,7 +881,7 @@ export function ComposeDialog(props: ComposeDialogProps) {
       // The draft it was written in is done, as after a Send.
       if (draft) await inboxApi.deleteDraft(draft.id).catch(() => {});
       props.onJoined?.({ threadId: holder.threadId, threadName: holder.name, agent: holder.agent, draftId: draft?.id ?? null });
-    } catch (cause) {
+    } catch (cause) { autosave.failed(false);
       setError(cause instanceof InboxApiError ? cause.message : 'The message was not sent. Send again to retry.');
     } finally {
       setBusy(null);
@@ -966,7 +966,7 @@ export function ComposeDialog(props: ComposeDialogProps) {
     }
     if (busy) return;
     const result = await save(conflict ? conflict.updated_at : undefined); // Keep mine: over the other window's draft.
-    if (result) props.onSaved(result);
+    if (result) props.onSaved(result); else autosave.failed(false);
   };
 
   // Closed while dictated words were on their way: once they land, close keeping them. A take that ended without words
@@ -1033,7 +1033,7 @@ export function ComposeDialog(props: ComposeDialogProps) {
   const sendKeys = useShortcutAria({ scope: inboxThreadShortcuts, action: 'send' });
   // Save draft only for something written, once this computer's sessions are read: an empty compose offers none.
   const saveOffered = keepsDrafts && !sendable && !!model && !empty;
-  const title = box ? 'New review' : co.on ? NEW_COORDINATOR : draft ? 'Draft' : 'New message';
+  const title = box ? 'New review' : co.on ? NEW_COORDINATOR : props.beside ? threadName.trim() || 'New thread' : draft ? 'Draft' : 'New message';
   // A scratch start names the folder a Send would make now (from the thread's name).
   const scratchFolder = launch?.scratch ? scratchFolderOf(launch.scratch.root, threadName.trim() || (reviewName ?? suggested)) : null;
   // Linked machines: the folder menu's groups, each scratch row named for its own machine's root and the thread's name.
@@ -1502,7 +1502,7 @@ export function ComposeDialog(props: ComposeDialogProps) {
   );
 
   return (
-    <dialog
+    <ComposeShell beside={props.beside} name={title} onLeave={requestClose}
       ref={dialogRef}
       className="ib-cp"
       role="dialog"
@@ -1728,6 +1728,6 @@ export function ComposeDialog(props: ComposeDialogProps) {
           Drop files to attach
         </div>
       )}
-    </dialog>
+    </ComposeShell>
   );
 }

@@ -142,7 +142,7 @@ function Harness({ route }: { route: Route }) {
       notice={null}
       onShowNew={() => {}}
       onOpen={(r) => opened.push(r.thread_id)}
-      lead={<DraftThreadRows lead={s.draftsLead} phone={false} onOpen={(d) => opened.push(d.id)} />}
+      lead={<DraftThreadRows lead={s.draftsLead} phone={false} openId={route.thread} onOpen={(d) => opened.push(d.id)} />}
       listFilter={{ rows: s.listFilterRows, scoped: s.listFilterScoped, names: s.projectNames, filter: s.listFilterPicks, onChange: s.setListFilter, inPriority: s.inPriority, inDrafts: s.inDrafts, place: [route.project, route.machine, route.agent, route.tag].join('\n') }}
       empty={s.recentEmpty ? <RecentViewEmpty /> : s.listFilterEmpty ? <ListFilterEmpty onClear={() => {}} /> : null}
     />
