@@ -11,9 +11,9 @@
  * whose words they are: a reply's thread (it has one draft), or a new message's draft id.
  *
  * Per reply (or new message) it holds two views: the box's (its words and mentions after the person's last edit,
- * `commitReplyEdit`) and the draft's (as the Inbox last answered it, `noteDraftMentions`). The words on screen take the mentions of the one that holds exactly those words, else the box's moved by the change
- * (`mentionsFor`). The field paints them and the Send writes them (`replyWordsWithMentions`), so what the box shows
- * is what is sent.
+ * `commitReplyEdit`) and the draft's (as the Inbox last answered it, `noteDraftMentions`). The words on screen take
+ * the mentions of the one that holds exactly those words, else the box's moved by the change (`mentionsFor`). The
+ * field paints them and the Send writes them (`replyWordsWithMentions`), so what the box shows is what is sent.
  *
  * It is also the one way into a reply box from outside it: the row menu's Mention in reply, a drop and the phone's
  * sheet all call `requestMention`. The box that is open for that thread takes the mention at once; a closed one opens
