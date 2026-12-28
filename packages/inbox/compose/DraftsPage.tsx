@@ -7,7 +7,7 @@ import { AuthorMark, HostMark, Icon } from '../icons';
 import { DraftLabel, rowUnsent, unsentWords } from '../components/DraftLabel';
 import { Tip } from '../components/Tip';
 import { PhoneSidebarTrigger } from '../shell/sidebar';
-import { draftChip, draftSnippet, hostLabel, subjectPreview } from './model';
+import { draftChip, draftSnippet, draftTitle, hostLabel } from './model';
 import { countUsage } from '../usageApi';
 
 /**
@@ -107,8 +107,7 @@ export function DraftsPage({
       {drafts && list.length === 0 && replies.length === 0 && <p className="ib-drafts-empty">No drafts. Unsent messages and replies are saved here automatically.</p>}
       <div className="ib-drafts-list" role="list">
         {list.map((draft) => {
-          const written = subjectPreview(draft.body);
-          const subject = written ?? '(no words yet)';
+          const { title: subject, untitled } = draftTitle(draft);
           const files = draft.files.length;
           return (
             <div className="ib-draft" role="listitem" key={draft.id} data-draft-id={draft.id} data-draft-status={draft.status}>
@@ -128,8 +127,8 @@ export function DraftsPage({
                     </>
                   }
                   subject={subject}
-                  empty={written === null}
-                  snippet={draftSnippet(draft.body) || null}
+                  empty={untitled}
+                  snippet={draftSnippet(draft) || null}
                   state={<SessionState draft={draft} />}
                 />
               </button>

@@ -212,10 +212,19 @@ export function draftThreadName(state: ThreadNameState): string {
   return state.edited ? state.typed : '';
 }
 
-/** A draft's one-line snippet: its words after the subject line, whitespace folded. */
-export function draftSnippet(body: string): string {
-  const lines = body.split('\n');
-  const first = lines.findIndex((line) => line.trim() !== '');
+/**
+ * What an unsent message is called, everywhere it is listed or offered: the thread name the person typed, else its
+ * first words (the subject a Send would give it), else "New thread" (`untitled`: it has neither).
+ */
+export function draftTitle(draft: Pick<InboxDraft, 'body' | 'thread_name'>): { title: string; untitled: boolean } {
+  const title = draft.thread_name?.trim() || subjectPreview(draft.body);
+  return title ? { title, untitled: false } : { title: 'New thread', untitled: true };
+}
+
+/** A draft's one-line snippet: its words past the ones in its title (all of them under a typed name), whitespace folded. */
+export function draftSnippet(draft: Pick<InboxDraft, 'body' | 'thread_name'>): string {
+  const lines = draft.body.split('\n');
+  const first = draft.thread_name?.trim() ? -1 : lines.findIndex((line) => line.trim() !== '');
   return lines
     .slice(first + 1)
     .join(' ')

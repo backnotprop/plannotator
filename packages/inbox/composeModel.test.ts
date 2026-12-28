@@ -15,7 +15,9 @@ import {
   composeTargets,
   composeThreadName,
   draftChip,
+  draftSnippet,
   draftThreadName,
+  draftTitle,
   sendThreadName,
   shownThreadName,
   suggestThreadName,
@@ -183,6 +185,17 @@ describe('the subject preview and the thread name', () => {
     expect(subjectPreview(dictated)).toBe(derivePersonThreadSubject(dictated));
     expect(subjectPreview(dictated)).toBe('I want to explore what adding a board would look like');
     expect(subjectPreview('   ')).toBeNull();
+  });
+
+  test('a draft is called by its typed thread name, else its first words, else "New thread"; under a typed name none of its words are lost', () => {
+    const words = 'Check why the nightly export runs twice\n\nIt started on Friday.';
+    expect(draftTitle({ body: words, thread_name: ' Nightly export ' })).toEqual({ title: 'Nightly export', untitled: false });
+    expect(draftTitle({ body: '', thread_name: 'Nightly export' })).toEqual({ title: 'Nightly export', untitled: false });
+    expect(draftTitle({ body: words })).toEqual({ title: 'Check why the nightly export runs twice', untitled: false });
+    // A name of spaces is none, as in the Thread row; files alone name nothing.
+    expect(draftTitle({ body: ' \n', thread_name: '  ' })).toEqual({ title: 'New thread', untitled: true });
+    expect(draftSnippet({ body: words })).toBe('It started on Friday.');
+    expect(draftSnippet({ body: words, thread_name: 'Nightly export' })).toBe('Check why the nightly export runs twice It started on Friday.');
   });
 
   test('a thread name: empty is none, a valid one is trimmed, an invalid one says why', () => {

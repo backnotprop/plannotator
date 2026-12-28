@@ -5,7 +5,8 @@
  *    nothing there, and a draft with no agent neither (its line 1 says "No agent"): no "is live", no "No agent chosen".
  *  - Delete is the same control: named "Delete draft: <subject>", in the tab order, always shown, and it deletes.
  *  - The title is the row's bold line; the start of the words is a line of its own under it, never on the title's.
- *  - A draft with no words yet reads quieter than a written one: the grey at the text weight, never a bold title.
+ *  - A draft with neither words nor a typed thread name reads quieter than a written one: the grey at the text weight,
+ *    never a bold title. One with only a typed name is called by that name.
  *
  * The page's real `.ib-draft…` rules are loaded (single-line rules; happy-dom has no layout and no hover).
  *
@@ -65,6 +66,7 @@ const LIVE = draft('drf_01M4XZ7Q2V8D9C1X5RZ3N0AB01', { body: 'Harbor deploy note
 const ENDED = draft('drf_01M4XZ7Q2V8D9C1X5RZ3N0AB02', { body: 'Re-run the ledger export', to: toClaude('ses-gone'), status: 'ended' });
 const NONE = draft('drf_01M4XZ7Q2V8D9C1X5RZ3N0AB03', { body: 'Ask Bob Tully about the staging certificate' });
 const EMPTY = draft('drf_01M4XZ7Q2V8D9C1X5RZ3N0AB04', { body: '' });
+const NAMED = draft('drf_01M4XZ7Q2V8D9C1X5RZ3N0AB05', { body: '', thread_name: 'Harbor certificates' });
 
 function render(drafts: DraftView[], onDelete: (d: DraftView) => void = () => {}, onOpen: (d: DraftView) => void = () => {}): HTMLElement {
   sheet = document.createElement('style');
@@ -145,16 +147,25 @@ test.skipIf(!hasDom)("the row's rules stay on the Drafts page: the video rail's 
   expect(look.display).not.toBe('flex');
 });
 
-test.skipIf(!hasDom)('a draft with no words yet reads quieter than a written one: the grey, at the text weight, never a bold title', () => {
+test.skipIf(!hasDom)('a draft with no words and no thread name reads quieter than a written one: the grey, at the text weight, never a bold title', () => {
   const el = render([NONE, EMPTY]);
   const written = rowOf(el, NONE).querySelector<HTMLElement>('.ib-draft-s')!;
   const empty = rowOf(el, EMPTY).querySelector<HTMLElement>('.ib-draft-s')!;
-  expect(empty.textContent).toBe('(no words yet)');
+  expect(empty.textContent).toBe('New thread');
   expect(empty.tagName).not.toMatch(/^H\d$/);
   expect(Number(getComputedStyle(empty).fontWeight)).toBeLessThan(600);
   expect(Number(getComputedStyle(written).fontWeight)).toBe(600);
   expect(getComputedStyle(empty).color).toBe('rgb(120, 120, 120)');
   expect(getComputedStyle(written).color).toBe('rgb(20, 20, 20)');
+});
+
+test.skipIf(!hasDom)('a draft with only a typed thread name is called by it, as a written one is: its title, its row and its Delete', () => {
+  const el = render([NAMED]);
+  const title = rowOf(el, NAMED).querySelector<HTMLElement>('.ib-draft-s')!;
+  expect(title.textContent).toBe('Harbor certificates');
+  expect(Number(getComputedStyle(title).fontWeight)).toBe(600);
+  expect(rowOf(el, NAMED).querySelector('.ib-draft-open')!.getAttribute('aria-label')).toStartWith('Open draft: Harbor certificates. Saved ');
+  expect(rowOf(el, NAMED).querySelector('[data-draft-delete]')!.getAttribute('aria-label')).toBe('Delete draft: Harbor certificates');
 });
 
 test.skipIf(!hasDom)("the title is the row's bold line, and the start of the text after the first line is a line of its own under it, only when there is such text", () => {
