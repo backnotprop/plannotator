@@ -437,9 +437,10 @@ test.skipIf(!hasDom)('a draft opened again while its Send is on its way is that 
   await until(() => pane() === null, 'the other thread');
   act(() => void (window.location.hash = `#thread=${id}`));
   await until(() => pane() !== null, 'the draft again');
+  await until(() => box()?.querySelector('[data-compose-to="ses_twice"]:not([data-loading])') != null, 'the form again, with its agent');
   await wait(300);
-  const again = box()?.querySelector<HTMLElement>('[data-compose-send]') ?? null;
-  if (again) await click(again);
+  await click(box()!.querySelector<HTMLElement>('[data-compose-send]'));
+  await wait(300);
   land();
   await until(() => (openRoute() ?? '').startsWith('msg_'), 'the started thread in its place');
   expect(posted.filter((p) => p.path === '/api/inbox/messages')).toHaveLength(1);
