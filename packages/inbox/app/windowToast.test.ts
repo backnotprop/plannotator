@@ -239,6 +239,19 @@ test('what gives its own button to take it back lies with the Undos, and is on i
   expect(tops(toasts)).toEqual(['Link copied']);
 });
 
+test('`Z` presses the button that takes a toast back, in its turn, and never another button', () => {
+  const toasts = start();
+  const did: string[] = [];
+  toasts.show({ icon: 'archive', lead: 'Archived', onUndo: () => void did.push('undo') });
+  toasts.show({ icon: 'clock', lead: 'Sending to Studio…', action: { label: 'Cancel', back: true, onPress: () => (toasts.dismiss(), void did.push('cancel')) } });
+  toasts.show({ icon: 'check', lead: 'Draft saved', action: { label: 'Reopen', onPress: () => void did.push('reopen') } });
+  toasts.undo();
+  toasts.undo();
+  toasts.undo();
+  expect(did).toEqual(['cancel', 'undo']);
+  expect(tops(toasts)).toEqual(['Draft saved']);
+});
+
 test('`Z` leaves an Undo that is by its button only alone, and does not reach past it', () => {
   const toasts = start();
   const undone: string[] = [];

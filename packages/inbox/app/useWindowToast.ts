@@ -203,10 +203,21 @@ export function createWindowToast(announce: (toast: ToastWords) => void) {
     if (quiet && which(quiet.toast)) keepQuiet(null);
     if (list.some(({ toast }) => which(toast))) set(list.filter(({ toast }) => !which(toast)), pressed !== undefined);
   };
-  /** Whose Undo `Z` runs: the newest one not on its way, or with none drawn the one never drawn. One by its button only (`noKey`) is not passed over. */
+  /** What `Z` takes back, by its Undo or its `back` button: the newest one not on its way, or with none drawn the one never drawn. One by its button only (`noKey`) is not passed over. */
   const undoable = () => {
     const entry = list.findLast(({ place, busy }) => place === 'undo' && !busy) ?? quiet;
-    return entry?.toast.onUndo && !entry.toast.noKey && live(entry) ? entry : undefined;
+    return entry && !entry.toast.noKey && live(entry) ? entry : undefined;
+  };
+  const act = (entry: Entry) => {
+    if (!entry.toast.action) return;
+    const { back, onPress } = entry.toast.action;
+    pressed = entry.toast.id;
+    try {
+      if (back) run(entry, onPress);
+      else onPress();
+    } finally {
+      pressed = undefined;
+    }
   };
   const settled = (entry: Entry) => Date.now() - entry.downAt >= DOWN_MS;
   /** The toast a button of `id` was pressed on, when it takes the press. */
@@ -227,26 +238,19 @@ export function createWindowToast(announce: (toast: ToastWords) => void) {
     },
     has: (which: (toast: InboxToastModel) => boolean) => list.some(({ toast }) => which(toast)),
     canUndo: () => undoable() !== undefined,
-    /** An Undo, by its toast's button (`id`) or by `Z`. */
+    /** An Undo by its toast's button (`id`), or what `Z` takes back. */
     undo: (id?: number) => {
       const entry = id === undefined ? undoable() : pressable(id);
-      if (!entry?.toast.onUndo) return;
+      if (!entry) return;
       if (!live(entry)) return set(list);
-      run(entry, entry.toast.onUndo);
+      if (entry.toast.onUndo) run(entry, entry.toast.onUndo);
+      else act(entry);
       if (entry === quiet) keepQuiet(null);
     },
     /** A toast's other button. */
     press: (id: number) => {
       const entry = pressable(id);
-      if (!entry?.toast.action) return;
-      const { back, onPress } = entry.toast.action;
-      pressed = id;
-      try {
-        if (back) run(entry, onPress);
-        else onPress();
-      } finally {
-        pressed = undefined;
-      }
+      if (entry) act(entry);
     },
     /** Its ×, also while its Undo is on its way, or a swipe: no double click, so one toast after the other can be swiped away. */
     close: (id: number, swiped = false) => {

@@ -44,7 +44,7 @@ export interface InboxToastModel {
   /** Not on a touch phone (its thread foot has Reply). */
   onReply?: () => void;
   /** One more action (compose: Open the thread just sent, or Drafts). */
-  /** `back`: it takes back what the toast says (Take back, Cancel), so the toast lies with the Undos, and a promise keeps it up until it ends. */
+  /** `back`: it takes back what the toast says (Take back, Cancel), so the toast lies with the Undos, `Z` presses it, and a promise keeps the toast up until it ends. */
   action?: { label: string; onPress: () => unknown; back?: true };
   /** What the live region says in place of the words on screen, where a listener needs the whole sentence. */
   speech?: string;
@@ -59,12 +59,13 @@ const ICONS: Record<Exclude<InboxToastIcon, 'thumb'>, IconName> = { check: 'chec
  * What the window's live region says for a toast, as sentences, and how to undo it when it can be undone: "Archived.
  * “Release notes”. Press Z to undo." (`noKeys`: a phone, or a dialog that has the keys: "Undo is available.").
  */
-export function toastSpeech(toast: Pick<InboxToastModel, 'lead' | 'name' | 'detail' | 'onUndo' | 'noKey' | 'speech'>, noKeys = false, singleKeys = shortcutPrefs().singleKeys): string {
+export function toastSpeech(toast: Pick<InboxToastModel, 'lead' | 'name' | 'detail' | 'onUndo' | 'action' | 'noKey' | 'speech'>, noKeys = false, singleKeys = shortcutPrefs().singleKeys): string {
   const sentence = (text: string) => (/[.!?…”"]$/.test(text) ? text : `${text}.`);
   const said = toast.speech ? sentence(toast.speech) : [toast.lead, toast.name && `“${toast.name}”`, toast.detail].flatMap((part) => (part ? sentence(part) : [])).join(' ');
-  if (!toast.onUndo) return said;
+  const back = toast.onUndo ? 'Undo' : toast.action?.back && toast.action.label;
+  if (!back) return said;
   // With single keys off Z does nothing, so it is not offered; nor for an Undo by its button only, nor while a review on screen has Z (re-expand).
-  return `${said} ${noKeys || toast.noKey || !singleKeys || liveReviewKeys() ? 'Undo is available.' : `Press ${hintText({ scope: inboxThreadShortcuts, action: 'undo' })} to undo.`}`;
+  return `${said} ${noKeys || toast.noKey || !singleKeys || liveReviewKeys() ? `${back} is available.` : `Press ${hintText({ scope: inboxThreadShortcuts, action: 'undo' })} to ${back.toLowerCase()}.`}`;
 }
 
 /** An error's message at its first sentence: what happened, then the rest. A quoted name is never cut in two. */
@@ -196,8 +197,9 @@ export function InboxToast({ toast, phone = false, busy = false, noKeys = false,
       </Tip>
       <span className="ib-tell-acts">
         {toast.action && (
-          <button type="button" className="ib-tell-btn" onClick={busy ? undefined : () => void onAction?.()} aria-disabled={busy || undefined} data-toast-action="">
+          <button type="button" className="ib-tell-btn" onClick={busy ? undefined : () => void onAction?.()} aria-disabled={busy || undefined} data-toast-action="" aria-keyshortcuts={keys && toast.action.back ? undoKeys : undefined}>
             <span>{toast.action.label}</span>
+            {keys && toast.action.back && <ShortcutHint scope={inboxThreadShortcuts} action="undo" className="" touchOnly />}
           </button>
         )}
         {toast.onReply && !touchPhone && (
