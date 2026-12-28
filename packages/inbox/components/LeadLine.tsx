@@ -1,3 +1,4 @@
+import type { CSSProperties } from 'react';
 import type { InboxListRow } from '@plannotator/core/inbox-types';
 import { scheduledOf, ScheduledTile, SuperCount, superOf, SuperTile } from '../scheduled/rowLook';
 import { RowAgents, RowAgentTiles, RowWhoTip, rowScriptOf } from './RowAgents';
@@ -36,7 +37,7 @@ export function LeadLine({ row, project, filtered, tip = true, picture = false, 
   const name = <span className="ib-p" dir="auto"><ProjectName name={project} /></span>;
   const agents = rowAgentsOf(row, project);
   const lead = (
-    <span className={`ib-from ib-lead${pictured ? ' ib-lead-p' : own ? '' : ' ib-lead-t'}`} onPointerEnter={pictured && tip ? readOwedInboxAgents : undefined}>
+    <span className={`ib-from ib-lead${pictured ? ' ib-lead-p' : own ? '' : ' ib-lead-t'}`} style={pictured ? ({ '--name': project.length } as CSSProperties) : undefined} onPointerEnter={pictured && tip ? readOwedInboxAgents : undefined}>
       {pictured ? <span className="ib-rwho"><RowPicture row={row} /></span> : withProject && <RowProjectMark row={row} />}
       {pictured ? name : (withProject || own) && <RowSlot row={row} session={slotSession(row)} project={project} tip={tip} />}
       {scheduledOf(row) ? <ScheduledTile /> : superOf(row) ? <><SuperTile row={row} /><SuperCount row={row} /></> : wide && !pictured ? <RowAgents {...agents} tip={tip} /> : <RowAgentTiles {...agents} tip={tip && !pictured} said={pictured} />}
