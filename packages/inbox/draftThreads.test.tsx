@@ -986,6 +986,45 @@ test.skipIf(!hasDom)('a Send whose answer is lost took its draft along: its row 
   expect(await threadsNamed('Taken along with its draft')).toBe(1);
 }, 60_000);
 
+test.skipIf(!hasDom).each(['arrived', 'did not arrive'])('no answer to a Send that %s, then the page is reloaded: one thread, whether its draft is still there to send or not', async (how) => {
+  const session = how === 'arrived' ? 'ses_came' : 'ses_went';
+  const words = `Reloaded after it ${how}`;
+  await poll(session, 'claude-code', projects[0]!);
+  await start();
+  const id = await newThread();
+  await pickTo(session);
+  type(words);
+  await until(async () => (await drafts()).length === 1, 'the pause saves it');
+  let lost = 0;
+  hook = async (path, method, body) => {
+    if (method !== 'POST' || path !== '/api/inbox/messages' || lost > 0) return null;
+    lost += 1;
+    if (how === 'arrived') await loopback(path, method, body);
+    throw new TypeError('Failed to fetch');
+  };
+  posted = [];
+  await click(sendButton());
+  await until(() => (box()!.textContent ?? '').includes('Send again to retry.'), 'no answer');
+  // The words are kept after the lost answer, with the key they went under.
+  await wait(1500);
+  act(() => root!.unmount());
+  host!.remove();
+  await renderApp();
+  await until(() => row(seeded!.waiting) !== null, 'the list again');
+  if (how === 'arrived') {
+    expect(await drafts()).toEqual([]);
+  } else {
+    await showDrafts();
+    await click(row(id));
+    await until(() => sendButton()?.getAttribute('aria-disabled') !== 'true' && !!box(), 'the draft again');
+    await click(sendButton());
+    await until(() => (openRoute() ?? '').startsWith('msg_') && openRoute() !== seeded!.waiting, 'the thread');
+    await until(async () => row(id) === null && (await drafts()).length === 0, 'its row gone');
+    expect(new Set(sends().map((sent) => sent.body.idempotency_key)).size).toBe(1);
+  }
+  expect(await threadsNamed(words)).toBe(1);
+}, 60_000);
+
 test.skipIf(!hasDom)('Back to where a new thread was written shows the thread it became, also when its Send landed after the person left', async () => {
   await poll('ses_back', 'claude-code', projects[0]!);
   await start();
