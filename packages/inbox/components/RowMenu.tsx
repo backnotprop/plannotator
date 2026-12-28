@@ -17,7 +17,7 @@ import { BulkTagList } from './BulkTags';
 import type { MenuPicks } from './useListPicks';
 import { bulkTargets } from '../rowPicks';
 import { formatCount } from '@plannotator/core/inbox-format';
-import { MentionMenuItem, MentionNewMenuItem } from './MentionMenuItem';
+import { MentionMenuItem } from './MentionMenuItem';
 import { hideKeysWords } from '../pulls/hiddenPulls';
 import { useThreadRowDrag } from './useThreadRowDrag';
 import type { BandMenuAction } from '../markAllRead';
@@ -467,7 +467,6 @@ export const ThreadRowMenu = forwardRef<HTMLDivElement, ThreadRowMenuProps>(func
                 {target && canRenameThread(target.thread_id) && item('rename')}
                 {copies.map(item)}
                 {!props.phone && target && <MentionMenuItem rows={[target]} phone={false} />}
-                {target && <MentionNewMenuItem rows={[target]} />}
                 {writes.length > 0 && <Menu.Separator className="ib-pm-sep" />}
                 {writes.map(item)}
               </>
