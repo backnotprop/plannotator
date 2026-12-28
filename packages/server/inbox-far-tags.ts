@@ -30,6 +30,7 @@ import { INBOX_SESSION_ID_PATTERN, INBOX_T3_HOST, inboxHostName, inboxT3WaitOf, 
 import type { OutboxEntry } from "./inbox-outbox";
 import type { PeerLink } from "./inbox-peer-link";
 import type { InboxTaggableSession } from "./inbox-tags";
+import type { FarWhose } from "./inbox-far-wakes";
 
 /** The mark a computer's list carries when its door answers the routes below. */
 export const TAG_ACROSS_MARK = "tag-across";
@@ -47,6 +48,13 @@ export const FAR_WAKES_WAIT_MS = 300;
 export const farWakeOfKey = (key: string): { reply: string; session: string } | null => {
   const [, reply, session] = /^far-wake:([^:]+):(.+)$/s.exec(key) ?? [];
   return reply && session ? { reply, session } : null;
+};
+
+/** Whose notice `reply` is, for its wake (inbox-far-wakes.ts `FarWhose`). An older computer drops it, and hands the wake as before. */
+export const whoseNoteOf = (store: Pick<InboxStore, "ghostParentOf">, reply: InboxMessage): { whose?: FarWhose } => {
+  if (store.ghostParentOf(reply.thread_id)) return isPersonAuthor(reply.author) ? { whose: { by: "person" } } : {};
+  if (reply.coordinator_note) return { whose: { by: "coordinator", kind: reply.coordinator_note.kind, ...(reply.to ? { to: reply.to.session } : {}) } };
+  return reply.ship_note ? { whose: { by: "ship", kind: reply.ship_note.kind } } : {};
 };
 
 /** A computer's agents read within this long are not read again for the `@` list. */
@@ -355,7 +363,7 @@ export function createInboxFarTags(deps: FarTagsDeps) {
         const key = change ? `${farWakeKey(record.id, session)}:${change}` : null;
         if (key && !deps.heldWrite(key)) {
           try {
-            const body = record.taken_back_at ? { withdrawn: true } : { replaces: true, ...(record.sent_again_to === session ? {} : { written_at: record.created_at }), command: deps.commandFor(record, session, true) };
+            const body = record.taken_back_at ? { withdrawn: true } : { replaces: true, ...(record.sent_again_to === session ? {} : { written_at: record.created_at }), ...whoseNoteOf(store, record), command: deps.commandFor(record, session, true) };
             void deps.holdWrite(member.machine, FAR_WAKE_ROUTE, { idempotency_key: key, reply_id: record.id, thread_id: record.thread_id, session, host: member.host, ...body }, record.thread_id, 0);
           } catch {
             // The computer was unlinked: nothing waits there for it.
@@ -374,7 +382,7 @@ export function createInboxFarTags(deps: FarTagsDeps) {
         if (deps.heldWrite(key) || store.mayHaveGone(reply.id, session) || deps.waits?.(member.machine, reply.thread_id)) continue;
         try {
           const command = deps.commandFor(reply, session, false);
-          void deps.holdWrite(member.machine, FAR_WAKE_ROUTE, { idempotency_key: key, reply_id: reply.id, thread_id: reply.thread_id, session, host: member.host, ...(reply.sent_again_to === session ? {} : { written_at: reply.created_at }), command }, reply.thread_id, 0);
+          void deps.holdWrite(member.machine, FAR_WAKE_ROUTE, { idempotency_key: key, reply_id: reply.id, thread_id: reply.thread_id, session, host: member.host, ...(reply.sent_again_to === session ? {} : { written_at: reply.created_at }), ...whoseNoteOf(store, reply), command }, reply.thread_id, 0);
         } catch {
           // Too big to hold, or the computer was unlinked: the wake waits for the next message here.
         }

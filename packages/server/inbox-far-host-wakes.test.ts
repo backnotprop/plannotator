@@ -171,6 +171,46 @@ test("the note that its questions moved, or that Ship it is off, from a linked c
   expect([starts(), waits()]).toEqual([[MSG(4)], [MSG(2), MSG(3), MSG(4)]]);
 });
 
+test("a notice from a linked computer that says whose it is waits for an agent this Inbox started, and starts it by the kind it has there; an unknown one stays out", () => {
+  const w = laptop();
+  const session = "ses_boat";
+  const far = farWakeStore(w.store, w.farWakes, () => {}, undefined, undefined, undefined, (id) => id === session);
+  const starts = () => far.waiting(new Set([session])).get(session) ?? [];
+  const waits = () => (far.store.pendingRepliesFor(new Set([session]), { tags: true }).get(session) ?? []).map((item) => item.id);
+  const notice = (n: number, whose?: unknown, more: Record<string, unknown> = {}) =>
+    w.tag(n, session, "claude-code", { command: { type: "reply", id: MSG(n), thread_id: MSG(1), reply_to: MSG(1), subject: "Retry queue", body: `Notice ${n}`, url: "http://studio/", moved: true, notice: "A notice." }, ...(whose ? { whose } : {}), ...more });
+  notice(2, { by: "ship", kind: "watch" });
+  notice(3, { by: "coordinator", kind: "tell" });
+  notice(4, { by: "coordinator", kind: "assistant" });
+  notice(5, { by: "person" });
+  notice(6);
+  notice(7, { by: "coordinator", kind: "other" });
+  expect(waits()).toEqual([2, 3, 4, 5].map(MSG));
+  expect(starts().map((item) => [item.id, item.ship_note?.kind ?? item.coordinator_note?.kind ?? null])).toEqual([[MSG(2), "watch"], [MSG(3), "tell"], [MSG(4), "assistant"], [MSG(5), null]]);
+  // Kept from an older computer, taken back there, then its agent's after all, once that computer updated.
+  w.farWakes.receive(STUDIO, { reply_id: MSG(6), thread_id: MSG(1), session, host: "claude-code", withdrawn: true, ask: true }, () => "");
+  notice(6, { by: "coordinator", kind: "tell" }, { replaces: true, restores: true });
+  expect(waits()).toContain(MSG(6));
+});
+
+test("a coordinator's switch on a linked computer names the agent it goes to, so it starts that one alone; with none it can read, it names nobody", () => {
+  const w = laptop();
+  const [former, next] = ["ses_former", "ses_next"];
+  const far = farWakeStore(w.store, w.farWakes, () => {}, undefined, undefined, undefined, (id) => id === former || id === next);
+  const wake = (n: number, session: string, to?: unknown) =>
+    w.tag(n, session, "claude-code", { command: { type: "reply", id: MSG(n), thread_id: MSG(1), reply_to: MSG(1), subject: "Retry queue", body: "Catch up.", url: "http://studio/", moved: true, notice: "A notice." }, whose: { by: "coordinator", kind: "switch", ...(to === undefined ? {} : { to }) } });
+  wake(2, former, next);
+  wake(2, next, next);
+  wake(3, next);
+  wake(4, next, { session: next });
+  // inbox-launch.ts `personPending` starts a session by a switch only when it is the one the note names.
+  const named = (session: string) => (far.waiting(new Set([session])).get(session) ?? []).map((item) => [item.id, item.coordinator_note?.kind, item.to?.session]);
+  expect(named(former)).toEqual([[MSG(2), "switch", next]]);
+  expect(named(next)).toEqual([[MSG(2), "switch", next], [MSG(3), "switch", undefined], [MSG(4), "switch", undefined]]);
+  // While it runs, the former agent still gets it.
+  expect(far.store.pendingRepliesFor(new Set([former]), { tags: true }).get(former)?.map((item) => item.id)).toEqual([MSG(2)]);
+});
+
 test("a Conductor agent is handed a linked computer's words once, and told of there; words taken back before their turn begins never go in", async () => {
   const w = laptop();
   const session = "ses_conductor";

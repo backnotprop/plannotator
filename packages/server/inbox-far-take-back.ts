@@ -10,7 +10,7 @@ import type { InboxMessage } from "@plannotator/core/inbox-types";
 import type { InboxReplyCommand } from "@plannotator/shared/inbox/connection";
 import { InboxError } from "@plannotator/shared/inbox/schema";
 import type { InboxStore } from "@plannotator/shared/inbox/store";
-import { FAR_WAKE_ROUTE, farWakeKey } from "./inbox-far-tags";
+import { FAR_WAKE_ROUTE, farWakeKey, whoseNoteOf } from "./inbox-far-tags";
 import { DELIVERED_KEPT_MS } from "./inbox-far-wakes";
 import { OUTBOX_KEEP_SETTLED_MS, type OutboxEntry } from "./inbox-outbox";
 
@@ -20,7 +20,7 @@ export const WAKES_TOGETHER_MARK = "wakes-together";
 const ANSWER_WAIT_MS = 6_000;
 
 export interface FarTakeBackDeps {
-  store: Pick<InboxStore, "farSessions" | "isFor" | "isOwner" | "mayHaveGone" | "message" | "pendingReplies" | "removedFrom" | "takeBackable" | "thread" | "threadsMaybeOwed">;
+  store: Pick<InboxStore, "farSessions" | "ghostParentOf" | "isFor" | "isOwner" | "mayHaveGone" | "message" | "pendingReplies" | "removedFrom" | "takeBackable" | "thread" | "threadsMaybeOwed">;
   /** Null: not linked any more. */
   online: (machine: string) => boolean | null;
   /** Null: not heard from since this start. */
@@ -108,6 +108,7 @@ export function createFarTakeBack(deps: FarTakeBackDeps) {
 
   const wakeOf = (message: InboxMessage, session: string) => ({
     ...(message.sent_again_to === session ? {} : { written_at: message.created_at }),
+    ...whoseNoteOf(store, message),
     command: deps.commandFor(message, session, !!tagOf(message, session)?.deliver_now_at),
   });
 

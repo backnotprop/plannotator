@@ -341,6 +341,18 @@ describe("the tagged agent's conversation was lost on its computer", () => {
     expect([waits(NEW), waits(NEW, open()), waits(FAR, open())]).toEqual([[], [], []]);
   });
 
+  test("a coordinator's words and Ship's note go to the one in its place, Ship's stop to nobody", async () => {
+    const { deps, store, asked, carry, lose, waits } = await setup();
+    const worded = deps.commandFor;
+    deps.commandFor = (reply, session, now) => ({ ...worded(reply, session, now), moved: true, notice: "A notice." });
+    const to = { host: "claude-code", session: FAR, machine: LAPTOP };
+    const told = store.tellAsCoordinator(asked.thread_id, { body: "Take the docs.", to, coordinator_note: { coordinator: "coo_1", name: "Harbor desk", host: "codex", kind: "tell" } })!;
+    const ships = (["watch", "stop"] as const).map((kind) => store.tellShip(asked.thread_id, { body: kind, to, ship_note: { ship: "shp_1", kind } })!);
+    for (const note of [told, ...ships]) carry(note);
+    lose();
+    expect([waits(FAR), waits(NEW)]).toEqual([[ships[1]!.id], [told.id, ships[0]!.id]]);
+  });
+
   test("one that may have gone to the lost agent is never handed again, and one still on its way holds those after it", async () => {
     const { doubt, say, lose, waits } = await setup();
     const [first, second] = [say("First."), say("Second.")];
