@@ -513,6 +513,26 @@ test.skipIf(!hasDom)('the name shimmers only while the session works on that ste
   expect(live(withStatuses(['done', 'doing', 'todo'], 'idle'))).toEqual([]);
 });
 
+test.skipIf(!hasDom)("each waiting step's link goes by its own step, in a thread's checklist and in the coordinator's chat", () => {
+  host = document.createElement('div');
+  host.className = 'pn-inbox';
+  document.body.appendChild(host);
+  const two = withStatuses(['waiting', 'waiting', 'todo']);
+  two.steps = two.steps.map((step, i) => (i < 2 ? { ...step, question: `${M1}/q-${i}1111111` } : step));
+  for (const chat of [false, true]) {
+    const went: (string | undefined)[] = [];
+    act(() => void (root = createRoot(host!)));
+    act(() => root!.render(<StepsButton lists={[two]} chat={chat} phone={false} onWaiting={(_list, step) => () => void went.push(step?.question)} />));
+    for (const i of [0, 1]) {
+      act(() => button()!.click());
+      act(() => document.querySelectorAll<HTMLElement>('[data-steps-waiting]')[i]!.click());
+    }
+    expect(went).toEqual([`${M1}/q-01111111`, `${M1}/q-11111111`]);
+    act(() => root!.unmount());
+  }
+  root = null;
+});
+
 test.skipIf(!hasDom)("the shimmer band's half-width follows the name's length, 2 px a character; no band off the working step", () => {
   host = document.createElement('div');
   host.className = 'pn-inbox';
