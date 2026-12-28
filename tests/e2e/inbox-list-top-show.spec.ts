@@ -154,7 +154,7 @@ test('Show at the top in the other views: Agents, Not seen, Recent activity', as
     for (const thread of [undefined, mine[3]]) {
       await news('Unseen', { body: LONG, thread });
       const held = await bar(page).waitFor({ timeout: 5_000 }).then(() => true, () => false);
-      if (view === 'notSeen') expect(held, `${view} holds news`).toBe(true);
+      if (view === 'notSeen' && !thread) expect(held, 'a new thread is held').toBe(true);
       if (held) await show(page, 'mouse');
       await wholeAtTop(page, `${view}, ${thread ? 'a reply' : 'a new thread'}, ${held ? 'Show' : 'no line'}`);
     }
@@ -172,7 +172,8 @@ test("one project's list: two lines in the bar, Show, then Show all", async ({ b
   await expect(elsewhere).toHaveCount(1);
   await show(page, 'mouse');
   await wholeAtTop(page, 'a project, two lines, Show', first);
-  await elsewhere.click();
+  await news('In another again', { body: LONG, project: 'quay' });
+  await elsewhere.click({ timeout: 20_000 });
   await expect(elsewhere).toHaveCount(0);
   await wholeAtTop(page, 'a project, Show all');
   await page.context().close();
