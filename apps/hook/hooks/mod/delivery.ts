@@ -94,6 +94,24 @@ export function outcomeOf(record: HostResultRecord): string {
   }
 }
 
+/** Feedback joins Claude's running turn; an approval corrects nothing, so it waits for the turn's end. */
+export function goesInAtOnce(record: HostResultRecord): boolean {
+  return record.decision === 'annotated' || record.decision === 'denied' || record.decision === 'answered'
+}
+
+/**
+ * Models seen to act on feedback that comes mid-turn (docs/agent-guides/claude-code-mod.md, "Feedback while Claude
+ * works"). Haiku 5.5 took it for a tool's words and refused it for good, so any other model gets it at idle.
+ */
+export function takesFeedbackMidTurn(model: string | null): boolean {
+  return /\bopus\b/i.test(model ?? '')
+}
+
+/** After the turn feedback joined: nothing else would bring back what Claude left of it. */
+export function feedbackCheckText(reviews: readonly string[]): string {
+  return `Plannotator: the user sent you feedback on ${reviews.join(' and ')} while you were working. If any of it is still open, do it now. If it is all done, say so in one short line and change nothing.`
+}
+
 export type Delivery =
   | { action: 'submit'; text: string; overflow?: { path: string; text: string } }
   | { action: 'log'; text: string; suggest?: string }

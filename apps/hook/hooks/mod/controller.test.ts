@@ -657,6 +657,76 @@ describe('commands', () => {
     expect(host.logs.some((line) => line.includes('b.md closed with no annotations'))).toBe(true)
   })
 
+  // #6472: comments sent while Claude works waited for the whole turn, and Claude built on what they corrected.
+  describe('while Claude works', () => {
+    const FEEDBACK = { surface: 'annotate', decision: 'annotated', message: 'fix it', noop: false, annotationCount: 1 }
+
+    /** An engine as it is while a turn runs: `submit` settles only once the turn ends (`idle`), `submitIntoTurn` at its next step. */
+    async function working(kind: 'person' | 'plugin' = 'person', model = 'claude-opus-5-6') {
+      const host = fakeHost()
+      serveOnLaunch(host)
+      const joined: string[] = []
+      let idle = () => {}
+      const ended = new Promise<void>((resolve) => (idle = resolve))
+      host.submit = (text) => ended.then(() => void host.submits.push(text))
+      host.submitIntoTurn = async (text) => void joined.push(text)
+      host.joinsTurnAvailable = async () => true
+      const mod = new PlannotatorMod(host, { ...SESSION, model: async () => model })
+      await mod.runCommand('annotate', 'a.md')
+      await mod.runCommand('annotate', 'b.md')
+      mod.onPromptEntered({ text: 'Go on.', fromUs: false, originKind: kind === 'person' ? 'composer' : 'plugin' })
+      await mod.onTurnStart('turn-1', 'Go on.')
+      const end = async () => {
+        mod.onTurnComplete('turn-1', 'Done.', false)
+        idle()
+        await host.tick()
+      }
+      return { host, joined, end }
+    }
+
+    test('feedback joins the turn once; an approval before it waits for the end and does not hold it up', async () => {
+      const { host, joined, end } = await working()
+      const [first, second] = launches(host)
+      decide(host, first!, { surface: 'annotate', decision: 'approved', message: 'Approved. One note.', noop: false })
+      await host.tick()
+      decide(host, second!, FEEDBACK)
+      await host.tick()
+      expect(joined).toHaveLength(1)
+      expect(joined[0]).toMatch(/^Plannotator: b\.md \(pn-\w+\) — Feedback · 1 comment\./)
+      expect(host.submits).toEqual([])
+
+      await end()
+      expect(joined).toHaveLength(1)
+      // The approval, then the check that Claude left none of the feedback undone.
+      expect(host.submits).toHaveLength(2)
+      expect(host.submits[0]).toStartWith('Plannotator: a.md')
+      expect(host.submits[1]).toContain('feedback on b.md (pn-')
+    })
+
+    test('feedback whose turn ended before Claude read it ran as its own turn, so nothing is checked after', async () => {
+      const { host, end } = await working()
+      host.submitIntoTurn = () => end()
+      decide(host, launches(host)[0]!, FEEDBACK)
+      await host.tick()
+      await host.tick()
+      expect(host.submits).toEqual([])
+    })
+
+    test("it stays out of a turn another plugin started, and waits on an engine that can't take it and for a model that refuses it", async () => {
+      const other = await working('plugin')
+      const old = await working()
+      old.host.joinsTurnAvailable = async () => false
+      for (const { host, joined, end } of [other, old, await working('person', 'claude-haiku-5-5')]) {
+        decide(host, launches(host)[0]!, FEEDBACK)
+        await host.tick()
+        expect(host.submits).toEqual([])
+        await end()
+        expect(joined).toEqual([])
+        expect(host.submits).toHaveLength(1)
+      }
+    })
+  })
+
   test('a server that exits without a decision is reported, not delivered', async () => {
     const host = fakeHost()
     serveOnLaunch(host)

@@ -133,7 +133,7 @@ import {
   engineAtLeast,
   engineHasSessionAppend,
   effortLevelOf,
-  PERSONS_WORDS_MIN_ENGINE,
+  TURN_JOIN_MIN_ENGINE,
   SESSION_USAGE_MIN_ENGINE,
   inboxFirstPromptContext,
   inboxRegistryPathOf,
@@ -331,11 +331,12 @@ function hostOf($: Engine, debugPath: string | null, dataDir: string | null = nu
     storeSet: (key, value) => $.store.set(key, value),
     // The engine resolves `{ drop }` for a prompt it refused (Host.submit): that rejects, never reads as a turn.
     submit: (text) => submitOrThrow(() => $.prompt.submit({ text })),
+    submitIntoTurn: (text) => submitOrThrow(() => $.prompt.submit({ text, wait: false })),
     submitPersonsWords: (text) => submitOrThrow(() => $.prompt.submit({ text, wait: false, asUser: true })),
-    personsWordsAvailable: async () => {
+    joinsTurnAvailable: async () => {
       try {
         const version = await $.session.version()
-        return engineAtLeast(version?.base ?? version?.version, PERSONS_WORDS_MIN_ENGINE)
+        return engineAtLeast(version?.base ?? version?.version, TURN_JOIN_MIN_ENGINE)
       } catch {
         return false
       }

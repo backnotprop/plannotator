@@ -9,7 +9,7 @@
 
 import { AutoReload } from './auto-reload'
 import { BRIDGE_HOST, BRIDGE_MODES, bridgeBaseUrl, createBridge, type BridgeEnd, type BridgeHandle } from './bridge'
-import { deliveryFor, legacyResult, parseHostResult, type HostResultRecord, type SessionKind } from './delivery'
+import { deliveryFor, feedbackCheckText, goesInAtOnce, legacyResult, parseHostResult, takesFeedbackMidTurn, type HostResultRecord, type SessionKind } from './delivery'
 import { isEarlyRunRefusal } from './early-run'
 import { PromptDropped, type Host, type HttpResult } from './host'
 import { inboxAgentProjectEnvValue, InboxLink, inboxSessionProjectEnvValue, sessionProjectFolder, type InboxAgentIdentity, type InboxLaunchReminder, type InboxOwnerAnswer } from './inbox'
@@ -394,6 +394,9 @@ export class PlannotatorMod {
   private classicPlanReview = false
   private timer: { cancel: () => void } | null = null
   private delivering: Promise<void> = Promise.resolve()
+  private deliveringAtOnce: Promise<void> = Promise.resolve()
+  /** Feedback that joined a turn still running: checked once that turn ends. */
+  private joined: { turn: string; review: string }[] = []
   /** Decisions Claude Code dropped (`PromptDropped`), waiting for the next prompt, turn start or dispose to try again. */
   private inputWaiters: (() => void)[] = []
   private sequence = 0
@@ -477,10 +480,7 @@ export class PlannotatorMod {
       blocked: (now) => this.prompts.kind(now),
       // Send now goes into a running main turn, never into this session's own Ask question, and
       // never into a turn another plugin's prompt started (that plugin may read its answer as its own).
-      steerableTurn: () => {
-        const turn = this.turns.runningTurn
-        return turn !== null && !this.turns.ownsTurn(turn) && !this.turns.isOtherPluginTurn(turn) ? turn : null
-      },
+      steerableTurn: () => this.steerableTurn(),
       ...(session.cwd ? { cwd: session.cwd } : {}),
       ...(session.root ? { root: session.root } : {}),
       ...(session.label ? { label: session.label } : {}),
@@ -511,6 +511,11 @@ export class PlannotatorMod {
       ...(session.owedSentence ? { owedSentence: session.owedSentence } : {}),
     })
     this.inbox.start(options)
+  }
+
+  private steerableTurn(): string | null {
+    const turn = this.turns.runningTurn
+    return turn !== null && !this.turns.ownsTurn(turn) && !this.turns.isOtherPluginTurn(turn) ? turn : null
   }
 
   /**
@@ -1930,9 +1935,10 @@ export class PlannotatorMod {
       deliverApproval: launch.deliverApproval === true,
       ...(launch.target !== undefined ? { target: launch.target } : {}),
     })
-    // Several decisions are delivered one by one, in the order they arrived.
+    // One by one, in the order they arrived; feedback never queues behind an approval that waits for idle.
     let delivered = true
-    this.delivering = this.delivering.then(async () => {
+    const atOnce = goesInAtOnce(record)
+    const deliver = async (): Promise<void> => {
       if (delivery.action === 'log') {
         this.host.log(delivery.text)
         if (delivery.suggest) await this.host.suggest(delivery.suggest).catch(() => undefined)
@@ -1940,11 +1946,13 @@ export class PlannotatorMod {
       }
       if (delivery.overflow) await this.host.writeFile(delivery.overflow.path, delivery.overflow.text)
       this.host.toast(`${launch.subject} — feedback received`)
-      delivered = await this.submitDecision(launch.subject, delivery.text)
-    }).catch(() => undefined)
-    // `$.prompt.submit` resolves once Claude was idle and took the turn: a long
-    // turn means a long wait, which this process may not survive (quit, crash).
-    await this.delivering
+      delivered = await this.submitDecision(launch.subject, delivery.text, atOnce ? { atOnce: `${launch.subject} (${sessionIdOf(launch)})` } : {})
+    }
+    const queue = atOnce ? 'deliveringAtOnce' : 'delivering'
+    this[queue] = this[queue].then(deliver).catch(() => undefined)
+    // `$.prompt.submit` resolves once Claude took it. An approval waits for
+    // idle: a long turn means a long wait, which this process may not survive (quit, crash).
+    await this[queue]
     // Ended while a dropped decision waited for input: the claim stays undelivered, and a restore reports it.
     if (!delivered) return
     await this.markDelivered(launch.dir)
@@ -1962,11 +1970,19 @@ export class PlannotatorMod {
    * next prompt or turn start, so it goes in at the idle after the person's
    * input. False: the instance was disposed while it waited, nothing went in.
    * `quiet`: a failure is not logged (the classic-plan retry never logged one).
+   * `atOnce` (the review's name): into the running turn, unless it is this session's own Ask question or another
+   * plugin's, or the model is not one that acts on it there.
    */
-  private async submitDecision(subject: string, text: string, options: { quiet?: boolean } = {}): Promise<boolean> {
+  private async submitDecision(subject: string, text: string, options: { quiet?: boolean; atOnce?: string } = {}): Promise<boolean> {
     for (;;) {
       try {
-        await this.host.submit(text)
+        const joins = options.atOnce !== undefined && (await this.joinsTurn())
+        const turn = this.steerableTurn()
+        if (joins && (!this.turns.busy || turn !== null)) {
+          await this.host.submitIntoTurn!(text)
+          // Another turn runs, or none: it ended first, and the feedback is a turn of its own.
+          if (turn !== null && this.turns.runningTurn === turn) this.joined.push({ turn, review: options.atOnce! })
+        } else await this.host.submit(text)
         return true
       } catch (error) {
         if (!(error instanceof PromptDropped)) {
@@ -1979,6 +1995,19 @@ export class PlannotatorMod {
         if (this.disposed) return false
       }
     }
+  }
+
+  private async joinsTurn(): Promise<boolean> {
+    if (!this.host.submitIntoTurn || !(await this.host.joinsTurnAvailable?.().catch(() => false))) return false
+    return takesFeedbackMidTurn((await this.session.model?.().catch(() => null)) ?? null)
+  }
+
+  /** The turn feedback joined ended: one short turn has Claude do what it left of it. */
+  private checkJoined(turnId: string): void {
+    const reviews = this.joined.filter((one) => one.turn === turnId).map((one) => one.review)
+    this.joined = this.joined.filter((one) => one.turn !== turnId)
+    if (reviews.length === 0 || this.disposed) return
+    this.delivering = this.delivering.then(() => this.submitDecision('feedback check', feedbackCheckText(reviews), { quiet: true })).then(() => undefined, () => undefined)
   }
 
   /** Input moved (a prompt entered, a turn started) or the instance ended: dropped decisions try again. */
@@ -2133,6 +2162,7 @@ export class PlannotatorMod {
     const byPerson = aborted && !this.turns.abortedByMod(turnId)
     this.turns.onTurnComplete(turnId, answer, aborted)
     this.prompts.ended()
+    this.checkJoined(turnId)
     this.inbox?.onMainTurnComplete(turnId)
     if (!aborted) this.inbox?.turnWords(answer)
     this.pushBridgeStatus()

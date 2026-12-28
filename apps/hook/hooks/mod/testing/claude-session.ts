@@ -202,7 +202,7 @@ export class ClaudeSession {
 
   /** An engine that takes a person's words into the running turn: they enter at its next step, or as a turn of their own once it ended. */
   takesPersonsWords(): void {
-    this.host.personsWordsAvailable = async () => true
+    this.host.joinsTurnAvailable = async () => true
     this.host.submitPersonsWords = (text) =>
       submitOrThrow(async () => {
         this.personsWords.push(text)
