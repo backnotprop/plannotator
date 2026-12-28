@@ -1717,49 +1717,80 @@ CODEX_CONFIG_EOF
         if grep -Eq '^[[:space:]]*features[[:space:]]*=' "$CODEX_CONFIG"; then
             echo ""
             echo "Codex config uses inline features in ${CODEX_CONFIG}; leaving it unchanged."
-            echo "Add this manually to enable Plannotator plan review:"
-            echo ""
-            echo "  [features]"
-            echo "  hooks = true"
+            echo "If hooks are off there, set hooks = true inside it to enable Plannotator plan review."
             return 1
         fi
 
         tmp_config="$(mktemp)"
+        # Codex refuses to start on a repeated key or table, so features that are
+        # already there in any spelling are never added a second time.
         if awk '
-            function is_table(line) {
-                return line ~ /^[[:space:]]*\[[^]]+\][[:space:]]*$/
-            }
             BEGIN {
-                in_features = 0
-                saw_features = 0
-                saw_hook = 0
+                part = "([A-Za-z0-9_-]+|\"[^\"]*\"|\047[^\047]*\047)"
+                key = "[[:space:]]*" part "([[:space:]]*[.][[:space:]]*" part ")*[[:space:]]*"
+                table = "^[[:space:]]*(\\[" key "\\]|\\[\\[" key "\\]\\])[[:space:]]*(#.*)?$"
+                features = "[\"\047]?features[\"\047]?"
+                hook = "[\"\047]?(codex_hooks|hooks)[\"\047]?[[:space:]]*="
             }
-            {
-                if (is_table($0)) {
-                    if (in_features && !saw_hook) {
-                        print "hooks = true"
-                        saw_hook = 1
-                    }
-                    in_features = ($0 ~ /^[[:space:]]*\[features\][[:space:]]*$/)
-                    if (in_features) saw_features = 1
-                }
-
-                if (in_features && $0 ~ /^[[:space:]]*(codex_hooks|hooks)[[:space:]]*=/) {
-                    if (!saw_hook) print "hooks = true"
-                    saw_hook = 1
-                    next
-                }
-
-                print
+            function is_blank(line) { return line ~ /^[[:space:]]*$/ }
+            function is_hook(line) { return line ~ ("^[[:space:]]*" hook) }
+            function set_hook(line, prefix) {
+                if (saw_hook) return
+                saw_hook = 1
+                out[++n] = line ~ /^[[:space:]]*(features[.])?hooks[[:space:]]*=[[:space:]]*true[[:space:]]*(#.*)?$/ ? line : prefix "hooks = true"
             }
+            { line[NR] = $0 }
             END {
-                if (saw_features && in_features && !saw_hook) {
-                    print "hooks = true"
-                } else if (!saw_features) {
-                    print ""
-                    print "[features]"
-                    print "hooks = true"
+                for (i = 1; i <= NR; i++) {
+                    current = line[i]
+                    if (quote) {
+                        if (index(current, quote)) quote = ""
+                        out[++n] = current
+                        continue
+                    }
+                    if (match(current, /^[^#]*=[[:space:]]*("""|\047\047\047)/)) {
+                        quote = substr(current, RSTART + RLENGTH - 3, 3)
+                        if (index(substr(current, RSTART + RLENGTH), quote)) quote = ""
+                    }
+                    if (current ~ table) {
+                        if (in_features && !saw_hook) set_hook("", "")
+                        in_features = (current ~ ("^[[:space:]]*\\[[[:space:]]*" features "[[:space:]]*\\]"))
+                        in_hooks = (current ~ /^[[:space:]]*\[\[[[:space:]]*hooks[[:space:]]*[.]/)
+                        in_table = 1
+                        if (in_features && saw_features) {
+                            # The extra [features] table an earlier installer added.
+                            for (j = i + 1; j <= NR && (is_hook(line[j]) || is_blank(line[j])); j++);
+                            if (j > NR || line[j] ~ table) {
+                                if (n && is_blank(out[n])) n--
+                                if (j <= NR) out[++n] = ""
+                                in_features = 0
+                                i = j - 1
+                                continue
+                            }
+                        }
+                        if (in_features) saw_features = 1
+                    } else if (!in_table && current ~ ("^[[:space:]]*" features "[[:space:]]*[.]")) {
+                        saw_features = 1
+                        if (current ~ ("^[[:space:]]*" features "[[:space:]]*[.][[:space:]]*" hook)) {
+                            set_hook(current, "features.")
+                            continue
+                        }
+                    } else if (in_features && is_hook(current)) {
+                        set_hook(current, "")
+                        continue
+                    } else if (in_hooks && current ~ /^[[:space:]]*hooks[[:space:]]*=[[:space:]]*true[[:space:]]*$/) {
+                        # Never valid here: an earlier installer wrote it over a hook list.
+                        continue
+                    }
+                    out[++n] = current
                 }
+                if (in_features && !saw_hook) set_hook("", "")
+                if (!saw_features) {
+                    out[++n] = ""
+                    out[++n] = "[features]"
+                    out[++n] = "hooks = true"
+                }
+                for (i = 1; i <= n; i++) print out[i]
             }
         ' "$CODEX_CONFIG" > "$tmp_config"; then
             if cmp -s "$tmp_config" "$CODEX_CONFIG"; then
@@ -1875,7 +1906,7 @@ NODE
         echo "  timeout: 345600"
     fi
 
-    if [ "$codex_hook_configured" -eq 1 ]; then
+    if [ "$codex_hook_configured" -eq 1 ] || grep -q "plannotator" "$CODEX_HOOKS"; then
         enable_codex_hooks_config || true
     fi
 fi
