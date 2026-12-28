@@ -24,7 +24,8 @@ test.beforeAll(async () => {
 });
 test.afterAll(stopComputers);
 
-const drafts = async (words: string) => (await read<{ drafts: { body: string }[] }>(studio, '/api/inbox/drafts')).drafts.filter((d) => d.body.includes(words)).length;
+const draftsOf = async (words: string) => (await read<{ drafts: { id: string; body: string }[] }>(studio, '/api/inbox/drafts')).drafts.filter((d) => d.body.includes(words));
+const drafts = async (words: string) => (await draftsOf(words)).length;
 const threads = async (c: Computer, words: string) => {
   const list = await read<{ sections: { threads: { thread_id: string }[] }[] }>(c, '/api/inbox/threads');
   const ids = [...new Set(list.sections.flatMap((s) => s.threads.map((t) => t.thread_id)))];
@@ -69,10 +70,9 @@ async function sendUnanswered(page: Page, one: Session, words: string, how: { ar
 async function sendTheDraft(page: Page, words: string, more = ''): Promise<boolean> {
   await page.goto(`${studio.url.split('#')[0]}#drafts`);
   await expect(page.locator('[data-drafts-page]')).toBeVisible();
-  const row = page.locator('[data-draft-id]').filter({ hasText: words });
-  await row.waitFor({ timeout: 3_000 }).catch(() => {});
-  if ((await row.count()) === 0) return false;
-  await row.locator('.ib-draft-open').click();
+  const draft = (await draftsOf(words))[0];
+  if (!draft) return false;
+  await page.locator(`[data-draft-id="${draft.id}"] .ib-draft-open`).click();
   const dialog = page.locator('dialog[data-compose]');
   await expect(dialog.locator('button[data-compose-to]')).not.toHaveAttribute('data-loading', /.*/);
   if (more) await dialog.getByRole('textbox', { name: 'Message' }).fill(`${words} ${more}`);
