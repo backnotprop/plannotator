@@ -573,10 +573,9 @@ describe.skipIf(!hasDom)('the bar above the list', () => {
     expect(funnel().getAttribute('aria-label')).toBe('Filter, Priority on');
     expect(rowIds()).toEqual(['t-ledger', 't-harbor']);
     expect(places()).toEqual(['1', '2']);
-    const reasons = $$('[data-priority-reason]').map((n) => n.textContent);
-    expect(reasons[0]).toBe('Blocks 1 piece of work·The release waits on it.');
-    // Its agent gave no reason: how long it has waited, and nothing made up.
-    expect(reasons[1]).toBe('Waiting 1h');
+    // The second's agent gave no reason, and it asks nothing: nothing made up.
+    expect($$('[data-priority-reason]').map((n) => n.textContent)).toEqual(['The release waits on it.']);
+    expect($$('[data-priority-end]').map((n) => n.textContent)).toEqual(['Holds up 1']);
     // Its agent takes the ranking back while its question waits: the row holds its place until the list settles. Answered, it leaves.
     latest = { ...latest, ranking: [ranked('t-ledger')] } as unknown as ListModel;
     draw();

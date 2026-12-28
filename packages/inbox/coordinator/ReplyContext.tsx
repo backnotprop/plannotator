@@ -1,4 +1,5 @@
 import { useState } from 'react';
+import { inboxPlanShownWords } from '@plannotator/core/inbox-actions';
 import { firstWords } from '@plannotator/core/inbox-folding';
 import { isInboxNote, type InboxMessageWire, type InboxReplyQuote, isPersonAuthor } from '@plannotator/core/inbox-types';
 import { attachmentImageUrl } from '../attachments';
@@ -14,7 +15,8 @@ type Original = { message: InboxMessageWire; text: string; picture?: string; fil
 
 /** A message as its one-line link: the selected or first words, else its picture, answer, question or file. */
 export function originalOf(message: InboxMessageWire, answers: ReadonlyMap<string, SentAnswerGroup[]>, words?: string): Original {
-  const text = words === undefined && message.own_words !== undefined ? firstWords(message.own_words) : quoteLineText(message, words);
+  const own = inboxPlanShownWords(message).own_words;
+  const text = words === undefined && own !== undefined ? firstWords(own) : quoteLineText(message, words);
   if (text) return { message, text, words };
   const inline = message.inline_images?.find(file => file.kind === 'image');
   const file = message.attachments?.find(file => file.kind === 'image');

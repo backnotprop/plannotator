@@ -173,9 +173,8 @@
   html:root .pn-inbox .ib-listcol.ib-lk-pic [data-priority-list] .ib-rw:has(> .ib-rk-more) { border-radius: 0; }
   html:root .pn-inbox .ib-listcol.ib-lk-pic.ib-fullw .ib-nrow.ib-rk .ib-t { font-size: var(--ib-fs-13, 13px); }
   html:root .pn-inbox .ib-listcol.ib-lk-pic .ib-nrow.ib-rk.ib-u .ib-t { font-weight: 600; color: var(--look-ink); }
-  html:root .pn-inbox .ib-listcol.ib-lk-pic[data-three-lines] .ib-nrow.ib-rk { --ib-rk-in: 50px; padding-right: 22px; }
-  html:root .pn-inbox .ib-listcol.ib-lk-pic[data-three-lines] .ib-rk-n { width: 44px; padding-left: 22px; }
-  html:root .pn-inbox .ib-listcol.ib-lk-pic[data-three-lines] .ib-rk-more { margin-inline: 50px 22px; }
+  html:root .pn-inbox .ib-listcol.ib-lk-pic[data-three-lines] .ib-nrow.ib-rk { --ib-rk-in: 22px; padding-right: 22px; }
+  html:root .pn-inbox .ib-listcol.ib-lk-pic[data-three-lines] .ib-rk-more { margin-inline: 22px; }
   html:root .pn-inbox .ib-listcol.ib-lk-pic[data-three-lines] .ib-rk-open { margin-right: 10px; }
   html:root .pn-inbox .ib-listcol.ib-lk-pic[data-three-lines] .ib-rw > .ib-rk ~ .ib-ract { right: 42px; }
   html:root .pn-inbox .ib-listcol.ib-lk-pic[data-three-lines] .ib-rw:is(:hover, :has(:focus-visible), [data-action-focus]):has(> .ib-rk):has(.ib-tick) > .ib-ract { right: 62px; }
@@ -378,14 +377,9 @@
   html:root .pn-inbox .ib-side .ib-co-nav .ib-co-face { transform: scale(0.82); }
   html:root .pn-inbox .ib-side .ib-side-sec { height: calc(28px * var(--look-t)); font-size: var(--ib-fs-12-5, 12.5px); font-weight: 500; color: var(--look-quiet); }
   html:root .pn-inbox .ib-side .ib-nav.ib-on .ib-ic { color: var(--foreground); }
-  html:root .pn-inbox .ib-side .ib-brand .ib-tater { display: none; }
   html:root .pn-inbox .ib-side .ib-brand { padding-left: 9px; }
   html:root .pn-inbox .ib-side .ib-brand-name { font-size: var(--ib-fs-14, 14px); }
 }
-
-/* Priority: the dot stands on its line's middle, in the shared colours. */
-.pn-inbox .ib-nrow.ib-rk .ib-l3.ib-rk-why { align-items: center; }
-.pn-inbox .ib-rk-why::before { width: 6px; height: 6px; }
 
 /* ── Who wrote: a bare mark, a name one step up, the rest quiet ── */
 .pn-inbox .ib-fline .ib-mk, .pn-inbox .ib-tface .ib-mk { background: transparent; box-shadow: none; }
@@ -412,13 +406,14 @@ html:root .pn-inbox .ib-mrow .ib-lead-t:not(.ib-lk-noagents *) { margin-left: -3
 /* ── A list row: whose it is, the subject, how it stands, how far, its marks ── */
 /* The line under a row and the tint of what was read. */
 .pn-inbox .ib-lk-pic { --look-row-line: color-mix(in oklab, var(--foreground) 8%, transparent); --look-row-read: color-mix(in oklab, var(--primary) 3.2%, transparent); }
-.pn-inbox { --pq-l: 0.73; --pq-l-soft: 0.5; }
-:root.light .pn-inbox { --pq-l: 0.55; --pq-l-soft: 0.8; }
 /* The picture opens the agents' tooltip, from a little around it too. */
 .pn-inbox .ib-rwho { position: relative; flex: none; display: inline-flex; }
 .pn-inbox .ib-rwho::after { content: ''; position: absolute; inset: -7px -5px; }
 .pn-inbox .ib-rpic { position: relative; flex: none; display: inline-grid; place-items: center; width: 16px; height: 16px; }
-.pn-inbox .ib-pq { flex: none; }
+.pn-inbox .ib-pq { flex: none; border-radius: 25%; overflow: hidden; color: var(--pq-dark); background: color-mix(in oklab, currentColor 14%, transparent); }
+:root.light .pn-inbox .ib-pq { color: var(--pq-light); }
+.pn-inbox .ib-pq > text { fill: currentColor; text-anchor: middle; font: 700 8.25px ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; }
+.pn-inbox .ib-pq > text[data-one] { font: 700 10px var(--font-sans, system-ui, sans-serif); }
 .pn-inbox .ib-rpic > img { position: absolute; inset: 0; width: 16px; height: 16px; object-fit: contain; border-radius: 3px; opacity: 0; }
 .pn-inbox .ib-rpic > img[data-own] { opacity: 1; }
 .pn-inbox.pn-inbox .ib-lead.ib-lead-p { gap: 8px; }
@@ -739,8 +734,6 @@ html:root .pn-inbox.pn-inbox .ib-viewer.ib-prreview.ib-prr-wide { grid-template-
 .pn-inbox.pn-inbox .ib-pin-st[data-k="new"] { color: var(--look-new-2); }
 .pn-inbox.pn-inbox .ib-apill-n { color: var(--look-new-2); }
 .pn-inbox.pn-inbox .ib-fvposb small { color: var(--look-mute-2); }
-.pn-inbox.pn-inbox .ib-rk-why[data-tone="stop"] > .ib-rk-lead { color: var(--look-stop-2); }
-.pn-inbox.pn-inbox .ib-rk-why[data-tone="hold"] > .ib-rk-lead { color: var(--look-wait); }
 .pn-inbox.pn-inbox .question-block td { color: color-mix(in oklab, var(--foreground) 90%, transparent); }
 html:root .pn-inbox.pn-inbox .ib-cp-field .ib-rtext::placeholder { color: var(--look-quiet); }
 .pn-inbox.pn-inbox .ib-nav.ib-on svg.ib-ic { color: var(--look-new-dot); }

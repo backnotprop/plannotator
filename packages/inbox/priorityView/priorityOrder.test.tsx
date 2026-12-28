@@ -128,12 +128,14 @@ describe.skipIf(!hasDom)('the Priority view', () => {
     expect(rowIds()).toEqual(['a', 'ship', 'b']);
   });
 
-  test('a thread the person added has no reason line, unless its agent is stopped', () => {
+  test('a thread the person added says only that, unless its agent is stopped; one an agent ranked with no reason says what it asks', () => {
     const added = (id: string): InboxRankedThread => ({ ...ranked(id), why: null, urgency: null, added: T(0) });
-    const world = model([row('stopped', 9, 'waiting', { questions: { open: 1, picked: 0, stopped: true, holds_up: [], prompt: 'Approve the key?' } }), row('asks', 8), row('news', 7, 'quiet')], [added('stopped'), added('asks'), added('news')]);
+    const asking = { questions: { open: 1, picked: 0, stopped: false, holds_up: [], prompt: 'Keep the old columns?' } };
+    const world = model([row('stopped', 9, 'waiting', { questions: { open: 1, picked: 0, stopped: true, holds_up: [], prompt: 'Approve the key?' } }), row('asks', 8, 'waiting', asking), row('news', 7, 'quiet'), row('agents', 6, 'waiting', asking)], [added('stopped'), added('asks'), added('news'), { ...ranked('agents'), why: null, urgency: null }]);
     draw({ latest: world, shown: world, sort: { epoch: 1, keep: null } });
-    expect(rowIds()).toEqual(['stopped', 'asks', 'news']);
-    expect([...host!.querySelectorAll('[data-priority-reason]')].map((n) => n.textContent)).toEqual(['Stopped·Approve the key?']);
+    expect(rowIds()).toEqual(['stopped', 'asks', 'news', 'agents']);
+    expect([...host!.querySelectorAll('[data-priority-reason]')].map((n) => n.textContent)).toEqual(['Approve the key?', 'Keep the old columns?']);
+    expect([...host!.querySelectorAll('[data-priority-end]')].map((n) => n.textContent)).toEqual(['Stopped', 'You added it', 'You added it', 'Decision needed']);
   });
 
   test('a thread the person added in another window takes its place at once; one an agent ranked meanwhile waits', () => {
