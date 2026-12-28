@@ -5157,7 +5157,9 @@ export class InboxStore {
     const resumes = (session: string | null | undefined) => !!session && presence?.launchResumes?.(root.id, session) === true;
     const askerGone = !!presence && root.resolved_at === null && !movedAway && reached?.wakes === true && !!reachedSession && !presence.askerLive(reachedSession) && !resumes(reachedSession);
     // Each reading is about its own session: a launched one that a reply starts again has not ended, another still has.
-    const undelivered = delivery?.reason === "undelivered" && !resumes(this.replyAddressee(root, lastReal, f.askedBy)?.session);
+    // A cloud start not heard from has no session yet that could have ended.
+    const starting = !!lastReal.cloud_wake?.starts && !lastReal.cloud_wake.heard_at;
+    const undelivered = delivery?.reason === "undelivered" && !starting && !resumes(this.replyAddressee(root, lastReal, f.askedBy)?.session);
     const sessionEnded = askerGone || undelivered;
     const facts = {
       ...f.row,
@@ -16030,7 +16032,7 @@ export class InboxStore {
         const at = message.to ? stoppedAt(message.to.session) : null;
         if (at !== null && at >= Date.parse(sent.at)) stopped = at;
         const delivery = this.listRow(message.thread_id)?.delivery;
-        const ended = delivery?.reason === "undelivered" && this.messages.get(delivery.message_id)?.to?.session === message.to?.session;
+        const ended = delivery?.reason === "undelivered" && !message.cloud_wake?.starts && this.messages.get(delivery.message_id)?.to?.session === message.to?.session;
         if ((!ended && stopped === null) || this.cardPickedUp(card)) continue;
         // Its message is gone (its thread was deleted, or a stop came between a take-back's two lines).
       } else if (!sent.before) continue;

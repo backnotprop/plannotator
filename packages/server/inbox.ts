@@ -3480,6 +3480,8 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
       launchTitleOf: (l) => (l.host === INBOX_ANTIGRAVITY_HOST ? ((keptTitles ??= sessionLabelStore.titles())[l.session] ?? null) : null),
       kept: agentFirstSeen,
       cloudSessionOf: (session) => (isInboxCloudSession(session) ? cloudAgents.sessionOf(session) : null),
+      // A coordinator's own list ("every") keeps it: its `send` starts a session.
+      startsSessions: (session) => agentsRead !== "every" && isInboxCloudSession(session) && cloudAgents.environments().some((one) => one.session === session),
       labels: true,
     }, agentsRead === "every" ? Number.POSITIVE_INFINITY : undefined, panel?.keep, panel && { apart: panel.apart, machineRead });
     if (INBOX_CLOUD_MOVE_OFFERED && cloudAccounts.isLinked("boat")) group.boat = true;

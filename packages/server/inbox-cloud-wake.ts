@@ -105,7 +105,7 @@ export function createInboxCloudWake(options: {
       // An environment is listed while a message to it starts a session.
       if (environment ? !cloudAgentLaunches(agent, wakers) : !cloudAgentRunning(agent, now())) continue;
       seen.add(agent.session);
-      options.pin(agent.session, agents.homeRoot(agent), environment ? `New session · ${agent.name}` : agent.launch_root && agent.auto_named ? "" : agent.name, inboxCloudHostOf(agent.preset), !!agent.started);
+      options.pin(agent.session, agents.homeRoot(agent), agent.launch_root && agent.auto_named ? "" : agent.name, inboxCloudHostOf(agent.preset), !!agent.started);
       pinned.set(agent.session, agent.name);
       if (agent.started) started.add(agent.session);
     }
