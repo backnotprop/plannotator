@@ -1101,7 +1101,7 @@ export interface InboxServerOptions {
    * Codex CLI besides `agentEnvironment`'s PATH (default: the ChatGPT app's,
    * never under the test sandbox), and how often to look for replies to queue.
    */
-  codexWake?: { extraClis?: readonly string[]; now?: () => number; queueTimeoutMs?: number; wholeReadLookMs?: number };
+  codexWake?: { extraClis?: readonly string[]; now?: () => number; queueTimeoutMs?: number; wholeReadLookMs?: number; cutLookMs?: number; cutWaitMs?: number };
   /** Tests: how often a hand-started Codex session's rollout is looked at for its turn's end, and how long it must be still. */
   codexTurnWords?: { tickMs?: number; quietMs?: number };
   /** Tests: voice dictation's endpoints, and where to look for a Codex CLI besides PATH (packages/server/inbox-voice.ts). */
@@ -7034,6 +7034,7 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
   const t3ThreadStates = createT3ThreadStates({ home: () => t3TurnsHomeOf(agentEnvironment) });
   const live = createInboxLiveSessions({
     farStuck: (session, itemId) => farTags.stuck(session, itemId),
+    wakeLost: (session, itemId) => codexWake.lost(session, itemId),
     ...(options.sessionsNow ? { now: options.sessionsNow } : {}),
     reloadsOnlyWhenWritten: (session) =>
       reloadsOnlyWhenWritten([session, ...live.continuesOf(session)], {

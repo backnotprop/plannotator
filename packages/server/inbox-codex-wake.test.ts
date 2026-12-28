@@ -60,6 +60,7 @@ async function world(options: {
   env?: Record<string, string> | ((root: string) => Record<string, string>);
   storeNow?: () => Date;
   queueTimeoutMs?: number;
+  cutWaitMs?: number;
   now?: () => number;
   sessionsNow?: () => number;
   machines?: boolean;
@@ -92,7 +93,7 @@ async function world(options: {
       dataDir,
       agentEnvironment: environment,
       ...(options.machines ? { binaryPath: null, phones: false, tailscale: scratchTailscale, readProjectRepo: async () => null } : {}),
-      codexWake: { extraClis: [], wholeReadLookMs: 100, ...(options.queueTimeoutMs ? { queueTimeoutMs: options.queueTimeoutMs } : {}), ...(options.now ? { now: options.now } : {}) },
+      codexWake: { extraClis: [], wholeReadLookMs: 100, cutLookMs: 50, ...(options.cutWaitMs ? { cutWaitMs: options.cutWaitMs } : {}), ...(options.queueTimeoutMs ? { queueTimeoutMs: options.queueTimeoutMs } : {}), ...(options.now ? { now: options.now } : {}) },
       ...(options.storeNow ? { storeNow: options.storeNow } : {}),
       ...(options.sessionsNow ? { sessionsNow: options.sessionsNow, setAsideDelayMs: 50 } : {}),
     });
@@ -1278,6 +1279,104 @@ describe("replies the person sends one after another", () => {
     expect(w.server.codexWake.uncertain(THREAD, first)).toBe(false);
     expect(words(w)).toEqual(["FIRST", "SECOND"]);
   });
+});
+
+describe("an Inbox that ended while codex queue ran", () => {
+  const words = (w: World) => queues(w.fake).map((call) => /FIRST|SECOND/.exec(call.args.join(" "))![0]);
+  const rows = async (s: InboxServer, threadId: string) => {
+    const { sections } = (await (await fetch(`${base(s)}/api/inbox/threads`)).json()) as { sections: { threads: { thread_id: string; delivery: { state: string; reason: string } | null }[] }[] };
+    return sections.flatMap((section) => section.threads).find((t) => t.thread_id === threadId)!.delivery;
+  };
+  const deliveries = async (s: InboxServer, threadId: string) => (await thread(s, threadId)).messages.slice(1).map((m) => !!m.delivery);
+  /** FIRST's call was cut short: its claim is on disk, with no word of how it went. */
+  async function cutShort(options: { cutWaitMs?: number; list?: (wake: string) => string; rollout?: (wake: string) => object[] } = {}) {
+    const w = await world({ cutWaitMs: options.cutWaitMs, env: (root) => ({ FAKE_CODEX_QUEUE_DELAY_FILE: join(root, "slow"), FAKE_CODEX_QUEUE_LIST_FILE: join(root, "list") }) });
+    const sent = await codexSends(w.client, w.project, "Ship?");
+    writeFileSync(join(w.fake.root, "slow"), "30000");
+    await reply(w.server, sent.message_id, { idempotency_key: "a", words: "FIRST" });
+    await settle(() => queues(w.fake).length === 1);
+    const first = (await thread(w.server, sent.thread_id)).messages[1]!.id;
+    w.server.stop();
+    await settle(() => w.fake.live().length === 0);
+    const call = queues(w.fake)[0]!;
+    const wake = argOf(call.args, "message")!;
+    writeFileSync(join(w.fake.root, "slow"), "0");
+    if (options.list) writeFileSync(join(w.fake.root, "list"), options.list(wake));
+    const record = (...lines: object[]) => {
+      for (const line of lines) appendFileSync(codexRollout(w.fake.env.CODEX_HOME!), `${JSON.stringify({ timestamp: new Date().toISOString(), ...line })}\n`);
+    };
+    record(...(options.rollout?.(wake) ?? []));
+    return { w, sent, first, wake, call, record };
+  }
+  const begun = { type: "event_msg", payload: { type: "task_started", turn_id: "t1" } };
+  const queuedAs = (wake: string) => JSON.stringify([{ id: "q-7", input: [{ type: "text", text: wake }], clientUserMessageId: "c" }]);
+
+  test("Codex has it neither in its queue nor on record: sent once, before a later reply", async () => {
+    const { w, sent } = await cutShort({ rollout: (wake) => [{ type: "response_item", payload: { type: "function_call_output", call_id: "c", output: wake } }] });
+    const server = await w.start();
+    await reply(server, sent.message_id, { idempotency_key: "b", words: "SECOND" });
+    await settle(() => queues(w.fake).length === 3);
+    await Bun.sleep(300);
+    expect(words(w)).toEqual(["FIRST", "FIRST", "SECOND"]);
+    server.codexWake.noteToolCall(THREAD, Date.now() + 1_000);
+    expect(await deliveries(server, sent.thread_id)).toEqual([true, true]);
+  }, 20_000);
+
+  test("Codex holds it in its queue: not sent again, and delivered by its turn", async () => {
+    const { w, sent, first } = await cutShort({ list: queuedAs });
+    const server = await w.start();
+    await settle(() => !server.codexWake.uncertain(THREAD, first));
+    await Bun.sleep(300);
+    expect(words(w)).toEqual(["FIRST"]);
+    expect(await deliveries(server, sent.thread_id)).toEqual([false]);
+    server.codexWake.noteToolCall(THREAD, Date.now() + 1_000);
+    expect(await deliveries(server, sent.thread_id)).toEqual([true]);
+  }, 20_000);
+
+  for (const [kind, line] of [
+    ["message", (wake: string) => ({ type: "response_item", payload: { type: "message", role: "user", content: [{ type: "input_text", text: wake }] } })],
+    ["turn item", (wake: string) => ({ type: "event_msg", payload: { type: "item_completed", item: { type: "UserMessage", content: [{ type: "text", text: wake }] } } })],
+  ] as const) {
+    test(`the thread's record has it as a turn's words (${kind}): delivered, not sent again`, async () => {
+      const { w, sent } = await cutShort({ rollout: (wake) => [begun, line(wake)] });
+      const server = await w.start();
+      for (let i = 0; i < 100 && !(await deliveries(server, sent.thread_id))[0]; i++) await Bun.sleep(50);
+      expect(await deliveries(server, sent.thread_id)).toEqual([true]);
+      expect(words(w)).toEqual(["FIRST"]);
+    }, 20_000);
+  }
+
+  test("Codex cannot say: never sent again, across a restart too, and shown as not delivered", async () => {
+    const { w, sent, first } = await cutShort({ cutWaitMs: 300, list: () => "fail" });
+    for (const again of [false, true]) {
+      const server = await w.start();
+      if (again) writeFileSync(join(w.fake.root, "list"), "[]");
+      await settle(() => server.codexWake.lost(THREAD, first));
+      await Bun.sleep(300);
+      expect(await rows(server, sent.thread_id)).toMatchObject({ state: "undelivered", reason: "stuck" });
+      const live = (await (await fetch(`${base(server)}/api/inbox/threads/${sent.thread_id}/sessions?asker=${THREAD}`)).json()) as { asker: { stuck?: string[] } };
+      expect(live.asker.stuck).toEqual([first]);
+      expect(words(w)).toEqual(["FIRST"]);
+      server.stop();
+    }
+  }, 20_000);
+
+  test("a call that outlived the Inbox, or a turn whose words are not on record yet, is waited for", async () => {
+    const { w, sent, call, wake, record } = await cutShort();
+    // The killed Inbox's own call goes on, and queues the reply only when it ends.
+    const orphan = Bun.spawn(["/bin/sh", "-c", "sleep 1.5; exit 0", "codex", ...call.args], { stdin: "ignore", stdout: "ignore", stderr: "ignore" });
+    const server = await w.start();
+    await Bun.sleep(1_000);
+    expect(words(w)).toEqual(["FIRST"]);
+    record(begun);
+    await orphan.exited;
+    await Bun.sleep(700);
+    expect(words(w)).toEqual(["FIRST"]);
+    record({ type: "event_msg", payload: { type: "user_message", message: wake } });
+    for (let i = 0; i < 100 && !(await deliveries(server, sent.thread_id))[0]; i++) await Bun.sleep(50);
+    expect(await deliveries(server, sent.thread_id)).toEqual([true]);
+    expect(words(w)).toEqual(["FIRST"]);
+  }, 20_000);
 });
 
 test("a late first message of a tagged thread keeps the tool's Codex name, its late line above the words", () => {
