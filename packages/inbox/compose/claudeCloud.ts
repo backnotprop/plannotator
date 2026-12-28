@@ -3,8 +3,9 @@
  * computer's launch block says whether it can start one and through which pairing (`start_in.claude_cloud`); with no
  * pairing yet, choosing it opens the one setup sheet (ClaudeCloudSetup.tsx).
  */
-import { INBOX_START_IN_CLAUDE_CLOUD, type InboxComposeClaudeCloud, type InboxComposeStartIn, type InboxStartIn } from '@plannotator/core/inbox-types';
+import { INBOX_START_IN_CLAUDE_CLOUD, type InboxComposeClaudeCloud, type InboxComposeStartIn, type InboxDraft, type InboxStartIn } from '@plannotator/core/inbox-types';
 import type { InboxCloudSetup } from '@plannotator/core/inbox-cloud';
+import { machineOf } from '../inboxUrl';
 
 export const CLAUDE_CLOUD = INBOX_START_IN_CLAUDE_CLOUD;
 
@@ -32,3 +33,9 @@ export const cloudPairing = (cloud: InboxComposeClaudeCloud | null, picked: stri
 
 export const CLAUDE_CLOUD_PAGE = 'https://claude.ai/code';
 export type ClaudeCloudSteps = Extract<InboxCloudSetup, { kind: 'steps' }>['steps'];
+
+/** What a draft of a Claude cloud start (Take back's, or a saved one) was starting: only Claude Code runs there. */
+export function claudeCloudDraftStart(draft: Pick<InboxDraft, 'start_in' | 'project'> | null | undefined): { agent: string; projectId: string; machine: string | null } | null {
+  const project = draft?.start_in === CLAUDE_CLOUD ? draft.project?.id : null;
+  return project ? { agent: 'claude-code', projectId: project, machine: machineOf(project) } : null;
+}

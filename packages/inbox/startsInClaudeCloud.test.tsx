@@ -146,3 +146,17 @@ test.skipIf(!hasDom)('Cancel leaves the start as it was; once paired, choosing i
   expect(find('[data-dialog="claude-cloud-setup"]')).toBeNull();
   expect((await sendIt()).body.to.launch.pairing).toBe(PAIRING);
 });
+
+test.skipIf(!hasDom)('a start taken back opens as it was: Claude Code, its project, Claude cloud and its pairing', async () => {
+  pairings = [{ session: 'cloud.aaaaaaaaaaaa', name: 'Work', connected: true }, { session: PAIRING, name: 'Claude cloud', connected: true }];
+  host = document.createElement('div');
+  host.className = 'pn-inbox';
+  document.body.appendChild(host);
+  const draft = { v: 1, id: 'drf_01ARZ3NDEKTSV4RRFFQ69G5FD1', created_at: TODAY, updated_at: TODAY, body: 'Fix it.', to: null, project: { id: 'prj_hb', root: '/Users/me/harbor', name: 'harbor' }, files: [], start_in: 'claude-cloud', pairing: PAIRING, status: 'none' } as const;
+  act(() => {
+    root = createRoot(host!);
+    root.render(<ComposeDialog request={{ draft: draft as never }} phone={false} current={null} lastSent={null} home="/Users/me" launchTip={null} onSent={() => {}} onSaved={() => {}} onDeleted={() => {}} onClose={() => {}} />);
+  });
+  await until(() => find(BUTTON)?.dataset.composeStartsIn === 'claude-cloud', 'Claude cloud');
+  expect((await sendIt()).body.to.launch).toMatchObject({ agent: 'claude-code', project_id: 'prj_hb', start_in: 'claude-cloud', pairing: PAIRING });
+});

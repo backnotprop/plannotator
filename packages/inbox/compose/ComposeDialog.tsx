@@ -42,7 +42,7 @@ import { PhoneToSheet } from './PhoneToSheet';
 import { FolderMenu, type FolderGroup } from './FolderMenu';
 import { NO_LAUNCH_CHOICE, useLaunchChoice } from './useLaunchChoice';
 import { useStartsIn } from './useStartsIn';
-import { startInOnComputer } from './startIn';
+import { startInOnComputer } from './startIn'; import { claudeCloudDraftStart } from './claudeCloud';
 import { unpluggedDrive } from './homeFolders';
 import { THREAD_NAME_ATTACHED_NOTE, ThreadNameChip } from './ThreadNameChip';
 import { StartNameField, startNameField, startNameOf } from './StartName';
@@ -226,7 +226,7 @@ export function ComposeDialog(props: ComposeDialogProps) {
     const clone = kept?.clone ? cloneOfUrl(kept.clone.url, kept.clone.branch) : null;
     return kept
       ? { agent: kept.agent, projectId: `folder:${kept.folder}`, machine: kept.machine, folder: { path: kept.folder, name: kept.name, ...(kept.create ? { create: true } : {}), ...(clone ? { clone } : {}) } }
-      : null;
+      : claudeCloudDraftStart(request.draft);
   });
   // A reopened draft's new folder that is there by now is no longer made or cloned (D9): one read, when the draft opens.
   useEffect(() => {
