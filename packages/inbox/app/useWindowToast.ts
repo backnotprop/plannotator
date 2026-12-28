@@ -5,7 +5,7 @@
  * What is up, how long it has left and whether its Undo is running all live here, in one list, the oldest first; a
  * place shows its newest on top:
  * - Each has its own time, on top or under another. So time takes the oldest Undo, and the person (`Z`, ×) the newest.
- * - The newest news takes the place of the news before it.
+ * - The same news, or the same problem, twice is one.
  * - A problem with no Undo stays until it is closed, or until the next thing done once it was up long enough to be read.
  * - The clocks stop while anything holds them: a pointer or focus on a toast, a swipe, a hidden tab. A toast's `until`
  *   is the server's clock: nothing stops it, and past it the toast is gone wherever it is.
@@ -149,8 +149,8 @@ export function createWindowToast(announce: (toast: ToastWords) => void) {
     const stays = (other: Entry) => {
       if (words.about !== undefined && other.toast.about === words.about) return false;
       if (other.busy || other.place === 'undo') return true;
-      if (other.place === 'news') return place !== 'news';
-      return place === 'error' ? !sameWords(other.toast, words) : other.seen < READ_MS;
+      if (other.place === place) return !sameWords(other.toast, words);
+      return other.place === 'news' || other.seen < READ_MS;
     };
     set([...list.filter(stays), entry]);
     if (words.until !== undefined) setTimeout(() => set(list), words.until - Date.now());

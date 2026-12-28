@@ -57,6 +57,18 @@ test('an Undo, news and a problem each have their place, and none takes another 
   expect(all(toasts, 'undo')).toEqual(['Marked read', 'Archived']);
 });
 
+test('news lies on the news before it, each for its own time, and the same news twice is one', () => {
+  const toasts = start();
+  const copy = (name: string) => toasts.show({ icon: 'check', lead: 'Link copied', name });
+  copy('a');
+  jest.advanceTimersByTime(3_000);
+  copy('b');
+  copy('b');
+  expect(all(toasts, 'news')).toEqual(['b', 'a']);
+  jest.advanceTimersByTime(4_100);
+  expect(all(toasts, 'news')).toEqual(['b']);
+});
+
 test('time takes the oldest Undo, the person the newest', () => {
   const toasts = start();
   const undone: string[] = [];
