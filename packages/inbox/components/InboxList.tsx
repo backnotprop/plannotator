@@ -57,7 +57,7 @@ import { QuietBand } from '../super/QuietBand';
 import { bandMenuOf, listMarkAllRows } from '../markAllRead';
 import { AgentsList } from '../agentsView/AgentsList';
 import { LineRow } from '../agentsView/LineRow';
-import { useListPreview, cardOf, rowHasCard, SnoozedUntil, RowTime, ListRows, BadgeWords, subjectOf, sentWordsOf, titleOf, RowTitle, countWords, CountWords, ArchivedSaid, EndedMark, LineCount, OpenCounts, shownMarks, StepsCount, PreviewLine, RowWithAction } from './rowParts';
+import { useListPreview, cardOf, rowHasCard, SnoozedUntil, RowTime, ListRows, BadgeWords, subjectOf, sentWordsOf, titleOf, RowTitle, countWords, CountWords, ArchivedSaid, EndedMark, LineCount, OpenCounts, shownMarks, PreviewLine, RowWithAction } from './rowParts'; import { rowStepsLeft, StepsMark, StepsWords } from './RowSteps';
 import { ArchivedGroup } from './ArchivedGroup';
 import { BareRow } from './BareRow';
 import { RegionBoundary } from '@plannotator/ui/components/RegionBoundary';
@@ -314,7 +314,7 @@ type DesktopRowProps = PickState & RowLook & RowTintProps & Pick<ListRowProps,
 /** Keep the actual button and its focus while a resize or a scroll replaces its cells. */
 function DesktopRow(props: DesktopRowProps) {
   const { buttonRef, narrow, row, away, selected, lit, pinned, keys, picking, picked, onOpen, onUnstar, tint } = props;
-  const [kbd, focus] = useKeyboardFocus(rowHasCard(row));
+  const [kbd, focus] = useKeyboardFocus(rowHasCard(row) || rowStepsLeft(row) !== null);
   const wordsId = useId(), dragA11y = useRowDragA11y(kbd || rowHasBadge(row) ? wordsId : undefined);
   const avatarRow = useListAvatarRow() && narrow;
   return (
@@ -342,7 +342,7 @@ function DesktopRow(props: DesktopRowProps) {
       {pinned && <PinnedWords />}
       <ArchivedSaid row={row} />
     </button>
-    <BadgeWords row={row} id={wordsId} open={kbd} />
+    {kbd && !rowHasCard(row) ? <StepsWords row={row} id={wordsId} /> : <BadgeWords row={row} id={wordsId} open={kbd} />}
     </>
   );
 }
@@ -364,7 +364,6 @@ function WideCells({ row, project, place, full, filtered, pinned, pill, noPrevie
         <RowTitle row={row} sentWords={!noPreview && !pictured} className="ib-title" pill={pill} tip />
         {pictured ? waits : <Preview row={row} off={noPreview} />}
         <RowState row={row} tip whole={full}>{!pictured && waits}</RowState>
-        <StepsCount row={row} />
         {pictured && <Preview row={row} off={noPreview} message after />}
       </span>
       <RowMarkIcons row={row} tagName={tagName} pinned={pinned} onUnstar={onUnstar} noPulls={noPulls} status={statusMark} kbd={kbd && !words} starRoom />
@@ -391,11 +390,12 @@ function RowState({ row, tip = false, whole = false, children }: { row: InboxLis
 
 /** A row's marks, always in this order. */
 function RowMarkIcons({ row, tagName, pinned, onUnstar, noPulls, status, kbd = false, phone = false, starRoom = false }: { row: InboxListRow; tagName?: ReactNode; pinned: boolean; onUnstar?: () => void; noPulls: boolean; status: boolean; kbd?: boolean; phone?: boolean; starRoom?: boolean }) {
-  if (!tagName && !row.guide && !row.pulls && !pinned && !status && !shownMarks(row)) return null;
+  if (!tagName && !row.guide && !row.pulls && !pinned && !status && !shownMarks(row) && !rowStepsLeft(row)) return null;
   return (
     <span className="ib-marks">
       {tagName}
       <GuideMark row={row} />
+      <StepsMark row={row} kbd={kbd} />
       <RowPullsMark threadId={row.thread_id} summary={noPulls ? undefined : row.pulls} />
       <OpenCounts row={row} tip={!phone} status={status} card={phone ? undefined : cardOf(row)} open={kbd} />
       {pinned ? <PinMark threadId={row.thread_id} press={!!onUnstar} /> : starRoom && <span className="ib-star-room" />}
@@ -414,7 +414,6 @@ function StateLine({ row, project, place, filtered, pictured, phone = false, mar
       {!filtered && <RowPlace row={row} project={project} place={place} pictured={pictured} tip={!phone} />}
       <span className="ib-l2-gap" />
       <RowState row={row} tip={!phone} />
-      <StepsCount row={row} />
       {marks}
     </>
   );

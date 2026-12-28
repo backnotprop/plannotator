@@ -724,6 +724,7 @@ import {
   type InboxConnectReport,
   type InboxNoteAgentId,
   type InboxSteps,
+  inboxStepsNewestFirst,
   inboxStepsProgress,
   type InboxStepsWire,
 } from "@plannotator/core/inbox-types";
@@ -3163,7 +3164,7 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
       else stepsOf.set(list.thread_id, [list]);
     }
     for (const lists of stepsOf.values()) {
-      if (lists.length > 1) lists.sort((a, b) => b.updated_at.localeCompare(a.updated_at) || a.id.localeCompare(b.id));
+      if (lists.length > 1) lists.sort(inboxStepsNewestFirst);
     }
     const withStepsCount = (row: InboxListRow): InboxListRow => {
       const latest = stepsOf.get(row.thread_id)?.find((list) => list.steps.length > 0);

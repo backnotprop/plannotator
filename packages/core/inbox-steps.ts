@@ -71,6 +71,10 @@ export interface InboxStepsWire extends InboxSteps {
 }
 
 /** Done of counted, where a dropped step does not count; the step in progress, if any. */
+/** The order in which a thread's row counts its lists: the first with steps is the one it shows. */
+export const inboxStepsNewestFirst = (a: Pick<InboxSteps, "id" | "updated_at">, b: Pick<InboxSteps, "id" | "updated_at">): number =>
+  b.updated_at.localeCompare(a.updated_at) || a.id.localeCompare(b.id);
+
 export interface InboxStepsProgress {
   done: number;
   total: number;
