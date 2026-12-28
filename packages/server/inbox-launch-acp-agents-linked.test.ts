@@ -9,6 +9,7 @@ import { afterAll, beforeAll, describe, expect, test } from "bun:test";
 import { mkdirSync, mkdtempSync, realpathSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { Client, StreamableHTTPClientTransport } from "@modelcontextprotocol/client";
 import { INBOX_ACP_TABLE_AGENTS, type InboxMessage } from "@plannotator/core/inbox-types";
 import type { TailscaleRunner } from "@plannotator/shared/tailscale";
 import { FAKE_ACP_CLIS, installFakeAcpCliLaunch } from "../../tests/helpers/fake-acp-cli-launch";
@@ -51,7 +52,11 @@ describe("Antigravity, Muse Code, Vibe, Kiro, Copilot CLI, Devin CLI and Droid s
   });
   afterAll(async () => {
     for (const server of servers) server.stop();
-    for (const fake of Object.values(fakes)) for (const start of fake.starts()) if (fake.alive(start.pid)) process.kill(start.pid, "SIGKILL"); // inbox-guard: own child (the fake agent)
+    for (const fake of Object.values(fakes)) for (const start of fake.starts()) if (fake.alive(start.pid)) {
+      try {
+        process.kill(start.pid, "SIGKILL"); // inbox-guard: own child (the fake agent)
+      } catch {} // It ended by itself in between.
+    }
     for (const [name, value] of [["PLANNOTATOR_TEST_SANDBOX", was.sandbox], ["PLANNOTATOR_TEST_LAUNCH_PATH", was.path]] as const) {
       if (value === undefined) delete process.env[name];
       else process.env[name] = value;
@@ -62,8 +67,15 @@ describe("Antigravity, Muse Code, Vibe, Kiro, Copilot CLI, Devin CLI and Droid s
   const getJson = async (server: InboxServer, path: string) => (await (await fetch(url(server, path))).json()) as Json;
   const windowPost = (server: InboxServer, path: string, body: Json) =>
     fetch(url(server, path), { method: "POST", headers: { "Content-Type": "application/json", Origin: url(server, "") }, body: JSON.stringify({ serverSession: server.serverSession, ...body }) });
+  const call = async (server: InboxServer, args: Json) => {
+    const client = new Client({ name: "acp-linked", version: "1.0.0" });
+    await client.connect(new StreamableHTTPClientTransport(new URL(url(server, "/mcp"))));
+    const said = (await client.callTool({ name: "send_message", arguments: args })) as Json;
+    await client.close();
+    return said.structuredContent.message_id as string;
+  };
 
-  test("for each, A starts it on B, A's replies wake it on B, Stop from A ends it, and the next reply loads the session on B", async () => {
+  test("for each, A starts it on B, A's replies and tags wake it on B, Stop from A ends it, and the next reply loads the session on B", async () => {
     const start = async (name: string) => {
       const dataDir = join(root, name);
       mkdirSync(dataDir, { recursive: true });
@@ -82,7 +94,7 @@ describe("Antigravity, Muse Code, Vibe, Kiro, Copilot CLI, Devin CLI and Droid s
     await waitFor("A sees B online", async () => ((await getJson(a, "/api/inbox/machines")).machines as Json[]).find((m) => m.id === B)?.state === "online");
 
     const folder = join(root, "project");
-    mkdirSync(folder, { recursive: true });
+    for (const name of ["project", "linked", "own"]) mkdirSync(join(root, name), { recursive: true });
     const project = b.store.ensureProject({ name: "project", root: folder });
 
     // A's New message offers them all in B's group, read through A's forward.
@@ -107,9 +119,21 @@ describe("Antigravity, Muse Code, Vibe, Kiro, Copilot CLI, Devin CLI and Droid s
       if (sessionEnv) expect(entry.env).toContainEqual({ name: sessionEnv, value: rootB.to!.session });
       expect(fake.promptTexts().some((text) => text.includes("First job."))).toBe(true);
 
+      // Offered in the "@" of a thread of A once it called B's Inbox; a tag there wakes it, as one in a thread of B does.
+      const { host, session } = rootB.to as { host: string; session: string };
+      await call(b, { project_path: folder, reply_to: threadId, body: "Done.", agent_session: session, agent_host: host });
+      for (const [where, here, machine] of [["linked", a, B], ["own", b, undefined]] as const) {
+        const asked = await call(here, { project_path: join(root, where), subject: `Harbor ${agent} ${where}`, body: "Which colours?", agent_session: `ses-owner-${where}`, agent_host: "opencode" });
+        if (machine) await waitFor(`${agent}: offered on A`, async () => ((await getJson(a, `/api/inbox/threads/${asked}/taggable`)).sessions as Json[]).some((row) => row.session === session && row.taggable), 20_000);
+        const words = `Use these, ${agent}, ${where}.`;
+        const tagged = await windowPost(here, `/api/inbox/messages/${asked}/reply`, { idempotency_key: `tag-${agent}-${where}`, words, questions: [], seen_through_seq: (await getJson(here, `/api/inbox/threads/${asked}`)).cursor, tags: [{ host, session, ...(machine ? { machine } : {}) }] });
+        expect([agent, where, tagged.status]).toEqual([agent, where, 200]);
+        await waitFor(`${agent}: the ${where} tag's words`, () => fake.promptTexts().some((text) => text.includes(words)), 20_000);
+      }
+
       // A's reply wakes it on B, while it is still running there.
       const seen = (await getJson(a, `/api/inbox/m/${B}/threads/${threadId}`)).cursor as number;
-      const replied = await windowPost(a, `/api/inbox/m/${B}/messages/${rootB.id}/reply`, { idempotency_key: `far-${agent}-2`, words: "Also the links. SLOW", questions: [], seen_through_seq: seen });
+      const replied = await windowPost(a, `/api/inbox/m/${B}/messages/${rootB.id}/reply`, { idempotency_key: `far-${agent}-2`, words: "Also the links. SLOW", questions: [], seen_through_seq: seen, tags: [{ host, session, machine: B }] });
       expect(replied.status).toBe(200);
       await waitFor(`${agent}: the reply went in on B`, () => fake.promptTexts().some((text) => text.includes("Also the links.")), 20_000);
 
@@ -128,6 +152,19 @@ describe("Antigravity, Muse Code, Vibe, Kiro, Copilot CLI, Devin CLI and Droid s
       await waitFor(`${agent}: the reply went in on the loaded session`, () => fake.rpc("session/prompt").some((call) => call.pid === loaded.pid && JSON.stringify(call.params.prompt).includes("Please go on.")), 20_000);
       expect(fake.starts().map((s) => s.cwd)).toEqual([folder, folder]);
       expect(fake.rpc("session/new")).toHaveLength(1);
+
+      // Stopped once more, a tag in a thread of A starts it too, as one in a thread of B does.
+      expect((await windowPost(a, `/api/inbox/m/${B}/launch/${rootB.launch!.id}/stop`, { idempotency_key: `far-${agent}-stop-2` })).status).toBe(200);
+      await waitFor(`${agent}: its second process ended`, () => !fake.alive(loaded.pid), 20_000);
+      const again = await call(a, { project_path: join(root, "linked"), subject: `Harbor ${agent} again`, body: "Which fonts?", agent_session: "ses-owner-linked", agent_host: "opencode" });
+      await waitFor(`${agent}: still offered on A`, async () => ((await getJson(a, `/api/inbox/threads/${again}/taggable`)).sessions as Json[]).some((row) => row.session === session && row.kind === "live"), 20_000);
+      const tagged = await windowPost(a, `/api/inbox/messages/${again}/reply`, { idempotency_key: `tag-${agent}-stopped`, words: `Start again, ${agent}.`, questions: [], seen_through_seq: (await getJson(a, `/api/inbox/threads/${again}`)).cursor, tags: [{ host, session, machine: B }] });
+      expect([agent, tagged.status]).toEqual([agent, 200]);
+      await waitFor(`${agent}: the tag's words started it`, () => fake.promptTexts().some((text) => text.includes(`Start again, ${agent}.`)), 20_000);
+      await Bun.sleep(500);
+      expect(fake.starts()).toHaveLength(3);
+      // One turn for each message, tagged in its own thread or not.
+      for (const words of [`Use these, ${agent}, linked.`, `Use these, ${agent}, own.`, "Also the links.", `Start again, ${agent}.`]) expect([agent, words, fake.promptTexts().filter((text) => text.includes(words)).length]).toEqual([agent, words, 1]);
     }
-  }, 300_000);
+  }, 600_000);
 });

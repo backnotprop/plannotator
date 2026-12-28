@@ -7,10 +7,15 @@
  * Counted as React's devtools count a render (a commit in which a RowSlot did work), over the real InboxList.
  * DOM-gated: runs under DOM_TESTS=1 (happy-dom), from tests/dom-test-list.txt.
  */
-import { afterEach, expect, test } from 'bun:test';
+import { afterEach, beforeEach, expect, test } from 'bun:test';
+import { adoptSavedRows, resetListLookForTests } from './listLook';
 import { act } from 'react';
 import type { Root } from 'react-dom/client';
 import type { InboxListRow, InboxListSection } from '@plannotator/core/inbox-types';
+
+// The project-first look with a preview, which draws every part these tests read.
+beforeEach(() => adoptSavedRows(['smallNames'], 1));
+afterEach(resetListLookForTests);
 
 const hasDom = typeof document !== 'undefined';
 
@@ -112,17 +117,27 @@ const agents = (seenAt: string, label = 'Billing fix') => [
   },
 ];
 
+/** Both shapes a computer draws a row in. */
+let narrow = false;
+const each = (name: string, run: () => void | Promise<void>) => {
+  for (const beside of [false, true])
+    test.skipIf(!hasDom)(`${beside ? 'beside a thread' : 'wide'}: ${name}`, () => {
+      narrow = beside;
+      return run();
+    });
+};
+
 // The window's handlers keep their identity across reads (App.tsx), so a row whose content is the same is not drawn again.
 const none = () => {};
 function List({ sections }: { sections: InboxListSection[] }) {
   return (
     <SidebarProvider>
-      <InboxList title="Inbox" path={null} sections={sections} filtered={false} narrow={false} selectedThreadId={null} notice={null} onShowNew={none} onOpen={none} phone={false} onRowAction={none} />
+      <InboxList title="Inbox" path={null} sections={sections} filtered={false} narrow={narrow} selectedThreadId={null} notice={null} onShowNew={none} onOpen={none} phone={false} onRowAction={none} />
     </SidebarProvider>
   );
 }
 
-test.skipIf(!hasDom)('a list read that changes one thread redraws one row’s slot; a name the rows show still redraws them', async () => {
+each('a list read that changes one thread redraws one row’s slot; a name the rows show still redraws them', async () => {
   const rows = Array.from({ length: 8 }, (_, i) => listRow(`thr_${i}`, i));
   const sections = (list: InboxListRow[]): InboxListSection[] => [{ id: 'new', label: 'New', threads: list }];
   host = document.createElement('div');

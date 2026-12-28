@@ -71,13 +71,13 @@ export const ROWS_MAIN_CONTROLS: readonly RowsControl[] = [
   seg({
     id: 'first',
     label: 'First on the row',
-    keys: ['titleFirst'],
+    keys: ['titleFirst', 'projectPicture'],
     choices: [
       { id: 'project', label: 'Project' },
       { id: 'name', label: 'Thread name' },
     ],
     get: (look) => (look.titleFirst ? 'name' : 'project'),
-    set: (value) => ({ titleFirst: value === 'name' }),
+    set: (value) => ({ titleFirst: value === 'name', projectPicture: value === 'name' }),
   }),
   seg({
     id: 'time',
@@ -107,7 +107,11 @@ export const ROWS_MAIN_CONTROLS: readonly RowsControl[] = [
     id: 'agents',
     label: 'Agent icons',
     keys: ['hideAgents', 'agentProjectIcons'],
-    desc: (look) => (look.agentProjectIcons && !look.hideAgents ? 'Also the Agents list and threads. A face picked for one agent stays.' : undefined),
+    desc: (look) => {
+      const project = look.agentProjectIcons && !look.hideAgents;
+      if (look.projectPicture) return project ? "In the Agents list, threads and one project's list. A face picked for one agent stays." : "On rows, only in one project's list";
+      return project ? 'Also the Agents list and threads. A face picked for one agent stays.' : undefined;
+    },
     choices: [
       { id: 'own', label: "Each agent's own" },
       { id: 'project', label: 'From the project name' },
@@ -154,6 +158,8 @@ export const ROWS_MORE_CONTROLS: readonly RowsControl[] = [
     id: 'badges',
     label: 'Letter badges',
     keys: ['marksThreads', 'marksProjects'],
+    // Smaller than "Big", the rows' own project picture stands where a project badge would.
+    desc: (look) => (look.projectPicture && lookMarks(look).style !== 'avatar' && look.marksProjects ? 'Projects show in the sidebar and on the Board' : undefined),
     choices: [
       { id: 'off', label: 'Off' },
       { id: 'threads', label: 'Threads' },
@@ -218,7 +224,7 @@ export const ROWS_PRESETS: readonly { id: RowsPreset; label: string; look: ListL
   { id: 'balanced', label: 'Balanced', look: LIST_LOOK_DEFAULT },
   { id: 'dense', label: 'Dense', look: { ...LIST_LOOK_OFF, compact: true, smallNames: true, relativeTime: true, dividers: true, statusMark: true } },
   // Minimal (approval "inbox-rows-dialog", round 7b): the two-line title-first row, no preview, no dot, clock times.
-  { id: 'minimal', label: 'Minimal', look: { ...LIST_LOOK_OFF, titleFirst: true, hidePreview: true, smallNames: true } },
+  { id: 'minimal', label: 'Minimal', look: { ...LIST_LOOK_DEFAULT, hidePreview: true } },
   // Detailed (approval "inbox-letter-marks"): letter badges on, both kinds as the big one, the repo's logo on.
   { id: 'detailed', label: 'Detailed', look: { ...LIST_LOOK_OFF, roomy: true, previewTwo: true, marksThreads: true, marksProjects: true, repoLogo: true } },
 ];

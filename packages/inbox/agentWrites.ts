@@ -5,7 +5,7 @@ import { deleteAgentSession, type AgentDeleted } from './agents/agentDelete';
 import type { ArchiveLeave } from './archiveLeave';
 import { plural } from './format';
 import { errorText, errorToast } from './toastError';
-import type { InboxToastModel } from './components/Toast';
+import type { InboxToastModel, ToastShown } from './components/Toast';
 
 export interface AgentDeleteAsk {
   agent: InboxAgent;
@@ -14,8 +14,7 @@ export interface AgentDeleteAsk {
 }
 
 interface AgentWritesHost {
-  showToast: (toast: Omit<InboxToastModel, 'id'>) => void;
-  dismissToast: () => void;
+  showToast: (toast: Omit<InboxToastModel, 'id'>) => ToastShown;
   leave: ArchiveLeave;
   afterWrite: (written?: readonly string[]) => Promise<unknown>;
   restoreSnooze: (threadId: string, snooze: InboxRowSnooze | null | undefined) => Promise<unknown>;
@@ -24,7 +23,7 @@ interface AgentWritesHost {
   openThreadId: () => string | null;
 }
 
-export function agentWrites({ showToast, dismissToast, leave, afterWrite, restoreSnooze, say, refreshThread, openThreadId }: AgentWritesHost) {
+export function agentWrites({ showToast, leave, afterWrite, restoreSnooze, say, refreshThread, openThreadId }: AgentWritesHost) {
   const deleteAgent = async (asked: AgentDeleteAsk | null, archive: boolean) => {
     const launch = asked?.agent.launch;
     if (!asked || !launch) return;
@@ -51,21 +50,17 @@ export function agentWrites({ showToast, dismissToast, leave, afterWrite, restor
       ...(failed ? { detail: failed, wrap: true } : kept || took ? { detail: [kept, took].filter(Boolean).join(' · ') } : {}),
       ...(archived.length > 0
         ? {
-            onUndo: () => {
-              void (async () => {
-                try {
-                  for (const id of archived) await inboxApi.resolve(id, false);
-                } catch (cause) {
-                  showToast(errorToast(cause, 'That did not work; try again.'));
-                  return;
-                }
-                // Back where they were before the list read (which then brings their state up to date in place): one move.
-                leave.back(drawnBefore, archived);
-                for (const [id, snooze] of snoozes) await restoreSnooze(id, snooze);
-                await afterWrite(archived);
-                dismissToast();
-                say('Moved back.');
-              })();
+            onUndo: async () => {
+              try {
+                for (const id of archived) await inboxApi.resolve(id, false);
+              } catch (cause) {
+                return showToast(errorToast(cause, 'That did not work; try again.'));
+              }
+              // Back where they were before the list read (which then brings their state up to date in place): one move.
+              leave.back(drawnBefore, archived);
+              for (const [id, snooze] of snoozes) await restoreSnooze(id, snooze);
+              await afterWrite(archived);
+              say('Moved back.');
             },
           }
         : {}),

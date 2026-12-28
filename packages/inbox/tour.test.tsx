@@ -851,7 +851,7 @@ test.skipIf(!hasDom)('a tour decision that cannot be saved is tried again, then 
   const el = await openOnEntry();
   await walkTo(el, 2);
   await click($(el, '[data-tour-exit="exit"]'));
-  await until(() => document.querySelector('[data-inbox-toast] .ib-tlead')?.textContent === 'Not saved', 'the quiet failure', 200);
+  await until(() => document.querySelector('[data-inbox-toast] [data-toast-lead]')?.textContent === 'Not saved', 'the quiet failure', 200);
   // Three tries: the first and two more.
   expect(posts.filter((p) => p.path === '/api/inbox/settings' && (p.body.tour as Record<string, unknown> | undefined)?.skipped).length).toBe(3);
   expect(config().inboxTour?.skipped_at ?? null).toBeNull();

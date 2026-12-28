@@ -2,7 +2,7 @@
  * What the window draws of the tour before its content is in (the bar, the sidebar, "Loading the tour…"), and the
  * loading itself. The rest of the tour (Tour.tsx) arrives with its content (tourParts.tsx), so it draws at once.
  */
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { inboxApi, type ComposeSessionsModel, type ProjectFolder } from '../api';
 import { Icon } from '../icons';
 import { RowMarksScope } from '../letterMarks';
@@ -71,6 +71,16 @@ export function useTourFixture(active: boolean): { fixture: TourFixture | null; 
     };
   }, [active, fixture]);
   return { fixture, unavailable };
+}
+
+/** Whether the tour is open. Its bar is the window's top row: look.css keeps the window buttons' line on it. */
+export function useTourOn(page: string): boolean {
+  const on = page === 'tour';
+  useLayoutEffect(() => {
+    document.documentElement.toggleAttribute('data-ib-tour', on);
+    return () => document.documentElement.removeAttribute('data-ib-tour');
+  }, [on]);
+  return on;
 }
 
 /**

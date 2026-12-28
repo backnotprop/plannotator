@@ -7,10 +7,15 @@
  *
  * DOM-gated: runs under DOM_TESTS=1 (happy-dom), from tests/dom-test-list.txt.
  */
-import { afterEach, expect, test } from 'bun:test';
+import { afterEach, beforeEach, expect, test } from 'bun:test';
+import { adoptSavedRows, resetListLookForTests } from './listLook';
 import { act } from 'react';
 import type { Root } from 'react-dom/client';
 import type { InboxListRow, InboxListSection } from '@plannotator/core/inbox-types';
+
+// The project-first look with a preview, which draws every part these tests read.
+beforeEach(() => adoptSavedRows(['smallNames'], 1));
+afterEach(resetListLookForTests);
 
 const hasDom = typeof document !== 'undefined';
 const { createRoot } = (hasDom ? await import('react-dom/client') : {}) as typeof import('react-dom/client');
@@ -84,7 +89,17 @@ const AGENTS = [
 
 const none = () => {};
 
-test.skipIf(!hasDom)('a list of 60 rows watches the session names once; a title set after it drew shows in its rows', async () => {
+/** Both shapes a computer draws a row in. */
+let narrow = false;
+const each = (name: string, run: () => void | Promise<void>) => {
+  for (const beside of [false, true])
+    test.skipIf(!hasDom)(`${beside ? 'beside a thread' : 'wide'}: ${name}`, () => {
+      narrow = beside;
+      return run();
+    });
+};
+
+each('a list of 60 rows watches the session names once; a title set after it drew shows in its rows', async () => {
   const titlesBefore = sessionTitlesWatchersForTests();
   const sessionsBefore = rowSessionsWatchersForTests();
   const sections: InboxListSection[] = [{ id: 'new', label: 'New', threads: Array.from({ length: 60 }, (_, i) => listRow(`thr_${i}`, i)) }];
@@ -96,7 +111,7 @@ test.skipIf(!hasDom)('a list of 60 rows watches the session names once; a title 
   await act(async () =>
     root!.render(
       <SidebarProvider>
-        <InboxList title="Inbox" path={null} sections={sections} filtered={false} narrow={false} selectedThreadId={null} notice={null} onShowNew={none} onOpen={none} phone={false} onRowAction={none} />
+        <InboxList title="Inbox" path={null} sections={sections} filtered={false} narrow={narrow} selectedThreadId={null} notice={null} onShowNew={none} onOpen={none} phone={false} onRowAction={none} />
       </SidebarProvider>,
     ),
   );
@@ -111,7 +126,7 @@ test.skipIf(!hasDom)('a list of 60 rows watches the session names once; a title 
   expect(slots().filter((text) => text.includes('Billing fix')).length).toBe(30);
 });
 
-test.skipIf(!hasDom)('a list of 60 rows watches the session labels once; a label set after it drew shows in its slots and agent tiles', async () => {
+each('a list of 60 rows watches the session labels once; a label set after it drew shows in its slots and agent tiles', async () => {
   const labelsBefore = sessionLabelsWatchersForTests();
   const sections: InboxListSection[] = [{ id: 'new', label: 'New', threads: Array.from({ length: 60 }, (_, i) => listRow(`thr_${i}`, i)) }];
   host = document.createElement('div');
@@ -122,7 +137,7 @@ test.skipIf(!hasDom)('a list of 60 rows watches the session labels once; a label
   await act(async () =>
     root!.render(
       <SidebarProvider>
-        <InboxList title="Inbox" path={null} sections={sections} filtered={false} narrow={false} selectedThreadId={null} notice={null} onShowNew={none} onOpen={none} phone={false} onRowAction={none} />
+        <InboxList title="Inbox" path={null} sections={sections} filtered={false} narrow={narrow} selectedThreadId={null} notice={null} onShowNew={none} onOpen={none} phone={false} onRowAction={none} />
       </SidebarProvider>,
     ),
   );

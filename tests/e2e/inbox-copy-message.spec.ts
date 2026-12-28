@@ -174,15 +174,12 @@ test.afterAll(async () => {
   }
 });
 
-test("a message's ⋯ shows on hover; Copy message copies its Markdown with the toast", async () => {
+test("an open message shows its ⋯ at rest; Copy message copies its Markdown with the toast", async () => {
   const { page, ids } = world;
   await page.emulateMedia({ colorScheme: 'light' });
   await openThread(page);
   const button = more(page, ids.last);
-  // Quiet at rest: nothing new on screen while reading.
-  await expect(button).toHaveCSS('opacity', '0');
-  await article(page, ids.last).locator('.ib-body').first().hover({ position: { x: 200, y: 10 } });
-  await expect(button).toHaveCSS('opacity', '1');
+  await expect(button).toBeVisible();
   await button.click();
   await expect(messageMenu(page)).toBeVisible();
   // The emoji row (approval "inbox-reactions-every-message") leads; then the items, Reply first.
@@ -240,13 +237,10 @@ test("the header's ⋯: Copy thread copies every message, the answer on its ques
   await shot(page, 'desktop-light-thread-copied-toast.png');
 });
 
-test('the keyboard: Tab reaches ⋯ and shows it, Enter opens, the arrows walk, Escape gives focus back; a right-click opens the same menu', async () => {
+test('the keyboard: Tab from Reply reaches ⋯, Enter opens, the arrows walk, Escape gives focus back; a right-click opens the same menu', async () => {
   const { page, ids } = world;
   await openThread(page);
   await article(page, ids.last).getByRole('button', { name: 'Reply' }).focus();
-  // Since #5831 the message's face (React) comes after Reply, then ⋯.
-  await page.keyboard.press('Tab');
-  await expect(article(page, ids.last).locator('[data-react-face]')).toBeFocused();
   await page.keyboard.press('Tab');
   const button = more(page, ids.last);
   await expect(button).toBeFocused();

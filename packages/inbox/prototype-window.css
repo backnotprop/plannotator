@@ -55,8 +55,8 @@
   flex: none; margin-left: 6px; display: inline-flex; align-items: center; gap: 6px; height: 30px; padding: 0 12px; border: 0; border-radius: 999px; cursor: pointer;
   font: inherit; font-size: 13px; font-weight: 600; background: var(--primary); color: var(--primary-foreground); white-space: nowrap;
 }
-.pn-inbox .ib-pw-pick:hover { background: color-mix(in oklch, var(--primary) 88%, var(--foreground)); }
-.pn-inbox .ib-pw-pick[aria-pressed="true"] { background: color-mix(in oklab, var(--primary) 16%, transparent); color: color-mix(in oklch, var(--primary) 60%, var(--foreground)); }
+.pn-inbox .ib-pw-pick:hover { background: color-mix(in oklab, var(--primary) 88%, var(--foreground)); }
+.pn-inbox .ib-pw-pick[aria-pressed="true"] { background: color-mix(in oklab, var(--primary) 16%, transparent); color: color-mix(in oklab, var(--primary) 60%, var(--foreground)); }
 @media (max-width: 600px) {
   .pn-inbox .ib-pw-foot { padding: 8px 10px calc(8px + env(safe-area-inset-bottom)); }
   .pn-inbox .ib-pw-cap { height: 52px; gap: 4px; padding-left: 4px; }

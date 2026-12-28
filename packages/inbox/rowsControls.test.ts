@@ -16,8 +16,9 @@ import { ROWS_CONTROLS, ROWS_MAIN_CONTROLS, ROWS_MORE_CONTROLS, ROWS_PRESETS, lo
  * left there with everything built on it (the count below proves none is missed). Trying all 2^24 subsets instead
  * finds the same looks and took two minutes of the lane. `agentDoing` (the last name) has no rival, so it alternates
  * from look to look instead of doubling them.
+ * `projectPicture` goes with the thread name first and has no choice of its own: a test below.
  */
-const CROSSED = INBOX_ROWS_OPTIONS.filter((name) => name !== 'agentDoing');
+const CROSSED = INBOX_ROWS_OPTIONS.filter((name) => name !== 'agentDoing' && name !== 'projectPicture');
 function* everyStoredLook(from = 0, names: string[] = []): Generator<string[]> {
   if (from === CROSSED.length) {
     yield names;
@@ -37,7 +38,7 @@ describe('Settings → Rows control model', () => {
     let bad: { stored: string[]; back: string[] } | null = null;
     for (const look of everyStoredLook()) {
       looks++;
-      const stored = looks % 2 ? look : [...look, 'agentDoing'];
+      const stored = [...look, ...(looks % 2 ? [] : ['agentDoing']), ...(look.includes('titleFirst') ? ['projectPicture'] : [])];
       const back = rowsFromLook(lookFromControlValues(rowsControlValues(lookFromRows(stored))));
       if (back.length !== stored.length || back.some((name, i) => name !== stored[i])) {
         bad = { stored, back };
@@ -49,13 +50,23 @@ describe('Settings → Rows control model', () => {
   }, 300_000);
 
   test('every option can be turned on and turned off by one choice, and every choice of every control can be picked', () => {
-    const starts: ListLook[] = [LIST_LOOK_OFF, ...INBOX_ROWS_OPTIONS.map((name) => lookFromRows([name, 'marksThreads', 'marksProjects'])), lookFromRows(['marksProjects', 'markDot']), lookFromRows(['unreadDot'])];
+    const starts: ListLook[] = [LIST_LOOK_OFF, ...INBOX_ROWS_OPTIONS.map((name) => lookFromRows([name, 'marksThreads', 'marksProjects'])), lookFromRows(['marksProjects', 'markDot']), lookFromRows(['unreadDot']), lookFromRows(INBOX_ROWS_DEFAULT)];
     const clicks = starts.flatMap((start) => ROWS_CONTROLS.flatMap((control) => (control.kind === 'switch' ? [true, false] : control.choices.map((choice) => choice.id)).map((value) => ({ control, value, start, end: lookWithChoice(start, control, value) }))));
     for (const name of INBOX_ROWS_OPTIONS) {
       const owned = clicks.filter((click) => click.control.keys.includes(name));
       expect([name, owned.some((click) => !click.start[name] && click.end[name]), owned.some((click) => click.start[name] && !click.end[name])]).toEqual([name, true, true]);
     }
     for (const click of clicks) expect([click.control.id, click.control.get(click.end)]).toEqual([click.control.id, click.value]);
+  });
+
+  test("a list saved with the name first keeps its agents' icons through every other choice; choosing the name first brings the project's picture", () => {
+    const saved = lookFromRows(['smallNames', 'hidePreview', 'titleFirst']);
+    const first = ROWS_CONTROLS.find((control) => control.id === 'first')!;
+    for (const control of ROWS_CONTROLS) {
+      if (control !== first) for (const value of control.kind === 'switch' ? [true, false] : control.choices.map((choice) => choice.id)) expect(lookWithChoice(saved, control, value).projectPicture).toBe(false);
+    }
+    expect(lookWithChoice(LIST_LOOK_OFF, first, 'name').projectPicture).toBe(true);
+    expect(inboxRowsList(['projectPicture'])).toEqual([]);
   });
 
   test('each option belongs to exactly one control: 9 first, 10 under More choices', () => {
@@ -83,16 +94,16 @@ describe('Settings → Rows control model', () => {
     expect(rowsFromLook(lookWithChoice(off, names, true))).toEqual(['compact', 'smallNames']);
   });
 
-  test('the presets write exactly these lists: three as before this page, Dense new, none with Pull requests hidden', () => {
+  test('the presets write exactly these lists: Balanced the defaults, none with Pull requests hidden', () => {
     expect(Object.fromEntries(ROWS_PRESETS.map((preset) => [preset.id, rowsFromLook(preset.look)]))).toEqual({
       balanced: [...INBOX_ROWS_DEFAULT],
       dense: ['compact', 'smallNames', 'relativeTime', 'dividers', 'statusMark'],
-      minimal: ['smallNames', 'hidePreview', 'titleFirst'],
+      minimal: ['smallNames', 'hidePreview', 'titleFirst', 'projectPicture'],
       detailed: ['roomy', 'previewTwo', 'marksThreads', 'marksProjects', 'repoLogo'],
     });
     // Each is already settled, so a click saves it as written; and a look one option away matches none.
     for (const preset of ROWS_PRESETS) expect(inboxRowsList(rowsFromLook(preset.look))).toEqual(rowsFromLook(preset.look));
-    expect(rowsPreset(lookFromRows(['smallNames', 'hidePulls']))).toBeNull();
+    expect(rowsPreset(lookFromRows([...INBOX_ROWS_DEFAULT, 'hidePulls']))).toBeNull();
   });
 
   test('the change line names each control that moved, with its new value', () => {

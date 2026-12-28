@@ -3,8 +3,8 @@
  * look: `.product/approved/inbox-pr-binding/approval.md`, round 2's pictures).
  *
  * - The row's mark (`RowPullsMark`): the state icon of the PR still in play,
- *   at the right end of the row; several PRs put a grey count over the
- *   icon's top-right corner. Inside the row's button, so it opens its card on
+ *   at the right end of the row, never a number: its words and card say how
+ *   many. Inside the row's button, so it opens its card on
  *   a pointer's hover only; keyboard users hear the state in the row's name,
  *   and reach the card from the thread's button.
  * - The thread's button (`ThreadPullsButton`), left of the artifacts icon:
@@ -780,7 +780,7 @@ export function PullsCard({
 }
 
 /**
- * The row's mark: the state icon at the row's right end, the count over its corner for several. A pointer's hover
+ * The row's mark: the state icon alone at the row's right end; its words and its card say how many. A pointer's hover
  * opens the card after the hover card's delay; on a touch screen a tap opens the sheet instead of the thread.
  */
 export function RowPullsMark({ threadId, summary }: { threadId: string; summary: InboxThreadPullsSummary | undefined }) {
@@ -811,7 +811,7 @@ function RowPullsMarkShown({ threadId, summary }: { threadId: string; summary: I
       >
         <span className="ib-sr">{words}</span>
         <span aria-hidden="true">
-          <PullsMarkIcon summary={shown} size={14} />
+          <PullsMarkIcon summary={shown} size={14} badge={false} />
         </span>
       </span>
       {open && (

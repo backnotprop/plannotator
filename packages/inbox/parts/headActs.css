@@ -1,0 +1,64 @@
+/*
+ * A thread's times and message buttons, outside the coordinator's chat and off a phone: react, Reply and ⋯, then the
+ * time at the right edge, on every line. The time's box is at least as wide as an ordinary time ("10:42 PM"); a longer date pushes
+ * its own line's buttons left. An open message always shows its buttons. A folded one shows them under the pointer or
+ * keyboard focus, over whatever stands left of its time (its words, "Delivered", its counts), so nothing moves.
+ */
+.pn-inbox .ib-pbody[data-acts] {
+  --acts-gap: 8px;
+
+  & button.ib-fline > .ib-fl-tm,
+  & .ib-fline.ib-is-open > .ib-fl-tm > [data-full-when],
+  & .ib-fold-acts::after { display: inline-grid; gap: 0; align-content: center; justify-items: end; min-width: 66px; text-align: end; white-space: nowrap; }
+  /* An ordinary time's width, unseen, in the text's own font and size. */
+  & button.ib-fline > .ib-fl-tm::after,
+  & .ib-fline.ib-is-open > .ib-fl-tm > [data-full-when]::after { content: '00:00 AM\A 00:00 PM'; height: 0; overflow: hidden; visibility: hidden; white-space: pre; }
+  & .ib-fline.ib-is-open > .ib-fl-tm { flex: none; gap: var(--acts-gap); height: 24px; min-height: 0; margin-inline-start: auto; }
+
+  & .ib-msg-acts { display: grid; grid-template-columns: repeat(3, 28px); gap: 2px; align-items: center; height: 28px; margin-block: -2px; }
+  & .ib-msg-acts > * { width: 28px; height: 28px; margin: 0; }
+  & .ib-msg-acts > .ib-rface-slot { grid-area: 1 / 1; }
+  & .ib-msg-acts > [data-message-reply] { grid-area: 1 / 2; }
+  & .ib-msg-acts > .ib-mmore { grid-area: 1 / 3; }
+  & .ib-msg-acts > button { display: inline-flex; align-items: center; justify-content: center; pointer-events: auto; }
+  & .ib-msg-acts > button:is(:hover, [data-open]) { background: var(--muted); color: var(--foreground); }
+  /* On the pointed row's own fill, a step over it. */
+  & .ib-fold-acts > .ib-msg-acts > button:is(:hover, [data-open]) { background: color-mix(in oklab, var(--foreground) 10%, transparent); }
+  & .ib-msg-acts .ib-rface { width: 28px; height: 28px; opacity: 1; pointer-events: auto; }
+
+  & .ib-folded { position: relative; }
+  & .ib-fold-acts { position: absolute; inset: 0 0 auto auto; display: flex; align-items: center; gap: var(--acts-gap); height: 44px; pointer-events: none; color: var(--muted-foreground); font-size: var(--ib-fs-12-5, 12.5px); font-variant-numeric: tabular-nums; }
+  /* The row's own time, unseen: the buttons end where it starts. */
+  & .ib-fold-acts::after { content: attr(data-time) '\A 00:00 AM\A 00:00 PM'; height: 0; overflow: hidden; visibility: hidden; white-space: pre; }
+  & .ib-fold-acts > .ib-msg-acts, & .ib-fold-acts > .ib-msg-acts > * { position: relative; }
+  /* The row's ground under the buttons: what stands there fades out at its left end. */
+  & .ib-fold-acts > .ib-msg-acts::before { content: ''; position: absolute; inset: -2px -4px -2px -24px; background: linear-gradient(var(--acts-ground, transparent), var(--acts-ground, transparent)), var(--card); mask-image: linear-gradient(to right, transparent, #000 24px); }
+  /* A plain button's tooltip, in the real one's colours: nothing is mounted for it. */
+  & .ib-fold-acts[data-plain] [data-tip]::after { content: attr(data-tip); position: absolute; left: 50%; bottom: calc(100% + 6px); transform: translateX(-50%); padding: 4px 8px; border-radius: 4px; background: var(--popover); color: var(--popover-foreground); box-shadow: var(--ib-float-s, var(--float-shadow)); font-size: var(--ib-fs-12, 12px); font-weight: 400; line-height: 1.35; white-space: nowrap; pointer-events: none; opacity: 0; }
+  & .ib-fold-acts[data-plain] [data-tip]:is(:hover, :focus-visible)::after { opacity: 1; transition: opacity 120ms ease-out 150ms; }
+
+  @media (hover: hover) {
+    /* Hover is read on the fold button and the group, never on the article: a page rule ends in `:hover ~ *`, so a
+       hovered article would restyle every message after it. The row keeps its ground while the pointer is on its buttons. */
+    & .ib-fline:hover ~ .ib-fold-acts, & .ib-fold-acts:hover { --acts-ground: var(--ib-hover-s, color-mix(in oklab, var(--muted) 40%, transparent)); }
+    & button.ib-fline:has(~ .ib-fold-acts:hover) { background: var(--ib-hover-s, color-mix(in oklab, var(--muted) 40%, transparent)); }
+    /* At rest only the pointer has come to it: not drawn at all, so a scroll paints nothing for it. Once focus has, it
+       stays laid out, unseen: with `display: none` Chromium drops a focus on its way to or from these buttons. */
+    & .ib-fold-acts { opacity: 0; }
+    & .ib-fold-acts[data-by-pointer] { display: none; }
+    & .ib-fline:is(:hover, :focus-visible) ~ .ib-fold-acts, & .ib-folded > .ib-fold-acts:is(:hover, :has(:focus-visible, [aria-expanded='true'])) { display: flex; opacity: 1; }
+  }
+  /* No pointer to hover with: an open message's Reply and ⋯, 44 px each; the face is in ⋯. */
+  @media (hover: none) {
+    & .ib-msg-acts { grid-template-columns: repeat(2, 44px); gap: 0; height: 44px; margin-block: -10px; }
+    & .ib-msg-acts > * { width: 44px; height: 44px; }
+    & .ib-msg-acts > [data-message-reply] { grid-area: 1 / 1; }
+    & .ib-msg-acts > .ib-mmore { grid-area: 1 / 2; }
+    & .ib-msg-acts > .ib-rface-slot, & .ib-fold-acts { display: none; }
+    & .ib-msg-acts > button:hover { background: none; }
+  }
+}
+/* Narrow: the buttons stand on the name's line. */
+@container ib-thread (max-width: 560px) {
+  .pn-inbox .ib-pbody[data-acts] .ib-fold-acts { height: 40px; }
+}

@@ -151,9 +151,14 @@ for (const [shape, opts] of [['wide', {}], ['three-line', { narrow: true }], ['p
   });
 }
 
-test.skipIf(!hasDom)('a list with no star draws no star column', () => {
-  draw([row('plain')]);
-  expect(host!.querySelector('.ib-cpin')).toBeNull();
+test.skipIf(!hasDom)('a wide row keeps its star\'s place, star or none, so the marks stand in line; beside a thread and on a phone nothing is kept', () => {
+  const room = () => host!.querySelectorAll('.ib-star-room, [data-pin-mark]').length;
+  for (const [opts, drawn] of [[{}, 2], [{ narrow: true }, 1], [{ phone: true }, 1]] as const) {
+    draw([row('plain'), row('starred')], { ...opts, pinned: ['starred'] });
+    expect(room()).toBe(drawn);
+    act(() => root?.unmount());
+    host?.remove();
+  }
 });
 
 test.skipIf(!hasDom)("linked machines: a star on another machine's row unstars as this machine's own does (it is that machine's star)", () => {
