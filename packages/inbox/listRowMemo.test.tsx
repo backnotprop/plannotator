@@ -115,7 +115,10 @@ test.skipIf(!hasDom)("opening a row's right-click menu renders only that row aga
   host = document.createElement('div');
   document.body.append(host);
   root = createRoot(host);
-  const sections = read();
+  const sections = read((rows) => {
+    // With nothing open: focus back on a row with a question opens its card.
+    rows[5]!.questions.open = 0;
+  });
   const drawWithMenu = () =>
     act(() => {
       root!.render(

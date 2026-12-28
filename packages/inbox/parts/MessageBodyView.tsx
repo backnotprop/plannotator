@@ -135,15 +135,15 @@ function wordsOf(d: MessageBodyData, message: InboxMessageWire) {
         onPick={(key, answer) => acts.current.pick(id, key, answer)}
         footerFor={(key) => d.footers[at(key)] ?? null}
         skipStays={isAgent && d.live}
-        renderReplacedCard={(key, number) => {
+        renderReplacedCard={(key) => {
           const i = at(key);
           const q = questions[i];
           const shown = d.replaced[i];
           if (q?.state === 'answered_in_reply' && q.answered_in_reply) {
-            return <AnsweredInReplyCard question={q} number={number} total={questions.length} by={message.author} readOnly={!d.live || !reopensAnswered(id)} onJump={(target) => acts.current.jumpTo(target)} onReopen={() => reopenAnswered(id, q.key)} refRepo={d.refRepo} />;
+            return <AnsweredInReplyCard question={q} by={message.author} readOnly={!d.live || !reopensAnswered(id)} onJump={(target) => acts.current.jumpTo(target)} onReopen={() => reopenAnswered(id, q.key)} refRepo={d.refRepo} />;
           }
           if (!q || !shown?.[0]) return undefined;
-          return <ReplacedQuestionCard question={q} number={number} total={questions.length} replacement={shown[0]} answer={shown[1] === undefined ? q.answer : shown[1]} onJump={(target) => acts.current.jumpTo(target)} refRepo={d.refRepo} />;
+          return <ReplacedQuestionCard question={q} replacement={shown[0]} answer={shown[1] === undefined ? q.answer : shown[1]} onJump={(target) => acts.current.jumpTo(target)} refRepo={d.refRepo} />;
         }}
         renderReplacesLine={(key) => {
           const old = d.replaced[at(key)]?.[2] ?? [];

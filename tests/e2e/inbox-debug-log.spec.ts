@@ -148,7 +148,7 @@ async function open(browser: Browser, world: Awaited<ReturnType<typeof inbox>>, 
 }
 
 /**
- * `saved`: wait for the server's answer to each pick. It adds the card's "Picked … · in your draft" line, which moves
+ * `saved`: wait for the server's answer to each pick. It adds the time to the card's "Picked", which can move
  * the cards below; a press on the next card while they move can miss. A pick the link cuts never gets that answer.
  */
 async function pick(page: Page, count: number, from = 0, saved = true): Promise<void> {
@@ -156,7 +156,7 @@ async function pick(page: Page, count: number, from = 0, saved = true): Promise<
   for (let i = from; i < from + count; i += 1) {
     await cards.nth(i).locator('[data-question-option]').filter({ hasText: 'Yes' }).click();
     await expect(cards.nth(i).locator('input:checked')).toHaveCount(1);
-    if (saved) await expect(cards.nth(i).locator('[data-question-host-footer]')).toContainText('Picked');
+    if (saved) await expect(cards.nth(i).locator('[data-question-status-word]')).toHaveText('Picked');
   }
 }
 

@@ -116,7 +116,7 @@ for (const busy of [false, true]) {
 
   test(`find in a thread${busy ? ', the page busy' : ''}: every letter is in its field`, async ({ page }) => {
     await open(page, `#thread=${thread}`);
-    await expect(page.locator('[data-find-open]')).toBeVisible();
+    await expect(page.locator('[data-thread-more]')).toBeVisible();
     if (busy) await keepBusy(page);
     await noGap(page, 'ControlOrMeta+f', WORDS);
     await expect(page.locator('[data-thread-find] input')).toHaveValue(WORDS);

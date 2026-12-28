@@ -470,7 +470,7 @@ test.skipIf(!hasDom)("the header's ⋯: Copy thread copies every message, folded
   const t = sample();
   await render(t);
   // The earlier messages are folded on screen; the copy holds them anyway.
-  expect(more(M1)).toBeNull();
+  expect(document.querySelector(`[data-message-article="${M1}"]`)?.hasAttribute('data-folded')).toBe(true);
   await press(threadMore()!);
   await until(() => !!threadMenu(), 'the thread menu');
   expect(labels(threadMenu())).toEqual(['Rename thread…', 'Copy thread', 'Copy link', 'Copy thread ID', 'Add a pull request…', 'Export decisions', 'Request guided review', 'Details', 'Archive thread']);

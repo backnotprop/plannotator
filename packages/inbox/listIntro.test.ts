@@ -86,16 +86,11 @@ describe('the list options dialog: when a load may ask for it', () => {
     expect(listIntroWanted({ ...ready, settled: false, othersSettled: false, updating: true })).toBe(true);
   });
 
-  test('the demo: no marks, then letters, logos, the turn to the projects, back to the stacked look with the notes card, then it holds', () => {
+  test("the demo: no marks, then the projects' letters, their pictures, the notes card, then it holds", () => {
     const at = (t: number) => rowsIntroScene(t);
-    expect(at(0)).toEqual({ marks: 'off', logos: false, card: false, held: false });
-    expect(at(299).marks).toBe('off');
-    expect(at(300)).toEqual({ marks: 'both', logos: false, card: false, held: false });
-    expect(at(900)).toEqual({ marks: 'both', logos: true, card: false, held: false });
-    expect(at(1500)).toEqual({ marks: 'projects', logos: true, card: false, held: false });
-    expect(at(2200)).toEqual({ marks: 'both', logos: true, card: true, held: false });
-    // It ends on the stacked look and holds it: no Inline flip, no reset afterwards.
-    expect(ROWS_INTRO_END_MS).toBe(2600);
-    for (const t of [2600, 5000, 60_000]) expect(at(t)).toEqual({ marks: 'both', logos: true, card: true, held: true });
+    expect(at(299)).toEqual({ marks: false, logos: false, card: false, held: false });
+    expect(at(300)).toEqual({ marks: true, logos: false, card: false, held: false });
+    expect(at(900)).toEqual({ marks: true, logos: true, card: false, held: false });
+    for (const t of [ROWS_INTRO_END_MS, 60_000]) expect(at(t)).toEqual({ marks: true, logos: true, card: true, held: true });
   });
 });

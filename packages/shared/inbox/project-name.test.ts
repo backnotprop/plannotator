@@ -36,18 +36,25 @@ describe("inboxProjectLabels", () => {
     expect(sanitizeTag(long)).toBe("northwind-industries-holdings");
   });
 
+  test("a repository in a folder of its own name says it once, and no two projects read the same", () => {
+    const web = p("r", "/Users/me/web/web");
+    expect([...inboxProjectLabels([web, p("h", "/Users/me/web"), p("w", "/Users/me/work/web")]).values()]).toEqual(["web", "~/web", "work/web"]);
+    const clash = inboxProjectLabels([web, p("c", "/Users/me/web/web/.claude/worktrees/work"), p("w", "/Users/me/work/web")]);
+    expect(new Set(clash.values()).size).toBe(3);
+  });
+
   test("two folders with one name each name their parent folder", () => {
     const labels = inboxProjectLabels([p("w", "/Users/me/work/api"), p("h", "/Users/me/personal/api"), p("x", "/Users/me/src/docs")]);
-    expect(labels.get("w")).toBe("api · work");
-    expect(labels.get("h")).toBe("api · personal");
+    expect(labels.get("w")).toBe("work/api");
+    expect(labels.get("h")).toBe("personal/api");
     expect(labels.get("x")).toBe("docs");
   });
 
   test("as many parents as it takes when the parents match too, and names that differ only in case count as one", () => {
     const labels = inboxProjectLabels([p("a", "/a/client/api"), p("b", "/b/client/api"), p("c", "/c/Api")]);
-    expect(labels.get("a")).toBe("api · a/client");
-    expect(labels.get("b")).toBe("api · b/client");
-    expect(labels.get("c")).toBe("Api · c");
+    expect(labels.get("a")).toBe("a/client/api");
+    expect(labels.get("b")).toBe("b/client/api");
+    expect(labels.get("c")).toBe("c/Api");
   });
 
   test("a filesystem root keeps the stored name; Windows separators split too", () => {
@@ -80,9 +87,9 @@ describe("the store reads the real name, without rewriting the project", () => {
     const work = store.ensureProject({ name: "api", root: "/Users/me/work/api" });
     expect(work.name).toBe("api");
     store.ensureProject({ name: "api", root: "/Users/me/personal/api" });
-    expect(store.project(work.id)!.name).toBe("api · work");
+    expect(store.project(work.id)!.name).toBe("work/api");
     const again = InboxStore.open(dir);
-    expect(again.project(work.id)!.name).toBe("api · work");
+    expect(again.project(work.id)!.name).toBe("work/api");
     expect(again.project(project.id)!.name).toBe("請求サービス");
   });
 });
@@ -104,8 +111,8 @@ describe("inboxProjectLabels with a display_name", () => {
 
   test("an empty display_name (or none) reads the folder, exactly as before", () => {
     const labels = inboxProjectLabels([{ ...p("a", "/code/acme/main"), display_name: "" }, p("b", "/code/initech/main")]);
-    expect(labels.get("a")).toBe("main · acme");
-    expect(labels.get("b")).toBe("main · initech");
+    expect(labels.get("a")).toBe("acme/main");
+    expect(labels.get("b")).toBe("initech/main");
   });
 
   test("a display_name that is not a string (a hand-edited file, another machine's list) is ignored, so a label is always a string", () => {
@@ -113,7 +120,7 @@ describe("inboxProjectLabels with a display_name", () => {
       { ...p("a", "/code/acme/main"), display_name: 42 },
       { ...p("b", "/code/initech/main"), display_name: { name: "x" } },
     ]);
-    expect(labels.get("a")).toBe("main · acme");
-    expect(labels.get("b")).toBe("main · initech");
+    expect(labels.get("a")).toBe("acme/main");
+    expect(labels.get("b")).toBe("initech/main");
   });
 });

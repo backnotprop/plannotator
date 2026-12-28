@@ -197,12 +197,18 @@ test.afterAll(async () => {
 test('Sets: a picked icon is previewed; Use this icon applies it everywhere at once, closes and gives focus back; Get fills a fetchable set', async () => {
   const { page, fake } = world;
   await page.emulateMedia({ colorScheme: 'light' });
+  // The agents' tiles are on the rows with the preview, in a list too narrow for one line a row.
+  await page.setViewportSize({ width: 1100, height: 900 });
+  const { serverSession } = (await (await fetch(new URL('/api/inbox/health', world.url))).json()) as { serverSession: string };
+  const look = await fetch(new URL('/api/inbox/settings', world.url), { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ rows: ['smallNames'], serverSession }) });
+  expect(look.ok).toBe(true);
   await page.goto(world.url);
   await expect(page.locator(`[data-thread-id="${world.threads.tiny}"]`).first()).toBeVisible();
   if ((await page.locator('[data-agent-icon]').count()) === 0) await page.getByRole('button', { name: 'Agents', exact: true }).click();
   await expect.poll(() => page.locator('[data-agent-icon]').count()).toBeGreaterThanOrEqual(AGENTS.length);
   const ids = await agentIds(page);
   const before = await rowBoxes(page);
+  expect(Object.values(before).every((row) => row.tiles.length > 0), 'every row has its tiles').toBe(true);
   // Nothing asked of the pointer until Sets opens.
   expect(fake.total()).toBe(0);
 
@@ -266,4 +272,18 @@ test('Sets: a picked icon is previewed; Use this icon applies it everywhere at o
   await expect(sidebarMark(page, ids.blobs!).locator('[data-agent-mark]')).toHaveAttribute('data-face', 'set:blobs/2');
   for (let n = 1; n <= 64; n++) expect(fake.hits.get(`/icons/${n}.png`)).toBe(1);
   expect(world.outside).toEqual([]);
+});
+
+test('a saved look, wide: a picked icon is on its agent in the row, in a tile of the same size', async () => {
+  const { page } = world;
+  const { serverSession } = (await (await fetch(new URL('/api/inbox/health', world.url))).json()) as { serverSession: string };
+  const look = await fetch(new URL('/api/inbox/settings', world.url), { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ rows: ['smallNames'], serverSession }) });
+  expect(look.ok).toBe(true);
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await page.goto('about:blank');
+  await page.goto(world.url);
+  await expect(page.locator(`.ib-row[data-thread-id="${world.threads.tiny}"]`)).toBeVisible();
+  for (const key of ['tiny', 'game', 'dcss', 'blobs'] as const) await expect.soft(page.locator(`.ib-row[data-thread-id="${world.threads[key]}"] .ib-atile .ib-set`).first(), key).toBeVisible();
+  const tiles = await page.locator('.ib-lbody .ib-row .ib-atile').evaluateAll((all) => all.map((t) => `${t.getBoundingClientRect().width.toFixed(2)}x${t.getBoundingClientRect().height.toFixed(2)}`));
+  expect(new Set(tiles).size, `one tile size, a picked icon or not: ${tiles.join(', ')}`).toBe(1);
 });

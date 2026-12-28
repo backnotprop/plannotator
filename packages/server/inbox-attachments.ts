@@ -790,7 +790,7 @@ export function createInboxAttachmentRoutes(context: InboxAttachmentRoutesContex
     if (path === "/api/inbox/settings/storage/old-archived") {
       if (req.method !== "GET") return json({ error: "Use GET." }, 405);
       if (crossSite(req)) return json(CROSS_SITE_BODY, 403);
-      return json(oldArchivedPreview(store, Date.now()));
+      return json(oldArchivedPreview(store, await store.diskUsageInTurns(), Date.now()));
     }
     if (path === "/api/inbox/settings/storage/old-archived/delete") {
       if (req.method !== "POST") return json({ error: "Use POST." }, 405);
@@ -798,7 +798,7 @@ export function createInboxAttachmentRoutes(context: InboxAttachmentRoutesContex
       const body = await guardedBody(req);
       if (body instanceof Response) return body;
       // A write that failed partway still answers what went (`error` says why the rest stayed), so the window shows the truth.
-      const done = deleteOldArchived(store, body.days, body.thread_ids, Date.now());
+      const done = deleteOldArchived(store, await store.diskUsageInTurns(), body.days, body.thread_ids, Date.now());
       if (done.deleted > 0) context.onThreadsGone?.();
       return json({ ok: done.error === undefined, ...done, store: await store.diskUsageInTurns() });
     }

@@ -2184,7 +2184,7 @@ test.describe('the announcement', () => {
     await sendLong(page, w, w.threads[0]!);
     await expect(dialog(page)).toBeVisible({ timeout: 15_000 });
     await dialog(page).locator('[data-voice-intro-on]').click();
-    const toast = page.locator('.ib-toast');
+    const toast = page.locator('[data-inbox-toast]');
     await expect(toast).toContainText('Voice isn’t on');
     await toast.getByRole('button', { name: 'Voice settings' }).click();
     await expect(page).toHaveURL(/#settings\/voice$/);

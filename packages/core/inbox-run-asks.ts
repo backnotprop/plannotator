@@ -44,7 +44,7 @@ export function inboxRunLink(lines: readonly string[], partial = ""): InboxRunLi
     let url = urls[urls.length - 1]!;
     let j = i + 1;
     while (j < all.length && line.trimEnd().endsWith(url) && /^[A-Za-z0-9%&=_.~:/?#+-]{8,}$/.test(all[j]!.trim())) url += all[j++]!.trim();
-    found = { url: url.replace(/[.,;:]+$/, ""), at: i };
+    found = { url: url.replace(/(?<![.,;:])[.,;:]+$/, ""), at: i };
   }
   if (!found) return null;
   let parsed: URL;

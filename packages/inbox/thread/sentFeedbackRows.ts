@@ -8,7 +8,7 @@
  * kind drawn as a row (`sentCommentRecords`); otherwise the reply's feedback is drawn as text, as before, whole.
  * Display only: the stored body and what agents receive never change.
  */
-import { inboxCommentPicture, inboxVideoWhen, type InboxAnnotationRecord, type InboxAttachment, type InboxMessageWire } from '@plannotator/core/inbox-types';
+import { inboxCommentPicture, inboxNoteAuthor, inboxVideoWhen, type InboxAnnotationRecord, type InboxAttachment, type InboxMessageWire } from '@plannotator/core/inbox-types';
 import type { IconName } from '@plannotator/ui/components/inbox-thread/icons';
 import { DEFAULT_QUICK_LABELS } from '@plannotator/ui/utils/quickLabels';
 import { whenTime } from '../format';
@@ -218,7 +218,7 @@ export function commentGroups(records: readonly InboxAnnotationRecord[], message
       const own = target?.author.kind === 'person';
       const when = whenTime(target?.created_at ?? record.message.at);
       key = `m:${record.message_id}`;
-      title = own ? `On your message, ${when}` : `On ${target ? nameOf(target) : 'the agent'}'s message, ${when}`;
+      title = own && !inboxNoteAuthor(target) ? `On your message, ${when}` : `On ${target ? nameOf(target) : 'the agent'}'s message, ${when}`;
       rank = (own ? 1 : 0) * 1e6 + at;
     } else {
       const file = files.find((f) => f.id === record.attachment_id);

@@ -68,3 +68,9 @@ export function inboxAuthorShownName(author: NamedAuthor): string {
       return kind satisfies never;
   }
 }
+
+/** The agent whose words the store keeps under the person (`coordinator_note`), as an author to show; null: the author is as it says. */
+export function inboxNoteAuthor(message: { author?: { kind?: string | null } | null; coordinator_note?: { name?: string | null; host?: string | null } | null }): { kind: "agent"; host: string | null; session: null; name: string } | null {
+  const note = message.coordinator_note;
+  return note && isPersonAuthor(message.author) ? { kind: "agent", host: note.host ?? null, session: null, name: note.name?.trim() || "An agent" } : null;
+}

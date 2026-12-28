@@ -4,7 +4,7 @@ import { heldCopy, madeOrHeld } from './outboxReceipt';
 import { archivedRowPatch, shownRowOf } from './rowActions';
 import type { ArchiveLeave } from './archiveLeave';
 import type { RowWrites } from './data/actions/rows';
-import type { InboxToastModel } from './components/Toast';
+import type { InboxToastModel, ToastShown } from './components/Toast';
 
 interface ArchiveHost {
   rowOf: (threadId: string) => InboxListRow | undefined;
@@ -13,8 +13,8 @@ interface ArchiveHost {
   rowWrites: RowWrites;
   leave: ArchiveLeave;
   afterWrite: (written?: readonly string[]) => Promise<unknown>;
-  showError: (cause: unknown) => void;
-  showToast: (toast: Omit<InboxToastModel, 'id'>) => void;
+  showError: (cause: unknown) => ToastShown;
+  showToast: (toast: Omit<InboxToastModel, 'id'>) => ToastShown;
   dismissToast: () => void;
   say: (text: string) => void;
   restoreSnooze: (threadId: string, snooze: InboxListRow['snoozed']) => Promise<unknown>;
@@ -24,14 +24,13 @@ interface ArchiveHost {
  * Archive (the MCP's resolve) or Unarchive one thread, with Undo: the thread's ⋯ and its foot, a row's menu and its
  * swipe, Shift+E, an Archived row's "Back in your Inbox" Undo. The row leaves the list at once and the open thread
  * closes once the write lands (archiveLeave.ts); Undo brings the row back where it was and opens nothing. Resolves
- * whether the write was made.
+ * true once the write is made, else the id of the toast that says why not.
  */
 export function archiveWrites(host: ArchiveHost) {
-  const { rowOf, shownRef, routeRef, rowWrites, leave, afterWrite, showError, showToast, dismissToast, say } = host;
+  const { rowOf, shownRef, rowWrites, leave, afterWrite, showError, showToast, dismissToast, say } = host;
   /** `placeBack`: an Unarchive that is an Undo puts the row back where it was once the write lands, before the list read (one move). */
-  const archive = async (threadId: string, rootId: string, next: boolean, placeBack?: () => void): Promise<boolean> => {
+  const archive = async (threadId: string, rootId: string, next: boolean, placeBack?: () => void): Promise<number | boolean> => {
     const before = rowOf(threadId);
-    const open = routeRef.current.thread;
     // Drawn as pressed before the write answers (rowActions.ts: a Pinned row reads Archived at once); the list's row leaves now.
     const drawing = next ? rowWrites.draw(threadId, { patch: archivedRowPatch(before ?? shownRowOf(shownRef.current, threadId), new Date().toISOString()) }) : null;
     const drawnBefore = next ? leave.leave([threadId]) : null;
@@ -44,8 +43,7 @@ export function archiveWrites(host: ArchiveHost) {
         drawing?.failed();
         leave.back(drawnBefore, [threadId]);
       }
-      showError(cause);
-      return false;
+      return showError(cause) ?? false;
     }
     if (!next) {
       // Placed first, the list read finds the row on screen and only brings its state up to date in place.
@@ -60,16 +58,16 @@ export function archiveWrites(host: ArchiveHost) {
       drawing?.done();
       leave.done([threadId]);
     });
-    // From a row's menu, a thread that is not the open one: the subject says which (as Mark read's toast).
-    const detail = threadId !== open && before ? `“${before.subject ?? '(no subject)'}”` : undefined;
+    const name = before ? (before.subject ?? '(no subject)') : undefined;
     const snoozed = before?.snoozed;
+    const words: Omit<InboxToastModel, 'id'> = { icon: 'archive', lead: 'Archived', name };
     showToast({
-      ...heldCopy({ icon: 'archive', lead: 'Archived', ...(detail ? { detail } : {}) }, held),
+      ...heldCopy(words, held),
       // Archive ended the snooze: Undo unarchives first, since an archived thread takes
       // none, then puts the row back where it was. The thread it closed stays closed.
       onUndo: () => {
         leave.done([threadId]);
-        void archive(threadId, rootId, false, () => leave.back(drawnBefore, [threadId])).then(() => host.restoreSnooze(threadId, snoozed));
+        return archive(threadId, rootId, false, () => leave.back(drawnBefore, [threadId])).then((went) => (went === true ? Promise.resolve(host.restoreSnooze(threadId, snoozed)) : went));
       },
     });
     return true;

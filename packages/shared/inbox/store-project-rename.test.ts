@@ -98,7 +98,7 @@ describe("renameProject", () => {
     expect("display_name" in projectLines(store, acme.key).at(-1)!.record).toBe(false);
     expect(InboxStore.open(dir).project(acme.id)?.name).toBe(before);
     // Back to the clash with the other `main`, exactly as before the rename.
-    expect(store.project(initech.id)?.name).toBe("main · initech");
+    expect(store.project(initech.id)?.name).toBe("initech/main");
   });
 
   test("a name equal to the current one, or a reset with none set, writes nothing", () => {
@@ -116,8 +116,8 @@ describe("renameProject", () => {
   test("the labels use it: as it is, no parent added, and the other projects' clashes no longer count it", () => {
     const { store, acme, initech, notes } = open();
     // Two folders named main: each names its parent.
-    expect(store.project(acme.id)?.name).toBe("main · acme");
-    expect(store.project(initech.id)?.name).toBe("main · initech");
+    expect(store.project(acme.id)?.name).toBe("acme/main");
+    expect(store.project(initech.id)?.name).toBe("initech/main");
     store.renameProject(acme.id, "acme");
     const names = new Map(store.listProjects().map((p) => [p.id, p.name]));
     expect(names.get(acme.id)).toBe("acme");

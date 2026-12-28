@@ -139,7 +139,7 @@ test('Mark all as read takes every waiting thread, warns, and Z undoes the batch
   const toast = page.locator('[data-inbox-toast]');
   await expect(toast).toContainText('Marked 3 threads read');
   // The warning is the whole detail; the project rides only the live region.
-  await expect(toast.locator('.ib-tdetail')).toHaveText('Claude Code was stopped');
+  await expect(toast.locator('[data-toast-detail]')).toHaveText('Claude Code was stopped');
   await expect(page.locator('[data-inbox-live]')).toHaveText('Marked 3 threads read in billing. Claude Code was stopped. Press Z to undo.');
   await page.screenshot({ path: join(proofDir, '02-mark-all-read.png') });
   // The list holds still (approval "inbox-list-view", R7): every row read in place, none moved.
@@ -200,7 +200,7 @@ test('the list: the ⋮’s Mark all as read takes every row shown, and Z undoes
   await page.screenshot({ path: join(proofDir, '07-list-menu.png') });
   await page.locator('[data-list-mark-all-read]').click();
   await expect(toast).toContainText('Marked 2 threads read');
-  await expect(toast.locator('.ib-tdetail')).toHaveText('Closed 1 question');
+  await expect(toast.locator('[data-toast-detail]')).toHaveText('Closed 1 question');
   for (const id of [threads.search, threads.docs]) await expect(rowButton(id)).not.toHaveClass(/\bib-u\b/);
   await undo();
   for (const id of [threads.search, threads.docs]) await expect(rowButton(id)).toHaveClass(/\bib-u\b/);

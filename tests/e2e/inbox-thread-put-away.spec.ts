@@ -195,7 +195,14 @@ async function openWhole(run: Run, thread: string, count: number, folded?: () =>
   await run(`document.querySelector('[data-expand-all]')?.click()`);
   // A coordinator's chat has no Expand all: it shows 20 earlier messages a press.
   for (let i = 0; i < count && (await run<boolean>(`(() => { const step = document.querySelector('.ib-pbody [data-fold-step]'); step?.click(); return !!step && !document.querySelector('[data-expand-all]'); })()`)); i += 1) await pause(300);
-  await expect.poll(async () => (await run<Count>('__count()')).open, { timeout: 240_000, intervals: [500] }).toBeGreaterThanOrEqual(count);
+  // Every batch, those of messages sent since too: one still to come puts the reader back where they were when it began.
+  let last = -1;
+  await expect.poll(async () => {
+    const { open } = await run<Count>('__count()');
+    const whole = open >= count && open === last;
+    last = open;
+    return whole;
+  }, { timeout: 240_000, intervals: [700] }).toBe(true);
   await run(TO_END);
   await pause(1_500);
 }

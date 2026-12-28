@@ -16,7 +16,7 @@ const LABELS: Record<string, string> = {
 const label = (key: string) => LABELS[key] ?? key;
 
 test('one: its number and its title', () => {
-  expect(closedToast([pull('northwind/web-app', 2039, 'Retry sync when the token expires')], label)).toEqual({ lead: 'Closed #2039', detail: 'Retry sync when the token expires' });
+  expect(closedToast([pull('northwind/web-app', 2039, 'Retry sync when the token expires')], label)).toEqual({ lead: 'Closed #2039', name: 'Retry sync when the token expires' });
 });
 
 test('several in one repository: the count, then the numbers in the order closed', () => {

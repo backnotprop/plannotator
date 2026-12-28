@@ -74,15 +74,18 @@ export function mainWidthOf(root: HTMLElement): number {
  * last pane runs to the window's edge) and `--ib-pane-gap` between each two of its panes (the list and `threads`
  * thread panes). Both are set while the Soft look's panes switch (`--ib-soft-panes`) is on and 0 while it is off
  * (today's flat window). Measured rooms leave them out, so panes stack rather than draw narrower than their readable widths.
+ * With `el` (the window) the panel's margins count too; `folded`: as they are once the docked sidebar is folded.
  */
-export function paneGutters(el?: Element | null, threads = 1): number {
+export function paneGutters(el?: Element | null, threads = 1, folded = false): number {
   if (typeof document === 'undefined') return 0;
-  const root = el ?? document.querySelector('.pn-inbox');
+  const root = el?.querySelector('.ib-main') ?? el ?? document.querySelector('.ib-main');
   if (!root) return 0;
   const style = getComputedStyle(root);
   const gutter = parseFloat(style.getPropertyValue('--ib-gutter'));
   const gap = parseFloat(style.getPropertyValue('--ib-pane-gap'));
-  return (Number.isFinite(gutter) ? gutter : 0) + (Number.isFinite(gap) ? threads * gap : 0);
+  const margin = el ? parseFloat(style.getPropertyValue('margin-right')) : 0;
+  const beside = !folded && el?.querySelector<HTMLElement>('.ib-sb')?.dataset.state === 'expanded';
+  return (Number.isFinite(gutter) ? gutter : 0) + (Number.isFinite(gap) ? threads * gap : 0) + (Number.isFinite(margin) ? margin * (beside ? 1 : 2) : 0);
 }
 
 /**
@@ -100,8 +103,7 @@ export function useStack(ref: RefObject<HTMLElement | null>, phone: boolean, dep
   threadsRef.current = threads;
   const measure = () => {
     const root = ref.current;
-    const gutters = paneGutters(root, threadsRef.current);
-    const next = phone || !root ? NO_STACK : stackFor(mainWidthOf(root) - gutters, root.getBoundingClientRect().width - gutters, threadsRef.current);
+    const next = phone || !root ? NO_STACK : stackFor(mainWidthOf(root) - paneGutters(root, threadsRef.current), root.getBoundingClientRect().width - paneGutters(root, threadsRef.current, true), threadsRef.current);
     setStack((current) => (same(current, next) ? current : next));
   };
   // The caller's deps are what change the sidebar's target in the same commit.

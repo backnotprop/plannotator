@@ -219,7 +219,7 @@ test.skipIf(!hasDom)('the message\'s 👍 draws the pill, with no toast; the row
   expect(pill.getAttribute('data-ack-pill')).toBe('pending');
   expect(pill.textContent).toContain('goes to Claude Code in a few seconds');
   // No toast after a reaction (approval "inbox-reaction-tray"): the pill under the message is the confirmation.
-  expect(el.querySelector('.ib-toast')).toBeNull();
+  expect(el.querySelector('[data-inbox-toast]')).toBeNull();
   expect((await serverRow(thread)).section).toBe('quiet');
 
   // Leave the thread: the row settles read, with no words for the 👍 (the owner, 2026-12-16).

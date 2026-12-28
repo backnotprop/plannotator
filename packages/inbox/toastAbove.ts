@@ -2,7 +2,7 @@ import { useCallback, useEffect, useRef } from 'react';
 
 /**
  * A phone's pick sheet (the Pull requests board's, the list's picks) is fixed to the bottom and grows with the report, so the window's toast (Close's Undo) would
- * cover its buttons: it marks the Inbox's root (`data-prs-sheet`, its height in `--ib-prs-sheet-h`) and prs.css lifts
+ * cover its buttons: it marks the Inbox's root (`data-prs-sheet`, its height in `--ib-prs-sheet-h`) and toast.css lifts
  * the toast above it (a mark, not a `:has()` on the root: tests/inbox-page-marks.test.ts).
  */
 export function useToastAbove(): (sheet: HTMLDivElement | null) => void {

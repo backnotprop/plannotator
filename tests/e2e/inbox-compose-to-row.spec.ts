@@ -1,7 +1,7 @@
 /**
  * Compose's To stays one clean line (the owner, 2026-10-30: "Creating a new
  * thread needs to be a bit more responsive"). His phone showed
- * "To · Claude Code · main · workspaces/worktr" wrapped onto two lines and cut
+ * "To · Claude Code · main · workspaces/worktr" (the parent stood last then) wrapped onto two lines and cut
  * mid-glyph: on a phone the session detail was a two-line clamp.
  *
  * A phone has no To line now (approval "inbox-phone-composer-picker"): To is a
@@ -107,7 +107,7 @@ test.beforeAll(async () => {
   world = { root, dataDir, url: started.stdout.trim(), agent, polls: [] };
 
   // Two checkouts named `main` and two of one long `feature/…` branch: the Inbox names each with the parents
-  // that tell it apart ("main · workspaces/worktrees", "northwind-… · northwind/worktrees/feature").
+  // that tell it apart ("workspaces/worktrees/main", "northwind/worktrees/feature/northwind-…").
   const main = scratchProject(join(root, 'workspaces/worktrees'), 'main');
   const otherMain = scratchProject(join(root, 'src/plannotator/worktrees'), 'main');
   const long = scratchProject(join(root, 'workspaces/projects/northwind/worktrees/feature'), BRANCH);
@@ -199,7 +199,7 @@ function measure(dialog: Locator): Promise<RowMeasure> {
       return y;
     };
     // The detail's own ellipsis boxes: each cut part (leaf, parents) is nowrap and ellipsis.
-    const parts = [detail, ...detail.querySelectorAll<HTMLElement>('[data-cut]')];
+    const parts = [detail, ...detail.querySelectorAll<HTMLElement>('[data-cut], [data-cuts-first]')];
     const cut = parts.some((part) => part.scrollWidth > part.clientWidth + 0.5);
     return {
       rowHeight: rect(row).height,
@@ -403,7 +403,7 @@ test('a desktop window: the To row is one line at 1440 and 810 px, and the whole
       // The 680 px dialog cuts this one too: the whole name and its folder are a tooltip.
       expect(m.detailCut).toBe(true);
       await dialog.locator('.ib-cp-tod').hover();
-      await expect(page.locator('[data-pn-tooltip]')).toContainText(`${BRANCH} · ledger-service/worktrees/feature`);
+      await expect(page.locator('[data-pn-tooltip]')).toContainText(`ledger-service/worktrees/feature/${BRANCH}`);
       await expect(page.locator('[data-pn-tooltip]')).toContainText(`/ledger-service/worktrees/feature/${BRANCH}`);
       await page.mouse.move(0, 0);
       await expect(page.locator('[data-pn-tooltip]')).toHaveCount(0);

@@ -112,7 +112,7 @@ describe("POST /api/inbox/projects/:id/name", () => {
     await send(w.client, { project_path: w.initech, subject: "Other main", body: "Another repo named main.", agent_session: "ses_ini" });
     expect(fromFeat.project.id).toBe(fromMain.project.id);
     // Two repositories checked out as `main`: before the rename each names its parent.
-    expect(w.server.store.project(fromMain.project.id)?.name).toBe("main · acme");
+    expect(w.server.store.project(fromMain.project.id)?.name).toBe("acme/main");
 
     const renamed = await post(w.server, `/api/inbox/projects/${fromMain.project.id}/name`, { name: "  acme  " });
     expect(renamed.status).toBe(200);

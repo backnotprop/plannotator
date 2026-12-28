@@ -413,6 +413,11 @@ function findMade(fence: Fence): string | undefined {
 /** The fence whose colours an element last showed. */
 const coloured = new WeakMap<HTMLElement, Fence>();
 
+/** Text already there is not written again: as a thread opens, Safari takes that for the fence going away and loses the place the thread opened at. */
+function writeText(el: HTMLElement, code: string): void {
+  if (el.childNodes.length !== 1 || el.firstChild!.nodeType !== Node.TEXT_NODE || el.textContent !== code) el.textContent = code;
+}
+
 /**
  * What `el` shows until `fence` is highlighted: its text, in the colours the element already has for the text that
  * did not change (a new theme, an answer still being written).
@@ -421,7 +426,7 @@ function writeInterim(el: HTMLElement, fence: Fence): void {
   const before = coloured.get(el);
   const html = before?.lang === fence.lang ? made.get(madeKey(before)) : undefined;
   if (!before || html === undefined) {
-    el.textContent = fence.code;
+    writeText(el, fence.code);
     return;
   }
   const text = before.code.split('\n');
@@ -708,7 +713,7 @@ export function applyHighlight(
   // #1212: a fence with no language stays plain. Never guess.
   if (!lang) {
     if (pending.has(el)) forgetPending(el);
-    el.textContent = code;
+    writeText(el, code);
     notifyHighlightSwap(el);
     return;
   }
@@ -741,7 +746,7 @@ export function applyHighlight(
     return;
   }
 
-  el.textContent = code;
+  writeText(el, code);
   notifyHighlightSwap(el);
   void ensureHighlight(grammar, theme).then((ok) => {
     if (!ok || renderSeq.get(el) !== seq || !el.isConnected) return;

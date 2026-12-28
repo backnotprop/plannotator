@@ -93,7 +93,7 @@ describe("a cloud agent uses the whole Inbox", () => {
     const [a, b] = [placeOf(own.result!.structuredContent!.thread_id), placeOf(other.result!.structuredContent!.thread_id)];
     expect(a.id).not.toBe(b.id);
     expect(a.name).not.toBe(b.name);
-    expect([a.name, b.name].every((name) => name.startsWith("Nightly fixer"))).toBe(true);
+    expect([a.name, b.name].every((name) => name.endsWith("/Nightly fixer"))).toBe(true);
     const again = (await w.door(first.pairing.token, "send_message", { subject: "Again", body: "Second run." })).result!.structuredContent!.thread_id as string;
     expect((await rows(w)).find((row) => row.thread_id === again)!.project.id).toBe(a.id);
   });

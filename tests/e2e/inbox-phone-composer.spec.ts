@@ -298,7 +298,7 @@ for (const engine of ENGINES) {
       }, [x, y]);
     }
 
-    test('reply, one agent: no recipient control; paperclip, Skills, the mic and a round Send, 44 px to press; the card floats 8 px from the edges and the keyboard', async () => {
+    test('reply, one agent: no recipient control; paperclip, Skills, the mic and Send, 44 px to press; the card floats 8 px from the edges and the keyboard', async () => {
       const page = await phone();
       await openBox(page, world.oneThread);
       const box = pane(page).locator('.ib-rbox');
@@ -326,7 +326,7 @@ for (const engine of ENGINES) {
       expect(row.centres, 'the row reads paperclip, Skills, mic, Send from the left').toEqual([...row.centres].sort((a, b) => a - b));
       expect(Math.abs(row.send.width - 36), 'Send is 36 px wide').toBeLessThanOrEqual(1);
       expect(Math.abs(row.send.height - 36), 'Send is 36 px tall').toBeLessThanOrEqual(1);
-      expect(row.send.radius, 'Send is round').toBeGreaterThanOrEqual(row.send.width / 2);
+      expect(row.send.radius, 'Send has the look\'s 8 px corners').toBe(8);
       expect(row.boxRight - row.send.right, 'Send is at the card\'s right end').toBeLessThanOrEqual(12);
       await expect(box.getByRole('button', { name: 'Send', exact: true }), 'Send lost its name').toHaveAttribute('data-reply-send', '');
       await floats(box, 'the window\'s bottom');

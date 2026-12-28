@@ -216,7 +216,7 @@ test.skipIf(!hasDom)('Mark read on a thread with questions asks first: Cancel wr
   expect(warning()).toBeNull();
   expect(readPosts(ids.stopped).length).toBe(1);
   expect((await questionStates(ids.stopped)).every((s) => s === 'closed')).toBe(true);
-  expect(document.querySelector('[data-inbox-toast] .ib-tlead')?.textContent).toBe('Marked read');
+  expect(document.querySelector('[data-inbox-toast] [data-toast-lead]')?.textContent).toBe('Marked read');
   // Not ticked: the warning stays on.
   expect(await warningOnServer()).toBe(true);
 });

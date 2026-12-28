@@ -417,3 +417,4 @@ try {
 } finally {
   await page.close();
 }
+process.exit(0);

@@ -23,7 +23,7 @@ import { useCommentFiles } from '../commentFiles';
 import { fileDraftKey, keepRowWords, readRowWords, useRowDraft } from '../fileCommentDrafts';
 import { heldRowStart, useHeldRow, type RowSave } from '../heldRowComment';
 import { filesSent } from '../heldComments';
-import { markImageComposer } from '../pageMarks';
+import { toastFloor } from '../toastFloor';
 import { FilmCards } from './FilmCards';
 import { captureVideoFrame, frameAt, frameOf, type Frame, useStuckFilm } from './filmFrame';
 import { RecordingStage } from './RecordingStage';
@@ -657,7 +657,7 @@ export const VideoAttachmentView = forwardRef<VideoAttachmentViewHandle, {
   ) : (
     !readOnly &&
     (!phone || composing) && (
-      <div ref={markImageComposer} className="ib-imgcompose ib-vidcompose" data-video-composer="" data-image-composer="">
+      <div ref={toastFloor} className="ib-imgcompose ib-vidcompose" data-video-composer="" data-image-composer="">
         {commentCard}
       </div>
     )

@@ -5,6 +5,8 @@
  * (window-writes.test.ts) are read from here.
  */
 
+import { homedir } from "node:os";
+import { namesProject } from "@plannotator/core/inbox-project-labels";
 import type { InboxTidyCombine } from "@plannotator/core/inbox-types";
 
 /** A project combined into another, as the list carries it. */
@@ -246,6 +248,12 @@ export function localTime(iso: string | null | undefined): string {
 
 /** A word for a shell line: as is when it is plain, else in single quotes. */
 export const shellWord = (word: string) => (/^[A-Za-z0-9_.,/:=+-]+$/.test(word) ? word : `'${word.replace(/'/g, `'\\''`)}'`);
+
+/** A project's name as typed: a shell opens "~/api" into the home folder's path before the command sees it. */
+export function typedProject(word: string): string {
+  const home = homedir();
+  return word.startsWith(`${home}/`) ? `~${word.slice(home.length)}` : word;
+}
 
 /** The command for a project, by id, on its computer. */
 const line = (ctx: Ctx, words: string, { computer }: Ref) => `${ctx.self} inbox projects ${words}${computer.self || !computer.id ? "" : ` --computer ${computer.id}`}`;
@@ -507,7 +515,8 @@ export const ALIASES: Readonly<Record<string, string>> = { undo: "separate" };
  * A project by its id, or by the name the window shows (a combined one's too, and `<name> on <computer>` for a linked
  * computer's), else by its folder's name. A name that fits two is refused with each as it can be typed.
  */
-function findProject(listed: readonly Ref[], ref: string, silent: readonly Computer[], self: string): Ref {
+function findProject(listed: readonly Ref[], given: string, silent: readonly Computer[], self: string): Ref {
+  const ref = typedProject(given);
   const entries: Ref[] = listed.flatMap(({ folder, computer }) => [{ folder, computer }, ...(folder.combined ?? []).map((member) => memberRef(member, folder, computer))]);
   const byId = entries.find(({ folder }) => folder.id === ref);
   if (byId) return byId;
@@ -519,6 +528,8 @@ function findProject(listed: readonly Ref[], ref: string, silent: readonly Compu
     (entry: Ref) => names(entry).includes(ref),
     (entry: Ref) => names(entry).some((name) => name.toLowerCase() === lower),
     (entry: Ref) => folderName(entry).toLowerCase() === lower,
+    // As a name read until 2026-12-27, which an agent may have written down: "api · work" for "work/api".
+    (entry: Ref) => [ref, ref.replace(` on ${entry.computer.name}`, "")].some((said) => namesProject(said, entry.folder.name)),
   ];
   for (const fits of tiers) {
     const found = entries.filter(fits);
