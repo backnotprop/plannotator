@@ -134,7 +134,8 @@ test('1440 beside an open thread: the tiles before the project, one line for a l
     expectLead(await measure(page, 'ib-nrow', crowd), await measure(page, 'ib-nrow', lone), '1440');
     const row = page.locator(`.ib-nrow[data-thread-id="${crowd}"]`);
     await row.locator('.ib-atiles').hover();
-    await expect(tooltip(page)).toHaveText(EVERY_AGENT);
+    // Cursor owns the thread that waits, so the agents' list has it, named by its first thread as in the sidebar.
+    await expect(tooltip(page).locator('.ib-agtip-h')).toHaveText(['Claude Code', 'Codex', 'OpenCode', 'Pi', 'Settlement cutoverCursor']);
     await page.mouse.move(5, 5);
     await expect(tooltip(page)).toHaveCount(0);
     await row.locator('.ib-l1 .ib-p').hover();

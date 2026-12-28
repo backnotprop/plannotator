@@ -122,8 +122,8 @@ export function drawMessageHead(d: MessageHeadData) {
               {!one && (
                 <button type="button" className="ib-fl-hit" data-fold-head="" aria-expanded={true} aria-label={`${d.nameSaid}, ${time}${isNew ? ', new' : ''}. Fold this message`} onClick={toggle} />
               )}
-              {/* The icon takes the pointer for its agent's tooltip alone: a press on it folds, as anywhere on the row. */}
-              <span className="ib-a11y-skip" onClick={one ? undefined : toggle}>
+              {/* The icon takes a mouse for its agent's tooltip alone: a press on it folds (thread/MessageReactHost.tsx). */}
+              <span className="ib-a11y-skip">
                 <HeadMark message={message} bare={d.bare} />
               </span>
               <Tip content={authorLabel || named ? d.nameTip : one ? name : null} cut={!authorLabel && !named}>
