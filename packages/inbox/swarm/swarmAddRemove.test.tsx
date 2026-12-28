@@ -75,7 +75,7 @@ let host: HTMLElement | null = null;
 let savedFetch: typeof fetch;
 let posts: { path: string; body: Record<string, unknown> }[] = [];
 let served: InboxThreadSwarm = SWARM;
-let toasts: { lead: string; onUndo?: () => void }[] = [];
+let toasts: { lead: string; name?: string; onUndo?: () => void }[] = [];
 let thread: InboxThread;
 
 beforeEach(() => {
@@ -135,7 +135,7 @@ function draw() {
             thread = { ...thread, swarm: served };
             draw();
           }}
-          onToast={(toast) => toasts.push(toast as { lead: string; onUndo?: () => void })}
+          onToast={(toast) => toasts.push(toast as { lead: string; name?: string; onUndo?: () => void })}
           onClose={() => {}}
           file={null}
           onOpenFile={() => {}}
@@ -234,7 +234,7 @@ test.skipIf(!hasDom)('Remove on a member posts main\'s remove-agent for it, toas
   served = { ...served, members: served.members.filter((m) => m.session !== 'ses_codex') };
   await press(remove);
   expect(posts.find((p) => p.path.includes(`/threads/${ROOT_ID}/remove-agent`))?.body).toMatchObject({ session: 'ses_codex' });
-  expect(toasts.map((t) => t.lead)).toEqual(['Removed Codex']);
+  expect(toasts.map((t) => [t.lead, t.name])).toEqual([['Removed', 'Codex']]);
   expect(typeof toasts[0]!.onUndo).toBe('function');
   expect(members()).toEqual([['ses_claude', 'working']]);
 });

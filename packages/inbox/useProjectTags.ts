@@ -23,7 +23,6 @@ interface Inputs {
   tagsOfRow: RowTags;
   showError: (cause: unknown) => void;
   showToast: (toast: Omit<InboxToastModel, 'id'>) => void;
-  dismissToast: () => void;
   refreshList: (adopt: boolean) => Promise<unknown>;
 }
 
@@ -32,7 +31,7 @@ function farOf(project: ProjectFolder | undefined, self: string | null): string 
   return project?.machine && project.machine !== self ? project.machine : null;
 }
 
-export function useProjectTags({ projects, machines, tagsOfRow, showError, showToast, dismissToast, refreshList }: Inputs) {
+export function useProjectTags({ projects, machines, tagsOfRow, showError, showToast, refreshList }: Inputs) {
   const [patches, setPatches] = useState<ProjectTagMap>(() => new Map());
   const [writes] = useState(tagWrites);
   const map = useMemo(() => projectTagMap(projects, patches), [projects, patches]);
@@ -62,19 +61,16 @@ export function useProjectTags({ projects, machines, tagsOfRow, showError, showT
     } catch (cause) {
       unpatch();
       showError(cause);
-      return;
+      return false;
     }
     because('own-act'); await refreshList(false).finally(unpatch);
-    if (!undo) {
-      dismissToast();
-      return;
-    }
+    if (!undo) return;
     showToast({
       icon: 'check',
       lead: on ? 'Tagged' : 'Removed',
-      detail: on ? tag.name : `from ${tag.name}`,
+      name: on ? tag.name : `from ${tag.name}`,
       speech: on ? `Tagged ${tag.name}.` : `Removed from ${tag.name}.`,
-      onUndo: () => void setRef.current(projectId, tag, !on, false),
+      onUndo: () => setRef.current(projectId, tag, !on, false),
     });
   };
   const setRef = useRef(set);

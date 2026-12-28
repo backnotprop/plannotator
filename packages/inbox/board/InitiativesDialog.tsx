@@ -1,10 +1,10 @@
-import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react';
+import { useEffect, useRef, useState, type ReactNode } from 'react';
 import { INBOX_INITIATIVE_NAME_MAX, type InboxInitiative } from '@plannotator/core/inbox-types';
 import { inboxApi } from '../api';
 import { INITIATIVE_SAVE_FAILED, initiativeRefusal, restoreInitiatives, type InitiativesRestored } from './initiativeUndo';
 import { Icon } from '../icons';
 import { Tip } from '../components/Tip';
-import { InboxToast, type InboxToastModel } from '../components/Toast';
+import type { InboxToastModel } from '../components/Toast';
 import { Modal } from '../components/Updates';
 import type { TagChanged, TagsAcross } from '../tagsAcross';
 import { initiativeDeletedToast } from './model';
@@ -19,20 +19,16 @@ import { initiativeDeletedToast } from './model';
  * across the linked machines, and a rename, delete or Undo reaches each machine
  * that holds it as the sidebar's does (tagsAcross.ts); a new tag is this Inbox's.
  *
- * The window's toast is under a modal dialog (showModal: the page behind is
- * inert), so while this is open the same toast draws inside it; closed with
- * the Undo still up, `onCloseWithUndo` hands it to the window's.
+ * The Undo is the window's toast, which shows over this dialog too and stays
+ * when it closes.
  */
-/** As long as the window's toast stays up (MARK_READ_UNDO_MS). */
-const DELETED_TOAST_MS = 7_000;
-
 export function InitiativesDialog({
   initiatives,
   start,
   phone,
   onClose,
   onChanged,
-  onCloseWithUndo,
+  onToast,
   fallbackFocus,
   across = null,
 }: {
@@ -43,8 +39,7 @@ export function InitiativesDialog({
   onClose: () => void;
   /** An initiative was made, renamed or deleted: read the cards again. `made` names a new one. */
   onChanged: (made?: InboxInitiative) => void;
-  /** Closed while the Undo was up: the window's toast takes it over, for these (deleted a moment ago). */
-  onCloseWithUndo?: (deleted: readonly InboxInitiative[]) => void;
+  onToast?: (toast: Omit<InboxToastModel, 'id'> | null) => void;
   /** Where focus goes on close when what opened it is gone (the menu item): the filter button. */
   fallbackFocus?: () => HTMLElement | null;
 }) {
@@ -53,8 +48,8 @@ export function InitiativesDialog({
   const [busy, setBusy] = useState(false);
   // Deleted while the toast is up: their rows are gone at once, before the Board reads the cards again, and Undo brings them all back.
   const [deleted, setDeleted] = useState<readonly InboxInitiative[]>([]);
-  const [toastId, setToastId] = useState(0);
-  const toastTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const deletedNow = useRef(deleted);
+  const open = useRef(true);
   // Where focus goes once the next render is drawn: a row's Delete, or the name field.
   const [focusTo, setFocusTo] = useState<{ kind: 'row'; id: string } | { kind: 'new' } | null>(null);
   const newField = useRef<HTMLInputElement>(null);
@@ -67,25 +62,22 @@ export function InitiativesDialog({
     at.focus();
     setFocusTo(null);
   }, [focusTo, initiatives]);
-  const clearToast = useCallback(() => {
-    if (toastTimer.current) clearTimeout(toastTimer.current);
-    toastTimer.current = null;
-    setDeleted([]);
+  useEffect(() => {
+    open.current = true;
+    return () => void (open.current = false);
   }, []);
-  useEffect(() => () => {
-    if (toastTimer.current) clearTimeout(toastTimer.current);
-  }, []);
-  const armToast = () => {
-    if (toastTimer.current) clearTimeout(toastTimer.current);
-    toastTimer.current = setTimeout(() => {
-      toastTimer.current = null;
-      setDeleted([]);
-    }, DELETED_TOAST_MS);
+  const setGone = (next: readonly InboxInitiative[]) => {
+    deletedNow.current = next;
+    setDeleted(next);
   };
-  const holdToast = (held: boolean) => {
-    if (!held) return armToast();
-    if (toastTimer.current) clearTimeout(toastTimer.current);
-    toastTimer.current = null;
+  /** One toast for all deleted while it is up, so its Undo brings them all back. */
+  const offer = (gone: readonly InboxInitiative[], why?: string) => {
+    setGone(gone);
+    onToast?.({
+      ...(why ? { icon: 'warn' as const, lead: why, wrap: true } : { icon: 'check' as const, ...initiativeDeletedToast(gone) }),
+      onUndo: () => undo(gone),
+      onGone: () => deletedNow.current === gone && setGone([]),
+    });
   };
   const visible = initiatives.filter((i) => !deleted.some((gone) => gone.id === i.id));
   const remove = async (i: InboxInitiative) => {
@@ -100,48 +92,26 @@ export function InitiativesDialog({
     const at = visible.findIndex((other) => other.id === i.id);
     const next = visible[at + 1] ?? visible[at - 1];
     setFocusTo(next ? { kind: 'row', id: next.id } : { kind: 'new' });
-    setDeleted((now) => [...now, i]);
-    setToastId((id) => id + 1);
-    armToast();
+    offer([...deletedNow.current, i]);
     onChanged();
   };
-  // A restore under way: the second click of a double click waits on it, and Done hands over only what it leaves out.
-  const undoing = useRef<{ back: readonly InboxInitiative[]; run: Promise<InitiativesRestored> } | null>(null);
-  const undo = async () => {
-    if (undoing.current) return;
-    const back = deleted;
-    const run: Promise<InitiativesRestored & Partial<TagChanged>> = across ? across.restore(back) : restoreInitiatives(back);
-    undoing.current = { back, run };
+  const undo = async (back: readonly InboxInitiative[]) => {
     setBusy(true);
     setError(null);
-    const { restored, left, line, refused } = await run;
-    undoing.current = null;
+    const { restored, left, line, refused }: InitiativesRestored & Partial<TagChanged> = await (across ? across.restore(back) : restoreInitiatives(back));
     setBusy(false);
-    setError(line ?? (refused ? (initiativeRefusal(refused) ?? INITIATIVE_SAVE_FAILED) : null));
+    const why = line ?? (refused ? (initiativeRefusal(refused) ?? INITIATIVE_SAVE_FAILED) : null);
+    setError(why);
     // What came back shows on the next read; a refusal's read shows who took the name.
     onChanged();
-    // By id, so one deleted meanwhile keeps its Undo. A failed save keeps it too, to try again.
-    const settled = new Set(back.filter((i) => !left.some((still) => still.id === i.id)).map((i) => i.id));
-    setDeleted((now) => now.filter((i) => !settled.has(i.id)));
-    if (left.length > 0) {
-      armToast();
-      return;
-    }
+    // Deleted meanwhile, or not brought back by a failed save: the Undo is offered again for those.
+    const still = [...left, ...deletedNow.current.filter((i) => !back.some((b) => b.id === i.id))];
+    if (still.length > 0) return offer(still, open.current ? undefined : (why ?? undefined));
+    setGone([]);
+    if (!open.current) return void (why && onToast?.({ icon: 'warn', lead: why, wrap: true }));
     // Undo's button is gone: focus never drops to the page.
     const last = restored.at(-1);
     setFocusTo(last ? { kind: 'row', id: last.id } : { kind: 'new' });
-  };
-  const close = () => {
-    const running = undoing.current;
-    if (running) {
-      const others = deleted.filter((i) => !running.back.includes(i));
-      void running.run.then(({ left }) => {
-        if (left.length + others.length > 0) onCloseWithUndo?.([...left, ...others]);
-      });
-    } else if (deleted.length > 0) {
-      onCloseWithUndo?.(deleted);
-    }
-    onClose();
   };
   // The dialog first focuses its primary button: New tag… lands in the name field instead.
   useEffect(() => {
@@ -203,14 +173,12 @@ export function InitiativesDialog({
       </ul>
     );
   }
-  const words = deleted.length > 0 ? initiativeDeletedToast(deleted) : null;
-  const toast: InboxToastModel | null = words ? { id: toastId, icon: 'check', lead: words.lead, detail: words.detail, onUndo: () => void undo(), noKey: true } : null;
   return (
-    <Modal label="Tags" testId="initiatives" onClose={close} ownKeys fallbackFocus={fallbackFocus} className={`ib-inid${phone ? ' ib-inid-phone' : ''}`}>
+    <Modal label="Tags" testId="initiatives" onClose={onClose} ownKeys fallbackFocus={fallbackFocus} className={`ib-inid${phone ? ' ib-inid-phone' : ''}`}>
       <div className="ib-dlg-in" ref={inner}>
         <div className="ib-dlg-head">
           <h2>Tags</h2>
-          <button type="button" className="ib-ncd-x" aria-label="Close" onClick={close}>
+          <button type="button" className="ib-ncd-x" aria-label="Close" onClick={onClose}>
             <Icon name="x" size={16} />
           </button>
         </div>
@@ -246,15 +214,10 @@ export function InitiativesDialog({
           </p>
         )}
         <div className="ib-acts-row">
-          <button type="button" className="ib-btn ib-pri" onClick={close} data-initiatives-done="">
+          <button type="button" className="ib-btn ib-pri" onClick={onClose} data-initiatives-done="">
             Done
           </button>
         </div>
-        {/* It never takes focus, as the window's; inside the dialog, so its Undo can be pressed and this live region heard. */}
-        <div className="ib-sr" aria-live="polite" data-initiative-live="">
-          {words ? `${words.lead} ${words.detail}. Undo is available.` : ''}
-        </div>
-        {toast && <InboxToast toast={toast} phone={phone} onDismiss={clearToast} onHold={holdToast} />}
       </div>
     </Modal>
   );

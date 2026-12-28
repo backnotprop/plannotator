@@ -569,7 +569,6 @@ function HostHarness({ tags, colours }: { tags: readonly ListTag[]; colours: Inb
     rowOf: () => undefined,
     showError: () => {},
     showToast: () => {},
-    dismissToast: () => {},
     refreshList: async () => {},
     openTag: () => {},
     tagGone: () => {},

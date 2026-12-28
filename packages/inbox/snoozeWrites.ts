@@ -10,7 +10,6 @@ interface SnoozeHost {
   threadRow: () => InboxListRow | null;
   showError: (cause: unknown) => void;
   showToast: (toast: Omit<InboxToastModel, 'id'>) => void;
-  dismissToast: () => void;
   afterWrite: (written?: readonly string[]) => Promise<unknown>;
   say: (text: string) => void;
   armSlide: () => void;
@@ -23,7 +22,7 @@ interface SnoozeHost {
   snoozedThisLoad: { current: boolean };
 }
 
-export function snoozeWrites({ rowOf, threadRow, showError, showToast, dismissToast, afterWrite, say, armSlide, setShown, shownRef, routeRef, latestRef, listCovered, snoozeMoved, snoozedThisLoad }: SnoozeHost) {
+export function snoozeWrites({ rowOf, threadRow, showError, showToast, afterWrite, say, armSlide, setShown, shownRef, routeRef, latestRef, listCovered, snoozeMoved, snoozedThisLoad }: SnoozeHost) {
   const restoreSnooze = async (threadId: string, snooze: InboxRowSnooze | null | undefined) => {
     if (!snooze || !inboxSnoozeRunning(snooze.until)) return;
     try {
@@ -58,7 +57,7 @@ export function snoozeWrites({ rowOf, threadRow, showError, showToast, dismissTo
       lead: 'Snoozed',
       detail: when,
       speech: `Snoozed “${row.subject ?? '(no subject)'}” until ${when}.`,
-      onUndo: () => void putSnooze(threadId, earlier, drawnBefore),
+      onUndo: () => putSnooze(threadId, earlier, drawnBefore),
     });
   };
   const moveSnoozedRow = (threadId: string): InboxListSection[] | null => {
@@ -76,11 +75,10 @@ export function snoozeWrites({ rowOf, threadRow, showError, showToast, dismissTo
       await inboxApi.snooze(threadId, earlier && inboxSnoozeRunning(earlier.until) ? earlier.until : null, { at: earlier?.at });
     } catch (cause) {
       showError(cause);
-      return;
+      return false;
     }
     await afterWrite();
     putSnoozedRowBack(threadId, drawnBefore);
-    dismissToast();
     say(earlier ? 'Snooze moved back.' : 'Unsnoozed.');
   };
   const putSnoozedRowBack = (threadId: string, drawnBefore: InboxListSection[] | null) => {
@@ -116,14 +114,12 @@ export function snoozeWrites({ rowOf, threadRow, showError, showToast, dismissTo
       lead: 'Unsnoozed',
       speech: `Unsnoozed “${row.subject ?? '(no subject)'}”.`,
       onUndo: earlier
-        ? () => {
-            dismissToast();
-            void restoreSnooze(threadId, earlier).then(() => {
+        ? () =>
+            restoreSnooze(threadId, earlier).then(() => {
               if (!drawnBefore && !cameBack) return;
               const moved = moveSnoozedRow(threadId);
               if (moved) snoozeMoved.current.set(threadId, moved);
-            });
-          }
+            })
         : undefined,
     });
   };

@@ -297,7 +297,7 @@ test('Done goes into the reply draft: struck, its note, "in your draft", no toas
   await expect(card).toHaveAttribute('data-action-state', 'pending');
   await expect(card.locator('[data-action-draft-line]')).toHaveText(/^Done \d{1,2}:\d{2}\s?[AP]M · in your draft$/);
   await expect(card.locator('[data-action-undo]')).toHaveCount(0);
-  await expect(page.locator('.ib-toast')).toHaveCount(0);
+  await expect(page.locator('[data-inbox-toast]')).toHaveCount(0);
   await expect(pane.locator('[data-foot-status] [data-draft-foot]')).toContainText('1 done');
   await expect(pane.locator('[data-reply-actions="draft"]')).toHaveCount(0); // the box is closed: the foot counts it
   // The note, saved as it is typed.

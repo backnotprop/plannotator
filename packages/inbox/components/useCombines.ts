@@ -143,7 +143,6 @@ export function useCombines(bulk: BulkWrites | undefined, machines: MachinesMode
     async (t: Tracked) => {
       const host = bulkRef.current?.host;
       if (!host) return;
-      host.dismissToast();
       t.undoing ??= new Set();
       const ids = t.record.threads.map((thread) => thread.id);
       try {
@@ -161,7 +160,8 @@ export function useCombines(bulk: BulkWrites | undefined, machines: MachinesMode
         host.showToast(errorToast(cause, 'The threads did not come back.'));
         if (!(cause instanceof InboxHeldError)) {
           t.undoing = undefined;
-          return void host.afterWrite(ids);
+          void host.afterWrite(ids);
+          return false;
         }
       }
       // Still on its way: followed until it lands, after a reload too.
@@ -196,7 +196,7 @@ export function useCombines(bulk: BulkWrites | undefined, machines: MachinesMode
       if (next.state === 'done' && next.thread) {
         const opened = next.thread.id;
         if (t.machine) rememberMachine([opened], t.machine);
-        host.showToast({ icon: 'check', lead: `Combined ${n}`, phoneLead: 'Combined', detail: `into “${next.thread.subject}”`, onUndo: () => void undo(t), action: { label: 'Open', onPress: () => host.openThread(opened) } });
+        host.showToast({ icon: 'check', lead: `Combined ${n} into`, phoneLead: 'Combined into', name: next.thread.subject, onUndo: () => undo(t), action: { label: 'Open', onPress: () => host.openThread(opened) } });
         void host.afterWrite(next.threads.map((thread) => thread.id));
       } else if (next.state === 'failed') {
         host.showToast({ icon: 'warn', lead: `${t.label ?? next.name} did not combine the ${n}`, detail: FAILED[next.reason ?? 'timeout'], wrap: true });
@@ -260,14 +260,13 @@ export function useCombines(bulk: BulkWrites | undefined, machines: MachinesMode
     watch(watchOf(t));
     setFollowing(true);
     sync();
-    host?.showToast({ icon: 'clock', lead: `Asked ${label ?? record.name} to combine ${plural(record.threads.length, 'thread')}`, phoneLead: 'Combining', onUndo: () => void stop(record.id) });
+    host?.showToast({ icon: 'clock', lead: `Asked ${label ?? record.name} to combine ${plural(record.threads.length, 'thread')}`, phoneLead: 'Combining', onUndo: () => stop(record.id) });
   };
   /** Stop one still waiting (its toast's Undo, or a row's Stop combining). */
   const stop = async (id: string) => {
     const t = tracked.current.get(id);
     const host = bulkRef.current?.host;
     if (!t || !host) return;
-    host.dismissToast();
     try {
       const { combine } = await combineApi.change(id, 'cancel', t.machine);
       settle(t, combine);
@@ -275,6 +274,7 @@ export function useCombines(bulk: BulkWrites | undefined, machines: MachinesMode
       host.say('Combine stopped.');
     } catch (cause) {
       host.showToast(errorToast(cause, 'The Combine did not stop.'));
+      return false;
     }
   };
   return { waiting, begin, stop };
