@@ -1084,9 +1084,11 @@ export function createInboxCodexWake(options: {
           again = true;
           return;
         }
+        // Read once: the answer may be looked up anew while these go out one by one.
+        const resume = cliAnswer?.resume;
         for (const [session, items] of shared) {
           if (stopping.signal.aborted) return;
-          await queueAll(found?.path ?? null, items, session, cliAnswer?.resume);
+          await queueAll(found?.path ?? null, items, session, resume);
         }
       }
     }
