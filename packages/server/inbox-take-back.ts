@@ -3,7 +3,8 @@ import { withoutInboxActionsSection } from "@plannotator/core/inbox-actions";
 import { splitInboxReplyBody } from "@plannotator/core/inbox-questions";
 import { withoutInboxReplyQuoteLead } from "@plannotator/core/inbox-reply-quote";
 import { inboxThreadMentionsTakenBack } from "@plannotator/core/inbox-thread-mention";
-import { inboxId, type InboxDraft, type InboxMessage, type InboxReplyDraft, type InboxUpload } from "@plannotator/core/inbox-types";
+import { INBOX_CLOUD_HOSTS } from "@plannotator/core/inbox-cloud";
+import { INBOX_START_IN_CLAUDE_CLOUD, inboxId, type InboxDraft, type InboxMessage, type InboxReplyDraft, type InboxUpload } from "@plannotator/core/inbox-types";
 import { withoutInboxSkillsBlock } from "@plannotator/core/skill-reference-block";
 import { saveInboxDraft } from "@plannotator/shared/inbox/drafts";
 import type { InboxStore } from "@plannotator/shared/inbox/store";
@@ -104,12 +105,15 @@ export function createInboxTakeBack(options: {
     const project = store.project(message.project_id);
     const taken = inboxThreadMentionsTakenBack(rootWordsOf(message)).body;
     const where = project ? { id: project.id, root: project.root, name: project.name } : null;
+    // A Claude cloud start names its pairing, which is no session to write to: the draft starts there again.
+    const cloud = message.to?.host === INBOX_CLOUD_HOSTS["claude-environment"] && message.cloud_wake?.starts ? { start_in: INBOX_START_IN_CLAUDE_CLOUD, pairing: message.to.session } : null;
     const draft = saveInboxDraft(
       store.dir,
       inboxId("drf"),
       {
         body: joined(taken, kept),
-        to: message.to ? { host: message.to.host, session: message.to.session, project_root: where?.root ?? null, project_name: where?.name ?? null, started_at: null } : null,
+        ...cloud,
+        to: message.to && !cloud ? { host: message.to.host, session: message.to.session, project_root: where?.root ?? null, project_name: where?.name ?? null, started_at: null } : null,
         project: where,
         files: filesOf(taken, uploads, kept),
         ...(message.thread_name ? { thread_name: message.thread_name } : {}),
