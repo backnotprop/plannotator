@@ -257,6 +257,20 @@ describe.skipIf(!hasDom)('the funnel', () => {
     expect(getComputedStyle(funnel()).color).toBe('rgb(9, 9, 9)');
   });
 
+  test('a custom range set: Clear in its panel takes the range off', async () => {
+    stored.set(LIST_FILTER_COOKIE, JSON.stringify({ projects: [], updated: { from: '2026-11-04', to: '2026-11-05' }, agents: [] }));
+    const el = render();
+    expect(rowIds(el)).toEqual(['w-billing', 'w-web', 'n-web']);
+    await press(funnel());
+    await click($('[data-list-filter-updated="range"]')!);
+    await act(async () => void (await new Promise((resolve) => requestAnimationFrame(() => resolve(null)))));
+    await settle();
+    await click($('[data-list-filter-range-clear]')!);
+    expect(rowIds(el)).toEqual(['w-billing', 'w-web', 'n-web', 'n-docs-old']);
+    expect(badge()).toBeNull();
+    expect($('[data-list-filter-range]')).toBeNull();
+  });
+
   test('nothing matches: "No threads match" in the body, not the header; its Clear filters brings the rows back and focus to the funnel', async () => {
     const el = render();
     await press(funnel());

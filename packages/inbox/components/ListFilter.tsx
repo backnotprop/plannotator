@@ -20,7 +20,7 @@
  *   sidebar already narrows by project (each project, several; only on the Inbox page and with two projects or
  *   more). Each row shows how many threads it would leave and a tick when picked, then "Clear filters". It stays open while picking. A phone draws it as the bottom
  *   sheet titled "Filter".
- * - Custom range… opens a small panel by the funnel: From, To, Apply.
+ * - Custom range… opens a small panel by the funnel: From, To, Apply; with a range set, Clear takes it off.
  * - Long lists: an Agent, Tag or Project section of more than 8 rows gets its own find field under its heading and a
  *   list of about seven rows that scrolls inside the menu, its picks above that scroll (ListFilterSections.tsx, the
  *   rule listFilterSearch.ts). Typing narrows that section only. Nothing sits at the menu's top; a short section, and
@@ -429,7 +429,7 @@ export const ListFilterButton = memo(function ListFilterButton({ source, phone }
       </Tip>
       {!phone && <ViewPeekMenu source={source} anchor={trigger} portal={portal} peek={peek} unseen={unseen} onMore={() => setOpen(true)} />}
       <FilterMenu handle={handle} open={open} onOpenChange={setOpen} phone={phone} portal={portal} longIds={longIds} sections={sections} onClear={clear} finalFocus={finalFocus} />
-      <RangePanel key={rangeOpen ? 'open' : 'shut'} open={rangeOpen} onOpenChange={setRangeOpen} anchor={trigger} portal={portal} phone={phone} start={custom} onApply={(range) => set({ updated: range })} />
+      <RangePanel key={rangeOpen ? 'open' : 'shut'} open={rangeOpen} onOpenChange={setRangeOpen} anchor={trigger} portal={portal} phone={phone} start={custom} onApply={(range) => set({ updated: range })} onClear={() => set({ updated: null })} />
     </>
   );
 }, (a, b) => a.phone === b.phone && sameSource(a.source, b.source));
@@ -523,6 +523,7 @@ function RangePanel({
   phone,
   start,
   onApply,
+  onClear,
 }: {
   open: boolean;
   onOpenChange: (open: boolean) => void;
@@ -531,6 +532,7 @@ function RangePanel({
   phone: boolean;
   start: { from: string; to: string } | null;
   onApply: (range: { from: string; to: string }) => void;
+  onClear: () => void;
 }) {
   const today = localDay(Date.now());
   const [from, setFrom] = useState(start?.from ?? localDay(Date.now() - 13 * 86_400_000));
@@ -562,6 +564,19 @@ function RangePanel({
                 </label>
               </div>
               <div className="ib-lflt-range-act">
+                {start && (
+                  <button
+                    type="button"
+                    className="ib-btn ib-ghost ib-lflt-range-clear"
+                    onClick={() => {
+                      onClear();
+                      onOpenChange(false);
+                    }}
+                    data-list-filter-range-clear=""
+                  >
+                    Clear
+                  </button>
+                )}
                 <button type="button" className="ib-btn ib-ghost" onClick={() => onOpenChange(false)}>
                   Cancel
                 </button>
