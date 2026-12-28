@@ -99,13 +99,15 @@ describe('option sets', () => {
     expect(choiceName('C · The section', 0, ['C · The section', 'A · x', 'B · y'])).toBe('C · The section');
   });
 
-  test('mixed or repeated letters: unlabeled choices keep positions, and a clash makes the question use positions', () => {
-    expect(choiceLetters(['C · x', 'plain', 'A · y']).map((c) => c.letter)).toEqual(['C', 'B', 'A']);
-    expect(choiceLetters(['plain', 'B · y']).map((c) => c.lettered)).toEqual([false, true]);
-    // Two labels both "A", or an unlabeled third choice next to a "C" label: no two choices share a letter.
-    expect(choiceLetters(['A · one', 'A · two']).map((c) => c.letter)).toEqual(['A', 'B']);
-    expect(choiceLetters(['C · x', 'plain', 'plain']).map((c) => c.letter)).toEqual(['A', 'B', 'C']);
-    expect(choiceName('A · two', 1, ['A · one', 'A · two'])).toBe('B · A · two');
+  test('once one label has a letter, every label stands as it is: no second letter, none for "Today"', () => {
+    const labels = ['Today', 'A · The reason in full', 'B · The question as title'];
+    expect(labels.map((label, i) => choiceName(label, i, labels))).toEqual(labels);
+    expect(choiceLetters(labels)).toEqual([{ letter: '', lettered: true }, { letter: 'A', lettered: true }, { letter: 'B', lettered: true }]);
+    expect(choiceName('A · two', 1, ['A · one', 'A · two'])).toBe('A · two');
+    const message = { id: M2, questions: [{ key: 'q-today', prompt: 'Which?', choices: labels.map((label, i) => choice(label, `shots/${i}.png`)) }] } as unknown as InboxMessageWire;
+    const set = optionSetOf([message], labels.map((_, i) => step(image(`att_${i}`, `shots/${i}.png`, M2))), optionSetId(M2, 'q-today'))!;
+    expect(optionAnnouncement(set, 0)).toBe('Option 1 of 3: Today');
+    expect(optionAnnouncement(set, 1)).toBe('Option A of 3: A · The reason in full');
   });
 
   test('ordinary words that start with a capital and a dash or dot are not letters', () => {
@@ -115,8 +117,6 @@ describe('option sets', () => {
     expect(lettered(['X-axis', 'Y-axis', 'Both axes'])).toEqual([false, false, false]);
     expect(lettered(['T-shirt sizes', 'E-mail', 'U-turn'])).toEqual([false, false, false]);
     expect(lettered(['U.S. only', 'A.I. summary', 'A–B test'])).toEqual([false, false, false]);
-    // A Roman-numeral style label beyond the first n letters stays unlettered.
-    expect(lettered(['I. Intro', 'Body', 'End'])).toEqual([false, false, false]);
     // Real forms still count.
     expect(lettered(['A. Tabs', 'B — Sidebar', 'C) Menu'])).toEqual([true, true, true]);
     expect(lettered(['A - x', 'B: y'])).toEqual([true, true]);
@@ -128,7 +128,7 @@ describe('option sets', () => {
     expect(labelHasLetter('B', 'B')).toBe(true);
     expect(labelHasLetter('Bold menu', 'B')).toBe(false);
     expect(labelHasLetter('A great idea', 'A')).toBe(false);
-    expect(choiceName('Quiet hover menu', 1, ['A · Gmail', 'Quiet hover menu'])).toBe('B · Quiet hover menu');
+    expect(choiceName('Quiet hover menu', 1, ['Gmail', 'Quiet hover menu'])).toBe('B · Quiet hover menu');
     expect(choiceName('B · Total pinned', 1, ['Plain', 'B · Total pinned'])).toBe('B · Total pinned');
   });
 

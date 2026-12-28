@@ -128,10 +128,12 @@ import { submitOrThrow, type Host, type LoadedPluginInfo } from './host'
 import {
   claudeTranscriptPaths,
   conversationResumed,
+  requestTextsOf,
   discoverInboxTools,
   engineAtLeast,
   engineHasSessionAppend,
   effortLevelOf,
+  PERSONS_WORDS_MIN_ENGINE,
   SESSION_USAGE_MIN_ENGINE,
   inboxFirstPromptContext,
   inboxRegistryPathOf,
@@ -329,6 +331,15 @@ function hostOf($: Engine, debugPath: string | null, dataDir: string | null = nu
     storeSet: (key, value) => $.store.set(key, value),
     // The engine resolves `{ drop }` for a prompt it refused (Host.submit): that rejects, never reads as a turn.
     submit: (text) => submitOrThrow(() => $.prompt.submit({ text })),
+    submitPersonsWords: (text) => submitOrThrow(() => $.prompt.submit({ text, wait: false, asUser: true })),
+    personsWordsAvailable: async () => {
+      try {
+        const version = await $.session.version()
+        return engineAtLeast(version?.base ?? version?.version, PERSONS_WORDS_MIN_ENGINE)
+      } catch {
+        return false
+      }
+    },
     // Called only where `sessionAppendAvailable` said the engine has it; a refusal stops Send now here (inbox.ts).
     appendUserRow: async (text) => {
       const stored = await $.session.append({ message: { type: 'user', content: [{ type: 'text', text }] } })
@@ -376,11 +387,14 @@ function hostOf($: Engine, debugPath: string | null, dataDir: string | null = nu
     toast: (text) => $.ui.toast(text),
     messages: async () => {
       const messages = await $.session.messages()
-      return (Array.isArray(messages) ? messages : []).map((message: { role: 'user' | 'assistant'; text: string }) => ({
+      // Not read is not the same as empty: a reply missing from an empty conversation goes in again.
+      if (!Array.isArray(messages)) throw new Error('The conversation could not be read.')
+      return messages.map((message: { role: 'user' | 'assistant'; text: string }) => ({
         role: message.role,
         text: typeof message.text === 'string' ? message.text : '',
       }))
     },
+    requestTexts: async () => requestTextsOf(await $.session.messages({ as: 'api' })),
     fetch: (url, init) => $.http.fetch(url, init),
     abortTurn: (turnId) => $.turn.abort({ turnId }),
     randomHex: (bytes) => hexOf(crypto.getRandomValues(new Uint8Array(bytes))),

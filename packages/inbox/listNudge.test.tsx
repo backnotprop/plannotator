@@ -80,7 +80,7 @@ test.skipIf(!hasDom)('with Grid off, the picks’ ⋯ offers Nudge for the threa
   }) as typeof fetch;
   setInboxAgents(AGENTS);
   const toasts: { lead: string; onUndo?: () => void }[] = [];
-  const bulk = bulkWrites({ afterWrite: async () => {}, showToast: (t: { lead: string; onUndo?: () => void }) => void toasts.push(t), dismissToast: () => {}, say: () => {} } as never);
+  const bulk = bulkWrites({ afterWrite: async () => {}, showToast: (t: { lead: string; onUndo?: () => void }) => void toasts.push(t), say: () => {} } as never);
   host = document.createElement('div');
   document.body.appendChild(host);
   root = createRoot(host);

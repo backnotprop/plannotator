@@ -45,6 +45,13 @@ function file(name: string): InboxAttachment {
 }
 
 describe("which message the line shows", () => {
+  test("a thread a coordinator started reads under its name, one the person started as You: …", () => {
+    const { store, row } = open();
+    const start = (key: string, name?: string) =>
+      store.startPersonThread({ project_id: store.ensureProject({ name: "web", root: "/work/web" }).id, idempotency_key: key, thread_name: `Changelog ${key}`, to: { host: "pi", session: "ses_p" }, body: "Draft the changelog.", ...(name ? { coordinator_note: { coordinator: "coo_1", name, host: "claude-code", kind: "start" as const } } : {}) }).message.id;
+    expect([start("k-1", "Release desk"), start("k-2")].map((id) => row(id).latest_preview)).toEqual(["Release desk: Draft the changelog.", "You: Draft the changelog."]);
+  });
+
   test("the newest message, and the person's own reply as You: …", () => {
     const { store, send, row } = open();
     const root = send("Migration plan for the billing tables.", { thread: "billing" });
@@ -81,6 +88,30 @@ describe("which message the line shows", () => {
     expect(row(root.thread_id).latest_preview).toBeNull();
     store.sendReply(root.id, { words: "Yes, delete it.", idempotency_key: "k-1" });
     expect(row(root.thread_id).latest_preview).toBe("You: Yes, delete it.");
+  });
+
+  test("an unnamed thread's first message shows the question its title does not say, until it is answered", () => {
+    const { store, send, row } = open();
+    const asked = send(ASK, { subject: "Release 0.24" });
+    expect(row(asked.id).latest_preview).toBe("Asked: Ship today, or wait for the Windows fix?");
+    const question = () => store.questionsOf(asked.id)[0]!;
+    store.savePicks(asked.id, [pick(question(), "Ship today")]);
+    expect(row(asked.id).latest_preview).toBe("Asked: Ship today, or wait for the Windows fix?");
+    store.sendReply(asked.id, { questions: [pick(question(), "Ship today")], idempotency_key: "k-1" });
+    expect(row(asked.id).latest_preview).toBe("You answered: Ship today");
+    const archived = send(ASK, { subject: "Release 0.25" });
+    expect(row(archived.id).latest_preview).toStartWith("Asked: ");
+    store.resolveThread(archived.id, true);
+    expect(store.listRow(archived.id)!.latest_preview).toBeNull();
+  });
+
+  test("a question that is the title, whole or cut, is not said twice, and an action item adds no line", () => {
+    const { send, row } = open();
+    const long = `Which of these ${"very ".repeat(40)}long names should the release have?`;
+    const same = [send(ASK), send(ASK, { subject: "Ship today, or wait for the Windows fix" }), send(ASK.replace("Ship **today**, or wait for the Windows fix?", long))];
+    expect(row(same[2]!.id).subject).toEndWith("…");
+    const todo = send(["Release 4.2 is built.", "", ":::action", "Approve the production deploy", ":::"].join("\n"), { subject: "Release 4.2" });
+    expect([...same, todo].map(({ id }) => row(id).latest_preview)).toEqual([null, null, null, null]);
   });
 
   test("a named thread's first message gets the line", () => {

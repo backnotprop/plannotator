@@ -159,7 +159,8 @@ describe.skipIf(!hasDom)('right-to-left text in rendered markdown', () => {
     const asMain: Record<string, string> = {
       'border-s-2': 'border-l-2', 'ps-4': 'pl-4', 'pe-3': 'pr-3', 'border-s-[3px]': 'border-l-[3px]', 'ps-5': 'pl-5', 'ps-6': 'pl-6', 'text-start': 'text-left',
     };
-    const added = new Set(['[unicode-bidi:isolate]']);
+    // min-w-0: a long word in a list item wraps in WebKit (ListItemBody).
+    const added = new Set(['[unicode-bidi:isolate]', 'min-w-0']);
     const normalized = drawn
       .replace(/ dir="(auto|ltr)"/g, '')
       .replace(/ class="([^"]*)"/g, (_, cls: string) => ` class="${cls.split(' ').filter((c) => !added.has(c)).map((c) => asMain[c] ?? c).join(' ')}"`)

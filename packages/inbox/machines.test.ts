@@ -135,7 +135,7 @@ describe('linked', () => {
       { id: 'prj_srv', root: '/srv/api', name: 'api', machine: MAC },
     ];
     const names = machineProjectNames({ projects, sidebar: projects, sections: [] }, model, true, true);
-    expect([names.get('prj_work'), names.get('prj_srv')]).toEqual(['api · work', 'api · srv']);
+    expect([names.get('prj_work'), names.get('prj_srv')]).toEqual(['work/api', 'srv/api']);
   });
 
   test('off, two on this machine and one on another: the other keeps its machine beside the folders that tell ours apart', () => {
@@ -145,7 +145,7 @@ describe('linked', () => {
       { id: 'prj_mac', root: '/home/api', name: 'api', machine: MAC },
     ];
     const names = machineProjectNames({ projects, sidebar: projects, sections: [] }, model, true, true);
-    expect([names.get('prj_work'), names.get('prj_srv'), names.get('prj_mac')]).toEqual(['api · work', 'api · srv', 'api · MacBook']);
+    expect([names.get('prj_work'), names.get('prj_srv'), names.get('prj_mac')]).toEqual(['work/api', 'srv/api', 'api · MacBook']);
   });
 
   test('off, one linked machine: its projects read bare until a second project of that name shows, then it comes back', () => {
@@ -394,6 +394,25 @@ describe("thread ids: a linked machine never takes over this machine's", () => {
     expect(machineOf(message)).toBe(MAC);
     expect(isKnownLocal(REMOTE)).toBe(false);
     expect(isKnownLocal(LOCAL)).toBe(true);
+  });
+
+  test("a chat opened cold, with or without only its newest messages, belongs to the machine that owns it: a linked one's stays there, this one's stays here", async () => {
+    for (const options of [undefined, { newest: 24 } as const]) {
+      for (const [thread, owner] of [[REMOTE, MAC], [LOCAL, null]] as const) {
+        resetMachineRoutes();
+        const message = `msg_01K${thread === REMOTE ? 'REMOTE' : 'LOCAL0'}000000000000000009`;
+        const asked = await withFetch(() => {
+          const response = json({ thread: { thread_id: thread, messages: [{ id: message, body: 'Ready' }] }, cursor: 1 });
+          if (owner) response.headers.set('X-Plannotator-Thread-Owner', owner);
+          return response;
+        }, () => inboxApi.thread(thread, undefined, undefined, options));
+        const label = `${owner ? 'linked' : 'own'} ${options ? 'newest=24' : 'whole'}`;
+        expect(asked, label).toEqual([`/api/inbox/threads/${thread}?machines=1${options ? '&newest=24' : ''}`]);
+        expect(machineOf(thread), label).toBe(owner);
+        expect(machineOf(message), label).toBe(owner);
+        expect(isKnownLocal(message), label).toBe(!owner);
+      }
+    }
   });
 
   test('a linked chat and its workers still open there when their agents arrive outside the sidebar group', async () => {

@@ -13,12 +13,10 @@ import {
   FRONT_BURST_MS,
   inboxNotificationOptions,
   isNewAgentThread,
-  notifiableItems,
   NOTIFICATION_TAG,
   returnedItems,
   startsNewBurst,
   threadNotificationText,
-  type NotifyItem,
 } from './notify';
 
 const saved = (allowed_origin: string | null) => ({ enabled: true, dismissed: false, allowed_origin });
@@ -121,17 +119,6 @@ describe('which threads notify', () => {
     expect(isNewAgentThread(root(), false, new Set())).toBe(false);
     // An Inbox without the field notifies no new thread.
     expect(isNewAgentThread(root(), undefined, new Set())).toBe(false);
-  });
-
-  test('a new thread always notifies; a question notifies unless its thread is on screen', () => {
-    const items: NotifyItem[] = [
-      { threadId: 'open', author: agent, asks: true, fresh: false, keys: [] },
-      { threadId: 'other', author: agent, asks: true, fresh: false, keys: [] },
-      { threadId: 'brand-new', author: agent, asks: false, fresh: true, keys: [] },
-    ];
-    const onScreen = (id: string) => id === 'open' || id === 'brand-new';
-    expect(notifiableItems(items, onScreen).map((item) => item.threadId)).toEqual(['other', 'brand-new']);
-    expect(notifiableItems(items, () => false)).toHaveLength(3);
   });
 
   test('away, a burst lasts until the tab is back; in front, notices within the window are one burst', () => {

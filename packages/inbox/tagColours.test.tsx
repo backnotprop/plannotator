@@ -226,8 +226,8 @@ test.skipIf(!hasDom)('wide, three-line and phone rows: tinted whole with the tag
     expect(name.textContent).toBe('Release +1');
     expect(name.title).toBe('Highlighted: Release, Green. Also in Windows');
     expect(rowEl('c').querySelector('[data-row-tag]')).toBeNull();
-    if (shape === 'wide') expect(name.parentElement!.classList.contains('ib-cw')).toBe(true);
-    else expect(name.nextElementSibling?.classList.contains('ib-t')).toBe(true);
+    if (shape === 'wide') expect(name.parentElement!.classList.contains('ib-marks')).toBe(true);
+    else expect([...name.parentElement!.children].slice([...name.parentElement!.children].indexOf(name) + 1).map((c) => c.classList[0]).filter((c) => c === 'ib-t' || c === 'ib-title' || c === 'ib-m2')).toEqual(name.parentElement!.classList.contains('ib-marks') ? [] : ['ib-t']);
     // The selection is still the row's own state (its class), the tint drawn under it.
     if (shape !== 'phone') expect(rowEl('a').classList.contains('ib-sel')).toBe(true);
     act(() => root!.unmount());
@@ -569,7 +569,6 @@ function HostHarness({ tags, colours }: { tags: readonly ListTag[]; colours: Inb
     rowOf: () => undefined,
     showError: () => {},
     showToast: () => {},
-    dismissToast: () => {},
     refreshList: async () => {},
     openTag: () => {},
     tagGone: () => {},

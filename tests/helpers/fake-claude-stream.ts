@@ -51,6 +51,7 @@ import { createRunSteps, type RunSteps } from "../../packages/server/inbox-run-s
 import { fakeBoat, FAKE_BOAT_KEY } from "./fake-boat";
 import { installFakeClaude, type FakeClaudeConfig } from "./fake-claude";
 import { stubBridge } from "./stub-bridge";
+import { writeWhole } from "./write-whole";
 
 export interface FakeClaudeStreamPrompt {
   tool_name: string;
@@ -78,6 +79,8 @@ export interface FakeClaudeStreamConfig {
   revokedKeeps?: boolean | "queued";
   /** The login's limit refuses every turn (`startedBefore`: of a process started before then, ms). `keeps`: the message stays in the conversation. */
   limit?: { text: string; resetsAt?: number; keeps: boolean; startedBefore?: number } | null;
+  /** How long `--resume` takes to say that it finds no conversation. */
+  noConversationMs?: number;
   /** After each turn's `result`, a background agent's line (`parent_tool_use_id` set), as one might stream between turns. */
   subAgentAfter?: boolean;
 }
@@ -138,7 +141,7 @@ if (!session || argv.indexOf("-p") < 0 || flag("--input-format") !== "stream-jso
 }
 log("starts.jsonl", { pid: process.pid, argv, cwd: process.cwd(), env: { ...process.env } });
 if (fresh && fs.existsSync(path.join(sessions, fresh))) { process.stderr.write("Error: Session ID " + fresh + " is already in use.\n"); process.exit(1); }
-if (resumed && !fs.existsSync(path.join(sessions, resumed))) { process.stderr.write("No conversation found with session ID: " + resumed + "\n"); process.exit(1); }
+if (resumed && !fs.existsSync(path.join(sessions, resumed))) { Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, config().noConversationMs || 0); process.stderr.write("No conversation found with session ID: " + resumed + "\n"); process.exit(1); }
 fs.appendFileSync(path.join(sessions, session), "");
 let mode = flag("--permission-mode") || "default";
 const model = flag("--model") || "claude-default";
@@ -339,7 +342,7 @@ export function installFakeClaudeStream(dir: string): FakeClaudeStream {
   return {
     bin,
     state,
-    set: (config) => writeFileSync(join(state, "config.json"), JSON.stringify(config)),
+    set: (config) => writeWhole(join(state, "config.json"), JSON.stringify(config)),
     starts: () => lines<FakeClaudeStreamStart>("starts.jsonl"),
     turns: () => lines<{ session: string; text: string }>("turns.jsonl"),
     inputs: () => lines<Record<string, any>>("inputs.jsonl"),
@@ -376,7 +379,7 @@ export async function until<T>(what: string, check: () => T | null | undefined |
 }
 
 /** What both fakes play, in the local fake's terms (its `prompts`, `workMs`, `hold`, `apiError`). */
-export type ClaudeWorldConfig = Pick<FakeClaudeConfig, "workMs" | "hold" | "apiError"> & { prompts?: FakeClaudeStreamPrompt[] } & Pick<FakeClaudeStreamConfig, "background" | "revokedBefore" | "revokedKeeps" | "subAgentAfter" | "limit">;
+export type ClaudeWorldConfig = Pick<FakeClaudeConfig, "workMs" | "hold" | "apiError"> & { prompts?: FakeClaudeStreamPrompt[] } & Pick<FakeClaudeStreamConfig, "background" | "revokedBefore" | "revokedKeeps" | "subAgentAfter" | "limit" | "noConversationMs">;
 
 export interface ClaudeWorldOptions {
   onBoat: boolean;

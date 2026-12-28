@@ -17,7 +17,7 @@ import { isAgentAuthor } from '@plannotator/core/inbox-types';
 import type { InboxMessageWire, InboxThread } from '@plannotator/core/inbox-types';
 import type { RecipientRow, RecipientState } from '@plannotator/ui/components/inbox-thread/reply';
 import type { TaggableModel } from './api';
-import { agentName } from './tags';
+import { agentName, messageTags } from './tags';
 
 export type { RecipientRow, RecipientState } from '@plannotator/ui/components/inbox-thread/reply';
 export { aimable, canAddRecipient, canTakeAlone, RECIPIENTS_MAX, toggleRecipient } from '@plannotator/ui/components/inbox-thread/reply';
@@ -36,7 +36,8 @@ export function latestBy(thread: InboxThread, session: string): InboxMessageWire
 
 /**
  * The folder (its project's name) a session works in, as the window knows it: from the live list while it is
- * live, else from what it wrote (its own project, kept on the message, or the thread's), else unknown.
+ * live, else from what it wrote (its own project, kept on the message, or the thread's) or the tag that asked it
+ * (another computer's session), else unknown.
  */
 export function sessionFolder(session: string, thread: InboxThread, model: TaggableModel | null): string | null {
   const found = model?.sessions.find((s) => s.session === session);
@@ -45,6 +46,9 @@ export function sessionFolder(session: string, thread: InboxThread, model: Tagga
     return here ? thread.project.name : found.project.name;
   }
   const wrote = latestBy(thread, session);
+  const author = wrote && isAgentAuthor(wrote.author) ? wrote.author : null;
+  const there = author?.machine_project ?? thread.messages.flatMap(messageTags).findLast((tag) => tag.session === session)?.machine_project;
+  if (there) return there;
   if (wrote) return wrote.from_project?.name ?? thread.project.name;
   return null;
 }
@@ -59,7 +63,7 @@ export function headFolder(message: InboxMessageWire, thread: InboxThread, model
   const author = message.author;
   if (author.machine) {
     const found = author.session ? (model?.sessions.find((s) => s.session === author.session) ?? null) : null;
-    const folder = found?.project?.name ?? null;
+    const folder = found?.project?.name ?? author.machine_project ?? null;
     const computer = author.machine_name ?? null;
     if (computer) return folder ? `${folder} · ${computer}` : computer;
   }

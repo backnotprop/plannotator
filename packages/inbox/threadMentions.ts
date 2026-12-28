@@ -3,15 +3,17 @@
  *
  * A mention is a token the draft carries: the thread's id, its title when it was mentioned, and the range its label
  * holds in the words (`InboxReplyMention`, core inbox-thread-mention.ts). It is saved with the draft
- * (`InboxReplyDraft.mentions`), so another device, a reload or Take back has it too, and it goes with the draft at
+ * (`InboxUnsentWords.mentions`), so another device, a reload or Take back has it too, and it goes with the draft at
  * Send or Discard. Nothing here is ever recovered from the words: an edit moves the mentions after it, ends any it
  * touches (its words stay as plain words), and words never become a mention.
  *
- * Per reply (the thread it answers) this module holds two views: the box's (its words and mentions after the
- * person's last edit, `commitReplyEdit`) and the draft's (as the Inbox last answered it, `noteDraftMentions`). The
- * words on screen take the mentions of the one that holds exactly those words, else the box's moved by the change
- * (`mentionsFor`). The field paints them and the Send writes them (`replyWordsWithMentions`), so what the box shows
- * is what is sent.
+ * The draft is where a mention lives. This module only holds what is on screen between two saves, under a key that says
+ * whose words they are: a reply's thread (it has one draft), or a new message's draft id.
+ *
+ * Per reply (or new message) it holds two views: the box's (its words and mentions after the person's last edit,
+ * `commitReplyEdit`) and the draft's (as the Inbox last answered it, `noteDraftMentions`). The words on screen take
+ * the mentions of the one that holds exactly those words, else the box's moved by the change (`mentionsFor`). The
+ * field paints them and the Send writes them (`replyWordsWithMentions`), so what the box shows is what is sent.
  *
  * It is also the one way into a reply box from outside it: the row menu's Mention in reply, a drop and the phone's
  * sheet all call `requestMention`. The box that is open for that thread takes the mention at once; a closed one opens
@@ -19,7 +21,7 @@
  */
 import { useEffect, useRef } from 'react';
 import { inboxThreadMentionWords, remapReplyMentions, standingReplyMentions, type InboxThreadMentionReach } from '@plannotator/core/inbox-thread-mention';
-import { inboxHashtagMayFollow, type InboxReplyDraft, type InboxReplyMention } from '@plannotator/core/inbox-types';
+import { inboxHashtagMayFollow, type InboxReplyMention, type InboxUnsentWords } from '@plannotator/core/inbox-types';
 import { readRoute } from './app/route';
 import { writeRoute } from './app/writeRoute';
 import { linkedMachineFacts, machineOf, selfMachineId, selfMachineName } from './inboxUrl';
@@ -58,6 +60,15 @@ export function replyReaderMachine(threadId: string): string | null {
 }
 
 /**
+ * The computer whose agent reads the words, null for this one: only a thread that computer can reach is worth a
+ * reference. A reply's is its thread's (`replyReaderMachine`, the default below). A new message has no thread: the
+ * computer of the agent in To, which may change while the person writes.
+ */
+export interface MentionReader {
+  machine: string | null;
+}
+
+/**
  * Whether the agent the reply to `threadId` goes to can read the mentioned thread: its own Inbox holds it, or reads it
  * from a linked machine (mark `agent-read`). That is this window's machine and one it links to, in either direction:
  * the reader's Inbox must take the mark and, when the thread is here, hold a link back to this one (`both_ways`). A
@@ -66,10 +77,11 @@ export function replyReaderMachine(threadId: string): string | null {
  * called old: its marks are not known, so the agent is told to read it, and the read says if it cannot be reached. A
  * third machine, or one not heard of yet: false.
  */
-export function mentionReach(threadId: string, mention: { machine?: string | null }): InboxThreadMentionReach {
+export function mentionReach(threadId: string, mention: { thread_id?: string; machine?: string | null }, by: MentionReader = { machine: replyReaderMachine(threadId) }): InboxThreadMentionReach {
   const self = selfMachineId();
-  const at = mention.machine ?? self;
-  const reader = replyReaderMachine(threadId);
+  // One that came back with a message not sent (Take back, Cancel) names no machine: the one its thread is known to be on.
+  const at = mention.machine ?? (mention.thread_id ? machineOf(mention.thread_id) : null) ?? self;
+  const reader = by.machine ?? self;
   if (at === reader) return true;
   if (at !== self && reader !== self) return false;
   const far = at === self ? reader : at;
@@ -82,8 +94,8 @@ export function mentionReach(threadId: string, mention: { machine?: string | nul
 }
 
 /** Whether the agent the reply to `threadId` goes to can open the mentioned thread (`mentionReach`). */
-export function mentionReadable(threadId: string, mention: { machine?: string | null }): boolean {
-  return mentionReach(threadId, mention) === true;
+export function mentionReadable(threadId: string, mention: { thread_id?: string; machine?: string | null }, by?: MentionReader): boolean {
+  return mentionReach(threadId, mention, by) === true;
 }
 
 /** What a typed pick sits right before, with no space: the pairs of `inboxHashtagMayFollow`'s openers, and a sentence's marks. */
@@ -233,7 +245,7 @@ function mentionsFor(threadId: string, text: string): readonly InboxReplyMention
 }
 
 /** The draft as the Inbox holds it now (a read, a save's answer; null: none): its mentions, for the words it holds. */
-function noteDraftMentions(threadId: string, draft: Pick<InboxReplyDraft, 'body' | 'mentions'> | null | undefined): void {
+function noteDraftMentions(threadId: string, draft: Pick<InboxUnsentWords, 'body' | 'mentions'> | null | undefined): void {
   const was = drafts.get(threadId);
   if (!draft) {
     if (drafts.delete(threadId)) changed();
@@ -317,11 +329,11 @@ function resetReplyMentionsForTests(): void {
   changed();
 }
 
-/** The words the agent reads for this reply: each mention standing in them in its place, then the list (core). */
-function replyWordsWithMentions(threadId: string, words: string): string {
+/** The words the agent reads for this reply (`by`: for New message, whose agent is To's): each mention standing in them in its place, then the list (core). */
+function replyWordsWithMentions(threadId: string, words: string, by?: MentionReader): string {
   const mentions = mentionsFor(threadId, words);
   if (mentions.length === 0) return words;
-  return inboxThreadMentionWords(words, mentions, (m) => mentionReach(threadId, m));
+  return inboxThreadMentionWords(words, mentions, (m) => mentionReach(threadId, m, by));
 }
 
 // ── The way in from outside the box ────────────────────────────────────────────────────────────────────────────────

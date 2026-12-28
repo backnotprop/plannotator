@@ -26,7 +26,7 @@ function loneLinkOfLine(line: string): LoneLink | null {
   const bare = BARE.exec(text);
   if (!bare || (text.startsWith('<') !== text.endsWith('>'))) return null;
   // A sentence's full stop or a closing bracket after a bare link is not part of it.
-  return { href: bare[1]!.replace(/[.,;:!?]+$/, ''), label: null };
+  return { href: bare[1]!.replace(/(?<![.,;:!?])[.,;:!?]+$/, ''), label: null };
 }
 
 /** The paragraph cut at the lines that are only a link: text runs and links in order; null when no line is one. */

@@ -4,7 +4,7 @@
  */
 import { describe, expect, test } from 'bun:test';
 import type { InboxAskChat, InboxAskConversationWire } from '../api';
-import { ASK_RECENT_MAX, askChatGroups, askChatTime, askMessages, askRowState, askShownQuestion, askStopped, askUnanswered, askUnseen } from './askModel';
+import { ASK_RECENT_MAX, askChatGroups, askChatTime, askMessages, askRowState, askShownQuestion, askStopped, askTurnNote, askUnanswered, askUnseen } from './askModel';
 
 const NOW = Date.parse('2026-11-02T12:00:00Z');
 const ago = (minutes: number) => new Date(NOW - minutes * 60_000).toISOString();
@@ -101,6 +101,12 @@ describe('the transcript', () => {
   test('only a stopped turn with words is labelled Stopped in the transcript', () => {
     const stopped = askStopped(conversation([turn('one', { answer: 'part', stopped: true }), turn('two', { stopped: true }), turn('three', { answer: 'all' })]));
     expect([...stopped]).toEqual(['a-one']);
+  });
+
+  test('a turn with no answer says its own reason, and a busy agent the words of the busy choice', () => {
+    expect(askTurnNote(turn('one', { unanswered: { code: 'session_ask_failed', error: 'Out of credits.' } }), 'Pi')).toBe('Out of credits.');
+    expect(askTurnNote(turn('one', { unanswered: { code: 'agent_busy', error: 'The session is busy with another turn.' } }), 'Pi')).toBe('Pi is working on something else.');
+    expect(askTurnNote(turn('one'), 'Pi')).toBeNull();
   });
 
   test('a turn counts as unanswered only when nothing runs it and it was not stopped', () => {

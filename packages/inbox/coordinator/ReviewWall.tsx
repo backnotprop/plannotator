@@ -3,7 +3,9 @@ import { ArtifactSizes, useArtifactSize, type ArtifactSize } from '../components
 import { attachmentImageUrl } from '../attachments';
 import { artifactImageUrl } from '../images';
 import { Icon } from '../icons';
+import { useShownMedia } from '../data/machineBack';
 import { fileAwayOf, fileMarkLine, useMarksVersion } from '../data/artifactMarks';
+import { useListPlace } from './listPlace';
 import { VisibleRows } from './VisibleRows';
 
 interface Tile {
@@ -14,19 +16,19 @@ interface Tile {
 }
 
 export function Cover({ item, size }: { item: Tile; size: ArtifactSize }) {
-  const [failed, setFailed] = useState(false);
   useMarksVersion();
   const all = item.views.filter(view => view.kind === 'image');
   const images = all.filter(view => !fileAwayOf(view.attachment_id));
   const cover = images.find(view => view.side === 'after') ?? images[0];
+  const media = useShownMedia(cover?.attachment_id, cover?.attachment_id);
   const away = all[0] && !cover ? fileAwayOf(all[0].attachment_id) : null;
   if (away) return <span className="ib-att-mark" data-cover-away="">{fileMarkLine(away.mark, all[0]!.attachment_id)}</span>;
-  if (!cover || failed) return <Icon name="doc" size={32} />;
+  if (!cover || media.failed) return <Icon name="doc" size={32} />;
   const before = images.find(view => view.side === 'before');
   const tall = (image: typeof cover) => !!image.width && !!image.height && image.height > image.width;
   const pair = before && before !== cover && tall(cover) && tall(before);
   return <>{(pair ? [before, cover] : [cover]).map(image =>
-    <img key={image.attachment_id} alt="" loading="lazy" decoding="async" onError={() => setFailed(true)}
+    <img key={`${image.attachment_id} ${media.key}`} alt="" loading="lazy" decoding="async" onError={media.onError}
       src={artifactImageUrl(attachmentImageUrl({ id: image.attachment_id }, 'sent'), image.width ?? undefined, size, image.attachment_id)} />)}</>;
 }
 
@@ -68,6 +70,7 @@ export function ReviewWall({ waiting, fresh, seen, other, markAll, open, place, 
   const [width, setWidth] = useState(0);
   const [expanded, setExpanded] = useState(place?.expanded ?? false);
   const scroller = useRef<HTMLDivElement>(null);
+  useListPlace(scroller);
   useLayoutEffect(() => {
     if (!place || !width) return;
     const node = scroller.current!;

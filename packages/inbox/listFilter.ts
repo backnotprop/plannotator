@@ -9,7 +9,10 @@
  * follow the filter; they count what waits on the person.
  *
  * Remembered per browser, as the list's view is (listView.ts): a cookie through `storage`, removed when nothing is
- * picked, never on the server. "Last 7 days" rolls forward with the days; a range keeps its days.
+ * picked, never on the server. "Last 7 days" rolls forward with the days; a range keeps its days. Priority and Not
+ * seen are views, so they are never in it (the owner, 2026-12-25: "There should never be a world where the priority
+ * list is the default list on any page. [...] New. That should always be the first list shown to users."): they last as
+ * Recent activity does (listRecentView.ts), and an older cookie that names one is read as New.
  *
  * Pull requests (PR linking's coupled PRs): Open, Draft, Merged, Closed, Has a PR, No PR, several, read through
  * `rowPullStates`. The menu offers the group once a thread in the list has a PR (or a pick of it is remembered).
@@ -33,7 +36,7 @@
  *
  * This file holds no routes or server calls, so another host can share the rule.
  */
-import { useSyncExternalStore } from 'react';
+import { useEffect, useMemo, useSyncExternalStore } from 'react';
 import type { InboxListRow, InboxListSection, InboxThreadPullState } from '@plannotator/core/inbox-types';
 import { storage } from '@plannotator/ui/utils/storage';
 import { countUsage } from './usageApi';
@@ -126,6 +129,8 @@ export interface ListFilter {
   notSeen: boolean;
   /** The Priority view is on (priorityView/): a view, never a pick, so no rule here reads it. */
   priority?: boolean;
+  /** The list Not seen or Priority was turned on in (`listPlaceOf`): in any other they are off. */
+  viewIn?: string;
   /** Tag ids; empty: every thread. */
   tags: readonly string[];
   /** Routine picks; empty: every thread. Apply only while Routines are on (`appliedFilter`'s `routinesOn`). */
@@ -282,7 +287,7 @@ export function parseListFilter(raw: string | null): ListFilter {
     const pulls = strings(value.pulls).filter((p): p is PullPick => (PULL_PICKS as readonly string[]).includes(p));
     const routines = strings(value.routines).filter((p): p is RoutinePick => (ROUTINE_PICKS as readonly string[]).includes(p));
     const supers = strings(value.supers);
-    return { projects: strings(value.projects), updated, agents: strings(value.agents), pulls, notSeen: value.notSeen === true, ...(value.priority === true ? { priority: true } : {}), tags: strings(value.tags), routines, ...(supers.length > 0 ? { supers } : {}), ...(value.swarm === true ? { swarm: true } : {}) };
+    return { projects: strings(value.projects), updated, agents: strings(value.agents), pulls, notSeen: false, tags: strings(value.tags), routines, ...(supers.length > 0 ? { supers } : {}), ...(value.swarm === true ? { swarm: true } : {}) };
   } catch {
     return NO_LIST_FILTER;
   }
@@ -301,7 +306,22 @@ function safeGet(): string | null {
   }
 }
 
-/** Remember the filter for every list on the page; nothing picked removes the cookie. */
+/** The filter with neither Not seen nor Priority on. */
+export function withoutView(filter: ListFilter): ListFilter {
+  if (!filter.notSeen && !filter.priority) return filter;
+  const { priority: _, viewIn: __, ...rest } = filter;
+  return { ...rest, notSeen: false };
+}
+
+/** Not seen or Priority goes, the picks and the cookie as they are. */
+export function leaveFilterView(): void {
+  const next = withoutView(read());
+  if (next === current) return;
+  current = next;
+  for (const listener of [...listeners]) listener();
+}
+
+/** Remember the filter's picks for every list on the page; nothing picked removes the cookie. */
 export function writeListFilter(next: ListFilter): void {
   // The anonymous usage totals: which filters were used today (usageApi.ts; only that a kind of filter was set).
   if (next.projects.length) countUsage('inbox.filters.project');
@@ -312,8 +332,8 @@ export function writeListFilter(next: ListFilter): void {
   if (next.routines?.length) countUsage('inbox.filters.routines');
   if (next.pulls.length) countUsage('inbox.filters.pulls');
   try {
-    if (pickCount(next) === 0 && !next.priority) storage.removeItem(LIST_FILTER_COOKIE);
-    else storage.setItem(LIST_FILTER_COOKIE, JSON.stringify({ projects: next.projects, updated: next.updated, agents: next.agents, pulls: next.pulls, notSeen: next.notSeen, ...(next.priority ? { priority: true } : {}), tags: next.tags, routines: next.routines, ...(next.supers?.length ? { supers: next.supers } : {}), ...(next.swarm ? { swarm: true } : {}) }));
+    if (pickCount(withoutView(next)) === 0) storage.removeItem(LIST_FILTER_COOKIE);
+    else storage.setItem(LIST_FILTER_COOKIE, JSON.stringify({ projects: next.projects, updated: next.updated, agents: next.agents, pulls: next.pulls, tags: next.tags, routines: next.routines, ...(next.supers?.length ? { supers: next.supers } : {}), ...(next.swarm ? { swarm: true } : {}) }));
   } catch {
     // A page with no cookies: the filter holds until it reloads.
   }
@@ -333,6 +353,16 @@ const noChange = () => {};
 export function useListFilter(remember = true): [ListFilter, (next: ListFilter) => void] {
   const filter = useSyncExternalStore(remember ? subscribe : ignore, remember ? read : none, none);
   return [filter, remember ? writeListFilter : noChange];
+}
+
+/** The filter of the list at `place` (null: no list on screen); a view turned on in another list is off, and ends. */
+export function useListFilterAt(place: string | null): [ListFilter, (next: ListFilter) => void] {
+  const [filter, write] = useListFilter();
+  const away = (filter.notSeen || filter.priority === true) && filter.viewIn !== place;
+  useEffect(() => {
+    if (away) leaveFilterView();
+  }, [away]);
+  return [useMemo(() => (away ? withoutView(filter) : filter), [away, filter]), write];
 }
 
 /** Tests only: a fresh page that has read nothing. */

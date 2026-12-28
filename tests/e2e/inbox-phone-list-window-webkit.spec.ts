@@ -118,6 +118,7 @@ test('scrolled down a screen at a time, the list shows rows at every step and en
   await expect(last).toHaveAttribute('data-thread-id', world.order[QUIET - 1]!);
   await expect(last).toContainText(`Quiet ${QUIET - 1}`);
   await expect(last).toBeInViewport();
+  expect(await body().evaluate((el) => el.scrollWidth - el.clientWidth), 'nothing scrolls sideways').toBe(0);
 });
 
 test('the scroll indicator dragged to the bottom in one move ends at the very last row', async () => {

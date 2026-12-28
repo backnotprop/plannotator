@@ -19,7 +19,7 @@ import { HeldLine, useHeldWrite } from './components/heldWrite';
 import { shownThreadFiles, useThreadAttachments } from './data/queries/files';
 import { farMachine } from './decisions/farThread';
 import { machineOf } from './inboxUrl';
-import { NOT_SAVED, editUnsaved, removeUnsaved, saveAgain, saveAsNew, saveComment, useThreadComments, waitingWords, type ShownComment } from './unsavedComments';
+import { ALREADY_SENT, NOT_SAVED, editUnsaved, removeUnsaved, saveAgain, saveAsNew, saveComment, useThreadComments, waitingWords, type ShownComment } from './unsavedComments';
 
 /** The file the Inbox kept of a picture that takes comments, and its thread. */
 export interface PictureFile {
@@ -140,7 +140,7 @@ export function usePictureComments(files: readonly PictureFile[]): LightboxRegio
         ...(moment.attachments ? { images: moment.attachments } : {}),
         ...(moment.quick ? { isQuickLabel: true } : {}),
       },
-      false,
+      null,
       async () => {
         const start = async () => {
           const first = await moment.frame;
@@ -167,7 +167,7 @@ export function usePictureComments(files: readonly PictureFile[]): LightboxRegio
     const record = records.find((r) => r.id === id);
     if (!record) return;
     clearLines();
-    saveComment({ thread: threadId, attachment: record.attachment_id, version: record.version, path: record.path, message: record.message_id }, { ...annotationOf(record), ...updates }, true);
+    saveComment({ thread: threadId, attachment: record.attachment_id, version: record.version, path: record.path, message: record.message_id }, { ...annotationOf(record), ...updates }, record.updated_at);
   };
 
   const remove = async (id: string) => {
@@ -198,7 +198,7 @@ export function usePictureComments(files: readonly PictureFile[]): LightboxRegio
         {held.view(line, (text) => <span role="alert" className="rounded-md bg-popover px-3 py-1.5 text-[13px] text-destructive shadow-sm">{text}</span>, pill)}
         {!line && failed.length > 0 && (
           <span role="alert" className={`${pill} pointer-events-auto flex items-center gap-2`}>
-            {failed.length === 1 ? (failed[0]!.why ?? NOT_SAVED) : `${failed.length} comments were not saved.`}
+            {failed.length === 1 ? (failed[0]!.closed ? ALREADY_SENT : (failed[0]!.why ?? NOT_SAVED)) : `${failed.length} comments were not saved.`}
             {failed.some((record) => !record.closed) ? <TryAgain onClick={() => failed.forEach((record) => !record.closed && saveAgain(record.id))} /> : <SaveAsNew onClick={() => failed.forEach((record) => saveAsNew(record.id))} />}
           </span>
         )}

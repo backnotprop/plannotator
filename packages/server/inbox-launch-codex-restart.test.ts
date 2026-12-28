@@ -11,6 +11,7 @@ import { afterEach, describe, expect, test } from "bun:test";
 import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, renameSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import type { InboxMessage } from "@plannotator/core/inbox-types";
 import { InboxStore } from "@plannotator/shared/inbox/store";
 import { pacedLook } from "../../tests/helpers/paced-look";
 import { installFakeCodexLaunch, type FakeCodexLaunchState } from "../../tests/helpers/fake-codex-launch";
@@ -38,7 +39,8 @@ async function until<T>(what: string, check: () => T | null | undefined | false 
 
 const CONFIG = ["[mcp_servers.plannotator-inbox]", 'command = "plannotator"', 'args = ["inbox", "mcp"]', ""].join("\n");
 
-function setup(options: { full?: boolean } = {}) {
+/** `named`: a turn's first line has its thread's name, as the Inbox writes it. */
+function setup(options: { full?: boolean; named?: boolean; far?: Parameters<typeof createInboxLaunch>[0]["far"] } = {}) {
   const root = realpathSync(mkdtempSync(join(tmpdir(), "plannotator-codex-restart-")));
   cleanup.push(() => rmSync(root, { recursive: true, force: true }));
   const home = join(root, "home");
@@ -68,6 +70,7 @@ function setup(options: { full?: boolean } = {}) {
   const inbox = (platform: NodeJS.Platform = process.platform) => {
     const launch = createInboxLaunch({
       store,
+      ...(options.far ? { far: options.far } : {}),
       live: { runStateOf: () => null },
       dataDir,
       serverSession: "srv",
@@ -89,7 +92,7 @@ function setup(options: { full?: boolean } = {}) {
     const wake = createInboxCodexWake({
       store,
       environment: createAgentEnvironmentFor({ platform: process.platform, homeDir: home, env: { HOME: home, PATH: path } }),
-      commandOf: (item) => ({ type: item.reply_to ? "reply" : "message", id: item.id, thread_id: item.thread_id, reply_to: item.reply_to ?? null, subject: item.subject ?? null, body: item.body, url: `http://127.0.0.1/#${item.thread_id}` }),
+      commandOf: (item) => ({ type: item.reply_to ? "reply" : "message", id: item.id, thread_id: item.thread_id, reply_to: item.reply_to ?? null, subject: (options.named ? store.message(item.thread_id)?.thread_name : item.subject) ?? null, body: item.body, url: `http://127.0.0.1/#${item.thread_id}` }),
       deliver: (session, text, item, how) => launch.deliver("codex", session, text, item, how),
       launched: (session) => launch.launched("codex", session),
       extraClis: [],
@@ -148,6 +151,68 @@ function setup(options: { full?: boolean } = {}) {
   };
   return { store, fake, first, inbox, send, sent, ran, sweepUntil, resumesOf, turnsOf, goOns, pidOf, clock, set: (state: FakeCodexLaunchState) => fake.set({ turnMs: 100, ...state }) };
 }
+
+test("words from a linked computer start a stopped agent, once; not those written before its Stop, nor those over a day old", async () => {
+  const items: InboxMessage[] = [];
+  const far = { waiting: (sessions: ReadonlySet<string>) => new Map([...sessions].map((session) => [session, items])), item: (id: string) => items.find((item) => item.id === id) ?? null };
+  const t = setup({ far });
+  const job = await t.send("Short job.");
+  await until("its turn ended", async () => (await t.first.launch.runOf(job.root.id))?.state !== "working");
+  const at = (hours: number) => new Date(Date.now() + t.clock.ahead - hours * 3_600_000).toISOString();
+  const wake = (n: number, created_at: string) => void items.splice(0, items.length, { ...job.root, id: `msg_01JZ${"0".repeat(21)}${n}`, thread_id: `msg_01JZ${"0".repeat(21)}9`, launch: undefined, body: `Far ${n}`, created_at });
+  const looks = async () => {
+    for (let i = 0; i < 20; i++) {
+      t.first.launch.sweep(true);
+      await Bun.sleep(50);
+    }
+  };
+  t.clock.ahead += 120_000;
+  const before = at(0.01);
+  expect(await t.first.press(job.launchId, "stop")).toBe(200);
+  wake(1, before);
+  await looks();
+  t.clock.ahead += 48 * 3_600_000;
+  wake(2, at(25));
+  await looks();
+  expect(t.resumesOf(job.ref)).toHaveLength(0);
+  wake(3, at(1));
+  await t.sweepUntil(t.first, "it started again", () => t.resumesOf(job.ref).length === 1);
+  await looks();
+  expect(t.resumesOf(job.ref)).toHaveLength(1);
+}, 40_000);
+
+test("a Stop holds the newest reply that waits, written here, also once older words from a linked computer are taken back; a later one starts it again", async () => {
+  const items: InboxMessage[] = [];
+  const far = { waiting: (sessions: ReadonlySet<string>) => new Map([...sessions].map((session) => [session, items])), item: (id: string) => items.find((item) => item.id === id) ?? null };
+  const t = setup({ far });
+  const job = await t.send("Long SLOW job.");
+  items.push({ ...job.root, id: `msg_01JZ${"0".repeat(21)}1`, thread_id: `msg_01JZ${"0".repeat(21)}9`, launch: undefined, body: "Far, before the Stop", created_at: new Date(Date.now() - 60_000).toISOString() });
+  t.store.sendReply(job.root.id, { words: "Before the Stop.", idempotency_key: "before" });
+  expect(await t.first.press(job.launchId, "stop")).toBe(200);
+  items.length = 0;
+  t.clock.ahead += 120_000;
+  for (let i = 0; i < 20; i++) {
+    t.first.launch.sweep(true);
+    await Bun.sleep(50);
+  }
+  expect(t.resumesOf(job.ref)).toHaveLength(0);
+  t.store.sendReply(job.root.id, { words: "Go on now.", idempotency_key: "after" });
+  await t.sweepUntil(t.first, "it started again", () => t.resumesOf(job.ref).length === 1);
+}, 40_000);
+
+test("a linked computer's words from before a Stop that get here after it do not keep the person's reply here from starting the agent", async () => {
+  const items: InboxMessage[] = [];
+  const far = { waiting: (sessions: ReadonlySet<string>) => new Map([...sessions].map((session) => [session, items])), item: (id: string) => items.find((item) => item.id === id) ?? null };
+  const t = setup({ far });
+  const job = await t.send("Short job.");
+  await until("its turn ended", async () => (await t.first.launch.runOf(job.root.id))?.state !== "working");
+  const before = new Date(Date.now() - 60_000).toISOString();
+  expect(await t.first.press(job.launchId, "stop")).toBe(200);
+  items.push({ ...job.root, id: `msg_01JZ${"0".repeat(21)}1`, thread_id: `msg_01JZ${"0".repeat(21)}9`, launch: undefined, body: "Far, before the Stop", created_at: before });
+  t.clock.ahead += 120_000;
+  t.store.sendReply(job.root.id, { words: "Go on now.", idempotency_key: "after" });
+  await t.sweepUntil(t.first, "it started again", () => t.resumesOf(job.ref).length === 1);
+}, 40_000);
 
 describe("an Inbox restart during a Codex turn", () => {
   test("the cut turn goes on in the next Inbox, once, before a reply that waited; an ended turn and a stopped thread start nothing", async () => {
@@ -401,8 +466,8 @@ describe("a reply Codex holds behind a running turn (it is delivered when that t
     expect([t.ran(words), t.sent(words), t.goOns(one.ref)]).toEqual([1, 2, 0]);
   }, 60_000);
 
-  test("held, then started as the Inbox exits before it read that start: the next start sees it in the thread and sends nothing", async () => {
-    const t = setup();
+  for (const renamed of [false, true]) test(`held, then started as the Inbox exits before it read that start${renamed ? ", and the thread renamed since" : ""}: the next start sees it in the thread and sends nothing`, async () => {
+    const t = setup({ named: true });
     t.set({ turnMs: 3_000, startedNoticeMs: 60_000 });
     const one = await t.send("First job.");
     const words = "Then the tests.";
@@ -411,6 +476,7 @@ describe("a reply Codex holds behind a running turn (it is delivered when that t
     await until("Codex started it", () => t.ran(words) === 1);
     expect(t.store.message(id)!.delivery ?? null).toBeNull();
     await t.first.exit();
+    if (renamed) t.store.renameThread(one.root.id, "Quarterly numbers");
     t.set({});
     const second = t.inbox();
     await t.sweepUntil(second, "delivered", () => !!t.store.message(id)!.delivery);
@@ -537,8 +603,8 @@ describe("a reply Codex steers into the running turn (as Codex does today: in on
     expect([t.ran(words), t.sent(words), existsSync(claimOf(t, id, one.ref)), existsSync(join(t.store.dir, "codex-queue", "again", `${id}.${one.ref}`))]).toEqual([1, 1, false, false]);
   }, 40_000);
 
-  test("Try again of an item whose earlier turn is in the thread, held and cut: sent for real by the next start", async () => {
-    const t = setup();
+  test("Try again of an item whose earlier turn is in the thread, held and cut, the thread renamed since: sent for real by the next start", async () => {
+    const t = setup({ named: true });
     t.set({ steer: true, holdSteer: true });
     const one = await t.send("First job.");
     await until("its turn ended", async () => (await t.first.launch.runOf(one.root.id))?.state !== "working");
@@ -554,6 +620,7 @@ describe("a reply Codex steers into the running turn (as Codex does today: in on
     await Bun.sleep(300);
     expect([t.store.message(id)!.delivery ?? null, t.ran(words)]).toEqual([null, 1]);
     await t.first.exit();
+    t.store.renameThread(one.root.id, "Quarterly numbers");
     t.set({ steer: true });
     const second = t.inbox();
     await t.sweepUntil(second, "went in again and is delivered", () => !!t.store.message(id)!.delivery && t.ran(words) === 2);

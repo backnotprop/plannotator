@@ -117,6 +117,14 @@ describe('whether the reply\'s agent can open a mentioned thread', () => {
     expect(mentionReadable(HERE, asMention(OTHER))).toBe(false);
   });
 
+  test('a mention that came back with a sent message names no machine: the one its thread is known to be on counts', () => {
+    setSelfMachine(SELF);
+    rememberMachine([FLAKY.id], OTHER);
+    expect(mentionReadable(HERE, asMention(undefined))).toBe(false);
+    rememberMachine([HERE], OTHER);
+    expect(mentionReadable(HERE, asMention(undefined))).toBe(true);
+  });
+
   // Linked machines whose agents read each other's threads (mark `agent-read`), and one too old to.
   const THIRD = `ibx_${'01JD5THRD'.padEnd(26, '0')}`;
   const linked = (marks: string[], both_ways = true, other: { list_cursor?: number | null; state?: string } = {}) => [

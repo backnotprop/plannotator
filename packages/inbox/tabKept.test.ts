@@ -10,8 +10,10 @@ import type { Annotation } from '@plannotator/ui/types';
 import { clearFileDrafts, keepFileDrafts, peekFileDrafts, takeFileDrafts } from './fileCommentDrafts';
 import { clearHeldComments, forgetHeldCommentsInMemory, heldComments, keepHeldComment, settleHeldComment, type HeldComment } from './heldComments';
 import { newPageForTests } from './pageAlive';
-import { commentBoxDrafts } from '@plannotator/ui/utils/commentDraftStore';
+import { commentBoxDrafts, draftWriting, joinWords, spendCommentDraft, type DraftMark } from '@plannotator/ui/utils/commentDraftStore';
 import './boxDraftsReload';
+import { markSavedHere } from './fileSavedHere';
+import type { FileCommentDraft } from './fileCommentDrafts';
 import { clearKept, takeClosedTabs, writeKept } from './tabKept';
 
 const hasDom = typeof document !== 'undefined';
@@ -94,6 +96,88 @@ test.skipIf(!hasDom)("a comment box open here writes over none of a closed tab's
   const kept = commentBoxDrafts.get(BOX)?.text;
   commentBoxDrafts.delete(BOX);
   expect(kept).toBe('mine\n\ntheirs');
+});
+
+const SPOT = 'plan:inbox-file:att_01KTABKEPT\u0000current:spot';
+const BOXES = 'plannotator-inbox-box-drafts';
+const mark = (id: string, over: string[] = [], change = 1): DraftMark => ({ ids: [`${id}.${change}`], over: over.map((one) => `${one}.1`) });
+const comment = (text: string, made?: DraftMark, box = SPOT): FileCommentDraft => ({ kind: 'comment', annotation: { id: `${box}${text}`, type: 'COMMENT', originalText: 'spot', text } as unknown as Annotation, box, mark: made });
+const boxCopy = (text: string, made: DraftMark, box = SPOT) => writeKept(BOXES, JSON.stringify({ boxes: [[box, { text, images: [], mark: made }]], marks: [] }));
+const texts = () => peekFileDrafts(FILE).map((one) => (one.kind === 'comment' ? one.annotation.text : one.kind === 'edit' ? one.text : ''));
+
+test.skipIf(!hasDom)("words sent, also once changed, go from both of a closed tab's copies, whichever tab has them; other words that read the same stay", async () => {
+  for (const changed of [false, true]) {
+    const [id, same] = [`theirs${changed}`, `same${changed}`];
+    keepFileDrafts(FILE, [comment('theirs', mark(id)), comment('theirs', mark(same), `${SPOT} two`)], 'sha');
+    boxCopy('theirs', mark(id));
+    newTab(true);
+    // The file is open here: only the box's copy comes.
+    takeFileDrafts(FILE);
+    await takeClosedTabs();
+    expect(commentBoxDrafts.get(SPOT)?.mark?.ids).toEqual([`${id}.1`]);
+    spendCommentDraft(SPOT, changed ? mark('now', [id]) : mark(id));
+    newTab(true);
+    await takeClosedTabs();
+    expect(texts()).toEqual(['theirs']);
+    expect(peekFileDrafts(FILE)[0]).toMatchObject({ mark: { ids: [`${same}.1`] } });
+    expect(commentBoxDrafts.get(SPOT)).toBeUndefined();
+    clearFileDrafts();
+    clearKept('');
+  }
+});
+
+test.skipIf(!hasDom)("words added in a tab after another sent, or changed, what it had taken from it are kept", async () => {
+  spendCommentDraft(SPOT, mark('asleep'));
+  keepFileDrafts(FILE, [comment('Move the button, and more', mark('asleep', [], 2))], 'sha');
+  expect(texts()).toEqual(['Move the button, and more']);
+  newTab(true);
+  keepFileDrafts(FILE, [comment('Move this button', mark('other', ['asleep']))], 'sha');
+  await takeClosedTabs();
+  expect(texts()).toEqual(['Move this button\n\nMove the button, and more']);
+});
+
+test('an id is of one text: each change in a box has the next', () => {
+  const now = draftWriting({ text: 'theirs', images: [], mark: mark('theirs') });
+  const at = (text: string) => now({ text, images: [] });
+  expect(at('theirs')).toEqual(mark('theirs'));
+  const [one, again, two] = [at('theirs a'), at('theirs a'), at('theirs ab')];
+  expect(again).toEqual(one);
+  expect(two.ids).not.toEqual(one.ids);
+  expect(two.over).toEqual(['theirs.1']);
+});
+
+test.skipIf(!hasDom)('words changed after they came from a closed tab are not joined with their old wording', async () => {
+  keepFileDrafts(FILE, [comment('Move the buton', mark('old'))], 'sha');
+  newTab(true);
+  keepFileDrafts(FILE, [comment('Move the button', mark('new', ['old']))], 'sha');
+  await takeClosedTabs();
+  expect(texts()).toEqual(['Move the button']);
+});
+
+test.skipIf(!hasDom)("what two tabs left on one thing is one draft with both's words; on another thing, or another version, its own", async () => {
+  keepFileDrafts(FILE, [comment('Second tab', mark('b')), comment('elsewhere', mark('c'), `${SPOT} two`), { kind: 'edit', id: 'saved', text: 'their edit' }], 'sha');
+  newTab(true);
+  keepFileDrafts(FILE, [comment('First tab more', mark('a')), { kind: 'edit', id: 'saved', text: 'my edit' }], 'sha');
+  await takeClosedTabs();
+  await takeClosedTabs();
+  const both = ['First tab more\n\nSecond tab', 'my edit\n\ntheir edit', 'elsewhere'];
+  expect(texts()).toEqual(both);
+  keepFileDrafts(FILE, [...peekFileDrafts(FILE), { ...comment('older', mark('d')), sha: 'other' }], 'sha');
+  expect(texts()).toEqual([...both, 'older']);
+});
+
+test('joining two comments loses no line they share: only one that is whole in the other is not repeated', () => {
+  const [a, b] = ['Name:\n\nYes\n\nColor:\n\nNo', 'Size:\n\nNo\n\nPlace:\n\nYes'];
+  expect(joinWords(a, b)).toBe(`${a}\n\n${b}`);
+  const [c, d] = ['Do this:\n\n```\na()\n\nend()\n```', 'Or this:\n\n```\nb()\n\nend()\n```'];
+  expect(joinWords(c, d)).toBe(`${c}\n\n${d}`);
+  expect(joinWords(a, 'Yes\n\nColor:')).toBe(a);
+});
+
+test.skipIf(!hasDom)("a comment sent spends the same words waiting on its thing, and never another tab's other words there", () => {
+  const waiting = { current: [comment('sent'), comment('another thought')] };
+  markSavedHere({ id: 'new', type: 'COMMENT', originalText: 'spot', text: 'sent' } as unknown as Annotation, { current: [] }, waiting, { current: [] });
+  expect(waiting.current.map((one) => one.kind === 'comment' && one.annotation.text)).toEqual(['another thought']);
 });
 
 test.skipIf(!hasDom)('words not changed for two weeks go, however often a tab took them over', async () => {

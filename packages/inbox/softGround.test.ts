@@ -86,7 +86,7 @@ function palettes(): { name: string; mode: 'light' | 'dark'; tokens: Record<stri
 /** The palettes inbox.css gives a ground of their own under the panes, as `name/mode`. */
 function listedInCss(): Set<string> {
   const css = readFileSync(join(import.meta.dir, 'inbox.css'), 'utf8').replace(/\/\*[\s\S]*?\*\//g, '');
-  const rule = /([^{}]+)\{\s*--ib-ground-panes:\s*color-mix\(in oklch, var\(--muted\) 55%, var\(--background\)\);\s*\}/.exec(css);
+  const rule = /([^{}]+)\{\s*--ib-ground-panes:\s*color-mix\(in var\(--pn-mix, oklab\), var\(--muted\) 55%, var\(--background\)\);\s*\}/.exec(css);
   expect(rule).not.toBeNull();
   const listed = new Set<string>();
   for (const sel of rule![1]!.split(/,\s*(?![^(]*\))/).map((s) => s.trim()).filter((s) => s.startsWith(':root'))) {

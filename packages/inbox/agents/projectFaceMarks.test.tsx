@@ -18,6 +18,7 @@ import { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import type { InboxAgent } from '@plannotator/core/inbox-types';
 import { expectFocusOn } from '../../../tests/helpers/focus';
+import { withoutTip } from '../testing/tooltip';
 
 const hasDom = typeof document !== 'undefined';
 if (hasDom) {
@@ -100,8 +101,8 @@ const plain = (big = false) => draw(<ui.HostMark host="claude-code" big={big} />
 
 test.skipIf(!hasDom)('with the setting untouched every agent draws exactly what it drew before', () => {
   const before = plain();
-  for (const id of ['ses_o', 'ses_m', 'ses_n', 'ses_x']) expect([id, markOf(id, false).innerHTML]).toEqual([id, before]);
-  expect(markOf('ses_o', false, true).innerHTML).toBe(plain(true));
+  for (const id of ['ses_o', 'ses_m', 'ses_n', 'ses_x']) expect([id, withoutTip(markOf(id, false).innerHTML)]).toEqual([id, before]);
+  expect(withoutTip(markOf('ses_o', false, true).innerHTML)).toBe(plain(true));
   expect(markOf('ses_p', false).querySelector('[data-agent-face]')!.getAttribute('data-agent-face')).toBe('glass-red');
 });
 
@@ -120,11 +121,11 @@ test.skipIf(!hasDom)('"From the project name": the project\'s letters on its hue
 
 test.skipIf(!hasDom)('the setting changes only agents with no face picked; a picked face, the own mark picked, and a name with nothing to draw stay', () => {
   expect(markOf('ses_p', true).querySelector('[data-agent-face]')!.getAttribute('data-agent-face')).toBe('glass-red');
-  for (const id of ['ses_m', 'ses_n', 'ses_x']) expect([id, markOf(id, true).innerHTML]).toEqual([id, plain()]);
+  for (const id of ['ses_m', 'ses_n', 'ses_x']) expect([id, withoutTip(markOf(id, true).innerHTML)]).toEqual([id, plain()]);
 });
 
 test.skipIf(!hasDom)('an agent the Agents list no longer names takes its project from the rows it wrote in', () => {
-  expect(markOf('ses_gone', true).innerHTML).toBe(plain());
+  expect(withoutTip(markOf('ses_gone', true).innerHTML)).toBe(plain());
   learnProjects([], [{ project: { id: 'prj_t', name: 'tidepool-web' }, author: { kind: 'agent', session: 'ses_gone' } }]);
   expect(markOf('ses_gone', true).querySelector('.ib-lm')!.textContent).toBe('TW');
 });
@@ -256,7 +257,7 @@ test.skipIf(!hasDom)('an agent on a linked machine from before tiles keeps its o
     ]),
   );
   await wait(0);
-  expect(markOf('ses_far', true).innerHTML).toBe(plain());
+  expect(withoutTip(markOf('ses_far', true).innerHTML)).toBe(plain());
   expect(markOf('ses_new', true).querySelector('.ib-pf .ib-lm')!.textContent).toBe('TW');
   expect(markOf('ses_o', true).querySelector('.ib-pf .ib-lm')!.textContent).toBe('OD');
   key(sidebarMark('ses_far'), 'Enter');

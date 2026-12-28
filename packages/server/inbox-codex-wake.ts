@@ -19,9 +19,9 @@
  * `codex queue --thread=<id> --message=<the wake text>` exactly once:
  *
  *  - an idle thread starts the turn within about a second, a busy one gets it
- *    as its next turn when the current one ends (never mid-turn), and a
- *    thread whose Codex is closed runs it when it is resumed (or headless,
- *    within a minute, while Codex's background server still holds it);
+ *    as its next turn when the current one ends (never mid-turn). For an
+ *    unloaded thread, ask Codex to resume it in the same call if supported.
+ *    Older CLIs and failed resumes leave the reply queued for the next resume;
  *  - every call adds an item to Codex's queue, so each item is claimed once,
  *    on disk (`inbox/codex-queue/<item id>.<thread id>/`, made with mkdir
  *    before the call), and never queued twice, across restarts too;
@@ -88,7 +88,7 @@ import { ASSISTANT_RELAY_FENCE_END_ROOM, closeAssistantRelayFence, hasAssistantR
 import { agentHomeAllowed, codexHome, type AgentEnvironment } from "./inbox-agents";
 import { codexAppClis } from "@plannotator/shared/codex-cli";
 import type { LaunchDelivery } from "./inbox-launch-host";
-import { createT3Claims, INBOX_T3_CLAIMS, INBOX_T3_CODEX_CLAIMS, INBOX_T3_READ_BACK_AFTER_MS, type T3Local, type T3Route, tryThroughT3, t3WakesItem } from "./inbox-t3-local";
+import { createT3Claims, INBOX_T3_CLAIMS, INBOX_T3_CODEX_CLAIMS, INBOX_T3_READ_BACK_AFTER_MS, lookForMissing, settleQueued, T3_QUEUE_ASK_MS, type T3Local, type T3Route, tryThroughT3, t3WakesItem } from "./inbox-t3-local";
 import { ghostTagUnsettled } from "./inbox-wake-claims";
 import { createWakeWaits, nextWakeRetry, sendInOrder, stillOwed, type WakeRetry } from "./inbox-wake-order";
 import { createWakeRetryClock } from "./inbox-wake-retry-clock";
@@ -167,6 +167,8 @@ export interface InboxCodexWake {
    * and not one Codex disowned that no queue or turn has proved since.
    */
   wakes(host: unknown, session: unknown, meta: unknown): Promise<boolean>;
+  /** Whether a reply sent to the thread now becomes its next turn, with no call of its own to go by; null when nothing here says. */
+  wakesNow(session: string): Promise<boolean | null>;
   /** Whether T3 Code runs the thread (its rollout's originator): this wake never queues for it. */
   ownedByT3(session: string): Promise<boolean>;
   /**
@@ -449,7 +451,7 @@ export function createInboxCodexWake(options: {
   const stopping = new AbortController();
 
   // ── The CLI ──
-  let cliAnswer: { cli: InboxCodexCli | null; at: number } | null = null;
+  let cliAnswer: { cli: InboxCodexCli | null; at: number; resume?: boolean } | null = null;
   let cliProbe: Promise<InboxCodexCli | null> | null = null;
   const probe = async (): Promise<InboxCodexCli | null> => {
     for (const path of codexCliCandidates(environment, options.extraClis)) {
@@ -648,7 +650,7 @@ export function createInboxCodexWake(options: {
    * `path`: a Codex CLI that queues, or null when none was found (then only a launched session's host can take it).
    * False: the item waits, and the later ones of its thread with it (`sendInOrder`).
    */
-  const queueOne = async (path: string | null, item: InboxMessage, session: string): Promise<boolean> => {
+  const queueOne = async (path: string | null, item: InboxMessage, session: string, resume: boolean): Promise<boolean> => {
     const id = store.deliveryIdOf(item, session);
     const key = `${id}.${session}`;
     const retry = retryAt.get(key);
@@ -721,7 +723,7 @@ export function createInboxCodexWake(options: {
     }
     // `--name=value`: a value that starts with "-" would be read as a flag.
     const message = environment.platform === "win32" ? codexQueueMessage(options.commandOf(item, session), INBOX_CODEX_WINDOWS_MESSAGE_MAX_BYTES) : text;
-    const run = await environment.run([path, "queue", `--thread=${session}`, `--message=${message}`], { timeoutMs: options.queueTimeoutMs ?? INBOX_CODEX_QUEUE_TIMEOUT_MS, signal: stopping.signal });
+    const run = await environment.run([path, "queue", ...(resume ? ["--resume"] : []), `--thread=${session}`, `--message=${message}`], { timeoutMs: options.queueTimeoutMs ?? INBOX_CODEX_QUEUE_TIMEOUT_MS, signal: stopping.signal });
     inFlight.delete(key);
     if (stopping.signal.aborted && run.exitCode !== 0) {
       // Stopped mid-call: it may have queued, so it stays claimed (no queued.json: uncertain after a restart).
@@ -741,6 +743,11 @@ export function createInboxCodexWake(options: {
       retryAt.delete(key);
       unproven.delete(session);
       if (!claimed.has(key)) return true;
+      // A failed resume still exits zero. Keep the receipt and wait for a
+      // turn or a read. Never retry the enqueue or log the CLI's output.
+      if (resume && !flight.taken && /message was queued, but could not resume thread/i.test(run.stderr)) {
+        log(`Codex queued ${item.id} but could not resume thread ${session}. The reply stays queued.`);
+      }
       options.queued?.(session, id, at);
       if (flight.taken) {
         delivered(id, session);
@@ -774,8 +781,8 @@ export function createInboxCodexWake(options: {
     return false;
   };
   /** One session's items, in order (`sendInOrder`). */
-  const queueAll = (path: string | null, items: readonly InboxMessage[], session: string): Promise<void> =>
-    sendInOrder(items, { retries: retryAt, waits, owed: stillOwed(store, session), keyOf: (item) => `${store.deliveryIdOf(item, session)}.${session}`, now, send: async (item) => !options.waits?.(item, session) && (await queueOne(path, item, session)), stopped: () => stopping.signal.aborted });
+  const queueAll = (path: string | null, items: readonly InboxMessage[], session: string, resume = false): Promise<void> =>
+    sendInOrder(items, { retries: retryAt, waits, owed: stillOwed(store, session), keyOf: (item) => `${store.deliveryIdOf(item, session)}.${session}`, now, send: async (item) => !options.waits?.(item, session) && (await queueOne(path, item, session, resume)), stopped: () => stopping.signal.aborted });
 
   /**
    * An item for a thread T3 Code runs goes into the T3 thread (`options.t3`, `tryThroughT3`), never `codex queue`.
@@ -809,11 +816,12 @@ export function createInboxCodexWake(options: {
     const key = `${id}.${session}`;
     const routed = (route: T3Route["route"], reason?: string) =>
       options.route?.({ route, agent: "codex", thread: item.thread_id, reply: item.id, ...(reason ? { reason } : {}) });
-    const waits = (reason: "closed" | null) => {
-      if (id !== item.id || !store.isOwner(item, session)) return;
-      if (reason && store.message(item.id)?.t3_wait !== reason) routed("waiting", reason);
+    const waits = (reason: "closed" | "queued" | "removed" | null) => {
+      if (id !== item.id) return;
       try {
-        store.recordT3Wait(item.id, reason);
+        const before = store.message(item.id);
+        const after = store.recordT3Wait(item.id, reason, session);
+        if (reason === "closed" && after && after !== before) routed("waiting", reason);
       } catch {
         // Gone meanwhile.
       }
@@ -833,6 +841,22 @@ export function createInboxCodexWake(options: {
         void sweep();
       });
     };
+    // Taken out of T3's queue there: saved for the agent's next read, never sent again.
+    const removed = () => {
+      waits("removed");
+      t3Saved.add(key);
+      retryAt.delete(key);
+      store.handover.giveBack(id, session);
+      return true;
+    };
+    if (t3Claims.removed(id, session)) {
+      const next = await lookForMissing({ local: options.t3, claims: t3Claims, itemId: id, session, marker: item.id, now });
+      if (next !== "back") {
+        removed();
+        if (next !== null) retryAt.set(key, { at: next, wait: T3_QUEUE_ASK_MS, since: null });
+        return true;
+      }
+    }
     const t3 = options.t3;
     if (!t3?.installed()) {
       // No T3 command here (none installed, Windows): nothing here can put it in. Saved, never "Open T3".
@@ -842,7 +866,9 @@ export function createInboxCodexWake(options: {
       return false;
     }
     const held = t3Claims.has(id, session);
-    if (!t3.running()) {
+    const wasQueued = t3Claims.queued(id, session) !== null;
+    // One T3 had queued is looked for in T3's state even when T3 is closed: its turn may have begun before that.
+    if (!wasQueued && !t3.running()) {
       // T3 is closed: nothing to try until it runs again, looked for every few seconds.
       retryAt.delete(key);
       if (held) t3Saved.add(key);
@@ -879,6 +905,17 @@ export function createInboxCodexWake(options: {
     if (!held && id === item.id && !store.handover.hand(item, session, "t3")) return false;
     const command = options.commandOf(item, session);
     const tried = await tryThroughT3({ local: t3, claims: t3Claims, itemId: id, session, t3Thread: thread, marker: command.id, text: codexQueueMessage(command), now, signal: stopping.signal, log });
+    if (tried === "queued") {
+      if (!wasQueued) routed("t3_send");
+      t3Saved.delete(key);
+      waits("queued");
+      // A closed T3 starts no turn: looked at once more for one that began before it closed, then when it runs again.
+      const wait = t3.running() ? T3_ITSELF_LOOK_MS : RETRY_MAX_MS;
+      if (wait === RETRY_MAX_MS) awaitT3();
+      retryAt.set(key, { at: now() + wait, wait, since: retry?.since ?? now() });
+      return true;
+    }
+    if (tried === "removed") return removed();
     if (tried === "delivered") {
       t3Saved.delete(key);
       retryAt.delete(key);
@@ -893,7 +930,7 @@ export function createInboxCodexWake(options: {
       }
       delivered(id, session);
       t3Claims.drop(id, session);
-      routed("t3_send");
+      if (!wasQueued) routed("t3_send");
       return true;
     }
     if (tried === "checking") {
@@ -980,6 +1017,7 @@ export function createInboxCodexWake(options: {
     for (const key of t3Claims.keys()) {
       if (pendingKeys.has(key) || ghostTagUnsettled(store, itemOfKey(key), sessionOfKey(key))) continue;
       const [id, session] = [itemOfKey(key), sessionOfKey(key)];
+      if (t3Claims.queued(id, session) && !settleQueued(store, id, session, INBOX_CODEX_HOST)) continue;
       // Read by the Codex before its send was read back, and the thread's own row still owed: the T3 wake reads that send back.
       const thread = t3Claims.threadOf(id, session);
       const item = thread ? store.message(id) : null;
@@ -1002,7 +1040,7 @@ export function createInboxCodexWake(options: {
           now,
           send: (item) => sendToT3(item, session),
           stopped: () => stopping.signal.aborted,
-          early: (item) => !t3Claims.has(store.deliveryIdOf(item, session), session),
+          early: (item) => t3Claims.queued(store.deliveryIdOf(item, session), session) !== null || !t3Claims.has(store.deliveryIdOf(item, session), session),
         });
       }
       work = work.filter((one) => !t3Owned.has(one.session));
@@ -1036,9 +1074,21 @@ export function createInboxCodexWake(options: {
               if (more) void sweep();
             });
         }
+        // Queue predates --resume. Check once per CLI discovery, before any
+        // claim. Look again after the probe: the thread may have read the
+        // reply meanwhile. Never retry a send to discover an option.
+        if (shared.size > 0 && found && cliAnswer?.cli === found && cliAnswer.resume === undefined) {
+          cliAnswer.resume = await environment.run([found.path, "help", "queue"], { timeoutMs: 5_000, outputCap: 64 * 1024, signal: stopping.signal })
+            .then((run) => run.exitCode === 0 && !run.timedOut && /^\s*--resume(?:\s|$)/m.test(run.stdout))
+            .catch(() => false);
+          again = true;
+          return;
+        }
+        // Read once: the answer may be looked up anew while these go out one by one.
+        const resume = cliAnswer?.resume;
         for (const [session, items] of shared) {
           if (stopping.signal.aborted) return;
-          await queueAll(found?.path ?? null, items, session);
+          await queueAll(found?.path ?? null, items, session, resume);
         }
       }
     }
@@ -1265,6 +1315,14 @@ export function createInboxCodexWake(options: {
       if (wokeSessions().has(session)) return (await cli()) !== null;
       // The rollout is read only when a Codex CLI could queue for it.
       return (await cli()) !== null && (await rolloutKeepsRunning(session));
+    },
+    wakesNow: async (session) => {
+      if (!isCodexThreadId(session)) return null;
+      if (options.deliver && options.launched?.(session) === true) return true;
+      // T3 Code answers for its own threads, and may only be closed.
+      if (await ownedByT3(session)) return null;
+      if (dead.has(session) || (await cli()) === null) return false;
+      return wokeSessions().has(session) || ((await rolloutOf(session))?.keepsRunning ?? null);
     },
     status: (session) => (!knownSessions().has(session) ? null : dead.has(session) ? "dead" : "alive"),
     ownedByT3,

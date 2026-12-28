@@ -898,7 +898,7 @@ export async function getGitButlerDiffFingerprint(
   options?: GitDiffOptions,
 ): Promise<string> {
   const result = await runGitButlerDiff(runtime, diffType, cwd, options);
-  if (result.fingerprint) return result.fingerprint;
+  if (typeof result.fingerprint === "string") return result.fingerprint;
   const detail = result.error ?? `No fingerprint for ${result.label}`;
   return `gitbutler:${diffType}:error:${hashFingerprintPart(detail)}`;
 }

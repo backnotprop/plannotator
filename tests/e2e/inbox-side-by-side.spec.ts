@@ -75,7 +75,7 @@ async function shot(p: Page, name: string, schemes: ('light' | 'dark')[] = ['lig
 const pane = (p = world.page) => p.locator('[data-attachment-pane]');
 const bar = (p = world.page) => p.locator('[data-full-view-bar]');
 const header = (p = world.page) => pane(p).locator('.ib-vhead');
-const toast = (p = world.page) => p.locator('.ib-toast');
+const toast = (p = world.page) => p.locator('[data-inbox-toast]');
 const choiceOf = async (context = world.context) => (await context.cookies()).find((c) => c.name === VIEW_COOKIE)?.value ?? null;
 const addressView = (p = world.page) => p.evaluate(() => new URLSearchParams(location.hash.slice(1)).get('view'));
 const openTile = (name: string, p = world.page) => p.getByRole('button', { name: `Open ${name}` }).first().click();
@@ -186,8 +186,8 @@ test('an image from the text opens in the lightbox, and Open in viewer opens it 
   expect(await addressView()).toBe('side');
   await expect(header().locator('[data-view-switch]')).toHaveCount(0);
   await expect(header().getByRole('button', { name: 'Full screen' })).toBeFocused();
-  await expect(toast().locator('.ib-tlead')).toHaveText('Files open side by side now');
-  await expect(toast().locator('.ib-tdetail')).toHaveText('until you choose Full screen');
+  await expect(toast().locator('[data-toast-lead]')).toHaveText('Files open side by side now');
+  await expect(toast().locator('[data-toast-detail]')).toHaveText('until you choose Full screen');
   await expect(p.locator('[data-inbox-live]')).toContainText('Files open side by side now, until you choose Full screen.');
   await p.mouse.move(400, 500);
   await shot(p, 'desktop-02-side-by-side-switch-and-toast');
@@ -263,7 +263,7 @@ test("Full screen in the header makes full screen the choice; the toast's Undo p
   await header().getByRole('button', { name: 'Full screen' }).click();
   await expect(pane()).toHaveClass(/ib-full/);
   expect(await choiceOf()).toBe('full');
-  await expect(toast().locator('.ib-tlead')).toHaveText('Files open full screen now');
+  await expect(toast().locator('[data-toast-lead]')).toHaveText('Files open full screen now');
   // Undo: the choice and this file's view go back.
   await toast().locator('[data-toast-undo]').click();
   await expect(pane()).not.toHaveClass(/ib-full/);

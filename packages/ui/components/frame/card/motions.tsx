@@ -84,7 +84,7 @@ export function arrive(element: HTMLElement | null | undefined): void {
   const fade = cardDurationMs(style.getPropertyValue("--frame-card-arrive-fade-duration"), 200);
   const delay = cardDurationMs(style.getPropertyValue("--frame-card-arrive-fade-delay"), 60);
   const tint = cardDurationMs(style.getPropertyValue("--frame-card-arrive-tint-duration"), 1600);
-  const color = style.getPropertyValue("--frame-card-arrive-tint").trim() || "color-mix(in oklch, var(--primary) 18%, transparent)";
+  const color = style.getPropertyValue("--frame-card-arrive-tint").trim() || "color-mix(in oklab, var(--primary) 18%, transparent)";
   const height = element.offsetHeight;
   element.animate([{ height: "0px", overflow: "hidden" }, { height: `${height}px`, overflow: "hidden" }], { duration: open, easing: ease });
   element.animate([{ opacity: 0 }, { opacity: 1 }], { duration: fade, delay, easing: "ease-out", fill: "backwards" });

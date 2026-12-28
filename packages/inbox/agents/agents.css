@@ -81,14 +81,23 @@
 /* The heading after a closed Agents: the sections' one spacing rule (inbox.css, by .ib-sidescroll). */
 
 /* The hover card: who, where and when, calm. */
-.ib-agtip { display: flex; flex-direction: column; gap: 2px; min-width: 200px; }
-.ib-agtip-t { font-weight: 600; overflow-wrap: anywhere; }
-.ib-agtip-s { color: var(--muted-foreground); overflow-wrap: anywhere; }
-.ib-agtip-st { margin-top: 6px; }
-.ib-agtip-dl { display: grid; grid-template-columns: auto 1fr; gap: 3px 12px; margin-top: 6px; }
+.ib-agtip { display: flex; flex-direction: column; gap: 6px; padding: 4px 2px; min-width: 120px; line-height: 16px; }
+.ib-agtip-h { display: flex; align-items: flex-start; gap: 8px; }
+.ib-agtip-h > .ib-mk { margin-top: 1px; }
+.ib-agtip-id { min-width: 0; display: flex; flex-direction: column; gap: 1px; }
+.ib-agtip-t { font-weight: 600; overflow-wrap: anywhere; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 3; overflow: hidden; }
+.ib-agtip-s { color: var(--muted-foreground); overflow-wrap: anywhere; text-wrap: balance; }
+.ib-agtip-b { display: flex; flex-direction: column; gap: 2px; padding-left: 24px; }
+/* At work: one width and one line, so what it does can change while the tooltip is open. */
+.ib-agtip[data-at-work] { width: 236px; max-width: 100%; }
+.ib-agtip-now { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.ib-agtip[data-many] { gap: 8px; }
+.ib-agtip[data-many] .ib-agtip-t { -webkit-line-clamp: 1; }
+.ib-agtip[data-wrote] > .ib-agtip-h ~ .ib-agtip-h .ib-agtip-t { font-weight: 400; }
+.ib-agtip-dl { display: grid; grid-template-columns: auto 1fr; gap: 3px 12px; padding-left: 24px; }
 .ib-agtip-r { display: contents; }
 .ib-agtip-k { color: var(--muted-foreground); }
-.ib-agtip-v { overflow-wrap: anywhere; }
+.ib-agtip-v { overflow-wrap: anywhere; text-wrap: balance; }
 
 /* Phone: 44 px rows and targets, the heading's buttons beside the chevron's box. */
 @media (max-width: 767px), (max-height: 500px) and (max-width: 1023px) and (pointer: coarse) {
@@ -132,24 +141,24 @@
    nothing above the plate is a filter or a fade while it shows (either would stop the blur): its shadow is a sibling's
    box-shadow, and the open and close fade the plate itself. */
 .am-fan {
-  --gl-hi: color-mix(in oklch, var(--foreground) 20%, transparent);
-  --gl-rim: color-mix(in oklch, var(--foreground) 16%, transparent);
+  --gl-hi: color-mix(in oklab, var(--foreground) 20%, transparent);
+  --gl-rim: color-mix(in oklab, var(--foreground) 16%, transparent);
   --gl-tint: 74%;
 }
 :root.light .am-fan {
-  --gl-hi: color-mix(in oklch, #fff 92%, transparent);
-  --gl-rim: color-mix(in oklch, var(--foreground) 12%, transparent);
+  --gl-hi: color-mix(in oklab, #fff 92%, transparent);
+  --gl-rim: color-mix(in oklab, var(--foreground) 12%, transparent);
 }
 /* `--grow`: half of what the mark is past the sidebar's 28 px button (a 44 px mark), so the plate's hole clears it. */
 .am-fan-dial { --o: calc(18px + var(--grow, 0px)); position: absolute; left: calc(var(--o) * -1); top: calc(var(--r) * -1); width: calc(var(--r) + var(--o)); height: calc(var(--r) * 2); transform-origin: var(--o) 50%; transform: rotate(var(--a)); transition: transform 180ms cubic-bezier(0.2, 0.9, 0.3, 1); }
 .am-fan-shade, .am-fan-edge { position: absolute; inset: 0; }
 .am-fan-plate { --hole: calc(21px + var(--grow, 0px)); display: block; width: 100%; height: 100%; border-radius: 14px var(--r) var(--r) 14px / 14px var(--r) var(--r) 14px; transition: opacity 120ms linear; }
 /* Its shadow: outside the plate only (a box-shadow is never drawn under its box), so none shows through the glass. */
-.am-fan-plate[data-shade] { box-shadow: 0 10px 24px -8px color-mix(in oklch, #000 26%, transparent), 0 1px 3px color-mix(in oklch, #000 10%, transparent); }
+.am-fan-plate[data-shade] { box-shadow: 0 10px 24px -8px color-mix(in oklab, #000 26%, transparent), 0 1px 3px color-mix(in oklab, #000 10%, transparent); }
 .am-fan-edge > .am-fan-plate {
   background:
     radial-gradient(circle at var(--o) 50%, transparent calc(var(--hole) + 0.25px), var(--gl-hi) calc(var(--hole) + 0.75px), transparent calc(var(--hole) + 2px)),
-    color-mix(in oklch, var(--popover) var(--gl-tint), transparent);
+    color-mix(in oklab, var(--popover) var(--gl-tint), transparent);
   box-shadow: inset 0 1px 0 var(--gl-hi), inset 0 0 0 0.5px var(--gl-rim);
   -webkit-backdrop-filter: blur(14px) saturate(1.35);
   backdrop-filter: blur(14px) saturate(1.35);
@@ -179,10 +188,10 @@
 /* While they travel out, a choice passing under the pointer does not take its hover. */
 .am-fan[data-opening] .am-fan-i { pointer-events: none; }
 .am-fan-i:hover { transform: translate(var(--x), var(--y)) scale(1.12); }
-.am-fan-i[aria-checked="true"]::after { content: ""; position: absolute; left: calc(50% - 2px); bottom: -1.5px; width: 4px; height: 4px; border-radius: 50%; background: color-mix(in oklch, var(--foreground) 72%, transparent); }
+.am-fan-i[aria-checked="true"]::after { content: ""; position: absolute; left: calc(50% - 2px); bottom: -1.5px; width: 4px; height: 4px; border-radius: 50%; background: color-mix(in oklab, var(--foreground) 72%, transparent); }
 .am-fan-i:focus-visible { outline-offset: 1px; }
-.am-fan-f { width: 22px; height: 22px; display: grid; place-items: center; pointer-events: none; filter: drop-shadow(0 1px 1px color-mix(in oklch, #000 24%, transparent)); transition: filter 140ms; }
-.am-fan-i:hover .am-fan-f { filter: drop-shadow(0 3px 4px color-mix(in oklch, #000 28%, transparent)); }
+.am-fan-f { width: 22px; height: 22px; display: grid; place-items: center; pointer-events: none; filter: drop-shadow(0 1px 1px color-mix(in oklab, #000 24%, transparent)); transition: filter 140ms; }
+.am-fan-i:hover .am-fan-f { filter: drop-shadow(0 3px 4px color-mix(in oklab, #000 28%, transparent)); }
 .am-fan-f > img { display: block; width: 22px; height: 22px; }
 .am-fan-f > img.am-art-l { display: none; }
 :root.light .am-fan-f > img.am-art-l { display: block; }
@@ -212,8 +221,8 @@
 :root :is(.ib-atile, .ib-bc-who):has(> .ib-mk.ib-own) { background: none; }
 
 /* The fan's last inner place: a dashed "+", or the agent's own picture. */
-.am-own-add { position: relative; display: block; width: 18px; height: 18px; border-radius: 6px; border: 1.25px dashed color-mix(in oklch, var(--foreground) 45%, transparent); }
-.am-own-add::before, .am-own-add::after { content: ""; position: absolute; left: 50%; top: 50%; width: 8px; height: 1.25px; margin: -0.625px 0 0 -4px; border-radius: 1px; background: color-mix(in oklch, var(--foreground) 70%, transparent); }
+.am-own-add { position: relative; display: block; width: 18px; height: 18px; border-radius: 6px; border: 1.25px dashed color-mix(in oklab, var(--foreground) 45%, transparent); }
+.am-own-add::before, .am-own-add::after { content: ""; position: absolute; left: 50%; top: 50%; width: 8px; height: 1.25px; margin: -0.625px 0 0 -4px; border-radius: 1px; background: color-mix(in oklab, var(--foreground) 70%, transparent); }
 .am-own-add::after { transform: rotate(90deg); }
 .am-fan-f > img.am-own-art { object-fit: contain; }
 .am-fan[data-touch] .am-own-add { width: 24px; height: 24px; border-radius: 8px; }
@@ -251,8 +260,8 @@
 
 /* The fan's place after "Your own…": a little grid of four, or the agent's set icon. */
 .am-sets-add { display: grid; grid-template-columns: 7px 7px; gap: 2px; }
-.am-sets-add > i { width: 7px; height: 7px; border-radius: 2px; background: color-mix(in oklch, var(--foreground) 55%, transparent); }
-.am-sets-add > i:nth-child(2), .am-sets-add > i:nth-child(3) { background: color-mix(in oklch, var(--foreground) 30%, transparent); }
+.am-sets-add > i { width: 7px; height: 7px; border-radius: 2px; background: color-mix(in oklab, var(--foreground) 55%, transparent); }
+.am-sets-add > i:nth-child(2), .am-sets-add > i:nth-child(3) { background: color-mix(in oklab, var(--foreground) 30%, transparent); }
 .am-fan[data-touch] .am-sets-add { grid-template-columns: 10px 10px; }
 .am-fan[data-touch] .am-sets-add > i { width: 10px; height: 10px; }
 .am-fan-f > .am-sets-art { width: 22px; height: 22px; }

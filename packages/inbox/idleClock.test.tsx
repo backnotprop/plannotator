@@ -166,6 +166,29 @@ describe.skipIf(!hasDom)('the idle clock', () => {
     });
   }
 
+  test('a closed dialog still in the page is no overlay (search keeps its own after its first use)', async () => {
+    const dialog = document.createElement('dialog');
+    dialog.setAttribute('role', 'dialog');
+    dialog.setAttribute('aria-modal', 'true');
+    dialog.innerHTML = '<div role="listbox"></div>';
+    document.body.append(dialog);
+    expect(clock.overlayOpen()).toBe(false);
+    dialog.setAttribute('open', '');
+    expect(clock.overlayOpen()).toBe(true);
+    dialog.remove();
+  });
+
+  test('a floating Ask AI window keeps idle away but does not cover the page; a modal one does', () => {
+    const floating = element('aside', 'data-chat-window', '');
+    floating.setAttribute('data-popover-layer', '');
+    document.body.append(floating);
+    expect(clock.overlayOpen()).toBe(true);
+    expect(clock.pageCovered()).toBe(false);
+    floating.setAttribute('aria-modal', 'true');
+    expect(clock.pageCovered()).toBe(true);
+    floating.remove();
+  });
+
   test('an open disclosure is no overlay: an open Smart group band and a sidebar section still let idle come', async () => {
     // The real list's band (InboxList.tsx `.ib-band`, open by default) and a sidebar section toggle: aria-expanded, no popup.
     const band = Object.assign(document.createElement('button'), { className: 'ib-band' });

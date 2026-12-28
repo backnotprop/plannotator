@@ -72,8 +72,8 @@ export function closedList(names: ClosedNames): string {
 }
 
 /** Close's toast: one names its number and title ("Closed #2039" · title); several, the count and their numbers. */
-export function closedToast(pulls: readonly InboxPull[], repoLabel: (repoKey: string) => string): { lead: string; detail: string } {
-  if (pulls.length === 1) return { lead: `Closed ${inboxPullLabel(pulls[0]!)}`, detail: pulls[0]!.title };
+export function closedToast(pulls: readonly InboxPull[], repoLabel: (repoKey: string) => string): { lead: string; name?: string; detail?: string } {
+  if (pulls.length === 1) return { lead: `Closed ${inboxPullLabel(pulls[0]!)}`, name: pulls[0]!.title };
   return { lead: toastLead('close', pulls.length), detail: closedList(closedNames(pulls, repoLabel)) };
 }
 

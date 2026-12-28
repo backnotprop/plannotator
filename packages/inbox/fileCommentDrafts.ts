@@ -16,14 +16,15 @@
 import { createContext, useContext, useLayoutEffect, useRef, useState } from 'react';
 import type { Annotation, ImageAttachment } from '@plannotator/ui/types';
 import { onTakenOver, readKept, writeKept } from './tabKept';
-import { joinWords } from '@plannotator/ui/utils/commentDraftStore';
+import { isKeptByHost, joinDrafts, joinWords, type DraftMark, type StoredCommentDraft } from '@plannotator/ui/utils/commentDraftStore';
+import { isSpentDraft } from './spentDrafts';
 import type { NaturalBox } from '@plannotator/ui/components/ImageZoomStage';
 import { readInboxVideoMark, type InboxAttachmentState, type InboxUpload, type InboxVideoMark } from '@plannotator/core/inbox-types';
 
 /** `sha`: the bytes it was written on (absent: a draft kept before that was). */
 export type FileCommentDraft = { sha?: string } & (
   /** A comment composer of the viewer (a selection's, a pin's, code lines', a diagram part's): its anchor, its words as `text`; a phone page's pin card, the files added to it (`late`: still uploading as it closed). */
-  | { kind: 'comment'; annotation: Annotation; files?: readonly InboxUpload[]; late?: readonly Promise<InboxUpload | null>[] }
+  | { kind: 'comment'; annotation: Annotation; files?: readonly InboxUpload[]; late?: readonly Promise<InboxUpload | null>[]; /** The comment box it was in (its `draftKey`), and which writing it is. */ box?: string; mark?: DraftMark }
   /** A saved comment's edit box, its words changed and not saved. */
   | { kind: 'edit'; id: string; text: string }
   /** The file's own comment row (an image's, a film's): its words, a drawing not yet added, the image's spot or area it is on (`box`), a film's pinned moment, its mark and frame, the files added to it (`late`: still uploading as it closed). */
@@ -34,6 +35,10 @@ const drafts = new Map<string, FileCommentDraft[]>();
 /** The files whose boxes hold their drafts now: what they hold as they close replaces what waits. */
 const open = new Set<string>();
 const STORED = 'plannotator-inbox-file-drafts:';
+/** Before a file's draft key, in the `draftKey` of a box on it (boxDraftsReload.ts). */
+export const SCOPE = 'inbox-file:';
+
+const wordsOf = ({ annotation, mark }: Extract<FileCommentDraft, { kind: 'comment' }>): StoredCommentDraft => ({ text: annotation.text ?? '', images: annotation.images ?? [], mark });
 
 function isDraft(one: unknown): one is FileCommentDraft {
   if (typeof one !== 'object' || one === null) return false;
@@ -45,7 +50,8 @@ function isDraft(one: unknown): one is FileCommentDraft {
 
 /** Read once: whoever asks again gets the same objects, by which the pane knows a draft its row took. */
 function waitingFor(key: string): FileCommentDraft[] {
-  const kept = drafts.get(key) ?? stored(key);
+  const all = drafts.get(key) ?? onePerSpot(stored(key));
+  const kept = all.some(isSpent) ? all.filter((one) => !isSpent(one)) : all;
   if (kept.length > 0) drafts.set(key, kept);
   return kept;
 }
@@ -86,7 +92,48 @@ export function takeFileDrafts(key: string): FileCommentDraft[] {
   return kept;
 }
 
-const writtenOn = (kept: readonly FileCommentDraft[], sha: string | undefined) => (sha ? kept.map((one) => (one.sha ? one : { ...one, sha })) : kept);
+const writtenOn = (kept: readonly FileCommentDraft[], sha: string | undefined) => onePerSpot(sha ? kept.map((one) => (one.sha ? one : { ...one, sha })) : kept);
+
+/** Whether two drafts are one box's: on the same thing (or edits of the same comment), in the same version. */
+function sameSpot(a: FileCommentDraft, b: FileCommentDraft): boolean {
+  if (a.sha && b.sha && a.sha !== b.sha) return false;
+  if (a.kind === 'edit') return b.kind === 'edit' && a.id === b.id;
+  if (a.kind !== 'comment' || b.kind !== 'comment') return false;
+  if (a.box && b.box) return a.box === b.box;
+  return !a.annotation.imageRegion && !b.annotation.imageRegion && anchorKeyOf(a.annotation) === anchorKeyOf(b.annotation);
+}
+
+function joined(first: FileCommentDraft, then: FileCommentDraft): FileCommentDraft {
+  if (first.kind === 'edit' && then.kind === 'edit') return { ...first, text: joinWords(first.text, then.text) };
+  if (first.kind !== 'comment' || then.kind !== 'comment') return first;
+  const { mark, ...words } = joinDrafts(wordsOf(first), wordsOf(then));
+  const mentions = [...new Set([...(first.annotation.mentions ?? []), ...(then.annotation.mentions ?? [])])];
+  const files = [...(first.files ?? []), ...(then.files ?? [])];
+  const late = [...(first.late ?? []), ...(then.late ?? [])];
+  return {
+    ...first,
+    annotation: { ...first.annotation, ...words, ...(mentions.length > 0 ? { mentions } : {}) },
+    box: first.box ?? then.box,
+    mark,
+    ...(files.length > 0 ? { files } : {}),
+    ...(late.length > 0 ? { late } : {}),
+  };
+}
+
+/** Sent or thrown away; or a held comment's own words, which heldComments.ts has until they arrive. */
+const isSpent = (one: FileCommentDraft): boolean => one.kind === 'comment' && (isKeptByHost(one) || isSpentDraft(one.mark)) && !one.files?.length;
+
+/** One box opens on a thing, and saving it uses up what it shows: the words several tabs left there are one draft. */
+function onePerSpot(kept: readonly FileCommentDraft[]): FileCommentDraft[] {
+  const one: FileCommentDraft[] = [];
+  for (const draft of kept) {
+    if (isSpent(draft)) continue;
+    const at = one.findIndex((other) => sameSpot(other, draft));
+    if (at < 0) one.push(draft);
+    else one[at] = joined(one[at]!, draft);
+  }
+  return one;
+}
 
 /** What the file held as it closed, in place of what waited before (nothing typed: nothing waits). `sha`: the bytes it showed. */
 export function keepFileDrafts(key: string, held: readonly FileCommentDraft[], sha?: string): void {
@@ -189,7 +236,7 @@ export function moveFileDrafts(from: string, to: string, mine: (sha: string | un
   const going = kept.filter((one) => mine(one.sha));
   if (going.length > 0) {
     keepFileDrafts(from, kept.filter((one) => !mine(one.sha)));
-    keepFileDrafts(to, [...waitingFor(to), ...going]);
+    keepFileDrafts(to, [...waitingFor(to), ...going.map((one) => (one.kind === 'comment' && one.box ? { ...one, box: one.box.replace(SCOPE + from, SCOPE + to) } : one))]);
   }
   const row = readRowWords(from);
   if (!row || !mine(row.sha)) return;

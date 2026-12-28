@@ -78,7 +78,7 @@ function ThreadSlotOf({ paneId, threadId, active, shown: onPage = true, held: gi
     if (pageRef.current !== onPage) (pageRef.current = onPage), reportScreen();
   });
   const onClose = fromCard ? host.backToCard : () => close({ ...route, thread: null, file: null });
-  const side = threadId === route.thread && !machineOf(threadId) && !phone ? host.ask.side : undefined;
+  const side = threadId === route.thread && !phone ? host.ask.side : undefined;
   const stepsRead = thread ? threadStepsRead(thread.thread_id, settings?.steps) : null;
   useFarStepsReread(thread?.thread_id, (id) => host.stepsBus.emit(id));
   const backLabel = fromCard ? 'Board' : route.reviews ? 'Reviews' : listTitle;

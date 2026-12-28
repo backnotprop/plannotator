@@ -4,6 +4,7 @@ import { machineAsleep, machineState, noteMachine, resetHeardForTests } from './
 import { pickOnItsWay } from './actions/picks';
 import { dropWaiting } from './apply/stream';
 import { currentOfMachine, staleMachineBack, staleMachineThreads } from './queries/thread';
+import { noteMachineBack } from './machineBack';
 import { runStepsMachineBack } from './runSteps';
 
 /**
@@ -40,6 +41,7 @@ export function hearMachines(client: QueryClient, next: readonly MachineView[]):
       staleMachineBack(client, machine.id, (mark) => pickOnItsWay(client, mark));
       runStepsMachineBack(machine.id);
       void client.invalidateQueries({ queryKey: ['coordinator-artifacts'], predicate: (query) => query.state.status === 'error' });
+      noteMachineBack(machine.id);
       back.push(machine.id);
     }
   }

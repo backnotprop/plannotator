@@ -15,10 +15,10 @@
  */
 import { useCallback, useEffect, useLayoutEffect, useRef, useState, type CSSProperties } from 'react';
 import type { MentionMenuState } from '@plannotator/ui/hooks/useMentionAutocomplete';
-import { inboxApi, type TaggableModel } from '../api';
+import { inboxApi, type LiveSessionsModel, type TaggableModel } from '../api';
 import type { RecipientConnection } from '../deliveryLine';
 import { useKeptState } from '../data/keptState';
-import { pollWhileShown } from '../data/shownPoll';
+import { pollThread } from '../data/shownPoll';
 
 /** How often an open reply box reads who can be tagged, so a session that started or stopped shows. */
 const TAGGABLE_REFRESH_MS = 10_000;
@@ -29,19 +29,19 @@ const TAGGABLE_REFRESH_MS = 10_000;
  */
 export function useTaggable(threadId: string, enabled: boolean, parked = false) {
   const [model, keepModel] = useKeptState<TaggableModel | null>(null);
-  const load = useCallback(async () => {
+  const take = useCallback(async (answer: Promise<TaggableModel>) => {
     try {
-      const next = await inboxApi.taggable(threadId);
+      const next = await answer;
       // Only a well-formed answer: an older Inbox (or a stub) leaves nobody to tag.
       keepModel(next && Array.isArray(next.sessions) ? next : null);
     } catch {
       // An older Inbox, or a failed read: nobody to tag; `@` stays text.
     }
-  }, [threadId]);
+  }, []);
   useEffect(() => {
     if (!enabled || parked) return;
-    return pollWhileShown(() => void load(), TAGGABLE_REFRESH_MS);
-  }, [load, enabled, parked]);
+    return pollThread(threadId, 'taggable', () => inboxApi.taggable(threadId), take, TAGGABLE_REFRESH_MS);
+  }, [take, threadId, enabled, parked]);
   return model;
 }
 
@@ -53,20 +53,21 @@ export function useTaggable(threadId: string, enabled: boolean, parked = false) 
 export function useTagConnections(threadId: string, sessions: readonly string[], enabled: boolean, parked = false) {
   const key = sessions.join(',');
   const [connections, keepConnections] = useKeptState<Record<string, RecipientConnection | null>>({});
-  const load = useCallback(async () => {
+  const ask = useCallback(() => inboxApi.sessions(threadId, null, key.split(',')), [threadId, key]);
+  const load = useCallback(async (answer?: Promise<LiveSessionsModel>) => {
     if (!key) return;
     try {
-      const model = await inboxApi.sessions(threadId, null, key.split(','));
+      const model = await (answer ?? ask());
       keepConnections(model.recipients ?? {});
     } catch {
       // Unknown: the lines read "Queued … as its next turn".
     }
-  }, [threadId, key]);
+  }, [ask, key]);
   useEffect(() => {
     // Not while the tab is hidden or the pane parked; once the moment it shows again (data/shownPoll.ts).
     if (!enabled || !key || parked) return;
-    return pollWhileShown(() => void load(), 3_000);
-  }, [load, enabled, key, parked]);
+    return pollThread(threadId, `sessions of ${key}`, ask, load, 3_000);
+  }, [ask, load, threadId, enabled, key, parked]);
   return { connections, load };
 }
 import type { ComponentProps } from 'react';

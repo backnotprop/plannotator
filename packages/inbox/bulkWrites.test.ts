@@ -84,7 +84,6 @@ describe('one Undo', () => {
       armSlide: () => {},
       afterWrite: async () => {},
       showToast: (toast: { onUndo?: () => void; lead: string }) => void toasts.push(toast),
-      dismissToast: () => {},
       say: () => {},
       warnSetAside: async () => true,
       restoreSnooze: async (id: string, snoozed: unknown) => {
@@ -283,7 +282,6 @@ describe('Mark all as read and the picks’ Mark read read each thread as it is 
       armSlide: () => {},
       afterWrite: async () => {},
       showToast: (toast: Record<string, unknown>) => void state.toasts.push(toast),
-      dismissToast: () => {},
       say: (text: string) => void state.said.push(text),
       warnSetAside: async (count: unknown) => (state.asked.push(count), true),
       restoreSnooze: async () => {},
@@ -457,7 +455,6 @@ describe('Mark all as read’s and Archive all’s toast is the project menu’s
     expect(ours.icon).toBe('warn');
     expect(ours.icon).toBe(project.icon);
     expect(ours.detail).toBe(project.detail);
-    expect(ours.phoneDetail).toBe(project.phoneDetail!);
     expect(ours.speech).toContain(`${long} was stopped`);
     expect(ours.detail).not.toContain(long);
   });

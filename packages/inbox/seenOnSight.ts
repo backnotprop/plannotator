@@ -210,7 +210,7 @@ export function measureFirstLines(article: HTMLElement): FirstLines {
  * them is not). Where the browser cannot tell (no `elementFromPoint`), the
  * other checks decide alone.
  */
-function onTop(article: HTMLElement, lines: Span, view: { left: number; right: number }): boolean {
+export function onTop(article: HTMLElement, lines: Span, view: { left: number; right: number }): boolean {
   if (typeof document.elementFromPoint !== 'function') return true;
   return samplePoints(lines, article.getBoundingClientRect(), view).every(({ x, y }) => {
     const hit = document.elementFromPoint(x, y);

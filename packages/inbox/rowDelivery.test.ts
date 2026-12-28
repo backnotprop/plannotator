@@ -157,6 +157,12 @@ describe('the row words', () => {
       const waiting: InboxRowDelivery = { ...base, host, reason: 'next_turn', send_now: false, t3_wait: 'closed' };
       expect(rowDeliverySpoken(waiting)).toBe('Waiting for T3 Code');
       expect(rowDeliveryLine(waiting)).toBe('Waiting for T3 Code. T3 isn\'t answering. Open T3 and this goes in by itself.');
+      const held: InboxRowDelivery = { ...base, host, reason: 'handed', send_now: false, t3_queued: true };
+      expect([rowDeliverySpoken(held), rowDeliveryLine(held)]).toEqual(['Waiting in T3 Code', 'Waiting in T3 Code']);
+      // A newer computer's reason, not known here: the ordinary line, never a throw that takes the list with it.
+      const newer = { ...waiting, t3_wait: 'some_day' } as unknown as InboxRowDelivery;
+      expect(rowDeliverySpoken(newer)).toStartWith('Queued for');
+      expect(rowDeliveryLine(newer)).toContain('next turn');
     }
   });
 

@@ -19,6 +19,13 @@ import { keepMediaBoxPlace, keptMediaBoxPlaces, keptShelves, moveShelf, resetCom
 export interface StoredCommentDraft {
   text: string;
   images: ImageAttachment[];
+  mark?: DraftMark;
+}
+
+/** Which writing the words are, so copies of them are known apart from words that only read the same: `ids` in it, and `over`, those its box opened with before they were changed. */
+export interface DraftMark {
+  ids: readonly string[];
+  over: readonly string[];
 }
 
 /**
@@ -142,13 +149,129 @@ const diagramMemory = new Map<string, string>();
 /** `CommentPopover`'s drafts, by `draftKey`. */
 export const commentBoxDrafts: DraftBin<StoredCommentDraft> = draftBin('comment', popoverMemory, (draft) => draft, (draft) => draft);
 
-/** The words of two boxes in one, an empty line between. */
-export const joinWords = (first: string, then: string): string => (first === then ? first : [first, then].filter((text) => text.trim() !== '').join('\n\n'));
+/** The words without blank lines before them or space after: a line's own indent counts. */
+const plain = (text: string): string => text.replace(/^(?:[ \t]*\r?\n)+/, '').trimEnd();
+/** Whether `all` has the whole of `part` in one unbroken run of paragraphs. */
+const hasWords = (all: string, part: string): boolean => `\n\n${plain(all)}\n\n`.includes(`\n\n${plain(part)}\n\n`);
 
-const joinDrafts = (first: StoredCommentDraft | undefined, then: StoredCommentDraft | undefined): StoredCommentDraft => ({
-  text: joinWords(first?.text ?? '', then?.text ?? ''),
-  images: [...(first?.images ?? []), ...(then?.images ?? [])],
-});
+/** The words of two boxes in one, an empty line between; one whose words are all in the other is not repeated. */
+export const joinWords = (first: string, then: string): string =>
+  then.trim() === '' || (first.trim() !== '' && hasWords(first, then)) ? first : first.trim() === '' || hasWords(then, first) ? then : `${first}\n\n${then}`;
+
+const newId = (): string => {
+  try {
+    return crypto.randomUUID();
+  } catch {
+    return `${Date.now().toString(36)}-${Math.random().toString(36).slice(2)}`;
+  }
+};
+/** One box's writing, at its `change`: only that box makes the next one, from this one's words. */
+const idOf = (writing: string, change: number): string => `${writing}.${change}`;
+export const readDraftId = (id: string): { writing: string; change: number } => {
+  const at = id.lastIndexOf('.');
+  return { writing: id.slice(0, at), change: Number(id.slice(at + 1)) };
+};
+const newDraftMark = (): DraftMark => ({ ids: [idOf(newId(), 0)], over: [] });
+const both = (a: readonly string[], b: readonly string[]): string[] => [...new Set([...a, ...b])];
+const MOST_OVER = 100;
+
+const sameWords = (a: StoredCommentDraft, b: StoredCommentDraft): boolean =>
+  a.text === b.text && a.images.length === b.images.length && a.images.every((one, i) => one.path === b.images[i]!.path);
+
+/** What a box writes from what it `opened` with: the mark of its words as they are now. An id never stands for two texts. */
+export function draftWriting(opened: StoredCommentDraft): (now: StoredCommentDraft) => DraftMark {
+  const writing = newId();
+  const from = opened.mark ?? { ids: [], over: [] };
+  let last = opened;
+  let change = 0;
+  return (now) => {
+    if (!sameWords(last, now)) {
+      last = now;
+      change += 1;
+    }
+    return opened.mark && sameWords(opened, now) ? from : { ids: [idOf(writing, change)], over: both(from.over, from.ids).slice(-MOST_OVER) };
+  };
+}
+
+/** Whether `one` was written in a box that showed all of `other`, just as those words are: the person changed them there. */
+const isOver = (one: DraftMark | undefined, other: DraftMark | undefined): boolean => {
+  if (!one || !other || other.ids.length === 0) return false;
+  const had = [...one.ids, ...one.over].map(readDraftId);
+  return other.ids.map(readDraftId).every((id) => had.some((own) => own.writing === id.writing && own.change >= id.change));
+};
+
+/** Words a host keeps itself and sends (no ids): shown in a box, never joined with others there, or they would be sent twice. */
+export const KEPT_BY_HOST: DraftMark = { ids: [], over: [] };
+export const isKeptByHost = (draft: Pick<StoredCommentDraft, 'mark'>): boolean => draft.mark?.ids.length === 0;
+
+/** Two drafts of one box in one: the later writing of the two when one was made from the other, else the words of both. */
+export function joinDrafts(first: StoredCommentDraft | undefined, then: StoredCommentDraft | undefined): StoredCommentDraft {
+  if (!first || !then) return first ?? then ?? { text: '', images: [] };
+  if (isKeptByHost(then) || isOver(first.mark, then.mark)) return first;
+  if (isKeptByHost(first) || isOver(then.mark, first.mark)) return then;
+  const marks = first.mark || then.mark ? [first.mark ?? newDraftMark(), then.mark ?? newDraftMark()] : null;
+  return {
+    text: joinWords(first.text, then.text),
+    images: [...first.images, ...then.images.filter((one) => !first.images.some((own) => own.path === one.path))],
+    ...(marks ? { mark: { ids: both(marks[0]!.ids, marks[1]!.ids), over: both(marks[0]!.over, marks[1]!.over) } } : {}),
+  };
+}
+
+/** Whether `sent` has every word and picture of `kept`. */
+export const hasDraft = (sent: StoredCommentDraft, kept: StoredCommentDraft): boolean =>
+  (kept.text.trim() === '' ? kept.images.length > 0 : hasWords(sent.text, kept.text)) && kept.images.every((one) => sent.images.some((own) => own.path === one.path));
+
+const boxes = new WeakMap<HTMLTextAreaElement, { key: string; mark: DraftMark }>();
+/** The `draftKey` of the comment box `area` is in, and the mark of the words in it. */
+export const commentBoxOf = (area: HTMLTextAreaElement): { key: string; mark: DraftMark } | undefined => boxes.get(area);
+export function noteCommentBox(area: HTMLTextAreaElement, key: string | undefined, mark: DraftMark): void {
+  if (key === undefined) boxes.delete(area);
+  else boxes.set(area, { key, mark });
+}
+
+const returning = new WeakMap<object, DraftMark>();
+/** A comment (or a view's request) that a host puts back carries its draft's mark into the box. */
+export function withDraftMark<T extends object>(comment: T, mark: DraftMark | undefined): T {
+  if (mark) returning.set(comment, mark);
+  return comment;
+}
+export const returningMark = (comment: object): DraftMark | undefined => returning.get(comment);
+
+let keeping = false;
+/** Run `take`, which presses a box's own Comment to read its words, not to send them: nothing is spent. */
+export function withoutSpending(take: () => void): void {
+  const before = keeping;
+  keeping = true;
+  try {
+    take();
+  } finally {
+    keeping = before;
+  }
+}
+
+const spentListeners = new Set<(mark: DraftMark) => void>();
+/** Be told which words a box sent or threw away, for a host that keeps copies of its own. Returns the unsubscribe. */
+export function onCommentDraftSpent(listener: (mark: DraftMark) => void): () => void {
+  spentListeners.add(listener);
+  return () => { spentListeners.delete(listener); };
+}
+
+/** The `key` box is done with its words: its draft goes, and a host's copies of it (`mark`). */
+export function spendCommentDraft(key: string, mark: DraftMark): void {
+  commentBoxDrafts.delete(key);
+  if (!keeping) for (const listener of [...spentListeners]) listener(mark);
+}
+
+/** Forget the drafts in this window's memory whose mark is `gone`. */
+export function dropCommentDrafts(gone: (mark: DraftMark | undefined) => boolean): void {
+  for (const [key, draft] of [...popoverMemory]) if (gone(draft.mark)) popoverMemory.delete(key);
+}
+
+/** Words put back in a box, after any waiting there. */
+export function joinCommentBoxDraft(key: string, draft: StoredCommentDraft): void {
+  if (draft.text.trim() === '' && draft.images.length === 0) return;
+  commentBoxDrafts.set(key, joinDrafts(commentBoxDrafts.get(key), draft));
+}
 
 /** The words waiting in one box wait in another, after any there. */
 export function moveCommentBoxDraft(from: string, to: string): void {
@@ -156,6 +279,11 @@ export function moveCommentBoxDraft(from: string, to: string): void {
   if (!draft || from === to) return;
   commentBoxDrafts.set(to, joinDrafts(commentBoxDrafts.get(to), draft));
   commentBoxDrafts.delete(from);
+}
+
+/** As `moveCommentBoxDraft`, for every box in this window's memory whose key is one of `from`. */
+export function moveCommentBoxDrafts(from: (key: string) => boolean, to: string): void {
+  for (const key of [...popoverMemory.keys()]) if (from(key)) moveCommentBoxDraft(key, to);
 }
 
 /** A diagram part's comment card's drafts (words only), by the card's key. */

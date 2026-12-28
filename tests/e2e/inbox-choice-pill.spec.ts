@@ -146,5 +146,5 @@ test('an image and inline code in a choice keep 4px; only the tile keeps a recom
   expect(await cue.evaluate(radius)).toBe('0px');
   expect(await plain.evaluate((el) => el.querySelector('code')!.getBoundingClientRect().bottom <=
     el.querySelector('[data-question-recommendation]')!.getBoundingClientRect().top)).toBe(true);
-  await expect(cards.nth(1).locator('[data-question-heading] [data-question-tag="open"]')).toBeVisible();
+  await expect(cards.nth(1).locator('[data-question-status-word]')).toHaveText('Open');
 });

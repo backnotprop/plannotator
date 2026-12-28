@@ -9,6 +9,7 @@ export type {
   ComposerCommand,
   DraftAnswer,
   DraftConflict,
+  FieldMentionReader,
   FieldMentionsHost,
   FieldParts,
   FieldTags,

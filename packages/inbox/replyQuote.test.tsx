@@ -221,6 +221,15 @@ test.skipIf(!hasDom)("the person's own message takes ↩ and is quoted", async (
   expect(line(el)?.getAttribute('aria-label')?.startsWith('Replying to your message from ')).toBe(true);
 });
 
+test.skipIf(!hasDom)("words a coordinator wrote for the person are quoted under its name, in the box and on the sent reply", async () => {
+  const note = message(M3, { kind: 'person' }, 6, 'Keep the old path.', { reply_to: M1, coordinator_note: { coordinator: 'coo_1', name: 'Release desk', host: 'claude-code', kind: 'answer' } });
+  const quoting = message(M4, { kind: 'person' }, 10, 'Why?', { reply_to: M2, quote: { of: M3 } });
+  const el = await render(threadOf(FIRST, note, LATER, quoting));
+  expect(el.querySelector('[data-sent-quote]')?.getAttribute('aria-label')).toStartWith("Replying to Release desk's message from ");
+  await arrow(el, M3);
+  expect(line(el)?.getAttribute('aria-label')).toStartWith("Replying to Release desk's message from ");
+});
+
 test.skipIf(!hasDom)('a sent reply with a quote shows the line, not the lead; one without a quote keeps its words as they are', async () => {
   const lead = inboxReplyQuoteLead({ whose: { kind: 'yours' }, id: M1, time: '10:04 AM', text: 'Here is how the three fit together.', selected: false });
   const quoted = message(M3, { kind: 'person' }, 10, `${lead}\n\nSay it again.`, { reply_to: M2, quote: { of: M1 } });

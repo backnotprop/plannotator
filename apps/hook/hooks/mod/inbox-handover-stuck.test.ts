@@ -8,7 +8,7 @@
  */
 import { describe, expect, test } from 'bun:test'
 import { InboxLink, inboxRegistryPathOf, inboxSessionDirOf } from './inbox'
-import { INBOX_BRIDGE_EVENT_PATH, INBOX_BRIDGE_POLL_PATH, INBOX_UNDELIVERABLE_POLL_FIELD, type InboxReplyCommand } from './inbox-contract'
+import { INBOX_BRIDGE_EVENT_PATH, INBOX_BRIDGE_POLL_PATH, INBOX_UNDELIVERABLE_POLL_FIELD, inboxSentNowFollowUpText, type InboxReplyCommand } from './inbox-contract'
 import { INBOX_HANDOVER_LOG } from './inbox-handover-watch'
 import { PromptDropped } from './host'
 import { fakeHost, type FakeHost } from './testing/fake-host'
@@ -234,6 +234,31 @@ describe('a reply that cannot be claimed', () => {
     expect(submitted(host, FIRST)).toBe(1)
     await ticks(host, 3)
     expect(polls.at(-1)?.[INBOX_UNDELIVERABLE_POLL_FIELD]).toBeUndefined()
+    link.dispose()
+  })
+})
+
+describe('the claim of a killed process, and the next one ended half way through taking it over', () => {
+  test.each([
+    ['the conversation has the reply: after a minute Claude is pointed at it, as it gets it with the next request anyway', true],
+    ['the conversation does not have it: the person is told after a minute, not never', false],
+  ])('%s', async (_what, has) => {
+    const host = fakeHost()
+    const { delivered } = world([FIRST], { host })
+    const claim = `${DIR}/claims/${FIRST.id}`
+    for (const [file, text] of [['', ''], ['/by', 'killed'], ['/in_turn', '41\n'], ['/alive', String(host.clock)], ['/over', '']] as const) host.files.set(claim + file, text)
+    host.onRun = (call) => (call.argv[3] === 'plannotator-alive' && call.argv[4] === '41' ? { exitCode: 1, stdout: '', stderr: '' } : undefined)
+    host.requestTexts = async () => (has ? [`Reply (${FIRST.id})`] : [])
+    host.messages = async () => []
+    // The conversation is read before its time limit, which this host's `sleep` would end at once.
+    host.sleep = () => new Promise(() => undefined)
+    const link = new InboxLink({ host, dataDir: DATA, sessionId: SESSION, tools: [], isBusy: () => false, instanceId: 'me', hostPid: async () => 42 })
+    link.start()
+    await ticks(host, 50)
+    expect([host.files.has(`${claim}/reported`), host.submits]).toEqual([false, []])
+    await ticks(host, 40)
+    expect(host.files.has(`${claim}/reported`)).toBe(!has)
+    expect([host.submits, delivered]).toEqual(has ? [[inboxSentNowFollowUpText(FIRST)], [FIRST.id]] : [[], []])
     link.dispose()
   })
 })

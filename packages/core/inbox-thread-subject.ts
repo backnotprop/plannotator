@@ -7,6 +7,7 @@
  * it, so the two never differ. Never throws.
  */
 
+import { withoutInboxThreadMentions } from "./inbox-thread-mention";
 import { findQuestionBlocks, parseQuestionBlock } from "./question-block";
 
 /**
@@ -41,11 +42,13 @@ const BIDI_CONTROLS = /[؜‎‏‪-‮⁦-⁩]/gu;
  *     `:::question` block), else the first line with anything on it (an
  *     unclosed directive).
  *
+ * A mentioned thread reads as its title (inbox-thread-mention.ts), never as the agent's reference.
+ *
  * Bidi controls never reach the subject. Null only for a body with nothing on
  * any line.
  */
 export function derivePersonThreadSubject(input: string, options: { files?: readonly string[] } = {}): string | null {
-  const body = typeof input === "string" ? input.replace(BIDI_CONTROLS, "") : "";
+  const body = typeof input === "string" ? withoutInboxThreadMentions(input).replace(BIDI_CONTROLS, "") : "";
   const { images, code, words } = scanPersonBody(body);
   if (words) {
     const named = shortenSubject(compactLinks(dropFiller(words)));
@@ -68,6 +71,13 @@ export function derivePersonThreadSubject(input: string, options: { files?: read
   const prompt = firstQuestionPrompt(body);
   if (prompt) return shortenSubject(prompt);
   return firstLineSubject(body);
+}
+
+/** The words `derivePersonThreadSubject` shortens, whole: the first line's, else the first question's prompt. */
+export function personThreadSubjectWords(body: string): string | null {
+  const clean = body.replace(BIDI_CONTROLS, "");
+  const words = scanPersonBody(clean).words;
+  return words ? compactLinks(dropFiller(words)) || null : firstQuestionPrompt(clean);
 }
 
 /**
@@ -218,7 +228,7 @@ function dropFiller(text: string): string {
 function compactLinks(text: string): string {
   return text
     .replace(/\bhttps?:\/\/(?:www\.)?([^\s/?#]+)(\S*)/gi, (_match, host: string, rest: string) => {
-      const trail = /[.,!?:;)]+$/.exec(rest)?.[0] ?? "";
+      const trail = /(?<![.,!?:;)])[.,!?:;)]+$/.exec(rest)?.[0] ?? "";
       const path = rest.slice(0, rest.length - trail.length).replace(/[?#].*$/, "");
       const parts = path.split("/").filter(Boolean);
       if (parts.length === 0) return `${host}${trail}`;
@@ -227,7 +237,7 @@ function compactLinks(text: string): string {
     })
     .replace(/(^|\s)((?:~|\.{1,2})?\/?(?:[^\s/]+\/){2,}[^\s/]+)/g, (whole, lead: string, path: string) => {
       if (path.length <= 24 || path.includes("…")) return whole;
-      const trail = /[.,!?:;)]+$/.exec(path)?.[0] ?? "";
+      const trail = /(?<![.,!?:;)])[.,!?:;)]+$/.exec(path)?.[0] ?? "";
       const parts = path.slice(0, path.length - trail.length).split("/").filter(Boolean);
       if (parts.length < 3) return whole;
       return `${lead}…/${parts.slice(-2).join("/")}${trail}`;
@@ -259,7 +269,7 @@ function shortenSubject(text: string): string {
   }
   if (columnsOf(cut) < 24) cut = sliceColumns(sentence, budget);
   for (let i = 0; i < 2; i += 1) cut = cut.replace(SMALL_TAIL_WORD, "");
-  cut = cut.replace(/[\s,;:—–(-]+$/u, "");
+  cut = cut.replace(/(?<![\s,;:—–(-])[\s,;:—–(-]+$/u, "");
   return `${cut}…`;
 }
 
@@ -425,7 +435,7 @@ function nameFromFile(file: string): string {
   return nameFromLine(stem);
 }
 
-const NAME_TRAILING = /[\s.,;:!?…。！？、，；：—–-]+$/u;
+const NAME_TRAILING = /(?<![\s.,;:!?…。！？、，；：—–-])[\s.,;:!?…。！？、，；：—–-]+$/u;
 const KANA = /[぀-ヿ]/u;
 const HAN = /\p{Script=Han}/u;
 
@@ -499,7 +509,7 @@ const LINK_JOIN = "\u2060";
 /** Links named for a thread: "PR 1934", "Issue 12", a repository, else a page's last path part as words, else its host. */
 function replaceLinks(text: string): string {
   return text.replace(/\bhttps?:\/\/(?:www\.)?([^\s/?#]+)([^\s]*)/gi, (_match, host: string, rest: string) => {
-    const path = rest.replace(/[?#].*$/, "").replace(/[.,!?:;)]+$/, "");
+    const path = rest.replace(/[?#].*$/, "").replace(/(?<![.,!?:;)])[.,!?:;)]+$/, "");
     const parts = path.split("/").filter(Boolean).map((part) => {
       try {
         return decodeURIComponent(part);

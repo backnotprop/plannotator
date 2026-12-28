@@ -211,7 +211,8 @@ test.beforeAll(async ({ browser }: { browser: Browser }) => {
   const fake = installFakeClaude({ bin, state: join(root, 'fake-claude') });
   world = { root, home, dataDir, url: '', port: 0, token: '', fake, projects: {} as World['projects'], context: undefined as never, page: undefined as never, errors: [], stopLive: [] };
   markTourDecided(dataDir);
-  writeConfig({ inboxLaunch: { enabled: false } });
+  // "What the agent is doing" on (Settings → Rows): the list's Starting and Working are part of the journey.
+  writeConfig({ inboxLaunch: { enabled: false }, inboxRows: ['smallNames', 'agentDoing'] });
   const env: Record<string, string> = {
     // Only the fakes and the system's own tools: never the agents installed on the machine running the spec.
     PATH: `${bin}:${join(root, 'codex', 'bin')}:${join(root, 'opencode', 'bin')}:${join(root, 'vibe', 'bin')}:/usr/bin:/bin`,
@@ -769,7 +770,7 @@ test("the sidebar agent's ⋯: New message…, Rename…, Stop and Delete … se
   await row.locator('[data-agent-more]').click();
   await page.locator(`[data-agent-menu="${launchId}"] [data-agent-action="delete"]`).click();
   await dialog.locator('[data-agent-delete-go]').click();
-  await expect(page.locator('.ib-toast')).toContainText('Session deleted');
+  await expect(page.locator('[data-inbox-toast]')).toContainText('Session deleted');
   await waitFor('launch folder removed', () => !existsSync(join(world.dataDir, 'inbox', 'launch', launchId)));
   await expect(row).toHaveCount(0, { timeout: 15_000 });
   // The box was not ticked: its thread stays in the list.

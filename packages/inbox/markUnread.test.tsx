@@ -80,7 +80,7 @@ async function serverSection(threadId: string): Promise<string | undefined> {
   return model.sections.find((s) => s.threads.some((t) => t.thread_id === threadId))?.id;
 }
 
-const TESTS = 10;
+const TESTS = 13;
 
 /** An agent writing while a test runs (inbox-dom-server.ts `send`). */
 function agentWrites(send: { project: string; session: string; body: string; reply_to: string }) {
@@ -254,7 +254,7 @@ async function expectBackInNew(threadId: string, messagesBefore: number) {
   await until(() => sectionOfRow(threadId) === 'new', 'the row drawn in New');
   expect(rowButton(threadId)!.classList.contains('ib-u')).toBe(true);
   expect(await serverSection(threadId)).toBe('new');
-  expect(toast()?.querySelector('.ib-tlead')?.textContent).toBe('Marked unread');
+  expect(toast()?.querySelector('[data-toast-lead]')?.textContent).toBe('Marked unread');
   // Nothing sent: no message (no note) was added to the thread.
   expect((await threadOf(threadId)).thread.messages.length).toBe(messagesBefore);
 }
@@ -290,6 +290,78 @@ test.skipIf(!hasDom)("a thread read by opening it: ⋯ More offers Mark unread a
   // Capped: the look covers what Mark unread took back and nothing later.
   expect(typeof posted.at(-1)!.body.through_seq).toBe('number');
 });
+
+async function openWithoutListRefresh() {
+  const id = ids.news[0]!;
+  await renderList(id);
+  expect(rowButton(id)!.classList.contains('ib-u')).toBe(true);
+  const get = globalThis.fetch;
+  let failed = 0;
+  globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
+    if (String(input).split('?')[0] === '/api/inbox/threads') {
+      failed++;
+      throw new TypeError('List refresh timed out');
+    }
+    return get(input, init);
+  }) as typeof fetch;
+
+  await act(async () => rowButton(id)!.click());
+  await until(() => failed > 0 && !!head(), 'the failed list read after opening');
+  await until(async () => (await serverSection(id)) === 'quiet', 'the acknowledged look');
+  expect(rowButton(id)!.classList.contains('ib-u')).toBe(false);
+  return { id, restore: () => { globalThis.fetch = get; } };
+}
+
+test.skipIf(!hasDom)('a confirmed look and reply stay on the row when list refreshes fail', async () => {
+  const { id } = await openWithoutListRefresh();
+  const button = (label: string) => [...document.querySelectorAll<HTMLButtonElement>('section.ib-pane button')].find((b) => b.textContent?.trim() === label)!;
+  await act(async () => button('Reply').click());
+  const text = document.querySelector<HTMLTextAreaElement>('section.ib-pane textarea')!;
+  act(() => {
+    Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value')!.set!.call(text, 'Phone reply');
+    text.dispatchEvent(new Event('input', { bubbles: true }));
+  });
+  await act(async () => button('Send').click());
+  await until(() => rowButton(id)?.textContent?.includes('You: Phone reply') === true, 'the sent reply on the row');
+  expect(rowButton(id)!.classList.contains('ib-u')).toBe(false);
+}, 15_000);
+
+test.skipIf(!hasDom)('a look held for a linked computer that is offline keeps the row read until the list lands', async () => {
+  const id = ids.news[0]!;
+  await renderList(id);
+  const get = globalThis.fetch;
+  let looked = false;
+  let asked = false;
+  let land = () => {};
+  const held = new Promise<void>((done) => (land = done));
+  globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
+    const path = String(input).split('?')[0]!;
+    if (path.endsWith(`/threads/${id}/seen`)) {
+      looked = true;
+      // inbox-machines.ts: the held write's answer names no thread.
+      return new Response(JSON.stringify({ outbox: { state: 'queued' }, machine: null }), { status: 202, headers: { 'Content-Type': 'application/json' } });
+    }
+    if (looked && path === '/api/inbox/threads') {
+      asked = true;
+      await held;
+    }
+    return get(input, init);
+  }) as typeof fetch;
+  await act(async () => rowButton(id)!.click());
+  await until(() => asked && !!head(), 'the list read after the held look');
+  await act(async () => { await new Promise((done) => setTimeout(done, 50)); });
+  expect(rowButton(id)!.classList.contains('ib-u')).toBe(false);
+  await act(async () => land());
+}, 15_000);
+
+test.skipIf(!hasDom)('a fresh list can show another window’s Mark unread after a failed refresh', async () => {
+  const { id, restore } = await openWithoutListRefresh();
+  await loopback(`/api/inbox/threads/${id}/mark-unread`, 'POST', '{}');
+  expect(await serverSection(id)).toBe('new');
+  restore();
+  await act(async () => document.querySelector<HTMLButtonElement>('[data-list-refresh]')!.click());
+  await until(() => rowButton(id)?.classList.contains('ib-u') === true, 'the new unread mark');
+}, 15_000);
 
 test.skipIf(!hasDom)("a plain update opened from the list: ⋯ More's Mark unread (the owner, 2026-11-02) closes it and leaves it unread", async () => {
   const id = ids.news[0]!;
@@ -336,7 +408,7 @@ test.skipIf(!hasDom)("the row's hover action toggles: Mark read on a row that wa
   // The list holds still (approval "inbox-list-view", R7): bold where it is, with Mark read again; the
   // toast names it and never says it moved.
   await until(() => rowButton(id)?.classList.contains('ib-u') === true, 'the row bold in place');
-  expect(toast()?.querySelector('.ib-tlead')?.textContent).toBe('Marked unread');
+  expect(toast()?.querySelector('[data-toast-lead]')?.textContent).toBe('Marked unread');
   expect(toast()?.textContent).not.toContain('back in New');
   expect((await threadOf(id)).thread.messages.length).toBe(messages);
   await until(() => rowAction(id, 'read') !== null && rowAction(id, 'unread') === null, 'Mark read on the row again');
@@ -378,7 +450,7 @@ test.skipIf(!hasDom)("Mark unread's Undo on a thread marked read puts back the s
   await renderList(ids.stopped);
   await until(() => !!rowAction(id, 'unread'), 'Mark unread on the read row');
   await act(async () => rowAction(id, 'unread')!.click());
-  await until(() => toast()?.querySelector('.ib-tlead')?.textContent === 'Marked unread', 'the toast');
+  await until(() => toast()?.querySelector('[data-toast-lead]')?.textContent === 'Marked unread', 'the toast');
   expect((await threadOf(id)).thread.messages.flatMap((m) => (m.questions ?? []).map((q) => q.state))).toEqual(['open']);
   await act(async () => {
     toast()!.querySelector<HTMLButtonElement>('[data-toast-undo]')!.click();
@@ -446,7 +518,7 @@ test.skipIf(!hasDom)("Undo after a question arrives during the toast: it never c
   await renderList(ids.stopped);
   await until(() => !!rowAction(id, 'unread'), 'Mark unread on the read row');
   await act(async () => rowAction(id, 'unread')!.click());
-  await until(() => toast()?.querySelector('.ib-tlead')?.textContent === 'Marked unread', 'the toast');
+  await until(() => toast()?.querySelector('[data-toast-lead]')?.textContent === 'Marked unread', 'the toast');
 
   // The agent asks while the toast is up.
   agentWrites({ project: ids.project, session: 'ses_late', body: QUESTION, reply_to: id });
@@ -514,7 +586,7 @@ test.skipIf(!hasDom)('an opened thread whose question waits: the row and ⋯ off
   await until(() => posted.at(-1)?.path === `/api/inbox/threads/${id}/mark-unread`, 'the write');
   await until(() => !window.location.hash.includes('thread='), 'the thread to close');
   // Only the look moved: Waiting on you, bold, its question open, nothing sent; the toast promises no move.
-  await until(() => toast()?.querySelector('.ib-tlead')?.textContent === 'Marked unread', 'the toast');
+  await until(() => toast()?.querySelector('[data-toast-lead]')?.textContent === 'Marked unread', 'the toast');
   expect(toast()?.textContent).not.toContain('back in New');
   const list = JSON.parse((await loopback('/api/inbox/threads')).text) as { sections: InboxListSection[] };
   expect(list.sections.flatMap((s) => s.threads).find((t) => t.thread_id === id)).toMatchObject({ section: 'waiting', unseen: 1, unread: true, questions: { open: 1 } });

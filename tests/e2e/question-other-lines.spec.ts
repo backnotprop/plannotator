@@ -179,7 +179,9 @@ test('desktop: one line tall until it holds more, Shift+Enter and Enter make lin
   expect(reply).toContain('Answer: Other:\n> Keep the loser locally.\n> Show it under History.\n> Purge it after a week.\n\n');
   expect(reply).toContain('Answer:\n- CSV\n- Other:\n  > JSON lines\n  > for the audit team');
 
-  // The answered card shows the lines.
+  // The answered card says them, and opened it shows the lines.
+  await expect(cards.nth(0).locator('[data-question-said]')).toHaveText('Keep the loser locally. Show it under History. Purge it after a week.');
+  await cards.nth(0).getByRole('button', { name: 'Show the whole question' }).click();
   await expect(cards.nth(0).getByRole('textbox', { name: /Other answer/ })).toHaveValue('Keep the loser locally.\nShow it under History.\nPurge it after a week.');
   expect(world.errors).toEqual([]);
 });

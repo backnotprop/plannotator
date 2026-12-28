@@ -15,7 +15,7 @@
    transcript, and no detach/reinsert of all its articles when the route comes back. */
 .pn-inbox .ib-main > [data-co-chat][inert] { display: none; }
 .ib-co-side {
-  --co-step: color-mix(in oklch, var(--muted) 75%, transparent);
+  --co-step: color-mix(in oklab, var(--muted) 75%, transparent);
   --co-amber: var(--ib-st-amber, var(--warning));
   --co-red: color-mix(in oklab, var(--destructive) 82%, var(--foreground));
   flex: none; width: 452px; min-width: 0; min-height: 0; display: flex; flex-direction: column;
@@ -81,7 +81,7 @@
 @supports (anchor-name: --co-find) { .ib-co-findbtn { position-anchor: --co-find; top: anchor(center); left: anchor(left); right: auto; } }
 .ib-co-asks .ib-co-gh:is(:hover, :has(:focus-visible)) .ib-co-findbtn, .ib-co-findbtn[data-on] { opacity: 1; }
 .ib-co-findbtn:hover, .ib-co-findbtn[data-on] { color: var(--foreground); }
-.ib-co-findbtn:hover { background: color-mix(in oklch, var(--foreground) 8%, transparent); }
+.ib-co-findbtn:hover { background: color-mix(in oklab, var(--foreground) 8%, transparent); }
 .ib-co-findbtn:focus-visible { outline: 2px solid var(--ring); outline-offset: -2px; }
 @media (hover: none) { .ib-co-asks .ib-co-gh:has([aria-expanded="true"]) .ib-co-findbtn { opacity: 1; } }
 .ib-co-find { display: grid; grid-template-rows: 0fr; opacity: 0; }
@@ -135,14 +135,14 @@
   box-shadow: none; outline: 0;
 }
 [data-co-chat]:has(+ .ib-co-dock [data-co-ask][data-selected]) .ib-q-target .ib-body {
-  --co-ask-fill: color-mix(in oklch, var(--primary) 14%, transparent);
+  --co-ask-fill: color-mix(in oklab, var(--primary) 14%, transparent);
   background: var(--co-ask-fill); box-shadow: 0 0 0 6px var(--co-ask-fill); border-radius: 3px;
 }
 
 /* A row's own look (`.ib-co-row`, its marks, its drop-down) is in inbox.css, "Worker rows": threads draw it too. */
 
 /* Under the mouse: a background step. Pointed at by the coordinator (coordinatorFocus.ts): the list's fading fill. */
-:is(.ib-co-row, .ib-co-tline, .ib-co-since-l):hover { background: var(--co-step, color-mix(in oklch, var(--muted) 75%, transparent)); }
+:is(.ib-co-row, .ib-co-tline, .ib-co-since-l):hover { background: var(--co-step, color-mix(in oklab, var(--muted) 75%, transparent)); }
 :is(.ib-co-row, .ib-co-tline, .ib-co-since-l):focus-visible { outline: 2px solid var(--ring); outline-offset: -2px; }
 /* A row's quick links (RowGo.tsx), on hover and keyboard focus only. A sibling of the row (a button cannot hold a
    button). Never on a touch screen or the phone. A row with a `.ib-co-goslot` has them right after its words, over
@@ -153,7 +153,7 @@
   border: 0; border-radius: 5px; background: none; color: var(--muted-foreground); font: inherit; font-size: var(--ib-fs-12, 12px);
   cursor: pointer;
 }
-.ib-co-go:hover { color: var(--foreground); background: color-mix(in oklch, var(--foreground) 8%, transparent); }
+.ib-co-go:hover { color: var(--foreground); background: color-mix(in oklab, var(--foreground) 8%, transparent); }
 .ib-co-go:focus-visible { outline: 2px solid var(--ring); outline-offset: -2px; }
 :is(.ib-co-row:hover, .ib-co-row:focus-visible) + .ib-co-gos, .ib-co-gos:is(:hover, :focus-within) { opacity: 1; pointer-events: auto; }
 .ib-co-row:not(:has(.ib-co-goslot)):is(:hover, :focus-visible):has(+ .ib-co-gos) .ib-co-steps,
@@ -165,7 +165,7 @@
   .ib-co-row:has(.ib-co-goslot) + .ib-co-gos { position-anchor: --co-go; top: anchor(top); left: anchor(left); right: auto; }
 }
 /* The row keeps its hover fill while the pointer is on a link. */
-.ib-co-li:not([data-co-open]) > .ib-co-row:has(+ .ib-co-gos:hover) { background: var(--co-step, color-mix(in oklch, var(--muted) 75%, transparent)); }
+.ib-co-li:not([data-co-open]) > .ib-co-row:has(+ .ib-co-gos:hover) { background: var(--co-step, color-mix(in oklab, var(--muted) 75%, transparent)); }
 @media (hover: none), (pointer: coarse), (max-width: 767px) { .ib-co-gos, .ib-co-goslot { display: none; } }
 
 /* Hide (RowHide.tsx), in a row's group of quick links. Where nothing hovers, the drop-down and the goal page hide. */
@@ -173,7 +173,7 @@
   display: flex; align-items: center; justify-content: center; width: 24px; height: 22px; padding: 0;
   border: 0; border-radius: 5px; background: none; color: var(--muted-foreground); cursor: pointer;
 }
-.ib-co-hide:hover { color: var(--foreground); background: color-mix(in oklch, var(--foreground) 8%, transparent); }
+.ib-co-hide:hover { color: var(--foreground); background: color-mix(in oklab, var(--foreground) 8%, transparent); }
 .ib-co-hide:focus-visible { outline: 2px solid var(--ring); outline-offset: -2px; }
 .ib-goal-hide { display: none; }
 .ib-goal-hide { align-items: center; gap: 6px; align-self: flex-start; padding: 0; border: 0; background: none; color: var(--muted-foreground); font: inherit; font-size: var(--ib-fs-13, 13px); cursor: pointer; }
@@ -192,7 +192,7 @@
 .ib-co-hiddenrow { display: flex; flex: 1; min-width: 0; min-height: 32px; align-items: center; gap: 8px; padding: 0 8px; border: 0; border-radius: 6px; background: none; font: inherit; color: var(--muted-foreground); text-align: left; cursor: pointer; }
 .ib-co-hiddenrow > .pn-space-icon { flex: none; width: 16px; height: 16px; }
 .ib-co-unhide { flex: none; min-height: 26px; margin-inline-end: 4px; padding: 0 8px; border: 0; border-radius: 5px; background: none; font: inherit; font-size: var(--ib-fs-12, 12px); color: var(--muted-foreground); cursor: pointer; }
-.ib-co-unhide:hover { color: var(--foreground); background: color-mix(in oklch, var(--foreground) 8%, transparent); }
+.ib-co-unhide:hover { color: var(--foreground); background: color-mix(in oklab, var(--foreground) 8%, transparent); }
 @media (max-width: 767px), (pointer: coarse) {
   .ib-co-hiddenfold, .ib-co-hiddenrow, .ib-co-unhide { min-height: 44px; }
 }
@@ -201,7 +201,7 @@
   :is(.ib-co-row, .ib-co-tline, .ib-co-since-l)[data-co-point="b"] { animation: ib-rws-flash-b 1.6s ease-out; }
 }
 @media (prefers-reduced-motion: reduce) {
-  :is(.ib-co-row, .ib-co-tline, .ib-co-since-l)[data-co-point] { background: color-mix(in oklch, var(--primary) 16%, transparent); }
+  :is(.ib-co-row, .ib-co-tline, .ib-co-since-l)[data-co-point] { background: color-mix(in oklab, var(--primary) 16%, transparent); }
 }
 
 /* Its face (CoordinatorPresence.tsx): no tile, at 30 or 20 px; the working arc round it while a
@@ -328,7 +328,7 @@
   display: inline-flex; align-items: center; gap: 5px; height: 26px; padding: 0 10px; border-radius: 6px;
   border: 1px solid var(--border); background: var(--card); color: var(--foreground); font: inherit; font-size: var(--ib-fs-12-5, 12.5px); font-weight: 550; cursor: pointer;
 }
-.pn-inbox .ib-co-btn:hover:not(:disabled) { background: var(--muted); }
+.pn-inbox .ib-co-btn:hover:not(:disabled, .ib-co-primary) { background: var(--muted); }
 .pn-inbox .ib-co-btn.ib-co-quiet { border-color: transparent; background: none; color: var(--muted-foreground); }
 .pn-inbox .ib-co-btn.ib-co-quiet:hover:not(:disabled) { color: var(--foreground); background: var(--muted); }
 .pn-inbox .ib-co-btn.ib-co-primary { border-color: var(--foreground); background: var(--foreground); color: var(--background); }
@@ -706,8 +706,8 @@ button.ib-co-reason:hover { background: var(--co-step); }
 .pn-inbox .ib-co-opened-view:hover { text-decoration-color: currentColor; }
 
 /* The coordinator chat as a message feed (approval "coordinator-chat-feed"). Coordinator chat only. */
-.pn-inbox [data-co-chat] { --co-feed: 760px; --co-bubble: color-mix(in oklch, var(--foreground) 7%, var(--card)); }
-.pn-inbox.dark [data-co-chat], .dark .pn-inbox [data-co-chat] { --co-bubble: color-mix(in oklch, var(--foreground) 11%, var(--card)); }
+.pn-inbox [data-co-chat] { --co-feed: 760px; --co-bubble: color-mix(in var(--pn-mix, oklab), var(--foreground) 7%, var(--card)); }
+.pn-inbox.dark [data-co-chat], .dark .pn-inbox [data-co-chat] { --co-bubble: color-mix(in var(--pn-mix, oklab), var(--foreground) 11%, var(--card)); }
 .pn-inbox [data-co-chat] > :is(.ib-pbody, .ib-pfoot) { padding-inline: max(20px, calc((100% - var(--co-feed)) / 2)); }
 .pn-inbox [data-co-chat] .ib-pbody > .ib-tmeta { justify-content: center; text-align: center; }
 /* Its reply box floats over the messages (the owner, 2026-12-14: "like Grokbot here, instead of the shadow and the line
@@ -766,7 +766,7 @@ button.ib-co-reason:hover { background: var(--co-step); }
 /* Older messages folded away: one line, through "Show 6 earlier", clear of the bubbles round it. */
 .pn-inbox [data-co-chat] .ib-mfold { margin-block: 8px; border-top: 0; }
 /* Grey on grey would hide inline code. */
-.pn-inbox [data-co-chat] .ib-message .ib-body :not(pre) > code { background: color-mix(in oklch, var(--foreground) 9%, transparent); }
+.pn-inbox [data-co-chat] .ib-message .ib-body :not(pre) > code { background: color-mix(in oklab, var(--foreground) 9%, transparent); }
 
 /* Keep the arrow inside the hit target. Only the excerpt shrinks beside “and N more”. */
 .ib-co-context {
@@ -849,7 +849,7 @@ button.ib-co-reason:hover { background: var(--co-step); }
 .pn-inbox [data-co-chat] .ib-message[data-author="person"] .ib-delivered svg { display: inline-block; vertical-align: -2px; margin: 0 4px 0 0; }
 .pn-inbox [data-co-chat] .ib-message[data-author="person"] .ib-delivered :is(.ib-sendnow, .ib-takeback) {
   display: inline; min-width: 0; min-height: 0; height: auto; padding: 0; border: 0; background: none; font: inherit; font-weight: 550; color: var(--foreground);
-  text-decoration: underline; text-decoration-color: color-mix(in oklch, var(--foreground) 30%, transparent); text-underline-offset: 3px; cursor: pointer;
+  text-decoration: underline; text-decoration-color: color-mix(in oklab, var(--foreground) 30%, transparent); text-underline-offset: 3px; cursor: pointer;
 }
 .pn-inbox [data-co-chat] .ib-message[data-author="person"] .ib-delivered .ib-m-why { display: none; }
 
@@ -889,7 +889,6 @@ button.ib-co-reason:hover { background: var(--co-step); }
   /* Cards, code, tables and pictures take the phone's whole width. */
   .pn-inbox [data-co-chat] .ib-message { --co-side-wide: 0px; }
   .pn-inbox [data-co-chat] .ib-message[data-co-reply] { column-gap: 0; }
-  .pn-inbox [data-co-chat] .ib-message[data-author="agent"] > .ib-msg > .ib-body:has(pre, table, iframe, video, audio, .question-block, [data-block-type="directive"], [data-block-type="html"], [data-block-type="math"], [data-block-type="alert"], [data-diagram-block], [data-print-region="article"] img) { padding-inline: 12px; }
 }
 
 /* A decision uses the same column as the composer. Match the card's persistent
@@ -932,7 +931,7 @@ button.ib-co-reason:hover { background: var(--co-step); }
 /* The Tot picker (TotPicker.tsx): the crew on a plate over the face (the menus' popover colour), six to a row; the one shown has a dot under
    it, as the agents' face picker marks the face shown. A finger's targets are 52 px. */
 .ib-totpick-pos { z-index: 60; }
-.ib-totpick { --tot-columns: 6; --tot-cell: 44px; max-height: var(--available-height); overflow-y: auto; overscroll-behavior: contain; padding: 8px; border-radius: 16px; border: 1px solid color-mix(in oklch, var(--border) 80%, transparent); background: var(--popover, var(--card)); box-shadow: 0 12px 32px -10px color-mix(in oklch, var(--ib-shadow-ink, black) 30%, transparent); outline: none; transform-origin: var(--transform-origin); transition: opacity 140ms ease-out, scale 160ms cubic-bezier(0.23, 1, 0.32, 1); }
+.ib-totpick { --tot-columns: 6; --tot-cell: 44px; max-height: var(--available-height); overflow-y: auto; overscroll-behavior: contain; padding: 8px; border-radius: 16px; border: 1px solid color-mix(in oklab, var(--border) 80%, transparent); background: var(--popover, var(--card)); box-shadow: 0 12px 32px -10px color-mix(in oklab, var(--ib-shadow-ink, black) 30%, transparent); outline: none; transform-origin: var(--transform-origin); transition: opacity 140ms ease-out, scale 160ms cubic-bezier(0.23, 1, 0.32, 1); }
 .ib-totpick[data-starting-style], .ib-totpick[data-ending-style] { opacity: 0; scale: 0.96; }
 @media (prefers-reduced-motion: reduce) { .ib-totpick { transition: opacity 140ms ease-out; } .ib-totpick[data-starting-style], .ib-totpick[data-ending-style] { scale: 1; } }
 .ib-totpick[data-touch] { --tot-cell: 52px; }
@@ -943,7 +942,7 @@ button.ib-co-reason:hover { background: var(--co-step); }
 .pn-inbox .ib-totpick-one { position: relative; display: grid; place-items: center; width: var(--tot-cell); height: var(--tot-cell); padding: 0; border: 0; border-radius: 12px; background: none; cursor: pointer; -webkit-tap-highlight-color: transparent; -webkit-touch-callout: none; user-select: none; -webkit-user-select: none; transition: background-color 120ms ease-out, translate 160ms cubic-bezier(0.23, 1, 0.32, 1); }
 .pn-inbox .ib-totpick-one > :is(img, .ib-tot) { pointer-events: none; width: 32px; height: 32px; }
 .pn-inbox .ib-totpick[data-touch] .ib-totpick-one > :is(img, .ib-tot) { width: 36px; height: 36px; }
-@media (hover: hover) { .pn-inbox .ib-totpick-one:hover { background: color-mix(in oklch, var(--foreground) 7%, transparent); translate: 0 -1px; } }
+@media (hover: hover) { .pn-inbox .ib-totpick-one:hover { background: color-mix(in oklab, var(--foreground) 7%, transparent); translate: 0 -1px; } }
 .pn-inbox .ib-totpick-one:focus-visible { outline: 2px solid var(--ring); outline-offset: -2px; }
 .ib-totpick-one[aria-checked="true"]::after { content: ""; position: absolute; bottom: 2px; left: 50%; width: 4px; height: 4px; margin-left: -2px; border-radius: 50%; background: var(--primary); }
 /* The agents' icons (FaceFan.tsx `FanFace`), a little smaller than the Tots, whose drawings carry their own margin. */
@@ -1069,7 +1068,7 @@ button.ib-co-reason:hover { background: var(--co-step); }
 .ib-co-strip li { flex: none; scroll-snap-align: start; }
 .pn-inbox .ib-co-strip-tile { display: flex; flex-direction: column; gap: 6px; width: 124px; padding: 0; border: 0; background: none; color: inherit; font: inherit; text-align: start; cursor: pointer; }
 .ib-co-strip-tile .ib-co-strip-stage { border-radius: 8px; }
-.ib-co-strip-tile:hover .ib-co-strip-stage { background: color-mix(in oklch, var(--foreground) 8%, var(--card)); }
+.ib-co-strip-tile:hover .ib-co-strip-stage { background: color-mix(in var(--pn-mix, oklab), var(--foreground) 8%, var(--card)); }
 .ib-co-strip-tile:focus-visible { outline: none; }
 .ib-co-strip-tile:focus-visible .ib-co-strip-stage { outline: 2px solid var(--ring); outline-offset: 2px; }
 .ib-co-strip-name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: var(--ib-fs-12, 12px); color: var(--muted-foreground); }

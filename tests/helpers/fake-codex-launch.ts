@@ -59,6 +59,8 @@ export interface FakeCodexLaunchState {
   failAtOnce?: boolean;
   /** `turn/start` during a turn is refused (as an older Codex might), so the text must be steered in. */
   refuseSecondTurn?: boolean;
+  /** `thread/resume` never answers. */
+  hangResume?: boolean;
   /** `thread/resume` is refused as another Codex holding the thread. */
   heldElsewhere?: boolean;
   /** `thread/resume` finds no such thread on the machine. */
@@ -345,6 +347,7 @@ function handle(msg) {
     case "thread/start": if (now.refuseNever && p.approvalPolicy === "never") return fail("approval policy never is not allowed here");
       config = p.config || {}; thread = uuid7(); fs.writeFileSync(writerOf(thread), String(process.pid)); reply({ thread: { id: thread, cwd: p.cwd }, ...now.runsOn }); return send({ method: "thread/started", params: { thread: { id: thread } } });
     case "thread/resume": if (now.refuseNever && p.approvalPolicy === "never") return fail("approval policy never is not allowed here");
+      if (now.hangResume) return;
       if (now.noThread) return fail("no rollout found for thread id " + p.threadId);
       if (now.heldElsewhere || otherWriter(p.threadId)) return fail("thread " + p.threadId + " already has an active writer"); config = p.config || {}; thread = p.threadId; fs.writeFileSync(writerOf(thread), String(process.pid));
       { const turns = []; for (const one of history(thread)) { const at = turns.find((turn) => turn.id === one.id) || (turns.push({ id: one.id, items: [], status: "completed" }), turns.at(-1)); at.items.push(userItem("user-" + at.items.length + "-" + one.id, one.text)); }

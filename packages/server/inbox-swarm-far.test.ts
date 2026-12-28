@@ -196,6 +196,9 @@ test("a far member is handed a ghost message once, as a notice its computer keep
   // The far computer keeps it as a notice, never the person's reply.
   const command = farWakeCommand(writes[0]!.body.command, { reply_id: said.id, thread_id: said.thread_id }, "http://b/");
   expect(command).toMatchObject({ moved: true, notice: SWARM_WORDS.wake("Claude Code"), body: "Pi: take the tests?" });
+  // Only the person's own words there say whose they are: those start an agent that computer started.
+  tags.onPersonMessage(saySwarm(a.store, a.thread, null, "Keep it small.").message);
+  expect(writes.map((w) => w.body.whose)).toEqual([undefined, { by: "person" }]);
 });
 
 test("a linked computer cannot act as a session that is not its own: a local member, another computer's, or one known elsewhere", () => {

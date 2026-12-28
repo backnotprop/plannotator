@@ -113,7 +113,7 @@ export interface InboxDeliveryInput {
   noTurn?: boolean;
   handed?: boolean;
   /**
-   * The T3 wake found no way in for it now and said why (`t3_wait`): it waits on T3, whatever the session's last
+   * The T3 wake found no way in for it now and said why (`t3_wait`), or T3 holds it (`t3_queued`): it waits on T3, whatever the session's last
    * poll says (a T3 that quit took its Claude with it while that poll still reads as live). Absent: no.
    */
   waitsOnT3?: boolean;
@@ -440,6 +440,8 @@ export interface InboxRowDelivery {
   turn_ended?: boolean;
   /** It waits on T3 (`waitsOnT3`): why, as the thread's line words it (`inboxT3WaitLine`). Absent otherwise. Additive. */
   t3_wait?: InboxT3WaitReason;
+  /** T3 Code holds it behind the thread's running turn. Absent otherwise. Additive. */
+  t3_queued?: true;
   /** Its session is gone, and it has this message or may have it (its queue, an unsure send), so Take back is refused. Additive. */
   may_have_gone?: boolean;
 }

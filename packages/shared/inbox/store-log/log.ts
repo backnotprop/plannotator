@@ -65,8 +65,8 @@ export interface InboxLog {
   compactArtifactMarks?(project: InboxProject, lines: readonly InboxLine[]): void;
   /** Every stored line of one card, in any order: its History. */
   cardLines(project: InboxProject, cardId: string): { seq: number; card: InboxCard }[];
-  /** What a project takes on disk: its bytes, with each of its thread lines to `onLine`. */
-  usage(project: InboxProject, onLine: (line: InboxLogLine) => void): number;
+  /** What a project takes on disk: its bytes, with each of its thread lines to `onLine`. A step is a few lines, so a long file can be read between requests. */
+  usage(project: InboxProject, onLine: (line: InboxLogLine) => void): Generator<void, number>;
   /** Dropping a project's old record versions (`compact.ts`); a log without it is never compacted. */
   compaction?: InboxLogCompaction;
 }

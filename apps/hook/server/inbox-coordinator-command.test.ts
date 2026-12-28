@@ -5,7 +5,7 @@
  * more than one value, the help shown while the switch is off, or a paired cloud agent let through.
  */
 import { describe, expect, test } from "bun:test";
-import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { chmodSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { InboxRegistryEntry } from "@plannotator/shared/inbox/registry";
@@ -27,6 +27,8 @@ describe("parse", () => {
     expect(parseCoordinatorCommand(["asks", "--remove"])).toMatchObject({ ok: false });
     // A goal the Inbox named: kept with why, or folded into another; alone, never with other changes.
     expect(parseCoordinatorCommand(["ask", "mac", "--keep", "Waits for the release."])).toMatchObject({ ok: true, call: { verb: "ask", key: "mac", keep: "Waits for the release." } });
+    expect(parseCoordinatorCommand(["ask", "mac", "--keep", "Asked.", "--waits-on", "msg_a/q-1"])).toMatchObject({ ok: true, call: { key: "mac", keep: "Asked.", waits_on: "msg_a/q-1" } });
+    for (const argv of [["ask", "mac", "--waits-on", "msg_a/q-1"], ["ask", "mac", "--into", "x", "--waits-on", "msg_a/q-1"]]) expect(parseCoordinatorCommand(argv)).toMatchObject({ ok: false });
     expect(parseCoordinatorCommand(["ask", "mac2", "--into", "mac"])).toMatchObject({ ok: true, call: { verb: "ask", key: "mac2", into: "mac" } });
     for (const argv of [["ask", "mac", "--keep", " "], ["ask", "mac", "--keep", "why", "--state", "open"], ["ask", "mac", "--into", "a b"], ["ask", "mac", "--keep", "why", "--into", "x"], ["ask", "mac", "--into", "x", "--thread", "msg_a"]]) expect(parseCoordinatorCommand(argv)).toMatchObject({ ok: false });
     expect(parseCoordinatorCommand(["ask", "mac", "--unfold"])).toMatchObject({ ok: true, call: { verb: "ask", key: "mac", unfold: true } });
@@ -357,6 +359,33 @@ describe("run", () => {
     // On, the same call goes to the Inbox.
     expect((await run({ coordinatorOn: () => true })).err[0]).toStartWith("inbox_not_running: ");
     expect(starts).toEqual(["started"]);
+  });
+
+  test.skipIf(process.platform === "win32" || process.getuid?.() === 0)("a config or an Inbox record this process may not read is out of reach, never off", async () => {
+    const saved = { dir: process.env.PLANNOTATOR_DATA_DIR, experimental: process.env.PLANNOTATOR_EXPERIMENTAL };
+    const dir = mkdtempSync(join(tmpdir(), "plannotator-coordinator-blocked-"));
+    const config = join(dir, "config.json");
+    const record = join(dir, "inbox", "inbox.json");
+    mkdirSync(join(dir, "inbox"));
+    process.env.PLANNOTATOR_DATA_DIR = dir;
+    delete process.env.PLANNOTATOR_EXPERIMENTAL;
+    try {
+      for (const blocked of [config, record]) {
+        writeFileSync(config, "{}");
+        writeFileSync(record, "{}");
+        chmodSync(blocked, 0o000);
+        const h = harness();
+        expect(await runInboxCoordinatorCommand(["list", "--session", "claude-code:ses_coord"], { ...h.deps, coordinatorOn: () => false, runningInbox: undefined })).toBe(1);
+        expect(h.err[0]).toStartWith("inbox_out_of_reach: ");
+        chmodSync(blocked, 0o600);
+      }
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+      for (const [key, value] of [["PLANNOTATOR_DATA_DIR", saved.dir], ["PLANNOTATOR_EXPERIMENTAL", saved.experimental]] as const) {
+        if (value === undefined) delete process.env[key];
+        else process.env[key] = value;
+      }
+    }
   });
 
   test("--help prints the coordinator's guide only to one, by the Inbox's record; any other agent gets the one for reading them", async () => {

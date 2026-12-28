@@ -1,6 +1,7 @@
 /**
  * Tag an agent on another linked computer, for the sessions this Inbox wakes itself (Codex through `codex queue`,
- * Qwen over its cross-session messaging, T3 Code through `t3`, Antigravity through `agentapi`). Those wakes read what
+ * Qwen over its cross-session messaging, T3 Code through `t3`, Antigravity through `agentapi`, and the agents this Inbox
+ * started that never poll it: `startedAndWoken`). Those wakes read what
  * waits for a session from this Inbox's store (`pendingRepliesFor`) and record each delivery there, so a wake a linked
  * computer handed one of them (inbox-far-wakes.ts, kept apart: its reply lives on that computer) was never sent.
  *
@@ -13,7 +14,7 @@
 
 import { isInboxCloudSession, type InboxCloudWake } from "@plannotator/core/inbox-cloud";
 import { SHIP_NOTE_WAKE_INSTRUCTION } from "@plannotator/core/inbox-pull-handoff";
-import { INBOX_ANTIGRAVITY_HOST, INBOX_CODEX_HOST, INBOX_QWEN_HOST, INBOX_T3_HOST, type InboxLine, type InboxMessage, type InboxThread } from "@plannotator/core/inbox-types";
+import { INBOX_ACP_TABLE_HOSTS, INBOX_ANTIGRAVITY_HOST, INBOX_CODEX_HOST, INBOX_CONDUCTOR_HOST, INBOX_GROK_HOST, INBOX_MUSE_HOST, INBOX_QWEN_HOST, INBOX_T3_HOST, INBOX_VIBE_HOST, type InboxLine, type InboxMessage, type InboxT3Held, type InboxThread } from "@plannotator/core/inbox-types";
 import type { InboxReplyCommand } from "@plannotator/shared/inbox/connection";
 import type { InboxStore } from "@plannotator/shared/inbox/store";
 import type { FarWake, InboxFarWakes } from "./inbox-far-wakes";
@@ -47,27 +48,56 @@ export function farWakeItem(wake: FarWake): InboxMessage {
 /** Whether this Inbox wakes `session` of `host` itself, through a wake given `farWakeStore` (a cloud agent's: its webhook). */
 export const farWokenHere = (session: string, host: string | null): boolean => (host !== null && FAR_WOKEN_HOSTS.has(host)) || isInboxCloudSession(session);
 
+/**
+ * The agents this Inbox starts that never poll it, each handed its items by a wake given `farWakeStore`: decided by the
+ * session, as one the person started in the same agent is not woken.
+ */
+const STARTED_WOKEN: ReadonlySet<string> = new Set([INBOX_ANTIGRAVITY_HOST, INBOX_VIBE_HOST, INBOX_MUSE_HOST, INBOX_GROK_HOST, INBOX_CONDUCTOR_HOST, ...INBOX_ACP_TABLE_HOSTS]);
+export const startedAndWoken = ({ launch, to }: InboxMessage): boolean => !!launch && to?.host === launch.agent && (STARTED_WOKEN.has(launch.agent) || (launch.agent === "claude-code" && launch.boat === true));
+
+/** A notice that does not say whose it is: another swarm member's words, or an older computer's. */
+const isNotice = (wake: FarWake): boolean => wake.command.moved === true && !!wake.command.notice && !wake.whose;
+
+/** The item with the note fields that decide what starts a stopped agent (inbox-launch.ts `personPending`). */
+const withNote = (wake: FarWake): InboxMessage => {
+  const item = farWakeItem(wake);
+  if (wake.whose?.by === "ship") return { ...item, ship_note: { ship: "", kind: wake.whose.kind } };
+  if (wake.whose?.by !== "coordinator") return item;
+  const { kind, to } = wake.whose;
+  return { ...item, ...(to ? { to: { host: wake.host ?? "agent", session: to } } : {}), coordinator_note: { coordinator: "", name: "", host: null, kind } };
+};
+
 export interface FarWakeStore {
+  /** What waits for these sessions from linked computers and may start a stopped one again, whichever way it reaches them. */
+  waiting: (sessions: ReadonlySet<string>) => Map<string, InboxMessage[]>;
   /** The store the self-waking hosts' wakes are given. */
   store: InboxStore;
   /** The far wake's own command for an item of it; null for an item of this store. */
   commandOf: (item: InboxMessage, session: string) => InboxReplyCommand | null;
 }
 
-export function farWakeStore(store: InboxStore, farWakes: InboxFarWakes, delivered: (wake: FarWake, session: string) => void): FarWakeStore {
+export function farWakeStore(store: InboxStore, farWakes: InboxFarWakes, delivered: (wake: FarWake, session: string) => void, waits?: (wake: FarWake, session: string, wait: InboxT3Held | null) => void, computerGone: (session: string) => boolean = () => false, wentThere: (id: string, session: string) => boolean = () => false, started: (session: string) => boolean = () => false): FarWakeStore {
   /** The far wake of `id` for `session`, only when `id` is no message of this store. */
   const farOf = (id: string, session?: string): FarWake | null => {
     if (store.message(id)) return null;
     return farWakes.find(id).find((w) => session === undefined || w.session === session) ?? null;
   };
-  const waitingFor = (session: string) => farWakes.pendingFor(session).filter((w) => farWokenHere(w.session, w.host));
+  // One whose computer is no longer linked may run here now, and no other computer wakes it: tried here. Not a T3
+  // thread, which T3 here would be asked for with no end.
+  const wokenHere = (session: string) => (store.sessionMachine(session) ?? "here") === "here" || (store.hostOfSession(session) !== INBOX_T3_HOST && computerGone(session));
+  const waitingFor = (session: string) => farWakes.pendingFor(session).filter((w) => farWokenHere(w.session, w.host) || (started(w.session) && !isNotice(w)));
 
   const handover: InboxStore["handover"] = {
-    hand: (item, session, way) => (farOf(item.id, session) ? true : store.handover.hand(item, session, way)),
-    asked: (items, session) => store.handover.asked(items, session),
-    giveBack: (id, session) => {
-      if (!farOf(id, session)) store.handover.giveBack(id, session);
+    hand: (item, session, way) => {
+      const far = farOf(item.id, session);
+      return far ? !far.withdrawn && farWakes.holds.hand(item, session, way) : store.handover.hand(item, session, way);
     },
+    asked: (items, session, by) => store.handover.asked(items, session, by),
+    giveBack: (id, session) => {
+      if (farOf(id, session)) farWakes.holds.giveBack(id, session);
+      else store.handover.giveBack(id, session);
+    },
+    letGo: (session, by) => store.handover.letGo(session, by),
     holder: (message) => store.handover.holder(message),
     handedTo: (session) => store.handover.handedTo(session),
     handedVersion: store.handover.handedVersion,
@@ -84,6 +114,15 @@ export function farWakeStore(store: InboxStore, farWakes: InboxFarWakes, deliver
     },
     pendingRepliesFor: (sessions: ReadonlySet<string>, options?: { tags?: boolean }) => {
       const out = store.pendingRepliesFor(sessions, options);
+      // A linked computer's agent: that computer wakes it. Tried from here, its reply could not be taken back.
+      for (const [session, items] of out) {
+        // One that went to its computer may wait in the agent's own queue there: tried here too, it would run twice.
+        // One a wake here handed on while the link was gone stays that wake's: let go, it would be sent there too.
+        const here = wokenHere(session);
+        const owed = here && !computerGone(session) ? items : items.filter((item) => !wentThere(item.id, session) && (here || store.mayHaveGone(item.id, session)));
+        if (owed.length === 0) out.delete(session);
+        else if (owed.length < items.length) out.set(session, owed);
+      }
       if (options?.tags !== true) return out;
       for (const session of sessions) {
         const far = waitingFor(session).map(farWakeItem);
@@ -91,6 +130,7 @@ export function farWakeStore(store: InboxStore, farWakes: InboxFarWakes, deliver
       }
       return out;
     },
+    sessionMachine: (session: string, options?: { rootsHere?: boolean }) => (wokenHere(session) ? "here" : store.sessionMachine(session, options)),
     wakingSessionsOfHost: (host: string) => {
       const out = store.wakingSessionsOfHost(host);
       if (FAR_WOKEN_HOSTS.has(host)) for (const wake of farWakes.waiting()) if (wake.host === host) out.add(wake.session);
@@ -107,7 +147,16 @@ export function farWakeStore(store: InboxStore, farWakes: InboxFarWakes, deliver
       if (done && !far.delivered_at) delivered(done, by.session);
       return farWakeItem(done ?? far);
     },
-    recordT3Wait: (id: string, wait: Parameters<InboxStore["recordT3Wait"]>[1]) => (farOf(id) ? null : store.recordT3Wait(id, wait)),
+    // Whose reply it is, and so whether its line says it, is for the thread's computer to know.
+    recordT3Wait: (id: string, wait: InboxT3Held | null, session: string) => {
+      const far = farOf(id, session);
+      // A linked computer's agent: that computer says what its reply waits on, never a wake here.
+      if (!far) return wokenHere(session) ? store.recordT3Wait(id, wait, session) : null;
+      const changed = farWakes.recordT3Wait(session, id, wait);
+      if (!changed) return null;
+      for (const asked of changed.asked) waits?.(changed.wake, asked, wait);
+      return farWakeItem(far);
+    },
     // The cloud wake: the thread's subject and the wake's own items, the details line its computer counted, and each
     // state kept on the far wake (a run that started is that wake delivered).
     thread: (threadId: string) => {
@@ -156,6 +205,11 @@ export function farWakeStore(store: InboxStore, farWakes: InboxFarWakes, deliver
   });
 
   return {
+    waiting: (sessions) => {
+      const starts = (wake: FarWake) => !isNotice(wake) && !wake.starts_nothing;
+      const waits = new Set(farWakes.waiting().filter(starts).map((wake) => wake.session));
+      return new Map([...waits].filter((session) => sessions.has(session)).map((session) => [session, farWakes.pendingFor(session).filter(starts).map(withNote)]));
+    },
     store: wrapped,
     commandOf: (item, session) => {
       const far = farOf(item.id, session);
