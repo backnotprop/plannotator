@@ -18,6 +18,7 @@ import type { ComposeRequest } from './dialogProps';
 const hasDom = typeof document !== 'undefined';
 const { ComposeDialog } = (hasDom ? await import('./ComposeDialog') : {}) as typeof import('./ComposeDialog');
 const { draftLeaves } = (hasDom ? await import('../data/queries/drafts') : {}) as typeof import('../data/queries/drafts');
+const { pickAssistant, useAssistantSwitchFromSettings } = (hasDom ? await import('../assistant/assistantStore') : {}) as typeof import('../assistant/assistantStore');
 const catalog = (hasDom ? await import('@plannotator/ui/utils/skillCatalog') : {}) as typeof import('@plannotator/ui/utils/skillCatalog');
 
 const ROOT = '/work/harbor';
@@ -68,7 +69,7 @@ const line = () => dialog().querySelector<HTMLElement>('[data-unsent-draft]');
 const openLink = () => dialog().querySelector<HTMLButtonElement>('[data-unsent-draft-open]')!;
 const allLink = () => dialog().querySelector<HTMLButtonElement>('[data-unsent-draft-all]');
 
-async function show(drafts: DraftView[] | null, request: ComposeRequest = {}, phone = false) {
+async function show(drafts: DraftView[] | null, request: ComposeRequest = {}, phone = false, ownInbox = false) {
   if (!host) {
     host = document.createElement('div');
     document.body.appendChild(host);
@@ -87,7 +88,8 @@ async function show(drafts: DraftView[] | null, request: ComposeRequest = {}, ph
         onDeleted={() => {}}
         onClose={() => {}}
         unsentDrafts={{ drafts, onOpen: (d) => opened.push(d.id), onShowAll: () => all++ }}
-        transport={{
+        // The Inbox assistant is offered only over the window's own Inbox, never over a transport.
+        transport={ownInbox ? undefined : {
           sessions: async () => ({
             serverSession: 's',
             home: '/Users/me',
@@ -172,6 +174,27 @@ test.skipIf(!hasDom)('offered whatever is already chosen for the message, never 
     act(() => root!.unmount());
     host!.remove();
     host = null;
+  }
+});
+
+test.skipIf(!hasDom)('To set to the Inbox assistant: no line, and it is back with another To', async () => {
+  // Its experimental switch, as the window's settings set it.
+  function Switch({ on }: { on: boolean }) {
+    useAssistantSwitchFromSettings({ experimental: on ? { assistant: { on: true, env: null } } : {} } as never);
+    return null;
+  }
+  const settings = createRoot(document.createElement('div'));
+  await act(async () => settings.render(<Switch on />));
+  try {
+    await show([NIGHTLY], {}, false, true);
+    expect(line()).not.toBeNull();
+    act(() => pickAssistant(true));
+    expect(line()).toBeNull();
+    act(() => pickAssistant(false));
+    expect(line()).not.toBeNull();
+  } finally {
+    await act(async () => settings.render(<Switch on={false} />));
+    act(() => settings.unmount());
   }
 });
 
