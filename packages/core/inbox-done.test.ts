@@ -27,17 +27,8 @@ describe("inboxDoneOf: how and when the work ended", () => {
     expect(inboxDoneOf([], [], NOBODY)).toBeNull();
   });
 
-  test("every step done ends it, at the last one", () => {
-    expect(inboxDoneOf([], [{ status: "done", at: at(-20) }, { status: "done", at: T }], NOBODY)).toEqual({ at: T, how: { kind: "steps", done: 2, total: 2 } });
-  });
-
-  test("#5257: steps dropped while the rest are done do not end it", () => {
-    expect(inboxDoneOf([], [...["done", "done", "done"].map((status) => ({ status, at: at(-2) })), { status: "dropped", at: T }, { status: "dropped", at: T }], NOBODY)).toBeNull();
-  });
-
-  test("a step to do, in progress or waiting: not done; every step dropped: not done", () => {
-    for (const status of ["todo", "doing", "waiting"]) expect(inboxDoneOf([], [{ status: "done", at: T }, { status, at: T }], NOBODY)).toBeNull();
-    expect(inboxDoneOf([], [{ status: "dropped", at: T }], NOBODY)).toBeNull();
+  test("a finished checklist alone never ends it: a thread the person is still in stays in the list", () => {
+    expect(inboxDoneOf([], [{ status: "done", at: at(-20) }, { status: "done", at: T }], NOBODY)).toBeNull();
   });
 
   test("a thread with both PRs and a checklist: a checklist done while a PR is still open is not done", () => {
