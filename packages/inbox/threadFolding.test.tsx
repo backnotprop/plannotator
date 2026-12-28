@@ -368,6 +368,10 @@ test.skipIf(!hasDom)("a message's head is one row folded or open: the mark, the 
   // Folding is instant, and the line is the folded row again.
   act(() => (hit as HTMLButtonElement).click());
   expect(cells(article(el, 'msg_A3')!.querySelector('.ib-fline')!)).toEqual(['ib-mk ib-big', 'ib-fl-nm', 'ib-fl-sn', 'ib-fl-chips', 'ib-fl-tm']);
+  // The icon lies over the fold button for its agent's tooltip: a press on it folds too.
+  act(() => article(el, 'msg_A3')!.querySelector<HTMLButtonElement>('[data-fold-head]')!.click());
+  act(() => article(el, 'msg_A3')!.querySelector<HTMLElement>('.ib-mk-hit')!.click());
+  expect(article(el, 'msg_A3')!.hasAttribute('data-folded')).toBe(true);
 });
 
 test.skipIf(!hasDom)('the thread opens at the divider with the last read line above it; with nothing new and all of it in view it opens at the top', async () => {
