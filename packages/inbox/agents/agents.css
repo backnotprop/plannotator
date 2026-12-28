@@ -307,3 +307,11 @@
   .ib-rws-ctl [data-rows-control="agents"] .ib-seg { display: flex; flex-direction: column; align-items: stretch; flex-wrap: nowrap; width: 100%; }
   .ib-rws-ctl [data-rows-control="agents"] .ib-seg-o { justify-content: flex-start; padding: 0 10px; gap: 8px; }
 }
+
+/* Cloud sessions (cloud/CloudGroupRows.tsx): an environment's caption, its fold pressed anywhere on the line, and a
+   smaller heading for each repository. */
+.pn-inbox .ib-cloudenv-cap .ib-proj { font-size: var(--ib-fs-13, 13px); color: var(--foreground); }
+.pn-inbox .ib-cloudenv-cap .ib-agents-fold { width: 100%; }
+.pn-inbox .ib-cloudenv-m { color: var(--muted-foreground); }
+.pn-inbox .ib-cloudenv + .ib-cloudenv { margin-top: 6px; }
+.pn-inbox .ib-cloudrepo-cap { padding: 5px 10px 3px 9px; font-size: var(--ib-fs-12, 12px); color: var(--muted-foreground); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }

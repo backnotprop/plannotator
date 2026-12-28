@@ -5,6 +5,7 @@ import { inboxLaunchStops, type InboxAgent, type InboxListRow } from '@plannotat
 import { agentAsListed, agentIsNamed, useInboxAgents } from '../agentsList';
 import { ProjectNameField } from '../components/ProjectRow';
 import { Icon } from '../icons';
+import { CloudGroupRows } from '../cloud/CloudGroupRows';
 import { CLOUD_OPEN_LABEL, cloudSessionUrl } from '../cloud/cloudSessions';
 import { awayLine, isAway, machineNotice, machineTakes, type MachinesModel } from '../machines';
 import type { MachineView } from '../api';
@@ -439,6 +440,8 @@ export function AgentsSection(props: AgentsSectionProps) {
   const groups = useHeldAgentOrder(sorted, hold);
   const nameParts = useMemo(() => similarNames(sorted.flatMap(group =>
     group.agents.map(({ name, agent }) => ({ id: agent.id, name, project: agent.project?.name })))), [sorted]);
+  // A cloud environment's rows show a shorter name (CloudGroupRows), which the parts' offsets don't index.
+  const listedNames = useMemo(() => new Map(sorted.flatMap(group => group.agents.map(({ name, agent }) => [agent.id, name] as const))), [sorted]);
   // A machine with no agent shows nothing, and a machine's name shows only while agents show from more than one
   // machine (the owner, 2026-11-09): with one, the agents alone. Cloud agents are not a machine's: their group's
   // caption shows whenever they do.
@@ -537,6 +540,37 @@ export function AgentsSection(props: AgentsSectionProps) {
           const notice = machine && props.onMachineUpdate ? machineNotice(machine) : null;
           // Each row as its machine has it: the group's, else (the cloud agents') the machine it is paired to.
           const rowMachine = (entry: AgentEntry) => (group.cloud ? (props.machines.all.find((view) => view.id === entry.machine) ?? null) : machine);
+          const drawRow = (entry: AgentEntry) => {
+            const machine = rowMachine(entry);
+            const away = machine ? isAway(machine) : false;
+            // A face and a given name live on the agent's own machine (inbox-linked-marks): a linked machine's agents
+            // offer them only once its list says it takes them, and never an uploaded picture, which stays here.
+            const linked = machine && !machine.self ? { machine: machine.id } : null;
+            const names = !linked || machineTakes(linked, props.machines, 'agent-name');
+            const picks: AgentMarkPicks = !linked ? 'all' : machineTakes(linked, props.machines, 'agent-face') ? 'shared' : 'none';
+            return [
+              <AgentRow
+                key={entry.agent.id}
+                entry={entry}
+                parts={listedNames.get(entry.agent.id) === entry.name ? nameParts.get(entry.agent.id) : undefined}
+                machine={machine}
+                on={agentOn(entry)}
+                away={away}
+                opens={entry.thread ? 'filter' : canMessage(entry) ? 'message' : 'none'}
+                onOpen={onOpen}
+                phone={props.phone === true}
+                onNewMessage={props.newMessage && agentTakesNewMessage(entry.agent, machine) ? onNewMessage : undefined}
+                onRename={names ? onRename : undefined}
+                onStop={onStop}
+                onDelete={onDelete}
+                onShowInRex={linked && away ? undefined : onShowInRex}
+                onCloudMove={!away && movable(entry) && (!linked || machineTakes(linked, props.machines, 'cloud-move')) ? onCloudMove : undefined}
+                picks={picks}
+                announce={props.announce}
+              />,
+              <RexShowNote key={`${entry.agent.id}:rex`} session={entry.agent.session} />,
+            ];
+          };
           // A machine's fold, and the cloud agents' (key `cloud`): the same fold, kept the same way.
           const foldKey = agentsGroupKey(group);
           const foldable = group.cloud === true || (captions && !!machine);
@@ -576,37 +610,7 @@ export function AgentsSection(props: AgentsSectionProps) {
                 </div>
               )}
               <div className="ib-agents-rows" id={foldable ? rowsId : undefined} data-folded={folded ? '' : undefined}>
-              {(folded ? [] : rows).flatMap((entry) => {
-                const machine = rowMachine(entry);
-                const away = machine ? isAway(machine) : false;
-                // A face and a given name live on the agent's own machine (inbox-linked-marks): a linked machine's agents
-                // offer them only once its list says it takes them, and never an uploaded picture, which stays here.
-                const linked = machine && !machine.self ? { machine: machine.id } : null;
-                const names = !linked || machineTakes(linked, props.machines, 'agent-name');
-                const picks: AgentMarkPicks = !linked ? 'all' : machineTakes(linked, props.machines, 'agent-face') ? 'shared' : 'none';
-                return [
-                  <AgentRow
-                    key={entry.agent.id}
-                    entry={entry}
-                    parts={nameParts.get(entry.agent.id)}
-                    machine={machine}
-                    on={agentOn(entry)}
-                    away={away}
-                    opens={entry.thread ? 'filter' : canMessage(entry) ? 'message' : 'none'}
-                    onOpen={onOpen}
-                    phone={props.phone === true}
-                    onNewMessage={props.newMessage && agentTakesNewMessage(entry.agent, machine) ? onNewMessage : undefined}
-                    onRename={names ? onRename : undefined}
-                    onStop={onStop}
-                    onDelete={onDelete}
-                    onShowInRex={linked && away ? undefined : onShowInRex}
-                    onCloudMove={!away && movable(entry) && (!linked || machineTakes(linked, props.machines, 'cloud-move')) ? onCloudMove : undefined}
-                    picks={picks}
-                    announce={props.announce}
-                  />,
-                  <RexShowNote key={`${entry.agent.id}:rex`} session={entry.agent.session} />,
-                ];
-              })}
+                {folded ? null : group.cloud ? <CloudGroupRows entries={rows} idPrefix={rowsId} machines={props.machines} drawRow={drawRow} /> : rows.flatMap(drawRow)}
               </div>
             </div>
           );
