@@ -12226,7 +12226,7 @@ a.ib-prd-rlink:hover .ib-prd-rname { text-decoration: underline; }
 .ib-sreply-more:focus-visible { outline: 2px solid var(--ring); outline-offset: 2px; border-radius: 4px; }
 /* The quoted words in the original, tinted for a moment after that press (replyQuote.ts `flashQuoteWords`). */
 ::highlight(ib-quote-words) { background-color: color-mix(in oklab, var(--primary) 24%, transparent); }
-/* "Not saved …" on its own line over the row, in full, wrapping inside the box (a computer). */
+/* "Not saved …" over a chat's row, in full, wrapping inside the box. */
 .ib-rnote { padding: 2px 16px 0; font-size: var(--ib-fs-12-5, 12.5px); overflow-wrap: anywhere; transition: opacity 160ms ease-out; }
 /* Fades in when it comes. */
 .ib-rnote { animation: ib-rfade-in 160ms ease-out; }
@@ -12258,6 +12258,11 @@ a.ib-prd-rlink:hover .ib-prd-rname { text-decoration: underline; }
 @media (prefers-reduced-motion: reduce) { .ib-rplus-pm { animation: none; } .pn-inbox .ib-rplus .ib-ic { transition: none; } }
 .pn-inbox .ib-rdiscard:hover { color: var(--destructive, var(--foreground)); }
 .ib-rrow > .ib-rdiscard { margin-left: 2px; }
+/* "Not saved …" by the bin, in full: two lines at most fit the row, so nothing moves when it comes. */
+.ib-rrow > .ib-rnote { flex: 0 1 auto; max-width: min(50%, 300px); padding: 0 0 0 8px; line-height: 16px; text-align: right; }
+.ib-rrow > .ib-rnote .ib-draft-stamp { display: block; }
+.ib-rrow > .ib-rnote .ib-draft-saved { white-space: normal; }
+.ib-rrow > .ib-rnote :is(.ib-draft-pill, .ib-draft-discard) { display: none; }
 /* The middle cell: what goes with the reply and who gets it, or, while voice runs, its status in exactly that place. */
 .ib-rmid { flex: 1 1 0; min-width: 0; height: 36px; display: grid; grid-template-areas: "cell"; grid-template-rows: minmax(0, 1fr); grid-template-columns: minmax(0, 1fr); align-items: center; container: ib-rmid / inline-size; }
 .ib-rmid > * { grid-area: cell; min-width: 0; }

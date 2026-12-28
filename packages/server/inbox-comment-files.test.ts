@@ -96,6 +96,7 @@ test("a comment box's draft is kept by the server, refuses a stale save, and hol
   const { server, dataDir, asked } = await setup();
   const thread = asked.thread_id;
   const key = "guide-global:msg";
+  const LONG = "Keep the log with it.\n".repeat(2_500);
   const log = await upload(server, "debug.log", LOG);
   const draftPath = `/api/inbox/threads/${thread}/comment-draft`;
   const first = await post(server, draftPath, { key, text: "Keep the log", images: [{ path: `${log.upload_id}/${log.name}`, name: "debug.log", kind: "file" }], base: null });
@@ -103,7 +104,7 @@ test("a comment box's draft is kept by the server, refuses a stale save, and hol
   const { draft } = (await first.json()) as { draft: { updated_at: string } };
   const stale = await post(server, draftPath, { key, text: "Older window", images: [], base: null });
   expect([stale.status, ((await stale.json()) as { code: string }).code]).toEqual([409, "draft_conflict"]);
-  expect((await post(server, draftPath, { key, text: "Keep the log with it", images: [{ path: `${log.upload_id}/${log.name}`, name: "debug.log", kind: "file" }], base: draft.updated_at })).status).toBe(200);
+  expect((await post(server, draftPath, { key, text: LONG, images: [{ path: `${log.upload_id}/${log.name}`, name: "debug.log", kind: "file" }], base: draft.updated_at })).status).toBe(200);
 
   const pending = join(dataDir, "inbox", "uploads", "pending", `${log.upload_id}.json`);
   const record = JSON.parse(readFileSync(pending, "utf8")) as InboxUpload;
@@ -114,5 +115,5 @@ test("a comment box's draft is kept by the server, refuses a stale save, and hol
   expect(existsSync(pending)).toBe(true);
   const read = await fetch(`${base(again)}${draftPath}?key=${encodeURIComponent(key)}`, { headers: { "Sec-Fetch-Site": "same-origin" } });
   const kept = ((await read.json()) as { draft: { text: string; images: unknown[] } }).draft;
-  expect([kept.text, kept.images.length]).toEqual(["Keep the log with it", 1]);
+  expect([kept.text, kept.images.length]).toEqual([LONG, 1]);
 });

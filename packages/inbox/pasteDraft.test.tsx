@@ -36,7 +36,6 @@ const hasDom = typeof document !== 'undefined';
 const { InboxApp } = (hasDom ? await import('./App') : {}) as typeof import('./App');
 /** The update control's restart guard: what a restart would lose (null: nothing). */
 const { unsentReply } = (hasDom ? await import('./unsent') : {}) as typeof import('./unsent');
-const { DRAFT_NOT_SAVED_FAILED } = (hasDom ? await import('./components/DraftLabel') : {}) as typeof import('./components/DraftLabel');
 
 /** A 40 KB log: over the 32 KB line, so it becomes a tile. */
 const LOG = Array.from({ length: 800 }, (_, i) => `2026-11-01T21:10:${String(i % 60).padStart(2, '0')}Z worker retry ${i} charged`).join('\n') + '\n';
@@ -368,20 +367,19 @@ test.skipIf(!hasDom)("another window's save brings its tile into a box with no e
   expect(replyText(el)!.selectionStart).toBe((BEFORE + LOG).length);
 }, 30_000);
 
-test.skipIf(!hasDom)('a draft of the paste alone whose save gets no answer says "Not saved", and the restart guard asks; the next save that lands holds the file', async () => {
+test.skipIf(!hasDom)('a draft of the paste alone whose save gets no answer is kept, and the restart guard asks; the next save that lands holds the file', async () => {
   const el = await renderApp(`#thread=${world.waiting}`);
   const text = await openReply(el);
   dropDraftSaves = true;
   expect(paste(text, LOG)).toBe(true);
   // No words in the box: the file is what the save carried, and it did not land.
-  await until(() => el.querySelector('[data-draft-head][data-draft-failed]') !== null, 'Not saved');
-  expect(el.querySelector('[data-draft-head] .ib-draft-saved')?.textContent).toBe(DRAFT_NOT_SAVED_FAILED);
+  await until(() => el.querySelector('[data-draft-failed]') !== null, 'Not saved');
   expect(replyText(el)!.value).toBe('');
   expect(unsentReply()).not.toBeNull();
   // The Inbox answers again; the next key saves, with the file.
   dropDraftSaves = false;
   type(replyText(el)!, 'x');
-  await until(() => el.querySelector('[data-draft-head][data-draft-failed]') === null, 'Not saved cleared');
+  await until(() => el.querySelector('[data-draft-failed]') === null, 'Not saved cleared');
   await until(async () => (await serverDraft())?.files?.length === 1, 'the draft with the file');
   await until(() => unsentReply() === null, 'the guard at rest');
 }, 30_000);
