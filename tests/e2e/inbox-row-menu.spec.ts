@@ -128,6 +128,7 @@ test('Mention in new thread opens New message with the thread mentioned, and the
   await rowButton(page, threads.search).click({ button: 'right' });
   await menu(page).getByRole('menuitem', { name: 'Mention in new thread' }).click();
   await expect(mention).toBeAttached();
+  await expect(page.locator('dialog[data-compose] textarea')).toBeFocused();
   await page.keyboard.type('has what billing needs too');
   await page.keyboard.press('Escape');
   await page.goto(`${new URL(world.url).origin}/#drafts`);
