@@ -3150,8 +3150,9 @@ export interface InboxListRow extends InboxThreadSummary {
    * Who wrote the latest agent message, when more than one agent is in the thread (`participants`): the window's
    * held line names the agent that wrote ("Codex replied in …"). Absent with one agent (that is the row's own agent),
    * unless its name is not its host's (`inboxRuntimeNamed`: "Oh My Pi" on a `pi` session), and from an older Inbox.
+   * `session`: which of them, for the row's agents panel (window RowAgents.tsx); absent from an Inbox before 0.29.61.
    */
-  last_agent?: { host: string | null; name?: string | null };
+  last_agent?: { host: string | null; name?: string | null; session?: string };
   /** A message in the thread carries a guided review: the row's "Guided review" mark. */
   guide: boolean;
   /** The thread's latest guide is a walkthrough: the same mark says Walkthrough. */
@@ -5150,6 +5151,17 @@ export interface InboxDraft extends InboxUnsentWords {
   start_in?: InboxStartIn;
   /** With a runtime `start_in`: the place in it the person picked for this message (approval "starts-in-places"). */
   start_place?: InboxDraftStartPlace;
+  /**
+   * The Send of exactly these words: its `idempotency_key`, and who To named (`to`). Sent again after a lost answer and
+   * a reload, it is the same message. Listed without it once that Send ended unsent, and not listed once it went.
+   */
+  send?: InboxDraftSend;
+}
+
+/** The Send a draft's words go with (`InboxDraft.send`). */
+export interface InboxDraftSend {
+  key: string;
+  to: string;
 }
 
 /** A draft's folder pick (`InboxDraft.start`). */

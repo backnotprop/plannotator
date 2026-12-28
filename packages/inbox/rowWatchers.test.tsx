@@ -239,10 +239,10 @@ each("a row's tooltips wait with two hooks each and one handler; one hovered aft
 });
 
 /**
- * Every hook a plain wide row holds (no PR, no waiting reply, relative time off): its three tooltips waiting (two
+ * Every hook a plain wide row holds (no PR, no waiting reply, relative time off): its two tooltips waiting (two
  * each), its keyboard focus and id, its hover action's state. It was 66 before the rows read shared values once.
  */
-const PLAIN_ROW_HOOKS = 9;
+const PLAIN_ROW_HOOKS = 7;
 
 each('a plain row holds only its few hooks', () => {
   const [row] = rowEls(mount([listRow(0)]));

@@ -30,8 +30,8 @@ test("the row names the agent that wrote last when several are in the thread, an
 
   store.sendMessage({ project_id: project.id, author: CODEX, body: "Reviewed it.", reply_to: root.id });
   expect(rowOf().participants?.length).toBe(2);
-  expect(rowOf().last_agent).toEqual({ host: "codex", name: "Reviewer" });
+  expect(rowOf().last_agent).toEqual({ host: "codex", name: "Reviewer", session: "ses_b" });
 
   store.sendMessage({ project_id: project.id, author: CLAUDE, body: "Fixed what you found.", reply_to: root.id });
-  expect(rowOf().last_agent).toEqual({ host: "claude-code" });
+  expect(rowOf().last_agent).toEqual({ host: "claude-code", session: "ses_a" });
 });

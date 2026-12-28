@@ -89,6 +89,8 @@ function makeWindow(body: RefObject<HTMLElement | null>) {
   let aim: number | null = null;
   /** The next change keeps the rows in view in place at the very top too. */
   let keepsRows = false;
+  /** The next change is Show's: with the first row still in view, what it brings in comes into view. */
+  let showsNew = false;
   /** The first row in view was taken out: the row right above it, by which it comes back into view, until the person scrolls. */
   let hangs: Hangs | null = null;
   /** Counts the person's scrolls taken in: a change set aside before one is not taken up again. */
@@ -308,7 +310,9 @@ function makeWindow(body: RefObject<HTMLElement | null>) {
     const row = turned ? rows.find((r) => r.id === (now.open ?? lastOpen)) : undefined;
     const id = row && orNext(row.id, before);
     const lands = id === undefined ? undefined : rowTop(id);
-    return holdOf({ had, otherView: now.scope !== was.scope, covered, turned, opened: lands ? { id: id!, y: row!.y, stays: lands.top + lands.height <= at.view } : null, atTop: at.atTop, drawsEnd: at.atEnd && from !== 'change', keepsRows });
+    const [top] = before;
+    const atTop = at.atTop || (showsNew && !!top && at.S <= top.top + (top.tops[1] ?? 0) / 2);
+    return holdOf({ had, otherView: now.scope !== was.scope, covered, turned, opened: lands ? { id: id!, y: row!.y, stays: lands.top + lands.height <= at.view } : null, atTop, drawsEnd: at.atEnd && from !== 'change', keepsRows });
   };
   /** The row that is held, and the one whose place it takes (hold.ts `rowToHold`). */
   const stayer = ({ rows, was: before, hung }: Change): { id: string; place: string; shows?: string } | undefined => {
@@ -357,7 +361,7 @@ function makeWindow(body: RefObject<HTMLElement | null>) {
     let meant: number | null = null;
     if (one.at) {
       const hold = (one.hold = choose(one, one.at, reshaped));
-      if (one.from === 'change') keepsRows = false;
+      if (one.from === 'change') keepsRows = showsNew = false;
       const to = (meant = Math.max(0, target(root, hold, one, one.at)));
       const had = owed;
       const writes = phase === 'rest' || hold === 'top' || hold === 'end';
@@ -455,8 +459,10 @@ function makeWindow(body: RefObject<HTMLElement | null>) {
       hear(root);
       change ??= begin('change');
     },
-    /** Said just before news the person asked for or did not (Show, straight in, Refresh under the mouse): at the very top the rows in view stay too. */
+    /** Said just before a Refresh lands under the mouse: at the very top the rows in view stay too. */
     keepRows: () => void (keepsRows = true),
+    /** Said just before Show brings its rows in: a few pixels off the top is the top. */
+    showNew: () => void (showsNew = true),
     /** The rows of an order that will be in view once every row has the shape of `now`: as tall as that shape last was, the opened row where it is. */
     inView(ids: readonly string[]): Range | null {
       const index = indexOf(ids);
@@ -759,7 +765,7 @@ export function useListWindow(body: RefObject<HTMLElement | null>, next: Omit<Wi
   return {
     /** Said while the list renders, before its groups do. */
     look: (look: string, total: number) => win.set({ ...win.now, look, total }),
-    keepRows: win.keepRows,
+    showNew: win.showNew,
     first: (ids: Iterable<string>) => {
       firsts.ids = new Set(ids);
       win.set({ ...win.now, firsts: firsts.ids });

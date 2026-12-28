@@ -9691,6 +9691,7 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
       tellDraft(null);
     },
     farReplies: () => machines.replyDraftRows(),
+    heldSend: (key) => machines.heldWrite(key),
     onSent: noteSend,
     background: () => launch.ephemeralSessions("assistant"),
     readsNow: (host, session) => host === INBOX_CODEX_HOST && launch.inBackground(session),

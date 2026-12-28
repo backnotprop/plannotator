@@ -88,7 +88,7 @@ import { draftsReadOwed, replyDraftsDiffer, unsentThreads } from './draftsReads'
 import { machinesModel, rowSnoozes, snoozeBlockedBy, threadAwayLine } from './machines';
 import { ASK_AGENT_TO_UPDATE, ASK_AGENT_TO_UPDATE_THREAD, MachineUpdateDialog } from './components/MachineUpdate';
 import { discardPreparedInboxEvents, prepareInboxEvents } from './sharedEvents';
-import { useRefreshInbox, useRefreshLanding } from './app/useRefreshInbox';
+import { useRefreshInbox, useRefreshLanding, useViewSwitchRefresh } from './app/useRefreshInbox';
 import { linkFailed, useLinkRetry } from './app/useLinkRetry';
 import { flatRows, useListView, type ListSort } from './listView';
 import { useShowLight } from './showLight';
@@ -571,7 +571,7 @@ function Inbox() {
   }, [thread]);
   const routeRef = useRef(route);
   routeRef.current = route;
-  const { heldRead, settleHeldRead } = useHeldRead(route.thread, routeRef, shownRef);
+  const { heldRead, settleHeldRead, dropHeldRead } = useHeldRead(route.thread, routeRef, shownRef);
   /**
    * Real messages that reached the person's Inbox while the tour ran (choice
    * 7): a chip in the tour bar, never an interruption. The tour is in front,
@@ -2425,7 +2425,7 @@ function Inbox() {
    * behind it brings what a page reload would and nothing more (no look is recorded, so the rows' New stay as the
    * server says). `closeThread`: the sidebar's row with a thread open closes the thread as well.
    */
-  const refreshPress = (scope: string | null, closeThread: boolean) => {
+  const refreshPress = (scope: string | null, closeThread: boolean, quiet = false) => {
     const held = latestRef.current;
     const open = routeRef.current.thread;
     const closed = closeThread && open ? { threadId: open, asOf: rowOf(open) ?? null } : null;
@@ -2433,7 +2433,7 @@ function Inbox() {
       refreshPending.current = true;
       go({ page: 'inbox', project: scope, thread: null });
     }
-    cancelSettle();
+    cancelSettle(); dropHeldRead();
     closing.current = null;
     // After a key, focus stays where it is (the row or title pressed); Show's own focus move is not wanted here.
     focusAfterShow.current = false;
@@ -2441,7 +2441,7 @@ function Inbox() {
     landing.pressed(held !== null);
     if (!held) return;
     // Closing: the rows take their wide shape in this same draw, so there is no slide to play.
-    adoptGroups(listGroups(held), closeThread ? null : open, { slide: !closeThread, light: true });
+    adoptGroups(listGroups(held), closeThread ? null : open, { slide: !closeThread && !quiet, light: !quiet });
     if (closed) lateLook.settled(closed, listGroups(held));
   };
   /** The last press, for its timings (perfMarks.ts). A read belongs to the press that started it. */
@@ -2467,7 +2467,7 @@ function Inbox() {
       perfUntilNextFrame('refresh', refreshPressed.current);
     },
     read: refreshRead,
-  });
+  }); useViewSwitchRefresh(() => refreshPress(null, false, true), () => { because('manual'); void refreshList(true, false, { keepOpen: true, pressed: landing.drew() }); });
   const hiddenInList = useHiddenInList(afterWrite, showToast);
   /**
    * A write that failed: the Inbox's own words, or plain ones (toastError.ts); what to do always shows whole. A write

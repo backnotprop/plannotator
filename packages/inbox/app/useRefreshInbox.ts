@@ -11,6 +11,7 @@ import { hasRows, showBroughtIn, shownAfter } from '../held';
 import { listWindowOf } from '../listWindow/listWindow';
 import { actedSince, inputMark } from '../lastInput';
 import { sameSections } from '../listSame';
+import { onListViewSwitched } from '../listViewSwitch';
 import { nudgeInboxEvents } from '../sharedEvents';
 import { REFRESH_SPIN_MS } from './constants';
 import { refreshGate } from './refreshGate';
@@ -42,6 +43,23 @@ export function useRefreshInbox(refresh: Refresh) {
     ),
   );
   return { refreshInbox, refreshSpin };
+}
+
+/**
+ * Another view of the list picked (New, Priority, Recent, Not seen, Last sent) refreshes it too (the owner,
+ * 2026-12-28): `press` draws what the window holds with the view, `read` brings the rest. No icon turns.
+ */
+export function useViewSwitchRefresh(press: () => void, read: () => void) {
+  const now = useRef({ press, read });
+  now.current = { press, read };
+  useEffect(
+    () =>
+      onListViewSwitched(() => {
+        now.current.press();
+        now.current.read();
+      }),
+    [],
+  );
 }
 
 /** Whether the read of a refresh pressed at the input mark `press` brings the list in whole, over `drawn`. */

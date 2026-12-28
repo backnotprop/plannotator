@@ -1,7 +1,7 @@
 /**
  * The thread pane's way in from the header's ⋯ sheet, only while a phone's bar gave its header button away for room
  * (headFit.ts, step `pane`): the button is still there, hidden, and the item presses it, so the pane opens exactly as
- * from the bar (on the tab last used, focus on that tab). Read once as the sheet opens, from the bar it was opened
+ * from the bar (on the same tab, focus on it). Read once as the sheet opens, from the bar it was opened
  * from: a fit that changes while the sheet is open neither adds nor drops the item under the person's finger.
  */
 import { useLayoutEffect, useState, type RefObject } from 'react';
