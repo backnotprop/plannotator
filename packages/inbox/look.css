@@ -412,13 +412,14 @@ html:root .pn-inbox .ib-mrow .ib-lead-t:not(.ib-lk-noagents *) { margin-left: -3
 /* ── A list row: whose it is, the subject, how it stands, how far, its marks ── */
 /* The line under a row and the tint of what was read. */
 .pn-inbox .ib-lk-pic { --look-row-line: color-mix(in oklab, var(--foreground) 8%, transparent); --look-row-read: color-mix(in oklab, var(--primary) 3.2%, transparent); }
-.pn-inbox { --pq-l: 0.73; --pq-l-soft: 0.5; }
-:root.light .pn-inbox { --pq-l: 0.55; --pq-l-soft: 0.8; }
 /* The picture opens the agents' tooltip, from a little around it too. */
 .pn-inbox .ib-rwho { position: relative; flex: none; display: inline-flex; }
 .pn-inbox .ib-rwho::after { content: ''; position: absolute; inset: -7px -5px; }
 .pn-inbox .ib-rpic { position: relative; flex: none; display: inline-grid; place-items: center; width: 16px; height: 16px; }
-.pn-inbox .ib-pq { flex: none; }
+.pn-inbox .ib-pq { flex: none; border-radius: 25%; overflow: hidden; color: var(--pq-dark); background: color-mix(in oklab, currentColor 14%, transparent); }
+:root.light .pn-inbox .ib-pq { color: var(--pq-light); }
+.pn-inbox .ib-pq > text { fill: currentColor; text-anchor: middle; font: 700 8.25px ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; }
+.pn-inbox .ib-pq > text[data-one] { font: 700 10px var(--font-sans, system-ui, sans-serif); }
 .pn-inbox .ib-rpic > img { position: absolute; inset: 0; width: 16px; height: 16px; object-fit: contain; border-radius: 3px; opacity: 0; }
 .pn-inbox .ib-rpic > img[data-own] { opacity: 1; }
 .pn-inbox.pn-inbox .ib-lead.ib-lead-p { gap: 8px; }
