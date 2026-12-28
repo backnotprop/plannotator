@@ -12314,7 +12314,9 @@ a.ib-prd-rlink:hover .ib-prd-rname { text-decoration: underline; }
 .ib-rquote-ic { margin-top: 3px; color: var(--muted-foreground); flex: none; }
 .ib-rquote-t { min-width: 0; }
 .ib-rquote-clip { display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; overflow-wrap: anywhere; }
-.ib-rquote-src { display: inline-flex; align-items: center; gap: 6px; vertical-align: -3px; }
+.ib-rquote-src { display: inline-flex; align-items: center; gap: 6px; }
+/* The name and time carry the row's baseline, with a mark before them or without. */
+.ib-rquote-src > :is(.ib-rquote-nm, .ib-rquote-tm) { align-self: baseline; }
 :is(.ib-rquote-nm, .ib-squote-nm) { color: var(--foreground); font-weight: 500; }
 .ib-rquote-tm { color: var(--muted-foreground); white-space: nowrap; }
 .ib-rquote-one { display: flex; align-items: center; gap: 7px; min-width: 0; }
