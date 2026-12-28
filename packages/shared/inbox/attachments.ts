@@ -961,6 +961,18 @@ export function isInboxAttachmentText(attachment: Pick<InboxAttachment, "kind">)
 
 /** Each blob's size on disk, by hash. */
 export function inboxBlobSizes(inboxDirPath: string): Map<string, number> {
+  const read = readInboxBlobSizes(inboxDirPath);
+  for (;;) {
+    const step = read.next();
+    if (step.done) return step.value;
+  }
+}
+
+/** Files looked at in one step of a count, so thousands of them can be read between requests. */
+export const BLOB_STEP_FILES = 100;
+
+/** `inboxBlobSizes`, a few files a step. */
+export function* readInboxBlobSizes(inboxDirPath: string): Generator<void, Map<string, number>> {
   const sizes = new Map<string, number>();
   const dir = inboxBlobsDir(inboxDirPath);
   let names: string[];
@@ -976,6 +988,7 @@ export function inboxBlobSizes(inboxDirPath: string): Map<string, number> {
     } catch {
       // Gone between the listing and the stat.
     }
+    if (sizes.size % BLOB_STEP_FILES === 0) yield;
   }
   return sizes;
 }

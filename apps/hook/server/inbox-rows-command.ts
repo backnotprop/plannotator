@@ -74,7 +74,7 @@ export async function runInboxRowsCommand(argv: readonly string[], deps: RowsCom
     route = localRouteFetch(entry.port, deps.timeoutMs ?? REQUEST_TIMEOUT_MS);
   }
   const request = async (post?: Record<string, unknown>) => {
-    const response = await route("/api/inbox/settings", post ? { method: "POST", body: JSON.stringify(post) } : undefined);
+    const response = await route(post ? "/api/inbox/settings" : "/api/inbox/settings?store=0", post ? { method: "POST", body: JSON.stringify(post) } : undefined);
     const body = (await response.json().catch(() => null)) as Record<string, unknown> | null;
     return { status: response.status, body };
   };
