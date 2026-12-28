@@ -3057,8 +3057,8 @@ export interface InboxListRow extends InboxThreadSummary {
    * reads. Absent otherwise, and from an older Inbox.
    */
   steps_waiting?: true;
-  /** The thread's latest checklist while steps are left (a dropped one not counted): a row's "3 of 7". Absent when done, with the switch off, and from an older Inbox. */
-  steps_count?: { done: number; total: number };
+  /** The thread's latest checklist while steps are left (a dropped one not counted): a row's "3 of 7". Absent when done, with the switch off, and from an older Inbox. `doing`: a step of it is being worked on and its session has not ended; an older Inbox never says so. */
+  steps_count?: { done: number; total: number; doing?: true };
   /**
    * The thread's PRs (approval "inbox-pr-binding"): how many, and the one the
    * row's mark shows with its last known state. Only on this Inbox's own rows

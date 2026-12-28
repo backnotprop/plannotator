@@ -642,7 +642,7 @@ import { FAR_WOKEN_HOSTS, farWakeItem, farWakeStore, startedAndWoken } from "./i
 import type { LinkedFiles } from "./inbox-linked-files";
 import { farAgentReply, farReplyDeps, heldFarReplies } from "./inbox-mcp-far-reply";
 import { createThreadPullStates, createThreadPullsRoute, threadPullsChangedForWake, type ThreadPullFixture } from "./inbox-thread-pulls";
-import { createInboxStepsRoute, inboxStepsStale, inboxStepsWakeOf, inboxStepsWaitOnPerson as stepsListWaitsOnPerson } from "./inbox-steps";
+import { createInboxStepsRoute, inboxStepsPresenceOf, inboxStepsStale, inboxStepsWakeOf, inboxStepsWaitOnPerson as stepsListWaitsOnPerson } from "./inbox-steps";
 import { createInboxDebugLog } from "./inbox-debug-log";
 import { keepPullClose } from "./inbox-pull-closes";
 import { createInboxDevices, DOOR_PREFIX, MACHINE_PLATFORM, type InboxDoorCaller, type InboxDoorTimers } from "./inbox-devices";
@@ -724,6 +724,7 @@ import {
   type InboxConnectReport,
   type InboxNoteAgentId,
   type InboxSteps,
+  inboxStepsNewestFirst,
   inboxStepsProgress,
   type InboxStepsWire,
 } from "@plannotator/core/inbox-types";
@@ -3163,13 +3164,18 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
       else stepsOf.set(list.thread_id, [list]);
     }
     for (const lists of stepsOf.values()) {
-      if (lists.length > 1) lists.sort((a, b) => b.updated_at.localeCompare(a.updated_at) || a.id.localeCompare(b.id));
+      if (lists.length > 1) lists.sort(inboxStepsNewestFirst);
     }
+    const countedSteps = (id: string) => stepsOf.get(id)?.find((list) => list.steps.length > 0);
+    const stepsWorkedOn = (id: string): boolean => {
+      const list = countedSteps(id);
+      return !!list && list.steps.some((step) => step.status === "doing") && inboxStepsPresenceOf(list, live, now.getTime()) !== "ended";
+    };
     const withStepsCount = (row: InboxListRow): InboxListRow => {
-      const latest = stepsOf.get(row.thread_id)?.find((list) => list.steps.length > 0);
+      const latest = countedSteps(row.thread_id);
       if (!latest) return row;
       const { done, total } = inboxStepsProgress(latest.steps);
-      return done < total ? { ...row, steps_count: { done, total } } : row;
+      return done < total ? { ...row, steps_count: { done, total, ...(stepsWorkedOn(row.thread_id) ? { doing: true as const } : {}) } } : row;
     };
     /**
      * Everything a finished row is made from. `base` stands for all the store reads of the thread itself (its messages,
@@ -3184,6 +3190,7 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
         words && JSON.stringify(words),
         pinnedAt.get(id),
         stepsWaiting?.has(id),
+        stepsWorkedOn(id),
         snooze?.until,
         snooze?.at,
         snooze && inboxSnoozeRunning(snooze.until, now),

@@ -5584,6 +5584,10 @@
             },
             "total": {
               "type": "integer"
+            },
+            "doing": {
+              "type": "boolean",
+              "const": true
             }
           },
           "required": [

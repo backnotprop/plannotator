@@ -161,7 +161,7 @@ describe("the list's rows", () => {
   test("`steps_waiting` while a step waits on the person and the switch is on; absent while the agent works, with the switch off, and on an agent's read", async () => {
     const w = await world();
     const row = async () => {
-      const model = (await (await fetch(`${w.base}/api/inbox/threads`)).json()) as { sections: { threads: { thread_id: string; steps_waiting?: true; steps_count?: { done: number; total: number } }[] }[] };
+      const model = (await (await fetch(`${w.base}/api/inbox/threads`)).json()) as { sections: { threads: { thread_id: string; steps_waiting?: true; steps_count?: { done: number; total: number; doing?: true } }[] }[] };
       return model.sections.flatMap((section) => section.threads).find((r) => r.thread_id === w.thread)!;
     };
     const waiting = [PLAN[0]!, { step: "Pick the backfill window", status: "waiting" }, PLAN[2]!];
@@ -178,6 +178,7 @@ describe("the list's rows", () => {
     // The agent works on a step and nothing waits on the person: the row stays plain.
     w.server.store.setThreadSteps({ thread_id: w.thread, agent: AGENT, steps: PLAN });
     expect("steps_waiting" in (await row())).toBe(false);
+    expect((await row()).steps_count).toEqual({ done: 1, total: 3, doing: true });
     w.server.store.setThreadSteps({ thread_id: w.thread, agent: AGENT, steps: waiting });
     expect((await row()).steps_waiting).toBe(true);
     w.server.store.setThreadSteps({ thread_id: w.thread, agent: AGENT, steps: waiting.map((step) => ({ ...step, status: "done" })) });
