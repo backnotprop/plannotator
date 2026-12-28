@@ -310,7 +310,8 @@
 
 /* Cloud sessions: an environment's header folds its sessions, which sit a step in under their repository's caption. */
 .pn-inbox .ib-cloudenv-head { height: 32px; gap: 7px; padding-left: 9px; padding-right: 10px; }
-.pn-inbox .ib-cloudenv-head:has(.ib-cloudenv-m) { height: auto; min-height: 32px; padding-top: 4px; padding-bottom: 4px; }
+/* html:root .ib-side: above the look's fixed sidebar row height (look.css), which would cut the second line. */
+.pn-inbox .ib-cloudenv-head:has(.ib-cloudenv-m), html:root .pn-inbox .ib-side .ib-cloudenv-head:has(.ib-cloudenv-m) { height: auto; min-height: 32px; padding-top: 4px; padding-bottom: 4px; }
 .pn-inbox .ib-cloudenv-t { min-width: 0; flex: 1; display: flex; flex-direction: column; }
 .pn-inbox .ib-cloudenv-t .ib-name, .pn-inbox .ib-cloudenv-m { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .pn-inbox .ib-cloudenv-m { font-size: var(--ib-fs-12, 12px); color: var(--muted-foreground); }

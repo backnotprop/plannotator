@@ -302,6 +302,12 @@ function agentRunsWords(agent: InboxAgent, host: string): string | null {
 
 const CLOUD_WORDS = { boat: 'On boat', conductor: 'On Conductor' } as const;
 
+/** A cloud session in its environment's own place: its repository and environment, each only when the lines above lack it. */
+function cloudSessionPlace({ cloud_session: cloud, project }: InboxAgent, title: string, host: string): (string | null)[] | null {
+  if (!cloud || (project && project.name !== cloud.environment.name)) return null;
+  return [cloud.repo && !title.includes(cloud.repo) ? cloud.repo : null, cloud.environment.name === host ? null : cloud.environment.name];
+}
+
 /** `marked`: what its status mark says, where its state does not (AgentTip.tsx `markWords`). */
 export function agentFacts(entry: Pick<AgentEntry, 'agent' | 'name'>, machine: MachineView | null, now: Date = new Date(), marked: string | null = null): AgentFacts {
   const { agent } = entry;
@@ -327,7 +333,7 @@ export function agentFacts(entry: Pick<AgentEntry, 'agent' | 'name'>, machine: M
     title: entry.name,
     kind: joined(host === entry.name ? null : host, inApp === entry.name ? null : inApp, model),
     // A cloud agent does not run on the machine it is paired to: no machine name.
-    where: joined(agent.project?.name === entry.name ? null : agent.project?.name, isCloudAgent(agent) ? null : machine?.name),
+    where: joined(...(cloudSessionPlace(agent, entry.name, host) ?? [agent.project?.name === entry.name ? null : agent.project?.name]), isCloudAgent(agent) ? null : machine?.name),
     runs: agentRunsWords(agent, host),
     state: joined(state, off ? INBOX_OFF_LABEL : null),
     ...(plain && agent.state === 'working' ? { turn: 'working' as const } : plain && agent.state === 'idle' && agent.turns_unknown ? { turn: 'unknown' as const } : {}),
