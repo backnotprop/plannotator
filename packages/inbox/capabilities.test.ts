@@ -9,7 +9,7 @@ import { describe, expect, test } from 'bun:test';
 import { dispatchInboxFrame, INBOX_EVENT_FRAMES, type InboxEventHandlers, type SettingsModel } from './api';
 import { namesCapability, withCapabilities } from './capabilities';
 
-type Held = Pick<SettingsModel, 'serverSession' | 'board' | 'steps' | 'float_drafts' | 'code_review' | 'system'>;
+type Held = Pick<SettingsModel, 'serverSession' | 'board' | 'steps' | 'float_drafts' | 'draft_threads' | 'code_review' | 'system'>;
 
 /** What App's onCapabilities does with a frame: apply what it names, else read the settings again. */
 function hear(data: string, settings: Held): { settings: Held; reread: boolean } {
@@ -52,6 +52,14 @@ describe('event: capabilities', () => {
     expect(hear(JSON.stringify({ board: { on: false }, steps: { on: true }, float_drafts: { on: false } }), on.settings).settings.float_drafts).toEqual({ on: false });
     // The server leaves it out of a frame while it is off and was not the change: the window keeps what it has.
     expect(hear(JSON.stringify({ board: { on: true }, steps: { on: true } }), on.settings).settings.float_drafts).toEqual({ on: true });
+  });
+
+  test('"New threads as drafts" turned on, then off, in another window: this window follows from a frame naming it alone; a frame without it leaves it', () => {
+    const on = hear(JSON.stringify({ draft_threads: { on: true } }), { ...OFF, draft_threads: { on: false } });
+    expect(on.reread).toBe(false);
+    expect(on.settings.draft_threads).toEqual({ on: true });
+    expect(hear(JSON.stringify({ board: { on: true }, steps: { on: true } }), on.settings).settings.draft_threads).toEqual({ on: true });
+    expect(hear(JSON.stringify({ draft_threads: { on: false } }), on.settings).settings.draft_threads).toEqual({ on: false });
   });
 
   test('thread panes turned on, then off, in Settings (this window or another): the window follows; a frame without them leaves them', () => {

@@ -538,25 +538,30 @@ test.skipIf(!hasDom)('Capabilities has no Bro mode row; Prompts has how agents w
   }
 });
 
-test.skipIf(!hasDom)('Capabilities → Experimental: Float reply drafts is off by default; its switch saves config.json inboxFloatDrafts both ways', async () => {
-  const el = await renderApp('#settings/capabilities');
-  await until(() => switchNamed(el, 'Float reply drafts') !== null, 'the Float reply drafts switch');
-  expect(el.querySelector('[data-settings-experimental]')!.contains(switchNamed(el, 'Float reply drafts'))).toBe(true);
-  expect(readConfig(current!).inboxFloatDrafts).toBeUndefined();
-  expect(switchNamed(el, 'Float reply drafts')!.getAttribute('aria-checked')).toBe('false');
-  try {
-    act(() => switchNamed(el, 'Float reply drafts')!.click());
-    await until(() => readConfig(current!).inboxFloatDrafts === true, 'config.json inboxFloatDrafts true');
-    await until(() => switchNamed(el, 'Float reply drafts')!.getAttribute('aria-checked') === 'true', 'the switch on');
-    act(() => switchNamed(el, 'Float reply drafts')!.click());
-    await until(() => readConfig(current!).inboxFloatDrafts === false, 'config.json inboxFloatDrafts false');
-    await until(() => switchNamed(el, 'Float reply drafts')!.getAttribute('aria-checked') === 'false', 'the switch off');
-  } finally {
-    // The world is shared across this file's tests: back to never set.
-    const { inboxFloatDrafts: _float, ...rest } = readConfig(current!);
-    writeFileSync(join(current!.dataDir, 'config.json'), JSON.stringify(rest));
-  }
-});
+for (const { label, config } of [
+  { label: 'Float reply drafts', config: 'inboxFloatDrafts' },
+  { label: 'New threads as drafts', config: 'inboxDraftThreads' },
+]) {
+  test.skipIf(!hasDom)(`Capabilities → Experimental: ${label} is off by default; its switch saves config.json ${config} both ways`, async () => {
+    const el = await renderApp('#settings/capabilities');
+    await until(() => switchNamed(el, label) !== null, `the ${label} switch`);
+    expect(el.querySelector('[data-settings-experimental]')!.contains(switchNamed(el, label))).toBe(true);
+    expect(readConfig(current!)[config]).toBeUndefined();
+    expect(switchNamed(el, label)!.getAttribute('aria-checked')).toBe('false');
+    try {
+      act(() => switchNamed(el, label)!.click());
+      await until(() => readConfig(current!)[config] === true, `config.json ${config} true`);
+      await until(() => switchNamed(el, label)!.getAttribute('aria-checked') === 'true', 'the switch on');
+      act(() => switchNamed(el, label)!.click());
+      await until(() => readConfig(current!)[config] === false, `config.json ${config} false`);
+      await until(() => switchNamed(el, label)!.getAttribute('aria-checked') === 'false', 'the switch off');
+    } finally {
+      // The world is shared across this file's tests: back to never set.
+      const { [config]: _saved, ...rest } = readConfig(current!);
+      writeFileSync(join(current!.dataDir, 'config.json'), JSON.stringify(rest));
+    }
+  });
+}
 
 // Code review (approval "inbox-code-review-direction"): its row shows to everyone, off by default (the owner,
 // 2026-11-17: "enable it in the capabilities"), and saves config.json `inboxCodeReview`. The window has no Shape: no

@@ -794,6 +794,7 @@ const PARITY: { name: string; call: (w: World) => Call; world?: WorldOptions; sh
   { name: "a project's picture: GET", call: (w) => ({ path: `/api/inbox/projects/${projectOf(w)}/picture?logo=1` }) },
   { name: "a project's picture: Set picture… (take it away)", call: (w) => ({ path: `/api/inbox/projects/${projectOf(w)}/picture`, body: { picture: null } }) },
   { name: "settings float_drafts", call: () => ({ path: "/api/inbox/settings", body: { float_drafts: { on: true } } }) },
+  { name: "settings draft_threads", call: () => ({ path: "/api/inbox/settings", body: { draft_threads: { on: true } } }) },
   { name: "settings mark_read_warning", call: () => ({ path: "/api/inbox/settings", body: { mark_read_warning: { on: false } } }) },
   { name: "settings split_view", call: () => ({ path: "/api/inbox/settings", body: { split_view: { on: true } } }) },
 ];

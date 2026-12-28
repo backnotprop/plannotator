@@ -13,6 +13,7 @@ export const INBOX_CAPABILITY_SWITCHES = [
   { key: "chapter_diagrams", name: "Chapter diagrams", agent: "chapter_diagrams" },
   { key: "system", name: "System", agent: "system" },
   { key: "float_drafts", name: "Float reply drafts", agent: "float_drafts" },
+  { key: "draft_threads", name: "New threads as drafts", agent: "draft_threads" },
   { key: "canvas", name: "Canvas", agent: "canvas" },
   // The settings say it as `experimental.swarm`, and save it as `experimental: { swarm }`: the key's name is historical.
   { key: "swarm", name: "Swarm", agent: "swarm" },
@@ -59,6 +60,7 @@ export const INBOX_CAPABILITY_SET_KEYS = [
   "code_review",
   "chapter_diagrams",
   "float_drafts",
+  "draft_threads",
   "decision_mode",
   "grid",
   "canvas",

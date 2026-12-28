@@ -687,6 +687,12 @@ export interface PlannotatorConfig {
    */
   inboxFloatDrafts?: boolean;
   /**
+   * "New threads as drafts" (off by default). On: New message opens as a draft thread beside the list instead of a
+   * dialog, and the list gets a Drafts view. Written by Settings → Capabilities → Experimental
+   * (`POST /api/inbox/settings` `{ draft_threads: { on } }`), read on every request.
+   */
+  inboxDraftThreads?: boolean;
+  /**
    * Where the Inbox's Post decisions puts a thread's decisions on a pull request (design brief "export-decisions" step
    * 2; the owner, 2026-11-10: the description by default): `description` (a marked section of the PR's description),
    * `comment` (one comment), `both` (a short section in the description that links to the full comment). Unset: the
