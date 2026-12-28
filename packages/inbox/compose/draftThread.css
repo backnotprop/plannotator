@@ -16,5 +16,7 @@
    ComposeShell.tsx) and, when a long message leaves next to none, over the header. Send's own menu opens over Send. */
 .ib-cp-beside > .ib-cp-picker { top: auto; bottom: calc(100% + 6px); left: 0; width: min(560px, 100%); max-height: min(480px, max(var(--ib-dtroom, 300px) - 10px, 130px)); }
 .ib-cp-beside > .ib-cp-picker.ib-cp-lch { left: auto; right: 0; }
+/* A short window has no such room, and the list's search field would be above the screen: the list opens over the box. */
+@media (max-height: 500px) { .ib-cp-beside > .ib-cp-picker:not([data-phone]) { bottom: 8px; max-height: calc(100vh - 110px); } }
 .ib-cp-beside > .ib-cp-picker.ib-cp-sin:not([data-phone]) { top: auto; bottom: 64px; left: auto; right: 12px; }
 .ib-cp-beside .ib-state.ib-cp-trustask { left: auto; right: 12px; width: min(440px, 100% - 24px); }
