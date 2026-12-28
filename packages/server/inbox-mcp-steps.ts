@@ -62,6 +62,7 @@ const STEP_ITEM = z
     step: z.string().max(INBOX_STEP_TEXT_MAX),
     status: z.preprocess((value) => inboxStepStatusOf(value) ?? value, z.enum(INBOX_STEP_STATUSES)),
     note: z.string().max(INBOX_STEP_TEXT_MAX).optional(),
+    question: z.string().optional().describe('For a waiting step: the open question or action item it waits on, "<message id>/<key>"; its Waiting on you link jumps there.'),
   })
   .strict();
 
@@ -130,7 +131,7 @@ export function threadStepsText(store: InboxStore, threadId: string, reader: str
     for (const change of store.stepHistory(list)) out.push(correctionWords(change));
     for (const step of list.steps) {
       const when = step.status === "done" ? ` (${shortTime(step.at)})` : "";
-      out.push(`- ${step.status}: ${step.step}${step.note ? ` · ${step.note}` : ""}${when}`);
+      out.push(`- ${step.status}: ${step.step}${step.note ? ` · ${step.note}` : ""}${when}${step.question ? ` (on ${step.question})` : ""}`);
     }
   }
   return out;

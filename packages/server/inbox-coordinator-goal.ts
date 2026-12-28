@@ -208,8 +208,12 @@ export function createGoalWriter(reads: GoalReads) {
       ];
     },
 
-    /** What a goal just marked complete still lacks: its result, and what its threads made that no goal links. */
-    left(c: InboxCoordinator, goal: InboxCoordinatorAsk): string[] {
+    /**
+     * What a goal just marked complete still lacks: its result, its answer, and what its threads made that no goal links.
+     * `askAnswer`: it became complete in this call, which said nothing of an answer (`--answer ""` says there is none).
+     * Without threads the window finds the answer itself (packages/inbox/coordinator/goalAnswers.ts).
+     */
+    left(c: InboxCoordinator, goal: InboxCoordinatorAsk, askAnswer: boolean): string[] {
       const linked = new Set((c.asks ?? []).flatMap((one) => (one.links ?? []).map(goalLinkKey)));
       const own = new Set(goalOwnThreads(goal, c.asks ?? []));
       const threads = new Set(goal.threads ?? []);
@@ -232,6 +236,7 @@ export function createGoalWriter(reads: GoalReads) {
       const few = (all: string[]) => [...all.slice(0, LEFT_SHOWN).map((one) => `  ${one}`), ...(all.length > LEFT_SHOWN ? [`  and ${all.length - LEFT_SHOWN} more`] : [])];
       return [
         ...(goal.result ? [] : [`It has no result yet, and the person opens a finished goal to read one. Say in a sentence what changed for them: ${OWN} ask ${goal.key} --state complete --result "<sentence>" (add --show "<message/n> <name>" for its picture).`]),
+        ...(askAnswer && threads.size && !goal.answer ? [`It does not link to the message that told the person the outcome. Name it, by the id your send returned: ${OWN} ask ${goal.key} --answer <message> (if you told them nothing, leave it out).`] : []),
         ...(prs.length || files.length ? [`Made in its ${threads.size === 1 ? "thread" : "threads"} and linked to no goal. Link what belongs to this one, and leave the rest: ${OWN} ask ${goal.key} --link "<one of these>"`, ...few(prs), ...few(files)] : []),
       ];
     },

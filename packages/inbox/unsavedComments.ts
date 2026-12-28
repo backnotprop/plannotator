@@ -15,7 +15,8 @@ import { pageSessionKnown } from './data/pageSessionWait';
 import { SERVER_SESSION_MISMATCH_CODE } from '@plannotator/core/server-session';
 import { idsIn, inboxApi, InboxApiError, InboxHeldError, type OutboxView } from './api';
 import type { CommentWrite } from './commentSaves';
-import { annotationOf } from './attachments';
+import { cutText } from '@plannotator/core/inbox-questions';
+import { annotationOf, recordQuote } from './attachments';
 import { dropShownRecord, saveShownRecord, shownThreadFiles, threadFilesStale } from './data/queries/files';
 import { farMachine } from './decisions/farThread';
 import { fileDraftKey } from './fileCommentDrafts';
@@ -28,11 +29,18 @@ import { useWindowOutbox, windowOutbox } from './windowOutbox';
 type Unsaved = HeldComment & { way: CommentWay };
 export type CommentPlace = Pick<CommentWay, 'thread' | 'attachment' | 'version' | 'path' | 'message' | 'messageAt'>;
 /** A thread's comment as it is shown: one the thread's computer has, or one on its way there (`unsaved`). */
-export type ShownComment = InboxAnnotationRecord & { unsaved?: CommentWay['state']; why?: string; closed?: boolean; changed?: boolean };
+export type ShownComment = InboxAnnotationRecord & {
+  unsaved?: CommentWay['state'];
+  /** Not saved: what its computer said against it. Nothing when it did not answer. */
+  why?: string;
+  closed?: boolean;
+  changed?: boolean;
+};
 
 export const NOT_SAVED = 'The comment was not saved.';
 const REMOVE_AGAIN_MS = 5_000;
-const ALREADY_SENT = 'This comment was already sent.';
+export const ALREADY_SENT = 'This comment was already sent.';
+const CHANGED_SINCE = 'This comment was changed since.';
 
 const nameOf = (thread: string) => `thread:${thread}`;
 /** The writes this window waits on: one kept as `saving` without its write here was cut off by a reload. */
@@ -72,7 +80,8 @@ const isClosed = (cause: unknown) => (cause as { code?: unknown } | null | undef
 const isChanged = (cause: unknown) => (cause as { code?: unknown } | null | undefined)?.code === 'annotation_changed';
 /** Nothing said about the comment itself: no answer, a failing server, or one restarted under the page (it refuses every write until the page follows). */
 const unanswered = (cause: unknown) => !(cause instanceof InboxApiError) || cause.status === 0 || cause.status >= 500 || cause.code === SERVER_SESSION_MISMATCH_CODE;
-const whyOf = (cause: unknown) => (cause instanceof InboxApiError ? cause.message : NOT_SAVED);
+const whyOf = (cause: unknown): string | undefined =>
+  cause instanceof InboxApiError && (!unanswered(cause) || cause.code === SERVER_SESSION_MISMATCH_CODE || cause.code === 'upload_no_space') ? cause.message : undefined;
 
 /** No answer at all: whether the comment landed is not known. */
 const cutOff = (cause: unknown, sending: string | undefined): Pick<CommentWay, 'cut' | 'sending'> =>
@@ -116,7 +125,7 @@ async function changedSince(one: Unsaved | undefined): Promise<'yes' | 'no' | 'u
 /** Changed elsewhere since: what is there stands. Words the person changed here stay, not saved, for them to decide. */
 function changedThere(one: Unsaved): void {
   if (one.way.gone || !one.way.edited) forget(one, false);
-  else keep(one, { state: 'failed', again: false, write: undefined, sending: undefined, cut: undefined, changed: true, why: NOT_SAVED });
+  else keep(one, { state: 'failed', again: false, write: undefined, sending: undefined, cut: undefined, changed: true, why: CHANGED_SINCE });
   threadFilesStale.emit();
 }
 const wasSaving = (thread: string, id: string) => heldComments(nameOf(thread)).some((one) => one.key === id && one.way?.state === 'saving');
@@ -131,7 +140,7 @@ function carryOn(one: Unsaved): boolean {
 
 /** Sent or removed elsewhere under its id: done, unless its words changed since. */
 function closedBefore(one: Unsaved): void {
-  if (one.way.edited) return void keep(one, { state: 'failed', again: false, write: undefined, closed: true, why: ALREADY_SENT });
+  if (one.way.edited) return void keep(one, { state: 'failed', again: false, write: undefined, closed: true, why: undefined });
   forget(one);
   threadFilesStale.emit();
 }
@@ -245,17 +254,23 @@ export function saveComment(place: CommentPlace, annotation: Annotation, was: st
   return send({ annotation, key: annotation.id, row: { text: annotation.text ?? '', markup: null, files: [] }, at: Date.now(), boxed: false, way: { ...place, state: 'saving', edited: was !== null, was, machine: machineOf(place.thread) } });
 }
 
+export interface RefusedComment {
+  cause: InboxApiError;
+  kept: ShownComment | null;
+}
+
 /**
- * Save a comment on a message's words, as `saveComment`. Answers why its computer refused it (`kept` false: a refused
- * deletion has no words to keep), or that it is held for it, or null.
+ * Save a comment on a message's words, as `saveComment`. Answers why its computer refused it, or that it is held for
+ * it, or null. `kept`: the comment as it is shown from now on; null: a refused deletion has no words to keep.
  */
-export async function saveMessageComment(thread: string, message: { id: string; created_at: string }, annotation: Annotation, was: string | null = null): Promise<{ cause: InboxApiError; kept: boolean } | null> {
+export async function saveMessageComment(thread: string, message: { id: string; created_at: string }, annotation: Annotation, was: string | null = null): Promise<RefusedComment | null> {
   const cause = await saveComment({ thread, message: message.id, messageAt: message.created_at, attachment: '', path: message.id, version: 'current' }, annotation, was);
   if (!(cause instanceof InboxApiError) || cause.status >= 500) return null;
-  const kept = cause instanceof InboxHeldError || unanswered(cause) || annotation.type !== AnnotationType.DELETION;
   const one = find(annotation.id);
-  if (one && !kept) forget(one);
-  return { cause, kept };
+  if (!one) return null;
+  if (cause instanceof InboxHeldError || unanswered(cause) || annotation.type !== AnnotationType.DELETION) return { cause, kept: shownAs(one, undefined) };
+  forget(one);
+  return { cause, kept: null };
 }
 
 /** Edit a saved comment on a message's words or a file. */
@@ -291,13 +306,14 @@ export function keepWhileSaving(place: CommentPlace | null, annotation: Annotati
  * Keep a comment whose save, made by the file viewer, failed. `was`: the save it changes. `sending`: its write's key,
  * only while nobody said how that write ended: the outbox answers a key it settled with the same answer for ever.
  */
-export function keepNotSaved(place: CommentPlace, annotation: Annotation, cause: unknown, was: string | null = null, sending?: string): void {
+export function keepNotSaved(place: CommentPlace, annotation: Annotation, cause: unknown, was: string | null = null, sending?: string): ShownComment {
   const file = fileDraftKey(place.attachment, place.version);
   const before = heldComments(file).filter((one) => one.annotation.id === annotation.id);
   const changed = was !== null || before.some((one) => one.row.text.trim() !== (annotation.text ?? '').trim());
   const closed = changed && isClosed(cause);
   for (const one of before) settleHeldComment(file, one.key, false);
-  follow(annotation, { ...place, state: 'failed', edited: changed, was, closed, why: closed ? ALREADY_SENT : whyOf(cause), ...(sending ? cutOff(cause, sending) : {}) });
+  follow(annotation, { ...place, state: 'failed', edited: changed, was, closed, why: closed ? undefined : whyOf(cause), ...(sending ? cutOff(cause, sending) : {}) });
+  return shownAs(find(annotation.id)!, undefined);
 }
 
 const boxedIn = (place: CommentPlace) => heldComments(fileDraftKey(place.attachment, place.version)).filter((one) => !one.way);
@@ -316,24 +332,28 @@ export function takeFromBoxes(place: CommentPlace): void {
   if (outbox) settleHeld(place.thread, outbox);
 }
 
-/** A place's own red line for a comment not saved: it goes once none is. */
-export function useNotSavedLine(records: readonly ShownComment[], setLine: Dispatch<SetStateAction<string | null>>): (text: string) => void {
-  const said = useRef<string | null>(null);
-  const failed = records.some((record) => record.unsaved === 'failed');
+/** A place's own red line for a comment not saved: it goes once that comment is saved or removed, and is back if the comment is refused again. */
+export function useNotSavedLine(records: readonly ShownComment[], setLine: Dispatch<SetStateAction<string | null>>): (kept: ShownComment) => void {
+  const said = useRef<{ id: string; words: string } | null>(null);
+  const failed = records.find((record) => record.unsaved === 'failed' && record.id === said.current?.id);
+  const words = failed ? notSavedWords(failed) : null;
   useEffect(() => {
-    if (!failed && said.current !== null) setLine((line) => (line === said.current ? null : line));
-  }, [failed, setLine]);
-  return (text) => {
-    said.current = text;
-    setLine(text);
+    if (said.current === null) return;
+    const before = said.current.words;
+    if (words !== null) said.current.words = words;
+    setLine((line) => (line === null || line === before ? words : line));
+  }, [words, setLine]);
+  return (kept) => {
+    said.current = { id: kept.id, words: notSavedWords(kept) };
+    setLine(said.current.words);
   };
 }
 
-/** What `saveMessageComment` answers, on the place's line: held as `say` has it, a refusal until no comment is unsaved. */
+/** What `saveMessageComment` answers, on the place's line: held as `say` has it, a refusal until its comment is saved or removed. */
 export function useUnsavedLine(records: readonly ShownComment[], setLine: Dispatch<SetStateAction<string | null>>) {
   const sayNotSaved = useNotSavedLine(records, setLine);
-  return ({ cause, kept }: { cause: InboxApiError; kept: boolean }, say: (cause: unknown, fallback: string) => unknown): void => {
-    if (kept && !(cause instanceof InboxHeldError)) sayNotSaved(cause.message);
+  return ({ cause, kept }: RefusedComment, say: (cause: unknown, fallback: string) => unknown): void => {
+    if (kept && !(cause instanceof InboxHeldError)) sayNotSaved(kept);
     else say(cause, NOT_SAVED);
   };
 }
@@ -405,8 +425,14 @@ export async function removedStillThere(thread: string): Promise<number> {
   return there.length - notRemoved(there).length;
 }
 
-/** Why such a comment stops a Send. */
-export const notSavedWords = (record: ShownComment): string => (record.closed ? ALREADY_SENT : NOT_SAVED);
+/** Which comment is not saved, by the words it is on. For a line that only stands there: where it failed says why. */
+export function notSavedLine(record: ShownComment): string {
+  if (record.closed) return ALREADY_SENT;
+  const on = cutText(recordQuote(record).replace(/\s+/g, ' ').trim(), 60);
+  return on ? `The comment on “${on}” was not saved.` : NOT_SAVED;
+}
+/** With why: for the save that just failed, and the Send or verdict it stops. */
+export const notSavedWords = (record: ShownComment): string => [notSavedLine(record), record.why].filter(Boolean).join(' ');
 
 /**
  * The writes a Send judges by itself. A save this file made (`kept`), or one it made again after, is judged by
@@ -434,7 +460,7 @@ function settleHeld(thread: string, entries: ReadonlyMap<string, OutboxView>): v
     } else if (!landed && isChanged(entry?.answer)) {
       changedThere(one);
     } else if (!landed) {
-      keep(one, { state: 'failed', write: undefined, sending: undefined, why: outboxLine(entry, farMachine(machineOf(thread) ?? ''))?.text ?? NOT_SAVED });
+      keep(one, { state: 'failed', write: undefined, sending: undefined, why: outboxLine(entry, farMachine(machineOf(thread) ?? ''))?.text });
     } else {
       if (entry) rememberMachine(idsIn(entry.answer), entry.machine);
       const record = (entry?.answer as { annotation?: InboxAnnotationRecord } | undefined)?.annotation;

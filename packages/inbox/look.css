@@ -410,7 +410,7 @@ html:root .pn-inbox .ib-mrow .ib-lead-t:not(.ib-lk-noagents *) { margin-left: -3
 /* ── A list row: whose it is, the subject, how it stands, how far, its marks ── */
 /* The line under a row and the tint of what was read. */
 .pn-inbox .ib-lk-pic { --look-row-line: color-mix(in oklab, var(--foreground) 8%, transparent); --look-row-read: color-mix(in oklab, var(--primary) 3.2%, transparent); }
-/* The picture opens the agents' tooltip, from a little around it too. */
+/* The project, its picture and its name, opens who is in the thread, from a little around the picture too. */
 .pn-inbox .ib-rwho { position: relative; flex: none; display: inline-flex; }
 .pn-inbox .ib-rwho::after { content: ''; position: absolute; inset: -7px -5px; }
 .pn-inbox .ib-rpic { position: relative; flex: none; display: inline-grid; place-items: center; width: 16px; height: 16px; }
@@ -431,11 +431,18 @@ html:root .pn-inbox .ib-mrow .ib-lead-t:not(.ib-lk-noagents *) { margin-left: -3
 .pn-inbox .ib-lend > :is(.ib-c, .ib-rended) { color: var(--look-quiet); }
 .pn-inbox .ib-steps-n { flex: none; color: var(--look-mute); font-size: var(--ib-fs-12-5, 12.5px); font-variant-numeric: tabular-nums; white-space: nowrap; }
 .pn-inbox .ib-row .ib-w-proj > .ib-from { flex: 0 1000000 auto; }
+/* "fern-api · Laptop   release-bot": the computer belongs to the project, whoever writes stands apart. The writers take only room nothing else on the line needs, and go whole when there is none for a few letters (`--who`: how many they have). */
+.pn-inbox .ib-lead-p + .ib-place-name { margin-left: -4px; }
+.pn-inbox .ib-lead-p + .ib-place-name::before { content: '· '; }
+.pn-inbox .ib-row-who { flex: 1000 1 0; min-width: 0; max-width: max-content; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; clip-path: inset(0 clamp(0px, (min(4em, var(--who) * .4em) - 100%) * 999, 100%) 0 0); font-size: var(--ib-fs-12-5, 12.5px); font-weight: 400; color: var(--look-quiet); }
+.pn-inbox .ib-place-name + .ib-row-who { margin-left: 6px; }
+.pn-inbox .ib-w-proj > .ib-from ~ :is(.ib-place-name, .ib-row-who) { position: relative; top: 1px; }
 
 /* Two lines: short of room the count goes first, then the project's name loses its middle. The computer's name stays: two computers often have the same project. */
 .pn-inbox.pn-inbox :is(.ib-l2-lead, .ib-m1-lead) { display: flex; align-items: center; gap: 10px; min-width: 0; min-height: calc(18px * var(--look-t)); margin: 0; }
 .pn-inbox.pn-inbox :is(.ib-l2-lead, .ib-m1-lead) > .ib-from { flex: 0 1000000 auto; min-width: 0; max-width: none; margin: 0; }
-.pn-inbox.pn-inbox :is(.ib-l2-lead, .ib-m1-lead) > .ib-place-name { margin-left: -2px; }
+.pn-inbox.pn-inbox :is(.ib-l2-lead, .ib-m1-lead) > .ib-place-name { margin-left: -6px; }
+.pn-inbox :is(.ib-l2-lead, .ib-m1-lead) > :is(.ib-place-name, .ib-row-who) { line-height: calc(18px * var(--look-t)); }
 .pn-inbox .ib-l2-gap { flex: 1 0 0; margin-right: -10px; }
 .pn-inbox :is(.ib-l2-lead, .ib-m1-lead) > .ib-steps-n { flex: 0 1000000000 auto; min-width: 0; display: flex; flex-wrap: wrap; justify-content: flex-end; height: calc(18px * var(--look-t)); line-height: calc(18px * var(--look-t)); overflow: hidden; }
 .pn-inbox :is(.ib-l2-lead, .ib-m1-lead) > .ib-steps-n::before { content: ""; width: 0; height: calc(18px * var(--look-t)); }
@@ -443,7 +450,7 @@ html:root .pn-inbox .ib-mrow .ib-lead-t:not(.ib-lk-noagents *) { margin-left: -3
 /* Short of room the tag and the project give way together, the words last, and the project keeps some letters. */
 .pn-inbox :is(.ib-l2-lead, .ib-m1-lead) > .ib-marks > .ib-rtag { display: grid; grid-template-columns: minmax(2em, max-content) auto; }
 .pn-inbox :is(.ib-l2-lead, .ib-m1-lead) > .ib-lend > .ib-c { flex: 0 1 auto; min-width: 2em; overflow: hidden; }
-.pn-inbox.pn-inbox :is(.ib-l2-lead, .ib-m1-lead)[data-room] > .ib-from { min-width: calc(22px + 4em); }
+.pn-inbox.pn-inbox :is(.ib-l2-lead, .ib-m1-lead)[data-room] > .ib-from { min-width: calc(22px + min(4em, var(--name, 9) * .5em)); }
 @media (min-width: 1024px), (min-width: 768px) and (min-height: 501px), (min-width: 768px) and (pointer: fine) {
   html:root .pn-inbox .ib-listcol .ib-nrow { gap: 3px; }
   html:root .pn-inbox .ib-listcol .ib-nrow .ib-l1 { gap: 10px; }

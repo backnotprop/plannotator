@@ -363,7 +363,7 @@ export function readableFiles(model: AttachmentsModel): AttachmentsModel {
 
 const steps = record<InboxStepsWire>({
   id: line, project_id: line, thread_id: line, agent: needed(agent), updated_at: time, checked_at: text, presence: always(text, 'idle'),
-  steps: always(list(record<InboxStepsWire['steps'][number]>({ step: needed(text), status: always(oneOf(...INBOX_STEP_STATUSES), 'todo'), note: words, at: time })), []),
+  steps: always(list(record<InboxStepsWire['steps'][number]>({ step: needed(text), status: always(oneOf(...INBOX_STEP_STATUSES), 'todo'), note: words, at: time, question: text })), []),
 });
 export const readableSteps = (value: unknown): InboxStepsWire[] => list(steps as Read<InboxStepsWire>)(value) ?? [];
 
