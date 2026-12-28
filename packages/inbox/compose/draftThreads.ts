@@ -22,7 +22,7 @@ export const opensNoThread = (id: string | null | undefined): boolean => isDraft
 /** New message as it is written beside the list: where it is drawn, and what the pane does as the form ends. */
 export interface ComposeBeside {
   draftId: string;
-  /** The pane's own section: the form draws its header and its box into it. */
+  /** The form's own element, moved into the pane that shows the draft: the header and the box are drawn into it. */
   seat: HTMLElement;
   /** The project the person was looking at when they started it. */
   current: ComposeDialogProps['current'];
