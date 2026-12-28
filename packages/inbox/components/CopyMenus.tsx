@@ -240,6 +240,7 @@ export function MessageMenu(props: {
         aria-label={`More: ${named}`}
         data-phone={phone ? '' : undefined}
         data-message-more={message.id}
+        data-tip="More"
         onClick={() => {
           setOpen(true);
           arm.arm();
@@ -258,7 +259,15 @@ export function MessageMenu(props: {
     });
   }
   const trigger = (
-    <Menu.Root open={open} onOpenChange={setOpen} modal={false}>
+    <Menu.Root
+      open={open}
+      onOpenChange={(next, { reason, event }) => {
+        // The second press of a double press does not close what the first one opened.
+        if (!next && reason === 'trigger-press' && (event as MouseEvent).detail > 1) return;
+        setOpen(next);
+      }}
+      modal={false}
+    >
       <Tip content="More">
         <Menu.Trigger
           ref={more}
@@ -267,6 +276,7 @@ export function MessageMenu(props: {
           data-open={open ? '' : undefined}
           data-phone={phone ? '' : undefined}
           data-message-more={message.id}
+          data-tip="More"
         >
           <Icon name="dots" size={16} />
         </Menu.Trigger>

@@ -10,7 +10,7 @@ import { LeadLine } from '../components/LeadLine';
 import { PickBox, PickMark } from '../components/PickBar';
 import { rowHasBadge } from '../components/RowBadge';
 import { useRowDragA11y } from '../components/RowMenu';
-import { BadgeWords, cardOf, ClipText, OpenCounts, RowTime, RowTitle, RowWithAction, titleOf } from '../components/rowParts';
+import { BadgeWords, cardOf, ClipText, OpenCounts, rowHasCard, RowTime, RowTitle, RowWithAction, StepsCount, titleOf } from '../components/rowParts';
 import { useKeyboardFocus } from '../components/useKeyboardFocus';
 import { HostMark } from '../icons';
 import { tintProps } from '../parts/RowTint';
@@ -23,6 +23,7 @@ export interface PriorityRowProps {
   row: InboxListRow;
   info: PriorityInfo;
   project: string;
+  place?: string;
   away: boolean;
   drawn: InboxListGroupId;
   phone: boolean;
@@ -165,11 +166,10 @@ export function PriorityRow({ row, info, phone, picking, picked, ...props }: Pri
     opened?.[open ? 'delete' : 'add'](row.thread_id);
     setOpen(!open);
   };
-  const badge = rowHasBadge(row);
-  const [kbd, focus] = useKeyboardFocus(badge && !phone);
+  const [kbd, focus] = useKeyboardFocus(rowHasCard(row) && !phone);
   const wordsId = useId();
   const detailsId = useId();
-  const dragA11y = useRowDragA11y(badge ? wordsId : undefined);
+  const dragA11y = useRowDragA11y(kbd || rowHasBadge(row) ? wordsId : undefined);
   const button = (
     <button
       type="button"
@@ -193,14 +193,23 @@ export function PriorityRow({ row, info, phone, picking, picked, ...props }: Pri
         {info.place}
       </span>
       <div className="ib-l1">
-        <LeadLine row={row} project={props.project} filtered={props.filtered} tip={!phone} />
+        <RowTitle row={row} className="ib-title" pill={false} tip={!phone} />
         <span className="ib-t">
-          <OpenCounts row={row} tip={!phone} card={phone ? undefined : cardOf(row)} open={kbd} />
           <RowTime row={row} relative={props.relative} />
         </span>
       </div>
-      <div className="ib-l2">
-        <RowTitle row={row} className="ib-title" pill={false} tip={!phone} />
+      <div className="ib-l2 ib-l2-lead">
+        <LeadLine row={row} project={props.project} filtered={props.filtered} tip={!phone} picture />
+        {props.place && (
+          <span className="ib-place-name" dir="auto">
+            {props.place}
+          </span>
+        )}
+        <span className="ib-l2-gap" />
+        <StepsCount row={row} />
+        <span className="ib-marks">
+          <OpenCounts row={row} tip={!phone} card={phone ? undefined : cardOf(row)} open={kbd} />
+        </span>
       </div>
       {!info.quiet && <Reason info={info} />}
     </button>
@@ -212,7 +221,7 @@ export function PriorityRow({ row, info, phone, picking, picked, ...props }: Pri
           <IconChevronSm size={16} aria-hidden />
         </button>
       )}
-      <BadgeWords row={row} id={wordsId} />
+      <BadgeWords row={row} id={wordsId} open={kbd} />
       {open && !picking && <Details id={detailsId} info={info} />}
     </>
   );

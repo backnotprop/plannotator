@@ -186,12 +186,22 @@ test("a list read after a turn moved and before the windows are told is not buil
 test("with a list as long as a real one, a message between two turns costs no read but its own", async () => {
   // The order of this many threads alone is past what a frame may carry.
   const w = await waiting(1_100);
+  // Every frame in order, as the window takes them: the message's own list comes before the turn's, or has both.
+  let at = w.frames.length;
+  let model = w.start;
   for (const busy of [false, true, false]) {
     await w.send("ses-b");
     await w.reader.read();
-    const frame = await w.next(() => w.turn("ses-a", busy));
-    expect(frame.delta).toBeDefined();
-    await w.same(w.reader.take(frame) as Model);
+    await w.turn("ses-a", busy);
+    await until(() => {
+      for (; at < w.frames.length; at++) {
+        const taken = w.reader.take(w.frames[at]!.list!);
+        expect(taken).not.toBeNull();
+        if (taken !== "held") model = taken as Model;
+      }
+      return w.rowOf(model, w.sent.thread_id)!.delivery!.reason === (busy ? "working" : "idle");
+    });
+    await w.same(model);
   }
   expect(w.reads()).toBe(w.before + 3);
   expect(w.tooBig()).toBe(0);

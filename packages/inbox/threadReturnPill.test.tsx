@@ -305,6 +305,62 @@ for (const [what, press] of [
   });
 }
 
+/** The person's wheel as Chromium tells it: the view has scrolled already, and its scroll event comes after. */
+function wheelTo(top: number) {
+  scrollTops.set(bodyOf(), top);
+  act(() => void bodyOf().dispatchEvent(new WheelEvent('wheel', { bubbles: true, deltaY: 100 })));
+  scrollTo(top);
+}
+
+test.skipIf(!hasDom)('a link that did not move the thread, then the wheel: the next link has a Back of its own, to where it was pressed', async () => {
+  const t = thread();
+  await render(t);
+  await rerender(t, linkTo('msg_A1'));
+  await landed();
+  expect(scrolled()).toBe(0);
+  wheelTo(2000);
+  await landed();
+  expect(pillSays()).toBeNull();
+  await rerender(t);
+  await rerender(t, linkTo('msg_A1'));
+  await landed();
+  expect(scrolled()).toBe(0);
+  expect(pillSays()).toBe('down:Back');
+  act(() => pill()!.click());
+  expect(scrolled()).toBe(2000);
+});
+
+test.skipIf(!hasDom)('the wheel right after a second link keeps the first place: the view had left it before', async () => {
+  const t = thread();
+  await render(t);
+  await rerender(t, linkTo('msg_A4'));
+  await landed();
+  const land = HTMLElement.prototype.scrollIntoView;
+  stub(HTMLElement.prototype, 'scrollIntoView', { value: () => {} });
+  await rerender(t, linkTo('msg_A2'));
+  await frames();
+  wheelTo(1400);
+  stub(HTMLElement.prototype, 'scrollIntoView', { value: land });
+  await landed();
+  expect(pillSays()).toBe('up:Back');
+});
+
+test.skipIf(!hasDom)('a wheel made before the link and told after it does not take Back from it', async () => {
+  const t = thread();
+  await render(t);
+  const before = new WheelEvent('wheel', { bubbles: true, deltaY: 100 });
+  await frames(5);
+  const land = HTMLElement.prototype.scrollIntoView;
+  stub(HTMLElement.prototype, 'scrollIntoView', { value: () => {} });
+  await rerender(t, linkTo('msg_A4'));
+  act(() => void bodyOf().dispatchEvent(before));
+  stub(HTMLElement.prototype, 'scrollIntoView', { value: land });
+  await frames();
+  scrollTo(2000);
+  await landed();
+  expect(pillSays()).toBe('up:Back');
+});
+
 test.skipIf(!hasDom)('the arrow points to the place: scrolled past it, "↑ Back" turns "↓ Back"; at the place it hides; scrolling never forgets it', async () => {
   const t = thread();
   await render(t);

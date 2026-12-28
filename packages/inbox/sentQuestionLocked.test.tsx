@@ -255,7 +255,7 @@ for (const [name, hurt] of DAMAGE)
       await untilSaved((saved) => saved.answer?.selected[0] === 'Changelog', 'the pick');
       damage = hurt;
       await reopened();
-      expect(card().textContent).toContain('Draft');
+      expect(card().querySelector('[data-question-status-line]')!.textContent).toMatch(/^Picked\s?\d{1,2}:\d{2} [AP]M$/);
       await typeNote('By noon.');
       await untilSaved((saved) => saved.answer?.note === 'By noon.', 'the note');
       expect((await savedPick()).answer!.selected).toEqual(['Changelog']);

@@ -11,10 +11,10 @@
  *  - Each mark's words: "3 questions", "Holding up work: 5 questions",
  *    "Stopped on you: 1 action item"; the face draws 99+, the words keep the
  *    exact count.
- *  - Card A opens on a filled mark after the tooltip delay and while the row
- *    has keyboard focus: a header (the bubble, or the box when only an action
- *    item blocks), one row per item, Q labels only when the items come from
- *    more than one question, a footer with the agent and the time.
+ *  - The card opens on every row with something open, after the tooltip delay
+ *    and while the row has keyboard focus: its questions and action items by
+ *    name, what each stops or holds up, a footer with the agent and the time.
+ *    The names are read when it opens, once per thread.
  *  - The row's name stays short; the card's words ride aria-describedby.
  *  - Beside a thread and on a phone the marks end line 3, after the preview;
  *    the agents' marks are on line 1. A phone draws the marks alone: no card.
@@ -25,15 +25,35 @@
  *
  * DOM-gated: runs under DOM_TESTS=1 (happy-dom), from tests/dom-test-list.txt.
  */
-import { afterEach, describe, expect, test } from 'bun:test';
+import { afterEach, beforeEach, describe, expect, test } from 'bun:test';
+import { adoptSavedRows, resetListLookForTests } from './listLook';
 import { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import type { InboxListRow, InboxListSection, InboxRowWait } from '@plannotator/core/inbox-types';
 import { settle, tooltipOf, unhover } from './testing/tooltip';
-import { WIDE_ROW_WAIT_WORDS, badgeDescription, rowMarks, waitCardModel } from './components/RowBadge';
+import { inboxApi } from './api';
+import { rowMarks } from './components/RowBadge';
+import { openCardModel, openCardWords, type OpenCardModel } from './components/OpenCard';
+import { resetOpenItemsForTests, type OpenItem } from './components/openItems';
 import { expectFocusOn } from '../../tests/helpers/focus';
 
+// The project-first look with a preview, which draws every part these tests read.
+beforeEach(() => adoptSavedRows(['smallNames'], 1));
+afterEach(resetListLookForTests);
+const readDecisions = inboxApi.decisions;
+beforeEach(() => void (inboxApi.decisions = async () => Promise.reject(new Error('no Inbox here'))));
+afterEach(() => {
+  inboxApi.decisions = readDecisions;
+  resetOpenItemsForTests();
+});
+
 const hasDom = typeof document !== 'undefined';
+/** Focus a row as Tab does: the key, then the focus. */
+const tabTo = (el: HTMLElement) =>
+  act(() => {
+    window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Tab' }));
+    el.focus();
+  });
 const { InboxList } = (hasDom ? await import('./components/InboxList') : {}) as typeof import('./components/InboxList');
 const { SidebarProvider } = (hasDom ? await import('./shell/sidebar') : {}) as typeof import('./shell/sidebar');
 
@@ -144,78 +164,48 @@ describe('each mark\'s fill step', () => {
   });
 });
 
+const item = (id: string, text: string, extra: Partial<OpenItem> = {}): OpenItem => ({ id, action: id.includes('/a-'), text, stopped: null, holds_up: [], ...extra });
+const texts = (model: OpenCardModel | null) => model?.groups.map((g) => [g.kind, g.lines.map((line) => line.text), g.more]);
+
 describe('the card model', () => {
-  test('Stopped: the reasons first, then what it also holds up; Q labels when more than one question', () => {
-    const m = waitCardModel(STOP)!;
-    expect(m.kind).toBe('stop');
-    expect(m.title).toBe('Stopped');
-    expect(m.lead).toEqual([{ label: 'Q1', text: 'The retry worker cannot ship without this' }]);
-    expect(m.also).toEqual([
-      { label: 'Q2', text: 'The retry worker' },
-      { label: 'Q2', text: 'The admin retry view' },
-    ]);
-    expect(badgeDescription(STOP)).toBe('Stopped: The retry worker cannot ship without this. Also holds up: The retry worker; The admin retry view.');
+  test("before the read it has every line it will have, those that stop or hold up work first, and they keep their place", () => {
+    const before = openCardModel(ACT_HOLD, null)!;
+    expect(before.title).toBe('Holds up 1');
+    expect(texts(before)).toEqual([['question', [null], 0], ['action', ['Prompt a-22222222', null], 0]]);
+    const read = [item('msg_acthold/q-1', 'Which page first?'), item('msg_acthold/a-1', 'Renew the certificate'), item('msg_acthold/a-22222222', 'Prompt a-22222222', { holds_up: ['status-page'] })];
+    const after = openCardModel(ACT_HOLD, read)!;
+    expect(texts(after)).toEqual([['question', ['Which page first?'], 0], ['action', ['Prompt a-22222222', 'Renew the certificate'], 0]]);
+    expect(after.groups[1]!.lines[0]!.holds).toBe('Status-page');
   });
 
-  test('Holds up from one question: no labels', () => {
-    const m = waitCardModel(HOLD)!;
-    expect(m.title).toBe('Holds up 3');
-    expect(m.lead.map((i) => i.label)).toEqual([null, null, null]);
-    expect(badgeDescription(HOLD)).toBe('Holds up: The install page; The agent table; The screenshots.');
+  test('five lines of each, then how many more; the count is the row\'s when the read brings fewer', () => {
+    const read = Array.from({ length: 104 }, (_, n) => item(`msg_manyopen/q-${n}`, `Question ${n}`));
+    expect(openCardModel(MANY_OPEN, read)!.groups.map((g) => [g.lines.length, g.more])).toEqual([[5, 99]]);
+    expect(texts(openCardModel(WAIT, [item('msg_wait/q-1', 'One?')]))).toEqual([['question', ['One?'], 1]]);
   });
 
-  test('two messages whose questions are both Q1: the card numbers them in order', () => {
-    const r = { ...HOLD, waits: [wait('q-1', 0, null, ['a'], 'msg_1'), wait('q-2', 0, null, ['b'], 'msg_2')] };
-    expect(waitCardModel(r)!.lead.map((i) => i.label)).toEqual(['Q1', 'Q2']);
-    const actions = { ...HOLD, waits: [wait('a-1', 0, null, ['a']), wait('q-1', 0, null, ['b'])] };
-    expect(waitCardModel(actions)!.lead.map((i) => i.label)).toEqual(['A1', 'Q1']);
+  test("a failed read keeps the row's own words", () => {
+    expect(texts(openCardModel(WAIT, 'failed'))).toEqual([['question', ['2 questions'], 0]]);
+    expect(openCardWords(openCardModel(STOP, 'failed')!)).toBe('Stopped. Questions: Prompt q-11111111. Stopped: The retry worker cannot ship without this. Prompt q-22222222. Holds up: The retry worker, The admin retry view.');
+    // An older Inbox names no question for what is held up.
+    expect(openCardModel({ ...HOLD, waits: undefined }, 'failed')!.rest).toBe('Holds up: The install page, The agent table, The screenshots');
+    expect(openCardModel({ ...STOP, waits: undefined, questions: { ...STOP.questions, holds_up: [] } }, 'failed')!.rest).toBe('The agent cannot go on until you answer');
   });
 
-  test('a name two questions hold up is one row, naming both, so the card agrees with the badge count', () => {
-    // The server's summary counts names once across questions (summarizeInboxQuestions).
-    const shared = row('msg_shared', 'holding', {
-      questions: { open: 2, picked: 0, stopped: false, holds_up: ['deploy', 'docs'], prompt: null },
-      waits: [wait('q-1', 0, null, ['deploy']), wait('q-2', 1, null, ['deploy', 'docs'])],
-    });
-    const m = waitCardModel(shared)!;
-    expect(m.title).toBe('Holds up 2');
-    expect(m.lead).toEqual([
-      { label: 'Q1, Q2', text: 'Deploy' },
-      { label: 'Q2', text: 'Docs' },
-    ]);
-    expect(m.lead).toHaveLength(shared.questions.holds_up.length);
-    expect(badgeDescription(shared)).toBe('Holds up: Deploy; Docs.');
-    // One question holding up "deploy" twice (the summary drops the repeat too): one row, no label.
-    const twice = row('msg_twice', 'holding', {
-      questions: { open: 1, picked: 0, stopped: false, holds_up: ['deploy'], prompt: null },
-      waits: [wait('q-1', 0, null, ['deploy', 'deploy'])],
-    });
-    expect(waitCardModel(twice)!.lead).toEqual([{ label: null, text: 'Deploy' }]);
-    // A Stopped card's "Also holds up N" counts what the badge's summary counts.
-    const stop = row('msg_stop2', 'stopped', {
-      questions: { open: 2, picked: 0, stopped: true, holds_up: ['deploy'], prompt: null },
-      waits: [wait('q-1', 0, 'the deploy', ['deploy']), wait('q-2', 1, null, ['deploy'])],
-    });
-    const sm = waitCardModel(stop)!;
-    expect(sm.alsoTotal).toBe(stop.questions.holds_up.length);
-    expect(sm.also).toEqual([{ label: 'Q1, Q2', text: 'Deploy' }]);
+  test("one kind's card names that kind alone, and says it is held up only when its own items hold work up", () => {
+    expect(openCardModel(ACT_HOLD, null, 'question')).toMatchObject({ step: 'open', title: null, rest: null });
+    expect(openCardModel(ACT_HOLD, null, 'action')).toMatchObject({ step: 'hold', title: 'Holds up 1' });
+    expect(openCardModel(ACT_HOLD, null, 'action')!.groups.map((g) => g.kind)).toEqual(['action']);
   });
 
-  test('five lines, then +N more; an older Inbox (no waits) lists the merged hold-ups', () => {
-    const many = { ...HOLD, waits: [wait('q-1', 0, null, ['a', 'b', 'c', 'd', 'e', 'f', 'g'])] };
-    const m = waitCardModel(many)!;
-    expect(m.lead).toHaveLength(5);
-    expect(m.more).toBe(2);
-    expect(badgeDescription(many)).toEndWith('And 2 more.');
-    const older = { ...HOLD, waits: undefined };
-    expect(waitCardModel(older)!.lead.map((i) => i.text)).toEqual(['The install page', 'The agent table', 'The screenshots']);
-    const olderStop = { ...STOP, waits: undefined };
-    expect(badgeDescription(olderStop)).toBe('Stopped: The agent cannot go on until you answer. Also holds up: The retry worker; The admin retry view.');
+  test('files to approve are counted with the questions and named apart', () => {
+    const files = { ...WAIT, questions: { ...WAIT.questions, open: 3, approvals: 2 } };
+    expect(texts(openCardModel(files, null))).toEqual([['question', [null, '2 files to approve'], 0]]);
+    expect(texts(openCardModel(files, [item('msg_wait/q-1', 'One?')]))).toEqual([['question', ['One?', '2 files to approve'], 0]]);
   });
 
-  test('no badge, no card', () => {
-    expect(waitCardModel(WAIT)).toBeNull();
-    expect(badgeDescription(WAIT)).toBe('');
+  test('nothing open, no card', () => {
+    expect(openCardModel(NEWS, null)).toBeNull();
   });
 });
 
@@ -263,6 +253,8 @@ const card = () =>
     const pop = c.closest('[data-pn-tooltip]');
     return !pop?.hasAttribute('data-closed') && !pop?.hasAttribute('data-ending-style');
   }) ?? null;
+
+const lines = (c: HTMLElement) => [...c.querySelectorAll('[data-open-line]')].map((line) => line.textContent);
 
 /** A row's question mark and action box, by row id; `scope` picks the row's shape. */
 const qmark = (el: HTMLElement, id: string, scope = '.ib-row') => el.querySelector<HTMLElement>(`${scope}[data-thread-id="${id}"] .ib-qn`);
@@ -325,7 +317,7 @@ describe.if(hasDom)('the marks in the list', () => {
     }
   });
 
-  test('past 99 the face draws 99+, the words keep the exact count', async () => {
+  test('past 99 the face draws 99+, the words keep the exact count', () => {
     const el = mount({ sections: STEPS });
     const many = qmark(el, 'msg_many')!;
     expect(face(many)).toBe('99+');
@@ -333,10 +325,6 @@ describe.if(hasDom)('the marks in the list', () => {
     const open = qmark(el, 'msg_manyopen')!;
     expect(face(open)).toBe('99+');
     expect(said(open)).toBe('104 questions');
-    // An open mark's tooltip is its words.
-    await tooltipOf(qmark(el, 'msg_manyopen')!, 0);
-    unhover(qmark(el, 'msg_manyopen')!);
-    expect(await tooltipOf(qmark(el, 'msg_manyopen')!)).toBe('104 questions');
   });
 
   test('a blocked row with words in place of its counts keeps its filled mark, and only that one', () => {
@@ -354,23 +342,24 @@ describe.if(hasDom)('the marks in the list', () => {
     }
   });
 
-  test(`a wide row in full-width mode: the words ${WIDE_ROW_WAIT_WORDS ? 'stay' : 'go'} ("Stopped", "Holds up 3", WIDE_ROW_WAIT_WORDS)`, () => {
-    const el = mount();
-    const stop = el.querySelector<HTMLElement>('.ib-row[data-thread-id="msg_stop"] .ib-bcol [data-wait-words]');
-    const hold = el.querySelector<HTMLElement>('.ib-row[data-thread-id="msg_hold"] .ib-bcol [data-wait-words]');
-    if (!WIDE_ROW_WAIT_WORDS) {
-      expect(stop).toBeNull();
-      expect(hold).toBeNull();
-      return;
+  test('a blocked row keeps its coloured mark and its number in every shape; only the full-width list says it in words too', () => {
+    const several = { ...HOLD, thread_id: 'msg_several', questions: { ...HOLD.questions, open: 5 } } as InboxListRow;
+    const sections = [{ id: several.section, label: 'Waiting', threads: [STOP, HOLD, several] }] as InboxListSection[];
+    for (const look of [['smallNames'], ['smallNames', 'titleFirst', 'projectPicture'], ['smallNames', 'hidePreview', 'titleFirst', 'projectPicture'], ['hidePreview', 'titleFirst', 'compact']]) {
+      act(() => adoptSavedRows(look, 1));
+      for (const shape of [{}, { narrow: true }, { phone: true }]) {
+        const el = mount({ ...shape, sections });
+        for (const [id, words, step, spoken, n] of [['msg_stop', 'Stopped', 'stop', 'Stopped on you: ', STOP.questions.open], ['msg_hold', 'Holds up 3', 'hold', 'Holding up work: ', HOLD.questions.open], ['msg_several', 'Holds up 3', 'hold', 'Holding up work: ', 5]] as const) {
+          const where = JSON.stringify([look, shape, id]);
+          const r = el.querySelector<HTMLElement>(`[data-thread-id="${id}"]`)!;
+          const mark = r.querySelector<HTMLElement>('.ib-qn');
+          expect([mark?.dataset.waitStep, mark?.dataset.openCount, mark && said(mark)?.startsWith(spoken)], where).toEqual([step, String(n), true]);
+          expect([...r.querySelectorAll('[data-wait-words]')].map((w) => [w.textContent, w.getAttribute('aria-hidden')]), where).toEqual('narrow' in shape || 'phone' in shape ? [] : [[words, 'true']]);
+        }
+        act(() => root?.unmount());
+        host?.remove();
+      }
     }
-    expect(stop!.textContent).toBe('Stopped');
-    expect(hold!.textContent).toBe('Holds up 3');
-    // Seen only: the mark's words and the row's description say it to a screen reader.
-    expect(stop!.getAttribute('aria-hidden')).toBe('true');
-    expect(el.querySelector('.ib-row[data-thread-id="msg_wait"] [data-wait-words]')).toBeNull();
-    // Beside a thread and on a phone, no words: the marks alone.
-    mountAgain({ narrow: true });
-    expect(document.querySelector('[data-wait-words]')).toBeNull();
   });
 
   test("the row's name stays short; the card's words are its description", () => {
@@ -382,7 +371,7 @@ describe.if(hasDom)('the marks in the list', () => {
     expect(r.hasAttribute('aria-roledescription')).toBe(false);
     const words = document.getElementById(id)!;
     expect(words.hidden).toBe(true);
-    expect(words.textContent).toBe(badgeDescription(STOP));
+    expect(words.textContent).toBe(openCardWords(openCardModel(STOP, null)!));
     // The words sit beside the row, not in it: its name reads as before.
     expect(r.contains(words)).toBe(false);
     expect(r.textContent).not.toContain('cannot ship');
@@ -400,8 +389,7 @@ describe.if(hasDom)('the marks in the list', () => {
     expect(c.querySelector('svg.ib-tri')).toBeNull();
     expect(c.querySelector('.ib-wc-h')!.textContent).toBe('Stopped');
     expect(c.querySelector('.ib-wc-chip')!.textContent).toBe('retry-worker');
-    expect([...c.querySelectorAll('.ib-wc-row')].map((r) => r.textContent)).toEqual(['Q1The retry worker cannot ship without this', 'Q2The retry worker', 'Q2The admin retry view']);
-    expect(c.querySelector('.ib-wc-sub')!.textContent).toBe('Also holds up 2');
+    expect(lines(c)).toEqual(['Prompt q-11111111Stopped: The retry worker cannot ship without this', 'Prompt q-22222222Holds up: The retry worker, The admin retry view']);
     expect(c.querySelector('.ib-wc-foot')!.textContent).toContain('Claude Code');
     unhover(qmark(el, 'msg_stop')!);
     await settle();
@@ -410,7 +398,6 @@ describe.if(hasDom)('the marks in the list', () => {
     // The held-up count lives in the card now.
     await tooltipOf(qmark(el, 'msg_hold')!);
     expect(card()!.querySelector('.ib-wc-h')!.textContent).toBe('Holds up 3');
-    expect(card()!.querySelector('.ib-wc-q')).toBeNull();
     expect(card()!.querySelector('.ib-wc-foot')!.textContent).toContain('OpenCode');
   });
 
@@ -420,14 +407,14 @@ describe.if(hasDom)('the marks in the list', () => {
     const c = card()!;
     expect(c.dataset.waitCard).toBe('stop');
     expect(c.querySelector<HTMLElement>('.ib-wc-tri')!.dataset.waitCardGlyph).toBe('action');
-    expect([...c.querySelectorAll('.ib-wc-row')].map((r) => r.textContent)).toEqual(['The key rotation cannot run without a session']);
+    expect(lines(c)).toEqual(['Prompt a-11111111Stopped: The key rotation cannot run without a session']);
   });
 
   test('keyboard focus on the row opens the card; leaving the row closes it', async () => {
     for (const narrow of [false, true]) {
       const el = mount({ narrow });
       const r = el.querySelector<HTMLElement>(`${narrow ? '.ib-nrow' : '.ib-row'}[data-thread-id="msg_hold"]`)!;
-      act(() => r.focus());
+      tabTo(r);
       await settle(50);
       expect(card()!.dataset.waitCard).toBe('hold');
       // One card, not one per trigger (the wide row's words and its mark).
@@ -437,8 +424,8 @@ describe.if(hasDom)('the marks in the list', () => {
       act(() => r.blur());
       await settle();
       expect(card() === null).toBe(true);
-      // A row with nothing blocked opens nothing.
-      act(() => el.querySelector<HTMLElement>('[data-thread-id="msg_wait"]')!.focus());
+      // A row with nothing open opens nothing.
+      tabTo(el.querySelector<HTMLElement>('[data-thread-id="msg_news"]')!);
       await settle(50);
       expect(card() === null).toBe(true);
       act(() => root!.unmount());
@@ -450,7 +437,7 @@ describe.if(hasDom)('the marks in the list', () => {
   test('Escape closes the card and keeps focus on the row, without reaching the window; the next Escape does', async () => {
     const el = mount();
     const r = el.querySelector<HTMLElement>('[data-thread-id="msg_stop"]')!;
-    act(() => r.focus());
+    tabTo(r);
     await settle(50);
     expect(card()!.dataset.waitCard).toBe('stop');
     const seen: boolean[] = [];
@@ -475,7 +462,7 @@ describe.if(hasDom)('the marks in the list', () => {
     }
     // The card comes back with the next keyboard focus.
     act(() => r.blur());
-    act(() => r.focus());
+    tabTo(r);
     await settle(50);
     expect(card()!.dataset.waitCard).toBe('stop');
   });
@@ -507,17 +494,68 @@ describe.if(hasDom)('the marks in the list', () => {
     const stop = el.querySelector<HTMLElement>('.ib-mrow[data-thread-id="msg_stop"]')!;
     expect([...stop.querySelector('.ib-m3')!.children].map((c) => (c as HTMLElement).dataset.waitStep ?? c.className.split(' ')[0])).toEqual(['ib-pv', 'stop']);
     expect(stop.querySelector('.ib-m3 .ib-mk')).toBeNull();
-    act(() => r.focus());
+    tabTo(r);
     await tooltipOf(qmark(el, 'msg_hold', '.ib-mrow')!);
     expect(card() === null).toBe(true);
-    expect(document.getElementById(r.getAttribute('aria-describedby')!)!.textContent).toBe(badgeDescription(HOLD));
+    expect(document.getElementById(r.getAttribute('aria-describedby')!)!.textContent).toBe(openCardWords(openCardModel(HOLD, null)!));
+  });
+
+  /** The read behind the card, held until the test lets it go. */
+  function heldRead() {
+    const calls: { threads: readonly string[] | undefined; fresh: boolean; signal: AbortSignal | undefined; answer: (items: OpenItem[]) => void }[] = [];
+    inboxApi.decisions = ((_workers, threads, fresh = false, signal) =>
+      new Promise((resolve) => {
+        const answer = (items: OpenItem[]) =>
+          resolve({ decisions: items.map(({ id, action, text, stopped, holds_up }) => ({ id, thread: { id: id.split('/')[0] }, question: { state: 'open', kind: action ? 'action' : 'question', prompt: text, stopped, holds_up } })) } as never);
+        calls.push({ threads, fresh, signal, answer });
+      })) as typeof inboxApi.decisions;
+    return calls;
+  }
+  const ACT_OPEN_READ = [item('msg_actopen/q-1', 'Which page first?'), item('msg_actopen/a-1', 'Renew the certificate'), item('msg_actopen/a-2', 'Rotate the key')];
+
+  test('the card of a row that blocks nothing: its lines at once, their words from one read, kept for its other mark', async () => {
+    const calls = heldRead();
+    const el = mount({ sections: STEPS });
+    expect(calls).toHaveLength(0);
+    await tooltipOf(qmark(el, 'msg_actopen')!);
+    expect(lines(card()!)).toEqual(['']);
+    expect([...card()!.querySelectorAll('.ib-wc-sub')].map((h) => h.textContent)).toEqual(['Questions']);
+    expect(calls.map((c) => [c.threads, c.fresh])).toEqual([[['msg_actopen'], false]]);
+    await act(async () => calls[0]!.answer(ACT_OPEN_READ));
+    expect(lines(card()!)).toEqual(['Which page first?']);
+    unhover(qmark(el, 'msg_actopen')!);
+    await settle();
+    await tooltipOf(abox(el, 'msg_actopen')!);
+    expect(lines(card()!)).toEqual(['Renew the certificate', 'Rotate the key']);
+    expect(calls).toHaveLength(1);
+  });
+
+  test('keyboard focus reads once for the card and the description, which say the same; leaving ends the read', async () => {
+    const calls = heldRead();
+    const el = mount({ sections: STEPS });
+    const r = el.querySelector<HTMLElement>('[data-thread-id="msg_actopen"]')!;
+    tabTo(r);
+    await settle(50);
+    expect(calls).toHaveLength(1);
+    await act(async () => calls[0]!.answer(ACT_OPEN_READ));
+    expect(document.getElementById(r.getAttribute('aria-describedby')!)!.textContent).toBe('Questions: Which page first? Action items: Renew the certificate. Rotate the key.');
+    const other = el.querySelector<HTMLElement>('[data-thread-id="msg_manyopen"]')!;
+    tabTo(other);
+    await settle(50);
+    expect(calls).toHaveLength(2);
+    act(() => other.blur());
+    await settle();
+    expect(calls[1]!.signal!.aborted).toBe(true);
+  });
+
+  test('each mark opens the card of its own kind', async () => {
+    const el = mount({ sections: STEPS });
+    const heads = () => [...card()!.querySelectorAll('.ib-wc-sub')].map((h) => h.textContent);
+    await tooltipOf(abox(el, 'msg_actopen')!);
+    expect(heads()).toEqual(['Action items']);
+    unhover(abox(el, 'msg_actopen')!);
+    await settle();
+    await tooltipOf(qmark(el, 'msg_actopen')!);
+    expect(heads()).toEqual(['Questions']);
   });
 });
-
-/** Mount again in place of the list on screen. */
-function mountAgain(opts: { narrow?: boolean; phone?: boolean; sections?: InboxListSection[] }) {
-  act(() => root?.unmount());
-  host?.remove();
-  root = null;
-  return mount(opts);
-}

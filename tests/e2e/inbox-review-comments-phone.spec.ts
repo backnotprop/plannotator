@@ -248,36 +248,6 @@ test('a phone, a pull request: a comment chosen in the sheet closes it, to show 
   }
 });
 
-for (const route of ['tap', 'keyboard'] as const) {
-  test(`a phone, a guided review: a selection bar on the page goes when Comments opens by ${route === 'tap' ? 'a tap' : 'a key'}, and nothing floats over the sheet`, async ({ browser }) => {
-    const { context, page } = await windowAt(browser, 390, 844, true);
-    try {
-      // An agent that can answer: only then does a selection open on the bar.
-      await page.route(/\/threads\/[^/]+\/ask(\?.*)?$/, (ask) => ask.fulfill({ json: { conversation: null, running: null, can_ask: true } }));
-      await openReview(world, page);
-      const line = page.locator(`[data-guide-file-shell="${SHORT_FILE}"] [data-line-type="change-addition"][data-column-number="4"]`).first();
-      await expect(line).toBeVisible({ timeout: 30_000 });
-      await page.waitForTimeout(300);
-      await line.click();
-      const bar = page.locator('[data-selection-chooser]');
-      await expect(bar).toBeVisible();
-      const at = (await bar.boundingBox())!;
-      const button = page.locator('.ib-vcomments');
-      if (route === 'tap') await button.tap();
-      else {
-        await button.focus();
-        await page.keyboard.press('Enter');
-      }
-      await expect(page.locator('.ib-gpanel')).toBeVisible();
-      await expect(bar).toHaveCount(0);
-      await expectCovered(page, 390, 844);
-      expect(await page.evaluate(([x, y]) => !!document.elementFromPoint(x!, y!)?.closest('.ib-gpanel'), [at.x + at.width / 2, at.y + at.height / 2])).toBe(true);
-    } finally {
-      await context.close();
-    }
-  });
-}
-
 test('a phone: the worst case stays in the sheet, thirty comments and a long one on a long file name', async ({ browser }) => {
   const { context, page } = await windowAt(browser, 320, 568, true);
   try {

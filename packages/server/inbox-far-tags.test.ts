@@ -134,6 +134,17 @@ describe("the @ list on the thread's computer", () => {
     expect(await far.rows(asked.thread_id, null, new Set())).toEqual([]);
   });
 
+  test("a computer unlinked: its agents have no connection any more, and the windows are told (a swarm member there is not idle or working)", async () => {
+    const peers = [peer(LAPTOP, agentsAnswer([laptopAgent])).link];
+    const { far, asked } = studio(peers);
+    await far.rows(asked.thread_id, null, new Set());
+    const linked = far.liveSignature();
+    expect(far.connectionOf(FAR)).not.toBeNull();
+    peers.length = 0;
+    expect(far.connectionOf(FAR)).toBeNull();
+    expect(far.liveSignature()).not.toBe(linked);
+  });
+
   test("the live signature (what the delivery watch tells the windows by) moves when a far agent goes or starts working, not on the same list read again", async () => {
     let sessions: Record<string, unknown>[] = [laptopAgent, { ...laptopAgent, session: "ses_far_pi", host: "pi" }];
     const laptop = peer(LAPTOP, () => Response.json({ sessions }));
@@ -162,9 +173,9 @@ describe("the tag, recorded on the thread's computer", () => {
     const local = (value: unknown) => (value as { session: string }[]).map((t) => ({ host: "pi", session: t.session, wakes: true }));
     const tags = far.targets([{ session: FAR, host: "claude-code", label: "Claude Code (Laptop)", machine: LAPTOP }, { session: "ses_pi" }], local);
     expect(tags.map((t) => t.session)).toEqual([FAR, "ses_pi"]);
-    expect(tags[0]).toEqual({ host: "claude-code", session: FAR, label: "Claude Code (Laptop)", wakes: true, machine: LAPTOP });
+    expect(tags[0]).toEqual({ host: "claude-code", session: FAR, label: "Claude Code (Laptop)", wakes: true, machine: LAPTOP, machine_project: "web" });
     const reply = store.sendReply(asked.id, { idempotency_key: "k1", words: "@Claude Code (Laptop) check the order", tags: [tags[0]!] }).reply;
-    expect(store.message(reply.id)!.tags).toEqual([expect.objectContaining({ session: FAR, machine: LAPTOP, wakes: true })]);
+    expect(store.message(reply.id)!.tags).toEqual([expect.objectContaining({ session: FAR, machine: LAPTOP, machine_project: "web", wakes: true })]);
     expect(store.farSessions(asked.thread_id).get(FAR)).toEqual({ machine: LAPTOP, host: "claude-code" });
   });
 
@@ -251,6 +262,23 @@ describe("the wake, on the agent's own computer", () => {
     const first = createInboxFarWakes({ dataDir: dir });
     first.receive(STUDIO, { ...ids, session: FAR, host: "claude-code", command: { type: "reply", ...{ id: ids.reply_id, thread_id: ids.thread_id }, reply_to: null, subject: null, body: "B" } }, () => "u");
     expect(createInboxFarWakes({ dataDir: dir }).pendingFor(FAR)).toHaveLength(1);
+  });
+
+  test("Not delivered, taken back, then its agent's after all: handed again, and a later stop nobody was told of does not keep it from that agent", () => {
+    const ids = { reply_id: "msg_01JZ0000000000000000000001", thread_id: "msg_01JZ0000000000000000000000" };
+    const wakes = createInboxFarWakes({ dataDir: temp("laptop-restored") });
+    const send = (more: object) => wakes.receive(STUDIO, { ...ids, session: FAR, host: "claude-code", command: { type: "reply", id: ids.reply_id, thread_id: ids.thread_id, reply_to: null, subject: null, body: "B" }, ...more }, () => "u");
+    const kept = () => wakes.waiting()[0]!;
+    send({});
+    wakes.recordStuck(kept());
+    wakes.recordStuck(kept(), true);
+    send({ withdrawn: true, ask: true });
+    send({ replaces: true, restores: true });
+    expect(wakes.pendingFor(FAR)).toHaveLength(1);
+    // Unlinked before the thread's computer heard of it, its agent back: as `tellFarAbandoned` asks.
+    wakes.recordStuck(kept());
+    wakes.goesOn(kept(), !kept().stuck_told);
+    expect(wakes.pendingFor(FAR)).toHaveLength(1);
   });
 });
 
@@ -363,6 +391,28 @@ describe("the tagged agent's answer, written on the thread's computer", () => {
     expect(sentAs.at(-1)!.assistant).toBeUndefined();
     await send("cloud.0123456789ab", "cloud", "d3");
     expect(sentAs.at(-1)!.assistant).toBeUndefined();
+  });
+
+  test("an agent's message keeps the project it works in there, also before that computer's agents were read here", async () => {
+    const laptop = peer(LAPTOP, agentsAnswer([laptopAgent]));
+    const { far, asked, sentAs } = studio([laptop.link]);
+    await far.agentReply(LAPTOP, { session: FAR, args: { body: "Seen it.", idempotency_key: "p1", reply_to: asked.id } });
+    expect(sentAs.at(-1)).toMatchObject({ session: FAR, machine_project: "web" });
+  });
+
+  test("the messages of an agent its computer does not list ask that computer for its agents once per 5 s, not each time", async () => {
+    let reads = 0;
+    const laptop = peer(LAPTOP, () => {
+      reads++;
+      return Response.json({ sessions: [laptopAgent] });
+    });
+    const { far, asked } = studio([laptop.link]);
+    const write = (key: string) => far.agentReply(LAPTOP, { session: "ses_unlisted", host: "pi", args: { body: key, idempotency_key: key, reply_to: asked.id } });
+    for (const key of ["u1", "u2", "u3"]) await write(key);
+    expect(reads).toBe(1);
+    clock.at += 6_000;
+    await write("u4");
+    expect(reads).toBe(2);
   });
 
   test("any session of the sending computer writes, tagged or not; never as this computer's own or another computer's; a reply to it is sent there", async () => {

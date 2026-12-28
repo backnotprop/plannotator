@@ -4,6 +4,7 @@
  * computer's refusal that reads as done, and an error on stdout.
  */
 import { describe, expect, test } from "bun:test";
+import { homedir } from "node:os";
 import { runInboxCommand } from "./run";
 
 const A = "prj_01ARZ3NDEKTSV4RRFFQ69G5FAV";
@@ -232,17 +233,27 @@ describe("projects by command", () => {
 
   test("two folders of one name, shown apart, are both offered when the folder's name is typed", async () => {
     const w = world([], [
-      { id: A, name: "docs · code", root: "/code/docs", threads: 1 },
-      { id: B, name: "docs · b", root: "/b/docs", threads: 1 },
+      { id: A, name: "code/docs", root: "/code/docs", threads: 1 },
+      { id: B, name: "~/docs", root: `${homedir()}/docs`, threads: 1 },
     ]);
     const r = await w.run(["rename", "docs", "Main"]);
     expect([r.code, r.stdout]).toEqual([1, ""]);
     expect(r.stderr).toStartWith("ambiguous:");
     // Each as it can be typed, and typed so it renames that one.
-    expect(r.stderr).toContain(`'docs · code' (${A})`);
-    expect(r.stderr).toContain(`'docs · b' (${B})`);
-    expect((await w.run(["rename", "docs · b", "Main"])).code).toBe(0);
+    expect(r.stderr).toContain(`code/docs (${A})`);
+    expect(r.stderr).toContain(`'~/docs' (${B})`);
+    expect((await w.run(["rename", "~/docs", "Main"])).code).toBe(0);
     expect(w.here[1]!.display_name).toBe("Main");
+  });
+
+  test("a project is found by the name it had before paths, and by '~/docs' as a shell opens it", async () => {
+    const w = world([{ id: C, name: "work/docs", root: "/Users/x/work/docs", threads: 4 }], [
+      { id: A, name: "code/docs", root: "/code/docs", threads: 1 },
+      { id: B, name: "~/docs", root: `${homedir()}/docs`, threads: 1 },
+    ]);
+    for (const [typed, id] of [["docs · code", A], ["docs · ~", B], [`${homedir()}/docs`, B], ["docs · work on Mini", C]] as const) {
+      expect((await w.run(["show", typed], { json: true })).stdout, typed).toContain(id);
+    }
   });
 
   test("a linked computer's project is '<name> on <computer>', and the whole text is tried as a name too", async () => {

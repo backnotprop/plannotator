@@ -51,7 +51,11 @@ describe("Antigravity, Muse Code, Vibe, Kiro, Copilot CLI, Devin CLI and Droid s
   });
   afterAll(async () => {
     for (const server of servers) server.stop();
-    for (const fake of Object.values(fakes)) for (const start of fake.starts()) if (fake.alive(start.pid)) process.kill(start.pid, "SIGKILL"); // inbox-guard: own child (the fake agent)
+    for (const fake of Object.values(fakes)) for (const start of fake.starts()) if (fake.alive(start.pid)) {
+      try {
+        process.kill(start.pid, "SIGKILL"); // inbox-guard: own child (the fake agent)
+      } catch {} // It ended by itself in between.
+    }
     for (const [name, value] of [["PLANNOTATOR_TEST_SANDBOX", was.sandbox], ["PLANNOTATOR_TEST_LAUNCH_PATH", was.path]] as const) {
       if (value === undefined) delete process.env[name];
       else process.env[name] = value;

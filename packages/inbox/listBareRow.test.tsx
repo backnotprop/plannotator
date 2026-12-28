@@ -1,9 +1,14 @@
-import { afterEach, expect, test } from 'bun:test';
+import { afterEach, beforeEach, expect, test } from 'bun:test';
+import { adoptSavedRows, resetListLookForTests } from './listLook';
 import { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import type { InboxListRow } from '@plannotator/core/inbox-types';
 import { catchRenderErrorsInTests } from '@plannotator/ui/components/RegionBoundary';
 import { expectFocusOn } from '../../tests/helpers/focus';
+
+// The project-first look with a preview, which draws every part these tests read.
+beforeEach(() => adoptSavedRows(['smallNames'], 1));
+afterEach(resetListLookForTests);
 
 const hasDom = typeof document !== 'undefined';
 const { InboxList } = hasDom ? await import('./components/InboxList') : ({} as typeof import('./components/InboxList'));
@@ -74,7 +79,7 @@ function broken(over: Partial<Parameters<typeof InboxList>[0]> = {}) {
       ),
     );
   const bad = { ...row('t_broken', 'x'), questions: null } as unknown as InboxListRow;
-  return { draw, bad, at: (id: string) => host!.querySelector<HTMLElement>(`[data-thread-id="${id}"]`)!, done: () => { console.error = error; restore(); } };
+  return { draw, bad, at: (id: string) => host!.querySelector<HTMLElement>(`[data-thread-id="${id}"]`)!, done: () => { act(() => root?.unmount()); root = null; console.error = error; restore(); } };
 }
 
 for (const [name, over] of [['wide', {}], ['narrow', { narrow: true }], ['phone', { phone: true }]] as const) {
@@ -111,6 +116,20 @@ for (const [name, over] of [['wide', {}], ['narrow', { narrow: true }], ['phone'
     }
   });
 }
+
+test.skipIf(!hasDom)("a wide bare row's title stands in the cell every wide row's title has", () => {
+  const list = broken();
+  try {
+    list.draw(list.bad);
+    const cell = (id: string) => {
+      const title = list.at(id).querySelector('.ib-title')!.parentElement!;
+      return { place: [...list.at(id).children].indexOf(title), style: title.classList[0] };
+    };
+    expect(cell('t_broken')).toEqual(cell('t_a'));
+  } finally {
+    list.done();
+  }
+});
 
 test.skipIf(!hasDom)('the keyboard stays on a row that turns bare, stays bare, and draws again', async () => {
   const list = broken();

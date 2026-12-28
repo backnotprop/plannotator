@@ -89,6 +89,10 @@ test.afterAll(async () => {
 test('New super thread from GitHub, its thread arrives, Delete, and Undo brings it back', async ({ page }) => {
   const errors: string[] = [];
   page.on('pageerror', (error) => errors.push(error.message));
+  // The event's title is on the row's preview line.
+  const { serverSession } = (await (await fetch(new URL('/api/inbox/health', url))).json()) as { serverSession: string };
+  const look = await fetch(new URL('/api/inbox/settings', url), { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ rows: ['smallNames'], serverSession }) });
+  expect(look.ok).toBe(true);
   await page.goto(url);
   await openGroup(page);
 

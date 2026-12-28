@@ -66,7 +66,7 @@ const held = (off: number, at?: string) => {
   expect(Math.abs(off), at).toBeLessThanOrEqual(HELD_PX);
 };
 
-/** Far more than the view (22 rows) and a screen each side, far less than the list. */
+/** Far more than the view (27 rows) and a screen each side, far less than the list. */
 const MOST_DRAWN = 120;
 /** With page keys: six screens ahead, the view, and some behind. */
 const MOST_AHEAD_DRAWN = 240;
@@ -231,9 +231,9 @@ test('the list is as tall in its first frame as it stays, and holds a few screen
   await rested();
   const seen = await frames();
   const end = seen[seen.length - 1]!;
-  expect(end.height).toBeGreaterThan(40 * (WAITING + NEW));
-  // Within half a row (25 px), out of about 66,000 px.
-  for (const f of seen) expect(Math.abs(f.height - end.height)).toBeLessThanOrEqual(25);
+  expect(end.height).toBeGreaterThan(36 * (WAITING + NEW));
+  // Within half a row (18 px), out of about 54,000 px.
+  for (const f of seen) expect(Math.abs(f.height - end.height)).toBeLessThanOrEqual(18);
   expect(Math.max(...seen.map((f) => f.rows))).toBeLessThan(MOST_DRAWN);
 });
 
@@ -251,6 +251,7 @@ test('thrown to the middle, then walked down, the view shows rows in every frame
     return at;
   });
   expect(tops[tops.length - 1]! - tops[0]!).toBeGreaterThan(10_000);
+  expect(await body().evaluate((el) => el.scrollWidth - el.clientWidth), 'nothing scrolls sideways').toBe(0);
   const down = (await frames()).filter((f) => f.top > 0);
   expect(down.length).toBeGreaterThan(30);
   expect(down.filter((f) => f.blank)).toEqual([]);
@@ -464,7 +465,7 @@ test('a thread link to a row far down draws that row in the first frame', async 
   expect((await frames())[0]!.open).toBe(true);
 });
 
-test('End goes to the very last row; Select all picks every row', async () => {
+test('End goes to the very last row; Select all picks every row, its box clear of the row\'s words', async () => {
   await open();
   const firstRow = body().locator('.ib-group [data-row] [data-thread-id]').first();
   await firstRow.focus();
@@ -476,6 +477,18 @@ test('End goes to the very last row; Select all picks every row', async () => {
   await firstRow.click({ modifiers: ['ControlOrMeta'] });
   await page.locator('[data-pick-bar] [aria-label="Select all"]').click();
   await expect(page.locator('[data-pick-bar] [data-pick-count]')).toHaveAttribute('data-pick-count', String(WAITING + NEW));
+  // Between the box and the first thing the row draws, in one line and in three.
+  const clear = () => body().evaluate((el) => Math.min(...[...el.querySelectorAll('.ib-rw')].map((row) => {
+    const drawn = [...row.querySelectorAll(':is(.ib-row, .ib-nrow) :is(.ib-title, .ib-p, .ib-lead)')].map((part) => part.getBoundingClientRect()).filter((at) => at.width > 1);
+    return Math.min(...drawn.map((at) => at.left)) - row.querySelector('.ib-pick-box')!.getBoundingClientRect().right;
+  })));
+  const size = page.viewportSize()!;
+  await expect(body().locator('.ib-row').first()).toBeVisible();
+  expect(await clear()).toBeGreaterThanOrEqual(8);
+  await page.setViewportSize({ width: 900, height: size.height });
+  await expect(body().locator('.ib-nrow').first()).toBeVisible();
+  expect(await clear()).toBeGreaterThanOrEqual(8);
+  await page.setViewportSize(size);
 });
 
 test('a screen reader hears each row\'s place in the whole list, and the focused row keeps the focus once it is out of view', async () => {
@@ -631,14 +644,20 @@ test('a scroll made as a thread opens wins over the opened row', async () => {
 });
 
 test('another view starts at its top', async () => {
+  const inPriority = async (priority: boolean) => {
+    const { serverSession } = await (await page.request.get(`${world.url}/api/inbox/health`)).json();
+    expect((await page.request.post(`${world.url}/api/inbox/threads/${world.waiting[0]}/priority`, { data: { serverSession, priority } })).status()).toBe(200);
+  };
+  await inPriority(true);
   await open();
   await body().evaluate((el) => void (el.scrollTop = 20_000));
   await rested();
-  await page.locator('.ib-listcol').getByText('Priority', { exact: true }).first().click();
+  await page.locator('.ib-listcol [data-view-switch-to="priority"]').click();
   await expect.poll(() => body().evaluate((el) => el.scrollTop)).toBe(0);
   await rested();
   expect(await body().evaluate((el) => el.scrollTop)).toBe(0);
   await page.locator('.ib-listcol').getByText('New', { exact: true }).first().click();
+  await inPriority(false);
   await rested();
 });
 
@@ -997,8 +1016,8 @@ test('random steps: never a blank, never more than a few screens, and the row be
       expect(Math.max(...seen.map((f) => f.rows)), at).toBeLessThan(done.keys || done.rush ? MOST_AHEAD_DRAWN : MOST_DRAWN);
       const tops = seen.map((f) => Math.round(f.top)).filter((top, i, all) => top !== all[i - 1]);
       let off = holds && from ? (await topOf(from.id)) - from.top : 0;
-      // At the very top the 50 px bar goes and 44 px of new row come in: the list cannot scroll past its top for the rest.
-      if (does === 'show' && tops.at(-1) === 0 && off < 0 && off > -7) off = 0;
+      // At the very top the 50 px bar goes and a 36 px new row comes in: the list cannot scroll past its top for the rest.
+      if (does === 'show' && tops.at(-1) === 0 && off < 0 && off > -15) off = 0;
       held(off, `${at}; scrollTop went ${tops.join(', ')}, list ${seen[0]!.height} to ${seen.at(-1)!.height} px`);
     }
     for (const does of ALL) expect(done[does] ?? 0, `${does} never ran, seed ${seed}`).toBeGreaterThan(0);

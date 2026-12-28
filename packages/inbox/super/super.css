@@ -6,7 +6,7 @@
 :root:not(.light) .ib-src-ink { fill: #fff; }
 
 /* A row: the super thread's mark in the agents' tile place (drawn first, as a routine's play tile is). */
-.sp-tile { display: inline-flex; align-items: center; justify-content: center; width: 20px; height: 20px; border-radius: 6px; flex: none; background: color-mix(in oklch, var(--muted) 85%, var(--foreground) 6%); color: var(--foreground); order: -1; }
+.sp-tile { display: inline-flex; align-items: center; justify-content: center; width: 20px; height: 20px; border-radius: 6px; flex: none; background: color-mix(in var(--pn-mix, oklab), var(--muted) 85%, var(--foreground) 6%); color: var(--foreground); order: -1; }
 .sp-tile svg.ib-ic { width: 13px; height: 13px; stroke-width: 1.8px; }
 .sp-count { flex: none; margin-left: 6px; padding: 0 6px; min-width: 20px; height: 18px; border-radius: 9px; display: inline-flex; align-items: center; justify-content: center; font-size: var(--ib-fs-12, 12px); font-weight: 600; font-variant-numeric: tabular-nums; color: var(--muted-foreground); background: var(--muted); }
 
@@ -60,7 +60,7 @@ dialog.ib-dlg.sp-new[open] { display: flex; flex-direction: column; }
 .sp-new-in { flex: 1 1 auto; min-height: 0; display: flex; flex-direction: column; }
 .sp-nh { flex: none; display: flex; align-items: center; gap: 6px; padding: 22px 28px 0; }
 .sp-nh h2 { margin: 0; font-size: var(--ib-fs-17, 17px); font-weight: 650; line-height: 1.3; letter-spacing: -0.005em; }
-.sp-nh .sp-about { width: 22px; height: 22px; border-radius: 6px; color: color-mix(in oklch, var(--muted-foreground) 80%, transparent); }
+.sp-nh .sp-about { width: 22px; height: 22px; border-radius: 6px; color: color-mix(in oklab, var(--muted-foreground) 80%, transparent); }
 .sp-nh .sp-about:hover, .sp-nh .sp-about[data-popup-open] { background: var(--muted); color: var(--foreground); }
 .sp-nb { flex: 1 1 auto; min-height: 0; overflow-y: auto; padding: 16px 28px; }
 .sp-nf { flex: none; display: flex; align-items: center; gap: 8px; padding: 12px 28px 16px; border-top: 1px solid var(--ib-hair, var(--border)); }
@@ -70,13 +70,13 @@ dialog.ib-dlg.sp-new[open] { display: flex; flex-direction: column; }
    faint tint. The one not built: quieter, never pickable. */
 .sp-modes { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; margin: 0 0 14px; }
 .sp-mode { display: flex; align-items: flex-start; gap: 10px; padding: 9px 12px 10px; border-radius: 10px; border: 1px solid var(--border); background: transparent; text-align: left; line-height: 1.4; color: var(--foreground); cursor: default; }
-.sp-mode[aria-checked="true"] { border-color: color-mix(in oklch, var(--primary) 50%, var(--border)); background: color-mix(in oklch, var(--primary) 4%, transparent); }
+.sp-mode[aria-checked="true"] { border-color: color-mix(in oklch, var(--primary) 50%, var(--border)); background: color-mix(in oklab, var(--primary) 4%, transparent); }
 .sp-mode b { display: block; font-weight: 600; font-size: var(--ib-fs-13-5, 13.5px); }
 .sp-mode-t > span { display: block; margin-top: 1px; color: var(--muted-foreground); font-size: var(--ib-fs-12-5, 12.5px); line-height: 17px; }
-.sp-radio { flex: none; width: 16px; height: 16px; margin-top: 1px; border-radius: 50%; box-shadow: inset 0 0 0 1.5px color-mix(in oklch, var(--muted-foreground) 65%, transparent); }
+.sp-radio { flex: none; width: 16px; height: 16px; margin-top: 1px; border-radius: 50%; box-shadow: inset 0 0 0 1.5px color-mix(in oklab, var(--muted-foreground) 65%, transparent); }
 .sp-mode[aria-checked="true"] .sp-radio { box-shadow: inset 0 0 0 4.5px var(--primary); }
 .sp-mode[aria-disabled="true"] b { color: var(--muted-foreground); font-weight: 500; }
-.sp-mode[aria-disabled="true"] .sp-radio { box-shadow: inset 0 0 0 1.5px color-mix(in oklch, var(--muted-foreground) 35%, transparent); }
+.sp-mode[aria-disabled="true"] .sp-radio { box-shadow: inset 0 0 0 1.5px color-mix(in oklab, var(--muted-foreground) 35%, transparent); }
 .sp-hd { margin: 0 2px 6px; font-size: var(--ib-fs-13-5, 13.5px); font-weight: 600; color: var(--foreground); }
 .sp-hd.sp-hd2 { margin: 16px 0 8px; }
 /* The sources: three across, a mark, the name and one line. */
@@ -103,14 +103,14 @@ dialog.ib-dlg.sp-new[open] { display: flex; flex-direction: column; }
 .sp-key-off { display: flex; justify-content: flex-end; align-items: center; gap: 8px; margin-top: 8px; }
 /* The ready-made ones: template cards, three across, a step off the surface; the recipe in quiet mono. */
 .sp-tpls { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8px; }
-.sp-tpl { display: flex; flex-direction: column; align-items: stretch; min-width: 0; padding: 8px 11px 9px; border-radius: 9px; border: 1px solid var(--border); background: color-mix(in oklch, var(--muted) 45%, var(--popover)); text-align: left; color: var(--foreground); cursor: pointer; }
-:root:not(.light) .sp-tpl { background: color-mix(in oklch, var(--foreground) 3.5%, var(--popover)); }
+.sp-tpl { display: flex; flex-direction: column; align-items: stretch; min-width: 0; padding: 8px 11px 9px; border-radius: 9px; border: 1px solid var(--border); background: color-mix(in var(--pn-mix, oklab), var(--muted) 45%, var(--popover)); text-align: left; color: var(--foreground); cursor: pointer; }
+:root:not(.light) .sp-tpl { background: color-mix(in var(--pn-mix, oklab), var(--foreground) 3.5%, var(--popover)); }
 .sp-tpl:focus-visible { background: var(--muted); }
 .sp-tpl-h { display: flex; align-items: center; gap: 7px; min-width: 0; font-size: var(--ib-fs-13, 13px); line-height: 20px; }
 .sp-tpl-h > svg { flex: none; width: 15px; height: 15px; }
 .sp-tpl-h b { font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .sp-tpl-d { font-size: var(--ib-fs-12-5, 12.5px); line-height: 17px; color: var(--muted-foreground); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-.sp-tpl-r { margin-top: 6px; font-family: var(--font-mono); font-size: 11px; line-height: 16px; color: color-mix(in oklch, var(--muted-foreground) 85%, transparent); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.sp-tpl-r { margin-top: 6px; font-family: var(--font-mono); font-size: 11px; line-height: 16px; color: color-mix(in oklab, var(--muted-foreground) 85%, transparent); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .sp-tpl-r i { font-style: normal; margin: 0 5px; opacity: 0.6; }
 /* Step 2's head: back, the mark and the name on one line, the connection line under them. */
 .sp-nh.sp-nh2 { align-items: flex-start; gap: 12px; }
@@ -119,8 +119,8 @@ dialog.ib-dlg.sp-new[open] { display: flex; flex-direction: column; }
 .sp-nh-title { display: flex; align-items: center; gap: 8px; min-width: 0; }
 .sp-new .sp-icon { height: 30px; padding: 0 3px 0 4px; border: 0; background: var(--card); box-shadow: var(--ib-pill-shadow, 0 0 0 1px var(--border)); }
 .sp-new .sp-icon .ib-ic { color: var(--muted-foreground); }
-.sp-name.sp-name-new { flex: 0 1 auto; field-sizing: content; min-width: 4ch; max-width: 100%; height: 28px; padding: 0 2px; border-radius: 0; border-bottom: 1px dashed color-mix(in oklch, var(--foreground) 25%, transparent); }
-.sp-name.sp-name-new:hover { background: transparent; border-bottom-color: color-mix(in oklch, var(--foreground) 45%, transparent); }
+.sp-name.sp-name-new { flex: 0 1 auto; field-sizing: content; min-width: 4ch; max-width: 100%; height: 28px; padding: 0 2px; border-radius: 0; border-bottom: 1px dashed color-mix(in oklab, var(--foreground) 25%, transparent); }
+.sp-name.sp-name-new:hover { background: transparent; border-bottom-color: color-mix(in oklab, var(--foreground) 45%, transparent); }
 .sp-new .sp-conn { margin: 5px 0 0; min-height: 22px; color: var(--muted-foreground); }
 .sp-new .sp-conn > span:not(.ib-tipwrap) { padding: 1px 0; }
 .sp-new .sp-conn > svg.ib-ic { margin-top: 4px; }
@@ -157,7 +157,7 @@ dialog.ib-dlg.sp-new[open] { display: flex; flex-direction: column; }
 /* AppStack.tsx: even tiles, each `--sp-stk-dx` after the one before; a tile after the first is cut where the one before
    sits (plus `--sp-stk-r`), so the ring is whatever surface is behind. */
 .sp-stk { --sp-stk-t: 20px; --sp-stk-g: 12px; --sp-stk-rad: 6px; --sp-stk-dx: 16px; --sp-stk-r: 1.5px; --sp-stk-l: 10px; display: inline-flex; align-items: center; flex: none; }
-.sp-stk-t { display: inline-grid; place-items: center; flex: none; box-sizing: border-box; width: var(--sp-stk-t); height: var(--sp-stk-t); border-radius: var(--sp-stk-rad); background: color-mix(in oklch, var(--foreground) 9%, transparent); color: var(--foreground); }
+.sp-stk-t { display: inline-grid; place-items: center; flex: none; box-sizing: border-box; width: var(--sp-stk-t); height: var(--sp-stk-t); border-radius: var(--sp-stk-rad); background: color-mix(in oklab, var(--foreground) 9%, transparent); color: var(--foreground); }
 .sp-stk-t > svg { width: var(--sp-stk-g); height: var(--sp-stk-g); }
 .sp-stk-cut { --sp-stk-hole: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'%3E%3Crect width='100' height='100' rx='31'/%3E%3C/svg%3E");
   margin-left: calc(var(--sp-stk-dx) - var(--sp-stk-t));
@@ -189,7 +189,7 @@ dialog.ib-dlg.sp-new[open] { display: flex; flex-direction: column; }
 .sp-pm .sp-mi { height: auto; align-items: flex-start; gap: 10px; padding: 6px 8px; white-space: normal; line-height: 20px; }
 .sp-mi-t { flex: 1 1 auto; min-width: 0; display: flex; flex-direction: column; }
 .sp-mi-t > .sp-mi-w { color: var(--muted-foreground); font-size: var(--ib-fs-12, 12px); line-height: 16px; }
-.sp-box { flex: none; display: inline-grid; place-items: center; width: 15px; height: 15px; margin-top: 2.5px; border-radius: 4px; box-shadow: inset 0 0 0 1.5px color-mix(in oklch, var(--muted-foreground) 60%, transparent); }
+.sp-box { flex: none; display: inline-grid; place-items: center; width: 15px; height: 15px; margin-top: 2.5px; border-radius: 4px; box-shadow: inset 0 0 0 1.5px color-mix(in oklab, var(--muted-foreground) 60%, transparent); }
 .sp-box[data-on] { background: var(--primary); box-shadow: none; }
 .sp-pm .sp-box[data-on] .ib-ic { width: 11px; height: 11px; color: var(--primary-foreground); }
 .sp-tick { flex: none; width: 15px; margin-top: 2px; }

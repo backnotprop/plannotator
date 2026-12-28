@@ -251,7 +251,7 @@ test('many answers are one line that opens on every one of them, and Send takes 
   await expect(rowsOf(pane).filter({ visible: true })).toHaveCount(0);
   await pane.locator('.ib-pfoot .ib-chat-main').click();
   await expect(rowsOf(pane)).toHaveCount(0, { timeout: 20_000 });
-  for (const [q] of EIGHT) await expect(pane.locator('fieldset', { hasText: q }).locator('[data-question-mark="answered"]')).toHaveCount(1, { timeout: 20_000 });
+  for (const [q] of EIGHT) await expect(pane.locator('fieldset', { hasText: q }).locator('[data-question-status-word]')).toHaveText('Answered', { timeout: 20_000 });
   await page.context().close();
 });
 
@@ -269,16 +269,19 @@ test('Laptop’s window on Studio’s coordinator shows the same plate', async (
   const look = await pane.locator('.ib-pfoot .ib-rbox').evaluate((box) => {
     const plate = box.querySelector('.ib-chat-context')!.getBoundingClientRect();
     const pill = box.querySelector('.ib-chatbar')!;
-    return { box: getComputedStyle(box).backgroundColor, pill: getComputedStyle(pill).borderRadius, gap: Math.round(pill.getBoundingClientRect().top - plate.bottom) };
+    return { ground: getComputedStyle(box).backgroundColor === getComputedStyle(box.closest('.ib-pane')!.querySelector('.ib-pbody')!).backgroundColor, pill: getComputedStyle(pill).borderRadius, gap: Math.round(pill.getBoundingClientRect().top - plate.bottom) };
   });
-  expect(look).toEqual({ box: 'rgba(0, 0, 0, 0)', pill: '26px', gap: 6 });
+  // The messages run under the box: its gap has the page's ground.
+  expect(look).toEqual({ ground: true, pill: '12px', gap: 6 });
   await lineOf(pane).click();
   expect(await answersWhole(pane)).toEqual([{ words: 'Pin it', cut: false }, { words: 'Keep the name', cut: false }]);
   const enlarge = pane.locator('fieldset', { hasText: 'Rename the berth planner page?' }).getByRole('button', { name: 'Enlarge' });
   await enlarge.click();
   await expect(page.locator('[data-question-enlarged][data-shown] fieldset')).toContainText('Rename the berth planner page?');
-  const middles = await page.locator('[data-question-enlarged] [role="dialog"]').evaluate((d) => ['[data-question-mark] > svg', '[data-question-enlarged-close]'].map((q) => { const r = d.querySelector(q)!.getBoundingClientRect(); return r.left + r.width / 2; }));
-  expect(Math.abs(middles[0]! - middles[1]!)).toBeLessThan(1);
+  // Its state stands clear of the close button.
+  await expect(page.locator('[data-question-enlarged] [data-question-status-word]')).toHaveText('Picked');
+  const gap = await page.locator('[data-question-enlarged] [role="dialog"]').evaluate((d) => d.querySelector('[data-question-enlarged-close]')!.getBoundingClientRect().left - Math.max(...[...d.querySelectorAll('[data-question-status-line] > span')].map((el) => el.getBoundingClientRect().right)));
+  expect(gap).toBeGreaterThan(0);
   await page.keyboard.press('Escape');
   await expect(page.locator('[data-question-enlarged]')).toHaveCount(0);
   await expect(enlarge).toBeFocused();
@@ -304,7 +307,8 @@ test('opened, the line stays where it was and inside the box: one agent and no n
           const line = lineOf(pane);
           await expect(line).toHaveText('2 answers', { timeout: 30_000 });
           await expect(pane.locator('.ib-pfoot .ib-chat-context :is([data-recipient], .ib-apill)')).toHaveCount(named ? 1 : 0);
-          await page.waitForTimeout(400);
+          // The plate rises 6 px as it comes: a slow start may not have drawn that yet.
+          await expect.poll(() => pane.locator('.ib-pfoot').evaluate((foot) => foot.getAnimations({ subtree: true }).length)).toBe(0);
           const before = (await line.boundingBox())!;
           await line.click();
           await expect(rowsOf(pane).filter({ visible: true })).toHaveCount(2);

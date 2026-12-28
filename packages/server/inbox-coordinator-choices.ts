@@ -4,6 +4,7 @@
  * `brief`, and `follow` / `unfollow`. Through the commands' route, after its guards. Nothing here loses an event: what
  * it does not want to hear of is kept and counted, and wakes it no more.
  */
+import { namesProject } from "@plannotator/core/inbox-project-labels";
 import { isLiveEntry } from "@plannotator/shared/inbox/coordinator";
 import type { InboxCoordinator } from "@plannotator/shared/inbox/coordinator-types";
 import { heldSnoozes, type CoordinatorInboxPrefs } from "@plannotator/shared/inbox/coordinator-inbox-prefs";
@@ -73,7 +74,7 @@ export function inboxChoice(items: CoordinatorItemStore, c: InboxCoordinator, as
     const wrong = kinds.find((k) => !isItemKind(k));
     if (wrong !== undefined) throw bad("kind", `${wrong}: one of ${COORDINATOR_ITEM_KINDS.join(", ")}.`);
     if (kinds.length === 0 && !project) throw bad("kind", `--kind <kind>[,<kind>] or --project <name>. For one thread: ${COMMAND} unfollow <thread>.`);
-    const same = (p: string) => p.toLowerCase() === project?.toLowerCase();
+    const same = (p: string) => project !== undefined && namesProject(p, project);
     const next =
       ask.op === "silence"
         ? { kinds: [...new Set([...prefs.kinds, ...(kinds as CoordinatorItemKind[])])], projects: !project || prefs.projects.some(same) ? prefs.projects : [...prefs.projects, project] }

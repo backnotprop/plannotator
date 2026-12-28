@@ -268,7 +268,7 @@ export function findSkillReferenceTokens(
     if (m[1] === '(' && text[m.index - 1] === ']') continue;
     // Sentence-final dots and colons are punctuation, not part of the name ("use $humanizer.", "try /review:").
     const name = m[3].toLowerCase();
-    const trimmed = m[3].replace(/[.:]+$/, '');
+    const trimmed = m[3].replace(/(?<![.:])[.:]+$/, '');
     const trimmedName = trimmed.toLowerCase();
     // `/run`-style well-known absolute paths never count (only for `/`).
     if (m[2] === '/' && (RESERVED_PATH_SEGMENTS.has(name) || RESERVED_PATH_SEGMENTS.has(trimmedName)))

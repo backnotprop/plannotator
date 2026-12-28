@@ -386,7 +386,7 @@ test('notifications once and the sound once across the tabs; a follower in front
   expect(inFront).toEqual([expect.objectContaining({ tag: queueTag, renotify: true, silent: true })]);
   expect(await rings()).toBe(r1 + 1);
 
-  // (c) A question in the open thread updates the existing count without alerting or ringing.
+  // (c) A question the person sees arrive in the open thread: no tab raises or updates a notice, and none rings.
   // (Its row may wait behind "N new · Show": the thread's own link opens it, as an agent's link does.)
   await follower.evaluate((id) => {
     location.hash = `thread=${id}`;
@@ -395,15 +395,12 @@ test('notifications once and the sound once across the tabs; a follower in front
   await new Promise((done) => setTimeout(done, 600));
   await follower.mouse.move(700, 300);
   await follower.mouse.move(720, 320);
-  const n2 = await alerts();
+  const n2 = (await calls()).length;
   const r2 = await rings();
   await sim.send({ project_path: w.project, body: question('And the EU region too?'), reply_to: second.message_id });
   await expectEveryRecordOnce(w);
   await new Promise((done) => setTimeout(done, 2000));
-  expect(await alerts()).toBe(n2);
-  expect(await follower.evaluate(() => window.__noticeCalls.at(-1))).toMatchObject({
-    title: expect.stringMatching(/^3 /), tag: queueTag, silent: true, renotify: false,
-  });
+  expect(await calls()).toHaveLength(n2);
   expect(await rings()).toBe(r2);
   results.notifications = { background: { notices: 1, rings: 1 }, followerInFront: { notices: 1, raisedByFront: true, rings: 1 }, openThread: { notices: 0, rings: 0 }, firstThread: first.thread_id };
 });

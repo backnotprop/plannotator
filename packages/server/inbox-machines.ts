@@ -204,6 +204,8 @@ export interface InboxMachinesContext {
   rulesSaid?: (machine: string, value: SharedRules) => void;
   /** A linked machine's list was read: this Inbox takes its saved reaction emoji when that set is newer. */
   reactionsSaid?: (value: SharedReactions) => void;
+  /** Whether a settled write is still asked about past its keep, by its key. */
+  outboxStillNeeds?: (key: string) => boolean;
   /** A linked computer's list was read, one that keeps the one set (mark `capability-set`): this Inbox takes each newer flip. */
   capabilitySetSaid?: (value: CapabilitySet) => void;
   /** Grid is on here (experimental): only then are linked machines asked for Grid's fields and looks. */
@@ -219,6 +221,8 @@ export interface InboxMachinesContext {
   /** A linked computer's live sessions moved, and its list is read again: the windows are told with this Inbox's own (`tellDeliveries`). */
   /** The computers linked now: at the start, and each time one is linked or unlinked (`added`: the one just linked). */
   onLinks?: (linked: ReadonlySet<string>, added: string | null) => void;
+  /** A link was made, and its computer said what it takes (`marks`), after a restart too. False: not done, called again at `goOver`. */
+  onLinked?: (machine: string) => boolean;
   onDeliveries?: (change: { sessions: boolean; agents: boolean; labels: boolean; moved: InboxMoved | null }) => void;
   /** A write whose file kept failing to go to a linked computer put its words and files in this Inbox's Drafts. */
   onDraftsKept?: () => void;
@@ -631,7 +635,7 @@ function pick(headers: Headers, names: readonly string[]): Record<string, string
 
 export function createInboxMachines(context: InboxMachinesContext) {
   const links = InboxLinks.open(context.dataDir);
-  const outbox = InboxOutbox.open(context.dataDir, context.now);
+  const outbox = InboxOutbox.open(context.dataDir, context.now, context.outboxStillNeeds);
   const peers = new Map<string, PeerLink>();
   const machinePulls = createMachinePulls({ peers: () => peers.values() });
   const addressEnv = context.addressCheckEnv ?? process.env;
@@ -887,13 +891,28 @@ export function createInboxMachines(context: InboxMachinesContext) {
   /** Save a link (rule 19: a second link to the same id replaces the first) and start its line. A replaced link's old way back is revoked. */
   const save = (record: InboxLinkRecord) => {
     const old = links.get(record.id);
-    links.put(record);
+    links.put({ ...record, made: true });
     if (old?.device_id && old.device_id !== record.device_id) context.door.revokeDevice(old.device_id);
-    startPeer(record);
+    startPeer({ ...record, made: true });
+  };
+
+  const goOver = (machine: string): void => {
+    if (!links.get(machine)?.made || !peers.get(machine)?.list) return;
+    let done = true;
+    try {
+      done = context.onLinked?.(machine) ?? true;
+    } finally {
+      const kept = links.get(machine);
+      if (kept && done) {
+        const { made: _made, ...record } = kept;
+        links.put(record);
+      }
+    }
   };
 
   const startPeer = (link: InboxLinkRecord) => {
     peers.get(link.id)?.stop();
+    let made = link.made === true;
     /** Online with the `coordinators` mark: when it becomes so, its coordinators are read (they may have changed while it was away). */
     let coordinatorsReady = false;
     /** Online with the `run-steps` mark: when it becomes so, it is told which of its launches the windows here show. */
@@ -918,6 +937,10 @@ export function createInboxMachines(context: InboxMachinesContext) {
         const stepsReady = peer.state === "online" && peer.list?.marks.includes(INBOX_RUN_STEPS_MARK) === true;
         if (stepsReady && !runStepsReady) runStepWatch.online(link.id);
         runStepsReady = stepsReady;
+        if (made && peer.list) {
+          made = false;
+          goOver(link.id);
+        }
         machinesChanged();
       },
       // A snooze or a star moves no cursor, so nothing in the machines block changes: the windows are told in a frame of its own.
@@ -2281,12 +2304,17 @@ export function createInboxMachines(context: InboxMachinesContext) {
     hasTailnetLinks: tailnetLinked,
     /** A linked machine's name, or null when it is not linked. */
     nameOf: (machine: string): string | null => links.get(machine)?.name ?? null,
+    /** Linked, and `onLinked` still to come: nothing is sent to its agents before that. */
+    justLinked: (machine: string): boolean => links.get(machine)?.made === true,
+    goOver,
     /** Whether it answers now. */
     isOnline: (machine: string): boolean => peers.get(machine)?.state === "online",
     /** Every linked machine's id (a Ship tells each of them, inbox-ship-watch.ts `onStart`). */
     linkedIds: (): string[] => links.list().map((link) => link.id),
     /** Whether that computer's list, as last read, says it takes `mark`. */
     takes: (machine: string, mark: InboxLinkedMark): boolean => inboxMarksHave(peers.get(machine)?.list?.marks, mark),
+    /** Its list was not read yet, and the first try to reach it is still going: what it takes is not known. */
+    notReadYet: (machine: string): boolean => peers.get(machine)?.state === "connecting" && !peers.get(machine)?.list,
     machinesView,
     /** Another set of windows is open: the launches they show are told (inbox-machine-run-steps.ts). */
     windowsChanged: () => runStepWatch.windowsChanged(),

@@ -21,7 +21,7 @@
 
 /* The words of the selected thread: stronger, with no glow. */
 .annotation-highlight.comment[data-comment-lit="active"] {
-  background: var(--comments-mark-active, oklch(from var(--focus-highlight) l c h / 0.45)) !important;
+  background: var(--comments-mark-active, oklab(from var(--focus-highlight) l a b / 0.45)) !important;
   border-bottom-color: var(--comments-mark-active-line, var(--focus-highlight));
   box-shadow: none;
 }

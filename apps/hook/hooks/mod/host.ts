@@ -156,6 +156,11 @@ export interface Host {
   log(text: string): void
   toast(text: string): void
   messages(): Promise<TranscriptMessage[]>
+  /**
+   * The person's side of the conversation as the next request carries it, a text block each. Unlike `messages`, with
+   * the rows a plugin wrote that no request carried yet. Rejects where the engine cannot give it.
+   */
+  requestTexts?(): Promise<string[]>
   /** `body` absent for a GET. Without `timeoutMs`, and before 2.1.333 with it, Claude Code ends the request after 30 s. */
   fetch(url: string, init: { method: string; headers: Record<string, string>; body?: string; timeoutMs?: number }): Promise<HttpResult>
   abortTurn(turnId: string): Promise<void>

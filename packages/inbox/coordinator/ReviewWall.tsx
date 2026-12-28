@@ -5,6 +5,7 @@ import { artifactImageUrl } from '../images';
 import { Icon } from '../icons';
 import { useShownMedia } from '../data/machineBack';
 import { fileAwayOf, fileMarkLine, useMarksVersion } from '../data/artifactMarks';
+import { useListPlace } from './listPlace';
 import { VisibleRows } from './VisibleRows';
 
 interface Tile {
@@ -69,6 +70,7 @@ export function ReviewWall({ waiting, fresh, seen, other, markAll, open, place, 
   const [width, setWidth] = useState(0);
   const [expanded, setExpanded] = useState(place?.expanded ?? false);
   const scroller = useRef<HTMLDivElement>(null);
+  useListPlace(scroller);
   useLayoutEffect(() => {
     if (!place || !width) return;
     const node = scroller.current!;

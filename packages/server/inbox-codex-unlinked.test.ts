@@ -5,7 +5,7 @@
  * Codex here does not know its thread.
  */
 import { afterAll, beforeAll, expect, test } from "bun:test";
-import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { waitFor } from "../../tests/helpers/inbox-world";
@@ -17,6 +17,8 @@ realProcessTimeout();
 type Json = Record<string, any>;
 interface Machine {
   server: InboxServer;
+  boot: () => Promise<InboxServer>;
+  data: string;
   id: string;
   thread: string;
   /** What its `codex queue` took. */
@@ -73,15 +75,16 @@ esac
 `,
     );
     chmodSync(cli, 0o755);
-    const server = await startInboxServer({
+    const boot = () => startInboxServer({
       dataDir: join(root, name, "data"), binaryPath: null, phones: false, windowGraceMs: 200,
       tailscale: (args) => ({ status: 0, stdout: args[1] === "status" ? "{}" : "", stderr: "" }),
       agentEnvironment: createAgentEnvironmentFor({ homeDir: home, env: { PATH: `${bin}:/usr/bin:/bin`, HOME: home, CODEX_HOME: join(home, ".codex"), PLANNOTATOR_TEST_SANDBOX: "1" } }),
     });
-    undo.push(() => server.stop());
+    const server = await boot();
+    undo.push(() => m.server.stop());
     const project = server.store.ensureProject({ name: "harbor", root: folder });
     const thread = server.store.sendMessage({ project_id: project.id, author: { kind: "agent", host: "claude-code", session: `ses-${name}`, name: "Claude Code" }, subject: "Desk", body: "Who can check this?", wakes: true }).message.thread_id;
-    const m: Machine = { server, id: "", thread, queued: (words) => (existsSync(log) ? readFileSync(log, "utf8").split("\x1e").filter((one) => one.includes(words)).length : 0) };
+    const m: Machine = { server, boot, data: join(root, name, "data"), id: "", thread, queued: (words) => (existsSync(log) ? readFileSync(log, "utf8").split("\x1e").filter((one) => one.includes(words)).length : 0) };
     m.id = (await getJson(m, "/api/inbox/health")).inbox_id as string;
     made.push(m);
   }
@@ -183,4 +186,19 @@ test("Codex here refused a thread of an unlinked computer: linked again, its age
   await waitFor("queued there", () => there.queued("Linked again.") === 1);
   expect(there.queued("Nobody here has it.")).toBe(1);
   expect((await askerOf(THERE_ONLY)).live).toBe(true);
+}, 60_000);
+
+test("a reply the linked computer's Codex took and has not run a week after the unlink: an Inbox started then still does not give it to Codex here", async () => {
+  await reply(ON_BOTH, "Held for a week.");
+  await waitFor("queued there", () => there.queued("Held for a week.") === 1);
+  await Bun.sleep(1_000);
+  await unlink();
+  here.server.stop();
+  const outbox = join(here.data, "inbox", "outbox");
+  const long = new Date(Date.now() - 8 * 24 * 3600_000).toISOString();
+  for (const file of readdirSync(outbox)) writeFileSync(join(outbox, file), readFileSync(join(outbox, file), "utf8").replace(/"settled_at":"[^"]*"/g, `"settled_at":"${long}"`));
+  here.server = await here.boot();
+  await reply(ON_BOTH, "A week later.");
+  await waitFor("the later one is queued here", () => here.queued("A week later.") === 1);
+  expect(here.queued("Held for a week.")).toBe(0);
 }, 60_000);

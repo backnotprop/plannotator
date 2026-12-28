@@ -152,8 +152,8 @@ export interface AttachmentPaneProps {
    * image both shown and attached). Pin / Unpin sits in the viewer's bar and the pane's header. Absent (the tour): none.
    */
   pin?: { threadId: string; key: string } | null;
-  /** The file is in the person's own message (an image their reply shows): the header and the changed line say "You", not the agent. */
-  fromPerson?: boolean;
+  /** The file is in the person's own message (an image their reply shows): the header and the changed line say "You", not the agent; `noteName` names the agent whose words the store keeps under them. */
+  fromPerson?: boolean; noteName?: string;
   /** Every attachment of the thread, for the panel's files and the strip. */
   attachments: readonly InboxAttachmentState[];
   /** The thread's annotations waiting for a Send. */
@@ -2104,8 +2104,8 @@ export const AttachmentPane = forwardRef<AttachmentPaneHandle, AttachmentPanePro
     unavailable: currentUnavailable ? attachment.unavailable!.message : null,
     version: effectiveVersion,
     onOpen,
-    fromPerson: props.fromPerson === true,
-    agent: props.agent,
+    fromPerson: props.fromPerson === true && !props.noteName,
+    agent: props.noteName ?? props.agent,
     sentAt,
     firstOpened,
   });
@@ -2120,7 +2120,7 @@ export const AttachmentPane = forwardRef<AttachmentPaneHandle, AttachmentPanePro
     </span>
   );
   const versionAction = kind === 'plannotator-diagram' || currentUnavailable ? null
-    : fileVersions(shown, effectiveVersion, props.fromPerson ? 'you' : props.agent, props.records, props.earlierRecords, chooseVersion);
+    : fileVersions(shown, effectiveVersion, props.noteName ?? (props.fromPerson ? 'you' : props.agent), props.records, props.earlierRecords, chooseVersion);
   let versionChip: { text: string; action: { label: string; to: 'current' | 'sent' } | null; full: string } | null = null;
   if (words) {
     const text = currentUnavailable
@@ -2177,7 +2177,7 @@ export const AttachmentPane = forwardRef<AttachmentPaneHandle, AttachmentPanePro
 
   const annotate = isHtml && !props.readOnly && !linkedTop ? { armed, onToggleArmed: () => setArmed((v) => !v) } : null;
   const from = (isVideo && inboxVideoMeta(attachment)) || (inline
-    ? `${props.fromPerson ? 'You' : props.agent} · ${sentAt}` : `from ${props.agent} in ${props.projectName}`);
+    ? `${props.noteName ?? (props.fromPerson ? 'You' : props.agent)} · ${sentAt}` : `from ${props.noteName ?? props.agent} in ${props.projectName}`);
   const stepper = multi ? {
     steps, index, choices: optionSet?.choices,
     peek: allSteps !== steps ? { steps: allSteps, index: allIndex, onGo: (target: number) => goTo(target, 'menu', allSteps) } : undefined,

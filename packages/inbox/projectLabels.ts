@@ -5,7 +5,7 @@
  * name here (the server weighs every stored project). Pure.
  */
 
-import { shortProjectNames, type LabeledProject } from '@plannotator/core/inbox-project-labels';
+import { projectNameParts, shortProjectNames, type LabeledProject } from '@plannotator/core/inbox-project-labels';
 
 export { labelPath, shortProjectNames, type LabeledProject } from '@plannotator/core/inbox-project-labels';
 
@@ -40,12 +40,12 @@ export function windowProjectNames(input: {
  * each of another machine's projects carries that machine ("fern-api · Laptop"). Off (`short`, the look's
  * `hideMachineNames`): a project reads its bare name unless a project on another machine on screen has the same
  * name; then each of another machine's carries that machine. The name compared is the project's own, before any
- * folder a machine added to tell its own same-named projects apart ("api · work" is "api"), so one machine's
- * "api" still says where it is beside another's "api · work" and "api · srv". Names compare as core's clash rule
+ * folder a machine added to tell its own same-named projects apart ("work/api" is "api"), so one machine's
+ * "api" still says where it is beside another's "work/api" and "srv/api". Names compare as core's clash rule
  * compares folders: case and Unicode form aside.
  */
 export function projectMachineLabels(groups: readonly { names: ReadonlyMap<string, string>; machine?: string }[], short = false): Map<string, string> {
-  const key = (label: string) => (label.split(' · ')[0] ?? label).normalize('NFC').toLocaleLowerCase();
+  const key = (label: string) => projectNameParts(label).own.normalize('NFC').toLocaleLowerCase();
   const groupsWith = new Map<string, number>();
   for (const { names } of groups) {
     for (const name of new Set([...names.values()].map(key))) groupsWith.set(name, (groupsWith.get(name) ?? 0) + 1);

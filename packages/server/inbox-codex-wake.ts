@@ -167,6 +167,8 @@ export interface InboxCodexWake {
    * and not one Codex disowned that no queue or turn has proved since.
    */
   wakes(host: unknown, session: unknown, meta: unknown): Promise<boolean>;
+  /** Whether a reply sent to the thread now becomes its next turn, with no call of its own to go by; null when nothing here says. */
+  wakesNow(session: string): Promise<boolean | null>;
   /** Whether T3 Code runs the thread (its rollout's originator): this wake never queues for it. */
   ownedByT3(session: string): Promise<boolean>;
   /**
@@ -1296,6 +1298,14 @@ export function createInboxCodexWake(options: {
       if (wokeSessions().has(session)) return (await cli()) !== null;
       // The rollout is read only when a Codex CLI could queue for it.
       return (await cli()) !== null && (await rolloutKeepsRunning(session));
+    },
+    wakesNow: async (session) => {
+      if (!isCodexThreadId(session)) return null;
+      if (options.deliver && options.launched?.(session) === true) return true;
+      // T3 Code answers for its own threads, and may only be closed.
+      if (await ownedByT3(session)) return null;
+      if (dead.has(session) || (await cli()) === null) return false;
+      return wokeSessions().has(session) || ((await rolloutOf(session))?.keepsRunning ?? null);
     },
     status: (session) => (!knownSessions().has(session) ? null : dead.has(session) ? "dead" : "alive"),
     ownedByT3,

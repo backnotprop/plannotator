@@ -1,5 +1,5 @@
 import type { PointerEvent } from 'react';
-import { isInboxNote, type InboxMessageWire } from '@plannotator/core/inbox-types';
+import { type InboxMessageWire } from '@plannotator/core/inbox-types';
 import { AttachmentsCount } from '../components/AttachmentTiles';
 import { MessageMenu, type CopyMenuHost } from '../components/CopyMenus';
 import { SessionEndedMark } from '../components/ReplyRoute';
@@ -12,6 +12,7 @@ import { authorMenuName } from './AuthorNameMenu';
 import { OwnStartTile, useOwnStartName } from './ownStartMark';
 import { SuperMessageMark } from '../super/rowLook';
 import { ReactFace } from '../thread/ReactStrip';
+import { HeadActsGroup, ReplyToMessage } from './HeadActsGroup';
 import type { MessageActsRef } from './messageActs';
 import './quietTop.css';
 import './headRow.css';
@@ -22,6 +23,8 @@ export type MessageHeadData = {
   phone: boolean;
   /** A phone's head, outside the coordinator's chat: no Reply arrow beside the name, it is ⋯'s first item. */
   menuReply?: boolean;
+  /** The buttons are one group before the time (headActs.css): a computer, outside the coordinator's chat. */
+  groupedActs?: boolean;
   one: boolean;
   isNew: boolean;
   revealed: boolean;
@@ -66,7 +69,7 @@ export type MessageHeadData = {
  */
 export function HeadMark({ message, bare }: { message: InboxMessageWire; bare?: boolean }) {
   const own = useOwnStartName(message.author.kind === 'agent' ? message.author.session : null);
-  if (own) return <OwnStartTile name={own} />;
+  if (own) return <OwnStartTile name={own} session={message.author.kind === 'agent' ? message.author.session : null} />;
   if (message.author.kind === 'agent') {
     const mark = <AuthorMark author={message.author} big />;
     // A super thread's event: its source's logo (super/rowLook.tsx), never by the host's name alone.
@@ -122,7 +125,7 @@ export function drawMessageHead(d: MessageHeadData) {
               {!one && (
                 <button type="button" className="ib-fl-hit" data-fold-head="" aria-expanded={true} aria-label={`${d.nameSaid}, ${time}${isNew ? ', new' : ''}. Fold this message`} onClick={toggle} />
               )}
-              {/* The icon takes no pointer: a press on it is the fold button's under the row. */}
+              {/* The icon takes a mouse for its agent's tooltip alone: a press on it folds (thread/MessageReactHost.tsx). */}
               <span className="ib-a11y-skip">
                 <HeadMark message={message} bare={d.bare} />
               </span>
@@ -175,25 +178,17 @@ export function drawMessageHead(d: MessageHeadData) {
             </>
           )}
           <span className="ib-fl-tm">
+            {d.groupedActs && <HeadActsGroup message={message} live={d.live} face={d.face} acts={acts} more={more} />}
             <Tip content={d.fullWhen}>
               <span data-full-when="">{time}</span>
             </Tip>
-            {d.live && !d.menuReply && (isAgent || (!isInboxNote(message) && !message.ack_of)) && (
-              <Tip content="Reply">
-                <button
-                  type="button"
-                  className="ib-mut"
-                  onPointerDown={() => acts.current.quoteAtPress(message.id)}
-                  onClick={() => acts.current.replyToMessage(message)}
-                  aria-label="Reply"
-                  data-message-reply={message.id}
-                >
-                  <Icon name="reply" size={15} />
-                </button>
-              </Tip>
+            {!d.groupedActs && (
+              <>
+                {!d.menuReply && <ReplyToMessage message={message} live={d.live} acts={acts} />}
+                {!d.phone && isAgent && <ReactFace messageId={message.id} face={d.face} />}
+                {more}
+              </>
             )}
-            {!d.phone && isAgent && <ReactFace messageId={message.id} face={d.face} />}
-            {more}
           </span>
         </div>
       )}

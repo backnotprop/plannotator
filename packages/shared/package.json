@@ -272,6 +272,7 @@
     "./inbox/reask-all": "./inbox/reask-all.ts",
     "./inbox/search": "./inbox/search.ts",
     "./inbox/registry": "./inbox/registry.ts",
+    "./inbox/process-proof": "./inbox/process-proof.ts",
     "./inbox/turned-on": "./inbox/turned-on.ts",
     "./inbox/session-off": "./inbox/session-off.ts",
     "./inbox/session-start-off": "./inbox/session-start-off.ts",

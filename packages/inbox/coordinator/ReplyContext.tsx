@@ -45,7 +45,10 @@ export function replyContexts(messages: readonly InboxMessageWire[], answers: Re
   return previews;
 }
 
-/** `down`: the person's message links to the replies below it, the same line the other way round. */
+/**
+ * `down`: the person's message links to the replies below it, the same line the other way round. The newest one's line
+ * stays the same element as replies arrive: Safari could count a rebuilt line twice and move a reader below it by 36 px.
+ */
 export function ReplyContext({ originals, name, jump, down }: {
   originals: Original[];
   name: (message: InboxMessageWire) => string;
@@ -58,7 +61,7 @@ export function ReplyContext({ originals, name, jump, down }: {
   return (
     <div className={down ? 'ib-co-context ib-co-replies' : 'ib-co-context'}>
       {(open ? originals : [newest]).map(({ message, text, picture, file, words }) => (
-        <div className="ib-co-original" key={message.id}>
+        <div className="ib-co-original" key={message === newest.message ? 'newest' : message.id}>
           <button type="button" data-sent-quote={down ? undefined : message.id} data-reply-link={down ? message.id : undefined}
             aria-label={down
               ? `${REPLY_QUOTE_WORDS.replyLabel(name(message), whenTime(message.created_at))}. ${text}. ${REPLY_QUOTE_WORDS.goToReply}`

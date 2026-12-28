@@ -496,6 +496,10 @@ export class PlannotatorMod {
       ...(session.place ? { place: session.place } : {}),
       ...(session.orcaChat ? { orcaChat: session.orcaChat } : {}),
       instanceId: this.instanceId,
+      hostPid: async () => {
+        await this.knowHostPid()
+        return this.hostPid ?? null
+      },
       ...(session.inboxAs ? { agent: session.inboxAs } : {}),
       ...(session.inboxWake === false ? { wake: false } : {}),
       ...(session.inboxOwner ? { owner: session.inboxOwner } : {}),
@@ -1422,7 +1426,7 @@ export class PlannotatorMod {
     let extra: string | undefined
     const side: { messages?: string } = {}
     if (kind === 'last') {
-      const texts = recentAssistantTexts(await this.host.messages())
+      const texts = recentAssistantTexts(await this.host.messages().catch(() => []))
       const text = texts[0]
       if (!text) return { state: 'error', text: 'There is no assistant message to annotate yet.' }
       // stdin always carries the newest text: all an older CLI reads.

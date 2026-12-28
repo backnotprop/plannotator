@@ -60,7 +60,7 @@ import { composeInboxAnsweredReopenedBody, composeInboxNotMarkedBody, normalizeI
 import { inboxFileQuestionTwin } from "@plannotator/core/inbox-file-question-twin";
 import { inboxTwinChoicesRefusal } from "@plannotator/core/inbox-choice-twins";
 import type { InboxReviewAnchor, InboxReviewBatch, InboxReviewLive } from "@plannotator/core/review-threads";
-import { inboxRowPreviewParts, inboxRowPreviewWords } from "@plannotator/core/inbox-folding";
+import { inboxRowPreviewParts, inboxRowPreviewWords, inboxRowSubjectLine } from "@plannotator/core/inbox-folding";
 import { inboxLastSent, isInboxPersonSend, type InboxRowLastSent } from "@plannotator/core/inbox-last-sent";
 import { isCoordinatorPersonWords, type CoordinatorAnsweredBy } from "./coordinator-asks";
 import {
@@ -226,7 +226,7 @@ import { checkReplyDraftConflict, projectReplyDraft, replyDraftFilesAfter, settl
 import type { InboxReplyDraftTag, InboxReplyMention } from "@plannotator/core/inbox-types";
 import { isInboxGhostRoot, type InboxSwarmRecord } from "@plannotator/core/inbox-swarm-types";
 import { isLineRangeInPatch, parseDiffToFiles, type DiffFile } from "@plannotator/core/diff-files";
-import { inboxBlobPath, inboxBlobSizes, releaseInboxSentBlobs, removeInboxBlobs, removeUnusedInboxBlobs } from "./attachments";
+import { inboxBlobPath, readInboxBlobSizes, releaseInboxSentBlobs, removeInboxBlobs, removeUnusedInboxBlobs } from "./attachments";
 import { withInboxBlobCopySizes } from "./blob-copies";
 import { inboxMarkupNamesOf, removeInboxMarkups } from "./markups";
 import { inboxFileTrashState } from "./artifact-marks";
@@ -291,7 +291,7 @@ import {
   type InboxCardWire,
 } from "@plannotator/core/inbox-types";
 import { correctedSteps, correctionWords, keepCorrections, type StepCorrection } from "./step-corrections";
-import { inboxStepsAddress, inboxStepsLeftOpen, isInboxStepsRecord, normalizeInboxSteps, sameInboxSteps, type InboxSteps } from "@plannotator/core/inbox-types";
+import { inboxStepsAddress, inboxStepsCheckedAgain, isInboxStepsRecord, normalizeInboxSteps, sameInboxSteps, type InboxSteps } from "@plannotator/core/inbox-types";
 import {
   INBOX_THREAD_PULLS_MAX,
   isInboxThreadPullRecord,
@@ -738,6 +738,7 @@ const PERSON_MARKED_WORDS = "the person already marked it; their answer reaches 
 
 /** How far ahead of this machine's clock a tag colour or switch time may be: ordinary skew between NTP-synced devices. */
 const COLOUR_AT_SLACK_MS = 5 * 60_000;
+const DISK_USAGE_TURN_MS = 8;
 
 /** A card skip closed at once (savePicks' `skipNow`) that no reply has carried to its agent yet. */
 function untoldSkip(record: InboxQuestionRecord): boolean {
@@ -913,7 +914,7 @@ export function normalizeInboxTags(value: unknown, owner: string | null): InboxT
   const out: InboxTag[] = [];
   for (const entry of value) {
     if (!entry || typeof entry !== "object" || Array.isArray(entry)) throw new InboxError("validation_error", "tags: each one { host, session, wakes }.", { field: "tags" });
-    const { host, session, name, wakes, ended, label, joined, machine } = entry as Record<string, unknown>;
+    const { host, session, name, wakes, ended, label, joined, machine, machine_project } = entry as Record<string, unknown>;
     if (!isInboxTagSessionId(host, session)) {
       throw new InboxError("validation_error", "tags: each session an id.", { field: "tags" });
     }
@@ -939,7 +940,7 @@ export function normalizeInboxTags(value: unknown, owner: string | null): InboxT
       ...(ended === true && !wakes ? { ended: true } : {}),
       // "Add instead": the session joins the thread (a member: a later reply reaches it when the box names it).
       ...(joined === true ? { joined: true } : {}),
-      ...(typeof machine === "string" ? { machine } : {}),
+      ...(typeof machine === "string" ? { machine, ...(typeof machine_project === "string" && machine_project ? { machine_project } : {}) } : {}),
     });
   }
   return out;
@@ -1015,6 +1016,8 @@ export interface InboxDeliveryPresence {
    * saved for the agent's next read. Absent: never.
    */
   uncertain?(session: string, itemId: string): boolean;
+  /** Whether the session's own computer cannot wake it for this item: its row says it is saved. */
+  notWoken?(session: string, itemId: string): boolean;
   handed?(session: string, itemId: string): boolean;
   /**
    * Whether the session's connection claimed an item and will never deliver it (its wake was killed while it
@@ -5043,6 +5046,7 @@ export class InboxStore {
       author: this.pooled(summary.author),
       questions: quietQuestions(summary.questions),
       ...this.latestPreview(root, messages, unseen > 0 ? seenSeq : null),
+      ...(root.started_by_person && !root.thread_name?.trim() ? inboxRowSubjectLine(root.body, summary.subject) : {}),
       unsent: null,
       delivery: null,
       agent_after_archive: agentAfterArchive,
@@ -5260,7 +5264,7 @@ export class InboxStore {
         if (!call) {
           const ask = askAgain(fn, args);
           memo.calls.set(key, (call = { ask, answer: JSON.stringify(answer) ?? "undefined", threads: new Set() }));
-          if (name === "uncertain" || name === "stuck" || name === "noTurn") this.deliveryAlerts.set(key, ask);
+          if (name === "uncertain" || name === "notWoken" || name === "stuck" || name === "noTurn") this.deliveryAlerts.set(key, ask);
         }
         const id = thread();
         call.threads.add(id);
@@ -5277,6 +5281,7 @@ export class InboxStore {
       hostOf: noted("hostOf", bound(presence.hostOf)),
       launchResumes: noted("launchResumes", bound(presence.launchResumes)),
       uncertain: noted("uncertain", bound(presence.uncertain)),
+      notWoken: noted("notWoken", bound(presence.notWoken)),
       handed: noted("handed", handedIn(this.handover)),
       stuck: noted("stuck", bound(presence.stuck)),
       noTurn: noted("noTurn", bound(presence.noTurn)),
@@ -5337,7 +5342,7 @@ export class InboxStore {
       return connection ? { busy: connection.busy, send_now: connection.send_now, ...(connection.held ? { held: true } : {}), ...(connection.inbox_off ? { inbox_off: true } : {}), ...(connection.polls ? { polls: true } : {}), ...(connection.link_command ? { link_command: connection.link_command } : {}) } : null;
     };
     const askerLive = (session: string): boolean => (presence ? presence.askerLive(session) : true);
-    const uncertain = (session: string | null, itemId: string): boolean => (!!session && presence?.uncertain?.(session, itemId) === true) || (itemId === lastReal.id && lastReal.t3_removed === true);
+    const uncertain = (session: string | null, itemId: string): boolean => (!!session && (presence?.uncertain?.(session, itemId) === true || presence?.notWoken?.(session, itemId) === true)) || (itemId === lastReal.id && lastReal.t3_removed === true);
     const stuck = (session: string | null, itemId: string): boolean => !!session && presence?.stuck?.(session, itemId) === true;
     const noTurn = (session: string | null, itemId: string): boolean => !!session && presence?.noTurn?.(session, itemId) === true;
     const handed = (session: string | null, itemId: string): boolean => !!session && (presence?.handed ?? ((s: string, id: string) => this.handover.handedTo(s).includes(id)))(session, itemId);
@@ -7716,7 +7721,8 @@ export class InboxStore {
     const asked = message.reply_to ? this.messages.get(message.reply_to) : undefined;
     if (asked?.author.kind !== "agent") return false;
     if ((asked.author.session ?? null) === reader) return false;
-    if (asked.wakes === true) return true;
+    // Its own computer may still hand it over, whatever it said when it wrote.
+    if (asked.wakes === true || asked.author.machine) return true;
     if (wakesLater(asked.author) && this.deliveryPresence?.wakeGone?.(asked.author.session) !== true) return true;
     return !isNewcomer();
   }
@@ -7810,19 +7816,22 @@ export class InboxStore {
     }
   }
 
-  /** The same, a project a turn, so other requests are answered between them (a delete's answer carries it). */
+  /** The same in short turns, so other requests are answered between them: one project's file alone can take seconds. */
   async diskUsageInTurns(): Promise<InboxDiskUsage> {
     const read = this.readDiskUsage();
     for (;;) {
       await new Promise((resolve) => setImmediate(resolve));
-      const step = read.next();
-      if (step.done) return step.value;
+      const until = performance.now() + DISK_USAGE_TURN_MS;
+      do {
+        const step = read.next();
+        if (step.done) return step.value;
+      } while (performance.now() < until);
     }
   }
 
   private *readDiskUsage(): Generator<void, InboxDiskUsage> {
     const projects: InboxProjectUsage[] = [];
-    const blobSizes = withInboxBlobCopySizes(this.dir, inboxBlobSizes(this.dir));
+    const blobSizes = yield* withInboxBlobCopySizes(this.dir, yield* readInboxBlobSizes(this.dir));
     // Every blob once in the total; a project and a thread count each blob they use once.
     // Drafts count in the total (compose); their files, uploaded or not yet sent, are blobs already counted. So does the saved index.
     let total = [...blobSizes.values()].reduce((sum, size) => sum + size, 0) + inboxDraftsBytes(this.dir) + this.replyDraftsBytes() + this.decisionLinesBytes() + inboxIndexBytes(this.dir);
@@ -7842,7 +7851,7 @@ export class InboxStore {
         perThread.set(threadId, threadBytes);
       }
       for (const sha256 of projectBlobs) bytes += blobSizes.get(sha256) ?? 0;
-      const onDisk = this.log.usage(project, ({ kind, id, bytes: lineBytes }) => {
+      const onDisk = yield* this.log.usage(project, ({ kind, id, bytes: lineBytes }) => {
         const messageId =
           kind === "message"
             ? id
@@ -11822,21 +11831,27 @@ export class InboxStore {
     return out.sort((a, b) => a.seq - b.seq).map((entry) => entry.message);
   }
 
+  /** The threads with a message an agent may still be owed. */
+  threadsMaybeOwed(): Set<string> {
+    return new Set([...this.deliveryCandidates.values()].map((message) => message.thread_id));
+  }
+
   /**
    * `pendingReplies` for many sessions in one pass over possible deliveries (the
    * Codex wake, which delivers for every Codex thread itself): each session
    * that has something waiting, with its items oldest first. A person's item
-   * is looked at only for its owner and the sessions it tags.
+   * is looked at only for its owner and the sessions it tags. `all`: every session something waits for.
    */
-  pendingRepliesFor(sessions: ReadonlySet<string>, options: { tags?: boolean } = {}): Map<string, InboxMessage[]> {
+  pendingRepliesFor(sessions: ReadonlySet<string> | "all", options: { tags?: boolean } = {}): Map<string, InboxMessage[]> {
     const found = new Map<string, { message: InboxMessage; seq: number }[]>();
-    if (sessions.size === 0) return new Map();
+    if (sessions !== "all" && sessions.size === 0) return new Map();
+    const asked = (session: string) => sessions === "all" || sessions.has(session);
     const checkTags = options.tags !== false;
     this.inSwarmPass(() => {
       for (const message of this.deliveryCandidates.values()) {
         if (!isPersonAuthor(message.author) && !this.isGhostSay(message)) continue;
         const owner = message.to ? message.to.session : this.askedSession(message);
-        if (owner && sessions.has(owner) && this.pendingFor(message, owner, options)) {
+        if (owner && asked(owner) && this.pendingFor(message, owner, options)) {
           const list = found.get(owner) ?? found.set(owner, []).get(owner)!;
           list.push({ message, seq: this.messageSeq.get(message.id) ?? 0 });
         }
@@ -11845,7 +11860,7 @@ export class InboxStore {
           let seen: Set<string> | null = null;
           for (const tag of tags) {
             const session = tag.session;
-            if (session === owner || !sessions.has(session)) continue;
+            if (session === owner || !asked(session)) continue;
             if (tags.length > 1) {
               seen ??= new Set();
               if (seen.has(session)) continue;
@@ -12521,6 +12536,11 @@ export class InboxStore {
     }
   }
 
+  /** The questions `reply` sent, by the index: a read asks this of every reply in a long thread, so never from the thread. */
+  private sentWith(reply: InboxMessage): InboxQuestionRecord[] {
+    return [...(this.questionsByReply.get(reply.id) ?? [])].flatMap((id) => this.questions.get(id) ?? []).filter((r) => r.sent_reply_id === reply.id || this.sentBefore.get(r.id)?.has(reply.id));
+  }
+
   /**
    * The earlier replies whose sent answers `reply`'s answers section repeats (a Send writes the answers already sent
    * on each message it answers on: `earlier`). Whoever reads or gets `reply` has those answers, so each such reply is
@@ -12531,13 +12551,11 @@ export class InboxStore {
   private repliesRepeatedBy(reply: InboxStoredMessage): string[] {
     if (reply.repeats) return [...new Set(Object.values(reply.repeats))];
     const seq = this.messageSeq.get(reply.id) ?? 0;
-    const records = this.threadMessages(reply.thread_id).flatMap((m) => (m.author.kind === "agent" ? this.questionRecords(m.id) : []));
-    const touched = new Set(records.filter((r) => r.sent_reply_id === reply.id || this.sentBefore.get(r.id)?.has(reply.id)).map((r) => r.message_id));
-    if (touched.size === 0) return [];
+    const touched = this.inLogOrder(new Set(this.sentWith(reply).map((r) => r.message_id))).filter((m) => m.author.kind === "agent" && m.thread_id === reply.thread_id && !m.taken_back_at);
     const out = new Set<string>();
-    for (const r of records) {
+    for (const r of touched.flatMap((m) => this.questionRecords(m.id))) {
       const by = r.sent_reply_id;
-      if (!by || by === reply.id || r.answer === null || !touched.has(r.message_id) || (this.messageSeq.get(by) ?? 0) >= seq) continue;
+      if (!by || by === reply.id || r.answer === null || (this.messageSeq.get(by) ?? 0) >= seq) continue;
       // Picked again before `reply` and not sent with it: `reply` left that answer out.
       if (r.revision !== r.sent_revision && (r.picked_at ?? "") < reply.created_at) continue;
       out.add(by);
@@ -12554,10 +12572,7 @@ export class InboxStore {
   private answersHad(reply: InboxMessage, session: string, changed: "reached" | "sent"): boolean {
     if (!isPersonAuthor(reply.author) || reply.own_words !== "" || hasTags(reply) || reply.sent_again_to === session) return false;
     if (reply.handoff || reply.launch || reply.plan_result || reply.review_verdict || reply.attachment_verdict || (reply.review_comments_of?.length ?? 0) > 0) return false;
-    const sent = [...(this.questionsByReply.get(reply.id) ?? [])].flatMap((id) => {
-      const record = this.questions.get(id);
-      return record && (record.sent_reply_id === reply.id || this.sentBefore.get(id)?.has(reply.id)) ? [record] : [];
-    });
+    const sent = this.sentWith(reply);
     if (sent.length === 0) return false;
     // An answer's own file is named in the answers section by its path.
     if (reply.attachments?.some((file) => !reply.body.includes(file.path)) || inboxHeldReplyBody(reply.body) !== "") return false;
@@ -13001,12 +13016,12 @@ export class InboxStore {
    * session goes with it, so none stays owed there with no line saying so. A move is a new delivery for the session it
    * reaches: an old claim on it does not stand. `claimAbandoned` (the server's stuck reading): an earlier one its
    * session claimed and may still deliver (a claim it did not abandon) stays, so it never arrives twice. So does one the
-   * Inbox's own wake sent or may have sent (`mayHaveGone`).
+   * Inbox's own wake sent or may have sent (`mayHaveGone`), and one its agent has on another computer (`stays`).
    */
   readdressMessage(
     messageId: string,
     to: InboxAddressee | null,
-    options: { targetLive?: boolean; askerEnded?: boolean; tookOver?: boolean; sessionName?: string | null; claimAbandoned?: (session: string, id: string) => boolean } = {},
+    options: { targetLive?: boolean; askerEnded?: boolean; tookOver?: boolean; sessionName?: string | null; claimAbandoned?: (session: string, id: string) => boolean; stays?: ReadonlySet<string> } = {},
   ): InboxMessage {
     const message = this.messages.get(messageId);
     if (!message) throw new InboxError("message_not_found", `No message ${messageId}.`);
@@ -13070,7 +13085,7 @@ export class InboxStore {
       if (earlier.id === message.id) break;
       if (!isPersonAuthor(earlier.author) || earlier.delivery || earlier.passed_on || isInboxNote(earlier) || earlier.tidy) continue;
       if (!from || owedTo(earlier) !== from || tookIt(earlier)) continue;
-      if (this.settledFor(earlier, from) || this.mayHaveGone(earlier.id, from)) continue;
+      if (this.settledFor(earlier, from) || this.mayHaveGone(earlier.id, from) || options.stays?.has(earlier.id)) continue;
       const abandoned = options.claimAbandoned;
       if (abandoned && inboxClaimDirs(this.dir, earlier.id, from).some((dir) => existsSync(dir)) && !abandoned(from, earlier.id)) continue;
       this.appendMessage(moved(earlier), at, options.sessionName ?? null);
@@ -14012,7 +14027,7 @@ export class InboxStore {
     const kept = previous && !input.correction ? keepCorrections(previous, checked.steps, history) : [];
     const receipt = (list: InboxSteps | null) => list && kept.length ? { ...list, kept } : list;
     if (previous ? sameInboxSteps(previous.steps, checked.steps) : checked.steps.length === 0) {
-      if (previous && !input.correction && inboxStepsLeftOpen(previous, Date.parse(at))) this.writeSteps({ ...previous, checked_at: at }, history);
+      if (previous && !input.correction && inboxStepsCheckedAgain(previous, Date.parse(at))) this.writeSteps({ ...previous, checked_at: at }, history);
       return { record: receipt(previous), changed: false };
     }
     const record: InboxSteps = {

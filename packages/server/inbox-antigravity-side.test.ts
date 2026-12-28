@@ -201,6 +201,8 @@ test("a failure never shows agy's own lines, and an agy without `acp` is too old
   expect(await t.ask("q")).toMatchObject({ told: [{ type: "error", error: ANTIGRAVITY_SIDE_NO_ANSWER }] });
   t.agy!.set({ noAcp: true });
   expect(await t.ask("q")).toMatchObject({ told: [{ type: "error", error: ANTIGRAVITY_SIDE_TOO_OLD }] });
+  const kept = (await readAsk(t.server, t.threadId)).conversation!.turns.map((turn) => turn.unanswered?.error);
+  expect(kept).toEqual([ANTIGRAVITY_SIDE_NO_ANSWER, ANTIGRAVITY_SIDE_NO_ANSWER, ANTIGRAVITY_SIDE_TOO_OLD]);
 });
 
 test("only an agy that sends nothing at all is given up on", async () => {

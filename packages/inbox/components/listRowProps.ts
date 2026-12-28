@@ -14,14 +14,16 @@ export interface ListRowProps extends RowTintFields {
   row: InboxListRow;
   /** The row's project as the window names it (`windowProjectNames`; another machine's carries that machine's name). */
   project: string;
+  /** The list is full-width (InboxList.tsx `FULL_LIST_MIN_WIDTH`): a blocked row says so in words. */
+  full?: boolean;
+  /** The linked computer the thread is on, at the row's end. */
+  place?: string;
   /** Its machine is away (asleep, or needing an update): the row is greyed, its thread opens when the machine is back. */
   away: boolean;
   /** The group the row sits in on screen. */
   drawn: InboxListGroupId;
   /** `line`, `phone-line`: the Agents view's one-line row (agentsView/LineRow.tsx), on a wider window or a phone. */
   shape: 'wide' | 'narrow' | 'phone' | 'line' | 'phone-line';
-  /** A wide row in a list at least FULL_WORDS_MIN_LIST_WIDTH wide: the full words and the badge's words. */
-  full: boolean;
   filtered: boolean;
   selected: boolean;
   lit: boolean;
@@ -38,8 +40,6 @@ export interface ListRowProps extends RowTintFields {
   menu: boolean;
   /** Pinned to the sidebar: a small pin on the row's right (`PinMark`). */
   pinned: boolean;
-  /** A wide row in a list that has a pinned row: every row draws the pin's column, so the columns line up. */
-  pinColumn: boolean;
   /** `aria-keyshortcuts` for the row's menu (Shift+F10), when the list has one. */
   keys?: string;
   /** "Highlight thread subject" (listLook.ts): the title in its pill. */
@@ -52,6 +52,8 @@ export interface ListRowProps extends RowTintFields {
   relative?: boolean;
   /** Settings → Rows' First line "Thread name" (listLook.ts `titleFirst`): three-line and phone rows. */
   titleFirst?: boolean;
+  /** The project's picture stands for its agents (listLook.ts `projectPicture`). */
+  pictured?: boolean;
   /** Settings → Rows' Time position "Under the preview" (listLook.ts `timeBelow`): three-line and phone rows. */
   timeBelow?: boolean;
   /** Settings → Rows' Show → Status mark (listLook.ts `statusMark`): every shape. */
@@ -60,6 +62,8 @@ export interface ListRowProps extends RowTintFields {
   noAgents?: boolean;
   /** Settings → Rows' Pull requests off (listLook.ts `hidePulls`): no PR mark at the row's end. */
   noPulls?: boolean;
+  /** Settings → Rows' "What the agent is doing" (listLook.ts `agentDoing`); absent or false: none on the row. */
+  agentDoing?: boolean;
   /** The list is picking rows (rowPicks.ts): a box on every row, and a click picks. */
   picking?: boolean;
   /** Picked: filled, `aria-pressed`. */
@@ -74,8 +78,9 @@ export function sameListRow(a: ListRowProps, b: ListRowProps): boolean {
     a.shape === b.shape &&
     samePriorityInfo(a.info, b.info) &&
     a.project === b.project &&
-    a.away === b.away &&
+    a.place === b.place &&
     a.full === b.full &&
+    a.away === b.away &&
     a.drawn === b.drawn &&
     a.filtered === b.filtered &&
     a.selected === b.selected &&
@@ -83,17 +88,18 @@ export function sameListRow(a: ListRowProps, b: ListRowProps): boolean {
     a.day === b.day &&
     a.menu === b.menu &&
     a.pinned === b.pinned &&
-    a.pinColumn === b.pinColumn &&
     a.keys === b.keys &&
     a.pill === b.pill &&
     a.compact === b.compact &&
     a.noPreview === b.noPreview &&
     a.relative === b.relative &&
     a.titleFirst === b.titleFirst &&
+    a.pictured === b.pictured &&
     a.timeBelow === b.timeBelow &&
     a.statusMark === b.statusMark &&
     a.noAgents === b.noAgents &&
     a.noPulls === b.noPulls &&
+    a.agentDoing === b.agentDoing &&
     sameTint(a, b) &&
     a.picking === b.picking &&
     a.picked === b.picked &&

@@ -33,7 +33,8 @@ import { inboxPeerAgentsGroup } from "./inbox-agents-list";
 import { inboxPeerSessionNames } from "./inbox-session-names";
 import type { InboxLinkRecord } from "./inbox-links";
 import { heldClosed, isMarkRoute, newestAtOf, withHeldArchived, withHeldMarks, type FarArchived } from "@plannotator/core/inbox-held-marks";
-import { MACHINE_WINDOW_HEADER, type InboxOutbox, type OutboxAnswer, type OutboxEntry } from "./inbox-outbox";
+import { neverConnected } from "./inbox-cloud-post";
+import { MACHINE_WINDOW_HEADER, OutboxNotSent, type InboxOutbox, type OutboxAnswer, type OutboxEntry } from "./inbox-outbox";
 import { sendWithFiles } from "./inbox-outbox-files";
 import { OUTBOX_FILE_IDLE_MS, OutboxFileLane, type OutboxFileUpload } from "./inbox-outbox-file-lane";
 import { INBOX_SENT_FROM_HEADER } from "@plannotator/core/inbox-types";
@@ -1092,7 +1093,8 @@ export class PeerLink {
         body = text;
       }
       return { status: response.status, body };
-    } catch {
+    } catch (error) {
+      if (neverConnected(error)) throw new OutboxNotSent();
       return null;
     }
   };

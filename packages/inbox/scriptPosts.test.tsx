@@ -13,12 +13,17 @@
  * DOM-gated: runs under DOM_TESTS=1 (happy-dom), from tests/dom-test-list.txt. The pure parts run without it.
  */
 import { afterEach, beforeEach, describe, expect, test } from 'bun:test';
+import { adoptSavedRows, resetListLookForTests } from './listLook';
 import { act, type ReactNode } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import type { InboxAuthor, InboxListRow, InboxListSection, InboxMessageWire, InboxProject, InboxReplyDraftRow, InboxRowDelivery, InboxThread } from '@plannotator/core/inbox-types';
 import type { InboxScheduledRow } from '@plannotator/core/inbox-scheduled-types';
 import { authorName, isScriptAuthor, messageAuthorName, rowIsScript, rowRecipientName, threadAskerName } from './scriptAuthor';
 import { rowScriptOf, scriptTip } from './components/RowAgents';
+
+// The project-first look with a preview, which draws every part these tests read.
+beforeEach(() => adoptSavedRows(['smallNames'], 1));
+afterEach(resetListLookForTests);
 
 const hasDom = typeof document !== 'undefined';
 
@@ -176,7 +181,7 @@ async function draw(node: ReactNode) {
 const threadProps = { sent: null, onQuestions: () => {}, onChanged: async () => {}, onClose: () => {}, file: null, onOpenFile: () => {}, onOpenGuide: () => {} };
 
 describe('drawn', () => {
-  test.skipIf(!hasDom)("the list: a script's row draws the terminal, named Script; an agent's row and a routine's row beside it do not change", async () => {
+  for (const narrow of [false, true]) test.skipIf(!hasDom)(`${narrow ? 'beside a thread' : 'wide'}, ` + "the list: a script's row draws the terminal, named Script; an agent's row and a routine's row beside it do not change", async () => {
     const { InboxList } = await import('./components/InboxList');
     const { SidebarProvider } = await import('./shell/sidebar');
     const { resetScheduledForTests } = await import('./scheduled/store');
@@ -186,7 +191,7 @@ describe('drawn', () => {
     ] as InboxListSection[];
     const el = await draw(
       <SidebarProvider>
-        <InboxList title="Inbox" path={null} sections={sections} filtered={false} narrow={false} selectedThreadId={null} notice={null} onShowNew={() => {}} onOpen={() => {}} pinned={new Set()} />
+        <InboxList title="Inbox" path={null} sections={sections} filtered={false} narrow={narrow} selectedThreadId={null} notice={null} onShowNew={() => {}} onOpen={() => {}} pinned={new Set()} />
       </SidebarProvider>,
     );
     const rowEl = (id: string) => el.querySelector(`[data-thread-id="${id}"]`)!;

@@ -38,7 +38,7 @@
  */
 
 import { chooseSideBySide } from './file-toolbar';
-import { devices, expect, test, type Browser, type BrowserContext, type Locator, type Page } from './inbox-test';
+import { devices, expect, test, webkit, type Browser, type BrowserContext, type Locator, type Page } from './inbox-test';
 import { spawnSync } from 'node:child_process';
 import { existsSync, mkdirSync, rmSync, writeFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
@@ -55,6 +55,7 @@ const ASK = ['The invoice list needs a call before I build it.', '', ':::questio
 
 interface World {
   url: string;
+  src: string;
   context: BrowserContext;
   page: Page;
   claude: SimAgent;
@@ -146,6 +147,7 @@ test.beforeAll(async ({ browser }: { browser: Browser }) => {
   const page = await context.newPage();
   world = {
     url,
+    src: join(root, 'src'),
     context,
     page,
     claude,
@@ -207,11 +209,14 @@ test('desktop beside the list: the subject leads, ⋯ More (Mark read and Snooze
   await page.mouse.move(0, 0);
   await subject.evaluate((el) => (el.style.maxWidth = ''));
   await expect(words).not.toHaveAttribute('aria-expanded');
-  const [headBox, subjectBox, artifactsBox, faceBox] = await Promise.all([pane.locator('.ib-phead').boundingBox(), subject.boundingBox(), pane.locator('[data-artifacts-button]').boundingBox(), pane.locator('.ib-phead > [data-title-face]').boundingBox()]);
-  // The agent's face leads, the subject right after it (thread/TitleFace.tsx).
-  expect(faceBox!.x - headBox!.x).toBeLessThan(24);
-  expect(subjectBox!.x - (faceBox!.x + faceBox!.width)).toBeLessThanOrEqual(8);
-  expect(subjectBox!.x + subjectBox!.width).toBeLessThanOrEqual(artifactsBox!.x + 0.5);
+  const project = pane.locator('.ib-phead > [data-header-project]');
+  await expect(project).toHaveText('billing');
+  const [headBox, subjectBox, artifactsBox, projectBox] = await Promise.all([pane.locator('.ib-phead').boundingBox(), subject.boundingBox(), pane.locator('[data-artifacts-button]').boundingBox(), project.boundingBox()]);
+  // The subject leads where the messages' marks start (30 px), its project right after it.
+  expect(Math.round(subjectBox!.x - headBox!.x)).toBe(30);
+  expect(projectBox!.x).toBeGreaterThanOrEqual(subjectBox!.x + subjectBox!.width);
+  expect(projectBox!.x - (subjectBox!.x + subjectBox!.width)).toBeLessThanOrEqual(8);
+  expect(projectBox!.x + projectBox!.width).toBeLessThanOrEqual(artifactsBox!.x + 0.5);
   // No full-screen button: the list column's edge hides the list (click it, drag to resize).
   await expect(pane.locator('[data-full-in]')).toHaveCount(0);
   // ⋯ More (design record "inbox-copy-message", option B) holds Archive (the owner, 2026-11-01), then only the hairline
@@ -657,3 +662,44 @@ for (const phone of [
     }
   });
 }
+
+// So wide that the pane leaves the thread its full width: narrowed, its reader would no longer be at the end.
+for (const turn of ['opened', 'closed'] as const) test(`WebKit, the pane ${turn} at the end of a thread and nothing touched since: a new message comes into view`, async () => {
+  test.setTimeout(90_000);
+  const { url, claude } = world;
+  const browser = await webkit.launch({ args: [] });
+  const page = await (await browser.newContext({ viewport: { width: 2600, height: 900 }, colorScheme: 'light', reducedMotion: 'reduce' })).newPage();
+  try {
+    const project = scratchProject(world.src, `pane-${turn}`);
+    const words = (n: number) => Array.from({ length: n }, (_, i) => `Step ${i + 1}: the worker reads the event, checks the key and writes the row.`).join('\n\n');
+    const root = await claude.send({ project_path: project, subject: 'Rollout', body: words(40) });
+    await claude.send({ project_path: project, reply_to: String(root.message_id), body: ASK });
+    await page.goto(`${url}#thread=${root.thread_id}`);
+    const pane = page.locator(`section.ib-pane[data-thread-id="${root.thread_id}"]`);
+    const body = pane.locator('.ib-pbody');
+    const press = pane.locator('[data-thread-pane-button]');
+    await expect(press).toBeVisible();
+    if (turn === 'closed') {
+      await press.click();
+      await expect(page.locator('.ib-tpane')).toBeVisible();
+    }
+    await body.evaluate((b) => (b.scrollTop = b.scrollHeight));
+    await page.waitForTimeout(500);
+    if (turn === 'opened') await press.click();
+    else await page.keyboard.press('Escape');
+    await expect(page.locator('.ib-tpane')).toHaveCount(turn === 'opened' ? 1 : 0);
+    await page.waitForTimeout(1500);
+    const sent = await claude.send({ project_path: project, reply_to: String(root.message_id), body: words(6) });
+    const article = pane.locator(`[data-message-article="${sent.message_id}"]`);
+    await expect(article).toBeAttached({ timeout: 15_000 });
+    await page.waitForTimeout(1000);
+    const seen = await article.evaluate((el) => {
+      const view = el.closest('.ib-pbody')!.getBoundingClientRect();
+      return { below: el.getBoundingClientRect().top - view.top, height: view.height };
+    });
+    expect(seen.below).toBeGreaterThanOrEqual(0);
+    expect(seen.height - seen.below).toBeGreaterThan(100);
+  } finally {
+    await browser.close();
+  }
+});

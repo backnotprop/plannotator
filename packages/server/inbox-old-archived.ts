@@ -13,7 +13,7 @@
 import { inboxHasUnsent, inboxRowArchived } from "@plannotator/core/inbox-types";
 import { isInboxGhostRoot } from "@plannotator/core/inbox-swarm-types";
 import { InboxError } from "@plannotator/shared/inbox/schema";
-import type { InboxStore } from "@plannotator/shared/inbox/store";
+import type { InboxDiskUsage, InboxStore } from "@plannotator/shared/inbox/store";
 
 /** The ages the window offers: 30 days, 90 days, a year. */
 export const OLD_ARCHIVED_DAYS = [30, 90, 365] as const;
@@ -34,10 +34,10 @@ interface Candidate {
 }
 
 /** Every archived thread with no unsent words, with its last message's time and its size on disk (its ghost threads' too). */
-function archivedThreads(store: InboxStore): Candidate[] {
+function archivedThreads(store: InboxStore, sizes: InboxDiskUsage): Candidate[] {
   const bytesOf = new Map<string, number>();
   const ghostsOf = new Map<string, string[]>();
-  for (const project of store.diskUsage().projects) {
+  for (const project of sizes.projects) {
     for (const thread of project.threads) {
       bytesOf.set(thread.thread_id, thread.bytes);
       const root = store.message(thread.thread_id);
@@ -67,8 +67,8 @@ function olderThan(candidates: readonly Candidate[], days: number, now: number):
 }
 
 /** `GET`: how many archived threads each age would delete, how much space they take, and which they are. */
-export function oldArchivedPreview(store: InboxStore, now: number): { ages: OldArchivedAge[] } {
-  const candidates = archivedThreads(store);
+export function oldArchivedPreview(store: InboxStore, sizes: InboxDiskUsage, now: number): { ages: OldArchivedAge[] } {
+  const candidates = archivedThreads(store, sizes);
   return {
     ages: OLD_ARCHIVED_DAYS.map((days) => {
       const hit = olderThan(candidates, days, now);
@@ -90,14 +90,14 @@ export interface OldArchivedDeleted {
  * older than `days`: never one more than it counted, never one that has since left the archive. The answer counts
  * what actually went, a write that failed partway included.
  */
-export function deleteOldArchived(store: InboxStore, daysInput: unknown, idsInput: unknown, now: number): OldArchivedDeleted {
+export function deleteOldArchived(store: InboxStore, sizes: InboxDiskUsage, daysInput: unknown, idsInput: unknown, now: number): OldArchivedDeleted {
   const days = typeof daysInput === "number" && Number.isInteger(daysInput) && daysInput >= 1 && daysInput <= 36_500 ? daysInput : null;
   if (days === null) throw new InboxError("validation_error", "days: a whole number of days, 1 or more.", { field: "days" });
   if (!Array.isArray(idsInput) || !idsInput.every((id) => typeof id === "string")) {
     throw new InboxError("validation_error", "thread_ids: the threads the count was made of.", { field: "thread_ids" });
   }
   const shown = new Set(idsInput as string[]);
-  const hit = olderThan(archivedThreads(store), days, now).filter((candidate) => shown.has(candidate.thread_id));
+  const hit = olderThan(archivedThreads(store, sizes), days, now).filter((candidate) => shown.has(candidate.thread_id));
   let error: string | undefined;
   try {
     store.deleteThreads(hit.map((candidate) => candidate.thread_id));

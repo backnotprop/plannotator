@@ -113,6 +113,20 @@ const rows = (el: Element) =>
 const offLines = (el: Element) =>
   Object.fromEntries([...el.querySelectorAll('.ib-agrow')].map((r) => [r.querySelector('.ib-agk')?.textContent, r.querySelector('[data-agent-off]')?.textContent ?? null]));
 
+test.skipIf(!hasDom)('an agent that could not be connected says why on its row, and nothing when no reason is known', () => {
+  const reach = { kind: 'mcp' as const, on: false, state: 'not_connected' as const, path: '~/.codex/config.toml', locked: false };
+  const el = mount(
+    model({
+      agents: [
+        mcp('codex', 'Codex', '', { reach: { ...reach, reason: 'codex mcp add exited with code 3 (boom: codex could not write its config (permission denied))' } }),
+        mcp('gemini', 'Gemini CLI', '', { reach: { ...reach, reason: null } }),
+      ],
+    }),
+  );
+  expect(rows(group(el, 'codex'))[0]!.sub).toBe("Couldn't connect: codex mcp add exited with code 3: boom: codex could not write its config (permission denied).");
+  expect(rows(group(el, 'gemini'))[0]!.sub).toBeNull();
+});
+
 test.skipIf(!hasDom)('one group per agent found, with its switches and the states the design names', () => {
   const el = mount(model());
   expect([...el.querySelectorAll('[data-agent]')].map((g) => g.getAttribute('data-agent'))).toEqual(['claude-code', 'codex', 'pi', 'opencode', 'cursor']);

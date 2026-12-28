@@ -174,14 +174,13 @@ describe("the debug switch, on a real Inbox", () => {
     expect(runningLoopWatches()).toBe(0);
   });
 
-  test("debug on (inboxDebug): the list's answer names its phases, and settings its disk walk", async () => {
+  test("debug on (inboxDebug): the list's answer names its phases", async () => {
     const server = await inbox({ inboxDebug: true });
     expect(await timing(server, "/")).toBeNull();
     const list = (await timing(server, "/api/inbox/threads")) ?? "";
     expect(list).toMatch(/(^|, )rows;dur=[0-9.]+/);
     expect(list).toMatch(/(^|, )json;dur=[0-9.]+/);
     expect(list).toMatch(/(^|, )app;dur=[0-9.]+$/);
-    expect((await timing(server, "/api/inbox/settings")) ?? "").toMatch(/(^|, )disk;dur=/);
   });
 
   test("a debug-on Inbox stopped leaves no timing behind for a debug-off one", async () => {

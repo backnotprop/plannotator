@@ -339,7 +339,7 @@ test.skipIf(!hasDom)('an image that fails to load is its alt text and opens noth
     expect(host!.querySelector(`img[alt="${alt}"]`)).toBeNull();
   }
   const chips = [...host!.querySelectorAll<HTMLElement>('[data-image-unavailable]')];
-  expect(chips.map((chip) => chip.textContent)).toEqual(['gone', 'raw gone']);
+  expect(chips.map((chip) => chip.textContent)).toEqual(['goneTry again', 'raw gone']);
   for (const chip of chips) await act(async () => chip.click());
   expect(document.querySelector('[data-image-lightbox]')).toBeNull();
   const dot = host!.querySelector<HTMLImageElement>('img[alt="dot"]')!;

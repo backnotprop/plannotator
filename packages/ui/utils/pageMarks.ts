@@ -12,9 +12,7 @@
  * - `<body data-pn-popout>` while a `PopoutDialog`'s dialog (`[data-popout="true"]`) is in the page: what
  *   theme.css's `body:has([data-popout="true"])` matches;
  * - `<body data-pn-diagram-popout>` while a diagram's popout (`[data-diagram-popout]`) is in the page: what the
- *   Inbox's `body:has([data-diagram-popout])` matches;
- * - `<html data-pn-selection-chooser>` while review-editor's `SelectionChooser` carries
- *   `[data-selection-chooser]`: what comments.css's `html:has([data-selection-chooser])` matches.
+ *   Inbox's `body:has([data-diagram-popout])` matches.
  *
  * The stylesheets keep their `:has()` rules, so a host that leaves the flag off sees no change and needs no new
  * rule. A host that turns it on rewrites those selectors to the marks in its own build (the Plannotator Inbox:
