@@ -514,7 +514,7 @@ export type InboxAssistant = ReturnType<typeof createInboxAssistant>;
  */
 const reasonOf = (error: unknown): string => {
   const text = (error instanceof Error ? error.message : String(error)).replace(/\s+/g, " ").trim();
-  return (text.split(/(?<=[.!?])\s+(?=[A-Z])/)[0] ?? text).replace(/[.\s]+$/, "") || "it was refused";
+  return (text.split(/(?<=[.!?])\s+(?=[A-Z])/)[0] ?? text).replace(/(?<![.\s])[.\s]+$/, "") || "it was refused";
 };
 
 /** A ticket: one run (a message to place, or none). */

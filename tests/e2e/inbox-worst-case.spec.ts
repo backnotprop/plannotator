@@ -226,7 +226,7 @@ test('the names: real folder names, a parent folder for two "api", days and year
   const { context, page } = await open(browser, WIDTHS[0]!);
   try {
     const sidebar = await page.locator('.ib-side .ib-proj .ib-name').allTextContents();
-    for (const name of ['請求サービス', 'خدمة-الفواتير', 'dịch-vụ-thanh-toán', 'платёжный-сервис', 'api · work', 'api · personal', 'northwind-industries-holdings-platform-billing-service']) expect(sidebar).toContain(name);
+    for (const name of ['請求サービス', 'خدمة-الفواتير', 'dịch-vụ-thanh-toán', 'платёжный-сервис', 'work/api', 'personal/api', 'northwind-industries-holdings-platform-billing-service']) expect(sidebar).toContain(name);
     // With 46 projects the nav items keep their 32 px (row 28).
     for (const height of await page.locator('.ib-side > .ib-nav').evaluateAll((els) => els.map((el) => el.getBoundingClientRect().height))) expect(height).toBe(32);
     // Last year's thread says its year (row 12).

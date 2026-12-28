@@ -213,13 +213,14 @@ import { firstThreadWindow } from "./inbox-thread-window";
 import { inboxTimerStats, nameTimedRoute, perfPhase, retainPerfPhases, syncSection, watchLoopStalls, withServerTiming } from "./inbox-perf";
 import { InboxError, inboxDir } from "@plannotator/shared/inbox/schema";
 import { compareRanked } from "@plannotator/core/inbox-priority";
+import { compareProjectNames } from "@plannotator/core/inbox-project-labels";
 import { saveUpdateSwitches, updateSwitchesState } from "./inbox-update-switches";
 import { inboxPromptsModel, parseInboxPromptsChange, saveInboxPromptsChange } from "./inbox-prompts";
 import { createInboxDontAsk } from "./inbox-dont-ask";
 import { permissionCovered } from "@plannotator/core/inbox-permission-scope";
 import { inboxRulesModel } from "./inbox-rules";
 import { askedBefore, forgeChangedSince } from "./inbox-asked-before";
-import { InboxCatchUpError, InboxStore, type InboxStoredMessageLine } from "@plannotator/shared/inbox/store";
+import { InboxCatchUpError, InboxStore, type InboxDiskUsage, type InboxStoredMessageLine } from "@plannotator/shared/inbox/store";
 import { InboxByteChunks, inboxEventPayload, inboxEventPayloadParts } from "./inbox-event-payload";
 import { inboxClaimDirs } from "@plannotator/shared/inbox/claims";
 import { INBOX_DB_FILE, inboxReturnHoldFromEnv, returnFromSqlite } from "@plannotator/shared/inbox/store-log/sqlite-return/return";
@@ -2854,7 +2855,7 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
   // route as Settings turns them, so every linked computer takes the flip (inbox-capability-set.ts).
   const capabilityAgent: InboxCapabilityContext = {
     resolveProject,
-    here: () => inboxCapabilitySwitchesOf(settingsModel("local", false)),
+    here: () => inboxCapabilitySwitchesOf(settingsModel("local", null)),
     cloud: () => (cloudAgentsOn() ? cloudAccounts.linked().linked.map((one) => one.provider) : null),
     set: async (key, on) => {
       // Swarm is an experimental switch: saved as `experimental: { swarm }`, as its Settings row saves it.
@@ -2862,7 +2863,7 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
       const answer = await globalThis.fetch(`${baseUrl.replace(/\/+$/, "")}/api/inbox/settings`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(change) });
       const body = (await answer.json().catch(() => ({}))) as { code?: unknown; error?: unknown };
       if (!answer.ok) throw new InboxError(typeof body.code === "string" ? body.code : "validation_error", typeof body.error === "string" ? body.error : "The switch did not turn.");
-      return inboxCapabilitySwitchesOf(settingsModel("local", false));
+      return inboxCapabilitySwitchesOf(settingsModel("local", null));
     },
     // `project`: the agent's own project, by the lookup of the door it came through (a paired agent's is the door's).
     tell: async (by, threadId, project, body) => {
@@ -3749,7 +3750,7 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
       serverSession,
       cursor: store.cursor(),
       project: projectFilter,
-      projects: [...counts.values()].sort((a, b) => a.name.localeCompare(b.name) || a.id.localeCompare(b.id)),
+      projects: [...counts.values()].sort((a, b) => compareProjectNames(a.name, b.name) || a.id.localeCompare(b.id)),
       total: scoped.length,
       offset,
       limit,
@@ -5740,11 +5741,11 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
   };
 
   /**
-   * What Settings and the connect snippets read. `withStore`: the
+   * What Settings and the connect snippets read. `sizes`: the
    * Storage sizes too, a walk of every file, for a page older than GET /api/inbox/settings/storage (it reads
    * `settings.store` and breaks without it); a current page asks with `?store=0` and reads the sizes on their own.
    */
-  const settingsModel = (via: RequestVia, withStore: boolean, load: string | null = null, line = lineReport(load)) => ({
+  const settingsModel = (via: RequestVia, sizes: InboxDiskUsage | null, load: string | null = null, line = lineReport(load)) => ({
     serverSession,
     /** Over your tailnet: the switch, the address or why not, and who may open it. */
     tailscale: tailscale.state(),
@@ -5851,7 +5852,7 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
     tour: tourState(),
     /** Settings → Prompts: the Inbox reminder and the plan, review and annotate prompts. */
     prompts: promptsState(),
-    ...(withStore ? { store: perfPhase("disk", () => store.diskUsage()) } : {}),
+    ...(sizes ? { store: sizes } : {}),
     /** Settings → Storage's folder, so its line is drawn before the count. The sizes are their own read: GET /api/inbox/settings/storage. */
     store_dir: store.dir,
     /** Whether this Inbox serves phones; the window shows the Phones block only then. */
@@ -11862,13 +11863,13 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
       }
       if (path === "/api/inbox/settings/storage") {
         if (req.method !== "GET") return json({ error: "Use GET." }, 405);
-        return json(perfPhase("disk", () => store.diskUsage()));
+        return json(await store.diskUsageInTurns());
       }
       // Settings → Capabilities' switches alone, for a linked computer's window (the door's `GET capabilities`); the door's
       // `POST capabilities` writes them through the settings route below, with those keys only.
       if (path === "/api/inbox/capabilities") {
         if (req.method !== "GET") return json({ error: "Use GET." }, 405);
-        return json({ capabilities: inboxCapabilitySwitchesOf(settingsModel(via, false)) });
+        return json({ capabilities: inboxCapabilitySwitchesOf(settingsModel(via, null)) });
       }
       // An agent's `plannotator inbox capability` (inbox-capability-agent.ts): this computer's own, never a device door's.
       if (path === "/api/inbox/capability") {
@@ -11916,7 +11917,7 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
           // The page's load id (api.ts): kept with a claim's stamp as a record (`inboxReveals.shownLoad`).
           const load = revealLoadId(req.headers.get("x-plannotator-load"));
           connectPillOff.check();
-          return json(settingsModel(via, url.searchParams.get("store") !== "0", load));
+          return json(settingsModel(via, url.searchParams.get("store") !== "0" ? await store.diskUsageInTurns() : null, load));
         }
         if (req.method !== "POST") return json({ error: "Use GET or POST." }, 405);
         const body = await readBody(req);

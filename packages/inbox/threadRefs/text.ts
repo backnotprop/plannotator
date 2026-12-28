@@ -105,7 +105,7 @@ const TOKEN = /(!?)\[([^[\]\n]*)\]\(\s*<?([^()\s<>]+)>?\s*\)|<(https?:\/\/[^\s<>
 /** What may stand before a URL or hash written as words: the line's start, a space, an opening bracket or emphasis. */
 const WORD_START = /[\s(*_~]/;
 /** Sentence marks (and emphasis closing, `**url**`) after a URL written as words are the sentence's, not the URL's. */
-const TRAILING = /[.,;:!?*_~]+$/;
+const TRAILING = /(?<![.,;:!?*_~])[.,;:!?*_~]+$/;
 /**
  * Words just before a URL that make it a link's address `TOKEN` could not read as a whole (a titled `[t](url "x")`, or
  * words holding brackets): marking it there would break the link, so it is left as written.

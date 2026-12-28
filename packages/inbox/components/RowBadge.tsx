@@ -50,7 +50,7 @@ export function badgeWords(row: InboxListRow): string | null {
 
 /** "the admin retry view." → "The admin retry view" */
 export function tidyWaitText(text: string): string {
-  const t = text.trim().replace(/[.;,]+$/, '');
+  const t = text.trim().replace(/(?<![.;,])[.;,]+$/, '');
   return t.charAt(0).toUpperCase() + t.slice(1);
 }
 

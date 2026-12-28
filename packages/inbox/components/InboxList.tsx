@@ -10,7 +10,7 @@ import { foldedBand } from '../held';
 import { RowTagName, rowTintOf, tintProps, type ListTagColours, type RowTintProps } from '../parts/RowTint';
 import { RowAgents, rowScriptOf } from './RowAgents';
 import { BandCount } from './DoneEnd';
-import { isTextCut, ProjectTipText, Tip } from './Tip';
+import { isTextCut, ProjectTipText, Tip } from './Tip'; import { ProjectName } from './ProjectName';
 import { RowTip } from './RowTip';
 import { Icon } from '../icons';
 import { PinMark, PinnedWords } from '../parts/RowPin';
@@ -963,7 +963,7 @@ export function InboxList(props: InboxListProps) {
               {props.titleMark && <span className="ib-lhead-mark">{props.titleMark}</span>}
               {props.path ? (
                 <Tip content={<ProjectTipText name={props.title} root={props.path} />}>
-                  <span className="ib-lhead-tt">{props.title}</span>
+                  <span className="ib-lhead-tt"><ProjectName name={props.title} /></span>
                 </Tip>
               ) : (
                 <Tip content={titleCut ? props.title : refreshTip} when={titleTipWhen} side={titleCut ? 'top' : 'bottom'}>
@@ -981,7 +981,7 @@ export function InboxList(props: InboxListProps) {
           <Tip content={props.path ? <ProjectTipText name={props.title} root={props.path} /> : props.title} cut={!props.path}>
             <h1 dir="auto">
               {props.titleMark && <span className="ib-lhead-mark">{props.titleMark}</span>}
-              {props.title}
+              {props.path ? <ProjectName name={props.title} /> : props.title}
             </h1>
           </Tip>
         )}
