@@ -716,11 +716,11 @@ describe('commands', () => {
       expect(host.submits).toEqual([])
     })
 
-    test("it stays out of a turn another plugin started, and waits on an engine that can't take it and for a model that refuses it", async () => {
+    test("it stays out of a turn another plugin started, and waits on an engine that can't take it and for a model not seen to act on it", async () => {
       const other = await working('plugin')
       const old = await working()
       old.host.joinsTurnAvailable = async () => false
-      for (const { host, joined, end } of [other, old, await working('person', 'claude-haiku-5-5')]) {
+      for (const { host, joined, end } of [other, old, await working('person', 'claude-haiku-5-5'), await working('person', 'claude-opus-5-7')]) {
         decide(host, launches(host)[0]!, FEEDBACK)
         await host.tick()
         expect(host.submits).toEqual([])

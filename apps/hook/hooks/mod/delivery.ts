@@ -100,11 +100,13 @@ export function goesInAtOnce(record: HostResultRecord): boolean {
 }
 
 /**
- * Models seen to act on feedback that comes mid-turn (docs/agent-guides/claude-code-mod.md, "Feedback while Claude
- * works"). Haiku 5.5 took it for a tool's words and refused it for good, so any other model gets it at idle.
+ * The models seen to act on feedback that comes mid-turn, by exact version (docs/agent-guides/claude-code-mod.md,
+ * "Feedback while Claude works"). Any other gets it at idle: Haiku 5.5 has refused it mid-turn as a tool's words.
  */
+const TAKES_FEEDBACK_MID_TURN = /\b(opus-5-6|sonnet-5-6)\b/
+
 export function takesFeedbackMidTurn(model: string | null): boolean {
-  return /\bopus\b/i.test(model ?? '')
+  return TAKES_FEEDBACK_MID_TURN.test(model ?? '')
 }
 
 /** Feedback as it joins a running turn: says whose it is, as Claude Code's own frame there names only the plugin. */
