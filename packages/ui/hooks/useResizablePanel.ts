@@ -78,6 +78,7 @@ export function useResizablePanel({
   const movedRef = useRef(false);
   const latestXRef = useRef(0);
   const rafRef = useRef<number | null>(null);
+  const releaseCaptureRef = useRef<(() => void) | null>(null);
 
   // Latest callbacks via refs so the rAF loop always sees fresh values.
   const applyRef = useRef(apply);
@@ -102,6 +103,7 @@ export function useResizablePanel({
     if (onSnapCloseRef.current && raw < minWidth * snapCloseRatio) {
       snappedRef.current = true;
       draggingRef.current = false;
+      releaseCaptureRef.current?.();
       widthRef.current = startWidthRef.current;
       applyRef.current?.(startWidthRef.current);
       storage.setItem(storageKey, String(startWidthRef.current));
@@ -122,6 +124,29 @@ export function useResizablePanel({
       // Only primary button / touch / pen.
       if (e.button !== 0) return;
       e.preventDefault();
+      const pointerId = e.pointerId;
+      const captureTarget = e.currentTarget instanceof Element ? e.currentTarget : null;
+      releaseCaptureRef.current?.();
+      if (captureTarget && typeof captureTarget.setPointerCapture === 'function') {
+        try {
+          captureTarget.setPointerCapture(pointerId);
+        } catch {
+          // Ignore synthetic events or detached targets in tests.
+        }
+      }
+      const releaseCapture = () => {
+        if (!captureTarget || typeof captureTarget.releasePointerCapture !== 'function') return;
+        try {
+          if (typeof captureTarget.hasPointerCapture === 'function' && !captureTarget.hasPointerCapture(pointerId)) {
+            return;
+          }
+          captureTarget.releasePointerCapture(pointerId);
+        } catch {
+          // Ignore if capture was already released by the browser.
+        }
+      };
+      releaseCaptureRef.current = releaseCapture;
+
       const pos = axis === 'y' ? e.clientY : e.clientX;
       startXRef.current = pos;
       startWidthRef.current = widthRef.current;
@@ -143,6 +168,8 @@ export function useResizablePanel({
         if (rafRef.current == null) rafRef.current = requestAnimationFrame(flush);
       };
       const cleanup = () => {
+        releaseCapture();
+        if (releaseCaptureRef.current === releaseCapture) releaseCaptureRef.current = null;
         window.removeEventListener('pointermove', onMove);
         window.removeEventListener('pointerup', onUp);
         window.removeEventListener('pointercancel', onUp);

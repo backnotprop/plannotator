@@ -6640,6 +6640,13 @@ const ReviewApp: React.FC = () => {
 
         {/* Main content */}
         <div className={`relative flex-1 flex overflow-hidden ${isResizing ? 'select-none' : ''}`}>
+          {isResizing && (
+            <div
+              data-resize-shield="true"
+              aria-hidden="true"
+              className="fixed inset-0 z-[9999] cursor-col-resize"
+            />
+          )}
           {!guideOpen && shouldShowFileTree && isNavigatorPresented && showCommitsPanel && (
             <ReviewNavigatorContainer
               closing={navigatorPresence.closing}
