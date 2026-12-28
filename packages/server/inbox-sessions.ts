@@ -1240,7 +1240,7 @@ export function createInboxLiveSessions(options: {
   };
   /** The thread's items for `session` that it claimed, will never deliver and does not have otherwise, oldest first. */
   const stuckField = (threadId: string, session: string): { stuck?: string[] } => {
-    const ids = store.pendingReplies(session, { tags: true }).filter((m) => m.thread_id === threadId && stuck(session, m.id) && !store.hadBy(m, session)).map((m) => m.id);
+    const ids = store.pendingReplies(session, { tags: true }).filter((m) => m.thread_id === threadId && stuck(session, m.id) && !store.hadBy(m.id, session)).map((m) => m.id);
     return ids.length > 0 ? { stuck: ids } : {};
   };
   const withMarks = <C extends object>(threadId: string, session: string, connection: C | null) => {
