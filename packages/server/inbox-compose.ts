@@ -43,7 +43,7 @@ import { readInboxCardGive, type InboxCardGive, type InboxCardWire, type InboxRe
 import type { createFarTakeBack } from "./inbox-far-take-back";
 import type { InboxComposeProject, InboxComposeSession, InboxDraft, InboxDraftStatus, InboxLaunchFrom, InboxMessage, InboxProject, InboxSentFrom } from "@plannotator/core/inbox-types";
 import { checkServerSession, INBOX_SERVER_SESSION_MISMATCH_ERROR, serverSessionMismatchBody } from "@plannotator/core/server-session";
-import { deleteInboxDraft, inboxDraftUploadFiles, listInboxDraftsAsync, saveInboxDraft } from "@plannotator/shared/inbox/drafts";
+import { deleteInboxDraft, inboxDraftUploadFiles, listInboxDraftsAsync, readInboxDraft, saveInboxDraft } from "@plannotator/shared/inbox/drafts";
 import { InboxError } from "@plannotator/shared/inbox/schema";
 import type { InboxStore } from "@plannotator/shared/inbox/store";
 import {
@@ -59,6 +59,7 @@ import {
   type InboxSweepStage,
 } from "@plannotator/shared/inbox/uploads";
 import { inboxReplyDraftUploadFiles } from "@plannotator/shared/inbox/reply-drafts";
+import type { OutboxEntry } from "./inbox-outbox";
 import type { FolderFiles } from "@plannotator/shared/inbox/folder-files";
 import type { InboxCoordinator } from "@plannotator/shared/inbox/coordinator-types";
 import { COORDINATOR_NO_GOAL } from "@plannotator/shared/inbox/coordinator";
@@ -77,6 +78,8 @@ const newestDraftFirst = (a: InboxReplyDraftRow, b: InboxReplyDraftRow) => (b.un
 
 /** How often pending uploads are swept (each sweep drops those older than a day that no draft names). */
 export const INBOX_UPLOAD_SWEEP_MS = 60 * 60 * 1000;
+/** How long a draft whose Send went is still on file, unlisted. */
+const SENT_DRAFT_KEPT_MS = 24 * 60 * 60 * 1000;
 
 const iso = (ms: number) => new Date(ms).toISOString();
 
@@ -140,6 +143,8 @@ export function createInboxCompose(options: {
   };
   /** Linked machines' threads holding unsent work (mark `reply-drafts`; inbox-machine-drafts.ts), listed with this Inbox's own. */
   farReplies?: () => Promise<InboxReplyDraftRow[]>;
+  /** The Send with this key to a linked computer, as this Inbox holds it (its outbox); null: none. */
+  heldSend?: (key: string) => Pick<OutboxEntry, "state"> | null;
   /** Where live sessions live, as this computer's Rex last confirmed (inbox-rex.ts): one line each. Absent: none. */
   places?: (sessions: string[]) => ReadonlyMap<string, string>;
   /** New message's `/ship` (`ship_it: true`, inbox-ship-it.ts): the instruction rides the first message; this sets the record. */
@@ -222,6 +227,30 @@ export function createInboxCompose(options: {
 
   const draftStatus = (draft: InboxDraft): InboxDraftStatus => (draft.to === null ? "none" : live.isSessionLive(draft.to.session) ? "live" : "ended");
   const withStatus = (draft: InboxDraft) => ({ ...draft, status: draftStatus(draft) });
+
+  /** What became of the Send a draft was saved with: it went, it waits for its linked computer, or it ended unsent. */
+  const draftSend = (draft: InboxDraft): "went" | "waits" | "ended" | null => {
+    if (!draft.send) return null;
+    if (store.personThreadByKey(draft.send.key)) return "went";
+    const state = options.heldSend?.(draft.send.key)?.state;
+    if (!state) return null;
+    return state === "delivered" ? "went" : state === "queued" || state === "sending" ? "waits" : "ended";
+  };
+
+  /**
+   * The drafts still to send. One whose Send went or waits is left out, not deleted: the dialog that lost the answer may
+   * still be open on it, and other words saved there are a draft again. A day after it went it is deleted.
+   */
+  const unsentDrafts = (drafts: InboxDraft[]): InboxDraft[] =>
+    drafts.flatMap((draft) => {
+      const send = draftSend(draft);
+      if (send === "went" || send === "waits") {
+        if (send === "went" && now().getTime() - Date.parse(draft.updated_at) > SENT_DRAFT_KEPT_MS) deleteInboxDraft(store.dir, draft.id);
+        return [];
+      }
+      // Its key answers with that ending for good: sent again, it is a new Send.
+      return [send === "ended" ? { ...draft, send: undefined } : draft];
+    });
 
   /** A Send that gives a Board card (`card`): the card is given with the message, and answered (absent: it went elsewhere since). */
   const givenCard = (give: InboxCardGive, message: InboxMessage): { card?: InboxCardWire } => {
@@ -569,7 +598,7 @@ export function createInboxCompose(options: {
       const { drafts, replies } = perfPhase("drafts", () => {
         const local = replyDraftRows();
         return {
-          drafts: rawDrafts.map(withStatus),
+          drafts: unsentDrafts(rawDrafts).map(withStatus),
           replies: far.length === 0 ? local : [...local, ...far].sort(newestDraftFirst),
         };
       });
@@ -586,6 +615,10 @@ export function createInboxCompose(options: {
         if (deleted) options.onDraftsChange?.();
         return json({ ok: true, deleted });
       }
+      // One left out of the list (`unsentDrafts`) is no draft to any window: saved on as it stands, never a conflict.
+      const held = readInboxDraft(store.dir, draftMatch[1]);
+      const send = held && draftSend(held);
+      if (held && (send === "went" || send === "waits")) body.base = held.updated_at;
       const draft = saveInboxDraft(store.dir, draftMatch[1], body, now().toISOString());
       options.onDraftsChange?.();
       return json({ draft: withStatus(draft) });

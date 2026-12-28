@@ -35,6 +35,7 @@ import {
   type InboxDraft,
   type InboxDraftFile,
   type InboxDraftPasted,
+  type InboxDraftSend,
   type InboxDraftTo,
   type InboxUpload,
 } from "@plannotator/core/inbox-types";
@@ -325,7 +326,7 @@ export function checkInboxDraftIds(input: unknown, list: string): string[] {
 export function saveInboxDraft(
   inboxDirPath: string,
   id: unknown,
-  input: { body?: unknown; to?: unknown; project?: unknown; files?: unknown; base?: unknown; thread_name?: unknown; card?: unknown; pulls?: unknown; board_request?: unknown; ship_it?: unknown; coordinator?: unknown; coordinator_welcome?: unknown; start?: unknown; start_in?: unknown; start_place?: unknown; mentions?: unknown },
+  input: { body?: unknown; to?: unknown; project?: unknown; files?: unknown; base?: unknown; thread_name?: unknown; card?: unknown; pulls?: unknown; board_request?: unknown; ship_it?: unknown; coordinator?: unknown; coordinator_welcome?: unknown; start?: unknown; start_in?: unknown; start_place?: unknown; mentions?: unknown; send?: unknown },
   at: string,
 ): InboxDraft {
   if (!isInboxId("drf", id)) throw new InboxError("validation_error", "id: a draft id (drf_…).", { field: "id" });
@@ -348,6 +349,7 @@ export function saveInboxDraft(
   const startIn = input.start_in === undefined || input.start_in === null ? null : input.start_in;
   if (startIn !== null && !isInboxStartIn(startIn)) throw new InboxError("validation_error", `start_in: ${["inbox", ...INBOX_START_IN_PLACES].map((p) => `"${p}"`).join(", ")}, or null.`, { field: "start_in" });
   const startPlace = checkStartPlace(input.start_place, startIn);
+  const send = checkSend(input.send);
   const base = input.base === undefined ? null : input.base;
   if (base !== null && typeof base !== "string") throw new InboxError("validation_error", "base: the updated_at you read, or null to create.", { field: "base" });
   const existing = readInboxDraft(inboxDirPath, id);
@@ -395,6 +397,7 @@ export function saveInboxDraft(
     ...(startIn ? { start_in: startIn } : {}),
     ...(startPlace ? { start_place: startPlace } : {}),
     ...(mentions.length > 0 ? { mentions } : {}),
+    ...(send ? { send } : {}),
   };
   const dir = draftsDir(inboxDirPath);
   mkdirSync(dir, { recursive: true, mode: 0o700 });
@@ -403,6 +406,16 @@ export function saveInboxDraft(
   writeFileSync(temp, `${JSON.stringify(draft)}\n`, { mode: 0o600 });
   renameSync(temp, file);
   return draft;
+}
+
+/** The Send a draft's words go with (`InboxDraft.send`), or none. */
+function checkSend(value: unknown): InboxDraftSend | null {
+  if (value === undefined || value === null) return null;
+  const { key, to } = value as Record<string, unknown>;
+  if (typeof key !== "string" || !key.trim() || key.length > 200 || typeof to !== "string" || to.length > SHORT_MAX) {
+    throw new InboxError("validation_error", "send: { key, to } or null.", { field: "send" });
+  }
+  return { key: key.trim(), to };
 }
 
 /** A draft's "Starts in" place (approval "starts-in-places"): a place of the draft's own runtime and its words, or none. */
