@@ -63,7 +63,8 @@ const withNote = (wake: FarWake): InboxMessage => {
   const item = farWakeItem(wake);
   if (wake.whose?.by === "ship") return { ...item, ship_note: { ship: "", kind: wake.whose.kind } };
   if (wake.whose?.by !== "coordinator") return item;
-  return { ...item, to: { host: wake.host ?? "agent", session: wake.session }, coordinator_note: { coordinator: "", name: "", host: null, kind: wake.whose.kind } };
+  const { kind, to } = wake.whose;
+  return { ...item, ...(to ? { to: { host: wake.host ?? "agent", session: to } } : {}), coordinator_note: { coordinator: "", name: "", host: null, kind } };
 };
 
 export interface FarWakeStore {

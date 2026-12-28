@@ -35,13 +35,13 @@ const SHIP_KINDS = ["watch", "stop", "remind"] as const;
  * Whose words a notice carries, as the thread's computer says beside the command (inbox-far-tags.ts `whoseNoteOf`): what
  * reaches and starts an agent there does so here too. A swarm member's say none, and stay out (inbox-far-host-wakes.ts).
  */
-export type FarWhose = { by: "coordinator"; kind: (typeof COORDINATOR_KINDS)[number] } | { by: "ship"; kind: (typeof SHIP_KINDS)[number] } | { by: "person" };
+export type FarWhose = { by: "coordinator"; kind: (typeof COORDINATOR_KINDS)[number]; /** The session the note is addressed to: a switch starts no other. */ to?: string } | { by: "ship"; kind: (typeof SHIP_KINDS)[number] } | { by: "person" };
 
 const oneOf = <T extends string>(kinds: readonly T[], value: unknown): T | undefined => kinds.find((kind) => kind === value);
 const farWhose = (raw: unknown): FarWhose | null => {
-  const { by, kind } = (raw && typeof raw === "object" ? raw : {}) as { by?: unknown; kind?: unknown };
+  const { by, kind, to } = (raw && typeof raw === "object" ? raw : {}) as { by?: unknown; kind?: unknown; to?: unknown };
   if (by === "person") return { by };
-  if (by === "coordinator") return ((known) => (known ? { by, kind: known } : null))(oneOf(COORDINATOR_KINDS, kind));
+  if (by === "coordinator") return ((known) => (known ? { by, kind: known, ...(typeof to === "string" && INBOX_SESSION_ID_PATTERN.test(to) ? { to } : {}) } : null))(oneOf(COORDINATOR_KINDS, kind));
   return by === "ship" ? ((known) => (known ? { by, kind: known } : null))(oneOf(SHIP_KINDS, kind)) : null;
 };
 /** A note that goes on to the session in place of a lost one, as on the thread's computer (store `moveFromLost`). */

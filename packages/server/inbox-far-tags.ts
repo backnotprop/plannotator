@@ -53,7 +53,7 @@ export const farWakeOfKey = (key: string): { reply: string; session: string } | 
 /** Whose notice `reply` is, for its wake (inbox-far-wakes.ts `FarWhose`). An older computer drops it, and hands the wake as before. */
 export const whoseNoteOf = (store: Pick<InboxStore, "ghostParentOf">, reply: InboxMessage): { whose?: FarWhose } => {
   if (store.ghostParentOf(reply.thread_id)) return isPersonAuthor(reply.author) ? { whose: { by: "person" } } : {};
-  if (reply.coordinator_note) return { whose: { by: "coordinator", kind: reply.coordinator_note.kind } };
+  if (reply.coordinator_note) return { whose: { by: "coordinator", kind: reply.coordinator_note.kind, ...(reply.to ? { to: reply.to.session } : {}) } };
   return reply.ship_note ? { whose: { by: "ship", kind: reply.ship_note.kind } } : {};
 };
 
