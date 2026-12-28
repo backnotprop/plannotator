@@ -216,7 +216,7 @@ export function PhoneToSheet({
                   // A phone's row has no room for the reason at its end: it takes the project's line.
                   detail={item.off ?? `in ${s.project.name}`}
                   selected={on}
-                  highlighted={i === hl}
+                  highlighted={i >= 0 && i === hl}
                   disabled={item.off !== undefined}
                   end={item.off === undefined && (give?.model(s, m.machine) || check || (m.asleep ? <span className="ib-cp-stend">starts when it's back</span> : null))}
                   ariaLabel={`New ${s.name} session in ${s.project.name}${m.machine ? `, on ${m.name}` : ''}${item.off === undefined ? '' : `. ${item.off}`}`}

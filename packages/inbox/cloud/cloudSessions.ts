@@ -47,7 +47,7 @@ export function cloudSessionSlot(agent: InboxAgent | undefined, given: string | 
  * What the person started last from New message, for "+" on a project row and Add agent: an agent's host, or
  * `claude-cloud` for a Claude cloud session. A message to a session begun on claude.ai started nothing.
  */
-export function lastStartedAgent(rows: Parameters<typeof lastLaunchAgent>[0] & readonly { addressee?: { host: string; session?: string } | null }[]): string | null {
+export function lastStartedAgent(rows: readonly { created_at: string; run?: unknown; addressee?: { host: string; session?: string } | null }[]): string | null {
   const agents = new Map((inboxAgentsNow() ?? []).flatMap((group) => group.agents).map((agent) => [agent.session, agent]));
   return lastLaunchAgent(
     rows.map((row) => {

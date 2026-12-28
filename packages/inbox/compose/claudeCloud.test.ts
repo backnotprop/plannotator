@@ -7,7 +7,7 @@
 import { expect, test } from 'bun:test';
 import type { InboxComposeClaudeCloud, InboxComposeStartIn } from '@plannotator/core/inbox-types';
 import { claudeCloudOn, claudeCloudStart } from './claudeCloud';
-import { SCRATCH_PICK } from './model';
+import { SCRATCH_PICK, type ComposeStart } from './model';
 import { HERE, pickable, toItemOn, toItems, toStartAgent, toStartKey, type ToItem, type ToMachine } from './toMachines';
 
 const A = { session: 'cloud.aaaaaaaaaaaa', name: 'Claude Code (Cloud)', connected: false };
@@ -76,7 +76,7 @@ test('the check is on the row To names: Claude Code and Claude Code (Cloud) are 
 });
 
 test('the pairing a start goes through: the pick while it is there, else a proven one, else the one just made; one left before Done is none', () => {
-  const start = { agent: 'claude-code' as const, name: 'Claude Code', project: project('prj_h', 'harbor') };
+  const start: ComposeStart = { agent: 'claude-code', name: 'Claude Code', project: project('prj_h', 'harbor') };
   const through = (pick: Parameters<typeof claudeCloudStart>[1], there: ReturnType<typeof on>) => claudeCloudStart(start, pick, there).cloud;
   expect(through({ pairing: null }, on({ pairings: [A, B] }))).toEqual({ pairing: B.session });
   expect(through({ pairing: A.session }, on({ pairings: [A, B] }))).toEqual({ pairing: A.session });
@@ -87,7 +87,7 @@ test('the pairing a start goes through: the pick while it is there, else a prove
 });
 
 test('the agent started last gives way to Claude Code where the cloud can’t start now; a pick never does', () => {
-  const start = { agent: 'claude-code' as const, name: 'Claude Code', project: project('prj_h', 'harbor') };
+  const start: ComposeStart = { agent: 'claude-code', name: 'Claude Code', project: project('prj_h', 'harbor') };
   const last = { pairing: null, last: true as const };
   expect(claudeCloudStart(start, last, on({ pairings: [B] })).name).toBe('Claude Code (Cloud)');
   for (const there of [null, on({}), on({ pairings: [B], ready: false })]) expect(claudeCloudStart(start, last, there)).toBe(start);

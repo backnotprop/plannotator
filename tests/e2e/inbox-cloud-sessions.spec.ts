@@ -119,7 +119,7 @@ test.describe.configure({ mode: 'serial' });
 test.beforeAll(async () => {
   expect(existsSync(binary), `build the binary first: ${binary}`).toBe(true);
   mkdirSync(shots, { recursive: true });
-  root = inboxScratch('plannotator-cloud-sessions-');
+  root = inboxScratch('plannotator-start-e2e-');
   const dataDir = join(root, 'data');
   const bin = join(root, 'fakes');
   for (const dir of [join(dataDir, 'agents-home', '.claude'), join(root, 'cloud')]) mkdirSync(dir, { recursive: true });

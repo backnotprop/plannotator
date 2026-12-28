@@ -5711,7 +5711,7 @@ export interface InboxComposeStartIn {
  * New message's "Claude cloud": a session on claude.ai for a project's checkout, through a pairing
  * (`to.launch.start_in: "claude-cloud"` with `pairing`). Only ever a pick for one message, so not an `InboxStartIn`.
  */
-export const INBOX_START_IN_CLAUDE_CLOUD = "claude-cloud";
+export const INBOX_START_IN_CLAUDE_CLOUD = "claude-cloud" as const;
 export interface InboxComposeClaudeCloud {
   agents: InboxLaunchAgent[];
   ready: boolean;

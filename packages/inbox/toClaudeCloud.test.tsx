@@ -9,7 +9,7 @@ import { afterEach, beforeEach, expect, test } from 'bun:test';
 import { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import type { InboxComposeLaunch } from '@plannotator/core/inbox-types';
-import { removeItem } from '@plannotator/ui/utils/storage';
+import { resetStorageBackend, setStorageBackend } from '@plannotator/ui/utils/storage';
 import type { MachineView } from './api';
 import type { ClaudeCloudPairing } from './compose/claudeCloud';
 
@@ -47,7 +47,9 @@ beforeEach(() => {
   posts = [];
   pairings = [];
   places = [];
-  removeItem('plannotator-inbox-claude-cloud-unfinished');
+  // happy-dom's about:blank keeps no cookies.
+  const kept = new Map<string, string>();
+  setStorageBackend({ getItem: (key) => kept.get(key) ?? null, setItem: (key, value) => void kept.set(key, value), removeItem: (key) => void kept.delete(key) });
   savedFetch = globalThis.fetch;
   globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
     const path = String(input);
@@ -69,6 +71,7 @@ afterEach(() => {
   if (!hasDom) return;
   act(() => root?.unmount());
   host?.remove();
+  resetStorageBackend();
   globalThis.fetch = savedFetch;
 });
 
