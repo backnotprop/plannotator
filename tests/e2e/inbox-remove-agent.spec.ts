@@ -212,6 +212,11 @@ test('one press: the toast and the line, no chip, the reply goes to billing-api,
   const handedBefore = world.connections[1]!.commands.length;
   await page.locator(`[data-recipient-remove="${HOOKS}"]`).click();
   await expect(page.locator('[data-inbox-toast]')).toContainText('Removed webhooks');
+  // The "to" list is still open: it does not cover Undo.
+  await expect.poll(() => page.evaluate(() => {
+    const box = document.querySelector('[data-inbox-toast] button.ib-tell-btn')!.getBoundingClientRect();
+    return !!document.elementFromPoint((box.left + box.right) / 2, (box.top + box.bottom) / 2)?.closest('[data-inbox-toast]');
+  })).toBe(true);
   const line = page.locator('[data-thread-move="removed"]');
   await expect(line).toHaveText(/^You removed webhooks from this thread · \S/);
   await expect(page.locator('[data-recipient-chip]')).toHaveCount(0);
