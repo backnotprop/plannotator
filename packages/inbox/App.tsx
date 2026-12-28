@@ -2433,7 +2433,7 @@ function Inbox() {
       refreshPending.current = true;
       go({ page: 'inbox', project: scope, thread: null });
     }
-    cancelSettle();
+    cancelSettle(); dropHeldRead();
     closing.current = null;
     // After a key, focus stays where it is (the row or title pressed); Show's own focus move is not wanted here.
     focusAfterShow.current = false;
@@ -2467,7 +2467,7 @@ function Inbox() {
       perfUntilNextFrame('refresh', refreshPressed.current);
     },
     read: refreshRead,
-  }); useViewSwitchRefresh(() => (refreshPress(null, false, true), dropHeldRead()), () => { because('manual'); void refreshList(true, false, { keepOpen: true, pressed: landing.drew() }); });
+  }); useViewSwitchRefresh(() => refreshPress(null, false, true), () => { because('manual'); void refreshList(true, false, { keepOpen: true, pressed: landing.drew() }); });
   const hiddenInList = useHiddenInList(afterWrite, showToast);
   /**
    * A write that failed: the Inbox's own words, or plain ones (toastError.ts); what to do always shows whole. A write

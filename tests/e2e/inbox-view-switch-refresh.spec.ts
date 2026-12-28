@@ -75,6 +75,9 @@ test('threads read in New are gone from Not seen, the open one too; one opened i
   await look(page, later);
   await page.waitForTimeout(1_000);
   await expect(row(page, later), 'never taken away while reading').toBeVisible();
+  await view(page, 'notSeen');
+  await expect(row(page, later), 'its name pressed again refreshes').toHaveCount(0);
+  await expect(page.locator('[data-view-switch-to="notSeen"]')).toHaveAttribute('aria-pressed', 'true');
   await plain(page);
   await expect(row(page, later)).toBeVisible();
   await view(page, 'notSeen');
@@ -87,7 +90,9 @@ test('what waits behind the bar comes in with any view', async ({ browser }) => 
   const page = await open(browser);
   const turns: [string, () => Promise<void>][] = [
     ['Not seen', () => view(page, 'notSeen')],
+    ['Not seen again', () => view(page, 'notSeen')],
     ['New', () => plain(page)],
+    ['New again', () => plain(page)],
   ];
   for (const [name, turn] of turns) {
     const come = await news(`Before ${name}`);
