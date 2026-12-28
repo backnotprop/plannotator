@@ -292,7 +292,7 @@ export function useReplyFloaters(options: ReplyFloatersOptions): { layer: ReactN
       else toast({
         icon: 'check',
         lead: `Sent to ${agent}`,
-        detail: `in ${row.project.name}`,
+        name: `in ${row.project.name}`,
         speech: `Sent to ${agent} in ${row.project.name}.`,
         action: {
           label: 'Open',
@@ -315,18 +315,17 @@ export function useReplyFloaters(options: ReplyFloatersOptions): { layer: ReactN
         icon: 'check',
         lead: 'Reply discarded',
         onUndo: () => {
-          dismissToast();
           // The words, the files and the thread mentions come back together (the uploads are kept until the sweep;
           // the draft's mentions come back as its read brings them, `noteDraftMentions`).
           const add = [...files];
           const place = add.flatMap((file) => (file.pasted ? [{ upload_id: file.upload_id, pasted: file.pasted }] : []));
-          void inboxApi
+          return inboxApi
             .saveReplyDraft(row.thread_id, words, null, null, { add, remove: [], place }, undefined, undefined, mentions)
             .then(() => {
               floatThread(row.thread_id);
               return refresh.current();
             })
-            .catch(() => toast({ icon: 'warn', lead: 'The reply could not be restored.', wrap: true }));
+            .catch(() => (toast({ icon: 'warn', lead: 'The reply could not be restored.', wrap: true }), false));
         },
       });
       focusLauncher();

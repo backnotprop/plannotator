@@ -15,6 +15,7 @@ import { useSuperRecord } from './superStore';
 import { bringQuiet } from './QuietBand';
 import { openQuietEntry, useQuietOpen, type QuietOpen } from './quietList';
 import { readerPickOf } from './curateApi';
+import { toastFloor } from '../toastFloor';
 import { SUPER_WORDS as W } from './words';
 
 /**
@@ -82,7 +83,7 @@ function QuietPaneOf({ open }: { open: NonNullable<QuietOpen> }) {
           </p>
         )}
       </div>
-      <div className="ib-pfoot">
+      <div ref={toastFloor} className="ib-pfoot">
         <button type="button" className="ib-btn sp-qbtn" disabled={busy} onClick={() => void bring()} data-super-bring-entry={entry.id}>
           <Icon name="arrowUp" size={14} />
           {W.bringToInbox}

@@ -209,7 +209,7 @@ test('a window where the list and two threads cannot fit even with the sidebar f
   await expect(page).toHaveURL(new RegExp(`#thread=${b}`));
   const toast = page.locator('[data-inbox-toast]');
   await expect(toast).toContainText('No room for another pane');
-  await expect(toast).toContainText('“Refund retries capped (narrow)” stepped aside');
+  await expect(toast).toContainText('Refund retries capped (narrow) stepped aside');
   // Undo closes the new pane: A is back, alone, and the address names it.
   await toast.locator('[data-toast-undo]').click();
   await expect(pane(page, a)).toBeVisible();

@@ -44,10 +44,10 @@ export interface ProjectBatchToast {
   lead: string;
   /** A phone's lead ("Read" replaces "Marked read": "3 threads read"). */
   phoneLead: string;
-  /** The muted rest of the line: the warning or the questions closed when there are any, else the project. */
+  /** The project, where there is no warning to say. */
+  name?: string;
+  /** The warning, or the questions closed. */
   detail?: string;
-  /** A phone's detail, when the warning names an agent: what happened first, the name last ("Stopped · Pi"). */
-  phoneDetail?: string;
   /** What the live region says: the whole of it, the project and when it comes back included. */
   speech: string;
   /** An agent was stopped or held up on a thread the batch took: the warning icon (no Reply: several threads). */
@@ -59,10 +59,10 @@ export interface ProjectBatchToast {
 /**
  * What a batch on these rows (as they were before it) did beyond its count, for its toast: an agent stopped or held
  * up (`warn`, the warning icon), else the questions it closed; empty `why` when neither. `said` names a cut agent
- * whole for the live region; `phoneDetail` is a phone's words for a warning that names an agent ("Stopped · Pi").
+ * whole for the live region.
  * The project menu's toast and the list's Mark all as read (bulkWrites.ts) both read it.
  */
-export function batchToastWhy(rows: readonly InboxListRow[]): { why: string; warn: boolean; said: string; phoneDetail?: string } {
+export function batchToastWhy(rows: readonly InboxListRow[]): { why: string; warn: boolean; said: string } {
   // Questions still waiting on the person in the threads taken: Mark read and the archive close them.
   const questions = rows.reduce((sum, row) => sum + row.questions.open + row.questions.picked, 0);
   const stopped = rows.filter((row) => row.questions.stopped && row.questions.open > 0);
@@ -70,16 +70,14 @@ export function batchToastWhy(rows: readonly InboxListRow[]): { why: string; war
   let warning = '';
   // The toast cuts a long agent name (shortAgentName); the live region says it whole.
   let said = '';
-  let phoneDetail: string | undefined;
   if (stopped.length === 1) {
     warning = `${shortAgentName(agentName(stopped[0]!.author))} was stopped`;
-    phoneDetail = `Stopped · ${shortAgentName(agentName(stopped[0]!.author))}`;
     said = `${agentName(stopped[0]!.author)} was stopped`;
   }
   else if (stopped.length > 1) warning = `${stopped.length} agents were stopped`;
   else if (holds > 0) warning = `Held up ${plural(holds, 'thing')}`;
   const closed = questions > 0 ? `Closed ${plural(questions, 'question')}` : '';
-  return { why: warning || closed, warn: warning !== '', said, ...(phoneDetail ? { phoneDetail } : {}) };
+  return { why: warning || closed, warn: warning !== '', said };
 }
 
 /**
@@ -103,14 +101,13 @@ export function projectBatchToast(action: ProjectAction, projectName: string, ta
     return { lead, phoneLead: action === 'read' ? `${count} read` : lead, detail: [why || projectName, left].join(' · '), speech: `${lead} in ${projectName}. ${[said || why, left].filter(Boolean).join('. ')}`, icon: 'warn', wrap: true };
   }
   const threads = plural(taken, 'thread');
-  const { why, warn, said, phoneDetail } = batchToastWhy(rows);
+  const { why, warn, said } = batchToastWhy(rows);
   const back = action === 'read' ? 'Back when an agent writes' : 'Back when an agent writes there';
   const lead = action === 'read' ? `Marked ${threads} read` : `Archived ${threads}`;
-  const detail = why || projectName;
+  const what = why ? { detail: why } : { name: projectName };
   const speech = `${lead} in ${projectName}. ${said || why || back}.`;
-  const phone = phoneDetail ? { phoneDetail } : {};
-  if (action === 'read') return { lead, phoneLead: `${threads} read`, detail, ...phone, speech, icon: warn ? 'warn' : 'check' };
-  return { lead, phoneLead: `Archived ${threads}`, detail, ...phone, speech, icon: warn ? 'warn' : 'archive' };
+  if (action === 'read') return { lead, phoneLead: `${threads} read`, ...what, speech, icon: warn ? 'warn' : 'check' };
+  return { lead, phoneLead: `Archived ${threads}`, ...what, speech, icon: warn ? 'warn' : 'archive' };
 }
 
 /** Part of a batch's toast: how many threads were left, and why. */
