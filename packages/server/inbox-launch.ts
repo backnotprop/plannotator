@@ -377,6 +377,8 @@ const CLONE_PCT_AFTER_MS = 3_000;
 const CLONE_REACH_KEEP_MS = 60_000;
 /** How old a start on boat that the Inbox closed during may be and still go on by itself; its line until then, or after. */
 const BOAT_CUT_RESUMES_MS = 24 * 60 * 60_000;
+/** How old words from a linked computer may be and still start an agent whose process ended. */
+const FAR_STARTS_MS = 24 * 60 * 60_000;
 const BOAT_START_CUT = "The Inbox closed before the agent was started on its boat machine.";
 
 /** What the engine keeps per host: its availability (30 s), its sessions view (10 s), its permission transport. */
@@ -454,6 +456,11 @@ export function createInboxLaunch(options: {
   displayFolder: (path: string) => string;
   /** When a session's subagent ended (ms); null while it goes on or is not known (inbox-subagents.ts). */
   subagentEndedAt?: (session: string, subagent: string) => number | null;
+  /** What waits here for started agents from threads of a linked computer (inbox-far-host-wakes.ts). */
+  far?: {
+    waiting: (sessions: ReadonlySet<string>) => Map<string, InboxMessage[]>;
+    item: (id: string) => InboxMessage | null;
+  };
   /** Commands the person allowed, remembered as rule lines (inbox-permission-scope.ts). */
   rememberedPermissions?: { lines: () => readonly string[]; remember: (line: string) => void };
   readBody: (req: Request) => Promise<Record<string, unknown>>;
@@ -1230,9 +1237,11 @@ export function createInboxLaunch(options: {
    * the newest back; an older one that waited with it is still held (a taken-back message keeps its time in the store).
    */
   const heldBy = (memo: Memo, reply: InboxMessage): boolean => {
+    // Words from elsewhere can get here after a Stop they were written before.
+    if (memo.stoppedAt !== null && !store.message(reply.id) && Date.parse(reply.created_at) < memo.stoppedAt) return true;
     if (!memo.heldReply) return false;
     if (reply.id === memo.heldReply) return true;
-    const held = store.message(memo.heldReply);
+    const held = itemOf(memo.heldReply);
     return !!held && reply.created_at < held.created_at;
   };
 
@@ -1281,13 +1290,15 @@ export function createInboxLaunch(options: {
   const respawnUntrustedOf = (memo: Memo): boolean => memo.respawn?.untrusted === true && respawnFailedOf(memo) !== null;
 
   type Pending = (session: string) => InboxMessage[];
-  const pendingEach: Pending = (session) => store.pendingReplies(session, { tags: true });
+  const itemOf = (id: string): InboxMessage | null => store.message(id) ?? options.far?.item(id) ?? null;
+  const pendingEach: Pending = (session) => [...store.pendingReplies(session, { tags: true }), ...(options.far?.waiting(new Set([session])).get(session) ?? [])];
   const pendingOnePass = (): Pending => {
     let found: { sessions: ReadonlySet<string>; bySession: Map<string, InboxMessage[]> } | null = null;
     return (session) => {
       if (!found) {
         const sessions = rootSessions();
         found = { sessions, bySession: store.pendingRepliesFor(sessions, { tags: true }) };
+        for (const [one, items] of options.far?.waiting(sessions) ?? []) found.bySession.set(one, [...(found.bySession.get(one) ?? []), ...items]);
       }
       return found.sessions.has(session) ? (found.bySession.get(session) ?? []) : pendingEach(session);
     };
@@ -1308,9 +1319,12 @@ export function createInboxLaunch(options: {
    * What waits for `session` from the person, oldest first: never the note that its questions moved (resolve_message's
    * `moved_to`), nor Ship's stop or closed line (`ship_note` `stop`). Those go to a session that comes on its own; they
    * never start or respawn one. Ship's watch notes do: the agent's job is not done until the PR is merged. Nor the
-   * notice to an agent a coordinator's chat was taken from, nor a reply that may have gone: no start sends it again.
+   * notice to an agent a thread or a coordinator's chat was taken from, nor a reply that may have gone: no start sends it again.
    */
-  const personPending = (session: string): InboxMessage[] => pendingOf(session).filter((m) => !m.moved_note && !store.unsure(m.id, session) && m.ship_note?.kind !== "stop" && !(m.coordinator_note?.kind === "switch" && m.to?.session !== session));
+  const personPending = (session: string): InboxMessage[] => pendingOf(session).filter((m) => !m.moved_note && !m.tags?.some((t) => t.session === session && t.handed_away) && !store.unsure(m.id, session) && m.ship_note?.kind !== "stop" && !(m.coordinator_note?.kind === "switch" && m.to?.session !== session));
+
+  /** Those that start an agent whose process ended. Words from a linked computer older than a day do not: they go in with its next start. */
+  const startsFor = (session: string): InboxMessage[] => personPending(session).filter((m) => store.message(m.id) || now() - Date.parse(m.created_at) < FAR_STARTS_MS);
 
   /**
    * A turn waits for the session: the root or a reply is not taken yet, or it
@@ -1319,7 +1333,7 @@ export function createInboxLaunch(options: {
    */
   const turnWaitingOf = (root: InboxMessage, memo: Memo): boolean => {
     if (!root.delivery) return true;
-    if (root.to && personPending(root.to.session).length > 0) return true;
+    if (root.to && startsFor(root.to.session).length > 0) return true;
     // A resumed session (the saved line's Resume) that took the answer: it was delivered, never "Starting" until a busy poll.
     if (memo.busySeen || root.launch?.adopted_session) return false;
     // The note that the session's questions moved is not the person's: the latest is the message before it.
@@ -2271,7 +2285,7 @@ ${result.text}`);
       log(`Inbox launch ${root.launch!.id}: not moved to ${to}, which thread ${taken.thread_id} already has`);
       return;
     }
-    const waiting = personPending(now.to.session).filter((m) => m.thread_id === root.thread_id && m.id !== root.id);
+    const waiting = personPending(now.to.session).filter((m) => m.thread_id === root.thread_id && m.id !== root.id && store.message(m.id));
     const at = { host: now.to.host, session: to };
     store.settleLaunch(root.id, { to: at, session_ref: to });
     for (const message of waiting) {
@@ -2363,7 +2377,7 @@ ${result.text}`);
           const now = store.message(root.id);
           if (now?.launch?.full_permissions && now.to && now.launch.session_ref && !now.launch.deleted_at) store.settleLaunch(root.id, { to: now.to, session_ref: now.launch.session_ref, not_full: true });
         }
-        if (!result.failure) return void (launch.boat && options.lookAgain?.((store.message(root.id) ?? root).to!.session));
+        if (!result.failure) return void options.lookAgain?.((store.message(root.id) ?? root).to!.session);
         attempt.failed = result.failure.text;
         // Its host reads live while its machine wakes: that was no connection.
         if (launch.boat) attempt.connected = false;
@@ -2526,7 +2540,7 @@ ${result.text}`);
       const ended = launch.clone.ended_at ?? null;
       // A clone the person cancelled is cloned again by their own reply or Clone again, never by their assistant's note.
       const cancelled = launch.clone.state === "cancelled";
-      const newest = personPending(root.to.session)
+      const newest = startsFor(root.to.session)
         .filter((reply) => reply.id !== root.id && ended !== null && reply.created_at > ended && !(cancelled && isInboxAssistantRelay(reply)))
         .at(-1);
       if (newest && memo.cloneFor !== newest.id) {
@@ -2563,7 +2577,7 @@ ${result.text}`);
     // The person's reply starts it again: from this computer or over the tailnet. Their assistant's note (inbox-assistant-relay.ts)
     // does too, unless the person stopped the session: then it waits for their own reply or Resume.
     const stoppedByPerson = memo.stoppedAt !== null && !memo.stoppedByCoordinator;
-    const newest = personPending(root.to.session)
+    const newest = startsFor(root.to.session)
       .filter((reply) => !(stoppedByPerson && isInboxAssistantRelay(reply)))
       .at(-1);
     if (!newest && launch.boat) startRetries.clear(launch.id);
@@ -4129,7 +4143,7 @@ ${result.text}`);
       if (!root) return "queue";
       const launch = root.launch!;
       if (launch.deleted_at || stopping.has(launch.id) || deleting.has(launch.id)) return "hold";
-      if (launch.limit_pause?.phase === "waiting" && (!item || !supersedesWait(root, store.message(item) ?? undefined))) return "hold";
+      if (launch.limit_pause?.phase === "waiting" && (!item || !supersedesWait(root, itemOf(item) ?? undefined))) return "hold";
       if (launch.limit_pause?.phase === "sending" && !launch.limit_pause.items.some(m => m.id === item)) return "hold";
       if (folderWaits.has(launch.id) || (!liveOf(host, root, memoOf(launch)) && !respawning.has(launch.id))) return "hold";
       const controller = new AbortController();
@@ -4404,6 +4418,14 @@ ${result.text}`);
     busyOf(session: string): boolean | null {
       const root = roots().filter((m) => !m.launch!.deleted_at && inboxLaunchedSession(m) === session).at(-1);
       return (root && hostOf(root.launch!)?.live(session, root.launch!)?.busy) ?? null;
+    },
+    /** Whether a session the Inbox started is not running and its last start failed: what waits for it goes in once one works. */
+    startFailed(session: string): boolean {
+      const root = roots().filter((m) => !m.launch!.deleted_at && inboxLaunchedSession(m) === session).at(-1);
+      const host = root ? hostOf(root.launch!) : null;
+      if (!root || !host) return false;
+      const memo = memoOf(root.launch!);
+      return !liveOf(host, root, memo) && respawnFailedOf(memo) !== null;
     },
     /** Whether the Inbox's own process runs this session (not Rex, T3 Code or Orca). */
     inBackground(session: string): boolean {
