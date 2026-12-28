@@ -30,7 +30,7 @@ describe("an environment that starts sessions", () => {
     const e = await checkout(claude, options);
     const projectId = (await e.w.thread(e.w.local.thread_id)).project.id;
     const write = (body: string, key: string, launch: Record<string, unknown> = {}) =>
-      e.w.call("/api/inbox/messages", { body, to: { launch: { agent: "claude-code", project_id: projectId, start_in: "claude-cloud", ...launch } }, thread_name: "Flaky login test", idempotency_key: key });
+      e.w.call("/api/inbox/messages", { body, to: { launch: { agent: "claude-code", project_id: projectId, start_in: "claude-cloud", ...launch } }, thread_name: key === "n1" ? "Flaky login test" : `Flaky ${key}`, idempotency_key: key });
     const wake = async (threadId: string) => (await e.w.thread(threadId)).messages[0]!.cloud_wake;
     return { ...e, write, wake };
   }
@@ -77,7 +77,9 @@ describe("an environment that starts sessions", () => {
     e.claude.answers.push({ kind: "exited", code: 1, stdout: "Error: no route to host\r\n" }, { kind: "timeout" });
     const waiting = (await e.write("Fix it.", "n1")).json.thread_id as string;
     await until(async () => (await e.wake(waiting))?.state === "retrying");
-    expect((await e.w.call(`/api/inbox/messages/${waiting}/take-back`, {})).status).toBe(200);
+    const back = await e.w.call(`/api/inbox/messages/${waiting}/take-back`, {});
+    expect([back.status, back.json.error]).toEqual([200, undefined]);
+    expect(back.json.compose).toMatchObject({ body: "Fix it.", to: null, start_in: "claude-cloud", pairing: e.parent.session });
     expect((await e.w.call(`/api/inbox/messages/${waiting}/cloud-retry`, {})).status).toBe(409);
     const gone = (await e.write("Fix that.", "n2")).json.thread_id as string;
     await until(async () => (await e.wake(gone))?.state === "uncertain");
@@ -100,10 +102,16 @@ describe("an environment that starts sessions", () => {
     const e = await starting();
     e.claude.answers.push(STARTED);
     const projectId = (await e.w.thread(e.w.local.thread_id)).project.id;
-    const made = await e.w.call("/api/inbox/later", { kind: "new", send_at: new Date(Date.now() + 1_500).toISOString(), request: { to: { launch: { agent: "claude-code", project_id: projectId, start_in: "claude-cloud" } }, body: "Fix it tonight." } });
+    // The person's own press, as the window sends it.
+    const settings = (await e.w.call("/api/inbox/settings")).json;
+    const press = async (path: string, body: Record<string, unknown>) => {
+      const answer = await fetch(`${e.w.base}${path}`, { method: "POST", headers: { "Content-Type": "application/json", Origin: e.w.base }, body: JSON.stringify({ serverSession: settings.serverSession, ...body }) });
+      return { status: answer.status, json: (await answer.json()) as Record<string, any> };
+    };
+    const made = await press("/api/inbox/later", { kind: "new", send_at: new Date(Date.now() + 1_500).toISOString(), request: { to: { launch: { agent: "claude-code", project_id: projectId, start_in: "claude-cloud" } }, body: "Fix it tonight." } });
     expect([made.status, made.json.error]).toEqual([200, undefined]);
     expect(e.claude.runs).toHaveLength(0);
-    if (made.json.later.needs_ok) await e.w.call(`/api/inbox/later/${made.json.later.id}`, { op: "ok" });
+    expect(made.json.later.needs_ok).toBeUndefined();
     await until(() => e.claude.runs.length === 1, 10_000);
     expect(e.claude.runs[0]!.args[1]).toContain("Fix it tonight.");
   }, 20_000);

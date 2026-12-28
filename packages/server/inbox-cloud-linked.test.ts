@@ -3,12 +3,11 @@
  * `claude` is a stub: no session starts. What regresses if one fails: a pairing (it opens B's Inbox) minted for a phone
  * or an agent, or left in a file; a start from A's window that never runs on B, or whose Try again does nothing.
  */
-import { afterEach, expect, test } from "bun:test";
-import { mkdirSync, mkdtempSync, realpathSync, rmSync } from "node:fs";
+import { afterEach, beforeEach, expect, test } from "bun:test";
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { TailscaleRunner } from "@plannotator/shared/tailscale";
-import { filesUnder } from "../../tests/helpers/inbox-agent-door-world";
 import { stubClaude } from "../../tests/helpers/inbox-cloud-environment-world";
 import { waitFor } from "../../tests/helpers/inbox-world";
 import { realProcessTimeout } from "../../tests/helpers/real-process-timeout";
@@ -19,8 +18,14 @@ realProcessTimeout();
 
 type Json = Record<string, any>;
 const cleanup: (() => void)[] = [];
+const relayWas = process.env.PLANNOTATOR_RELAY_URL;
+beforeEach(() => {
+  process.env.PLANNOTATOR_RELAY_URL = "http://127.0.0.1:9";
+});
 afterEach(() => {
   for (const undo of cleanup.splice(0).reverse()) undo();
+  if (relayWas === undefined) delete process.env.PLANNOTATOR_RELAY_URL;
+  else process.env.PLANNOTATOR_RELAY_URL = relayWas;
 });
 const noTailscale: TailscaleRunner = () => ({ status: 1, stdout: "", stderr: "tailscale: not here" });
 const scratch = () => {
@@ -29,7 +34,7 @@ const scratch = () => {
   return dir;
 };
 const inbox = async (dataDir: string, claude = stubClaude()) => {
-  const server = await startInboxServer({ dataDir, binaryPath: null, phones: false, tailscale: noTailscale, cloudWake: { gapMs: 50, retryMs: 60_000, log: () => {}, sessionWakers: { "claude-code": claude.waker } } });
+  const server = await startInboxServer({ dataDir, binaryPath: null, phones: true, tailscale: noTailscale, cloudWake: { gapMs: 50, retryMs: 60_000, log: () => {}, sessionWakers: { "claude-code": claude.waker } } });
   cleanup.push(() => server.stop());
   return server;
 };
@@ -37,7 +42,7 @@ const url = (server: InboxServer, path: string) => `http://127.0.0.1:${server.po
 const get = async (server: InboxServer, path: string) => (await (await fetch(url(server, path))).json()) as Json;
 const bare = (server: InboxServer, path: string, body: Json) => fetch(url(server, path), { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) });
 const press = (server: InboxServer, path: string, body: Json) =>
-  fetch(url(server, path), { method: "POST", headers: { "Content-Type": "application/json", Origin: url(server, "") }, body: JSON.stringify({ serverSession: server.serverSession, ...body }) });
+  fetch(url(server, path), { method: "POST", headers: { "Content-Type": "application/json", Origin: url(server, "") }, body: JSON.stringify({ serverSession: server.serverSession, idempotency_key: crypto.randomUUID(), ...body }) });
 
 test("the door gives the pairing to a linked computer alone, and nothing queues it", () => {
   expect(doorRouteOf("POST", "cloud-agents", false)).toBeNull();
@@ -69,8 +74,10 @@ test("from A's window: set up on B, start there in B's project, see it fail, Try
   const made = (await paired.json()) as Json;
   expect(Object.keys(made).sort()).toEqual(["agent", "pairing", "setup"]);
   expect(((await get(b, "/api/inbox/cloud-agents")).agents as Json[]).map((agent) => agent.session)).toEqual([made.agent.session]);
-  const written = [...filesUnder(dataA), ...filesUnder(dataB)].filter((file) => file.text.includes(made.pairing)).map((file) => file.path);
-  expect(written).toEqual([]);
+  expect(made.pairing).toStartWith("plannotator-pairing-");
+  // Read while both run: a file written over meanwhile is gone.
+  const files = [dataA, dataB].flatMap((dir) => readdirSync(dir, { recursive: true, withFileTypes: true }).filter((entry) => entry.isFile()).map((entry) => join(entry.parentPath, entry.name)));
+  expect(files.filter((path) => existsSync(path) && readFileSync(path, "latin1").includes(made.pairing))).toEqual([]);
 
   const root = scratch();
   mkdirSync(join(root, ".git"));
