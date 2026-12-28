@@ -12,9 +12,9 @@
 .ib-cp-beside:has(> .ib-cp-thread) > .ib-cp-to { border-bottom-color: transparent; }
 .ib-cp-beside > .ib-cp-thread { min-height: 0; padding-top: 0; padding-bottom: 10px; }
 .pn-inbox .ib-cp-beside .ib-cp-field :is(.ib-rtext, .ib-rmirror) { min-height: 96px; max-height: min(320px, 38vh); }
-/* The box is at the pane's bottom: its lists open over it, into the room above (the header, the box at rest and its
-   margin take about 440 px of the window). Send's own menu opens over Send. */
-.ib-cp-beside > .ib-cp-picker { top: auto; bottom: calc(100% + 6px); left: 0; width: min(560px, 100%); max-height: max(200px, min(480px, 100vh - 440px)); }
+/* The box is at the pane's bottom: its lists open over it, into the room above as it is now (`--ib-dtroom`, measured by
+   ComposeShell.tsx) and, when a long message leaves next to none, over the header. Send's own menu opens over Send. */
+.ib-cp-beside > .ib-cp-picker { top: auto; bottom: calc(100% + 6px); left: 0; width: min(560px, 100%); max-height: min(480px, max(var(--ib-dtroom, 300px) - 10px, 130px)); }
 .ib-cp-beside > .ib-cp-picker.ib-cp-lch { left: auto; right: 0; }
 .ib-cp-beside > .ib-cp-picker.ib-cp-sin:not([data-phone]) { top: auto; bottom: 64px; left: auto; right: 12px; }
 .ib-cp-beside .ib-state.ib-cp-trustask { left: auto; right: 12px; width: min(440px, 100% - 24px); }

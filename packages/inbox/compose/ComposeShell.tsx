@@ -9,7 +9,7 @@
  * (threadDrag.ts `registerThreadDropTarget`, at `THREAD_DROP_LAYER.reply`); the box below is where the same call goes
  * once a New message draft can hold picked threads. Until then a dragged thread has nowhere to be kept here.
  */
-import type { ComponentProps, RefObject } from 'react';
+import { useLayoutEffect, useRef, type ComponentProps, type RefObject } from 'react';
 import { createPortal } from 'react-dom';
 import { Icon } from '../icons';
 import type { ComposeBeside } from './draftThreads';
@@ -24,6 +24,18 @@ type ShellProps = Omit<ComponentProps<'dialog'>, 'ref'> & {
 };
 
 export function ComposeShell({ beside, name, onLeave, ref, ...dialog }: ShellProps) {
+  const room = useRef<HTMLDivElement>(null);
+  const seat = beside?.seat;
+  // The box grows with the words, so the room its lists open into shrinks: they end where the room does (draftThread.css).
+  useLayoutEffect(() => {
+    const above = room.current;
+    if (!seat || !above || typeof ResizeObserver === 'undefined') return;
+    const measure = () => seat.style.setProperty('--ib-dtroom', `${Math.floor(above.getBoundingClientRect().height)}px`);
+    measure();
+    const observer = new ResizeObserver(measure);
+    observer.observe(above);
+    return () => observer.disconnect();
+  }, [seat]);
   if (!beside) return <dialog ref={ref} {...dialog} />;
   const { children, onCancel: _cancel, onClick: _backdrop, role: _role, 'aria-modal': _modal, className: _class, ...box } = dialog;
   return createPortal(
@@ -39,7 +51,7 @@ export function ComposeShell({ beside, name, onLeave, ref, ...dialog }: ShellPro
           <Icon name="x" />
         </button>
       </div>
-      <div className="ib-dtroom" />
+      <div ref={room} className="ib-dtroom" />
       {/* The form reads its host as an element only (its size, its fields), never as a dialog, beside the list. */}
       <div {...(box as ComponentProps<'div'>)} ref={ref as RefObject<HTMLDivElement | null>} className="ib-cp ib-cp-beside" role="group">
         {children}
