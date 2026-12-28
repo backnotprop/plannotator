@@ -147,7 +147,7 @@ test.skipIf(!hasDom)("a row's panel leads with the agent that wrote last, whatev
   };
   expect(said({ host: 'claude-code', session: 'ses_b' })).toEqual([true, 'Docs pass', 'Fix login redirect', 'Codex run', 'harbor']);
   // No name of its own: its tool, never the project a second time.
-  listed(agent('ses_a', { label: undefined, title: null }), agent('ses_b', { label: 'Docs pass' }), agent('ses_c', { host: 'codex', label: 'Codex run' }));
+  listed(agent('ses_a', { label: undefined }), agent('ses_b', { label: 'Docs pass' }), agent('ses_c', { host: 'codex', label: 'Codex run' }));
   expect(said({ host: 'claude-code', session: 'ses_a' })).toEqual([true, 'Claude Code', 'Docs pass', 'Codex run', 'harbor']);
   listed(agent('ses_a'), agent('ses_b', { label: 'Docs pass' }), agent('ses_c', { host: 'codex', label: 'Codex run' }));
   // An older Inbox says only the host: the one Codex is known, one of two Claude Codes is not.
