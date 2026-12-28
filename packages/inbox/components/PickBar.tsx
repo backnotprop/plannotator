@@ -22,7 +22,7 @@ import { useToastAbove } from '../toastAbove';
 import { BulkTagList, useBulkTagsShown } from './BulkTags';
 import { TagIcon } from './InitiativePeek';
 import { Tip } from './Tip';
-import { MentionMenuItem } from './MentionMenuItem';
+import { MentionMenuItem, MentionNewMenuItem } from './MentionMenuItem';
 import { isPhone } from '../phone';
 import { hideKeysWords } from '../pulls/hiddenPulls';
 
@@ -158,6 +158,7 @@ export function BulkItems({ act, onTags, skip }: { act: PickActions; onTags: () 
     <>
       {/* Mention 3 in reply (approval "inbox-drag-threads"): the picked rows, in the reply on screen. */}
       <MentionMenuItem rows={act.rows} phone={isPhone()} />
+      <MentionNewMenuItem rows={act.rows} />
       {act.group && act.rows.length > 0 && (
         <>
           <Menu.Item className="ib-pmi" label="Tell agents…" data-bulk-action="tell" onClick={() => act.group!('tell')}>
