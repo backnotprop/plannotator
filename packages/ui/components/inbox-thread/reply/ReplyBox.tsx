@@ -48,6 +48,7 @@ export function ReplyBox<Scope extends ReplyMentionsScope = ReplyMentionsScope>(
   draftStamp,
   draftAboveRef,
   draftNotSaved,
+  draftFailed = false,
   dropOver,
   dropHandlers,
   onPaste,
@@ -214,6 +215,7 @@ export function ReplyBox<Scope extends ReplyMentionsScope = ReplyMentionsScope>(
         data-variant={variant?.kind}
         hidden={away}
         data-drop-over={dropOver ? '' : undefined}
+        data-draft-failed={draftFailed ? '' : undefined}
         {...dropHandlers}
         // A press beside the text (the row of chips under it) puts the caret in the reply.
         onMouseDown={(event) => focusReplyFromBox(event, textRef.current)}
@@ -228,7 +230,7 @@ export function ReplyBox<Scope extends ReplyMentionsScope = ReplyMentionsScope>(
         {/* The words, files, answers and actions scroll in one region capped near half the window (decision D1), so
             the row with Send under it is always in view however much the reply holds. */}
         {!chat && editor}
-        {/* A draft that did not save says so by the bin on a computer (a phone: in the Draft line above the box; a chat: over its row). */}
+        {/* Words too long for a draft say so by the bin on a computer (a phone: in the Draft line above the box; a chat: over its row). */}
         {chat && notSaved}
         {/* A phone: what goes with the reply, on one quiet line over the row (who gets it is in the row). */}
         {phone && !chat && Summary && (

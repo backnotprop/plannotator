@@ -329,13 +329,13 @@ test.skipIf(!hasDom)('one line for the pane: the first frame on another thread s
   expect(line(el)).toBe(null);
 });
 
-test.skipIf(!hasDom)('a computer: "Not saved" by the bin while a save did not land, never beside a conflict', async () => {
+test.skipIf(!hasDom)('a computer: a save that did not land while a save did not land, never beside a conflict', async () => {
   const el = await open();
   typeOn(el, 'Older words.');
   await until(() => drafts.get(ONE)?.body === 'Older words.', 'the first save');
   savesFail = true;
   typeOn(el, ' Newer words.');
-  await until(() => el.querySelector('[data-reply-note] [data-draft-failed]') !== null, '"Not saved" by the bin');
+  await until(() => el.querySelector('[data-draft-failed]') !== null, 'a save that did not land');
   // Another device saves while this one cannot: back on the thread, the conflict shows, and only it.
   act(() => draw(TWO));
   await settle();
@@ -344,15 +344,15 @@ test.skipIf(!hasDom)('a computer: "Not saved" by the bin while a save did not la
   act(() => draw(ONE));
   await until(() => el.querySelector('[data-draft-conflict]') !== null, 'the conflict');
   await settle(4);
-  expect(el.querySelector('[data-reply-note]') === null).toBe(true);
+  expect(el.querySelector('[data-draft-failed]') === null).toBe(true);
   expect(field(el)?.value ?? '').toBe('Older words. Newer words.');
 });
 
-test.skipIf(!hasDom)('a computer: a save that did not land, then every word deleted: the empty box says nothing; words again, it says "Not saved"', async () => {
+test.skipIf(!hasDom)('a computer: a save that did not land, then every word deleted: the empty box is not marked; words again, it is', async () => {
   const el = await open();
   savesFail = true;
   typeOn(el, 'Words that never land.');
-  await until(() => el.querySelector('[data-reply-note] [data-draft-failed]') !== null, '"Not saved" by the bin');
+  await until(() => el.querySelector('[data-draft-failed]') !== null, 'a save that did not land');
   const text = field(el)!;
   const setter = Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value')!.set!;
   act(() => {
@@ -360,11 +360,11 @@ test.skipIf(!hasDom)('a computer: a save that did not land, then every word dele
     text.dispatchEvent(new Event('input', { bubbles: true }));
   });
   await settle(30);
-  expect(el.querySelector('[data-reply-note]') === null).toBe(true);
+  expect(el.querySelector('[data-draft-failed]') === null).toBe(true);
   typeOn(el, 'Back again.');
-  await until(() => el.querySelector('[data-reply-note] [data-draft-failed]') !== null, '"Not saved" again');
+  await until(() => el.querySelector('[data-draft-failed]') !== null, 'marked again');
   savesFail = false;
   typeOn(el, ' Saved now.');
   await until(() => drafts.get(ONE)?.body === 'Back again. Saved now.', 'the save once the Inbox answers');
-  await until(() => el.querySelector('[data-reply-note]') === null, '"Not saved" gone');
+  await until(() => el.querySelector('[data-draft-failed]') === null, 'the mark gone');
 });
