@@ -88,6 +88,8 @@ test('threads read in New are gone from Not seen, the open one too; one opened i
 
 test('what waits behind the bar comes in with any view', async ({ browser }) => {
   const page = await open(browser);
+  // The page takes the list in whole once, as it first learns which computers are linked.
+  await page.waitForTimeout(2_000);
   const turns: [string, () => Promise<void>][] = [
     ['Not seen', () => view(page, 'notSeen')],
     ['Not seen again', () => view(page, 'notSeen')],
