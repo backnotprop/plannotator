@@ -12,6 +12,7 @@ import { expectFocusOn } from '../../tests/helpers/focus';
 import { InboxToast, splitFirst, toastShape, toastSpeech, type InboxToastModel } from './components/Toast';
 import { floorOver, toastFloor } from './toastFloor';
 import { setKeyHints } from './shortcuts/prefs';
+import { toastWindow } from './toastWindow.fixtures';
 
 const hasDom = typeof document !== 'undefined';
 
@@ -320,6 +321,24 @@ describe.skipIf(!hasDom)('what the toast stands clear of', () => {
     off();
     view.remove();
   });
+});
+
+test.skipIf(!hasDom)('the toasts under the top one are drawn, two in sight, and only the top one can be read, focused or pressed', () => {
+  const { toasts, stop } = toastWindow();
+  try {
+    const undone: string[] = [];
+    act(() => {
+      for (const name of ['a', 'b', 'c', 'd', 'e']) toasts.show({ icon: 'archive', lead: 'Archived', name, onUndo: () => void undone.push(name) });
+    });
+    const cards = () => [...document.querySelectorAll<HTMLElement>('.ib-tell:not([data-leaving])')].map((card) => ({ name: card.querySelector('[data-toast-name]')!.textContent, sight: card.dataset.behind !== '3', reach: !card.inert && !card.hasAttribute('aria-hidden') && card.hasAttribute('data-inbox-toast') }));
+    const under = ['a', 'b'].map((name) => ({ name, sight: false, reach: false }));
+    expect(cards()).toEqual([...under, ...['c', 'd'].map((name) => ({ name, sight: true, reach: false })), { name: 'e', sight: true, reach: true }]);
+    act(() => document.querySelector<HTMLElement>('[data-inbox-toast] [data-toast-undo]')!.click());
+    expect(undone).toEqual(['e']);
+    expect(cards()).toEqual([under[0]!, ...['b', 'c'].map((name) => ({ name, sight: true, reach: false })), { name: 'd', sight: true, reach: true }]);
+  } finally {
+    stop();
+  }
 });
 
 test('splitFirst: what happened, then the rest; a dot in a file name or inside a quoted name ends nothing', () => {
