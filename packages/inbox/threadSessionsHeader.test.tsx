@@ -247,20 +247,18 @@ test.skipIf(!hasDom)('with no filter to hand, the names are words', async () => 
 /** Each message line's author as drawn (the folded lines and the open head). */
 const authors = (el: HTMLElement) => [...el.querySelectorAll('.ib-fl-nm')].map((n) => n.textContent);
 
-test.skipIf(!hasDom)("several sessions: each message leads with its session's name, its agent in the tooltip and what a screen reader hears", async () => {
+test.skipIf(!hasDom)("several sessions: each message leads with its session's name, its tool after it, in the tooltip and what a screen reader hears too", async () => {
   const el = await render(threadOf(author('ses_a'), author('ses_b'), author('ses_c')));
   // The folded lines, then the open head.
-  expect(authors(el)).toEqual(['Billing refactor', 'Retry worker', 'Ledger export']);
+  expect(authors(el)).toEqual(['Billing refactor', 'Retry worker', 'Ledger export'].map((name) => `${name} · Claude Code`));
   // A screen reader hears the agent after the name (the lines' and the open head's buttons say it).
   const said = [...el.querySelectorAll('[aria-label]')].map((n) => n.getAttribute('aria-label')!);
   for (const who of ['Billing refactor', 'Retry worker', 'Ledger export']) expect(said.some((l) => l.startsWith(`${who}, Claude Code, `))).toBe(true);
-  expect(el.querySelector('[data-session-label]')).toBeNull();
 });
 
-test.skipIf(!hasDom)('one session: its messages read its agent and its label', async () => {
+test.skipIf(!hasDom)('one session: its messages read its name and its tool', async () => {
   const el = await render(threadOf(author('ses_a'), author('ses_a')));
-  expect(el.querySelector('[data-session-name]')).toBeNull();
-  expect(authors(el).every((a) => a?.startsWith('Claude Code'))).toBe(true);
+  expect(authors(el).every((a) => a?.startsWith('Billing refactor · Claude Code'))).toBe(true);
 });
 
 test.skipIf(!hasDom)('a session added to a thread of several: one quiet line, "You added <its name> · <time>", no icon, no mark', async () => {
@@ -280,8 +278,7 @@ test.skipIf(!hasDom)("an unnamed session is its agent everywhere in the thread: 
   thread.messages[1] = { ...thread.messages[1]!, body: 'Pi, look at this.', tags: [{ host: 'pi', session: 'ses_pi', label: 'Pi', wakes: true, joined: true }] };
   const el = await render(thread, agents);
   expect(el.querySelector('[data-thread-move="added"]')!.textContent).toMatch(/^You added Pi · \S/);
-  expect(authors(el)).toEqual(['Billing refactor', 'You', 'Pi', 'Billing refactor']);
-  expect(el.querySelector('[data-message-article] [data-session-name]')!.textContent).toBe('Billing refactor');
+  expect(authors(el)).toEqual(['Billing refactor · Claude Code', 'You', 'Pi', 'Billing refactor · Claude Code']);
   act(() => toggle(el).focus());
   expect(opened(el)).toEqual(['Billing refactor · waiting on you', 'Pi · working']);
 });
