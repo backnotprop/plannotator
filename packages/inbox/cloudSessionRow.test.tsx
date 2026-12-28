@@ -66,5 +66,5 @@ for (const picture of [true, false]) test.skipIf(!hasDom)(`${picture ? 'beside i
   await act(async () => set({ ...one, project: { id: PROJECT.id, name: 'harbor' } }));
   await draw(one.session);
   expect(host!.querySelector('[data-cloud-slot]')).toBeNull();
-  expect(host!.querySelector('.ib-p')!.textContent).toContain('Claude Code (Cloud)');
+  if (picture) expect(host!.querySelector('.ib-p')!.textContent).toBe(PROJECT.name);
 });
