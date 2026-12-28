@@ -1,7 +1,7 @@
 /**
  * One of Claude Code's "You should know" notes, in the conversation where it came (issue #6574; core
- * inbox-side-notes.ts): a quiet line with the headline, and Learn more opens the explanation under it with a Reply
- * that quotes the note. It is no message: no author row, no fold, nothing waits on it.
+ * inbox-side-notes.ts): a small box with the headline, and Learn more opens the explanation in it with a Reply that
+ * quotes the note. It is no message: no author row, no fold, nothing waits on it.
  */
 import { useId, useState } from 'react';
 import type { InboxSideNote } from '@plannotator/core/inbox-folding';
