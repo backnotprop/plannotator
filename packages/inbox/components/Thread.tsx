@@ -5092,7 +5092,7 @@ export function ThreadPane({ coordinatorChat = false, showSubagents, fileHost, f
                 {message === last && sendHeld.tag.view(tagSendNow?.id === last.id ? tagSendNow.error : null, (text) => <p className="ib-error" role="alert" data-send-now-error="">{text}</p>)}
                 {startWithdrawn(message) ? <WithdrawnLine name={toName(message, message.to!)} /> : earlier !== null && <DeliveredLine text={earlier} />}
                 {message !== last && message.no_turn?.map((session) => { const tag = message.tags?.find((t) => t.session === session); return <LostReply key={session} id={message.id} session={tag ? session : null} name={tag ? tagName(tag, null, null) : message.to ? toName(message, message.to) : recipientName(askedBy(message))} time={whenTime} changed={onChanged} />; })}
-                {message === last && cloudLast && <CloudWakeLine wake={cloudLast.cloud_wake} fallbackName={addresseeName(lastTo?.host ?? 'cloud')} time={whenTime} />}
+                {message === last && cloudLast && <CloudWakeLine id={last.id} wake={cloudLast.cloud_wake} fallbackName={addresseeName(lastTo?.host ?? 'cloud')} time={whenTime} takeBack={takeBackLast ? { busy: takingBack, press: takeBackLast } : null} move={{ to: lastTo ?? null, project: thread.project.name, live: pendingLive, onReload: loadPendingLive }} onChanged={onChanged} />}
                 {message === last && !shownRun && t3Wait && !delivered?.wait && tagLines.length === 0 && (
                   <T3WaitLine reason={t3Wait}>{takeBackLast && <TakeBackButton busy={takingBack} onPress={takeBackLast} />}</T3WaitLine>
                 )}

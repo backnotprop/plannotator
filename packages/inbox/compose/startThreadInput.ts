@@ -1,4 +1,5 @@
-import type { InboxCardGive, InboxDraft, InboxLaunchAgent, InboxLaunchTrust, InboxReviewChanges, InboxStartIn, InboxStartPlace } from '@plannotator/core/inbox-types';
+import type { InboxCardGive, InboxDraft, InboxLaunchAgent, InboxLaunchTrust, InboxReviewChanges, InboxStartPlace } from '@plannotator/core/inbox-types';
+import type { ComposeStartIn } from './claudeCloud';
 import type { CoordinatorLinkedProject } from '../../shared/inbox/coordinator-types';
 
 /** What compose sends: a new thread to one live session. */
@@ -10,7 +11,7 @@ export interface StartThreadInput {
     linked?: readonly CoordinatorLinkedProject[];
   };
   /** A live session, or (launch on) a new session of `agent` started in the project, a new scratch folder, or a folder under home (`~/…`); `trust`: Trust and start, on this reading. */
-  to: { host: string; session: string } | { launch: ({ agent: InboxLaunchAgent; project_id: string } | { agent: InboxLaunchAgent; scratch: true } | { agent: InboxLaunchAgent; folder: string; create?: true; clone?: { url: string; branch?: string } }) & { trust?: InboxLaunchTrust; model?: string; effort?: string; start_in?: InboxStartIn; place?: InboxStartPlace; also?: ({ project_id: string } | { folder: string })[] } };
+  to: { host: string; session: string } | { launch: ({ agent: InboxLaunchAgent; project_id: string } | { agent: InboxLaunchAgent; scratch: true } | { agent: InboxLaunchAgent; folder: string; create?: true; clone?: { url: string; branch?: string } }) & { trust?: InboxLaunchTrust; model?: string; effort?: string; start_in?: ComposeStartIn; pairing?: string; place?: InboxStartPlace; also?: ({ project_id: string } | { folder: string })[] } };
   body: string;
   idempotency_key: string;
   /** The message gives this Board card to the agent: both happen, or neither. */

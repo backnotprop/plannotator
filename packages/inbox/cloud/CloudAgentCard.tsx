@@ -5,7 +5,6 @@ import { HostMark, Icon } from '../icons';
 import { errorText, type Fresh } from './cloudShared';
 import { CloudSetup } from './CloudSetup';
 import { CloudStatus } from './CloudStatus';
-import { CloudLaunchRow } from './CloudLaunch';
 import { CloudLine, CloudNewKey, CloudWakeRow } from './CloudWake';
 
 export function CloudAgentCard({
@@ -54,7 +53,6 @@ export function CloudAgentCard({
           <span className="ib-l">{agent.name}</span>
           <span className="ib-desc">
             {named ? null : INBOX_CLOUD_PRESET_NAMES[agent.preset]}
-            {agent.sessions !== undefined ? <>{named ? null : ' · '}{agent.sessions === 0 ? 'no session has called yet' : agent.sessions === 1 ? '1 session has called' : `${agent.sessions} sessions have called`}</> : null}
             {agent.project ? <> · new threads go in {agent.project.name}</> : null}
           </span>
           {!fresh && <CloudStatus agent={agent} />}
@@ -71,7 +69,6 @@ export function CloudAgentCard({
         <div className="ib-cl-more">
           {agent.key_rejected_at && inboxCloudPresetTakesWebhook(agent.preset) && <CloudNewKey agent={agent} onModel={onModel} />}
           <CloudWakeRow agent={agent} onModel={onModel} />
-          <CloudLaunchRow agent={agent} onModel={onModel} />
           <CloudLine k="Pairing" v="A new one stops the old one working." data={{ 'data-cloud-pairing-row': '' }}>
             <button type="button" className="ib-btn" disabled={busy !== null} onClick={newPairing} data-cloud-new-pairing="">
               {busy === 'pairing' ? 'Making…' : 'New pairing'}

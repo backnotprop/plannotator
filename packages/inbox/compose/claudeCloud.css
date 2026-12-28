@@ -1,0 +1,23 @@
+/* Claude cloud's setup sheet (ClaudeCloudSetup.tsx) and its rows in "Starts in" (StartsIn.tsx). */
+.ib-ccs-own { display: contents; }
+.pn-inbox dialog.ib-dlg.ib-ccs, dialog.ib-dlg.ib-ccs { width: min(560px, calc(100vw - 32px)); overflow-y: auto; }
+.ib-ccs p { margin: 0; }
+.ib-ccs .ib-ccs-lead { margin-top: 5px; color: var(--muted-foreground); line-height: 1.5; }
+.ib-ccs-steps { display: flex; flex-direction: column; gap: 16px; margin: 18px 0 0; padding: 0; list-style: none; counter-reset: ccs; }
+.ib-ccs-steps > li { position: relative; min-width: 0; padding-left: 28px; line-height: 1.5; counter-increment: ccs; }
+.ib-ccs-steps > li::before { content: counter(ccs); position: absolute; left: 0; top: 1px; width: 18px; color: var(--muted-foreground); font-size: var(--ib-fs-13, 13px); font-variant-numeric: tabular-nums; }
+.ib-ccs-steps > li:first-child::before { top: 6px; }
+.ib-ccs-steps > li[data-claude-cloud-wait] { color: var(--muted-foreground); }
+.ib-ccs-steps > li > p + .ib-cl-box { margin-top: 8px; }
+.ib-ccs-page { display: inline-flex; align-items: center; gap: 7px; text-decoration: none; }
+.ib-ccs-page + p { margin-top: 8px; }
+.ib-ccs-steps .ib-cl-block { max-height: 92px; }
+.ib-ccs-steps code { font-family: var(--font-mono, ui-monospace, monospace); font-size: 0.93em; }
+.ib-ccs .ib-ccs-error { color: var(--foreground); }
+.ib-ccs .ib-ccs-note { margin-top: 18px; padding-top: 14px; border-top: 1px solid var(--ib-hair, var(--border)); font-size: var(--ib-fs-13, 13px); line-height: 1.5; color: var(--muted-foreground); text-wrap: pretty; }
+.ib-ccs-foot { display: flex; align-items: center; gap: 8px; margin-top: 16px; }
+.ib-ccs-next { flex: 1 1 auto; min-width: 0; line-height: 1.4; }
+@media (max-width: 520px) {
+  .ib-ccs-foot { flex-wrap: wrap; justify-content: flex-end; }
+  .ib-ccs-next { flex-basis: 100%; }
+}

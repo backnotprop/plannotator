@@ -1,7 +1,6 @@
 /**
- * A cloud session's list row (RowSlot.tsx). What regresses: the row showing the session's whole
- * `repo · branch` label (or its environment's project), which overflowed the row, instead of its branch with the
- * repository as a chip after it.
+ * The list row of a session begun on claude.ai (RowSlot.tsx). What regresses: two sessions in one repository reading
+ * the same; a name the person gave not shown; the pairing's own private place shown as if it were a project.
  *
  * DOM-gated: runs under DOM_TESTS=1 (happy-dom), from tests/dom-test-list.txt.
  */
@@ -13,6 +12,7 @@ import type { InboxAgent, InboxListRow } from '@plannotator/core/inbox-types';
 const hasDom = typeof document !== 'undefined';
 const { RowSlot } = (hasDom ? await import('./components/RowSlot') : {}) as typeof import('./components/RowSlot');
 const { setInboxAgents } = await import('./agentsList');
+const { setAgentNames } = await import('./agents/agentNames');
 
 const PROJECT = { id: 'prj_env', name: 'Claude Code (Cloud)' };
 const session = (id: string, label: string, cloud: InboxAgent['cloud_session']): InboxAgent => ({
@@ -43,29 +43,28 @@ afterEach(() => {
   act(() => root?.unmount());
   host?.remove();
   setInboxAgents(null);
+  setAgentNames(new Map());
 });
 
-test.skipIf(!hasDom)("a cloud session's row reads its branch with its repository as a chip; one with no repository reads its own name, no chip", async () => {
-  const environment = { id: 'cloud.eeeeeeeeeeee', name: 'Claude Code (Cloud)' };
-  setInboxAgents([
-    {
-      agents: [
-        session('cloud.000000000001', 'acme/api · fix-login', { environment, repo: 'acme/api', branch: 'fix-login' }),
-        session('cloud.000000000002', 'Trip planning notes', { environment }),
-      ],
-      total: 2,
-      ended_today: 0,
-    },
-  ]);
+test.skipIf(!hasDom)('its repository; its thread too while another session works there; a given name first; a project start reads as any agent', async () => {
+  const environment = { id: 'cloud.eeeeeeeeeeee', name: PROJECT.name };
+  const cloud = { environment, repo: 'acme/api', branch: 'main' };
+  const one = { ...session('cloud.000000000001', 'acme/api · main', cloud), first_thread: { id: 't1', name: 'Slow tests' } };
+  const two = { ...session('cloud.000000000002', 'acme/api · main · 0002', cloud), first_thread: { id: 't2', name: 'Rate limits' } };
+  const set = (...agents: InboxAgent[]) => setInboxAgents([{ agents, total: agents.length, ended_today: 0 }]);
   const draw = async (id: string) => {
     await act(async () => root!.render(<RowSlot row={row(id)} session={id} project={PROJECT.name} tip={false} />));
     await act(async () => {});
-    return host!.querySelector<HTMLElement>('[data-cloud-slot]');
+    return [...(host!.querySelector('[data-cloud-slot]')?.children ?? [])].map((el) => el.textContent);
   };
-  const withRepo = await draw('cloud.000000000001');
-  expect(withRepo?.querySelector('.ib-cloudslot-n')?.textContent).toBe('fix-login');
-  expect(withRepo?.querySelector('.ib-cloudslot-chip')?.textContent).toBe('acme/api');
-  const noRepo = await draw('cloud.000000000002');
-  expect(noRepo?.querySelector('.ib-cloudslot-n')?.textContent).toBe('Trip planning notes');
-  expect(noRepo?.querySelector('.ib-cloudslot-chip')).toBeNull();
+  set(one);
+  expect(await draw(one.session)).toEqual(['acme/api']);
+  await act(async () => set(one, two));
+  expect(await draw(one.session)).toEqual(['Slow tests', 'acme/api']);
+  expect(await draw(two.session)).toEqual(['Rate limits', 'acme/api']);
+  await act(async () => setAgentNames(new Map([[one.id, 'Speedy']])));
+  expect(await draw(one.session)).toEqual(['Speedy', 'acme/api']);
+  await act(async () => set({ ...one, project: { id: PROJECT.id, name: 'harbor' } }));
+  await draw(one.session);
+  expect(host!.querySelector('[data-cloud-slot]')).toBeNull();
 });

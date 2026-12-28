@@ -9,7 +9,7 @@ import { agentName } from '../tags';
 import { RowTip } from './RowTip';
 import { useListSessionLabels } from './RowSlot';
 import { rowIsScript, SCRIPT_AUTHOR_NAME } from '../scriptAuthor';
-import { CLOUD_SESSION_HOST } from '../cloud/cloudSessionGroups';
+import { CLOUD_SESSION_HOST } from '../cloud/cloudSessions';
 
 /** A script's row (scriptAuthor.ts `rowIsScript`): the project it posted in, for the tooltip. */
 export type RowScript = { project: string };

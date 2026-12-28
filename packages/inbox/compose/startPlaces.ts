@@ -5,7 +5,8 @@
  * message only (kept with its draft) and the button then names the runtime and the place.
  */
 import { startPlaceKey, startPlaceRuntime } from '@plannotator/core/inbox-start-place';
-import type { InboxDraftStartPlace, InboxStartIn, InboxStartInPlace, InboxStartPlace, InboxStartPlaceItem, InboxStartPlaces } from '@plannotator/core/inbox-types';
+import type { InboxDraftStartPlace, InboxStartInPlace, InboxStartPlace, InboxStartPlaceItem, InboxStartPlaces } from '@plannotator/core/inbox-types';
+import type { ComposeStartIn } from './claudeCloud';
 
 /** Each runtime's words for its list. */
 export const START_PLACE_WORDS: Readonly<Record<InboxStartInPlace, { choose: string; find: string; reading: string; unread: string; none: string; empty: string }>> = {
@@ -51,14 +52,14 @@ export function startPlaceName(place: InboxStartPlace, name: string): string {
 }
 
 /** The pick holds for this runtime (a place belongs to one runtime). */
-export const startPlaceFor = (place: InboxDraftStartPlace | null | undefined, id: InboxStartIn): place is InboxDraftStartPlace => !!place && id !== 'inbox' && startPlaceRuntime(place.place) === id;
+export const startPlaceFor = (place: InboxDraftStartPlace | null | undefined, id: ComposeStartIn): place is InboxDraftStartPlace => !!place && id !== 'inbox' && startPlaceRuntime(place.place) === id;
 
 /** The same place (by its runtime's key). */
 export const samePlace = (a: InboxStartPlace | null | undefined, b: InboxStartPlace | null | undefined): boolean => !!a && !!b && startPlaceRuntime(a) === startPlaceRuntime(b) && startPlaceKey(a) === startPlaceKey(b);
 
 /** What the draft's "Starts in" amounts to, for telling a changed draft from a saved one. */
-export const startInKeptKey = (startIn: InboxStartIn | null, place: InboxDraftStartPlace | null): string | null =>
-  startIn === null && place === null ? null : `${startIn ?? ''}${place ? `\u0001${startPlaceKey(place.place)}` : ''}`;
+export const startInKeptKey = (startIn: ComposeStartIn | null, place: InboxDraftStartPlace | null, pairing: string | null = null): string | null =>
+  startIn === null && place === null ? null : `${startIn ?? ''}${place ? `\u0001${startPlaceKey(place.place)}` : ''}${pairing ? `\u0001${pairing}` : ''}`;
 
 /** The listed places a query keeps (by name and second words, any case). */
 export function filterStartPlaces(items: readonly InboxStartPlaceItem[], query: string): InboxStartPlaceItem[] {

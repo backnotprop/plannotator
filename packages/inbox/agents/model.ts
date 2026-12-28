@@ -9,6 +9,7 @@ import { inboxAgentCloudProvider, inboxHostName, inboxRunsInWords, type InboxAge
 import { whenTime } from '../format';
 import { INBOX_OFF_LABEL } from '@plannotator/core/inbox-delivery-line';
 import type { MachineView } from '../api';
+import { agentIsNamed } from '../agentsList';
 import { awayLine, isAway, type MachinesModel } from '../machines';
 
 export interface AgentEntry {
@@ -107,7 +108,10 @@ export type AgentNameContext = 'list' | 'thread';
  * never the newest or the waiting one) and then its project, else its agent's name. Never its session id.
  */
 export function agentRowName(agent: InboxAgent, context: AgentNameContext = 'list'): string {
-  const fallback = context === 'list' ? agent.first_thread?.name.trim() || agent.project?.name : null;
+  const thread = context === 'list' ? agent.first_thread?.name.trim() : null;
+  // The label of a session begun on claude.ai is only its repository and branch, which others share: its thread names it.
+  if (thread && agent.cloud_session && !agentIsNamed(agent)) return thread;
+  const fallback = context === 'list' ? thread || agent.project?.name : null;
   return agentOwnName(agent) || fallback || agentHostName(agent.host, agent.runtime);
 }
 

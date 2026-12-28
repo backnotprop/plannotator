@@ -40,9 +40,9 @@ import { ToSessionWords } from './ToSessionWords';
 import { HERE, toStartKey, type ToMachine } from './toMachines';
 import { PhoneToSheet } from './PhoneToSheet';
 import { FolderMenu, type FolderGroup } from './FolderMenu';
-import { useLaunchChoice } from './useLaunchChoice';
+import { NO_LAUNCH_CHOICE, useLaunchChoice } from './useLaunchChoice';
 import { useStartsIn } from './useStartsIn';
-import { startInWithoutBoat } from './startIn';
+import { startInOnComputer } from './startIn';
 import { unpluggedDrive } from './homeFolders';
 import { THREAD_NAME_ATTACHED_NOTE, ThreadNameChip } from './ThreadNameChip';
 import { StartNameField, startNameField, startNameOf } from './StartName';
@@ -309,8 +309,7 @@ export function ComposeDialog(props: ComposeDialogProps) {
   const boatOnlyHere = co.on ? model?.launch?.start_in?.boat?.only : undefined;
   const launch = useMemo(
     () => (offeredLaunch && boatOnlyHere?.length ? { ...offeredLaunch, agents: offeredLaunch.agents.filter((a) => !boatOnlyHere.includes(a.agent as never)) } : offeredLaunch),
-    [offeredLaunch, boatOnlyHere],
-  );
+    [offeredLaunch, boatOnlyHere]);
   // A fresh Inbox has no projects yet: its scratch folder is where a first agent starts (the start block names it).
   const startLaunch = useMemo(() => (launch && launch.projects.length === 0 && launch.scratch ? { ...launch, projects: [scratchProject(launch.scratch.root)] } : launch), [launch]);
   const canStart = !!startLaunch && startLaunch.agents.length > 0 && (startLaunch.projects.length > 0 || (grouped && machineGroups.groups.some((g) => !!g.scratch)));
@@ -371,11 +370,11 @@ export function ComposeDialog(props: ComposeDialogProps) {
   const [folderMenu, setFolderMenu] = useState(!!request.clone);
   const coMenu = start && launch ? co.menu(start, launch.projects, (p) => setStartPick({ agent: start.agent, projectId: p.id, machine: null, ...(folderOfTick(p) ? { folder: { path: p.root, name: p.name } } : {}) })) : null;
   const startAgent = start ? blockOf(start.machine)?.agents.find((a) => a.agent === start.agent) : undefined;
-  const launchChoice = useLaunchChoice(start ? `${start.machine ?? ''}:${start.agent}` : null, startAgent?.choices, phone, { defaultFor: trustPick?.projectId ?? null, say });
+  const ownLaunchChoice = useLaunchChoice(start ? `${start.machine ?? ''}:${start.agent}` : null, startAgent?.choices, phone, { defaultFor: trustPick?.projectId ?? null, say });
   // Where the new session starts, beside Send (approval "new-message-starts-in"): that computer's setting, or this message's pick.
   const startBlock = start ? blockOf(start.machine)?.start_in : undefined;
-  const startInBlock = useMemo(() => (co.on ? startInWithoutBoat(startBlock) : startBlock), [co.on, startBlock]);
-  const startsIn = useStartsIn(start ? { agent: start.agent, block: startInBlock, machineName: startMachineName, project: start.project, home: startHome, machine: start.machine, listable: !start.scratch && !start.folder && start.project.exists } : null, request.draft, phone, chosen !== null);
+  const startInBlock = useMemo(() => (co.on ? startInOnComputer(startBlock) : startBlock), [co.on, startBlock]);
+  const startsIn = useStartsIn(start ? { agent: start.agent, block: startInBlock, machineName: startMachineName, project: start.project, home: startHome, machine: start.machine, listable: !start.scratch && !start.folder && start.project.exists } : null, request.draft, phone, chosen !== null); const launchChoice = startsIn.takesModel ? ownLaunchChoice : NO_LAUNCH_CHOICE;
   // Trust and start: the folder To names, when the agent does not trust it and the owner can from here. No entry (a
   // trusted folder, home): plain Send. Its facts follow the pick by a read, so a press can come before them.
   const trust = (start?.project.exists && startsIn.trusts ? startAgent?.untrusted?.[start.project.id] : undefined) ?? null;
@@ -791,7 +790,8 @@ export function ComposeDialog(props: ComposeDialogProps) {
       if (machine && draft) void inboxApi.deleteDraft(draft.id).catch(() => {});
       // A launch's answer names its launch (the window's own startThread; a transport never starts one); a name typed over To's words is its given name.
       const launchId = (result as { launch?: { id: string } }).launch?.id ?? null;
-      if (launchId && given && 'name' in given) keepStartedAgentName(launchId, given.name, machine);
+      const startedAgent = launchId ?? (result as { cloud_session?: string }).cloud_session;
+      if (startedAgent && given && 'name' in given) keepStartedAgentName(startedAgent, given.name, machine);
       const sentTo = start
         ? {
             // The placeholder the root is addressed to until the start settles: `launch:<launch id>`.

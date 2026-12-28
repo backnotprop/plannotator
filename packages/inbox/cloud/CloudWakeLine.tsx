@@ -1,7 +1,14 @@
+import { useState } from 'react';
 import { inboxCloudRunLinkWords, inboxCloudWakeLine, type InboxCloudWake } from '@plannotator/core/inbox-cloud';
+import { post, type LiveSessionsModel } from '../api';
+import { useHeldWrite } from '../components/heldWrite';
+import { TakeBackButton } from '../components/Undelivered';
+import { SendToAnotherSession } from '../compose/SendToAnotherSession';
 import { Icon } from '../icons';
+import { inboxUrl, machineOf } from '../inboxUrl';
 
-const TONE: Record<InboxCloudWake['state'], 'delivered' | 'queued' | 'undelivered'> = {
+type Tone = 'delivered' | 'queued' | 'undelivered';
+const TONE: Record<InboxCloudWake['state'], Tone> = {
   started: 'delivered',
   held: 'queued',
   sending: 'queued',
@@ -13,20 +20,61 @@ const TONE: Record<InboxCloudWake['state'], 'delivered' | 'queued' | 'undelivere
   unpaired: 'undelivered',
 };
 
-export function CloudWakeLine({ wake, fallbackName, time }: { wake: InboxCloudWake | null | undefined; fallbackName: string; time: (iso: string) => string }) {
+/** A start is a success only once its session has called in (`heard_at`); one that only the person can fix waits on them. */
+function toneOf(wake: InboxCloudWake): Tone {
+  if (wake.stopped || wake.silent) return 'undelivered';
+  return wake.starts && wake.state === 'started' && !wake.heard_at ? 'queued' : TONE[wake.state];
+}
+
+export interface CloudWakeMove {
+  to: { host: string; session: string } | null;
+  project: string;
+  live: LiveSessionsModel | null;
+  onReload: () => Promise<unknown>;
+}
+
+export function CloudWakeLine({ id, wake, fallbackName, time, takeBack, move, onChanged }: { id: string; wake: InboxCloudWake | null | undefined; fallbackName: string; time: (iso: string) => string; takeBack: { busy: boolean; press: () => void } | null; move: CloudWakeMove; onChanged: () => Promise<void> }) {
+  const [error, setError] = useState<string | null>(null);
+  const [busy, setBusy] = useState(false);
+  const held = useHeldWrite(setError);
   const shown: InboxCloudWake = wake ?? { state: 'sending', name: fallbackName, at: '' };
-  const tone = TONE[shown.state];
+  const tone = toneOf(shown);
+  const session = shown.preset === 'claude-environment';
+  const failed = session && (shown.state === 'retrying' || shown.state === 'failed' || shown.stopped === true);
+  const ended = session && shown.state === 'unpaired';
+  const linked = !!shown.run_url && (shown.state === 'started' || ended);
+  const waiting = busy || held.waiting;
+  const retry = async () => {
+    setBusy(true);
+    setError(null);
+    try {
+      await post(inboxUrl(`/messages/${encodeURIComponent(id)}/cloud-retry`, undefined, machineOf(id)), {});
+      await onChanged();
+    } catch (cause) {
+      held.say(cause, 'That did not work. Try again.', { delivered: () => void onChanged() });
+    } finally {
+      setBusy(false);
+    }
+  };
   return (
     <div className="ib-delivered" data-delivery={tone} data-cloud-wake={shown.state} tabIndex={-1}>
       <span className="ib-dl-main">
         <Icon name={tone === 'delivered' ? 'check' : tone === 'queued' ? 'clock' : 'warn'} size={14} />
         <span className="ib-dl-text">
           {inboxCloudWakeLine(shown, time)}
-          {shown.state === 'started' && shown.run_url && (
+          {linked && (
             <>
               {' · '}
               <a href={shown.run_url} target="_blank" rel="noreferrer noopener" data-cloud-run="">
                 {inboxCloudRunLinkWords(shown)}
+              </a>
+            </>
+          )}
+          {shown.silent && !machineOf(id) && (
+            <>
+              {' · '}
+              <a href="#settings/cloud-agents" data-cloud-setup-again="">
+                Set it up again
               </a>
             </>
           )}
@@ -40,6 +88,22 @@ export function CloudWakeLine({ wake, fallbackName, time }: { wake: InboxCloudWa
           )}
         </span>
       </span>
+      {(failed || (ended && takeBack)) && (
+        <span className="ib-dl-btns">
+          {failed && (
+            <button type="button" className="ib-sendnow" disabled={waiting || takeBack?.busy} onClick={() => void retry()} data-cloud-try-again="">
+              Try again
+            </button>
+          )}
+          {takeBack && <TakeBackButton busy={takeBack.busy || waiting} onPress={takeBack.press} />}
+        </span>
+      )}
+      {ended && move.to && <SendToAnotherSession messageId={id} ended={move.to} project={move.project} live={move.live} onReload={move.onReload} onMoved={onChanged} disabled={takeBack?.busy} />}
+      {held.view(error, (text) => (
+        <p className="ib-error" role="alert" data-cloud-retry-error="">
+          {text}
+        </p>
+      ))}
     </div>
   );
 }

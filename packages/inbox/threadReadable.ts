@@ -36,7 +36,7 @@ const repo = record<NonNullable<InboxThread['project']['repo']>>({ display: need
 const lineBy = record<NonNullable<InboxThread['priority_by']>['by']>({ host: text, session: text, name: text, computer: text, paired: flag, terminal: flag });
 const reaction = record<Message<'ack_reaction'>>({ emoji: needed(text), label: text, skill: text });
 const delivery = record<Message<'delivery'>>({ state: always(text, 'delivered'), read_by: orNull(text), host: needed(text), session: needed(text), at: time, into_turn: flag, together: number });
-const cloudWake = record<Message<'cloud_wake'>>({ state: needed(text), name: line, preset: text, at: time, run_url: text, next_at: text, status: number });
+const cloudWake = record<Message<'cloud_wake'>>({ state: needed(text), name: line, preset: text, at: time, run_url: text, next_at: text, status: number, words: text, starts: flag, uploads: flag, heard_at: text, silent: flag, stopped: flag, note: text });
 const prototype = record<Of<InboxQuestion, 'prototype'>>({ target: needed(text), label: text });
 
 const attachmentRules = {

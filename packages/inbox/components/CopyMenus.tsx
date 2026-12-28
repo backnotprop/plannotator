@@ -36,6 +36,7 @@ import { MenuEmojiRow, offeredCells } from '../thread/ReactStrip';
 import { useSavedReactions } from '../reactions';
 import { canRenameThread } from '../data/actions/renameThread';
 import { startThreadRename, useThreadRenameHost } from '../thread/threadRename';
+import { CLOUD_OPEN_LABEL, threadCloudUrl } from '../cloud/cloudSessions';
 import { useSharedAuthorName } from '../thread/authorNameContext';
 
 /**
@@ -378,6 +379,7 @@ export function ThreadMore(
   const copies = useCopies(() => props);
   const { ref, portal } = usePortal<HTMLButtonElement>();
   const [open, setOpen] = useState(false);
+  const cloudUrl = open && props.details ? threadCloudUrl(props.details.thread) : null;
   const [view, setView] = useState<SnoozeView | null>(null);
   // Ship (approval "inbox-ship-mode", item 7): while the thread's pull request ships, Ship log and Stop shipping lead.
   const ship = useThreadShipMenu(thread, phone, ref.current, props.onToast);
@@ -648,6 +650,12 @@ export function ThreadMore(
                     )}
                     <Menu.Separator className="ib-pm-sep" />
                   </>
+                )}
+                {cloudUrl && (
+                  <Menu.Item className="ib-pmi" label={CLOUD_OPEN_LABEL} onClick={() => window.open(cloudUrl, '_blank', 'noopener,noreferrer')} data-thread-claude-page="">
+                    <Icon name="external" size={15} />
+                    {CLOUD_OPEN_LABEL}
+                  </Menu.Item>
                 )}
                 <PaneMenuItems />
                 {props.chatActions?.artifacts && (

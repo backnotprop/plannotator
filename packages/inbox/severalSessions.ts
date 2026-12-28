@@ -55,13 +55,15 @@ export function sessionsByProject(groups: readonly InboxAgentsGroup[] | null): {
 const sameCloudSession = (a: InboxAgent['cloud_session'], b: InboxAgent['cloud_session']) =>
   a?.environment.id === b?.environment.id && a?.environment.name === b?.environment.name && a?.repo === b?.repo && a?.branch === b?.branch;
 
+const sameThreadName = (a: InboxAgent, b: InboxAgent) => !a.cloud_session || a.first_thread?.name === b.first_thread?.name;
+
 function sameForRows(a: RowSessions, b: RowSessions): boolean {
   if (a.several.size !== b.several.size || [...b.several].some((key) => !a.several.has(key))) return false;
   if (a.heirs.size !== b.heirs.size || [...b.heirs].some(([key, heir]) => a.heirs.get(key) !== heir)) return false;
   if (a.agents.size !== b.agents.size) return false;
   for (const [key, list] of b.agents) {
     const old = a.agents.get(key);
-    if (!old || old.length !== list.length || old.some((agent, i) => agent.session !== list[i]!.session || agent.label !== list[i]!.label || !sameCloudSession(agent.cloud_session, list[i]!.cloud_session))) return false;
+    if (!old || old.length !== list.length || old.some((agent, i) => agent.session !== list[i]!.session || agent.label !== list[i]!.label || !sameCloudSession(agent.cloud_session, list[i]!.cloud_session) || !sameThreadName(agent, list[i]!))) return false;
   }
   return true;
 }

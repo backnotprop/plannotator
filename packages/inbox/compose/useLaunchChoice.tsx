@@ -49,3 +49,6 @@ export function useLaunchChoice(
       ) : null,
   };
 }
+
+/** For a start that takes no model or effort of this computer's (Claude cloud). */
+export const NO_LAUNCH_CHOICE: ReturnType<typeof useLaunchChoice> = { open: false, close: () => {}, send: {}, button: () => null, menu: () => null };

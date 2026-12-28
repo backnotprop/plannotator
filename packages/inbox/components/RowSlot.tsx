@@ -8,7 +8,8 @@ import { projectKey, useRowSessions, type RowSessions } from '../severalSessions
 import { ProjectName } from './ProjectName';
 import { RowTip } from './RowTip';
 import { scheduledOf } from '../scheduled/rowLook';
-import { cloudSessionName } from '../cloud/cloudSessionGroups';
+import { agentNamesNow, givenName } from '../agents/agentNames';
+import { cloudSessionSlot } from '../cloud/cloudSessions';
 import { superOf } from '../super/rowLook';
 
 interface SlotSources {
@@ -88,20 +89,16 @@ function drawRowSlot({ row, session, project, tip = true }: RowSlotProps, { labe
     );
   }
   const slot = rowSlot({ project, session: now, names, several: sessions.several.has(key), peers: agents.map((agent) => ({ session: agent.session, ...namesOf(agent.session) })) });
-  // A cloud session's row shows its own name (the branch) with its repository as a chip after it, never the
-  // environment's project. The branch gives way first, the chip keeps its words.
-  const cloudSession = now ? agents.find((agent) => agent.session === now)?.cloud_session : undefined;
-  if (cloudSession) {
-    const name = cloudSessionName(cloudSession, names.label ?? slot.text);
-    const repo = cloudSession.branch ? (cloudSession.repo ?? null) : null;
-    const words = repo ? `${name} in ${repo}, ${cloudSession.environment.name}` : `${name}, ${cloudSession.environment.name}`;
-    const cloud = (
+  const agent = now ? agents.find((a) => a.session === now) : undefined;
+  const cloud = cloudSessionSlot(agent, agents, agent ? givenName(agentNamesNow(), agent.id, agent.session) : null, row.subject);
+  if (cloud) {
+    const drawn = (
       <span className="ib-p ib-cloudslot" dir="auto" data-session-slot="" data-cloud-slot="">
-        <span className="ib-cloudslot-n">{name}</span>
-        {repo && <span className="ib-cloudslot-chip">{repo}</span>}
+        {cloud.name && <span className="ib-cloudslot-n">{cloud.name}</span>}
+        {cloud.repo && <span className="ib-cloudslot-r">{cloud.repo}</span>}
       </span>
     );
-    return tip ? <RowTip content={words}>{cloud}</RowTip> : cloud;
+    return tip ? <RowTip content={[cloud.name, cloud.repo, agent!.cloud_session!.branch].filter(Boolean).join(' · ')}>{drawn}</RowTip> : drawn;
   }
   const text = (
     <span className="ib-p" dir="auto" {...(slot.kind === 'name' ? { 'data-session-slot': '' } : {})}>
