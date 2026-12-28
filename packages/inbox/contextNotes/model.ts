@@ -143,6 +143,7 @@ export interface NoteMessage {
   reply_to?: string | null;
   author: { kind: string };
   guide?: { review?: unknown } | null;
+  plan_result?: unknown;
 }
 
 /** The first words of what the person said, one line, for "you asked “…”". */
@@ -210,8 +211,8 @@ export function threadNotes(input: {
         agent: input.agent(message),
         message: message.id,
         ...(message.created_at ? { at: message.created_at } : {}),
-        // The person's words only: never the sentence the Inbox wrote after them for the agent.
-        ...(asked ? { asked: firstWords(replyWords(asked.body ?? '')) } : {}),
+        // The person's words only: never a sentence the Inbox wrote for the agent. A plan's Start or Send back asked nothing.
+        ...(asked && !asked.plan_result ? { asked: firstWords(replyWords(asked.body ?? '')) } : {}),
       };
       if (drawnOn === reviewId) {
         if (inDiff(files, block.file, block.side, block.lineStart, block.lineEnd)) out.push(base);
