@@ -56,7 +56,7 @@ import { useComposeSessions } from './useComposeSessions';
 import { useMachineLaunches } from './useMachineLaunches';
 import { heldStartOf, useHeldReads, useHeldStarts } from './heldStart';
 import { EndedNote, EndedTo, HeldStartNote, NoAgentNote, StartNotes } from './ComposeNotes';
-import { DraftFoot } from './DraftFoot'; import { UnsentDraftLine } from './UnsentDraftLine';
+import { DraftFoot } from './DraftFoot'; import { UnsentDraftLine } from './UnsentDraftLine'; import { draftLeaves } from '../data/queries/drafts';
 import { linkedToMachines } from './linkedToMachines';
 import { useLinkedTarget } from './useLinkedTarget';
 import type { ComposeHeld, ComposeJoined, ComposeSent } from './composeResults';
@@ -746,7 +746,7 @@ export function ComposeDialog(props: ComposeDialogProps) {
       if (boxPull && sendProject) await inboxApi.pullOwnerCheck(pulls!.keys, sendProject);
       const skills = transport ? null : await inboxSkillsBlock([words], INBOX_MESSAGE_SKILL_AUDIENCE);
       // To the Inbox assistant: these words, files and key go to it, which places them; the server drops the draft once it holds them.
-      if (viaAssistant) return void (await assistantSend({ body: skills ? withSkillsBlock(words, skills) : words, uploads: uploadIds, idempotency_key: sendKey.current, ...(draft ? { draft_id: draft.id } : {}), ...(current?.id ? { project_id: current.id } : {}) }), props.onClose());
+      if (viaAssistant) return void (await assistantSend({ body: skills ? withSkillsBlock(words, skills) : words, uploads: uploadIds, idempotency_key: sendKey.current, ...(draft ? { draft_id: draft.id } : {}), ...(current?.id ? { project_id: current.id } : {}) }), draft && draftLeaves(draft.id), props.onClose());
       const machine = start ? start.machine : targetOn;
       const input: StartThreadInput = {
         ...(co.on ? { coordinator: { ...(choices ? { welcome: choices } : {}), looks_after: co.sent.coordinatorScope, linked: co.sent.coordinatorLinked } } : {}),
@@ -785,7 +785,7 @@ export function ComposeDialog(props: ComposeDialogProps) {
         ...(transport ? {} : swarm.send),
       };
       // Another machine's project (remote launch) or running agent: through the forward, so that machine's Inbox takes it.
-      if (!transport && (await composeSendLater(input, machine))) return void (draft && void inboxApi.deleteDraft(draft.id).catch(() => {}), props.onClose()); // Send later: it starts at its time.
+      if (!transport && (await composeSendLater(input, machine))) return void (draft && (draftLeaves(draft.id), void inboxApi.deleteDraft(draft.id).catch(() => {})), props.onClose()); // Send later: it starts at its time.
       const result = transport ? await transport.startThread(input) : await inboxApi.startThread(input, machine);
       // Drafts stay on this computer (the forward drops `draft_id`): the one this was sent from is done here.
       if (machine && draft) void inboxApi.deleteDraft(draft.id).catch(() => {});

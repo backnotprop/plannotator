@@ -44,10 +44,14 @@ export function changeDrafts(client: QueryClient, change: (drafts: DraftView[]) 
   client.setQueryData<DraftsModel>(inboxKeys.drafts(), (held) => (held ? { ...held, drafts: change(held.drafts) } : { serverSession: '', drafts: change([]), replies: NO_REPLIES }));
 }
 
-/** Message drafts this window is deleting: the list still holds them until the Inbox has answered. */
+/** Message drafts that this window is deleting, or whose message just went: the list may still hold them. */
 const leaving = new Set<string>();
 
-/** This draft is on its way out, so no empty message offers it (compose/UnsentDraftLine.tsx). Returns the way back in: call it once the list knows, or when the draft stays after all. */
+/**
+ * This draft is on its way out, so no empty message offers it (compose/UnsentDraftLine.tsx). Returns the way back in:
+ * call it once the list knows, or when the draft stays after all. A message that went never comes back under its draft's
+ * id (one put back in the box gets a new one), so its Send leaves it marked.
+ */
 export function draftLeaves(id: string): () => void {
   leaving.add(id);
   return () => void leaving.delete(id);

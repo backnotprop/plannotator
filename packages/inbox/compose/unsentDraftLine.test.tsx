@@ -18,6 +18,7 @@ import type { ComposeRequest } from './dialogProps';
 const hasDom = typeof document !== 'undefined';
 const { ComposeDialog } = (hasDom ? await import('./ComposeDialog') : {}) as typeof import('./ComposeDialog');
 const { draftLeaves } = (hasDom ? await import('../data/queries/drafts') : {}) as typeof import('../data/queries/drafts');
+const { laterArm, laterDisarm } = (hasDom ? await import('../data/later') : {}) as typeof import('../data/later');
 const { pickAssistant, useAssistantSwitchFromSettings } = (hasDom ? await import('../assistant/assistantStore') : {}) as typeof import('../assistant/assistantStore');
 const catalog = (hasDom ? await import('@plannotator/ui/utils/skillCatalog') : {}) as typeof import('@plannotator/ui/utils/skillCatalog');
 
@@ -28,17 +29,25 @@ const NIGHTLY = draft('drf_01M4XZ7Q2V8D9C1X5RZ3N0AC01', { body: 'Check why the n
 const NAMED = draft('drf_01M4XZ7Q2V8D9C1X5RZ3N0AC02', { body: 'Which ones run out in January?', thread_name: 'Harbor certificates' });
 const OLDER = draft('drf_01M4XZ7Q2V8D9C1X5RZ3N0AC03', { body: 'Re-run the ledger export' });
 
+const SESSIONS = {
+  serverSession: 's',
+  home: '/Users/me',
+  projects: [{ project: { id: 'p1', name: 'harbor', root: ROOT }, sessions: [{ session: 'ses_1', host: 'claude-code', started_at: AT, last_seen_at: AT, busy: false, idle_since: null, last_thread: null }] }],
+};
+
 let root: Root | null = null;
 let host: HTMLElement | null = null;
 let sheet: HTMLStyleElement | null = null;
 let savedFetch: typeof fetch;
 let opened: string[];
 let all: number;
+let closed: number;
 
 beforeEach(() => {
   if (!hasDom) return;
   opened = [];
   all = 0;
+  closed = 0;
   savedFetch = globalThis.fetch;
   // The dialog's own draft saves land; nothing else is asked for.
   globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
@@ -86,15 +95,11 @@ async function show(drafts: DraftView[] | null, request: ComposeRequest = {}, ph
         onSent={() => {}}
         onSaved={() => {}}
         onDeleted={() => {}}
-        onClose={() => {}}
+        onClose={() => closed++}
         unsentDrafts={{ drafts, onOpen: (d) => opened.push(d.id), onShowAll: () => all++ }}
         // The Inbox assistant is offered only over the window's own Inbox, never over a transport.
         transport={ownInbox ? undefined : {
-          sessions: async () => ({
-            serverSession: 's',
-            home: '/Users/me',
-            projects: [{ project: { id: 'p1', name: 'harbor', root: ROOT }, sessions: [{ session: 'ses_1', host: 'claude-code', started_at: AT, last_seen_at: AT, busy: false, idle_since: null, last_thread: null }] }],
-          }),
+          sessions: async () => SESSIONS,
           startThread: async () => ({ thread_id: 't1' }),
           drafts: true,
           uploads: true,
@@ -177,8 +182,8 @@ test.skipIf(!hasDom)('offered whatever is already chosen for the message, never 
   }
 });
 
-test.skipIf(!hasDom)('To set to the Inbox assistant: no line, and it is back with another To', async () => {
-  // Its experimental switch, as the window's settings set it.
+/** `run` with the Inbox assistant's experimental switch on, as the window's settings set it. */
+async function withAssistant(run: () => Promise<void>) {
   function Switch({ on }: { on: boolean }) {
     useAssistantSwitchFromSettings({ experimental: on ? { assistant: { on: true, env: null } } : {} } as never);
     return null;
@@ -186,17 +191,64 @@ test.skipIf(!hasDom)('To set to the Inbox assistant: no line, and it is back wit
   const settings = createRoot(document.createElement('div'));
   await act(async () => settings.render(<Switch on />));
   try {
+    await run();
+  } finally {
+    await act(async () => settings.render(<Switch on={false} />));
+    act(() => settings.unmount());
+  }
+}
+
+test.skipIf(!hasDom)('To set to the Inbox assistant: no line, and it is back with another To', async () => {
+  await withAssistant(async () => {
     await show([NIGHTLY], {}, false, true);
     expect(line()).not.toBeNull();
     act(() => pickAssistant(true));
     expect(line()).toBeNull();
     act(() => pickAssistant(false));
     expect(line()).not.toBeNull();
-  } finally {
-    await act(async () => settings.render(<Switch on={false} />));
-    act(() => settings.unmount());
-  }
+  });
 });
+
+// Neither of these Sends tells the window that the message went (it only closes New message), so the list still holds its
+// draft when the next New message opens.
+for (const [how, id, arm] of [
+  ['Send later', 'drf_01M4XZ7Q2V8D9C1X5RZ3N0AC11', () => laterArm('compose', new Date(Date.now() + 3_600_000).toISOString())],
+  ['a Send to the Inbox assistant', 'drf_01M4XZ7Q2V8D9C1X5RZ3N0AC12', () => pickAssistant(true)],
+] as const) {
+  test.skipIf(!hasDom)(`after ${how}, the next New message does not offer the message that just went`, async () => {
+    const went = draft(id, { body: 'Rotate the staging keys', to: { host: 'claude-code', session: 'ses_1', project_root: ROOT, project_name: 'harbor', started_at: AT }, status: 'live' });
+    const asked: string[] = [];
+    globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
+      const path = String(input).split('?')[0]!;
+      if (init?.method === 'POST') asked.push(path);
+      if (path.endsWith('/sessions')) return Response.json(SESSIONS);
+      if (path.endsWith('/assistant/send')) return Response.json({ ticket: 't' });
+      if (path.endsWith('/later')) return Response.json({ later: { id: 'ltr_1', kind: 'new', state: 'waiting', send_at: AT, words: went.body, files: [] } });
+      return new Response('{}', { status: 404 });
+    }) as unknown as typeof fetch;
+    await withAssistant(async () => {
+      try {
+        await show([went, NIGHTLY], { draft: went }, false, true);
+        act(arm);
+        await act(async () => {
+          dialog().querySelector<HTMLButtonElement>('[data-compose-send]')!.click();
+          for (let i = 0; i < 100 && closed === 0; i++) await new Promise((r) => setTimeout(r, 20));
+        });
+        expect(closed).toBe(1);
+        expect(asked.some((path) => path.endsWith(how === 'Send later' ? '/later' : '/assistant/send'))).toBe(true);
+        act(() => root!.unmount());
+        host!.remove();
+        host = null;
+        await show([went, NIGHTLY]);
+        expect(line()!.dataset.unsentDraft).toBe(NIGHTLY.id);
+        expect(allLink()).toBeNull();
+      } finally {
+        act(() => laterDisarm('compose'));
+        act(() => pickAssistant(false));
+      }
+    });
+  });
+}
 
 test.skipIf(!hasDom)("a draft on its way out is not offered, nor the one this message's own words were just kept in", async () => {
   const back = draftLeaves(NAMED.id);
