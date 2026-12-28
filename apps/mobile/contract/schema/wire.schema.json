@@ -5761,6 +5761,9 @@
                   "type": "null"
                 }
               ]
+            },
+            "session": {
+              "type": "string"
             }
           },
           "required": [
