@@ -73,6 +73,9 @@ async function openThird(page: Page) {
 }
 
 async function show(page: Page, by: 'mouse' | 'keyboard') {
+  await expect(bar(page)).toHaveCount(1, { timeout: 20_000 });
+  // Everything sent is held before the press.
+  await page.waitForTimeout(700);
   if (by === 'keyboard') {
     await bar(page).focus();
     await page.keyboard.press('Enter');
@@ -114,12 +117,7 @@ for (const beside of [true, false]) {
     ];
     for (const by of ['mouse', 'keyboard'] as const) {
       for (const [what, come] of comes) {
-        // Something above the older thread each time, so its reply moves it.
         const first = await come();
-        await expect(bar(page), what).toHaveCount(1, { timeout: 20_000 });
-        // Every thread of the change is held before the press.
-        await page.waitForTimeout(700);
-        await body(page).evaluate((el) => void (el.scrollTop = 0));
         await show(page, by);
         const name = `${what}, by ${by}, ${beside ? 'beside a thread' : 'alone'}`;
         await wholeAtTop(page, name, first);
