@@ -27,6 +27,10 @@ export const startInRuntime = (id: ComposeStartIn): InboxStartInPlace | null => 
 export const startInOnComputer = (block: StartInBlock | undefined): StartInBlock | undefined =>
   block?.boat || block?.claude_cloud ? { ...block, boat: undefined, claude_cloud: undefined } : block;
 
+/** The rows for a start that has no setup sheet or pairing of its own (the Priority assistant's): never Claude cloud. */
+export const startInRowsHere = (block: StartInBlock, agent: string): (StartInRow & { id: InboxStartIn })[] =>
+  startInRows({ ...block, claude_cloud: undefined }, agent, null).filter((row): row is StartInRow & { id: InboxStartIn } => row.id !== CLAUDE_CLOUD);
+
 /** boat runs `agent` there (that computer has boat linked). */
 const onBoat = (block: InboxComposeStartIn | undefined, agent: string): boolean => !!block?.boat?.agents.includes(agent as never);
 /** `agent` can't start on that computer itself, only on boat. */

@@ -32,7 +32,7 @@ export const CLOUD_OPEN_LABEL = 'Open or stop on claude.ai';
  * the person gave it, or its first thread's while another session works in the same repository. Null: the row reads as
  * any agent's (a session started here is in its project).
  */
-export function cloudSessionSlot(agent: InboxAgent | undefined, peers: readonly InboxAgent[], given: string | null, subject: string): { name: string | null; repo: string | null } | null {
+export function cloudSessionSlot(agent: InboxAgent | undefined, peers: readonly InboxAgent[], given: string | null, subject: string | null): { name: string | null; repo: string | null } | null {
   const cloud = agent?.cloud_session;
   if (!agent || !cloud || agent.project?.name !== cloud.environment.name) return null;
   const repo = cloud.repo ?? null;
