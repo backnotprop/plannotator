@@ -44,7 +44,7 @@ import { useLaunchChoice } from './useLaunchChoice';
 import { useStartsIn } from './useStartsIn';
 import { startInWithoutBoat } from './startIn';
 import { unpluggedDrive } from './homeFolders';
-import { THREAD_NAME_ATTACHED_NOTE, ThreadNameChip } from './ThreadNameChip';
+import { focusThreadName, THREAD_NAME_ATTACHED_NOTE, ThreadNameChip } from './ThreadNameChip';
 import { StartNameField, startNameField, startNameOf } from './StartName';
 import { holdStartName } from './heldStartNames';
 import { composeToName } from './toName';
@@ -1628,7 +1628,7 @@ export function ComposeDialog(props: ComposeDialogProps) {
         />
       )}
       {!first.asking && (<>
-      {/* To the Inbox assistant: it, not a name typed here, picks the thread, so no Thread row. */ !viaAssistant && <div className="ib-cp-thread" data-compose-thread-row="">
+      {/* To the Inbox assistant: it, not a name typed here, picks the thread, so no Thread row. */ !viaAssistant && <div className="ib-cp-thread" onMouseDown={focusThreadName} data-compose-thread-row="">
         <span className="ib-cp-tol">Thread</span>
         <ThreadNameChip
           state={nameState}

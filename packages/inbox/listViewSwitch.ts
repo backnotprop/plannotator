@@ -53,6 +53,12 @@ const subscribe = (listener: () => void) => {
   return () => void listeners.delete(listener);
 };
 const readTurns = () => notSeenTurns;
+const switched = new Set<() => void>();
+/** Runs in the press that switches the view, any view, so the list it opens on is drawn once. */
+export function onListViewSwitched(run: () => void): () => void {
+  switched.add(run);
+  return () => void switched.delete(run);
+}
 
 export function useNotSeenTurn(): number {
   return useSyncExternalStore(subscribe, readTurns, readTurns);
@@ -76,6 +82,7 @@ export function switchListView(key: ListViewKey | null, source: ListFilterSource
   }
   if (next === 'recent') showRecentView(place);
   if (next === 'sent') showSentView(place);
+  for (const run of [...switched]) run();
   return next;
 }
 
