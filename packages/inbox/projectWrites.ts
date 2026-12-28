@@ -5,12 +5,12 @@ import { formatCount } from './format';
 import { projectUrl } from './inboxUrl';
 import { pictureFromFile, type ProjectIconPick } from './projectPictures';
 import { errorToast } from './toastError';
-import type { InboxToastModel } from './components/Toast';
+import type { InboxToastModel, ToastShown } from './components/Toast';
 import type { ListModel } from './api';
 import { because } from './readCauses';
 
 interface ProjectWritesHost {
-  showToast: (toast: Omit<InboxToastModel, 'id'>) => void;
+  showToast: (toast: Omit<InboxToastModel, 'id'>) => ToastShown;
   refreshList: (adopt: boolean) => Promise<unknown>;
   say: (text: string) => void;
   latestRef: { readonly current: ListModel | null };
@@ -90,8 +90,7 @@ export function projectWrites({ showToast, refreshList, say, latestRef }: Projec
         const back = await write(undo);
         because('own-act'); await refreshList(false);
         if (back.failed !== null) {
-          showToast(errorToast(back.failed, 'The projects did not change.'));
-          return false;
+          return showToast(errorToast(back.failed, 'The projects did not change.'));
         }
         say('Combine undone.');
       },

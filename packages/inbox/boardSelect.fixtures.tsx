@@ -58,6 +58,7 @@ export const held = () =>
 
 let root: Root | null = null;
 let shown: ReturnType<typeof toastWindow> | null = null;
+export const windowToasts = () => shown!.toasts;
 export const restorers: Array<() => void> = [];
 
 export function useBoardHarness() {
@@ -172,9 +173,9 @@ export function draw(over: Partial<BoardPageProps> = {}): Drawn {
     onChanged: (changed) => void (changed && drawn.changed.push(('id' in changed ? [changed] : [...changed]).map((c) => `${c.id}:${c.column}`))),
     onSeeDrops: () => {},
     onOpenThread: () => {},
-    onToast: (toast) => {
+    onToast: (toast, id) => {
       drawn.toasts.push(toast);
-      shown?.onToast(toast);
+      return shown?.onToast(toast, id);
     },
     ...over,
   };

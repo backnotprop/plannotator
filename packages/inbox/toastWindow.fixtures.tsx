@@ -12,7 +12,8 @@ export function toastWindow() {
   const root = createRoot(page.appendChild(document.createElement('div')));
   act(() => root.render(<ToastHost toasts={toasts} root={{ current: page }} phone={false} covered={false} />));
   return {
-    onToast: (toast: ToastWords | null) => (toast ? toasts.show(toast) : toasts.dismiss()),
+    onToast: (toast: ToastWords | null, id?: number) => (toast ? toasts.show(toast) : toasts.dismiss(id)),
+    toasts,
     stop: () => {
       act(() => toasts.clear());
       act(() => root.unmount());
