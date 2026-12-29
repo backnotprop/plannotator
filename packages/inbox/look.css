@@ -480,6 +480,9 @@ html:root .pn-inbox .ib-mrow .ib-lead-t:not(.ib-lk-noagents *) { margin-left: -3
 }
 .pn-inbox .ib-mrow .ib-marks { display: inline-flex; align-items: center; gap: 8px; color: var(--look-quiet); }
 .pn-inbox .ib-mrow .ib-marks:empty { display: none; }
+/* A phone's Priority row (.ib-nrow): a computer's are set above. */
+.pn-inbox .ib-rk .ib-marks { display: inline-flex; align-items: center; gap: 7px; color: var(--look-quiet); }
+.pn-inbox .ib-rk .ib-marks:empty { display: none; }
 .pn-inbox .ib-mrow .ib-m1-lead .ib-p, .pn-inbox .ib-mrow.ib-u .ib-m1-lead .ib-p { font-weight: 400; line-height: calc(17px * var(--look-t)); color: var(--look-mute); }
 .pn-inbox.pn-inbox .ib-lk-pic .ib-mrow.ib-u .ib-m1-lead .ib-p, .pn-inbox.pn-inbox .ib-lk-pic .ib-mrow.ib-u .ib-m1 > .ib-t { font-weight: 600; color: var(--look-ink); }
 .pn-inbox .ib-lk-pic .ib-mrow { border-bottom-color: var(--look-row-line); }
