@@ -1114,14 +1114,14 @@ export function ThreadPane({ coordinatorChat = false, showSubagents, fileHost, f
   const tagOwner = handedTo(thread) ?? wordsAsking?.session ?? taggable?.owner?.session ?? null; // handed off: the new owner, before it writes too
   const agentNames = useAgentNames();
   const authors = useThreadAuthors({ participants, thread, live, taggable, labels: sessionLabels, givenNameOf: (session) => givenName(agentNames, session), sessions, machine, renameHost: { machine, onToast, announce }, newMessage: onMessageAgent }); // who wrote each message, as the "to" list names them
-  const tagOpts: TagOption[] = useNamedTagOptions(useMemo(() => tagOptions(taggable, tagOwner, thread.project.id, whenTime), [taggable, tagOwner, thread.project.id]), agentNames, box.open, tagSeam); // a coordinator's chat: its own list
+  const tagOpts: TagOption[] = useNamedTagOptions(useMemo(() => tagOptions(taggable, tagOwner, thread.project.id, whenTime), [taggable, tagOwner, thread.project.id]), agentNames, box.open, tagSeam, authors.kept); // a coordinator's chat: its own list
   // Until the list is read (or from an older Inbox) `@` is plain text.
   const swarmAdd = useSwarmAddLink(thread, participants, onChanged, (error) => onToast?.({ icon: 'warn', lead: 'Not made a swarm', detail: error })); // Swarm on: the add line's Make this a swarm
   // A kept draft keeps its tags (InboxReplyDraft.tags): the box tags them again while their `@label` stands, and each save names the box's own.
   const draftTagKey = replyDraft.draft?.tags?.map((tag) => tag.session).join('\n') ?? '';
   const draftTagIds = useMemo(() => (draftTagKey ? draftTagKey.split('\n') : undefined), [draftTagKey]);
   const tagsNamed = useRef(false);
-  const listOpts = useAgentsAndStarts(tagOpts, launches, thread.project, typedTags, draftTagIds);
+  const listOpts = useAgentsAndStarts(tagOpts, launches, thread.project, typedTags, draftTagIds, authors.had, replyDraft.draft?.tags);
   const seenTags = useSeenTags(listOpts);
   useEffect(() => {
     tagsNamed.current = false;
@@ -4152,7 +4152,7 @@ export function ThreadPane({ coordinatorChat = false, showSubagents, fileHost, f
   // The pane's own chunk not in yet (a press quicker than its warming): the pane a file shows while it loads.
   const paneReady = usePartReady(AttachmentPanePart, openAttachment !== null);
   const filePending = file !== null && ((files === null && !filesFailed && fileNamedIn(thread.messages, file.id)) || (openAttachment !== null && !paneReady)), fileOpen = openAttachment !== null || (namedFile !== null && file === null) || filePending;
-  const swarmUi = useSuperLine(useThreadSwarm({ thread, machine, title: barName || heading, phone, fileOpen, closeFile: () => (file ? onOpenFile(null) : onOpenNamedFile?.(null)), onToast, changed: onChanged }), thread);
+  const swarmUi = useSuperLine(useThreadSwarm({ thread, names: authors.kept, had: authors.had, machine, title: barName || heading, phone, fileOpen, closeFile: () => (file ? onOpenFile(null) : onOpenNamedFile?.(null)), onToast, changed: onChanged }), thread);
   const browser = useThreadBrowser({ threadId: thread.thread_id, phone, fileOpen, closeFile: () => (file ? onOpenFile(null) : onOpenNamedFile?.(null)), covered: covered || artifactsOn, other: swarmUi, records, onSaved: saveRecord, onRemove: removeComment, onSend: () => void send() }); const sidePane = useThreadSidePane({ disabled: coordinatorChat || coordinatorWorker, threadId: thread.thread_id, messages: thread.messages, open: { questions: openQ.questions, actions: openActions }, checklist: { shown: threadSteps?.on ?? false, lists: stepLists }, phone, fileOpen, closeFile: () => (file ? onOpenFile(null) : onOpenNamedFile?.(null)), covered: covered || artifactsOn, other: swarmUi, jumpTo, host: sectionRef, body: bodyRef });
   // The questions inside the open Markdown file (issue #2828): its cards answer like the body's, through the same
   // pick, draft and Send. A version changed since it was sent may ask otherwise: only the sent text takes answers then.
@@ -4425,7 +4425,7 @@ export function ThreadPane({ coordinatorChat = false, showSubagents, fileHost, f
   const next = useNextEditor({
     draft: nextChat, sending, thread, files: replyFiles, carried: carriedBy(sendsDrawn), answers: draftAnswers,
     pending, saves: pickQueue, nameOf: authors.nameOf, toEnd, linked: !!machine, skillFilter,
-    tags: [...taggedIds, ...(rcptPicked?.slice(1) ?? [])], tagOptions: tagSeam ? null : [...tagOpts, ...seenTags.values()], mode: sendMode, typedTags, starts: startsNamed(typedTags, [...listOpts, ...seenTags.values()]),
+    tags: [...taggedIds, ...(rcptPicked?.slice(1) ?? [])], tagOptions: tagSeam ? null : [...seenTags.values(), ...tagOpts], mode: sendMode, typedTags, starts: startsNamed(typedTags, [...listOpts, ...seenTags.values()]),
     recipient: nextRecipient ? { session: nextRecipient, host: rcptAgents.find(r => r.session === nextRecipient)?.host ?? undefined } : undefined,
     draw: drawSend, post: sendReply.mutateAsync, onSentRead, onSentThere, onChanged, hasSend, outbox, setError, emptied: () => void (!coordinatorChat && !boxAway.hide() && !replyText.get().trim() && setBox({ open: false, text: '' })),
     blocked: voice.busy || voice.others.busy || questionUploading(thread.thread_id),

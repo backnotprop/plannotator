@@ -7,6 +7,8 @@ import { Tip } from '../components/Tip';
 import { AuthorMark, Icon } from '../icons';
 import { CoordinatorNoteMark } from '../coordinator/CoordinatorStillFace';
 import type { AuthorMenu } from '../thread/authorNames';
+import { nameOfSession, useSharedAuthorName } from '../thread/authorNameContext';
+import { startedName } from '../thread/startedWith';
 import { labelledAuthorName } from './AuthorName';
 import { authorMenuName } from './AuthorNameMenu';
 import { OwnStartTile, useOwnStartName } from './ownStartMark';
@@ -86,6 +88,12 @@ export function HeadMark({ message, bare }: { message: InboxMessageWire; bare?: 
   );
 }
 
+/** The agents a reply started, each by its name in the thread. */
+function StartedNames({ started }: { started: NonNullable<InboxMessageWire['started']> }) {
+  const nameOf = useSharedAuthorName();
+  return <span data-started-names="">{` · started ${started.map((s) => nameOfSession(nameOf, s.host, s.session) ?? startedName(s.label)).join(', ')}`}</span>;
+}
+
 export function drawMessageHead(d: MessageHeadData) {
   const { message, one, isNew, revealed, time, name, named, kind, authorLabel, acts } = d;
   const isAgent = message.author.kind === 'agent';
@@ -156,7 +164,7 @@ export function drawMessageHead(d: MessageHeadData) {
                         {d.tagNames}
                       </span>
                     )}
-                    {message.started && <span data-started-names="">{` · started ${message.started.map((s) => s.label.replace(/^New /, '')).join(', ')}`}</span>}
+                    {message.started && <StartedNames started={message.started} />}
                     {!isAgent && message.nudge && (
                       // Nudge pressed on Grid's stale line (approval "inbox-agent-grid", round 4), or on the list's picks.
                       <span className="ib-m-nudge" data-grid-nudge-mark="">

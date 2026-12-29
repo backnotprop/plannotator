@@ -4,6 +4,8 @@ import { HostMark, Icon } from '../icons';
 import { whenTime } from '../format';
 import type { TagMode } from '../api';
 import type { TagOption } from '../tags';
+import { nameOfSession, useSharedAuthorName } from '../thread/authorNameContext';
+import { startedName } from '../thread/startedWith';
 import { isNewAgent, type NewAgent } from '../thread/newAgents';
 import { MAKE_SWARM_WORDS, SWARM_ADD_AFTER, swarmAddOffer, type SwarmAddLink } from '../swarm/MakeSwarm';
 import { RunLine } from './RunLine';
@@ -80,6 +82,7 @@ function NoSwarm({ why }: { why: NonNullable<NonNullable<InboxMessageWire['start
  * a later message is sent and all have started, but for a swarm that was refused.
  */
 export function StartedLines({ of, starts: all, last, machine, machineName, onChanged }: { of: string; starts: ReadonlyMap<string, readonly InboxMessageWire[]>; last: boolean; machine: string | null; machineName: string | null; onChanged: () => void }) {
+  const nameOf = useSharedAuthorName();
   const starts = all.get(of) ?? [];
   const noSwarm = starts[0]?.started_with?.no_swarm;
   // A start with no reply above it (`own`) is a message itself: once delivered, its own line says so.
@@ -90,7 +93,7 @@ export function StartedLines({ of, starts: all, last, machine, machineName, onCh
       {noSwarm && <NoSwarm why={noSwarm} />}
       {lines.map((message) => {
         const run = message.start_run;
-        const name = message.started_with!.label.replace(/^New /, '');
+        const name = (message.to && nameOfSession(nameOf, message.to.host, message.to.session)) ?? startedName(message.started_with!.label);
         const ending = !message.delivery && !!message.launch?.ending_at;
         if (run && !ending && !message.delivery && (run.state !== 'working' || message.launch?.stop_failed)) {
           return (

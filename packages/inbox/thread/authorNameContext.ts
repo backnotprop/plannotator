@@ -16,6 +16,9 @@ export function useSharedAuthorName(): NameOf {
   return useContext(AuthorNamesContext);
 }
 
+/** A session's name as the thread gives it, asked for as a message's author. */
+export const nameOfSession = (nameOf: NameOf, host: string | null, session: string): string | null => nameOf({ author: { kind: 'agent', host, session, name: null } } as InboxMessageWire);
+
 /**
  * The names an open thread pane gives its messages, by thread, for what draws a message of that thread outside the
  * pane (the review screen, the swarm's ghost thread). The pane publishes while it is open; nothing else is kept.

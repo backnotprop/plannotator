@@ -191,6 +191,10 @@ export function createInboxTagsRoute(options: {
     };
   };
 
+  const threadAgentNames = (threadId: string): [string, string][] => {
+    const names = store.agentNames(threadId) ?? [];
+    return names.length > 1 ? names.map((one) => [one.session, one.name]) : [];
+  };
   const taggable = (threadId: string, withLabels = false): { owner: { host: string | null; session: string } | null; sessions: InboxTaggableSession[] } => {
     const thread = store.thread(threadId);
     if (!thread) throw new InboxError("thread_not_found", `No thread ${threadId}.`);
@@ -198,6 +202,8 @@ export function createInboxTagsRoute(options: {
     const writers = new Set(thread.messages.flatMap((m) => (m.author.kind === "agent" && m.author.session ? [m.author.session] : [])));
     const lastThreads = store.lastThreadsBySession();
     const threadOf = withLabels ? threadNames(lastThreads, threadId) : () => ({});
+    // An agent with no label of its own goes by its name in the thread, in an older window's `@` list too.
+    const names = new Map(withLabels ? threadAgentNames(threadId) : []);
     const projectOfRoot = (root: string | null, session: string): InboxTaggableSession["project"] => {
       if (root !== null) {
         const known = store.projectByRoot(root);
@@ -219,7 +225,7 @@ export function createInboxTagsRoute(options: {
         host: entry.host,
         kind: "live" as const,
         name: entry.name ?? null,
-        ...(withLabels && entry.label ? { label: entry.label } : {}),
+        ...(withLabels && (entry.label || names.has(entry.session)) ? { label: entry.label || names.get(entry.session)! } : {}),
         project,
         started_at: iso(entry.startedAt),
         last_at: iso(entry.lastSeen),
@@ -313,7 +319,8 @@ export function createInboxTagsRoute(options: {
     const writers = new Set(store.thread(match[1]!)?.messages.flatMap((m) => (m.author.kind === "agent" && m.author.session ? [m.author.session] : [])) ?? []);
     return far.rows(match[1]!, here.owner?.session ?? null, writers).then((rows) => {
       const mine = new Set(here.sessions.map((s) => s.session));
-      const farRows = rows.filter((row) => !mine.has(row.session));
+      const names = new Map(threadAgentNames(match[1]!));
+      const farRows = rows.filter((row) => !mine.has(row.session)).map((row) => (!row.label && names.has(row.session) ? { ...row, label: names.get(row.session)! } : row));
       return json({ serverSession: options.serverSession, ...here, sessions: [...here.sessions, ...farRows], ...(farRows.length > 0 ? { machine: self } : {}) });
     });
   };

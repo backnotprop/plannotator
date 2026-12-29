@@ -621,3 +621,18 @@ test('a thread session with no folder of its own counts as the thread\'s project
   expect(threadFolderOf('ses_b', thread, null, null)).toBe('harbor');
   expect(threadFolderOf('ses_b', thread, null, { sessions: [] })).toBe('harbor');
 });
+
+test.skipIf(!hasDom)('agents a reply started are called the same on its line and over their messages, whoever writes first', async () => {
+  labels.setSessionLabels({ ses_own: 'Harbor main agent' });
+  const start = (reply: InboxMessageWire, session: string, label: string, minute: number) => ({ ...message(YOU, minute), reply_to: reply.id, to: { host: 'claude-code', session }, started_with: { reply: reply.id, label } });
+  const kept = [['ses_own', 'Claude Code'], ['ses_a', 'Claude Code 2'], ['ses_b', 'Claude Code 3']].map(([session, name]) => ({ session: session!, name: name! }));
+  const first = { ...message(claude('ses_own'), 29), agent_names: kept };
+  const reply = message(YOU, 30);
+  const sent = [first, reply, start(reply, 'ses_a', 'New Claude Code 2', 31), start(reply, 'ses_b', 'New Claude Code 2', 32)];
+  const line = () => document.querySelector('[data-started-names]')?.textContent;
+  await render(threadOf(sent));
+  expect(line()).toBe(' · started Claude Code 2, Claude Code 3');
+  await rerender(threadOf([...sent, message(claude('ses_b'), 33), message(claude('ses_a'), 34)]));
+  expect(names().filter((name) => name?.startsWith('Claude Code'))).toEqual(['Claude Code 3', 'Claude Code 2']);
+  expect(line()).toBe(' · started Claude Code 2, Claude Code 3');
+});

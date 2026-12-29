@@ -10,6 +10,21 @@ export interface ThreadWithStarts {
   starts: ReadonlyMap<string, readonly InboxMessageWire[]>;
 }
 
+export interface StartedAgent {
+  session: string;
+  host: string | null;
+  /** What the reply's words call it, without their "New ". */
+  name: string;
+}
+
+export const startedName = (label: string) => label.replace(/^New /, '');
+
+/** The agents a message started: a reply's (`started`), or the one its words went to (`started_with`). */
+export function startsOf({ started, started_with: own, to }: InboxMessageWire): StartedAgent[] {
+  const all = [...(started ?? []), ...(own && to ? [{ session: to.session, host: to.host, label: own.label }] : [])];
+  return all.filter((s) => s.session && s.label).map((s) => ({ session: s.session, host: s.host, name: startedName(s.label) }));
+}
+
 const NONE: ReadonlyMap<string, readonly InboxMessageWire[]> = new Map();
 /** T3 Code and Orca are given the words as they start it. */
 const hasWords = ({ delivery, read_by_agent, launch }: InboxMessageWire) => !!delivery || !!read_by_agent || (!!launch && (inboxLaunchInT3(launch) || inboxLaunchInOrca(launch)));
