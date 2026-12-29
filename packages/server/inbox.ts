@@ -9846,7 +9846,17 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
     commandFor: farCommandOf,
     movedOff: (reply, session) => farTags.movedOff(reply, session),
   });
-  const takeBack = createInboxTakeBack({ store, first: async (message) => (await standIns.beforeTakeBack(message), farTakeBack.before(message)), serverSession, readBody: (req) => readBody(req), json });
+  const takeBack = createInboxTakeBack({ store, first: async (message) => {
+    await standIns.beforeTakeBack(message);
+    const undo = await farTakeBack.before(message);
+    try {
+      const starts = await replyStarts.callOff(message.id);
+      return () => (starts(), undo());
+    } catch (error) {
+      undo();
+      throw error;
+    }
+  }, serverSession, readBody: (req) => readBody(req), json });
   // The saved line's Resume: a reply saved for an ended session brings that same session back (inbox-resume-saved.ts).
   const resumeSaved = createInboxResumeSaved({ store, launch, live, resolveProject, serverSession, readBody: (req) => readBody(req), json });
   // A started session's launch by its Inbox id. Asked for every row of a list: gone over again only when a launch changed.

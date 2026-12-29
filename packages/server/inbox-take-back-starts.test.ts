@@ -1,0 +1,123 @@
+/**
+ * Take back of a reply that started new agents (`starts`), on two linked Inboxes with the launch engine's fake host.
+ * What regresses if this fails: a taken-back reply leaves its new agent running out of sight, or one that has the words
+ * already loses its run line and Stop.
+ */
+import "../../tests/setup/sandbox-data-dir";
+import { afterAll, beforeAll, expect, test } from "bun:test";
+import { mkdirSync, mkdtempSync, realpathSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import type { InboxMessageWire, InboxReplyDraft } from "@plannotator/core/inbox-types";
+import type { TailscaleRunner } from "@plannotator/shared/tailscale";
+import { FAKE, fakeLaunchHost } from "../../tests/helpers/fake-launch-host";
+import { removeOnceFree } from "../../tests/helpers/fake-program";
+import { waitFor } from "../../tests/helpers/inbox-world";
+import { realProcessTimeout } from "../../tests/helpers/real-process-timeout";
+import { startInboxServer, type InboxServer } from "./inbox";
+realProcessTimeout();
+
+type Json = Record<string, any>;
+const noTailscale: TailscaleRunner = () => ({ status: 1, stdout: "", stderr: "tailscale: not here" });
+const fake = fakeLaunchHost();
+const servers: InboxServer[] = [];
+let root = "";
+let a: InboxServer;
+let b: InboxServer;
+let B = "";
+let stopFails: ((ref: string) => boolean) | null = null;
+Object.defineProperty(fake.faults, "stopFails", { get: () => (stopFails?.(fake.calls.at(-1)!.split(" ")[1]!) ? "It would not stop." : undefined) });
+
+const url = (server: InboxServer, path: string) => `http://127.0.0.1:${server.port}${path}`;
+const getJson = async (server: InboxServer, path: string) => (await (await fetch(url(server, path))).json()) as Json;
+const post = async (server: InboxServer, path: string, body: Json, window = true) => {
+  const res = await fetch(url(server, path), { method: "POST", headers: { "Content-Type": "application/json", ...(window ? { Origin: url(server, "") } : {}) }, body: JSON.stringify({ ...(window ? { serverSession: server.serverSession } : {}), ...body }) });
+  return { status: res.status, ...((await res.json()) as Json) } as Json;
+};
+/** The thread's own computer (b), or the other one's window through its forward. */
+const PLACES = ["own", "linked"] as const;
+type Place = (typeof PLACES)[number];
+const from = (place: Place) => (place === "own" ? { server: b, at: "/api/inbox" } : { server: a, at: `/api/inbox/m/${B}` });
+const messages = async (thread: string) => (await getJson(b, `/api/inbox/threads/${thread}`)).thread.messages as InboxMessageWire[];
+
+beforeAll(async () => {
+  root = realpathSync(mkdtempSync(join(tmpdir(), "plannotator-take-back-starts-")));
+  mkdirSync(join(root, "harbor"));
+  const start = async (name: string) => {
+    const dataDir = join(root, name);
+    await Bun.write(join(dataDir, "config.json"), JSON.stringify({ inboxLaunch: { enabled: true } }));
+    const server = await startInboxServer({ dataDir, binaryPath: null, phones: false, tailscale: noTailscale, launchHosts: () => [fake.host] });
+    servers.push(server);
+    return server;
+  };
+  a = await start("a");
+  b = await start("b");
+  const offer = await post(b, "/api/inbox/machines/offer", {});
+  expect((await post(a, "/api/inbox/machines/link", { link: offer.link, address: url(b, ""), back: url(a, "") })).status).toBe(201);
+  B = offer.machine.id;
+  await waitFor("b is online", async () => ((await getJson(a, "/api/inbox/machines")).machines as Json[]).find((m) => m.id === B)?.state === "online", 30_000);
+});
+afterAll(async () => {
+  for (const server of servers) server.stop();
+  await removeOnceFree(root);
+});
+
+let n = 0;
+/** A reply to an agent that is busy, which starts `count` agents; all have started and none has the words. */
+async function replied(place: Place, count: number) {
+  const key = `take-${++n}`;
+  const project = b.store.ensureProject({ name: "harbor", root: join(root, "harbor") });
+  const asked = b.store.sendMessage({ project_id: project.id, author: { kind: "agent", host: "claude-code", session: `ses-${key}`, name: "Claude Code" }, body: "Ship it?", wakes: true, idempotency_key: key }).message;
+  const labels = ["New Fake Agent", "New Fake Agent 2"].slice(0, count);
+  const words = `Yes. ${labels.map((l) => `@${l}`).join(" and ")} write the notes.`;
+  const { server, at } = from(place);
+  const sent = await post(server, `${at}/messages/${asked.id}/reply`, { words, idempotency_key: key, starts: labels.map((label, i) => ({ id: `new:${FAKE}:${i + 1}`, label, launch: { agent: FAKE, project_id: project.id } })), seen_through_seq: Number.MAX_SAFE_INTEGER });
+  expect([place, sent.status, sent.error]).toEqual([place, 200, undefined]);
+  const reply = sent.reply.id as string;
+  const started = async () => (await messages(asked.thread_id)).filter((m) => m.started_with?.reply === reply);
+  await waitFor(`${place}: started`, async () => (await started()).filter((m) => m.launch?.session_ref).length === count, 30_000);
+  const takeBack = (window = true) => post(server, `${at}/messages/${reply}/take-back`, { idempotency_key: crypto.randomUUID() }, window);
+  return { thread: asked.thread_id, reply, words, started, takeBack, refs: (await started()).map((m) => m.launch!.session_ref!) };
+}
+const ended = (ref: string) => fake.calls.filter((call) => call === `stop ${ref}` || call === `remove ${ref}`);
+
+for (const place of PLACES) for (const by of ["window", "command"] as const)
+  test(`${place}, ${by}: taken back while no new agent has the words, both are ended, nothing of it is left, and the box names them again`, async () => {
+    const { thread, words, takeBack, refs } = await replied(place, 2);
+    const back = await takeBack(by === "window");
+    expect([back.status, back.error]).toEqual([200, undefined]);
+    for (const ref of refs) expect(ended(ref)).toEqual([`stop ${ref}`, `remove ${ref}`]);
+    expect((await messages(thread)).map((m) => m.body)).toEqual(["Ship it?"]);
+    expect(b.store.agentThread(thread)!.messages.map((m) => m.body)).toEqual(["Ship it?"]);
+    const draft = back.draft as InboxReplyDraft;
+    expect([draft.body, draft.tags]).toEqual([words, [{ session: `new:${FAKE}:1`, label: "New Fake Agent" }, { session: `new:${FAKE}:2`, label: "New Fake Agent 2" }]]);
+  }, 60_000);
+
+test("once one new agent has the words the reply stays, and no agent is ended", async () => {
+  for (const place of PLACES) {
+    const { thread, reply, started, takeBack, refs } = await replied(place, 2);
+    const first = (await started())[0]!;
+    b.store.recordDelivery(first.id, { host: first.to!.host, session: first.to!.session });
+    expect(await takeBack()).toMatchObject({ status: 409, code: "agent_has_it" });
+    expect(refs.flatMap(ended)).toEqual([]);
+    expect((await messages(thread)).map((m) => m.id)).toContain(reply);
+    expect((await started()).length).toBe(2);
+  }
+}, 60_000);
+
+test("one of two won't stop: the reply and both lines stay, the one ended says so, and a second press takes it back", async () => {
+  for (const place of PLACES) {
+    const { thread, reply, started, takeBack, refs } = await replied(place, 2);
+    stopFails = (ref) => ref === refs[1];
+    const refused = await takeBack();
+    expect([place, refused.status, refused.code]).toEqual([place, 422, "cannot_take_back"]);
+    expect((await messages(thread)).map((m) => m.id)).toContain(reply);
+    const lines = await started();
+    expect(lines.map((m) => [m.launch!.deleted_at ?? null, !!m.start_run])).toEqual([[null, true], [null, true]]);
+    expect(lines[0]!.start_run!.state).toBe("failed");
+    expect(b.store.pendingReplies(lines[1]!.to!.session).map((m) => m.id)).toEqual([lines[1]!.id]);
+    stopFails = null;
+    expect((await takeBack()).status).toBe(200);
+    expect((await messages(thread)).length).toBe(1);
+  }
+}, 60_000);

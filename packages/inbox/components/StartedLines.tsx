@@ -98,10 +98,11 @@ export function StartedLines({ of, starts: all, last, machine, machineName, onCh
           );
         }
         const name = message.started_with!.label.replace(/^New /, '');
+        const off = !message.delivery && !!message.launch?.deleted_at;
         return (
           <li key={message.id} data-started-line={message.delivery ? 'delivered' : 'started'} data-delivery={message.delivery ? 'delivered' : 'queued'}>
             <HostMark host={message.to?.host} agent={message.to?.session} />
-            <span className="ib-dl-text">{message.delivery ? `Started ${name}, ${whenTime(message.delivery.at)}` : `${name} started; it gets this next`}</span>
+            <span className="ib-dl-text">{message.delivery ? `Started ${name}, ${whenTime(message.delivery.at)}` : off ? `${name} was stopped before it got this` : `${name} started; it gets this next`}</span>
           </li>
         );
       })}

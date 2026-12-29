@@ -62,7 +62,7 @@ describe('the @ list', () => {
 test('a picked start is sent with its folder and that computer’s last model; a restored draft still knows it', () => {
   const picked = ['new:codex:1:p2', 'new:claude-code:1'];
   expect(startsToSend(picked, starts(picked))).toEqual([
-    { label: 'New Codex (spaces)', launch: { agent: 'codex', project_id: 'p2' } },
-    { label: 'New Claude Code', launch: { agent: 'claude-code', project_id: 'p1', model: 'opus' } },
+    { id: 'new:codex:1:p2', label: 'New Codex (spaces)', launch: { agent: 'codex', project_id: 'p2' } },
+    { id: 'new:claude-code:1', label: 'New Claude Code', launch: { agent: 'claude-code', project_id: 'p1', model: 'opus' } },
   ]);
 });

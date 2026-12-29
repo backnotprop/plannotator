@@ -9567,7 +9567,8 @@ export class InboxStore {
     // a later reply never reaches the new owner before the hand-off does, and Undo can no longer
     // send the thread back past a reply the new owner already has. A coordinator's answer is not the person acting:
     // it leaves their hand-off's Undo window, their snooze and their Board tags as they are.
-    const byPerson = !input.coordinator_note;
+    // Nor is a new agent's copy of the reply that may carry the hand-off itself.
+    const byPerson = !input.coordinator_note && !input.started_with;
     if (byPerson) this.settleHandoffsIn(message.thread_id);
     try {
       for (const record of [...updated, ...actionsSent]) this.appendQuestion(record, at);
@@ -12430,6 +12431,9 @@ export class InboxStore {
     if (message.taken_back_at) return message;
     const blocked = refused === undefined ? this.takeBackBlock(message) : refused;
     if (blocked) throw blocked;
+    const starts = this.startedBy(message.id);
+    if (starts.some((start) => !start.launch?.deleted_at)) throw new InboxError("cannot_take_back", "It started an agent that is still running.");
+    for (const start of starts) this.appendMessage({ ...start, taken_back_at: this.stamp() }, this.stamp());
     // The same answers as they went to the workers' agents, first: the cards open again on both sides.
     for (const { reply, held } of this.passedOnBy(message.id)) {
       if (reply) this.takeBack(reply);
@@ -12467,11 +12471,22 @@ export class InboxStore {
     return taken;
   }
 
+  /** The messages that carry this reply's words to the new agents it started. */
+  startedBy(replyId: string): InboxMessage[] {
+    const reply = this.messages.get(replyId);
+    return reply ? this.threadMessages(reply.thread_id).filter((m) => m.started_with?.reply === replyId && !m.started_with.own) : [];
+  }
+
   /** Why this message cannot be taken back now (refused, or an agent has it), or null: Take back's one rule. */
   private takeBackBlock(message: InboxMessage): InboxError | null {
     const refusal = inboxTakeBackRefusal(message, { comments: this.carriesComments(message.id), loneRoot: this.threadMessages(message.thread_id).every((m) => m.id === message.id) });
     if (refusal) return new InboxError("cannot_take_back", refusal);
-    const holder = this.holderOf(message);
+    let holder = this.holderOf(message);
+    for (const start of holder ? [] : this.startedBy(message.id)) {
+      // T3 Code and Orca are given the words as they start it.
+      const app = !!start.launch && (inboxLaunchInT3(start.launch) || inboxLaunchInOrca(start.launch)) && !(start.launch.deleted_at && !start.launch.session_ref);
+      holder ??= this.holderOf(start) ?? (app ? { by: "handed", session: start.to?.session ?? null, host: start.to?.host ?? null } : null);
+    }
     for (const { reply, held } of holder ? [] : this.passedOnBy(message.id)) {
       const sent = reply ? this.messages.get(reply) : undefined;
       const blocked = sent && !sent.taken_back_at ? this.takeBackBlock(sent) : null;
@@ -13197,6 +13212,7 @@ export class InboxStore {
       | { to: InboxAddressee; session_ref: string; delivered?: boolean; rebind?: true; lost?: true; rex?: InboxLaunchRecord["rex"]; t3?: InboxLaunchRecord["t3"]; orca?: InboxLaunchRecord["orca"]; inner?: InboxLaunchInner; not_full?: true }
       | { error: InboxLaunchError | null; rex?: InboxLaunchRecord["rex"]; t3?: InboxLaunchRecord["t3"]; orca?: InboxLaunchRecord["orca"] }
       | { deleted_at: string }
+      | { deleted_at: null; error: InboxLaunchError | null }
       | { also_folders: string[] }
       | { skip_rm_prompts: boolean }
       | { clone: InboxLaunchClone; made_inode?: string | null }
@@ -13206,6 +13222,13 @@ export class InboxStore {
     const message = this.messages.get(messageId);
     if (!message?.launch) throw new InboxError("message_not_found", `No launched thread ${messageId}.`);
     if ("to" in outcome) return this.settleLaunchStarted(message, outcome);
+    // A start called off for a take-back that did not happen: its line is back.
+    if ("deleted_at" in outcome && outcome.deleted_at === null) {
+      const { deleted_at: _deleted, ...launch } = message.launch;
+      const next: InboxMessage = { ...message, launch: { ...launch, error: outcome.error } };
+      this.appendMessage(next, this.stamp());
+      return next;
+    }
     if ("also_folders" in outcome) {
       const next: InboxMessage = { ...message, launch: { ...message.launch, also_folders: outcome.also_folders } };
       this.appendMessage(next, this.stamp());
