@@ -4,7 +4,7 @@
  * pinned to the upper part of the window like the search palette (a
  * full-screen sheet on a phone): To above the message.
  *
- * - A plain New message opens with To EMPTY and focus on To, so the person
+ * - A plain New thread opens with To EMPTY and focus on To, so the person
  *   picks the agent before writing (the owner: "I keep sending messages to the
  *   wrong agent"). Send says "Choose an agent to send it." until one is picked.
  *   To is filled only where the person already chose: a reopened draft, and
@@ -355,7 +355,7 @@ export function ComposeDialog(props: ComposeDialogProps) {
     const agent = startLaunch.agents.find((a) => a.agent === request.launch!.agent) ?? startLaunch.agents[0]!;
     setStartPick({ agent: agent.agent, projectId: project.id, machine: (project as MachineLaunchProject).machine ?? null });
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [request.launch, startLaunch, canStart, startPick, chosen, current, co.on]); // The chip turned off: To as New message's.
+  }, [request.launch, startLaunch, canStart, startPick, chosen, current, co.on]); // The chip turned off: To as New thread's.
   // "+" on a project row and Add agent: an agent that machine doesn't have (or none started yet) becomes its first,
   // once its block is read.
   useEffect(() => {
@@ -405,7 +405,7 @@ export function ComposeDialog(props: ComposeDialogProps) {
   const first = useReviewFirst(box, typed, reviewKind, model, current, { dialog: dialogRef, words: textRef });
   const reviewProject = target?.project ?? start?.project ?? first.project;
   const where = useReviewWhere(first.holdsTo ? first.folder : null, box, reviewProject?.id, reviewChanges, setReviewChanges, phone); // New review's Branch row (ReviewWhere.tsx), or the review page's `box.where`.
-  // New review opens with To filled in (a plain New message never does): the choice above it already says what it is for.
+  // New review opens with To filled in (a plain New thread never does): the choice above it already says what it is for.
   // `toFilled`: To is the box's own choice, not the person's, so it may move to an agent with changes to review (below).
   const [toFilled, setToFilled] = useState(false);
   useEffect(() => {
@@ -509,7 +509,7 @@ export function ComposeDialog(props: ComposeDialogProps) {
     if (voice.session.view().phase !== 'sending') voice.session.covered();
   }, [footCovered, voice.session]);
 
-  // ── the Launch tip (launchTip.ts): once, at a plain New message whose To can start an agent ──
+  // ── the Launch tip (launchTip.ts): once, at a plain New thread whose To can start an agent ──
   const [tip, setTip] = useState<'wait' | 'shown' | 'leaving' | 'done'>(() => (props.launchTip && !transport && !box && launchTipPlainOpen(request) ? 'wait' : 'done'));
   const [tipTime, setTipTime] = useState(false);
   const [tipPlace, setTipPlace] = useState<LaunchTipPlace | null>(null);
@@ -606,7 +606,7 @@ export function ComposeDialog(props: ComposeDialogProps) {
 
   // Nothing written: no words, no files, no typed thread name. An empty compose is never kept as a draft.
   const empty = body.trim() === '' && files.files.length === 0 && threadName.trim() === '';
-  const offersAssistant = !box && !card && !pulls && !transport && !co.on, viaAssistant = useAssistantTo(request.draft?.to) && offersAssistant; // A plain New message only: others' Sends carry more.
+  const offersAssistant = !box && !card && !pulls && !transport && !co.on, viaAssistant = useAssistantTo(request.draft?.to) && offersAssistant; // A plain New thread only: others' Sends carry more.
   const changed = isDirty({ body, session: viaAssistant ? ASSISTANT_DRAFT_TO.session : chosen, files: uploadIds, threadName, board: boardRequest, startIn: startsIn.kept, coordinator: co.kept, mentions: mentions.key }, draftSnapshot(draft), draft !== null);
   const sendKey = useSendKey(draft, viaAssistant ? ASSISTANT_DRAFT_TO.host : start ? ['new', start.machine ?? '', start.agent, start.project.id].join(' ') : (chosen ?? ''), [body, mentions.key, threadName, uploadIds.join(','), boardChip && boardRequest, reviewKind, reviewChanges, boxPull?.id], changed);
   const dirty = changed || files.uploading || sendKey.unkept;
@@ -625,7 +625,7 @@ export function ComposeDialog(props: ComposeDialogProps) {
         dialog.setAttribute('open', '');
       }
     } else dialog.setAttribute('open', '');
-    // A plain New message starts on To (empty: the person picks first); a draft or "Message <host>" starts in the message.
+    // A plain New thread starts on To (empty: the person picks first); a draft or "Message <host>" starts in the message.
     if (!box && (opening.focus === 'to' || (phone && co.on)) && toRef.current) {
       toRef.current.focus();
       return;
@@ -733,7 +733,7 @@ export function ComposeDialog(props: ComposeDialogProps) {
       // A save on its way lands first: the Send takes the draft the Inbox holds (none once deleted), and none lands after.
       await autosave.settle();
       const draft = autosave.mayHold() ? { id: draftId.current } : null;
-      // The skills the words reference go with the message as one block at its end, as New message's do (skills.ts).
+      // The skills the words reference go with the message as one block at its end, as New thread's do (skills.ts).
       const shipped = shipIt.split(viaAssistant ? body : mentions.words(body), !viaAssistant), words = !box
         ? shipped.words
         : reviewKind === 'walkthrough'
@@ -1011,7 +1011,7 @@ export function ComposeDialog(props: ComposeDialogProps) {
   const sendKeys = useShortcutAria({ scope: inboxThreadShortcuts, action: 'send' });
   // Save draft only for something written, once this computer's sessions are read: an empty compose offers none.
   const saveOffered = keepsDrafts && !sendable && !!model && !empty;
-  const title = box ? 'New review' : co.on ? NEW_COORDINATOR : draft ? 'Draft' : 'New message';
+  const title = box ? 'New review' : co.on ? NEW_COORDINATOR : draft ? 'Draft' : 'New thread';
   // A scratch start names the folder a Send would make now (from the thread's name).
   const scratchFolder = launch?.scratch ? scratchFolderOf(launch.scratch.root, threadName.trim() || (reviewName ?? suggested)) : null;
   // Linked machines: the folder menu's groups, each scratch row named for its own machine's root and the thread's name.

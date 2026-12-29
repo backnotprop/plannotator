@@ -11,7 +11,7 @@
  * arrives with pictures), 3 pick a picture, 4 comment on words, 5 comment on
  * a line of EVALUATION.md, 6 Send (a replay), 7 the replay arrives with
  * screenshots in the text, circle one, then Artifacts, 8 comment on the film
- * at a moment and Send, 9 start a thread yourself with New message, then the
+ * at a moment and Send, 9 start a thread yourself with New thread, then the
  * "Also in your Inbox" card, 10 the person's own Inbox (real).
  *
  * Every step can be fast-forwarded to its end state (`tourForward`), and a
@@ -35,7 +35,7 @@ import type { QuestionAnswer } from '@plannotator/core/question-block';
 import { tourAssetLoaded, tourAssetUrl } from './assets';
 
 export const TOUR_STEPS = 11;
-/** Step 9: New message, the person starts a thread (then "That's the loop" and "Also in your Inbox"). */
+/** Step 9: New thread, the person starts a thread (then "That's the loop" and "Also in your Inbox"). */
 export const TOUR_COMPOSE_STEP = 9;
 /**
  * Step 10, "Make it yours" (the owner, 2026-11-02): the tour's last card, over
@@ -498,7 +498,7 @@ function sameTarget(a: InboxAnnotationRecord, b: InboxAnnotationRecord): boolean
  * Fast-forward (the owner, 2026-10-25): the end of the current step, as the
  * walk would leave it. The person's own picks and comments are kept where
  * they made them; only what is still missing is filled in, the same way
- * `#tour=N` does. Step 9 (New message) ends on "That's the loop", the new
+ * `#tour=N` does. Step 9 (New thread) ends on "That's the loop", the new
  * thread open with its answer; a card with Next has nothing to skip.
  */
 export function tourForward(state: TourState, realAnswer: string, fixture?: TourFixture): TourState {
@@ -887,7 +887,7 @@ export function tourCoach(state: TourState, names: { developer: string; agent: s
     return ui.toChosen
       ? { key: '9-to', title: 'Start a thread yourself', text: 'The words are the developer’s real request; the thread names itself.', action: 'Press Send.', target: 'compose-send' }
       : { key: '9-open', title: 'Start a thread yourself', text: 'To starts empty, so you always choose who gets it.', action: 'Choose Claude Code.', target: 'compose-to' };
-  return { key: '9', title: 'Start a thread yourself', text: 'New message writes to any agent session that is running, in any project.', action: 'Press New message.', target: 'compose-btn' };
+  return { key: '9', title: 'Start a thread yourself', text: 'New thread writes to any agent session that is running, in any project.', action: 'Press New thread.', target: 'compose-btn' };
 }
 
 /** The coach card as one sentence for the live region. */

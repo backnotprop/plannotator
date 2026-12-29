@@ -2,14 +2,14 @@ import type { InboxAgent } from '@plannotator/core/inbox-types';
 import type { MachineView } from '../api';
 
 /**
- * The sidebar agent menu's first item: New message with this agent already in To. The compose button's name and the
- * dialog's title ("New message"), with the ellipsis of a menu item that opens something to fill in (Rename…, the
- * palette's "New message…").
+ * The sidebar agent menu's first item: New thread with this agent already in To. The compose button's name and the
+ * dialog's title ("New thread"), with the ellipsis of a menu item that opens something to fill in (Rename…, the
+ * palette's "New thread…").
  */
-export const AGENT_NEW_MESSAGE_LABEL = 'New message…';
+export const AGENT_NEW_MESSAGE_LABEL = 'New thread…';
 
 /**
- * Whether New message's To takes this agent now, so the menu offers the item only where it works (never a dead item):
+ * Whether New thread's To takes this agent now, so the menu offers the item only where it works (never a dead item):
  *
  * - its session is live and its own (not a launch's `launch:` placeholder, which has nothing to write to yet);
  * - it said where it works (`project`): To lists a live session only under its project (inbox-compose.ts `placeOf`);

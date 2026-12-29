@@ -9,7 +9,7 @@ The composer is one floating field at the bottom of a thread: plus, the text, th
 - **Draft**: words typed here are saved to the computer as the thread's reply draft, the same one the window shows, and kept on the phone if the computer is away. The list row shows the unsent mark.
 - **Send**: one press. The message appears at once with "Sending", then the delivery line the computer reports.
 
-From outside the app: the share sheet in Photos, Safari, Files or any app offers "Plannotator". It shows the recent threads and "New message"; the shared picture, link or text lands in that thread's draft, ready to send.
+From outside the app: the share sheet in Photos, Safari, Files or any app offers "Plannotator". It shows the recent threads and "New thread"; the shared picture, link or text lands in that thread's draft, ready to send.
 
 Differs from the window: no paste-a-picture into the text (iOS cannot), so the plus and the share sheet do that job. Voice uses the phone's own speech recognition and needs no speech key on the computer.
 
