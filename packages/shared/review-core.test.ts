@@ -394,6 +394,18 @@ describe("review-core", () => {
     expect(result.patch).toContain("+++ b/untracked.txt");
   });
 
+  test("since-base keeps the unstaged edit to a file already in the index", async () => {
+    const repoDir = initRepo();
+    writeFileSync(join(repoDir, "tracked.txt"), "staged\n");
+    writeFileSync(join(repoDir, "new.txt"), "added\n");
+    git(repoDir, ["add", "tracked.txt", "new.txt"]);
+    writeFileSync(join(repoDir, "tracked.txt"), "staged\nnot staged\n");
+
+    const sections = await getSinceBaseSections(makeRuntime(repoDir), "main", repoDir);
+    expect(sections?.files["tracked.txt"]).toEqual({ group: "changes", staged: true, partiallyStaged: true });
+    expect(sections?.files["new.txt"]).toEqual({ group: "changes", staged: true });
+  });
+
   test("a file removed from the index but kept on disk is shown, and identified, by its untracked content", async () => {
     const repoDir = initRepo();
     git(repoDir, ["rm", "-q", "--cached", "tracked.txt"]);

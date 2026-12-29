@@ -3,13 +3,14 @@ import type { DiffFile } from '../types';
 import { buildFileTree, getVisualFileOrder, type FileTreeNode } from './buildFileTree';
 import { remapBlockTree } from './fileKindTree';
 
-export type FileStatusGroup = 'committed' | 'staged' | 'unstaged' | 'untracked';
+export type FileStatusGroup = 'committed' | 'staged' | 'partial' | 'unstaged' | 'untracked';
 
-export const FILE_STATUS_GROUPS: readonly FileStatusGroup[] = ['committed', 'staged', 'unstaged', 'untracked'];
+export const FILE_STATUS_GROUPS: readonly FileStatusGroup[] = ['committed', 'staged', 'partial', 'unstaged', 'untracked'];
 
 export const FILE_STATUS_LABELS: Record<FileStatusGroup, string> = {
   committed: 'Committed',
   staged: 'Staged',
+  partial: 'Partially staged',
   unstaged: 'Unstaged',
   untracked: 'Untracked',
 };
@@ -17,6 +18,7 @@ export const FILE_STATUS_LABELS: Record<FileStatusGroup, string> = {
 export const FILE_STATUS_COVERS: Record<FileStatusGroup, string> = {
   committed: 'Committed on this branch since the base, with nothing left to commit',
   staged: 'Changes added with git add, ready to commit',
+  partial: 'Only the staged changes in these files will be committed',
   unstaged: 'Changes in the working tree that are not staged',
   untracked: 'New files git does not track yet',
 };
@@ -39,6 +41,7 @@ export function fileStatusGroup(
   const group = entry?.group ?? 'committed';
   if (group === 'committed') return 'committed';
   if (group === 'untracked') return staged ? 'staged' : 'untracked';
+  if (staged && entry?.partiallyStaged) return 'partial';
   if (!staged && (entry?.staged ?? false) && file.status === 'added') return 'untracked';
   return staged ? 'staged' : 'unstaged';
 }

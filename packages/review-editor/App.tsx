@@ -350,7 +350,7 @@ function getFileTabTitle(filePath: string): string {
 }
 
 // When the since-base sections sidecar is present, order the master file list
-// the way the sections panel presents it (committed → staged changes →
+// the way the sections panel presents it (committed → staged → partially staged →
 // unstaged changes → untracked, stable within groups). Every consumer — the
 // sections panel, the all-files view, file navigation — then shares one
 // top-down order instead of raw patch order.
@@ -369,8 +369,9 @@ function orderFilesBySections(files: DiffFile[], sections?: SinceBaseSections | 
     const entry = sections.files[file.path];
     const group = entry?.group ?? 'committed';
     if (group === 'committed') return 0;
-    if (group === 'changes') return entry?.staged ? 1 : 2;
-    return 3;
+    if (group === 'untracked') return 4;
+    if (!entry?.staged) return 3;
+    return entry.partiallyStaged ? 2 : 1;
   };
   return files
     .map((file, index) => ({ file, index }))
@@ -3859,8 +3860,14 @@ const ReviewApp: React.FC = () => {
     effectivePanelView === 'sections' ? 'list' : effectivePanelView === 'tree' && groupByKind ? 'kind' : 'tree';
 
   // Git add/staging logic
-  const handleFileViewedFromStage = useCallback(
+  const handleFileStaged = useCallback(
     (path: string) => {
+      // After undo and a whole-file git add, the original partial state no longer applies.
+      setSections(prev => {
+        const entry = prev?.files[path];
+        if (!prev || !entry?.partiallyStaged) return prev;
+        return { ...prev, files: { ...prev.files, [path]: { ...entry, partiallyStaged: false } } };
+      });
       setViewedFiles(prev => new Set(prev).add(path));
       persistViewed([path], true);
       // Staging marks a file viewed, so it is a deliberate "I am done with
@@ -3890,7 +3897,7 @@ const ReviewApp: React.FC = () => {
   }, [sections, files]);
   const { stagedFiles, stagingFile, canStageFiles: canStageRaw, stageFile, resetStagedFiles, stageError } = useGitAdd({
     activeDiffBase,
-    onFileViewed: handleFileViewedFromStage,
+    onFileViewed: handleFileStaged,
     sidecarStaged,
   });
   // Staging is never available in PR review mode — the server rejects it and the UI shouldn't offer it.
