@@ -315,12 +315,13 @@ test('a project\'s list, a thread with the list hidden, a pull request\'s page a
         await page.locator(head).first().waitFor();
         await page.waitForTimeout(700);
         const where = `${name}-${scheme}-${width}`;
-        if (name === 'thread' && !small) {
+        if (name === 'thread' && width === 1900) {
           await page.locator('.ib-listcol [role="separator"][aria-label="List width"]').focus();
           await page.keyboard.press('Enter');
           await expect(page.locator('.ib-listcol .ib-lhead')).toBeHidden();
           await page.waitForTimeout(400);
         }
+        if (name === 'thread') await expect(page.locator('.ib-listcol .ib-lhead'), where).toBeHidden();
         await page.screenshot({ path: join(shots, `${where}.png`) });
         if (small) await expect(page.locator('[data-window-strip]'), where).toHaveCount(0);
         else expect(await barIsClear(page), where).toEqual({ under: [], apart: true, sideways: false });

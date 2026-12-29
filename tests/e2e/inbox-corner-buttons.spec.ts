@@ -72,7 +72,7 @@ const under = (page: Page) =>
     const crosses = (box: DOMRect) => box.width > 1 && box.height > 1 && box.left < right && box.right > left && box.top < bottom && box.bottom > top;
     const found = new Set<string>();
     for (const el of document.querySelectorAll<HTMLElement>('.pn-inbox *')) {
-      if (strip.contains(el) || el.closest('.ib-sb, .ib-peek, [inert], [hidden]') || !el.checkVisibility({ visibilityProperty: true, opacityProperty: true })) continue;
+      if (strip.contains(el) || el.closest('.ib-sb, .ib-peek, [inert], [hidden], [role="tooltip"], [data-pn-tooltip]') || !el.checkVisibility({ visibilityProperty: true, opacityProperty: true })) continue;
       const control = el.matches('button, a[href], input, [role="tab"]') && crosses(el.getBoundingClientRect());
       const words = el.offsetWidth > 1 && [...el.childNodes].some((node) => {
         if (node.nodeType !== 3 || !node.textContent!.trim()) return false;

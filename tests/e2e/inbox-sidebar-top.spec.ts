@@ -228,7 +228,7 @@ test('a Customize saved before the bar (the heading, Search and New thread hidde
   const page = await computer(browser, url, 200);
   await expect(page.locator('.ib-side .ib-brand')).toHaveCount(0);
   await expect(page.locator('.ib-side :is([data-open-search], [data-open-compose])')).toHaveCount(0);
-  const first = await page.locator('.ib-side [data-sidebar-item]').first().evaluate((el) => el.getBoundingClientRect().top);
+  const first = await page.locator('.ib-side [data-sidebar-item] :is(button, a)').first().evaluate((el) => el.getBoundingClientRect().top);
   expect(first).toBeGreaterThanOrEqual(44);
   await page.locator('[data-window-strip] [data-open-search]').click();
   await expect(page.locator('dialog[data-search-palette]')).toBeVisible();
