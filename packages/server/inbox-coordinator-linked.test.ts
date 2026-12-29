@@ -1203,7 +1203,7 @@ describe("a coordinator's agents on a linked computer", () => {
         expect((await command(there, { verb: "release", thread })).status).toBe(200);
       }
       // Refused before a thread is opened: outside "Looks after", and no such coordinator.
-      await settings(here, { looks_after: [here.project.id] });
+      await settings(here, { looks_after: [here.project.id], linked: [] });
       const outside = await joins(there, "ses-outside", here.coordinator, "Not mine to do");
       expect([outside.exit, outside.err.split(":")[0]]).toEqual([1, "not_looked_after"]);
       const nobody = await joins(there, "ses-outside", "No such desk", "Not mine to do");
