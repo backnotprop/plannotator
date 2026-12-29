@@ -117,7 +117,7 @@ export function doneWrites(host: DoneHost): { moveDone: MoveDone } {
       if (!wroteSince(cause)) return host.showError(cause) ?? false;
       await afterWrite([threadId]);
       rows.settle([threadId]);
-      return showToast({ icon: 'warn', lead: WROTE_SINCE, name: row ? titleOf(row) : undefined }) ?? false;
+      return showToast({ icon: 'warn', lead: WROTE_SINCE, name: row ? titleOf(row) : undefined, about: `done ${threadId}` }) ?? false;
     }
     if (done) row ? rows.close([row], at) : leave.closeOpen([threadId]);
     void afterWrite([threadId]).then(() => held === null && rows.settle([threadId])).finally(() => drawing?.done());
