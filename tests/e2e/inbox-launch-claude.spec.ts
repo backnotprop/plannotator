@@ -322,7 +322,7 @@ test('the journey: To rows, the To sentence, the folder menu; Send writes the th
   const d = dialog(page);
   await d.locator('[data-compose-to]').click();
   // 01: "Running" and the live session, then "Start new" and one row per available agent, in the project looked at.
-  await expect(d.locator('[data-compose-cap]')).toHaveText(['Running', 'Start new']);
+  await expect(d.locator('[data-compose-cap]')).toHaveText(['Agents', 'Start new']);
   await expect(d.locator('[data-compose-start="claude-code"]')).toContainText('in plannotator');
   const order = await d.locator('[role="option"]').evaluateAll((els) => els.map((el) => el.getAttribute('data-compose-session') ?? `start:${el.getAttribute('data-compose-start')}`));
   expect(order).toEqual(['ses-ws-live', 'start:claude-code']);
