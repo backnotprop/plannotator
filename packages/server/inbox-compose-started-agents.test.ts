@@ -246,7 +246,7 @@ test("a reply that starts two agents starts each once with its files when the Se
     const { server, at } = from(asker, place);
     const project = b.store.ensureProject({ name: "harbor", root: join(root, "harbor") });
     const last = (await thread(b, asker.thread)).messages.at(-1) as InboxMessage;
-    const { upload } = (await (await fetch(url(server, `${at}/uploads?name=chart.txt&serverSession=${server.serverSession}`), { method: "POST", headers: { Origin: url(server, "") }, body: "Depths in metres." })).json()) as Json;
+    const { upload } = (await (await fetch(url(server, `${at}/uploads?name=chart.txt&idempotency_key=${crypto.randomUUID()}&serverSession=${server.serverSession}`), { method: "POST", headers: { Origin: url(server, "") }, body: "Depths in metres." })).json()) as Json;
     const start = (label: string, project_id = project.id) => ({ label, launch: { agent: "antigravity", project_id } });
     const send = (key: string, starts: Json[]) =>
       post(server, `${at}/messages/${last.id}/reply`, { words: `Two more, ${place}.`, uploads: [upload.upload_id], starts, idempotency_key: key, seen_through_seq: Number.MAX_SAFE_INTEGER });
