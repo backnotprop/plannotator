@@ -153,6 +153,7 @@ describe('the palette\'s Actions', () => {
 
   test('typed words: the action words offer New thread…; a host or project names the sessions; other words offer nothing', () => {
     expect(composeActions('new', targets, null).map(actionLabel)).toEqual(['New thread…']);
+    expect(composeActions('thread', targets, null).map(actionLabel)).toEqual(['New thread…']);
     expect(composeActions('idea', targets, null).map(actionLabel)).toEqual(['New thread…']);
     expect(composeActions('pi', targets, null).map(actionLabel)).toEqual(['Message Pi in plannotator', 'Message Pi in billing']);
     expect(composeActions('message billing', targets, null).map(actionLabel)).toEqual(['New thread…', 'Message Pi in billing']);
