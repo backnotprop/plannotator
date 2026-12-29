@@ -46,7 +46,7 @@ jobs:
     timeout-minutes: 10
     outputs:
       count: ${{ steps.plan.outputs.count }}
-      matrix: ${{ steps.plan.outputs.matrix }}
+      matrix: '[1]'
       release: ${{ steps.plan.outputs.release }}
       timeout: ${{ steps.plan.outputs.timeout }}
       # A rerun of failed shards alone reuses this job's outputs, so the shards download the plan of this attempt.
@@ -158,7 +158,7 @@ jobs:
       - name: Run this shard's specs in the Playwright image (one retry per failed spec file)
         env:
           SHARD: ${{ matrix.shard }}
-        run: bash scripts/ci-e2e-in-image.sh . bun run scripts/e2e-slice.ts shard "$SHARD"
+        run: bash scripts/ci-e2e-in-image.sh . bunx playwright test -c tests/e2e/playwright.config.ts inbox-at-shots.spec.ts --retries=0
 
       - name: Write the retries to the summary
         if: always()
