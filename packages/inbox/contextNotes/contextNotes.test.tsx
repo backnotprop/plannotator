@@ -79,8 +79,13 @@ test.skipIf(!hasDom)('the thread agent’s note is labelled with its name, as th
   expect(head({ ...answer, agent: 'Codex' }).label).toStartWith('Codex');
   // No name known: the thread's own word for an agent (format's agentName).
   expect(head({ ...answer, agent: undefined }).label).toStartWith('An agent');
-  // The other writers keep their words.
-  expect(head({ ...answer, writer: 'guide' }).label).toBe('Review note');
+  // The guide's own notes carry its agent's name and icon too, folded and open.
+  expect(head({ ...answer, writer: 'guide' }).label).toBe('Claude Code');
+  const el = mount([{ ...answer, writer: 'guide', face: { host: 'claude-code', session: null } }], {});
+  const button = el.querySelector<HTMLButtonElement>('button.ib-ctxn-row')!;
+  expect(button.querySelector('.ib-ctxn-h > .ib-mk')).not.toBeNull();
+  act(() => button.click());
+  expect(button.querySelector('.ib-ctxn-h > .ib-mk')).not.toBeNull();
 });
 
 test.skipIf(!hasDom)('a stale answer starts folded, says the code changed, on which round, and asks again with its lines', () => {

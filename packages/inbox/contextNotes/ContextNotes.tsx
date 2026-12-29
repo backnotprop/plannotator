@@ -12,6 +12,7 @@ import { createContext, Fragment, useCallback, useContext, useId, useMemo, useRe
 import { cleanInline } from '@plannotator/core/inbox-folding';
 import { InlineMarkdown } from '@plannotator/ui/components/InlineMarkdown';
 import type { ContextNoteAnchor } from '@plannotator/review-editor/utils/contextNoteAnchor';
+import { HostMark } from '../icons';
 import { noteTime, staleWords, writerWord, type ContextNote } from './model';
 
 /** What a host does for a note's actions. Absent: that action is not offered. */
@@ -92,7 +93,7 @@ function noteByParts(note: ContextNote): ReactNode[] {
  * one. Screen readers get these words once, in the open body (`NoteByForReaders`); here they are hidden from them.
  */
 function NoteByInline({ note }: { note: ContextNote }) {
-  if (note.writer === 'guide') return null; // the review's heading names its writer
+  if (note.writer === 'guide') return null;
   const parts = noteByParts(note);
   if (parts.length === 0) return null;
   return (
@@ -134,14 +135,12 @@ export function RiskGauge() {
   );
 }
 
-/**
- * The writer's name starts the row (the owner, q-9ad31b4e: no mark, only the writer's name). Risk, its own family,
- * has a gauge.
- */
+/** The agent's own icon and name start the row (the owner, 2026-12-28, on q-6ae9d642). Risk, its own family, has a gauge. */
 function NoteHead({ note, open }: { note: ContextNote; open: boolean }) {
   return (
     <span className="ib-ctxn-h">
       {note.writer === 'risk' && <RiskGauge />}
+      {note.face && <HostMark host={note.face.host} agent={note.face.session} tip={false} />}
       <b>{writerWord(note)}</b>
       {note.writer === 'risk' && (
         <span className="ib-risk ib-ctxn-risk" data-risk="high">
