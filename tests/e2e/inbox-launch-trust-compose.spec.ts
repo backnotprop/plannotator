@@ -1,5 +1,5 @@
 /**
- * Trust and start in New message (approval "inbox-launch-trust-compose"; docs/agent-guides/inbox-launch.md, "Trusting a
+ * Trust and start in New thread (approval "inbox-launch-trust-compose"; docs/agent-guides/inbox-launch.md, "Trusting a
  * folder"), pressed through in a real browser against the compiled binary. The only fake is the program launch runs:
  * tests/helpers/fake-claude/ with Claude's folder trust on, so `--bg` refuses until the key is in
  * `$CLAUDE_CONFIG_DIR/.claude.json` and nothing passes by accident. Temp HOME, CLAUDE_CONFIG_DIR and
@@ -104,7 +104,7 @@ async function shot(page: Page, name: string, scale?: string): Promise<void> {
   await page.emulateMedia({ colorScheme: 'light', reducedMotion: 'no-preference' });
 }
 
-/** New message to a new Claude Code session in `name`, the words written. */
+/** New thread to a new Claude Code session in `name`, the words written. */
 async function compose(page: Page, name: string, words: string, threadName: string, open = '.ib-side [data-open-compose]'): Promise<void> {
   await page.goto(world.url);
   await page.locator(open).click();
@@ -372,7 +372,7 @@ for (const width of [390, 320]) {
       await expect(d.locator(`.ib-cp-foot ${SEND}`)).toHaveText('Trust and start');
       await expect(d.locator(`.ib-cp-bar ${SEND}`)).toHaveCount(0);
       await expect(d.locator('.ib-cp-bar [data-compose-cancel]')).toBeVisible();
-      await expect(d.locator('.ib-cp-bar h2')).toHaveText('New message');
+      await expect(d.locator('.ib-cp-bar h2')).toHaveText('New thread');
       const circle = d.locator(`.ib-cp-foot ${CIRCLE}`);
       const box = (await circle.boundingBox())!;
       expect([box.width, box.height]).toEqual([44, 44]);

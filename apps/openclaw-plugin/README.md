@@ -1,6 +1,6 @@
 # @plannotator/openclaw
 
-Plannotator for [OpenClaw](https://github.com/openclaw/openclaw). It connects your own OpenClaw chats to the [Plannotator Inbox](https://plannotator.ai/docs/reference/inbox/): the agent gets a `plannotator_inbox` tool to send you messages and questions, the chat shows up when you write a new message in the Inbox, and your replies come back into the same chat as a new message.
+Plannotator for [OpenClaw](https://github.com/openclaw/openclaw). It connects your own OpenClaw chats to the [Plannotator Inbox](https://plannotator.ai/docs/reference/inbox/): the agent gets a `plannotator_inbox` tool to send you messages and questions, the chat shows up when you start a new thread in the Inbox, and your replies come back into the same chat as a new message.
 
 ## Install
 

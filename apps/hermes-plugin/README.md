@@ -1,6 +1,6 @@
 # Plannotator for Hermes Agent
 
-Connects [Hermes Agent](https://github.com/NousResearch/hermes-agent) to the [Plannotator Inbox](https://plannotator.ai/docs/reference/inbox/). The agent gets a `plannotator_inbox` tool to send you messages and questions, the session shows up when you write a new message in the Inbox, and your reply comes back into the Hermes session that asked as a new turn.
+Connects [Hermes Agent](https://github.com/NousResearch/hermes-agent) to the [Plannotator Inbox](https://plannotator.ai/docs/reference/inbox/). The agent gets a `plannotator_inbox` tool to send you messages and questions, the session shows up when you start a new thread in the Inbox, and your reply comes back into the Hermes session that asked as a new turn.
 
 ## Install
 

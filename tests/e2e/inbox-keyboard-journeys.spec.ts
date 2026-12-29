@@ -885,7 +885,7 @@ test('J3: answer a question and send a reply; letters typed are words', async ()
   await press('r');
   await expect(box).toHaveValue('e r o j k n ? / g i');
   await page.keyboard.press('ControlOrMeta+Enter');
-  const compose = page.getByRole('dialog', { name: /New message/ });
+  const compose = page.getByRole('dialog', { name: /New thread/ });
   await page.keyboard.type('abc');
   await expect(compose).toBeHidden();
   // A `/` inside words that go on is one of them.

@@ -1,6 +1,6 @@
 # @plannotator/cline
 
-Plannotator for [Cline](https://github.com/cline/cline). It connects each Cline session to the [Plannotator Inbox](https://plannotator.ai/docs/reference/inbox/): the agent gets a `plannotator_inbox` tool to send you messages and questions, the session shows up when you write a new message in the Inbox, and your replies arrive in the session as a new turn.
+Plannotator for [Cline](https://github.com/cline/cline). It connects each Cline session to the [Plannotator Inbox](https://plannotator.ai/docs/reference/inbox/): the agent gets a `plannotator_inbox` tool to send you messages and questions, the session shows up when you start a new thread in the Inbox, and your replies arrive in the session as a new turn.
 
 ## Install
 
