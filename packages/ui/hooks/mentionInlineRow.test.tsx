@@ -16,6 +16,7 @@ const SOURCE: MentionSource = { people, match: () => people };
 
 let root: Root | null = null;
 let active: string | null = null;
+let open = false;
 afterEach(() => {
   act(() => root?.unmount());
   document.body.innerHTML = '';
@@ -25,8 +26,9 @@ function Box() {
   const [text, setText] = useState('hi @');
   const ref = useRef<HTMLTextAreaElement>(null);
   const mention = useMentionAutocomplete({ text, setText, textareaRef: ref, source: SOURCE });
+  open = mention.menu !== null;
   active = mention.menu?.activeIndex == null ? null : people[mention.menu.activeIndex]!.id;
-  return <textarea ref={ref} value={text} onChange={(e) => setText(e.target.value)} onSelect={mention.onSelect} onKeyDown={(e) => void mention.onKeyDown(e)} />;
+  return <textarea ref={ref} value={text} onChange={(e) => (setText(e.target.value), mention.onSelect())} onSelect={mention.onSelect} onKeyDown={(e) => void mention.onKeyDown(e)} />;
 }
 
 test.skipIf(!hasDom)('the line is one row for Up and Down; Left and Right move along it and nowhere else', () => {
@@ -58,4 +60,27 @@ test.skipIf(!hasDom)('the line is one row for Up and Down; Left and Right move a
   press('ArrowRight');
   press('Enter');
   expect(box.value).toBe('hi @B ');
+});
+
+test.skipIf(!hasDom)('a picked name stays closed when a mark follows it with no space, and opens for a longer name', () => {
+  const host = document.body.appendChild(document.createElement('div'));
+  root = createRoot(host);
+  act(() => root!.render(<Box />));
+  const box = host.querySelector('textarea')!;
+  const put = (value: string) => act(() => {
+    Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value')!.set!.call(box, value);
+    box.setSelectionRange(value.length, value.length);
+    box.dispatchEvent(new Event('input', { bubbles: true }));
+    box.dispatchEvent(new Event('select', { bubbles: true }));
+  });
+  put('hi @o');
+  act(() => void box.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowDown', bubbles: true, cancelable: true })));
+  act(() => void box.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true })));
+  expect(box.value).toBe('hi @one ');
+  for (const mark of ['.', ',', ':', '?', ')']) {
+    put(`hi @one${mark}`);
+    expect([mark, open]).toEqual([mark, false]);
+  }
+  put('hi @one2');
+  expect(open).toBe(true);
 });

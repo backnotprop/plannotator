@@ -74,10 +74,10 @@ function setup(options: { opens?: string[]; adopts?: boolean; listing?: () => Pr
   }).message;
   const one = (label: string, project_id = project.id) => ({ label, launch: { agent: FAKE, project_id } });
   /** The reply route's steps, as inbox.ts runs them. */
-  const send = async (key: string, list: unknown[]) => {
+  const send = async (key: string, list: unknown[], handoff?: Parameters<typeof store.sendReply>[1]["handoff"]) => {
     const words = "Yes. @New Fake Agent write the notes.";
     const prepared = await starts.prepare(asked.id, { idempotency_key: key, words, starts: list }, null);
-    const { reply } = store.sendReply(asked.id, { words, idempotency_key: key });
+    const { reply } = store.sendReply(asked.id, { words, idempotency_key: key, ...(handoff ? { handoff } : {}) });
     starts.begin(prepared, asked.id, reply, { words, idempotency_key: key });
     return reply;
   };
@@ -112,5 +112,22 @@ describe("new agents a reply starts", () => {
     await Bun.sleep(30);
     expect(started(fake.calls)).toHaveLength(0);
     expect(store.threadMessageIds(asked.thread_id)).toHaveLength(1);
+  });
+
+  test("beside a hand-off, its Undo still holds: the thread goes back, the words ask the other agent, and the new one works on", async () => {
+    const { store, fake, asked, send, one } = setup();
+    const other = { host: "claude-code", session: "ses-other" };
+    const reply = await send("k1", [one("New Fake Agent")], { to: other, label: "Other", from: { host: "claude-code", session: "ses-asker", wakes: true, label: "Asker" } });
+    expect(store.message(reply.id)!.handoff?.settled_at).toBeUndefined();
+    expect(store.pendingReplies(other.session, { tags: true })).toEqual([]);
+    store.undoHandoff(reply.id);
+    expect(store.threadOwner(asked.thread_id)?.session).toBe("ses-asker");
+    expect(store.pendingReplies("ses-asker", { tags: true }).map((m) => m.id)).toEqual([reply.id]);
+    expect(store.pendingReplies(other.session, { tags: true }).map((m) => m.id)).toEqual([reply.id]);
+    await until(() => started(fake.calls).length === 1);
+    const child = store.threadMessageIds(asked.thread_id).map((id) => store.message(id)!).find((m) => m.started_with)!;
+    await until(() => !!store.message(child.id)!.launch!.session);
+    expect(store.pendingReplies(store.message(child.id)!.to!.session).map((m) => m.id)).toEqual([child.id]);
+    expect(fake.calls.filter((call) => call.startsWith("stop "))).toEqual([]);
   });
 });
