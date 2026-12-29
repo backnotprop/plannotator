@@ -14,7 +14,7 @@ import { scheduledOf, superOf } from '../scheduled/rowLook';
 import { agentName, namesList } from '../tags';
 import { rowAgentsOf } from './LeadLine';
 import { RowWhoTip } from './RowAgents';
-import { RowTip } from './RowTip';
+import { PointedTip } from './RowTip';
 import { writersOf } from './rowWriters';
 
 const MOST = 3;
@@ -72,5 +72,5 @@ export function useRowLogos({ row, project, on, tip }: { row: InboxListRow; proj
       <Logos tools={tools} />
     </span>
   );
-  return tip ? <RowTip side="bottom" align="end" content={<RowWhoTip {...rowAgentsOf(row, project)} />}>{drawn}</RowTip> : drawn;
+  return tip ? <PointedTip side="bottom" align="end" content={<RowWhoTip {...rowAgentsOf(row, project)} />}>{drawn}</PointedTip> : drawn;
 }
