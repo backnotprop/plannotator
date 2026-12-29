@@ -16,6 +16,8 @@
  *  - phone rows: the pin is on line 3 after the preview, or with the project's line's marks when the name comes first
  *    and there is no preview. A phone row with nothing else for line 3 keeps the pin on line 1, 8 px before the time,
  *    and has no line 3;
+ *  - a row that leads with its project's picture has its agents' logos too: after the pin, under the time, on a
+ *    three-line and a phone row; before the pin's place on a wide one, at one x down the list;
  *  - a short and a long row, with and without a question, put the pin at the same x;
  *  - the Sent row's ✓ and time end its time line;
  *  - the hover's Mark read still works beside a thread and is never painted over by the pin on a wide row.
@@ -145,6 +147,9 @@ interface PinGeometry {
   pinRight: number;
   pinTop: number;
   lineRight: number;
+  /** The agents' logos and their gap, by the side of the pin they stand on. */
+  logosBefore: number;
+  logosAfter: number;
   /** What follows the pin on its line, and where the first of it starts. */
   after: string[];
   nextLeft: number | null;
@@ -174,8 +179,11 @@ async function measure(page: Page, shape: Shape): Promise<PinGeometry[]> {
         const line = pin?.parentElement ?? null;
         const box = (el: Element) => el.getBoundingClientRect();
         const shown = (el: Element) => box(el).width > 1;
+        const logos = line?.querySelector(':scope > .ib-row-logos') ?? null;
+        const room = logos ? box(logos).width + (parseFloat(getComputedStyle(line!).columnGap) || 0) : 0;
+        const logosLast = !!logos && !!pin && box(logos).left > box(pin).left;
         const after: Element[] = [];
-        for (let next = pin?.nextElementSibling ?? null; next; next = next.nextElementSibling) if (shown(next)) after.push(next);
+        for (let next = pin?.nextElementSibling ?? null; next; next = next.nextElementSibling) if (shown(next) && next !== logos) after.push(next);
         const marks: Element[] = [];
         for (let prev = pin?.previousElementSibling ?? null; prev; prev = prev.previousElementSibling) if (shown(prev) && prev.matches('[data-action-count], .ib-qn, .ib-c')) marks.push(prev);
         const preview = row.querySelector(':scope > :is(.ib-l3, .ib-m3, .ib-w-head) > .ib-pv');
@@ -192,6 +200,8 @@ async function measure(page: Page, shape: Shape): Promise<PinGeometry[]> {
           pinRight: pin ? box(pin).right : 0,
           pinTop: pin ? box(pin).top : 0,
           lineRight: line ? box(line).right : 0,
+          logosBefore: logosLast ? 0 : room,
+          logosAfter: logosLast ? room : 0,
           after: after.map((c) => (c.matches('[data-action-count]') ? 'action' : c.classList.contains('ib-qn') ? 'count' : c.classList.contains('ib-c') ? 'words' : c.className.split(' ')[0]!)),
           nextLeft: after[0] ? box(after[0]).left : null,
           before: marks[0] ? (marks[0].matches('[data-action-count]') ? 'action' : marks[0].classList.contains('ib-qn') ? 'count' : 'words') : null,
@@ -239,10 +249,11 @@ function expectPinsRight(rows: PinGeometry[], shape: Shape, label: string) {
     if (r.beforeRight !== null) {
       // After the counts or the words, one gap from them.
       expect(r.gap, `${name}: the gap`).toBe(r.line === 'ib-marks' && shape !== 'phone' ? 7 : 8);
-      expect(Math.abs(r.beforeRight + r.gap - r.pinLeft), `${name}: one gap after ${r.before}`).toBeLessThanOrEqual(0.5);
+      expect(Math.abs(r.beforeRight + r.gap + r.logosBefore - r.pinLeft), `${name}: one gap after ${r.before}`).toBeLessThanOrEqual(0.5);
     }
     expect(r.after, `${name}: nothing after the pin`).toEqual([]);
-    expect(Math.abs(r.pinRight - r.lineRight), `${name}: on the line's right edge`).toBeLessThanOrEqual(0.5);
+    if (r.logosBefore || r.logosAfter) expect(r.logosBefore > 0, `${name}: the logos before the star on a wide row alone`).toBe(shape === 'wide');
+    expect(Math.abs(r.pinRight + r.logosAfter - r.lineRight), `${name}: on the line's right edge, but for the logos`).toBeLessThanOrEqual(0.5);
   }
   // A short and a long last line: the pin at one x, with and without an open question.
   for (const [a, b] of [[pins.short, pins.long], [pins.shortQ, pins.longQ]] as const) {
