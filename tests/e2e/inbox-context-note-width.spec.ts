@@ -44,7 +44,8 @@ test('a closed note on a phone leaves the wrapped diff as wide as the window', a
     await openReview(world, page);
     const note = page.locator(`[data-guide-file-shell="${SHORT_FILE}"] [data-context-note-row]`);
     await expect(note).toBeVisible();
-    // The note is closed: one line of its words, cut where the column ends.
+    // Folded, it is one line of its words, cut where the column ends.
+    await note.getByRole('button', { name: /^Review note/ }).click();
     const words = note.locator('.ib-ctxn-first');
     await expect(words).toBeVisible();
     expect(await words.evaluate((el) => el.scrollWidth > el.clientWidth)).toBe(true);
