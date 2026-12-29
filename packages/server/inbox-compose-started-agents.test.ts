@@ -53,7 +53,7 @@ const thread = async (server: InboxServer, id: string) => (await getJson(server,
 
 beforeAll(async () => {
   root = realpathSync(mkdtempSync(join(tmpdir(), "plannotator-started-to-")));
-  agy = installFakeAgyLaunch(join(root, "agy"));
+  agy = installFakeAgyLaunch(join(root, "agy"), { title: null });
   claude = installFakeClaude({ bin: join(root, "claude-bin"), state: join(root, "claude-state"), config: { workMs: 200 } });
   process.env.PLANNOTATOR_TEST_SANDBOX = root;
   process.env.PLANNOTATOR_TEST_LAUNCH_PATH = fakeProgramPath(agy.bin, join(root, "claude-bin"));
@@ -64,6 +64,8 @@ beforeAll(async () => {
     const dataDir = join(root, name);
     mkdirSync(dataDir, { recursive: true });
     await Bun.write(join(dataDir, "config.json"), JSON.stringify({ inboxLaunch: { enabled: true } }));
+    // Plannotator's Claude Code plugin on in the sandbox's own agent home (launch needs its mod).
+    await Bun.write(join(dataDir, "agents-home", ".claude", "settings.json"), JSON.stringify({ enabledPlugins: { "plannotator@plannotator": true } }));
     const server = await startInboxServer({ dataDir, binaryPath: null, phones: false, tailscale: noTailscale, setAsideDelayMs: 300 });
     servers.push(server);
     return server;
@@ -98,6 +100,7 @@ interface Agent { server: InboxServer; host: string; session: string; launch: st
 async function started(server: InboxServer, name: string, host = "antigravity"): Promise<Agent> {
   const project = server.store.ensureProject({ name: "harbor", root: join(root, "harbor") });
   const sent = (await (await post(server, "/api/inbox/messages", { to: { launch: { agent: host, project_id: project.id } }, body: `First job, ${name}.`, thread_name: name, idempotency_key: `start-${name}` })).json()) as Json;
+  if (!sent.thread_id) throw new Error(`${name} did not start: ${JSON.stringify(sent)}`);
   const first = async () => (await thread(server, sent.thread_id)).messages[0] as InboxMessage;
   await waitFor(`${name}: started`, async () => !!(await first()).delivery, 30_000);
   const { to, launch } = await first();
