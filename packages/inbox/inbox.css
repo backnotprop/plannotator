@@ -6553,9 +6553,10 @@ svg.ib-ic.ib-openin-check { width: 14px; height: 14px; stroke: currentColor; fil
 .ib-at-kind > .ib-mk > svg, .ib-at-kind > .ib-mk > img { width: 16px; height: 16px; }
 .ib-at-kindname { font-weight: 500; color: var(--foreground); }
 .ib-at-where { flex: none; padding-left: 8px; }
-.ib-at-kinds:is([data-fit="marks"], [data-fit="least"]) .ib-at-kind ~ .ib-at-kind, .ib-at-kinds[data-fit="only-marks"] .ib-at-kind { padding: 0 6px; }
-.ib-at-kinds:is([data-fit="marks"], [data-fit="least"]) .ib-at-kind ~ .ib-at-kind .ib-at-kindname, .ib-at-kinds[data-fit="only-marks"] .ib-at-kindname { display: none; }
-.ib-at-kinds:is([data-fit="names"], [data-fit="least"], [data-fit="only-marks"]) .ib-at-where { display: none; }
+.ib-at-kinds:is([data-fit="marks"], [data-fit="least"], [data-fit="tight"]) .ib-at-kind ~ .ib-at-kind { padding: 0 6px; }
+.ib-at-kinds:is([data-fit="marks"], [data-fit="least"], [data-fit="tight"]) .ib-at-kind ~ .ib-at-kind .ib-at-kindname { display: none; }
+.ib-at-kinds:is([data-fit="names"], [data-fit="least"], [data-fit="tight"]) .ib-at-where, .ib-at-kinds[data-fit="tight"] .ib-at-newword { display: none; }
+.ib-at-kinds[data-fit="tight"] { overflow-x: auto; scrollbar-width: none; }
 .ib-tg-started { display: block !important; }
 .ib-tg-empty { padding: 10px; color: var(--muted-foreground); margin: 0; }
 
@@ -6693,7 +6694,7 @@ svg.ib-ic.ib-openin-check { width: 14px; height: 14px; stroke: currentColor; fil
   .ib-skanchor > .ib-tg-menu.ib-at { width: auto; right: 0; max-height: min(264px, var(--ib-tg-room, 100vh)); min-height: min(var(--ib-tg-held, 0px), 264px, var(--ib-tg-room, 100vh)); scroll-padding-bottom: 56px; }
   .ib-at-opt, .ib-at-kinds, .ib-at-kind { height: 44px; }
   .ib-at-kinds { font-size: var(--ib-fs-14, 14px); }
-  .ib-at-kinds:is([data-fit="marks"], [data-fit="least"]) .ib-at-kind ~ .ib-at-kind, .ib-at-kinds[data-fit="only-marks"] .ib-at-kind { flex: 1 0 32px; max-width: 44px; justify-content: center; }
+  .ib-at-kinds:is([data-fit="marks"], [data-fit="least"], [data-fit="tight"]) .ib-at-kind ~ .ib-at-kind { flex: 1 0 28px; padding: 0 4px; max-width: 44px; justify-content: center; }
   .ib-tg-on { font-size: var(--ib-fs-14, 14px); }
   .ib-tg-od { font-size: var(--ib-fs-12-5, 12.5px); }
   .ib-tg-goes { gap: 5px; }

@@ -6,8 +6,8 @@ import { useLayoutEffect, useRef } from 'react';
 import { HostMark, Icon } from '../icons';
 import type { NewAgent } from '../thread/newAgents';
 
-/** Tried in order until the line fits. The first kind keeps its name until nothing else is left to drop. */
-const FITS = ['all', 'marks', 'names', 'least', 'only-marks'] as const;
+/** Tried in order until the line fits; the first kind keeps its name in each. */
+const FITS = ['all', 'marks', 'names', 'least', 'tight'] as const;
 
 export function StartKinds({ starts, first, listId, activeIndex, onPick }: {
   starts: readonly NewAgent[];
