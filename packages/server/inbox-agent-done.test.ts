@@ -14,6 +14,7 @@ import { INBOX_BRIDGE_POLL_PATH, INBOX_DONE_WAKE_LINE, inboxWakeText, parseInbox
 import { InboxStore } from "@plannotator/shared/inbox/store";
 import { startInboxServer, type InboxServer } from "./inbox";
 import { agentDone } from "./inbox-agent-done";
+import { doneRowDecorator } from "./inbox-done-row";
 
 const roots: string[] = [];
 const servers: InboxServer[] = [];
@@ -101,6 +102,7 @@ test("the person writing, a new question of the agent's and resolved: false each
   };
   const replied = await ended();
   await w.reply(replied, "One more thing.");
+  await w.call("read_thread", { thread_id: replied, agent_session: "ses_a" });
   await w.say("On it.", "ses_a", { reply_to: replied });
   await w.read(replied);
   expect(await w.inDone(replied)).toBe(false);
@@ -200,6 +202,77 @@ test("a later word of the person's, an agent's question or another session's wor
   expect(inboxAgentDoneStands(mark, null, [], [{ session: "ses_b", at: "2026-01-01T00:00:00.000Z", left: true }])).toBe(true);
 });
 
+/** A thread of ses_a's, by the store alone; `tagged` waits on ses_b, which its connection wakes. */
+function thread() {
+  const root = scratch();
+  // Every stamp later than the one before, and than an agent's Done.
+  const store = InboxStore.open(root, { now: () => (Bun.sleepSync(2), new Date()) });
+  const project = store.ensureProject({ name: "docs", root }).id;
+  const agent = (session: string) => ({ kind: "agent" as const, host: session === "ses_b" ? "codex" : "claude-code", session, name: session === "ses_b" ? "Codex" : "Claude Code" });
+  const say = (session: string, body: string, reply_to?: string) => store.sendMessage({ project_id: project, author: agent(session), body, wakes: true, ...(reply_to ? { reply_to } : {}) }).message.id;
+  const id = say("ses_a", "The index is built.");
+  const reply = (words: string, tagged = false) =>
+    store.sendReply(id, { idempotency_key: crypto.randomUUID(), words, questions: [], ...(tagged ? { tags: [{ host: "codex", session: "ses_b", name: "Codex", wakes: true }] } : {}) }).reply.id;
+  const got = (message: string, session: string) => store.recordDelivery(message, { host: agent(session).host, session });
+  const done = (session = "ses_a") => {
+    Bun.sleepSync(2);
+    return agentDone(store, id, { session, host: null }, () => false);
+  };
+  const inDone = () => {
+    store.markRead(id, true);
+    return inboxRowInDone(doneRowDecorator([], null, undefined, undefined, undefined, (thread) => store.agentDone(thread))(store.listRow(id)!));
+  };
+  return { store, id, agent, say, reply, got, done, inDone };
+}
+
+test("a reply still on its way holds it, also when the agent wrote after it without having got it", () => {
+  const w = thread();
+  const queued = w.reply("One more thing: the French page too.");
+  w.say("ses_a", "All done here.", w.id);
+  expect(w.done()).toEqual({ moved: false, text: expect.stringContaining("have not got it yet") });
+  expect(w.inDone()).toBe(false);
+  w.got(queued, "ses_a");
+  expect(w.done().moved).toBe(true);
+  expect(w.inDone()).toBe(true);
+});
+
+test("a tagged agent holds it until it has got the words and written since, also with nothing written by the other", () => {
+  const w = thread();
+  const asked = w.reply("Thanks. @Codex, does the French page need it?", true);
+  w.got(asked, "ses_a");
+  w.say("ses_b", "The French page is up.", w.id);
+  expect(w.done()).toEqual({ moved: false, text: expect.stringContaining("Codex has not got it yet") });
+  const again = w.reply("@Codex, and the German one?", true);
+  w.got(asked, "ses_b");
+  w.got(again, "ses_a");
+  w.got(again, "ses_b");
+  expect(w.done()).toEqual({ moved: false, text: "Not moved: the person asked Codex here, and it has not answered yet." });
+  w.say("ses_a", "Done on my side.", w.id);
+  expect(w.done().moved).toBe(false);
+  expect(w.inDone()).toBe(false);
+  w.say("ses_b", "No, it is built from the same file.", w.id);
+  expect(w.done().moved).toBe(true);
+  expect(w.inDone()).toBe(true);
+});
+
+test("the tagged agent's Done does not answer for the one the person wrote to", () => {
+  const w = thread();
+  const asked = w.reply("Can you both look?", true);
+  w.got(asked, "ses_a");
+  w.got(asked, "ses_b");
+  expect(w.done("ses_b").moved).toBe(false);
+  expect(w.inDone()).toBe(false);
+});
+
+test("a checklist the same agent goes on with after its Done ends it", () => {
+  const w = thread();
+  const steps = (status: "doing" | "done") => w.store.setThreadSteps({ thread_id: w.id, agent: w.agent("ses_a"), steps: [{ step: "Phase 2", status }] } as never);
+  expect(w.done().moved).toBe(true);
+  expect(w.inDone()).toBe(true);
+  steps("doing");
+  expect(w.inDone()).toBe(false);
+});
+
 test("a step that waits for the person, a plan, and a reply no agent has got hold it", () => {
   const root = scratch();
   const store = InboxStore.open(root);
@@ -216,5 +289,5 @@ test("a step that waits for the person, a plan, and a reply no agent has got hol
 
   const replied = store.sendMessage({ project_id: project, author, body: "The index is built." }).message.id;
   store.sendReply(replied, { idempotency_key: "k1", words: "One more thing.", questions: [] });
-  expect(done(replied)).toEqual({ moved: false, text: expect.stringContaining("has not got it") });
+  expect(done(replied)).toEqual({ moved: false, text: expect.stringContaining("got it yet") });
 });

@@ -631,7 +631,7 @@ export const INBOX_ANSWERS_WAKE_LINE =
   'An answer that asks something back or thinks out loud is not a pick: read it back and wait for a yes. A yes covers that question only.'
 
 /** Where the agent reads the person's words: the one place it moved finished work to Done (10 of 10 runs, 0 of 10 from the tool's text alone). */
-export const INBOX_DONE_WAKE_LINE = 'When the work here is over, move the thread to Done with resolve_message.'
+export const INBOX_DONE_WAKE_LINE = 'When the work here is over, move the thread to Done with resolve_message. Not when you just sent something they may want changed.'
 
 /** A command's `steps` as the wake may print it, or null (absent, or not the Inbox's shape). */
 function wakeSteps(value: unknown): InboxStepsWake | null {

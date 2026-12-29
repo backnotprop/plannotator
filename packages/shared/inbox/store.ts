@@ -3835,8 +3835,41 @@ export class InboxStore {
       if (m.author.kind === "agent") return [{ by: "agent", session: m.author.session, at: m.created_at, asks: this.questionRecords(m.id).length > 0 }];
       return isInboxPersonSend(m) ? [{ by: "person", session: null, at: m.created_at, asks: false }] : [];
     });
-    const lists = this.threadSteps(threadId).map((list) => ({ session: list.agent.session, at: list.updated_at, left: list.steps.some((step) => step.status !== "done" && step.status !== "dropped") }));
+    const lists = this.threadSteps(threadId).map((list) => ({ at: list.updated_at, left: list.steps.some((step) => step.status !== "done" && step.status !== "dropped") }));
     return inboxAgentDoneStands(mark, person, log, lists) ? mark : null;
+  }
+
+  /**
+   * An agent that owes the person something in the thread, so `session`'s Done would lose it: one that has not got words
+   * of theirs yet (`session` too), or another one they wrote to that has not written since: one they tagged, or whom
+   * their last word went to.
+   */
+  agentOwing(threadId: string, session: string | null): { session: string; name: string | null; got: boolean } | null {
+    const wrote = new Set<string>();
+    const messages = this.threadMessages(threadId);
+    let last = true;
+    for (let i = messages.length - 1; i >= 0; i--) {
+      const m = messages[i]!;
+      if (m.author.kind === "agent") {
+        if (m.author.session) wrote.add(m.author.session);
+        last = false;
+        continue;
+      }
+      if (!isInboxPersonSend(m) || m.taken_back_at || m.passed_on) continue;
+      const owner = m.to?.session ?? this.askedSession(m);
+      if (owner) {
+        const got = !this.pendingFor(m, owner, {});
+        const asked = m.to ?? (m.reply_to ? this.messages.get(m.reply_to)?.author : undefined);
+        if (!got || (last && owner !== session)) return { session: owner, name: asked && "host" in asked ? (("name" in asked ? asked.name : null) ?? asked.host ?? null) : null, got };
+      }
+      for (const tag of m.tags ?? []) {
+        if (tag.session === owner || tag.handed_away) continue;
+        const got = !!tag.read_at || !this.pendingFor(m, tag.session, {});
+        if (!got || (tag.session !== session && !wrote.has(tag.session))) return { session: tag.session, name: tag.name ?? tag.host, got };
+      }
+      last = false;
+    }
+    return null;
   }
 
   setAgentDone(threadId: string, mark: InboxAgentDone | null): void {

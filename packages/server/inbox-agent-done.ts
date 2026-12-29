@@ -51,7 +51,12 @@ function refusal(store: InboxStore, threadId: string, session: string | null, li
   if (lists.some((list) => (list.agent.session === session || (!!list.agent.session && live(list.agent.session))) && list.steps.some((step) => step.status === "waiting"))) return "Not moved: a checklist step here still waits for the person.";
   const busy = lists.find((list) => list.agent.session !== session && !!list.agent.session && left(list) > 0 && live(list.agent.session));
   if (busy) return `Not moved: ${nameOf(busy.agent)} is still at work here (${left(busy)} of its checklist's steps left).`;
-  if (row.delivery && row.delivery.kind !== "ack" && row.delivery.state !== "delivered") return "Not moved: the person wrote here and an agent has not got it yet.";
+  const owing = store.agentOwing(threadId, session);
+  if (owing) {
+    const name = nameOf({ name: owing.name });
+    if (owing.got) return `Not moved: the person asked ${name} here, and it has not answered yet.`;
+    return owing.session === session ? "Not moved: the person wrote here and you have not got it yet. Read the thread first." : `Not moved: the person wrote here and ${name} has not got it yet.`;
+  }
   return null;
 }
 

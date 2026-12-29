@@ -57,13 +57,13 @@ export interface InboxAgentDoneEntry {
 }
 
 /**
- * The agent's Done still counts: since then the person has not written, no agent has asked, and no other session has
- * written or gone on with a checklist of its own. The person's Not done wins over it until an agent writes again.
+ * The agent's Done still counts: since then the person has not written, no agent has asked, no other session has
+ * written, and no agent, this one included, has gone on with a checklist. The person's Not done wins over it until an agent writes again.
  */
-export function inboxAgentDoneStands(mark: InboxAgentDone, person: InboxDoneMark | null, log: readonly InboxAgentDoneEntry[], lists: readonly { session: string | null; at: string; left: boolean }[] = []): boolean {
+export function inboxAgentDoneStands(mark: InboxAgentDone, person: InboxDoneMark | null, log: readonly InboxAgentDoneEntry[], lists: readonly { at: string; left: boolean }[] = []): boolean {
   if (person && !person.done && (mark.at <= person.at || !log.some((entry) => entry.by === "agent" && entry.at > person.at))) return false;
   if (log.some((entry) => entry.at > mark.at && (entry.by === "person" || entry.asks || entry.session !== mark.session))) return false;
-  return !lists.some((list) => list.left && list.session !== mark.session && list.at > mark.at);
+  return !lists.some((list) => list.left && list.at > mark.at);
 }
 
 /** A message as the rule reads it: who wrote it and when (the Inbox's own notes left out). */
@@ -141,7 +141,7 @@ function personOrWorkDone(pulls: readonly InboxDonePull[], steps: readonly Inbox
  * the delivery of one is not through yet. They asked something and no agent wrote since.
  */
 function personAwaitsAnswer(row: Pick<InboxListRow, "done" | "sent" | "reask_pending" | "delivery">): boolean {
-  // An agent's Done after their last word is its answer to it.
+  // An agent's Done after their last word is its answer to it: it is refused while another agent owes one (store `agentOwing`).
   if ((row.sent != null && row.done?.agent_at === undefined) || row.reask_pending === true) return true;
   return row.delivery != null && row.delivery.kind !== "ack" && row.delivery.state !== "delivered";
 }
