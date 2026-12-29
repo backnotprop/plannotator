@@ -200,6 +200,7 @@ describe("remote launch: which forwarded writes start, stop or trust an agent", 
     // A reply sent to a new session in place of one that ended starts an agent there; a reply to a session does not.
     expect(startsAgentThere("messages/m1/reply", { to: { launch: { agent: "claude-code", project_id: "prj_1" } } })).toBe(true);
     expect(startsAgentThere("messages/m1/reply", { to: { host: "claude-code", session: "ses_1" } })).toBe(false);
+    expect(startsAgentThere("messages/m1/reply", { words: "Go", starts: [{ label: "New Codex", launch: { agent: "codex", project_id: "prj_1" } }] })).toBe(true);
     expect(startsAgentThere("messages/m1/reply/extra", { to: { launch: {} } })).toBe(false);
     expect(startsAgentThere("launch/lch_1/open", {})).toBe(false);
   });

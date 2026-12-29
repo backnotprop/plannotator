@@ -191,7 +191,7 @@ test.skipIf(!hasDom)('the agent the reply goes to picked with @, gone from the l
   const text = await openReply(false);
   type(text, '@Pi');
   await until(() => q('[data-tag-option="ses_pi"]') !== null, 'its row in the @ list');
-  for (const name of ['ArrowDown', 'Enter']) await key(text, name);
+  await key(text, 'Enter');
   type(text, `${text.value}take the dead-letter page.`);
   await leavesTheList('ses_pi');
   await send();

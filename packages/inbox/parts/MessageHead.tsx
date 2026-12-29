@@ -91,7 +91,7 @@ export function drawMessageHead(d: MessageHeadData) {
   const isAgent = message.author.kind === 'agent';
   const hide = one ? undefined : true;
   const quietIn = d.folder === d.home;
-  const quietTo = isAgent ? !d.ended : d.soloTo && d.tagNames === null && !message.nudge && message.board_request !== true;
+  const quietTo = isAgent ? !d.ended : d.soloTo && d.tagNames === null && !message.started && !message.nudge && message.board_request !== true;
   const countLeads = quietIn && quietTo;
   const countRepeats = countLeads && d.filesNear === true && !d.filesOpen && d.changed === 0;
   const toggle = () => acts.current.toggleMessage(message.id);
@@ -156,6 +156,7 @@ export function drawMessageHead(d: MessageHeadData) {
                         {d.tagNames}
                       </span>
                     )}
+                    {message.started && <span data-started-names="">{` · started ${message.started.map((s) => s.label.replace(/^New /, '')).join(', ')}`}</span>}
                     {!isAgent && message.nudge && (
                       // Nudge pressed on Grid's stale line (approval "inbox-agent-grid", round 4), or on the list's picks.
                       <span className="ib-m-nudge" data-grid-nudge-mark="">
