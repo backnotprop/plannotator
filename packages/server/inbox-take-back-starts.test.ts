@@ -143,7 +143,7 @@ test("pressed while an agent is still starting: it is ended once it started, and
     expect([place, answer.status, answer.code]).toEqual([place, 422, "cannot_take_back"]);
     expect((await messages(thread)).map((m) => m.id)).toContain(reply);
     const line = (await started())[0]!;
-    expect([line.launch!.deleted_at ?? null, !!line.launch!.session_ref, line.launch!.error ?? null, !!line.start_run]).toEqual([null, true, null, true]);
+    expect([line.launch!.deleted_at ?? null, !!line.launch!.session_ref, line.launch!.error ?? null, line.launch!.stop_failed ?? null, !!line.start_run]).toEqual([null, true, null, true, true]);
     expect((await post(b, `/api/inbox/launch/${line.launch!.id}/stop`, {})).status).toBe(200);
     expect((await takeBack()).status).toBe(200);
   }

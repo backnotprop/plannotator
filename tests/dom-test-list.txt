@@ -1376,3 +1376,4 @@ packages/ui/components/media-viewer/filmPart.test.tsx
 packages/inbox/agents/agentTip.test.tsx
 packages/ui/components/ResizeHandle.dom.test.tsx
 packages/inbox/replyStarts.test.tsx
+packages/inbox/startedLines.test.tsx
