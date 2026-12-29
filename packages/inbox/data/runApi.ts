@@ -64,6 +64,8 @@ export interface RunStateWire {
   kept?: string;
   /** The shell a command runs in ("zsh", "Git Bash", "PowerShell"); null before the computer has read it. */
   shell: string | null;
+  /** False where no terminal app can open (a Linux server). Absent from an older Inbox: offered as before. */
+  terminal?: boolean;
   blocks: Record<string, RunBlockView>;
   runs: Record<string, RunView>;
   secrets: SavedSecret[];

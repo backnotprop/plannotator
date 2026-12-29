@@ -212,6 +212,7 @@ export function createInboxRunSetup(options: {
     door: options.door,
     computer: options.computer,
     displayFolder: (path) => options.displayFolder(macTmp(path)),
+    hasTerminal: () => options.openInLauncher.platform !== "linux" || options.openInLauncher.apps().some((app) => app.kind === "terminal"),
     openTerminal: (folder) => openRunTerminal(options.openInLauncher, folder),
     changed: options.changed,
   });
