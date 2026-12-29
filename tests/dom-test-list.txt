@@ -1377,3 +1377,4 @@ packages/inbox/agents/agentTip.test.tsx
 packages/ui/components/ResizeHandle.dom.test.tsx
 packages/inbox/replyStarts.test.tsx
 packages/inbox/startedLines.test.tsx
+packages/ui/hooks/useAnnotationHighlighter.redrawBeside.test.tsx

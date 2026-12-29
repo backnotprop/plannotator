@@ -13007,9 +13007,9 @@ button.ib-lp-line:focus-visible { outline: 2px solid var(--ring); outline-offset
 
 /* ── Context notes (approval "inbox-context-notes", take Line) ──────────────────────────────────────────────────────
    An agent's words on lines of the diff, drawn through review-editor's `contextNotes` seam (`.context-note-slot`):
-   one row (the writer in words, the first words), opened in place. The review's paper with a breath of the
-   accent; a stale note goes grey. No comment chrome: no border, no card shadow, no count. */
-.ib-review, .ib-prreview { --ctxn-paper: color-mix(in oklab, color-mix(in oklab, var(--background) 92%, var(--muted)) 95%, var(--primary)); }
+   the writer's name and the note's words after it, folded to one row by its arrow. The page's paper with enough of the
+   accent to be seen beside the changed lines; a stale note goes grey. No comment chrome: no border, no card shadow, no count. */
+.ib-review, .ib-prreview { --ctxn-paper: color-mix(in oklab, var(--background) 86%, var(--primary)); }
 /* `contain: inline-size`: a note asks the diff's code column for no width. Closed, a note is one line of all its words
    (`.ib-ctxn-first`, nowrap, cut by an ellipsis), and a line counts in full toward the width of the column: with Wrap long
    lines on, the column grew to the note's length, every row wrapped there instead of at the window, the diff panned sideways,
@@ -13027,13 +13027,18 @@ button.ib-lp-line:focus-visible { outline: 2px solid var(--ring); outline-offset
 .ib-ctxn-first { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: var(--ib-fs-12-5, 12.5px); color: var(--muted-foreground); }
 .ib-ctxn-chev { flex: none; color: var(--muted-foreground); transition: transform 0.15s ease-out; }
 .ib-ctxn-line[data-open] .ib-ctxn-chev { transform: rotate(180deg); }
-/* Open: the words after the writer follow on its line ("Claude Code · 12:34 PM"), wrapping as text, with the marks inline. */
-.ib-ctxn-line[data-open] .ib-ctxn-row { padding-block: 5px; }
-.ib-ctxn-line[data-open] .ib-ctxn-h { display: block; flex: 1 1 auto; overflow-wrap: anywhere; }
+/* Open: the note's words run on after the writer's name, so a short note costs a line or two. */
+.ib-ctxn-line[data-open] { position: relative; padding: 7px 34px 8px 10px; }
+.ib-ctxn-line[data-open] .ib-ctxn-row { display: inline; width: auto; min-height: 0; margin-right: 8px; padding: 0; border-radius: 4px; }
+.ib-ctxn-line[data-open] .ib-ctxn-row::after { content: ''; position: absolute; inset: 0 0 0 auto; width: 34px; }
+.ib-ctxn-line[data-open] .ib-ctxn-h { display: inline; font-size: var(--ib-fs-13, 13px); line-height: 20px; overflow-wrap: anywhere; }
 .ib-ctxn-line[data-open] .ib-ctxn-h > svg { display: inline-block; vertical-align: -2px; margin-right: 6px; }
+.ib-ctxn-line[data-open] .ib-ctxn-h > .ib-mk { vertical-align: -3px; margin-right: 6px; }
 .ib-ctxn-line[data-open] .ib-ctxn-h > .ib-ctxn-risk { display: inline-flex; margin-left: 6px; vertical-align: 1px; }
+.ib-ctxn-line[data-open] .ib-ctxn-chev { position: absolute; top: 11px; right: 10px; }
+.ib-ctxn-line[data-open] :is(.ib-ctxn-open, .ib-ctxn-t) { display: inline; }
+.ib-ctxn-line[data-open] .ib-ctxn-t { font-size: var(--ib-fs-13, 13px); line-height: 20px; }
 .ib-ctxn-h .ib-ctxn-by { display: inline; }
-.ib-ctxn-open { padding: 0 12px 10px 30px; }
 .ib-ctxn-by { display: block; font-size: var(--ib-fs-12, 12px); line-height: 18px; color: var(--muted-foreground); overflow-wrap: anywhere; }
 .ib-ctxn-t { margin: 4px 0 0; font-size: var(--ib-fs-13-5, 13.5px); line-height: 1.5; white-space: pre-line; overflow-wrap: anywhere; }
 [data-stale] .ib-ctxn-t { color: var(--muted-foreground); }
@@ -13052,9 +13057,6 @@ button.ib-ctxn-chip:focus-visible { outline: 2px solid color-mix(in oklab, var(-
 .ib-ctxn-chip-f { font-family: var(--font-mono, ui-monospace, monospace); font-size: var(--ib-fs-11-5, 11.5px); color: var(--foreground); }
 .ib-ctxn-chip-go { color: var(--primary); }
 .ib-ctxn-msg-t { margin-top: 6px; font-size: var(--ib-fs-15, 15px); line-height: 1.6; color: color-mix(in oklab, var(--foreground) 90%, transparent); }
-@media (max-width: 640px) {
-  .ib-ctxn-open { padding-left: 12px; }
-}
 @media (pointer: coarse) {
   .ib-ctxn-row { min-height: 44px; }
   .ib-ctxn-chip { min-height: 32px; }
