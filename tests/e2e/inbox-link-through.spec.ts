@@ -314,7 +314,7 @@ test('3. On Laptop, @ lists Mini’s agent, and Send wakes it on Mini', async ({
   const box = await openReply(page, laptop, thread);
   await tagList(page, box);
   const option = page.locator(`[data-tag-option="${MINI_AGENT}"]`);
-  await expect(option).toContainText('Claude Code (Mini)');
+  await expect(option.locator('.ib-tg-on')).toHaveText('Claude Code');
   await expect(option).toContainText('api · Mini');
   await shot(page, '04-tag-list-on-laptop');
   await phoneShot(browser, laptop, `#thread=${thread}`, '04-tag-list-on-laptop', async (p) => {

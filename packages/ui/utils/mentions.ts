@@ -28,6 +28,8 @@ export interface MentionPerson {
    */
   readonly avatar?: { readonly url?: string; readonly initials?: string; readonly tint?: string };
   readonly mark?: ReactNode;
+  /** Drawn on one line with the inline people beside it, the last of the list: Up and Down take the line as one row, Left and Right move along it. */
+  readonly inline?: true;
   /**
    * Whether this person can open the document. Host data: rows render
    * identically either way, and a `false` row is only special when the host
@@ -113,6 +115,11 @@ export interface MentionSource {
    * of any word of their name. Absent → today's trigger and matching.
    */
   readonly names?: boolean;
+  /**
+   * The host's own search: what `query` offers, in its order, less the ids tagged already. With it a query starts right
+   * after the `@` ("@ noon" is words), and a tag already in the words is never searched again. Absent → the rules above.
+   */
+  readonly match?: (query: string, tagged: ReadonlySet<string>) => readonly MentionPerson[];
   /** One extra row after the matches, for what was typed, or null for none. Absent → no extra row. */
   readonly offer?: (query: string, found: readonly MentionPerson[]) => MentionPerson | null;
 }

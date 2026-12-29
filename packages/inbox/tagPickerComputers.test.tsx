@@ -66,10 +66,9 @@ const text = (session: string) => document.querySelector(`[data-tag-option="${se
 
 test.skipIf(!hasDom)('another computer’s agent is offered with its computer, and its tag names that computer', () => {
   const options = draw(spanning);
-  expect(text('far-1')).toContain('Claude Code (Laptop)');
-  expect(text('far-1')).toContain('web · Laptop');
-  // This computer's own rows say theirs too, once the list spans computers.
-  expect(text('pi-1')).toContain('api · Studio');
+  expect(text('far-1')).toContain('Claude Codeweb · Laptop');
+  // Only the other computer's rows name theirs.
+  expect(text('pi-1')).not.toContain('Studio');
   expect(tagsToSend(['far-1', 'pi-1'], options, 'owner-1')).toEqual([
     { host: 'claude-code', session: 'far-1', label: 'Claude Code (Laptop)', machine: LAPTOP },
     { host: 'pi', session: 'pi-1', label: 'Pi' },
