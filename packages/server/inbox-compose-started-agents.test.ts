@@ -31,6 +31,7 @@ const SWARM_BLOCK = composeInboxSkillsBlock([SWARM_REF], new Map([[SWARM_SKILL.n
 const ENV = ["PLANNOTATOR_TEST_SANDBOX", "PLANNOTATOR_TEST_LAUNCH_PATH", "PLANNOTATOR_EXPERIMENTAL", "HOME"] as const;
 const was = ENV.map((name) => [name, process.env[name]] as const);
 const servers: InboxServer[] = [];
+let startServer: (name: string) => Promise<InboxServer>;
 let root = "";
 let agy: ReturnType<typeof installFakeAgyLaunch>;
 let claude: FakeClaude;
@@ -70,6 +71,7 @@ beforeAll(async () => {
     servers.push(server);
     return server;
   };
+  startServer = start;
   a = await start("a");
   b = await start("b");
   const offer = (await (await post(b, "/api/inbox/machines/offer", {})).json()) as Json;
@@ -272,4 +274,165 @@ test("a reply that starts two agents starts each once with its files when the Se
       expect(turns[0]).toContain("Attached: chart.txt");
     }
   }
+}, 400_000);
+
+const joins = (session: string, id: string) => turnsOf({ ref: session } as Agent, swarmJoinLine(id));
+const startOf = (agent: string, project_id: string, label = "New Antigravity") => ({ label, launch: { agent, project_id } });
+const harborOf = (server: InboxServer) => server.store.ensureProject({ name: "harbor", root: join(root, "harbor") }).id;
+const startedIn = async (server: InboxServer, id: string) => ((await thread(server, id)).messages as (InboxMessage & { start_run?: Json })[]).filter((m) => m.started_with);
+
+test("a new thread that starts several agents as a swarm starts each once with its files when the Send is repeated, and one refused start writes nothing, here and from a linked computer", async () => {
+  for (const place of PLACES) {
+    const { server, at } = from({ server: b } as Agent, place);
+    const project = harborOf(b);
+    const { upload } = (await (await fetch(url(server, `${at}/uploads?name=chart.txt&idempotency_key=${crypto.randomUUID()}&serverSession=${server.serverSession}`), { method: "POST", headers: { Origin: url(server, "") }, body: "Depths in metres." })).json()) as Json;
+    const words = `Survey the harbor, ${place}.`;
+    const send = (key: string, starts: Json[]) =>
+      post(server, `${at}/messages`, { to: { launch: { agent: "antigravity", project_id: project } }, starts, uploads: [upload.upload_id], body: `${words}\n\n${SWARM_BLOCK}`, idempotency_key: key });
+    const made = () => agy.rpc("session/new").length;
+    const [sessions, threads] = [made(), b.store.threadIds().length];
+
+    expect((await send(`none-${place}`, [startOf("antigravity", project), startOf("antigravity", "prj_gone", "New Antigravity 2")])).ok).toBe(false);
+    await Bun.sleep(1_000);
+    expect([made(), b.store.threadIds().length]).toEqual([sessions, threads]);
+
+    const starts = [startOf("antigravity", project), startOf("antigravity", project, "New Antigravity 2")];
+    const sent = await send(`several-${place}`, starts);
+    expect([place, sent.status, sent.status === 200 ? null : await sent.text()]).toEqual([place, 200, null]);
+    const { thread_id } = (await sent.json()) as Json;
+    await waitFor(`${place}: all started`, async () => ((await thread(b, thread_id)).messages as InboxMessage[]).filter((m) => m.launch && m.delivery).length === 3, 90_000);
+    expect(((await (await send(`several-${place}`, starts)).json()) as Json).thread_id).toBe(thread_id);
+    await Bun.sleep(1_500);
+    expect(made()).toBe(sessions + 3);
+    const launched = ((await thread(b, thread_id)).messages as InboxMessage[]).filter((m) => m.launch);
+    expect(launched.length).toBe(3);
+    for (const message of launched) {
+      const turns = joins(message.launch!.session_ref!, thread_id);
+      expect([place, turns.length]).toEqual([place, 1]);
+      expect(turns[0]).toContain(words);
+      expect(turns[0]).toContain("Attached: chart.txt");
+    }
+  }
+}, 400_000);
+
+test("Add an agent starts a new one in the swarm once per press, here and from a linked computer; one that fails later says so under its own message", async () => {
+  const lead = await started(b, "Dredge lead");
+  const sent = await post(b, "/api/inbox/messages", { to: { host: lead.host, session: lead.session }, body: `Dredge the channel.\n\n${SWARM_BLOCK}`, idempotency_key: "dredge" });
+  const { thread_id: id } = (await sent.json()) as Json;
+  const made = () => agy.rpc("session/new").length;
+  for (const place of PLACES) {
+    const { server, at } = from(lead, place);
+    const add = (key: string, project = harborOf(b)) => post(server, `${at}/threads/${id}/swarm/add`, { ...startOf("antigravity", project), idempotency_key: key });
+    const [sessions, own] = [made(), (await startedIn(b, id)).length];
+    expect((await add(`gone-${place}`, "prj_gone")).ok).toBe(false);
+    expect((await startedIn(b, id)).length).toBe(own);
+    const both = await Promise.all([add(`new-${place}`), add(`new-${place}`)]);
+    expect(both.map((r) => r.status)).toEqual([200, 200]);
+    await waitFor(`${place}: started`, async () => !!(await startedIn(b, id))[own]?.delivery, 90_000);
+    await Bun.sleep(1_500);
+    expect([(await startedIn(b, id)).length, made()]).toEqual([own + 1, sessions + 1]);
+    const message = (await startedIn(b, id))[own]!;
+    expect(message.started_with).toMatchObject({ own: true });
+    expect(joins(message.launch!.session_ref!, id).length).toBe(1);
+  }
+  const own = (await startedIn(b, id)).length;
+  agy.set({ title: null, failNew: { code: -32603, message: "The map server would not start." } });
+  try {
+    expect((await post(b, `/api/inbox/threads/${id}/swarm/add`, { ...startOf("antigravity", harborOf(b)), idempotency_key: "fails" })).status).toBe(200);
+    await waitFor("the failed start is told", async () => (await startedIn(b, id))[own]?.start_run?.state === "failed", 60_000);
+    const failed = (await startedIn(b, id))[own]!;
+    expect(failed.delivery ?? null).toBeNull();
+    const row = async (session: string) => ((await thread(b, id)).swarm.members as Json[]).find((m) => m.session === session);
+    expect(await row(failed.to!.session)).toMatchObject({ joined: false, not_started: true });
+  } finally {
+    agy.set({ title: null });
+  }
+}, 400_000);
+
+test("Remove on a new swarm agent that has not started yet calls its start off: it never gets the words and is not listed again, here and from a linked computer", async () => {
+  const lead = await started(b, "Pilot lead");
+  for (const place of PLACES) {
+    const { server, at } = from(lead, place);
+    const words = `Pilot the ferry, ${place}.`;
+    const sent = await post(b, "/api/inbox/messages", { to: { host: lead.host, session: lead.session }, starts: [startOf("antigravity", harborOf(b))], body: `${words}\n\n${SWARM_BLOCK}`, idempotency_key: words });
+    const { thread_id: id } = (await sent.json()) as Json;
+    const own = (await startedIn(b, id))[0]!;
+    const placeholder = `launch:${own.launch!.id}`;
+    const remove = () => post(server, `${at}/threads/${id}/remove-agent`, { session: placeholder, idempotency_key: crypto.randomUUID() });
+    const removed = await remove();
+    expect([place, removed.status, await removed.json()]).toMatchObject([place, 200, { called_off: true }]);
+    expect((await remove()).status).toBe(200);
+    await Bun.sleep(4_000);
+    expect((await startedIn(b, id))[0]!.delivery ?? null).toBeNull();
+    expect(agy.rpc("session/prompt").filter((call) => JSON.stringify(call.params).includes(words) && call.params.sessionId !== lead.ref)).toEqual([]);
+    expect(((await thread(b, id)).swarm.members as Json[]).map((m) => m.session)).toEqual([lead.session]);
+  }
+}, 200_000);
+
+test("a reply's new agent and Make this a swarm: both agents are asked to join once; with nobody else running the reply and its agent still go, marked as not made a swarm", async () => {
+  for (const place of PLACES) {
+    const asker = await started(b, `Buoys ${place}`);
+    const { server, at } = from(asker, place);
+    const reply = async (threadId: string, words: string) => {
+      const last = (await thread(b, threadId)).messages.at(-1) as InboxMessage;
+      const res = await post(server, `${at}/messages/${last.id}/reply`, { words, starts: [startOf("antigravity", harborOf(b))], swarm: true, idempotency_key: words, seen_through_seq: Number.MAX_SAFE_INTEGER });
+      expect([place, res.status, res.status === 200 ? null : await res.text()]).toEqual([place, 200, null]);
+      await waitFor(`${words} started`, async () => !!(await startedIn(b, threadId))[0]?.delivery, 90_000);
+      return (await startedIn(b, threadId))[0]!;
+    };
+    const joined = await reply(asker.thread, `Count the buoys, ${place}.`);
+    await waitFor(`${place}: the asker is asked to join`, () => joins(asker.ref, asker.thread).length > 0, 90_000);
+    await Bun.sleep(1_500);
+    expect([joins(asker.ref, asker.thread).length, joins(joined.launch!.session_ref!, asker.thread).length]).toEqual([1, 1]);
+    expect(joined.started_with!.no_swarm).toBeUndefined();
+    expect((await thread(b, asker.thread)).swarm?.on).toBe(true);
+
+    await say(b, { project_path: join(root, "harbor"), body: `Nobody here ${place}.`, agent_session: `ses-away-${place}`, agent_host: "claude-code" });
+    const away = b.store.threadIds().find((id) => b.store.message(id)?.body === `Nobody here ${place}.`)!;
+    const alone = await reply(away, `Light the lamps, ${place}.`);
+    expect(alone.started_with!.no_swarm).toBe("too_few_agents");
+    expect((await thread(b, away)).swarm ?? null).toBeNull();
+    expect(turnsOf({ ref: alone.launch!.session_ref! } as Agent, `Light the lamps, ${place}.`).length).toBe(1);
+  }
+}, 400_000);
+
+test("Remove on a new agent, the thread's first one too, ends with it stopped or still listed, whenever it is pressed; one that began before the press is not removed, also when its computer was away", async () => {
+  const start = async (key: string, first: Json) => {
+    const sent = await post(b, "/api/inbox/messages", { to: first, starts: [startOf("antigravity", harborOf(b))], body: `Ring the bell, ${key}.\n\n${SWARM_BLOCK}`, idempotency_key: key });
+    return ((await sent.json()) as Json).thread_id as string;
+  };
+  const launchedIn = async (id: string) => ((await thread(b, id)).messages as InboxMessage[]).filter((m) => m.launch);
+  const listed = async (id: string) => ((await thread(b, id)).swarm.members as Json[]).map((m) => m.session as string);
+  const asFirst = () => ({ launch: { agent: "antigravity", project_id: harborOf(b) } });
+  const lead = await started(b, "Bell lead");
+  for (const which of ["first", "other"] as const) for (const wait of [0, 150, 400, 900]) {
+    const key = `${which} ${wait}`;
+    const id = await start(key, which === "first" ? asFirst() : { host: lead.host, session: lead.session });
+    const at = which === "first" ? 0 : (await launchedIn(id)).length - 1;
+    const { launch } = (await launchedIn(id))[at]!;
+    await Bun.sleep(wait);
+    const answer = await post(b, `/api/inbox/threads/${id}/remove-agent`, { session: `launch:${launch!.id}` });
+    const said = (await answer.json()) as Json;
+    await Bun.sleep(3_000);
+    const now = (await launchedIn(id))[at]!;
+    if (said.called_off) {
+      expect([key, now.delivery ?? null, await listed(id)]).toEqual([key, null, expect.not.arrayContaining([now.to!.session])]);
+      expect([key, agy.rpc("session/prompt").filter((call) => call.params.sessionId === now.launch!.session_ref && now.launch!.session_ref).length]).toEqual([key, 0]);
+    } else {
+      expect([key, answer.status, said.code]).toEqual([key, 409, "agent_has_it"]);
+      expect([key, await listed(id)]).toEqual([key, expect.arrayContaining([now.to!.session])]);
+    }
+  }
+
+  const id = await start("away", asFirst());
+  const placeholders = (await launchedIn(id)).map((m) => `launch:${m.launch!.id}`);
+  await waitFor("both began", async () => (await launchedIn(id)).filter((m) => m.delivery).length === 2, 60_000);
+  b.stop();
+  const online = async (is: boolean) => ((await getJson(a, "/api/inbox/machines")).machines as Json[]).find((m) => m.id === B)?.state === (is ? "online" : "offline");
+  await waitFor("the other computer away", () => online(false), 30_000);
+  for (const session of placeholders) expect((await post(a, `/api/inbox/m/${B}/threads/${id}/remove-agent`, { session, idempotency_key: `away-${session}` })).status).toBe(202);
+  b = await startServer("b");
+  await waitFor("it is back", () => online(true), 60_000);
+  await waitFor("the held presses answered", async () => (await getJson(a, "/api/inbox/outbox")).waiting.length === 0, 60_000);
+  expect((await listed(id)).sort()).toEqual((await launchedIn(id)).map((m) => m.to!.session).sort());
 }, 400_000);

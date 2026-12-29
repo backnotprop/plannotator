@@ -10,7 +10,8 @@ import { inboxUrl, machineOf } from '../../inboxUrl';
 
 const removeUrl = (threadId: string, rest = '') => inboxUrl(`/threads/${encodeURIComponent(threadId)}/remove-agent${rest}`, undefined, machineOf(threadId));
 
-export function postRemoveAgent(threadId: string, session: string): Promise<{ thread_id: string; removal: InboxRemoval }> {
+/** `called_off`: a new agent that had not started. Its start is off, so there is nothing for Undo to bring back. */
+export function postRemoveAgent(threadId: string, session: string): Promise<{ thread_id: string; removal?: InboxRemoval; called_off?: true }> {
   return apiPost(removeUrl(threadId), { session });
 }
 

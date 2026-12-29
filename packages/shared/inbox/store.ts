@@ -7198,7 +7198,9 @@ export class InboxStore {
     if (standing) return { removal: standing, root };
     // A swarm's member counts as in its thread, though it never wrote there (a sub-agent that joined).
     const joined = this.swarmOf(threadId)?.members.find((m) => m.session === session);
-    const member = this.participantsOf(messages).find((p) => p.session === session) ?? (joined ? { host: joined.host, session, name: joined.name } : undefined);
+    // Nor did an agent a message here started, until it writes.
+    const startedHere = messages.find((m) => m.started_with && m.to?.session === session)?.to;
+    const member = this.participantsOf(messages).find((p) => p.session === session) ?? (joined ? { host: joined.host, session, name: joined.name } : startedHere ? { host: startedHere.host, session } : undefined);
     if (!member) throw new InboxError("not_in_thread", "That agent is not in this thread.", { field: "session" });
     if (!inboxCanRemove(messages, session)) throw new InboxError("last_agent", "It is the last agent in this thread, so it stays.", { field: "session" });
     const at = this.stamp();
@@ -12476,7 +12478,7 @@ export class InboxStore {
   /** The messages that carry this reply's words to the new agents it started. */
   startedBy(replyId: string): InboxMessage[] {
     const reply = this.messages.get(replyId);
-    return reply ? this.threadMessages(reply.thread_id).filter((m) => m.started_with?.reply === replyId) : [];
+    return reply ? this.threadMessages(reply.thread_id).filter((m) => m.started_with?.reply === replyId && !m.started_with.own) : [];
   }
 
   /** Why this message cannot be taken back now (refused, or an agent has it), or null: Take back's one rule. */
@@ -12659,14 +12661,15 @@ export class InboxStore {
     return tag ? { by: "handed", session: tag.session, host: tag.host } : null;
   }
 
-  heldBy(message: InboxMessage): InboxHolder | null {
+  /** `its`: only the agent the message is for counts, not one it tags, for Remove on one still starting. */
+  heldBy(message: InboxMessage, its = false): InboxHolder | null {
     if (message.delivery) return { by: "delivered", session: message.delivery.session, host: message.delivery.host };
-    // A coordinator's words for one session: neither another agent's read nor the thread's mark, which that or a later
-    // message moves, says that this one has them (`settledByMark`).
-    const own = message.coordinator_note && message.to ? message.to : null;
+    // For one session (a coordinator's words too): neither another agent's read nor the thread's mark, which that or a later message moves, says
+    // that this one has them (`settledByMark`).
+    const own = (its || message.coordinator_note) && message.to ? message.to : null;
     const read = message.read_by_agent;
     if (read && (!own || !read.session || read.session === own.session)) return { by: "read", session: read.session, host: null };
-    const tag = message.tags?.find((t) => t.delivery || t.read_at);
+    const tag = message.tags?.find((t) => (t.delivery || t.read_at) && (!its || t.session === own?.session));
     if (tag) return { by: tag.delivery ? "delivered" : "read", session: tag.session, host: tag.host };
     if (own) return this.unsure(message.id, own.session) ? { by: "handed", session: own.session, host: own.host } : null;
     const root = this.messages.get(message.thread_id);

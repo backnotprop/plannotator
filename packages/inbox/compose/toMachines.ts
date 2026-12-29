@@ -36,7 +36,8 @@ export type ToItem =
   | { type: 'cap'; key: string; words: string }
   | { type: 'head'; key: string; machine: ToMachine }
   | { type: 'session'; key: string; row: PickerRow; machine: ToMachine }
-  | { type: 'start'; key: string; start: ComposeStart; machine: ToMachine }
+  /** `another`: one of its kind is picked already (`withPickedStarts`). */
+  | { type: 'start'; key: string; start: ComposeStart; machine: ToMachine; another?: true }
   | { type: 'missing'; key: string; agent: string; name: string; machine: ToMachine }
   | { type: 'notice'; key: string; words: string };
 
@@ -67,6 +68,22 @@ export const toStartKey = (machine: string | null, agent: string, project: strin
 
 /** "Atlas asleep since 9:10 AM" and the "N more" list's "asleep since 9:10 AM". */
 export const asleepSince = (m: Pick<ToMachine, 'since'>): string => (m.since ? `asleep since ${whenTime(m.since)}` : 'asleep');
+
+/** New thread's other new agents (swarm/useSwarmPicks.tsx): which one of its kind a start is, on its row's key. */
+export const nthStartKey = (key: string, nth: number): string => (nth > 1 ? `${key}#${nth}` : key);
+
+/** Add an agent's list: a start row for each new agent picked already, and one more of its kind to pick. */
+export function withPickedStarts(items: readonly ToItem[], picked: ReadonlySet<string>): ToItem[] {
+  return items.flatMap((item) => {
+    if (item.type !== 'start') return [item];
+    const out: ToItem[] = [item];
+    for (let n = 1; picked.has(nthStartKey(item.key, n)); n++) {
+      const key = nthStartKey(item.key, n + 1);
+      out.push({ ...item, key, ...(picked.has(key) ? {} : { another: true as const }) });
+    }
+    return out;
+  });
+}
 
 /** What the "N more" list says under a machine's name. */
 export function machineSub(m: ToMachine): string {

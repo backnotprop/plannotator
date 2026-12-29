@@ -1756,6 +1756,8 @@ export function createInboxLaunch(options: {
 
   /** Launches whose start is running now: Try again waits, and Delete leaves the new session to `run` to remove. */
   const starting = new Set<string>();
+  /** Removes under way (`removeStart`), by launch id: a second press waits for the first and answers the same. */
+  const removing = new Map<string, Promise<void>>();
   /** Background runs (`startEphemeral`) by launch id: their sessions are no place for a person's message. */
   const ephemeral = new Map<string, { session: string; assistant: boolean }>();
   /** A Delete under way, by launch id: a second one (a double click) waits for it and answers the same. */
@@ -4378,7 +4380,7 @@ ${result.text}`);
      * and each has its line again: that one with Stop, an ended one with Try again. When the Inbox ends first, the next
      * one undoes it at its start. Answers how to undo it, for a take-back refused after all.
      */
-    async callOffStarts(messageIds: readonly string[]): Promise<() => void> {
+    async callOffStarts(messageIds: readonly string[], its?: true): Promise<() => void> {
       const starts = messageIds.flatMap((id) => {
         const root = store.message(id);
         if (!root?.launch || root.launch.deleted_at) return [];
@@ -4397,7 +4399,7 @@ ${result.text}`);
           const root = store.message(id)!;
           if (root.launch!.deleted_at) return;
           // Conductor's cloud is given the words with the start.
-          if (store.heldBy(root)) throw new InboxError("agent_has_it", "The agent already has this message.");
+          if (store.heldBy(root, its)) throw new InboxError("agent_has_it", "The agent already has this message.");
           // Delete leaves one in Rex to Rex: here its tab is closed first.
           if (root.launch!.session_ref && inboxLaunchInRex(root.launch!)) await stopLaunch(root, host, "person", true);
           await deleteLaunch(root, host, true);
@@ -4421,6 +4423,29 @@ ${result.text}`);
         throw hadIt(failed.reason) ? failed.reason : refused();
       }
       return restore;
+    },
+
+    /**
+     * Remove on an agent that has no words yet: it is stopped, one still starting once it has started. It throws and
+     * leaves it as it was when the agent has the words, or would not stop.
+     */
+    async removeStart(messageId: string): Promise<void> {
+      const root = store.message(messageId);
+      if (!root?.launch) return;
+      if (isAppOwned(root.launch) || store.heldBy(root, true) || store.handover.holder(root)) throw new InboxError("agent_has_it", "The agent already has this message.");
+      const { id } = root.launch;
+      const under = removing.get(id);
+      if (under) return under;
+      const done = (async () => {
+        try {
+          await this.callOffStarts([messageId], true);
+        } catch (cause) {
+          if (cause instanceof InboxError && cause.code === "cannot_take_back") throw new InboxError("close_failed", "Its agent did not stop. Try again.");
+          throw cause;
+        }
+      })().finally(() => removing.delete(id));
+      removing.set(id, done);
+      return done;
     },
 
     /** Stop a scheduled run's session (or the previous run's, idle, when the next one starts): the run line's own Stop. */
