@@ -6538,7 +6538,7 @@ svg.ib-ic.ib-openin-check { width: 14px; height: 14px; stroke: currentColor; fil
 .ib-at-opt { gap: 8px; height: 32px; padding: 0 10px; }
 .ib-at-opt[aria-selected="true"] { background: color-mix(in oklab, var(--foreground) 10%, transparent); }
 .ib-at-opt > .ib-mk, .ib-at-new { flex: none; width: var(--ib-mark-20); height: var(--ib-mark-20); background: none; box-shadow: none; }
-.ib-at-opt > .ib-mk > svg, .ib-at-opt > .ib-mk > img { width: 16px; height: 16px; }
+.ib-at-opt > .ib-mk > svg, .ib-at-opt > .ib-mk > img { width: var(--ib-mark-16); height: var(--ib-mark-16); }
 .ib-at-new { display: inline-grid; place-items: center; color: var(--muted-foreground); }
 .ib-at-opt > .ib-tg-on { flex: 0 1 auto; min-width: 0; font-weight: 500; }
 .ib-at-opt > .ib-tg-od { flex: 0 100 auto; min-width: 0; }
@@ -6550,7 +6550,7 @@ svg.ib-ic.ib-openin-check { width: 14px; height: 14px; stroke: currentColor; fil
 .ib-at :is(.ib-at-opt, .ib-at-kind):not([aria-selected="true"]):hover { background: color-mix(in oklab, var(--foreground) 5%, transparent); }
 .ib-at-kind[aria-selected="true"] { background: color-mix(in oklab, var(--foreground) 10%, transparent); }
 .ib-at-kind > .ib-mk { flex: none; width: var(--ib-mark-20); height: var(--ib-mark-20); background: none; box-shadow: none; }
-.ib-at-kind > .ib-mk > svg, .ib-at-kind > .ib-mk > img { width: 16px; height: 16px; }
+.ib-at-kind > .ib-mk > svg, .ib-at-kind > .ib-mk > img { width: var(--ib-mark-16); height: var(--ib-mark-16); }
 .ib-at-kindname { font-weight: 500; color: var(--foreground); }
 .ib-at-where { flex: none; padding-left: 8px; }
 .ib-at-kinds:is([data-fit="marks"], [data-fit="least"], [data-fit="tight"]) .ib-at-kind ~ .ib-at-kind { padding: 0 6px; }
