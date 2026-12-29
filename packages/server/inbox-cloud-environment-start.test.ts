@@ -206,6 +206,21 @@ describe("an environment that starts sessions", () => {
     expect(written.project.id).toBe(heard.project.id);
   });
 
+  test("a started session has the name its thread gave the environment, whoever wrote there before it called", async () => {
+    const e = await starting();
+    e.claude.answers.push(STARTED);
+    const threadId = (await e.write("Fix the flaky login test.", "n1")).json.thread_id as string;
+    await until(async () => (await e.wake(threadId))?.state === "started");
+    await e.beta("send_message", { body: "I saw it too.", reply_to: threadId, idempotency_key: "b1" });
+    await e.as({ kind: "claude-code", id: "cse_01Started0001" })("send_message", { body: "On it.", reply_to: threadId, idempotency_key: "s1" });
+    await until(async () => !!(await e.wake(threadId))?.heard_at);
+    const { messages } = await e.w.thread(threadId);
+    const [beta, started] = messages.slice(1).map((m) => (m.author as { session: string }).session);
+    const names = messages[0]!.agent_names!;
+    expect(names.map((one) => one.session)).toEqual([started!, beta!]);
+    expect(names[0]!.name).toBe("Claude Code (Cloud)");
+  });
+
   test("the place of a session begun on claude.ai is no folder to start in", async () => {
     const e = await starting();
     await e.alpha("send_message", { thread: "Login", body: "The login is fixed.", idempotency_key: "p1" });
