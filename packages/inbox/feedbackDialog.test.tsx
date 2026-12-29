@@ -390,7 +390,7 @@ describe.skipIf(!hasDom)('the Feedback dialog', () => {
     // A feature and an experimental switch: no "Fixed", an Experimental lead, and the action that opens their Settings.
     type(dialog.box(), 'can agents start themselves');
     await searched();
-    expect(dialog.known()!.textContent).toBe('New message can start Claude Code or Pi for you · Open Settings → Agents');
+    expect(dialog.known()!.textContent).toBe('New thread can start Claude Code or Pi for you · Open Settings → Agents');
     type(dialog.box(), 'the agents are way too verbose');
     await searched();
     expect(dialog.known()!.textContent).toBe('Experimental: Bro mode has agents write to you in plain words · Open Settings → Capabilities');

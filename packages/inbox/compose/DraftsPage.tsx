@@ -63,7 +63,7 @@ export function DraftsPage({
         <PhoneSidebarTrigger />
         <h1 tabIndex={-1}>Drafts</h1>
         {phone && (
-          <button type="button" className="ib-lhead-compose" aria-label="New message" aria-haspopup="dialog" onClick={(event) => onCompose(event.currentTarget)}>
+          <button type="button" className="ib-lhead-compose" aria-label="New thread" aria-haspopup="dialog" onClick={(event) => onCompose(event.currentTarget)}>
             <Icon name="compose" size={20} />
           </button>
         )}

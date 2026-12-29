@@ -5,7 +5,7 @@
 | Section | What the person can do |
 |---|---|
 | Update | See the version and "Update to X"; Update now; the progress; "Restarting"; the failure screen with the log and Try again; Remind me tomorrow; Check now; Restart |
-| Agents | Each kind of agent with its state; the Inbox tool switch per agent; the reminder words; connect-agent setup (the prompt and commands are copied or shared, since they are pasted on the computer); open sessions that need a restart; Start agents from New message; full permissions; where new agents start |
+| Agents | Each kind of agent with its state; the Inbox tool switch per agent; the reminder words; connect-agent setup (the prompt and commands are copied or shared, since they are pasted on the computer); open sessions that need a restart; Start agents from New thread; full permissions; where new agents start |
 | Cloud agents | Pair one (kind, name, the one-time message with Copy and Share), live status, wake address, New pairing, Remove |
 | Remote devices | The paired devices with platform, app version and last seen; Remove (asked twice, as in the window); the reach switches This Wi-Fi and Tailscale with their checks; Pair another device (this phone shows the code for the other one to scan); Cloudflare Access setup |
 | Machines | Link a machine (paste a code, or an address and six digits), show this machine's link code, Unlink, Update a machine |

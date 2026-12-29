@@ -1,5 +1,5 @@
 /**
- * A New message the person sends in one window is in every other window's open list at once, on this computer and on a
+ * A new thread the person sends in one window is in every other window's open list at once, on this computer and on a
  * linked one, each way round: to a running agent, a start, and a start that fails. An agent's own new thread waits
  * behind "N new · Show" there. The regression: the held list neither drew the person's thread nor said it waited, so
  * only a reload showed it. Two compiled Inboxes: build the binary first (see inbox.spec.ts).
@@ -34,7 +34,7 @@ test.afterAll(async () => {
 });
 
 async function newMessage(page: Page, to: string, words: string): Promise<void> {
-  await page.getByRole('button', { name: 'New message', exact: true }).first().click();
+  await page.getByRole('button', { name: 'New thread', exact: true }).first().click();
   const dialog = page.locator('dialog[data-compose]');
   await dialog.locator('button[data-compose-to]').click();
   await dialog.locator(to).first().click();

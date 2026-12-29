@@ -7,7 +7,7 @@
  *  - the heading reads "Plannotator Desktop" on one line, at the sidebar's narrowest too;
  *  - Back and Forward walk the page's history;
  *  - a narrow list column (the sidebar closed, a thread beside it, a 900 px window) keeps ⋯ inside its header and
- *    moves Search and New message into ⋯;
+ *    moves Search and New thread into ⋯;
  *  - without Desktop's user agent the browser draws its own strip (inbox-window-strip.spec.ts), no heading.
  *
  * Build the binary first (see inbox.spec.ts).
@@ -123,7 +123,7 @@ test('Back and Forward walk the page history', async () => {
   await page.close();
 });
 
-test('a narrow list header keeps ⋯ and moves Search and New message into it', async () => {
+test('a narrow list header keeps ⋯ and moves Search and New thread into it', async () => {
   const page = await desktop.newPage();
   await page.setViewportSize({ width: 900, height: 800 });
   await open(page, 'collapsed', 200);
@@ -134,7 +134,7 @@ test('a narrow list header keeps ⋯ and moves Search and New message into it', 
   expect(more.right).toBeLessThanOrEqual(head.right + 0.5);
   await expect(page.locator('.ib-listcol .ib-lhead .ib-lhead-search')).toHaveCount(0);
   await page.locator('.ib-listcol .ib-lhead [data-tidy-menu]').click();
-  await expect(page.getByRole('menuitem', { name: 'New message' })).toBeVisible();
+  await expect(page.getByRole('menuitem', { name: 'New thread' })).toBeVisible();
   await page.getByRole('menuitem', { name: 'Search' }).click();
   await expect(page.getByRole('dialog')).toBeVisible();
   await page.close();

@@ -1,5 +1,5 @@
 /**
- * Send later's New message in the list (docs/agent-guides/inbox-later.md): each waiting one is an ordinary row of the
+ * Send later's New thread in the list (docs/agent-guides/inbox-later.md): each waiting one is an ordinary row of the
  * window's and the phone's list, in its project, with the agent it goes to, titled by its first words, its line
  * "Sends tomorrow 8:00 AM" where a preview stands (`later`, drawn in the reader's zone). Its id is the record's
  * (`ltr_…`): no thread exists until its time, so no agent read, search, count or notification can see it. Only the
@@ -47,7 +47,7 @@ export function inboxLaterListRows(records: readonly InboxLater[], deps: InboxLa
         thread_id: record.id,
         project_id: project.id,
         project,
-        subject: subject || "New message",
+        subject: subject || "New thread",
         thread_name: named,
         author,
         created_at: record.created_at,
@@ -78,7 +78,7 @@ export function inboxLaterListRows(records: readonly InboxLater[], deps: InboxLa
     });
 }
 
-/** A New message's page (GET one): its files' facts, and To as New message showed it (agent, project, model). */
+/** A New thread's page (GET one): its files' facts, and To as New thread showed it (agent, project, model). */
 export function inboxLaterFacts(record: InboxLater, deps: InboxLaterRowsDeps, upload: (id: string) => InboxUpload | null): Pick<InboxLaterRow, "uploads" | "to"> {
   const { author, project } = inboxLaterTarget(record.request, deps);
   const launch = (record.request.to as Target | undefined)?.launch;

@@ -1,6 +1,6 @@
 /**
  * Compose's rules alone (compose/model.ts). What can regress: To filled by
- * itself on a plain New message (the wrong agent gets the message), a draft
+ * itself on a plain New thread (the wrong agent gets the message), a draft
  * or "Message <host>" losing its session, the current project not
  * leading the picker, the palette offering an action no words asked for,
  * closing an empty compose asking a question (or a changed one not asking).
@@ -49,7 +49,7 @@ const PROJECTS: InboxComposeProject[] = [
 ];
 
 describe('To', () => {
-  test('a plain New message opens with To empty and focus on To; a draft keeps its session (an ended one too), and "Message <host>" names its own; the last session sent to never fills To', () => {
+  test('a plain New thread opens with To empty and focus on To; a draft keeps its session (an ended one too), and "Message <host>" names its own; the last session sent to never fills To', () => {
     expect(composeOpening({})).toEqual({ chosen: null, focus: 'to' });
     expect(composeOpening({ draft: null, session: null })).toEqual({ chosen: null, focus: 'to' });
     expect(composeOpening({ session: 'ses-pi2' })).toEqual({ chosen: 'ses-pi2', focus: 'message' });
@@ -139,23 +139,23 @@ describe('closing', () => {
 
 describe('the palette\'s Actions', () => {
   const targets = composeTargets(PROJECTS);
-  test('an empty query: New message… and the session last sent to while it is live', () => {
-    expect(composeActions('', targets, 'ses-pi').map(actionLabel)).toEqual(['New message…', 'Message Pi in plannotator']);
-    expect(composeActions('', targets, 'ses-gone').map(actionLabel)).toEqual(['New message…']);
+  test('an empty query: New thread… and the session last sent to while it is live', () => {
+    expect(composeActions('', targets, 'ses-pi').map(actionLabel)).toEqual(['New thread…', 'Message Pi in plannotator']);
+    expect(composeActions('', targets, 'ses-gone').map(actionLabel)).toEqual(['New thread…']);
   });
 
-  test('with Code review off, a word about reviews still offers New message…, as if there were no reviews at all', () => {
+  test('with Code review off, a word about reviews still offers New thread…, as if there were no reviews at all', () => {
     for (const query of ['new review', 'send review', 'new pull']) {
       expect(composeActions(query, targets, null, false).map((action) => action.kind)).toEqual(['new']);
       expect(composeActions(query, targets, null, true).map((action) => action.kind)).toContain('review');
     }
   });
 
-  test('typed words: the action words offer New message…; a host or project names the sessions; other words offer nothing', () => {
-    expect(composeActions('new', targets, null).map(actionLabel)).toEqual(['New message…']);
-    expect(composeActions('idea', targets, null).map(actionLabel)).toEqual(['New message…']);
+  test('typed words: the action words offer New thread…; a host or project names the sessions; other words offer nothing', () => {
+    expect(composeActions('new', targets, null).map(actionLabel)).toEqual(['New thread…']);
+    expect(composeActions('idea', targets, null).map(actionLabel)).toEqual(['New thread…']);
     expect(composeActions('pi', targets, null).map(actionLabel)).toEqual(['Message Pi in plannotator', 'Message Pi in billing']);
-    expect(composeActions('message billing', targets, null).map(actionLabel)).toEqual(['New message…', 'Message Pi in billing']);
+    expect(composeActions('message billing', targets, null).map(actionLabel)).toEqual(['New thread…', 'Message Pi in billing']);
     expect(composeActions('relay timeout', targets, null)).toEqual([]);
   });
 
@@ -163,14 +163,14 @@ describe('the palette\'s Actions', () => {
     const far = { ...targets.find((t) => t.host === 'pi')!, session: 'ses-far', machine_name: 'Laptop' };
     const all = [...targets, far];
     expect(composeActions('laptop', all, null).map(actionLabel)).toEqual([`Message Pi in ${far.project.name} · Laptop`]);
-    expect(composeActions('', all, 'ses-far').map(actionLabel)).toEqual(['New message…', `Message Pi in ${far.project.name} · Laptop`]);
+    expect(composeActions('', all, 'ses-far').map(actionLabel)).toEqual(['New thread…', `Message Pi in ${far.project.name} · Laptop`]);
   });
 
   test('a word calls an action whole or by 3 letters of its start; two letters, or words off the brief\'s list, do not', () => {
     const offersNew = (q: string) => composeActions(q, targets, null).some((a) => a.kind === 'new');
     for (const word of ['re', 'co', 'me', 'as', 'compose', 'draft', 'write']) expect(offersNew(word)).toBe(false);
-    expect(composeActions('mes', targets, null).map(actionLabel)).toEqual(['New message…']);
-    expect(composeActions('sen', targets, null).map(actionLabel)).toEqual(['New message…']);
+    expect(composeActions('mes', targets, null).map(actionLabel)).toEqual(['New thread…']);
+    expect(composeActions('sen', targets, null).map(actionLabel)).toEqual(['New thread…']);
     expect(namesActionWord('send it')).toBe(true);
     expect(namesActionWord('mes')).toBe(false);
     expect(namesActionWord('newsletter')).toBe(false);
