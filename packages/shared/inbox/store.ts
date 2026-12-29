@@ -1649,7 +1649,7 @@ export class InboxStore {
   private readonly questionsOpenOrPicked = new Set<string>();
   private askThreads: { seq: number; changes: number; threads: Set<string> } | null = null;
   /** `launchedRoots` and `scheduledRunLaunches` as of `launchesSeq`: each row's wake checks read them. */
-  private launchesRead: { seq: number; roots: InboxMessage[]; runs: InboxMessage[] } | null = null;
+  private launchesRead: { seq: number; roots: InboxMessage[]; runs: InboxMessage[]; stopping: ReadonlySet<string | null> } | null = null;
   /** The agent sessions with a message through a waking connection (`hasWakingMessage`, read every second). */
   private readonly wakingSessions = new Set<string>();
   /**
@@ -7198,7 +7198,9 @@ export class InboxStore {
     if (standing) return { removal: standing, root };
     // A swarm's member counts as in its thread, though it never wrote there (a sub-agent that joined).
     const joined = this.swarmOf(threadId)?.members.find((m) => m.session === session);
-    const member = this.participantsOf(messages).find((p) => p.session === session) ?? (joined ? { host: joined.host, session, name: joined.name } : undefined);
+    // Nor did an agent a message here started, until it writes.
+    const startedHere = messages.find((m) => m.started_with && m.to?.session === session)?.to;
+    const member = this.participantsOf(messages).find((p) => p.session === session) ?? (joined ? { host: joined.host, session, name: joined.name } : startedHere ? { host: startedHere.host, session } : undefined);
     if (!member) throw new InboxError("not_in_thread", "That agent is not in this thread.", { field: "session" });
     if (!inboxCanRemove(messages, session)) throw new InboxError("last_agent", "It is the last agent in this thread, so it stays.", { field: "session" });
     const at = this.stamp();
@@ -11858,6 +11860,7 @@ export class InboxStore {
    * person replied to you", which is not true.
    */
   pendingReplies(session: string, options: { tags?: boolean } = {}): InboxMessage[] {
+    if (this.beingStopped(session)) return [];
     const out: { message: InboxMessage; seq: number }[] = [];
     this.inSwarmPass(() => {
       for (const message of this.deliveryCandidates.values()) {
@@ -11882,7 +11885,7 @@ export class InboxStore {
   pendingRepliesFor(sessions: ReadonlySet<string> | "all", options: { tags?: boolean } = {}): Map<string, InboxMessage[]> {
     const found = new Map<string, { message: InboxMessage; seq: number }[]>();
     if (sessions !== "all" && sessions.size === 0) return new Map();
-    const asked = (session: string) => sessions === "all" || sessions.has(session);
+    const asked = (session: string) => (sessions === "all" || sessions.has(session)) && !this.beingStopped(session);
     const checkTags = options.tags !== false;
     this.inSwarmPass(() => {
       for (const message of this.deliveryCandidates.values()) {
@@ -11931,8 +11934,8 @@ export class InboxStore {
     if (ghostOf && (!tagOf(message, session) || !this.isSwarmMember(ghostOf, session) || !this.ghostSaidSinceOn(message))) return false;
     // A hand-off inside its Undo window goes to nobody yet; nor does a burst of page actions still going on.
     if (handoffHeld(message) || message.taken_back_at || message.passed_on || (message.page_actions && !message.page_actions.settled_at)) return false;
-    // A session removed before it took the message it was started with gets nothing while it is being ended.
-    if ((message.launch?.deleted_at || message.launch?.ending_at) && inboxLaunchedSession(message) === session) return false;
+    // A session removed before it took the message it was started with never gets it.
+    if (message.launch?.deleted_at && inboxLaunchedSession(message) === session) return false;
     // The Inbox's own notes (a Mark read's set-aside note, a 👍's) written after the person removed the session from
     // the thread wait while it stays out: only the person writing to it brings it back (inbox-removed.ts).
     // Only a thread someone was removed from is read again (its root's `removed`); every other note skips it.
@@ -12128,7 +12131,7 @@ export class InboxStore {
         this.appendMessage({ ...message, tags: message.tags!.map((t) => (t.session === session ? { ...t, read_at: at } : t)) }, at);
         continue;
       }
-      if (!this.pendingFor(message, session, {})) continue;
+      if (this.beingStopped(session) || !this.pendingFor(message, session, {})) continue;
       const host = tag ? tag.host : this.recipientOf(message)?.host;
       const wakes = tag ? true : this.wakesRecipient(message);
       // A plain reply it owns that the read mark could not cover (a reply still owed to another
@@ -12184,6 +12187,7 @@ export class InboxStore {
    * message), wherever their project is.
    */
   addressedThreadsOf(session: string): string[] {
+    if (this.beingStopped(session)) return [];
     const found: string[] = [];
     // Pending for its owner means no delivery yet: a delivery candidate.
     for (const message of this.deliveryCandidates.values()) {
@@ -12474,7 +12478,7 @@ export class InboxStore {
   /** The messages that carry this reply's words to the new agents it started. */
   startedBy(replyId: string): InboxMessage[] {
     const reply = this.messages.get(replyId);
-    return reply ? this.threadMessages(reply.thread_id).filter((m) => m.started_with?.reply === replyId) : [];
+    return reply ? this.threadMessages(reply.thread_id).filter((m) => m.started_with?.reply === replyId && !m.started_with.own) : [];
   }
 
   /** Why this message cannot be taken back now (refused, or an agent has it), or null: Take back's one rule. */
@@ -12657,14 +12661,15 @@ export class InboxStore {
     return tag ? { by: "handed", session: tag.session, host: tag.host } : null;
   }
 
-  heldBy(message: InboxMessage): InboxHolder | null {
+  /** `its`: only the agent the message is for counts, not one it tags, for Remove on one still starting. */
+  heldBy(message: InboxMessage, its = false): InboxHolder | null {
     if (message.delivery) return { by: "delivered", session: message.delivery.session, host: message.delivery.host };
-    // A coordinator's words for one session: neither another agent's read nor the thread's mark, which that or a later
-    // message moves, says that this one has them (`settledByMark`).
-    const own = message.coordinator_note && message.to ? message.to : null;
+    // For one session (a coordinator's words too): neither another agent's read nor the thread's mark, which that or a later message moves, says
+    // that this one has them (`settledByMark`).
+    const own = (its || message.coordinator_note) && message.to ? message.to : null;
     const read = message.read_by_agent;
     if (read && (!own || !read.session || read.session === own.session)) return { by: "read", session: read.session, host: null };
-    const tag = message.tags?.find((t) => t.delivery || t.read_at);
+    const tag = message.tags?.find((t) => (t.delivery || t.read_at) && (!its || t.session === own?.session));
     if (tag) return { by: tag.delivery ? "delivered" : "read", session: tag.session, host: tag.host };
     if (own) return this.unsure(message.id, own.session) ? { by: "handed", session: own.session, host: own.host } : null;
     const root = this.messages.get(message.thread_id);
@@ -12825,6 +12830,7 @@ export class InboxStore {
 
   /** Same oldest eligible wake as pendingReplies, without visiting unrelated message history. */
   pendingTidyWake(session: string): InboxMessage | undefined {
+    if (this.beingStopped(session)) return undefined;
     let oldest: InboxMessage | undefined;
     for (const id of this.tidyWakes) {
       const note = this.messages.get(id)!;
@@ -13400,7 +13406,13 @@ export class InboxStore {
     return [...this.launches().roots];
   }
 
-  private launches(): { roots: InboxMessage[]; runs: InboxMessage[] } {
+  /** Take back is ending this session's agent (`ending_at`): it is handed nothing, from any thread, until the stop
+   * ends or fails. What it is owed (`owedTo`, `hiddenByMark`) stays owed, so a read meanwhile never settles a reply unshown. */
+  beingStopped(session: string): boolean {
+    return this.launches().stopping.has(session);
+  }
+
+  private launches(): NonNullable<InboxStore["launchesRead"]> {
     if (this.launchesRead?.seq === this.launchesSeq) return this.launchesRead;
     const roots = [...this.launchedRootIds].flatMap((id) => {
       const message = this.messages.get(id);
@@ -13411,7 +13423,7 @@ export class InboxStore {
       const message = this.messages.get(id);
       return message ? [message] : [];
     });
-    this.launchesRead = { seq: this.launchesSeq, roots, runs };
+    this.launchesRead = { seq: this.launchesSeq, roots, runs, stopping: new Set(roots.filter((m) => m.launch!.ending_at).map(inboxLaunchedSession)) };
     return this.launchesRead;
   }
 

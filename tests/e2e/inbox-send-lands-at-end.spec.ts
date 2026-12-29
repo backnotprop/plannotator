@@ -104,7 +104,7 @@ const paragraphs = (n: number, what: string) => Array.from({ length: n }, (_, i)
 /** From `m`'s own window: a coordinator, or an ordinary thread, with Pi; its first answer in, then enough written to scroll. */
 async function startWith(page: Page, m: Machine, coordinator: boolean): Promise<string> {
   await page.goto(m.url);
-  await page.locator(coordinator ? '[data-coordinator-new]' : '.ib-side [data-open-compose]').first().click();
+  await page.locator(coordinator ? '[data-coordinator-new]' : '[data-window-strip] [data-open-compose]').first().click();
   const d = page.locator('dialog[data-compose]');
   await d.locator('[data-compose-to]').click();
   await d.locator('[data-compose-start="pi"]').click();

@@ -429,6 +429,45 @@ describe("a second agent behind LaunchHost", () => {
     });
   });
 
+  describe("Remove on an agent without words (`removeStart`)", () => {
+    async function begun() {
+      const world = setup();
+      const { store, project, launch } = world;
+      const target = launch.target({ launch: { agent: FAKE, project_id: project.id } })!;
+      const prepared = await launch.prepare(target, { name: "One", body: "One.", resolveProject: async () => project });
+      const { id } = store.startPersonThread({ project_id: project.id, body: "One.", to: prepared.to, idempotency_key: "send-1", launch: prepared.launch }).message;
+      launch.begin(store.message(id)!);
+      await until(() => !!store.message(id)!.launch!.session_ref);
+      return { ...world, id, listed: () => !store.message(id)!.launch!.deleted_at };
+    }
+
+    test("one that never connected may still run: it is stopped, and stays listed when it would not stop", async () => {
+      const { clock, fake, launch, id, listed } = await begun();
+      clock.now += INBOX_RUN_START_GRACE_MS + 1_000;
+      expect(await launch.runOf(id)).toMatchObject({ state: "failed" });
+      fake.faults.stopFails = "It would not stop.";
+      expect(await launch.removeStart(id).then(() => "removed", (e) => e.code)).toBe("close_failed");
+      expect(listed()).toBe(true);
+      delete fake.faults.stopFails;
+      await launch.removeStart(id);
+      expect(listed()).toBe(false);
+    });
+
+    test("the Inbox ends during the stop: started again it lists the agent, and Remove stops it", async () => {
+      const { fake, launch, restart, id, listed } = await begun();
+      const stops = () => fake.calls.filter((call) => call === "stop f1").length;
+      fake.faults.gate = new Promise(() => {});
+      void launch.removeStart(id);
+      await until(() => stops() === 1);
+      launch.stop();
+      fake.faults.gate = null;
+      const next = restart();
+      await until(listed);
+      await next.removeStart(id);
+      expect([stops(), listed()]).toEqual([2, false]);
+    });
+  });
+
   describe("a row's Session ended is about the session it names", () => {
     const pickOf = (key: string, kind: InboxQuestion["kind"], prompt: string, label: string) => ({ v: 1 as const, key, kind, prompt, selected: [label] });
     const question = (prompt: string, labels: string[]) => `:::question\n${prompt}\n${labels.map((label) => `- ${label}`).join("\n")}\n:::`;

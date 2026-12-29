@@ -18,6 +18,7 @@ const { ComposeDialog } = (hasDom ? await import('../compose/ComposeDialog') : {
 const { adoptSwarmOn } = (hasDom ? await import('./swarmOn') : {}) as typeof import('./swarmOn');
 
 const PROJECT: InboxProject = { id: 'prj_1', key: 'ledger-abcdef', name: 'ledger', root: '/work/ledger', created_at: '2026-11-24T10:00:00.000Z' };
+const OPEN_THREAD = 'msg_01M4XXVG0ZCPSD10B1KPG7DPMT';
 const live = (session: string, host: string) => ({ session, host, started_at: '2026-11-24T14:00:00.000Z', last_seen_at: '2026-11-24T15:00:00.000Z', busy: false, idle_since: null, last_thread: null });
 
 let root: Root | null = null;
@@ -29,6 +30,10 @@ let revealShows = false;
 /** The sessions running now (a test ends one), and whether To can start a new Claude Code session. */
 let running = ['ses_claude', 'ses_codex', 'ses_pi'];
 let canStart = false;
+/** Pi in another project, its id (null: a folder that is no project of the Inbox's); undefined: none. */
+let elsewhere: string | null | undefined;
+/** The Send is refused: an open thread has the typed name. */
+let nameTaken = false;
 
 beforeEach(() => {
   if (!hasDom) return;
@@ -36,22 +41,29 @@ beforeEach(() => {
   revealShows = false;
   running = ['ses_claude', 'ses_codex', 'ses_pi'];
   canStart = false;
+  elsewhere = undefined;
+  nameTaken = false;
   savedFetch = globalThis.fetch;
   globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
     const path = String(input);
     if (init?.method === 'POST') {
       const body = typeof init.body === 'string' ? (JSON.parse(init.body) as Record<string, unknown>) : {};
       posts.push({ path, body });
+      if (path === '/api/inbox/messages' && nameTaken) return Response.json({ code: 'thread_name_taken', error: 'Taken.', field: 'thread_name', thread_id: OPEN_THREAD }, { status: 409 });
       if (path === '/api/inbox/messages') return Response.json({ thread_id: 'msg_01M4XXVG0ZCPSD10B1KPG7DPMZ' });
       if (path.includes('/reveal')) return Response.json({ show: revealShows && body.id === 'swarm_tip', reveal: { next: null }, board: { on: false }, steps: { on: false } });
       return Response.json({});
+    }
+    if (path.startsWith(`/api/inbox/threads/${OPEN_THREAD}`)) {
+      const message = { id: OPEN_THREAD, project_id: PROJECT.id, thread_id: OPEN_THREAD, reply_to: null, author: { kind: 'agent', host: 'codex', session: 'ses_codex', name: null }, subject: 'Export', subject_question: null, body: 'Done.', created_at: '2026-11-24T15:04:00.000Z', resolved_at: null, idempotency_key: 'k' };
+      return Response.json({ thread: { thread_id: OPEN_THREAD, project: PROJECT, subject: 'Export', thread_name: 'Export', resolved_at: null, messages: [message] }, row: null });
     }
     if (path.startsWith('/api/inbox/sessions')) {
       return Response.json({
         serverSession: 's',
         home: '/home/charlie',
-        projects: [{ project: { id: PROJECT.id, name: PROJECT.name, root: PROJECT.root }, sessions: [live('ses_claude', 'claude-code'), live('ses_codex', 'codex'), live('ses_pi', 'pi')].filter((s) => running.includes(s.session)) }],
-        ...(canStart ? { launch: { agents: [{ agent: 'claude-code', name: 'Claude Code' }], projects: [{ id: PROJECT.id, name: PROJECT.name, root: PROJECT.root, exists: true }] } } : {}),
+        projects: [{ project: { id: PROJECT.id, name: PROJECT.name, root: PROJECT.root }, sessions: [live('ses_claude', 'claude-code'), live('ses_codex', 'codex'), live('ses_pi', 'pi')].filter((s) => running.includes(s.session)) }, ...(elsewhere === undefined ? [] : [{ project: { id: elsewhere, name: 'billing', root: '/work/billing' }, sessions: [live('ses_far', 'pi')] }])],
+        ...(canStart ? { launch: { agents: [{ agent: 'claude-code', name: 'Claude Code' }], projects: [{ id: PROJECT.id, name: PROJECT.name, root: PROJECT.root, exists: true }, { id: 'prj_2', name: 'billing', root: '/work/billing', exists: true }] } } : {}),
       });
     }
     if (path.startsWith('/api/inbox/skills')) return Response.json({ skills: [] });
@@ -356,6 +368,78 @@ test.skipIf(!hasDom)("a computer, a new session in To and other agents: the name
   expect(field()).not.toBeNull();
   expect(field()!.compareDocumentPosition(stack!) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
   expect(stack!.querySelector('[data-swarm-to-count]')?.textContent).toBe('2 agents');
+});
+
+test.skipIf(!hasDom)('a name an open thread has: "Send to that thread" is offered to one agent in To, never while To holds more, as it would leave them out', async () => {
+  adoptSwarmOn(true);
+  canStart = true;
+  nameTaken = true;
+  await open();
+  type(words(), 'Find the rounding bug.');
+  click(inDialog('[data-compose-send]'));
+  await until(() => inDialog('[data-compose-thread-name-join]') !== null, 'the offer');
+  click(inDialog('[data-compose-add-agent]'));
+  click(document.querySelector('[data-compose-start="claude-code"]'));
+  expect(inDialog('[data-swarm-to-count]')?.textContent).toBe('2 agents');
+  expect(inDialog('[data-compose-thread-name-join]')).toBeNull();
+  click(inDialog('[data-compose-send]'));
+  await until(() => starts().length === 2, 'the second Send');
+  await act(async () => void (await new Promise((r) => setTimeout(r, 50))));
+  expect(inDialog('[data-compose-thread-name-join]')).toBeNull();
+  expect(document.body.textContent).toContain('Another open thread in this project has this name.');
+});
+
+/** A new Claude Code in To and a second beside it, then To changed to the Pi in billing. */
+async function newOnesThenElsewhere() {
+  adoptSwarmOn(true);
+  canStart = true;
+  await open({ session: null });
+  click(inDialog('[data-compose-to]'));
+  await until(() => document.querySelector('[data-compose-start="claude-code"]') !== null, 'the start row');
+  click(document.querySelector('[data-compose-start="claude-code"]'));
+  await until(() => inDialog('[data-compose-add-agent]') !== null, 'Add an agent');
+  click(inDialog('[data-compose-add-agent]'));
+  click([...document.querySelectorAll('[data-compose-start="claude-code"]')].at(-1)!);
+  expect(inDialog('[data-swarm-to-count]')?.textContent).toBe('2 agents');
+  click(inDialog('.ib-cp-tobtn'));
+  await until(() => document.querySelector('[data-compose-session="ses_far"]') !== null, 'the Pi in billing');
+  click(document.querySelector('[data-compose-session="ses_far"]'));
+  await until(() => inDialog('[data-compose-to="ses_far"]') !== null, 'To changed');
+}
+
+test.skipIf(!hasDom)('To changed to another project: a new agent picked before stays, and starts there', async () => {
+  elsewhere = 'prj_2';
+  await newOnesThenElsewhere();
+  expect(inDialog('[data-swarm-to-count]')?.textContent).toBe('2 agents');
+  type(words(), 'Split the refunds work between you.');
+  click(inDialog('[data-compose-send]'));
+  await until(() => starts().length === 1, 'the send');
+  expect(starts()[0]!.body).toMatchObject({ to: { session: 'ses_far' }, starts: [{ label: 'New Claude Code', launch: { agent: 'claude-code', project_id: 'prj_2' } }] });
+});
+
+test.skipIf(!hasDom)('To changed to where nothing can start: the new agent picked before leaves To, and the window says so', async () => {
+  elsewhere = null;
+  await newOnesThenElsewhere();
+  await until(() => inDialog('[role="alert"]') !== null, 'the line');
+  expect(inDialog('[role="alert"]')?.textContent).toBe("New Claude Code 2 can't start there, so it was taken out of To.");
+  expect(inDialog('[data-swarm-to-count]')).toBeNull();
+});
+
+test.skipIf(!hasDom)("To's first taken out beside a new agent: the new one is To, and Send starts it once", async () => {
+  adoptSwarmOn(true);
+  canStart = true;
+  await open();
+  click(inDialog('[data-compose-add-agent]'));
+  click(document.querySelector('[data-compose-start="claude-code"]'));
+  expect(inDialog('[data-swarm-to-count]')?.textContent).toBe('2 agents');
+  click(inDialog('[data-compose-to-several]'));
+  click(document.querySelector('[data-compose-session="ses_claude"]'));
+  await until(() => inDialog('[data-swarm-to-count]') === null, 'one agent in To');
+  type(words(), 'Find the rounding bug.');
+  click(inDialog('[data-compose-send]'));
+  await until(() => starts().length === 1, 'the send');
+  expect(starts()[0]!.body.to).toMatchObject({ launch: { agent: 'claude-code', project_id: PROJECT.id } });
+  expect(starts()[0]!.body.starts).toBeUndefined();
 });
 
 test.skipIf(!hasDom)("a computer's one button for several opens their list checked; taking out To's first makes the next one To, and one left is To's own button again", async () => {

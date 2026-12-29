@@ -192,11 +192,11 @@ async function openStatus(threadId: string): Promise<void> {
 /** Add an agent, and the pick of `session` from its list. */
 async function addAgent(session: string, computer: string): Promise<void> {
   await page.locator('[data-swarm-status] [data-swarm-add]').click();
-  const row = page.locator(`[data-swarm-add-list] [data-swarm-add-row="${session}"]`);
+  const row = page.locator(`.ib-swarm-addlist [data-tag-option="${session}"]`);
   await expect(row).toBeVisible({ timeout: 30_000 });
   await expect(row).toContainText(computer);
-  await row.locator('button').first().click();
-  await expect(page.locator('[data-swarm-add-list]')).toHaveCount(0);
+  await row.click();
+  await expect(page.locator('.ib-swarm-addlist')).toHaveCount(0);
 }
 
 test.describe.configure({ mode: 'serial' });
@@ -233,7 +233,7 @@ test.beforeAll(async ({ browser }: { browser: Browser }) => {
 
   // The person's New message to Claude Code with Swarm pressed: the swarm's thread, on Studio.
   await page.goto(studio.url);
-  await page.locator('.ib-side [data-open-compose]').first().click();
+  await page.locator('[data-window-strip] [data-open-compose]').first().click();
   const dialog = page.locator('dialog[data-compose]');
   const to = dialog.locator('.ib-cp-tobtn').first();
   await expect(to).not.toHaveAttribute('data-loading', /.*/, { timeout: 20_000 });
@@ -399,15 +399,15 @@ test('4. Add an agent: the list never opens under the thread header; its first r
   }
   await openStatus(thread);
   await page.locator('[data-swarm-status] [data-swarm-add]').click();
-  const rows = page.locator('[data-swarm-add-list] [data-swarm-add-row]');
+  const rows = page.locator('.ib-swarm-addlist [data-tag-option]:not([data-tag-start])');
   await expect.poll(() => rows.count(), { timeout: 30_000 }).toBeGreaterThanOrEqual(3);
-  await expect(rows.first()).toHaveAttribute('data-swarm-add-row', first.session);
+  await expect(rows.first()).toHaveAttribute('data-tag-option', first.session);
   const place = () =>
     page.evaluate(() => {
-      const list = document.querySelector('[data-swarm-add-list]')!;
+      const list = document.querySelector('.ib-swarm-addlist')!;
       const head = list.closest('.ib-pane')!.querySelector(':scope > .ib-phead')!.getBoundingClientRect();
       const box = list.getBoundingClientRect();
-      const button = list.querySelector('[data-swarm-add-row] button')!;
+      const button = list.querySelector('[data-tag-option]')!;
       const b = button.getBoundingClientRect();
       return { top: box.top, bottom: box.bottom, head: head.bottom, view: innerHeight, hit: button.contains(document.elementFromPoint(b.left + b.width / 2, b.top + b.height / 2)) };
     });
@@ -416,8 +416,8 @@ test('4. Add an agent: the list never opens under the thread header; its first r
   expect(at.top, JSON.stringify(at)).toBeGreaterThanOrEqual(at.head);
   expect(at.bottom, JSON.stringify(at)).toBeLessThanOrEqual(at.view);
   expect(at.hit, JSON.stringify(at)).toBe(true);
-  await rows.first().locator('button').click();
-  await expect(page.locator('[data-swarm-add-list]')).toHaveCount(0);
+  await rows.first().click();
+  await expect(page.locator('.ib-swarm-addlist')).toHaveCount(0);
   await expect(page.locator(`[data-swarm-member="${first.session}"] [data-swarm-state]`)).toHaveText('not joined yet');
   expect(errors).toEqual([]);
 });

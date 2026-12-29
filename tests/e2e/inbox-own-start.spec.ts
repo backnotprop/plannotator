@@ -165,7 +165,7 @@ test('Starts in boxd: Send runs the start command, its agent connects with the p
   test.setTimeout(120_000);
   const { page } = world;
   await page.goto(world.url);
-  await page.locator('.ib-side [data-open-compose]').click();
+  await page.locator('[data-window-strip] [data-open-compose]').click();
   const d = dialog(page);
   await expect(d).toBeVisible();
   await d.locator('[data-compose-to]').click();

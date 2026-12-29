@@ -46,3 +46,13 @@ test.skipIf(!hasDom)('being stopped is said as that, and stopped only once it is
   draw(null, { deleted_at: at });
   expect(host.textContent).toBe('Claude Code was stopped before it got this');
 });
+
+test.skipIf(!hasDom)('a second agent of one kind has its own name while it starts, when it fails and when it stopped', () => {
+  const host = document.createElement('div');
+  root = createRoot(host);
+  for (const state of ['starting', 'failed', 'stopped'] as const) {
+    const lines = [child(state, false), { ...child(state, false), id: 'msg_3', started_with: { reply: 'msg_1', label: 'New Claude Code 2' } }] as InboxMessageWire[];
+    act(() => root!.render(<StartedLines of="msg_1" starts={new Map([['msg_1', lines]])} last machine={null} machineName={null} onChanged={() => {}} />));
+    expect([...host.querySelectorAll('[data-started-line]')].map((line) => line.textContent!.includes('Claude Code 2'))).toEqual([false, true]);
+  }
+});

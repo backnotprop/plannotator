@@ -186,6 +186,7 @@ export interface InboxMachinesContext {
   computerName: () => string;
   /** Which of this Inbox's own threads its windows show may have changed (`ownStepsShown`). */
   ownStepsWatched?: () => void;
+  ownFilesShown?: (ids: readonly string[]) => void;
   door: InboxMachineDoor;
   readBody: (req: Request) => Promise<Record<string, unknown>>;
   json: (body: unknown, status?: number) => Response;
@@ -761,6 +762,7 @@ export function createInboxMachines(context: InboxMachinesContext) {
   const runStepWatch = createMachineRunSteps({
     self: links.selfId,
     ownChanged: () => context.ownStepsWatched?.(),
+    ownFiles: (ids) => context.ownFilesShown?.(ids),
     ready: (machine) => {
       const peer = peers.get(machine);
       return peer?.state === "online" && peer.list?.marks.includes(INBOX_RUN_STEPS_MARK) === true;

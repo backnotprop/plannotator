@@ -143,6 +143,7 @@ import { clearAcpTurn } from "./inbox-launch-acp-cut";
 import { createLimitWaits, limitRow, type LimitReading } from "./inbox-limit-waits";
 import { createRunSteps, type RunSteps } from "./inbox-run-steps";
 import { createRunStepFeeds } from "./inbox-run-steps-feed";
+import { feedsWithEdits, type FileEdits } from "./inbox-file-edits";
 import { createWaitingJobs, type WaitingJobs } from "./inbox-waiting-jobs";
 import { boatNotLinked, checkStartInPair, composeStartIn, startInTakes, startsOnBoat } from "./inbox-launch-start-in";
 import { createStartPlaces, gitBranches, gitBranchThere, START_PLACES_WAIT_MS, startOfTarget, startPlaceRecord } from "./inbox-launch-places";
@@ -437,6 +438,8 @@ export function createInboxLaunch(options: {
   runSteps?: RunSteps;
   /** `LaunchHostContext.codexLimits`. */
   codexLimits?: (params: unknown) => void;
+  /** The files its agents say they edit, for the windows that show them. */
+  fileEdits?: FileEdits;
   /** `LaunchHostContext.hostFacts`. */
   hostFacts?: LaunchHostContext["hostFacts"];
   /** Background work a launched agent at rest still waits on (inbox-waiting-jobs.ts); its own by default. */
@@ -560,7 +563,12 @@ export function createInboxLaunch(options: {
   const { store, json } = options;
   const runSteps = options.runSteps ?? createRunSteps();
   const waitingJobs = options.waitingJobs ?? createWaitingJobs({ now: options.now });
-  const stepFeeds = createRunStepFeeds(runSteps, waitingJobs);
+  const stepFeeds = feedsWithEdits(createRunStepFeeds(runSteps, waitingJobs), (launchId, said) =>
+    options.fileEdits?.take(launchId, () => {
+      const root = sessionIndex().byLaunch.get(launchId)?.[0];
+      return root ? { host: root.launch!.agent, name: launchNameOf(root), cwd: root.launch!.folder } : null;
+    }, said),
+  );
   // A job started or ended: the list's rows say so (`decorate`).
   // Only a launch at rest shows its jobs: a job that starts or ends mid-turn changes nothing on its row (it reads
   // Working, and the turn's end changes it anyway), so no list change goes out for it, whatever the count of agents.
@@ -1756,6 +1764,8 @@ export function createInboxLaunch(options: {
 
   /** Launches whose start is running now: Try again waits, and Delete leaves the new session to `run` to remove. */
   const starting = new Set<string>();
+  /** Removes under way (`removeStart`), by launch id: a second press waits for the first and answers the same. */
+  const removing = new Map<string, Promise<void>>();
   /** Background runs (`startEphemeral`) by launch id: their sessions are no place for a person's message. */
   const ephemeral = new Map<string, { session: string; assistant: boolean }>();
   /** A Delete under way, by launch id: a second one (a double click) waits for it and answers the same. */
@@ -4378,7 +4388,7 @@ ${result.text}`);
      * and each has its line again: that one with Stop, an ended one with Try again. When the Inbox ends first, the next
      * one undoes it at its start. Answers how to undo it, for a take-back refused after all.
      */
-    async callOffStarts(messageIds: readonly string[]): Promise<() => void> {
+    async callOffStarts(messageIds: readonly string[], its?: true): Promise<() => void> {
       const starts = messageIds.flatMap((id) => {
         const root = store.message(id);
         if (!root?.launch || root.launch.deleted_at) return [];
@@ -4397,7 +4407,7 @@ ${result.text}`);
           const root = store.message(id)!;
           if (root.launch!.deleted_at) return;
           // Conductor's cloud is given the words with the start.
-          if (store.heldBy(root)) throw new InboxError("agent_has_it", "The agent already has this message.");
+          if (store.heldBy(root, its)) throw new InboxError("agent_has_it", "The agent already has this message.");
           // Delete leaves one in Rex to Rex: here its tab is closed first.
           if (root.launch!.session_ref && inboxLaunchInRex(root.launch!)) await stopLaunch(root, host, "person", true);
           await deleteLaunch(root, host, true);
@@ -4421,6 +4431,29 @@ ${result.text}`);
         throw hadIt(failed.reason) ? failed.reason : refused();
       }
       return restore;
+    },
+
+    /**
+     * Remove on an agent that has no words yet: it is stopped, one still starting once it has started. It throws and
+     * leaves it as it was when the agent has the words, or would not stop.
+     */
+    async removeStart(messageId: string): Promise<void> {
+      const root = store.message(messageId);
+      if (!root?.launch) return;
+      if (isAppOwned(root.launch) || store.heldBy(root, true) || store.handover.holder(root)) throw new InboxError("agent_has_it", "The agent already has this message.");
+      const { id } = root.launch;
+      const under = removing.get(id);
+      if (under) return under;
+      const done = (async () => {
+        try {
+          await this.callOffStarts([messageId], true);
+        } catch (cause) {
+          if (cause instanceof InboxError && cause.code === "cannot_take_back") throw new InboxError("close_failed", "Its agent did not stop. Try again.");
+          throw cause;
+        }
+      })().finally(() => removing.delete(id));
+      removing.set(id, done);
+      return done;
     },
 
     /** Stop a scheduled run's session (or the previous run's, idle, when the next one starts): the run line's own Stop. */

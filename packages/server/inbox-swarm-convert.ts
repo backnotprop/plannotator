@@ -72,12 +72,13 @@ const GONE = new Set(["session_not_live", "tag_needs_update", "tag_host_mismatch
 /** The presses being answered, per store and thread: a second press (another key, another window) waits for the first. */
 const running = new WeakMap<InboxStore, Map<string, Promise<void>>>();
 
-export async function convertToSwarm(ctx: SwarmRouteContext, threadId: string, body: Record<string, unknown>): Promise<void> {
+/** `coming`: the new agents the same Send starts in it, each handed the same text by its own start. */
+export async function convertToSwarm(ctx: SwarmRouteContext, threadId: string, body: Record<string, unknown>, coming = 0): Promise<void> {
   const key = typeof body.idempotency_key === "string" ? body.idempotency_key.trim() : "";
   if (!key || key.length > 200) throw new InboxError("validation_error", "idempotency_key: required.");
   const runs = running.get(ctx.store) ?? new Map<string, Promise<void>>();
   running.set(ctx.store, runs);
-  const run = (runs.get(threadId) ?? Promise.resolve()).catch(() => {}).then(() => convertOnce(ctx, threadId, key));
+  const run = (runs.get(threadId) ?? Promise.resolve()).catch(() => {}).then(() => convertOnce(ctx, threadId, key, coming));
   runs.set(threadId, run);
   try {
     await run;
@@ -97,7 +98,7 @@ function converted(store: InboxStore, threadId: string, key: string): boolean {
   return !!swarm && (!swarm.converted || swarmConvertMessage(store, threadId) !== null);
 }
 
-async function convertOnce(ctx: SwarmRouteContext, threadId: string, key: string): Promise<void> {
+async function convertOnce(ctx: SwarmRouteContext, threadId: string, key: string, coming: number): Promise<void> {
   const { store } = ctx;
   if (converted(store, threadId, key)) return;
   if (!ctx.tagOf) throw new InboxError("too_few_agents", SWARM_CONVERT_TOO_FEW);
@@ -111,7 +112,10 @@ async function convertOnce(ctx: SwarmRouteContext, threadId: string, key: string
     }
   }
   // Two agents a message wakes: one only seen lately through MCP (no wake) is tagged too, but does not make the two.
-  if (reached.filter((r) => r.tag.wakes).length < 2) throw new InboxError("too_few_agents", SWARM_CONVERT_TOO_FEW);
+  const awake = reached.filter((r) => r.tag.wakes).length;
+  if (awake + coming < 2) throw new InboxError("too_few_agents", SWARM_CONVERT_TOO_FEW);
+  // Only new agents: their own starts carry the text, so no message is written for anyone else.
+  if (awake === 0) return void startSwarm(store, threadId, { converted: true });
   // The message answers the thread's first message: an agent's root makes that agent its owner, handed it as the
   // person's reply, so it is not tagged as well (it would be handed it twice). Only while that agent is running and
   // woken, and its root asked for a wake: otherwise the first agent reached that wakes owns it (`to`), and the root's

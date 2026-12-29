@@ -188,6 +188,9 @@ const safariAnchors = () => typeof navigator !== 'undefined' && navigator.vendor
 /** The holds at work on each view: the browser's anchoring is off from the first to the last. */
 const holds = new WeakMap<HTMLElement, Set<() => void>>();
 
+/** The layout is still settling round a place. */
+export const placeHeld = (body: HTMLElement): boolean => (holds.get(body)?.size ?? 0) > 0;
+
 /** The app scrolls the thread elsewhere: every hold on the view ends, whoever started it (a file, a landing, the thread pane). */
 export function stopHolds(body: HTMLElement): void {
   for (const stop of [...(holds.get(body) ?? [])]) stop();

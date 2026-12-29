@@ -217,7 +217,7 @@ async function until(check: () => boolean | Promise<boolean>, what: string) {
   throw new Error(`timed out waiting for ${what}`);
 }
 
-async function renderApp(hash = '', ready = '.ib-side [data-open-compose]') {
+async function renderApp(hash = '', ready = '[data-window-strip] [data-open-compose]') {
   window.location.hash = hash;
   host = document.createElement('div');
   document.body.appendChild(host);
@@ -298,7 +298,7 @@ test.skipIf(!hasDom)('compose: a pasted image makes a tile with a dated name, up
   const projects = JSON.parse((await loopback('/api/inbox/projects')).text) as { projects: { id: string; root: string }[] };
   await poll('ses-paste', 'pi', projects.projects.find((p) => p.id === world.project)!.root);
   const el = await renderApp();
-  act(() => (el.querySelector('.ib-side [data-open-compose]') as HTMLButtonElement).click());
+  act(() => (el.querySelector('[data-window-strip] [data-open-compose]') as HTMLButtonElement).click());
   const dialog = () => document.querySelector('dialog[data-compose]') as HTMLDialogElement;
   // A plain New message opens with To empty: pick the session, as a person does.
   await until(() => !!dialog()?.querySelector('button[data-compose-to="choose"]:not([data-loading])'), 'To loaded');

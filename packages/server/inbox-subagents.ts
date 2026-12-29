@@ -7,13 +7,14 @@
  * (inbox-subagent-place.ts), none until there is some, and only a window showing that thread reads it. Who they are and how they stand is kept in one
  * file (`options.file`), so a restart of this Inbox or the computer forgets none; their steps and reports are in memory.
  */
-import { inboxStepsProgress } from "@plannotator/core/inbox-types";
+import { inboxHostName, inboxStepsProgress } from "@plannotator/core/inbox-types";
 import { latestRunStep, inboxStepText, type InboxRunSteps } from "@plannotator/core/inbox-run-steps";
 import { inboxSubagentUnfinished, type InboxSubagentView, type InboxSubagentViewState, type InboxSubagentWork, type InboxThreadSubagents } from "@plannotator/core/inbox-subagents";
 import { mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
 import { dirname } from "node:path";
 import { INBOX_SUBAGENT_REPORT_MAX, INBOX_SUBAGENTS_MAX, inboxSubagentResumeText, type InboxSubagentOrder } from "@plannotator/shared/inbox/connection";
 import { createRunSteps } from "./inbox-run-steps";
+import { feedsWithEdits, type FileEdits } from "./inbox-file-edits";
 import { createRunStepFeeds } from "./inbox-run-steps-feed";
 import { createSubagentPlace, type SubagentPend, type SubagentPlaceDeps } from "./inbox-subagent-place";
 
@@ -63,6 +64,8 @@ export interface InboxSubagentsOptions extends SubagentPlaceDeps {
   isLive(session: string): boolean;
   /** What each made of its own in a thread, by address (inbox-subagent-work.ts). Absent: nothing. */
   work?(thread: string): ReadonlyMap<string, InboxSubagentWork>;
+  /** The files they say they edit, for the windows that show them. */
+  fileEdits?: FileEdits;
   /** Where who they are is kept. Absent: in memory only. */
   file?: string;
   now?: () => number;
@@ -90,7 +93,7 @@ export function createInboxSubagents(options: InboxSubagentsOptions) {
   const frameMs = options.frameMs ?? INBOX_SUBAGENTS_FRAME_MS;
   // Its own steps, apart from the launches': those go to every window as they change, and a hundred of these would flood it.
   const steps = createRunSteps({ now, frameMs });
-  const feeds = createRunStepFeeds(steps);
+  const feeds = feedsWithEdits(createRunStepFeeds(steps), (key, said) => options.fileEdits?.take(key, () => ({ host: "claude-code", name: inboxHostName("claude-code") }), said));
   const placer = createSubagentPlace(options);
   const sessions = new Map<string, Map<string, Held>>();
   /** When each session was last heard of: how long its subagents have been cut off. */

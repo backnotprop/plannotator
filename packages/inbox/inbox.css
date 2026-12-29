@@ -2630,6 +2630,42 @@ p.ib-acct-line { margin: 0 0 6px 28px; font-size: var(--ib-fs-13, 13px); }
    the whole layer above the chrome while it is open, so it still covers the
    toolstrip and the bar like a dialog should. */
 .ib-docscroll, .ib-codeview { isolation: isolate; }
+/* An agent's edits in an open document (fileLive/): over the text, never in its layout. */
+::highlight(ib-live-hidden) { color: transparent; -webkit-text-fill-color: transparent; text-decoration-color: transparent; text-shadow: none; }
+::highlight(ib-live-old) { color: color-mix(in oklab, var(--foreground) 48%, transparent); -webkit-text-fill-color: color-mix(in oklab, var(--foreground) 48%, transparent); }
+.ib-live-layer { position: absolute; top: 0; left: 0; width: 100%; height: 0; z-index: 51; pointer-events: none; }
+.ib-live-line { position: absolute; top: 0; left: 0; width: 3px; opacity: 0.8; background: radial-gradient(circle, var(--primary) 0.75px, transparent 1.1px) 0 0 / 3px 3px repeat-y; }
+.ib-live-line[data-wait] { opacity: 0.45; }
+.ib-att-t, .ib-att-t .ib-fi { position: relative; }
+.ib-card-dots { position: absolute; inset: 0; overflow: hidden; border-radius: inherit; pointer-events: none; }
+.ib-card-dots canvas { position: absolute; top: 0; left: 0; color: var(--primary); outline: 0 solid var(--muted-foreground); }
+.ib-art-tile > .ib-art-cap { position: relative; }
+.ib-art-cap > .ib-card-dots { inset: 10px 4px auto auto; width: 30px; height: 30px; background: var(--ib-raise); box-shadow: -6px 0 6px var(--ib-raise); }
+.ib-att-text:has(.ib-card-words) { flex: 1 1 auto; }
+:is(.ib-kd, .ib-ch, .ib-art-kd):has(> .ib-card-words) { position: relative; color: transparent; }
+.ib-card-words { position: absolute; inset: 0; overflow: hidden; color: var(--primary); }
+.ib-card-words > span, .ib-card-words > span > span { display: block; height: 100%; overflow: hidden; }
+.ib-card-words > span > span { text-overflow: ellipsis; white-space: pre; }
+.ib-card-words > canvas { position: absolute; top: 0; left: 0; }
+.ib-card-build { position: absolute; inset: 0; opacity: 0; color: var(--primary); pointer-events: none; }
+.ib-card-build canvas { display: block; }
+.ib-live-presence { position: absolute; top: 0; left: 0; width: 8px; opacity: 0; transition: opacity 150ms ease-out; }
+.ib-live-presence[data-on] { opacity: 1; }
+.ib-live-dots { display: block; overflow: hidden; }
+.ib-live-dots > canvas { display: block; }
+.ib-live-agent { position: absolute; top: 1px; left: -20px; display: grid; place-items: center; width: 14px; height: 14px; }
+.ib-live-agent svg, .ib-live-agent img { width: 14px; height: 14px; }
+.pn-contents-rail .pn-contents-rail-marker[data-live] .pn-contents-rail-line,
+.ib-live-edge { height: 6px; background: radial-gradient(circle, var(--primary) 0.8px, transparent 1.15px) right 0 top 0 / 3px 3px; opacity: 1; }
+.ib-live-edge { position: absolute; right: 12px; width: 9px; z-index: 5; pointer-events: none; }
+.ib-live-edge[data-side="top"] { top: 12px; }
+.ib-live-edge[data-side="bottom"] { bottom: 12px; }
+@keyframes ib-live-tick { 50% { opacity: 0.35; } }
+.pn-contents-rail .pn-contents-rail-marker[data-live="editing"] .pn-contents-rail-line,
+.ib-live-edge[data-live="editing"] { animation: ib-live-tick 560ms steps(2, jump-none) infinite; }
+@media (prefers-reduced-motion: reduce) {
+  .pn-contents-rail .pn-contents-rail-marker[data-live="editing"] .pn-contents-rail-line, .ib-live-edge[data-live="editing"] { animation: none; }
+}
 .ib-docscroll:has([data-popout]) { z-index: 7; }
 /* The file area is a stacking context of its own in Side by side too (fold, full screen and phones set their
    own below), so the contents rail (z 20 inside it) stays under the pane's stepping bar and its list. While a
@@ -3292,7 +3328,7 @@ pre code.pn-code {
   .ib-peek, .ib-peek[data-visible] { transition: none; }
 }
 /* The edge: click to collapse, drag to resize, a separator for the keyboard. */
-.ib-shell > .ib-edge-pos { position: fixed; top: 0; bottom: 0; z-index: 30; display: flex; overflow: visible; margin-left: calc(var(--ib-gutter) / 2); }
+.ib-shell > .ib-edge-pos { position: fixed; top: calc(var(--ib-tour-bar-h, 0px) + var(--ib-bar-h, 0px)); bottom: 0; z-index: 30; display: flex; overflow: visible; margin-left: calc(var(--ib-gutter) / 2); }
 .ib-edge { position: relative; display: flex; width: 0; flex-shrink: 0; outline: none; }
 .ib-handle { position: relative; z-index: 10; width: 0; flex-shrink: 0; cursor: col-resize; }
 .ib-handle-track { position: absolute; top: 0; bottom: 0; left: -2px; right: -2px; transition: background-color 150ms; }
@@ -4932,13 +4968,6 @@ label.ib-anote-r:hover { background: color-mix(in oklab, var(--muted) 40%, trans
 }
 
 /* ───────────── Search (the approved "inbox-search" design; the palette after Workspaces' ui/command.tsx) ───────────── */
-/* The sidebar's Search entry: field-shaped, under the Tater mark, above Inbox. No key hint (no key opens it). */
-.pn-inbox .ib-sp-entry { display: flex; align-items: center; gap: 8px; height: 32px; margin: 0 0 8px; padding: 0 9px; width: 100%; flex: none; border-radius: var(--ib-r10-s, 7px); border: 1px solid var(--ib-sidectl-border-s, var(--ib-line)); background: var(--ib-sidectl-bg-s, var(--ib-band)); box-shadow: var(--ib-sidectl-ring-s, none); color: var(--muted-foreground); font-size: var(--ib-fs-13-5, 13.5px); text-align: left; }
-.pn-inbox .ib-sp-entry:hover { color: var(--foreground); background: var(--ib-sidectl-hover-s, var(--ib-band)); border-color: var(--ib-sidectl-border-s, var(--border)); }
-.pn-inbox .ib-sp-entry .ib-kbd { border-color: var(--ib-kbd-line-s, var(--border)); background: var(--ib-kbd-bg-s, transparent); border-radius: var(--ib-r5-s, 4px); }
-.pn-inbox .ib-sp-entry svg.ib-ic { width: 15px; height: 15px; }
-/* ⌘K / Ctrl K, the one Inbox shortcut, at the entry's end. */
-.pn-inbox .ib-sp-entry .ib-sp-hint { margin-left: auto; }
 /* A phone's list header: the search icon beside the sidebar toggle (decision D3). The desktop header has none (D2). */
 .pn-inbox .ib-lhead-search { display: none; }
 
@@ -5161,22 +5190,8 @@ dialog.ib-sp:not([data-phone]) .ib-sp-filters > .ib-sp-end { padding-left: 10px;
 }
 
 /* ───────────── Compose: a new message to a connected agent (approval record "inbox-compose-to-agent") ───────────── */
-/* The sidebar's Search entry and, at its right, the compose icon (32 px): one row, the entry keeps its look. */
-.ib-sp-entryrow { display: flex; align-items: center; gap: 6px; margin: 0 0 8px; flex: none; }
-.pn-inbox .ib-sp-entryrow .ib-sp-entry { margin: 0; flex: 1; min-width: 0; width: auto; }
-.pn-inbox .ib-compose-btn { flex: none; display: inline-flex; align-items: center; justify-content: center; width: 32px; height: 32px; border-radius: var(--ib-r10-s, 7px); border: 1px solid var(--ib-sidectl-border-s, var(--ib-line)); background: var(--ib-sidectl-bg-s, var(--ib-band)); box-shadow: var(--ib-sidectl-ring-s, none); color: var(--muted-foreground); }
-.pn-inbox .ib-compose-btn:hover { color: var(--foreground); background: var(--ib-sidectl-hover-s, var(--ib-band)); border-color: var(--ib-sidectl-border-s, var(--border)); }
-.pn-inbox .ib-compose-btn svg.ib-ic { width: 16px; height: 16px; }
 /* A phone's list header (and the Drafts page): the compose icon beside search. */
 .pn-inbox .ib-lhead-compose { display: none; }
-/* A wider window with the main sidebar closed: the list header's New message at its far right, drawn as the
-   header's other icon buttons (the sidebar toggle, the thread's close). Never on a phone (InboxList sets the
-   attribute only off a phone), so the phone's rules below keep their look. */
-.pn-inbox .ib-lhead-compose[data-sidebar-closed] { display: inline-flex; align-items: center; justify-content: center; flex: none; width: 32px; height: 32px; margin-left: auto; padding: 0; border: 0; background: none; border-radius: var(--ib-r10-s, 7px); color: var(--muted-foreground); transition: var(--ib-fade2-s, var(--ib-ui-fade)); }
-.pn-inbox .ib-lhead-search[data-sidebar-closed] { display: inline-flex; align-items: center; justify-content: center; flex: none; width: 32px; height: 32px; margin-left: auto; padding: 0; border: 0; background: none; border-radius: var(--ib-r10-s, 7px); color: var(--muted-foreground); transition: var(--ib-fade2-s, var(--ib-ui-fade)); }
-.pn-inbox .ib-lhead-search[data-sidebar-closed]:hover { background: var(--ib-hb-hover-s, var(--muted)); color: var(--foreground); }
-.pn-inbox .ib-lhead-search[data-sidebar-closed] + .ib-lhead-compose[data-sidebar-closed] { margin-left: 0; }
-.pn-inbox .ib-lhead-compose[data-sidebar-closed]:hover { background: var(--ib-hb-hover-s, var(--muted)); color: var(--foreground); }
 
 /* The dialog: pinned to the upper part of the window like the search palette, 680 px wide. */
 .pn-inbox dialog.ib-cp, dialog.ib-cp {
@@ -6535,7 +6550,7 @@ svg.ib-ic.ib-openin-check { width: 14px; height: 14px; stroke: currentColor; fil
 .ib-tg-blocked { cursor: default; }
 .ib-tg-blocked .ib-tg-on { color: var(--muted-foreground); }
 /* The `@` list: one line a row, the whole list the height it opened at while its rows are filtered (TagPicker `held`). */
-.ib-skanchor > .ib-tg-menu.ib-at { right: auto; width: min(600px, 100%); padding: 0; scroll-padding: 6px 0 44px; max-height: min(288px, var(--ib-tg-room, 100vh)); min-height: min(var(--ib-tg-held, 0px), 288px, var(--ib-tg-room, 100vh)); display: flex; flex-direction: column; }
+:is(.ib-skanchor, .ib-swarm-addwrap) > .ib-tg-menu.ib-at { right: auto; width: min(600px, 100%); padding: 0; scroll-padding: 6px 0 44px; max-height: min(288px, var(--ib-tg-room, 100vh)); min-height: min(var(--ib-tg-held, 0px), 288px, var(--ib-tg-room, 100vh)); display: flex; flex-direction: column; }
 .ib-at-rows { flex: 1 0 auto; padding: 6px; }
 .ib-at-opt { gap: 8px; height: 32px; padding: 0 10px; }
 .ib-at-opt[aria-selected="true"] { background: color-mix(in oklab, var(--foreground) 10%, transparent); }
@@ -6545,6 +6560,8 @@ svg.ib-ic.ib-openin-check { width: 14px; height: 14px; stroke: currentColor; fil
 .ib-at-opt > .ib-tg-on { flex: 0 1 auto; min-width: 0; font-weight: 500; }
 .ib-at-opt > .ib-tg-od { flex: 0 100 auto; min-width: 0; }
 .ib-at-aside { flex: none; margin-left: auto; padding-left: 12px; font-size: var(--ib-fs-12, 12px); color: var(--muted-foreground); font-variant-numeric: tabular-nums; }
+.ib-at-head { position: sticky; top: 0; z-index: 1; flex: none; background: var(--popover); }
+.ib-at-list { display: flex; flex-direction: column; flex: 1 0 auto; }
 .ib-at-foot { position: sticky; bottom: 0; flex: none; padding: 4px 6px 6px; background: var(--popover); box-shadow: 0 -1px 0 color-mix(in oklab, var(--border) 60%, transparent); }
 .ib-at-kinds { display: flex; align-items: center; height: 32px; padding-left: 10px; white-space: nowrap; }
 .ib-at-newword { flex: none; margin: 0 6px 0 8px; font-weight: 500; color: var(--foreground); }
@@ -6693,7 +6710,7 @@ svg.ib-ic.ib-openin-check { width: 14px; height: 14px; stroke: currentColor; fil
 @media (max-width: 767px), (max-height: 500px) and (max-width: 1023px) and (pointer: coarse) {
   .ib-tg-menu { left: -1px; right: -1px; margin-bottom: 10px; max-height: min(300px, calc(var(--ib-vvh, 100dvh) * 0.45), var(--ib-tg-room, 100dvh)); }
   .ib-tg-opt { min-height: 44px; }
-  .ib-skanchor > .ib-tg-menu.ib-at { width: auto; right: 0; max-height: min(264px, var(--ib-tg-room, 100vh)); min-height: min(var(--ib-tg-held, 0px), 264px, var(--ib-tg-room, 100vh)); scroll-padding-bottom: 56px; }
+  :is(.ib-skanchor, .ib-swarm-addwrap) > .ib-tg-menu.ib-at { width: auto; right: 0; max-height: min(264px, var(--ib-tg-room, 100vh)); min-height: min(var(--ib-tg-held, 0px), 264px, var(--ib-tg-room, 100vh)); scroll-padding-bottom: 56px; }
   .ib-at-opt, .ib-at-kinds, .ib-at-kind { height: 44px; }
   .ib-at-kinds { font-size: var(--ib-fs-14, 14px); }
   .ib-at-kinds:is([data-fit="marks"], [data-fit="least"], [data-fit="tight"]) .ib-at-kind ~ .ib-at-kind { flex: 1 0 28px; padding: 0 4px; max-width: 44px; justify-content: center; }
@@ -9316,7 +9333,6 @@ dialog.ib-dlg.ib-fbk { --ib-fbk-top: max(24px, min(calc(50vh - 223px), calc(100v
 /* The ⋮ dots' ink ends on the rows' content edge, above the dates' right edge (its box reaches 15 px past them); the
    negative margin pulls every right-hand icon (filter, and Search and New message with the sidebar closed) along. */
 .ib-lhead .ib-lhead-more { margin-left: auto; margin-right: -15px; }
-.ib-lhead :is(.ib-lhead-search, .ib-lhead-compose)[data-sidebar-closed] ~ .ib-lhead-more { margin-left: 0; }
 .ib-bhead .ib-bhead-more { margin-left: 0; }
 .ib-pmi .ib-pmi-n { margin-left: auto; padding-left: 16px; color: var(--muted-foreground); font-variant-numeric: tabular-nums; }
 /* A menu item's keycap (the ⋮ Refresh's ⇧R): at the item's far right, as a count sits. */

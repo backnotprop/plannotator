@@ -129,7 +129,7 @@ async function startPi(browser: Browser, m: Machine): Promise<void> {
   m.fake.configure({ steps: stepsOn(m.name), hold: true, answer: ANSWER });
   const p = await open(browser);
   await p.goto(m.url);
-  await p.locator('.ib-side [data-open-compose]').click();
+  await p.locator('[data-window-strip] [data-open-compose]').click();
   const d = p.locator('dialog[data-compose]');
   await d.locator('[data-compose-to]').click();
   await d.locator('[data-compose-start="pi"]').click();
