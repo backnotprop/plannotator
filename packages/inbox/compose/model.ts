@@ -355,7 +355,7 @@ export function draftChip(draft: Pick<InboxDraft, 'to'> & { status: 'live' | 'en
 }
 
 /** The words that open "New thread…" from the palette (the brief's list). */
-const ACTION_WORDS = ['new', 'message', 'idea', 'ask', 'send'];
+const ACTION_WORDS = ['new', 'thread', 'message', 'idea', 'ask', 'send'];
 
 /** A typed word that calls an action: the whole word, or 3 letters or more of its start ("mes", not "me"). */
 const callsAction = (word: string): boolean => ACTION_WORDS.some((action) => action === word || (word.length >= 3 && action.startsWith(word)));
