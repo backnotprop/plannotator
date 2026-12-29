@@ -143,6 +143,7 @@ export function farAgentRows(raw: unknown): InboxTaggableSession[] {
       idle_since: time(s.idle_since),
       taggable: s.taggable === true,
       ...(s.started === true ? { started: true as const } : {}),
+      ...(s.resting === true ? { resting: true as const } : {}),
       ...(s.send_now === true ? { send_now: true } : {}),
       ...(s.inbox_off === true ? { inbox_off: true } : {}),
       owner: false,
@@ -237,7 +238,7 @@ export function createInboxFarTags(deps: FarTagsDeps) {
     }
     const members = store.farSessions(threadId);
     return peers.flatMap((peer) =>
-      (agents.get(peer.id)?.rows ?? []).map((row) => ({
+      (agents.get(peer.id)?.rows ?? []).filter((row) => !row.resting).map((row) => ({
         ...row,
         owner: row.session === owner,
         wrote_thread: writers.has(row.session) && members.get(row.session)?.machine === peer.id,
