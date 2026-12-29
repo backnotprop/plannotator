@@ -1248,7 +1248,7 @@ export function ComposeDialog(props: ComposeDialogProps) {
     home,
     phone,
     host: dialogRef.current,
-    after: afterPicker,
+    after: afterPicker, say: setError,
     words: said, // Never a mentioned title's: it can hold `/swarm`.
     setWords: (change) => setBody((was) => aroundMentions(was, mentions.standing, change)),
     to: { selected: toSelected, start: pickStart, pick: pickSession, launch: toStart, ref: toRef },

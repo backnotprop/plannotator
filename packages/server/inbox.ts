@@ -13053,9 +13053,26 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
         if (req.method !== "POST") return json({ error: "Use POST." }, 405);
         const body = await readBody(req);
         if (checkServerSession(body, serverSession) === "mismatch") return json(serverSessionMismatchBody(INBOX_SERVER_SESSION_MISMATCH_ERROR), 409);
-        const session = typeof body.session === "string" ? body.session.trim() : "";
-        if (!session) throw new InboxError("validation_error", "session: the agent session to remove.", { field: "session" });
+        const asked = typeof body.session === "string" ? body.session.trim() : "";
+        if (!asked) throw new InboxError("validation_error", "session: the agent session to remove.", { field: "session" });
         const threadId = removeAgentMatch[1]!;
+        // A new agent a message here starts: not started yet, its start is called off; started since, it is the session it became.
+        const starts = store.threadMessages(threadId).find((m) => m.started_with && m.launch && (m.to?.session === asked || `launch:${m.launch.id}` === asked));
+        if (starts && !starts.delivery && !removeAgentMatch[2]) {
+          const end = (() => {
+            try {
+              return launch.callOff(starts.id);
+            } catch (error) {
+              if (error instanceof InboxError && error.code === "agent_has_it") return null;
+              throw error;
+            }
+          })();
+          if (end) {
+            await end();
+            return json({ thread_id: threadId, called_off: true });
+          }
+        }
+        const session = starts?.to?.session ?? asked;
         if (removeAgentMatch[2]) return json({ thread_id: threadId, removed: store.undoRemoveFromThread(threadId, session).removed ?? [] });
         // An agent's command (its `by`) is kept on the removal, so the thread says who removed it.
         const by = lineByOf(req, body);

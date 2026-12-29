@@ -397,6 +397,23 @@ test.skipIf(!hasDom)('To changed to where nothing can start: the new agent picke
   expect(inDialog('[data-swarm-to-count]')).toBeNull();
 });
 
+test.skipIf(!hasDom)("To's first taken out beside a new agent: the new one is To, and Send starts it once", async () => {
+  adoptSwarmOn(true);
+  canStart = true;
+  await open();
+  click(inDialog('[data-compose-add-agent]'));
+  click(document.querySelector('[data-compose-start="claude-code"]'));
+  expect(inDialog('[data-swarm-to-count]')?.textContent).toBe('2 agents');
+  click(inDialog('[data-compose-to-several]'));
+  click(document.querySelector('[data-compose-session="ses_claude"]'));
+  await until(() => inDialog('[data-swarm-to-count]') === null, 'one agent in To');
+  type(words(), 'Find the rounding bug.');
+  click(inDialog('[data-compose-send]'));
+  await until(() => starts().length === 1, 'the send');
+  expect(starts()[0]!.body.to).toMatchObject({ launch: { agent: 'claude-code', project_id: PROJECT.id } });
+  expect(starts()[0]!.body.starts).toBeUndefined();
+});
+
 test.skipIf(!hasDom)("a computer's one button for several opens their list checked; taking out To's first makes the next one To, and one left is To's own button again", async () => {
   adoptSwarmOn(true);
   await open();

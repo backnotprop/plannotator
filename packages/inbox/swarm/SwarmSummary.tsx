@@ -131,18 +131,19 @@ function SwarmStatus({ threadId, swarm, phone, host, starts, onGhost }: { starts
   const asleep = !!starts?.machine && starts.machine.state !== 'online';
   const news = useMemo(() => (starts ? newAgents(block, starts.project, null, [], asleep) : []), [block, starts?.project.id, asleep]);
   const members = useMemo(() => new Set(swarm.members.map((m) => m.session)), [swarm.members]);
-  const addingNow = useRef(false);
+  /** One pick for each time the list opens: a quick second press is the same press. */
+  const picked = useRef(false);
   const closeAdd = useCallback(() => setAdding(false), []);
   const add = (option: TagOption) => {
-    if (addingNow.current) return; // a quick second press is the same press
-    addingNow.current = true;
+    if (picked.current) return;
+    picked.current = true;
     setAdding(false);
     setError(null);
     const start = startsToSend([option.id], news)[0];
     (start ? swarmApi.addNew(threadId, start) : swarmApi.add(threadId, { session: option.id, host: option.host, ...(option.machine ? { machine: option.machine } : {}), label: option.label })).then(
       () => void host.changed?.(),
       (cause: unknown) => setError(cause instanceof Error ? cause.message : String(cause)),
-    ).finally(() => (addingNow.current = false));
+    );
   };
   const remove = (m: InboxSwarmMemberWire) => void removeSwarmAgent({ threadId, ...host }, m.session, m.name);
   // The ghost thread's count: its whole length, read when the view opens and again each time the thread is read again
@@ -230,7 +231,7 @@ function SwarmStatus({ threadId, swarm, phone, host, starts, onGhost }: { starts
       )}
       <div className="ib-swarm-foot">
         <span className="ib-swarm-addwrap">
-          <button type="button" className="ib-swarm-fb" aria-expanded={adding} onClick={() => setAdding((was) => !was)} data-swarm-add="">
+          <button type="button" className="ib-swarm-fb" aria-expanded={adding} onClick={() => ((picked.current = false), setAdding((was) => !was))} data-swarm-add="">
             <Icon name="plus" size={15} />
             <span>Add an agent</span>
           </button>

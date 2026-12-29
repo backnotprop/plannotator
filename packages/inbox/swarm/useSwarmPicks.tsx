@@ -7,7 +7,7 @@ import { AgentPill } from '../components/AgentPill';
 import { Tip } from '../components/Tip';
 import { ToPicker } from '../compose/ToPicker';
 import { PhoneToSheet } from '../compose/PhoneToSheet';
-import { agentsPickable, nthStartKey, type ToMachine } from '../compose/toMachines';
+import { agentsPickable, nthStartKey, toStartKey, type ToMachine } from '../compose/toMachines';
 import type { StartToSend } from '../thread/newAgents';
 import type { StartThreadInput } from '../api';
 import { SwarmBadge } from './SwarmBadge';
@@ -83,7 +83,7 @@ export function useSwarmPicks(input: {
   /** A new session To starts at Send, on that computer: its agent's name, and the agent (its mark). */
   starting: { machineKey: string; name: string; host?: string; key: string } | null;
   /** The thread's project: a new agent beside To starts there. */
-  project: { id: string | null; root: string } | null;
+  project: { id: string | null; root: string; name: string } | null;
   machines: readonly ToMachine[];
   /** The computer the thread is made on (a linked computer's id; null: this one), and this computer's id. */
   threadMachine: string | null;
@@ -91,6 +91,8 @@ export function useSwarmPicks(input: {
   home: string | null;
   phone: boolean;
   host: HTMLElement | null;
+  /** Says a line under the words. */
+  say: (line: string) => void;
   /** Back to the words after a pick. */
   after: () => void;
   /** The words being written, and how to change them (the badge's press). */
@@ -138,9 +140,25 @@ export function useSwarmPicks(input: {
   );
   const startingKey = input.starting?.key ?? null;
   const checked = useMemo(() => new Set([...picks.map((p) => p.target.session), ...(startingKey ? [startingKey] : []), ...news.map((p) => p.key)]), [picks, news, startingKey]);
-  // Another project or computer in To: the new ones were for the last one.
-  const startsAt = `${input.threadMachine ?? ''}:${current?.id ?? ''}`;
-  useEffect(() => setNews([]), [startsAt, keeps]);
+  // Another project or computer in To: the new ones start there instead, and one that can't leaves To with a line saying so.
+  const there = machines.find((m) => m.machine === input.threadMachine)?.launch;
+  const kinds = there?.agents;
+  useEffect(() => {
+    if (!keeps) return setNews((was) => (was.length ? [] : was));
+    if (news.length === 0) return;
+    const can = (p: SwarmNewPick) => startsThere && (!kinds || kinds.some((a) => a.agent === p.start.agent));
+    const gone = news.filter((p) => !can(p));
+    const project = there?.projects.find((p) => p.id === current?.id);
+    const nth = new Map<string, number>(startingKey ? [[startingKey, 1]] : []);
+    const moved = news.filter(can).map((p) => {
+      const base = toStartKey(input.threadMachine, p.start.agent, current!.id!);
+      nth.set(base, (nth.get(base) ?? 0) + 1);
+      return { key: nthStartKey(base, nth.get(base)!), start: { ...p.start, project: project ?? { ...p.start.project, id: current!.id!, root: current!.root, name: current!.name } } };
+    });
+    if (gone.length > 0) input.say(`${gone.map(newName).join(', ')} can't start there, so ${gone.length > 1 ? 'they were' : 'it was'} taken out of To.`);
+    if (gone.length > 0 || moved.some((p, i) => p.key !== news[i]!.key)) setNews(moved);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [input.threadMachine, current?.id, keeps, startsThere, kinds, startingKey]);
   const flipNew = (start: ComposeStart, key: string) => {
     if (key === startingKey) return;
     const base = key.split('#')[0]!;
@@ -160,8 +178,9 @@ export function useSwarmPicks(input: {
     const next = picks.find((p) => live.has(p.target.session));
     if (!next) {
       const first = news[0];
-      if (first) input.to.start(first.start);
-      return;
+      if (!first) return;
+      setNews((was) => was.slice(1));
+      return input.to.start(first.start);
     }
     setPicks((was) => was.filter((p) => live.has(p.target.session)));
     input.to.pick(next.target);
