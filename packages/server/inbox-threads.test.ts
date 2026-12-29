@@ -140,10 +140,13 @@ describe("send_message routing: a row is a thread", () => {
     expect(named).toMatchObject({ thread_name: "b" });
     expect(named.messages).toHaveLength(2);
 
-    // Resolved = done: the worker's thread is resolved (a reply below still lands in it),
-    // and a named thread resolved, the name starts a new thread under it.
-    await client.callTool({ name: "resolve_message", arguments: { message_id: a2.message_id } });
+    // In Done a named thread is still open: the name joins it.
     await client.callTool({ name: "resolve_message", arguments: { message_id: a3.thread_id } });
+    expect((await send({ body: "Docs, once more.", thread: "b", agent_session: "ses_B" })).thread_id).toBe(a3.thread_id);
+
+    // Archived, the worker's thread still takes a reply (below), and the name starts a new thread.
+    for (const id of [a1.thread_id, a3.thread_id])
+      await fetch(`http://127.0.0.1:${server.port}/api/inbox/messages/${id}/resolve`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ resolved: true }) });
     const b3 = await send({ body: "Docs, round two.", thread: "b", agent_session: "ses_B" });
     expect(b3).toMatchObject({ new_thread: true, thread_name: "b" });
     expect(b3.thread_id).not.toBe(a3.thread_id);
