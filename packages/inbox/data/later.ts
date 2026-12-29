@@ -1,6 +1,6 @@
 /**
  * Send later in the window (docs/agent-guides/inbox-later.md): the waiting messages, read from the computer that owns
- * each thread, and the time picked in a box before its Send (`armed`, by box: a thread's id, or `compose`).
+ * each thread, and the time picked in a box before its Send (`armed`, by box: a thread's id, or a New message's draft id).
  *
  * A thread on another computer schedules there (`/api/inbox/m/<machine>/later…`), so it waits on the computer that
  * owns it. One whose Inbox is too old to have it answers 404: the box says so before anything is scheduled.
@@ -95,7 +95,7 @@ export function laterDisarm(box: string): void {
  * the wrong computer). Read from what this window already knows of it: no request.
  */
 export function laterArm(box: string, at: string): void {
-  const machine = box === 'compose' ? null : machineOf(box);
+  const machine = machineOf(box);
   armed.set(box, (machine && laterRefusalFor(machine)) ? { blocked: laterRefusalFor(machine)! } : { at });
   changed();
 }
@@ -136,7 +136,8 @@ export async function laterSchedule(kind: 'reply' | 'new', target: { messageId?:
     throw cause;
   });
   if (kind === 'new') for (const listener of ownNew) listener(later.id);
-  laterDisarm(kind === 'new' ? 'compose' : (target.threadId ?? later.thread_id ?? ''));
+  // New message takes its own time back (compose/composeLater.tsx).
+  if (kind === 'reply') laterDisarm(target.threadId ?? later.thread_id ?? '');
   await laterRefresh(target.threadId && machineOf(target.threadId) ? target.threadId : null);
   return later;
 }
@@ -162,7 +163,9 @@ export async function laterAct(row: InboxLaterRow, op: LaterOp | 'edit'): Promis
   const body = { ...(op === 'edit' || op === 'cancel' ? { op: 'cancel', put_back: true } : { op }), idempotency_key: crypto.randomUUID() };
   if ((op === 'edit' || op === 'cancel') && row.kind === 'reply' && threadId) putBackHere.set(threadId, { words: row.words, at: Date.now() });
   const answer = await post<{ draft?: InboxDraft }>(urlFor(threadId, `/${encodeURIComponent(row.id)}`), body);
-  if (op === 'edit' && Date.parse(row.send_at) > Date.now()) armed.set(row.kind === 'new' ? 'compose' : (threadId ?? ''), { at: row.send_at });
+  // A New message's time goes to the draft it became: the box that opens with it (compose/composeLater.tsx).
+  const box = row.kind === 'new' ? answer.draft?.id : threadId;
+  if (op === 'edit' && box && Date.parse(row.send_at) > Date.now()) armed.set(box, { at: row.send_at });
   if (row.kind === 'new') void laterRecordRead(row.id);
   // An agent's own scheduled words are not the person's reply: its Cancel opens nothing.
   if ((op === 'edit' || (op === 'cancel' && !row.needs_ok)) && row.kind === 'reply' && threadId) editedReply?.(threadId);

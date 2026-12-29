@@ -46,6 +46,8 @@ import { useThreadTags } from '../threadTags';
 import { toggledTagPick, withLiveTagPicks } from '../listFilterTags';
 import { routineIdsOf, useRoutineThreads } from '../listFilterRoutines';
 import { useSentViewShown } from '../listSentView';
+import { useDraftsViewShown } from '../listDraftsView';
+import { NO_DRAFTS_WORDS } from '../compose/model';
 import { sectionIsLong } from '../listFilterSearch';
 import { TITLE_FILTER_LABEL, filterRowsByTitle } from '../listTitleFilter';
 import { openTitleFilter, useTitleFilterTextWhen } from '../listTitleFilterStore';
@@ -55,7 +57,7 @@ import { useShortcutScope } from '@plannotator/ui/shortcuts';
 import { findKeyIs, useFindKeyPanes } from '../shortcuts/findKey';
 import { inboxListShortcuts } from '../shortcuts/list.shortcuts';
 import { FilterMenuRows, rowKeyToField, type FilterSection } from './ListFilterSections';
-import { LIST_VIEWS, PRIORITY_LABEL, anyViewOn, priorityOffered, switchListView, useViewsOn, type ListViewKey, VIEW_CHIPS_LABEL, setViewChipsShown, useViewChipsShown } from '../listViewSwitch';
+import { DRAFTS_LABEL, LIST_VIEWS, PRIORITY_LABEL, anyViewOn, draftsOffered, priorityOffered, switchListView, useViewsOn, type ListViewKey, VIEW_CHIPS_LABEL, setViewChipsShown, useViewChipsShown } from '../listViewSwitch';
 import { ViewPeekMenu } from './ViewPeekMenu';
 import { focusVisible, useViewPeek } from './useViewPeek';
 export { useTitleFilterList } from './TitleFilter';
@@ -111,12 +113,14 @@ export interface ListFilterSource {
   onChange: (next: ListFilter) => void;
   /** Something is in this list's Priority, the filter's picks aside: Priority is offered (listViewSwitch.ts `priorityOffered`). */
   inPriority?: boolean;
+  /** "New threads as drafts" is on and this list holds something unsent: Drafts is offered (listViewSwitch.ts `draftsOffered`). */
+  inDrafts?: boolean;
   /** Which list this is (the sidebar's view): Filter by typing's close puts back the scroll of this list only. */
   place?: string;
 }
 
 /** The same source, field by field: App hands a new object on every draw of the window. */
-const sameSource = (a: ListFilterSource, b: ListFilterSource) => a.rows === b.rows && a.scoped === b.scoped && a.names === b.names && a.filter === b.filter && a.onChange === b.onChange && a.inPriority === b.inPriority && a.place === b.place;
+const sameSource = (a: ListFilterSource, b: ListFilterSource) => a.rows === b.rows && a.scoped === b.scoped && a.names === b.names && a.filter === b.filter && a.onChange === b.onChange && a.inPriority === b.inPriority && a.inDrafts === b.inDrafts && a.place === b.place;
 
 function usePortal(anchor: RefObject<HTMLElement | null>) {
   const [portal, setPortal] = useState<HTMLElement | null>(null);
@@ -211,8 +215,8 @@ export const ListFilterButton = memo(function ListFilterButton({ source, phone }
   const views = useViewsOn(source);
   const chipsShown = useViewChipsShown();
   // As the menu opened: no row comes or goes under the pointer while it shows.
-  const priorityRow = useRef({ open: false, offered: false });
-  if (priorityRow.current.open !== open) priorityRow.current = { open, offered: open ? priorityOffered(source, views) : priorityRow.current.offered };
+  const priorityRow = useRef({ open: false, offered: false, drafts: false });
+  if (priorityRow.current.open !== open) priorityRow.current = { open, offered: open ? priorityOffered(source, views) : priorityRow.current.offered, drafts: open ? draftsOffered(source, views) : priorityRow.current.drafts };
   // The funnel's hover list (ViewPeekMenu.tsx): a mouse on a desktop; never over the whole menu or its range panel.
   const peek = useViewPeek(!phone, open || rangeOpen);
   const switchTo = (key: ListViewKey) => () => switchListView(key, source, views);
@@ -246,7 +250,7 @@ export const ListFilterButton = memo(function ListFilterButton({ source, phone }
   const showAgents = agents.length > 1;
   const set = (next: Partial<ListFilter>) => onChange({ ...source.filter, ...next });
   // The view on says so in the funnel's name, as its accent colour shows it ("Filter, Not seen on, 2 active").
-  const viewOn = LIST_VIEWS.find((v) => views[v.key])?.label ?? (views.priority ? PRIORITY_LABEL : undefined);
+  const viewOn = LIST_VIEWS.find((v) => views[v.key])?.label ?? (views.priority ? PRIORITY_LABEL : views.drafts ? DRAFTS_LABEL : undefined);
   const said = [viewOn && `${viewOn} on`, count > 0 && `${count} active`].filter(Boolean);
   const name = ['Filter', ...said].join(', ');
 
@@ -279,6 +283,9 @@ export const ListFilterButton = memo(function ListFilterButton({ source, phone }
         { key: 'sent', label: 'Last sent', on: views.sent, count: null, closes: true, onToggle: switchTo('sent'), mark: <Icon name="send" />, data: { 'data-list-filter-sent': '' } },
         ...(priorityRow.current.offered
           ? [{ key: 'priority', label: PRIORITY_LABEL, on: views.priority, count: null, closes: true, onToggle: switchTo('priority'), mark: <Icon name="toTop" />, data: { 'data-list-filter-priority': '' } }]
+          : []),
+        ...(priorityRow.current.drafts
+          ? [{ key: 'drafts', label: DRAFTS_LABEL, on: views.drafts, count: null, closes: true, onToggle: switchTo('drafts'), mark: <Icon name="doc" />, data: { 'data-list-filter-drafts': '' } }]
           : []),
       ],
     },
@@ -615,6 +622,7 @@ export function PriorityViewEmpty() {
 /** Recent activity's view (listRecentView.ts) or Last sent's (listSentView.ts) with no thread to show: one line in the list's own empty style. */
 export function RecentViewEmpty() {
   const sent = useSentViewShown();
+  if (useDraftsViewShown()) return <div className="ib-empty-list" data-drafts-view-empty="">{NO_DRAFTS_WORDS}</div>;
   return sent ? (
     <div className="ib-empty-list" data-sent-view-empty="">
       Nothing sent yet.

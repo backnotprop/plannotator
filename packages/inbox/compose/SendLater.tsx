@@ -10,7 +10,7 @@ import { SnoozeTimes, type SnoozeView } from '@plannotator/ui/components/inbox-t
 import { laterArm, laterDisarm, useLaterArmed } from '../data/later';
 import { Icon } from '../icons';
 
-/** Which box this is: a thread's id, or `compose` (New message). Absent: no Send later. */
+/** Which box this is: a thread's id, or a New message's draft id. Absent: no Send later. */
 export const LaterBox = createContext<string | null>(null);
 export const useLaterBox = () => useContext(LaterBox);
 

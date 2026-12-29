@@ -10,10 +10,12 @@ import { afterEach, expect, test } from 'bun:test';
 import { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import type { InboxLaterRow } from '@plannotator/core/inbox-later';
+import { OPEN_COMPOSER_EVENT, type ComposerPrefill } from './openComposer';
 
 const hasDom = typeof document !== 'undefined';
 const { LaterThread } = (hasDom ? await import('./LaterThread') : {}) as typeof import('./LaterThread');
 const { LaterPreview } = (hasDom ? await import('./LaterRow') : {}) as typeof import('./LaterRow');
+const { laterArmedAt, laterDisarm } = (hasDom ? await import('../data/later') : {}) as typeof import('../data/later');
 
 const realFetch = globalThis.fetch;
 let root: Root | null = null;
@@ -82,4 +84,26 @@ test.if(hasDom)("couldn't start: the page offers Try again, and the row says why
   expect(host!.querySelector('[data-later-line="failed"] [data-later-act="retry"]')).not.toBeNull();
   act(() => root!.render(<LaterPreview later={{ id: 'ltr_a1', send_at: at, state: 'failed', failed: failed.failed }} />));
   expect(host!.querySelector('[data-later-row="failed"]')!.textContent).toContain('The folder harbor-old is gone.');
+});
+
+test.if(hasDom)('Edit opens New message with the time still on Send, for that message only', async () => {
+  draw(record);
+  await settle();
+  const page = globalThis.fetch;
+  const draft = { id: 'drf_a1', to: null, body: TASK, files: [], thread_name: 'Retry budget', created_at: at, updated_at: at };
+  globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => (init?.method === 'POST' ? Response.json({ later: { ...record, state: 'cancelled' }, draft }) : page(input, init))) as typeof fetch;
+  const opened: string[] = [];
+  const onOpen = (event: Event) => void opened.push((event as CustomEvent<ComposerPrefill>).detail.draft?.id ?? '');
+  window.addEventListener(OPEN_COMPOSER_EVENT, onOpen);
+  try {
+    act(() => host!.querySelector<HTMLElement>('[data-later-act="edit"]')!.click());
+    await settle();
+    // The form holds its time under its draft's id (ComposeDialog's `ComposeLaterSend`): without it, Send goes at once.
+    expect(opened).toEqual(['drf_a1']);
+    expect(laterArmedAt('drf_a1')).toBe(at);
+    expect(laterArmedAt('drf_other')).toBeNull();
+  } finally {
+    window.removeEventListener(OPEN_COMPOSER_EVENT, onOpen);
+    laterDisarm('drf_a1');
+  }
 });

@@ -131,6 +131,8 @@ export interface SettingsPageProps {
   onToggleScheduled?: (next: boolean) => void;
   /** Settings → Capabilities → Experimental → "Float reply drafts" (approval "inbox-reply-floaters", off by default). Absent (or an Inbox without it): no row. */
   onToggleFloatDrafts?: (next: boolean) => void;
+  /** Settings → Capabilities → Experimental → "New threads as drafts" (off by default). Absent (or an Inbox without it): no row. */
+  onToggleDraftThreads?: (next: boolean) => void;
   /** Settings → General → When an agent sends you something → the Mark read warning (the owner's ask, 2026-11-10). Absent (or an Inbox without it): no row. */
   onToggleMarkReadWarning?: (next: boolean) => void;
   /** Over your tailnet: the switch, and whether a change is in flight. */
@@ -465,6 +467,8 @@ function CapabilitiesSection({
   onToggleChapterDiagrams,
   floatDrafts,
   onToggleFloatDrafts,
+  draftThreads,
+  onToggleDraftThreads,
   experimental,
   onToggleExperimental,
   experimentalHeading,
@@ -494,6 +498,9 @@ function CapabilitiesSection({
   /** Floating reply drafts (approval "inbox-reply-floaters", off by default), null on an Inbox without the switch. */
   floatDrafts: { on: boolean } | null;
   onToggleFloatDrafts?: (next: boolean) => void;
+  /** "New threads as drafts" (off by default), null on an Inbox without the switch. */
+  draftThreads: { on: boolean } | null;
+  onToggleDraftThreads?: (next: boolean) => void;
   experimental: InboxExperimentalSettings | null;
   onToggleExperimental?: (next: boolean, feature?: ExperimentalSwitch) => void;
   /** The Experimental group's heading, where `#settings/experimental` lands. */
@@ -515,6 +522,7 @@ function CapabilitiesSection({
   const chapterDiagramsRow = chapterDiagrams && onToggleChapterDiagrams && codeReview?.on === true;
   // Floating reply drafts (the owner, 2026-11-08): off by default, so its switch sits with the features still being tried.
   const floatRow = floatDrafts && onToggleFloatDrafts;
+  const draftThreadsRow = draftThreads && onToggleDraftThreads;
   const decisionRow = decisionMode && onToggleDecisionMode;
   const gridRow = experimental?.grid && onToggleExperimental;
   const swarmRow = experimental?.swarm && onToggleExperimental;
@@ -637,7 +645,7 @@ function CapabilitiesSection({
           </div>
         </section>
       )}
-      {(((experimental?.thread_pane || experimental?.coordinator || experimental?.assistant || experimental?.super) && onToggleExperimental) || floatRow) && (
+      {(((experimental?.thread_pane || experimental?.coordinator || experimental?.assistant || experimental?.super) && onToggleExperimental) || floatRow || draftThreadsRow) && (
         <section className="ib-sgroup" data-settings-experimental="" aria-labelledby="ib-g-experimental">
           <h2 id="ib-g-experimental" ref={experimentalHeading} tabIndex={-1}>
             Experimental
@@ -658,6 +666,19 @@ function CapabilitiesSection({
                 </span>
                 <span className="ib-ctl">
                   <Switch on={floatDrafts.on} labelledBy="ib-float-drafts-label" onClick={() => onToggleFloatDrafts(!floatDrafts.on)} />
+                </span>
+              </div>
+            )}
+            {draftThreadsRow && (
+              <div className="ib-prow" data-settings-draft-threads="">
+                <span className="ib-txt">
+                  <span className="ib-l" id="ib-draft-threads-label">
+                    New threads as drafts
+                  </span>
+                  <span className="ib-desc">New message opens beside the list as a draft, and the list gets a Drafts view. On a phone, New message stays as it is.</span>
+                </span>
+                <span className="ib-ctl">
+                  <Switch on={draftThreads.on} labelledBy="ib-draft-threads-label" onClick={() => onToggleDraftThreads(!draftThreads.on)} />
                 </span>
               </div>
             )}
@@ -998,7 +1019,7 @@ export function SettingsPage(props: SettingsPageProps) {
   landAsked.current = props.landOnExperimental === true;
   if (section !== 'capabilities') landing.current = false;
   // Grid's row (Deprecated) and Swarm's (the main list) do not draw the Experimental group.
-  const experimentalShown = section === 'capabilities' && ((!!(settings?.experimental?.thread_pane || settings?.experimental?.coordinator) && !!props.onToggleExperimental) || (!!settings?.float_drafts && !!props.onToggleFloatDrafts));
+  const experimentalShown = section === 'capabilities' && ((!!(settings?.experimental?.thread_pane || settings?.experimental?.coordinator) && !!props.onToggleExperimental) || (!!settings?.float_drafts && !!props.onToggleFloatDrafts) || (!!settings?.draft_threads && !!props.onToggleDraftThreads));
   useEffect(() => {
     if (!landing.current || !experimentalShown || !experimentalHeading.current) return;
     landing.current = false;
@@ -1018,6 +1039,7 @@ export function SettingsPage(props: SettingsPageProps) {
   const system = settings?.system && props.onToggleSystem ? settings.system : null;
   const chapterDiagrams = settings?.chapter_diagrams && props.onToggleChapterDiagrams ? settings.chapter_diagrams : null;
   const floatDrafts = settings?.float_drafts && props.onToggleFloatDrafts ? settings.float_drafts : null;
+  const draftThreads = settings?.draft_threads && props.onToggleDraftThreads ? settings.draft_threads : null;
   // Machines shows while this Inbox can link one (its merged view names this machine); an older Inbox has no such page.
   const machines = props.machines ?? [];
   const linkedMachines = machines.filter((machine) => !machine.self);
@@ -1025,7 +1047,7 @@ export function SettingsPage(props: SettingsPageProps) {
   const [look] = useListLook();
   const reviewsShown = useReviewsShown(settings);
   const sections = SETTINGS_SECTIONS.filter(
-    (id) => (id !== 'reviews' || reviewsShown) && (id !== 'capabilities' || board !== null || steps !== null || decisionMode !== null || scheduled !== null || codeReview !== null || floatDrafts !== null || experimental !== null) && (id !== 'cloud-agents' || cloudShown === true) && (id !== 'machines' || machines.length > 0) && (id !== 'voice' || voice !== null),
+    (id) => (id !== 'reviews' || reviewsShown) && (id !== 'capabilities' || board !== null || steps !== null || decisionMode !== null || scheduled !== null || codeReview !== null || floatDrafts !== null || draftThreads !== null || experimental !== null) && (id !== 'cloud-agents' || cloudShown === true) && (id !== 'machines' || machines.length > 0) && (id !== 'voice' || voice !== null),
   );
   /** The phone's list of sections, in its groups: settings, then your data and Plannotator. */
   const dataSection = (id: SettingsSection) => id === 'activity' || id === 'archived' || id === 'storage' || id === 'about';
@@ -1261,6 +1283,8 @@ export function SettingsPage(props: SettingsPageProps) {
               onToggleChapterDiagrams={props.onToggleChapterDiagrams}
               floatDrafts={floatDrafts}
               onToggleFloatDrafts={props.onToggleFloatDrafts}
+              draftThreads={draftThreads}
+              onToggleDraftThreads={props.onToggleDraftThreads}
               experimental={experimental}
               onToggleExperimental={props.onToggleExperimental}
               experimentalHeading={experimentalHeading}

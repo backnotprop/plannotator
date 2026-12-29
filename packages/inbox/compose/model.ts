@@ -230,6 +230,9 @@ export function draftThreadName(state: ThreadNameState): string {
   return state.edited ? state.typed : '';
 }
 
+/** Nothing unsent anywhere: the Drafts page's words, and the list's Drafts view's. */
+export const NO_DRAFTS_WORDS = 'No drafts. Unsent messages and replies are saved here automatically.';
+
 /** A draft's one-line snippet: its words after the subject line, whitespace folded. */
 export function draftSnippet(body: string): string {
   const lines = body.split('\n');

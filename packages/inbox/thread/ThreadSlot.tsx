@@ -34,14 +34,14 @@ import { withCoordinator } from '../coordinator/CoordinatorScreen';
 import { markedCoordinatorChat, useCoordinatorChatReady } from '../coordinator/chatReady';
 import type { ThreadSlotProps } from './slotHost';
 import { useThreadSpace } from '../spaces/ThreadSpaceLink';
-import { LaterSlot } from '../compose/LaterThread'; import { isInboxLaterId } from '@plannotator/core/inbox-later'; import { laterOnEditedReply } from '../data/later'; import { useReposPending } from './useReposPending';
+import { DraftThreadSlot } from '../compose/DraftThreadSlot'; import { isDraftThreadId } from '../compose/draftThreads'; import { LaterSlot } from '../compose/LaterThread'; import { isInboxLaterId } from '@plannotator/core/inbox-later'; import { laterOnEditedReply } from '../data/later'; import { useReposPending } from './useReposPending';
 
 /**
  * One thread pane: the "opening…" place until the thread's read lands, then the thread. Its keys, its seen-on-sight
  * and its place on screen are its own, keyed by `paneId`; what it reads from the window it reads by thread id.
  */
-// A scheduled New message (Send later): its own quiet page until its time, then the thread it became.
-export const ThreadSlot = (props: ThreadSlotProps) => (isInboxLaterId(props.threadId) ? <LaterSlot threadId={props.threadId} host={props.host} /> : <ThreadSlotOf {...props} />);
+// A scheduled New message (Send later): its own quiet page until its time, then the thread it became. An unsent new thread: New message's form.
+export const ThreadSlot = (props: ThreadSlotProps) => (isDraftThreadId(props.threadId) ? <DraftThreadSlot key={props.threadId} draftId={props.threadId} /> : isInboxLaterId(props.threadId) ? <LaterSlot threadId={props.threadId} host={props.host} /> : <ThreadSlotOf {...props} />);
 
 function ThreadSlotOf({ paneId, threadId, active, shown: onPage = true, held: given, host }: ThreadSlotProps) {
   const { route, routeRef, phone, stack, full, fromCard, fileOpen, settings, machines, go, leave, close, listTitle } = host;

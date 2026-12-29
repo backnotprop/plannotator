@@ -32,7 +32,7 @@ const atOf = (group: Element) => group.getAttribute('data-section-id') ?? (group
 const HEADS = { band: 'button.ib-band', agent: 'button[data-agent-head]', more: 'button[data-agent-more]' } as const;
 
 /** The list's parts, in the order they are drawn. */
-const PARTS = ['list', 'agents', 'bands', 'quiet', 'archived', 'archivedRows'] as const;
+const PARTS = ['drafts', 'list', 'agents', 'bands', 'quiet', 'archived', 'archivedRows'] as const;
 export type ListRowsPart = (typeof PARTS)[number];
 
 interface Read {

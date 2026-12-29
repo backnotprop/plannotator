@@ -1,0 +1,22 @@
+/* New message beside the list (ComposeShell.tsx, draftThreads.ts): the thread pane's header, an empty room, and the
+   form as one prompt box at the bottom, where a reply box stands. To, Thread and Board are the box's own top rows, on a
+   ground of their own, so they read as one piece with the words under them. */
+.ib-dtplace { display: contents; }
+.ib-dtroom { flex: 1 1 0; min-height: 0; }
+.ib-cp-beside { position: relative; display: flex; flex-direction: column; flex: 0 1 auto; min-height: 0; box-sizing: border-box; width: min(860px, 100% - 40px); max-height: calc(100% - 76px); margin: 0 auto 16px; border: 1px solid var(--border); border-radius: var(--ib-rl-xl-s, 12px); background: var(--card); font-size: var(--ib-fs-14, 14px); line-height: 1.45; }
+.ib-cp-beside:focus-within { border-color: color-mix(in oklab, var(--ring) 60%, var(--border)); }
+/* The header names the thread already. */
+.ib-cp-beside > h2.ib-sr { display: none; }
+.ib-cp-beside > :is(.ib-cp-to, .ib-cp-thread) { background: color-mix(in oklab, var(--muted) 40%, transparent); }
+.ib-cp-beside > .ib-cp-to { border-radius: calc(var(--ib-rl-xl-s, 12px) - 1px) calc(var(--ib-rl-xl-s, 12px) - 1px) 0 0; }
+.ib-cp-beside:has(> .ib-cp-thread) > .ib-cp-to { border-bottom-color: transparent; }
+.ib-cp-beside > .ib-cp-thread { min-height: 0; padding-top: 0; padding-bottom: 10px; }
+.pn-inbox .ib-cp-beside .ib-cp-field :is(.ib-rtext, .ib-rmirror) { min-height: 96px; max-height: min(320px, 38vh); }
+/* The box is at the pane's bottom: its lists open over it, into the room above as it is now (`--ib-dtroom`, measured by
+   ComposeShell.tsx) and, when a long message leaves next to none, over the header. Send's own menu opens over Send. */
+.ib-cp-beside > .ib-cp-picker { top: auto; bottom: calc(100% + 6px); left: 0; width: min(560px, 100%); max-height: min(480px, max(var(--ib-dtroom, 300px) - 10px, 130px)); }
+.ib-cp-beside > .ib-cp-picker.ib-cp-lch { left: auto; right: 0; }
+/* A short window has no such room, and the list's search field would be above the screen: the list opens over the box. */
+@media (max-height: 500px) { .ib-cp-beside > .ib-cp-picker:not([data-phone]) { bottom: 8px; max-height: calc(100vh - 110px); } }
+.ib-cp-beside > .ib-cp-picker.ib-cp-sin:not([data-phone]) { top: auto; bottom: 64px; left: auto; right: 12px; }
+.ib-cp-beside .ib-state.ib-cp-trustask { left: auto; right: 12px; width: min(440px, 100% - 24px); }

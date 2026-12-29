@@ -344,9 +344,10 @@ export function useReplyMentions({ threadId, text, fieldRef, wrapRef, voiceLive,
   // The way in from outside: the row menu's Mention in reply, a phone's sheet.
   useEffect(() => (outside ? registerMentionTaker(threadId, (refs) => void putInRef.current(refs, null)) : undefined), [threadId, outside, registerMentionTaker]);
 
-  // The drop target: the whole reply box (or full screen's card), only while a thread is carried.
+  // The drop target: the whole box the words are written in (a reply's, full screen's card, a new thread's beside the
+  // list), only while a thread is carried.
   const [look, setLook] = useState<DropLook>(NO_LOOK);
-  const boxOf = useCallback(() => wrapRef.current?.closest<HTMLElement>('.ib-rbox, .ib-fcomp') ?? wrapRef.current ?? null, [wrapRef]);
+  const boxOf = useCallback(() => wrapRef.current?.closest<HTMLElement>('.ib-rbox, .ib-fcomp, .ib-cp-beside') ?? wrapRef.current ?? null, [wrapRef]);
   useEffect(
     () =>
       !outside ? undefined : registerThreadDropTarget({

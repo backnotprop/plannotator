@@ -13,7 +13,7 @@ import type { MouseEvent, RefObject } from 'react';
 import { Menu } from '@base-ui/react/menu';
 import { Icon } from '../icons';
 import { formatCount } from '../format';
-import { LIST_VIEWS, switchListView, useViewsOn, type ListViewKey } from '../listViewSwitch';
+import { DRAFTS_LABEL, LIST_VIEWS, draftsOffered, switchListView, useViewsOn, type ListViewKey } from '../listViewSwitch';
 import { FilterGlyph, type ListFilterSource } from './ListFilter';
 import type { ViewPeek } from './useViewPeek';
 
@@ -41,7 +41,7 @@ export function ViewPeekMenu({
   onMore: () => void;
 }) {
   const on = useViewsOn(source);
-  const current = LIST_VIEWS.find((v) => on[v.key])?.key ?? (on.priority ? 'priority' : 'all');
+  const current = LIST_VIEWS.find((v) => on[v.key])?.key ?? (on.priority ? 'priority' : on.drafts ? 'drafts' : 'all');
   // A row's click is ours alone: Base UI's own focuses the row (its list navigation, for Safari), which the close would
   // leave on the page itself. The close is ours too.
   const choose = (run: () => void) => (event: RowClick) => {
@@ -73,6 +73,13 @@ export function ViewPeekMenu({
                   {tick(on[v.key])}
                 </Menu.RadioItem>
               ))}
+              {draftsOffered(source, on) && (
+                <Menu.RadioItem value="drafts" className="ib-pmi" onClick={pick('drafts')} data-view-peek-to="drafts">
+                  <Icon name="doc" />
+                  <span className="ib-pmi-l">{DRAFTS_LABEL}</span>
+                  {tick(on.drafts)}
+                </Menu.RadioItem>
+              )}
             </Menu.RadioGroup>
             <Menu.Separator className="ib-pm-sep" />
             <Menu.Item className="ib-pmi" onClick={choose(onMore)} data-view-peek-more="">

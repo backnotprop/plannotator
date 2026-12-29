@@ -1,10 +1,10 @@
 /**
  * "Float reply drafts" (Settings → Capabilities → Experimental; approval "inbox-reply-floaters", the owner 2026-11-08:
- * off by default), on a real Inbox with config.json deciding:
+ * off by default) and "New threads as drafts" beside it, on a real Inbox with config.json deciding:
  *
  *  - unset: the settings read says off, and another switch's `event: capabilities` leaves it out (a window that never
  *    turned it on gets the frame it got before);
- *  - turned on, then off: config.json `inboxFloatDrafts` is written, the answer and the read follow, and every window
+ *  - turned on, then off: config.json `inboxFloatDrafts` (`inboxDraftThreads`) is written, the answer and the read follow, and every window
  *    hears each change, off included;
  *  - a bad value is refused and writes nothing.
  *
@@ -27,7 +27,12 @@ afterEach(() => {
   process.env.PLANNOTATOR_DATA_DIR = savedDataDir;
 });
 
-type Frame = { board?: { on: boolean }; steps?: { on: boolean }; bro?: { on: boolean }; float_drafts?: { on: boolean } };
+type Frame = { board?: { on: boolean }; steps?: { on: boolean }; bro?: { on: boolean }; float_drafts?: { on: boolean }; draft_threads?: { on: boolean } };
+
+const SWITCHES = [
+  { key: "float_drafts", config: "inboxFloatDrafts" },
+  { key: "draft_threads", config: "inboxDraftThreads" },
+] as const;
 
 async function world(config: Record<string, unknown> | null) {
   const root = realpathSync(mkdtempSync(join(tmpdir(), "plannotator-inbox-float-drafts-")));
@@ -90,38 +95,40 @@ async function windowCapabilities(base: string) {
   };
 }
 
-test("unset: off in the read, and another switch's event leaves it out", async () => {
-  const w = await world(null);
-  expect((await w.read()).float_drafts).toEqual({ on: false });
-  const stream = await windowCapabilities(w.base);
-  // A change (the Checklist is on unless turned off), so the windows are told.
-  await w.save({ steps: { on: false } });
-  await stream.next(1);
-  expect("float_drafts" in stream.frames[0]!).toBe(false);
-  await stream.stop();
-});
+for (const { key, config } of SWITCHES) {
+  test(`${key} unset: off in the read, and another switch's event leaves it out`, async () => {
+    const w = await world(null);
+    expect((await w.read())[key]).toEqual({ on: false });
+    const stream = await windowCapabilities(w.base);
+    // A change (the Checklist is on unless turned off), so the windows are told.
+    await w.save({ steps: { on: false } });
+    await stream.next(1);
+    expect(key in stream.frames[0]!).toBe(false);
+    await stream.stop();
+  });
 
-test("turned on, then off: config.json, the answer, the read and every window follow", async () => {
-  const w = await world(null);
-  const stream = await windowCapabilities(w.base);
-  expect((await w.save({ float_drafts: { on: true } })).float_drafts).toEqual({ on: true });
-  expect(w.saved().inboxFloatDrafts).toBe(true);
-  expect((await w.read()).float_drafts).toEqual({ on: true });
-  await stream.next(1);
-  expect(stream.frames[0]!.float_drafts).toEqual({ on: true });
+  test(`${key} turned on, then off: config.json, the answer, the read and every window follow`, async () => {
+    const w = await world(null);
+    const stream = await windowCapabilities(w.base);
+    expect((await w.save({ [key]: { on: true } }))[key]).toEqual({ on: true });
+    expect(w.saved()[config]).toBe(true);
+    expect((await w.read())[key]).toEqual({ on: true });
+    await stream.next(1);
+    expect(stream.frames[0]![key]).toEqual({ on: true });
 
-  expect((await w.save({ float_drafts: { on: false } })).float_drafts).toEqual({ on: false });
-  expect(w.saved().inboxFloatDrafts).toBe(false);
-  expect((await w.read()).float_drafts).toEqual({ on: false });
-  await stream.next(2);
-  expect(stream.frames[1]!.float_drafts).toEqual({ on: false });
-  await stream.stop();
-});
+    expect((await w.save({ [key]: { on: false } }))[key]).toEqual({ on: false });
+    expect(w.saved()[config]).toBe(false);
+    expect((await w.read())[key]).toEqual({ on: false });
+    await stream.next(2);
+    expect(stream.frames[1]![key]).toEqual({ on: false });
+    await stream.stop();
+  });
 
-test("a bad value is refused and writes nothing", async () => {
-  const w = await world({ inboxFloatDrafts: true });
-  for (const value of [{ on: "yes" }, true, { on: true, extra: 1 }]) {
-    expect((await w.post({ float_drafts: value })).status).toBe(422);
-  }
-  expect(w.saved().inboxFloatDrafts).toBe(true);
-});
+  test(`${key}: a bad value is refused and writes nothing`, async () => {
+    const w = await world({ [config]: true });
+    for (const value of [{ on: "yes" }, true, { on: true, extra: 1 }]) {
+      expect((await w.post({ [key]: value })).status).toBe(422);
+    }
+    expect(w.saved()[config]).toBe(true);
+  });
+}

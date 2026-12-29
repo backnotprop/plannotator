@@ -2,7 +2,8 @@
  * The list's three views as one choice (approval "inbox-list-view-switch", 2026-12-04): Recent activity
  * (listRecentView.ts), Not seen (the filter's `notSeen`, listFilter.ts) and Last sent (listSentView.ts). Turning one on
  * turns the others off; picking the one that is on in a menu goes back to the whole list (its name above the list refreshes instead). Every one, Priority too, ends at a reload
- * and on leaving the list it was turned on in, so a list always opens on New.
+ * and on leaving the list it was turned on in, so a list always opens on New. Drafts (listDraftsView.ts) is one more while
+ * "New threads as drafts" is on, offered as Priority is.
  *
  * Switched from three places, all through `switchListView`: the funnel's hover list (components/ViewPeekMenu.tsx), the
  * chips above the list (components/ViewSwitchBar.tsx; Last sent's only while it is on) and the filter menu's rows
@@ -16,10 +17,11 @@ import { withLiveTagPicks } from './listFilterTags';
 import { routineIdsOf, useRoutineThreads } from './listFilterRoutines';
 import { leaveRecentView, showRecentView, useRecentView } from './listRecentView';
 import { leaveSentView, showSentView, useSentView } from './listSentView';
+import { leaveDraftsView, showDraftsView, useDraftsViewAt } from './listDraftsView';
 import { useThreadTags } from './threadTags';
 import { useSuperOn } from './super/superOn';
 
-export type ListViewKey = 'priority' | 'recent' | 'notSeen' | 'sent';
+export type ListViewKey = 'priority' | 'recent' | 'notSeen' | 'drafts' | 'sent';
 export type ViewsOn = Record<ListViewKey, boolean>;
 
 /** The views' names and marks, in the order the hover list and the chips read them; `short`: beside a thread, a phone. */
@@ -30,17 +32,22 @@ export const LIST_VIEWS: { key: ListViewKey; label: string; short: string; icon:
 ];
 /** Priority (priorityView/): what agents ranked. In the filter on this page, as Not seen is; never in its cookie. */
 export const PRIORITY_LABEL = 'Priority';
+/** Drafts (listDraftsView.ts): new threads and replies not sent yet, while "New threads as drafts" is on. */
+export const DRAFTS_LABEL = 'Drafts';
 
 /** Which views are on in this list. */
 export function useViewsOn(source: ListFilterSource): ViewsOn {
   const place = source.place ?? '';
-  return { recent: useRecentView(place), notSeen: source.filter.notSeen, sent: useSentView(place), priority: source.filter.priority === true };
+  return { recent: useRecentView(place), notSeen: source.filter.notSeen, sent: useSentView(place), drafts: useDraftsViewAt(place), priority: source.filter.priority === true };
 }
 
 /** Priority is offered while something is in it, and while it is on: its last thread leaving never takes the person out. */
 export const priorityOffered = (source: ListFilterSource, on: ViewsOn): boolean => source.inPriority === true || on.priority;
 
-export const anyViewOn = (on: ViewsOn): boolean => on.recent || on.notSeen || on.sent || on.priority;
+/** Drafts is offered as Priority is: while this list holds one, and while it is on. */
+export const draftsOffered = (source: ListFilterSource, on: ViewsOn): boolean => source.inDrafts === true || on.drafts;
+
+export const anyViewOn = (on: ViewsOn): boolean => on.recent || on.notSeen || on.sent || on.drafts || on.priority;
 
 /**
  * How many times Not seen has been switched on on this page: its live region speaks once per turn
@@ -72,6 +79,7 @@ export function switchListView(key: ListViewKey | null, source: ListFilterSource
   const place = source.place ?? '';
   if (next !== 'recent') leaveRecentView();
   if (next !== 'sent') leaveSentView();
+  if (next !== 'drafts') leaveDraftsView();
   if ((next === 'notSeen') !== source.filter.notSeen || (next === 'priority') !== (source.filter.priority === true)) {
     const rest = withoutView(source.filter);
     source.onChange(next === 'notSeen' ? { ...rest, notSeen: true, viewIn: place } : next === 'priority' ? { ...rest, priority: true, viewIn: place } : rest);
@@ -82,6 +90,7 @@ export function switchListView(key: ListViewKey | null, source: ListFilterSource
   }
   if (next === 'recent') showRecentView(place);
   if (next === 'sent') showSentView(place);
+  if (next === 'drafts') showDraftsView(place);
   for (const run of [...switched]) run();
   return next;
 }

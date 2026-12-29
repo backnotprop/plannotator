@@ -89,6 +89,7 @@ export const SETTINGS: readonly Setting[] = [
   capability("checklist", "checklist", "steps", "inboxSteps", "An agent's checklist of steps in its thread."),
   capability("decision-mode", "decision_mode", "decision_mode", "inboxDecisionMode", "How the person answers questions: one at a time."),
   capability("floating-drafts", "float_drafts", "float_drafts", "inboxFloatDrafts", "A reply being written floats over the thread."),
+  capability("draft-threads", "draft_threads", "draft_threads", "inboxDraftThreads", "A new message opens as a draft beside the list."),
   capability("board", "board", "board", "inboxBoard", "The Board of cards."),
   capability("code-review", "code_review", "code_review", "inboxCodeReview", "Code review and the Pull requests page."),
   { key: "capabilities", where: "Settings → Capabilities", means: "Routines, Canvas, System and the other capabilities: plannotator inbox capability lists them.", who: "capability", read: () => null },

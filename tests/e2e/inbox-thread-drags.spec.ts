@@ -11,6 +11,8 @@
  * - The empty thread panel (the ⋮'s Keep thread panel open), with the free layout's switch off and on: "Open here"
  *   while a row is carried, and the drop opens that thread.
  * - An Undo toast up over the bottom edge does not stand in the way: the place under it takes the drop.
+ * - A draft thread's box ("New threads as drafts" on): a row let go between two words is mentioned there, two
+ *   ⌘-picked rows let go on its To row at the words' end, and the draft keeps all three.
  * - The free layout's whole pane area (switch on): a row let go on its right rim opens a column the area's full height
  *   beside every pane where the room holds a third column (1920 x 1080), and says "No room on the right" and changes
  *   nothing where it does not (1440 x 900). Boxes are read once the layout has settled.
@@ -40,11 +42,11 @@ interface Inbox {
 let off: Inbox;
 let on: Inbox;
 
-async function start(prefix: string, splitView: boolean): Promise<Inbox> {
+async function start(prefix: string, splitView: boolean, draftThreads = false): Promise<Inbox> {
   const root = inboxScratch(prefix);
   const data = join(root, 'data');
   mkdirSync(data, { recursive: true });
-  writeFileSync(join(data, 'config.json'), JSON.stringify({ ...E2E_LAUNCH_OFF, ...(splitView ? { inboxSplitView: true } : {}) }));
+  writeFileSync(join(data, 'config.json'), JSON.stringify({ ...E2E_LAUNCH_OFF, ...(splitView ? { inboxSplitView: true } : {}), ...(draftThreads ? { inboxDraftThreads: true } : {}) }));
   const env = { PATH: process.env.PATH ?? '', HOME: root, PLANNOTATOR_RELAY_URL: 'http://127.0.0.1:9', PLANNOTATOR_DATA_DIR: data, PLANNOTATOR_TEST_SANDBOX: root, PLANNOTATOR_BROWSER: NO_BROWSER, NO_BROWSER, PLANNOTATOR_INBOX_CONNECT: '0', PLANNOTATOR_INBOX_TAILSCALE: '0', PLANNOTATOR_INBOX_PHONES: '0', PLANNOTATOR_INBOX_NOTES: '0', PLANNOTATOR_UPDATE_CHECK: '0' };
   const started = spawnSync(binary, ['inbox', '--background'], { env, encoding: 'utf8', timeout: 60_000 });
   expect(started.status, started.stderr).toBe(0);
@@ -288,6 +290,58 @@ async function twoPanes(page: Page, first: string, second: string, side: 'right'
   await page.mouse.up();
   await expect(paneHost(page, second)).toBeVisible();
 }
+
+test("a draft thread's box: a row dropped between two words is mentioned there, two picked rows on its To row at the end, and the draft keeps them", async ({ browser }) => {
+  const inbox = await start('inbox-thread-drags-drafts-', true, true);
+  try {
+    const context = await browser.newContext({ viewport: { width: 1280, height: 800 } });
+    const page = await context.newPage();
+    const [nightly, card, limit] = [await inbox.send('Nightly is green'), await inbox.send('Rate card'), await inbox.send('Rate limit')];
+    await page.goto(inbox.url);
+    await expect(row(page, limit)).toBeVisible({ timeout: 30_000 });
+    await page.keyboard.press('c');
+    const box = page.locator('[data-draft-thread-pane] [data-compose]');
+    const words = box.locator('[data-compose-text] textarea');
+    await expect(words).toBeFocused();
+    await page.keyboard.type('Compare the export with last week');
+
+    await pickUp(page, nightly);
+    await expect(box).toHaveAttribute('data-thread-drop', 'target');
+    // Where "export" ends, as the words are drawn.
+    const spot = await box.locator('.ib-rmirror').evaluate((mirror) => {
+      const range = document.createRange();
+      const text = document.createTreeWalker(mirror, NodeFilter.SHOW_TEXT).nextNode()!;
+      range.setStart(text, 'Compare the expo'.length);
+      range.collapse(true);
+      const at = range.getBoundingClientRect();
+      return { x: at.left, y: at.top + at.height / 2 };
+    });
+    await carryTo(page, spot);
+    await expect(box).toHaveAttribute('data-thread-drop', 'over');
+    await expect(box.locator('.ib-tcaret')).toBeVisible();
+    await page.mouse.up();
+    await expect(words).toHaveValue('Compare the export Nightly is green with last week');
+    await expect(words).toBeFocused();
+
+    await row(page, card).click({ modifiers: ['Meta'] });
+    await row(page, limit).click({ modifiers: ['Meta'] });
+    await pickUp(page, card);
+    const to = await settledBox(box.locator('[data-compose-to]').first());
+    await carryTo(page, { x: to.x + 10, y: to.y + to.height / 2 });
+    await expect(box.locator('.ib-tdrop')).toContainText('Drop to mention 2 threads');
+    await page.mouse.up();
+    await expect(words).toHaveValue('Compare the export Nightly is green with last week Rate limit, Rate card ');
+    await expect(box).toBeVisible();
+
+    await page.keyboard.press('Escape');
+    await expect(box).toHaveCount(0);
+    const kept = (await (await page.request.get(`${inbox.url}/api/inbox/drafts`)).json()) as { drafts: { mentions?: { thread_id: string }[] }[] };
+    expect(kept.drafts.map((draft) => draft.mentions?.map((m) => m.thread_id))).toEqual([[nightly, limit, card]]);
+    await context.close();
+  } finally {
+    await inbox.agent.close().catch(() => {});
+  }
+});
 
 test("the pane area's right rim (switch on, 1920 x 1080): a row opens a column the area's full height beside both panes", async ({ browser }) => {
   const context = await browser.newContext({ viewport: { width: 1920, height: 1080 } });
