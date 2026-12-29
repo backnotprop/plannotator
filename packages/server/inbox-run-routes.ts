@@ -81,6 +81,8 @@ export interface InboxRunRoutesOptions {
   computer: (viaDoor: boolean) => string;
   /** A path as the person reads it (`~/…`). */
   displayFolder: (path: string) => string;
+  /** Whether a terminal app can open on this computer (a Linux server has none): the card offers it only then. */
+  hasTerminal: () => boolean;
   /** The person's own terminal, opened in a folder; the app's name, or why not. */
   openTerminal: (folder: string) => Promise<{ ok: true; app: string } | { ok: false; error: string }>;
   /** A message's run state changed (null: every message): windows read those cards again. */
@@ -240,6 +242,7 @@ export function createInboxRunRoutes(options: InboxRunRoutesOptions) {
       store: inboxSecretStorePlace(options.vault.kind, !viaDoor),
       kept: inboxSecretKeptWords(options.vault.kind, computer),
       shell: shell?.name ?? null,
+      terminal: options.hasTerminal(),
       blocks,
       runs: options.runs.views(message.id),
       secrets: saved,
