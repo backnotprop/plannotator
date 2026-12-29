@@ -452,6 +452,9 @@ html:root .pn-inbox .ib-mrow .ib-lead-t:not(.ib-lk-noagents *) { margin-left: -3
 .pn-inbox .ib-w-logos > .ib-row-logos { margin-inline-start: 4px; }
 .pn-inbox .ib-w-logos.ib-w-logos > .ib-row-who { order: 1; margin-inline-start: -3px; clip-path: inset(0 clamp(0px, (min(1.5em, var(--who) * .4em) - 100%) * 999, 100%) 0 0); }
 .pn-inbox .ib-w-logos.ib-w-logos > .ib-place-name { order: 2; margin-inline-start: -4px; }
+/* An agent with no name of its own: nothing for the dot to part. */
+.pn-inbox .ib-w-logos.ib-w-logos > .ib-place-name:has(+ .ib-row-logos:last-child) { margin-inline-start: -3px; }
+.pn-inbox .ib-w-logos > .ib-place-name:has(+ .ib-row-logos:last-child)::before { content: none; }
 .pn-inbox .ib-rk .ib-l2-lead > .ib-row-logos + .ib-row-who { margin-inline-start: -5px; }
 
 /* Two lines: short of room the project's name loses its middle, never the marks. The computer's name stays: two computers often have the same project. */
