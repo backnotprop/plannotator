@@ -82,7 +82,7 @@ function AgentRunLine({
   stoppable = false,
 }: {
   footWork?: boolean;
-  /** Stop also while it starts. */
+  /** Stop wherever it may still run: while it starts, or reads failed or stopped. */
   stoppable?: boolean;
   run: InboxRun;
   canOpen: boolean;
@@ -389,6 +389,7 @@ function AgentRunLine({
                 : run.cause
                   ? `${name} stopped. ${run.cause}`
                   : `${name} stopped. Your reply starts it again.`;
+      actions = stoppable && !run.stopped_by_person ? stopHere : null;
       break;
     case 'failed':
       icon = 'warn';
@@ -486,6 +487,7 @@ function AgentRunLine({
               Try again
             </button>
           )}
+          {stoppable && stopHere}
         </>
       );
       break;

@@ -60,7 +60,8 @@ export function StartedLines({ of, starts: all, last, machine, machineName, onCh
     <ul className="ib-tg-dl" data-started-lines="">
       {starts.map((message) => {
         const run = message.start_run;
-        if (run && !message.delivery && (run.state !== 'working' || message.launch?.stop_failed)) {
+        const ending = !message.delivery && !!message.launch?.ending_at;
+        if (run && !ending && !message.delivery && (run.state !== 'working' || message.launch?.stop_failed)) {
           return (
             <li key={message.id} className="ib-tg-started" data-started-line={run.state}>
               <RunLine run={run} canOpen={false} stoppable={message.launch?.stop_failed} machine={machine} machineName={machineName} onChanged={onChanged} />
@@ -72,7 +73,7 @@ export function StartedLines({ of, starts: all, last, machine, machineName, onCh
         return (
           <li key={message.id} data-started-line={message.delivery ? 'delivered' : 'started'} data-delivery={message.delivery ? 'delivered' : 'queued'}>
             <HostMark host={message.to?.host} agent={message.to?.session} />
-            <span className="ib-dl-text">{message.delivery ? `Started ${name}, ${whenTime(message.delivery.at)}` : off ? `${name} was stopped before it got this` : `${name} started; it gets this next`}</span>
+            <span className="ib-dl-text">{message.delivery ? `Started ${name}, ${whenTime(message.delivery.at)}` : ending ? `Stopping ${name}…` : off ? `${name} was stopped before it got this` : `${name} started; it gets this next`}</span>
           </li>
         );
       })}
