@@ -633,7 +633,7 @@ import { createInboxBranchService } from "./inbox-branch-service";
 import { inboxFarBranchReviewRow } from "@plannotator/core/inbox-branch-reports";
 import { runtime as gitRuntime } from "./git";
 import { isInboxBoardSeq, readInboxBoardSeen, writeInboxBoardSeen } from "@plannotator/shared/inbox/board-seen";
-import { createInboxTagsRoute } from "./inbox-tags";
+import { createInboxTagsRoute, type InboxStartedAgent } from "./inbox-tags";
 import { createInboxFarTags, FAR_DELIVERED_ROUTE, FAR_WAKES_WAIT_MS, farWakeKey, farWakeOfKey } from "./inbox-far-tags";
 import { farSendMessage } from "./inbox-far-send";
 import { createInboxFarWakes, type FarWake } from "./inbox-far-wakes";
@@ -7806,7 +7806,46 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
       return FAR_WOKEN_HOSTS.has(host) || wokenAsStarted(session) || (cloud !== null && hasCloudWake(cloud));
     },
     started: wokenAsStarted,
+    startedAgents: () => (launchReady ? startedAgents() : []),
   });
+  /** The launches as the Agents list reads them (inbox-agents-list.ts): one at rest or stopped is idle, a failed start ended. */
+  const startedAgents = (): InboxStartedAgent[] => {
+    const since = inboxAgentsEndedSince(live.clock());
+    const [last, labels, titles] = [store.lastThreadsBySession(), sessionLabelStore.labels(), sessionLabelStore.titles()];
+    return launch.agents().map((agent) => {
+      const { session, thread_id, run } = agent;
+      const heard = Math.max(Date.parse(agent.started_at), Date.parse(last.get(session)?.at ?? agent.started_at));
+      return {
+        session,
+        host: agent.host,
+        project_id: agent.project_id,
+        started_at: agent.started_at,
+        name: live.labelOf(session) ?? live.titleOf(session) ?? labels[session] ?? titles[session] ?? inboxCardStartTitle(store.message(thread_id)?.body ?? "") ?? store.threadShortName(thread_id) ?? store.threadSubject(thread_id),
+        busy: run === "working" || run === "starting",
+        ended: (run === "failed" && !agent.turn_error) || run === "missing" || run === "clone_failed" || run === "clone_cancelled",
+        // What T3 Code or Orca runs is reached through them, and listed while it is.
+        resting: agent.connected && agent.started && !agent.t3 && !agent.orca && !agent.scheduled && agent.host !== INBOX_CONDUCTOR_HOST && heard >= since && !store.message(thread_id)?.resolved_at && live.continuedBy(session) === null,
+      };
+    });
+  };
+  /** New message's other agents (Swarm): the person's own words, so an agent this Inbox started is woken by them as To's first is. */
+  const newMessageTargets = async (value: unknown) => {
+    // To read a linked computer's agents its own way: they may not have been read here yet.
+    await farTags.prepare(value);
+    return farTags.targets(value, (near) => {
+      if (!Array.isArray(near)) return live.tagTargets(near);
+      const started = new Map(tagsRoute.offered().flatMap((one) => (one.started ? [[one.session, one] as const] : [])));
+      const of = (item: { host?: unknown; session?: unknown } | null) => {
+        const one = started.get(String(item?.session));
+        return one && (item?.host === undefined || item.host === one.host) ? one : null;
+      };
+      const rest = live.tagTargets(near.filter((item) => !of(item)));
+      return near.map((item) => {
+        const one = of(item);
+        return one ? { host: one.host, session: one.session, ...(typeof item.label === "string" ? { label: item.label } : {}), wakes: true } : rest.shift()!;
+      });
+    });
+  };
   const stepsRoute = createInboxStepsRoute({ store, serverSession, live, stepsOn, json });
   const subagents = createInboxSubagents({
     on: subagentsOn,
@@ -9666,7 +9705,8 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
     // New message's Ship it (inbox-ship-it.ts): the thread starts shipping.
     shipIt: { started: (message) => shipIt.started(message) },
     // Swarm: New message's other agents, resolved as a reply's tags (this computer's and a linked one's).
-    severalAgents: () => (swarmOn() ? swarmTargets : null),
+    severalAgents: () => (swarmOn() ? newMessageTargets : null),
+    offered: () => tagsRoute.offered(),
     resolveProject,
     readBody: (req) => readBody(req),
     json,

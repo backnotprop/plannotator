@@ -1,0 +1,187 @@
+/**
+ * New message to agents the Inbox started that are not connected: two real Inboxes linked on loopback, the fake
+ * `agy` and `claude` (tests/helpers), Swarm on. What regresses if this fails: an Antigravity the person started is
+ * missing from To or has no name there, a message to it is refused, never goes in, goes in twice or lands in its old
+ * thread, a swarm's member gets no join line, or a deleted agent is offered.
+ */
+import { afterAll, beforeAll, expect, test } from "bun:test";
+import { mkdirSync, mkdtempSync, realpathSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { Client, StreamableHTTPClientTransport } from "@modelcontextprotocol/client";
+import type { InboxMessage } from "@plannotator/core/inbox-types";
+import { INBOX_BUILTIN_SKILL_ROOT } from "@plannotator/core/inbox-review";
+import { composeInboxSkillsBlock, inboxBuiltinSkillContent } from "@plannotator/core/inbox-skills-compose";
+import { INBOX_MESSAGE_SKILL_AUDIENCE } from "@plannotator/core/skill-reference-block";
+import type { SkillCatalogEntry } from "@plannotator/core/skill-references-render";
+import { SWARM_SKILL, swarmJoinLine } from "@plannotator/core/swarm-skill";
+import type { TailscaleRunner } from "@plannotator/shared/tailscale";
+import { installFakeAgyLaunch } from "../../tests/helpers/fake-agy-launch";
+import { installFakeClaude, type FakeClaude } from "../../tests/helpers/fake-claude";
+import { fakeProgramPath, removeOnceFree } from "../../tests/helpers/fake-program";
+import { waitFor } from "../../tests/helpers/inbox-world";
+import { realProcessTimeout } from "../../tests/helpers/real-process-timeout";
+import { startInboxServer, type InboxServer } from "./inbox";
+realProcessTimeout();
+
+type Json = Record<string, any>;
+const noTailscale: TailscaleRunner = () => ({ status: 1, stdout: "", stderr: "tailscale: not here" });
+const SWARM_REF = { name: SWARM_SKILL.name, root: INBOX_BUILTIN_SKILL_ROOT, humanOnly: true } as SkillCatalogEntry;
+const SWARM_BLOCK = composeInboxSkillsBlock([SWARM_REF], new Map([[SWARM_SKILL.name, inboxBuiltinSkillContent(SWARM_REF, false)!]]), INBOX_MESSAGE_SKILL_AUDIENCE);
+const ENV = ["PLANNOTATOR_TEST_SANDBOX", "PLANNOTATOR_TEST_LAUNCH_PATH", "PLANNOTATOR_EXPERIMENTAL", "HOME"] as const;
+const was = ENV.map((name) => [name, process.env[name]] as const);
+const servers: InboxServer[] = [];
+let root = "";
+let agy: ReturnType<typeof installFakeAgyLaunch>;
+let claude: FakeClaude;
+let a: InboxServer;
+let b: InboxServer;
+let A = "";
+let B = "";
+
+const url = (server: InboxServer, path: string) => `http://127.0.0.1:${server.port}${path}`;
+const getJson = async (server: InboxServer, path: string) => (await (await fetch(url(server, path))).json()) as Json;
+const post = (server: InboxServer, path: string, body: Json) =>
+  fetch(url(server, path), { method: "POST", headers: { "Content-Type": "application/json", Origin: url(server, "") }, body: JSON.stringify({ serverSession: server.serverSession, ...body }) });
+const say = async (server: InboxServer, args: Json) => {
+  const client = new Client({ name: "started-agents", version: "1.0.0" });
+  await client.connect(new StreamableHTTPClientTransport(new URL(url(server, "/mcp"))));
+  await client.callTool({ name: "send_message", arguments: args });
+  await client.close();
+};
+const thread = async (server: InboxServer, id: string) => (await getJson(server, `/api/inbox/threads/${id}`)).thread as Json;
+
+beforeAll(async () => {
+  root = realpathSync(mkdtempSync(join(tmpdir(), "plannotator-started-to-")));
+  agy = installFakeAgyLaunch(join(root, "agy"));
+  claude = installFakeClaude({ bin: join(root, "claude-bin"), state: join(root, "claude-state"), config: { workMs: 200 } });
+  process.env.PLANNOTATOR_TEST_SANDBOX = root;
+  process.env.PLANNOTATOR_TEST_LAUNCH_PATH = fakeProgramPath(agy.bin, join(root, "claude-bin"));
+  process.env.PLANNOTATOR_EXPERIMENTAL = "swarm";
+  process.env.HOME = join(root, "home");
+  for (const name of ["home", "harbor", "tidepool"]) mkdirSync(join(root, name), { recursive: true });
+  const start = async (name: string) => {
+    const dataDir = join(root, name);
+    mkdirSync(dataDir, { recursive: true });
+    await Bun.write(join(dataDir, "config.json"), JSON.stringify({ inboxLaunch: { enabled: true } }));
+    const server = await startInboxServer({ dataDir, binaryPath: null, phones: false, tailscale: noTailscale, setAsideDelayMs: 300 });
+    servers.push(server);
+    return server;
+  };
+  a = await start("a");
+  b = await start("b");
+  const offer = (await (await post(b, "/api/inbox/machines/offer", {})).json()) as Json;
+  expect((await post(a, "/api/inbox/machines/link", { link: offer.link, address: url(b, ""), back: url(a, "") })).status).toBe(201);
+  B = offer.machine.id;
+  A = (await getJson(a, "/api/inbox/sessions")).machine;
+  const online = async (server: InboxServer, id: string) => ((await getJson(server, "/api/inbox/machines")).machines as Json[]).find((m) => m.id === id)?.state === "online";
+  await waitFor("both see each other online", async () => (await online(a, B)) && (await online(b, A)), 30_000);
+});
+afterAll(async () => {
+  for (const server of servers) server.stop();
+  for (const start of agy.starts()) if (agy.alive(start.pid)) {
+    try {
+      process.kill(start.pid, "SIGKILL"); // inbox-guard: own child (the fake agy)
+    } catch {} // It ended by itself in between.
+  }
+  claude.stopAll();
+  for (const [name, value] of was) {
+    if (value === undefined) delete process.env[name];
+    else process.env[name] = value;
+  }
+  await removeOnceFree(root);
+});
+
+interface Agent { server: InboxServer; host: string; session: string; launch: string; ref: string; thread: string; name: string }
+
+/** An agent started from New message on `server`, in harbor, that answered once and is at rest. */
+async function started(server: InboxServer, name: string, host = "antigravity"): Promise<Agent> {
+  const project = server.store.ensureProject({ name: "harbor", root: join(root, "harbor") });
+  const sent = (await (await post(server, "/api/inbox/messages", { to: { launch: { agent: host, project_id: project.id } }, body: `First job, ${name}.`, thread_name: name, idempotency_key: `start-${name}` })).json()) as Json;
+  const first = async () => (await thread(server, sent.thread_id)).messages[0] as InboxMessage;
+  await waitFor(`${name}: started`, async () => !!(await first()).delivery, 30_000);
+  const { to, launch } = await first();
+  const agent = { server, host, session: to!.session, launch: launch!.id, ref: launch!.session_ref!, thread: sent.thread_id as string, name };
+  if (host === "antigravity") await say(server, { project_path: join(root, "harbor"), reply_to: agent.thread, body: "Done.", agent_session: agent.session, agent_host: host });
+  else await waitFor(`${name}: answered`, async () => (await thread(server, agent.thread)).messages.length > 1, 30_000);
+  return agent;
+}
+const PLACES = ["own", "linked"] as const;
+/** The window's requests: this agent's own computer's, or the other one's through its forward. */
+const from = (agent: Agent, place: (typeof PLACES)[number]) =>
+  place === "own" ? { server: agent.server, at: "/api/inbox" } : { server: agent.server === b ? a : b, at: `/api/inbox/m/${agent.server === b ? B : A}` };
+const inTo = async (agent: Agent, place: (typeof PLACES)[number]) => {
+  const { server, at } = from(agent, place);
+  const rows = ((await getJson(server, `${at}/sessions`)).projects as Json[]).flatMap((group) => (group.sessions as Json[]).map((s) => ({ ...s, project: group.project.name })));
+  return rows.filter((s) => s.session === agent.session);
+};
+const turnsOf = (agent: Agent, words: string) =>
+  agy.rpc("session/prompt").filter((call) => call.params.sessionId === agent.ref).map((call) => ((call.params.prompt ?? []) as { text?: string }[]).map((part) => part.text ?? "").join("")).filter((text) => text.includes(words));
+
+test("an Antigravity the Inbox started is in To by its thread's name, at rest or stopped, and a message wakes it once in the new thread, here and from a linked computer", async () => {
+  for (const place of PLACES) for (const state of ["at rest", "stopped"] as const) {
+    const agent = await started(b, `Tide tables ${place} ${state}`);
+    // It wrote last in another project's thread: it still works where it was started.
+    await say(b, { project_path: join(root, "tidepool"), body: "Seen this too.", agent_session: agent.session, agent_host: agent.host });
+    if (state === "stopped") expect((await post(b, `/api/inbox/launch/${agent.launch}/stop`, {})).status).toBe(200);
+    expect(await inTo(agent, place)).toMatchObject([{ host: "antigravity", label: agent.name, project: "harbor", busy: false, started: true }]);
+    const before = (await thread(b, agent.thread)).messages.length;
+
+    const words = `Chart the harbor, ${place} ${state}.`;
+    const { server, at } = from(agent, place);
+    const sent = await post(server, `${at}/messages`, { to: { host: agent.host, session: agent.session }, body: words, idempotency_key: words });
+    expect([place, state, sent.status]).toEqual([place, state, 200]);
+    const { thread_id, project } = (await sent.json()) as Json;
+    expect(project.name).toBe("harbor");
+    await waitFor(`${place} ${state}: its turn`, () => turnsOf(agent, words).length > 0, 90_000);
+    expect(turnsOf(agent, words)[0]).toContain(thread_id);
+    await say(b, { project_path: join(root, "harbor"), reply_to: thread_id, body: "Charted.", agent_session: agent.session, agent_host: agent.host });
+    await waitFor(`${place} ${state}: told as delivered`, async () => !!(await thread(b, thread_id)).messages[0].delivery, 20_000);
+    await Bun.sleep(1_500);
+    expect(turnsOf(agent, words).length).toBe(1);
+    expect((await thread(b, thread_id)).messages.map((m: Json) => m.body)).toEqual([words, "Charted."]);
+    expect((await thread(b, agent.thread)).messages.length).toBe(before);
+  }
+}, 400_000);
+
+test("several with Swarm on: each is woken once in the one thread with the join line, stopped or on a linked computer too", async () => {
+  const [lead, near, far] = [await started(b, "Swarm lead"), await started(b, "Swarm near"), await started(a, "Swarm far")];
+  expect((await post(b, `/api/inbox/launch/${near.launch}/stop`, {})).status).toBe(200);
+  const words = "Split the harbor between you.";
+  const sent = await post(b, "/api/inbox/messages", {
+    to: { host: lead.host, session: lead.session },
+    tags: [{ host: near.host, session: near.session }, { host: far.host, session: far.session, machine: A }],
+    body: `${words}\n\n${SWARM_BLOCK}`,
+    idempotency_key: "swarm-1",
+  });
+  expect([sent.status, sent.status === 200 ? null : await sent.text()]).toEqual([200, null]);
+  const { thread_id } = (await sent.json()) as Json;
+  for (const agent of [lead, near, far]) {
+    await waitFor(`${agent.name}: its turn`, () => turnsOf(agent, words).length > 0, 90_000);
+    expect(turnsOf(agent, words)[0]).toContain(swarmJoinLine(thread_id));
+    const joined = await fetch(url(agent.server, "/api/inbox/swarm"), { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ action: "join", thread: thread_id, as: agent.name, by: { host: agent.host, session: agent.session } }) });
+    expect([agent.name, joined.status, joined.status === 200 ? null : await joined.text()]).toEqual([agent.name, 200, null]);
+  }
+  await Bun.sleep(1_500);
+  expect([lead, near, far].map((agent) => turnsOf(agent, words).length)).toEqual([1, 1, 1]);
+  const { swarm } = await getJson(b, `/api/inbox/threads/${thread_id}/swarm`);
+  expect((swarm.members as Json[]).map((m) => [m.session, m.joined]).sort()).toEqual([lead, near, far].map((agent) => [agent.session, true]).sort());
+}, 300_000);
+
+test("a Claude Code the Inbox started that stopped polling is offered and started again by the message; the @ list stays as it was; a deleted one is neither", async () => {
+  const agent = await started(b, "Resting Claude", "claude-code");
+  expect((await post(b, `/api/inbox/launch/${agent.launch}/stop`, {})).status).toBe(200);
+  await waitFor("no longer connected", async () => (await inTo(agent, "own"))[0]?.started === true, 60_000);
+  for (const place of PLACES) expect(await inTo(agent, place)).toMatchObject([{ host: "claude-code", label: agent.name, project: "harbor", busy: false, started: true }]);
+  const other = await started(b, "Another one");
+  for (const [server, id] of [[b, other.thread], [a, (await started(a, "Over there")).thread]] as const) {
+    const rows = (await getJson(server, `/api/inbox/threads/${id}/taggable`)).sessions as Json[];
+    expect(rows.filter((row) => row.session === agent.session)).toEqual([]);
+  }
+  const sent = (await (await post(b, "/api/inbox/messages", { to: { host: agent.host, session: agent.session }, body: "Back to work.", idempotency_key: "resting-1" })).json()) as Json;
+  await waitFor("it answers in the new thread", async () => ((await thread(b, sent.thread_id)).messages as InboxMessage[]).some((m) => m.author.kind === "agent" && m.author.session === agent.session), 90_000);
+
+  expect((await post(b, `/api/inbox/launch/${other.launch}/delete`, {})).status).toBe(200);
+  expect(await inTo(other, "own")).toEqual([]);
+  expect((await post(b, "/api/inbox/messages", { to: { host: other.host, session: other.session }, body: "Still there?", idempotency_key: "deleted-1" })).status).toBe(409);
+}, 300_000);

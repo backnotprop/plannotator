@@ -43,7 +43,7 @@ function liveByHost(sessions: ComposeSessionsModel | null): Map<string, LiveHost
   const live = new Map<string, LiveHost>();
   for (const group of sessions?.projects ?? []) {
     for (const session of group.sessions) {
-      if (!live.has(session.host)) live.set(session.host, { session: session.session, project: group.project.name });
+      if (!session.started && !live.has(session.host)) live.set(session.host, { session: session.session, project: group.project.name });
     }
   }
   return live;

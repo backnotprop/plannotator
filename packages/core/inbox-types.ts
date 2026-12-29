@@ -5184,6 +5184,8 @@ export type InboxDraftStatus = "live" | "ended" | "none";
 export interface InboxComposeSession {
   /** A coordinator launched this session. New message offers it only in search. */
   coordinator_started?: true;
+  /** Not connected: the Inbox started it, and a message wakes or starts it. Additive. */
+  started?: true;
   session: string;
   host: string;
   started_at: string;
