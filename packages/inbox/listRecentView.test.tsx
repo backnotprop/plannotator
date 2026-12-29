@@ -238,11 +238,11 @@ describe.skipIf(!hasDom)('Recent activity is a view, not a filter', () => {
     // One list, newest act first; no Snoozed band under it (its row was never acted in).
     expect(rowIds()).toEqual(['t-ledger', 't-harbor']);
     expect(bands()).toEqual([]);
-    // Not a filter: no badge and no "N active", nothing written; the funnel takes the accent colour, so it never looks idle,
-    // and its name says the view is on.
+    // Not a filter: no badge and no "N active", nothing written; the bar shows the view, so the funnel stays quiet and only
+    // its name says the view is on.
     expect(badge()).toBeNull();
     expect(funnel().getAttribute('aria-label')).toBe('Filter, Recent activity on');
-    expect(funnel().hasAttribute('data-set')).toBe(true);
+    expect(funnel().hasAttribute('data-set')).toBe(false);
     expect(stored.has(LIST_FILTER_COOKIE)).toBe(false);
     // The menu again: every count as it was, the row still with none, now ticked and checked for a screen reader.
     await press(funnel());

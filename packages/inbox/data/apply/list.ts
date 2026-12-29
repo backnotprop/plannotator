@@ -30,6 +30,15 @@ export function withConfirmedRows(list: ListModel, answers: ReadonlyMap<string, 
   return changed ? { ...list, sections, snoozed, pins } : list;
 }
 
+/** The list with one row as a write just made left it, in its section and out of the snoozed. */
+export function withRow(list: ListModel, row: InboxListRow): ListModel {
+  const sections = list.sections.map((section) => {
+    const threads = withoutThread(section.threads, row.thread_id);
+    return { ...section, threads: section.id === row.section ? [...threads, row] : threads };
+  });
+  return { ...list, sections, ...(list.snoozed ? { snoozed: withoutThread(list.snoozed, row.thread_id) } : {}) };
+}
+
 export function applyListRecord(list: ListModel, event: InboxEvent): ListModel | null {
   if (event.kind !== 'message' || event.seq <= list.cursor) return null;
   const record = event.message;

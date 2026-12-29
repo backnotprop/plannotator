@@ -119,7 +119,7 @@ function bulk(): BulkWrites {
     rowWrites: { draw: () => ({ failed: () => {}, done: () => {} }) } as unknown as Parameters<typeof bulkWrites>[0]['rowWrites'],
     setShown: () => {},
     shownRef: { current: null },
-    latestRef: { current: null },
+    latestRef: { current: null }, putLatest: () => {},
     routeRef: { current: {} },
     listCovered: () => false,
     armSlide: () => {},
@@ -672,12 +672,12 @@ describe.skipIf(!hasDom)("a row's drag role and help: only where a drag can happ
     const row = menu({ canMarkRead: false });
     expect(row.getAttribute('aria-roledescription')).toBe('draggable thread');
     expect(row.getAttribute('aria-describedby')).toBe('ib-badge-words ib-thread-drag-help');
-    expect(document.getElementById('ib-thread-drag-help')!.textContent).toBe('Drag to the reply box to mention it, or to the bottom for Archive. Or open the menu with Shift F10.');
+    expect(document.getElementById('ib-thread-drag-help')!.textContent).toBe('Drag to the reply box to mention it, or to the bottom for Done. Or open the menu with Shift F10.');
   });
 
   test('the full list (Mark read, Combine): the help names Mark read and Combine', () => {
     draw();
-    expect(document.getElementById('ib-thread-drag-help')!.textContent).toBe('Drag to the reply box to mention it, to the bottom for Mark read or Archive, or hold over another thread to combine. Or open the menu with Shift F10.');
+    expect(document.getElementById('ib-thread-drag-help')!.textContent).toBe('Drag to the reply box to mention it, to the bottom for Mark read or Done, or hold over another thread to combine. Or open the menu with Shift F10.');
   });
 
   test('no row actions: no role words, no help, the badge words kept, and no id pointing at nothing', () => {

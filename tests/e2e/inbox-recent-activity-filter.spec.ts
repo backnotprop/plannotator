@@ -389,12 +389,12 @@ test("the funnel's menu offers Recent activity right under Not seen, with its ow
   await expect(recentPick(page).locator('.ib-pmi-n')).toHaveCount(0);
   await expect(recentPick(page).locator('.ib-pc-tick svg')).toHaveCount(0);
   expect(await recentPick(page).getAttribute('aria-checked')).toBe('false');
-  // It sits right under Not seen, then its sibling Last sent, before Updated (Filter by typing's row is alone above them).
+  // It sits right under Not seen, then the other views, before Updated (Filter by typing's row is alone above them).
   const items = page.locator('[data-list-filter-menu] [role="menuitemcheckbox"], [data-list-filter-menu] [role="menuitem"]');
   const words = await items.evaluateAll((all) => all.map((item) => item.querySelector('.ib-pmi-l')?.textContent ?? ''));
-  expect(words.slice(0, 6)).toEqual([TITLE_FILTER_LABEL, 'Not seen', 'Recent activity', 'Last sent', 'Today', 'Last 3 days']);
+  expect(words.slice(0, 8)).toEqual([TITLE_FILTER_LABEL, 'Not seen', 'Recent activity', 'Done', 'Last sent', 'Priority', 'Today', 'Last 3 days']);
   // Its mark is its own, not the clock the Updated rows under it draw.
-  const marks = await items.evaluateAll((all) => [all[2], all[4]].map((item) => item?.querySelector('svg')?.innerHTML ?? ''));
+  const marks = await items.evaluateAll((all) => [all[2], all[6]].map((item) => item?.querySelector('svg')?.innerHTML ?? ''));
   expect(marks[0]).not.toBe('');
   expect(marks[0]).not.toBe(marks[1]);
   await shot(page, '01-menu-open.png');

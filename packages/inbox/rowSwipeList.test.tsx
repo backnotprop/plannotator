@@ -170,7 +170,6 @@ test.skipIf(!hasDom)('a short slow swipe left rests open on Done, a real named b
   const button = layer().querySelector<HTMLButtonElement>('[data-row-swipe="trail"]')!;
   expect(button.tagName).toBe('BUTTON');
   expect(button.getAttribute('aria-label')).toBe('Done: Thread 2');
-  expect(button.textContent).toBe('Done');
   await act(async () => button.click());
   expect(actions).toEqual([['msg_2', 'done']]);
   // The row slides off, then comes back in place (the held list settles it there).

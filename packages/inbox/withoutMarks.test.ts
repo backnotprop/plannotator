@@ -19,7 +19,7 @@ const model = (rows: InboxListRow[], ranking?: InboxRankedThread[]) =>
 function view(read: ListModel) {
   const now = entriesOf(read.ranking);
   const key = priorityKeys(now);
-  const infos = priorityInfos(prioritySections(read.sections, now, now), key, (id) => now.get(id)!, (r) => r.thread_id, { thread: () => null, agent: () => null });
+  const infos = priorityInfos(prioritySections(read.sections, now, now), key, (id) => now.get(id)!, (r) => r.thread_id, { thread: () => null, agent: () => null }, (id) => now.has(id));
   return [...infos].map(([id, info]) => [info.place, id, info.lead]);
 }
 

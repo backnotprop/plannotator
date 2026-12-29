@@ -296,21 +296,21 @@ test.skipIf(!hasDom)('the stylesheet: each token hides what it names, and a phon
     expect(at('', '[data-ended-done]').display).not.toBe('none');
     expect(at('', '.ib-ended-more').position).not.toBe('absolute');
     expect(at('', '.ib-ended-dots').display).toBe('none');
-    expect(at('archive', '[data-ended-done]').display).toBe('none');
-    expect(at('archive', '[data-ended-send]').display).not.toBe('none');
-    expect(at('archive', '[data-foot-ended]').display).not.toBe('none');
+    expect(at('done', '[data-ended-done]').display).toBe('none');
+    expect(at('done', '[data-ended-send]').display).not.toBe('none');
+    expect(at('done', '[data-foot-ended]').display).not.toBe('none');
     // At rest the foot's controls are words: no fill and no edge ("Uniform A").
     for (const sel of ['[data-ended-send]', '[data-ended-done]']) {
       expect([at('', sel).backgroundColor, at('', sel).borderTopColor], sel).toEqual(['transparent', 'transparent']);
     }
-    expect(at('archive tight', '.ib-ended-more').position).not.toBe('absolute');
-    expect(at('archive tight send', '.ib-ended-more').position).toBe('absolute');
+    expect(at('done tight', '.ib-ended-more').position).not.toBe('absolute');
+    expect(at('done tight send', '.ib-ended-more').position).toBe('absolute');
     // "Send to…": the "…" is a box of its own (not `content: "…" / ""`, which Safari before 17.4 drops).
-    expect(at('archive tight send', '.ib-ended-dots').display).not.toBe('none');
-    expect(at('archive tight send nosend', '[data-foot-ended]').display).toBe('none');
+    expect(at('done tight send', '.ib-ended-dots').display).not.toBe('none');
+    expect(at('done tight send nosend', '[data-foot-ended]').display).toBe('none');
     // Done was all the pair held: with Done in the ⋯ sheet the pair leaves too, so no gap is drawn twice.
     expect(at('solo ', '[data-foot-ended]').display).not.toBe('none');
-    expect(at('solo archive', '[data-foot-ended]').display).toBe('none');
+    expect(at('solo done', '[data-foot-ended]').display).toBe('none');
     // No phone rule gives the pair a row of its own (`flex: 1 0 100%`, the rule this replaced). The phone rules are
     // read from the stylesheet itself: happy-dom applies no media query by width.
     type Rule = { selectorText?: string; style?: CSSStyleDeclaration; media?: MediaList; cssRules?: CSSRuleList };

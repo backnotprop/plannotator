@@ -40,6 +40,7 @@ export interface BulkHost {
   setShown: Dispatch<SetStateAction<InboxListSection[] | null>>;
   shownRef: { readonly current: InboxListSection[] | null };
   latestRef: { readonly current: ListModel | null };
+  putLatest: (list: ListModel) => void;
   routeRef: { readonly current: { thread?: string | null } };
   listCovered: () => boolean;
   armSlide: () => void;
@@ -277,7 +278,7 @@ export function bulkWrites(host: BulkHost) {
     const refused = outcomes.filter((o) => !o.ok && drawings.has(o.row.thread_id)).map((o) => o.row.thread_id);
     for (const id of refused) drawings.get(id)!.failed();
     if (refused.length > 0) doneShown.back(before, refused);
-    if (done) host.leave.closeOpen(ids(outcomes));
+    if (done) doneShown.close(outcomes.flatMap((o) => (o.ok ? [o.row] : [])), at);
     const landed = outcomes.filter((o) => !o.ok || o.held === null).map((o) => o.row.thread_id);
     void afterWrite([...drawings.keys()]).then(() => doneShown.settle(landed)).finally(() => drawings.forEach((drawing) => drawing.done()));
     const made = outcomes.flatMap((o) => (o.ok ? [o.row] : []));

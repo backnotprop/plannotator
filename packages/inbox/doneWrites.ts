@@ -11,6 +11,7 @@ import { newUuid } from '@plannotator/ui/utils/uuid';
 import { InboxApiError, type ListModel } from './api';
 import type { ArchiveLeave } from './archiveLeave';
 import type { ToastShown, InboxToastModel } from './components/Toast';
+import { withRow } from './data/apply/list';
 import { postDone, undoDone } from './data/doneApi';
 import type { RowWrites } from './data/actions/rows';
 import { titleOf } from './components/rowParts';
@@ -25,6 +26,8 @@ export interface DoneHost {
   rowOf: (threadId: string) => InboxListRow | undefined;
   shownRef: { readonly current: InboxListSection[] | null };
   latestRef: { readonly current: ListModel | null };
+  /** Takes a list as a read does. */
+  putLatest: (list: ListModel) => void;
   setShown: Dispatch<SetStateAction<InboxListSection[] | null>>;
   armSlide: () => void;
   rowWrites: RowWrites;
@@ -53,13 +56,19 @@ export function setAsideWords(rows: readonly InboxListRow[]): string | null {
 }
 
 /** The rows drawn moved now; the list as it was, for Undo and a refused write. `settle`: as the latest read has them. */
-export function doneRows(host: Pick<DoneHost, 'shownRef' | 'latestRef' | 'setShown' | 'armSlide' | 'leave'>) {
+export function doneRows(host: Pick<DoneHost, 'shownRef' | 'latestRef' | 'putLatest' | 'setShown' | 'armSlide' | 'leave'>) {
   return {
     move: (rows: readonly InboxListRow[], done: boolean, at: string): InboxListSection[] | null => {
       const before = host.shownRef.current;
       host.armSlide();
       host.setShown((current) => (current ? rows.reduce((sections, row) => settleRow(sections, done ? inboxRowMovedToDone(row, at) : inboxRowOutOfDone(row)), current) : current));
       return before;
+    },
+    /** Done, its thread closing: the list settles by the row as moved (App's settleList), not by the read from before it. */
+    close: (rows: readonly InboxListRow[], at: string) => {
+      const latest = host.latestRef.current;
+      if (latest) host.putLatest(rows.reduce((list, row) => withRow(list, inboxRowMovedToDone(row, at)), latest));
+      host.leave.closeOpen(rows.map((row) => row.thread_id));
     },
     settle: (threadIds: readonly string[]) => {
       const latest = host.latestRef.current;
@@ -105,7 +114,7 @@ export function doneWrites(host: DoneHost): { moveDone: MoveDone } {
       rows.settle([threadId]);
       return showToast({ icon: 'warn', lead: ASKED_SINCE, name: row ? titleOf(row) : undefined }) ?? false;
     }
-    if (done) leave.closeOpen([threadId]);
+    if (done) row ? rows.close([row], at) : leave.closeOpen([threadId]);
     void afterWrite([threadId]).then(() => held === null && rows.settle([threadId])).finally(() => drawing?.done());
     const closed = done && row ? setAsideWords([row]) : null;
     showToast({

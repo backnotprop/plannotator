@@ -1073,13 +1073,12 @@ export function inboxStillOpenLine(questions: readonly InboxQuestionRecord[]): s
 }
 
 /**
- * The still-open line's last sentences (the first approved by the owner, 2026-11-29): "Don't re-ask" means the same question
+ * The still-open line's last sentence (words approved by the owner, 2026-11-29):"Don't re-ask" means the same question
  * again, not a changed one. An agent that read only "Don't re-ask them" sent its revised designs with no question and
  * left the old picture cards open above them, pointing at the old pictures. A changed question replaces the old one.
- * The second: with the first alone, agents left questions their work had settled open (8 of 10 in trials, none of 10 with it).
  */
 export function inboxStillOpenRevise(open: number): string {
-  return `If your work changed ${open === 1 ? "it" : "one"} (new pictures, choices or words), ask the new version and put the old one's id in supersedes, so its card closes. If your work settled ${open === 1 ? "it" : "one"}, or it no longer matters, take it back: put its id in supersedes on your next message here.`;
+  return `If your work changed ${open === 1 ? "it" : "one"} (new pictures, choices or words), ask the new version and put the old one's id in supersedes, so its card closes.`;
 }
 
 /**
@@ -1100,11 +1099,11 @@ export function inboxOtherStillOpenLine(questions: readonly InboxQuestionRecord[
 
 /**
  * Matches `inboxStillOpenLine`'s and `inboxOtherStillOpenLine`'s line (one line of a reply body), with or without its
- * last sentences (`inboxStillOpenRevise`): replies stored before they came have none, or the first alone. The phone keeps a copy
+ * last sentence (`inboxStillOpenRevise`): replies stored before it came have none. The phone keeps a copy
  * (the iOS app's InboxCore, ReplyQuoteExcerpt.swift `stillOpen`).
  */
 export const INBOX_STILL_OPEN_LINE =
-  /^(?:(?:No questions? answered yet|No new answers in this reply); .* still open\. Don't re-ask (?:it|them); the person will answer in the Inbox\.|You have \d+ other questions? open in this thread\. (?:It stays|They stay) open; the person will answer (?:it|them) in the Inbox\. Don't re-ask (?:it|them)\.)(?: If your work changed (?:it|one) \(new pictures, choices or words\), ask the new version and put the old one's id in supersedes, so its card closes\.(?: If your work settled (?:it|one), or it no longer matters, take it back: put its id in supersedes on your next message here\.)?)?$/;
+  /^(?:(?:No questions? answered yet|No new answers in this reply); .* still open\. Don't re-ask (?:it|them); the person will answer in the Inbox\.|You have \d+ other questions? open in this thread\. (?:It stays|They stay) open; the person will answer (?:it|them) in the Inbox\. Don't re-ask (?:it|them)\.)(?: If your work changed (?:it|one) \(new pictures, choices or words\), ask the new version and put the old one's id in supersedes, so its card closes\.)?$/;
 
 const questionsWord = (n: number): string => `${n} question${n === 1 ? "" : "s"}`;
 

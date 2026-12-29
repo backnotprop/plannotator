@@ -1,9 +1,9 @@
 /**
  * The views' row (listViewSwitch.ts; approval "inbox-list-filters-always", 2026-12-18): quiet words directly above the
- * list, in line with the rows' left edge. New (the plain list, lit while no view is on), a hairline, then Priority
- * (only while something is in it, or it is on), Recent, Not seen and Done, and Last sent at the end only while it is on (picked from the funnel's menu). No number is drawn:
+ * list, in line with the rows' left edge. Priority, Recent, Not seen and Done, Last sent only while it is on (picked from
+ * the funnel's menu), then All (every thread, lit while no view is on). No number is drawn:
  * a view's tooltip (Tip) says what it keeps and how many, and its name keeps the exact count for a screen reader. The
- * one on has full ink and its bold; pressing it again refreshes the list, and New gives back the plain one. Names keep room for their
+ * one on has full ink and its bold; pressing it again refreshes the list, and All gives back every thread. Names keep room for their
  * bold, so nothing moves on a pick. Hidden by the menu's "Filter row" and while picking rows. `data-view-switch` is on
  * it only while a view is on. At the far right, drawn only under the pointer or the keyboard's focus: the list's own
  * refresh (the title's `onRefresh`), its turn the title's.
@@ -32,7 +32,7 @@ const TIPS: Record<ListViewKey, string> = {
   recent: `you acted in, last ${RECENT_ACTIVITY_HOURS} hours`,
   notSeen: 'with news you haven’t opened',
   priority: 'that wait on you, what agents ranked first',
-  done: 'with every pull request merged or closed',
+  done: 'you moved here, or with every pull request merged or closed',
   sent: 'you sent in, by your last message',
 };
 /** A view's tooltip: what it keeps, led by how many where the row once drew a number. */
