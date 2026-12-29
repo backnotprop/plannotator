@@ -782,7 +782,7 @@ export function ComposeDialog(props: ComposeDialogProps) {
         ...(draft ? { draft_id: draft.id } : {}),
         ...(boardChip && boardRequest ? { board_request: true as const } : {}), ...shipped.send,
         // Swarm: the other agents picked ride `tags` (never through the tour's or another machine's forward).
-        ...(transport ? {} : swarm.send),
+        ...(transport ? {} : swarm.send()),
       };
       // Another machine's project (remote launch) or running agent: through the forward, so that machine's Inbox takes it.
       if (!transport && (await composeSendLater(input, machine))) return void (draft && void inboxApi.deleteDraft(draft.id).catch(() => {}), props.onClose()); // Send later: it starts at its time.
@@ -1633,7 +1633,7 @@ export function ComposeDialog(props: ComposeDialogProps) {
           hint={box ? 'Named from what it reviews until you type here.' : undefined}
           error={nameError}
           action={
-            nameError === THREAD_NAME_TAKEN && nameHolder
+            nameError === THREAD_NAME_TAKEN && nameHolder && !swarm.several // It goes to that thread's agent alone.
               ? { label: 'Send to that thread', name: `Send this message to the thread “${nameHolder.name}”, to ${nameHolder.agent}`, onPress: () => void sendToHolder(), disabled: busy !== null || voice.busy, picture: <ThreadPill name={nameHolder.name} author={nameHolder.author} agent={nameHolder.agent} state={nameHolder.state} /> }
               : null
           }

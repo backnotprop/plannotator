@@ -46,7 +46,8 @@ import { INBOX_AGENT_READER, INBOX_AGENT_READER_HEADER } from "@plannotator/shar
 import { inboxSettingsSources } from "./inbox-settings-sources";
 import { inboxHabitParagraph, inboxHabits } from "@plannotator/shared/inbox/habit";
 import { isInboxCloudHost } from "@plannotator/core/inbox-cloud";
-import { inboxCardStartTitle } from "@plannotator/core/inbox-types";
+import { inboxCardStartTitle, inboxCanRemove,
+} from "@plannotator/core/inbox-types";
 import type { InboxQuestionRecord, InboxStepsPresence } from "@plannotator/core/inbox-types";
 import { decisionQueueItem, INBOX_ASSISTANT_WAITING_HOST, INBOX_INTO_TURN_MARK, INBOX_LINKED_MARKS, INBOX_PROMPT_HOSTS, inboxMachineTags, inboxRowsBy, inboxSectionWaitsOnPerson, inboxTagColoursOf, isInboxCombineRun, type InboxRowsBy, isAgentAuthor, isPersonAuthor } from "@plannotator/core/inbox-types";
 import { inboxDiffOptionsOf, inboxDiffOptionsSaved, parseInboxDiffOptionsChange } from "./inbox-diff-options";
@@ -13053,26 +13054,37 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
         if (req.method !== "POST") return json({ error: "Use POST." }, 405);
         const body = await readBody(req);
         if (checkServerSession(body, serverSession) === "mismatch") return json(serverSessionMismatchBody(INBOX_SERVER_SESSION_MISMATCH_ERROR), 409);
-        const asked = typeof body.session === "string" ? body.session.trim() : "";
-        if (!asked) throw new InboxError("validation_error", "session: the agent session to remove.", { field: "session" });
+        const session = typeof body.session === "string" ? body.session.trim() : "";
+        if (!session) throw new InboxError("validation_error", "session: the agent session to remove.", { field: "session" });
         const threadId = removeAgentMatch[1]!;
-        // A new agent a message here starts: not started yet, its start is called off; started since, it is the session it became.
-        const starts = store.threadMessages(threadId).find((m) => m.started_with && m.launch && (m.to?.session === asked || `launch:${m.launch.id}` === asked));
-        if (starts && !starts.delivery && !removeAgentMatch[2]) {
-          const end = (() => {
-            try {
-              return launch.callOff(starts.id);
-            } catch (error) {
-              if (error instanceof InboxError && error.code === "agent_has_it") return null;
-              throw error;
-            }
-          })();
-          if (end) {
-            await end();
-            return json({ thread_id: threadId, called_off: true });
+        // An agent this thread starts, not started yet: its start is called off, so it is stopped. One that began before
+        // the press, or that a call-off can't stop, stays listed: never taken off the list while it runs with the words.
+        const starts = removeAgentMatch[2] ? undefined : store.threadMessages(threadId).find((m) => m.launch && (m.id === threadId || m.started_with) && (`launch:${m.launch.id}` === session || (m.to?.session === session && !m.delivery)));
+        if (starts?.launch) {
+          const calledOff = () => json({ thread_id: threadId, called_off: true });
+          const its = starts.to?.session ?? session;
+          if (!starts.delivery && store.removedFrom(threadId).has(its)) return calledOff();
+          if (!inboxCanRemove(store.threadMessages(threadId), its)) throw new InboxError("last_agent", "It is the last agent in this thread, so it stays.", { field: "session" });
+          const { rex, error } = starts.launch;
+          let end: (() => Promise<void>) | null = null;
+          try {
+            // One in Rex keeps its tab whatever is called off here.
+            if (!starts.delivery && (!rex || rex.unavailable || rex.refused || error)) end = launch.callOff(starts.id);
+          } catch (cause) {
+            if (!(cause instanceof InboxError && cause.code === "agent_has_it")) throw cause;
           }
+          if (end) {
+            try {
+              store.removeFromThread(threadId, its, lineByOf(req, body));
+            } catch (cause) {
+              if (!(cause instanceof InboxError && cause.code === "not_in_thread")) throw cause;
+            }
+            await end();
+            return calledOff();
+          }
+          // Shown as starting when it was pressed (its start's own id). By its session's name it is a running agent's Remove.
+          if (session.startsWith("launch:") && !error) throw new InboxError("agent_has_it", "The agent already has this message.");
         }
-        const session = starts?.to?.session ?? asked;
         if (removeAgentMatch[2]) return json({ thread_id: threadId, removed: store.undoRemoveFromThread(threadId, session).removed ?? [] });
         // An agent's command (its `by`) is kept on the removal, so the thread says who removed it.
         const by = lineByOf(req, body);

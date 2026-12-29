@@ -10,6 +10,7 @@ import { PhoneToSheet } from '../compose/PhoneToSheet';
 import { agentsPickable, nthStartKey, toStartKey, type ToMachine } from '../compose/toMachines';
 import type { StartToSend } from '../thread/newAgents';
 import type { StartThreadInput } from '../api';
+import { needSwarmStarts } from './swarmApi';
 import { SwarmBadge } from './SwarmBadge';
 import { SWARM_TO_MARKS_DESK, SwarmToButton } from './SwarmToButton';
 import { carriesSwarm, swarmWordsFor } from './swarmSkillWords';
@@ -218,7 +219,7 @@ export function useSwarmPicks(input: {
   }, [open, highlight]);
   const tip = useSwarmTip(anchor && highlight > 0 && (!input.phone || open), on);
   const asIs = (pill: ReactNode) => pill;
-  if (!anchor) return { row: null, phoneTo: asIs, deskTo: asIs, picker: null, send: {}, picks, on: false };
+  if (!anchor) return { row: null, phoneTo: asIs, deskTo: asIs, picker: null, send: () => ({}), picks, several: false, on: false };
 
   // Add an agent stays beside To however many are in it (the owner, 2026-12-08: "I just always want the ability to add
   // agents. Especially when I start swarming, the plus button goes away"): it was drawn only while To had one agent.
@@ -395,9 +396,12 @@ export function useSwarmPicks(input: {
     open && <ToPicker groups={[]} selected={firstSession} checked={checked} home={input.home} phone={false} onPick={toggle} onAddStart={toggleNew} onClose={closeStack} machines={machines} opensOn={opensOn} />
   );
   /** What Send adds to the new thread. */
-  const send: Pick<StartThreadInput, 'tags' | 'starts'> = {
-    ...(picks.length > 0 ? { tags: swarmPickTags(picks, input.machines, input.threadMachine, input.selfId) } : {}),
-    ...(news.length > 0 ? { starts: swarmNewStarts(news, input.machines.find((m) => m.machine === input.threadMachine)) } : {}),
+  const send = (): Pick<StartThreadInput, 'tags' | 'starts'> => {
+    if (news.length > 0) needSwarmStarts(input.threadMachine);
+    return {
+      ...(picks.length > 0 ? { tags: swarmPickTags(picks, input.machines, input.threadMachine, input.selfId) } : {}),
+      ...(news.length > 0 ? { starts: swarmNewStarts(news, input.machines.find((m) => m.machine === input.threadMachine)) } : {}),
+    };
   };
-  return { row, phoneTo, deskTo, picker, send, picks, on };
+  return { row, phoneTo, deskTo, picker, send, picks, several, on };
 }
