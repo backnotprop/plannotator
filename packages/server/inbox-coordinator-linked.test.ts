@@ -1190,6 +1190,13 @@ describe("a coordinator's agents on a linked computer", () => {
         await waitFor("told of it", async () => JSON.stringify((await command(here, { verb: "inbox", kind: "handed" })).json).includes(thread));
         expect((await command(here, { verb: "tell", thread, text: "Start with the header." })).status).toBe(200);
         expect(((await getJson(from, `/api/inbox/threads/${thread}`)).thread.messages as Json[]).at(-1)!.body).toContain("Start with the header.");
+        // --to says the names that thread's own window shows: the one the person removed keeps its number.
+        const [gone, stays] = [`${session}-gone`, `${session}-stays`];
+        for (const other of [gone, stays]) await mcp(from, { body: "Here too.", reply_to: thread, project_path: from.project.root, agent_session: other, agent_host: "claude-code" });
+        const { serverSession } = await getJson(from, "/api/inbox/health");
+        expect((await post(from, `/api/inbox/threads/${thread}/remove-agent`, { serverSession, session: gone }, true)).status).toBe(200);
+        expect((await command(here, { verb: "tell", thread, to: "Claude Code 2", text: "Lost words." })).code).toBe("agent_not_in_thread");
+        expect((await command(here, { verb: "tell", thread, to: "Claude Code 3", text: "Check the totals." })).json.to).toEqual({ name: "Claude Code 3", session: stays });
         // Run again (a retry): the same thread, never a second.
         expect((await joins(from, session, here.coordinator, line, "--json")).json!.thread).toBe(thread);
         // Another coordinator, wherever it is, is told whose it is.

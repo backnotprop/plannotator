@@ -683,6 +683,13 @@ export interface InboxAskReasonField {
   ask_possible?: boolean;
 }
 
+/** An agent's name in its thread (`InboxMessage.agent_names`). `was`: names it had there, which stay its own. */
+export interface InboxAgentName {
+  session: string;
+  name: string;
+  was?: string[];
+}
+
 /** How the person sees an agent: the name it gave, else its host's name, else "An agent". */
 export function inboxAgentName(author: { kind: string; host?: string | null; name?: string | null } | null | undefined): string {
   if (!author || author.kind !== "agent") return "An agent";
@@ -800,6 +807,12 @@ export interface InboxMessage {
   look_seen?: InboxLookSeen | null;
   /** What `inbox approvals` added about this message, under a question's key or "" (core inbox-approvals.ts). Additive. */
   approvals?: Record<string, InboxApprovalLinks> | null;
+  /**
+   * On a root: the one name each agent of the thread has there, given once and never to another (shared/inbox/
+   * agent-names.ts). Kept from the thread's second agent on; the window's read also has it worked out for an older
+   * thread. Absent for a thread with one agent. Additive.
+   */
+  agent_names?: InboxAgentName[] | null;
   /** On a root: each finished move of one of the thread's agents to boat or back (`InboxAgentMove`). Additive. */
   moves?: InboxAgentMove[] | null;
   /** The sender's idempotency key, when one was given. */
@@ -1275,8 +1288,8 @@ export interface InboxMessage {
   started_with?: { reply: string; label: string; id?: string; own?: true; no_swarm?: "too_few_agents" | "failed" };
   /** On the wire only: how a `started_with` agent's start stands. */
   start_run?: InboxRun | null;
-  /** In the window only: the agents this reply started, off their `started_with` messages. `has`: it has the words. */
-  started?: { label: string; host: string | null; session: string; has?: true }[];
+  /** In the window only: the agents this reply started, off their `started_with` messages. `has`: it has the words. `kept`: its thread's computer keeps its name (`agent_names`). */
+  started?: { label: string; host: string | null; session: string; has?: true; kept?: true }[];
   /** A routine's run divider or skip line (inbox-scheduled-types.ts). A divider also carries its run's `launch`. */
   scheduled_run?: InboxScheduledRun;
   /** An agent's `routine` change, posted as that agent in the thread it called from. */

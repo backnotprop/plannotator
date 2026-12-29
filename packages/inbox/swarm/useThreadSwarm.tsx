@@ -12,6 +12,7 @@ import type { MachineView, TaggableModel } from '../api';
 import { RECIPIENTS_MAX, toggleRecipient, type RecipientPerson } from '../replyRecipients';
 import { SwarmSelectAll } from './SwarmSelectAll';
 import { swarmReplyPicks } from './swarmReplyPicks';
+import type { ThreadNames } from '../thread/useThreadSessions';
 import { MakeSwarmFoot } from './MakeSwarm';
 
 export { useSwarmAddLink } from './MakeSwarm';
@@ -50,6 +51,9 @@ function useGhostCovers(active: boolean): boolean {
  */
 export function useThreadSwarm(input: {
   thread: { thread_id: string; swarm?: InboxThreadSwarm; project?: SwarmStarts['project'] };
+  /** The thread's name for each of its agents, and every name one has or had there. */
+  names?: ThreadNames;
+  had?: ReadonlySet<string>;
   /** The thread's linked computer; null: this one. */
   machine?: MachineView | null;
   /** The thread's title, as its bar shows it. */
@@ -83,8 +87,8 @@ export function useThreadSwarm(input: {
   showRef.current = show;
   const openGhost = useCallback(() => showRef.current(), []);
   useLayoutEffect(() => {
-    shareThreadSwarm(threadId, swarm ? { swarm, openGhost, phone: input.phone } : null);
-  }, [threadId, swarm, openGhost, input.phone]);
+    shareThreadSwarm(threadId, swarm ? { swarm, names: input.names, openGhost, phone: input.phone } : null);
+  }, [threadId, swarm, input.names, openGhost, input.phone]);
   useLayoutEffect(() => () => shareThreadSwarm(threadId, null), [threadId]);
   // Not a swarm: with Swarm on, the "N sessions" list's foot offers Make this a swarm (MakeSwarm.tsx).
   const make = switchOn && !input.thread.swarm ? <MakeSwarmFoot threadId={threadId} changed={input.changed} /> : null;
@@ -95,7 +99,7 @@ export function useThreadSwarm(input: {
     open: shown,
     beside: shown && !input.phone && !covers,
     button: <GhostButton unread={swarm.ghost_unread ?? 0} open={shown} onToggle={() => (shown ? close() : show())} />,
-    row: <SwarmSummary threadId={threadId} swarm={swarm} phone={input.phone} host={{ onToast: input.onToast, changed: input.changed }} starts={input.thread.project && (!input.machine || (input.machine.marks ?? []).includes('swarm-starts')) ? { project: input.thread.project, machine: input.machine ?? null } : undefined} onGhost={show} />,
+    row: <SwarmSummary threadId={threadId} names={input.names} had={input.had} swarm={swarm} phone={input.phone} host={{ onToast: input.onToast, changed: input.changed }} starts={input.thread.project && (!input.machine || (input.machine.marks ?? []).includes('swarm-starts')) ? { project: input.thread.project, machine: input.machine ?? null } : undefined} onGhost={show} />,
     pane: shown ? <GhostPane threadId={threadId} title={input.title} swarm={swarm} phone={input.phone} full={input.phone || covers} onClose={close} /> : null,
   };
 }

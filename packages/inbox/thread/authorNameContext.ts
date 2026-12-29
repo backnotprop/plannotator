@@ -6,7 +6,7 @@
 import { createContext, useContext, useSyncExternalStore } from 'react';
 import type { InboxMessageWire } from '@plannotator/core/inbox-types';
 
-type NameOf = (message: InboxMessageWire) => string | null;
+export type NameOf = (message: InboxMessageWire) => string | null;
 const NONE: NameOf = () => null;
 
 const AuthorNamesContext = createContext<NameOf>(NONE);
@@ -15,6 +15,9 @@ export const AuthorNamesContextProvider = AuthorNamesContext.Provider;
 export function useSharedAuthorName(): NameOf {
   return useContext(AuthorNamesContext);
 }
+
+/** A session's name as the thread gives it, asked for as a message's author. */
+export const nameOfSession = (nameOf: NameOf, host: string | null, session: string): string | null => nameOf({ author: { kind: 'agent', host, session, name: null } } as InboxMessageWire);
 
 /**
  * The names an open thread pane gives its messages, by thread, for what draws a message of that thread outside the

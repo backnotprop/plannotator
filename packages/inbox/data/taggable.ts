@@ -7,6 +7,8 @@ export interface TaggableSession {
   name: string | null;
   /** A live session's label (issue #2450). Absent when it has none and from an older Inbox. */
   label?: string;
+  /** The name the thread keeps for it (thread/threadNames.ts). Absent outside the thread, in one with one agent and from an older Inbox. */
+  agent_name?: string;
   project: { id: string | null; name: string; root: string | null } | null;
   started_at: string | null;
   last_at: string;

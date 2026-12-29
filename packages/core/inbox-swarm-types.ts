@@ -84,6 +84,8 @@ export interface InboxSwarmMemberWire {
   session: string;
   host: string | null;
   name: string;
+  /** Names it had in this thread: a plan line that says one is still its. */
+  was?: string[];
   /** The linked computer it runs on; null: a linked computer whose name is not known; absent: the thread's computer. */
   machine_name?: string | null;
   for?: string | null;

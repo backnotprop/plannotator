@@ -11,6 +11,7 @@ import { GhostGlyph } from './GhostGlyph';
 import { useSharedThreadSwarm } from './swarmThreadShare';
 import { SWARM_PLAN_FOLD_AFTER, SWARM_PLAN_FOLD_SHOWN, swarmPlanCountWords, swarmPlanRows, swarmPlanStatusWords, type SwarmPlanRow } from './swarmPlanModel';
 import { swarmMemberComputer } from './swarmModel';
+import type { ThreadNames } from '../thread/useThreadSessions';
 import { PlanCardFrame } from '@plannotator/ui/components/plan-card/PlanCardFrame';
 
 /**
@@ -22,7 +23,7 @@ export function SwarmPlanSlot({ message, fallback }: { message: InboxMessageWire
   const plan = shared?.swarm.plan ?? null;
   if (!shared || !plan || plan.message_id !== message.id) return <>{fallback}</>;
   const writer = message.author.kind === 'agent' ? (message.author.name ?? null) : null;
-  return <SwarmPlanCard threadId={message.thread_id} plan={plan} swarm={shared.swarm} writer={writer} onGhost={shared.openGhost} />;
+  return <SwarmPlanCard threadId={message.thread_id} plan={plan} swarm={shared.swarm} names={shared.names} writer={writer} onGhost={shared.openGhost} />;
 }
 
 /**
@@ -35,10 +36,10 @@ export function SwarmPlanSlot({ message, fallback }: { message: InboxMessageWire
  * (Change plan comes later). It follows every read of the thread (an agent joining, a line changed, another agent's
  * part added) in place: one card, never a second.
  */
-export function SwarmPlanCard({ threadId, plan, swarm, writer, onGhost }: { threadId: string; plan: InboxSwarmPlan; swarm: InboxThreadSwarm; writer: string | null; onGhost?: () => void }) {
+export function SwarmPlanCard({ threadId, plan, swarm, names, writer, onGhost }: { threadId: string; plan: InboxSwarmPlan; swarm: InboxThreadSwarm; names?: ThreadNames; writer: string | null; onGhost?: () => void }) {
   const agents = inboxAgentsFlat(useInboxAgents());
   const [all, setAll] = useState(false);
-  const rows = swarmPlanRows(plan, swarm.members);
+  const rows = swarmPlanRows(plan, swarm.members, names);
   const folds = rows.length > SWARM_PLAN_FOLD_AFTER;
   const shown = folds && !all ? rows.slice(0, SWARM_PLAN_FOLD_SHOWN) : rows;
   const threadMachine = machineOf(threadId);
@@ -85,7 +86,7 @@ export function SwarmPlanCard({ threadId, plan, swarm, writer, onGhost }: { thre
                   <span className="ib-sp-mk" data-waiting={row.joined ? undefined : ''}>
                     <HostMark host={row.host} agent={row.member?.session ?? null} />
                   </span>
-                  <bdi className="ib-sp-nm">{row.part.who}</bdi>
+                  <bdi className="ib-sp-nm">{row.name}</bdi>
                   {where && <span className="ib-sp-wh">{where}</span>}
                   {!row.joined && (
                     <span className="ib-sp-state" data-swarm-plan-joining="">
@@ -95,7 +96,7 @@ export function SwarmPlanCard({ threadId, plan, swarm, writer, onGhost }: { thre
                 </span>
                 {writer && row.part.by !== writer && (
                   <span className="ib-sp-by" data-swarm-plan-by="">
-                    Added by <bdi>{row.part.by}</bdi>
+                    Added by <bdi>{row.by}</bdi>
                   </span>
                 )}
               </li>

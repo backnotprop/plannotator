@@ -343,3 +343,15 @@ test.skipIf(!hasDom)("a new agent for a swarm on a linked computer whose Plannot
   expect(said).toBe('Update Plannotator on Mac mini to start new agents there. Nothing was sent.');
   expect(posts).toEqual([]);
 });
+
+test.skipIf(!hasDom)("agents started one after another are told apart in the panel, and the next one's name is free", async () => {
+  adoptSwarmOn(true);
+  const waiting = (session: string, name: string) => ({ session, host: 'claude-code', name, joined: false, state: null, doing: null });
+  await render({ ...SWARM, members: [...SWARM.members, waiting('ses_two', 'Claude Code 2'), waiting('ses_three', 'Claude Code 3')] });
+  await press(q('[data-swarm-toggle]'));
+  expect([...document.querySelectorAll('[data-swarm-member] .ib-swarm-nm bdi')].map((el) => el.textContent)).toEqual(['Claude Code', 'Codex', 'Claude Code 2', 'Claude Code 3']);
+  expect(q('[data-swarm-remove="ses_three"]')?.getAttribute('aria-label')).toBe('Remove Claude Code 3 from this thread');
+  await press(q('[data-swarm-add]'));
+  await pick([...document.querySelectorAll('.ib-swarm-addlist [data-tag-start]')].find((el) => el.textContent === 'Claude Code')!);
+  expect(posts.find((p) => p.path.includes('/swarm/add'))?.body.label).toBe('New Claude Code 4');
+});
