@@ -23,3 +23,8 @@ test('a preview cut inside a picture or a link never shows its raw marks', () =>
   for (let enough = 1; enough < picture.length; enough++) expect(firstWords(picture, 200, enough)).not.toMatch(/\[|\]|\/Users/);
   for (let enough = 'See [the guide]('.length; enough < link.length; enough++) expect(firstWords(link, 200, enough)).toStartWith('See the guide');
 });
+
+test('words cut short of `max` by the links before them end at a word, with "…"', () => {
+  const link = `[the guide](https://example.com/${'a'.repeat(60)}) `;
+  expect(firstWords(link.repeat(3) + 'measured the same way as the last one. Then more words follow here', 160, 320)).toBe('the guide the guide the guide measured the same way as the last one…');
+});

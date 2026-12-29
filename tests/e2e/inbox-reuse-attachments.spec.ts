@@ -15,9 +15,9 @@
  * original touches nothing; a phone adds from the viewer's toolbar or a tile's
  * 44 px ⋯, which rests on every file tile; full screen's card shows the file under
  * Reply; a linked machine's thread offers none of it (its tile's ⋯ still
- * downloads). The next thread: New message over an open thread offers that
+ * downloads). The next thread: New thread over an open thread offers that
  * thread's files, sends to an agent in another project with no word of the first;
- * an archived thread's tile ⋯ opens New message with the file. A picture copied
+ * an archived thread's tile ⋯ opens New thread with the file. A picture copied
  * from this Inbox pastes as that file, and anything else as a plain paste.
  */
 import { expect, test, type Browser, type Page } from './inbox-test';
@@ -706,7 +706,7 @@ test("a phone reaches a file that downloads through the viewer's steps: Add to r
 });
 
 for (const width of [1440, 390]) {
-  test(`New message at ${width}: a tile's size is whole, a long one or a large one; a kind too long gives way first`, async ({ browser }) => {
+  test(`New thread at ${width}: a tile's size is whole, a long one or a large one; a kind too long gives way first`, async ({ browser }) => {
     const context = await browser.newContext({ viewport: { width, height: 900 } });
     const compose = await context.newPage();
     const kb = 1024;
@@ -773,6 +773,14 @@ test('a refused add shows no check; the button tries again in its place', async 
   await expectTileState(page, REF_A, 'added');
 });
 
+/** The colour a tile's picture is drawn in now, whatever its address says. */
+const drawn = (p: Page, name: string) => tile(p, name).locator('img').evaluate((img: HTMLImageElement) => {
+  const pen = Object.assign(document.createElement('canvas'), { width: 1, height: 1 }).getContext('2d')!;
+  pen.drawImage(img, 0, 0, 1, 1);
+  const [r, , b] = pen.getImageData(0, 0, 1, 1).data;
+  return img.complete && b! > r! + 60 ? 'blue' : r! > 150 ? 'grey' : 'nothing';
+});
+
 test('a tab that read the thread before the agent changed the file adds what it showed', async () => {
   const path = art('stale.png', png(400, 300, [200, 200, 200]));
   const v1 = sha(readFileSync(path));
@@ -793,6 +801,9 @@ test('a tab that read the thread before the agent changed the file adds what it 
       inFlight--;
     }
   });
+  // Nor does it hear of a change on disk: it names no file it shows.
+  const watch = '**/api/inbox/machines/steps-watch';
+  await page.route(watch, (route) => route.abort());
   await open(page, thread_id);
   await tile(page, 'stale.png').scrollIntoViewIfNeeded();
   await expect(tile(page, 'stale.png')).not.toContainText('Changed');
@@ -800,12 +811,56 @@ test('a tab that read the thread before the agent changed the file adds what it 
   held = true;
   await expect.poll(() => inFlight).toBe(0);
   writeFileSync(path, png(400, 300, [10, 80, 200]));
+  await page.waitForTimeout(1500);
+  expect(await drawn(page, 'stale.png')).toBe('grey');
   await addFromTile(page, 'stale.png');
   await expect(page.locator('[data-reply-files] [data-compose-file="done"]')).toHaveCount(1);
   await page.unroute(reads);
+  await page.unroute(watch);
   await sendReply(page);
   const reply = await agent.nextReply(thread_id);
   expect(sha(readFileSync((reply.attachments as { path: string }[])[0]!.path))).toBe(v1);
+});
+
+test('a tab that hears of the change adds what its card draws: the old picture while the new one loads, then the new', async () => {
+  const bytes = png(400, 300, [10, 80, 200]);
+  for (const loading of [true, false]) {
+    const name = loading ? 'loading.png' : 'heard.png';
+    const path = art(name, png(400, 300, [200, 200, 200]));
+    const v1 = sha(readFileSync(path));
+    const { thread_id } = await threadWithFiles({ attachments: [path] });
+    let release = () => {};
+    const released = new Promise<void>((done) => (release = done));
+    let asked = false;
+    const newer = (url: URL) => /\/attachments\/[^/]+\/image$/.test(url.pathname) && url.searchParams.get('h') === sha(bytes);
+    if (loading)
+      await page.route(newer, async (route) => {
+        asked = true;
+        await released;
+        await route.continue();
+      });
+    await open(page, thread_id);
+    await tile(page, name).scrollIntoViewIfNeeded();
+    await expect.poll(() => drawn(page, name)).toBe('grey');
+    await page.waitForTimeout(500);
+    writeFileSync(path, bytes);
+    if (loading) {
+      await expect.poll(() => asked, { timeout: 15_000 }).toBe(true);
+      await expect(tile(page, name)).not.toContainText('Changed');
+    } else await expect(tile(page, name)).toContainText('Changed', { timeout: 15_000 });
+    expect(await drawn(page, name)).toBe(loading ? 'grey' : 'blue');
+    await addFromTile(page, name);
+    await expect(page.locator('[data-reply-files] [data-compose-file="done"]')).toHaveCount(1);
+    if (loading) {
+      release();
+      await expect(tile(page, name)).toContainText('Changed');
+      await expect.poll(() => drawn(page, name)).toBe('blue');
+      await page.unroute(newer);
+    }
+    await sendReply(page);
+    const reply = await agent.nextReply(thread_id);
+    expect(sha(readFileSync((reply.attachments as { path: string }[])[0]!.path))).toBe(loading ? v1 : sha(bytes));
+  }
 });
 
 test('the viewer adds the version on screen: the version it sent stays the version it sent', async () => {
@@ -972,7 +1027,7 @@ test("a linked machine's thread offers no button, on any surface", async () => {
 
 const composeDialog = (p: Page) => p.locator('dialog[data-compose]');
 /**
- * Leaves New message with files in it, keeping nothing: Escape closes it and keeps a draft (approval
+ * Leaves New thread with files in it, keeping nothing: Escape closes it and keeps a draft (approval
  * "inbox-compose-escape-keeps"), so the toast's Reopen and the draft's Delete draft throw it away.
  */
 const discardCompose = async (p: Page) => {
@@ -984,7 +1039,7 @@ const discardCompose = async (p: Page) => {
   await expect(composeDialog(p)).toHaveCount(0);
 };
 const openNewMessage = async (p: Page) => {
-  await p.getByRole('button', { name: /New message/ }).first().click();
+  await p.getByRole('button', { name: /New thread/ }).first().click();
   await expect(composeDialog(p)).toBeVisible();
 };
 const post = (route: string, body: Record<string, unknown>) => {
@@ -1021,7 +1076,7 @@ const openReply = async (p: Page) => {
 const idOf = async (threadId: string, name: string) =>
   ((await (await fetch(`${studio.url}/api/inbox/threads/${threadId}`)).json()) as { thread: { messages: { attachments?: { id: string; name: string }[] }[] } }).thread.messages.flatMap((m) => m.attachments ?? []).find((a) => a.name === name)!.id;
 
-test("New message with a file: the next thread's agent gets the same bytes and no word of the first", async () => {
+test("New thread with a file: the next thread's agent gets the same bytes and no word of the first", async () => {
   const { thread_id } = await threadWithFiles();
   expect((await post(`/api/inbox/messages/${thread_id}/resolve`, { resolved: true })).status).toBe(200);
   await open(page, thread_id);
@@ -1052,12 +1107,12 @@ test("New message with a file: the next thread's agent gets the same bytes and n
   expect(wake).not.toContain(thread_id);
 });
 
-test("an archived thread's tile ⋯ opens New message with the file, To empty", async () => {
+test("an archived thread's tile ⋯ opens New thread with the file, To empty", async () => {
   const { thread_id } = await threadWithFiles();
   expect((await post(`/api/inbox/messages/${thread_id}/resolve`, { resolved: true })).status).toBe(200);
   await open(page, thread_id);
   const add = await tileReuse(page, REF_B);
-  await expect(add).toHaveText('New message with this');
+  await expect(add).toHaveText('New thread with this');
   await add.click();
   await expect(composeDialog(page)).toBeVisible();
   await expect(composeDialog(page).locator(`[data-compose-file="done"][data-compose-file-name="${REF_B}"]`)).toBeVisible();
@@ -1083,7 +1138,7 @@ test('paste: a picture copied from this Inbox is that file, its name and no new 
   await expect(replyTiles(page)).toHaveCount(1);
 });
 
-test('paste into New message: the same file under its own name, no new bytes', async () => {
+test('paste into New thread: the same file under its own name, no new bytes', async () => {
   const { thread_id } = await threadWithFiles();
   await open(page, thread_id);
   const id = await idOf(thread_id, REF_B);

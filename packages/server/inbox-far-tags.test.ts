@@ -12,7 +12,7 @@ import { mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import type { InboxAuthor, InboxMessage } from "@plannotator/core/inbox-types";
-import type { InboxReplyCommand } from "@plannotator/shared/inbox/connection";
+import { INBOX_DONE_WAKE_LINE, inboxWakeText, type InboxReplyCommand } from "@plannotator/shared/inbox/connection";
 import { InboxError } from "@plannotator/shared/inbox/schema";
 import { InboxStore } from "@plannotator/shared/inbox/store";
 import { createInboxFarTags, FAR_AGENT_REPLY_ROUTE, FAR_TAGGABLE_ROUTE, FAR_WAKE_ROUTE, TAG_ACROSS_MARK, type FarReplyInput } from "./inbox-far-tags";
@@ -188,11 +188,12 @@ describe("the tag, recorded on the thread's computer", () => {
     // Tagged plainly, it goes out all the same, as one that is not woken.
     expect(far.targets([{ session: "ses_gone", machine: LAPTOP, host: "pi", label: "Pi" }], local, true)).toEqual([{ host: "pi", session: "ses_gone", label: "Pi", wakes: false, ended: true, machine: LAPTOP }]);
     expect(() => far.targets([{ session: "ses_old", machine: LAPTOP }], local)).toThrow(expect.objectContaining({ code: "tag_needs_update" }));
-    // One that computer wakes only because it started it: the person's tag reaches it, a swarm does not take it.
-    const boat = studio([peer(LAPTOP, agentsAnswer([{ ...laptopAgent, started: true }])).link]);
+    // One that computer wakes because it started it: the person's tag reaches it, in a swarm too; one in Conductor's cloud can't join.
+    const boat = studio([peer(LAPTOP, agentsAnswer([{ ...laptopAgent, started: true }, { ...laptopAgent, session: "ses_conductor", host: "conductor", started: true }])).link]);
     await boat.far.rows(boat.asked.thread_id, null, new Set());
     expect(boat.far.targets([{ session: FAR, machine: LAPTOP }], local)).toMatchObject([{ session: FAR, wakes: true }]);
-    expect(() => boat.far.targets([{ session: FAR, machine: LAPTOP }], local, false, true)).toThrow(expect.objectContaining({ code: "session_not_live" }));
+    expect(boat.far.targets([{ session: FAR, machine: LAPTOP }], local, false, true)).toMatchObject([{ session: FAR, wakes: true }]);
+    expect(() => boat.far.targets([{ session: "ses_conductor", machine: LAPTOP }], local, false, true)).toThrow(expect.objectContaining({ code: "session_not_live" }));
     // A tag naming this computer itself is this computer's.
     const seen: unknown[] = [];
     far.targets([{ session: "ses_here", machine: STUDIO }], (value) => (seen.push(value), []));
@@ -226,6 +227,14 @@ describe("the wake, on the agent's own computer", () => {
     // Delivered: no longer handed, kept across a restart.
     expect(laptopWakes.delivered(FAR, reply.id)?.delivered_at).toBeTruthy();
     expect(laptopWakes.pendingFor(FAR)).toEqual([]);
+  });
+
+  test("a reply's wake says when to move the thread to Done on the agent's computer too, when the thread's computer has Done", () => {
+    const wakes = createInboxFarWakes({ dataDir: temp("laptop") });
+    const command = { type: "reply", id: MSG(3), thread_id: MSG(1), reply_to: null, subject: null, body: "Go.", url: "http://studio/" };
+    wakes.receive(STUDIO, { reply_id: MSG(3), thread_id: MSG(1), session: FAR, host: "claude-code", command: { ...command, done_known: true } }, (id) => id);
+    wakes.receive(STUDIO, { reply_id: MSG(4), thread_id: MSG(1), session: FAR, host: "claude-code", command: { ...command, id: MSG(4) } }, (id) => id);
+    expect(wakes.pendingFor(FAR).map((w) => inboxWakeText(w.command!).includes(INBOX_DONE_WAKE_LINE))).toEqual([true, false]);
   });
 
   test("a wake keeps the fields a reply's wake words, Send now and the details line included; never a Tidy or a far link", () => {

@@ -196,7 +196,7 @@ export function ActionCommandRun({
           onAgain={() => void start()}
           onAnswer={answer}
           more={
-            stalled && open ? (
+            stalled && open && state.terminal !== false ? (
               <div className="ib-rb-acts">
                 <OpenInTerminalButton run={run} view={view} pressing={pressing} onPress={() => void terminal()} />
               </div>

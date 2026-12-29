@@ -1,6 +1,6 @@
 /**
  * Another view of the list refreshes it (app/useRefreshInbox.ts `useViewSwitchRefresh`), on this computer's threads
- * and a linked one's; and New message's Thread row is one field, like an email's subject line. 1900 x 1000, light, the
+ * and a linked one's; and New thread's Thread row is one field, like an email's subject line. 1900 x 1000, light, the
  * sidebar closed, in Chromium and WebKit. Pictures in .local/proof/view-switch. Build the binary first (see inbox.spec.ts).
  */
 import { expect, test, type Browser, type Page } from './inbox-test';
@@ -58,7 +58,7 @@ async function look(page: Page, id: string) {
   await expect(row(page, id)).not.toHaveClass(/ib-u\b/);
 }
 
-test('threads read in New are gone from Not seen, the open one too; one opened in Not seen stays until the next switch', async ({ browser }) => {
+test('threads read in All are gone from Not seen, the open one too; one opened in Not seen stays until the next switch', async ({ browser }) => {
   const read = await news('Read here');
   const far = await news('Read on the linked computer', there);
   const unread = await news('Not read yet');
@@ -93,8 +93,8 @@ test('what waits behind the bar comes in with any view', async ({ browser }) => 
   const turns: [string, () => Promise<void>][] = [
     ['Not seen', () => view(page, 'notSeen')],
     ['Not seen again', () => view(page, 'notSeen')],
-    ['New', () => plain(page)],
-    ['New again', () => plain(page)],
+    ['All', () => plain(page)],
+    ['All again', () => plain(page)],
   ];
   for (const [name, turn] of turns) {
     const come = await news(`Before ${name}`);
@@ -109,9 +109,9 @@ test('what waits behind the bar comes in with any view', async ({ browser }) => 
   await page.context().close();
 });
 
-test("New message: a press anywhere on the Thread row types the name, with no box round it", async ({ browser }, info) => {
+test("New thread: a press anywhere on the Thread row types the name, with no box round it", async ({ browser }, info) => {
   const page = await open(browser);
-  await page.getByRole('button', { name: 'New message' }).first().click();
+  await page.getByRole('button', { name: 'New thread' }).first().click();
   const dialog = page.locator('dialog[data-compose]');
   const line = dialog.locator('[data-compose-thread-row]');
   const field = dialog.locator('.ib-cp-tname-in');

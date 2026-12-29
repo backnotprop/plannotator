@@ -93,7 +93,7 @@ import { linkFailed, useLinkRetry } from './app/useLinkRetry';
 import { flatRows, useListView, type ListSort } from './listView';
 import { useShowLight } from './showLight';
 import { useHeldRead } from './app/useHeldRead';
-import { ListFilterEmpty, PriorityViewEmpty, RecentViewEmpty, clearedFrom } from './components/ListFilter';
+import { DoneViewEmpty, ListFilterEmpty, PriorityViewEmpty, RecentViewEmpty, clearedFrom } from './components/ListFilter';
 import { useLateLook } from './lateLook';
 import { addOwnThreads, drawnSection, foldedBand, listGroups, putReadRowBack, refreshHeldDraft, refreshHeldRows, replaceHeldRow, createLeftRows, hasRows, settleOwn, settlesOnBack, settleThread, showBroughtIn, snoozeChangedRows, shownAfter, waitingCount, type OpenThread } from './held';
 import { listAsked as shownList } from './listAsked';
@@ -219,7 +219,7 @@ import { priorityWrites } from './priorityWrites';
 import { snoozeWrites } from './snoozeWrites';
 import { bringsBack } from './broughtBack';
 import { agentWrites, type AgentDeleteAsk } from './agentWrites';
-import { archiveWrites } from './archiveWrites';
+import { archiveWrites } from './archiveWrites'; import { doneWrites } from './doneWrites';
 import { archiveLeave, keepLeft, leftOnBack } from './archiveLeave';
 import { paneCount } from './panes/layoutModel';
 import { settingsHolds, settingsReadAtLoad, settingsTaken, takeSettingsAtLoad, useFirstRows } from './settingsAtLoad';
@@ -601,11 +601,11 @@ function Inbox() {
    */
   const [compose, setCompose] = useState<ComposeRequest | null>(null);
   const composeOpener = useRef<HTMLElement | null>(null);
-  /** New message opened from an older machine's Update ("Start an agent on <machine>"): its Send tells that machine's row it was asked. */
+  /** New thread opened from an older machine's Update ("Start an agent on <machine>"): its Send tells that machine's row it was asked. */
   const machineAskCompose = useRef<{ request: ComposeRequest; machine: string } | null>(null);
   /** Where focus goes once compose closes or a draft row goes: the opener, else `focusFallback(next)`. */
   const pendingFocus = useRef<{ opener: HTMLElement | null; next: string | null } | null>(null);
-  /** New message's drafts, and open threads holding unsent work (approval "inbox-reply-drafts"): data/queries/drafts.ts. */
+  /** New thread's drafts, and open threads holding unsent work (approval "inbox-reply-drafts"): data/queries/drafts.ts. */
   const { drafts, replies: replyDrafts } = useDrafts();
   const setDrafts = useCallback((change: (drafts: DraftView[]) => DraftView[]) => changeDrafts(queryClient, change), [queryClient]);
   /**
@@ -946,7 +946,7 @@ function Inbox() {
     rereadDecisions(decisionWatch.current, refreshDecisions);
     settleChanged(next, snoozeChangedRows);
   }, [refreshList, flushNotifications, refreshDecisions, settleChanged]);
-  const refreshPriority = useCallback(() => (because('priority'), refreshList(false)), [refreshList]); useEffect(() => onOwnLaterNew((id) => void refreshList(false).then((next) => { if (!next) return; armSlide(); const groups = listGroups(next); setShown((current) => (current === null ? groups : addOwnThreads(current, groups, [id]))); })), [refreshList, armSlide]); // A New message scheduled here (Send later) is the person's own act: its row comes in at once, never behind "N new" (held.ts addOwnThreads).
+  const refreshPriority = useCallback(() => (because('priority'), refreshList(false)), [refreshList]); useEffect(() => onOwnLaterNew((id) => void refreshList(false).then((next) => { if (!next) return; armSlide(); const groups = listGroups(next); setShown((current) => (current === null ? groups : addOwnThreads(current, groups, [id]))); })), [refreshList, armSlide]); // A new thread scheduled here (Send later) is the person's own act: its row comes in at once, never behind "N new" (held.ts addOwnThreads).
 
   /** Each pane's thread reads and open (panes/paneReads.ts). Seen on sight: a look's `through` rises once the server took it. */
   const paneReads = usePaneReads({ client: queryClient, route: routeRef, read: readThread, drawReady: threadDrawReady, latest: () => latestRef.current, firstList: () => firstList.current!, filesSignals }, panes);
@@ -2102,7 +2102,7 @@ function Inbox() {
     focusAfterOpen();
   };
   // ── Compose: a new message to a connected agent (compose/ComposeDialog.tsx) ──
-  // The Launch tip (compose/launchTip.ts, its claim data/actions/launchTip.ts). A plain New message that never
+  // The Launch tip (compose/launchTip.ts, its claim data/actions/launchTip.ts). A plain New thread that never
   // reached the tip (To opened first) leaves it for the next one.
   const { spent: launchTipSpent, tip: launchTip } = useLaunchTipClaim();
   const openCompose = (request: ComposeRequest, opener?: HTMLElement | null) => {
@@ -2111,7 +2111,7 @@ function Inbox() {
     toasts.dismissWhere((toast) => toast.action?.label === 'Reopen');
     setCompose(request);
   };
-  // A New message pressed while its part is on its way is done again after a reload onto a new build (newBuild.ts).
+  // A new thread pressed while its part is on its way is done again after a reload onto a new build (newBuild.ts).
   useEffect(() => {
     if (!compose || ComposeDialog.part.isLoaded()) return;
     return holdPress('compose', compose);
@@ -2121,7 +2121,7 @@ function Inbox() {
     if (again) openCompose(again);
     // eslint-disable-next-line react-hooks/exhaustive-deps -- once, as the window starts
   }, []);
-  // A failed clone's Change the URL (E5, from its run line): New message with the URL in the folder menu's filter.
+  // A failed clone's Change the URL (E5, from its run line): New thread with the URL in the folder menu's filter.
   useEffect(() => {
     const onClone = (event: Event) => {
       const detail = (event as CustomEvent<ComposeCloneRequest>).detail;
@@ -2144,10 +2144,10 @@ function Inbox() {
   };
   /**
    * Focus somewhere real once what had it is gone: the draft row named, else
-   * the Drafts heading, else a New message button. Never left on the page.
+   * the Drafts heading, else a New thread button. Never left on the page.
    */
   const focusFallback = (draftId: string | null) => {
-    // The Drafts page is the page on screen when it has these; the New message
+    // The Drafts page is the page on screen when it has these; the New thread
     // buttons are several (sidebar, a phone's list header), so the shown one.
     const row = draftId ? document.querySelector<HTMLElement>(`[data-draft-id="${CSS.escape(draftId)}"] .ib-draft-open`) : null;
     if (row) return row.focus();
@@ -2816,8 +2816,8 @@ function Inbox() {
   const closeOpenThread = () => (fromCard ? backToCard() : close({ ...routeRef.current, thread: null, file: null }));
   // Every archive made here: its rows leave the list at once, and the open thread closes (archiveLeave.ts).
   const archiveLeaves = archiveLeave({ shownRef, setShown, armSlide, leaving, routeRef, closeThread: closeOpenThread, panesBeside: () => routeRef.current.page === 'inbox' && paneCount(windowPanes.layout) > 1 });
-  const { archive } = archiveWrites({ rowOf, shownRef, routeRef, rowWrites, leave: archiveLeaves, afterWrite, showError, showToast, dismissAbout, say, restoreSnooze });
-  const bulk = useBulkWrites({ rowOf, rowWrites, setShown, shownRef, latestRef, routeRef, listCovered, armSlide, afterWrite, showToast, say, warnSetAside, restoreSnooze, sortPriority, leave: archiveLeaves, closeThread: closeOpenThread, openThread: (thread) => go({ page: 'inbox', project: null, thread }), outbox }, machines);
+  const { moveDone } = doneWrites({ rowOf, shownRef, latestRef, putLatest: confirmed.put, setShown, armSlide, rowWrites, leave: archiveLeaves, afterWrite, showError, showToast, say }), { archive } = archiveWrites({ rowOf, shownRef, routeRef, rowWrites, leave: archiveLeaves, afterWrite, showError, showToast, dismissAbout, say, restoreSnooze });
+  const bulk = useBulkWrites({ rowOf, rowWrites, setShown, shownRef, latestRef, putLatest: confirmed.put, routeRef, listCovered, armSlide, afterWrite, showToast, say, warnSetAside, restoreSnooze, sortPriority, leave: archiveLeaves, closeThread: closeOpenThread, openThread: (thread) => go({ page: 'inbox', project: null, thread }), outbox }, machines);
 
   /**
    * Pin a thread to the sidebar, or unpin it (approval "inbox-pinned-threads"),
@@ -2946,7 +2946,7 @@ function Inbox() {
     if (action === 'read') return markRead(row.thread_id, true).then(made);
     if (action === 'mark-unread') return markUnread(row.thread_id);
     if (action === 'unsnooze') return void unsnooze(row);
-    if (action === 'archive') return archive(row.thread_id, row.thread_id, true).then(made);
+    if (action === 'archive' || action === 'done' || action === 'not-done') return (action === 'archive' ? archive(row.thread_id, row.thread_id, true) : moveDone(row.thread_id, action === 'done')).then(made);
     if (action === 'unarchive') return archivedHost.unarchive(row);
     if (action === 'hide-pulls') return hiddenInList.hideRow(row.thread_id);
     if (action === 'copy-thread') return void copyThreadOf(row);
@@ -3199,7 +3199,7 @@ function Inbox() {
           else focusSoon(['.ib-spage h1']);
         },
       },
-      // C (item 4): the sidebar pencil's New message; focus goes back to where it was when it closes.
+      // C (item 4): the sidebar pencil's New thread; focus goes back to where it was when it closes.
       // G P, G D and C (keyboard/appKeys.ts has their gates).
       ...newPageKeys(() => ({ page: routeRef.current.page, ...pagesRef.current }), {
         goPulls: () => {
@@ -3393,7 +3393,7 @@ function Inbox() {
    */
   const ownProjects = useMemo(() => projects.filter((p) => !p.machine || p.machine === selfMachineId()), [projects]);
   useCombinedHead(route, projects);
-  const { recentEmpty, priorityEmpty, inPriority, listSortShown, latestSections, mainSections, latestGroups, latestRows, pinsOn, pinRows, pinnedIds, listedOpenRow, openThreadRow, listShown, snoozeOn, projectsReadable, projectCounts, latestProjectActivity, filterProject, filterMachine, windowRows, threadAgentContext, filterAgent, projectNames, sidebarMachineCounts, filterList, listFilterPicks, setListFilter, listFilterScoped, filterShown, listFilterRows, listSections, listFilterEmpty, listHeld, listTitle, notice, filterTag, threadTagsHost, sidebarTags, listColours } = useListShown({
+  const { recentEmpty, priorityEmpty, doneEmpty, listRowsElsewhere, inPriority, listSortShown, latestSections, mainSections, latestGroups, latestRows, pinsOn, pinRows, pinnedIds, listedOpenRow, openThreadRow, listShown, snoozeOn, projectsReadable, projectCounts, latestProjectActivity, filterProject, filterMachine, windowRows, threadAgentContext, filterAgent, projectNames, sidebarMachineCounts, filterList, listFilterPicks, setListFilter, listFilterScoped, filterShown, listFilterRows, listSections, listFilterEmpty, listHeld, listTitle, notice, filterTag, threadTagsHost, sidebarTags, listColours } = useListShown({
     latest, projects, route, thread, threadRow, rowPatches, pinPatches, looking, shown, leaving, machines, hideAway, openedHere, heldOpen, heldRead, listSort, combining: bulk.combines.waiting,
     tags: {
       listTags,
@@ -3679,7 +3679,7 @@ function Inbox() {
     holds: () => true,
   });
   const [listView, setListView] = useListView();
-  const listFilterSource = { rows: listFilterRows, scoped: listFilterScoped, names: projectNames, filter: listFilterPicks, onChange: setListFilter, inPriority, place: [route.project, route.machine, route.agent, route.tag].join('\n') };
+  const listFilterSource = { rows: listFilterRows, elsewhere: listRowsElsewhere, scoped: listFilterScoped, names: projectNames, filter: listFilterPicks, onChange: setListFilter, inPriority, place: [route.project, route.machine, route.agent, route.tag].join('\n') };
   // The 15 s dialogs' moment (reveal.ts `soonMayClaim`): no leave and no stillness, only Code review's guards (the page
   // clear, nothing typed or open, no toast, settled).
   const soonClear = listIntroClear && updateDialog === null && !restarting;
@@ -4084,12 +4084,12 @@ function Inbox() {
     tourForwarded.current = true;
     dispatchTour({ type: 'forward', realAnswer: tourReal, fixture: tourFixture }, { focusCoach: true });
   }, [tourFixture, tourReal, dispatchTour]);
-  /** New message in the tour's sidebar: live on step 9 until its Send; before it the coach says when, after it where the thread is. */
+  /** New thread in the tour's sidebar: live on step 9 until its Send; before it the coach says when, after it where the thread is. */
   const openTourComposeOrNudge = useCallback(
     (opener: HTMLElement) => {
       if (tourState.step === TOUR_COMPOSE_STEP && tourState.compose === 'sent') nudgeTour('Your thread is started; it’s in the list.');
       else if (tourState.step === TOUR_COMPOSE_STEP) openTourCompose(opener);
-      else nudgeTour('New message comes later in the tour, at step 9.');
+      else nudgeTour('New thread comes later in the tour, at step 9.');
     },
     [tourState.step, tourState.compose, openTourCompose, nudgeTour],
   );
@@ -4381,7 +4381,7 @@ function Inbox() {
     route.page === 'inbox'
       ? fileOpen
         ? 'file'
-        : route.thread && (threadReady || chatPage || awayWait || isInboxLaterId(route.thread)) // A scheduled New message's page (compose/LaterThread.tsx) reads no thread.
+        : route.thread && (threadReady || chatPage || awayWait || isInboxLaterId(route.thread)) // A scheduled New thread's page (compose/LaterThread.tsx) reads no thread.
           ? 'thread'
           : 'list'
       : route.page;
@@ -5182,7 +5182,7 @@ function Inbox() {
           phone={phone}
           reconnecting={reconnectLine}
           empty={
-            listHeld ? null : recentEmpty ? <RecentViewEmpty /> : priorityEmpty ? (notice?.count ? null : <PriorityViewEmpty />) : listFilterEmpty ? (
+            listHeld ? null : recentEmpty ? <RecentViewEmpty /> : doneEmpty ? <DoneViewEmpty /> : priorityEmpty ? (notice?.count ? null : <PriorityViewEmpty />) : listFilterEmpty ? (
               <ListFilterEmpty onClear={() => setListFilter(clearedFrom(listFilterPicks, listFilterScoped, filterTag !== null))} />
             ) : filterTag ? (
               <div className="ib-empty-list" data-tag-empty="">
@@ -5337,7 +5337,7 @@ function Inbox() {
                 : leave({ page: 'inbox', project: null, machine: machineId, thread: null })
             }
             // The Agents section (approval "inbox-agents-section"): an agent filters the list to its threads, as a machine does (a second click shows
-            // everything again); Add agent is New message with a new session chosen (plain New message where nothing can start here); Add machine, Settings → Machines.
+            // everything again); Add agent is New thread with a new session chosen (plain New thread where nothing can start here); Add machine, Settings → Machines.
             agentRows={windowRows}
             // Picked: its list, as a machine's (no thread open). Cleared: everything, the thread on screen kept.
             onAgentFilter={(agentId) =>
@@ -5360,7 +5360,7 @@ function Inbox() {
             onAgentDelete={askAgentDelete}
             onProjectPicture={setProjectPicture}
             onProjectCombine={async (pair) => (await combineProjects([pair])) === null}
-            // "+" on a project row (F1-F7): while agents can be started from New message.
+            // "+" on a project row (F1-F7): while agents can be started from New thread.
             onProjectNewSession={plusOn ? (projectId, machine) => openCompose({ start: { projectId, machine, agent: composeLastAgent } }) : undefined}
             // Hidden on a row that can't start anything: no agent on that machine, launch off there, or its folder gone.
             projectCanStart={(project, machine, machineLaunch, asleep) => {
@@ -5414,7 +5414,7 @@ function Inbox() {
             phone, stack, full, fromCard, fileOpen, staleNotice, reconnectLine, notifyAgainIn: notifyAgain ? notifyAgainThread : null, notifications,
             soundOn: sound.settings.enabled, settings, saveTour, go, leave, close, openCompose, pullReviewOf, reviewView, pullsShown, stepsBus,
             boardEnabled, cards, backToCard, openThreadRow, rowOf: (id) => latestRows.get(id) ?? null, snoozeBack, refreshThread, readReply: paneReads.readReply, refreshList, listOfSend: (id, seq) => confirmed.sent(id, seq, streamReads.current), shown,
-            markRead, markUnread, acknowledge, markAction, archive, pinnedIds, pinsOn, machines, setPin, setPriority, snoozeOn, snooze, unsnooze,
+            markRead, markUnread, acknowledge, markAction, archive, moveDone, pinnedIds, pinsOn, machines, setPin, setPriority, snoozeOn, snooze, unsnooze,
             setMachineUpdateOpen, threadAgentContext, replyFor, setReplyFor, draftSignals, filesSignals, ask, askReply, setAskReply,
             patchQuestions, onPickSaves, afterWrite, rowPatches, decideInThread, decideQuestion, searchLanding, decideLanding, landed, canvasReply, setCanvasReply,
             seenOnSight, trackLook, panesOnScreen, setOpenThreadCovered, listTitle, setThreadFull, leaveFull, showToast,

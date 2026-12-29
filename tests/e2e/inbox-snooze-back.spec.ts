@@ -525,13 +525,13 @@ test('no snooze: "New since you looked" still opens at the top of the message ab
   }
 });
 
-test('New message open over the thread at the return: the look waits until it closes', async () => {
+test('New thread open over the thread at the return: the look waits until it closes', async () => {
   const { page } = world;
   const t = await thread(['The rollout plan is ready.', 'Staging is green.']);
   await page.goto(`${world.url}/#thread=${t.id}`);
   await expect(page.locator('section.ib-pane')).toBeVisible();
   await snooze(t.id, 3000);
-  await page.getByRole('button', { name: 'New message' }).click();
+  await page.getByRole('button', { name: 'New thread' }).click();
   await expect(page.locator('[data-snooze-line]')).toBeVisible();
   await expect.poll(async () => Boolean((await storeRow(t.id)).snooze_back), { timeout: 20_000 }).toBe(true);
   await expect(line(page)).toHaveCount(1, { timeout: 20_000 });
@@ -630,7 +630,7 @@ test('an agent archives a snoozed thread and the time passes: no stale "Snoozed 
   const { page } = world;
   const t = await thread(['The rollout plan is ready.', 'Staging is green.']);
   await snooze(t.id, 1500);
-  await world.agent.resolve(t.root);
+  expect((await post(`/api/inbox/messages/${t.root}/resolve`, { resolved: true, by: { host: 't3-code' } })).status).toBe(200);
   await page.waitForTimeout(2500);
   await page.goto(`${world.url}/#thread=${t.id}`);
   await expect(page.locator('section.ib-pane [data-message-article]').first()).toBeVisible();
@@ -647,7 +647,7 @@ test('an agent archives a snoozed thread, the time passes, the person unarchives
   const { page } = world;
   const t = await thread(['The rollout plan is ready.', 'Staging is green.']);
   await snooze(t.id, 1500);
-  await world.agent.resolve(t.root);
+  expect((await post(`/api/inbox/messages/${t.root}/resolve`, { resolved: true, by: { host: 't3-code' } })).status).toBe(200);
   await page.waitForTimeout(2500);
   expect((await post(`/api/inbox/messages/${t.root}/resolve`, { resolved: false })).status).toBe(200);
   expect((await storeRow(t.id)).snooze_back).toBeFalsy();

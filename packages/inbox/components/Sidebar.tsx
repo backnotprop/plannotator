@@ -100,9 +100,9 @@ export interface SidebarProps {
   /**
    * The Agents section (approval "inbox-agents-section", agents/AgentsSection.tsx): shown while the list names agents
    * (`agents`, agentsList.ts) or a machine is linked. `agentRows`: the window's rows, where an agent's threads are
-   * found; `onAgentFilter` shows one agent's threads (null: everything again); `onMessageAgent`: New message to a
+   * found; `onAgentFilter` shows one agent's threads (null: everything again); `onMessageAgent`: New thread to a
    * live agent with no thread here.
-   * `onAddAgent`: New message with a new session chosen (absent: no + button). `onAddMachine`: Settings → Machines
+   * `onAddAgent`: New thread with a new session chosen (absent: no + button). `onAddMachine`: Settings → Machines
    * (absent on an Inbox that cannot link).
    */
   agentRows?: readonly InboxListRow[];
@@ -113,7 +113,7 @@ export interface SidebarProps {
   tags?: Pick<TagsSectionProps, 'tags' | 'waiting' | 'tagId' | 'onOpen' | 'onCreate' | 'onRename' | 'onDelete' | 'colours' | 'activity'> & { shown: boolean };
   onAgentFilter?: (agentId: string | null) => void;
   onMessageAgent?: (session: string, opener: HTMLElement) => void;
-  /** An agent's menu offers New message… (AgentsSection `newMessage`). Absent: not offered. */
+  /** An agent's menu offers New thread… (AgentsSection `newMessage`). Absent: not offered. */
   agentNewMessage?: boolean;
   onAddAgent?: (opener: HTMLElement) => void;
   onAddMachine?: () => void;
@@ -150,7 +150,7 @@ export interface SidebarProps {
   onProjectPicture?: (projectId: string, pick: ProjectIconPick) => Promise<boolean>;
   /** One step of combining: `from` into `into`. Resolves true once the list shows it. */
   onProjectCombine?: (pair: { from: string; into: string; intoName: string }) => Promise<boolean>;
-  /** "+" on a project row (approval "launch-create-clone", F1-F7): New message with a new session there. Absent: no "+". */
+  /** "+" on a project row (approval "launch-create-clone", F1-F7): New thread with a new session there. Absent: no "+". */
   onProjectNewSession?: (projectId: string, machine: string | null) => void;
   /** Whether a project's "+" can start anything there (its machine's agents, its folder, launch on there; `asleep`, that machine is). Absent: every row's can. */
   projectCanStart?: (project: ProjectFolder, machine: string | null, machineLaunch: boolean | null | undefined, asleep: boolean) => boolean;
@@ -545,18 +545,18 @@ export function Sidebar(props: SidebarProps) {
     props.onCompose?.(opener);
   };
   const composeButton = (
-    <Tip content={withShortcut('New message', { scope: inboxAppShortcuts, action: 'compose' })}>
-      <button type="button" className="ib-compose-btn" data-open-compose="" aria-label="New message" aria-keyshortcuts={composeKeys} aria-haspopup="dialog" onClick={compose}>
+    <Tip content={withShortcut('New thread', { scope: inboxAppShortcuts, action: 'compose' })}>
+      <button type="button" className="ib-compose-btn" data-open-compose="" aria-label="New thread" aria-keyshortcuts={composeKeys} aria-haspopup="dialog" onClick={compose}>
         <Icon name="compose" />
       </button>
     </Tip>
   );
-  // A computer's browser draws Search and New message as icons (SidebarHeading), never as rows; Desktop keeps the rows.
+  // A computer's browser draws Search and New thread as icons (SidebarHeading), never as rows; Desktop keeps the rows.
   const headActs = !phone && !IN_DESKTOP;
   const helpShown = shows('help') && Boolean(props.onFeedback);
   const themeShown = shows('theme');
   const usageShown = shows('usage');
-  /** One item's row. `list` is its stack as drawn: Search and New message share a row while side by side, as by default. */
+  /** One item's row. `list` is its stack as drawn: Search and New thread share a row while side by side, as by default. */
   const itemRow = (item: InboxSidebarItem, list: readonly InboxSidebarItem[], at: number): ReactNode => {
     if (headActs && (item === 'search' || item === 'new-message')) return null;
     switch (item) {
@@ -573,7 +573,7 @@ export function Sidebar(props: SidebarProps) {
         return (
           <button type="button" className="ib-nav" data-open-compose="" aria-haspopup="dialog" aria-keyshortcuts={composeKeys} onClick={compose}>
             <Icon name="compose" />
-            New message
+            New thread
           </button>
         );
       case 'inbox':

@@ -113,7 +113,8 @@ async function openThread(page: Page, hash = `#thread=${world.thread}`) {
   if (await hide.isVisible().catch(() => false)) await hide.click();
   // The last test's toast is not part of this one's screenshots.
   const dismiss = page.locator('[data-toast-dismiss]');
-  if (await dismiss.isVisible().catch(() => false)) await dismiss.click();
+  // It may leave by itself while it is pressed.
+  if (await dismiss.isVisible().catch(() => false)) await dismiss.click({ timeout: 1000 }).catch(() => {});
   await expect(toast(page)).toHaveCount(0);
   await page.mouse.move(5, 895);
 }
@@ -221,7 +222,7 @@ test("the header's ⋯: Copy thread copies every message, the answer on its ques
   // Off a phone Snooze is the header's clock (approval "inbox-thread-header"), not in this menu.
   // The read action and Snooze lead the menu (the owner, 2026-11-11); the rest follows in this order. The message
   // rail's Hide/Show (only where the rail would draw, which depends on the window's height) is left out here.
-  await expect(threadMenu(page).locator('[role="menuitem"]:not(:is([data-thread-read-item], [data-thread-unread-item], [data-thread-snooze-item], [data-thread-unsnooze-item], [data-thread-ticks-item]))')).toHaveText(['Star thread', 'Add to Priority', 'Add tag', 'Search this thread', 'Rename thread…', 'Copy thread', 'Copy link', 'Copy thread ID', 'Add a pull request…', 'Export decisions', 'Request guided review', 'Details', 'Archive thread']);
+  await expect(threadMenu(page).locator('[role="menuitem"]:not(:is([data-thread-read-item], [data-thread-unread-item], [data-thread-snooze-item], [data-thread-unsnooze-item], [data-thread-ticks-item]))')).toHaveText(['Star thread', 'Add to Priority', 'Add tag', 'Search this thread', 'Rename thread…', 'Copy thread', 'Copy link', 'Copy thread ID', 'Add a pull request…', 'Export decisions', 'Request guided review', 'Details', 'Done', 'Archive thread']);
   await shot(page, 'desktop-light-thread-menu-open.png');
   await threadMenu(page).locator('[data-copy-item="thread"]').click();
   await expect(toast(page)).toContainText('Thread copied');

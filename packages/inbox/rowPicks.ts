@@ -5,6 +5,7 @@
  * picks' bar, and Escape or Done leaves. The bar's actions take every picked row at once, with one toast and one Undo.
  * The state is the list's own (InboxList.tsx); what each action takes is decided here. Pure but for the hook.
  */
+import { doneAction, type DoneAction } from './doneMenu';
 import { useCallback, useMemo, useRef, useState } from 'react';
 import { inboxRowArchived, type InboxListGroupId, type InboxListRow } from '@plannotator/core/inbox-types';
 import { canMarkUnread, offersRowMarkRead } from './markRead';
@@ -47,7 +48,7 @@ export function boxState(ids: readonly string[], picked: ReadonlySet<string>): B
 }
 
 /** What the bar and a picked row's menu do to the picked rows. */
-export type BulkAction = 'archive' | 'snooze' | 'read' | 'reask' | 'nudge' | 'unread' | 'star' | 'unstar' | PriorityAction | 'hide-pulls';
+export type BulkAction = DoneAction | 'archive' | 'snooze' | 'read' | 'reask' | 'nudge' | 'unread' | 'star' | 'unstar' | PriorityAction | 'hide-pulls';
 
 /** What a row can take: the menus' own rules (rowMenu.ts), and its machine's (machines.ts). */
 export interface PickRules {
@@ -67,6 +68,9 @@ export function bulkTargets(rows: readonly InboxListRow[], action: BulkAction, r
   return rows.filter((row) => {
     const archived = inboxRowArchived(row);
     switch (action) {
+      case 'done':
+      case 'not-done':
+        return doneAction(row) === action;
       case 'archive':
         return row.resolved_at === null;
       case 'snooze':

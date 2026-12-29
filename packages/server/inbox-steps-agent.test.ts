@@ -25,6 +25,8 @@ import { INBOX_TOOL_COST, type InboxAuthor } from "@plannotator/core/inbox-types
 import {
   INBOX_BRIDGE_POLL_PATH,
   INBOX_STEPS_START_WAKE_LINE,
+  INBOX_ARCHIVE_TOOL_DESCRIPTION,
+  INBOX_DONE_WAKE_LINE,
   INBOX_WAKE_CLOSING_LINE,
   inboxAgentTool,
   inboxSessionThreadsText,
@@ -137,7 +139,7 @@ describe("every agent, whatever the person's Checklist switch says", () => {
       // The switch decides only the window: on for one who never touched it, off for one who turned it off.
       expect((await w.windowSteps()).on).toBe(config !== HIDDEN);
       // The writing style (on by default) taken out: the bundled list is its off words.
-      const served = inboxToolsWithoutStyle(await w.tools());
+      const served = inboxToolsWithoutStyle(await w.tools()).map((tool) => (tool.name === "resolve_message" ? { ...tool, description: INBOX_ARCHIVE_TOOL_DESCRIPTION } : tool));
       expect(JSON.parse(JSON.stringify(served))).toEqual(JSON.parse(JSON.stringify(INBOX_DEFAULT_TOOLS)));
       expect(`steps: ${served.find((tool) => tool.name === "steps")!.description}`).toBe(APPROVED);
       expect(hostTexts(served)).toEqual(hostTexts(INBOX_DEFAULT_TOOLS));
@@ -160,7 +162,7 @@ describe("every agent, whatever the person's Checklist switch says", () => {
     expect((await w.personReplies("Ship it.")).status).toBe(200);
     const [command] = await w.poll();
     expect(command!.steps).toEqual({ done: 2, total: 5, doing: "Replay the failures in staging" });
-    expect(inboxWakeText(command!).endsWith(`\n\n${APPROVED_WAKE}\n\n${INBOX_WAKE_CLOSING_LINE}`)).toBe(true);
+    expect(inboxWakeText(command!).endsWith(`\n\n${APPROVED_WAKE}\n\n${INBOX_DONE_WAKE_LINE}\n\n${INBOX_WAKE_CLOSING_LINE}`)).toBe(true);
     const next = PLAN.map((s) => (s.status === "doing" ? { step: s.step, status: "done" } : s));
     const sent = await w.call("send_message", { ...w.agent, project_path: w.project, reply_to: w.thread, body: "Replay done.", steps: next });
     expect(sent.isError).toBeFalsy();
@@ -386,7 +388,7 @@ describe("the action and the field", () => {
     const [command] = await w.poll();
     expect(command!.steps).toEqual({ done: 2, total: 5, doing: "Replay the failures in staging" });
     const wake = inboxWakeText(command!);
-    expect(wake.endsWith(`\n\n${APPROVED_WAKE}\n\n${INBOX_WAKE_CLOSING_LINE}`)).toBe(true);
+    expect(wake.endsWith(`\n\n${APPROVED_WAKE}\n\n${INBOX_DONE_WAKE_LINE}\n\n${INBOX_WAKE_CLOSING_LINE}`)).toBe(true);
   });
 
   // The owner, 2026-11-09: when the person answers the session's questions in a thread where it keeps no checklist,
@@ -420,7 +422,7 @@ describe("the action and the field", () => {
     // Hidden in the window, answers: the line, before the closing line.
     let command = await answer(await ask("k-ask-hidden"), "k-answer-hidden");
     expect(command.steps_start).toBe(true);
-    expect(inboxWakeText(command).endsWith(`\n\n${INBOX_STEPS_START_WAKE_LINE}\n\n${INBOX_WAKE_CLOSING_LINE}`)).toBe(true);
+    expect(inboxWakeText(command).endsWith(`\n\n${INBOX_STEPS_START_WAKE_LINE}\n\n${INBOX_DONE_WAKE_LINE}\n\n${INBOX_WAKE_CLOSING_LINE}`)).toBe(true);
     // A plain reply: nothing.
     expect((await w.personReplies("Thanks.")).status).toBe(200);
     const plain = await newest();

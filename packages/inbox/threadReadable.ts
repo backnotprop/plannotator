@@ -151,7 +151,7 @@ const launch = record<Launch>({
   limit_resumed: record<Of<Launch, 'limit_resumed'>>({ item: text, retries: number, at: time, wave: line, by: text, login: words, id: line, host: needed(text) }),
   id: needed(text), agent: needed(text), session_ref: words, session: text, folder: line, also_folders: texts, scratch: always(flag, false), scratch_inode: text, made_folder: flag, made_inode: text, clone: launchClone, started_at: time,
   full_permissions: flag, skip_rm_prompts: flag, own_mode: flag, bypass_available: flag, model: text, effort: text, inner: record<Of<Launch, 'inner'>>({ provider: line, model: line, agent: line }), primary_agent: text, adopted_session: text,
-  error: orNull(record<Of<Launch, 'error'>>({ code: needed(text), text: line, at: time })), stopped_by_person_at: text, stopped_by_coordinator_at: text, stopped_by_command: flag, held_reply: text, deleted_at: text,
+  error: orNull(record<Of<Launch, 'error'>>({ code: needed(text), text: line, at: time })), stopped_by_person_at: text, stopped_by_coordinator_at: text, stopped_by_command: flag, held_reply: text, deleted_at: text, ending_at: text, stop_failed: flag,
   from: record<Of<Launch, 'from'>>({ machine: needed(text), name: line }),
   rex: record<Of<Launch, 'rex'>>({ line: text, unavailable: flag, why: text, refused: flag, session: text, block: text, place: text }),
   t3: record<Of<Launch, 't3'>>({ unavailable: flag, refused: flag, why: text, declined: text, declined_effort: text, worktree: text }),
@@ -190,7 +190,7 @@ const messageFields = record<InboxMessageWire>({
   ghost_of: text, reopened: texts, reopen_held_at: text, not_marked: texts, ack_of: text, ack_reaction: reaction, reask: texts, tidy: record<Message<'tidy'>>({ id: needed(text), wake: always(flag, false) }),
   agent_checked_seq: orNull(number), agent_checked_at: orNull(text), agent_checked_by: orNull(text),
   attachments: list(attachment), inline_images: list(record<Message<'inline_images'>[number]>({ ...attachmentRules, ref: needed(text), captured: text, captured_at: text })),
-  film_sizes: list(record<Message<'film_sizes'>[number]>({ ref: needed(text), width: needed(number), height: needed(number) })), approval_waits: flag, no_turn: texts,
+  film_sizes: list(record<Message<'film_sizes'>[number]>({ ref: needed(text), width: needed(number), height: needed(number) })), approval_waits: flag, no_turn: texts, stuck: texts,
   recipient_tag: record<Message<'recipient_tag'>>({ host: words, session: needed(text), label: line }),
   combine_left: record<Message<'combine_left'>>({ open: list(record<Of<Message<'combine_left'>, 'open'>[number]>({ machine: line, subject: line })), files: texts }),
   live_sites: list(record<Message<'live_sites'>[number]>({ id: needed(text), url: needed(text), opened_by: always(text, 'agent'), opened_at: time, web: flag, framed: flag })),
@@ -211,7 +211,7 @@ const messageFields = record<InboxMessageWire>({
   viewing: record<Message<'viewing'>>({ name: needed(text), message_id: line, time: text, page: text, as_sent: flag }),
   sketch: record<Message<'sketch'>>({ kind: needed(text), rev: count, things: some, reading: line }), own_words: text,
   sent_from: oneShape<Message<'sent_from'>>({ kind: needed(text), name: always(text, undefined as never), via: text }),
-  launch,
+  launch, started: list(record<Of<InboxMessageWire, 'started'>[number]>({ label: line, host: words, session: needed(text), has: flag })), started_with: record<Message<'started_with'>>({ reply: needed(text), label: line, id: text, own: flag, no_swarm: oneOf('too_few_agents', 'failed') }), start_run: orNull(((value: unknown) => (value && typeof value === 'object' && typeof (value as { state?: unknown }).state === 'string' ? value : undefined)) as Read<NonNullable<Message<'start_run'>>>),
   scheduled_run: record<Message<'scheduled_run'>>({
     scheduled_id: needed(text), name: line, run: number, due_at: time, by: always(text, 'schedule'), late: flag, missed_before: number, failed: text,
     skipped: record<Of<Message<'scheduled_run'>, 'skipped'>>({ count, from: time, to: time, reason: needed(text) }),
@@ -256,7 +256,7 @@ const threadOf = record<InboxThread>({
   swarm: record<Swarm>({
     on: always(flag, false), ghost_id: words, ghost_unread: number,
     members: always(list(record<Swarm['members'][number]>({
-      session: needed(text), host: words, name: line, machine_name: orNull(text), for: orNull(text), joined: always(flag, false), state: orNull(text), open_asks: number, doing: orNull(record<Of<Swarm['members'][number], 'doing'>>({ text: needed(text), at: time })),
+      session: needed(text), host: words, name: line, machine_name: orNull(text), for: orNull(text), joined: always(flag, false), not_started: flag, state: orNull(text), open_asks: number, doing: orNull(record<Of<Swarm['members'][number], 'doing'>>({ text: needed(text), at: time })),
     })), []),
     plan: orNull(record<Of<Swarm, 'plan'>>({ summary: orNull(text), parts: needed(list(record<Of<Swarm, 'plan'>['parts'][number]>({ who: line, does: line, for: orNull(text), by: line, at: time }))), message_id: needed(text), at: time })),
   }),

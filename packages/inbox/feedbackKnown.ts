@@ -103,13 +103,13 @@ export const KNOWN_ANSWERS: readonly KnownAnswer[] = [
   },
   {
     id: 'done',
-    answer: 'Archive a thread from its ⋯ menu',
+    answer: 'Point at a thread and press Done',
     link: { label: 'Inbox docs', href: `${DOCS}#what-you-see` },
     faq: {
       question: 'How do I mark a thread done?',
-      answer: 'Archive it from the thread’s ⋯ menu. It comes back by itself if the agent writes again, and Unarchive reopens it.',
+      answer: 'Point at it in the list and press the check mark, or choose Done in its ⋯ menu. It moves to Done and comes back with the next message there, the agent’s or yours. Not done brings it back now.',
     },
-    feature: 'Archive',
+    feature: 'Done',
     match: {
       phrases: ['mark done', 'mark as done', 'mark it done', 'done button', 'archive'],
       near: [
@@ -145,7 +145,7 @@ export const KNOWN_ANSWERS: readonly KnownAnswer[] = [
   },
   {
     id: 'start-agents',
-    answer: 'New message can start Claude Code or Pi for you',
+    answer: 'New thread can start Claude Code or Pi for you',
     action: { kind: 'settings-agents', label: 'Open Settings → Agents' },
     link: { label: 'What changed in 0.28.52', href: `${RELEASE}v0.28.52` },
     match: {
@@ -154,7 +154,7 @@ export const KNOWN_ANSWERS: readonly KnownAnswer[] = [
         'start an agent', 'start agents', 'start a new agent', 'start new agents', 'launch an agent', 'launch agents', 'launch a new agent', 'spawn an agent', 'spawn agents',
         'start a session', 'start a new session', 'start sessions', 'start claude', 'launch claude', 'start pi', 'kick off an agent', 'start themselves', 'start by themselves',
       ],
-      near: [['start', 'launch', 'spawn', 'kick off'], AGENTS, ['inbox', 'here', 'themselves', 'itself', 'new message', 'compose', 'own']],
+      near: [['start', 'launch', 'spawn', 'kick off'], AGENTS, ['inbox', 'here', 'themselves', 'itself', 'new message', 'new thread', 'compose', 'own']],
     },
   },
   {

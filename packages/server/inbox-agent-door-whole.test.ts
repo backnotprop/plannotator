@@ -48,7 +48,8 @@ describe("a cloud agent uses the whole Inbox", () => {
     expect((await w.door(pairing.token, "thread_pulls", { thread_id: local.thread_id })).error).toBeNull();
     expect((await w.door(pairing.token, "get_guide_brief")).error).toBeNull();
     expect((await w.door(pairing.token, "resolve_message", { message_id: local.message_id })).error).toBeNull();
-    expect((await w.thread(local.thread_id)).resolved_at).not.toBeNull();
+    expect((await w.door(pairing.token, "read_thread", { asked_by: "anyone" })).error).toBeNull();
+    expect(readFileSync(join(w.dataDir, "inbox", "agent-done.json"), "utf8")).toContain(local.thread_id);
   });
 
   test("a reply it reads through the door counts as read: the person can no longer take it back", async () => {

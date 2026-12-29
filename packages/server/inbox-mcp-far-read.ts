@@ -27,6 +27,8 @@ export interface InboxFarReadMcpContext {
    * Throws when it is there and cannot be read now. Absent: no machines here.
    */
   readOnMachine?: (ask: FarReadAsk) => Promise<{ machine: string; name: string; answer: FarReadAnswer } | null>;
+  /** `session` read these messages, whole, on `machine`: only this computer keeps it (inbox-far-wakes.ts `noteRead`). */
+  noteReadOnMachine?: (session: string, machine: string, ids: readonly string[]) => void;
   /**
    * One piece of a file of a message a linked machine holds, for a paired cloud agent's fetch_file (the pieces
    * protocol, inbox-machine-agent-piece.ts). Null: no machine is linked. Absent: no machines here.
@@ -59,6 +61,8 @@ function farCandidate(store: InboxStore, input: FarReadAsk): boolean {
   return !!input.message_id && !store.message(input.message_id);
 }
 
+const idsOf = (ids: unknown): string[] => (Array.isArray(ids) ? ids.filter((id): id is string => typeof id === "string") : []);
+
 /** What the agent does about one given up. */
 export const farAgainWords = (key: string | undefined): string =>
   key ? `To send it again, send it unchanged with idempotency_key ${key}. With that key it is never posted twice.` : "Look in the thread before you send it again.";
@@ -76,7 +80,7 @@ function heldText(held: readonly HeldFarReply[]): string {
 }
 
 /** The far read, or null when it is not one (the caller reads here, and says "No thread …" as before). */
-export async function farThreadRead(context: InboxFarReadMcpContext, input: FarReadAsk & { agent_session?: string }, wholeTo: (ids: readonly string[], answer: ToolResult) => ToolResult = (_, answer) => answer): Promise<ToolResult | null> {
+export async function farThreadRead(context: InboxFarReadMcpContext, input: FarReadAsk & { agent_session?: string }, wholeTo: (ids: readonly string[], answer: ToolResult) => ToolResult = (_, answer) => answer, shownTo: (machine: string, ids: readonly string[]) => void = () => {}): Promise<ToolResult | null> {
   if (!context.readOnMachine || !farCandidate(context.store, input)) return null;
   const session = input.agent_session?.trim();
   const heldOf = (...ids: (string | undefined)[]) => (session ? (context.heldFarReplies?.(ids.filter((id): id is string => !!id), session) ?? []) : []);
@@ -105,11 +109,12 @@ export async function farThreadRead(context: InboxFarReadMcpContext, input: FarR
     ...(lost.length > 0 ? { not_delivered: lost.map(({ body, queued_at, failed, key }) => ({ body, queued_at, reason: failed, ...(key ? { idempotency_key: key } : {}) })) } : {}),
   };
   if ("full" in answer) {
-    const full = answer.full as { messages: { author?: { kind?: string }; coordinator_note?: unknown }[]; subject?: string | null; resolved_at?: string | null };
+    const full = answer.full as { messages: { id?: unknown; author?: { kind?: string }; coordinator_note?: unknown }[]; subject?: string | null; resolved_at?: string | null };
     // The person's assistant's passed-on words read as the windowed read names them, also from a computer that predates it.
     const thread = { ...full, messages: full.messages.map((m) => inboxFullReadAuthor(m)) };
     const replies = thread.messages.filter((m) => m.author?.kind === "person").length;
     const n = thread.messages.length;
+    shownTo(machine, idsOf(full.messages.map((m) => m.id)));
     const subject = typeof thread.subject === "string" ? thread.subject.replace(/\s+/g, " ").trim() : "";
     return ok(
       `${FAR_READ_WORDS.on(machineNameWords(far.name))} Thread ${answer.thread_id}${subject ? ` (${subject})` : ""}: ${n} message${n === 1 ? "" : "s"}, ${replies} from the person${thread.resolved_at ? ", resolved" : ""}.${heldText(held)}`,
@@ -118,6 +123,8 @@ export async function farThreadRead(context: InboxFarReadMcpContext, input: FarR
   }
   const { text, result } = farThreadReadText(answer, far.name, url);
   // What it showed whole, as its computer says (one that predates it says nothing: none).
-  const whole = Array.isArray(answer.whole) ? answer.whole.filter((id): id is string => typeof id === "string") : [];
+  const whole = idsOf(answer.whole);
+  // A one-line preview is no read: it would tell that computer the agent has words it never saw.
+  shownTo(machine, whole);
   return wholeTo(whole, okComplete(`${text}${heldText(held)}`, { ...result, machine: where, ...waiting, ...(answer.steps ? { steps: answer.steps } : {}), ...(answer.pulls ? { pulls: answer.pulls } : {}) }));
 }

@@ -51,6 +51,9 @@ describe("the send-time check", () => {
     expect((await askedBefore({ store }, first.thread_id, again, dir))!.text).toContain("was answered");
     expect((await askedBefore({ store }, first.thread_id, again, dir))!.text).toContain("4 GB");
     expect(await askedBefore({ store }, first.thread_id, ask("Which region?", "us", "eu"), dir)).toBeNull();
+    // Archived since: every question there reads closed, and this one still has its answer.
+    store.resolveThread(first.thread_id, true, "person");
+    expect((await askedBefore({ store }, first.thread_id, again, dir))!.text).toContain("4 GB");
     // Asked again on purpose: a Replaces: line (Re-ask, a replaced answer), or the same choices with pictures now.
     const key = store.questionsOf(first.id)[0]!.key;
     expect(await askedBefore({ store }, first.thread_id, again.replace(":::question\n", `:::question\nReplaces: ${first.id}/${key}\n`), dir)).toBeNull();

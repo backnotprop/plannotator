@@ -86,6 +86,7 @@ export interface ThreadSlotHost {
   acknowledge: (threadId: string, messageId: string, on: boolean, agent: string, reaction?: InboxReaction | null, was?: InboxReaction | null) => Promise<unknown>;
   markAction: NonNullable<ThreadPaneProps['onAction']>;
   archive: (threadId: string, rootId: string, next: boolean) => Promise<unknown>;
+  moveDone: (threadId: string, done: boolean) => Promise<unknown>;
   pinnedIds: ReadonlySet<string>;
   pinsOn: boolean;
   machines: MachinesModel;

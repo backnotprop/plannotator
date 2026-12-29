@@ -60,7 +60,7 @@ import { actedWords, actsOnCoordinator, managesCoordinator, inFull, inFullText, 
 
 export const INBOX_COORDINATOR_AGENT_ROUTE = "/api/inbox/coordinator";
 
-export const COORDINATOR_VERBS = ["coordinators", "machines", "list", "show", "steps", "person", "agent", "ask", "asks", "review", "status", "summary", "point", "open", "quiet", "unquiet", "correct", "pass", "usage", "inbox", "write", "follow", "unfollow", ...COORDINATOR_RUN_VERBS, ...COORDINATOR_REMIND_VERBS, ...COORDINATOR_ANSWER_VERBS, ...COORDINATOR_MANAGE_VERBS] as const;
+export const COORDINATOR_VERBS = ["coordinators", "machines", "list", "show", "steps", "person", "agent", "ask", "asks", "review", "status", "summary", "point", "open", "quiet", "unquiet", "correct", "pass", "usage", "inbox", "write", "follow", "unfollow", "join", ...COORDINATOR_RUN_VERBS, ...COORDINATOR_REMIND_VERBS, ...COORDINATOR_ANSWER_VERBS, ...COORDINATOR_MANAGE_VERBS] as const;
 export type CoordinatorVerb = (typeof COORDINATOR_VERBS)[number];
 
 /** How long `usage` waits for the cloud accounts' lines. */
@@ -104,6 +104,8 @@ export interface CoordinatorAgentDeps {
   /** Whether New message offers the agent now (as `createCoordinatorRun`'s): `person` names only an agent `start` can start. Absent: never. */
   offered?: (agent: string) => boolean;
   selfId?: () => string;
+  /** The project a folder here is in, making none. Absent: not known. */
+  projectAt?: (folder: string) => Promise<string | null>;
   /**
    * The thread's agent is stopped now: its newest launch's run line, a session the person started there too (whose
    * thread `stop` and `restart` refuse, `person_took_over`). Absent: never read as stopped.
@@ -1229,6 +1231,7 @@ export function createCoordinatorAgentRoute(deps: CoordinatorAgentDeps) {
       ask.caller = callerName(ask);
       ask.asker = [ask.session, ...(deps.continues?.(ask.session) ?? [])];
     }
+    if (ask.verb === "join") return join(ask, named, mine, there);
     let result: Record<string, unknown>;
     if (named.machine) {
       const { session, caller, caller_host, asker, of: _of, ...rest } = ask;
@@ -1249,6 +1252,42 @@ export function createCoordinatorAgentRoute(deps: CoordinatorAgentDeps) {
     // A page names the command for the next one; what it names must be one this reader can run.
     const words = (typeof result.text === "string" ? result.text : "").replace(acts ? /(plannotator inbox coordinator )(?!--of )/g : /( more: plannotator inbox coordinator )(?!--of )/g, `$1--of ${named.id} `);
     return { ...result, text: `${head}\n${words}` };
+  };
+
+  /**
+   * `join`: the asker's thread goes under that coordinator, as if it had started it. Asked first with a folder and no
+   * thread: whether one opened there could join, so none is opened to be refused. For a coordinator on a linked computer,
+   * that one records it, and asks the thread's own computer (`hand`, inbox-coordinator-linked.ts).
+   */
+  const join = async (ask: Ask, named: NamedCoordinator, mine: boolean, there: boolean): Promise<Record<string, unknown>> => {
+    if (mine) throw new InboxError("own_session", "You are that coordinator's own agent, so there is nothing to join.");
+    if (!there) {
+      const at = ask.thread === undefined ? { machine: null } : deps.where?.(ask.thread);
+      if (!at) throw new InboxError("thread_not_found", `${ask.thread} is not a thread here or on a linked computer.`);
+      ask.computer = at.machine ?? deps.selfId?.();
+      if (ask.thread === undefined) ask.project = (ask.folder && (await deps.projectAt?.(ask.folder))) || undefined;
+    }
+    const computer = named.machine?.name ?? null;
+    if (named.machine) await deps.far!.ask(named.machine.id, { op: "command", acts: true, ask: { verb: "join", of: named.id, thread: ask.thread, project: ask.project, computer: ask.computer }, by: { session: ask.session, name: ask.caller, host: ask.caller_host, continues: ask.asker } });
+    else await joinHere(ask, deps.coordinators.get(named.id)!);
+    const name = named.name ?? "Coordinator";
+    const json = { coordinator: named.id, name, computer, thread: ask.thread ?? null };
+    return { text: ask.thread ? `${ask.thread} is now under the coordinator ${shellQuoted(name)}${computer ? ` on ${computer}` : ""}. Keep posting in it as usual: send_message with reply_to ${ask.thread}. The coordinator reads it and may write to you there.` : "", json };
+  };
+  const joinHere = async (ask: Ask, c: InboxCoordinator): Promise<void> => {
+    if (!isLiveCoordinator(c)) throw new InboxError("coordinator_ended", "That coordinator has ended: nothing can join it.");
+    const machine = ask.computer === undefined || ask.computer === deps.selfId?.() ? undefined : ask.computer;
+    if (ask.thread === undefined) {
+      const settings = coordinatorSettings(c);
+      const inside = settings.looks_after === "all" || (machine ? coordinatorLinked(settings).some((one) => one.machine === machine && one.project === ask.project) : !!ask.project && settings.looks_after.includes(ask.project));
+      if (!inside) throw new InboxError("not_looked_after", `The person has that coordinator look after ${looksWords(settings, deps.projects)} only, and this folder's project is not in it. Nothing was opened.`);
+      return;
+    }
+    if (!deps.run) throw new InboxError("validation_error", "verb: join is not taken by this Inbox.", { field: "verb" });
+    const thread = ask.thread;
+    await deps.coordinators.actAs(c.id, ask.caller ?? "Another agent", () => deps.run!({ verb: "adopt", thread, handed: true, ...(machine ? { computer: machine } : {}) }, c, ""));
+    // It is news: the watch reads it now, not at its next look.
+    deps.followed?.(c.id);
   };
 
   /** "Codex, "Fix the links"": its host's name, and which of that host's sessions it is, as the Inbox lists it. */
@@ -1410,9 +1449,11 @@ export function createCoordinatorAgentRoute(deps: CoordinatorAgentDeps) {
 /** The person's settings in the words of their page; a project not on this computer reads as its id. */
 function settingsText(s: InboxCoordinatorSettings & { starts_with_now: string | null }, projects: CoordinatorAgentDeps["projects"]): string {
   const startsWith = s.starts_with_now;
+  return `Their settings: ${startsWith ? `start new threads with ${inboxHostName(startsWith)} · ` : ""}look after ${looksWords(s, projects)}`;
+}
+function looksWords(s: InboxCoordinatorSettings, projects: CoordinatorAgentDeps["projects"]): string {
   const known = s.looks_after === "all" ? [] : projects();
-  const looks = s.looks_after === "all" ? "every project" : [...s.looks_after.map((id) => known.find((p) => p.id === id)?.name ?? id), ...coordinatorLinked(s).map(linkedProjectName)].join(", ");
-  return `Their settings: ${startsWith ? `start new threads with ${inboxHostName(startsWith)} · ` : ""}look after ${looks}`;
+  return s.looks_after === "all" ? "every project" : [...s.looks_after.map((id) => known.find((p) => p.id === id)?.name ?? id), ...coordinatorLinked(s).map(linkedProjectName)].join(", ");
 }
 
 const passedUpOf = (one: CoordinatorThreadIn): PassedUpNow[] => (one.entry.passed_up ?? []).map((p) => passedUpNow(p, one.thread));

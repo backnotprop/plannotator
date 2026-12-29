@@ -28,6 +28,7 @@ import { onListAsked, tellListAsked } from './listAsked';
 import { setThisWindowId, windowStamp } from './thisWindow';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import type { InboxAuthor, InboxListRow, InboxMessage, InboxNotifyReach, InboxSectionId } from '@plannotator/core/inbox-types';
+import { inboxRowInDone } from '@plannotator/core/inbox-types';
 import { inboxPermissionCommandLine, isInboxPermissionSession } from '@plannotator/core/inbox-permission';
 import { inboxQuestionWaitsForList, parseInboxQuestionBlocks } from '@plannotator/core/inbox-questions';
 import { INBOX_TURN_FAILED_WORDS } from '@plannotator/core/inbox-run-line';
@@ -954,21 +955,22 @@ export function useInboxNotifications(options: {
       pendingNews.current = [];
       const back = returnedItems(rowList, snoozedSeen.current);
       snoozedSeen.current = snoozed;
-      // Agent messages in a thread that is not snoozed (nothing an agent writes rings a snoozed thread).
-      const heard = news.some((threadId) => !snoozed.has(threadId));
+      // Nothing an agent writes rings a snoozed thread, nor one that is still in the Done list after it.
+      const quiet = new Set([...snoozed, ...rowList.filter(inboxRowInDone).map((row) => row.thread_id)]);
+      const heard = news.some((threadId) => !quiet.has(threadId));
       if (questions.length === 0 && fresh.length === 0 && back.length === 0 && failures.length === 0 && !heard) return;
       // The threads these items landed in, newest last, with the agent that wrote.
       const threads = new Map<string, NotifyItem>();
       for (const item of back) threads.set(item.threadId, item);
       for (const threadId of fresh) {
-        if (snoozed.has(threadId)) continue;
+        if (quiet.has(threadId)) continue;
         const root = messages.current.get(threadId);
         if (root) threads.set(threadId, { threadId, author: root.author, asks: false, fresh: true, keys: [`thread:${threadId}`] });
       }
       // A failed turn notifies as a question does (never while its thread is open and visible, nothing while snoozed), in its own words.
       for (const { messageId, key } of failures) {
         const message = messages.current.get(messageId);
-        if (!message || snoozed.has(message.threadId)) continue;
+        if (!message || quiet.has(message.threadId)) continue;
         const before = threads.get(message.threadId);
         threads.delete(message.threadId);
         threads.set(message.threadId, {
@@ -982,7 +984,7 @@ export function useInboxNotifications(options: {
       }
       for (const { messageId, key } of questions) {
         const message = messages.current.get(messageId);
-        if (!message || snoozed.has(message.threadId)) continue;
+        if (!message || quiet.has(message.threadId)) continue;
         const before = threads.get(message.threadId);
         threads.delete(message.threadId);
         threads.set(message.threadId, {
@@ -1011,7 +1013,7 @@ export function useInboxNotifications(options: {
       const asks = !queue.current && found.some((item) => item.asks && !seen.has(item));
       // Plain news: an agent message in a thread that asks nothing here (a reply or a failed turn's note).
       const newThread = found.some((item) => item.fresh && !item.asks);
-      const plain = found.some((item) => !item.asks && !item.fresh) || news.some((threadId) => !snoozed.has(threadId) && threads.get(threadId)?.asks !== true && threads.get(threadId)?.fresh !== true);
+      const plain = found.some((item) => !item.asks && !item.fresh) || news.some((threadId) => !quiet.has(threadId) && threads.get(threadId)?.asks !== true && threads.get(threadId)?.fresh !== true);
       // The sound does not depend on notifications (off, not allowed or blocked, it still rings); it hears every
       // agent message and rings by the person's choice. A plain reply raises no notice, so it ends here.
       const rang = asks || plain || newThread ? (soundRef.current.news?.({ asks, plain, fresh: newThread }) ?? RANG_FOR_NOTHING) : RANG_FOR_NOTHING;

@@ -457,6 +457,44 @@ test('4. an untrusted folder picked there: the start stops on trust, and the run
   }
 });
 
+test("two new agents picked with @ in Mac mini's thread start there once each, however often the Send is repeated", async ({ browser }) => {
+  const page = await window(browser, false);
+  await page.locator('.ib-lbody [data-thread-id]').filter({ hasText: 'Rotated the staging certs' }).first().click();
+  const pane = page.locator('section.ib-pane');
+  await expect(pane).toContainText('They are good for 90 days.');
+  const box = pane.getByRole('textbox', { name: /^Reply to/ });
+  const reply = pane.locator('.ib-pfoot').getByRole('button', { name: /^Reply$|Edit draft$/ });
+  for (let i = 0; i < 10 && !(await box.isVisible()); i++) await reply.click({ timeout: 1_000 }).catch(() => {});
+  const before = { mini: mini.fake.starts().length, macbook: macbook.fake.starts().length };
+  const first = page.locator('[data-tag-option][data-tag-start]').first();
+  await expect(async () => {
+    await box.fill('');
+    await box.pressSequentially('Thanks. @new claude');
+    await expect(first).toContainText('New Claude Code', { timeout: 2_000 });
+  }).toPass();
+  await first.click();
+  await box.pressSequentially('check the certs. @new claude');
+  await expect(first).toBeVisible();
+  await first.click();
+  await box.pressSequentially('write the notes.');
+  await expect(box).toHaveValue('Thanks. @New Claude Code check the certs. @New Claude Code 2 write the notes.');
+  await page.waitForTimeout(500);
+  expect(mini.fake.starts().length, 'nothing starts before Send').toBe(before.mini);
+
+  const sending = page.waitForRequest((r) => r.method() === 'POST' && new RegExp(`/api/inbox/m/${mini.id}/messages/[^/]+/reply$`).test(r.url()));
+  await box.press('ControlOrMeta+Enter');
+  const request = await sending;
+  expect((await request.response())!.status()).toBe(200);
+  await waitFor('both start on Mac mini', () => mini.fake.starts().length === before.mini + 2);
+  await expect(pane.locator('[data-started-line]')).toHaveCount(2);
+  const again = await page.evaluate(async ([url, body]) => (await fetch(url!, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body })).status, [request.url(), request.postData()!]);
+  expect(again).toBe(200);
+  await page.waitForTimeout(2_000);
+  expect(mini.fake.starts().length).toBe(before.mini + 2);
+  expect(macbook.fake.starts().length).toBe(before.macbook);
+  expect(errors).toEqual([]);
+});
+
 test("5. Mac mini asleep: Send waits for it, the toast says so, and Cancel takes it back", async () => {
   const [desktop, phone] = contexts.map((c) => c.pages()[0]!);
   const startsBefore = mini.fake.starts().length;

@@ -21,6 +21,7 @@ import { fileMarkLine, markOfFile, useThreadMarks, type ThreadArtifactMark } fro
 import { endAboveView, keepEnd, MarkLine, RemovedLine } from './FileAway';
 import { smallMedia, useMediaLightbox, type MediaHost } from '../mediaLightbox';
 import { forgetLocalPicture, localPictureOf } from '../thread/localPictures';
+import { CardBuild, CardDots, CardWords, FileCardLive } from '../fileLive/fileCard';
 
 /** The icon a tile (and the stepper's list) shows for a file of this kind. */
 export function iconOf(attachment: InboxAttachmentState): IconName {
@@ -46,14 +47,11 @@ export function iconOf(attachment: InboxAttachmentState): IconName {
   }
 }
 
-/** "1280 × 800, 79 KB" for an image; "MP4 video · 7:41 · 1920 × 1080 · 461 MB" for a video; "MP3 audio · 1:23 · 1.9 MB" for a recording; "PDF, 2.3 MB" otherwise. */
+/** "1280 × 800, 79 KB" for an image; "MP4 video · 7:41 · 461 MB · 1920 × 1080" for a video; "MP3 audio · 1:23 · 1.9 MB" for a recording; "PDF, 2.3 MB" otherwise. */
 /** The line under a file's name as two parts: words, then its separator and size. A narrow tile cuts only the words. */
 function sizeParts(attachment: InboxAttachmentState): { words: string; size: string } {
   const size = formatBytes(attachment.current?.size ?? attachment.size);
   const kind = readInboxAttachmentKind(attachment.kind);
-  if (kind === 'video' || kind === 'audio') {
-    return { words: [inboxAttachmentKindLabel(attachment.kind, attachment.name, attachment.media_type), inboxVideoMeta(attachment)].filter(Boolean).join(' · '), size: ` · ${size}` };
-  }
   if (kind === 'image' && attachment.width && attachment.height) return { words: `${attachment.width} × ${attachment.height}`, size: `, ${size}` };
   // A drawing (`inboxViewKind`) is named as a diagram is.
   const drawing = inboxViewKind(attachment.kind, attachment.name) === 'excalidraw';
@@ -63,18 +61,22 @@ function sizeParts(attachment: InboxAttachmentState): { words: string; size: str
 /**
  * A video's or a recording's line as whole parts, in the order a narrow tile
  * keeps them: `keep` loses its first part before its last (the kind, then the
- * length, never the comment count) and `drop` goes before any of `keep` does,
- * its last part first (the size, then the frame). No part is ever cut.
+ * length, never the size or the comment count) and `drop`, the frame, goes
+ * before any of `keep` does. No part is ever cut.
  */
 function timedParts(attachment: InboxAttachmentState, count: number): { keep: string[]; drop: string[] } {
   const frame = inboxVideoMeta({ width: attachment.width, height: attachment.height });
   return {
-    keep: [inboxAttachmentKindLabel(attachment.kind, attachment.name, attachment.media_type), inboxVideoMeta({ duration_ms: attachment.duration_ms }), count > 0 ? plural(count, 'comment') : ''].filter(Boolean),
-    drop: [frame, formatBytes(attachment.current?.size ?? attachment.size)].filter(Boolean),
+    keep: [inboxAttachmentKindLabel(attachment.kind, attachment.name, attachment.media_type), inboxVideoMeta({ duration_ms: attachment.duration_ms }), formatBytes(attachment.current?.size ?? attachment.size), count > 0 ? plural(count, 'comment') : ''].filter(Boolean),
+    drop: [frame].filter(Boolean),
   };
 }
 
 export function sizeLine(attachment: InboxAttachmentState): string {
+  if (isInboxTimedKind(attachment.kind)) {
+    const { keep, drop } = timedParts(attachment, 0);
+    return [...keep, ...drop].join(' · ');
+  }
   const { words, size } = sizeParts(attachment);
   return `${words}${size}`;
 }
@@ -316,8 +318,11 @@ export function AttachmentTiles({
   pinOf,
   media,
   pageOf,
+  followed,
 }: {
   attachments: readonly InboxAttachmentState[];
+  /** The files whose card here follows the disk (fileLive/fileCard.tsx `newestCards`); absent: none. */
+  followed?: ReadonlySet<string>;
   annotationCounts: ReadonlyMap<string, number>;
   onOpen: (attachment: InboxAttachmentState) => void;
   /** The file open beside the thread: its tile is marked (`aria-current`, the highlight) and keeps its words; the thread does not scroll to it. */
@@ -375,6 +380,7 @@ export function AttachmentTiles({
   const folds = drawn !== null && drawn.size > 0;
   const shown = (a: InboxAttachmentState) => !folds || drawnOpen || !drawn.has(a.id) || approvalShown(a) === 'waiting';
   const tiles = allTiles.filter(shown);
+  const tilePicture = (file: InboxAttachmentState) => localPictureOf(file)?.url ?? drawnImageUrl(source.imageUrl(file, readableVersion(file)), file.width, TILE_IMAGE_WIDTH);
   const images = header ? [] : attachments.filter((a) => readInboxAttachmentKind(a.kind) === 'image' && shown(a) && (coordinator || !markOfFile(marks, a.id)?.removed_at));
   return (
     <div ref={block} className={header ? 'ib-attachments ib-hatts-tiles' : 'ib-attachments'}>
@@ -393,13 +399,16 @@ export function AttachmentTiles({
       ))}
       <ImageGallery images={images} marks={marks} replacesTile={coordinator} annotationCounts={annotationCounts} onOpen={lightbox.open} openIn={openIn} onOpenAs={onOpenAs} pinOf={pinOf} />
       {tiles.length > 0 && <div className="ib-atts ib-tiles">
-        {tiles.map((attachment, index) => {
+        {tiles.map((sent, index) => <FileCardLive key={localPictureOf(sent) ? `sent-${index}` : sent.id} sent={sent} on={followed?.has(sent.id) ?? false} picture={tilePicture}>{(card) => {
+          const { attachment } = card;
           const count = annotationCounts.get(attachment.path) ?? 0;
-          // The tile says it short ("Changed 6:43 PM"), on one line, and keeps
+          // The tile says it short ("Changed 6:43 PM, 1.9 KB"), on one line, and keeps
           // the annotation count beside it; the whole sentence is its hover
           // text and what a screen reader hears.
-          const changed = changedLine(attachment, true);
-          const changedLong = changedLine(attachment);
+          const sized = attachment.unavailable ? '' : sizeParts(attachment).size;
+          const changedShort = changedLine(attachment, true);
+          const changed = changedShort && `${changedShort}${sized}`;
+          const changedLong = changedShort && `${changedLine(attachment)}${sized}`;
           const isImage = readInboxAttachmentKind(attachment.kind) === 'image';
           const local = localPictureOf(attachment);
           // A video or a recording: played, with comments at moments.
@@ -414,12 +423,14 @@ export function AttachmentTiles({
           // The header's band shows the same tiles while the foot's are on the page: ids stay unique.
           const detailId = `ib-${header ? 'hatt' : 'att'}-detail-${attachment.id}`;
           const icon = isImage && !mark?.trashed_at && !mark?.removed_at ? (
-            <span className="ib-fi ib-thumb">
-              <img {...smallMedia(attachment.id)} src={local?.url ?? drawnImageUrl(source.imageUrl(attachment, readableVersion(attachment)), attachment.width, TILE_IMAGE_WIDTH)} alt="" loading={local ? 'eager' : 'lazy'} decoding={local ? 'sync' : 'async'} draggable={false} data-small={imageFitsWithin(attachment, 30) ? '' : undefined} />
+            <span className="ib-fi ib-thumb" ref={card.box}>
+              <img {...smallMedia(attachment.id)} src={tilePicture(attachment)} alt="" loading={local ? 'eager' : 'lazy'} decoding={local ? 'sync' : 'async'} draggable={false} data-small={imageFitsWithin(attachment, 30) ? '' : undefined} />
+              <CardDots card={card} />
             </span>
           ) : (
-            <span className="ib-fi">
+            <span className="ib-fi" ref={card.box}>
               <Icon name={iconOf(attachment)} size={16} />
+              <CardDots card={card} />
             </span>
           );
           const text = (
@@ -438,13 +449,14 @@ export function AttachmentTiles({
                 <Tip content={detailLong}>
                   <span className="ib-ch">
                     <span aria-hidden="true">{detail}</span>
+                    <CardWords card={card} own={detail} />
                     <span className="ib-sr" id={detailId}>
                       {detailLong}
                     </span>
                   </span>
                 </Tip>
               ) : timed ? (
-                // The count sits before the size, so a narrow tile drops whole parts from the ends and cuts none (inbox.css, .ib-kd-timed).
+                // The size and the count sit before the frame, so a narrow tile drops whole parts from the ends and cuts none (inbox.css, .ib-kd-timed).
                 <span className="ib-kd ib-kd-split ib-kd-timed" id={detailId}>
                   <span className="ib-kd-keep">
                     {timed.keep.map((part, index) => (
@@ -456,12 +468,14 @@ export function AttachmentTiles({
                       <span key={index}>{` · ${part}`}</span>
                     ))}
                   </span>
+                  <CardWords card={card} own={detail} />
                 </span>
               ) : (
                 <span className="ib-kd ib-kd-split" id={detailId}>
                   <span className="ib-kd-w">{sizeParts(attachment).words}</span>
                   <span className="ib-kd-n">{sizeParts(attachment).size}</span>
                   {counted ? <span className="ib-kd-c">{counted}</span> : null}
+                  <CardWords card={card} own={detail} />
                 </span>
               )}
             </span>
@@ -523,6 +537,7 @@ export function AttachmentTiles({
                 <span className="ib-open" aria-hidden="true">
                   Download
                 </span>
+                <CardBuild card={card} />
               </a>,
             );
           }
@@ -550,9 +565,10 @@ export function AttachmentTiles({
               <span className="ib-open" aria-hidden="true">
                 {isVideo ? 'Play' : 'Open'}
               </span>
+              <CardBuild card={card} />
             </button>,
           );
-        })}
+        }}</FileCardLive>)}
       </div>}
       {lightbox.view}
     </div>

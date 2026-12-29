@@ -3496,6 +3496,10 @@
           "type": "boolean",
           "const": true
         },
+        "started": {
+          "type": "boolean",
+          "const": true
+        },
         "session": {
           "type": "string"
         },
@@ -5073,6 +5077,13 @@
         "deleted_at": {
           "type": "string"
         },
+        "ending_at": {
+          "type": "string"
+        },
+        "stop_failed": {
+          "type": "boolean",
+          "const": true
+        },
         "from": {
           "$ref": "#/$defs/InboxLaunchFrom"
         },
@@ -5435,7 +5446,8 @@
         "snoozed",
         "stopped",
         "tagged",
-        "waiting"
+        "waiting",
+        "waits"
       ],
       "x-open": true,
       "x-source": "packages/core/inbox-types.ts"
@@ -6300,6 +6312,12 @@
             "type": "string"
           }
         },
+        "stuck": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
         "sent_annotations": {
           "type": "number"
         },
@@ -6499,6 +6517,7 @@
             "kind": {
               "type": "string",
               "enum": [
+                "done",
                 "remind",
                 "stop",
                 "watch"
@@ -7156,6 +7175,81 @@
         },
         "launch": {
           "$ref": "#/$defs/InboxLaunchRecord"
+        },
+        "started_with": {
+          "type": "object",
+          "properties": {
+            "reply": {
+              "type": "string"
+            },
+            "label": {
+              "type": "string"
+            },
+            "id": {
+              "type": "string"
+            },
+            "own": {
+              "type": "boolean",
+              "const": true
+            },
+            "no_swarm": {
+              "type": "string",
+              "enum": [
+                "failed",
+                "too_few_agents"
+              ],
+              "x-open": true
+            }
+          },
+          "required": [
+            "reply",
+            "label"
+          ],
+          "additionalProperties": true
+        },
+        "start_run": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/InboxRun"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "started": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "label": {
+                "type": "string"
+              },
+              "host": {
+                "anyOf": [
+                  {
+                    "type": "string"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
+              "session": {
+                "type": "string"
+              },
+              "has": {
+                "type": "boolean",
+                "const": true
+              }
+            },
+            "required": [
+              "label",
+              "host",
+              "session"
+            ],
+            "additionalProperties": true
+          }
         },
         "scheduled_run": {
           "$ref": "#/$defs/InboxScheduledRun"
@@ -9272,12 +9366,19 @@
             }
           ]
         },
-        "back": {
+        "marked_at": {
+          "type": "string"
+        },
+        "agent_at": {
+          "type": "string"
+        },
+        "answer_unread": {
           "type": "boolean",
           "const": true
         },
-        "back_at": {
-          "type": "string"
+        "end_known": {
+          "type": "boolean",
+          "const": true
         }
       },
       "required": [
@@ -10555,6 +10656,10 @@
         },
         "joined": {
           "type": "boolean"
+        },
+        "not_started": {
+          "type": "boolean",
+          "const": true
         },
         "state": {
           "anyOf": [

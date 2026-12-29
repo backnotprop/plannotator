@@ -142,6 +142,7 @@ const refusal = (error: unknown): Response => {
  * `GET agent-read` on B: read_thread's read of one of its threads, as data. Reads only: nothing is marked or settled.
  * Not even `read_by_agent` on a reply it shows: a far read writes nothing on either computer, so a reply the person
  * can still take back stays theirs to take back (Take back's "never got it" is about the agent the reply is for).
+ * The reader's own computer notes the read for a reply its session took and never delivered (inbox-far-wakes.ts `read`).
  * An answer such a reply sent reads not sent yet here (`heldBack`), as an agent's export reads it.
  * `reader`: the name a message forwarded by the reading computer records here, from its door token
  * (`inboxMachineRecordName`); with the query's `shown_as`, each message's "sent from" line is worded from the reader's

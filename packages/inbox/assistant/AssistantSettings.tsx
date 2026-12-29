@@ -24,7 +24,7 @@ function AssistantSection({ state }: { state: AssistantState }) {
     setError(null);
     saveAssistant(change).catch((cause: unknown) => setError(cause instanceof Error ? cause.message : 'Not saved.'));
   };
-  // None saved yet: the agent Runs as shows is the one it runs as, saved once (New message then offers it in To).
+  // None saved yet: the agent Runs as shows is the one it runs as, saved once (New thread then offers it in To).
   const offered = useRef<string | null>(null);
   useEffect(() => {
     if (state.agent || !agent || offered.current === agent) return;
@@ -38,7 +38,7 @@ function AssistantSection({ state }: { state: AssistantState }) {
         <AssistantMark />
         Inbox assistant
       </h2>
-      <p>Send a New message to Inbox assistant and it picks the agent or thread it goes to. Your words go there exactly as you wrote them.</p>
+      <p>Write to Inbox assistant in New thread and it picks the agent or thread your words go to. They go there exactly as you wrote them.</p>
       {(agent || error) && (
         <div className="ib-card">
           {agent && (

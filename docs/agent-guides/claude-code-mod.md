@@ -881,7 +881,7 @@ reason) only when all of these hold: Plannotator's plugin is enabled and the
 mod on; no Claude Code session has polled this Inbox since it started (live
 or not: a session that slept or ended still counts, since a mod that polled
 proves Claude Code is new enough; the table is in memory, so a fresh start
-forgets); and the `claude` that New message would start (the Inbox's PATH,
+forgets); and the `claude` that New thread would start (the Inbox's PATH,
 then the last login shell's PATH, then `~/.local/bin` and `~/.claude/local`:
 launch's plain env) answers `--version` with a line `X.Y.Z… (Claude Code)`
 below the floor. Anything else (no `claude`, a timeout, a failure, a line
@@ -904,7 +904,7 @@ Inbox window's one-time "Update Claude Code to use the Inbox" dialog, once
 ever per computer, but only after the Inbox has run 3 minutes with no Claude
 Code poll (longer than the bridge's 60 s backoff cap, `BRIDGE_RETRY_MS.max`, so
 sessions reconnecting after an update or restart count) ("The \"Update Claude
-Code\" alert" in `inbox-window.md`). New message uses the same
+Code\" alert" in `inbox-window.md`). New thread uses the same
 floor on its own signal, the `claude` a Start would run: below it, with the
 plugin, the mod and its Inbox tool on, Claude Code is offered with Start held
 and the note says why, whether or not another Claude Code has polled
