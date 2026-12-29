@@ -4,7 +4,7 @@
  *
  * - Running sessions, each by its own title (issue #2450) with "<agent> · <project> · <time>" under it; a session
  *   with no title is its agent. A check on the one To names.
- * - Launch on, or two or more machines (approval "inbox-launcher-machine-switch"): "Running", then "Start new" with one
+ * - Launch on, or two or more machines (approval "inbox-launcher-machine-switch"): "Agents", then "Start new" with one
  *   row per agent kind ("Claude Code", "in kiln-render"); with two or more machines, chips that wrap choose the machine.
  * - The filter on top takes no focus when the sheet opens, so the keyboard stays down and the list has the screen;
  *   a tap on it raises the keyboard and the sheet sits above it. ↓ ↑ and Enter work from it, as in ToPicker.
@@ -18,7 +18,7 @@ import { busyWord, hostLabel, type ComposeGroup, type ComposeStart, type Compose
 import { MachineChips } from './MachineSwitch';
 import { toRowWhen, toRowWhenSpoken } from './toRowWhen';
 import { giveStateWords, type ToGive } from './ToPicker';
-import { asleepSince, HERE, inParts, pickable, toItemOn, toItems, type ToItem, type ToMachine } from './toMachines';
+import { asleepSince, HERE, inParts, pickable, toItemOn, toItems, withPickedStarts, type ToItem, type ToMachine } from './toMachines';
 import { holdsImeEscape, isImeCompositionKey } from '@plannotator/ui/utils/commentSubmitKey';
 import { pickAssistant, useAssistantPicked, useAssistantReady } from '../assistant/assistantStore';
 import { AssistantMark } from '../assistant/AssistantMark';
@@ -39,6 +39,7 @@ export function PhoneToSheet({
   opensOn,
   checked,
   onAdd,
+  onAddStart,
   aside,
   assistant,
   give,
@@ -61,6 +62,8 @@ export function PhoneToSheet({
   opensOn?: string;
   /** Sessions also picked (New message's other agents, swarm/useSwarmPicks.tsx): their rows carry the check too. */
   checked?: ReadonlySet<string>;
+  /** Add an agent (Swarm), as ToPicker's: a start row is ticked and picked by its key. */
+  onAddStart?: (start: ComposeStart, key: string) => void;
   /** Given: each running row not picked carries Add an agent's `+` at its end, which adds it beside To (swarm/useSwarmPicks.tsx). */
   onAdd?: (target: ComposeTarget, machine: string | null) => void;
   /** At the head's right end (New message's Swarm switch on a phone, swarm/useSwarmPicks.tsx). */
@@ -85,7 +88,10 @@ export function PhoneToSheet({
   );
   const typing = query.trim() !== '';
   const parts = inParts(all);
-  const items = useMemo(() => toItems({ machines: all, chosen, query, current: start?.current ?? null }), [all, chosen, query, start?.current]);
+  const items = useMemo(() => {
+    const list = toItems({ machines: all, chosen, query, current: start?.current ?? null });
+    return onAddStart && checked ? withPickedStarts(list, checked) : list;
+  }, [all, chosen, query, start?.current, checked, !onAddStart]);
   const options = useMemo(() => items.filter(pickable), [items]);
   // The Inbox assistant's row (assistant/assistantStore.ts) leads while it is on and nothing is typed, as in ToPicker.
   const assistantRow = useAssistantReady() && assistant === true && !typing && chosen === HERE;
@@ -109,7 +115,7 @@ export function PhoneToSheet({
   }, [hl]);
   const pick = (option: ToItem | undefined) => {
     if (option) pickAssistant(false);
-    if (option?.type === 'start') onStart?.(option.start);
+    if (option?.type === 'start') onAddStart ? onAddStart(option.start, option.key) : onStart?.(option.start);
     else if (option?.type === 'session') onPick(option.row.target, option.machine.machine);
   };
   const pickAssistantRow = () => {
@@ -201,7 +207,7 @@ export function PhoneToSheet({
             if (item.type === 'missing') {
               return <SheetRow key={item.key} host={item.agent} title={item.name} disabled end={<span className="ib-cp-stend">Not on {item.machine.name}</span>} attrs={{ 'data-compose-start-missing': item.agent }} />;
             }
-            const on = toItemOn(item, selected, typing) || (item.type === 'session' && !!checked?.has(item.key));
+            const on = toItemOn(item, selected, typing) || ((item.type === 'session' || !!onAddStart) && !!checked?.has(item.key));
             const check = on && <Icon name="check" size={18} className="ib-sheet-check" />;
             if (item.type === 'start') {
               const s = item.start;
@@ -211,12 +217,12 @@ export function PhoneToSheet({
                   key={item.key}
                   id={optionId(i)}
                   host={s.agent}
-                  title={give ? `New ${s.name}` : s.name}
+                  title={give ? `New ${s.name}` : item.another ? `Another ${s.name}` : s.name}
                   detail={`in ${s.project.name}`}
                   selected={on}
                   highlighted={i === hl}
                   end={give?.model(s, m.machine) || check || (m.asleep ? <span className="ib-cp-stend">starts when it's back</span> : null)}
-                  ariaLabel={`New ${s.name} session in ${s.project.name}${m.machine ? `, on ${m.name}` : ''}`}
+                  ariaLabel={`${item.another ? 'Another new' : 'New'} ${s.name} session in ${s.project.name}${m.machine ? `, on ${m.name}` : ''}`}
                   attrs={{ 'data-compose-start': s.agent, 'data-compose-start-machine': m.key, 'data-compose-start-project': s.project.name }}
                   onClick={() => pick(item)}
                 />

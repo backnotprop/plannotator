@@ -24,7 +24,7 @@ import { farWakeItem, farWakeStore } from "./inbox-far-host-wakes";
 import { farAgentRows } from "./inbox-far-tags";
 import { createInboxFarWakes, farWakeCommand, type FarWake } from "./inbox-far-wakes";
 import { createInboxLiveSessions } from "./inbox-sessions";
-import { createInboxTagsRoute } from "./inbox-tags";
+import { createInboxTagsRoute, type InboxStartedAgent } from "./inbox-tags";
 import { createInboxVibeWake } from "./inbox-vibe-wake";
 
 const STUDIO = `ibx_01JZ${"0".repeat(20)}S1`;
@@ -256,6 +256,21 @@ test("an agent this Inbox started that only calls it is offered to a linked comp
   expect(live.tagTargets(["ses_grok_started", "ses_grok_own"].map((session) => ({ host: "grok", session }))).map((tag) => tag.wakes)).toEqual([true, false]);
 });
 
+test("New message offers what a message wakes: not one in Conductor's cloud or one whose start failed; a resting one goes to a linked computer marked, for its New message only", () => {
+  const w = laptop();
+  const project = w.store.ensureProject({ name: "harbor", root: w.root });
+  const wrote = { ses_grok: "grok", ses_failed: "grok", ses_conductor: "conductor" };
+  for (const [session, host] of Object.entries(wrote)) w.store.sendMessage({ project_id: project.id, author: { kind: "agent", host, session }, body: "Done." });
+  const started = (session: string) => session in wrote;
+  const agent = (session: string, host: string, more: Partial<InboxStartedAgent> = {}): InboxStartedAgent => ({ session, host, project_id: project.id, started_at: "2026-12-28T09:00:00.000Z", name: `Thread of ${session}`, busy: false, ended: false, resting: false, ...more });
+  const live = createInboxLiveSessions({ store: w.store, serverSession: "srv", resolveRoot: async (path) => path, started });
+  const route = createInboxTagsRoute({ store: w.store, serverSession: "srv", live, json: (body) => Response.json(body), started, wokenHere: started, startedAgents: () => [agent("ses_grok", "grok", { busy: true }), agent("ses_failed", "grok", { ended: true }), agent("ses_conductor", "conductor"), agent("ses_resting", "claude-code", { resting: true }), agent("ses_gone", "claude-code", { resting: true, ended: true }), agent("ses_old", "claude-code")] });
+  expect(route.offered().map((row) => [row.session, row.label, row.busy])).toEqual([["ses_grok", "Thread of ses_grok", true], ["ses_resting", "Thread of ses_resting", false]]);
+  expect(farAgentRows({ sessions: route.liveHere() }).filter((row) => row.resting).map((row) => row.session)).toEqual(["ses_resting"]);
+  const thread = w.store.sendMessage({ project_id: project.id, author: { kind: "agent", host: "pi", session: "ses_pi" }, body: "Which?" }).message.id;
+  expect(route.taggable(thread, true).sessions.map((row) => row.session)).not.toContain("ses_resting");
+});
+
 describe("a far tag for a session this Inbox wakes itself", () => {
   test("goes into the Codex thread through codex queue once, and its delivery is told to the thread's computer", async () => {
     const w = laptop();
@@ -279,6 +294,21 @@ describe("a far tag for a session this Inbox wakes itself", () => {
     // Nothing of the far thread is written here.
     expect(w.store.message(MSG(2))).toBeNull();
     expect(w.store.thread(MSG(1))).toBeNull();
+  });
+
+  test("a linked computer's later reply in the same thread counts as later here, and whether the session has it", async () => {
+    const w = laptop();
+    w.tag(2);
+    await new Promise((resolve) => setTimeout(resolve, 5));
+    w.tag(3);
+    expect(w.far.store.laterFor(MSG(2), THREAD)).toEqual([{ id: MSG(3), had: false }]);
+    w.farWakes.delivered(THREAD, MSG(3));
+    expect(w.far.store.laterFor(MSG(2), THREAD)).toEqual([{ id: MSG(3), had: true }]);
+    expect(w.far.store.laterFor(MSG(3), THREAD)).toEqual([]);
+    await new Promise((resolve) => setTimeout(resolve, 5));
+    w.tag(4, THREAD, "codex", { thread_id: MSG(9), command: { type: "reply", id: MSG(4), thread_id: MSG(9), reply_to: MSG(9), subject: "Other", body: "Another thread.", url: "http://studio/" } });
+    expect(w.farWakes.wakesOf(THREAD)).toHaveLength(3);
+    expect(w.far.store.laterFor(MSG(3), THREAD)).toEqual([]);
   });
 
   test("older replies that come with the newest one go into Codex in order, all or none across a restart, and never after the newest was taken", async () => {

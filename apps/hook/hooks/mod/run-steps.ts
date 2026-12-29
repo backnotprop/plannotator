@@ -1,3 +1,4 @@
+import { InboxEditReader } from './edit-reader'
 import type { InboxBridgeStep } from './inbox-contract'
 
 export function lastLine(output: unknown): string | undefined {
@@ -79,7 +80,7 @@ export function stepInput(e: Record<string, unknown>): Record<string, string> {
   return input
 }
 
-type Chunk = { kind?: unknown; text?: unknown; id?: unknown; name?: unknown }
+type Chunk = { kind?: unknown; text?: unknown; id?: unknown; name?: unknown; index?: unknown; json?: unknown }
 
 export function stepTap(sink: StepSink | null) {
   return <S extends AsyncGenerator<unknown, unknown>>(stream: S): S => (sink ? (tapped(sink, stream) as S) : stream)
@@ -87,13 +88,20 @@ export function stepTap(sink: StepSink | null) {
 
 async function* tapped<T, R>(sink: StepSink, stream: AsyncGenerator<T, R>): AsyncGenerator<T, R> {
   let step: IteratorResult<T, R> | null = null
+  const edits = new InboxEditReader()
   try {
     step = await stream.next()
     while (!step.done) {
       const chunk = step.value as Chunk | null
       if (chunk?.kind === 'thinking' && typeof chunk.text === 'string') sink.step({ kind: 'words', as: 'thinking', text: chunk.text })
       else if (chunk?.kind === 'text' && typeof chunk.text === 'string') sink.step({ kind: 'words', as: 'writing', text: chunk.text })
-      else if (chunk?.kind === 'tool' && typeof chunk.id === 'string' && typeof chunk.name === 'string') sink.step({ kind: 'tool', id: chunk.id, name: chunk.name })
+      else if (chunk?.kind === 'tool' && typeof chunk.id === 'string' && typeof chunk.name === 'string') {
+        sink.step({ kind: 'tool', id: chunk.id, name: chunk.name })
+        edits.start(String(chunk.index), chunk.id, chunk.name)
+      } else if (chunk?.kind === 'input' && typeof chunk.json === 'string') {
+        const edit = edits.input(String(chunk.index), chunk.json)
+        if (edit) sink.step(edit)
+      }
       yield step.value
       step = await stream.next()
     }

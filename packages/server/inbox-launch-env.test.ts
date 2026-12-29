@@ -48,8 +48,8 @@ describe("launchSpawnEnv", () => {
     // The person's own setting for where their Rex server is stays.
     expect(fromRex).toMatchObject({ PATH: "/usr/bin:/bin", HOME: "/Users/me", REX_RUNTIME_DIR: "/srv/rex" });
     // Nor another terminal, a Herdr pane or a Conductor workspace: a coordinator would be told it runs there, and `close` would look for it there.
-    const others = launchSpawnEnv({ ...login, TERM_PROGRAM: "Apple_Terminal", HERDR_ENV: "1", HERDR_PANE_ID: "w1:p1", CONDUCTOR_WORKSPACE_ID: "w-1" });
-    for (const name of ["TERM_PROGRAM", "HERDR_ENV", "HERDR_PANE_ID", "CONDUCTOR_WORKSPACE_ID"]) expect(others[name]).toBeUndefined();
+    const others = launchSpawnEnv({ ...login, TERM_PROGRAM: "Apple_Terminal", HERDR_ENV: "1", HERDR_PANE_ID: "w1:p1", HC_TERMINAL_ID: "t7", HC_TERMINAL_SOCKET: "/tmp/hc.sock", CONDUCTOR_WORKSPACE_ID: "w-1" });
+    for (const name of ["TERM_PROGRAM", "HERDR_ENV", "HERDR_PANE_ID", "HC_TERMINAL_ID", "HC_TERMINAL_SOCKET", "CONDUCTOR_WORKSPACE_ID"]) expect(others[name]).toBeUndefined();
   });
 });
 

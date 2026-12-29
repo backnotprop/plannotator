@@ -13,7 +13,9 @@ import { inboxReviewRound } from '@plannotator/core/inbox-review';
 import type { InboxMessageWire } from '@plannotator/core/inbox-types';
 import { inboxApi } from '../api';
 import { agentName } from '../format';
-import { guideNotes, orderNotes, reviewDrawnOn, threadNotes, type ContextNote, type NoteFile } from './model';
+import { guideNotes, orderNotes, reviewDrawnOn, threadNotes, type ContextNote, type NoteFace, type NoteFile } from './model';
+
+const faceOf = ({ author }: InboxMessageWire): NoteFace => (isAgentAuthor(author) ? { host: author.host ?? null, session: author.session ?? null } : { host: null, session: null });
 
 /** Each earlier review's files, read once (an empty list when it can't be read: it anchors nothing). */
 function useReviewFiles(ids: readonly string[]): Record<string, NoteFile[]> {
@@ -48,8 +50,10 @@ export function useReviewNotes(input: {
   message: InboxMessageWire;
   snapshot: GuideSnapshot | null;
   files: readonly NoteFile[];
+  /** A message's author as its thread names it (null: the agent's own name). */
+  nameOf: (message: InboxMessageWire) => string | null;
 }): ContextNote[] {
-  const { enabled, messages, message, snapshot, files } = input;
+  const { enabled, messages, message, snapshot, files, nameOf } = input;
   const at = messages.findIndex((m) => m.id === message.id);
   // Earlier reviews a note was written on: their files tell where its lines are now.
   const notedOn = useMemo(() => {
@@ -67,16 +71,17 @@ export function useReviewNotes(input: {
 
   return useMemo(() => {
     if (!enabled || !snapshot) return [];
-    const author = agentName(message.author);
-    const guide = guideNotes(snapshot, files, author);
+    const name = (m: InboxMessageWire) => nameOf(m) ?? agentName(m.author);
+    const guide = guideNotes(snapshot, files, name(message), faceOf(message));
     const thread = threadNotes({
       messages,
       reviewId: message.id,
       files,
-      agent: (m) => agentName((m as InboxMessageWire).author),
+      agent: (m) => name(m as InboxMessageWire),
+      face: (m) => faceOf(m as InboxMessageWire),
       round: (id) => inboxReviewRound(messages, id),
       earlier: (id) => earlier[id],
     });
     return orderNotes([...guide, ...thread], files);
-  }, [enabled, snapshot, files, messages, message, earlier]);
+  }, [enabled, snapshot, files, messages, message, earlier, nameOf]);
 }

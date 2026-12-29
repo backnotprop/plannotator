@@ -301,7 +301,7 @@ test('off: no mic in any composer and no Codex started; Settings turns it on bet
   const { context, page } = await open(speech, w);
   await openReply(page, w, w.threads[0]!);
   await expect(page.locator('[data-voice-foot]')).toHaveCount(0);
-  await page.locator('.ib-side [data-open-compose]').click();
+  await page.locator('[data-window-strip] [data-open-compose]').click();
   await expect(page.locator('dialog[data-compose] textarea')).toBeVisible();
   await expect(page.locator('[data-voice-mic]')).toHaveCount(0);
   await page.keyboard.press('Escape');
@@ -610,7 +610,7 @@ test('Esc: cancels only what runs, in the reply box and in compose; at rest it i
   await expect(box).toBeVisible();
 
   // Compose: the press only cancels the take; the dialog stays.
-  await page.locator('.ib-side [data-open-compose]').click();
+  await page.locator('[data-window-strip] [data-open-compose]').click();
   const dialog = page.locator('dialog[data-compose]');
   await expect(mic(dialog)).toBeVisible();
   await mic(dialog).click();
@@ -627,7 +627,7 @@ test('compose: the words land, and Send waits', async () => {
   const w = await mainWorld();
   const { context, page } = await open(speech, w);
   await page.goto(w.url);
-  await page.locator('.ib-side [data-open-compose]').click();
+  await page.locator('[data-window-strip] [data-open-compose]').click();
   const dialog = page.locator('dialog[data-compose]');
   w.send({ upstream: [{ text: 'A new idea.', hold: true }] });
   await mic(dialog).click();
@@ -1641,7 +1641,7 @@ test.describe('New message dictates as the reply box does', () => {
   async function openCompose(page: Page, w: World, options: { pick?: boolean; agent?: boolean } = {}) {
     if (options.agent !== false) await page.route('**/api/inbox/sessions*', (route) => route.fulfill({ json: liveAgent }));
     await page.goto(w.url);
-    await page.locator('.ib-lhead [data-open-compose], .ib-side [data-open-compose]').filter({ visible: true }).first().click();
+    await page.locator('.ib-lhead [data-open-compose], [data-window-strip] [data-open-compose]').filter({ visible: true }).first().click();
     // To: a computer's line at the top, a phone's pill in the foot's row ("No agent is running" is a span in either).
     await expect(sheet(page).locator('[data-compose-to]').first()).toBeVisible();
     await expect(sheet(page).locator('[data-loading]')).toHaveCount(0);

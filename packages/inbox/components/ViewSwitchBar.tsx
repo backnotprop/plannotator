@@ -3,7 +3,7 @@
  * list, in line with the rows' left edge. New (the plain list, lit while no view is on), a hairline, then Priority
  * (only while something is in it, or it is on), Recent and Not seen, and Last sent at the end only while it is on (picked from the funnel's menu). No number is drawn:
  * a view's tooltip (Tip) says what it keeps and how many, and its name keeps the exact count for a screen reader. The
- * one on has full ink and its bold; pressing it again, or New, gives back the plain list. Names keep room for their
+ * one on has full ink and its bold; pressing it again refreshes the list, and New gives back the plain one. Names keep room for their
  * bold, so nothing moves on a pick. Hidden by the menu's "Filter row" and while picking rows. `data-view-switch` is on
  * it only while a view is on. At the far right, drawn only under the pointer or the keyboard's focus: the list's own
  * refresh (the title's `onRefresh`), its turn the title's.
@@ -74,17 +74,16 @@ function Bar({ source, on, onRefresh, refreshSpin }: { source: ListFilterSource;
     ...(on.sent ? [{ key: 'sent' as const, label: LIST_VIEWS[2]!.label, count: null }] : []),
   ];
   const plain = !anyViewOn(on);
-  const pick = (key: ListViewKey | null, from: HTMLElement) => {
-    const set = from.closest('.ib-vsw-set');
-    const next = switchListView(key, source, on);
-    // The button pressed leaves with its view: focus goes to New.
-    if (next === null && (key === 'sent' || (key === 'priority' && !source.inPriority))) set?.querySelector<HTMLElement>('[data-view-switch-new]')?.focus();
+  const pick = (key: ListViewKey | null) => {
+    // The view already on refreshes and stays (the owner, 2026-12-28).
+    if (key === null ? plain : on[key]) return onRefresh?.();
+    switchListView(key, source, on);
   };
   return (
     <div className="ib-rview ib-vsw" data-view-bar="" data-view-switch={plain ? undefined : ''}>
       <div className="ib-vsw-set" onPointerDown={holdThroughPress}>
         <span className="ib-vsw-i">
-          <button type="button" className="ib-vsw-b" aria-pressed={plain} onClick={(event) => !plain && pick(null, event.currentTarget)} data-view-switch-new="">
+          <button type="button" className="ib-vsw-b" aria-pressed={plain} onClick={() => pick(null)} data-view-switch-new="">
             <Name text={NEW_LABEL} />
           </button>
         </span>
@@ -97,7 +96,7 @@ function Bar({ source, on, onRefresh, refreshSpin }: { source: ListFilterSource;
                 className="ib-vsw-b"
                 aria-pressed={on[v.key]}
                 aria-label={v.count ? `${v.label}, ${formatCount(v.count)}` : v.label}
-                onClick={(event) => pick(v.key, event.currentTarget)}
+                onClick={() => pick(v.key)}
                 data-view-switch-to={v.key}
               >
                 <Name text={v.label} />

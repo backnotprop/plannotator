@@ -252,7 +252,7 @@ for (const size of [
     const context = await browser.newContext({ viewport: size.viewport, colorScheme: 'light' });
     const page = await context.newPage();
     try {
-      await openCompose(page, '.ib-side [data-open-compose]');
+      await openCompose(page, '[data-window-strip] [data-open-compose]');
       await page.keyboard.type('The skill selector in the new message box is broken /');
       await expect(page.locator('dialog[data-compose] [data-skill-menu]')).toBeVisible();
       if (size.name === '1440') await shot(page, `desktop-${size.name}-empty`);
@@ -270,7 +270,7 @@ for (const size of [
     const context = await browser.newContext({ viewport: size.viewport, colorScheme: 'light' });
     const page = await context.newPage();
     try {
-      await openCompose(page, '.ib-side [data-open-compose]');
+      await openCompose(page, '[data-window-strip] [data-open-compose]');
       const dialog = page.locator('dialog[data-compose]');
       await dialog.locator('[data-compose-attach]').setInputFiles(world.files);
       await expect(dialog.locator('[data-compose-file="done"]')).toHaveCount(2);
@@ -296,7 +296,7 @@ test('desktop 1440: in a field scrolled by a long message the picker follows the
   const context = await browser.newContext({ viewport: { width: 1440, height: 900 }, colorScheme: 'light' });
   const page = await context.newPage();
   try {
-    await openCompose(page, '.ib-side [data-open-compose]');
+    await openCompose(page, '[data-window-strip] [data-open-compose]');
     const field = page.locator('dialog[data-compose]').getByRole('textbox', { name: 'Message' });
     await field.fill(Array.from({ length: 30 }, (_, i) => `Line ${i + 1} of a long message.`).join('\n') + '\n');
     await field.press('End');

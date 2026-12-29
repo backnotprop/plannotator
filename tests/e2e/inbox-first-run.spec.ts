@@ -219,8 +219,8 @@ test('typical: turn on Pi\'s Inbox tool (its measured cost named), Claude Code r
     await expect(listItems(page, 'Already connected')).toContainText(['Pi next session']);
     // Message opens compose, addressed to the live Claude Code session.
     await page.getByRole('button', { name: 'Message Claude Code' }).click();
-    await expect(page.getByRole('dialog', { name: /New message/ })).toBeVisible();
-    await expect(page.getByRole('dialog', { name: /New message/ })).toContainText('Claude Code');
+    await expect(page.getByRole('dialog', { name: /New thread/ })).toBeVisible();
+    await expect(page.getByRole('dialog', { name: /New thread/ })).toContainText('Claude Code');
     await page.context().close();
     expect(errors).toEqual([]);
   } finally {

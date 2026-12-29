@@ -56,7 +56,7 @@ const WIDTH = 400;
 const EDGE = 12;
 const GAP = 6;
 
-const coarse = () => typeof matchMedia !== 'undefined' && matchMedia('(pointer: coarse)').matches;
+export const coarse = () => typeof matchMedia !== 'undefined' && matchMedia('(pointer: coarse)').matches;
 
 /** The state icon with the count of PRs over its top-right corner (several PRs only): the shared CountBadge. `badge: false`, the icon alone (the thread bar's button carries the count as a number after it). */
 export function PullsMarkIcon({ summary, size, badge = true }: { summary: InboxThreadPullsSummary; size: number; badge?: boolean }) {
@@ -212,7 +212,7 @@ function usePopover() {
 }
 
 /** The floating card (or the sheet), beside its anchor: below and right-aligned, above when there is no room. */
-function PullsPopover({ anchor, sheet, label, onClose, cardHover, children }: { anchor: HTMLElement; sheet: boolean; label: string; onClose: (restoreFocus?: boolean) => void; cardHover: ReturnType<typeof usePopover>['cardHover']; children: ReactNode }) {
+export function PullsPopover({ anchor, sheet, label, onClose, cardHover, children }: { anchor: HTMLElement; sheet: boolean; label: string; onClose: (restoreFocus?: boolean) => void; cardHover: ReturnType<typeof usePopover>['cardHover']; children: ReactNode }) {
   const ref = useRef<HTMLDivElement>(null);
   const [pos, setPos] = useState<{ left: number; top: number } | null>(null);
   const id = useId();

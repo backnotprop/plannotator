@@ -44,6 +44,7 @@ import {
   type InboxLoadedPluginReport,
   type InboxWakeTarget,
 } from "@plannotator/shared/inbox/agent-link";
+import { InboxEditReader } from "@plannotator/shared/inbox/edit-reader";
 import { isInboxTurnedOn } from "@plannotator/shared/inbox/turned-on";
 import { openCodeEventData, openCodeWatchSeenFile, parseOpenCodeWatchList } from "@plannotator/shared/inbox/opencode-launch";
 import { INBOX_REMINDER_TEXT, INBOX_REMINDER_TEXT_NO_WAKE, INBOX_TOOL_NAME, inboxAgentTool, inboxAgentWords } from "@plannotator/shared/inbox/connection";
@@ -384,6 +385,8 @@ interface SessionState {
    * Absent: none. The kind only goes to the Inbox (blocked.ts).
    */
   prompts?: Map<string, "permission" | "question">;
+  /** The edits its tool calls name while they are typed. */
+  edits?: InboxEditReader;
   /** The text of the run's latest model step: its last words when the run succeeds. */
   words?: string;
   model?: OpenCodeModelRef;
@@ -466,11 +469,19 @@ export function noteOpenCodePrompt(state: SessionState, type: string, data: Reco
 const OPENCODE_STEP_EDGES = new Set(["session.execution.started", "session.execution.succeeded", "session.execution.failed", "session.execution.interrupted"]);
 
 /** Its steps while a window shows its thread, as OpenCode says them: the Inbox reads them as it reads a launched OpenCode's. */
-function sendOpenCodeStep(wake: InboxWake, type: string, data: Record<string, unknown>): void {
-  if (OPENCODE_STEP_EDGES.has(type)) return wake.step({ type });
+function sendOpenCodeStep(wake: InboxWake, edits: InboxEditReader, type: string, data: Record<string, unknown>): void {
+  if (OPENCODE_STEP_EDGES.has(type)) {
+    edits.clear();
+    return wake.step({ type });
+  }
   if ((type === "session.reasoning.delta" || type === "session.text.delta") && typeof data.delta === "string") return wake.words(type, data.delta, (delta) => ({ type, data: { delta } }));
   if (typeof data.id !== "string") return;
+  if (type === "session.tool.input.delta") {
+    const edit = typeof data.delta === "string" ? edits.input(data.id, data.delta) : null;
+    return edit ? wake.step(edit) : undefined;
+  }
   const name = typeof data.name === "string" ? { name: data.name } : {};
+  if (type === "session.tool.input.started" && name.name) edits.start(data.id, data.id, name.name);
   if (type === "session.tool.input.started" || type === "session.tool.success" || type === "session.tool.failed") return wake.step({ type, data: { id: data.id, ...name } });
   if (type === "session.tool.called") wake.step({ type, data: { id: data.id, ...name, input: inboxStepInput(data.input) } });
 }
@@ -670,7 +681,7 @@ class OpenCode2Wakes {
     const state = this.state(sessionID);
     state.lastEventAt = Date.now();
     const wake = this.wakes.get(sessionID);
-    if (wake?.wantsSteps) sendOpenCodeStep(wake, type, data ?? {});
+    if (wake?.wantsSteps) sendOpenCodeStep(wake, (state.edits ??= new InboxEditReader()), type, data ?? {});
     if (noteOpenCodePrompt(state, type, data)) return;
     switch (type) {
       case "session.created":

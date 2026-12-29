@@ -29,9 +29,9 @@ import { attachPullToRefresh } from '../pullRefresh';
 import { RowSwipeLayer, useRowSwipe } from './RowSwipeLayer';
 import { leadEmpty } from './rowLead';
 import { LeadLine } from './LeadLine';
+import { RowPlace } from './rowWriters';
 import { OpenReasons, PriorityRow } from '../priorityView/PriorityRow';
 import { TidyMenu, type TidyController } from './Tidy';
-import { useDesktopHeadFold } from '../shell/WindowStrip';
 import { ListHeadSearchCompose } from '../parts/ListHeadSearchCompose';
 import { ListFilterButton, ViewSwitchBar, ListViewSaid, useTitleFilterList, type ListFilterSource } from './ListFilter';
 import { machineTakes, takesPriority, type MachinesModel } from '../machines';
@@ -56,7 +56,7 @@ import { QuietBand } from '../super/QuietBand';
 import { bandMenuOf, listMarkAllRows } from '../markAllRead';
 import { AgentsList } from '../agentsView/AgentsList';
 import { LineRow } from '../agentsView/LineRow';
-import { useListPreview, cardOf, rowHasCard, SnoozedUntil, RowTime, ListRows, BadgeWords, subjectOf, sentWordsOf, titleOf, RowTitle, countWords, CountWords, ArchivedSaid, EndedMark, LineCount, OpenCounts, shownMarks, StepsCount, PreviewLine, RowWithAction } from './rowParts';
+import { useListPreview, cardOf, rowHasCard, SnoozedUntil, RowTime, ListRows, BadgeWords, subjectOf, sentWordsOf, titleOf, RowTitle, countWords, CountWords, ArchivedSaid, EndedMark, LineCount, OpenCounts, shownMarks, PreviewLine, RowWithAction } from './rowParts'; import { rowStepsLeft, StepsMark, StepsWords } from './RowSteps';
 import { ArchivedGroup } from './ArchivedGroup';
 import { BareRow } from './BareRow';
 import { RegionBoundary } from '@plannotator/ui/components/RegionBoundary';
@@ -313,7 +313,7 @@ type DesktopRowProps = PickState & RowLook & RowTintProps & Pick<ListRowProps,
 /** Keep the actual button and its focus while a resize or a scroll replaces its cells. */
 function DesktopRow(props: DesktopRowProps) {
   const { buttonRef, narrow, row, away, selected, lit, pinned, keys, picking, picked, onOpen, onUnstar, tint } = props;
-  const [kbd, focus] = useKeyboardFocus(rowHasCard(row));
+  const [kbd, focus] = useKeyboardFocus(rowHasCard(row) || rowStepsLeft(row) !== null);
   const wordsId = useId(), dragA11y = useRowDragA11y(kbd || rowHasBadge(row) ? wordsId : undefined);
   const avatarRow = useListAvatarRow() && narrow;
   return (
@@ -341,7 +341,7 @@ function DesktopRow(props: DesktopRowProps) {
       {pinned && <PinnedWords />}
       <ArchivedSaid row={row} />
     </button>
-    <BadgeWords row={row} id={wordsId} open={kbd} />
+    {kbd && !rowHasCard(row) ? <StepsWords row={row} id={wordsId} /> : <BadgeWords row={row} id={wordsId} open={kbd} />}
     </>
   );
 }
@@ -357,13 +357,12 @@ function WideCells({ row, project, place, full, filtered, pinned, pill, noPrevie
       <span className="ib-w-proj">
         <RowAvatar row={row} size={24} />
         <LeadLine row={row} project={project} filtered={filtered} picture={pictured} wide />
-        {place && !filtered && <PlaceName place={place} />}
+        {!filtered && <RowPlace row={row} project={project} place={place} pictured={pictured} tip />}
       </span>
       <span className="ib-w-head" data-alone={bare ? '' : undefined}>
         <RowTitle row={row} sentWords={!noPreview && !pictured} className="ib-title" pill={pill} tip />
         {pictured ? waits : <Preview row={row} off={noPreview} />}
         <RowState row={row} tip whole={full}>{!pictured && waits}</RowState>
-        <StepsCount row={row} />
         {pictured && <Preview row={row} off={noPreview} message after />}
       </span>
       <RowMarkIcons row={row} tagName={tagName} pinned={pinned} onUnstar={onUnstar} noPulls={noPulls} status={statusMark} kbd={kbd && !words} starRoom />
@@ -373,12 +372,6 @@ function WideCells({ row, project, place, full, filtered, pinned, pill, noPrevie
     </>
   );
 }
-
-const PlaceName = ({ place }: { place: string }) => (
-  <span className="ib-place-name" dir="auto">
-    {place}
-  </span>
-);
 
 /** How a row stands, in words. */
 function RowState({ row, tip = false, whole = false, children }: { row: InboxListRow; tip?: boolean; whole?: boolean; children?: ReactNode }) {
@@ -396,11 +389,12 @@ function RowState({ row, tip = false, whole = false, children }: { row: InboxLis
 
 /** A row's marks, always in this order. */
 function RowMarkIcons({ row, tagName, pinned, onUnstar, noPulls, status, kbd = false, phone = false, starRoom = false }: { row: InboxListRow; tagName?: ReactNode; pinned: boolean; onUnstar?: () => void; noPulls: boolean; status: boolean; kbd?: boolean; phone?: boolean; starRoom?: boolean }) {
-  if (!tagName && !row.guide && !row.pulls && !pinned && !status && !shownMarks(row)) return null;
+  if (!tagName && !row.guide && !row.pulls && !pinned && !status && !shownMarks(row) && !rowStepsLeft(row)) return null;
   return (
     <span className="ib-marks">
       {tagName}
       <GuideMark row={row} />
+      <StepsMark row={row} kbd={kbd} />
       <RowPullsMark threadId={row.thread_id} summary={noPulls ? undefined : row.pulls} />
       <OpenCounts row={row} tip={!phone} status={status} card={phone ? undefined : cardOf(row)} open={kbd} />
       {pinned ? <PinMark threadId={row.thread_id} press={!!onUnstar} /> : starRoom && <span className="ib-star-room" />}
@@ -416,10 +410,9 @@ function StateLine({ row, project, place, filtered, pictured, phone = false, mar
   return (
     <>
       <LeadLine row={row} project={project} filtered={filtered} tip={!phone} picture={pictured} />
-      {place && !filtered && <PlaceName place={place} />}
+      {!filtered && <RowPlace row={row} project={project} place={place} pictured={pictured} tip={!phone} />}
       <span className="ib-l2-gap" />
       <RowState row={row} tip={!phone} />
-      <StepsCount row={row} />
       {marks}
     </>
   );
@@ -730,11 +723,9 @@ export function InboxList(props: InboxListProps) {
   const fullList = !props.narrow && !shortWords;
   const twoLine = (narrowList && (props.narrow || !noProject)) || (thinList && (props.narrow || !besideThread));
   // The column beside a pane gets the sidebar's resize edge, except on a phone.
-  const { isMobile, open: sidebarDocked } = useSidebar();
-  // New message in the header: a phone always has it (its CSS draws it); a wider window only while the
-  // main sidebar, which holds its own New message, is closed (the peek does not count as open).
-  const headerCompose = isMobile || !sidebarDocked;
-  const [headEl, folded] = useDesktopHeadFold(headerCompose && !isMobile);
+  const { isMobile } = useSidebar();
+  // The Inbox itself on a computer: its views take the title's place on the head's line.
+  const homeLine = !isMobile && !!props.listFilter && !props.path && props.title === 'Inbox';
   const generatedColumnId = useId();
   const columnId = props.columnId ?? generatedColumnId;
   const refreshHintId = useId();
@@ -791,9 +782,9 @@ export function InboxList(props: InboxListProps) {
   const heldBar = listBarShows(props.notice?.count ?? 0);
   const bar = noticeLines(props.notice, heldBar, props.onShowAll !== undefined);
   mount.look(`${twoLine}|${bar.lines}`, rowsHeld);
-  useStraightInShow(() => (mount.keepRows(), asAgents && setShows((n) => n + 1)));
+  useStraightInShow(() => void (asAgents && setShows((n) => n + 1)));
   const showNew = () => {
-    mount.keepRows();
+    mount.showNew();
     if (asAgents) setShows((n) => n + 1);
     props.onShowNew();
   };
@@ -891,6 +882,7 @@ export function InboxList(props: InboxListProps) {
       onPick={pick.onRowBox}
     />
   );
+  const viewBar = props.listFilter && <ViewSwitchBar source={props.listFilter} picking={pick.on} onRefresh={props.onRefresh} refreshSpin={props.refreshSpin} />;
   return (
     <section
       ref={listEl}
@@ -902,7 +894,7 @@ export function InboxList(props: InboxListProps) {
       onClickCapture={pick.onClickCapture}
     >
       {pick.bar}
-      <div ref={headEl} className="ib-lhead" hidden={pick.on}>
+      <div className="ib-lhead" data-home={homeLine ? '' : undefined} hidden={pick.on}>
         <PhoneSidebarTrigger />
         {props.onRefresh ? (
           <h1 dir="auto" className="ib-lhead-h">
@@ -952,9 +944,10 @@ export function InboxList(props: InboxListProps) {
         )}
         {/* The button's description, outside the h1 so the heading reads only the name. */}
         {props.onRefresh && <span id={refreshHintId} hidden>Refresh the list</span>}
+        {homeLine && viewBar}
         {/* The filter: the funnel alone, at every width (listFilter.ts). */}
         {props.listFilter && <ListFilterButton source={props.listFilter} phone={isMobile} />}
-        {headerCompose && !folded && <ListHeadSearchCompose phone={isMobile} onSearch={props.onSearch} onCompose={props.onCompose} />}
+        {isMobile && <ListHeadSearchCompose phone onSearch={props.onSearch} onCompose={props.onCompose} />}
         {/* Tidy's ⋮: the header's far right, after Search and New message (the approved frames). */}
         {props.tidy && (
           <TidyMenu
@@ -973,11 +966,10 @@ export function InboxList(props: InboxListProps) {
             markAllRead={markAllRead ? { disabled: listMarkAllRows(sections).length === 0, onClick: () => void markAllRead(listMarkAllRows(sections)) } : undefined}
             showArchived={props.archived && props.rememberLook !== false ? { on: showArchived, onChange: props.archived.setOn } : undefined}
             tagColours={props.tagColours?.setShow ? { on: props.tagColours.show, onChange: props.tagColours.setShow } : undefined}
-            folded={folded ? { onSearch: props.onSearch, onCompose: props.onCompose } : undefined}
           />
         )}
       </div>
-      {queueBar && <QueueStart {...queueBar} />}{props.listFilter && <ViewSwitchBar source={props.listFilter} picking={pick.on} onRefresh={props.onRefresh} refreshSpin={props.refreshSpin} />}{titleField}{props.listFilter && <ListViewSaid source={props.listFilter} />}
+      {queueBar && <QueueStart {...queueBar} />}{!homeLine && viewBar}{titleField}{props.listFilter && <ListViewSaid source={props.listFilter} />}
       {starredAbove && props.starred && (
         <StarredPills
           rows={props.starred.rows}

@@ -10,6 +10,8 @@ import { inboxApi, type MachineView } from '../api';
 import { machineLaunchesKept } from '../compose/useMachineLaunches';
 
 const REFRESH_MS = 30_000;
+/** Each computer's last read, so a box opened again offers its starts at once. */
+const lastRead = new Map<string, InboxComposeLaunch | undefined>();
 
 export function useReplyLaunchBlock(active: boolean, machine: MachineView | null): InboxComposeLaunch | undefined {
   const [read, setRead] = useState<{ key: string; block: InboxComposeLaunch | undefined } | null>(null);
@@ -25,7 +27,10 @@ export function useReplyLaunchBlock(active: boolean, machine: MachineView | null
     const load = () => {
       if (typeof document !== 'undefined' && document.visibilityState === 'hidden') return;
       inboxApi.composeSessions(null, null, machine ? key : null).then(
-        (model) => live && setRead({ key, block: model.launch }),
+        (model) => {
+          lastRead.set(key, model.launch);
+          if (live) setRead({ key, block: model.launch });
+        },
         () => {},
       );
     };
@@ -37,5 +42,5 @@ export function useReplyLaunchBlock(active: boolean, machine: MachineView | null
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [active, key, away]);
-  return active && read?.key === key ? read.block : undefined;
+  return !active ? undefined : read?.key === key ? read.block : lastRead.get(key);
 }

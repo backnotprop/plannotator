@@ -1,13 +1,21 @@
+import type { CSSProperties } from 'react';
 import type { InboxListRow } from '@plannotator/core/inbox-types';
 import { scheduledOf, ScheduledTile, SuperCount, superOf, SuperTile } from '../scheduled/rowLook';
-import { RowAgents, RowAgentTiles, RowWho, rowScriptOf } from './RowAgents';
+import { RowAgents, RowAgentTiles, RowWhoTip, rowScriptOf } from './RowAgents';
 import { ProjectName } from './ProjectName';
 import { RowTip } from './RowTip';
+import { readOwedInboxAgents } from '../agentsList';
 import { leadParts } from './rowLead';
 import { RowProjectMark } from './rowMarks';
 import { RowPicture } from './RowPicture';
 import { rowAgent, slotSession } from './rowParts';
 import { RowSlot } from './RowSlot';
+
+/** The row's agents as its tiles, its words and its panel read them, and the project its panel names. */
+export function rowAgentsOf(row: InboxListRow, project: string) {
+  const agent = rowAgent(row);
+  return { participants: row.participants, agent, lastAgent: row.last_agent, script: rowScriptOf(row, agent, project), project };
+}
 
 /**
  * Line 1's start in a three-line or phone row (approval "inbox-list-row-v2", 2026-10-30): the agents' tiles, then
@@ -19,7 +27,7 @@ import { RowSlot } from './RowSlot';
  *
  * `wide`: a one-line row has room for a third agent's tile.
  *
- * `picture`: the project's picture leads instead, and resting on it says who the agents are.
+ * `picture`: the project's picture leads instead, and resting on it or on the name says who the agents are.
  */
 export function LeadLine({ row, project, filtered, tip = true, picture = false, wide = false }: { row: InboxListRow; project: string; filtered: boolean; tip?: boolean; picture?: boolean; wide?: boolean }) {
   // What it draws is `leadParts`: anything new drawn here goes there too, or a row could fold it away (`leadEmpty`).
@@ -27,17 +35,13 @@ export function LeadLine({ row, project, filtered, tip = true, picture = false, 
   const own = !!scheduledOf(row) || !!superOf(row);
   const pictured = picture && withProject && !own;
   const name = <span className="ib-p" dir="auto"><ProjectName name={project} /></span>;
-  const agents = { participants: row.participants, agent: rowAgent(row), lastAgent: row.last_agent, script: rowScriptOf(row, rowAgent(row), project) };
-  return (
-    <span className={`ib-from ib-lead${pictured ? ' ib-lead-p' : own ? '' : ' ib-lead-t'}`}>
-      {pictured && (
-        <RowWho {...agents} tip={tip}>
-          <RowPicture row={row} />
-        </RowWho>
-      )}
-      {withProject && !pictured && <RowProjectMark row={row} />}
-      {pictured ? (tip ? <RowTip content={project} cut>{name}</RowTip> : name) : (withProject || own) && <RowSlot row={row} session={slotSession(row)} project={project} tip={tip} />}
-      {scheduledOf(row) ? <ScheduledTile /> : superOf(row) ? <><SuperTile row={row} /><SuperCount row={row} /></> : wide && !pictured ? <RowAgents {...agents} tip={tip} /> : <RowAgentTiles {...agents} tip={tip} said={pictured} />}
+  const agents = rowAgentsOf(row, project);
+  const lead = (
+    <span className={`ib-from ib-lead${pictured ? ' ib-lead-p' : own ? '' : ' ib-lead-t'}`} style={pictured ? ({ '--name': project.length } as CSSProperties) : undefined} onPointerEnter={pictured && tip ? readOwedInboxAgents : undefined}>
+      {pictured ? <span className="ib-rwho"><RowPicture row={row} /></span> : withProject && <RowProjectMark row={row} />}
+      {pictured ? name : (withProject || own) && <RowSlot row={row} session={slotSession(row)} project={project} tip={tip} />}
+      {scheduledOf(row) ? <ScheduledTile /> : superOf(row) ? <><SuperTile row={row} /><SuperCount row={row} /></> : wide && !pictured ? <RowAgents {...agents} tip={tip} /> : <RowAgentTiles {...agents} tip={tip && !pictured} said={pictured} />}
     </span>
   );
+  return pictured && tip ? <RowTip side="bottom" align="start" content={<RowWhoTip {...agents} />}>{lead}</RowTip> : lead;
 }

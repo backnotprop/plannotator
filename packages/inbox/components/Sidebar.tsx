@@ -1,4 +1,4 @@
-import { Fragment, useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type MouseEvent, type ReactNode } from 'react';
+import { Fragment, useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { inboxSidebarShown, type InboxSidebarItem } from '@plannotator/core/inbox-sidebar';
 import { useSidebarLayout } from '../sidebarLayout';
 import { drawnSidebarItems } from '../sidebarItems';
@@ -39,7 +39,7 @@ import { newSessionTip } from '../compose/model';
 import { PinnedRow, type PinnedAction } from './PinnedRow';
 import { useStarredAbove } from '../starredPills';
 import { useInboxTheme } from '../theme';
-import { IN_DESKTOP } from '../shell/WindowStrip';
+import { useStripActs } from '../shell/WindowStrip';
 import { ProjectName } from './ProjectName';
 import { ProjectTip } from './ProjectRow';
 import { Tip } from './Tip';
@@ -49,9 +49,6 @@ import { HelpMenu, whatsNewRelease, type HelpFeedbackTab } from './HelpMenu';
 import { useWhatsNewSeen } from '../whatsNewSeen';
 import { UsageRing } from './UsageRing';
 import type { UpdateCheckFailing } from '../api';
-import { inboxSearchShortcuts } from '../search/searchShortcut';
-import { ShortcutHint, useShortcutAria, withShortcut } from '../shortcuts/hint';
-import { inboxAppShortcuts } from '../shortcuts/app.shortcuts';
 import { ScheduledNav } from '../scheduled/ScheduledNav';
 import { SpacesNav } from '../spaces/SpacesNav';
 import { GridNav } from '../grid/GridNav';
@@ -100,9 +97,9 @@ export interface SidebarProps {
   /**
    * The Agents section (approval "inbox-agents-section", agents/AgentsSection.tsx): shown while the list names agents
    * (`agents`, agentsList.ts) or a machine is linked. `agentRows`: the window's rows, where an agent's threads are
-   * found; `onAgentFilter` shows one agent's threads (null: everything again); `onMessageAgent`: New message to a
+   * found; `onAgentFilter` shows one agent's threads (null: everything again); `onMessageAgent`: New thread to a
    * live agent with no thread here.
-   * `onAddAgent`: New message with a new session chosen (absent: no + button). `onAddMachine`: Settings → Machines
+   * `onAddAgent`: New thread with a new session chosen (absent: no + button). `onAddMachine`: Settings → Machines
    * (absent on an Inbox that cannot link).
    */
   agentRows?: readonly InboxListRow[];
@@ -113,7 +110,7 @@ export interface SidebarProps {
   tags?: Pick<TagsSectionProps, 'tags' | 'waiting' | 'tagId' | 'onOpen' | 'onCreate' | 'onRename' | 'onDelete' | 'colours' | 'activity'> & { shown: boolean };
   onAgentFilter?: (agentId: string | null) => void;
   onMessageAgent?: (session: string, opener: HTMLElement) => void;
-  /** An agent's menu offers New message… (AgentsSection `newMessage`). Absent: not offered. */
+  /** An agent's menu offers New thread… (AgentsSection `newMessage`). Absent: not offered. */
   agentNewMessage?: boolean;
   onAddAgent?: (opener: HTMLElement) => void;
   onAddMachine?: () => void;
@@ -150,7 +147,7 @@ export interface SidebarProps {
   onProjectPicture?: (projectId: string, pick: ProjectIconPick) => Promise<boolean>;
   /** One step of combining: `from` into `into`. Resolves true once the list shows it. */
   onProjectCombine?: (pair: { from: string; into: string; intoName: string }) => Promise<boolean>;
-  /** "+" on a project row (approval "launch-create-clone", F1-F7): New message with a new session there. Absent: no "+". */
+  /** "+" on a project row (approval "launch-create-clone", F1-F7): New thread with a new session there. Absent: no "+". */
   onProjectNewSession?: (projectId: string, machine: string | null) => void;
   /** Whether a project's "+" can start anything there (its machine's agents, its folder, launch on there; `asleep`, that machine is). Absent: every row's can. */
   projectCanStart?: (project: ProjectFolder, machine: string | null, machineLaunch: boolean | null | undefined, asleep: boolean) => boolean;
@@ -289,8 +286,7 @@ export function Sidebar(props: SidebarProps) {
   const restartAgents = props.restartAgents ?? restartAgentsOf(undefined, props.restartClaudeCode);
   const firstRun = props.projects.length === 0;
   const { setOpenMobile } = useSidebar();
-  const searchKeys = useShortcutAria({ scope: inboxSearchShortcuts, action: 'openSearch' });
-  const composeKeys = useShortcutAria({ scope: inboxAppShortcuts, action: 'compose' });
+  useStripActs({ onSearch: props.onSearch, onCompose: props.reviewOnly ? undefined : props.onCompose });
   const phone = usePhone();
   const superOn = useSuperOn();
   // This run's update, until its What's new was looked at (whatsNewSeen.ts): the Help menu's dots and the "What's new in
@@ -498,8 +494,6 @@ export function Sidebar(props: SidebarProps) {
     scheduled: Boolean(props.onScheduled),
     reviews: Boolean(props.onPulls),
     usage: Boolean(props.onAccounts),
-    search: Boolean(props.onSearch),
-    compose: Boolean(props.onCompose),
     help: Boolean(props.onFeedback),
     drafts: Boolean(props.onDrafts),
     artifacts: Boolean(props.onArtifacts),
@@ -519,63 +513,12 @@ export function Sidebar(props: SidebarProps) {
   const starredShown = shows('starred');
   const projectsShown = shows('projects');
   const menu = useSidebarMenu(asideRef, props.rememberSections !== false);
-  const searchButton = (
-    <button
-      type="button"
-      className="ib-sp-entry"
-      data-open-search=""
-      aria-haspopup="dialog"
-      aria-keyshortcuts={searchKeys}
-      onClick={(event) => {
-        const opener = event.currentTarget;
-        // On a phone the sheet closes first; the search sheet takes the screen.
-        setOpenMobile(false);
-        props.onSearch?.(opener);
-      }}
-    >
-      <Icon name="search" />
-      Search
-      {/* ⌘K / Ctrl K (search/searchShortcut.ts); the button's aria-keyshortcuts names it, and `/`, for a screen reader. */}
-      <ShortcutHint scope={inboxSearchShortcuts} action="openSearch" className="ib-kbd ib-sp-hint" />
-    </button>
-  );
-  const compose = (event: MouseEvent<HTMLButtonElement>) => {
-    const opener = event.currentTarget;
-    setOpenMobile(false);
-    props.onCompose?.(opener);
-  };
-  const composeButton = (
-    <Tip content={withShortcut('New message', { scope: inboxAppShortcuts, action: 'compose' })}>
-      <button type="button" className="ib-compose-btn" data-open-compose="" aria-label="New message" aria-keyshortcuts={composeKeys} aria-haspopup="dialog" onClick={compose}>
-        <Icon name="compose" />
-      </button>
-    </Tip>
-  );
-  // A computer's browser draws Search and New message as icons (SidebarHeading), never as rows; Desktop keeps the rows.
-  const headActs = !phone && !IN_DESKTOP;
   const helpShown = shows('help') && Boolean(props.onFeedback);
   const themeShown = shows('theme');
   const usageShown = shows('usage');
-  /** One item's row. `list` is its stack as drawn: Search and New message share a row while side by side, as by default. */
-  const itemRow = (item: InboxSidebarItem, list: readonly InboxSidebarItem[], at: number): ReactNode => {
-    if (headActs && (item === 'search' || item === 'new-message')) return null;
+  /** One item's row. `list` is its stack as drawn: Search and New thread share a row while side by side, as by default. */
+  const itemRow = (item: InboxSidebarItem): ReactNode => {
     switch (item) {
-      case 'search':
-        return (
-          <div className="ib-sp-entryrow">
-            {searchButton}
-            {list[at + 1] === 'new-message' && composeButton}
-          </div>
-        );
-      case 'new-message':
-        if (list[at - 1] === 'search') return null;
-        // Apart from Search: a row of its own.
-        return (
-          <button type="button" className="ib-nav" data-open-compose="" aria-haspopup="dialog" aria-keyshortcuts={composeKeys} onClick={compose}>
-            <Icon name="compose" />
-            New message
-          </button>
-        );
       case 'inbox':
         return (
           <>
@@ -732,8 +675,8 @@ export function Sidebar(props: SidebarProps) {
   const stack = (list: readonly InboxSidebarItem[]) => {
     const drawnList = list.filter(shows);
     const heldAfter = props.footHeld ? list.findIndex((item) => item === 'inbox' || SETTINGS_ROWS.has(item)) : -1;
-    const rows = drawnList.map((item, at) => {
-      const row = itemRow(item, drawnList, at);
+    const rows = drawnList.map((item) => {
+      const row = itemRow(item);
       return row === null ? null : (
         <div key={item} className="ib-side-item" data-sidebar-item={item} data-held={heldAfter >= 0 && list.indexOf(item) > heldAfter ? '' : undefined}>
           {row}
@@ -752,7 +695,7 @@ export function Sidebar(props: SidebarProps) {
     return rows;
   };
   const bottom = layout.bottom.filter(shows);
-  const brand = <SidebarHeading logo={shows('logo')} acts={headActs} onSearch={shows('search') ? props.onSearch : undefined} onCompose={shows('new-message') ? props.onCompose : undefined} />;
+  const brand = shows('logo') && <SidebarHeading />;
   /** Starred's heading in a row of its own, as the other sections' are, so they all stick alike. */
   const sheetHeading = (heading: ReactNode): ReactNode => <div className="ib-secrow">{heading}</div>;
   // With coordinators enabled the two lists share a divider below the places. Otherwise keep Agents above Tags.

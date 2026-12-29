@@ -7,8 +7,8 @@
  *
  * What is proved, on a PR's page and on a guided review: Home, J and K move between files and never between threads;
  * N and Shift+N go to the next and previous change, across files, and open nothing; X folds the file on screen and Z
- * opens it again; C, whose feature the Inbox's review lacks (file comments), does nothing and never opens New message;
- * Escape still leaves; and once the review is gone C is New message again and J / K step threads. The picture
+ * opens it again; C, whose feature the Inbox's review lacks (file comments), does nothing and never opens New thread;
+ * Escape still leaves; and once the review is gone C is New thread again and J / K step threads. The picture
  * (review-parity/b7-01-next-change-light.png) is the PR's page after N.
  */
 import { mkdirSync } from 'node:fs';
@@ -42,7 +42,7 @@ const placeOf = (page: Page, path: string) =>
     return Math.round(shell.getBoundingClientRect().top - scroller.getBoundingClientRect().top);
   });
 const changeIn = (page: Page, path: string) => page.locator(`[data-guide-file-shell="${path}"] [data-line-type^="change-"]`).first();
-const newMessage = (page: Page) => page.getByRole('dialog', { name: /New message/ });
+const newMessage = (page: Page) => page.getByRole('dialog', { name: /New thread/ });
 const arrowOf = (page: Page, path: string) => page.locator(`[data-guide-file-shell="${path}"] [data-file-collapse-toggle]`).first();
 
 /** The review's files in the order drawn. */
@@ -108,7 +108,7 @@ async function walk(page: Page, picture?: string): Promise<void> {
   await page.keyboard.press('z');
   await expect(arrowOf(page, FIRST!)).toHaveAttribute('data-file-collapse-toggle', 'expanded');
 
-  // C: no file comments in the Inbox's review yet, so nothing, and never New message.
+  // C: no file comments in the Inbox's review yet, so nothing, and never New thread.
   await page.keyboard.press('c');
   await page.waitForTimeout(300);
   await expect(newMessage(page)).toHaveCount(0);
@@ -123,7 +123,7 @@ test('on a PR’s page the review’s keys win, and the Inbox’s come back on t
     await openPull(world, page);
     await walk(page, 'b7-01-next-change-light.png');
 
-    // Out of the review: C is New message again.
+    // Out of the review: C is New thread again.
     await page.locator('[data-pull-review] .ib-back').first().click();
     await expect(page.locator('[data-review-keys]')).toHaveCount(0);
     await page.evaluate(() => (document.activeElement as HTMLElement | null)?.blur?.());

@@ -89,9 +89,9 @@ export function alignedColumns(content: string, tabSize = 8): number {
 }
 
 /** A fence's style: its text is at least as wide as its widest grid row. */
-export function codeBlockStyle(content: string): { boxSizing: 'content-box'; minWidth: string } | undefined {
+export function codeBlockStyle(content: string): { boxSizing: 'content-box'; minWidth: string; '--code-columns': number } | undefined {
   const columns = alignedColumns(content);
-  return columns > 0 ? { boxSizing: 'content-box', minWidth: `${columns}ch` } : undefined;
+  return columns > 0 ? { boxSizing: 'content-box', minWidth: `${columns}ch`, '--code-columns': columns } : undefined;
 }
 
 let pierre: PierreModule | undefined;

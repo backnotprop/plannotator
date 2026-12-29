@@ -176,7 +176,7 @@ for (const engine of ENGINES) {
       await page.goto(world.url);
       await page.locator('.ib-lhead [data-open-compose]').click();
       const sheet = page.locator('dialog[data-compose]');
-      await expect(sheet.locator('.ib-cp-bar h2')).toHaveText('New message');
+      await expect(sheet.locator('.ib-cp-bar h2')).toHaveText('New thread');
       await sheet.getByRole('textbox', { name: 'Message' }).fill('Other agents conduct the same analysis to see what instructions they get.');
       for (const scheme of ['light', 'dark'] as const) {
         await page.emulateMedia({ colorScheme: scheme });

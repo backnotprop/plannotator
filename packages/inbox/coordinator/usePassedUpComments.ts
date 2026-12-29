@@ -14,7 +14,7 @@ import { farMachine } from '../decisions/farThread';
 import { agentName, whenTime } from '../format';
 import { linkedMachineFacts, machineOf } from '../inboxUrl';
 import type { MessageBodyProps } from '../parts/MessageBody/types';
-import { notSavedWords, editUnsaved, removeUnsaved, saveEdit, saveMessageComment, useUnsavedLine, useThreadComments, type ShownComment } from '../unsavedComments';
+import { notSavedLine, editUnsaved, removeUnsaved, saveEdit, saveMessageComment, useUnsavedLine, useThreadComments, type ShownComment } from '../unsavedComments';
 import { commentsWithQuestion } from './passedUpComments';
 import { choiceSetOfPicture } from '../optionSets';
 
@@ -75,7 +75,7 @@ export function usePassedUpComments({ thread, message, q, also, card, openFile }
     const far = home ? linkedMachineFacts(home) : null;
     if (far && annotation.type === AnnotationType.DELETION && refused.cause.status === 422) setLine(`${far.name} needs an update to delete words`);
     else sayUnsaved(refused, held.say);
-    return refused.kept;
+    return refused.kept !== null;
   };
   const edit = async (record: InboxAnnotationRecord, text: string) => {
     if (editUnsaved(record.id, { text })) return;
@@ -111,7 +111,7 @@ export function usePassedUpComments({ thread, message, q, also, card, openFile }
 
   return {
     records,
-    line: line ?? (notSaved ? notSavedWords(notSaved) : null),
+    line: line ?? (notSaved ? notSavedLine(notSaved) : null),
     body: {
       annotations: onWords,
       onSave: save,

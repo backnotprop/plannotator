@@ -80,6 +80,8 @@ export interface FarWake {
    * since. That session gets it again only once that computer says it still does (`goesOn`).
    */
   stuck?: true;
+  /** Its session read it there with read_thread: claimed and never delivered, it counts as taken. */
+  read?: true;
   /** That computer took it: Not delivered there, so it is the person's to move, also once the two are unlinked. */
   stuck_told?: true;
   /** Taken back on the thread's computer while it was on its way in here: never sent again, and told when it is delivered. */
@@ -191,6 +193,8 @@ export function createInboxFarWakes(options: {
   mayHaveGone?: (id: string, session: string) => "on_its_way" | "unsure" | null;
   /** Whether `session`'s connection claimed the item `id` and will never deliver it. */
   abandoned?: (session: string, id: string) => boolean;
+  /** Take back is ending `session`'s agent: nothing waits for it meanwhile. */
+  beingStopped?: (session: string) => boolean;
   /** A wake settled here by itself: its taker had the reply already, asked of it under another id. */
   onTaken?: (wake: FarWake) => void;
 }) {
@@ -328,8 +332,11 @@ export function createInboxFarWakes(options: {
 
   /** The linked computers' threads of `session`'s own that woke it, as far back as the file keeps them: not ones it was only tagged in. */
   const threadsOf = (session: string): { machine: string; thread_id: string }[] => all().filter((w) => w.session === session && !w.withdrawn && !w.command.tagged).map(({ machine, thread_id }) => ({ machine, thread_id }));
+  /** Every linked computer's wake kept here for `session`, taken ones too. */
+  const wakesOf = (session: string): FarWake[] => all().filter((w) => w.session === session && !w.withdrawn);
   /** What waits for `session`, oldest first. */
   const pendingFor = (session: string): FarWake[] => {
+    if (options.beingStopped?.(session)) return [];
     for (const wake of [...wakes.values()]) if (!wake.delivered_at && takerOf(wake) === session) tookAlready(wake);
     const waits = all().filter((w) => !w.delivered_at && (!w.taken_back || onItsWay(w))).sort((a, b) => a.received_at.localeCompare(b.received_at));
     const own = waits.filter((w) => w.session === session);
@@ -367,7 +374,7 @@ export function createInboxFarWakes(options: {
     return all().filter((w) => w.reply_id === reply);
   };
 
-  const holds = createInboxFarHolds({ dir, find, abandoned: (session, id) => options.abandoned?.(session, id) === true, now: () => now().getTime() });
+  const holds = createInboxFarHolds({ dir, find, abandoned: (session, id) => options.abandoned?.(session, id) === true, beingStopped: options.beingStopped, now: () => now().getTime() });
 
   /** A cloud agent's wake of `id` for `session` changed (inbox-cloud-wake.ts): kept on its far wake. */
   const recordCloudWake = (session: string, id: string, cloud: InboxCloudWake): FarWake | null => {
@@ -393,6 +400,10 @@ export function createInboxFarWakes(options: {
     const kept = keptOf(far);
     if (kept) save({ ...kept, stuck: true, ...(told ? { stuck_told: true } : {}) });
   };
+
+  /** `session` read these messages of a thread on `machine`. */
+  const noteRead = (session: string, machine: string, ids: readonly string[]): void =>
+    saveAll([...wakes.values()].filter((w) => w.machine === machine && !w.delivered_at && !w.read && ids.includes(w.reply_id) && takerOf(w) === session).map((w) => ({ ...w, read: true })));
 
   /** `far`'s session is there again, and the thread's computer said whether the reply is still for it (`theirs`). */
   const goesOn = (far: FarWake, theirs: boolean): void => {
@@ -428,6 +439,7 @@ export function createInboxFarWakes(options: {
     sessionsOf: (host: string): Set<string> => new Set([...sessions.ofHost(host), ...all().filter((w) => w.host === host).map((w) => w.session)]),
     pendingFor,
     threadsOf,
+    wakesOf,
     delivered,
     placeOf,
     find,
@@ -436,6 +448,7 @@ export function createInboxFarWakes(options: {
     recordT3Wait,
     tellAgain,
     recordStuck,
+    noteRead,
     goesOn,
     takenOf,
     /** Called with the session a new wake waits for (a held poll answers at once). */

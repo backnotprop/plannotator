@@ -14,7 +14,7 @@
  * DOM-gated: runs under DOM_TESTS=1 (happy-dom), from tests/dom-test-list.txt.
  */
 import { afterEach, beforeEach, expect, test } from 'bun:test';
-import { act, useState } from 'react';
+import { act, useLayoutEffect, useState } from 'react';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { createRoot, type Root } from 'react-dom/client';
 import type { InboxAuthor, InboxMessageWire, InboxProject, InboxReplyDraft, InboxThread } from '@plannotator/core/inbox-types';
@@ -54,18 +54,21 @@ let host: HTMLElement | null = null;
 let savedFetch: typeof fetch;
 let saves: string[] = [];
 let stored = KEPT;
+let saveTakes = 0;
 const restores: Array<() => void> = [];
 
 beforeEach(() => {
   if (!hasDom) return;
   saves = [];
   stored = KEPT;
+  saveTakes = 0;
   savedFetch = globalThis.fetch;
   const draft = (body: string): InboxReplyDraft => ({ v: 1, thread_id: THREAD, body, created_at: '2026-11-02T10:10:00.000Z', updated_at: new Date().toISOString() });
   globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
     const path = String(input);
     if (path.includes('/draft')) {
       if (init?.method === 'POST') {
+        if (saveTakes) await new Promise((resolve) => setTimeout(resolve, saveTakes));
         stored = JSON.parse(String(init.body)).body as string;
         saves.push(stored);
       }
@@ -102,9 +105,15 @@ async function settle(turns = 4, ms = 20) {
 }
 
 /** Something in the pane that throws on demand (the "+" that blanked the window). */
-const broken = { on: false };
+const broken = { on: false, moved: 0 };
 function Part() {
   if (broken.on) throw new TypeError('range is undefined');
+  // As React's own insertBefore throws, in the commit, when a page translator took a node away.
+  useLayoutEffect(() => {
+    if (broken.moved === 0) return;
+    broken.moved -= 1;
+    throw new DOMException("Failed to execute 'insertBefore' on 'Node'", 'NotFoundError');
+  });
   return null;
 }
 
@@ -208,6 +217,24 @@ test.skipIf(!hasDom)('a thread pane that throws keeps the list, sends the words 
   await settle();
   expect(page.querySelector('[data-region-failed]')).toBeNull();
   expect(page.querySelector<HTMLTextAreaElement>('.ib-rbox textarea')?.value).toBe(`${KEPT}cap it at 30 s`);
+});
+
+test.skipIf(!hasDom)('a thread pane whose nodes were moved comes back by itself with the words being typed, also while their save is on its way; failing again at once, it says so', async () => {
+  broken.on = false;
+  saveTakes = 60;
+  const page = draw();
+  await settle();
+  typeInto(page.querySelector<HTMLTextAreaElement>('.ib-rbox textarea')!, 'cap it at 30 s');
+  broken.moved = 1;
+  click(page.querySelector('[data-testid="list"]'));
+  expect(page.querySelector('[data-region-failed]')).toBeNull();
+  await settle(8);
+  expect(saves).toEqual([`${KEPT}cap it at 30 s`]);
+  expect(page.querySelector<HTMLTextAreaElement>('.ib-rbox textarea')?.value).toBe(`${KEPT}cap it at 30 s`);
+
+  broken.moved = 1;
+  click(page.querySelector('[data-testid="list"]'));
+  expect(page.querySelector('[data-region-failed="Thread pane"]')).not.toBeNull();
 });
 
 for (const phone of [true, false]) {

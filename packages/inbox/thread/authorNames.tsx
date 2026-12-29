@@ -19,7 +19,7 @@ import { agentTakesNewMessage } from '../agents/agentNewMessage';
 import type { RecipientPerson } from '../replyRecipients';
 import { sessionFolder } from '../replyRecipients';
 import { isScriptPost, messageAuthorName } from '../scriptAuthor';
-import type { SessionLabels } from '../sessionLabels';
+import { titledOnly, type SessionLabels } from '../sessionLabels';
 import { threadParticipants } from '../tags';
 import { AuthorNamesContextProvider, publishAuthorNames } from './authorNameContext';
 import { createAuthorMenuStore, ThreadAuthorMenu, type AuthorMenuStore } from '../parts/AuthorNameMenu';
@@ -182,11 +182,11 @@ export function useThreadAuthors(input: Parameters<typeof threadAuthorNames>[0] 
     modelOf,
     /** The session's name (thread moves), or null. */
     sessionName: (session: string) => names?.get(session)?.name ?? null,
-    /** Who wrote a message as its heads say it (speaker.ts): a coordinator's own name (`coordinator`) first. */
+    /** Who wrote a message as its heads say it (speaker.ts): a coordinator's own name (`coordinator`) first. Alone in its thread, a title its host made up is no name. */
     speakerOf: (message: InboxMessageWire, coordinator: ReadonlyMap<string, string> | null, label: string | null) => {
       const session = message.author.kind === 'agent' ? (message.author.session ?? '') : '';
       const shared = message.author.kind === 'agent' && !isScriptPost(message) ? names?.get(session) : undefined;
-      return threadSpeaker(message, coordinator?.get(session) ?? (shared?.own ? shared.name : null), label, { counted: shared && !shared.own ? shared.name : null, model: modelOf(message) });
+      return threadSpeaker(message, coordinator?.get(session) ?? (shared?.own ? shared.name : null), !shared && titledOnly(session) ? null : label, { counted: shared && !shared.own ? shared.name : null, model: modelOf(message), said: [thread.thread_name ?? '', thread.subject ?? '', thread.project.name], alone: coordinator?.has(session) === true });
     },
     /** The open head's name menu for a message, or null (the person's, a script's, a session nothing can be done for). */
     menuOf: (message: InboxMessageWire) => (message.author.kind === 'agent' && !isScriptPost(message) ? (menus.get(message.author.session ?? '') ?? null) : null),

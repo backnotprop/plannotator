@@ -70,7 +70,7 @@ export const INBOX_DEFAULT_TOOLS: readonly InboxToolInfo[] = [
           "type": "string"
         },
         "attachments": {
-          "description": "Files to show the person beside your message, e.g. [\"docs/plan.md\", \"proto/admin.html\", \"src/retry.mjs\"]: absolute (anywhere you can read) or relative to project_path. Screenshots and pictures go in the body instead (`![alt](path)`); attach what the person should open or click through. Any regular file, any size. Markdown, plain text, config and data files, Mermaid and Graphviz sources and HTML (its frames load from its folder; its images from anywhere on this computer, or the web) open in Plannotator's viewers; images (PNG, JPEG, GIF, WebP, SVG, AVIF, BMP, ICO) show below the message; videos (MP4, MOV, WebM) play beside it, and the person comments at moments (each comment comes back with its time and the paused frame's path); source code, scripts and other text open as code with line comments; PDFs and anything else are offered as a download. Folders and .env files are refused. The Inbox keeps the version you sent and shows the file as it is now, saying when it changed. The person's annotations, including comments on images and code lines, come back in their reply. Each attachment's kind in the result is markdown, text, html, mermaid, graphviz, code, image, video, pdf or file; treat any other as file. A markdown link to an attached file in the body, e.g. [the mock](proto/admin.html), opens it beside the thread; an HTML mock of one option of a question goes on that choice's `Prototype:` line instead.",
+          "description": "Files to show the person beside your message, e.g. [\"docs/plan.md\", \"proto/admin.html\", \"src/retry.mjs\"]: absolute (anywhere you can read) or relative to project_path. Screenshots and pictures go in the body instead (`![alt](path)`); attach what the person should open or click through. Any regular file, any size. Markdown, plain text, config and data files, Mermaid and Graphviz sources and HTML (its frames load from its folder; its images from anywhere on this computer, or the web) open in Plannotator's viewers; images (PNG, JPEG, GIF, WebP, SVG, AVIF, BMP, ICO) show below the message; videos (MP4, MOV, WebM) play beside it, and the person comments at moments (each comment comes back with its time and the paused frame's path); source code, scripts and other text open as code with line comments; PDFs and anything else are offered as a download. Folders and .env files are refused. The Inbox keeps the version you sent and shows the file as it is now, saying when it changed. When the person may have a file open, change it in small edits, one part at a time, instead of writing the whole file again. They see each change land where it is. The person's annotations, including comments on images and code lines, come back in their reply. Each attachment's kind in the result is markdown, text, html, mermaid, graphviz, code, image, video, pdf or file; treat any other as file. A markdown link to an attached file in the body, e.g. [the mock](proto/admin.html), opens it beside the thread; an HTML mock of one option of a question goes on that choice's `Prototype:` line instead.",
           "type": "array",
           "items": {
             "type": "string"
@@ -189,6 +189,10 @@ export const INBOX_DEFAULT_TOOLS: readonly InboxToolInfo[] = [
               "note": {
                 "type": "string",
                 "maxLength": 80
+              },
+              "question": {
+                "description": "For a waiting step: the open question or action item it waits on, \"<message id>/<key>\"; its Waiting on you link jumps there.",
+                "type": "string"
               }
             },
             "required": [
@@ -667,6 +671,10 @@ export const INBOX_DEFAULT_TOOLS: readonly InboxToolInfo[] = [
               "note": {
                 "type": "string",
                 "maxLength": 80
+              },
+              "question": {
+                "description": "For a waiting step: the open question or action item it waits on, \"<message id>/<key>\"; its Waiting on you link jumps there.",
+                "type": "string"
               }
             },
             "required": [

@@ -1149,6 +1149,28 @@ html:has([data-pn-compact-touch-layout='true'])
   user-select: none;
 }
 
+/* On a touch screen a code block's buttons always show, so its text stays clear of them: the lines beside them wrap
+ * before them (a float, no node in the text), and a block that scrolls sideways (codeBlockStyle) starts under them. */
+@media screen and (hover: none) {
+  :is([data-code-copy], [data-code-tools], [data-diagram-source-tools]) + pre::before {
+    content: "";
+    float: right;
+    width: var(--code-corner, 40px);
+    height: 36px;
+  }
+  [data-code-tools] + pre {
+    --code-corner: 148px;
+  }
+  /* This pre has 1rem of padding of its own. */
+  [data-diagram-source-tools] + pre::before {
+    width: 56px;
+    height: 20px;
+  }
+  :is([data-code-copy], [data-code-tools]) + pre > code.pn-code[style*="--code-columns"] {
+    padding-top: clamp(1rem, (var(--code-columns) * 1ch + 1rem + var(--code-corner, 40px) - 100%) * 999, 2.5rem);
+  }
+}
+
 /* The selection toolbar on a touch screen, for hosts that opt in
  * (configurePlannotatorUI({ touchSelectionToolbar: true }); the attribute is
  * absent otherwise, so these rules are inert for every other host and on a

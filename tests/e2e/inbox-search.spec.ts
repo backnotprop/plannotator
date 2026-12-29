@@ -64,7 +64,7 @@ const palette = (p: Page) => p.locator('dialog[data-search-palette]');
 const input = (p: Page) => palette(p).getByRole('combobox');
 
 async function openFromSidebar(p: Page): Promise<void> {
-  await p.locator('.ib-side [data-open-search]').first().click();
+  await p.locator('[data-window-strip] [data-open-search]').first().click();
   await expect(palette(p)).toBeVisible();
   await expect(input(p)).toBeFocused();
 }
@@ -111,15 +111,14 @@ test.afterAll(async () => {
   }
 });
 
-test('the Search icon sits on the heading row; no key but the chord and / opens the palette', async () => {
+test('Search is in the window\'s bar; no key but the chord and / opens the palette', async () => {
   await page.goto(url);
-  const entry = page.locator('.ib-side .ib-brand [data-open-search]');
+  const entry = page.locator('[data-window-strip] [data-open-search]');
   await expect(entry).toHaveAccessibleName('Search');
   await expect(entry).toHaveAttribute('aria-keyshortcuts', /^(Meta|Control)\+K \/$/);
   await expect(entry).toHaveAttribute('aria-haspopup', 'dialog');
-  await expect(page.locator('.ib-side .ib-sp-entry')).toHaveCount(0);
   // The phone header's icon is not drawn on a desktop.
-  await expect(page.locator('.ib-lhead .ib-lhead-search')).toBeHidden();
+  await expect(page.locator('.ib-lhead .ib-lhead-search')).toHaveCount(0);
   // ⌘K / Ctrl+K (its own tests below) and / (approval "inbox-keyboard-shortcuts") open it; nothing else does.
   for (const key of ['k', 'Alt+k', 'Shift+K', 'Control+Shift+K', 'Alt+/']) {
     await page.keyboard.press(key);
@@ -254,10 +253,10 @@ for (const platform of [
       await ctx.addInitScript((value) => Object.defineProperty(Navigator.prototype, 'platform', { get: () => value, configurable: true }), platform.value);
       const p = await ctx.newPage();
       await p.goto(`${url}#thread=${world.threads.retry}`);
-      await p.locator('.ib-side [data-open-search]').hover();
+      await p.locator('[data-window-strip] [data-open-search]').hover();
       const hint = p.locator('[data-pn-tooltip] [data-shortcut-hint="inbox-search.openSearch"], [role="tooltip"] [data-shortcut-hint="inbox-search.openSearch"]').first();
       await expect(hint).toHaveText(platform.hint.replace(' ', ''));
-      await expect(p.locator('.ib-side [data-open-search]')).toHaveAttribute('aria-keyshortcuts', platform.value === 'MacIntel' ? 'Meta+K /' : 'Control+K /');
+      await expect(p.locator('[data-window-strip] [data-open-search]')).toHaveAttribute('aria-keyshortcuts', platform.value === 'MacIntel' ? 'Meta+K /' : 'Control+K /');
       await p.locator('.ib-side').screenshot({ path: join(proofDir, `30-sidebar-hint-${platform.shot}-light.png`) });
       await p.emulateMedia({ colorScheme: 'dark' });
       await p.waitForTimeout(250);
@@ -304,7 +303,7 @@ test('recent searches come back on the next open, and Clear forgets them', async
   await expect(palette(page).locator('[data-recent-search]')).toHaveCount(0);
   await page.keyboard.press('Escape');
   await expect(palette(page)).toBeHidden();
-  await expect(page.locator('.ib-side [data-open-search]')).toBeFocused();
+  await expect(page.locator('[data-window-strip] [data-open-search]')).toBeFocused();
 });
 
 test('filters: a chip menu by keyboard, Escape closes the menu before the palette, archived results labelled', async () => {
@@ -352,7 +351,7 @@ test('filters: a chip menu by keyboard, Escape closes the menu before the palett
   await expect(palette(page).locator('[data-result="message"]').first()).toBeVisible();
   await page.keyboard.press('Escape');
   await expect(palette(page)).toBeHidden();
-  await expect(page.locator('.ib-side [data-open-search]')).toBeFocused();
+  await expect(page.locator('[data-window-strip] [data-open-search]')).toBeFocused();
 });
 
 test('a message and a file draw their thread’s chip; every second line keeps its time', async () => {
@@ -664,7 +663,7 @@ test('a phone: the list header opens a full-screen sheet; a result opens the thr
     await p.locator('.ib-lhead .ib-sb-trigger').tap();
     const sheet = p.locator('.ib-sb-sheet');
     await expect(sheet.locator('[data-inbox-nav]')).toBeVisible();
-    await expect(sheet.locator('.ib-sp-entry, [data-open-search], [data-open-compose]')).toHaveCount(0);
+    await expect(sheet.locator('[data-open-search], [data-open-compose]')).toHaveCount(0);
     await shot(p, '24-phone-sidebar-no-entry', ['light']);
     await sheet.locator('[data-sheet-close]').tap();
     await expect(sheet).toHaveCount(0);

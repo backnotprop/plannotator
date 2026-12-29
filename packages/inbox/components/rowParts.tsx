@@ -328,17 +328,6 @@ export function countWords(row: InboxListRow, now: number, labels: SessionLabels
   return name ? same(`To ${name}`) : null;
 }
 
-/** How far the thread's checklist is, while steps are left. */
-export function StepsCount({ row }: { row: InboxListRow }) {
-  const steps = row.steps_count;
-  if (!steps || steps.done >= steps.total) return null;
-  return (
-    <span className="ib-steps-n" data-steps-count="">
-      {`${steps.done} of ${steps.total}`}
-    </span>
-  );
-}
-
 /** A group's count: its rows but those archived and waiting for the list to settle without them, as the sidebar counts. */
 export function liveCount(rows: readonly InboxListRow[]): number {
   let n = 0;

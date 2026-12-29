@@ -8,6 +8,8 @@
 import { useMemo } from 'react';
 import type { FieldParts } from '@plannotator/ui/components/inbox-thread/reply';
 import { TAG_UPDATE_WORDS, tagPeople, tagPickedWords } from '../tags';
+import { atList } from '../atList';
+import { isNewAgent } from '../thread/newAgents';
 import { useReplyMentions } from '../replyMentions';
 import type { ThreadMentions } from '../threadMentions';
 import { builtinSkillIcon } from './BuiltinSkillIcon';
@@ -17,7 +19,7 @@ import { INBOX_THREAD_PICKER } from './threadPickerPart';
 export type InboxFieldParts = FieldParts<ThreadMentions>;
 
 export const INBOX_FIELD_PARTS: InboxFieldParts = {
-  tags: { people: tagPeople, pickedWords: tagPickedWords, updateWords: TAG_UPDATE_WORDS, Picker: TagPicker, Notes: TagNotes },
+  tags: { people: tagPeople, match: atList, pickedWords: (option) => (isNewAgent(option) ? `${option.label} ${option.detail}, when you send.` : tagPickedWords(option)), updateWords: TAG_UPDATE_WORDS, Picker: TagPicker, Notes: TagNotes },
   useThreadMentions: useReplyMentions,
   skillRowIcon: builtinSkillIcon,
   threadPicker: INBOX_THREAD_PICKER,
