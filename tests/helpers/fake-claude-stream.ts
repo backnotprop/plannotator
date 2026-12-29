@@ -83,6 +83,8 @@ export interface FakeClaudeStreamConfig {
   noConversationMs?: number;
   /** After each turn's `result`, a background agent's line (`parent_tool_use_id` set), as one might stream between turns. */
   subAgentAfter?: boolean;
+  /** Claude Code takes a message and does not say so: `"late"`, only once it is interrupted; `"never"`, not before it ends. */
+  replay?: "late" | "never";
 }
 
 /** Claude Code's words for a turn whose sign-in was revoked (seen on boat 2026-12-16). */
@@ -156,7 +158,9 @@ const waiting = new Map();
 let interrupted = null;
 const turns = [];
 const took = new Set(fs.readFileSync(path.join(sessions, session), "utf8").split("\n").filter(Boolean));
-const replay = (uuid) => uuid && argv.includes("--replay-user-messages") && process.stdout.write(JSON.stringify({ type: "user", uuid, session_id: session, isReplay: true, parent_tool_use_id: null, message: { role: "user", content: [] } }) + "\n");
+const unsaid = [];
+const replay = (uuid) => config().replay ? void unsaid.push(uuid) : says(uuid);
+const says = (uuid) => uuid && argv.includes("--replay-user-messages") && process.stdout.write(JSON.stringify({ type: "user", uuid, session_id: session, isReplay: true, parent_tool_use_id: null, message: { role: "user", content: [] } }) + "\n");
 let running = false;
 let initSaid = false;
 const startedAt = Date.now();
@@ -310,6 +314,7 @@ process.stdin.on("data", (chunk) => {
     } else if (message.type === "control_request" && message.request && message.request.subtype === "interrupt") {
       interrupted = true;
       turns.length = 0;
+      if (config().replay === "late") for (const uuid of unsaid.splice(0)) says(uuid);
       process.stdout.write(JSON.stringify({ type: "control_response", response: { subtype: "success", request_id: message.request_id } }) + "\n");
     }
   }
@@ -379,7 +384,7 @@ export async function until<T>(what: string, check: () => T | null | undefined |
 }
 
 /** What both fakes play, in the local fake's terms (its `prompts`, `workMs`, `hold`, `apiError`). */
-export type ClaudeWorldConfig = Pick<FakeClaudeConfig, "workMs" | "hold" | "apiError"> & { prompts?: FakeClaudeStreamPrompt[] } & Pick<FakeClaudeStreamConfig, "background" | "revokedBefore" | "revokedKeeps" | "subAgentAfter" | "limit" | "noConversationMs">;
+export type ClaudeWorldConfig = Pick<FakeClaudeConfig, "workMs" | "hold" | "apiError"> & { prompts?: FakeClaudeStreamPrompt[] } & Pick<FakeClaudeStreamConfig, "background" | "revokedBefore" | "revokedKeeps" | "subAgentAfter" | "replay" | "limit" | "noConversationMs">;
 
 export interface ClaudeWorldOptions {
   onBoat: boolean;

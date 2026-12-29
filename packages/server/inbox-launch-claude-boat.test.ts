@@ -632,6 +632,21 @@ for (const answers of [1, 0]) {
   }, 60_000);
 }
 
+test("a message its login's limit refused was not kept, and the conversation is not where it is looked for: the message is told again", async () => {
+  const { w, first } = await idleAgent();
+  w.set({ limit: { text: LIMIT, keeps: false } });
+  reply(w, first.id, "And the lint.");
+  await refusedByLimit(w, first.id);
+  const projects = join([...w.boat.machines.values()][0]!.home, ".claude/projects");
+  renameSync(projects, `${projects}-elsewhere`);
+  w.set({});
+  await pressTryAgain(w, first.launch!.id);
+  await answered(w, first.id, 2);
+  await idle(w, first.id);
+  expect(inConversation(w, first.id, "And the lint.")).toBe(1);
+  expect(startsOn(w, "--session-id")).toHaveLength(1);
+}, 60_000);
+
 for (const back of [true, false]) {
   test(`a limit refused a message and the conversation is not found, in a home that may not be filled yet: ${back ? "there at the next try, it goes on" : "a new one begins only at the second try, and is told the message"}`, async () => {
     let ahead = 0;
@@ -1041,6 +1056,49 @@ test("the Inbox quits before Claude Code said that it has the words: the next on
   expect(delivered(w, first.id, "Are you there?")).not.toBeNull();
   expect(timesTold(w, "Are you there?")).toBe(1);
   expect(w.stream.starts()).toHaveLength(1);
+}, 60_000);
+
+for (const [when, replay] of [["before Claude Code took the words", null], ["once it took them, and it never says so", "never"], ["once it took them, and it says so as it ends", "late"], ["once it said so", undefined]] as const) {
+  for (const restart of [false, true]) {
+    test(`Stop ${when}${restart ? ", then an Inbox restart" : ""}: the agent has the message once, and the next one with it`, async () => {
+      const { w, first, machine } = await idleAgent();
+      const { pid } = w.stream.starts()[0]!;
+      w.set({ hold: true, ...(replay ? { replay } : {}) });
+      if (replay === null) process.kill(pid, "SIGSTOP"); // inbox-guard: own child (the fake claude)
+      reply(w, first.id, "Fix the lint.");
+      if (replay === null) await until("written", () => w.boat.calls.some((c) => c.path === `/sandboxes/${machine}/commands` && String(c.body?.stdin).includes("Fix the lint.")));
+      else await until("taken", () => timesTold(w, "Fix the lint.") === 1);
+      if (replay === undefined) await until("confirmed", () => !!delivered(w, first.id, "Fix the lint."));
+      else expect(delivered(w, first.id, "Fix the lint.")).toBeNull();
+      await pressStop(w, first.launch!.id);
+      await until("ended there", () => !w.stream.alive(pid));
+      if (replay === null) expect(timesTold(w, "Fix the lint.")).toBe(0);
+      if (replay === "late") await until("recorded", () => !!delivered(w, first.id, "Fix the lint."));
+      if (restart) w.stopInbox().start();
+      w.set({});
+      reply(w, first.id, "And the docs.");
+      await until("both", () => (w.look(), !!delivered(w, first.id, "Fix the lint.") && !!delivered(w, first.id, "And the docs.")), 40_000);
+      await idle(w, first.id);
+      for (const words of ["Fix the lint.", "And the docs."]) {
+        expect(timesTold(w, words)).toBe(1);
+        expect(inConversation(w, first.id, words)).toBe(1);
+      }
+      expect(startsOn(w, "--session-id")).toHaveLength(1);
+    }, 90_000);
+  }
+}
+
+test("boat loses the agent once it took the words and before it said so: it goes on, and has them once", async () => {
+  const { w, first, machine } = await idleAgent();
+  w.set({ hold: true, replay: "never" });
+  reply(w, first.id, "Fix the lint.");
+  await until("taken", () => timesTold(w, "Fix the lint.") === 1);
+  w.boat.sleepLost(machine);
+  w.set({});
+  await until("delivered", () => (w.look(), !!delivered(w, first.id, "Fix the lint.")), 40_000);
+  await idle(w, first.id);
+  expect(timesTold(w, "Fix the lint.")).toBe(1);
+  expect(inConversation(w, first.id, "Go on where you left off.")).toBe(1);
 }, 60_000);
 
 test("Stop on a turn whose machine is falling asleep: stopped, and the agent does not go on when the machine wakes", async () => {
