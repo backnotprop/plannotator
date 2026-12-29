@@ -299,7 +299,7 @@ for (const [viewerIs, away] of [['Studio', false], ['Laptop', false], ['Studio',
     for (const window of [page, homePage]) await inDone(window, id, false);
 
     await row(page, id).first().click();
-    await expect(page.locator('.ib-thread')).toContainText('The logs rotate daily now.');
+    await expect(page.locator('.ib-pbody')).toContainText('The logs rotate daily now.');
     await expect.poll(async () => JSON.stringify((await read<{ sections: { threads: { thread_id: string; unread: boolean }[] }[] }>(home, '/api/inbox/threads')).sections.flatMap((s) => s.threads).find((t) => t.thread_id === id)?.unread)).toBe('false');
     for (const window of [page, homePage]) {
       await window.goto((window === page ? viewer : home).url);
