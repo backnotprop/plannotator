@@ -29,7 +29,8 @@ export type FileLiveSaid =
   // `first`: what the file is as the watch starts, or said again; not a save that just happened.
   // `left`: worked on for that long yet (ms), by `agent` when known.
   | { state: "saved"; sha256: string; size: number; mtime: string; agent?: FileLiveAgent; left?: number; first?: true }
-  | { state: "working"; agent?: FileLiveAgent; left: number; old?: string }
+  // `reads`: all it did so far is read the file.
+  | { state: "working"; agent?: FileLiveAgent; left: number; reads?: true; old?: string }
   | { state: "still" };
 export interface FileLiveFrame {
   launch_id: string;
@@ -58,7 +59,7 @@ interface Watched {
 
 /** Who works on a file, the last heard last; `null`: somebody, not known who. Kept with no window too: one that opens again shows it. */
 interface Work {
-  by: Map<string | null, { agent?: FileLiveAgent; until: number }>;
+  by: Map<string | null, { agent?: FileLiveAgent; reads?: true; until: number }>;
 }
 
 function isFile(known: string, said: string): boolean {
@@ -90,11 +91,11 @@ export function createFileLive(deps: {
   };
 
   const lastOn = (path: string) => [...(work.get(path)?.by.values() ?? [])].at(-1);
-  const workingOn = (path: string): { left: number; agent?: FileLiveAgent } | null => {
+  const workingOn = (path: string): { left: number; agent?: FileLiveAgent; reads?: true } | null => {
     const by = [...(work.get(path)?.by.values() ?? [])];
     const left = Math.max(0, ...by.map((one) => one.until)) - Date.now();
-    const agent = by.at(-1)?.agent;
-    return left > 0 ? { left, ...(agent ? { agent } : {}) } : null;
+    const { agent, reads } = by.at(-1) ?? {};
+    return left > 0 ? { left, ...(agent ? { agent } : {}), ...(reads ? { reads } : {}) } : null;
   };
   const sayWork = (path: string, old?: string): void => {
     const now = workingOn(path);
@@ -120,11 +121,13 @@ export function createFileLive(deps: {
     arm();
     return paths;
   };
-  const sign = (path: string, by: string | null, agent?: FileLiveAgent): void => {
+  const sign = (path: string, by: string | null, agent?: FileLiveAgent, read = false): void => {
     const on = work.get(path) ?? { by: new Map() };
+    const before = on.by.get(by);
+    const reads = read && (!before || before.reads);
     if (by !== null) on.by.delete(null);
     on.by.delete(by);
-    on.by.set(by, { ...(agent ? { agent } : {}), until: Date.now() + WORK_MS });
+    on.by.set(by, { ...(agent ? { agent } : {}), ...(reads ? { reads } : {}), until: Date.now() + WORK_MS });
     work.set(path, on);
     arm();
   };
@@ -162,7 +165,8 @@ export function createFileLive(deps: {
       const known = author && at >= author.since - AUTHOR_MS && at <= author.until ? author.by : ([...(on?.keys() ?? [])].at(-1) ?? null);
       if (known !== null || !deps.resting(entry.id)) sign(path, known, on?.get(known)?.agent ?? (known === author?.by ? author?.agent : undefined));
     }
-    say(entry.id, { ...saved, ...workingOn(path) });
+    const { left, agent } = workingOn(path) ?? {};
+    say(entry.id, { ...saved, ...(left ? { left } : {}), ...(agent ? { agent } : {}) });
   };
 
   const touch = (entry: Watched): void => {
@@ -235,7 +239,7 @@ export function createFileLive(deps: {
           const same = entry.author?.by === by && entry.author.until >= now;
           entry.author = { by, agent, since: same ? entry.author!.since : now, until: now + (does === "done" ? AUTHOR_MS : WORK_MS) };
         }
-      if (does !== "done") sign(path, by, agent);
+      if (does !== "done") sign(path, by, agent, does === "read");
       if (workingOn(path)) sayWork(path, old);
       return true;
     },

@@ -21,7 +21,7 @@ import { fileMarkLine, markOfFile, useThreadMarks, type ThreadArtifactMark } fro
 import { endAboveView, keepEnd, MarkLine, RemovedLine } from './FileAway';
 import { smallMedia, useMediaLightbox, type MediaHost } from '../mediaLightbox';
 import { forgetLocalPicture, localPictureOf } from '../thread/localPictures';
-import { CardDots, CardLine, FileCardLive } from '../fileLive/fileCard';
+import { CardBuild, CardDots, CardWords, FileCardLive } from '../fileLive/fileCard';
 
 /** The icon a tile (and the stepper's list) shows for a file of this kind. */
 export function iconOf(attachment: InboxAttachmentState): IconName {
@@ -401,11 +401,13 @@ export function AttachmentTiles({
         {tiles.map((sent, index) => <FileCardLive key={localPictureOf(sent) ? `sent-${index}` : sent.id} sent={sent} on={followed?.has(sent.id) ?? false}>{(card) => {
           const { attachment } = card;
           const count = annotationCounts.get(attachment.path) ?? 0;
-          // The tile says it short ("Changed 6:43 PM"), on one line, and keeps
+          // The tile says it short ("Changed 6:43 PM, 1.9 KB"), on one line, and keeps
           // the annotation count beside it; the whole sentence is its hover
           // text and what a screen reader hears.
-          const changed = changedLine(attachment, true);
-          const changedLong = changedLine(attachment);
+          const sized = attachment.unavailable ? '' : sizeParts(attachment).size;
+          const changedShort = changedLine(attachment, true);
+          const changed = changedShort && `${changedShort}${sized}`;
+          const changedLong = changedShort && `${changedLine(attachment)}${sized}`;
           const isImage = readInboxAttachmentKind(attachment.kind) === 'image';
           const local = localPictureOf(attachment);
           // A video or a recording: played, with comments at moments.
@@ -446,6 +448,7 @@ export function AttachmentTiles({
                 <Tip content={detailLong}>
                   <span className="ib-ch">
                     <span aria-hidden="true">{detail}</span>
+                    <CardWords card={card} own={detail} />
                     <span className="ib-sr" id={detailId}>
                       {detailLong}
                     </span>
@@ -464,15 +467,16 @@ export function AttachmentTiles({
                       <span key={index}>{` · ${part}`}</span>
                     ))}
                   </span>
+                  <CardWords card={card} own={detail} />
                 </span>
               ) : (
                 <span className="ib-kd ib-kd-split" id={detailId}>
                   <span className="ib-kd-w">{sizeParts(attachment).words}</span>
                   <span className="ib-kd-n">{sizeParts(attachment).size}</span>
                   {counted ? <span className="ib-kd-c">{counted}</span> : null}
+                  <CardWords card={card} own={detail} />
                 </span>
               )}
-              <CardLine card={card} line=".ib-ch > [aria-hidden]" />
             </span>
           );
           // The ⋯ is the tile button's sibling (a button inside a button is invalid), in a wrapper the grid lays out.
@@ -532,6 +536,7 @@ export function AttachmentTiles({
                 <span className="ib-open" aria-hidden="true">
                   Download
                 </span>
+                <CardBuild card={card} />
               </a>,
             );
           }
@@ -559,6 +564,7 @@ export function AttachmentTiles({
               <span className="ib-open" aria-hidden="true">
                 {isVideo ? 'Play' : 'Open'}
               </span>
+              <CardBuild card={card} />
             </button>,
           );
         }}</FileCardLive>)}

@@ -4,7 +4,7 @@ import { farMachine, keyOf, watchSoon } from './runSteps';
 /** A shown file's news (server inbox-file-live.ts): newer text on disk, and whether it is being worked on, for `left` ms yet. */
 export type FileNews =
   | { state: 'saved'; sha256: string; size: number; mtime: string; agent?: { host: string; name: string }; left?: number; first?: true }
-  | { state: 'working'; agent?: { host: string; name: string }; left: number; old?: string }
+  | { state: 'working'; agent?: { host: string; name: string }; left: number; reads?: true; old?: string }
   | { state: 'still' };
 interface WatchedFile {
   machine: string | null;
@@ -41,7 +41,7 @@ export function takeFileNews({ launch_id, machine, file: news }: { launch_id?: u
   if (!file) return true;
   if (news.state === 'saved') file.saved = news;
   if (news.state !== 'saved' || !news.first)
-    file.working = news.state !== 'still' && news.left ? { news: { state: 'working', left: news.left, ...(news.agent ? { agent: news.agent } : {}), ...(news.state === 'working' && news.old ? { old: news.old } : {}) }, until: Date.now() + news.left } : undefined;
+    file.working = news.state !== 'still' && news.left ? { news: { state: 'working', left: news.left, ...(news.agent ? { agent: news.agent } : {}), ...(news.state === 'working' && news.reads ? { reads: true } : {}), ...(news.state === 'working' && news.old ? { old: news.old } : {}) }, until: Date.now() + news.left } : undefined;
   for (const listener of [...file.listeners]) listener(news);
   return true;
 }

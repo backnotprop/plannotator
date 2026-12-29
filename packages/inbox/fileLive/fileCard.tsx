@@ -1,14 +1,18 @@
-/** A file's card while it is being worked on: its icon's box is moving dots, each save decodes the changed line, and at the end the dots build the icon back. */
+/** A file's card while it is being worked on: moving dots in its icon's box, who does it in the line under its name, and the whole card built anew from dots at each save. */
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import type { InboxAttachmentState } from '@plannotator/core/inbox-types';
 import { watchFile } from '../data/fileNews';
-import { HostMark } from '../icons';
 import { machineOf } from '../inboxUrl';
-import { decode } from './decode';
-import { dot, LATE_MS, moveDots, reduced } from './dots';
-import type { Span } from './diff';
+import { sizeCanvas } from './decode';
+import { dot, LATE_MS, moveDots, reduced, STEP_MS } from './dots';
 
 const DOT_STEPS = 16;
+const PITCH = 4.2;
+/** The words are built over the first steps, then stand whole for the rest. */
+const WORD_STEPS = 22;
+const WORD_BUILT = 14;
+const BRAILLE = '⠁⠃⠇⠋⠏⠟⠿⠷⠾⠽⠵⠞⠗⠕⠎⠍⠊⠑⠙⠛';
+const FADE = { duration: 200, easing: 'ease-out', fill: 'forwards' } as const;
 const BUILD = { duration: 600, easing: 'cubic-bezier(0.77, 0, 0.175, 1)' } as const;
 
 type Agent = { host: string; name: string };
@@ -16,6 +20,8 @@ interface State {
   file: { sha256: string; size: number; mtime: string } | null;
   agent: Agent | null;
   working: boolean;
+  /** All it did so far is read the file. */
+  reads: boolean;
   /** The saves seen while the card was on screen: each one draws once. */
   saves: number;
 }
@@ -25,7 +31,7 @@ export interface FileCard extends State {
   box: (el: HTMLElement | null) => void;
 }
 
-const REST: State = { file: null, agent: null, working: false, saves: 0 };
+const REST: State = { file: null, agent: null, working: false, reads: false, saves: 0 };
 
 /** `on`: this card shows the file as it is now (its newest one in the thread). */
 export function useFileCard(sent: InboxAttachmentState, on: boolean): FileCard {
@@ -49,15 +55,15 @@ export function useFileCard(sent: InboxAttachmentState, on: boolean): FileCard {
       timer = null;
       setState((was) => (was.working ? { ...was, working: false } : was));
     };
-    const work = (agent: Agent | null, left: number) => {
+    const work = (agent: Agent | null, left: number, reads = false) => {
       if (timer) clearTimeout(timer);
       timer = setTimeout(rest, left + LATE_MS);
-      setState((was) => (was.working && was.agent?.host === agent?.host && was.agent?.name === agent?.name ? was : { ...was, agent, working: true }));
+      setState((was) => (was.working && was.reads === reads && was.agent?.host === agent?.host && was.agent?.name === agent?.name ? was : { ...was, agent, reads, working: true }));
     };
     const listen = () =>
       watchFile(id, machineOf(id), (news) => {
         if (news.state === 'still') return rest();
-        if (news.state === 'working') return work(news.agent ?? null, news.left);
+        if (news.state === 'working') return work(news.agent ?? null, news.left, news.reads);
         if (news.left) work(news.agent ?? null, news.left);
         else if (!news.first) rest();
         if (news.sha256 === shown.current) return;
@@ -90,97 +96,141 @@ export function FileCardLive({ sent, on, children }: { sent: InboxAttachmentStat
   return <>{children(useFileCard(sent, on))}</>;
 }
 
-const iconOf = (dots: HTMLElement) => [...dots.parentElement!.children].filter((each) => each !== dots);
-
-/** Pictures of dots, one under the other. `marked`: the middle is the agent's mark's. */
-function drawDots(pen: CanvasRenderingContext2D, canvas: HTMLCanvasElement, size: number, height: number, marked: boolean): void {
+/** Pictures of the icon box's dots, one under the other. */
+function drawDots(pen: CanvasRenderingContext2D, canvas: HTMLCanvasElement, size: number, height: number): void {
   const style = getComputedStyle(canvas);
   const [bright, quiet] = [style.color, style.outlineColor];
-  const pitch = (size - 5) / 6;
+  const edge = (size - 6 * PITCH) / 2;
   for (let top = 0; top < height; top += size)
     for (let i = 0; i < 49; i += 1) {
-      const [x, y] = [i % 7, Math.floor(i / 7)];
-      if (marked && x > 1 && x < 5 && y > 1 && y < 5) continue;
-      const lit = Math.random() < (marked ? 0.34 : 0.6);
-      pen.globalAlpha = lit ? 0.4 + Math.random() * 0.6 : 0.22;
+      const lit = Math.random() < 0.38;
+      pen.globalAlpha = lit ? [0.45, 0.75, 1][Math.floor(Math.random() * 3)]! : 0.16;
       pen.fillStyle = lit ? bright : quiet;
       pen.beginPath();
-      dot(pen, 2.5 + x * pitch, top + 2.5 + y * pitch, 0.95);
+      dot(pen, edge + (i % 7) * PITCH, top + edge + Math.floor(i / 7) * PITCH, 1.24);
       pen.fill();
     }
 }
 
-/** The dots in an icon's box, over its icon (`.ib-fi`), and the icon built back at the end. `icon`: the box holds the file's icon. */
-export function CardDots({ card, icon = true }: { card: FileCard; icon?: boolean }) {
-  const { working, agent, saves } = card;
+/** The dots in an icon's box, over what it holds. */
+export function CardDots({ card: { working } }: { card: FileCard }) {
   const root = useRef<HTMLSpanElement>(null);
-  const was = useRef({ working, saves });
-  const [building, setBuilding] = useState(false);
-  // The end of the work, or a save nobody works on: the icon is built back.
-  if (!building && !working && (was.current.working || saves !== was.current.saves)) setBuilding(true);
-  const marked = agent !== null;
+  const [shown, setShown] = useState(working);
+  if (working && !shown) setShown(true);
 
   useLayoutEffect(() => {
-    const canvas = root.current?.querySelector('canvas');
-    if (!canvas || !working) return;
-    const size = root.current!.clientWidth;
-    const moving = moveDots(canvas, { width: size, height: size, by: size, steps: DOT_STEPS }, (pen, height) => drawDots(pen, canvas, size, height, marked));
-    const away = icon ? iconOf(root.current!).map((each) => each.animate([{ opacity: 1 }, { opacity: 0 }], { duration: 200, easing: 'ease-out', fill: 'forwards' })) : [];
-    return () => {
-      moving?.cancel();
-      for (const each of away) each.cancel();
-    };
-  }, [working, marked, icon]);
-
-  useLayoutEffect(() => {
-    const from = was.current.working ? 1 : 0;
-    was.current = { working, saves };
-    if (!building) return;
     const el = root.current;
     const canvas = el?.querySelector('canvas');
-    const end = () => setBuilding(false);
-    if (working || !el || !canvas || (!icon && !from)) return end();
-    const own = icon ? iconOf(el) : [];
-    if (reduced()) {
-      for (const each of own) each.animate([{ opacity: 0.4 }, { opacity: 1 }], { duration: 150, easing: 'ease-out' });
-      return end();
-    }
+    if (!el || !canvas) return;
     const size = el.clientWidth;
-    moveDots(canvas, { width: size, height: size, by: 0, steps: 1 }, (pen) => drawDots(pen, canvas, size, size, false))?.cancel();
-    const all = [
-      canvas.animate([{ opacity: from }, { opacity: 1, offset: 0.3 }, { opacity: 1, offset: 0.5 }, { opacity: 0 }], BUILD),
-      ...own.map((each) => each.animate([{ opacity: 1 - from }, { opacity: 0.06, offset: 0.3 }, { opacity: 0.06, offset: 0.5 }, { opacity: 1 }], BUILD)),
-    ];
-    all[0]!.onfinish = end;
-    return () => {
-      for (const each of all) each.cancel();
-    };
-  }, [building, working, saves, icon]);
+    const moving = moveDots(canvas, { width: size, height: size, by: size, steps: DOT_STEPS }, (pen, height) => drawDots(pen, canvas, size, height));
+    return () => moving?.cancel();
+  }, [shown]);
 
-  if (!working && !building) return null;
+  useLayoutEffect(() => {
+    const el = root.current;
+    if (!el || !shown) return;
+    const fade = [
+      el.animate([{ opacity: working ? 0 : 1 }, { opacity: working ? 1 : 0 }], FADE),
+      ...[...el.parentElement!.children].filter((each) => each !== el && each.closest('.ib-fi')).map((each) => each.animate([{ opacity: working ? 1 : 0 }, { opacity: working ? 0 : 1 }], FADE)),
+    ];
+    if (!working) fade[0]!.onfinish = () => setShown(false);
+    return () => {
+      for (const each of fade) each.cancel();
+    };
+  }, [working, shown]);
+
+  if (!shown) return null;
   return (
-    <span ref={root} className="ib-card-dots" data-working={working ? '' : undefined} aria-hidden="true">
+    <span ref={root} className="ib-card-dots" aria-hidden="true">
       <canvas />
-      {working && agent && <HostMark host={agent.host} tip={false} />}
     </span>
   );
 }
 
-/** Beside a card's changed line: at each save its letters are dots first. `line` finds it from the layer's parent. */
-export function CardLine({ card, line }: { card: FileCard; line: string }) {
-  const { saves } = card;
-  const layer = useRef<HTMLSpanElement>(null);
-  const drawn = useRef(saves);
+/** Inside the line under a file's name, over its own words while the file is worked on: who does it, or those words when nobody is named, built from dots again and again. */
+export function CardWords({ card: { working, agent, reads }, own }: { card: FileCard; own: string }) {
+  const strip = useRef<HTMLSpanElement>(null);
+  const text = agent ? `${agent.name} · ${reads ? 'reading' : 'editing'}` : own;
+  const rows = useMemo(
+    () => (!working ? [] : reduced() ? [text] : Array.from({ length: WORD_STEPS }, (_, step) => Array.from(text, (letter, i) => (letter === ' ' || i < (step / WORD_BUILT) * text.length ? letter : BRAILLE[Math.floor(Math.random() * BRAILLE.length)])).join(''))),
+    [working, text],
+  );
   useLayoutEffect(() => {
-    if (saves === drawn.current) return;
-    drawn.current = saves;
-    const block = layer.current?.parentElement?.querySelector<HTMLElement>(line);
-    if (!layer.current || !block) return;
-    if (reduced()) return void block.animate([{ opacity: 0.4 }, { opacity: 1 }], { duration: 150, easing: 'ease-out' });
-    const spans: Span[] = [...(block.textContent ?? '').matchAll(/\S{1,2}/gu)].map((part) => [part.index, part.index + part[0].length]);
-    return decode(layer.current, new DOMRect(0, 0, innerWidth, innerHeight), [{ block, spans }], () => null);
-  }, [saves, line]);
-  return <span ref={layer} className="ib-card-line" aria-hidden="true" />;
+    if (rows.length < 2) return;
+    const moving = strip.current?.animate([{ transform: 'none' }, { transform: 'translateY(-100%)' }], { duration: STEP_MS * rows.length, iterations: Infinity, easing: `steps(${rows.length})` });
+    return () => moving?.cancel();
+  }, [rows]);
+  if (!working) return null;
+  return (
+    <span className="ib-card-words" aria-hidden="true">
+      <span ref={strip}>
+        {rows.map((row, i) => (
+          <span key={i}>{row}</span>
+        ))}
+      </span>
+    </span>
+  );
+}
+
+const BOX = '.ib-fi, .ib-art-stage';
+const LINES = '.ib-nm, .ib-kd, .ib-ch, .ib-art-nm, .ib-art-kd, .ib-art-from';
+
+/** The card in outline: dots around its icon's box and under each of its lines. */
+function drawOutline(host: HTMLElement, canvas: HTMLCanvasElement): void {
+  const frame = canvas.parentElement!.getBoundingClientRect();
+  const pen = sizeCanvas(canvas, frame.width, frame.height);
+  if (!pen) return;
+  pen.fillStyle = getComputedStyle(canvas).color;
+  const at = (x: number, y: number) => {
+    pen.globalAlpha = 0.35 + 0.65 * Math.random();
+    pen.fillRect(x - frame.left - 0.8, y - frame.top - 0.8, 1.6, 1.6);
+  };
+  const box = host.querySelector(BOX)?.getBoundingClientRect();
+  if (box) {
+    for (let x = box.left + 0.8; x <= box.right - 0.8; x += 3) at(x, box.top + 0.8), at(x, box.bottom - 0.8);
+    for (let y = box.top + 0.8; y <= box.bottom - 0.8; y += 3) at(box.left + 0.8, y), at(box.right - 0.8, y);
+  }
+  for (const line of host.querySelectorAll<HTMLElement>(LINES)) {
+    const range = document.createRange();
+    range.selectNodeContents(line.querySelector('.ib-card-words > span > :last-child') ?? line);
+    const own = line.getBoundingClientRect();
+    const right = Math.min(range.getBoundingClientRect().right, own.right);
+    for (let x = own.left + 1; x <= right; x += 3) at(x, own.bottom + 0.5);
+  }
+}
+
+/** Last in a card: at each save the whole card goes to dots and is built back. */
+export function CardBuild({ card: { saves } }: { card: FileCard }) {
+  const layer = useRef<HTMLSpanElement>(null);
+  const [built, setBuilt] = useState(saves);
+  const running = useRef<Animation[]>([]);
+  useLayoutEffect(() => {
+    const el = layer.current;
+    const host = el?.parentElement;
+    if (!el || !host) return;
+    const parts = ([...host.children] as HTMLElement[]).filter((each) => each !== el);
+    // A save during the last one's build goes on from where the card is.
+    const from = parts.map((part) => +getComputedStyle(part).opacity);
+    const dots = +getComputedStyle(el).opacity;
+    for (const each of running.current) each.cancel();
+    const own = parts.map((part) => +getComputedStyle(part).opacity);
+    if (reduced()) running.current = parts.map((part, i) => part.animate([{ opacity: 0.4 * own[i]! }, { opacity: own[i] }], { duration: 150, easing: 'ease-out' }));
+    else {
+      drawOutline(host, el.querySelector('canvas')!);
+      const through = (first: number, low: number, last: number) => [{ opacity: first }, { opacity: low, offset: 0.3 }, { opacity: low, offset: 0.5 }, { opacity: last }];
+      running.current = [el.animate(through(dots, 1, 0), BUILD), ...parts.map((part, i) => part.animate(through(from[i]!, 0.08 * own[i]!, own[i]!), BUILD))];
+    }
+    const [first] = running.current;
+    if (first) first.onfinish = () => setBuilt(saves);
+  }, [saves]);
+  useEffect(() => () => running.current.forEach((each) => each.cancel()), []);
+  if (saves === built) return null;
+  return (
+    <span ref={layer} className="ib-card-build" aria-hidden="true">
+      <canvas />
+    </span>
+  );
 }
 
 /** Of each file, its newest card in the thread: the one that follows the file on disk. Older ones show what was sent. */

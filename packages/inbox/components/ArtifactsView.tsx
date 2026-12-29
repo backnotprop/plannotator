@@ -57,7 +57,7 @@ import { useShownMedia } from '../data/machineBack';
 import { markOfFile, useThreadMarks } from '../data/artifactMarks';
 import { ARTIFACT_PIN_LOOK, ArtifactPinButton } from './ArtifactPinButton';
 import { smallMedia, useMediaLightbox, type MediaHost } from '../mediaLightbox';
-import { CardDots, CardLine, FileCardLive, newestCards, type FileCard } from '../fileLive/fileCard';
+import { CardBuild, CardDots, CardWords, FileCardLive, newestCards, type FileCard } from '../fileLive/fileCard';
 import { isComposingKey, keyTarget, modalOpen } from '../shortcuts/guards';
 
 /** The words under a tile's name: "PNG image, 1280 × 800, 38.4 KB", "Code (.sql), 331 B", "WebM video · 0:03 · 48.2 KB". */
@@ -412,7 +412,6 @@ const Tile = memo(function Tile({
       <span className="ib-art-stage" ref={card?.box} data-video={artifact.type === 'file' && isInboxTimedKind(artifact.attachment.kind) ? '' : undefined}>
         {artifact.type === 'file' ? <FileFace artifact={artifact} /> : artifact.type === 'html' ? <HtmlBlockFace source={artifact.source} /> : <GuideFace artifact={artifact} />}
         {changed && <span className="ib-art-chg">{changed.short}</span>}
-        {card && <CardLine card={card} line=".ib-art-chg" />}
         {comments > 0 && (
           <span className="ib-art-cmt">
             <Icon name="comment" size={12} />
@@ -432,7 +431,10 @@ const Tile = memo(function Tile({
             </Tip>
           )}
           <Tip content={artifactDetail(artifact)} cut>
-            <span className="ib-art-kd">{artifactDetail(artifact)}</span>
+            <span className="ib-art-kd">
+              {artifactDetail(artifact)}
+              {card && <CardWords card={card} own={artifactDetail(artifact)} />}
+            </span>
           </Tip>
           <span className="ib-art-from">
             {artifact.fromPerson ? (
@@ -456,8 +458,9 @@ const Tile = memo(function Tile({
             )}
           </span>
         </TooltipArmed.Provider>
-        {card && <CardDots card={card} icon={false} />}
+        {card && <CardDots card={card} />}
       </span>
+      {card && <CardBuild card={card} />}
     </>
   );
   const common = {

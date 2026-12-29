@@ -1,7 +1,7 @@
 /** Dots that keep moving at no cost to the page: every picture of them is drawn once, on one tall canvas that steps past its box. */
 import { sizeCanvas } from './decode';
 
-const STEP_MS = 140;
+export const STEP_MS = 140;
 export const reduced = () => matchMedia('(prefers-reduced-motion: reduce)').matches;
 /** The Inbox ends a file's work itself; a window that missed it ends it this much later. */
 export const LATE_MS = 1_500;
