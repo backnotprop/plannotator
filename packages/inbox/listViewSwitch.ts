@@ -2,7 +2,7 @@
  * The list's three views as one choice (approval "inbox-list-view-switch", 2026-12-04): Recent activity
  * (listRecentView.ts), Not seen (the filter's `notSeen`, listFilter.ts) and Last sent (listSentView.ts). Turning one on
  * turns the others off; picking the one that is on in a menu goes back to the whole list (its name above the list refreshes instead). Every one, Priority too, ends at a reload
- * and on leaving the list it was turned on in, so a list always opens on New.
+ * and on leaving the list it was turned on in, so a list always opens on All.
  *
  * Switched from three places, all through `switchListView`: the funnel's hover list (components/ViewPeekMenu.tsx), the
  * chips above the list (components/ViewSwitchBar.tsx; Last sent's only while it is on) and the filter menu's rows
