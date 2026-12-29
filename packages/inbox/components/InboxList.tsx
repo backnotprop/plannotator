@@ -10,7 +10,6 @@ import { foldedBand } from '../held';
 import { RowTagName, rowTintOf, tintProps, type ListTagColours, type RowTintProps } from '../parts/RowTint';
 import { BandCount } from './DoneEnd';
 import { isTextCut, ProjectTipText, Tip } from './Tip'; import { ProjectName } from './ProjectName';
-import { RowTip } from './RowTip';
 import { Icon } from '../icons';
 import { PinMark, PinnedWords } from '../parts/RowPin';
 import { notePressPointer, pressRow } from '../starPress';
@@ -29,6 +28,8 @@ import { attachPullToRefresh } from '../pullRefresh';
 import { RowSwipeLayer, useRowSwipe } from './RowSwipeLayer';
 import { leadEmpty } from './rowLead';
 import { LeadLine } from './LeadLine';
+import { GuideMark, guideWord, RowMarkIcons } from './RowMarkIcons';
+import { useRowLogos } from './rowLogos';
 import { RowPlace } from './rowWriters';
 import { OpenReasons, PriorityRow } from '../priorityView/PriorityRow';
 import { TidyMenu, type TidyController } from './Tidy';
@@ -57,7 +58,7 @@ import { QuietBand } from '../super/QuietBand';
 import { bandMenuOf, listMarkAllRows } from '../markAllRead';
 import { AgentsList } from '../agentsView/AgentsList';
 import { LineRow } from '../agentsView/LineRow';
-import { useListPreview, cardOf, rowHasCard, SnoozedUntil, RowTime, ListRows, BadgeWords, subjectOf, sentWordsOf, titleOf, RowTitle, countWords, CountWords, ArchivedSaid, EndedMark, LineCount, OpenCounts, shownMarks, PreviewLine, RowWithAction } from './rowParts'; import { rowStepsLeft, StepsMark, StepsWords } from './RowSteps';
+import { useListPreview, cardOf, rowHasCard, SnoozedUntil, RowTime, ListRows, BadgeWords, subjectOf, sentWordsOf, titleOf, RowTitle, countWords, CountWords, ArchivedSaid, EndedMark, LineCount, PreviewLine, RowWithAction } from './rowParts'; import { rowStepsLeft, StepsWords } from './RowSteps';
 import { ArchivedGroup } from './ArchivedGroup';
 import { BareRow } from './BareRow';
 import { RegionBoundary } from '@plannotator/ui/components/RegionBoundary';
@@ -249,21 +250,6 @@ function Preview({ row, off = false, message = false, after = false }: { row: In
   return after ? <span className="ib-w-pv"><span className="ib-w-said">{line}</span></span> : line;
 }
 
-const guideWord = (row: InboxListRow) => (row.guide_walkthrough ? 'Walkthrough' : 'Guided review');
-
-/** The record's 1.1: a thread that carries a guided review says so after its subject, by its icon (the owner, 2026-12-16: no words); the words are its name and tooltip. */
-function GuideMark({ row }: { row: InboxListRow }) {
-  if (!row.guide || row.section === 'sent') return null;
-  const word = guideWord(row);
-  return (
-    <RowTip content={word}>
-      <span className="ib-att" data-guide-mark="" role="img" aria-label={word}>
-        <Icon name="book" size={13} />
-      </span>
-    </RowTip>
-  );
-}
-
 /**
  * Below this list width the wide row of every project leaves its title cell
  * too little room when all its marks are present, so the list draws
@@ -352,6 +338,7 @@ function WideCells({ row, project, place, full, filtered, pinned, pill, noPrevie
   // Only a full-width list says a blocked row's state in words too (the owner, 2026-10-29); they open the card on
   // keyboard focus, so the marks do not.
   const words = full && rowHasBadge(row);
+  const logos = useRowLogos({ row, project, on: pictured && !filtered, tip: true });
   const waits = words && <WaitWords row={row} card={cardOf(row)} open={kbd} />;
   return (
     <>
@@ -366,7 +353,7 @@ function WideCells({ row, project, place, full, filtered, pinned, pill, noPrevie
         <RowState row={row} tip whole={full}>{!pictured && waits}</RowState>
         {pictured && <Preview row={row} off={noPreview} message after />}
       </span>
-      <RowMarkIcons row={row} tagName={tagName} pinned={pinned} onUnstar={onUnstar} noPulls={noPulls} status={statusMark} kbd={kbd && !words} starRoom />
+      <RowMarkIcons row={row} tagName={tagName} pinned={pinned} onUnstar={onUnstar} noPulls={noPulls} status={statusMark} kbd={kbd && !words} logos={logos} starRoom />
       <span className="ib-t">
         <RowTime row={row} sentWords={!noPreview && !pictured} relative={relative} />
       </span>
@@ -384,21 +371,6 @@ function RowState({ row, tip = false, whole = false, children }: { row: InboxLis
       <EndedMark row={row} />
       <CountWords row={row} tip={tip} whole={whole} />
       {children}
-    </span>
-  );
-}
-
-/** A row's marks, always in this order. */
-function RowMarkIcons({ row, tagName, pinned, onUnstar, noPulls, status, kbd = false, phone = false, starRoom = false }: { row: InboxListRow; tagName?: ReactNode; pinned: boolean; onUnstar?: () => void; noPulls: boolean; status: boolean; kbd?: boolean; phone?: boolean; starRoom?: boolean }) {
-  if (!tagName && !row.guide && !row.pulls && !pinned && !status && !shownMarks(row) && !rowStepsLeft(row)) return null;
-  return (
-    <span className="ib-marks">
-      {tagName}
-      <GuideMark row={row} />
-      <StepsMark row={row} kbd={kbd} />
-      <RowPullsMark threadId={row.thread_id} summary={noPulls ? undefined : row.pulls} />
-      <OpenCounts row={row} tip={!phone} status={status} card={phone ? undefined : cardOf(row)} open={kbd} />
-      {pinned ? <PinMark threadId={row.thread_id} press={!!onUnstar} /> : starRoom && <span className="ib-star-room" />}
     </span>
   );
 }
@@ -441,6 +413,9 @@ function NarrowCells({ row, project, place, filtered, pinned, pill, compact, noP
   // With the project's picture the message has a line of its own above that one.
   const said = !!(useListPreview(row) ?? (noPreview ? null : previewOf(row, pictured)));
   const twoLines = (pictured || !said) && !compact && !timeBelow;
+  const logos = useRowLogos({ row, project, on: pictured && !filtered, tip: true });
+  // A compact row with no message has one line.
+  const logosUp = !twoLines && !timeBelow && !said;
   return (
     <>
       <RowAvatar row={row} size={30} />
@@ -455,6 +430,7 @@ function NarrowCells({ row, project, place, filtered, pinned, pill, compact, noP
             <RowTitle row={row} sentWords={!noPreview && !pictured} className="ib-title" pill={pill} tip />
             {compact && lead}
             {!twoLines && tagName}
+            {logosUp && logos}
             {!timeBelow && time}
           </div>
           {/* Nothing shows on it with Agent icons and Project both off (`leadEmpty`): it stays for a screen reader (the
@@ -464,7 +440,7 @@ function NarrowCells({ row, project, place, filtered, pinned, pill, compact, noP
           {twoLines && said && <div className="ib-l3"><Preview row={row} off={noPreview} message={pictured} /></div>}
           {twoLines ? (
             <div className="ib-l2 ib-l2-lead ib-l2-end" data-room={roomOf(project, place, filtered)}>
-              <StateLine row={row} project={project} place={place} filtered={filtered} pictured={pictured} marks={<RowMarkIcons row={row} tagName={tagName} pinned={pinned} onUnstar={onUnstar} noPulls={noPulls} status={statusMark} kbd={kbd} />} />
+              <StateLine row={row} project={project} place={place} filtered={filtered} pictured={pictured} marks={<RowMarkIcons row={row} tagName={tagName} pinned={pinned} onUnstar={onUnstar} noPulls={noPulls} status={statusMark} kbd={kbd} logos={logos} />} />
             </div>
           ) : (
             !compact && (
@@ -499,6 +475,7 @@ function NarrowCells({ row, project, place, filtered, pinned, pill, compact, noP
           <Preview row={row} off={noPreview} />
           <GuideMark row={row} />
           {!timeBelow && end}
+          {!timeBelow && !logosUp && logos}
         </div>
       )}
       {/* Time position "Under the preview": the time on a line of its own at the left, the row's end at its right. */}
@@ -506,7 +483,7 @@ function NarrowCells({ row, project, place, filtered, pinned, pill, compact, noP
         <div className="ib-l4" data-time-below="">
           {time}
           {/* One box (display: contents) so the hover action can hide the row's end under it by class. */}
-          <span className="ib-l4-end">{end}</span>
+          <span className="ib-l4-end">{end}{logos}</span>
         </div>
       )}
     </>
@@ -532,6 +509,8 @@ function PhoneRow({ row, project, place, away, filtered, lit, menu, pinned, keys
   // With the time under the preview the pin goes with the row's end, on the time's line.
   // First line "Thread name" with Preview off: two lines, line 3's book, pin, badge and count at line 2's end.
   const twoLines = titleFirst && (pictured || noPreview) && !compact && !timeBelow;
+  const logos = useRowLogos({ row, project, on: pictured && !filtered, tip: false });
+  const logosUp = !twoLines && !timeBelow && !preview;
   const pinOnLine1 = !timeBelow && !twoLines && pinned && !preview && !guide && !rowHasBadge(row) && !row.snoozed && countWords(row, 0) === null && row.questions.open < 1 && !(statusMark && rowStatus(row));
   const time = (
     <span className="ib-t">
@@ -575,13 +554,14 @@ function PhoneRow({ row, project, place, away, filtered, lit, menu, pinned, keys
             {compact && <LeadLine row={row} project={wholeName(project, place)} filtered={filtered} tip={false} picture={pictured} />}
             {pinOnLine1 && <PinMark threadId={row.thread_id} press={!!onUnstar} />}
             {!twoLines && tagName}
+            {logosUp && logos}
             {!timeBelow && time}
           </span>
           {twoLines && preview && <span className="ib-m3"><PreviewLine row={row} text={preview} phone /></span>}
           {!compact && (
             <span className="ib-m1 ib-m1-lead" data-room={twoLines ? roomOf(project, place, filtered) : undefined} data-lead-empty={!twoLines && leadEmpty(filtered, noAgents) ? '' : undefined}>
               {twoLines ? (
-                <StateLine row={row} project={project} place={place} filtered={filtered} pictured={pictured} phone marks={<RowMarkIcons row={row} tagName={tagName} pinned={pinned} onUnstar={onUnstar} noPulls={noPulls} status={statusMark} phone />} />
+                <StateLine row={row} project={project} place={place} filtered={filtered} pictured={pictured} phone marks={<RowMarkIcons row={row} tagName={tagName} pinned={pinned} onUnstar={onUnstar} noPulls={noPulls} status={statusMark} phone logos={logos} />} />
               ) : (
                 <LeadLine row={row} project={wholeName(project, place)} filtered={filtered} tip={false} picture={pictured} />
               )}
@@ -611,6 +591,7 @@ function PhoneRow({ row, project, place, away, filtered, lit, menu, pinned, keys
             </span>
           )}
           {!timeBelow && end}
+          {!timeBelow && !logosUp && logos}
         </span>
       )}
       {/* Time position "Under the preview", as on a three-line row. */}
@@ -618,6 +599,7 @@ function PhoneRow({ row, project, place, away, filtered, lit, menu, pinned, keys
         <span className="ib-m4" data-time-below="">
           {time}
           {end}
+          {logos}
         </span>
       )}
       {pinned && <PinnedWords />}

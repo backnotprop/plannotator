@@ -109,7 +109,7 @@ export const ROWS_MAIN_CONTROLS: readonly RowsControl[] = [
     keys: ['hideAgents', 'agentProjectIcons'],
     desc: (look) => {
       const project = look.agentProjectIcons && !look.hideAgents;
-      if (look.projectPicture) return project ? "In the Agents list, threads and one project's list. A face picked for one agent stays." : "On rows, only in one project's list";
+      if (look.projectPicture && project) return "In the Agents list, threads and one project's list. A face picked for one agent stays.";
       return project ? 'Also the Agents list and threads. A face picked for one agent stays.' : undefined;
     },
     choices: [

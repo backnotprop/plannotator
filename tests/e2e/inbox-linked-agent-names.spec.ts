@@ -1,6 +1,7 @@
 /**
  * An agent's own name on another computer's thread, seen from this one: after the project in its row, first on its
  * message, a subagent's name before it. The last to write leads; an older Inbox does not say which session that was.
+ * Their tools' logos end the row.
  * PLANNOTATOR_LINKED_NAMES_SHOTS: also writes pictures, 1900 wide.
  */
 import { expect, test } from './inbox-test';
@@ -62,14 +63,25 @@ test("a linked computer's row and messages say their agents' own names, from an 
       await expect(row.locator('.ib-row-who')).toHaveText(`${LAST.label}, ${FIRST.label}`);
       const order = await row.evaluate((el) => ['.ib-p', '.ib-place-name', '.ib-row-who'].map((part) => el.querySelector(part)!.getBoundingClientRect().left));
       expect(order).toEqual([...order].sort((a, b) => a - b));
-      await row.locator('.ib-p').hover();
-      await expect(page.locator('[data-agent-tip-card] .ib-agtip-t')).toHaveText([LAST.label, FIRST.label]);
+      // One logo for each kind of agent, the last to write first, from the older Inbox's host alone too.
+      await expect(row.locator('.ib-row-logos > .ib-mk')).toHaveCount(2);
+      await expect(row.locator('.ib-row-logos > .ib-mk').first().locator('[data-mark="codex"]')).toHaveCount(1);
+      const ends = await page.locator('.ib-lbody .ib-row-logos').evaluateAll((all) => all.map((el) => el.lastElementChild!.getBoundingClientRect().right));
+      expect(ends.length).toBeGreaterThan(1);
+      expect(Math.max(...ends) - Math.min(...ends), 'the logos end at one x down the list').toBeLessThanOrEqual(0.5);
+      for (const part of ['.ib-p', '.ib-row-logos']) {
+        await row.locator(part).hover();
+        await expect(page.locator('[data-agent-tip-card] .ib-agtip-t')).toHaveText([LAST.label, FIRST.label]);
+        await page.mouse.move(5, 995);
+        await expect(page.locator('[data-agent-tip-card]')).toHaveCount(0);
+      }
       if (shots) {
         mkdirSync(shots, { recursive: true });
         await page.screenshot({ path: join(shots, `row${older ? '-older' : ''}.png`) });
       }
-      await page.mouse.move(5, 995);
       await row.click();
+      // Beside the thread: under the time.
+      expect(await row.evaluate((el) => Math.abs(el.querySelector('.ib-row-logos')!.getBoundingClientRect().right - el.querySelector('.ib-t')!.getBoundingClientRect().right))).toBeLessThanOrEqual(0.5);
       const heads = page.locator('section.ib-pane [data-message-article] .ib-fl-nm');
       await expect(heads).toHaveCount(3);
       const said = await heads.evaluateAll((all) => all.map((el) => [el.querySelector('.ib-fl-agent')?.textContent, el.querySelector('[data-author-label]')?.textContent]));

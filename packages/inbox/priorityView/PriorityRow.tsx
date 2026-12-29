@@ -7,6 +7,7 @@ import { createContext, useContext, useId, useState, type MouseEvent as ReactMou
 import { IconCheckbox, IconCheckCircle, IconChevronSm, IconComment, IconPeople } from '@pierre/icons';
 import type { InboxListGroupId, InboxListRow } from '@plannotator/core/inbox-types';
 import { LeadLine } from '../components/LeadLine';
+import { useRowLogos } from '../components/rowLogos';
 import { PickBox, PickMark } from '../components/PickBar';
 import { rowHasBadge } from '../components/RowBadge';
 import { useRowDragA11y } from '../components/RowMenu';
@@ -170,6 +171,7 @@ export function PriorityRow({ row, info, phone, picking, picked, ...props }: Pri
   );
   // One open thing: the words at the end say it, and its mark beside them would say it twice.
   const told = end && row.questions.open < 2;
+  const logos = useRowLogos({ row, project: props.project, on: !props.filtered, tip: !phone });
   const button = (
     <button
       type="button"
@@ -214,9 +216,10 @@ export function PriorityRow({ row, info, phone, picking, picked, ...props }: Pri
         )}
         <span className="ib-l2-gap" />
         {end && (card && told ? <RowTip content={card} open={kbd}>{end}</RowTip> : end)}
-        {!told && (
+        {(!told || logos) && (
           <span className="ib-marks">
-            <OpenCounts row={row} tip={!phone} card={card} open={kbd} />
+            {!told && <OpenCounts row={row} tip={!phone} card={card} open={kbd} />}
+            {logos}
           </span>
         )}
       </div>

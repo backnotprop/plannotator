@@ -957,7 +957,7 @@ test('desktop, rows whose count has words (a draft, Undelivered) or open action 
           const pill = l.querySelector<HTMLElement>(':scope > [data-action-count]')!;
           const lr = l.parentElement!.getBoundingClientRect();
           return {
-            order: kids.slice(kids.indexOf(pill)).map((c) => (c === pill ? `action ${pill.dataset.actionCount}` : c.classList.contains('ib-qn') ? `?${(c as HTMLElement).dataset.openCount}` : c.className)),
+            order: kids.slice(kids.indexOf(pill)).filter((c) => !c.matches('.ib-row-logos')).map((c) => (c === pill ? `action ${pill.dataset.actionCount}` : c.classList.contains('ib-qn') ? `?${(c as HTMLElement).dataset.openCount}` : c.className)),
             inside: kids.every((c) => c.getBoundingClientRect().right <= lr.right + 0.5),
           };
         });
