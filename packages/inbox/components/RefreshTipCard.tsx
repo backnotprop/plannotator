@@ -37,7 +37,7 @@ function RefreshTipCard(props: { sidebar: boolean; phone: boolean; gone: boolean
   const textId = useId();
   const latest = useRef(props);
   latest.current = props;
-  const [name] = useState(() => refreshTipAnchor(props.sidebar)?.name ?? 'Inbox');
+  const [name, setName] = useState(() => refreshTipAnchor(props.sidebar)?.name ?? 'Inbox');
   const words = (props.phone ? REFRESH_TIP_WORDS.tap : REFRESH_TIP_WORDS.click)(name);
   const [before, after] = words.split(name);
   const line = (
@@ -72,6 +72,7 @@ function RefreshTipCard(props: { sidebar: boolean; phone: boolean; gone: boolean
       if (!card || !anchor) return setLeaving(true);
       const box = anchor.el.getBoundingClientRect();
       let next: Place | null = null;
+      let at = anchor;
       if (anchor.side === 'right') {
         const sidebar = anchor.el.closest('aside.ib-side')?.getBoundingClientRect();
         const beside = sidebar && sidebarTipPlace({ viewportWidth: window.innerWidth, viewportHeight: window.innerHeight, sidebar, row: box, cardHeight: card.offsetHeight });
@@ -83,8 +84,10 @@ function RefreshTipCard(props: { sidebar: boolean; phone: boolean; gone: boolean
         }
       }
       if (!next) {
-        const title = anchor.side === 'below' ? anchor.el : refreshTipAnchor(false)?.el;
-        if (!title) return setLeaving(true);
+        const below = anchor.side === 'below' ? anchor : refreshTipAnchor(false);
+        if (!below) return setLeaving(true);
+        at = below;
+        const title = below.el;
         const name = (title.querySelector('.ib-lhead-tt') ?? title).getBoundingClientRect();
         const width = card.offsetWidth;
         const edge = latest.current.phone ? PHONE_EDGE : EDGE;
@@ -92,6 +95,7 @@ function RefreshTipCard(props: { sidebar: boolean; phone: boolean; gone: boolean
         const aim = Math.max(ARROW_INSET, Math.min(name.left + name.width / 2 - left, width - ARROW_INSET));
         next = { side: 'below', top: Math.round(title.getBoundingClientRect().bottom + GAP), left, arrow: Math.round(aim - 5) };
       }
+      setName(at.name);
       setPlace((current) => (current && current.side === next.side && current.top === next.top && current.left === next.left && current.arrow === next.arrow ? current : next));
     };
     measure();

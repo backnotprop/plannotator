@@ -15,7 +15,7 @@ import { firstWindow } from '../panes/firstWindow';
 import { completeFold, useFirstHistory } from '../thread/firstHistory';
 import { ChatHistory } from '../thread/ChatHistory';
 import { openOrder, useOpenAll } from '../thread/openAll';
-import { capturePlace, holdPlace, landingBlock, landOn, openerOf, opensFile, parsePlaceLayout, placeHeld, placeInView, placeLayoutKey, placeSelector, placeShown, restorePlace, type ThreadPlace } from '../threadPlace';
+import { capturePlace, holdPlace, landingBlock, landOn, openerOf, opensFile, parsePlaceLayout, PLACE_HOLD_MS, placeInView, placeLayoutKey, placeSelector, placeShown, restorePlace, type ThreadPlace } from '../threadPlace';
 import { AnnotationType, type Annotation } from '@plannotator/ui/types';
 import type { InboxNoteBlock } from '@plannotator/core/inbox-context-notes';
 import { noteReviews } from '../contextNotes/model';
@@ -1704,9 +1704,9 @@ export function ThreadPane({ coordinatorChat = false, showSubagents, fileHost, f
   /**
    * `saved`: the place to put back. `placedTop`: the scrollTop it was put back at; a scroll elsewhere (the person,
    * `n`, a jump to a card) means the place on screen is the one to read next time, else `saved` is kept as it was (beside
-   * a file, or while a closed one's place is still held, the width is not the thread's own: reading there loses the place).
+   * a file, or while the thread still settles after one closed, the width is not the thread's own: reading there loses the place).
    */
-  const place = useRef<{ committed: string; read: string | null; saved: ThreadPlace | null; placedTop: number | null }>({ committed: placeKey, read: null, saved: null, placedTop: null });
+  const place = useRef<{ committed: string; read: string | null; saved: ThreadPlace | null; placedTop: number | null; placedAt: number }>({ committed: placeKey, read: null, saved: null, placedTop: null, placedAt: -Infinity });
   // Read in render, not in an effect: by the time any effect runs React has committed the new layout (the
   // thread already narrowed, hidden or uncovered), so the old place can no longer be measured.
   if (place.current.committed !== placeKey && place.current.read !== placeKey) {
@@ -1717,7 +1717,7 @@ export function ThreadPane({ coordinatorChat = false, showSubagents, fileHost, f
     // The opener counts only when it opens the file that is opening now (not a button pressed a moment ago).
     const recent = lastOpener.current && performance.now() - lastOpener.current.at < 2000 ? lastOpener.current : null;
     const opener = sameThread && was.file === 'none' && file && recent && opensFile(recent.el, file.id) ? recent : null;
-    const untouched = (was.file !== 'none' || (!opener && body !== null && placeHeld(body))) && place.current.saved !== null && place.current.placedTop !== null && body !== null && Math.abs(body.scrollTop - place.current.placedTop) <= 1;
+    const untouched = (was.file !== 'none' || (!opener && performance.now() - place.current.placedAt < PLACE_HOLD_MS)) && place.current.saved !== null && place.current.placedTop !== null && body !== null && Math.abs(body.scrollTop - place.current.placedTop) <= 1;
     stopHold();
     if (!sameThread) place.current.saved = null;
     else if (placeShown(was) && body && !untouched) {
@@ -1742,7 +1742,7 @@ export function ThreadPane({ coordinatorChat = false, showSubagents, fileHost, f
     if (!body || !placeShown(now)) return;
     const saved = place.current.saved;
     const placed = () => {
-      place.current.placedTop = body.scrollTop;
+      Object.assign(place.current, { placedTop: body.scrollTop, placedAt: performance.now() });
     };
     // A file opening beside the thread moves the thread only when what was opened would leave the view: the
     // narrower column keeps what the person sees above it (the message's head row) where it can.

@@ -82,9 +82,13 @@ test('a thread held at its foot keeps its place through a moment of shorter cont
   const opener = fakeEl(body, () => openerY);
   body.scrollTop = 1420;
   const place = { el: opener, selector: null, offset: 515, scrollTop: 1420 } as unknown as ThreadPlace;
-  const stop = holdPlace(body as unknown as HTMLElement, place, undefined, 10_000, body as unknown as HTMLElement);
+  let placedTop = body.scrollTop;
+  const stop = holdPlace(body as unknown as HTMLElement, place, () => (placedTop = body.scrollTop), 10_000, body as unknown as HTMLElement);
   // The content shrinks under the view: the browser moves it up to the new end, the opener lower in the view.
   openerY = 1880;
+  body.resize(1990);
+  // Heard at once, before the resize observers: a file opened now must not take that for the person's scroll.
+  expect(placedTop).toBe(1310);
   relayout(body, 1990);
   expect(body.scrollTop).toBe(1310);
   // Then grows again: the hold puts the opener back where it was.
