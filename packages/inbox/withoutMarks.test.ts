@@ -71,3 +71,11 @@ test('an older linked computer’s mark that an event’s frame carries draws no
     expect(listReadOrder(list)).toBeGreaterThan(listReadOrder(first));
   }
 });
+
+test('a checklist step waiting on the person waits on them as a question does: Priority draws it, unless it is snoozed', () => {
+  const step = row('step', 4, 'quiet', { steps_waiting: true });
+  const drawn = (r: InboxListRow) => prioritySections(model([r]).sections, new Map(), new Map()).flatMap((s) => s.threads).map((r) => r.thread_id);
+  expect(drawn(step)).toEqual(['step']);
+  expect(drawn({ ...step, snoozed: { until: T(50), at: T(1) } })).toEqual([]);
+  expect(drawn(row('quiet', 4, 'quiet'))).toEqual([]);
+});

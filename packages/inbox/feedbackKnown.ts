@@ -107,7 +107,7 @@ export const KNOWN_ANSWERS: readonly KnownAnswer[] = [
     link: { label: 'Inbox docs', href: `${DOCS}#what-you-see` },
     faq: {
       question: 'How do I mark a thread done?',
-      answer: 'Point at it in the list and press the check mark, or choose Done in its ⋯ menu. It moves to Done and comes back when the agent asks something or you write in it. Not done brings it back now.',
+      answer: 'Point at it in the list and press the check mark, or choose Done in its ⋯ menu. It moves to Done and comes back with the next message there, the agent’s or yours. Not done brings it back now.',
     },
     feature: 'Done',
     match: {

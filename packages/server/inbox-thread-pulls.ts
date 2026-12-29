@@ -25,7 +25,7 @@
  *   no CLI; a Forgejo or Gitea through the review app's token for that host
  *   (`fetchFjPRCard`), and only a host with one (#4700).
  * - Only PRs still in play (open, a draft, or not read yet) are read: merged
- *   and closed are final. Only on view: when the window lists threads (the
+ *   and closed are final (one stored without its end is read once more, `ends`). Only on view: when the window lists threads (the
  *   threads not archived), when it reads one thread's PRs, and when an agent
  *   reads the thread (read_thread, `thread_pulls`: inbox-mcp-pulls.ts).
  * - Cache per PR: an answer is fresh for 5 min, a failure for 1 min, and the
@@ -99,6 +99,8 @@ export interface ThreadPullRead {
   head: string | null;
   checks: InboxThreadPullChecks | null;
   review: InboxThreadPullReview | null;
+  /** Merged or closed: when, as the forge says. */
+  ended_at?: string | null;
 }
 
 /** The batch query for one repository's coupled PRs: what the mark, the stacks and the popover need, nothing else. */
@@ -106,7 +108,7 @@ export function githubThreadPullsQuery(numbers: readonly number[]): string {
   const items = numbers
     .map((n) => {
       if (!Number.isSafeInteger(n) || n < 1) throw new Error("thread pulls: a PR number is a whole number");
-      return `n${n}: pullRequest(number: ${n}) { state isDraft title baseRefName headRefName reviewDecision commits(last: 1) { nodes { commit { statusCheckRollup { state } } } } }`;
+      return `n${n}: pullRequest(number: ${n}) { state isDraft title baseRefName headRefName reviewDecision mergedAt closedAt commits(last: 1) { nodes { commit { statusCheckRollup { state } } } } }`;
     })
     .join("\n    ");
   return `query ThreadPulls($owner: String!, $repo: String!) {\n  repository(owner: $owner, name: $repo) {\n    ${items}\n  }\n}`;
@@ -137,7 +139,7 @@ export function githubThreadPullRead(node: unknown): ThreadPullRead | null {
     rollup === "SUCCESS" ? "passing" : rollup === "FAILURE" || rollup === "ERROR" ? "failing" : rollup === "PENDING" || rollup === "EXPECTED" ? "running" : null;
   const review: InboxThreadPullReview | null =
     n.reviewDecision === "APPROVED" ? "approved" : n.reviewDecision === "CHANGES_REQUESTED" ? "changes_requested" : n.reviewDecision === "REVIEW_REQUIRED" ? "review_required" : null;
-  return { state, title: str(n.title), base: str(n.baseRefName), head: str(n.headRefName), checks, review };
+  return { state, title: str(n.title), base: str(n.baseRefName), head: str(n.headRefName), checks, review, ended_at: str(n.mergedAt) ?? str(n.closedAt) };
 }
 
 /** The hover card's data as a read (GitLab, Bitbucket). */
@@ -153,6 +155,7 @@ export function cardDataThreadPullRead(data: ForgeRefCardData): ThreadPullRead |
     head: data.pull?.head || null,
     checks: checks === "success" ? "passing" : checks === "failure" ? "failing" : checks === "pending" ? "running" : null,
     review: data.pull?.review ?? null,
+    ended_at: data.closedAt || null,
   };
 }
 
@@ -183,9 +186,10 @@ export interface ThreadPullStates {
    * write each change on every thread that holds that PR. `refresh`: a read
    * older than 30 s counts as stale (a thread opened, the window's focus);
    * `retry`: the person's Try again, so a held failure is read again too.
-   * Never throws.
+   * `ends`: the threads whose merged and closed PRs say when they ended (the Done list's unread rows): one stored
+   * without that, by an older Inbox, is read once more. Never throws.
    */
-  refresh(pulls: readonly InboxThreadPull[], options?: { refresh?: boolean; retry?: boolean }): Promise<void>;
+  refresh(pulls: readonly InboxThreadPull[], options?: { refresh?: boolean; retry?: boolean; ends?: ReadonlySet<string> }): Promise<void>;
 }
 
 /**
@@ -431,7 +435,7 @@ export function createThreadPullStates(options: {
     land(
       pull.pull,
       named?.state
-        ? { state: named.state, title: named.title ?? null, base: named.base ?? null, head: named.head ?? null, checks: named.checks ?? null, review: named.review ?? null }
+        ? { state: named.state, title: named.title ?? null, base: named.base ?? null, head: named.head ?? null, checks: named.checks ?? null, review: named.review ?? null, ended_at: named.ended_at }
         : null,
       undefined,
       { quiet: true },
@@ -474,7 +478,7 @@ export function createThreadPullStates(options: {
     diag(key) {
       return cache.get(key)?.failure?.diag;
     },
-    async refresh(pulls, { refresh = false, retry = false } = {}) {
+    async refresh(pulls, { refresh = false, retry = false, ends } = {}) {
       const githubBatches = new Map<string, { host: string; owner: string; repo: string; items: { key: string; number: number; url: string; projectHost: string | null }[] }>();
       const jobs: Promise<void>[] = [];
       const seen = new Set<string>();
@@ -485,8 +489,9 @@ export function createThreadPullStates(options: {
         // Merged is final: never read again. Closed can be reopened: one closed in the last week is read again, at most
         // every CLOSED_REREAD_MS, so a reopened PR comes back (Grid's Dropped, the row's mark). A closed taken from
         // another thread and not read since is read as an unknown one would be.
-        if (pull.state === "merged") continue;
-        if (pull.state === "closed" && !unread.has(pull.pull) && !closedDue(pull, cache.get(pull.pull))) continue;
+        const endWanted = pull.ended_at === undefined && ends?.has(pull.thread_id) === true;
+        if (pull.state === "merged" && !endWanted) continue;
+        if (pull.state === "closed" && !endWanted && !unread.has(pull.pull) && !closedDue(pull, cache.get(pull.pull))) continue;
         // A github.com row an older Inbox stored for the project's own path while the project is on another forge
         // (#4700): never asked of github.com, which would get the private path on every read. It keeps its place and
         // its last state ("unknown"); another project that holds the same PR still reads it.

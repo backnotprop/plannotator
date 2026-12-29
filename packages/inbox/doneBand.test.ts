@@ -71,7 +71,7 @@ describe("Simple list's run", () => {
 });
 
 describe('the Done list and every other', () => {
-  const unread = (id: string, extra: Partial<InboxListRow> = {}) => row(id, 'new', { unread: true, unseen: 1, last_agent_at: at(5), ...extra });
+  const unread = (id: string, extra: Partial<InboxListRow> = {}) => row(id, 'new', { unread: true, unseen: 1, last_agent_at: at(20), ...extra });
   test('its rows are in it alone, each still in its own section there, read by when they ended', () => {
     const groups = listGroups(model([unread('u', { last_agent_at: at(-20), done: merged(1, at(-9)) }), row('q', 'quiet', { done: merged(2) }), unread('n')]));
     expect(doneRowsOf(groups).map((r) => r.thread_id)).toEqual(['q', 'u']);

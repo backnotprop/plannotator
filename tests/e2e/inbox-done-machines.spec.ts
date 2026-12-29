@@ -130,9 +130,12 @@ async function onScreen(page: Page, viewer: Machine, id: string): Promise<void> 
   await expect(row(page, id).first()).toBeVisible();
 }
 
+/** Pointed at again when the list moved the row from under the pointer. */
 async function hoverAct(page: Page, id: string, action: 'done' | 'not-done'): Promise<void> {
-  await row(page, id).first().hover();
-  await page.locator(`.ib-rw[data-row="${id}"] [data-row-${action}]`).click();
+  await expect(async () => {
+    await row(page, id).first().hover();
+    await page.locator(`.ib-rw[data-row="${id}"] [data-row-${action}]`).click({ timeout: 1_000 });
+  }).toPass({ timeout: 10_000 });
 }
 /** In the Done list and out of All, or the other way round; back on All after. */
 async function inDone(page: Page, id: string, is: boolean): Promise<void> {

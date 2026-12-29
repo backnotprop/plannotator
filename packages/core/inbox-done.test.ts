@@ -4,17 +4,26 @@
  * the person (a question, a step, their words unanswered or the answer unread), its agent runs, or it is put away.
  */
 import { describe, expect, test } from "bun:test";
-import { inboxDoneAnswerUnread, inboxDoneLogOf, inboxDoneOf, inboxDoneOrder, inboxRowInDone, inboxRowMovedToDone, inboxRowOutOfDone, type InboxDonePull, type InboxRowDone } from "./inbox-done";
+import { INBOX_DONE_WRAP_UP_MS, inboxDoneAnswerUnread, inboxDoneLogOf, inboxDoneOf, inboxDoneOrder, inboxRowInDone, inboxRowMovedToDone, inboxRowOutOfDone, type InboxDonePull, type InboxRowDone } from "./inbox-done";
 import type { InboxListRow, InboxMessage } from "./inbox-types";
 
 const T = "2026-12-09T10:00:00.000Z";
 const at = (minutes: number) => new Date(Date.parse(T) + minutes * 60_000).toISOString();
 const pull = (n: number, state: InboxDonePull["state"], readAt: string | null = T): InboxDonePull => ({ pull: `github.com/acme/harbor#${n}`, state, added_at: at(-600), read_at: readAt });
+const WRAP = INBOX_DONE_WRAP_UP_MS / 60_000;
 
 describe("inboxDoneOf: how and when the work ended", () => {
   test("every PR merged or closed ends it, at the last one's end", () => {
     const done = inboxDoneOf([pull(401, "merged", at(-5)), pull(403, "merged", T), pull(405, "closed", at(-30))], null);
     expect(done).toEqual({ at: T, how: { kind: "pulls", merged: ["github.com/acme/harbor#401", "github.com/acme/harbor#403"], closed: ["github.com/acme/harbor#405"] } });
+  });
+
+  test("a PR ended when it was merged, not when the Inbox read it hours later; the read counts only while its end is not known", () => {
+    const late = { ...pull(1, "merged", at(420)), ended_at: T };
+    expect(inboxDoneOf([late], null)?.at).toBe(T);
+    expect(inboxDoneOf([{ ...late, ended_at: null }], null)?.at).toBe(at(420));
+    const done = inboxDoneOf([late], null)!;
+    expect(inboxRowInDone(row({ done, section: "new", unread: true, unseen: 1, last_agent_at: at(240) }))).toBe(false);
   });
 
   test("one PR still open, a draft or not read yet: not done", () => {
@@ -77,10 +86,11 @@ describe("inboxRowInDone", () => {
     expect(inboxRowInDone(row({ sent: null, last_agent_at: at(2) }))).toBe(true);
   });
 
-  test("what an agent wrote after the end brings it back until it is read; an unread message from before the end does not", () => {
+  test("an agent's closing words belong to the end; what it writes later brings it back until it is read", () => {
     const wrote = { section: "new" as const, unread: true, unseen: 1 };
-    expect(inboxRowInDone(row({ ...wrote, last_agent_at: at(5) }))).toBe(false);
-    expect(inboxRowInDone(row({ last_agent_at: at(5) }))).toBe(true);
+    expect(inboxRowInDone(row({ ...wrote, last_agent_at: at(WRAP) }))).toBe(true);
+    expect(inboxRowInDone(row({ ...wrote, last_agent_at: at(WRAP + 1) }))).toBe(false);
+    expect(inboxRowInDone(row({ last_agent_at: at(WRAP + 1) }))).toBe(true);
     expect(inboxRowInDone(row({ ...wrote, last_agent_at: at(-5) }))).toBe(true);
     expect(inboxRowInDone(row({ done: undefined }))).toBe(false);
   });
@@ -162,6 +172,14 @@ describe("the person's own Done", () => {
     expect(inboxRowInDone(row({ ...marked, questions: { open: 1, picked: 0, stopped: false, holds_up: [], prompt: "Which?" } }))).toBe(false);
     expect(inboxRowInDone(row({ ...marked, plan_waiting: true }))).toBe(false);
     expect(inboxRowInDone(row({ ...marked, steps_waiting: true }))).toBe(false);
+  });
+
+  test("a reply that did not reach the agent brings it back out of Done; one still on its way does not", () => {
+    const reply = (state: "undelivered" | "queued" | "sending", kind: "reply" | "ack" = "reply") =>
+      ({ kind, state, reason: "no_turn", send_now: false, message_id: "msg_9", at: null, host: "claude-code", name: null }) as InboxListRow["delivery"];
+    expect(inboxRowInDone(row({ ...marked, delivery: reply("undelivered") }))).toBe(false);
+    for (const state of ["queued", "sending"] as const) expect(inboxRowInDone(row({ ...marked, delivery: reply(state) }))).toBe(true);
+    expect(inboxRowInDone(row({ ...marked, delivery: reply("undelivered", "ack") }))).toBe(true);
   });
 
   test("the row drawn at the press is in Done, off Priority, with nothing open", () => {

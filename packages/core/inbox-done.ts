@@ -3,7 +3,7 @@
  * closed, and no step of its checklist is left; or the person moved it there (`InboxDoneMark`). A finished checklist
  * alone never ends a thread: agents tick theirs as a turn ends, while the person still has something to say. A dropped
  * step holds nothing back. Never by age. Either way it comes back with the next message: the person's, or an agent's
- * while they have not read it. The server
+ * while they have not read it (its closing words, `INBOX_DONE_WRAP_UP_MS`, are part of the work). The server
  * works out how it ended and when (`inboxDoneOf`, the row's `done`); the window draws the thread in the Done list, and
  * in no other, while nothing there needs the person (`inboxRowInDone`). Pure: no runtime APIs.
  */
@@ -15,9 +15,12 @@ import type { InboxThreadPullState } from "./inbox-thread-pulls";
 /** The Done list. Not a section a row is placed in: the window draws it from the row. */
 export const INBOX_DONE_BAND = { id: "done", label: "Done" } as const;
 
+/** What an agent writes up to this long after the work ended is its closing words, not news. */
+export const INBOX_DONE_WRAP_UP_MS = 15 * 60_000;
+
 /** How a thread ended, on its list row (`InboxListRow.done`). */
 export interface InboxRowDone {
-  /** When it ended: the last PR's merge or close as the Inbox saw it, or the checklist's last step. ISO. */
+  /** When it ended: the last PR's merge or close, or the checklist's last step. ISO. */
   at: string;
   /** Its merged and closed PRs (keys, in the order they were put on; none of either: only the person's Done), or its checklist's steps. */
   how: { kind: "pulls"; merged: string[]; closed: string[] } | { kind: "steps"; done: number; total: number };
@@ -48,6 +51,7 @@ export interface InboxDonePull {
   state: InboxThreadPullState;
   added_at: string;
   read_at: string | null;
+  ended_at?: string | null;
 }
 
 /** A checklist step as the rule reads it. */
@@ -58,10 +62,13 @@ export interface InboxDoneStep {
 
 const later = (a: string, b: string) => (a > b ? a : b);
 
+/** The forge's own time; while that is not known, when the Inbox first read it ended, which can be hours later. */
+const pullEnd = (pull: InboxDonePull): string => pull.ended_at ?? pull.read_at ?? pull.added_at;
+
 /** How the thread's PRs ended, or null while one is open, a draft or not read yet (or it has none). */
 function pullsEnd(pulls: readonly InboxDonePull[]): Pick<InboxRowDone, "at" | "how"> | null {
   if (pulls.length === 0 || !pulls.every((pull) => pull.state === "merged" || pull.state === "closed")) return null;
-  const at = pulls.reduce((max, pull) => later(max, pull.read_at ?? pull.added_at), "");
+  const at = pulls.reduce((max, pull) => later(max, pullEnd(pull)), "");
   return { at, how: { kind: "pulls", merged: pulls.filter((p) => p.state === "merged").map((p) => p.pull), closed: pulls.filter((p) => p.state === "closed").map((p) => p.pull) } };
 }
 
@@ -111,8 +118,11 @@ function answerUnread(row: InDoneRow): boolean {
   return row.unread && (row.done!.answer_unread === true || (row.done!.back === true && row.done!.back_at === undefined));
 }
 
-/** An agent wrote after the end, and the person has not read it. */
-const newsSince = (row: InDoneRow): boolean => row.unread && (row.last_agent_at ?? "") > row.done!.at;
+/** An agent wrote after the end and its closing words, and the person has not read it. */
+const newsSince = (row: InDoneRow): boolean => row.unread && !!row.last_agent_at && Date.parse(row.last_agent_at) > Date.parse(row.done!.at) + INBOX_DONE_WRAP_UP_MS;
+
+/** The person's reply or message did not reach the agent: out of sight, their words would be lost. */
+export const inboxReplyFailed = (row: Pick<InboxListRow, "delivery">): boolean => row.delivery != null && row.delivery.kind !== "ack" && row.delivery.state === "undelivered";
 
 /** Something here asks the person: an open question, action item or plan, or a checklist step waiting on them. */
 function asksPerson(row: InDoneRow): boolean {
@@ -123,10 +133,11 @@ function asksPerson(row: InDoneRow): boolean {
  * The row is in the Done list, read or unread: it ended and nothing there asks the person, and it is not snoozed or
  * archived. Work that ended by itself is not there either while its agent runs, while a message since is not read,
  * with words, picks or comments of the person's not sent, or with their last word not answered or its answer not
- * read. The person's own Done answers all of that, until the next message or words they typed since.
+ * read. The person's own Done answers all of that, until the next message, words they typed since, or a reply of theirs
+ * that did not reach the agent.
  */
 export function inboxRowInDone(row: InDoneRow): boolean {
-  if (!row.done || row.snoozed || row.resolved_at != null || row.back_from_archive === true || asksPerson(row)) return false;
+  if (!row.done || row.snoozed || row.resolved_at != null || row.back_from_archive === true || asksPerson(row) || inboxReplyFailed(row)) return false;
   if (row.done.marked_at !== undefined) return (row.unsent?.reply_at ?? "") <= row.done.marked_at;
   // An Inbox before 0.29.61 ends a thread by its checklist alone.
   if (row.done.how.kind === "steps" && !row.pulls) return false;

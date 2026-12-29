@@ -618,7 +618,7 @@ export function PriorityViewEmpty() {
 export function DoneViewEmpty() {
   return (
     <div className="ib-empty-list" data-done-view-empty="">
-      Threads come here once their pull requests are merged or closed.
+      Nothing in Done. Threads come here when you move them, or once their pull requests are merged or closed.
     </div>
   );
 }

@@ -263,11 +263,11 @@ export function bulkWrites(host: BulkHost) {
     const seenAt = new Map(rows.map((row) => [row.thread_id, (shownRowOf(shownRef.current, row.thread_id) ?? row).last_at]));
     const presses = new Map(rows.map((row) => [row.thread_id, newUuid()]));
     const at = new Date().toISOString();
-    const takes = rows.filter((row) => doneRefusal(row.thread_id) === null);
+    const takes = rows.filter((row) => doneRefusal(row.thread_id, done ? row : undefined) === null);
     const drawings = new Map(takes.map((row) => [row.thread_id, rowWrites.draw(row.thread_id, { patch: donePatch(row, done, at) })] as const));
     const before = doneShown.move(takes, done, at);
     const outcomes = await eachRow(rows, async (row) => {
-      const refusal = doneRefusal(row.thread_id);
+      const refusal = doneRefusal(row.thread_id, done ? row : undefined);
       if (refusal) throw new Error(refusal);
       try {
         return await postDone(row.thread_id, { done, press: presses.get(row.thread_id)!, ...(done ? { seen_at: seenAt.get(row.thread_id)! } : {}) });

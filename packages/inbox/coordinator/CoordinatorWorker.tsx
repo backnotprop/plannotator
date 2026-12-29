@@ -10,6 +10,7 @@ import { inboxApi } from '../api';
 import { latestAgentSeq } from '../seenOnSight';
 import { DiagramThreadScope } from '../ask/DiagramThreadScope';
 import { ThreadPane } from '../components/Thread';
+import { rowInDone } from '../doneMenu';
 import { inboxKeys } from '../data/keys';
 import { currentThread, putSentAnswer, putThread, readThread, threadReadsOut, useCurrentThread } from '../data/queries/thread';
 import { onThreadStale, readWithRetries } from '../decisions/readRetry';
@@ -240,7 +241,7 @@ export function CoordinatorWorker({ host, line, phone, target, active, visible, 
           seenThrough={through} onSeen={(seq) => { if (visible && seq > (through ?? 0)) poster.post(id, seq); }}
           onMarkRead={(read) => void host.markRead(id, read)} onMarkUnread={() => void host.markUnread(id)}
           onAck={(message, on, agent, reaction, was) => void host.acknowledge(id, message, on, agent, reaction, was)}
-          onAction={host.markAction} onDone={(next) => void host.moveDone(id, next)} onArchive={(next) => void host.archive(id, thread.messages[0]!.id, next)}
+          onAction={host.markAction} inDone={rowInDone(line.row)} onDone={(next) => void host.moveDone(id, next)} onArchive={(next) => void host.archive(id, thread.messages[0]!.id, next)}
           outbox={threadOutbox(host.outbox, thread)} outboxAll={host.outbox} onDismissOutbox={host.dismissOutbox}
           draftSignal={host.draftSignals.of(id)} filesSignal={host.filesSignals.of(id)}
           landing={landing} onLanded={() => setLanded(target)}

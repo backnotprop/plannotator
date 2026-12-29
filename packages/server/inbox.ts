@@ -3227,7 +3227,8 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
     if (pullsByThread.size > 0) {
       // A thread left out for its hidden PRs is read too: a merge or close seen there brings it back.
       const onView = allOwn.filter((row) => row.pulls && !inboxRowArchived(row)).flatMap((row) => pullsByThread.get(row.thread_id) ?? []);
-      if (onView.length > 0) void threadPullStates.refresh(onView);
+      const ends = new Set(allOwn.flatMap((row) => (row.done && row.unread ? [row.thread_id] : [])));
+      if (onView.length > 0) void threadPullStates.refresh(onView, { ends });
     }
     return { allOwn, hiddenPulls, hasTaggedThreads: (allTags?.size ?? 0) > 0 };
   };
@@ -14374,6 +14375,7 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
     shipWatch.close();
     shipIt.close();
     doneRemind.close();
+    store.flushDoneMarks();
     unsubscribeCoordinatorWatch();
     unsubscribeCoordinatorSwitch();
     unsubscribePlanLimits();

@@ -7,7 +7,7 @@ A row is the window's phone row: the agent's picture, the thread's name (bold wh
 What the person can do:
 
 - **Tap** a row: the thread.
-- **Swipe right**: Mark read (a full swipe does it); on a read row, Mark unread. **Swipe left**: Archive. These are the window's directions.
+- **Swipe right**: Mark read (a full swipe does it); on a read row, Mark unread. **Swipe left**: Done, or Not done on a row in Done. These are the window's directions.
 - **Press and hold**: the row menu, the window's items in the window's order, in the system's own menu: Select, Star thread, Add to Priority (Remove from Priority on a row in it), Copy link, Copy thread ID, Snooze, Mark read or Mark unread, Move back, Archive. Copy thread and Hide pull request are not offered yet.
 - **Pull down**: read again.
 - **Filter**: the window's list filter: projects, when the thread last changed, agents, pull request states, Not seen, tags and routines.

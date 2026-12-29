@@ -6,7 +6,7 @@
  * Undo; one too old to know Done is said so, and nothing changes.
  */
 import type { Dispatch, SetStateAction } from 'react';
-import { inboxRowMovedToDone, inboxRowOutOfDone, type InboxListRow, type InboxListSection } from '@plannotator/core/inbox-types';
+import { inboxReplyFailed, inboxRowMovedToDone, inboxRowOutOfDone, type InboxListRow, type InboxListSection } from '@plannotator/core/inbox-types';
 import { newUuid } from '@plannotator/ui/utils/uuid';
 import { InboxApiError, type ListModel } from './api';
 import type { ArchiveLeave } from './archiveLeave';
@@ -38,8 +38,13 @@ export interface DoneHost {
   say: (text: string) => void;
 }
 
-/** Why a linked computer cannot take it: an older Plannotator there. Null when it can, or was not read yet (its write is held). */
-export function doneRefusal(threadId: string): string | null {
+/**
+ * Why it cannot go: an older Plannotator on its linked computer (null while that was not read yet: its write is held); or,
+ * for Done (`row`), what Done sets nothing aside for: its agent stopped at a prompt of its own, or a reply that failed.
+ */
+export function doneRefusal(threadId: string, row?: InboxListRow): string | null {
+  if (row?.section === 'stopped' && !row.questions.stopped) return 'Its agent waits at a prompt, so the thread stays.';
+  if (row && inboxReplyFailed(row)) return `Your ${row.delivery!.kind} did not reach the agent, so the thread stays.`;
   const machine = machineOf(threadId);
   const facts = machine ? linkedMachineFacts(machine) : null;
   return facts?.listed && !hasMachineMark(machine, 'done-marks') ? `Update Plannotator on ${facts.name} to move its threads to Done.` : null;
@@ -95,9 +100,9 @@ export function doneWrites(host: DoneHost): { moveDone: MoveDone } {
   const { rowOf, shownRef, leave, afterWrite, showToast } = host;
   const rows = doneRows(host);
   const moveDone: MoveDone = async (threadId, done) => {
-    const refusal = doneRefusal(threadId);
-    if (refusal) return showToast({ icon: 'warn', lead: refusal, wrap: true, final: true }) ?? false;
     const row = rowOf(threadId) ?? shownRowOf(shownRef.current, threadId);
+    const refusal = doneRefusal(threadId, done && row ? row : undefined);
+    if (refusal) return showToast({ icon: 'warn', lead: refusal, wrap: true, final: true }) ?? false;
     const drawn = shownRowOf(shownRef.current, threadId) ?? row;
     const at = new Date().toISOString();
     const press = newUuid();

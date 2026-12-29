@@ -25,6 +25,15 @@ function world(body = ASK) {
   return { dir, store, id, row: () => store.listRow(id)!, says: (text: string) => store.sendMessage({ project_id: project.id, author: AGENT, body: text, reply_to: id }).message };
 }
 
+test("Done on many threads at once: every mark is on disk when the Inbox stops", () => {
+  const { dir, store, id } = world();
+  const ids = [id, ...Array.from({ length: 5 }, (_, i) => store.sendMessage({ project_id: store.message(id)!.project_id, author: AGENT, body: `Thread ${i}` }).message.id)];
+  for (const [i, one] of ids.entries()) pressDone(store, one, `press-010${i}`);
+  store.flushDoneMarks();
+  const again = InboxStore.open(dir);
+  expect(ids.map((one) => again.doneMark(one)?.press)).toEqual(ids.map((_, i) => `press-010${i}`));
+});
+
 describe("Done", () => {
   test("sets the question aside, leaves Priority, ends the snooze, and its Undo gives all of it back unread", () => {
     const { store, id, row } = world();

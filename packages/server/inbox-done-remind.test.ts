@@ -9,6 +9,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { DONE_NOTE_WAKE_INSTRUCTION, DONE_REMINDER, inboxNoticeOf } from "@plannotator/core/inbox-pull-handoff";
 import { isInboxUndrawnNote, parseInboxThreadPullRef, type InboxAuthor, type InboxThreadPullRef } from "@plannotator/core/inbox-types";
+import { pressDone } from "@plannotator/shared/inbox/done-marks";
 import { InboxStore } from "@plannotator/shared/inbox/store";
 import { createInboxDoneRemind, DONE_REMIND_FOR_MS, DONE_REMIND_QUIET_MS } from "./inbox-done-remind";
 
@@ -81,6 +82,16 @@ test("nothing while a pull request is open, no step is left, a step or a questio
     w.later(HOUR);
     expect(w.notes()).toHaveLength(0);
   }
+});
+
+test("a thread the person moved to Done tells its agent nothing, steps left or not", () => {
+  const w = world();
+  w.later(2 * HOUR);
+  w.steps("done", "todo");
+  pressDone(w.store, w.thread, "press-0001");
+  w.pull("merged");
+  for (let i = 0; i < 3; i++) w.later(HOUR);
+  expect(w.notes()).toHaveLength(0);
 });
 
 test("an agent that is gone is not told; back within a day it is, later it is not", () => {
