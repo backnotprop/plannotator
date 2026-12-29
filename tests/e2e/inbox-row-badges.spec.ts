@@ -259,8 +259,8 @@ test('desktop: one question mark in the colour of its step, the state in words, 
   expect(new Set(geometry.flatMap((g) => (g.marks ? [Math.round(g.marks.right)] : []))).size, 'counts align').toBe(1);
   expect(new Set(geometry.map((g) => Math.round(g.time.right))).size, 'times align').toBe(1);
   expect(new Set(geometry.map((g) => Math.round(g.title.left))).size, 'titles align').toBe(1);
-  // One agent or two, the row says who.
-  expect(geometry.map((g) => g.agents)).toEqual(expect.arrayContaining(['Claude Code and Pi', 'OpenCode']));
+  // One agent or two, the row says who, the last to write first.
+  expect(geometry.map((g) => g.agents)).toEqual(expect.arrayContaining(['Pi and Claude Code', 'OpenCode']));
   for (const g of geometry) {
     expect(g.agents, `row ${g.id}: its agents are named`).not.toBe('');
     expect(g.cells.filter((c) => c !== 'ib-sr'), `row ${g.id}`).toEqual(['ib-w-proj', 'ib-w-head', ...(g.marks ? ['ib-marks'] : []), 'ib-t']);
