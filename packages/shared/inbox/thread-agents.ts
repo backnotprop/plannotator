@@ -82,3 +82,18 @@ function present(store: InboxStore, threadId: string, seen: Map<string, Seen>): 
 export function threadAgents(store: InboxStore, threadId: string): ThreadAgent[] {
   return present(store, threadId, scanAgents(store, threadId));
 }
+
+/**
+ * Whom words for one name go to. Two sessions share a name when one conversation went on under a new id: the live one
+ * gets them, else one a message starts again, else the last to write. More than one back: both go on, and nobody can say which.
+ */
+export function sessionsMeant<T extends { session: string }>(store: InboxStore, threadId: string, same: readonly T[]): readonly T[] {
+  if (same.length < 2) return same;
+  const there = same.filter(({ session }) => store.sessionLive(threadId, session) && !same.some((one) => store.cameFrom(one.session).includes(session)));
+  if (there.length > 0) return there;
+  const starts = same.filter(({ session }) => store.sessionStartsAgain(threadId, session));
+  if (starts.length > 0) return starts;
+  const wrote = store.threadMessageIds(threadId).map((id) => store.message(id)?.author);
+  const last = (session: string) => wrote.findLastIndex((author) => author?.kind === "agent" && author.session === session);
+  return [same.reduce((a, b) => (last(b.session) >= last(a.session) ? b : a))];
+}

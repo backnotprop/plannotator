@@ -7,7 +7,7 @@
  * went to them (2026-12-15).
  */
 import { INBOX_HOST_NAMES, type InboxMessage, isAgentAuthor } from "@plannotator/core/inbox-types";
-import { threadAgents } from "@plannotator/shared/inbox/thread-agents";
+import { sessionsMeant, threadAgents } from "@plannotator/shared/inbox/thread-agents";
 import type { InboxStore } from "@plannotator/shared/inbox/store";
 
 export interface ThreadAgent {
@@ -64,8 +64,7 @@ export function createInboxThreadAgents({ store, appWriter, continues, there, se
     others: (threadId: string, me: string | null): NamedThreadAgent[] => {
       const mine = me ? [me, ...continues(me)] : [];
       const all = threadAgents(store, threadId).filter((agent) => !mine.includes(agent.session));
-      // One agent under two sessions is one: the later is it now.
-      return all.filter((agent, at) => !all.some((later, i) => i > at && later.name === agent.name)).map(({ host, session, name, also }) => ({ host, session, name, ...(also ? { also } : {}) }));
+      return all.filter((agent) => sessionsMeant(store, threadId, all.filter((one) => one.name === agent.name)).includes(agent)).map(({ host, session, name, also }) => ({ host, session, name, ...(also ? { also } : {}) }));
     },
     nameOf: (threadId: string, agent: ThreadAgent): string =>
       threadAgents(store, threadId).find((one) => one.session === agent.session)?.name ?? (agent.host && Object.hasOwn(INBOX_HOST_NAMES, agent.host) ? INBOX_HOST_NAMES[agent.host]! : (agent.host ?? "Its agent")),

@@ -7595,6 +7595,7 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
     connection: live.deliveryConnectionOf,
     askerLive: live.askerLive,
     launchResumes: (threadId, session) => launch.resumes(threadId, session),
+    launchGone: (threadId, session) => launch.gone(threadId, session),
     onePass: (read) => launch.onePass(read),
     hostOf: live.hostOf,
     farHostOf: (session) => farTags.hostOf(session),

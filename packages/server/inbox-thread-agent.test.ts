@@ -82,3 +82,17 @@ test("the thread's agents go by the names it keeps: by what each had before too,
   joinSwarm(store, thread, { session: "b", host: "claude-code", name: null }, { as: "Reviewer" });
   expect(agents.others(thread, "first")).toEqual([{ host: "claude-code", session: "b", name: "Reviewer", also: ["Claude Code 3"] }]);
 });
+
+test("a name two sessions share is the live one's, both when both are, else the last to write's", () => {
+  const { store, says, agents } = world();
+  const thread = says("first");
+  for (const session of ["second", "branch"]) says(session, thread);
+  store.writeAgentNames(thread, [{ session: "first", name: "Claude Code" }, { session: "second", name: "Claude Code 2" }, { session: "branch", name: "Claude Code" }]);
+  const meant = (live: string[], linked = false) => {
+    store.setDeliveryPresence({ connection: () => null, askerLive: (session: string) => live.includes(session), standsInFor: (session: string) => (linked && session === "branch" ? ["first"] : []) } as never);
+    return agents.others(thread, "second").map((one) => one.session);
+  };
+  expect([meant(["first"]), meant(["branch"]), meant(["first", "branch"]), meant(["first", "branch"], true), meant([])]).toEqual([["first"], ["branch"], ["first", "branch"], ["branch"], ["branch"]]);
+  says("first", thread);
+  expect(meant([])).toEqual(["first"]);
+});

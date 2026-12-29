@@ -167,6 +167,45 @@ test("a conversation that goes on under a new session id is one agent: its name 
   expect(names(later, thread)).toMatchObject({ first: "Reviewer", resumed: "Reviewer", second: "Claude Code 2" });
 });
 
+test("an older thread's third agent keeps its number whoever is live: a continued session comes, goes, and the thread is written to", () => {
+  for (const saved of [true, false]) {
+    const { dir, open, store, thread, from } = world();
+    from("resumed");
+    from("other");
+    if (saved) older(dir);
+    const kept = store.message(thread)!.agent_names!.filter((one) => one.session === "first");
+    const now = open();
+    if (!saved) now.writeAgentNames(thread, kept);
+    let linked = false;
+    now.setDeliveryPresence({ connection: () => null, askerLive: () => false, rootOf: (session: string) => (linked && session === "resumed" ? "/work/spaces" : null), standsInFor: (session: string) => (linked && session === "resumed" ? ["first"] : []) } as never);
+    const read = () => names(now, thread);
+    expect(read()).toEqual({ first: "Claude Code", resumed: "Claude Code 2", other: "Claude Code 3" });
+    linked = true;
+    expect(read()).toEqual({ first: "Claude Code", resumed: "Claude Code", other: "Claude Code 3" });
+    from("late", now);
+    linked = false;
+    // The number the continued one holds is nobody else's.
+    expect(read()).toEqual({ first: "Claude Code", resumed: "Claude Code", other: "Claude Code 3", late: "Claude Code 4" });
+  }
+});
+
+test("a swarm's words for a name two sessions share go to the live one, and to nobody when both are", () => {
+  const { store, thread, from } = world();
+  from("second");
+  let live = ["branch"];
+  store.setDeliveryPresence({ connection: () => null, askerLive: (session: string) => live.includes(session), standsInFor: (session: string) => (session === "branch" && !live.includes("first") ? ["first"] : []) } as never);
+  from("branch");
+  startSwarm(store, thread);
+  for (const session of ["first", "second", "branch"]) joinSwarm(store, thread, { session, host: "claude-code", name: null });
+  const say = (to: string) => saySwarm(store, thread, { session: "second", host: "claude-code", name: null }, "Stop.", to).message.tags!.map((tag) => tag.session);
+  expect(say("Claude Code")).toEqual(["branch"]);
+  live = ["first"];
+  expect(say("Claude Code")).toEqual(["first"]);
+  live = ["first", "branch"];
+  expect(() => say("Claude Code")).toThrow(/first, branch/);
+  expect(say("branch")).toEqual(["branch"]);
+});
+
 test("a thread's only agent resumed under a new id is still its only agent", () => {
   const { store, open, thread, from } = world();
   store.setDeliveryPresence({ connection: () => null, askerLive: () => true, standsInFor: (session: string) => (session === "resumed" ? ["first"] : []) } as never);

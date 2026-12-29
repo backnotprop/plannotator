@@ -189,6 +189,23 @@ describe("a coordinator's words reach the thread's own agent", () => {
     for (const session of [first, a, b]) expect(await poll(m, session)).not.toContain("Lost words.");
   }, 30_000);
 
+  test("--to a name a branched conversation shares with the one it came from, both live: nothing is sent, and either is reached by its session", async () => {
+    const [m] = machines;
+    const [first, second, branch] = [`ses-from-${++n}`, `ses-beside-${n}`, `ses-branch-${n}`];
+    const thread = says(m, first, "Claude Code", "The PR is up.");
+    await command(m, { verb: "adopt", thread });
+    for (const session of [second, branch, first]) says(m, session, "Claude Code", "Here.", { reply_to: thread });
+    // As the thread keeps it when the branch wrote while the first was closed.
+    m.server.store.writeAgentNames(thread, [{ session: first, name: "Claude Code" }, { session: second, name: "Claude Code 2" }, { session: branch, name: "Claude Code" }]);
+    for (const session of [first, second, branch]) await poll(m, session);
+    const refused = await command(m, { verb: "tell", thread, to: "Claude Code", text: "Lost words." });
+    expect([refused.status, refused.json.code]).toEqual([409, "agent_ambiguous"]);
+    for (const session of [first, branch]) expect(refused.json.error).toContain(session);
+    for (const session of [first, second, branch]) expect(await poll(m, session)).not.toContain("Lost words.");
+    expect((await command(m, { verb: "tell", thread, to: first, text: "For the first." })).json.json.to.session).toBe(first);
+    expect([(await poll(m, first)).includes("For the first."), (await poll(m, branch)).includes("For the first.")]).toEqual([true, false]);
+  }, 30_000);
+
   test("a thread the coordinator itself started: tell is refused and names who else is there, never sent back to it", async () => {
     const [m] = machines;
     const { reviewer } = await authored(m);

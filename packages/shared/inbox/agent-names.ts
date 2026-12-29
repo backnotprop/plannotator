@@ -82,12 +82,15 @@ export function withEntering(names: readonly InboxAgentName[], entering: readonl
   return out;
 }
 
-/** The thread's agents by first appearance, those the window did not number before names were kept last; each folder where it last wrote from. */
+/**
+ * The thread's agents by first appearance, those the window did not number before names were kept last; each folder
+ * where it last wrote from. Read from the stored messages alone: who is live now never moves another agent's number.
+ */
 function agentsOf(messages: readonly Named[], at: NameContext): Entering[] {
+  const stored = { ...at, folderOf: () => undefined };
   const slots: Entering[] = [];
-  for (const older of [true, false]) for (const message of messages) for (const one of enteringSessions(message, at, older)) if (!slots.some((slot) => slot.session === one.session)) slots.push(one);
+  for (const older of [true, false]) for (const message of messages) for (const one of enteringSessions(message, stored, older)) if (!slots.some((slot) => slot.session === one.session)) slots.push(one);
   for (const slot of slots) {
-    if (at.folderOf(slot.session) !== undefined) continue;
     const wrote = messages.findLast((message) => message.author.kind === "agent" && message.author.session === slot.session);
     const there = (wrote?.author.kind === "agent" && wrote.author.machine_project) || messages.flatMap((message) => message.tags ?? []).findLast((tag) => tag.session === slot.session)?.machine_project || wrote?.from_project?.name;
     slot.folder = !there || there === at.project ? null : there;
@@ -95,12 +98,20 @@ function agentsOf(messages: readonly Named[], at: NameContext): Entering[] {
   return slots;
 }
 
+/** Those of `slots` whose conversation goes on from another's go by its name, and hold their own number (`was`), so nobody else's depends on the link. */
+function goingOn(names: readonly InboxAgentName[], slots: readonly Entering[]): readonly InboxAgentName[] {
+  return names.map((one) => {
+    const came = slots.find((slot) => slot.session === one.session)?.came ?? [];
+    const before = names.find((other) => other !== one && came.includes(other.session));
+    return before && before.name !== one.name ? { session: one.session, name: before.name, was: [...(one.was ?? []), one.name] } : one;
+  });
+}
+
 type Told = readonly { session: string; name: string }[];
 
 /** A thread from before names were kept: numbered as the window did, but for those of `told` (its swarm's members). */
 export function namesOfOlder(messages: readonly Named[], at: NameContext, told: Told = []): readonly InboxAgentName[] {
-  const all = agentsOf(messages, at);
-  const slots = all.filter((slot) => !slot.came.some((session) => all.some((one) => one.session === session)));
+  const slots = agentsOf(messages, at);
   const out: InboxAgentName[] = told.map(({ session, name }) => ({ session, name }));
   const used = new Map<string, number>();
   const names = slots.map((slot) => {
@@ -114,7 +125,7 @@ export function namesOfOlder(messages: readonly Named[], at: NameContext, told: 
   const kept = rest.filter((one) => !taken(out, one.name));
   out.push(...kept.map(({ session, name }) => ({ session, name })));
   for (const { session, base } of rest) if (!out.some((one) => one.session === session)) out.push({ session, name: freeAgentName(out, base) });
-  return withEntering(out, all);
+  return goingOn(out, slots.filter((slot) => !told.some((member) => member.session === slot.session)));
 }
 
 /** Kept names with every agent an older Inbox let in since, oldest first: a start it settled keeps its name, a swarm's member the one it was told while that is free. */
@@ -122,10 +133,12 @@ export function namesWithMissed(names: readonly InboxAgentName[], messages: read
   let out = names;
   const has = (session: string) => out.some((one) => one.session === session);
   for (const { launch, to } of messages) if (launch && to && !has(to.session)) out = agentNameMoved(out, `launch:${launch.id}`, to.session, false);
-  for (const one of messages.every((message) => enteringSessions(message, at).every((agent) => has(agent.session))) ? [] : agentsOf(messages, at)) {
+  const missed = messages.every((message) => enteringSessions(message, at).every((agent) => has(agent.session))) ? [] : agentsOf(messages, at).filter((one) => !has(one.session));
+  for (const one of missed) {
     const member = told.find((other) => other.session === one.session);
-    out = withEntering(out, [member ? { ...one, wish: member.name } : one]);
+    out = withEntering(out, [{ ...one, came: [], ...(member ? { wish: member.name } : {}) }]);
   }
+  out = goingOn(out, missed.filter((one) => !told.some((member) => member.session === one.session)));
   for (const { session, name } of told) if (!has(session)) out = [...out, { session, name: freeAgentName(out, name) }];
   return out;
 }

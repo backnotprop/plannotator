@@ -1018,6 +1018,8 @@ export interface InboxDeliveryPresence {
   askerLive(session: string): boolean;
   /** Whether a reply to this session starts it again (a launched thread's own session): it has not ended. Absent: never. */
   launchResumes?(threadId: string, session: string): boolean;
+  /** Whether a launched thread's session is gone for good, however lately it was heard from. Absent: never. */
+  launchGone?(threadId: string, session: string): boolean;
   /** Runs one list read with the launched sessions' pending replies found in one pass over the messages, dropped when it ends. Absent: none. */
   onePass?<T>(read: () => T): T;
   /**
@@ -8170,6 +8172,14 @@ export class InboxStore {
     const at = this.nameContext(root.project_id);
     const told = this.swarmsByThread.get(threadId)?.members;
     return root.agent_names ? namesWithMissed(root.agent_names, this.threadMessages(threadId), at, told) : namesOfOlder(this.threadMessages(threadId), at, told);
+  }
+
+  sessionLive(threadId: string, session: string): boolean {
+    return this.deliveryPresence?.askerLive(session) === true && !this.deliveryPresence.launchGone?.(threadId, session);
+  }
+
+  sessionStartsAgain(threadId: string, session: string): boolean {
+    return this.deliveryPresence?.launchResumes?.(threadId, session) === true;
   }
 
   /** The sessions a live one's conversation goes on from: it is the same agent. */
